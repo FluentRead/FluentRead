@@ -35,7 +35,7 @@ import {sectionTranslationRulesLegacyText} from './sectionTranslationRulesLegacy
 import {createLegacyCorrectionText} from './legacy-corrections';
 import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsFrenchMessages} from './localTts';
-import {translationStatsFrenchMessages} from './translationStats';
+import {localInsightsMessages} from './localInsights';
 import {localTranslationFrenchMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
@@ -468,7 +468,7 @@ export const frFRMessages = {
     "options.userscriptUnavailableTitle": "Indisponible dans le userscript",
     "options.userscriptUnavailableDescription": "Cette fonction nécessite l’environnement de l’extension de navigateur. Installez l’extension FluentRead pour l’utiliser.",
     ...localTtsFrenchMessages,
-    ...translationStatsFrenchMessages,
+    ...localInsightsMessages['fr-FR'],
     "settings.services.library.freeReady": "Aucune clé API requise. Les services gratuits disponibles sont sélectionnés automatiquement.",
     "settings.services.library.keepOne": "Gardez au moins un service activé.",
     "settings.services.library.defaultReplacement": "{service} deviendra le service de traduction de pages web par défaut.",

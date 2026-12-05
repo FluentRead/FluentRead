@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {createTranslationBroker, type TranslationRequestMessage} from '@/src/services/translation/broker';
-import {isTranslationLatencySample} from '@/src/services/translation-stats/aggregation';
+import {isTranslationLatencySample} from '@/src/core/stats/translationStatsCodec';
 
 function request(origin: string | string[]): TranslationRequestMessage {
   return Array.isArray(origin)
@@ -53,7 +53,7 @@ it('own recovery provider success is network and remains a latency sample',async
  await vi.advanceTimersByTimeAsync(15000);const later=watch(broker.translateWithCache({origin:batch[0],useCache:false,requestTimeoutMs:20000}));
  await vi.advanceTimersByTimeAsync(8000);const event=events.find(x=>x.startedAt===15000);
 
- expect(later.value).toBe(translated(batch[0]));expect(event.upstreamCalls).toBe(1);expect(event.outcome).toBe('success');
+ expect(later.value).toBe(translated(batch[0]));expect(event.outcome).toBe('success');
  expect(event.source).toBe('network');expect(isTranslationLatencySample(event)).toBe(true);
 });
 it('own recovery full cache hit is cache without also counting shared segments',async()=>{
@@ -62,6 +62,6 @@ it('own recovery full cache hit is cache without also counting shared segments',
  await vi.advanceTimersByTimeAsync(15000);const later=watch(broker.translateWithCache({origin:batch[0],requestTimeoutMs:20000}));
  await vi.advanceTimersByTimeAsync(8000);const event=events.find(x=>x.startedAt===15000);
 
- expect(later.value).toBe('有效中文缓存译文');expect(starts).toHaveLength(1);expect(event.upstreamCalls).toBe(0);expect(event.cachedSegments).toBe(1);
+ expect(later.value).toBe('有效中文缓存译文');expect(starts).toHaveLength(1);expect(event.cachedSegments).toBe(1);
  expect(event.source).toBe('cache');
 });

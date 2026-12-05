@@ -35,7 +35,7 @@ import {legacyTextOverrides} from './legacy-overrides';
 import {createLegacyCorrectionText} from './legacy-corrections';
 import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsRussianMessages} from './localTts';
-import {translationStatsRussianMessages} from './translationStats';
+import {localInsightsMessages} from './localInsights';
 import {localTranslationRussianMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
@@ -468,7 +468,7 @@ export const ruRUMessages = {
     "options.userscriptUnavailableTitle": "Недоступно в пользовательском скрипте",
     "options.userscriptUnavailableDescription": "Для этой функции нужна среда браузерного расширения. Установите расширение FluentRead, чтобы использовать её.",
     ...localTtsRussianMessages,
-    ...translationStatsRussianMessages,
+    ...localInsightsMessages['ru-RU'],
     "settings.services.library.freeReady": "Ключ API не нужен. Доступные бесплатные сервисы выбираются автоматически.",
     "settings.services.library.keepOne": "Оставьте хотя бы один сервис включённым.",
     "settings.services.library.defaultReplacement": "{service} станет сервисом перевода веб-страниц по умолчанию.",

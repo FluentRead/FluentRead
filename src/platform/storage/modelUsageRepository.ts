@@ -1,354 +1,167 @@
 /**
  * @file src/platform/storage/modelUsageRepository.ts
- * 文件职责：在扩展后台专属 IndexedDB 中永久保存脱敏的大模型上游调用事件，并提供统计、请求日志、迁移与独立重置能力。
- * 主要内容：定义首次消费时构造的 FluentReadModelUsage Dexie 单例、严格事件白名单、稳定游标与指定页分页、幂等批量写入、最近 1000 条记录保留、版本化导入导出，以及最近三十日聚合和全历史维度查询。
- * 模块边界：本文件只拥有模型用量的本地持久化适配，不采集网页文本、不读取 API Key，也不注册 runtime 消息或渲染设置页面。
+ * 文件职责：在扩展后台专属 IndexedDB 中以 Dexie v3 两层紧凑汇总与 2 索引精简事件表保存脱敏模型用量，解决 1,000 条日志上限导致 7/30 天历史丢失的问题。
+ * 主要内容：定义 FluentReadModelUsage v3（events 仅 2 索引、hourly 48 小时、daily 90 天）、v2->v3 汇总回填迁移、非阻塞缓冲写入 recordBuffered、高并发合并提交 recordMany、单次遍历请求日志分页、兼容 v1 的导入导出与独立清除能力。
+ * 模块边界：本文件位于 platform/storage 边界，只依赖 dexie 与 src/core/stats 纯算法，不导入 src/services、不读取 API Key，也不注册 runtime 消息或渲染设置页。
  */
 
-import Dexie, {type Table} from 'dexie';
+import Dexie, {type Table, type Transaction} from 'dexie';
 import {
-    buildModelUsageDashboard,
-    getModelUsageRangeStart,
+    buildModelUsageSnapshot,
+    collectModelUsageDimensions,
     normalizeModelUsageFilter,
-} from '@/src/services/model-usage/aggregation';
+    type AnyPackedModelUsageRollup,
+} from '@/src/core/stats/modelUsageAggregation';
 import {
-    MODEL_USAGE_SCHEMA_VERSION,
+    cloneUsageTuple,
+    convertLegacyModelUsageEvent,
+    createEmptyUsageTuple,
+    foldModelUsageEventIntoTuple,
+    isSameStoredModelUsageEvent,
+    mergeModelUsageTuples,
+    normalizeStoredModelUsageEvent,
+    packModelUsageEvent,
+    parseModelUsageTransferDocument,
+    serializedUtf8ByteLength,
+    toModelUsageTransferEvent,
+    unpackModelUsageEvent,
+    type CompactModelUsageEvent,
+    type PackedModelUsageDailyRollup,
+    type PackedModelUsageHourlyRollup,
+    type PackedModelUsageTuple,
+} from '@/src/core/stats/modelUsageCodec';
+import {
+    MODEL_USAGE_CACHE_STATUSES,
+    MODEL_USAGE_DAILY_RETENTION_DAYS,
+    MODEL_USAGE_HOURLY_RETENTION_HOURS,
     MODEL_USAGE_MAX_STORED_EVENTS,
+    MODEL_USAGE_OUTCOMES,
+    MODEL_USAGE_PURPOSES,
     MODEL_USAGE_REQUEST_MAX_PAGE_SIZE,
     MODEL_USAGE_REQUEST_PAGE_SIZE,
     MODEL_USAGE_TRANSFER_FORMAT,
     MODEL_USAGE_TRANSFER_MAX_BYTES,
-    MODEL_USAGE_TRANSFER_MAX_EVENTS,
     MODEL_USAGE_TRANSFER_VERSION,
-    type DashboardSnapshot,
-    type Filter,
-    type ModelUsageImportResult,
-    type ModelUsageAvailability,
     type ModelUsageEvent,
-    type ModelUsageOutcome,
-    type ModelUsagePurpose,
+    type ModelUsageFilter,
+    type ModelUsageImportResult,
+    type ModelUsageRequestCursor,
     type ModelUsageRequestFilter,
     type ModelUsageRequestPage,
     type ModelUsageRequestQuery,
+    type ModelUsageSnapshot,
     type ModelUsageTransferDocument,
-    type ModelUsageTransferEvent,
     type StoredModelUsageEvent,
-} from '@/src/services/model-usage/types';
+} from '@/src/core/stats/modelUsageTypes';
+import {
+    assertFiniteNonNegative,
+    assertMember,
+    boundedInteger,
+    normalizeStrictEventId,
+    STATS_MAX_TIMESTAMP,
+} from '@/src/core/stats/sanitize';
+import {
+    dayKeyToLocalStart,
+    getDailyRetentionCutoffKey,
+    getHourlyRetentionCutoffKey,
+    getStatsRangeStart,
+    getStatsRangeStartDayKey,
+    hourMinuteKeyToTimestamp,
+    localDayKey,
+    localHourMinuteKey,
+} from '@/src/core/stats/timeBuckets';
 
 export const MODEL_USAGE_DATABASE_NAME = 'FluentReadModelUsage' as const;
-export const MODEL_USAGE_DATABASE_VERSION = 2 as const;
+export const MODEL_USAGE_DATABASE_VERSION = 3 as const;
 
-const MAX_IDENTIFIER_LENGTH = 200;
-const MAX_EVENT_ID_LENGTH = 200;
-const MAX_TIMESTAMP = 8_640_000_000_000_000;
-const PURPOSES = new Set<ModelUsagePurpose>(['translation', 'page-summary', 'connection-test', 'reading', 'writing']);
-const OUTCOMES = new Set<ModelUsageOutcome>(['success', 'error', 'timeout', 'cancelled']);
-const AVAILABILITIES = new Set<ModelUsageAvailability>(['reported', 'unreported', 'malformed']);
-const TRANSFER_DOCUMENT_KEYS = new Set(['format', 'version', 'exportedAt', 'events']);
-const TRANSFER_EVENT_KEYS = new Set([
-    'id',
-    'schemaVersion',
-    'startedAt',
-    'durationMs',
-    'serviceId',
-    'configuredModel',
-    'actualModel',
-    'purpose',
-    'outcome',
-    'usageAvailability',
-    'inputTokens',
-    'outputTokens',
-    'totalTokens',
-    'cachedInputTokens',
-    'cacheWriteTokens',
-    'reasoningTokens',
-    'statusCode',
-]);
-let generatedEventSequence = 0;
+const DEFAULT_FLUSH_DELAY_MS = 1_000;
+const DEFAULT_MAX_BUFFERED_EVENTS = 50;
+const DEFAULT_RETENTION_PRUNE_INTERVAL_MS = 60_000;
+
+type HourlyKey = [number, string, string];
+type DailyKey = [number, string, string];
+
+async function upgradeModelUsageV2ToV3(tx: Transaction): Promise<void> {
+    const now = Date.now();
+    const dailyCutoff = getDailyRetentionCutoffKey(now, MODEL_USAGE_DAILY_RETENTION_DAYS);
+    const hourlyCutoff = getHourlyRetentionCutoffKey(now, MODEL_USAGE_HOURLY_RETENTION_HOURS);
+
+    const legacyEvents = await tx.table('events').toArray();
+    const dailyMap = new Map<string, PackedModelUsageDailyRollup>();
+    const hourlyMap = new Map<string, PackedModelUsageHourlyRollup>();
+    const compactEvents: CompactModelUsageEvent[] = [];
+
+    for (const raw of legacyEvents) {
+        const converted = convertLegacyModelUsageEvent(raw);
+        if (!converted) continue;
+        const {stored, compact} = converted;
+        compactEvents.push(compact);
+
+        const d = localDayKey(stored.startedAt);
+        if (d >= dailyCutoff) {
+            const dk = `${d}\u0000${stored.serviceId}\u0000${stored.model}`;
+            let entry = dailyMap.get(dk);
+            if (!entry) {
+                entry = {d, s: stored.serviceId, m: stored.model, v: createEmptyUsageTuple()};
+                dailyMap.set(dk, entry);
+            }
+            foldModelUsageEventIntoTuple(entry.v, stored);
+        }
+        const h = localHourMinuteKey(stored.startedAt);
+        if (h >= hourlyCutoff) {
+            const hk = `${h}\u0000${stored.serviceId}\u0000${stored.model}`;
+            let entry = hourlyMap.get(hk);
+            if (!entry) {
+                entry = {h, s: stored.serviceId, m: stored.model, v: createEmptyUsageTuple()};
+                hourlyMap.set(hk, entry);
+            }
+            foldModelUsageEventIntoTuple(entry.v, stored);
+        }
+    }
+
+    if (dailyMap.size > 0) await tx.table('daily').bulkPut([...dailyMap.values()]);
+    if (hourlyMap.size > 0) await tx.table('hourly').bulkPut([...hourlyMap.values()]);
+
+    compactEvents.sort((left, right) => right.t - left.t || right.id.localeCompare(left.id));
+    const retained = compactEvents.slice(0, MODEL_USAGE_MAX_STORED_EVENTS);
+    await tx.table('events').clear();
+    if (retained.length > 0) await tx.table('events').bulkPut(retained);
+}
 
 export class FluentReadModelUsageDatabase extends Dexie {
-    events!: Table<StoredModelUsageEvent, string>;
+    events!: Table<CompactModelUsageEvent, string>;
+    hourly!: Table<PackedModelUsageHourlyRollup, HourlyKey>;
+    daily!: Table<PackedModelUsageDailyRollup, DailyKey>;
 
     constructor(name: string = MODEL_USAGE_DATABASE_NAME) {
         super(name);
         this.version(1).stores({
             events: '&id, startedAt, serviceId, model, [serviceId+model], purpose, outcome, usageAvailability',
         });
-        this.version(MODEL_USAGE_DATABASE_VERSION).stores({
+        this.version(2).stores({
             events: '&id, startedAt, [startedAt+id], serviceId, model, [serviceId+model], purpose, outcome, usageAvailability',
         });
+        this.version(MODEL_USAGE_DATABASE_VERSION)
+            .stores({
+                events: '&id, [t+id]',
+                hourly: '[h+s+m], h, [s+m]',
+                daily: '[d+s+m], d, [s+m]',
+            })
+            .upgrade(upgradeModelUsageV2ToV3);
     }
 }
 
-function requiredIdentifier(value: unknown, field: string): string {
-    if (typeof value !== 'string') throw new TypeError(`模型用量事件 ${field} 必须是字符串`);
-    const normalized = value
-        .normalize('NFC')
-        .replace(/[\u0000-\u001F\u007F]/gu, '')
-        .replace(/\s+/gu, ' ')
-        .trim()
-        .slice(0, MAX_IDENTIFIER_LENGTH);
-    if (!normalized) throw new TypeError(`模型用量事件 ${field} 不能为空`);
-    return normalized;
-}
-
-function optionalIdentifier(value: unknown, field: string): string | undefined {
-    if (value === undefined) return undefined;
-    return requiredIdentifier(value, field);
-}
-
-function finiteNonNegative(value: unknown, field: string, maximum = Number.MAX_SAFE_INTEGER): number {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > maximum) {
-        throw new TypeError(`模型用量事件 ${field} 必须是非负有限数字`);
-    }
-    return value;
-}
-
-function optionalTokenCount(value: unknown, field: string): number | undefined {
-    if (value === undefined) return undefined;
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-        throw new TypeError(`模型用量事件 ${field} 必须是非负安全整数`);
-    }
-    return value;
-}
-
-function optionalStatusCode(value: unknown): number | undefined {
-    if (value === undefined) return undefined;
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 100 || value > 599) {
-        throw new TypeError('模型用量事件 statusCode 必须是有效 HTTP 状态码');
-    }
-    return value;
-}
-
-function createEventId(): string {
-    if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
-    generatedEventSequence = (generatedEventSequence + 1) % Number.MAX_SAFE_INTEGER;
-    return `usage-${Date.now().toString(36)}-${generatedEventSequence.toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
-
-function normalizeEventId(value: unknown): string {
-    if (value === undefined) return createEventId();
-    if (typeof value !== 'string') throw new TypeError('模型用量事件 id 必须是字符串');
-    const id = value.trim();
-    if (!id || id.length > MAX_EVENT_ID_LENGTH || !/^[A-Za-z0-9._:-]+$/u.test(id)) {
-        throw new TypeError('模型用量事件 id 格式无效');
-    }
-    return id;
-}
-
-/** 只重建允许持久化的数值与标识字段，调用方附带的文本、URL 或凭据不会进入数据库。 */
-export function normalizeStoredModelUsageEvent(event: ModelUsageEvent): StoredModelUsageEvent {
-    if (!event || typeof event !== 'object' || Array.isArray(event)) {
-        throw new TypeError('模型用量事件必须是对象');
-    }
-    if (event.schemaVersion !== undefined && event.schemaVersion !== MODEL_USAGE_SCHEMA_VERSION) {
-        throw new TypeError('模型用量事件版本不受支持');
-    }
-    if (!PURPOSES.has(event.purpose)) throw new TypeError('模型用量事件 purpose 无效');
-    if (!OUTCOMES.has(event.outcome)) throw new TypeError('模型用量事件 outcome 无效');
-    if (!AVAILABILITIES.has(event.usageAvailability)) {
-        throw new TypeError('模型用量事件 usageAvailability 无效');
-    }
-
-    const configuredModel = requiredIdentifier(event.configuredModel || 'unknown', 'configuredModel');
-    const actualModel = optionalIdentifier(event.actualModel, 'actualModel');
-    const numericFields = optionalNumericFields(event);
-    if (
-        event.usageAvailability === 'reported'
-        && [numericFields.inputTokens, numericFields.outputTokens, numericFields.totalTokens]
-            .some((value) => value === undefined)
-    ) {
-        throw new TypeError('模型用量事件已上报 usage 必须包含输入、输出和总 Token');
-    }
-    if (
-        event.usageAvailability !== 'reported'
-        && [
-            numericFields.inputTokens,
-            numericFields.outputTokens,
-            numericFields.totalTokens,
-            numericFields.cachedInputTokens,
-            numericFields.cacheWriteTokens,
-            numericFields.reasoningTokens,
-        ].some((value) => value !== undefined)
-    ) {
-        throw new TypeError('模型用量事件未上报或异常 usage 不能携带 Token 明细');
-    }
-    if (
-        numericFields.inputTokens !== undefined
-        && (
-            (numericFields.cachedInputTokens ?? 0) > numericFields.inputTokens
-            || (numericFields.cacheWriteTokens ?? 0) > numericFields.inputTokens
-            || (numericFields.cachedInputTokens ?? 0) + (numericFields.cacheWriteTokens ?? 0)
-                > numericFields.inputTokens
-        )
-    ) {
-        throw new TypeError('模型用量事件缓存 Token 不能超过输入 Token');
-    }
-    return {
-        id: normalizeEventId(event.id),
-        schemaVersion: MODEL_USAGE_SCHEMA_VERSION,
-        startedAt: finiteNonNegative(event.startedAt, 'startedAt', MAX_TIMESTAMP),
-        durationMs: finiteNonNegative(event.durationMs, 'durationMs'),
-        serviceId: requiredIdentifier(event.serviceId, 'serviceId'),
-        configuredModel,
-        ...(actualModel ? {actualModel} : {}),
-        model: actualModel || configuredModel,
-        purpose: event.purpose,
-        outcome: event.outcome,
-        usageAvailability: event.usageAvailability,
-        ...numericFields,
-    };
-}
-
-function optionalNumericFields(event: ModelUsageEvent): Pick<
-StoredModelUsageEvent,
-'inputTokens' | 'outputTokens' | 'totalTokens' | 'cachedInputTokens' | 'cacheWriteTokens' | 'reasoningTokens' | 'statusCode'
-> {
-    const inputTokens = optionalTokenCount(event.inputTokens, 'inputTokens');
-    const outputTokens = optionalTokenCount(event.outputTokens, 'outputTokens');
-    const totalTokens = optionalTokenCount(event.totalTokens, 'totalTokens');
-    const cachedInputTokens = optionalTokenCount(event.cachedInputTokens, 'cachedInputTokens');
-    const cacheWriteTokens = optionalTokenCount(event.cacheWriteTokens, 'cacheWriteTokens');
-    const reasoningTokens = optionalTokenCount(event.reasoningTokens, 'reasoningTokens');
-    const statusCode = optionalStatusCode(event.statusCode);
-    return {
-        ...(inputTokens !== undefined ? {inputTokens} : {}),
-        ...(outputTokens !== undefined ? {outputTokens} : {}),
-        ...(totalTokens !== undefined ? {totalTokens} : {}),
-        ...(cachedInputTokens !== undefined ? {cachedInputTokens} : {}),
-        ...(cacheWriteTokens !== undefined ? {cacheWriteTokens} : {}),
-        ...(reasoningTokens !== undefined ? {reasoningTokens} : {}),
-        ...(statusCode !== undefined ? {statusCode} : {}),
-    };
-}
-
-function sameEvent(left: StoredModelUsageEvent, right: StoredModelUsageEvent): boolean {
-    return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function normalizeRequestFilter(filter: ModelUsageRequestFilter): ModelUsageRequestFilter {
-    const normalized = normalizeModelUsageFilter(filter);
-    if (filter.purpose !== undefined && !PURPOSES.has(filter.purpose)) {
-        throw new TypeError('模型用量请求筛选 purpose 无效');
-    }
-    if (filter.outcome !== undefined && !OUTCOMES.has(filter.outcome)) {
-        throw new TypeError('模型用量请求筛选 outcome 无效');
-    }
-    if (filter.cacheStatus !== undefined && !['hit', 'miss', 'unreported'].includes(filter.cacheStatus)) {
-        throw new TypeError('模型用量请求筛选 cacheStatus 无效');
-    }
-    return {
-        ...normalized,
-        ...(filter.purpose ? {purpose: filter.purpose} : {}),
-        ...(filter.outcome ? {outcome: filter.outcome} : {}),
-        ...(filter.cacheStatus ? {cacheStatus: filter.cacheStatus} : {}),
-    };
-}
-
-function normalizeRequestLimit(value: unknown): number {
-    if (value === undefined) return MODEL_USAGE_REQUEST_PAGE_SIZE;
-    if (!Number.isInteger(value) || (value as number) < 1 || (value as number) > MODEL_USAGE_REQUEST_MAX_PAGE_SIZE) {
-        throw new TypeError(`模型用量请求分页 limit 必须是 1-${MODEL_USAGE_REQUEST_MAX_PAGE_SIZE} 的整数`);
-    }
-    return value as number;
-}
-
-function normalizeRequestCursor(value: ModelUsageRequestQuery['cursor']): ModelUsageRequestQuery['cursor'] {
-    if (value === undefined) return undefined;
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        throw new TypeError('模型用量请求游标必须是对象');
-    }
-    if (typeof value.id !== 'string') throw new TypeError('模型用量请求游标 id 必须是字符串');
-    return {
-        startedAt: finiteNonNegative(value.startedAt, 'cursor.startedAt', MAX_TIMESTAMP),
-        id: normalizeEventId(value.id),
-    };
-}
-
-function matchesRequestFilter(event: StoredModelUsageEvent, filter: ModelUsageRequestFilter): boolean {
-    const cacheMatches = !filter.cacheStatus
-        || (filter.cacheStatus === 'hit' && typeof event.cachedInputTokens === 'number' && event.cachedInputTokens > 0)
-        || (filter.cacheStatus === 'miss' && event.cachedInputTokens === 0)
-        || (filter.cacheStatus === 'unreported' && event.cachedInputTokens === undefined);
-    return cacheMatches
-        && (!filter.serviceId || event.serviceId === filter.serviceId)
-        && (!filter.model || event.model === filter.model)
-        && (!filter.purpose || event.purpose === filter.purpose)
-        && (!filter.outcome || event.outcome === filter.outcome);
-}
-
-function isBeforeCursor(event: StoredModelUsageEvent, cursor: ModelUsageRequestQuery['cursor']): boolean {
-    return !cursor
-        || event.startedAt < cursor.startedAt
-        || (event.startedAt === cursor.startedAt && event.id < cursor.id);
-}
-
-function toTransferEvent(event: StoredModelUsageEvent): ModelUsageTransferEvent {
-    const {model: _derivedModel, ...transferEvent} = event;
-    return transferEvent;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
-}
-
-function assertOnlyKeys(record: Record<string, unknown>, allowed: ReadonlySet<string>, label: string): void {
-    const unknownKey = Object.keys(record).find((key) => !allowed.has(key));
-    if (unknownKey) throw new TypeError(`${label} 包含不支持的字段 ${unknownKey}`);
-}
-
-function serializedByteLength(value: unknown): number {
-    try {
-        return new TextEncoder().encode(JSON.stringify(value)).byteLength;
-    } catch {
-        throw new TypeError('模型用量导入文件无法序列化');
-    }
-}
-
-/** 导入先完整白名单化所有事件；任一非法项都会在事务开始前拒绝整份文件。 */
-export function parseModelUsageTransferDocument(value: unknown): ModelUsageTransferDocument {
-    if (!isPlainRecord(value)) throw new TypeError('模型用量导入文件必须是对象');
-    assertOnlyKeys(value, TRANSFER_DOCUMENT_KEYS, '模型用量导入文件');
-    if (serializedByteLength(value) > MODEL_USAGE_TRANSFER_MAX_BYTES) {
-        throw new TypeError('模型用量导入文件超过 128 MiB 上限');
-    }
-    if (value.format !== MODEL_USAGE_TRANSFER_FORMAT) throw new TypeError('模型用量导入文件类型无效');
-    if (value.version !== MODEL_USAGE_TRANSFER_VERSION) throw new TypeError('模型用量导入文件版本不受支持');
-    const exportedAt = finiteNonNegative(value.exportedAt, 'exportedAt', MAX_TIMESTAMP);
-    if (!Array.isArray(value.events)) throw new TypeError('模型用量导入文件 events 必须是数组');
-    if (value.events.length > MODEL_USAGE_TRANSFER_MAX_EVENTS) {
-        throw new TypeError(`模型用量导入文件最多包含 ${MODEL_USAGE_TRANSFER_MAX_EVENTS} 条事件`);
-    }
-
-    const events = value.events.map((candidate, index) => {
-        if (!isPlainRecord(candidate)) throw new TypeError(`模型用量导入事件 ${index + 1} 必须是对象`);
-        assertOnlyKeys(candidate, TRANSFER_EVENT_KEYS, `模型用量导入事件 ${index + 1}`);
-        if (typeof candidate.id !== 'string' || !candidate.id.trim()) {
-            throw new TypeError(`模型用量导入事件 ${index + 1} 缺少稳定 id`);
-        }
-        if (candidate.schemaVersion !== MODEL_USAGE_SCHEMA_VERSION) {
-            throw new TypeError(`模型用量导入事件 ${index + 1} 版本不受支持`);
-        }
-        return toTransferEvent(normalizeStoredModelUsageEvent(candidate as unknown as ModelUsageEvent));
-    });
-    return {
-        format: MODEL_USAGE_TRANSFER_FORMAT,
-        version: MODEL_USAGE_TRANSFER_VERSION,
-        exportedAt,
-        events,
-    };
-}
-
-/** 每次写入后按请求开始时间和事件 id 保留最近记录，避免模型用量库无限增长。 */
-async function pruneStoredModelUsageEvents(
-    events: Table<StoredModelUsageEvent, string>,
-): Promise<void> {
-    const overflowCount = await events.count() - MODEL_USAGE_MAX_STORED_EVENTS;
-    if (overflowCount <= 0) return;
-    const expired = await events.orderBy('[startedAt+id]').limit(overflowCount).primaryKeys();
-    await events.bulkDelete(expired);
+export interface ModelUsageRepositoryOptions {
+    flushDelayMs?: number;
+    maxBufferedEvents?: number;
+    maxStoredEvents?: number;
+    hourlyRetentionHours?: number;
+    dailyRetentionDays?: number;
+    retentionPruneIntervalMs?: number;
+    now?: () => number;
+    setTimer?: (callback: () => void, delayMs: number) => unknown;
+    clearTimer?: (handle: unknown) => void;
+    warn?: (message: string, error: unknown) => void;
 }
 
 interface PendingModelUsageWrite {
@@ -358,16 +171,265 @@ interface PendingModelUsageWrite {
     readonly reject: (error: unknown) => void;
 }
 
+function normalizeRequestFilter(filter: ModelUsageRequestFilter): ModelUsageRequestFilter {
+    const normalized = normalizeModelUsageFilter(filter);
+    return {
+        ...normalized,
+        ...(filter.purpose !== undefined
+            ? {purpose: assertMember(filter.purpose, MODEL_USAGE_PURPOSES, '模型用量请求筛选 purpose')}
+            : {}),
+        ...(filter.outcome !== undefined
+            ? {outcome: assertMember(filter.outcome, MODEL_USAGE_OUTCOMES, '模型用量请求筛选 outcome')}
+            : {}),
+        ...(filter.cacheStatus !== undefined
+            ? {cacheStatus: assertMember(filter.cacheStatus, MODEL_USAGE_CACHE_STATUSES, '模型用量请求筛选 cacheStatus')}
+            : {}),
+    };
+}
+
+function normalizeRequestCursor(value: ModelUsageRequestQuery['cursor']): ModelUsageRequestCursor | undefined {
+    if (value === undefined) return undefined;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new TypeError('模型用量请求游标必须是对象');
+    }
+    if (typeof value.id !== 'string') throw new TypeError('模型用量请求游标 id 必须是字符串');
+    return {
+        startedAt: assertFiniteNonNegative(value.startedAt, '模型用量请求游标 startedAt', STATS_MAX_TIMESTAMP),
+        id: normalizeStrictEventId(value.id, 'usage', '模型用量请求游标 id'),
+    };
+}
+
+function matchesCompactEventFilter(
+    record: CompactModelUsageEvent,
+    filter: ModelUsageRequestFilter,
+    purposeIndex: number,
+    outcomeIndex: number,
+): boolean {
+    const cacheMatches = !filter.cacheStatus
+        || (filter.cacheStatus === 'hit' && typeof record.cr === 'number' && record.cr > 0)
+        || (filter.cacheStatus === 'miss' && record.cr === 0)
+        || (filter.cacheStatus === 'unreported' && record.cr === undefined);
+    return cacheMatches
+        && (!filter.serviceId || record.s === filter.serviceId)
+        && (!filter.model || record.m === filter.model)
+        && (purposeIndex < 0 || record.p === purposeIndex)
+        && (outcomeIndex < 0 || record.o === outcomeIndex);
+}
+
+function isBeforeCursor(record: CompactModelUsageEvent, cursor?: ModelUsageRequestCursor): boolean {
+    return !cursor
+        || record.t < cursor.startedAt
+        || (record.t === cursor.startedAt && record.id < cursor.id);
+}
+
+function mergeDimensionKeys(
+    dailyKeys: readonly unknown[],
+    hourlyKeys: readonly unknown[],
+): Array<{serviceId: string; model: string}> {
+    const seen = new Set<string>();
+    const pairs: Array<{serviceId: string; model: string}> = [];
+    for (const [serviceId, model] of [...dailyKeys, ...hourlyKeys] as Array<[string, string]>) {
+        const id = `${serviceId}\u0000${model}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        pairs.push({serviceId, model});
+    }
+    return pairs;
+}
+
+function preFoldRollupDeltas(insertedEvents: readonly StoredModelUsageEvent[]): {
+    hourlyDeltas: Array<{key: HourlyKey; tuple: PackedModelUsageTuple}>;
+    dailyDeltas: Array<{key: DailyKey; tuple: PackedModelUsageTuple}>;
+} {
+    const hourlyMap = new Map<string, {key: HourlyKey; tuple: PackedModelUsageTuple}>();
+    const dailyMap = new Map<string, {key: DailyKey; tuple: PackedModelUsageTuple}>();
+    for (const event of insertedEvents) {
+        const h = localHourMinuteKey(event.startedAt);
+        const hk = `${h}\u0000${event.serviceId}\u0000${event.model}`;
+        let hEntry = hourlyMap.get(hk);
+        if (!hEntry) {
+            hEntry = {key: [h, event.serviceId, event.model], tuple: createEmptyUsageTuple()};
+            hourlyMap.set(hk, hEntry);
+        }
+        foldModelUsageEventIntoTuple(hEntry.tuple, event);
+
+        const d = localDayKey(event.startedAt);
+        const dk = `${d}\u0000${event.serviceId}\u0000${event.model}`;
+        let dEntry = dailyMap.get(dk);
+        if (!dEntry) {
+            dEntry = {key: [d, event.serviceId, event.model], tuple: createEmptyUsageTuple()};
+            dailyMap.set(dk, dEntry);
+        }
+        foldModelUsageEventIntoTuple(dEntry.tuple, event);
+    }
+    return {
+        hourlyDeltas: [...hourlyMap.values()],
+        dailyDeltas: [...dailyMap.values()],
+    };
+}
+
 export class ModelUsageRepository {
     private usageGeneration = 0;
     private activeWrite: Promise<void> | null = null;
     private queuedWrites: PendingModelUsageWrite[] = [];
+    private bufferedEvents: StoredModelUsageEvent[] = [];
+    private flushTimer: unknown = null;
+    private estimatedEvents: number | null = null;
+    private lastRetentionPruneAt = -Infinity;
+    private readonly flushDelayMs: number;
+    private readonly maxBufferedEvents: number;
+    private readonly maxStoredEvents: number;
+    private readonly hourlyRetentionHours: number;
+    private readonly dailyRetentionDays: number;
+    private readonly retentionPruneIntervalMs: number;
+    private readonly now: () => number;
+    private readonly setTimer: (callback: () => void, delayMs: number) => unknown;
+    private readonly clearTimer: (handle: unknown) => void;
+    private readonly warn: (message: string, error: unknown) => void;
 
-    constructor(readonly database: FluentReadModelUsageDatabase = new FluentReadModelUsageDatabase()) {}
+    constructor(
+        readonly database: FluentReadModelUsageDatabase = new FluentReadModelUsageDatabase(),
+        options: ModelUsageRepositoryOptions = {},
+    ) {
+        this.flushDelayMs = options.flushDelayMs ?? DEFAULT_FLUSH_DELAY_MS;
+        this.maxBufferedEvents = options.maxBufferedEvents ?? DEFAULT_MAX_BUFFERED_EVENTS;
+        this.maxStoredEvents = options.maxStoredEvents ?? MODEL_USAGE_MAX_STORED_EVENTS;
+        this.hourlyRetentionHours = options.hourlyRetentionHours ?? MODEL_USAGE_HOURLY_RETENTION_HOURS;
+        this.dailyRetentionDays = options.dailyRetentionDays ?? MODEL_USAGE_DAILY_RETENTION_DAYS;
+        this.retentionPruneIntervalMs = options.retentionPruneIntervalMs ?? DEFAULT_RETENTION_PRUNE_INTERVAL_MS;
+        this.now = options.now ?? (() => Date.now());
+        this.setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
+        this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+        this.warn = options.warn ?? ((message, error) => console.warn(message, error));
+    }
 
-    /** Provider 在发起真实请求前同步捕获；reset 会立即推进代次，使旧请求后续写入失效。 */
+    /** Provider 在发起真实请求前同步捕获；clear 会立即推进代次，使旧请求后续写入失效。 */
     captureGeneration(): number {
         return this.usageGeneration;
+    }
+
+    /** 翻译热路径使用的非阻塞去抖写入：把并发 AI 请求合并为单次 IndexedDB 事务，不阻塞翻译响应。 */
+    recordBuffered(
+        events: readonly ModelUsageEvent[],
+        expectedGeneration = this.usageGeneration,
+    ): void {
+        if (events.length === 0 || expectedGeneration !== this.usageGeneration) return;
+        for (const event of events) {
+            try {
+                this.bufferedEvents.push(normalizeStoredModelUsageEvent(event));
+            } catch (error) {
+                this.warn('[FluentRead] model usage event rejected:', error);
+            }
+        }
+        if (this.bufferedEvents.length === 0) return;
+        if (this.bufferedEvents.length >= this.maxBufferedEvents) {
+            void this.flush();
+            return;
+        }
+        if (this.flushTimer === null) {
+            this.flushTimer = this.setTimer(() => {
+                this.flushTimer = null;
+                void this.flush();
+            }, this.flushDelayMs);
+        }
+    }
+
+    /** 把所有待落盘的缓冲事件和在途写队列刷入 IndexedDB，供读取、导出或测试同步一致性。 */
+    async flush(): Promise<void> {
+        if (this.flushTimer !== null) {
+            this.clearTimer(this.flushTimer);
+            this.flushTimer = null;
+        }
+        const pendingBuffer = this.bufferedEvents.splice(0);
+        if (pendingBuffer.length > 0) {
+            await this.enqueueNormalizedCandidates(pendingBuffer, this.usageGeneration).catch((error) => {
+                this.warn('[FluentRead] model usage flush failed:', error);
+                return 0;
+            });
+        }
+        while (this.activeWrite) {
+            await this.activeWrite;
+        }
+    }
+
+    private async applyRollupsAndMaintenance(insertedEvents: readonly StoredModelUsageEvent[]): Promise<void> {
+        const {events, hourly, daily} = this.database;
+        if (insertedEvents.length > 0) {
+            const {hourlyDeltas, dailyDeltas} = preFoldRollupDeltas(insertedEvents);
+            const existingHourly = await hourly.bulkGet(hourlyDeltas.map((delta) => delta.key));
+            await hourly.bulkPut(hourlyDeltas.map((delta, index) => {
+                const merged = cloneUsageTuple(existingHourly[index]?.v);
+                mergeModelUsageTuples(merged, delta.tuple);
+                return {h: delta.key[0], s: delta.key[1], m: delta.key[2], v: merged};
+            }));
+
+            const existingDaily = await daily.bulkGet(dailyDeltas.map((delta) => delta.key));
+            await daily.bulkPut(dailyDeltas.map((delta, index) => {
+                const merged = cloneUsageTuple(existingDaily[index]?.v);
+                mergeModelUsageTuples(merged, delta.tuple);
+                return {d: delta.key[0], s: delta.key[1], m: delta.key[2], v: merged};
+            }));
+        }
+
+        // 仅在估算超过保留上限时裁剪 events 明细表；hourly/daily 汇总完全不受影响。
+        const currentCount = this.estimatedEvents === null
+            ? await events.count()
+            : this.estimatedEvents + insertedEvents.length;
+        if (currentCount > this.maxStoredEvents) {
+            const exactCount = await events.count();
+            const overflow = exactCount - this.maxStoredEvents;
+            if (overflow > 0) {
+                const expired = await events.orderBy('[t+id]').limit(overflow).primaryKeys();
+                await events.bulkDelete(expired);
+                this.estimatedEvents = exactCount - expired.length;
+            } else {
+                this.estimatedEvents = exactCount;
+            }
+        } else {
+            this.estimatedEvents = currentCount;
+        }
+
+        const now = this.now();
+        if (now - this.lastRetentionPruneAt >= this.retentionPruneIntervalMs) {
+            await this.deleteExpiredRollups(now);
+            this.lastRetentionPruneAt = now;
+        }
+    }
+
+    private async deleteExpiredRollups(now: number): Promise<void> {
+        const hourlyCutoff = getHourlyRetentionCutoffKey(now, this.hourlyRetentionHours);
+        const dailyCutoff = getDailyRetentionCutoffKey(now, this.dailyRetentionDays);
+        await Promise.all([
+            this.database.hourly.where('h').below(hourlyCutoff).delete(),
+            this.database.daily.where('d').below(dailyCutoff).delete(),
+        ]);
+    }
+
+    private commitSingleCandidates(
+        candidates: readonly StoredModelUsageEvent[],
+        expectedGeneration: number,
+    ): Promise<number> {
+        const {events, hourly, daily} = this.database;
+        return this.database.transaction('rw', events, hourly, daily, async () => {
+            const existing = await events.bulkGet(candidates.map((event) => event.id));
+            if (expectedGeneration !== this.usageGeneration) return 0;
+            const pendingStored: StoredModelUsageEvent[] = [];
+            candidates.forEach((event, index) => {
+                const storedCompact = existing[index];
+                if (!storedCompact) {
+                    pendingStored.push(event);
+                    return;
+                }
+                if (!isSameStoredModelUsageEvent(unpackModelUsageEvent(storedCompact), event)) {
+                    throw new Error(`模型用量事件 id 冲突: ${event.id}`);
+                }
+            });
+            if (pendingStored.length > 0) {
+                await events.bulkAdd(pendingStored.map(packModelUsageEvent));
+            }
+            await this.applyRollupsAndMaintenance(pendingStored);
+            return pendingStored.length;
+        });
     }
 
     private async commitWriteBatch(batch: readonly PendingModelUsageWrite[]): Promise<void> {
@@ -379,25 +441,25 @@ export class ModelUsageRepository {
             return true;
         });
         if (active.length === 0) return;
-        // 单批次直通：零额外聚合开销，保持单批冲突检测与原有事务回滚语义。
+
         if (active.length === 1) {
             const only = active[0]!;
             try {
-                const inserted = await this.commitSingleCandidates(only.candidates, only.expectedGeneration);
-                only.resolve(inserted);
+                only.resolve(await this.commitSingleCandidates(only.candidates, only.expectedGeneration));
             } catch (error) {
                 only.reject(error);
             }
             return;
         }
-        // 并发到达的多个批次合并进同一 IndexedDB rw 事务，将 N 次串行提交与 count/prune 折叠为 1 次。
+
+        // 并发批次合并进单次 IndexedDB rw 事务，跨批 id 冲突项单独隔离回退。
         const mergedById = new Map<string, StoredModelUsageEvent>();
         const safeItems: PendingModelUsageWrite[] = [];
         const conflictingItems: PendingModelUsageWrite[] = [];
         for (const item of active) {
             const hasCrossConflict = item.candidates.some((event) => {
                 const existing = mergedById.get(event.id);
-                return existing !== undefined && !sameEvent(existing, event);
+                return existing !== undefined && !isSameStoredModelUsageEvent(existing, event);
             });
             if (hasCrossConflict) {
                 conflictingItems.push(item);
@@ -406,15 +468,18 @@ export class ModelUsageRepository {
             for (const event of item.candidates) mergedById.set(event.id, event);
             safeItems.push(item);
         }
+
+        const {events, hourly, daily} = this.database;
         try {
-            const perItemInserted = await this.database.transaction('rw', this.database.events, async () => {
+            const perItemInserted = await this.database.transaction('rw', events, hourly, daily, async () => {
                 const allIds = [...mergedById.keys()];
-                const existingRecords = await this.database.events.bulkGet(allIds);
+                const existingRecords = await events.bulkGet(allIds);
                 const storedById = new Map<string, StoredModelUsageEvent>();
                 allIds.forEach((id, index) => {
                     const stored = existingRecords[index];
-                    if (stored) storedById.set(id, stored);
+                    if (stored) storedById.set(id, unpackModelUsageEvent(stored));
                 });
+
                 const counts: number[] = [];
                 const pendingAll: StoredModelUsageEvent[] = [];
                 const insertedIds = new Set<string>();
@@ -427,7 +492,9 @@ export class ModelUsageRepository {
                     for (const event of item.candidates) {
                         const stored = storedById.get(event.id);
                         if (stored) {
-                            if (!sameEvent(stored, event)) throw new Error(`模型用量事件 id 冲突: ${event.id}`);
+                            if (!isSameStoredModelUsageEvent(stored, event)) {
+                                throw new Error(`模型用量事件 id 冲突: ${event.id}`);
+                            }
                             continue;
                         }
                         if (!insertedIds.has(event.id)) {
@@ -438,13 +505,12 @@ export class ModelUsageRepository {
                     }
                     counts.push(inserted);
                 }
-                if (pendingAll.length > 0) await this.database.events.bulkAdd(pendingAll);
-                await pruneStoredModelUsageEvents(this.database.events);
+                if (pendingAll.length > 0) await events.bulkAdd(pendingAll.map(packModelUsageEvent));
+                await this.applyRollupsAndMaintenance(pendingAll);
                 return counts;
             });
             safeItems.forEach((item, index) => item.resolve(perItemInserted[index]!));
         } catch {
-            // 合批中若某条与库内冲突，回退逐项提交，避免单条冲突影响同批健康事件。
             for (const item of safeItems) {
                 try {
                     item.resolve(await this.commitSingleCandidates(item.candidates, item.expectedGeneration));
@@ -453,6 +519,7 @@ export class ModelUsageRepository {
                 }
             }
         }
+
         for (const item of conflictingItems) {
             try {
                 item.resolve(await this.commitSingleCandidates(item.candidates, item.expectedGeneration));
@@ -460,29 +527,6 @@ export class ModelUsageRepository {
                 item.reject(error);
             }
         }
-    }
-
-    private commitSingleCandidates(
-        candidates: readonly StoredModelUsageEvent[],
-        expectedGeneration: number,
-    ): Promise<number> {
-        return this.database.transaction('rw', this.database.events, async () => {
-            const existing = await this.database.events.bulkGet(candidates.map((event) => event.id));
-            // clear 可在 bulkGet 等待期间同步推进 generation；此时不得再补写旧请求。
-            if (expectedGeneration !== this.usageGeneration) return 0;
-            const pending: StoredModelUsageEvent[] = [];
-            candidates.forEach((event, index) => {
-                const stored = existing[index];
-                if (!stored) {
-                    pending.push(event);
-                    return;
-                }
-                if (!sameEvent(stored, event)) throw new Error(`模型用量事件 id 冲突: ${event.id}`);
-            });
-            if (pending.length > 0) await this.database.events.bulkAdd(pending);
-            await pruneStoredModelUsageEvents(this.database.events);
-            return pending.length;
-        });
     }
 
     private drainWriteQueue(): void {
@@ -494,19 +538,16 @@ export class ModelUsageRepository {
         });
     }
 
-    /** 整批先完成白名单重建，再在一个事务中补写缺失事件；相同 id 的重试保持幂等，高并发写入自动合并事务。 */
-    async recordMany(
-        events: readonly ModelUsageEvent[],
-        expectedGeneration = this.usageGeneration,
+    private enqueueNormalizedCandidates(
+        normalized: readonly StoredModelUsageEvent[],
+        expectedGeneration: number,
     ): Promise<number> {
-        if (events.length === 0) return 0;
-        const normalized = events.map(normalizeStoredModelUsageEvent);
-        if (expectedGeneration !== this.usageGeneration) return 0;
+        if (expectedGeneration !== this.usageGeneration) return Promise.resolve(0);
         const unique = new Map<string, StoredModelUsageEvent>();
         for (const event of normalized) {
             const previous = unique.get(event.id);
-            if (previous && !sameEvent(previous, event)) {
-                throw new Error(`模型用量事件 id 冲突: ${event.id}`);
+            if (previous && !isSameStoredModelUsageEvent(previous, event)) {
+                return Promise.reject(new Error(`模型用量事件 id 冲突: ${event.id}`));
             }
             unique.set(event.id, event);
         }
@@ -517,76 +558,132 @@ export class ModelUsageRepository {
         });
     }
 
-    async getDashboard(filter: Filter = {range: '30d'}, now = Date.now()): Promise<DashboardSnapshot> {
-        const normalizedFilter = normalizeModelUsageFilter(filter);
-        const recentStart = getModelUsageRangeStart('30d', now);
-        const [events, first, dimensionKeys] = await this.database.transaction(
-            'r',
-            this.database.events,
-            async () => Promise.all([
-                this.database.events.where('startedAt').between(recentStart, now, true, true).toArray(),
-                this.database.events.orderBy('startedAt').first(),
-                this.database.events.orderBy('[serviceId+model]').uniqueKeys(),
-            ]),
-        );
-        const modelsByService = new Map<string, Set<string>>();
-        for (const key of dimensionKeys) {
-            if (!Array.isArray(key) || typeof key[0] !== 'string' || typeof key[1] !== 'string') continue;
-            const models = modelsByService.get(key[0]) ?? new Set<string>();
-            models.add(key[1]);
-            modelsByService.set(key[0], models);
-        }
-        const dimensions = [...modelsByService]
-            .map(([serviceId, models]) => ({serviceId, models: [...models].sort((a, b) => a.localeCompare(b))}))
-            .sort((a, b) => a.serviceId.localeCompare(b.serviceId));
+    /** 整批完成白名单校验并在合并事务中幂等写入事件与两层汇总；相同 id 重试绝不重复计数。 */
+    async recordMany(
+        events: readonly ModelUsageEvent[],
+        expectedGeneration = this.usageGeneration,
+    ): Promise<number> {
+        if (events.length === 0) return 0;
+        const normalized = events.map(normalizeStoredModelUsageEvent);
+        return this.enqueueNormalizedCandidates(normalized, expectedGeneration);
+    }
 
-        return buildModelUsageDashboard(events, normalizedFilter, {
+    /** 显式维护清理入口：按指定时钟强制裁剪过期汇总与超额明细。 */
+    async prune(now = this.now()): Promise<void> {
+        await this.flush();
+        const {events, hourly, daily} = this.database;
+        await this.database.transaction('rw', events, hourly, daily, async () => {
+            await this.deleteExpiredRollups(now);
+            const exactCount = await events.count();
+            const overflow = exactCount - this.maxStoredEvents;
+            if (overflow > 0) {
+                const expired = await events.orderBy('[t+id]').limit(overflow).primaryKeys();
+                await events.bulkDelete(expired);
+                this.estimatedEvents = exactCount - expired.length;
+            } else {
+                this.estimatedEvents = exactCount;
+            }
+            this.lastRetentionPruneAt = now;
+        });
+    }
+
+    /** 仅读取当前筛选范围对应的单层汇总表（today 读 hourly，7d/30d 读 daily），不再扫描明细事件。 */
+    async getDashboard(filter: Partial<ModelUsageFilter> = {range: '7d'}, now = this.now()): Promise<ModelUsageSnapshot> {
+        await this.flush();
+        const normalizedFilter = normalizeModelUsageFilter(filter);
+        const {events, hourly, daily} = this.database;
+
+        const [rollups, earliestDaily, earliestHourly, dailyDimKeys, hourlyDimKeys, logTotalCount] =
+            await this.database.transaction('r', events, hourly, daily, async () => {
+                const rollupsPromise: Promise<AnyPackedModelUsageRollup[]> = normalizedFilter.range === 'today'
+                    ? hourly.where('h').between(
+                        localHourMinuteKey(getStatsRangeStart('today', now)),
+                        localHourMinuteKey(now),
+                        true,
+                        true,
+                    ).toArray()
+                    : daily.where('d').between(
+                        getStatsRangeStartDayKey(normalizedFilter.range, now),
+                        localDayKey(now),
+                        true,
+                        true,
+                    ).toArray();
+                return Promise.all([
+                    rollupsPromise,
+                    daily.orderBy('d').first(),
+                    hourly.orderBy('h').first(),
+                    daily.orderBy('[s+m]').uniqueKeys(),
+                    hourly.orderBy('[s+m]').uniqueKeys(),
+                    events.count(),
+                ]);
+            });
+
+        const earliestTimestamp = earliestDaily
+            ? dayKeyToLocalStart(earliestDaily.d)
+            : (earliestHourly ? hourMinuteKeyToTimestamp(earliestHourly.h) : null);
+        const dimensions = collectModelUsageDimensions(mergeDimensionKeys(dailyDimKeys, hourlyDimKeys));
+
+        return buildModelUsageSnapshot({
+            rollups,
+            filter: normalizedFilter,
             now,
-            recordingStartedAt: first?.startedAt ?? null,
+            earliestTimestamp,
+            logTotalCount,
             dimensions,
         });
     }
 
-    /** 逐请求列表使用 startedAt+id 复合索引倒序读取，limit 始终有上限且不会塞进聚合快照。 */
+    /** 单次倒序扫描 [t+id] 紧凑索引完成总数统计与分页切片，消除旧版双重游标遍历。 */
     async getRequestLog(
-        query: ModelUsageRequestQuery = {filter: {range: '30d'}},
-        now = Date.now(),
+        query: ModelUsageRequestQuery = {filter: {range: '7d'}},
+        now = this.now(),
     ): Promise<ModelUsageRequestPage> {
+        await this.flush();
         const filter = normalizeRequestFilter(query.filter);
         const cursor = normalizeRequestCursor(query.cursor);
-        const limit = normalizeRequestLimit(query.limit);
-        const requestedOffset = query.offset === undefined ? 0 : query.offset;
-        if (!Number.isInteger(requestedOffset) || requestedOffset < 0 || requestedOffset >= MODEL_USAGE_MAX_STORED_EVENTS) {
-            throw new TypeError(`模型用量请求 offset 必须是 0-${MODEL_USAGE_MAX_STORED_EVENTS - 1} 的整数`);
-        }
-        if (query.offset !== undefined && cursor) throw new TypeError('模型用量请求 offset 与 cursor 不能同时使用');
-        if (query.asOf !== undefined) now = Math.min(now, finiteNonNegative(query.asOf, 'asOf', MAX_TIMESTAMP));
-        const rangeStart = getModelUsageRangeStart(filter.range, now);
-        const baseCollection = () => this.database.events
-            .where('[startedAt+id]')
-            .between([rangeStart, ''], [now, '\uffff'], true, true)
-            .reverse()
-            .filter((event) => matchesRequestFilter(event, filter));
-
-        const {pageCandidates, totalCount, offset} = await this.database.transaction(
-            'r',
-            this.database.events,
-            async () => {
-                const totalCount = await baseCollection().count();
-                const offset = Math.min(requestedOffset, Math.max(0, Math.ceil(totalCount / limit) - 1) * limit);
-                const pageCandidates = await baseCollection()
-                    .filter((event) => isBeforeCursor(event, cursor))
-                    .offset(offset)
-                    .limit(limit + 1)
-                    .toArray();
-                return {pageCandidates, totalCount, offset};
-            },
+        const limit = boundedInteger(
+            query.limit,
+            MODEL_USAGE_REQUEST_PAGE_SIZE,
+            1,
+            MODEL_USAGE_REQUEST_MAX_PAGE_SIZE,
+            '模型用量请求分页 limit',
         );
+        const requestedOffset = boundedInteger(
+            query.offset,
+            0,
+            0,
+            this.maxStoredEvents - 1,
+            '模型用量请求 offset',
+        );
+        if (query.offset !== undefined && cursor) {
+            throw new TypeError('模型用量请求 offset 与 cursor 不能同时使用');
+        }
+        const effectiveNow = query.asOf !== undefined
+            ? Math.min(now, assertFiniteNonNegative(query.asOf, '模型用量请求 asOf', STATS_MAX_TIMESTAMP))
+            : now;
+        const rangeStart = getStatsRangeStart(filter.range, effectiveNow);
+        const purposeIndex = filter.purpose ? MODEL_USAGE_PURPOSES.indexOf(filter.purpose) : -1;
+        const outcomeIndex = filter.outcome ? MODEL_USAGE_OUTCOMES.indexOf(filter.outcome) : -1;
+
+        const rangeRecords = await this.database.events
+            .where('[t+id]')
+            .between([rangeStart, ''], [effectiveNow, '\uffff'], true, true)
+            .reverse()
+            .toArray();
+
+        const matchedAll = rangeRecords.filter((record) => matchesCompactEventFilter(record, filter, purposeIndex, outcomeIndex));
+        const totalCount = matchedAll.length;
+        const offset = Math.min(requestedOffset, Math.max(0, Math.ceil(totalCount / limit) - 1) * limit);
+        const cursorFiltered = cursor
+            ? matchedAll.filter((record) => isBeforeCursor(record, cursor))
+            : matchedAll;
+        const pageCandidates = cursorFiltered.slice(offset, offset + limit + 1);
         const hasMore = pageCandidates.length > limit;
-        const items = pageCandidates.slice(0, limit);
+        const items = pageCandidates.slice(0, limit).map(unpackModelUsageEvent);
         const last = hasMore ? items.at(-1) : undefined;
+
         return {
-            generatedAt: now,
+            updatedAt: effectiveNow,
             filter,
             items,
             totalCount,
@@ -595,24 +692,23 @@ export class ModelUsageRepository {
         };
     }
 
-    async exportData(exportedAt = Date.now()): Promise<ModelUsageTransferDocument> {
-        const events = await this.database.events.orderBy('[startedAt+id]').toArray();
-        if (events.length > MODEL_USAGE_TRANSFER_MAX_EVENTS) {
-            throw new Error(`模型用量单次最多导出 ${MODEL_USAGE_TRANSFER_MAX_EVENTS} 条事件`);
-        }
+    /** 导出 100% 兼容既有完整备份的 v1 模型用量传输文档。 */
+    async exportData(exportedAt = this.now()): Promise<ModelUsageTransferDocument> {
+        await this.flush();
+        const compactEvents = await this.database.events.orderBy('[t+id]').toArray();
         const document: ModelUsageTransferDocument = {
             format: MODEL_USAGE_TRANSFER_FORMAT,
             version: MODEL_USAGE_TRANSFER_VERSION,
-            exportedAt: finiteNonNegative(exportedAt, 'exportedAt', MAX_TIMESTAMP),
-            events: events.map(toTransferEvent),
+            exportedAt: assertFiniteNonNegative(exportedAt, '模型用量导出 exportedAt', STATS_MAX_TIMESTAMP),
+            events: compactEvents.map((record) => toModelUsageTransferEvent(unpackModelUsageEvent(record))),
         };
-        if (serializedByteLength(document) > MODEL_USAGE_TRANSFER_MAX_BYTES) {
+        if (serializedUtf8ByteLength(document) > MODEL_USAGE_TRANSFER_MAX_BYTES) {
             throw new Error('模型用量导出文件超过 128 MiB 上限');
         }
         return document;
     }
 
-    /** 导入只合并白名单事件：相同 id 同内容幂等跳过，相同 id 异内容会让整批事务回滚。 */
+    /** 导入 v1 备份文档：校验白名单后幂等写入 events，并把新增事件自动折叠进两层汇总。 */
     async importData(value: unknown): Promise<ModelUsageImportResult> {
         const document = parseModelUsageTransferDocument(value);
         const importedCount = await this.recordMany(document.events, this.usageGeneration);
@@ -623,11 +719,22 @@ export class ModelUsageRepository {
         };
     }
 
-    /** 重置只清空模型用量事件表，不删除翻译缓存、配置、词书或其他 IndexedDB。 */
+    /** 重置清空明细事件及小时/日两层汇总，不影响翻译缓存、翻译统计、配置或词书。 */
     async clear(): Promise<void> {
-        // 必须在第一个 await 前推进代次，确保清除进行中完成的旧 provider 立即失效。
         this.usageGeneration += 1;
-        await this.database.events.clear();
+        this.bufferedEvents = [];
+        this.estimatedEvents = 0;
+        if (this.flushTimer !== null) {
+            this.clearTimer(this.flushTimer);
+            this.flushTimer = null;
+        }
+        while (this.activeWrite) {
+            await this.activeWrite;
+        }
+        const {events, hourly, daily} = this.database;
+        await this.database.transaction('rw', events, hourly, daily, async () => {
+            await Promise.all([events.clear(), hourly.clear(), daily.clear()]);
+        });
     }
 }
 

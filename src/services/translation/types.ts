@@ -13,7 +13,7 @@ import type {ModelThinkingMapping, ModelThinkingPreference} from '@/src/core/con
 import type {SmartRoutingPreferences} from '@/src/core/config/smartRouting';
 import type {GlossaryLibrary} from '@/src/core/glossary';
 import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
-import type {TranslationRequestStatsEvent} from '@/src/services/translation-stats/types';
+import type {TranslationRequestStatsEvent} from '@/src/core/stats/translationStatsTypes';
 import type {TranslationRequestScheduler, TranslationRequestIdentity, TranslationRequestLease} from './requestScheduler';
 
 /** 内部 symbol 无法由 content runtime 消息伪造，也不会进入网络 JSON。 */

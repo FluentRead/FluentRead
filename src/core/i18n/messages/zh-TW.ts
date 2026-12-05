@@ -34,7 +34,7 @@ import {sectionTranslationRulesLegacyText} from './sectionTranslationRulesLegacy
 import {createLegacyCorrectionText} from './legacy-corrections';
 import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsTraditionalChineseMessages} from './localTts';
-import {translationStatsTraditionalChineseMessages} from './translationStats';
+import {localInsightsMessages} from './localInsights';
 import {localTranslationTraditionalChineseMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
@@ -479,7 +479,7 @@ export const zhTWMessages = {
     "options.userscriptUnavailableTitle": "使用者腳本暫不支援此功能",
     "options.userscriptUnavailableDescription": "此功能需要瀏覽器擴充功能的運行環境。請安裝流暢閱讀瀏覽器擴充功能後使用。",
     ...localTtsTraditionalChineseMessages,
-    ...translationStatsTraditionalChineseMessages,
+    ...localInsightsMessages['zh-TW'],
     "settings.services.library.freeReady": "無需 API Key，自動選擇可用的免費服務",
     "settings.services.library.keepOne": "至少保留一個服務",
     "settings.services.library.defaultReplacement": "預設網頁翻譯將改用 {service}。",

@@ -3,6 +3,7 @@
 // 翻译统计生产产物专项：临时 Edge profile + macOS 防抢焦点后台窗口 + 本地 DeepLX/OpenAI 兼容夹具。
 // 翻译请求走真实 runtime 消息、broker、IndexedDB 仓库与设置页面板，不访问外部翻译服务。
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -154,11 +155,11 @@ async function translate(page, requests) {
 }
 
 async function refreshPanel(page, expectedRequests) {
-  await page.locator(`${panel} .stats-actions .stats-button`).first().click();
+  await page.locator(`${panel} .fr-stats-actions .fr-stats-btn`).nth(1).click();
   await page.waitForFunction(({selector, expectedRequests}) => {
     const root = document.querySelector(selector);
-    const value = root?.querySelector('.stats-summary .stats-card-value')?.textContent || '';
-    return root?.querySelector('.stats-summary')?.getAttribute('aria-busy') === 'false'
+    const value = root?.querySelector('.fr-stats-kpi-value')?.textContent || '';
+    return root?.querySelector('.fr-stats-kpi-grid')?.getAttribute('aria-busy') === 'false'
       && Number(value.replace(/[^0-9]/gu, '')) === expectedRequests;
   }, {selector: panel, expectedRequests}, {timeout});
 }
@@ -172,17 +173,26 @@ async function selectOption(page, label, optionText) {
   await dropdown.waitFor({state: 'hidden', timeout});
 }
 
+async function ensureLogExpanded(page) {
+  const trigger = page.locator(`${panel} .fr-stats-disclosure-trigger`);
+  if (await trigger.getAttribute('aria-expanded') !== 'true') {
+    await trigger.click();
+    await page.locator(`${panel} #stats-log-panel`).waitFor({state: 'visible', timeout});
+  }
+}
+
 async function logRows(page, expectedCount) {
+  await ensureLogExpanded(page);
   if (expectedCount !== undefined) {
     await page.waitForFunction(({selector, expectedCount}) => (
       document.querySelector(selector)?.getAttribute('aria-busy') === 'false'
-      && document.querySelectorAll(`${selector} .stats-log-table tbody tr`).length === expectedCount
-    ), {selector: `${panel} .stats-log`, expectedCount}, {timeout});
+      && document.querySelectorAll(`${selector} #stats-log-panel tbody tr`).length === expectedCount
+    ), {selector: `${panel} .fr-stats-disclosure`, expectedCount}, {timeout});
   }
-  return page.locator(`${panel} .stats-log-table tbody tr`).evaluateAll(rows => rows.map(row => ({
+  return page.locator(`${panel} #stats-log-panel tbody tr`).evaluateAll(rows => rows.map(row => ({
     text: row.textContent.replace(/\s+/gu, ' ').trim(),
-    source: row.querySelector('.stats-badge')?.className || '',
-    duration: row.querySelector('td:last-child strong')?.textContent?.trim() || '',
+    source: row.querySelector('.fr-stats-badge')?.textContent?.trim() || '',
+    duration: row.querySelector('td:last-child .fr-stats-cell-primary')?.textContent?.trim() || '',
   })));
 }
 
@@ -217,16 +227,11 @@ async function measureLayout(page, width, height) {
     const root = document.documentElement;
     const dashboard = document.querySelector(selector);
     const rect = dashboard.getBoundingClientRect();
-    const cards = [...dashboard.querySelectorAll('.stats-card')].map(card => {
+    const cards = [...dashboard.querySelectorAll('.fr-stats-card, .fr-stats-kpi')].map(card => {
       const bounds = card.getBoundingClientRect();
       return {className: card.className, left: bounds.left, right: bounds.right, overflow: card.scrollWidth > card.clientWidth + 1};
     });
-    const headings = [...dashboard.querySelectorAll('.stats-section-title')].map(element => {
-      const title = element.querySelector('strong').getBoundingClientRect();
-      const subtitle = element.querySelector('.stats-card-label').getBoundingClientRect();
-      return {title: element.textContent.trim(), right: subtitle.left >= title.right, overlap: subtitle.top < title.bottom && subtitle.bottom > title.top};
-    });
-    return {headings, width: innerWidth, documentOverflow: root.scrollWidth > root.clientWidth + 1, left: rect.left, right: rect.right, cards};
+    return {width: innerWidth, documentOverflow: root.scrollWidth > root.clientWidth + 1, left: rect.left, right: rect.right, cards};
   }, panel);
   assert.equal(metrics.documentOverflow, false, `${width}px 页面横向溢出`);
   assert.ok(metrics.left >= -1 && metrics.right <= width + 1, `${width}px 统计面板超出视口`);
@@ -234,19 +239,17 @@ async function measureLayout(page, width, height) {
     assert.equal(card.overflow, false, `${width}px ${card.className} 内部横向溢出`);
     assert.ok(card.left >= metrics.left - 1 && card.right <= metrics.right + 1, `${width}px ${card.className} 超出面板`);
   }
-  for (const heading of metrics.headings) {
-    assert.equal(heading.right && heading.overlap, true, `说明必须位于标题右侧: ${heading.title}`);
-  }
   return {width, height, cards: metrics.cards.length};
 }
 
-// 免费链会请求公共接口，浏览器专项不联网；线路汇总按仓库结构直接写入本次临时 profile。
+// 免费链会请求公共接口，浏览器专项不联网；线路汇总按 Dexie v3 紧缩结构直接写入本次临时 profile。
 async function seedRouteRollups(page, routes) {
     const stored = await readStoredStats(page);
-    const freeRequests = stored.requests.filter(item => item.serviceId === 'deeplx').map(item => ({...item,
-      id: `free-${item.id}`, serviceId: 'freeTranslation', routes: ['microsoft', 'google']}));
-    const freeRollups = stored.rollups.filter(item => item.serviceId === 'deeplx').map(item => ({...item, serviceId: 'freeTranslation'}));
-    await page.evaluate(async ({routes, freeRequests, freeRollups}) => {
+    const freeRequests = stored.requests.filter(item => item.s === 'deeplx').map(item => ({...item,
+      id: `free-${item.id}`, s: 'freeTranslation', r: ['microsoft', 'google']}));
+    const freeDaily = stored.daily.filter(item => item.s === 'deeplx').map(item => ({...item, s: 'freeTranslation'}));
+    const freeHourly = stored.hourly.filter(item => item.s === 'deeplx').map(item => ({...item, s: 'freeTranslation'}));
+    await page.evaluate(async ({routes, freeRequests, freeDaily, freeHourly}) => {
       const database = await new Promise((resolve, reject) => {
         const request = indexedDB.open('FluentReadTranslationStats');
         request.onsuccess = () => resolve(request.result);
@@ -254,35 +257,36 @@ async function seedRouteRollups(page, routes) {
       });
       try {
         await new Promise((resolve, reject) => {
-          const transaction = database.transaction(['routes', 'requests', 'rollups'], 'readwrite');
-          for (const item of routes) transaction.objectStore('routes').put(item);
+          const transaction = database.transaction(['routeHourly', 'routeDaily', 'requests', 'hourly', 'daily'], 'readwrite');
+          for (const item of routes.hourly) transaction.objectStore('routeHourly').put(item);
+          for (const item of routes.daily) transaction.objectStore('routeDaily').put(item);
           for (const item of freeRequests) transaction.objectStore('requests').put(item);
-          for (const item of freeRollups) transaction.objectStore('rollups').put(item);
+          for (const item of freeHourly) transaction.objectStore('hourly').put(item);
+          for (const item of freeDaily) transaction.objectStore('daily').put(item);
           transaction.oncomplete = () => resolve();
           transaction.onerror = () => reject(transaction.error);
           transaction.onabort = () => reject(transaction.error || new DOMException('IndexedDB statistics fixture transaction aborted', 'AbortError'));
         });
       } finally { database.close(); }
-    }, {routes, freeRequests, freeRollups});
+    }, {routes, freeRequests, freeDaily, freeHourly});
     return freeRequests.length;
 }
 
 function routeRollupFixtures() {
-    const bucketStart = new Date();
-    bucketStart.setMinutes(0, 0, 0);
-    const outcomes = (success, error) => ({success, error, timeout: 0, cancelled: 0});
-    const histogram = index => Array.from({length: 12}, (_, position) => (position === index ? 1 : 0));
-    return [
-      {bucketStart: bucketStart.getTime(), serviceId: 'freeTranslation', route: 'microsoft', schemaVersion: 1,
-        attemptCount: 6, outcomes: outcomes(5, 1), chars: 300, maxChars: 80,
-        latencyCount: 5, latencyDurationMs: 1_500, latencyMaxDurationMs: 600, durationHistogram: histogram(2)},
-      {bucketStart: bucketStart.getTime(), serviceId: 'freeTranslation', route: 'google', schemaVersion: 1,
-        attemptCount: 3, outcomes: outcomes(3, 0), chars: 90, maxChars: 40,
-        latencyCount: 3, latencyDurationMs: 2_400, latencyMaxDurationMs: 1_100, durationHistogram: histogram(4)},
-      {bucketStart: bucketStart.getTime(), serviceId: 'freeTranslation', route: 'deeplx', schemaVersion: 1,
-        attemptCount: 2, outcomes: outcomes(0, 2), chars: 40, maxChars: 20,
-        latencyCount: 0, latencyDurationMs: 0, latencyMaxDurationMs: 0, durationHistogram: histogram(-1)},
+    const now = new Date();
+    const d = now.getFullYear() * 10_000 + (now.getMonth() + 1) * 100 + now.getDate();
+    const hourDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), 0, 0, 0);
+    const h = Math.floor(hourDate.getTime() / 60_000);
+    const tuples = [
+      // [attemptCount, success, error, timeout, cancelled, chars, latencyCount, latencyDurationMs, latencyMaxDurationMs]
+      {r: 'microsoft', v: [6, 5, 1, 0, 0, 300, 5, 1_500, 600]},
+      {r: 'google', v: [3, 3, 0, 0, 0, 90, 3, 2_400, 1_100]},
+      {r: 'deeplx', v: [2, 0, 2, 0, 0, 40, 0, 0, 0]},
     ];
+    return {
+      hourly: tuples.map(({r, v}) => ({h, s: 'freeTranslation', r, v})),
+      daily: tuples.map(({r, v}) => ({d, s: 'freeTranslation', r, v})),
+    };
 }
 
 async function readStoredStats(page) {
@@ -298,7 +302,13 @@ async function readStoredStats(page) {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      return {requests: await readAll('requests'), rollups: await readAll('rollups'), routes: await readAll('routes')};
+      return {
+        requests: await readAll('requests'),
+        hourly: await readAll('hourly'),
+        daily: await readAll('daily'),
+        routeHourly: await readAll('routeHourly'),
+        routeDaily: await readAll('routeDaily'),
+      };
     } finally {
       database.close();
     }
@@ -328,8 +338,14 @@ async function main() {
     assert.equal(report.windowPlacement.mode, 'background-visible-no-focus');
     assert.equal(report.windowPlacement.browserFrontmost, false);
     const {context} = launched;
-    const worker = context.serviceWorkers().find(item => item.url().startsWith('chrome-extension://'))
-      || await context.waitForEvent('serviceworker', {timeout});
+    const expectedOrigin = manifest.key
+      ? `chrome-extension://${[...crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32)].map(char => String.fromCharCode(97 + parseInt(char, 16))).join('')}`
+      : null;
+    const isTargetWorker = item => expectedOrigin
+      ? item.url().startsWith(`${expectedOrigin}/`)
+      : item.url().startsWith('chrome-extension://');
+    const worker = context.serviceWorkers().find(isTargetWorker)
+      || await context.waitForEvent('serviceworker', {predicate: isTargetWorker, timeout});
     const extensionOrigin = `chrome-extension://${new URL(worker.url()).host}`;
     const page = await newPageWithoutForeground(context, timeout);
     page.on('pageerror', error => report.consoleErrors.push(`pageerror: ${error.message}`));
@@ -352,7 +368,7 @@ async function main() {
     }, `translation-stats-${Date.now()}`);
 
     await page.goto(`${extensionOrigin}/${optionsPath}#settings-translation-stats`, {waitUntil: 'domcontentloaded', timeout});
-    await page.locator(`${panel} .stats-state-empty`).waitFor({state: 'visible', timeout});
+    await page.locator(`${panel} .fr-stats-state`).waitFor({state: 'visible', timeout});
     assert.match(await page.locator('[data-section="settings-translation-stats"]').first().textContent(), /翻译统计/u);
     report.focusChecks.push(await assertBackground(context, 'empty panel'));
     await capture(page, report, 'translation-stats-empty');
@@ -380,31 +396,37 @@ async function main() {
     assert.equal(fixture.requests.filter(item => item.text === 'alpha fast').length, 1, '重复请求应命中缓存');
 
     await refreshPanel(page, 10);
-    const cards = await page.locator(`${panel} .stats-summary .stats-card`).allTextContents();
+    const cards = await page.locator(`${panel} .fr-stats-kpi`).allTextContents();
     assert.match(cards[0], /成功率 90%/u);
     assert.match(cards[3], /25%/u, '复用率 =（1 缓存段 + 1 部分缓存段 + 1 复用段）÷ 12 段');
-    const latency = durationMs(await page.locator(`${panel} .stats-summary .stats-card-value`).nth(2).textContent());
+    const latency = durationMs(await page.locator(`${panel} .fr-stats-kpi-value`).nth(2).textContent());
     assert.ok(latency >= 250 && latency < 2_000, `平均耗时应只含 7 次成功服务请求：${latency}`);
-    assert.match(cards[2], /最长 1[.,]\d+\s*秒/u, '最长耗时来自 1.3 秒的慢请求');
+    assert.match(cards[2], /最长耗时 1[.,]\d+\s*秒/u, '最长耗时来自 1.3 秒的慢请求');
     report.assertions.overview = {requests: 10, successRate: '90%', reuseRate: '25%', averageDurationMs: latency};
 
-    const services = page.locator(`${panel} .stats-service-table tbody tr`);
+    const services = page.locator(`${panel} .fr-stats-table--clickable tbody tr`);
     assert.equal(await services.count(), 2);
     assert.match(await services.nth(0).textContent(), /DeepLX/u, '默认按请求量降序');
-    await page.locator(`${panel} .stats-service-table thead .stats-sort`).nth(2).click();
+    await page.locator(`${panel} .fr-stats-table--clickable thead .fr-stats-sort`).nth(2).click();
     assert.match(await services.nth(0).textContent(), /Stats fixture.*stats-model/u, '平均耗时升序时 AI 夹具更快');
-    assert.equal(await page.locator(`${panel} .stats-service-table thead th`).nth(3).getAttribute('aria-sort'), 'ascending');
-    const failures = await page.locator(`${panel} .stats-failures`).textContent();
-    assert.match(failures, /频率或额度受限\s*1/u);
-    await page.locator(`${panel} .stats-trend`).scrollIntoViewIfNeeded();
+    assert.equal(await page.locator(`${panel} .fr-stats-table--clickable thead th`).nth(3).getAttribute('aria-sort'), 'ascending');
+    assert.equal(await page.locator(`${panel} .stats-failures-card`).count(), 0, '异常原因应收纳在失败角标旁的悬停提示中而非独立通栏卡片');
+    const failureHint = page.locator(`${panel} [data-testid="stats-failure-reasons-hint"]`);
+    await failureHint.waitFor({state: 'visible', timeout});
+    await failureHint.focus();
+    const failureTooltip = page.locator('.fr-stats-tooltip-popper:visible').last();
+    await failureTooltip.waitFor({state: 'visible', timeout});
+    assert.match(await failureTooltip.textContent(), /频率或额度受限.*1/u);
+    await failureHint.press('Escape');
+    await failureTooltip.waitFor({state: 'hidden', timeout}).catch(() => {});
     await capture(page, report, 'translation-stats-overview-1440');
     report.assertions.servicePerformanceSort = true;
 
     let rows = await logRows(page, 10);
-    assert.equal(rows.filter(row => row.source.includes('is-cache')).length, 1);
-    assert.equal(rows.filter(row => row.source.includes('is-partial')).length, 1);
-    assert.equal(rows.filter(row => row.source.includes('is-shared')).length, 1);
-    await page.locator(`${panel} .stats-log .stats-toggle button`).nth(1).click();
+    assert.equal(rows.filter(row => row.source === '缓存命中').length, 1);
+    assert.equal(rows.filter(row => row.source === '部分缓存').length, 1);
+    assert.equal(rows.filter(row => row.source === '复用请求').length, 1);
+    await page.locator(`${panel} #stats-log-panel .fr-stats-toggle button`).nth(1).click();
     rows = await pollRows(page, items => items.length === 10 && durationMs(items[0].duration) >= 1_250, '最慢排序首行应为 1.3 秒慢请求');
     assert.match(rows[0].text, /DeepLX/u);
     assert.ok(rows.every((row, index) => index === 0 || durationMs(row.duration) <= durationMs(rows[index - 1].duration) + 1), '记录应按耗时降序');
@@ -414,8 +436,8 @@ async function main() {
     await selectOption(page, '状态', '全部状态');
     await selectOption(page, '来源', '部分缓存');
     rows = await logRows(page, 1);
-    assert.match(rows[0].text, /Stats fixture.*2 段/u);
-    await page.locator(`${panel} .stats-log`).scrollIntoViewIfNeeded();
+    assert.match(rows[0].text, /Stats fixture/u);
+    await page.locator(`${panel} .fr-stats-disclosure`).scrollIntoViewIfNeeded();
     await capture(page, report, 'translation-stats-request-log');
     await selectOption(page, '来源', '全部来源');
     await logRows(page, 10);
@@ -424,14 +446,14 @@ async function main() {
     await services.filter({hasText: 'Stats fixture'}).click();
     await refreshPanel(page, 3);
     await page.locator(`${panel} input[aria-label="模型"]`).waitFor({state: 'attached', timeout});
-    await page.locator(`${panel} .stats-range button`).first().click();
+    await page.locator(`${panel} .fr-stats-range button`).first().click();
     await refreshPanel(page, 3);
-    assert.ok(await page.locator(`${panel} .stats-trend-bar`).count() >= 23, '今日范围按小时绘制');
+    assert.ok(await page.locator(`${panel} .fr-stats-chart-bar`).count() >= 23, '今日范围按小时绘制');
     for (const index of [1, 2]) {
-      await page.locator(`${panel} .stats-trend .stats-toggle button`).nth(index).click();
-      assert.equal(await page.locator(`${panel} .stats-trend .stats-toggle button`).nth(index).getAttribute('aria-pressed'), 'true');
+      await page.locator(`${panel} [aria-label="趋势指标"] button`).nth(index).click();
+      assert.equal(await page.locator(`${panel} [aria-label="趋势指标"] button`).nth(index).getAttribute('aria-pressed'), 'true');
     }
-    await page.locator(`${panel} .stats-meta .stats-link`).click();
+    await page.locator(`${panel} .fr-stats-active-bar .fr-stats-link`).click();
     await refreshPanel(page, 10);
     report.assertions.serviceFilterRangeAndTrendMetrics = true;
 
@@ -442,26 +464,25 @@ async function main() {
     report.assertions.repeatServiceClickClearsFilter = true;
     const freeCount = await seedRouteRollups(page, routeRollupFixtures());
     await refreshPanel(page, 10 + freeCount);
-    assert.equal(await page.locator(`${panel} .stats-routes`).count(), 0, '全部服务默认不展示免费线路');
+    assert.equal(await page.locator(`${panel} [aria-labelledby="stats-routes-title"]`).count(), 0, '全部服务默认不展示免费线路');
     await services.filter({hasText: '免费翻译'}).click();
     await refreshPanel(page, freeCount);
-    const routeRows = page.locator(`${panel} .stats-route-table tbody tr`);
+    const routeSection = page.locator(`${panel} [aria-labelledby="stats-routes-title"]`);
+    const routeRows = routeSection.locator('tbody tr');
     await routeRows.first().waitFor({state: 'visible', timeout});
     assert.equal(await routeRows.count(), 3, '免费线路表按线路列出尝试');
     assert.match(await routeRows.nth(0).textContent(), /微软翻译/u, '默认按尝试次数降序');
     assert.match(await routeRows.nth(0).textContent(), /83\.3%/u, '成功率按尝试计算');
     assert.match(await routeRows.nth(2).textContent(), /DeepLX/u);
-    await page.locator(`${panel} .stats-route-table thead .stats-sort`).nth(2).click();
+    await routeSection.locator('thead .fr-stats-sort').nth(2).click();
     assert.match(await routeRows.nth(0).textContent(), /微软翻译/u, '平均耗时升序时微软最快');
     assert.match(await routeRows.nth(2).textContent(), /DeepLX/u, '没有成功尝试的线路排在最后');
-    assert.equal(await page.locator(`${panel} .stats-route-table thead th`).nth(3).getAttribute('aria-sort'), 'ascending');
-    await page.locator(`${panel} .stats-routes`).scrollIntoViewIfNeeded();
+    assert.equal(await routeSection.locator('thead th').nth(3).getAttribute('aria-sort'), 'ascending');
+    await routeSection.scrollIntoViewIfNeeded();
     await capture(page, report, 'translation-stats-free-routes');
-    const routePosition = await page.locator(`${panel} .stats-routes`).evaluate(element => Boolean(element.previousElementSibling?.classList.contains('stats-distribution-grid')));
-    assert.equal(routePosition, true, '线路卡片必须在三个分布卡片之后');
     await services.filter({hasText: '免费翻译'}).click();
     await refreshPanel(page, 10 + freeCount);
-    assert.equal(await page.locator(`${panel} .stats-routes`).count(), 0);
+    assert.equal(await page.locator(`${panel} [aria-labelledby="stats-routes-title"]`).count(), 0);
     report.assertions.freeRoutePerformanceAndSelectedVisibility = true;
 
     const stored = await readStoredStats(page);
@@ -485,23 +506,23 @@ async function main() {
         await new Promise((resolve, reject) => {
           const transaction = database.transaction('requests', 'readwrite');
           for (let index = 0; index < 53; index++) transaction.objectStore('requests').put({...original,
-            id: `paging-${index}`, serviceId: 'deeplx', model: '', source: 'network', cachedSegments: 0,
-            startedAt: Date.now() - index * 1000});
+            id: `paging-${index}`, s: 'deeplx', m: '', src: 0, cs: 0,
+            t: Date.now() - index * 1000});
           transaction.oncomplete = resolve;
           transaction.onerror = () => reject(transaction.error);
           transaction.onabort = () => reject(transaction.error || new DOMException('IndexedDB statistics fixture transaction aborted', 'AbortError'));
         });
       } finally { database.close(); }
     });
-    await selectOption(page, '每页条数', '20');
-    await page.locator(`${panel} .stats-log .stats-toggle button`).first().click();
+    await selectOption(page, '每页', '20');
+    await page.locator(`${panel} #stats-log-panel .fr-stats-toggle button`).first().click();
     await logRows(page, 20);
     const pageInput = page.getByRole('spinbutton', {name: '跳转到页码', exact: true});
     await pageInput.fill('4');
     await pageInput.press('Enter');
     await logRows(page, 3 + freeCount);
-    assert.match(await page.locator(`${panel} .stats-pagination`).textContent(), /4.*4/);
-    await page.locator(`${panel} .stats-log-footer`).scrollIntoViewIfNeeded();
+    assert.match(await page.locator(`${panel} .fr-stats-pagination`).textContent(), /4.*4/);
+    await page.locator(`${panel} .fr-stats-log-footer`).scrollIntoViewIfNeeded();
     await capture(page, report, 'translation-stats-page-jump');
     await pageInput.fill('1');
     await pageInput.press('Enter');
@@ -535,12 +556,12 @@ async function main() {
     await page.setViewportSize({width: 1440, height: 1000});
     report.assertions.englishUiHasNoChineseCopy = true;
 
-    await page.locator(`${panel} .stats-button-quiet`).click();
-    const dialog = page.locator('.stats-dialog');
+    await page.locator(`${panel} .fr-stats-btn--quiet`).click();
+    const dialog = page.locator('.fr-stats-dialog');
     await dialog.waitFor({state: 'visible', timeout});
     assert.equal(await page.locator('.settings-app').getAttribute('inert'), '');
     const cancel = dialog.getByRole('button', {name: '取消', exact: true});
-    const confirm = dialog.locator('.stats-button-danger');
+    const confirm = dialog.locator('.fr-stats-btn--danger');
     assert.equal(await cancel.evaluate(button => button === document.activeElement), true);
     await cancel.press('Shift+Tab');
     assert.equal(await confirm.evaluate(button => button === document.activeElement), true);
@@ -550,15 +571,15 @@ async function main() {
     await page.keyboard.press('Escape');
     await dialog.waitFor({state: 'hidden', timeout});
     assert.equal(await page.locator('.settings-app').getAttribute('inert'), null);
-    await page.locator(`${panel} .stats-button-quiet`).click();
-    await dialog.locator('.stats-button-danger').click();
-    await page.locator(`${panel} .stats-state-empty`).waitFor({state: 'visible', timeout});
-    assert.match(await page.locator(`${panel} .stats-notice`).textContent(), /翻译统计已清除/u);
+    await page.locator(`${panel} .fr-stats-btn--quiet`).click();
+    await dialog.locator('.fr-stats-btn--danger').click();
+    await page.locator(`${panel} .fr-stats-state`).waitFor({state: 'visible', timeout});
+    assert.match(await page.locator(`${panel} .fr-stats-banner--success`).textContent(), /翻译统计已清除/u);
     const cleared = await readStoredStats(page);
-    assert.deepEqual([cleared.requests.length, cleared.rollups.length, cleared.routes.length], [0, 0, 0]);
+    assert.deepEqual([cleared.requests.length, cleared.hourly.length, cleared.daily.length, cleared.routeHourly.length, cleared.routeDaily.length], [0, 0, 0, 0, 0]);
     await dialog.waitFor({state: 'hidden', timeout});
     assert.equal(await page.locator('.settings-app').getAttribute('inert'), null);
-    assert.equal(await page.locator(`${panel} .stats-button-quiet`).evaluate(button => button === document.activeElement), true);
+    assert.equal(await page.locator(`${panel} .fr-stats-btn--quiet`).evaluate(button => button === document.activeElement), true);
     report.assertions.resetClearsBothStores = true;
     report.assertions.resetFocusTrapAndInertOwnership = true;
 

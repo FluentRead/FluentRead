@@ -1,26 +1,24 @@
 /**
  * @file src/features/translation-stats/model/presentation.ts
- * 文件职责：把翻译统计快照转换为设置页可直接渲染的展示模型，并按界面语言格式化耗时、数量、字节与比例。
- * 主要内容：提供趋势柱高度与结果分段、分桶分布行与尾部空桶裁剪、失败原因排行、服务与免费线路表现排序、分页区间，以及本地化的耗时、紧凑数字、字节和百分比文本。
- * 模块边界：本文件只做纯计算与格式化，不发送后台消息、不读取配置，也不包含 Vue 响应式或界面文案 key。
+ * 文件职责：把精简后的翻译统计 v2 快照转换为设置页可直接渲染的趋势、服务排行、异常分布、分页与本地化文本。
+ * 主要内容：提供三指标趋势柱高与结果分段计算、按异常原因频次排行、四列服务与免费线路排序、分页区间计算，以及复用的本地化数字、紧凑计数、百分比与耗时格式化函数。
+ * 模块边界：本文件仅做无副作用的纯展示计算，不发送后台消息、不读取存储，也不包含 Vue 响应式或硬编码界面文案。
  */
 
 import {createNumberFormatter} from '@/src/core/i18n/numberFormat';
-
 import {
     TRANSLATION_STATS_ERROR_KINDS,
-    type TranslationRouteBreakdownItem,
-    type TranslationRouteTotals,
-    type TranslationStatsBreakdownItem,
+    type TranslationRouteItem,
     type TranslationStatsErrorKind,
+    type TranslationStatsServiceItem,
     type TranslationStatsTimelinePoint,
     type TranslationStatsTotals,
-} from '@/src/services/translation-stats/types';
+} from '@/src/core/stats/translationStatsTypes';
 
-export type TranslationStatsTrendMetric = 'requests' | 'latency' | 'chars';
+export type TranslationStatsTrendMetric = 'requests' | 'chars' | 'latency';
 export type TranslationStatsTrendSegmentKey = 'success' | 'failed' | 'cancelled';
-export type TranslationStatsBreakdownSortKey = 'requests' | 'successRate' | 'average' | 'p95' | 'max' | 'size';
-export type TranslationRouteSortKey = 'attempts' | 'successRate' | 'average' | 'p95' | 'max' | 'size';
+export type TranslationStatsServiceSortKey = 'requests' | 'successRate' | 'average';
+export type TranslationRouteSortKey = 'attempts' | 'successRate' | 'average';
 export type TranslationStatsSortDirection = 'asc' | 'desc';
 
 const numberFormatter = createNumberFormatter({maximumFractionDigits: 0});
@@ -31,9 +29,6 @@ const secondFormatter = createNumberFormatter({style: 'unit', unit: 'second', un
 const secondDecimalFormatter = createNumberFormatter({style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 1});
 const secondPreciseFormatter = createNumberFormatter({style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 2});
 const minuteFormatter = createNumberFormatter({style: 'unit', unit: 'minute', unitDisplay: 'short', maximumFractionDigits: 0});
-const byteFormatter = createNumberFormatter({style: 'unit', unit: 'byte', unitDisplay: 'short', maximumFractionDigits: 0});
-const kilobyteFormatter = createNumberFormatter({style: 'unit', unit: 'kilobyte', unitDisplay: 'short', maximumFractionDigits: 1});
-const megabyteFormatter = createNumberFormatter({style: 'unit', unit: 'megabyte', unitDisplay: 'short', maximumFractionDigits: 1});
 
 export interface TranslationStatsTrendBar {
     key: string;
@@ -43,15 +38,6 @@ export interface TranslationStatsTrendBar {
     height: number;
     segments: Array<{key: TranslationStatsTrendSegmentKey; share: number}>;
     totals: TranslationStatsTotals;
-}
-
-export interface TranslationStatsHistogramRow {
-    index: number;
-    lower: number | null;
-    upper: number | null;
-    count: number;
-    share: number;
-    ratio: number;
 }
 
 export interface TranslationStatsErrorKindRow {
@@ -65,7 +51,7 @@ function trendValue(totals: TranslationStatsTotals, metric: TranslationStatsTren
     return metric === 'chars' ? totals.sourceChars : totals.requestCount;
 }
 
-/** 请求次数柱按成功、失败（错误与超时）和取消分段；耗时与文本量为单色柱。 */
+/** 请求次数柱按成功、失败（错误与超时）和取消分段；字数与耗时为单色柱。 */
 export function buildTrendBars(
     points: readonly TranslationStatsTimelinePoint[],
     metric: TranslationStatsTrendMetric,
@@ -73,12 +59,11 @@ export function buildTrendBars(
     const maximum = Math.max(0, ...points.map((point) => trendValue(point.totals, metric) ?? 0));
     const bars = points.map((point) => {
         const value = trendValue(point.totals, metric);
-        const {success, error, timeout, cancelled} = point.totals.outcomes;
-        const requestCount = point.totals.requestCount;
+        const {completed, failed, cancelled, requestCount} = point.totals;
         const segments: TranslationStatsTrendBar['segments'] = metric === 'requests' && requestCount > 0
             ? [
-                {key: 'success' as const, share: success / requestCount},
-                {key: 'failed' as const, share: (error + timeout) / requestCount},
+                {key: 'success' as const, share: completed / requestCount},
+                {key: 'failed' as const, share: failed / requestCount},
                 {key: 'cancelled' as const, share: cancelled / requestCount},
             ].filter((segment) => segment.share > 0)
             : [];
@@ -87,40 +72,12 @@ export function buildTrendBars(
             label: point.label,
             startedAt: point.startedAt,
             value,
-            height: maximum > 0 && value !== null ? value / maximum * 100 : 0,
+            height: maximum > 0 && value !== null ? (value / maximum) * 100 : 0,
             segments,
             totals: point.totals,
         };
     });
     return {maximum, bars};
-}
-
-/** 把分桶计数转成带上下界的行；第一个桶没有下界，最后一个桶没有上界。 */
-export function buildHistogramRows(
-    histogram: readonly number[],
-    bounds: readonly number[],
-): {total: number; rows: TranslationStatsHistogramRow[]} {
-    const total = histogram.reduce((sum, count) => sum + count, 0);
-    const largest = Math.max(0, ...histogram);
-    const rows = histogram.map((count, index) => ({
-        index,
-        lower: index === 0 ? null : bounds[index - 1],
-        upper: index < bounds.length ? bounds[index] : null,
-        count,
-        share: total > 0 ? count / total : 0,
-        ratio: largest > 0 ? count / largest : 0,
-    }));
-    return {total, rows};
-}
-
-/** 去掉最后一个非空桶之后的空桶（至少保留 minimum 行），避免长尾空行把分布卡片拉得过高。 */
-export function trimHistogramRows(
-    rows: readonly TranslationStatsHistogramRow[],
-    minimum = 5,
-): TranslationStatsHistogramRow[] {
-    let last = rows.length - 1;
-    while (last >= minimum && rows[last].count === 0) last -= 1;
-    return rows.slice(0, last + 1);
 }
 
 export function buildErrorKindRows(errorKinds: Readonly<Record<TranslationStatsErrorKind, number>>): TranslationStatsErrorKindRow[] {
@@ -131,65 +88,55 @@ export function buildErrorKindRows(errorKinds: Readonly<Record<TranslationStatsE
         .sort((left, right) => right.count - left.count);
 }
 
-export function breakdownMetric(totals: TranslationStatsTotals, key: TranslationStatsBreakdownSortKey): number | null {
-    switch (key) {
-    case 'successRate': return totals.successRate;
-    case 'average': return totals.averageDurationMs;
-    case 'p95': return totals.p95DurationMs;
-    case 'max': return totals.maxDurationMs;
-    case 'size': return totals.averageSourceChars;
-    default: return totals.requestCount;
-    }
+export function serviceMetric(item: TranslationStatsServiceItem, key: TranslationStatsServiceSortKey): number | null {
+    if (key === 'successRate') return item.successRate;
+    if (key === 'average') return item.averageDurationMs;
+    return item.requestCount;
 }
 
-/** 缺失值无论升降序都排在末尾，同值时保持请求量优先的稳定顺序。 */
-export function sortBreakdown(
-    items: readonly TranslationStatsBreakdownItem[],
-    key: TranslationStatsBreakdownSortKey,
+/** 缺失值无论升降序都排在末尾，同值时按请求数与服务标识稳定排序。 */
+export function sortServices(
+    items: readonly TranslationStatsServiceItem[],
+    key: TranslationStatsServiceSortKey,
     direction: TranslationStatsSortDirection,
-): TranslationStatsBreakdownItem[] {
+): TranslationStatsServiceItem[] {
     const factor = direction === 'asc' ? 1 : -1;
     return [...items].sort((left, right) => {
-        const leftValue = breakdownMetric(left.totals, key);
-        const rightValue = breakdownMetric(right.totals, key);
+        const leftValue = serviceMetric(left, key);
+        const rightValue = serviceMetric(right, key);
         if (leftValue === null || rightValue === null) {
             return Number(leftValue === null) - Number(rightValue === null)
-                || right.totals.requestCount - left.totals.requestCount;
+                || right.requestCount - left.requestCount;
         }
         return (leftValue - rightValue) * factor
-            || right.totals.requestCount - left.totals.requestCount
+            || right.requestCount - left.requestCount
             || left.serviceId.localeCompare(right.serviceId)
             || left.model.localeCompare(right.model);
     });
 }
 
-export function routeMetric(totals: TranslationRouteTotals, key: TranslationRouteSortKey): number | null {
-    switch (key) {
-    case 'successRate': return totals.successRate;
-    case 'average': return totals.averageDurationMs;
-    case 'p95': return totals.p95DurationMs;
-    case 'max': return totals.maxDurationMs;
-    case 'size': return totals.averageChars;
-    default: return totals.attemptCount;
-    }
+export function routeMetric(item: TranslationRouteItem, key: TranslationRouteSortKey): number | null {
+    if (key === 'successRate') return item.successRate;
+    if (key === 'average') return item.averageDurationMs;
+    return item.attemptCount;
 }
 
-/** 与服务表现同样的排序规则：缺失值排在最后，同值按尝试次数和线路标识稳定排序。 */
+/** 免费线路排序与服务表现一致：缺失值置底，同值按尝试数与线路名稳定排序。 */
 export function sortRoutes(
-    items: readonly TranslationRouteBreakdownItem[],
+    items: readonly TranslationRouteItem[],
     key: TranslationRouteSortKey,
     direction: TranslationStatsSortDirection,
-): TranslationRouteBreakdownItem[] {
+): TranslationRouteItem[] {
     const factor = direction === 'asc' ? 1 : -1;
     return [...items].sort((left, right) => {
-        const leftValue = routeMetric(left.totals, key);
-        const rightValue = routeMetric(right.totals, key);
+        const leftValue = routeMetric(left, key);
+        const rightValue = routeMetric(right, key);
         if (leftValue === null || rightValue === null) {
             return Number(leftValue === null) - Number(rightValue === null)
-                || right.totals.attemptCount - left.totals.attemptCount;
+                || right.attemptCount - left.attemptCount;
         }
         return (leftValue - rightValue) * factor
-            || right.totals.attemptCount - left.totals.attemptCount
+            || right.attemptCount - left.attemptCount
             || left.route.localeCompare(right.route);
     });
 }
@@ -229,11 +176,4 @@ export function formatStatsDuration(value: number | null, language: string): str
     if (value < 60_000) return (value < 10_000 ? secondPreciseFormatter : secondDecimalFormatter)(language).format(value / 1_000);
     const totalSeconds = Math.round(value / 1_000);
     return `${minuteFormatter(language).format(Math.floor(totalSeconds / 60))} ${secondFormatter(language).format(totalSeconds % 60)}`;
-}
-
-export function formatStatsBytes(value: number, language: string): string {
-    const safe = isValidNumber(value) ? value : 0;
-    if (safe < 1_024) return byteFormatter(language).format(safe);
-    if (safe < 1_024 * 1_024) return kilobyteFormatter(language).format(safe / 1_024);
-    return megabyteFormatter(language).format(safe / 1_024 / 1_024);
 }

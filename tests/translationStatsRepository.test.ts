@@ -1,439 +1,419 @@
 import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
     FluentReadTranslationStatsDatabase,
-    TranslationStatsRepository,
-    normalizeTranslationRequestEvent,
     getTranslationStatsRepository,
-    type TranslationStatsRepositoryOptions,
+    TRANSLATION_STATS_DATABASE_NAME,
+    TranslationStatsRepository,
 } from '@/src/platform/storage/translationStatsRepository';
-import {localHourBucketStart} from '@/src/services/translation-stats/aggregation';
-import type {TranslationRequestStatsEvent} from '@/src/services/translation-stats/types';
+import type {TranslationRequestStatsEvent} from '@/src/core/stats/translationStatsTypes';
 
-const NOW = new Date(2026, 8, 16, 15, 20).getTime();
-const DAY = 24 * 60 * 60 * 1000;
-let databaseSequence = 0;
-const databases: FluentReadTranslationStatsDatabase[] = [];
+const openDatabases: Dexie[] = [];
 
-function createRepository(options: TranslationStatsRepositoryOptions = {}) {
-    databaseSequence += 1;
-    const database = new FluentReadTranslationStatsDatabase(`FluentReadTranslationStats-test-${databaseSequence}`);
-    databases.push(database);
-    const timers: Array<() => void> = [];
-    const warn = vi.fn();
-    const repository = new TranslationStatsRepository(database, {
-        now: () => NOW,
-        setTimer: (callback) => {
-            timers.push(callback);
-            return timers.length;
-        },
-        clearTimer: vi.fn(),
-        warn,
-        ...options,
-    });
-    return {repository, database, timers, warn};
+function createDb(prefix = 'stats-v3'): FluentReadTranslationStatsDatabase {
+    const db = new FluentReadTranslationStatsDatabase(`${prefix}-${Math.random().toString(36).slice(2)}`);
+    openDatabases.push(db);
+    return db;
 }
 
-function requestEvent(overrides: Partial<TranslationRequestStatsEvent> = {}): TranslationRequestStatsEvent {
+function makeEvent(overrides: Partial<TranslationRequestStatsEvent> = {}): TranslationRequestStatsEvent {
     return {
-        startedAt: new Date(2026, 8, 16, 10, 15).getTime(),
-        durationMs: 800,
-        serviceId: 'microsoft',
+        startedAt: new Date(2026, 4, 15, 10, 15, 0).getTime(),
+        durationMs: 250,
+        serviceId: 'openai',
+        model: 'gpt-4o',
         mode: 'single',
-        segmentCount: 1,
-        sourceChars: 120,
-        sourceBytes: 180,
-        resultChars: 100,
+        segmentCount: 2,
+        sourceChars: 100,
         source: 'network',
         cachedSegments: 0,
-        upstreamCalls: 1,
-        upstreamMs: 700,
         outcome: 'success',
         ...overrides,
     };
 }
 
 afterEach(async () => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    await Promise.all(databases.splice(0).map(async (database) => {
-        database.close();
-        await database.delete();
-    }));
+    while (openDatabases.length > 0) {
+        const db = openDatabases.pop()!;
+        db.close();
+        await Dexie.delete(db.name);
+    }
 });
 
-describe('翻译统计事件白名单', () => {
-    it('导入不构造数据库，首次消费和并发消费者共用同一惰性队列实例', async () => {
-        vi.resetModules();
-        const {default: Dexie} = await import('dexie');
-        const version = vi.spyOn(Dexie.prototype, 'version');
-        const module = await import('@/src/platform/storage/translationStatsRepository');
-        expect(version).not.toHaveBeenCalled();
-        const first = module.getTranslationStatsRepository();
-        databases.push(first.database);
-        expect(version.mock.calls.map(([number]) => number)).toEqual([1, 2]);
-        const concurrent = await Promise.all([Promise.resolve().then(module.getTranslationStatsRepository),
-            Promise.resolve().then(module.getTranslationStatsRepository)]);
-        expect(concurrent[0]).toBe(first); expect(concurrent[1]).toBe(first);
-        expect(module.getTranslationStatsRepository()).toBe(first);
-        expect(first.database.name).toBe('FluentReadTranslationStats');
-        expect(version).toHaveBeenCalledTimes(2);
-    });
+describe('翻译统计 Dexie v3 仓库', () => {
+    it('同步缓冲预折叠写入两层汇总与精简日志，并支持今日小时与多日查询', async () => {
+        const now = new Date(2026, 4, 15, 14, 30, 0).getTime();
+        const timers: Array<() => void> = [];
+        const cleared: number[] = [];
+        const warn = vi.fn();
+        const db = createDb();
+        const repo = new TranslationStatsRepository(db, {
+            now: () => now,
+            flushDelayMs: 500,
+            maxBufferedEvents: 4,
+            setTimer: (callback) => {
+                timers.push(callback);
+                return timers.length;
+            },
+            clearTimer: (handle) => cleared.push(handle as number),
+            warn,
+        });
 
-    it('只保留数值与标识字段，并清理标识中的控制字符', () => {
-        const stored = normalizeTranslationRequestEvent({
-            ...requestEvent({id: ' request-1 ', serviceId: ' open\u0007ai ', model: ' gpt  5 '}),
-            origin: '不得保存的原文',
-            result: '不得保存的译文',
-            url: 'https://private.example/path',
-        } as TranslationRequestStatsEvent);
+        // 非法事件被拒绝但不抛错
+        repo.record({} as TranslationRequestStatsEvent);
+        expect(warn).toHaveBeenCalledOnce();
 
-        expect(stored).toEqual({
-            id: 'request-1',
-            schemaVersion: 1,
-            startedAt: new Date(2026, 8, 16, 10, 15).getTime(),
-            durationMs: 800,
-            serviceId: 'openai',
-            model: 'gpt 5',
-            mode: 'single',
-            segmentCount: 1,
-            sourceChars: 120,
-            sourceBytes: 180,
-            resultChars: 100,
-            source: 'network',
-            cachedSegments: 0,
-            upstreamCalls: 1,
-            upstreamMs: 700,
+        // 过时代次事件被静默忽略
+        repo.record(makeEvent(), repo.captureGeneration() + 1);
+
+        // 连续入队触发定时器与合批
+        repo.record(makeEvent({
+            id: 'r-1',
+            startedAt: new Date(2026, 4, 15, 10, 5, 0).getTime(),
+            durationMs: 200,
             outcome: 'success',
-            routes: [],
-        });
-    });
-
-    it('失败原因与状态码只随失败保留，未知分类归入 unknown，无效状态码省略', () => {
-        expect(normalizeTranslationRequestEvent(requestEvent({outcome: 'error', errorKind: 'rate-limit', statusCode: 429, resultChars: 5})))
-            .toMatchObject({outcome: 'error', errorKind: 'rate-limit', statusCode: 429});
-        expect(normalizeTranslationRequestEvent(requestEvent({outcome: 'error', resultChars: 5})).resultChars).toBeUndefined();
-        expect(normalizeTranslationRequestEvent(requestEvent({outcome: 'timeout', errorKind: 'weird' as never, statusCode: 99})))
-            .toMatchObject({errorKind: 'unknown'});
-        expect(normalizeTranslationRequestEvent(requestEvent({outcome: 'timeout', statusCode: 99})).statusCode).toBeUndefined();
-        expect(normalizeTranslationRequestEvent(requestEvent({outcome: 'error', statusCode: 600})).statusCode).toBeUndefined();
-        const cancelled = normalizeTranslationRequestEvent(requestEvent({outcome: 'cancelled', errorKind: 'network', statusCode: 500}));
-        expect(cancelled.errorKind).toBeUndefined();
-        expect(cancelled.statusCode).toBeUndefined();
-        const success = normalizeTranslationRequestEvent(requestEvent({errorKind: 'network', statusCode: 500, resultChars: undefined, model: undefined}));
-        expect(success).not.toHaveProperty('errorKind');
-        expect(success).not.toHaveProperty('resultChars');
-        expect(success.model).toBe('');
-        expect(normalizeTranslationRequestEvent(requestEvent({model: '\u0000'})).model).toBe('');
-    });
-
-    it('拒绝非法结构、版本、枚举、数值和空服务标识', () => {
-        const invalid: unknown[] = [
-            null,
-            [],
-            {...requestEvent(), schemaVersion: 2},
-            requestEvent({outcome: 'done' as never}),
-            requestEvent({source: 1 as never}),
-            requestEvent({mode: 'stream' as never}),
-            requestEvent({segmentCount: 1.5}),
-            requestEvent({cachedSegments: 2, segmentCount: 1}),
-            requestEvent({sourceChars: -1}),
-            requestEvent({durationMs: Number.NaN}),
-            requestEvent({upstreamMs: '1' as never}),
-            requestEvent({startedAt: 8_640_000_000_000_001}),
-            requestEvent({serviceId: '   '}),
-            requestEvent({serviceId: 7 as never}),
-            requestEvent({id: ''}),
-            requestEvent({resultChars: -3}),
-        ];
-        for (const value of invalid) expect(() => normalizeTranslationRequestEvent(value as TranslationRequestStatsEvent)).toThrow(TypeError);
-        expect(normalizeTranslationRequestEvent({...requestEvent(), schemaVersion: 1}).schemaVersion).toBe(1);
-    });
-
-    it('缺少 id 时优先使用 randomUUID，不可用时生成带序号的回退标识', () => {
-        expect(normalizeTranslationRequestEvent(requestEvent()).id).toMatch(/^[0-9a-f-]{36}$/u);
-        vi.stubGlobal('crypto', undefined);
-        const first = normalizeTranslationRequestEvent(requestEvent()).id;
-        const second = normalizeTranslationRequestEvent(requestEvent()).id;
-        expect(first).toMatch(/^request-/u);
-        expect(second).not.toBe(first);
-    });
-});
-
-describe('翻译统计 IndexedDB 仓库', () => {
-    it.each(['manual', 'automatic'] as const)('清除前排队的 %s 刷新不得读走新代次事件', async (mode) => {
-        const {repository, database} = createRepository({maxBufferedEvents: mode === 'automatic' ? 1 : 100});
-        const generation = repository.captureGeneration();
-        repository.record(requestEvent({id: 'before-clear'}));
-        const flushing = repository.flush();
-        const clearing = repository.clear();
-        repository.record(requestEvent({id: 'stale-completion'}), generation);
-        repository.record(requestEvent({
-            id: 'after-clear', routes: ['google'],
-            routeAttempts: [{route: 'google', outcome: 'success', durationMs: 120, chars: 20}],
         }));
-        await clearing;
-        await flushing;
-        await repository.flush();
-
-        expect((await database.requests.toArray()).map(event => event.id)).toEqual(['after-clear']);
-        expect((await database.rollups.toArray()).map(rollup => rollup.requestCount)).toEqual([1]);
-        expect((await database.routes.toArray()).map(rollup => rollup.attemptCount)).toEqual([1]);
-    });
-
-    it('同一轮连续入队达到阈值后共用一次待执行刷新，保留所有事件', async () => {
-        const {repository, database} = createRepository({maxBufferedEvents: 10});
-        const flush = vi.spyOn(repository, 'flush');
-        for (let index = 0; index < 250; index += 1) repository.record(requestEvent({id: `burst-${index}`}));
-        const pending = flush.mock.results.map(result => result.value as Promise<void>);
-        await Promise.all(pending);
-        expect(new Set(pending).size).toBe(1);
-        expect(await database.requests.count()).toBe(250);
-        expect((await database.rollups.toArray()).map(rollup => rollup.requestCount)).toEqual([250]);
-        repository.record(requestEvent({id: 'next-burst'}));
-        await repository.flush();
-        expect(await database.requests.count()).toBe(251);
-    });
-
-    it('刷新开始后入队的事件另行排队，读取必须等到新批次写入', async () => {
-        const {repository, database} = createRepository();
-        repository.record(requestEvent({id: 'first-batch'}));
-        const first = repository.flush();
-        await Promise.resolve();
-        repository.record(requestEvent({id: 'second-batch'}));
-        const snapshot = await repository.getDashboard();
-        await first;
-        expect(snapshot.selected.totals.requestCount).toBe(2);
-        expect(await database.requests.count()).toBe(2);
-    });
-
-    it('缓冲写入只安排一次定时刷新，并按小时、服务和模型折叠汇总', async () => {
-        const {repository, database, timers} = createRepository();
-        repository.record(requestEvent({id: 'a'}));
-        repository.record(requestEvent({id: 'b', durationMs: 1_600, startedAt: new Date(2026, 8, 16, 10, 50).getTime()}));
-        repository.record(requestEvent({id: 'c', serviceId: 'openai', model: 'gpt', source: 'cache', cachedSegments: 1}));
-        expect(timers).toHaveLength(1);
-        expect(await database.requests.count()).toBe(0);
-
-        timers[0]();
-        await repository.flush();
-
-        expect(await database.requests.count()).toBe(3);
-        const rollups = await database.rollups.toArray();
-        expect(rollups).toHaveLength(2);
-        const microsoft = rollups.find((rollup) => rollup.serviceId === 'microsoft')!;
-        expect(microsoft).toMatchObject({
-            bucketStart: localHourBucketStart(new Date(2026, 8, 16, 10).getTime()),
+        repo.record(makeEvent({
+            id: 'r-2',
+            startedAt: new Date(2026, 4, 15, 10, 25, 0).getTime(),
+            durationMs: 600,
+            outcome: 'error',
+            errorKind: 'rate-limit',
+            statusCode: 429,
+        }));
+        repo.record(makeEvent({
+            id: 'r-3',
+            startedAt: new Date(2026, 4, 14, 9, 0, 0).getTime(),
+            serviceId: 'freeTranslation',
             model: '',
-            requestCount: 2,
-            latencyCount: 2,
-            latencyDurationMs: 2_400,
+            durationMs: 300,
+            routes: ['google'],
+            routeAttempts: [
+                {route: 'google', outcome: 'success', durationMs: 280, chars: 100},
+                {route: 'google', outcome: 'success', durationMs: 120, chars: 50},
+                {route: 'microsoft', outcome: 'timeout', durationMs: 500, chars: 100},
+            ],
+        }));
+
+        expect(timers).toHaveLength(1);
+        timers[0]!();
+        await repo.flush();
+
+        // 同批再写一次到同一小时/日桶以验证已有汇总合并
+        repo.record(makeEvent({
+            id: 'r-4',
+            startedAt: new Date(2026, 4, 15, 10, 45, 0).getTime(),
+            durationMs: 400,
+            serviceId: 'freeTranslation',
+            model: '',
+            routes: ['google'],
+            routeAttempts: [{route: 'google', outcome: 'success', durationMs: 120, chars: 40}],
+        }));
+        // 达到 maxBufferedEvents 立即自动 flush
+        repo.record(makeEvent({id: 'r-5', startedAt: new Date(2026, 4, 15, 11, 0, 0).getTime()}));
+        repo.record(makeEvent({id: 'r-6', startedAt: new Date(2026, 4, 15, 11, 5, 0).getTime()}));
+        repo.record(makeEvent({id: 'r-7', startedAt: new Date(2026, 4, 15, 11, 10, 0).getTime()}));
+        expect(cleared.length).toBeGreaterThan(0);
+
+        const today = await repo.getDashboard({range: 'today'}, now);
+        expect(today.totals.requestCount).toBe(6);
+        expect(today.totals.errorKinds['rate-limit']).toBe(1);
+        expect(today.routes).toHaveLength(1);
+        expect(today.logTotalCount).toBe(7);
+
+        const week = await repo.getDashboard({range: '7d'}, now);
+        expect(week.totals.requestCount).toBe(7);
+        expect(week.routes).toHaveLength(2);
+        expect(week.availableServices).toEqual(['freeTranslation', 'openai']);
+        expect(week.earliestTimestamp).toBe(new Date(2026, 4, 14, 0, 0, 0, 0).getTime());
+
+        // 指定非免费服务跳过线路表查询
+        const openaiOnly = await repo.getDashboard({range: '7d', serviceId: 'openai'}, now);
+        expect(openaiOnly.routes).toEqual([]);
+        const openaiToday = await repo.getDashboard({range: 'today', serviceId: 'openai'}, now);
+        expect(openaiToday.routes).toEqual([]);
+
+        // 请求记录分页：recent 与 slowest + 筛选
+        const recent = await repo.getRequestLog({filter: {range: '7d'}, sort: 'recent', limit: 2, offset: 0}, now);
+        expect(recent.totalCount).toBe(7);
+        expect(recent.items.map((item) => item.id)).toEqual(['r-7', 'r-6']);
+
+        const slowest = await repo.getRequestLog({
+            filter: {range: '7d', serviceId: 'openai', model: 'gpt-4o', source: 'network', outcome: 'error'},
+            sort: 'slowest',
+            limit: 10,
+        }, now);
+        expect(slowest.totalCount).toBe(1);
+        expect(slowest.items[0]?.id).toBe('r-2');
+
+        const slowestTie = await repo.getRequestLog({
+            filter: {range: '7d', serviceId: 'openai'},
+            sort: 'slowest',
+            limit: 10,
+        }, now);
+        expect(slowestTie.items[0]?.id).toBe('r-2');
+
+        // 覆盖无 model 记录与同耗时同时间 tie-break
+        repo.record(makeEvent({id: 'same-a', startedAt: now - 10, durationMs: 100, serviceId: 'freeTranslation', model: ''}));
+        repo.record(makeEvent({id: 'same-b', startedAt: now - 10, durationMs: 100, serviceId: 'freeTranslation', model: ''}));
+        await repo.flush();
+        const freeLogs = await repo.getRequestLog({filter: {range: '7d', serviceId: 'freeTranslation', model: ''}, sort: 'slowest'}, now);
+        expect(freeLogs.items.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('支持上限裁剪、过期汇总清理、prune()、clear() 代次隔离与错误兜底', async () => {
+        let clock = new Date(2026, 4, 15, 12, 0, 0).getTime();
+        const warn = vi.fn();
+        const db = createDb();
+        const repo = new TranslationStatsRepository(db, {
+            now: () => clock,
+            maxStoredRequests: 3,
+            hourlyRetentionHours: 48,
+            dailyRetentionDays: 90,
+            retentionPruneIntervalMs: 1_000,
+            warn,
         });
 
-        repository.record(requestEvent({id: 'd', durationMs: 200}));
-        await repository.flush();
-        expect((await database.rollups.get([microsoft.bucketStart, 'microsoft', '']))?.requestCount).toBe(3);
-        await repository.flush();
-        expect(await database.requests.count()).toBe(4);
-    });
+        // 写入 5 条（含 1 条 100 天前的旧数据）验证上限与保留裁剪
+        repo.record(makeEvent({id: 'old', startedAt: clock - 100 * 86_400_000}));
+        repo.record(makeEvent({id: 'm1', startedAt: clock - 4_000}));
+        repo.record(makeEvent({id: 'm2', startedAt: clock - 3_000}));
+        repo.record(makeEvent({id: 'm3', startedAt: clock - 2_000}));
+        repo.record(makeEvent({id: 'm4', startedAt: clock - 1_000}));
+        await repo.flush();
 
-    it('队列达到上限立即写入，旧代次与非法事件被忽略', async () => {
-        const {repository, database, timers, warn} = createRepository({maxBufferedEvents: 2});
-        const generation = repository.captureGeneration();
-        repository.record(requestEvent({outcome: 'nope' as never}));
-        expect(warn).toHaveBeenCalledWith('[FluentRead] translation stats event rejected:', expect.any(TypeError));
-        repository.record(requestEvent({id: 'x'}), generation + 1);
-        repository.record(requestEvent({id: 'y'}));
-        repository.record(requestEvent({id: 'z'}));
-        await vi.waitFor(async () => expect(await database.requests.count()).toBe(2));
-        expect(timers).toHaveLength(1);
-    });
+        expect(await db.requests.count()).toBe(3);
+        // 100 天前日汇总已被保留窗口清理
+        const snap = await repo.getDashboard({range: '30d'}, clock);
+        expect(snap.totals.requestCount).toBe(4);
 
-    it('超出保留上限删除最早请求记录，过期小时汇总按保留天数清理', async () => {
-        const {repository, database} = createRepository({maxStoredRequests: 2, rollupRetentionDays: 10});
-        repository.record(requestEvent({id: 'old', startedAt: NOW - 20 * DAY}));
-        repository.record(requestEvent({id: 'mid', startedAt: NOW - 2 * DAY}));
-        repository.record(requestEvent({id: 'new', startedAt: NOW - DAY}));
-        await repository.flush();
+        // 重复 flush 空队列和复用同代次 scheduledFlush
+        const p1 = repo.flush();
+        const p2 = repo.flush();
+        expect(p1).toBe(p2);
+        await p1;
 
-        expect((await database.requests.toArray()).map((event) => event.id).sort()).toEqual(['mid', 'new']);
-        expect((await database.rollups.toArray()).map((rollup) => rollup.bucketStart).sort())
-            .toEqual([localHourBucketStart(NOW - 2 * DAY), localHourBucketStart(NOW - DAY)].sort());
-    });
+        // 估算超限但实际无溢出分支（外部删库后写入）
+        await db.requests.clear();
+        repo.record(makeEvent({id: 'after-external-clear', startedAt: clock}));
+        await repo.flush();
+        expect(await db.requests.count()).toBe(1);
 
-    it('线路尝试折叠进线路汇总，请求记录只保留去重后的线路标识', async () => {
-        const {repository, database} = createRepository();
-        repository.record(requestEvent({
-            id: 'free-1',
-            serviceId: 'freeTranslation',
-            routes: ['google', 'microsoft', 'google'],
-            routeAttempts: [
-                {route: 'microsoft', outcome: 'error', durationMs: 900, chars: 12},
-                {route: 'google', outcome: 'success', durationMs: 300, chars: 12},
-            ],
-        }));
-        repository.record(requestEvent({
-            id: 'free-2',
-            serviceId: 'freeTranslation',
-            routes: ['google'],
-            routeAttempts: [{route: 'google', outcome: 'success', durationMs: 500, chars: 20}],
-        }));
-        await repository.flush();
-
-        expect((await database.requests.get('free-1'))?.routes).toEqual(['google', 'microsoft']);
-        const rollups = await database.routes.toArray();
-        expect(rollups.map((rollup) => [rollup.route, rollup.attemptCount, rollup.latencyCount, rollup.latencyDurationMs]).sort())
-            .toEqual([['google', 2, 2, 800], ['microsoft', 1, 0, 0]]);
-
-        const snapshot = await repository.getDashboard({range: 'today'});
-        expect(snapshot.routes.map((item) => [item.route, item.totals.attemptCount, item.totals.successRate]))
-            .toEqual([['google', 2, 1], ['microsoft', 1, 0]]);
-        await repository.clear();
-        expect(await database.routes.count()).toBe(0);
-    });
-
-    it('线路标识与尝试按白名单过滤，超出上限的尝试被丢弃', async () => {
-        const {repository, database} = createRepository();
-        repository.record(requestEvent({
-            id: 'free-invalid',
-            serviceId: 'freeTranslation',
-            routes: ['google', '', 7 as never, 'x'.repeat(260), ...Array.from({length: 20}, (_, index) => `route-${index}`)],
-            routeAttempts: [
-                {route: 'google', outcome: 'success', durationMs: 100, chars: 5},
-                {route: '', outcome: 'success', durationMs: 100, chars: 5},
-                {route: 42 as never, outcome: 'success', durationMs: 100, chars: 5},
-                {route: 'google', outcome: 'unknown' as never, durationMs: 100, chars: 5},
-                {route: 'google', outcome: 'success', durationMs: -1, chars: 5},
-                {route: 'google', outcome: 'success', durationMs: 100, chars: 1.5},
-                'not-an-attempt' as never,
-                null as never,
-                ...Array.from({length: 300}, () => ({route: 'microsoft', outcome: 'success' as const, durationMs: 10, chars: 1})),
-            ],
-        }));
-        await repository.flush();
-
-        const stored = await database.requests.get('free-invalid');
-        expect(stored?.routes).toHaveLength(12);
-        expect(stored?.routes).toContain('google');
-        const rollups = await database.routes.toArray();
-        expect(rollups.find((rollup) => rollup.route === 'google')?.attemptCount).toBe(1);
-        // 上限之前的 8 条里只有 1 条合法，其余 192 条 microsoft 尝试来自截断后的队列。
-        expect(rollups.find((rollup) => rollup.route === 'microsoft')?.attemptCount).toBe(192);
-        expect(await database.requests.count()).toBe(1);
-    });
-
-    it('快照先刷新队列，返回全部维度、最早记录与当前范围聚合', async () => {
-        const {repository} = createRepository();
-        const empty = await repository.getDashboard();
-        expect(empty.recordingStartedAt).toBeNull();
-        expect(empty.dimensions).toEqual([]);
-
-        repository.record(requestEvent({id: 'week', startedAt: NOW - 3 * DAY, serviceId: 'google'}));
-        repository.record(requestEvent({id: 'month', startedAt: NOW - 20 * DAY, serviceId: 'deepL'}));
-        repository.record(requestEvent({id: 'gpt-a', serviceId: 'openai', model: 'gpt-a'}));
-        repository.record(requestEvent({id: 'gpt-b', serviceId: 'openai', model: 'gpt-b', outcome: 'error', errorKind: 'network'}));
-
-        const week = await repository.getDashboard({range: '7d'});
-        expect(week.selected.totals.requestCount).toBe(3);
-        expect(week.recordingStartedAt).toBe(localHourBucketStart(NOW - 20 * DAY));
-        expect(week.dimensions).toEqual([
-            {serviceId: 'deepL', models: ['']},
-            {serviceId: 'google', models: ['']},
-            {serviceId: 'openai', models: ['gpt-a', 'gpt-b']},
+        // 显式 prune 覆盖无溢出和有溢出两条分支
+        await repo.prune(clock);
+        await db.requests.bulkPut([
+            {id: 'x1', t: clock + 1, d: 10, s: 's', md: 0, sg: 1, ch: 1, sr: 0, o: 0},
+            {id: 'x2', t: clock + 2, d: 10, s: 's', md: 0, sg: 1, ch: 1, sr: 0, o: 0},
+            {id: 'x3', t: clock + 3, d: 10, s: 's', md: 0, sg: 1, ch: 1, sr: 0, o: 0},
         ]);
-        const filtered = await repository.getDashboard({range: 'today', serviceId: 'openai', model: 'gpt-b'}, NOW);
-        expect(filtered.selected.totals).toMatchObject({requestCount: 1, errorKinds: {network: 1}});
-    });
+        clock += 2_000;
+        await repo.prune(clock);
+        expect(await db.requests.count()).toBe(3);
 
-    it('请求记录按范围与来源、结果、服务、模型筛选，支持最新与最慢排序分页', async () => {
-        const {repository} = createRepository();
-        const at = (hour: number, minute = 0) => new Date(2026, 8, 16, hour, minute).getTime();
-        repository.record(requestEvent({id: 'r1', startedAt: at(9), durationMs: 300}));
-        repository.record(requestEvent({id: 'r2', startedAt: at(10), durationMs: 3_000, serviceId: 'openai', model: 'gpt'}));
-        repository.record(requestEvent({id: 'r3', startedAt: at(11), durationMs: 3_000, source: 'cache', cachedSegments: 1}));
-        repository.record(requestEvent({id: 'r4', startedAt: at(11), durationMs: 50, outcome: 'timeout', errorKind: 'timeout'}));
-        repository.record(requestEvent({id: 'r5', startedAt: NOW - 10 * DAY, durationMs: 9_000}));
+        // 只有 hourly 记录（无 daily）时 earliestTimestamp 仍能正确回退
+        await db.daily.clear();
+        const hourlyOnly = await repo.getDashboard({range: 'today'}, clock);
+        expect(hourlyOnly.earliestTimestamp).not.toBeNull();
 
-        const recent = await repository.getRequestLog({filter: {range: '7d'}});
-        expect(recent).toMatchObject({sort: 'recent', offset: 0, limit: 20, totalCount: 4, generatedAt: NOW});
-        expect(recent.items.map((item) => item.id)).toEqual(['r4', 'r3', 'r2', 'r1']);
+        // clear 取消待写定时器（不经 flush）并作废排队中的旧 flush 与旧代次
+        const genBeforeClear = repo.captureGeneration();
+        repo.record(makeEvent({id: 'dropped-timer', startedAt: clock}), genBeforeClear);
+        await repo.clear();
 
-        const slowest = await repository.getRequestLog({filter: {range: 'today'}, sort: 'slowest', offset: 1, limit: 2}, NOW);
-        expect(slowest.items.map((item) => item.id)).toEqual(['r2', 'r1']);
-        expect((await repository.getRequestLog({filter: {range: '30d'}, sort: 'slowest', limit: 1})).items[0].id).toBe('r5');
+        repo.record(makeEvent({id: 'dropped-flush', startedAt: clock}));
+        const staleFlush = repo.flush();
+        const clearPromise = repo.clear();
+        const freshFlush = repo.flush();
+        await Promise.all([staleFlush, clearPromise, freshFlush]);
+        expect(await db.requests.count()).toBe(0);
+        const empty = await repo.getDashboard({}, clock);
+        expect(empty.earliestTimestamp).toBeNull();
 
-        const byFilters = await Promise.all([
-            repository.getRequestLog({filter: {range: 'today', source: 'cache'}}),
-            repository.getRequestLog({filter: {range: 'today', outcome: 'timeout'}}),
-            repository.getRequestLog({filter: {range: 'today', serviceId: 'openai', model: 'gpt'}}),
-            repository.getRequestLog({filter: {range: 'today', serviceId: 'microsoft', model: ''}}),
-        ]);
-        expect(byFilters.map((page) => page.items.map((item) => item.id))).toEqual([['r3'], ['r4'], ['r2'], ['r4', 'r3', 'r1']]);
-        expect(byFilters[0].filter).toEqual({range: 'today', source: 'cache'});
-
-        await expect(repository.getRequestLog({filter: {range: 'today'}, limit: 0})).rejects.toThrow('limit');
-        await expect(repository.getRequestLog({filter: {range: 'today'}, offset: -1})).rejects.toThrow('offset');
-        await expect(repository.getRequestLog({filter: {range: 'today', source: 'disk' as never}})).rejects.toThrow('source');
-        await expect(repository.getRequestLog({filter: {range: 'today', outcome: 'ok' as never}})).rejects.toThrow('outcome');
-    });
-
-    it('清除统计推进代次、丢弃队列并等待进行中的写入后清空两张表', async () => {
-        const {repository, database, timers} = createRepository();
-        repository.record(requestEvent({id: 'persisted'}));
-        await repository.flush();
-        const staleGeneration = repository.captureGeneration();
-        repository.record(requestEvent({id: 'queued'}));
-        const flushing = repository.flush();
-        repository.record(requestEvent({id: 'pending-timer'}));
-
-        await repository.clear();
-        await flushing;
-        repository.record(requestEvent({id: 'stale'}), staleGeneration);
-        timers.at(-1)?.();
-        await repository.flush();
-
-        expect(await database.requests.count()).toBe(0);
-        expect(await database.rollups.count()).toBe(0);
-        expect(repository.captureGeneration()).toBe(staleGeneration + 1);
-
-        repository.record(requestEvent({id: 'after-clear'}));
-        await repository.clear();
-        repository.record(requestEvent({id: 'fresh'}));
-        await repository.flush();
-        expect((await database.requests.toArray()).map((event) => event.id)).toEqual(['fresh']);
-    });
-
-    it('存储失败只告警并继续执行后续操作', async () => {
-        const {repository, database, warn} = createRepository();
-        const failure = new Error('IndexedDB unavailable');
-        vi.spyOn(database.requests, 'bulkPut').mockRejectedValueOnce(failure);
-        repository.record(requestEvent({id: 'lost'}));
-        await expect(repository.flush()).rejects.toThrow('IndexedDB unavailable');
-        expect(warn).toHaveBeenCalledWith('[FluentRead] translation stats storage failed:', failure);
-
-        repository.record(requestEvent({id: 'kept'}));
-        await repository.flush();
-        expect((await database.requests.toArray()).map((event) => event.id)).toEqual(['kept']);
-    });
-
-    it('默认选项使用真实定时器、系统时间与控制台告警', async () => {
-        databaseSequence += 1;
-        const database = new FluentReadTranslationStatsDatabase(`FluentReadTranslationStats-default-${databaseSequence}`);
-        databases.push(database);
-        const repository = new TranslationStatsRepository(database, {flushDelayMs: 5});
+        // 覆盖默认 options (now / setTimer / clearTimer / warn)
         const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const defaultRepo = new TranslationStatsRepository(createDb('stats-defaults'));
+        defaultRepo.record({} as TranslationRequestStatsEvent);
+        expect(consoleWarn).toHaveBeenCalledOnce();
+        defaultRepo.record(makeEvent({id: 'def-1', startedAt: Date.now()}));
+        await defaultRepo.flush();
+        expect((await defaultRepo.getDashboard()).totals.requestCount).toBe(1);
 
-        repository.record(requestEvent({id: 'timer', startedAt: Date.now()}));
-        await vi.waitFor(async () => expect(await database.requests.count()).toBe(1));
-        repository.record(requestEvent({id: 'manual', startedAt: Date.now()}));
-        await repository.flush();
-        expect(await database.requests.count()).toBe(2);
-        expect((await repository.getDashboard({range: 'today'})).selected.totals.requestCount).toBe(2);
-        expect((await repository.getRequestLog({filter: {range: 'today'}})).totalCount).toBe(2);
+        // 存储写失败不会让串行链卡死
+        vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('disk full'));
+        repo.record(makeEvent({id: 'fail-once', startedAt: clock}));
+        await expect(repo.flush()).rejects.toThrow('disk full');
+        expect(warn).toHaveBeenCalledWith('[FluentRead] translation stats storage failed:', expect.any(Error));
+    });
 
-        repository.record(requestEvent({mode: 'bad' as never}));
-        expect(consoleWarn).toHaveBeenCalledWith('[FluentRead] translation stats event rejected:', expect.any(TypeError));
-        expect(getTranslationStatsRepository()).toBeInstanceOf(TranslationStatsRepository);
-        expect(getTranslationStatsRepository().database.name).toBe('FluentReadTranslationStats');
+    it('从旧版 Dexie v2 无损升级到 v3：折叠小时汇总与线路并压缩保留最近请求', async () => {
+        const dbName = `stats-upgrade-${Math.random().toString(36).slice(2)}`;
+        const now = Date.now();
+        const recentHour = Math.floor(now / 3_600_000) * 3_600_000;
+        const weekAgo = recentHour - 7 * 86_400_000;
+        const expired = recentHour - 120 * 86_400_000;
+
+        const legacyDb = new Dexie(dbName);
+        legacyDb.version(2).stores({
+            requests: '&id, startedAt, [startedAt+id]',
+            rollups: '[bucketStart+serviceId+model], bucketStart, [serviceId+model]',
+            routes: '[bucketStart+serviceId+route], bucketStart',
+        });
+        await legacyDb.open();
+        await legacyDb.table('rollups').bulkPut([
+            {
+                bucketStart: recentHour,
+                serviceId: 'openai',
+                model: 'gpt-4o',
+                schemaVersion: 1,
+                requestCount: 3,
+                outcomes: {success: 2, error: 1, timeout: 0, cancelled: 0},
+                sources: {network: 2, cache: 1, partial: 0, shared: 0},
+                errorKinds: {'rate-limit': 1},
+                segmentCount: 5,
+                cachedSegments: 1,
+                sharedSegments: 0,
+                sourceChars: 300,
+                latencyCount: 2,
+                latencyDurationMs: 600,
+                latencyMaxDurationMs: 400,
+            },
+            {
+                bucketStart: recentHour,
+                serviceId: 'microsoft',
+                model: '',
+                schemaVersion: 1,
+                requestCount: 1,
+                outcomes: {success: 1, error: 0, timeout: 0, cancelled: 0},
+                sources: {network: 1, cache: 0, partial: 0, shared: 0},
+                errorKinds: {},
+                segmentCount: 1,
+                cachedSegments: 0,
+                sharedSegments: 0,
+                sourceChars: 40,
+                latencyCount: 1,
+                latencyDurationMs: 100,
+                latencyMaxDurationMs: 100,
+            },
+            {
+                bucketStart: weekAgo,
+                serviceId: 'freeTranslation',
+                model: '',
+                schemaVersion: 1,
+                requestCount: 2,
+                outcomes: {success: 2, error: 0, timeout: 0, cancelled: 0},
+                sources: {network: 2, cache: 0, partial: 0, shared: 0},
+                errorKinds: {},
+                segmentCount: 2,
+                cachedSegments: 0,
+                sharedSegments: 0,
+                sourceChars: 80,
+                latencyCount: 2,
+                latencyDurationMs: 200,
+                latencyMaxDurationMs: 120,
+            },
+            {
+                bucketStart: expired,
+                serviceId: 'expired',
+                model: '',
+                requestCount: 99,
+            },
+            {bucketStart: -1, serviceId: 'corrupt', model: ''},
+        ]);
+        await legacyDb.table('routes').bulkPut([
+            {
+                bucketStart: recentHour,
+                serviceId: 'freeTranslation',
+                route: 'google',
+                attemptCount: 2,
+                outcomes: {success: 2},
+                chars: 60,
+                latencyCount: 2,
+                latencyDurationMs: 300,
+                latencyMaxDurationMs: 180,
+            },
+            {
+                bucketStart: expired,
+                serviceId: 'freeTranslation',
+                route: 'old-route',
+                attemptCount: 5,
+            },
+            {bucketStart: -1, serviceId: 'freeTranslation', route: 'bad'},
+        ]);
+        await legacyDb.table('requests').bulkPut([
+            {
+                id: 'legacy-1',
+                schemaVersion: 1,
+                startedAt: recentHour + 1_000,
+                durationMs: 220,
+                serviceId: 'openai',
+                model: 'gpt-4o',
+                mode: 'single',
+                segmentCount: 1,
+                sourceChars: 50,
+                sourceBytes: 50,
+                source: 'network',
+                cachedSegments: 0,
+                upstreamCalls: 1,
+                upstreamMs: 200,
+                outcome: 'success',
+                routes: [],
+            },
+            {
+                id: 'legacy-2',
+                schemaVersion: 1,
+                startedAt: recentHour + 1_000,
+                durationMs: 180,
+                serviceId: 'freeTranslation',
+                model: '',
+                mode: 'single',
+                segmentCount: 1,
+                sourceChars: 30,
+                sourceBytes: 30,
+                source: 'network',
+                cachedSegments: 0,
+                upstreamCalls: 1,
+                upstreamMs: 180,
+                outcome: 'success',
+                routes: [],
+            },
+            {id: 'corrupt-req', startedAt: -5},
+        ]);
+        legacyDb.close();
+
+        const upgradedDb = new FluentReadTranslationStatsDatabase(dbName);
+        openDatabases.push(upgradedDb);
+        const repo = new TranslationStatsRepository(upgradedDb, {now: () => now});
+        const snap = await repo.getDashboard({range: '30d'}, now);
+        expect(snap.totals.requestCount).toBe(6);
+        expect(snap.totals.errorKinds['rate-limit']).toBe(1);
+        expect(snap.routes).toHaveLength(1);
+        expect(snap.routes[0]?.route).toBe('google');
+        expect(snap.logTotalCount).toBe(2);
+
+        const log = await repo.getRequestLog({filter: {range: '30d'}}, now);
+        expect(log.items.map((item) => item.id)).toEqual(['legacy-2', 'legacy-1']);
+
+        // 空库升级路径（覆盖 dailyMap/hourlyMap/routeDailyMap/routeHourlyMap/compactRequests 均为空）
+        const emptyLegacyName = `stats-upgrade-empty-${Math.random().toString(36).slice(2)}`;
+        const emptyLegacy = new Dexie(emptyLegacyName);
+        emptyLegacy.version(2).stores({
+            requests: '&id, startedAt, [startedAt+id]',
+            rollups: '[bucketStart+serviceId+model], bucketStart, [serviceId+model]',
+            routes: '[bucketStart+serviceId+route], bucketStart',
+        });
+        await emptyLegacy.open();
+        emptyLegacy.close();
+        const emptyUpgraded = new FluentReadTranslationStatsDatabase(emptyLegacyName);
+        openDatabases.push(emptyUpgraded);
+        expect((await new TranslationStatsRepository(emptyUpgraded).getDashboard()).totals.requestCount).toBe(0);
+    });
+
+    it('getTranslationStatsRepository 返回稳定默认单例', () => {
+        const first = getTranslationStatsRepository();
+        const second = getTranslationStatsRepository();
+        expect(first).toBe(second);
+        expect(first.database.name).toBe(TRANSLATION_STATS_DATABASE_NAME);
     });
 });

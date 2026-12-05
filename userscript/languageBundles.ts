@@ -152,10 +152,10 @@ export function currentUserscriptLanguageBundle(language: RegisteredUiLanguage):
     };
 }
 
-/** 所有脚本入口不挂载文档页、请求统计页面或扩展弹窗的支持说明。 */
+/** 所有脚本入口不挂载文档页、请求统计、模型用量页面或扩展弹窗的支持说明。 */
 export function userscriptPageMessages<T extends Record<string, string>>(messages: T): T {
     return Object.fromEntries(Object.entries(messages).filter(([key]) => !['learning.collection.undoExtensionNotice', 'popup.donationDescription'].includes(key)
-        && !key.startsWith('document.') && !key.startsWith('translationStats.'))) as T;
+        && !key.startsWith('document.') && !key.startsWith('translationStats.') && !key.startsWith('modelUsage.'))) as T;
 }
 
 export interface UserscriptLanguageUpdate extends UiLanguageBundle {

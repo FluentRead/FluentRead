@@ -652,7 +652,8 @@
       "tests/userscriptUxLogic.test.ts",
       "tests/safariSitePermissions.test.ts",
       "tests/contentUiCssHandler.test.ts",
-      "tests/safariRouteWatcher.test.ts"
+      "tests/safariRouteWatcher.test.ts",
+      "tests/modelUsageI18n.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

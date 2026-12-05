@@ -14,7 +14,7 @@ import {BILIBILI_FREE_TRANSLATION_DOMAIN, BILIBILI_FREE_TRANSLATION_MODEL} from 
 import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from '@/src/core/config/serviceAvailability';
 import type {HarnessGenerate, HarnessGenerateInput, HarnessGenerateResult, HarnessToolCall, HarnessToolDefinition} from '@/src/core/harness/loop';
 import type {HarnessMessage} from '@/src/core/harness/surface';
-import type {ModelUsageEvent} from '@/src/services/model-usage/types';
+import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
 import {runtimeFetch, cancelUnreadResponseBody, cancelResponseReader} from '@/src/platform/http/runtime';
 import {runWithApiKeyRotation, withServiceApiKey, redactApiKeyError} from '@/src/services/translation/apiKeyRotation';
 import {normalizeAiSdkError} from '@/src/providers/translation/ai-sdk/errors';

@@ -340,8 +340,8 @@ describe('repository verification ownership', () => {
 
     it('按实际输出识别非 types 文件的纯声明，并保留运行时常量归属', () => {
         expect(isTypeOnlyModule('src/features/vocabulary/content/reencounterState.ts')).toBe(true);
-        expect(isTypeOnlyModule('src/services/model-usage/types.ts')).toBe(false);
-        expect(isTypeOnlyModule('src/services/translation-stats/types.ts')).toBe(false);
+        expect(isTypeOnlyModule('src/core/stats/modelUsageTypes.ts')).toBe(false);
+        expect(isTypeOnlyModule('src/core/stats/translationStatsTypes.ts')).toBe(false);
         expect(isTypeOnlyModule('src/app/content/learningFeatures.ts')).toBe(false);
     });
 

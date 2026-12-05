@@ -35,7 +35,7 @@ import {sectionTranslationRulesLegacyText} from './sectionTranslationRulesLegacy
 import {createLegacyCorrectionText} from './legacy-corrections';
 import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsSpanishMessages} from './localTts';
-import {translationStatsSpanishMessages} from './translationStats';
+import {localInsightsMessages} from './localInsights';
 import {localTranslationSpanishMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
@@ -468,7 +468,7 @@ export const esESMessages = {
     "options.userscriptUnavailableTitle": "No disponible en el script de usuario",
     "options.userscriptUnavailableDescription": "Esta función requiere el entorno de la extensión del navegador. Instala la extensión FluentRead para usarla.",
     ...localTtsSpanishMessages,
-    ...translationStatsSpanishMessages,
+    ...localInsightsMessages['es-ES'],
     "settings.services.library.freeReady": "No se necesita una clave API. Los servicios gratuitos disponibles se seleccionan automáticamente.",
     "settings.services.library.keepOne": "Mantén al menos un servicio activado.",
     "settings.services.library.defaultReplacement": "{service} pasará a ser el servicio predeterminado para traducir páginas web.",

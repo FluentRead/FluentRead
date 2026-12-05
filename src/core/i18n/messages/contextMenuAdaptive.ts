@@ -14,8 +14,9 @@ import french from './context-menu-adaptive/fr-FR.json';
 import russian from './context-menu-adaptive/ru-RU.json';
 import spanish from './context-menu-adaptive/es-ES.json';
 
-export const contextMenuAdaptiveChineseMessages = chinese;
-export const contextMenuAdaptiveMessages: Readonly<Record<UiLanguage, Readonly<Record<string, string>>>> = {
+export type ContextMenuAdaptiveMessageKey = keyof typeof chinese;
+export const contextMenuAdaptiveChineseMessages: Readonly<Record<ContextMenuAdaptiveMessageKey, string>> = chinese;
+export const contextMenuAdaptiveMessages: Readonly<Record<UiLanguage, Readonly<Record<ContextMenuAdaptiveMessageKey, string>>>> = {
     'zh-CN': chinese,
     'zh-TW': traditionalChinese,
     'en-US': english,

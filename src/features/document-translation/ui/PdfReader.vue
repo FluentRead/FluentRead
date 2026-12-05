@@ -106,6 +106,25 @@
     </nav>
     </Teleport>
     <div ref="viewport" class="pdf-page-scroll" :class="{'pdf-reflow': readable}" :data-pdf-theme="readingTheme" data-pdf-scroll tabindex="0" :data-reader-zoom="scale" :style="{'--pdf-display-scale': scale, ...readingStyle}" :aria-label="t('document.pdfReading.continuousPages')" @scroll.passive="scheduleScrollViewport" @keydown="handleViewportKey">
+      <PaperEntityPopover
+        :entity="paperState.activeEntity"
+        :current-order-key="paperState.activeOrderKey"
+        :position="paperState.position"
+        :pinned="paperState.pinned"
+        :highlight-supported="paperState.highlightSupported"
+        :highlight-active="paperState.highlightActive"
+        :highlight-count="paperState.highlightCount"
+        :return-target="paperState.returnTarget"
+        @close="paperWorkbench?.closePopover()"
+        @toggle-pin="paperWorkbench?.togglePin()"
+        @pointer-enter="paperWorkbench?.handlePopoverPointerEnter()"
+        @pointer-leave="paperWorkbench?.handlePopoverPointerLeave()"
+        @jump-anchor="paperWorkbench?.jumpToAnchor($event)"
+        @toggle-highlight="paperWorkbench?.toggleHighlight($event)"
+        @copy="copyPaperEntityText"
+        @return-back="paperWorkbench?.returnBack()"
+        @dismiss-return="paperWorkbench?.dismissReturnPill()"
+      />
       <p v-if="!pages.length" class="pdf-empty-state" role="status">{{ t('document.pdfReading.emptyPages') }}</p>
       <div v-else class="pdf-page-list" :style="{ height: `${totalHeight}px`, width: `${totalWidth}px` }">
         <article v-for="layout in residentLayouts" :key="layout.page.pageNumber" class="pdf-page-row" :aria-label="t('document.pdfReading.pageNumber', {page: layout.page.pageNumber})" :data-page-number="layout.page.pageNumber" :data-render-state="states.get(layout.page.pageNumber)?.status ?? 'pending'" :style="{ top: `${layout.top}px`, height: `${layout.rowHeight}px` }">
@@ -132,6 +151,22 @@
                 </div>
 
                 <template v-for="annotation in annotationsByPage.get(layout.page.pageNumber)" :key="annotation.id"><i v-for="(rect, index) in annotation.rects" :key="index" class="pdf-user-annotation" :class="annotation.kind" :data-pdf-annotation="annotation.id" :style="{left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%`, '--annotation-color': PDF_ANNOTATION_COLORS[annotation.color]}" data-fluentread-pdf-decoration aria-hidden="true" /></template>
+                <div v-if="paperHotspotsForPage(layout.page.pageNumber).length" class="pdf-paper-hotspot-layer" data-fluentread-pdf-decoration>
+                  <button
+                    v-for="(hit, hitIndex) in paperHotspotsForPage(layout.page.pageNumber)"
+                    :key="`${hit.entityId}-${hitIndex}`"
+                    type="button"
+                    class="pdf-paper-hotspot"
+                    :class="`is-${hit.kind}`"
+                    :data-paper-entity-id="hit.entityId"
+                    :style="{left: `${hit.anchor.rect!.x * 100}%`, top: `${hit.anchor.rect!.y * 100}%`, width: `${hit.anchor.rect!.width * 100}%`, height: `${hit.anchor.rect!.height * 100}%`}"
+                    :aria-label="paperHotspotAriaLabel(hit)"
+                    @pointerenter="handlePaperHotspotHover(hit, $event)"
+                    @pointerleave="paperWorkbench?.cancelHoverOpen()"
+                    @click.stop="handlePaperHotspotPin(hit, $event)"
+                    @focus="handlePaperHotspotPin(hit, $event)"
+                  />
+                </div>
                 <span v-if="!states.has(layout.page.pageNumber) || states.get(layout.page.pageNumber)?.status === 'loading'" class="pdf-page-loading" data-fluentread-pdf-decoration role="status"><span class="pdf-page-loading-label">{{ t('document.pdfReading.loadingSource') }}</span></span>
               </div>
             </figure>
@@ -260,6 +295,9 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComponentPublicInstance} from 'vue';
 import {useUiI18n} from '@/src/ui/i18n';
 import PdfAnnotations from './PdfAnnotations.vue';
+import PaperEntityPopover from './PaperEntityPopover.vue';
+import {createPdfPaperWorkbench, type PdfPaperWorkbenchController, type PdfPaperWorkbenchState} from './pdfPaperWorkbench';
+import type {PaperAnchor, PaperAnchorHit} from '@/src/core/paper-index/public';
 import {pdfHypothesisUrl, PDF_ANNOTATION_COLORS, type PdfAnnotation} from '../core/pdfAnnotations';
 import {PDF_READING_THEMES as THEME_CHOICES, pdfReadingThemeColors, pdfReadingThemeTransfer, pdfReadingThemeRegions} from '../core/pdfReadingTheme';
 import {DEFAULT_TRANSLATION_LOADING_STYLE, resolveTranslationLoadingStyle, type ConcreteTranslationLoadingStyle, type TranslationLoadingStyle} from '@/src/core/config/translationLoadingStyle';
@@ -376,6 +414,60 @@ interface ZoomAnchor {page: number; column: number; x: number; y: number; client
 let pendingZoomAnchor: ZoomAnchor | undefined;
 let informationController: InformationHighlightController | undefined, informationWanted = false;
 const informationState = shallowRef<InformationHighlightState>({enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: props.informationHighlight?.preferences.mode ?? DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES.mode});
+const MAX_PAPER_HOTSPOTS_PER_PAGE = 120;
+let paperWorkbench: PdfPaperWorkbenchController | undefined;
+const paperState = shallowRef<PdfPaperWorkbenchState>({activeOrderKey: 0, pinned: false, highlightSupported: false, highlightActive: false, highlightCount: 0});
+function paperHotspotsForPage(pageNumber: number): readonly PaperAnchorHit[] {
+  const hits = paperState.value.index?.occurrencesByPage.get(pageNumber);
+  if (!hits?.length) return [];
+  return hits.filter(hit => Boolean(hit.anchor.rect)).slice(0, MAX_PAPER_HOTSPOTS_PER_PAGE);
+}
+function paperHotspotAriaLabel(hit: PaperAnchorHit): string {
+  if (hit.kind === 'citation') return t('paperIndex.hotspot.citationLabel', {label: hit.label});
+  if (hit.kind === 'acronym') return t('paperIndex.hotspot.acronymLabel', {label: hit.label});
+  return t('paperIndex.hotspot.symbolLabel', {label: hit.label});
+}
+function hotspotAnchorRect(event: Event): {left: number; top: number; width: number; height: number} {
+  const target = event.currentTarget as HTMLElement | null;
+  if (target && typeof target.getBoundingClientRect === 'function') {
+    const rect = target.getBoundingClientRect();
+    return {left: rect.left, top: rect.top, width: Math.max(12, rect.width), height: Math.max(14, rect.height)};
+  }
+  return {left: 80, top: 80, width: 32, height: 18};
+}
+function handlePaperHotspotHover(hit: PaperAnchorHit, event: Event): void {
+  paperWorkbench?.scheduleHoverHit(hit, hotspotAnchorRect(event));
+}
+function handlePaperHotspotPin(hit: PaperAnchorHit, event: Event): void {
+  paperWorkbench?.openHitPinned(hit, hotspotAnchorRect(event));
+}
+function copyPaperEntityText(text: string): void {
+  void globalThis.navigator?.clipboard?.writeText?.(text).catch(() => undefined);
+}
+function ensurePaperWorkbench(): PdfPaperWorkbenchController {
+  if (paperWorkbench) return paperWorkbench;
+  paperWorkbench = createPdfPaperWorkbench({
+    document: viewport.value?.ownerDocument ?? globalThis.document,
+    resolveScope: () => viewport.value,
+    resolveViewportSize: () => ({width: window.innerWidth || 1280, height: window.innerHeight || 720}),
+    captureReadingPosition: () => ({pageNumber: currentPage.value, scrollTop: viewport.value?.scrollTop ?? 0}),
+    restoreReadingPosition: position => {
+      if (viewport.value) viewport.value.scrollTop = position.scrollTop;
+      updateViewport();
+    },
+    jumpToAnchor: (anchor: PaperAnchor) => {
+      if (!anchor.pageNumber) return;
+      const pageIndex = pageIndexByNumber.value.get(anchor.pageNumber);
+      const targetPage = pageIndex === undefined ? undefined : pages.value[pageIndex];
+      if (pageIndex === undefined || !targetPage) return;
+      const targetY = anchor.rect ? anchor.rect.y * targetPage.height : 0;
+      jumpToPosition(pageIndex, targetY, anchor.segmentIndex);
+    },
+    acquirePdf: bytes => acquirePdfDocument(bytes),
+    onStateChange: next => {paperState.value = next;},
+  });
+  return paperWorkbench;
+}
 /** 与网页相同的快捷键开关当前文档，等同于点击工具栏按钮。 */
 function handleInformationHotkey(event: KeyboardEvent): void {
   const settings = props.informationHighlight;
@@ -1965,6 +2057,16 @@ function handleGlobalShortcuts(event: KeyboardEvent): void {
     void nextTick(() => {searchInput.value?.focus(); searchInput.value?.select?.();});
     return;
   }
+  if (event.key === 'Escape' && paperState.value.activeEntity) {
+    event.preventDefault();
+    paperWorkbench?.closePopover();
+    return;
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'ArrowLeft' && paperState.value.returnTarget && !isEditableTarget(event.target)) {
+    event.preventDefault();
+    paperWorkbench?.returnBack();
+    return;
+  }
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || openMenu.value || isEditableTarget(event.target)) return;
   if (targetElement?.closest?.(ARROW_WIDGET_SELECTOR)) return;
   if (event.key === 'ArrowLeft') {event.preventDefault(); jumpTo(currentPage.value - 1);}
@@ -2013,6 +2115,8 @@ function createScheduler(): void {
   emit('page-change', 1);
   updateViewport();
   void loadNativeOutline();
+  const workbench = ensurePaperWorkbench();
+  workbench.loadDocument(props.document, props.translations);
 }
 watch(() => props.document, (document, previous) => {
   fullPassageDialog.value?.close(); fullPassage.value = undefined;
@@ -2029,6 +2133,13 @@ watch(() => props.document, (document, previous) => {
 // 原版缩放保留文字节点与 Range；重排阅读或切换视图时再重新扫描正文。
 watch([() => readable.value ? zoom.value : undefined, presentation, () => props.mode], () => informationController?.refresh(), {flush: 'pre'});
 watch([presentation, () => props.mode, outlineOpen], () => {highlight.value = undefined; if (mounted) scheduleViewport();}, {flush: 'post'});
+watch([residentLayouts, states], () => {
+  if (!mounted || closed || !paperWorkbench) return;
+  const readyPages = residentLayouts.value
+    .filter(layout => states.value.get(layout.page.pageNumber)?.status === 'ready')
+    .map(layout => layout.page.pageNumber);
+  paperWorkbench.syncResidentPages(readyPages);
+}, {flush: 'post'});
 watch(() => props.outlineTranslationKey, () => {
   resetOutlineTranslations();
   syncFallbackOutlineTranslations();
@@ -2130,6 +2241,7 @@ onBeforeUnmount(() => {
   clearTimeout(searchDebounceTimer); searchDebounceTimer = undefined;
   window.removeEventListener('resize', fitToolbarMenus);
   informationController?.dispose(); informationController = undefined;
+  paperWorkbench?.dispose(); paperWorkbench = undefined;
   readingUpdateGeneration += 1;
   observer?.disconnect();
   globalThis.document.removeEventListener('selectionchange', handleSelectionChange);

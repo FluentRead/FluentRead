@@ -66,6 +66,13 @@
 .pdf-page-scroll:is([data-pdf-theme="dark"], [data-pdf-theme="invert"]) .pdf-user-annotation.highlight {mix-blend-mode: screen;}
 .pdf-page-scroll[data-pdf-theme="custom"] .pdf-user-annotation.highlight {mix-blend-mode: normal;}
 .pdf-user-annotation.underline {border-bottom: 2px solid var(--annotation-color);}
+.pdf-paper-hotspot-layer {position: absolute; inset: 0; z-index: 3; pointer-events: none;}
+.pdf-paper-hotspot {position: absolute; padding: 0; border: 0; border-bottom: 1.5px dotted color-mix(in srgb, var(--fr-color-brand-strong, var(--brand-strong)) 55%, transparent); border-radius: 3px; background: transparent; cursor: pointer; pointer-events: auto; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);}
+.pdf-paper-hotspot:hover, .pdf-paper-hotspot:focus-visible {background: color-mix(in srgb, var(--fr-color-brand, var(--brand)) 14%, transparent);}
+.pdf-paper-hotspot.is-citation {border-bottom-color: color-mix(in srgb, var(--fr-info) 65%, transparent);}
+.pdf-paper-hotspot.is-acronym {border-bottom-color: color-mix(in srgb, var(--fr-success) 65%, transparent);}
+.pdf-paper-hotspot:focus-visible {outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 1px;}
+@media (prefers-reduced-motion: reduce) {.pdf-paper-hotspot {transition: none;}}
 .pdf-annotated-highlight {background: color-mix(in srgb, var(--pdf-annotation-highlight), transparent 72%);}
 .pdf-annotated-underline {text-decoration: underline; text-decoration-color: var(--pdf-annotation-underline); text-underline-offset: .15em;}
 .pdf-source-highlight.search {background: color-mix(in srgb, #ffcf33, transparent 72%); outline: 2px solid #f0a800;}

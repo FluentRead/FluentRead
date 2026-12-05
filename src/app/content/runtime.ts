@@ -136,6 +136,7 @@ export async function startContentApp(ctx: ContentScriptContext,
             mountPaperReading(document, window.location.href, signal, {
                 bilingualLabel: translate('document.paperReading.bilingual', config.uiLanguage),
                 pdfLabel: translate('document.paperReading.pdf', config.uiLanguage),
+                uiLanguage: config.uiLanguage,
                 startBilingual,
                 openPdf: async url => (await browser.runtime.sendMessage({type: 'openPaperPdf', url}))?.status === 'success',
                 onPdfOpenFailed: () => showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage),

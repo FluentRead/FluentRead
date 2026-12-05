@@ -1,0 +1,18 @@
+{
+  "bilingualArchive.exportButton": "Exporter l’instantané bilingue hors ligne (HTML)",
+  "bilingualArchive.exportHint": "Génère un fichier HTML autonome sans script avec bascule hors ligne Original / Bilingue / Traduction, réimportable à tout moment.",
+  "bilingualArchive.exporting": "Création de l’instantané bilingue hors ligne…",
+  "bilingualArchive.exportSuccess": "Instantané bilingue hors ligne enregistré : {fileName}",
+  "bilingualArchive.exportSuccessWithSkipped": "Instantané bilingue hors ligne enregistré : {fileName} ({skipped} ressources externes restreintes ou trop volumineuses ignorées)",
+  "bilingualArchive.exportTruncated": "Budget de taille atteint ; certaines ressources restent en liens externes.",
+  "bilingualArchive.exportError": "Échec de l’exportation de l’instantané hors ligne : {reason}",
+  "bilingualArchive.importButton": "Importer un instantané bilingue",
+  "bilingualArchive.importHint": "Sélectionnez ou déposez un instantané HTML bilingue FluentRead pour restaurer le texte, les traductions et les notes.",
+  "bilingualArchive.importRestored": "{segments} segments et {translated} traductions restaurés depuis l’archive bilingue.",
+  "bilingualArchive.importRestoredWithNotes": "{segments} segments, {translated} traductions et {notes} notes restaurés depuis l’archive bilingue.",
+  "bilingualArchive.viewMode.bilingual": "Bilingue",
+  "bilingualArchive.viewMode.source": "Original seul",
+  "bilingualArchive.viewMode.translated": "Traduction seule",
+  "bilingualArchive.appendixTitle": "Annexe des notes et du vocabulaire",
+  "bilingualArchive.sourceLink": "Source d’origine"
+}

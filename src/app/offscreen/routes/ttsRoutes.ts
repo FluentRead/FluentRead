@@ -174,5 +174,30 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
             cancelRequest(activeLocalTts, message, sendResponse);
             return true;
         },
+        READ_ALONG_ENQUEUE: guardedSelectionControl((message, _sender, sendResponse) => {
+            if (!dependencies.readAlongPlayer) { sendResponse({success: false, error: '流式听读播放器未启用'}); return true; }
+            respondWith(
+                () => {
+                    const payload = parseOffscreenRequest('READ_ALONG_ENQUEUE', message);
+                    return dependencies.readAlongPlayer!.enqueue({type: 'READ_ALONG_ENQUEUE', ...payload});
+                },
+                sendResponse,
+                (result) => ({success: true, ...result}),
+            );
+            return true;
+        }),
+        READ_ALONG_CONTROL: guardedSelectionControl((message, _sender, sendResponse) => {
+            if (!dependencies.readAlongPlayer) { sendResponse({success: false, error: '流式听读播放器未启用'}); return true; }
+            respondWith(
+                async () => {
+                    const payload = parseOffscreenRequest('READ_ALONG_CONTROL', message);
+                    const applied = await dependencies.readAlongPlayer!.control({type: 'READ_ALONG_CONTROL', ...payload});
+                    return {applied};
+                },
+                sendResponse,
+                (result) => ({success: true, ...result}),
+            );
+            return true;
+        }),
     };
 }

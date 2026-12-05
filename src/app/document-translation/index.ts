@@ -76,3 +76,12 @@ export {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i1
 export {default as ElSelect} from '@/src/ui/components/UiSelect.vue';
 export {default as UiIcon} from '@/src/ui/components/UiIcon.vue';
 export {default as SegmentedControl} from '@/src/features/settings/ui/components/SegmentedControl.vue';
+export {READ_ALONG_PORT_NAME} from '@/src/core/messaging/offscreen';
+export {
+    BILINGUAL_ARCHIVE_MANIFEST_MIME,
+    exportDocumentBilingualArchive,
+    restoreDocumentFromBilingualArchive,
+    type ArchiveViewMode,
+    type BuildBilingualArchiveResult,
+    type RestoredBilingualArchiveDocument,
+} from '@/src/features/bilingual-archive/public';

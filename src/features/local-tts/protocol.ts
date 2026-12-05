@@ -40,29 +40,65 @@ export interface LocalTtsAudio {
     readonly backend?: InferenceBackend;
 }
 
+export interface LocalTtsStreamChunkPacket {
+    readonly requestId: number;
+    readonly generation: number;
+    readonly utteranceId: string;
+    readonly chunkIndex: number;
+    readonly isFinalChunk: boolean;
+    readonly pcm: Float32Array;
+    readonly samplingRate: number;
+    readonly cue: SpeechCue;
+    readonly phonemes?: string;
+    readonly backend?: InferenceBackend;
+}
+
 export interface LocalTtsWorkerRequest {
     requestId: number;
-    type: 'prepare' | 'synthesize' | 'dispose';
+    type: 'prepare' | 'synthesize' | 'synthesize-stream' | 'dispose';
     device?: 'wasm';
     text?: string;
     voice?: string;
     speed?: number;
+    generation?: number;
+    utteranceId?: string;
 }
 export interface LocalTtsWorkerResponse extends Partial<Pick<LocalTtsAudio, 'audio' | 'timings' | 'backend'>> {
     requestId: number;
     success: boolean;
+    kind?: 'chunk' | 'done';
+    generation?: number;
+    utteranceId?: string;
+    chunkIndex?: number;
+    isFinalChunk?: boolean;
+    pcm?: Float32Array;
+    cue?: SpeechCue;
+    phonemes?: string;
     samplingRate?: number;
     retryWithCpu?: boolean;
     error?: string;
 }
 const workerRequest = shape<LocalTtsWorkerRequest>({
-    requestId: isPositiveSafeInteger, type: oneOf('prepare', 'synthesize', 'dispose'), device: optional(oneOf('wasm')),
+    requestId: isPositiveSafeInteger, type: oneOf('prepare', 'synthesize', 'synthesize-stream', 'dispose'), device: optional(oneOf('wasm')),
     text: optional(isString), voice: optional(isString), speed: optional(isFiniteNumber),
+    generation: optional(isPositiveSafeInteger), utteranceId: optional(isString),
 });
 const buffer: Validator<ArrayBuffer> = (value): value is ArrayBuffer => value instanceof ArrayBuffer;
+const float32Array: Validator<Float32Array> = (value): value is Float32Array => value instanceof Float32Array;
+const nonNegativeInt: Validator<number> = (value): value is number => isFiniteNumber(value) && Number.isSafeInteger(value) && value >= 0;
+const singleSpeechCue: Validator<SpeechCue> = (value): value is SpeechCue => parseSpeechCues([value]).length === 1;
 // timings 单独交给既有规范化器产生类型安全的新数组；其余每个 DTO 字段仍由完整字段表检查。
 const workerResponse = shape<Omit<LocalTtsWorkerResponse, 'timings'>>({
-    requestId: isPositiveSafeInteger, success: isBoolean, audio: optional(buffer), samplingRate: optional(isFiniteNumber),
+    requestId: isPositiveSafeInteger, success: isBoolean,
+    kind: optional(oneOf('chunk', 'done')),
+    generation: optional(isPositiveSafeInteger),
+    utteranceId: optional(isString),
+    chunkIndex: optional(nonNegativeInt),
+    isFinalChunk: optional(isBoolean),
+    pcm: optional(float32Array),
+    cue: optional(singleSpeechCue),
+    phonemes: optional(isString),
+    audio: optional(buffer), samplingRate: optional(isFiniteNumber),
     backend: optional(oneOf('wasm', 'webgpu')), retryWithCpu: optional(isBoolean), error: optional(isString),
 });
 export function parseLocalTtsWorkerRequest(value: unknown): LocalTtsWorkerRequest {

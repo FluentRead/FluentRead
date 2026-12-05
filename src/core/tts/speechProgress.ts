@@ -1,7 +1,7 @@
 /**
  * @file src/core/tts/speechProgress.ts
  * 文件职责：把真实音频播放位置和可用句段时间映射成安全的跟读文字范围。
- * 主要内容：校验跨上下文句段、进度和媒体时钟，保留原始字符索引；统一完整词边界与稳定文字片段，没有词时间戳时按句段时长估算；允许调用方复用同一文本的分词，避免每个媒体事件重复正则扫描；跳转按实际音频时间限制在首尾范围内。
+ * 主要内容：校验跨上下文句段、进度和媒体时钟，保留原始字符索引；统一完整词边界与稳定文字片段，没有词时间戳时按句段时长与音节/标点停顿权重估算；允许调用方复用同一文本的分词，避免每个媒体事件重复正则扫描；跳转按实际音频时间限制在首尾范围内。
  * 模块边界：纯计算，不操作 DOM、不生成音频、不推断墙钟播放进度。
  */
 export interface SpeechCue {startChar: number; endChar: number; startTime: number; endTime: number}
@@ -79,4 +79,91 @@ export function boundarySpeechProgress(text: string, start: number, _length: num
     // 某些声音只报告词的一部分或整句长度，显示仍锁定 charIndex 所在的完整词。
     const word = (tokens ?? speechTextTokens(text)).find(token => token.word && token.end > start);
     return word ? {start:word.start,end:word.end,fraction:1,estimated:false} : null;
+}
+
+const CJK_SINGLE_CHAR_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
+const LATIN_WORD_RE = /[A-Za-z]/u;
+const VOWEL_CLUSTER_RE = /[aeiouy]+/giu;
+const SENTENCE_PAUSE_RE = /[.!?。！？]/u;
+const CLAUSE_PAUSE_RE = /[;:；：]/u;
+const DASH_PAUSE_RE = /[—–\-…]/u;
+const COMMA_PAUSE_RE = /[,，、]/u;
+
+export interface WeightedSpeechTokenSpan {
+    readonly token: SpeechTextToken;
+    readonly startFraction: number;
+    readonly endFraction: number;
+    readonly weight: number;
+}
+
+function estimateTokenWeight(token: SpeechTextToken): number {
+    if (token.word) {
+        if (CJK_SINGLE_CHAR_RE.test(token.text)) return 1;
+        if (LATIN_WORD_RE.test(token.text)) {
+            const syllables = token.text.match(VOWEL_CLUSTER_RE)?.length ?? 1;
+            const lengthBonus = token.text.length >= 7 ? 0.35 : token.text.length >= 4 ? 0.15 : 0;
+            return syllables + lengthBonus;
+        }
+        return Math.max(1, Math.min(4, token.text.length * 0.6));
+    }
+    if (SENTENCE_PAUSE_RE.test(token.text)) return 0.85;
+    if (CLAUSE_PAUSE_RE.test(token.text)) return 0.7;
+    if (DASH_PAUSE_RE.test(token.text)) return 0.6;
+    if (COMMA_PAUSE_RE.test(token.text)) return 0.45;
+    return 0.05;
+}
+
+/** 按英文音节簇、中文单字与标点停顿拍数计算归一化词/标点时长占比；供听读同步平滑估算使用。 */
+export function weightedTokenDurations(tokens: readonly SpeechTextToken[], phonemes?: string): WeightedSpeechTokenSpan[] {
+    if (tokens.length === 0) return [];
+    const phonemeBoost = typeof phonemes === 'string' && phonemes.length > 0
+        ? Math.min(1.15, Math.max(0.85, phonemes.length / Math.max(1, tokens.length * 3)))
+        : 1;
+    const rawWeights = tokens.map(token => {
+        const base = estimateTokenWeight(token);
+        return token.word ? base * phonemeBoost : base;
+    });
+    const total = rawWeights.reduce((sum, item) => sum + item, 0);
+    let cursor = 0;
+    return tokens.map((token, index) => {
+        const normalized = rawWeights[index]! / total;
+        const startFraction = cursor;
+        cursor = index === tokens.length - 1 ? 1 : cursor + normalized;
+        return {token, startFraction, endFraction: cursor, weight: normalized};
+    });
+}
+
+/** 使用音节与标点停顿加权模型计算词级跟读进度，仍诚实标记 `estimated: true`。 */
+export function weightedAudioSpeechProgress(
+    text: string,
+    time: number,
+    duration: number,
+    cues: readonly SpeechCue[] = [],
+    tokens?: readonly SpeechTextToken[],
+    phonemes?: string,
+): SpeechProgress | null {
+    if (!text || !Number.isFinite(time) || !Number.isFinite(duration) || time < 0 || duration <= 0) return null;
+    const cue = cues.findLast(c => time >= c.startTime) ?? cues[0];
+    const start = cue?.startChar ?? 0;
+    const end = Math.min(text.length, cue?.endChar ?? text.length);
+    const begin = cue?.startTime ?? 0;
+    const finish = cue?.endTime ?? duration;
+    if (start >= end) return null;
+    const fraction = Math.min(1, Math.max(0, (time - begin) / (finish - begin)));
+    const scoped = (tokens ?? speechTextTokens(text)).filter(token => token.end > start && token.start < end);
+    const weighted = weightedTokenDurations(scoped, phonemes);
+    const wordSpans = weighted.filter(span => span.token.word);
+    if (wordSpans.length === 0) return {start, end, fraction, estimated: true};
+    const active = weighted.find(span => fraction < span.endFraction) ?? weighted.at(-1)!;
+    if (active.token.word) {
+        const spanLength = Math.max(1e-6, active.endFraction - active.startFraction);
+        const wordFraction = Math.min(1, Math.max(0, (fraction - active.startFraction) / spanLength));
+        return {start: active.token.start, end: active.token.end, fraction: wordFraction, estimated: true};
+    }
+    const precedingWord = wordSpans.findLast(span => span.endFraction <= active.startFraction);
+    if (precedingWord) {
+        return {start: precedingWord.token.start, end: precedingWord.token.end, fraction: 1, estimated: true};
+    }
+    const firstWord = wordSpans[0]!;
+    return {start: firstWord.token.start, end: firstWord.token.end, fraction: 0, estimated: true};
 }

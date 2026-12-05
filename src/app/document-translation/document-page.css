@@ -1787,3 +1787,43 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.read-along-trigger.active {
+  border-color: var(--fr-color-brand-border, var(--line));
+  background: var(--fr-color-brand-soft, var(--brand-soft));
+  color: var(--fr-color-brand-strong, var(--brand-strong));
+}
+
+.landing-archive-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fr-space-2, 8px);
+  margin-top: var(--fr-space-2, 8px);
+}
+
+.landing-archive-import small {
+  color: var(--fr-color-muted, var(--muted));
+  font-size: var(--fr-text-sm, 12px);
+}
+
+.download-archive-row {
+  margin-top: var(--fr-space-3, 12px);
+  padding-top: var(--fr-space-3, 12px);
+  border-top: 1px solid var(--fr-color-line, var(--line));
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-1, 4px);
+}
+
+.download-archive-button {
+  width: 100%;
+  justify-content: center;
+}
+
+.download-archive-hint {
+  margin: 0;
+  color: var(--fr-color-muted, var(--muted));
+  font-size: var(--fr-text-sm, 12px);
+  line-height: 1.5;
+}

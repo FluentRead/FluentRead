@@ -287,6 +287,142 @@ async function synthesizeWithModel(
     return {audio, samplingRate: samplingRate!, timings};
 }
 
+function normalizeStreamPcm(samples: Float32Array | readonly Float32Array[]): Float32Array {
+    const pcm = samples instanceof Float32Array ? samples.slice() : concatAudio(samples);
+    if (pcm.length === 0) throw new Error('本地 TTS 生成了静音音频');
+    let invalidSamples = 0;
+    let hasSignal = false;
+    for (let index = 0; index < pcm.length; index += 1) {
+        const sample = pcm[index]!;
+        if (!Number.isFinite(sample)) {
+            invalidSamples += 1;
+            continue;
+        }
+        if (Math.abs(sample) > 1e-6) hasSignal = true;
+    }
+    if (invalidSamples) throw new Error(`本地 TTS 生成了无效音频（${invalidSamples}/${pcm.length} 个采样）`);
+    if (!hasSignal) throw new Error('本地 TTS 生成了静音音频');
+    return pcm;
+}
+
+function resolveChunkCue(
+    text: string,
+    itemText: unknown,
+    cursor: number,
+    seconds: number,
+    duration: number,
+): {cue: SpeechCue; nextCursor: number} {
+    let matchedText = typeof itemText === 'string' && itemText ? itemText : '';
+    let start = matchedText ? text.indexOf(matchedText, cursor) : -1;
+    if (start < 0 && matchedText) {
+        const trimmed = matchedText.trim();
+        if (trimmed && trimmed !== matchedText) {
+            start = text.indexOf(trimmed, cursor);
+            if (start >= 0) matchedText = trimmed;
+        }
+    }
+    if (start >= 0) {
+        const endChar = start + matchedText.length;
+        return {
+            cue: {startChar: start, endChar, startTime: seconds, endTime: seconds + duration},
+            nextCursor: endChar,
+        };
+    }
+    const fallbackStart = Math.min(cursor, Math.max(0, text.length - 1));
+    return {
+        cue: {startChar: fallbackStart, endChar: Math.max(fallbackStart + 1, text.length), startTime: seconds, endTime: seconds + duration},
+        nextCursor: cursor,
+    };
+}
+
+async function synthesizeStreamWithModel(
+    model: KokoroTTS,
+    request: WorkerRequest,
+    text: string,
+    voice: string,
+    speed: number,
+): Promise<number> {
+    const generation = request.generation ?? 1;
+    const utteranceId = request.utteranceId || String(request.requestId);
+    let samplingRate: number | undefined;
+    let seconds = 0;
+    let cursor = 0;
+    let chunkIndex = 0;
+    const stream = model.stream(text, {voice: voice as never, speed, maxChunkLength: 180})[Symbol.asyncIterator]();
+    const readNext = () => (modelBackend === 'webgpu' ? stream.next() : paceLocalInference(() => stream.next()));
+
+    interface BufferedStreamChunk {
+        readonly pcm: Float32Array;
+        readonly samplingRate: number;
+        readonly cue: SpeechCue;
+        readonly phonemes?: string;
+    }
+    let pending: BufferedStreamChunk | null = null;
+
+    const flushPending = (isFinalChunk: boolean) => {
+        if (!pending) return;
+        const current = pending;
+        pending = null;
+        post({
+            requestId: request.requestId,
+            success: true,
+            kind: 'chunk',
+            generation,
+            utteranceId,
+            chunkIndex: chunkIndex++,
+            isFinalChunk,
+            pcm: current.pcm,
+            samplingRate: current.samplingRate,
+            cue: current.cue,
+            ...(current.phonemes ? {phonemes: current.phonemes} : {}),
+            backend: modelBackend,
+        });
+    };
+
+    while (true) {
+        const next = await readNext();
+        if (next.done) break;
+        const item = next.value;
+        const rate = item.audio.sampling_rate;
+        if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 0x7fffffff
+            || (samplingRate !== undefined && samplingRate !== rate)) {
+            throw new Error('本地 TTS 音频采样率无效或不一致');
+        }
+        const pcm = normalizeStreamPcm(item.audio.audio);
+        samplingRate = rate;
+        const duration = pcm.length / rate;
+        const {cue, nextCursor} = resolveChunkCue(text, item.text, cursor, seconds, duration);
+        cursor = nextCursor;
+        seconds += duration;
+        flushPending(false);
+        const phonemes = typeof item.phonemes === 'string' && item.phonemes.trim() ? item.phonemes.trim() : undefined;
+        pending = {pcm, samplingRate: rate, cue, phonemes};
+    }
+
+    if (!pending && chunkIndex === 0) throw new Error('本地 TTS 生成了静音音频');
+    flushPending(true);
+    return chunkIndex;
+}
+
+async function synthesizeStream(request: WorkerRequest): Promise<void> {
+    const text = request.text?.trim() || '';
+    if (!text) throw new Error('本地 TTS 文本为空');
+    const voice = request.voice?.trim() || 'zf_001';
+    const speed = typeof request.speed === 'number' && Number.isFinite(request.speed)
+        ? Math.min(2, Math.max(0.5, request.speed))
+        : 1;
+    const model = await getModel();
+    const backend = modelBackend;
+    try {
+        await synthesizeStreamWithModel(model, request, text, voice, speed);
+    } catch (error) {
+        if (backend !== 'webgpu' || isLocalCacheError(error)) throw error;
+        gpuUnavailable = true;
+        await disposeModel();
+        throw retryWithCpuError(error);
+    }
+}
+
 async function synthesize(request: WorkerRequest): Promise<{audio: ArrayBuffer; samplingRate: number; timings: SpeechCue[]}> {
     const text = request.text?.trim() || '';
     if (!text) throw new Error('本地 TTS 文本为空');
@@ -336,6 +472,7 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
 function post(response: WorkerResponse): void {
     const workerScope = self as unknown as {postMessage(message: unknown, transfer?: Transferable[]): void};
     if (response.audio) workerScope.postMessage(response, [response.audio]);
+    else if (response.pcm) workerScope.postMessage(response, [response.pcm.buffer]);
     else workerScope.postMessage(response);
 }
 
@@ -350,6 +487,18 @@ async function handle(request: WorkerRequest): Promise<void> {
         if (request.type === 'prepare') {
             await getModel();
             post({requestId: request.requestId, success: true, backend: modelBackend});
+            return;
+        }
+        if (request.type === 'synthesize-stream') {
+            await synthesizeStream(request);
+            post({
+                requestId: request.requestId,
+                success: true,
+                kind: 'done',
+                generation: request.generation ?? 1,
+                utteranceId: request.utteranceId || String(request.requestId),
+                backend: modelBackend,
+            });
             return;
         }
         const result = await synthesize(request);

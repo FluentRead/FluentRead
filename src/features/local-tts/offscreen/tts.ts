@@ -36,6 +36,7 @@ import {
     LocalTtsLanguageUnsupportedError,
     LocalTtsModelNotDownloadedError,
     type LocalTtsAudio,
+    type LocalTtsStreamChunkPacket,
     parseLocalTtsWorkerResponse,
     type LocalTtsWorkerRequest as WorkerRequest,
     type LocalTtsWorkerResponse as WorkerResponse,
@@ -49,6 +50,7 @@ interface PendingWorkerRequest {
     timeout: number;
     signal: AbortSignal;
     onAbort: () => void;
+    onChunk?: (packet: LocalTtsStreamChunkPacket) => void;
 }
 
 const SYNTHESIS_TIMEOUT_MS = 120_000;
@@ -139,12 +141,40 @@ function getWorker(): Worker {
         if (requestId === undefined) return;
         const pending = pendingRequests.get(requestId);
         if (!pending) return;
+        let response: WorkerResponse;
+        try { response = parseLocalTtsWorkerResponse(event.data); }
+        catch (error) {
+            pendingRequests.delete(requestId);
+            window.clearTimeout(pending.timeout);
+            pending.signal.removeEventListener('abort', pending.onAbort);
+            pending.reject(error);
+            return;
+        }
+        if (response.success && response.kind === 'chunk') {
+            if (!response.pcm || !response.samplingRate || !response.cue || response.chunkIndex === undefined) {
+                pendingRequests.delete(requestId);
+                window.clearTimeout(pending.timeout);
+                pending.signal.removeEventListener('abort', pending.onAbort);
+                pending.reject(new Error('本地 TTS 流式音频分片缺少必要字段'));
+                return;
+            }
+            pending.onChunk?.({
+                requestId: response.requestId,
+                generation: response.generation ?? 1,
+                utteranceId: response.utteranceId ?? String(response.requestId),
+                chunkIndex: response.chunkIndex,
+                isFinalChunk: response.isFinalChunk === true,
+                pcm: response.pcm,
+                samplingRate: response.samplingRate,
+                cue: response.cue,
+                ...(response.phonemes ? {phonemes: response.phonemes} : {}),
+                ...(response.backend ? {backend: response.backend} : {}),
+            });
+            return;
+        }
         pendingRequests.delete(requestId);
         window.clearTimeout(pending.timeout);
         pending.signal.removeEventListener('abort', pending.onAbort);
-        let response: WorkerResponse;
-        try { response = parseLocalTtsWorkerResponse(event.data); }
-        catch (error) { pending.reject(error); return; }
         if (response.success) pending.resolve(response);
         else if (response.retryWithCpu === true) {
             sessionGpuUnavailable = true;
@@ -165,12 +195,17 @@ function getWorker(): Worker {
 }
 
 // 私有 Worker 请求只由 runSerial 调用，始终持有其内部联动取消信号。
-function requestWorker(message: Omit<WorkerRequest, 'requestId'>, timeoutMs: number, signal: AbortSignal): Promise<WorkerResponse> {
+function requestWorker(
+    message: Omit<WorkerRequest, 'requestId'>,
+    timeoutMs: number,
+    signal: AbortSignal,
+    onChunk?: (packet: LocalTtsStreamChunkPacket) => void,
+): Promise<WorkerResponse> {
     clearIdleDispose();
     const generation = workerGeneration;
     return withLocalInferenceBudget(() => {
         if (generation !== workerGeneration) throw createAbortError();
-        return requestWorkerNow(message, timeoutMs, signal);
+        return requestWorkerNow(message, timeoutMs, signal, onChunk);
     }, signal);
 }
 
@@ -178,6 +213,7 @@ function requestWorkerNow(
     message: Omit<WorkerRequest, 'requestId'>,
     timeoutMs: number,
     signal: AbortSignal,
+    onChunk?: (packet: LocalTtsStreamChunkPacket) => void,
 ): Promise<WorkerResponse> {
     if (signal.aborted) return Promise.reject(createAbortError());
     clearIdleDispose();
@@ -188,7 +224,7 @@ function requestWorkerNow(
             terminateWorker(createWorkerLifecycleError(`本地 TTS Worker 超过 ${timeoutMs / 1000} 秒，已终止以保护浏览器性能`));
         }, timeoutMs);
         const onAbort = () => terminateWorker(createAbortError());
-        pendingRequests.set(requestId, {resolve, reject, timeout, signal, onAbort});
+        pendingRequests.set(requestId, {resolve, reject, timeout, signal, onAbort, ...(onChunk ? {onChunk} : {})});
         if (signal.aborted) {
             onAbort();
             return;
@@ -211,6 +247,8 @@ async function requestWorkerWithCpuFallback(
     message: Omit<WorkerRequest, 'requestId'>,
     timeoutMs: number,
     signal: AbortSignal,
+    onChunk?: (packet: LocalTtsStreamChunkPacket) => void,
+    canRetryWithCpu: () => boolean = () => true,
 ): Promise<WorkerResponse> {
     const effectiveMessage = sessionGpuUnavailable && message.device === undefined
         ? {...message, device: 'wasm' as const}
@@ -221,12 +259,12 @@ async function requestWorkerWithCpuFallback(
         ? timeoutMs
         : Math.max(1, Math.floor(timeoutMs / 2));
     try {
-        return await requestWorker(effectiveMessage, firstAttemptTimeout, signal);
+        return await requestWorker(effectiveMessage, firstAttemptTimeout, signal, onChunk);
     } catch (error) {
         if (signal.aborted || generation !== cancellationGeneration) throw createAbortError();
         const remainingMs = deadlineAt - Date.now();
-        if (!isWorkerLifecycleError(error) || effectiveMessage.device === 'wasm' || remainingMs <= 0) throw error;
-        const result = await requestWorker({...effectiveMessage, device: 'wasm'}, remainingMs, signal);
+        if (!isWorkerLifecycleError(error) || effectiveMessage.device === 'wasm' || remainingMs <= 0 || !canRetryWithCpu()) throw error;
+        const result = await requestWorker({...effectiveMessage, device: 'wasm'}, remainingMs, signal, onChunk);
         sessionGpuUnavailable = true;
         return result;
     }
@@ -362,6 +400,66 @@ export async function synthesizeLocalTts(
             voice,
             backend: response.backend,
         };
+    } finally {
+        activeSyntheses -= 1;
+        if (worker && pendingRequests.size === 0 && activeSyntheses === 0) scheduleIdleDispose();
+    }
+}
+
+export interface LocalTtsStreamRequest {
+    readonly text: string;
+    readonly language: string;
+    readonly preferredVoice?: unknown;
+    readonly speed?: number;
+    readonly generation: number;
+    readonly utteranceId: string;
+}
+
+/**
+ * 复用 Offscreen 单例 Kokoro Worker 执行分句零拷贝流式合成：
+ * 每个分片通过 Transferable Float32Array 直接回传至当前线程，不编码 WAV/Base64，也不额外加载模型副本。
+ */
+export async function synthesizeLocalTtsStream(
+    request: LocalTtsStreamRequest,
+    onChunk: (packet: LocalTtsStreamChunkPacket) => void,
+    signal?: AbortSignal,
+): Promise<{voice: string; backend?: LocalTtsWorkerBackend; chunks: number}> {
+    if (signal?.aborted) throw createAbortError();
+    if (removingModel) throw new Error('正在清除本地 TTS 模型，请稍后重试');
+    if (!supportsLocalTtsLanguage(request.language)) throw new LocalTtsLanguageUnsupportedError(request.language);
+    clearIdleDispose();
+    const generation = cancellationGeneration;
+    const lifetime = synthesisLifetime.signal;
+    activeSyntheses += 1;
+    let receivedChunks = 0;
+    try {
+        if (!(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
+        if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
+        const voice = localTtsVoiceForLanguage(request.language, request.preferredVoice);
+        const normalizedSpeed = normalizeLocalTtsSpeed(request.speed ?? 1);
+        const response = await runSerial(linkedSignal => {
+            return requestWorkerWithCpuFallback(
+                {
+                    type: 'synthesize-stream',
+                    text: request.text,
+                    voice,
+                    speed: normalizedSpeed,
+                    generation: request.generation,
+                    utteranceId: request.utteranceId,
+                },
+                SYNTHESIS_TIMEOUT_MS,
+                linkedSignal,
+                (packet) => {
+                    if (signal?.aborted || generation !== cancellationGeneration) return;
+                    receivedChunks += 1;
+                    onChunk(packet);
+                },
+                () => receivedChunks === 0,
+            );
+        }, signal, lifetime);
+        if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
+        if (receivedChunks === 0) throw new Error('本地 TTS 未返回音频');
+        return {voice, backend: response.backend, chunks: receivedChunks};
     } finally {
         activeSyntheses -= 1;
         if (worker && pendingRequests.size === 0 && activeSyntheses === 0) scheduleIdleDispose();

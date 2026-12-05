@@ -59,6 +59,11 @@
       "protocolVersion": "1.1",
       "name": "fluentread-companion",
       "source": "src/core/config/localCompanion.ts"
+    },
+    "bilingualArchiveManifest": {
+      "version": 1,
+      "source": "src/core/archive/manifest.ts",
+      "symbol": "BILINGUAL_ARCHIVE_MANIFEST_VERSION"
     }
   },
   "targets": {

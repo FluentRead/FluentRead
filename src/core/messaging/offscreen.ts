@@ -20,8 +20,50 @@ import {
     type LocalTranslationModelId,
 } from '@/src/core/config/localTranslation';
 import {normalizeCustomMirrorUrl} from '@/src/core/edge-ai/mirrorPolicy';
-import {parseSpeechCues, type SpeechCue} from '@/src/core/tts/speechProgress';
-import {arrayOf, isBoolean, isFiniteNumber, isMessageRecord, isNonEmptyString, isString, oneOf, optional, parseMessage, shape, type Validator} from './validation';
+import {parseSpeechCues, parseSpeechProgress, type SpeechCue, type SpeechProgress} from '@/src/core/tts/speechProgress';
+import {arrayOf, isBoolean, isFiniteNumber, isMessageRecord, isNonEmptyString, isPositiveSafeInteger, isString, oneOf, optional, parseMessage, shape, type Validator} from './validation';
+
+export const READ_ALONG_PORT_NAME = 'fluentread-read-along' as const;
+export type ReadAlongPortPhase = 'idle' | 'preparing' | 'buffering' | 'playing' | 'paused' | 'ended' | 'error';
+export type ReadAlongControlAction = 'pause' | 'resume' | 'stop' | 'set-rate';
+export interface ReadAlongEnqueueCommand {
+    type: 'READ_ALONG_ENQUEUE';
+    sessionId: string;
+    generation: number;
+    utteranceId: string;
+    text: string;
+    language: string;
+    voice?: string;
+    speed?: number;
+}
+export interface ReadAlongControlCommand {
+    type: 'READ_ALONG_CONTROL';
+    sessionId: string;
+    action: ReadAlongControlAction;
+    generation?: number;
+    rate?: number;
+}
+export type ReadAlongPortCommand = ReadAlongEnqueueCommand | ReadAlongControlCommand;
+export interface ReadAlongProgressEvent {
+    type: 'READ_ALONG_PROGRESS';
+    sessionId: string;
+    generation: number;
+    utteranceId: string;
+    progress: SpeechProgress;
+    currentTime: number;
+    duration: number;
+}
+export interface ReadAlongStateEvent {
+    type: 'READ_ALONG_STATE';
+    sessionId: string;
+    generation: number;
+    phase: ReadAlongPortPhase;
+    activeUtteranceId?: string;
+    backend?: InferenceBackend;
+    errorCode?: string;
+    error?: string;
+}
+export type ReadAlongPortEvent = ReadAlongProgressEvent | ReadAlongStateEvent;
 
 export interface ModelState {model: string; downloaded: boolean; downloadSizeMb?: number; dtype?: string; revision?: string}
 export interface LocalTtsPreparation {model?: string; dtype?: string; revision?: string; warm: boolean; backend?: InferenceBackend; models?: ModelState[]}
@@ -50,6 +92,8 @@ export interface OffscreenRequestMap {
     LOCAL_TTS_STATUS: object;
     LOCAL_TTS_REMOVE_MODEL: object;
     CANCEL_LOCAL_TTS_OFFSCREEN: {requestId: string};
+    READ_ALONG_ENQUEUE: Omit<ReadAlongEnqueueCommand, 'type'>;
+    READ_ALONG_CONTROL: Omit<ReadAlongControlCommand, 'type'>;
 }
 export interface OffscreenResponseMap {
     READING_ANNOTATION: ReadingAnnotationResponse;
@@ -70,12 +114,73 @@ export interface OffscreenResponseMap {
     LOCAL_TTS_STATUS: InferenceResponse<LocalTtsStatus>;
     LOCAL_TTS_REMOVE_MODEL: InferenceResponse;
     CANCEL_LOCAL_TTS_OFFSCREEN: InferenceResponse<{cancelled?: boolean; requestId?: string}>;
+    READ_ALONG_ENQUEUE: InferenceResponse<{accepted: boolean; bufferedBytes: number}>;
+    READ_ALONG_CONTROL: InferenceResponse<{applied: boolean}>;
 }
 export type OffscreenRequestType = keyof OffscreenRequestMap;
 export type KnownOffscreenRequest<K extends OffscreenRequestType = OffscreenRequestType> = {[T in K]: {type: T} & OffscreenRequestMap[T]}[K];
 const backend = oneOf('webgpu', 'wasm');
 const videoModel = oneOf('tiny', 'base', 'small');
 const requestId: Validator<string> = (value): value is string => isString(value) && /^[A-Za-z0-9._:-]{1,128}$/u.test(value);
+const readAlongSpeed: Validator<number> = (value): value is number => isFiniteNumber(value) && value >= 0.5 && value <= 2;
+const readAlongPhase = oneOf('idle', 'preparing', 'buffering', 'playing', 'paused', 'ended', 'error');
+const readAlongAction = oneOf('pause', 'resume', 'stop', 'set-rate');
+const isSpeechProgressValue: Validator<SpeechProgress> = (value): value is SpeechProgress => parseSpeechProgress(value) !== null;
+const readAlongEnqueuePayload = shape<Omit<ReadAlongEnqueueCommand, 'type'>>({
+    sessionId: requestId,
+    generation: isPositiveSafeInteger,
+    utteranceId: requestId,
+    text: isNonEmptyString,
+    language: isNonEmptyString,
+    voice: optional(isNonEmptyString),
+    speed: optional(readAlongSpeed),
+});
+const readAlongControlPayload = shape<Omit<ReadAlongControlCommand, 'type'>>({
+    sessionId: requestId,
+    action: readAlongAction,
+    generation: optional(isPositiveSafeInteger),
+    rate: optional(readAlongSpeed),
+});
+const readAlongEnqueueCommand = shape<ReadAlongEnqueueCommand>({
+    type: oneOf('READ_ALONG_ENQUEUE'),
+    sessionId: requestId,
+    generation: isPositiveSafeInteger,
+    utteranceId: requestId,
+    text: isNonEmptyString,
+    language: isNonEmptyString,
+    voice: optional(isNonEmptyString),
+    speed: optional(readAlongSpeed),
+});
+const readAlongControlCommand = shape<ReadAlongControlCommand>({
+    type: oneOf('READ_ALONG_CONTROL'),
+    sessionId: requestId,
+    action: readAlongAction,
+    generation: optional(isPositiveSafeInteger),
+    rate: optional(readAlongSpeed),
+});
+const readAlongProgressEvent = shape<ReadAlongProgressEvent>({
+    type: oneOf('READ_ALONG_PROGRESS'),
+    sessionId: requestId,
+    generation: isPositiveSafeInteger,
+    utteranceId: requestId,
+    progress: isSpeechProgressValue,
+    currentTime: isFiniteNumber,
+    duration: isFiniteNumber,
+});
+const readAlongStateEvent = shape<ReadAlongStateEvent>({
+    type: oneOf('READ_ALONG_STATE'),
+    sessionId: requestId,
+    generation: isPositiveSafeInteger,
+    phase: readAlongPhase,
+    activeUtteranceId: optional(requestId),
+    backend: optional(backend),
+    errorCode: optional(isString),
+    error: optional(isString),
+});
+const isReadAlongPortCommand: Validator<ReadAlongPortCommand> = (value): value is ReadAlongPortCommand =>
+    readAlongEnqueueCommand(value) || readAlongControlCommand(value);
+const isReadAlongPortEvent: Validator<ReadAlongPortEvent> = (value): value is ReadAlongPortEvent =>
+    readAlongProgressEvent(value) || readAlongStateEvent(value);
 const noFields = shape<object>({});
 const cueArray = arrayOf(shape<SpeechCue>({startChar: isFiniteNumber, endChar: isFiniteNumber, startTime: isFiniteNumber, endTime: isFiniteNumber}));
 const speechCues: Validator<SpeechCue[]> = (value): value is SpeechCue[] => cueArray(value) && parseSpeechCues(value).length === value.length;
@@ -100,6 +205,8 @@ const responses: {[K in OffscreenRequestType]: Validator<OffscreenResponseMap[K]
     LOCAL_TTS_SYNTHESIZE: response(shape<LocalTtsSerializedAudio & {requestId?: string}>({audioBase64: isNonEmptyString, timings: optional(speechCues), contentType: optional(isString), voice: optional(isString), backend: optional(backend), requestId: optional(requestId)})),
     LOCAL_TTS_PREPARE: response(isLocalTtsPreparation), LOCAL_TTS_STATUS: response(isLocalTtsStatus), LOCAL_TTS_REMOVE_MODEL: response(noFields),
     CANCEL_LOCAL_TTS_OFFSCREEN: response(shape<{cancelled?: boolean; requestId?: string}>({cancelled: optional(isBoolean), requestId: optional(requestId)})),
+    READ_ALONG_ENQUEUE: response(shape<{accepted: boolean; bufferedBytes: number}>({accepted: isBoolean, bufferedBytes: isFiniteNumber})),
+    READ_ALONG_CONTROL: response(shape<{applied: boolean}>({applied: isBoolean})),
 };
 const requests: {[K in OffscreenRequestType]: Validator<OffscreenRequestMap[K]>} = {
     READING_ANNOTATION: isReadingAnnotationRequest,
@@ -131,6 +238,8 @@ const requests: {[K in OffscreenRequestType]: Validator<OffscreenRequestMap[K]>}
         customMirrorUrl: optional((value): value is string => isString(value) && normalizeCustomMirrorUrl(value) !== undefined),
     }), LOCAL_TTS_STATUS: noFields, LOCAL_TTS_REMOVE_MODEL: noFields,
     CANCEL_LOCAL_TTS_OFFSCREEN: shape<OffscreenRequestMap['CANCEL_LOCAL_TTS_OFFSCREEN']>({requestId}),
+    READ_ALONG_ENQUEUE: readAlongEnqueuePayload,
+    READ_ALONG_CONTROL: readAlongControlPayload,
 };
 export function parseOffscreenRequest<K extends OffscreenRequestType>(type: K, value: unknown): OffscreenRequestMap[K] {
     return parseMessage(value, requests[type], `Offscreen ${type}`);
@@ -141,4 +250,10 @@ export function parseOffscreenResponse<K extends OffscreenRequestType>(type: K, 
         value = {...value, timings: parseSpeechCues(value.timings)};
     }
     return parseMessage(value, responses[type], `Offscreen ${type}响应`);
+}
+export function parseReadAlongPortCommand(value: unknown): ReadAlongPortCommand {
+    return parseMessage(value, isReadAlongPortCommand, 'Read-Along 控制指令');
+}
+export function parseReadAlongPortEvent(value: unknown): ReadAlongPortEvent {
+    return parseMessage(value, isReadAlongPortEvent, 'Read-Along 进度事件');
 }

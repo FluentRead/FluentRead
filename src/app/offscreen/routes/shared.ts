@@ -20,7 +20,7 @@ import {
     normalizeImageOcrLanguageCodes,
     type ImageOcrLanguageCode,
 } from '@/src/features/image-translation/ocrLanguages';
-import type {SelectionTtsPlayer} from '../ttsPlayback';
+import type {ReadAlongStreamPlayer, SelectionTtsPlayer} from '../ttsPlayback';
 import {parseLanguageCode} from '../translation';
 
 export type OffscreenSendResponse = (response: unknown) => void;
@@ -47,6 +47,7 @@ export interface OffscreenMessageDependencies {
     readonly translate: (data: unknown, signal: AbortSignal) => Promise<string>;
     readonly ttsPlayer: Pick<SelectionTtsPlayer, 'play' | 'stop' | 'seek'>
         & Partial<Pick<SelectionTtsPlayer, 'pause' | 'resume' | 'setRate'>>;
+    readonly readAlongPlayer?: Pick<ReadAlongStreamPlayer, 'enqueue' | 'control'>;
     readonly fetchImage: (url: string, signal: AbortSignal) => Promise<unknown>;
     readonly translateImage: (
         image: string,

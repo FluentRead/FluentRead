@@ -32,6 +32,7 @@ export const REQUIRED_PROTOCOLS = [
     'releaseManifest',
     'chatgptPlanBridge',
     'localCompanion',
+    'bilingualArchiveManifest',
 ];
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 
@@ -308,6 +309,12 @@ export async function checkEcosystemMatrix({
                 && Number(verMatch?.[1]) === entry.version
                 && protoVerMatch?.[1] === entry.protocolVersion,
             `Protocol localCompanion drift: matrix=${entry.name}@${entry.version}/${entry.protocolVersion}, source=${nameMatch?.[1]}@${verMatch?.[1]}/${protoVerMatch?.[1]}`);
+        }],
+        ['bilingualArchiveManifest', async (entry) => {
+            const src = await readText(root, entry.source);
+            const match = /export const BILINGUAL_ARCHIVE_MANIFEST_VERSION\s*=\s*(\d+)/u.exec(src);
+            assert(match && Number(match[1]) === entry.version,
+                `Protocol bilingualArchiveManifest drift: matrix=${entry.version}, source=${match?.[1]}`);
         }],
     ];
 

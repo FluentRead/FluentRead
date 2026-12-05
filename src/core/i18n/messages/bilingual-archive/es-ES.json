@@ -1,0 +1,18 @@
+{
+  "bilingualArchive.exportButton": "Exportar instantánea bilingüe sin conexión (HTML)",
+  "bilingualArchive.exportHint": "Genera un único archivo HTML sin scripts con cambio sin conexión entre Original / Bilingüe / Traducción y reimportación sin pérdida.",
+  "bilingualArchive.exporting": "Empaquetando instantánea bilingüe sin conexión…",
+  "bilingualArchive.exportSuccess": "Instantánea bilingüe sin conexión guardada: {fileName}",
+  "bilingualArchive.exportSuccessWithSkipped": "Instantánea bilingüe sin conexión guardada: {fileName} ({skipped} recursos externos restringidos o demasiado grandes omitidos)",
+  "bilingualArchive.exportTruncated": "Se alcanzó el límite de tamaño; algunos recursos se mantienen como enlaces externos.",
+  "bilingualArchive.exportError": "No se pudo exportar la instantánea sin conexión: {reason}",
+  "bilingualArchive.importButton": "Importar instantánea bilingüe",
+  "bilingualArchive.importHint": "Arrastra o elige una instantánea HTML bilingüe de FluentRead para restaurar el texto original, las traducciones y las notas.",
+  "bilingualArchive.importRestored": "Se restauraron {segments} segmentos y {translated} traducciones desde el archivo bilingüe.",
+  "bilingualArchive.importRestoredWithNotes": "Se restauraron {segments} segmentos, {translated} traducciones y {notes} notas desde el archivo bilingüe.",
+  "bilingualArchive.viewMode.bilingual": "Bilingüe",
+  "bilingualArchive.viewMode.source": "Solo original",
+  "bilingualArchive.viewMode.translated": "Solo traducción",
+  "bilingualArchive.appendixTitle": "Apéndice de notas y vocabulario",
+  "bilingualArchive.sourceLink": "Fuente original"
+}

@@ -104,6 +104,8 @@ a, .reader-link { color: var(--reader-accent); text-decoration: underline; text-
   article[data-reader-mode="bilingual"]:not([data-bilingual-layout="stacked"]) .reader-unit.heading .reader-translation { font-weight: 780; }
 }
 body[data-translating] article[data-reader-mode="bilingual"] .reader-unit.is-pending::after { content: ""; display: block; width: 62%; height: .85em; margin-top: .5em; border-radius: 6px; background: var(--reader-pending); will-change: opacity; animation: reader-wait 1.2s ease-in-out infinite; }
+::highlight(fluentread-read-along) { background-color: color-mix(in srgb, var(--reader-accent, #d83160) 16%, transparent); }
+::highlight(fluentread-read-along-word) { background-color: color-mix(in srgb, var(--reader-accent, #d83160) 34%, transparent); text-decoration: underline; text-decoration-color: var(--reader-accent, #d83160); text-decoration-thickness: 2px; }
 @keyframes reader-wait { 0%, 100% { opacity: .35; } 50% { opacity: .85; } }
 @media (prefers-reduced-motion: reduce) { body[data-translating] .reader-unit.is-pending::after { animation: none !important; } }
 `;

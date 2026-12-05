@@ -20,11 +20,26 @@ import {synthesizeGoogleTts} from '@/src/features/selection-translation/services
 import {synthesizeOpenAiTts} from '@/src/features/selection-translation/services/openAiTts';
 import {createCapabilityGatedSelectionTtsTransport} from './capabilityRegistry';
 import {createSelectionTtsBackgroundHandlers} from './handlers/selectionTts';
+import {createReadAlongPortRelay, type RelayPortLike} from './readAlongPortRelay';
+import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import type {BackgroundRuntimeContext} from './messageRuntimeTypes';
 
 export function createSelectionTtsRuntimeHandlers(
     capabilities: BrowserCapabilities,
 ): Array<BackgroundMessageHandler<BackgroundRuntimeContext>> {
+    if (capabilities.selectionTtsExtensionPlayback && browser.runtime?.onConnect && browser.runtime?.onMessage) {
+        createReadAlongPortRelay({
+            client: extensionDomClient,
+            onConnect: browser.runtime.onConnect as unknown as {
+                addListener(listener: (port: RelayPortLike) => void): void;
+                removeListener(listener: (port: RelayPortLike) => void): void;
+            },
+            onRuntimeMessage: browser.runtime.onMessage as unknown as {
+                addListener(listener: (message: unknown, sender?: unknown) => void): void;
+                removeListener(listener: (message: unknown, sender?: unknown) => void): void;
+            },
+        });
+    }
     const selectionTtsTransport = createCapabilityGatedSelectionTtsTransport(capabilities, selectionTtsOffscreenAdapter);
     const ttsCircuitBreaker = new TtsCircuitBreaker();
     const ttsAudioCache = new TtsAudioCache();

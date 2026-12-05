@@ -5,6 +5,7 @@
  * 模块边界：只消费解析模型，不读取文件、配置、数据库或网络；引用包含原文，仅供本地使用，不含 URL、令牌或用户配置，调用方不得将其自动上传或写入日志。
  */
 import type {DocumentSegment, ParsedDocument} from './document';
+import {buildEpubCfiFromSpineSegment, isValidEpubCfi} from '@/src/core/epub/cfi';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 
 export interface DocumentSourceLocator {
@@ -14,6 +15,8 @@ export interface DocumentSourceLocator {
     /** 原生位置的稳定范围，展示文本 contextLabel 不参与身份。 */
     scope?: string;
     position?: string;
+    /** EPUB 规范 CFI 1.1 精确位置，缺省时无缝兼容旧版记录。 */
+    cfi?: string;
     before?: string;
     after?: string;
 }
@@ -27,7 +30,7 @@ export interface DocumentMaterialReference {
     locatorOccurrences?: number;
 }
 
-export const DOCUMENT_MATERIAL_REFERENCE_LIMITS = Object.freeze({source: 12000, context: 12000, scope: 2048, position: 512, total: 36000});
+export const DOCUMENT_MATERIAL_REFERENCE_LIMITS = Object.freeze({source: 12000, context: 12000, scope: 2048, position: 512, cfi: 1024, total: 36000});
 
 /** 持久化边界只保留版本化白名单，并与文件内容摘要绑定；原文及邻文逐字符复制。 */
 export function normalizeDocumentMaterialReference(input: unknown, materialId: string): DocumentMaterialReference | undefined {
@@ -42,10 +45,17 @@ export function normalizeDocumentMaterialReference(input: unknown, materialId: s
         || value.source.length === 0 || value.source.length > DOCUMENT_MATERIAL_REFERENCE_LIMITS.source) return;
     const locator: DocumentSourceLocator = {version: 1, source: value.source};
     let total = value.source.length;
-    for (const key of ['scope', 'position', 'before', 'after'] as const) {
+    for (const key of ['scope', 'position', 'cfi', 'before', 'after'] as const) {
         if (value[key] === undefined) continue;
-        const limit = key === 'scope' ? DOCUMENT_MATERIAL_REFERENCE_LIMITS.scope : key === 'position' ? DOCUMENT_MATERIAL_REFERENCE_LIMITS.position : DOCUMENT_MATERIAL_REFERENCE_LIMITS.context;
+        const limit = key === 'scope'
+            ? DOCUMENT_MATERIAL_REFERENCE_LIMITS.scope
+            : key === 'position'
+                ? DOCUMENT_MATERIAL_REFERENCE_LIMITS.position
+                : key === 'cfi'
+                    ? DOCUMENT_MATERIAL_REFERENCE_LIMITS.cfi
+                    : DOCUMENT_MATERIAL_REFERENCE_LIMITS.context;
         if (!Object.hasOwn(value, key) || typeof value[key] !== 'string' || value[key].length > limit) return;
+        if (key === 'cfi' && !isValidEpubCfi(value[key])) return;
         total += value[key].length;
         if (total > DOCUMENT_MATERIAL_REFERENCE_LIMITS.total) return;
         locator[key] = value[key];
@@ -103,14 +113,15 @@ export function documentSourceLocators(snapshot: SourceSnapshot): readonly (Docu
         return locator;
     });
     const assigned = new Set<number>();
-    const assign = (index: number, scope: string, position?: string) => {
+    const assign = (index: number, scope: string, position?: string, cfi?: string) => {
         const locator = Number.isInteger(index) && index >= 0 ? locators[index] : undefined;
         if (!locator) return;
         // 不合法的重复归属不能生成唯一的原生位置证据。
-        if (assigned.has(index)) {locator.scope = 'ambiguous'; delete locator.position; return;}
+        if (assigned.has(index)) {locator.scope = 'ambiguous'; delete locator.position; delete locator.cfi; return;}
         assigned.add(index);
         locator.scope = scope;
         if (position) locator.position = position;
+        if (cfi) locator.cfi = cfi;
     };
     if (binary?.kind === 'pdf' && Array.isArray(binary.pages)) {
         for (const page of binary.pages) {
@@ -125,10 +136,13 @@ export function documentSourceLocators(snapshot: SourceSnapshot): readonly (Docu
             }
         }
     } else if (binary?.kind === 'epub' && Array.isArray(binary.chapters)) {
-        for (const chapter of binary.chapters) {
+        for (let chapterIndex = 0; chapterIndex < binary.chapters.length; chapterIndex += 1) {
+            const chapter = binary.chapters[chapterIndex];
             if (!chapter || typeof chapter.path !== 'string' || !Number.isInteger(chapter.segmentOffset) || !Number.isInteger(chapter.segmentCount)
                 || chapter.segmentOffset < 0 || chapter.segmentCount < 0) continue;
-            for (let index = chapter.segmentOffset; index < Math.min(segments.length, chapter.segmentOffset + chapter.segmentCount); index += 1) assign(index, `epub:${chapter.path}`);
+            for (let index = chapter.segmentOffset; index < Math.min(segments.length, chapter.segmentOffset + chapter.segmentCount); index += 1) {
+                assign(index, `epub:${chapter.path}`, undefined, buildEpubCfiFromSpineSegment(chapterIndex, index - chapter.segmentOffset));
+            }
         }
     } else if ((binary?.kind === 'docx' || binary?.kind === 'doc') && Array.isArray(binary.parts)) {
         for (const part of binary.parts) {
@@ -242,13 +256,17 @@ export function resolveDocumentMaterialReference(reference: DocumentMaterialRefe
         || typeof reference.locator !== 'object' || reference.locator.version !== 1 || typeof reference.locator.source !== 'string'
         || reference.locatorOccurrences !== undefined && (!Number.isInteger(reference.locatorOccurrences) || reference.locatorOccurrences < 1)
         || !/^[a-f\d]{32}$/u.test(materialId) || reference.materialId !== materialId
-        || [reference.locator.scope, reference.locator.position, reference.locator.before, reference.locator.after]
+        || [reference.locator.scope, reference.locator.position, reference.locator.cfi, reference.locator.before, reference.locator.after]
             .some(value => value !== undefined && typeof value !== 'string')) return undefined;
     const locators = documentSourceLocators(document);
     const anchor = reference.locator;
     const candidates = locators.flatMap((locator, index) => locator && locator.source === anchor.source && compatible(anchor, locator)
         && (!anchor.scope || locator.scope === anchor.scope)
         && (!anchor.position || locator.position === anchor.position) ? [index] : []);
+    if (anchor.cfi) {
+        const cfiMatches = candidates.filter(index => locators[index]!.cfi === anchor.cfi);
+        if (cfiMatches.length === 1) return cfiMatches[0];
+    }
     const preciseNative = Boolean(anchor.scope && (anchor.position || /^(?:path:|time:)/u.test(anchor.scope)));
     // 只有创建时也唯一的引用，才能在邻文变化后继续按唯一原文定位；旧原生引用保留精确位置兼容。
     if (candidates.length === 1 && (reference.locatorOccurrences === 1 || reference.locatorOccurrences === undefined && preciseNative)) return candidates[0];

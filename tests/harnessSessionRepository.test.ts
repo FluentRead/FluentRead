@@ -224,4 +224,75 @@ describe('Harness concurrent conversation recency', () => {
         await store.upsertTurn({...session('shared', now - 1000), intent: 'grammar'}, turn('old', now - 1000, {intent: 'grammar', answer: 'finished'}), token);
         expect(await store.get('shared')).toMatchObject({updatedAt: now, intent: 'practice', turns: [{id: 'old', answer: 'finished'}, {id: 'new'}]});
     });
+
+    it('uses read-only transactions during prune cooldown, supports getBatch, and falls back to rw when expiry is due or detected', async () => {
+        sequence += 1;
+        const database = new FluentReadHarnessSessionDatabase(`FluentReadHarnessSession-fast-${sequence}`);
+        databases.push(database);
+        let clock = 100_000_000_000;
+        const store = new HarnessSessionRepository(database, {now: () => clock, pruneIntervalMs: 300_000});
+
+        const s1 = session('fast-1', clock);
+        const s2 = session('fast-2', clock + 1);
+        await store.upsertTurn(s1, turn('t1', clock), store.captureGeneration(s1.id));
+        await store.upsertTurn(s2, turn('t2', clock + 1), store.captureGeneration(s2.id));
+
+        const txModes: string[] = [];
+        const originalTx = database.transaction.bind(database);
+        vi.spyOn(database, 'transaction').mockImplementation(((mode: string, ...rest: unknown[]) => {
+            txModes.push(mode);
+            return Reflect.apply(originalTx, database, [mode, ...rest]);
+        }) as typeof database.transaction);
+
+        // Within cooldown: get, getBatch, and list all run in read-only 'r' transactions
+        expect(await store.get('fast-1')).toMatchObject({id: 'fast-1'});
+        expect(await store.get('missing-id')).toBeNull();
+        expect(await store.getBatch([])).toEqual({});
+        const batch = await store.getBatch(['fast-1', 'fast-1', 'fast-2', 'missing-id']);
+        expect(Object.keys(batch).sort()).toEqual(['fast-1', 'fast-2']);
+        const listed = await store.list(0, 10);
+        expect(listed.sessions.map(item => item.id)).toEqual(['fast-2', 'fast-1']);
+        expect(txModes).toEqual(['r', 'r', 'r', 'r']);
+
+        // Expired record inserted directly during cooldown is filtered on fast get/getBatch and triggers rw prune on list
+        const expiredOnly = normalizeHarnessSession({...session('expired-in-cooldown', clock), turns: [turn('old', clock - HARNESS_SESSION_TTL_MS - 1)]});
+        await database.sessions.put({...expiredOnly, oldestTurnAt: clock - HARNESS_SESSION_TTL_MS - 1} as never);
+        txModes.length = 0;
+        expect(await store.get('expired-in-cooldown')).toBeNull();
+        expect(await store.getBatch(['expired-in-cooldown', 'fast-1'])).toEqual({
+            'fast-1': expect.objectContaining({id: 'fast-1'}),
+        });
+        expect(txModes).toEqual(['r', 'r']);
+
+        // list() peeks oldestTurnAt index in 'r', detects expired row, and prunes in 'rw'
+        txModes.length = 0;
+        const afterList = await store.list(0, 10);
+        expect(afterList.sessions.map(item => item.id)).toEqual(['fast-2', 'fast-1']);
+        expect(txModes).toEqual(['r', 'rw']);
+
+        // Resetting cooldown or advancing past pruneIntervalMs runs 'rw' cleanExpired on get / getBatch / list
+        txModes.length = 0;
+        store.resetPruneCooldown();
+        const rwBatch = await store.getBatch(['fast-1', 'missing-id']);
+        expect(Object.keys(rwBatch)).toEqual(['fast-1']);
+        expect(txModes).toEqual(['rw']);
+
+        txModes.length = 0;
+        clock += 300_000;
+        expect(await store.get('fast-2')).toMatchObject({id: 'fast-2'});
+        expect(txModes).toEqual(['rw']);
+
+        // list() when cooldown elapsed runs 'rw' directly; prune cleans both empty (0 turns) and mixed sessions
+        const emptyZeroTurns = normalizeHarnessSession({...session('zero-turns', clock), turns: []});
+        const mixedTurns = normalizeHarnessSession({...session('mixed-turns', clock), turns: [turn('expired', clock - HARNESS_SESSION_TTL_MS - 1), turn('alive', clock)]});
+        await database.sessions.put({...emptyZeroTurns, oldestTurnAt: clock - HARNESS_SESSION_TTL_MS - 1} as never);
+        await database.sessions.put({...mixedTurns, oldestTurnAt: clock - HARNESS_SESSION_TTL_MS - 1} as never);
+        txModes.length = 0;
+        clock += 300_000;
+        const prunedList = await store.list(0, 10);
+        expect(txModes).toEqual(['rw']);
+        expect(prunedList.sessions.map(item => item.id)).toContain('mixed-turns');
+        expect(prunedList.sessions.map(item => item.id)).not.toContain('zero-turns');
+        expect((await store.get('mixed-turns'))?.turns.map(t => t.id)).toEqual(['alive']);
+    });
 });

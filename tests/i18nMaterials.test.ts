@@ -9,8 +9,18 @@ import {parseHTML} from 'linkedom';
 import {translateLegacyText} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import {learningMaterialLegacyText} from '@/src/core/i18n/messages/learningMaterials';
+import {getLearningCenterMessages} from '@/src/core/i18n/messages/learningCenter';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
 import {MaterialBackupExportError} from '@/src/features/vocabulary/materialBackupExportClient';
+import MaterialListItem from '@/src/features/vocabulary/ui/MaterialListItem.vue';
+import MaterialDetailPane from '@/src/features/vocabulary/ui/MaterialDetailPane.vue';
+import MaterialReferenceCard from '@/src/features/vocabulary/ui/MaterialReferenceCard.vue';
+
+vi.mock('element-plus', () => {
+    const passThrough = {setup: (_: unknown, {slots}: any) => () => Vue.h('span', slots.default?.())};
+    return {ElTooltip: passThrough};
+});
+vi.mock('@/src/features/reading-assistant/ui/answer/public', () => ({ReadingAnswer: {render: () => null}}));
 
 vi.mock('@/src/services/config/store', () => ({
     config: {uiLanguage: 'en-US'}, configReady: Promise.resolve(), getConfigRevision: () => 0,
@@ -108,7 +118,7 @@ describe('学习材料旧模板本地化', () => {
 
     it('备份清理失败提示在六种界面语言中都有译文', () => {
         const message = '材料备份未完成，清理失败，请检查保存位置是否存在不完整文件';
-        expect(readFileSync('src/features/vocabulary/ui/MaterialWorkspace.vue', 'utf8')).toContain(`'${message}'`);
+        expect(readFileSync('src/features/vocabulary/ui/MaterialBackupDialog.vue', 'utf8')).toContain(`'${message}'`);
         for (const language of languages) {
             const translated = translateLegacyText(message, language);
             expect(translated, language).toBe((learningMaterialLegacyText[language] as Readonly<Record<string, string>>)[message]);
@@ -147,7 +157,7 @@ describe('学习材料旧模板本地化', () => {
     });
 
     it.each([false, true])('实际下载状态模板翻译拼接后的完整提示 uncertain=%s', async (fallbackDownloadUncertain) => {
-        const filename = 'src/features/vocabulary/ui/MaterialWorkspace.vue';
+        const filename = 'src/features/vocabulary/ui/MaterialBackupDialog.vue';
         const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename});
         const feedback = descriptor.template!.content.match(/<p v-if="fallbackDownloadPending"[\s\S]*?<\/p>/u)![0];
         const compiled = compileTemplate({source: `<div>${feedback}</div>`, filename, id: 'material-download-status-i18n', compilerOptions: {mode: 'function'}});
@@ -167,8 +177,8 @@ describe('学习材料旧模板本地化', () => {
                 ? 'Unable to confirm whether the download started. Check your browser downloads.'
                 : 'The download has started. Closing this page may interrupt it.')
                 + ' Confirm the download has finished in your browser before releasing temporary data.';
-            await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.firstChild?.textContent?.trim()).toBe(expected));
-            const labels = Array.from(root.querySelectorAll('button'), button => button.textContent);
+            await vi.waitFor(() => expect(root.querySelector('[role="status"] > span')?.textContent?.trim()).toBe(expected));
+            const labels = Array.from(root.querySelectorAll('button'), button => button.textContent?.trim());
             expect(labels).toEqual(fallbackDownloadUncertain ? ['Download again', 'Download complete, release temporary data'] : ['Download complete, release temporary data']);
         } finally {app.unmount(); vi.unstubAllGlobals();}
     });
@@ -183,7 +193,8 @@ describe('学习材料旧模板本地化', () => {
         const compiled = compileTemplate({source: `<div>${feedback}</div>`, filename, id: 'material-export-feedback-i18n', compilerOptions: {mode: 'function'}});
         expect(compiled.errors).toEqual([]);
         const render = new Function('Vue', compiled.code)(Vue), error = new MaterialBackupExportError(code).message;
-        const html = await renderToString(Vue.h({setup: () => ({error, busy: false, reload: () => {}}), render}));
+        const lc = getLearningCenterMessages('en-US');
+        const html = await renderToString(Vue.h({setup: () => ({error, busy: false, lc, reload: () => {}}), render}));
         const {document, window} = parseHTML(`<html><body>${html}</body></html>`);
         const root = document.body.firstElementChild as unknown as HTMLElement;
         for (const [name, value] of Object.entries({document, Node: window.Node, MutationObserver: window.MutationObserver, NodeFilter: {SHOW_TEXT: 4}})) vi.stubGlobal(name, value);
@@ -193,38 +204,94 @@ describe('学习材料旧模板本地化', () => {
         if (typeof plugin.install !== 'function') throw new Error('UI i18n plugin must expose install');
         try {
             plugin.install(app as any); directive.mounted(root);
-            await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.firstChild?.textContent?.trim()).toBe(expected));
-            expect(root.querySelector('button')?.textContent).toBe('Retry');
+            await vi.waitFor(() => expect(root.querySelector('[role="alert"] > span')?.textContent?.trim()).toBe(expected));
+            expect(root.querySelector('button')?.textContent?.trim()).toBe('Retry');
         } finally {app.unmount(); vi.unstubAllGlobals();}
     });
 
-    it('实际材料模板与共享指令翻译位置、来源回退和问答标签，同时保留用户原文、章节和问题', async () => {
-        const filename = 'src/features/vocabulary/ui/MaterialWorkspace.vue';
-        const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename});
-        const template = descriptor.template!.content;
-        const quote = template.match(/<blockquote v-if="selected\.locator\?\.quote"[\s\S]*?<\/blockquote>/u)![0];
-        const summary = template.match(/<summary><span v-if="turn\.question"[\s\S]*?<\/summary>/u)![0];
-        const detailSource = template.match(/<div class="fr-material-meta">[\s\S]*?<\/div>/u)![0];
-        const listSource = template.match(/<span :title="item\.sourceUrl"[\s\S]*?<\/span>/u)![0];
-        const compiled = compileTemplate({source: `<div>${quote}${summary}<aside>${detailSource}</aside><nav>${listSource}</nav></div>`, filename, id: 'material-i18n-boundaries', compilerOptions: {mode: 'function'}});
-        expect(compiled.errors).toEqual([]);
-        const render = new Function('Vue', compiled.code)(Vue);
-        const script = ts.createSourceFile(filename + '.ts', descriptor.scriptSetup!.content, ts.ScriptTarget.Latest, true);
-        const functions = script.statements.filter(node => ts.isFunctionDeclaration(node)
-            ? ['positionLabel', 'sourceLabel'].includes(node.name!.text)
-            : ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => ts.isIdentifier(declaration.name) && declaration.name.text === 'kindLabel'))
-            .map(node => node.getText(script)).join('\n');
-        const labels = new Function(ts.transpileModule(functions + '\nreturn {positionLabel,sourceLabel,kindLabel};', {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText)();
+    it('实际材料子组件模板与共享指令翻译位置、来源回退和问答标签，同时保留用户原文、章节和问题', async () => {
+        const lc = getLearningCenterMessages('en-US');
+        const kindLabels = {article: lc['materials.kindArticle'], video: lc['materials.kindVideo'], document: lc['materials.kindDocument']} as const;
         for (const [kind, source, locator, position, sourceText] of [
-            ['article', {url: 'https://example.test/original'}, {kind: 'text'}, 'Last read passage', 'example.test/original'],
-            ['video', {url: 'https://example.test/video'}, {kind: 'video', startMs: 129000}, 'Last watched at 2:09', 'example.test/video'],
-            ['document', {}, {kind: 'document', page: 7, section: '阅读材料'}, 'Page 7', 'Local file'],
-            ['article', {url: 'invalid source'}, {kind: 'text'}, 'Last read passage', 'Source needs recovery'],
+            ['article', {kind: 'article', url: 'https://example.test/original'}, {kind: 'text'}, 'Last read passage', 'example.test'],
+            ['video', {kind: 'video', url: 'https://example.test/video'}, {kind: 'video', startMs: 129000}, 'Last watched at 2:09', 'example.test'],
+            ['document', {kind: 'document'}, {kind: 'document', page: 7, section: '阅读材料'}, 'Page 7', 'Local file'],
+            ['article', {kind: 'article', url: 'invalid source'}, {kind: 'text'}, 'Last read passage', 'Source needs recovery'],
         ] as const) {
             for (const question of ['', '删除笔记']) {
-                const selected = {kind, source, locator: {...locator, quote: '加入学习材料'}};
-                const item = {kind, sourceUrl: 'url' in source ? source.url : undefined};
-                const html = await renderToString(Vue.h({setup: () => ({selected, item, turn: {question}, ...labels}), render}));
+                const sessionRef = {kind: 'session' as const, id: 's-1'};
+                const material = {
+                    id: 'mat-1',
+                    kind,
+                    title: '加入学习材料',
+                    source,
+                    locator: {...locator, quote: '加入学习材料'},
+                    topics: [],
+                    createdAt: 1,
+                    updatedAt: 2,
+                    lastReadAt: 2,
+                    archivedAt: null,
+                    references: [sessionRef],
+                };
+                const summaryItem = {
+                    id: 'mat-1',
+                    kind,
+                    title: '加入学习材料',
+                    sourceUrl: 'url' in source ? source.url : '',
+                    topics: [],
+                    referenceCount: 1,
+                    lastReadAt: 2,
+                    updatedAt: 2,
+                    archivedAt: null,
+                    preview: '',
+                };
+                const resolved = {
+                    'session:s-1': {
+                        session: {
+                            id: 's-1',
+                            text: '加入学习材料',
+                            context: '',
+                            intent: 'meaning' as const,
+                            createdAt: 1,
+                            updatedAt: 1,
+                            turns: [{id: 't-1', question, answer: 'Answer', intent: 'meaning' as const, status: 'completed' as const, createdAt: 1, service: 'test', model: 'test'}],
+                        },
+                    },
+                };
+                const html = await renderToString(Vue.h('div', [
+                    Vue.h(MaterialListItem, {
+                        item: summaryItem,
+                        dateLabel: '12/05',
+                        kindLabel: kindLabels[kind],
+                        itemCountLabel: '1 items',
+                        localFileLabel: lc['materials.localFile'],
+                        sourceMissingLabel: lc['materials.sourceMissing'],
+                    }),
+                    Vue.h(MaterialDetailPane, {
+                        material: material as any,
+                        resolved,
+                        resume: {},
+                        archived: false,
+                        busy: false,
+                        editing: false,
+                        draft: {title: '', topics: '', url: ''},
+                        topics: [],
+                        note: '',
+                        editingNoteId: '',
+                        detailLoading: false,
+                        detailError: '',
+                        referenceNext: null,
+                        messages: lc,
+                    }),
+                    Vue.h(MaterialReferenceCard, {
+                        reference: sessionRef,
+                        resolved: resolved['session:s-1'],
+                        kindLabel: lc['materials.refSession'],
+                        missingTip: lc['materials.missingRefTip'],
+                        editLabel: lc['common.edit'],
+                        deleteLabel: lc['common.delete'],
+                    }),
+                ]));
                 const {document, window} = parseHTML(`<html><body>${html}</body></html>`);
                 const root = document.body.firstElementChild as unknown as HTMLElement;
                 for (const [name, value] of Object.entries({document, Node: window.Node, MutationObserver: window.MutationObserver, NodeFilter: {SHOW_TEXT: 4}})) vi.stubGlobal(name, value);
@@ -234,14 +301,15 @@ describe('学习材料旧模板本地化', () => {
                 if (typeof plugin.install !== 'function') throw new Error('UI i18n plugin must expose install');
                 try {
                     plugin.install(app as any); directive.mounted(root);
-                    await vi.waitFor(() => expect(root.querySelector('footer')?.firstChild?.textContent).toBe(position));
+                    await vi.waitFor(() => expect(root.querySelector('.fr-material-quote footer')?.firstChild?.textContent?.trim()).toBe(position));
                     expect(root.querySelector('.fr-material-quote > span')?.textContent).toBe('加入学习材料');
-                    if (kind === 'document') expect(root.querySelector('footer > span')?.textContent).toBe(' · 阅读材料');
-                    expect(root.querySelector('summary')?.textContent).toBe(question || 'Reading explanation');
-                    expect(root.querySelector('aside .fr-material-meta > span:first-child')?.textContent).toBe({article: 'Article', video: 'Video', document: 'Document'}[kind]);
-                    expect(root.querySelector('aside .fr-material-meta > span:last-child')?.textContent).toBe(sourceText);
-                    expect(root.querySelector('nav > span')?.textContent).toBe(sourceText);
-                    expect(root.querySelector('aside .fr-material-meta > span:last-child')?.hasAttribute('data-i18n-ignore')).toBe(sourceText.startsWith('example.test/'));
+                    if (kind === 'document') expect(root.querySelector('.fr-material-quote footer > span')?.textContent).toBe(' · 阅读材料');
+                    expect(root.querySelector('.fr-material-turn summary')?.textContent?.trim()).toBe(question || 'Reading explanation');
+                    expect(root.querySelector('.fr-material-detail-kind > span')?.textContent).toBe(kindLabels[kind]);
+                    expect(root.querySelector('.fr-material-detail-host')?.textContent).toBe(sourceText);
+                    expect(root.querySelector('.fr-material-host')?.textContent).toBe(sourceText);
+                    expect(root.querySelector('.fr-material-detail-host')?.hasAttribute('data-i18n-ignore')).toBe(sourceText === 'example.test');
+                    expect(root.querySelector('.fr-material-host')?.hasAttribute('data-i18n-ignore')).toBe(sourceText === 'example.test');
                     const walker = document.createTreeWalker(root as any, 4);
                     let node = walker.nextNode();
                     while (node) {

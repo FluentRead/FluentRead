@@ -166,6 +166,19 @@ export class VocabularyBookRepository {
     });
   }
 
+  async getBatch(entryIds: readonly string[]): Promise<Record<string, VocabularyEntry>> {
+    const uniqueIds = [...new Set(entryIds)];
+    if (uniqueIds.length === 0) return {};
+    return this.db.transaction('r', this.db.entries, async () => {
+      const records = await this.db.entries.bulkGet(uniqueIds);
+      const entries: Record<string, VocabularyEntry> = {};
+      for (const record of records) {
+        if (record) entries[record.id] = cloneEntry(record);
+      }
+      return entries;
+    });
+  }
+
   async getByTerm(sourceLanguage: string, term: string): Promise<VocabularyEntry | null> {
     const identityKey = buildVocabularyIdentityKey(sourceLanguage, term);
     if (!identityKey) return null;

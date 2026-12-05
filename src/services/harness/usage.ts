@@ -4,7 +4,7 @@
  * 主要内容：默认使用 reading 用途并支持显式指定用途，保留 provider 报告的缓存与 reasoning 明细，并在用量不完整时省略所有 Token 数值。
  * 模块边界：本文件只做纯数据转换，不写数据库、不读取配置、不发送请求，不依赖第三方 AI SDK；调用方负责把事件交给模型用量仓库。
  */
-import type {ModelUsageEvent, ModelUsageOutcome} from '@/src/services/model-usage/types';
+import type {ModelUsageEvent, ModelUsageOutcome} from '@/src/core/stats/modelUsageTypes';
 
 export interface HarnessUsage {
     inputTokens?: number;

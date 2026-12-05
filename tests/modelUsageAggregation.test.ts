@@ -1,419 +1,309 @@
 import {describe, expect, it} from 'vitest';
 import {
-    aggregateModelUsageTotals,
+    cloneUsageTuple,
+    convertLegacyModelUsageEvent,
+    createEmptyUsageTuple,
+    foldModelUsageEventIntoTuple,
+    isSameStoredModelUsageEvent,
+    mergeModelUsageTuples,
+    normalizeStoredModelUsageEvent,
+    packModelUsageEvent,
+    parseModelUsageTransferDocument,
     requestOutputTokensPerSecond,
-    buildModelUsageDashboard,
+    serializedUtf8ByteLength,
+    toModelUsageTransferEvent,
+    unpackModelUsageEvent,
+    USAGE_TUPLE,
+} from '@/src/core/stats/modelUsageCodec';
+import {
+    buildModelUsageSnapshot,
     collectModelUsageDimensions,
-    getModelUsageRangeStart,
+    emptyModelUsageSummary,
     normalizeModelUsageFilter,
-} from '@/src/services/model-usage/aggregation';
-import {createNextCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
-import type {ModelUsageEvent} from '@/src/services/model-usage/types';
+    tupleToModelUsageSummary,
+} from '@/src/core/stats/modelUsageAggregation';
+import {localDayKey, localHourMinuteKey, shiftLocalDays} from '@/src/core/stats/timeBuckets';
+import {MODEL_USAGE_TRANSFER_FORMAT, MODEL_USAGE_TRANSFER_VERSION} from '@/src/core/stats/modelUsageTypes';
 
-function inTimezone<T>(timezone: string, run: () => T): T {
-    const previous = process.env.TZ;
-    process.env.TZ = timezone;
-    try {
-        return run();
-    } finally {
-        if (previous === undefined) delete process.env.TZ;
-        else process.env.TZ = previous;
-    }
-}
+describe('模型用量紧凑元组编解码与备份解析', () => {
+    it('校验、压缩解包事件、快速相等比对并解析 v1 备份文档', () => {
+        const stored = normalizeStoredModelUsageEvent({
+            id: 'evt-1',
+            schemaVersion: 1,
+            startedAt: 10_000,
+            durationMs: 2_000,
+            serviceId: 'openai',
+            configuredModel: 'gpt-4o',
+            actualModel: 'gpt-4o-2026',
+            purpose: 'translation',
+            outcome: 'success',
+            usageAvailability: 'reported',
+            inputTokens: 1_000,
+            outputTokens: 500,
+            totalTokens: 1_550,
+            cachedInputTokens: 400,
+            cacheWriteTokens: 100,
+            reasoningTokens: 120,
+            statusCode: 200,
+        });
+        expect(stored.model).toBe('gpt-4o-2026');
+        expect(requestOutputTokensPerSecond(stored)).toBe(250);
+        const packed = packModelUsageEvent(stored);
+        const unpacked = unpackModelUsageEvent(packed);
+        expect(unpacked).toEqual(stored);
+        expect(isSameStoredModelUsageEvent(stored, unpacked)).toBe(true);
+        expect(isSameStoredModelUsageEvent(stored, {...unpacked, outputTokens: 501})).toBe(false);
 
-function event(overrides: Partial<ModelUsageEvent> = {}): ModelUsageEvent {
-    return {
-        id: overrides.id,
-        startedAt: overrides.startedAt ?? new Date(2026, 7, 29, 9).getTime(),
-        durationMs: overrides.durationMs ?? 320,
-        serviceId: overrides.serviceId ?? 'moonshot',
-        configuredModel: overrides.configuredModel ?? 'kimi-k2.6',
-        actualModel: overrides.actualModel,
-        purpose: overrides.purpose ?? 'translation',
-        outcome: overrides.outcome ?? 'success',
-        usageAvailability: overrides.usageAvailability ?? 'reported',
-        inputTokens: overrides.inputTokens,
-        outputTokens: overrides.outputTokens,
-        totalTokens: overrides.totalTokens,
-        cachedInputTokens: overrides.cachedInputTokens,
-        cacheWriteTokens: overrides.cacheWriteTokens,
-        reasoningTokens: overrides.reasoningTokens,
-        statusCode: overrides.statusCode,
-    };
-}
+        const minimal = normalizeStoredModelUsageEvent({
+            startedAt: 12_000,
+            durationMs: 500,
+            serviceId: 'deepseek',
+            configuredModel: '',
+            purpose: 'reading',
+            outcome: 'error',
+            usageAvailability: 'unreported',
+        });
+        expect(minimal.model).toBe('unknown');
+        expect(requestOutputTokensPerSecond(minimal)).toBeNull();
+        expect(unpackModelUsageEvent(packModelUsageEvent(minimal))).toEqual(minimal);
+        expect(unpackModelUsageEvent({
+            id: 'x', t: 1, d: 2, s: 's', cm: 'm', m: 'm', p: 99, o: 99, a: 99,
+        })).toMatchObject({purpose: 'translation', outcome: 'success', usageAvailability: 'unreported'});
 
-describe('模型用量纯聚合', () => {
-    it.each([undefined,null,'100',NaN,Infinity,-1])('does not coerce an invalid duration %j into latency or output speed', durationMs => {
-        const totals=aggregateModelUsageTotals([{...event({outputTokens:10}),durationMs} as ModelUsageEvent]);
-        expect(totals).toMatchObject({requestCount:1,averageDurationMs:0,outputTokensPerSecond:null,speedReportedRequests:0});
+        // 非法事件校验
+        expect(() => normalizeStoredModelUsageEvent(null as never)).toThrow(TypeError);
+        expect(() => normalizeStoredModelUsageEvent({...minimal, schemaVersion: 99 as never})).toThrow(TypeError);
+        expect(() => normalizeStoredModelUsageEvent({
+            ...minimal, usageAvailability: 'reported', inputTokens: 10,
+        })).toThrow(TypeError);
+        expect(() => normalizeStoredModelUsageEvent({
+            ...minimal, usageAvailability: 'unreported', inputTokens: 10,
+        })).toThrow(TypeError);
+        expect(() => normalizeStoredModelUsageEvent({
+            ...stored, cachedInputTokens: 900, cacheWriteTokens: 200,
+        })).toThrow(TypeError);
+
+        // 输出速度边界
+        expect(requestOutputTokensPerSecond({
+            outcome: 'success', usageAvailability: 'reported', outputTokens: 10, durationMs: 0,
+        })).toBeNull();
+        expect(requestOutputTokensPerSecond({
+            outcome: 'success', usageAvailability: 'reported', outputTokens: 10, durationMs: Number.MIN_VALUE,
+        })).toBeNull();
+
+        // 元组克隆与合并
+        expect(cloneUsageTuple([3, -1])).toEqual([3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        expect(cloneUsageTuple()).toEqual(createEmptyUsageTuple());
+        const target = createEmptyUsageTuple();
+        mergeModelUsageTuples(target, [2]);
+        expect(target[USAGE_TUPLE.REQ]).toBe(2);
+
+        // v1 传输备份兼容
+        const transferEvent = toModelUsageTransferEvent(stored);
+        expect(transferEvent.schemaVersion).toBe(1);
+        expect('model' in transferEvent).toBe(false);
+        const doc = {
+            format: MODEL_USAGE_TRANSFER_FORMAT,
+            version: MODEL_USAGE_TRANSFER_VERSION,
+            exportedAt: 20_000,
+            events: [transferEvent],
+        };
+        expect(parseModelUsageTransferDocument(doc)).toEqual(doc);
+
+        expect(() => parseModelUsageTransferDocument(null)).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, extra: 1})).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, format: 'bad'})).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, version: 2})).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, events: 'not-array'})).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, events: [null]})).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, events: [{...transferEvent, unknownKey: 1}]})).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, events: [{...transferEvent, id: '  '}]})).toThrow(TypeError);
+        expect(() => parseModelUsageTransferDocument({...doc, events: [{...transferEvent, schemaVersion: 2}]})).toThrow(TypeError);
+
+        const circular: Record<string, unknown> = {};
+        circular.self = circular;
+        expect(() => serializedUtf8ByteLength(circular)).toThrow(TypeError);
+
+        const tooMany = Array.from({length: 250_001}, () => null);
+        expect(() => parseModelUsageTransferDocument({...doc, events: tooMany})).toThrow('最多包含');
+
+        // 超过 128 MiB 限制校验（通过 TextEncoder 拦截验证分支）
+        const bigString = 'a'.repeat(10);
+        const origEncode = TextEncoder.prototype.encode;
+        TextEncoder.prototype.encode = () => new Uint8Array(128 * 1024 * 1024 + 1);
+        try {
+            expect(() => parseModelUsageTransferDocument({...doc, events: [], exportedAt: 1})).toThrow('128 MiB');
+            expect(bigString.length).toBe(10);
+        } finally {
+            TextEncoder.prototype.encode = origEncode;
+        }
+
+        // 旧版迁移转换
+        expect(convertLegacyModelUsageEvent(null)).toBeNull();
+        expect(convertLegacyModelUsageEvent({bad: true})).toBeNull();
+        expect(convertLegacyModelUsageEvent(stored)?.stored.id).toBe('evt-1');
     });
-    it.each([null, 0, 123])('已有记录起点 %s 时不扫描被筛除调用的起点', recordingStartedAt => {
-        const now = new Date(2026, 7, 29, 12).getTime(); let timestampReads = 0;
-        const events = Array.from({length: 200}, (_, index) => ({...event({serviceId: 'excluded'}),
-            get startedAt() {timestampReads++; return now - index;}}));
-        const snapshot = buildModelUsageDashboard(events, {serviceId: 'selected'}, {now, recordingStartedAt, dimensions: []});
-        expect(snapshot.recordingStartedAt).toBe(recordingStartedAt);
-        expect(snapshot.selected.totals.requestCount).toBe(0);
-        expect(timestampReads).toBe(0);
-    });
-    it('纯聚合大量调用时逐项计算记录起点，不依赖引擎的函数实参数量上限', () => {
-        const now = new Date(2026, 7, 29, 12).getTime(), row = event({serviceId: 'excluded', startedAt: now - 1_000});
-        const events = Array<ModelUsageEvent>(180_000).fill(row); events[100] = {...row, startedAt: now - 3_000};
-        const snapshot = buildModelUsageDashboard(events, {serviceId: 'selected'}, {now, dimensions: []});
-        expect(snapshot.recordingStartedAt).toBe(now - 3_000);
-        expect(snapshot.selected.totals.requestCount).toBe(0);
-    });
-    it('只把 provider 明确报告的调用计入平均 Token，并把所有非成功结果计为失败', () => {
-        const totals = aggregateModelUsageTotals([
-            event({
-                inputTokens: 100,
-                outputTokens: 20,
-                totalTokens: 120,
-                cachedInputTokens: 10,
-                cacheWriteTokens: 5,
-                reasoningTokens: 4,
-            }),
-            event({
-                outcome: 'error',
-                usageAvailability: 'unreported',
-                inputTokens: undefined,
-                outputTokens: undefined,
-                totalTokens: undefined,
-            }),
-            event({
-                outcome: 'cancelled',
-                usageAvailability: 'malformed',
-                totalTokens: undefined,
-            }),
+
+    it('单次遍历紧凑汇总计算精简指标、构成、时间线和 4 列模型分布', () => {
+        const now = new Date(2026, 4, 15, 16, 20, 0).getTime();
+        const h1 = localHourMinuteKey(new Date(2026, 4, 15, 15, 10, 0).getTime());
+        const d1 = localDayKey(now);
+        const dOld = localDayKey(shiftLocalDays(now, -40));
+
+        const tOpenAI = createEmptyUsageTuple();
+        foldModelUsageEventIntoTuple(tOpenAI, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 1_000, serviceId: 'openai', configuredModel: 'gpt-4o',
+            purpose: 'translation', outcome: 'success', usageAvailability: 'reported',
+            inputTokens: 1_000, outputTokens: 500, totalTokens: 1_600, cachedInputTokens: 400, cacheWriteTokens: 50, reasoningTokens: 80,
+        }));
+        foldModelUsageEventIntoTuple(tOpenAI, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 500, serviceId: 'openai', configuredModel: 'gpt-4o',
+            purpose: 'writing', outcome: 'success', usageAvailability: 'reported',
+            inputTokens: 400, outputTokens: 100, totalTokens: 500, cachedInputTokens: 0,
+        }));
+        foldModelUsageEventIntoTuple(tOpenAI, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 300, serviceId: 'openai', configuredModel: 'gpt-4o',
+            purpose: 'reading', outcome: 'success', usageAvailability: 'reported',
+            inputTokens: 200, outputTokens: 50, totalTokens: 250,
+        }));
+        foldModelUsageEventIntoTuple(tOpenAI, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 200, serviceId: 'openai', configuredModel: 'gpt-4o',
+            purpose: 'translation', outcome: 'error', usageAvailability: 'unreported',
+        }));
+        foldModelUsageEventIntoTuple(tOpenAI, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 400, serviceId: 'openai', configuredModel: 'gpt-4o',
+            purpose: 'translation', outcome: 'timeout', usageAvailability: 'unreported',
+        }));
+        foldModelUsageEventIntoTuple(tOpenAI, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 100, serviceId: 'openai', configuredModel: 'gpt-4o',
+            purpose: 'translation', outcome: 'cancelled', usageAvailability: 'malformed',
+        }));
+        // reported 但缺 token 字段的防御分支
+        foldModelUsageEventIntoTuple(createEmptyUsageTuple(), {
+            id: 'r', schemaVersion: 2, startedAt: now, durationMs: 100, serviceId: 's', configuredModel: 'm', model: 'm',
+            purpose: 'translation', outcome: 'error', usageAvailability: 'reported',
+        });
+
+        const tClaude = createEmptyUsageTuple();
+        foldModelUsageEventIntoTuple(tClaude, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 1_000, serviceId: 'claude', configuredModel: 'sonnet',
+            purpose: 'translation', outcome: 'success', usageAvailability: 'reported',
+            inputTokens: 500, outputTokens: 200, totalTokens: 700,
+        }));
+
+        const snapshot = buildModelUsageSnapshot({
+            now,
+            filter: {range: '7d'},
+            earliestTimestamp: now - 86_400_000,
+            logTotalCount: 7,
+            rollups: [
+                {d: d1, s: 'openai', m: 'gpt-4o', v: tOpenAI},
+                {d: d1, s: 'openai', m: 'gpt-4o', v: tClaude},
+                {d: d1, s: 'claude', m: 'sonnet', v: tClaude},
+                {d: dOld, s: 'old', m: 'm', v: tClaude},
+            ],
+        });
+
+        expect(snapshot.summary.requestCount).toBe(8);
+        expect(snapshot.summary.completed).toBe(5);
+        expect(snapshot.summary.errorCount).toBe(1);
+        expect(snapshot.summary.timeoutCount).toBe(1);
+        expect(snapshot.summary.cancelledCount).toBe(1);
+        expect(snapshot.summary.reportedRequestCount).toBe(5);
+        expect(snapshot.summary.unreportedRequestCount).toBe(3);
+        expect(snapshot.summary.regularInputTokens).toBe(1_000);
+        expect(snapshot.summary.cachedInputTokens).toBe(400);
+        expect(snapshot.summary.unknownCacheInputTokens).toBe(1_200);
+        expect(snapshot.summary.otherTokens).toBe(100);
+        expect(snapshot.summary.cacheTokenHitRate).toBeCloseTo(400 / 1_400);
+        expect(snapshot.summary.outputTokensPerSecond).toBeCloseTo((500 + 100 + 50 + 200 + 200) / (1000 + 500 + 300 + 1000 + 1000) * 1000);
+        expect(snapshot.summary.averageInputTokensPerReportedRequest).toBeCloseTo(2600 / 5);
+        expect(snapshot.summary.averageOutputTokensPerReportedRequest).toBeCloseTo(1050 / 5);
+        expect(snapshot.breakdown[0]).toMatchObject({serviceId: 'openai', model: 'gpt-4o'});
+        expect(snapshot.availableServices).toEqual(['claude', 'old', 'openai']);
+        expect(snapshot.availableModels.openai).toEqual(['gpt-4o']);
+
+        // 今日小时模式 + 筛选 + 无 Token 上报时按请求数计算 share + 排序平局
+        const tUnreported = createEmptyUsageTuple();
+        foldModelUsageEventIntoTuple(tUnreported, normalizeStoredModelUsageEvent({
+            startedAt: now, durationMs: 200, serviceId: 'a', configuredModel: 'm',
+            purpose: 'translation', outcome: 'error', usageAvailability: 'unreported',
+        }));
+        const unreportedSnap = buildModelUsageSnapshot({
+            now,
+            filter: {range: 'today'},
+            rollups: [
+                {h: h1, s: 'b', m: 'm2', v: tUnreported},
+                {h: h1, s: 'a', m: 'm2', v: tUnreported},
+                {h: h1, s: 'a', m: 'm1', v: tUnreported},
+            ],
+        });
+        expect(unreportedSnap.breakdown.map((row) => `${row.serviceId}:${row.model}`)).toEqual(['a:m1', 'a:m2', 'b:m2']);
+        expect(unreportedSnap.breakdown[0]?.share).toBeCloseTo(1 / 3);
+
+        // 筛选排除分支 & 空汇总 & 维度排序
+        const filtered = buildModelUsageSnapshot({
+            now,
+            filter: {range: '7d', serviceId: 'openai', model: 'gpt-4o'},
+            rollups: [
+                {d: d1, s: 'claude', m: 'sonnet', v: tClaude},
+                {d: d1, s: 'openai', m: 'other', v: tClaude},
+                {d: d1, s: 'openai', m: 'gpt-4o', v: createEmptyUsageTuple()},
+            ],
+            dimensions: [{serviceId: 'empty', models: []}, {serviceId: 'openai', models: ['gpt-4o']}],
+        });
+        expect(filtered.summary).toEqual(emptyModelUsageSummary());
+        expect(filtered.breakdown[0]?.share).toBe(0);
+        expect(filtered.availableModels).toEqual({openai: ['gpt-4o']});
+        expect(buildModelUsageSnapshot({rollups: []}).summary).toEqual(emptyModelUsageSummary());
+        expect(tupleToModelUsageSummary([])).toEqual(emptyModelUsageSummary());
+
+        expect(normalizeModelUsageFilter({range: '30d', serviceId: ' s ', model: ' m '})).toEqual({
+            range: '30d', serviceId: 's', model: 'm',
+        });
+        expect(normalizeModelUsageFilter()).toEqual({range: '7d'});
+        expect(collectModelUsageDimensions([
+            {serviceId: '', model: 'ignored'},
+            {serviceId: 'b', model: 'm2'},
+            {serviceId: 'a', model: 'm1'},
+            {serviceId: 'b', model: 'm1'},
+        ])).toEqual([
+            {serviceId: 'a', models: ['m1']},
+            {serviceId: 'b', models: ['m1', 'm2']},
         ]);
 
-        expect(totals).toEqual({
-            requestCount: 3,
-            successfulRequests: 1,
-            failedRequests: 2,
-            errorRequests: 1,
-            timeoutRequests: 0,
-            cancelledRequests: 1,
-            reportedTokenRequests: 1,
-            inputTokens: 100,
-            outputTokens: 20,
-            totalTokens: 120,
-            cachedInputTokens: 10,
-            cacheWriteTokens: 5,
-            cacheReportedRequests: 1,
-            cacheHitRequests: 1,
-            cacheEligibleInputTokens: 100,
-            cacheEligibleOutputTokens: 20,
-            cacheTokenHitRate: 0.1,
-            cacheRequestHitRate: 1,
-            cacheCoverageRate: 1,
-            reasoningTokens: 4,
-            outputTokensPerSecond: 62.5,
-            speedReportedRequests: 1,
-            averageDurationMs: 320,
-            averageTokensPerReportedRequest: 120,
-            averageInputTokensPerReportedRequest: 100,
-            averageOutputTokensPerReportedRequest: 20,
-            averageUncachedInputTokensPerCacheReportedRequest: 90,
-            averageCachedInputTokensPerCacheReportedRequest: 10,
-            averageOutputTokensPerCacheReportedRequest: 20,
-            uncachedInputTokenShare: 0.75,
-            cachedInputTokenShare: 1 / 12,
-            outputTokenShare: 1 / 6,
+        // breakdown 排序次级键：inputTokens / outputTokens / requestCount
+        const tHighIn = createEmptyUsageTuple();
+        tHighIn[USAGE_TUPLE.REQ] = 1;
+        tHighIn[USAGE_TUPLE.TOT_TOK] = 100;
+        tHighIn[USAGE_TUPLE.IN_TOK] = 80;
+        tHighIn[USAGE_TUPLE.OUT_TOK] = 20;
+        const tLowIn = createEmptyUsageTuple();
+        tLowIn[USAGE_TUPLE.REQ] = 2;
+        tLowIn[USAGE_TUPLE.TOT_TOK] = 100;
+        tLowIn[USAGE_TUPLE.IN_TOK] = 60;
+        tLowIn[USAGE_TUPLE.OUT_TOK] = 40;
+        const tSameInHighOut = createEmptyUsageTuple();
+        tSameInHighOut[USAGE_TUPLE.REQ] = 1;
+        tSameInHighOut[USAGE_TUPLE.TOT_TOK] = 100;
+        tSameInHighOut[USAGE_TUPLE.IN_TOK] = 60;
+        tSameInHighOut[USAGE_TUPLE.OUT_TOK] = 50;
+        const tSameTokMoreReq = createEmptyUsageTuple();
+        tSameTokMoreReq[USAGE_TUPLE.REQ] = 5;
+        tSameTokMoreReq[USAGE_TUPLE.TOT_TOK] = 100;
+        tSameTokMoreReq[USAGE_TUPLE.IN_TOK] = 60;
+        tSameTokMoreReq[USAGE_TUPLE.OUT_TOK] = 40;
+
+        const tieBreak = buildModelUsageSnapshot({
+            now,
+            filter: {range: '7d'},
+            rollups: [
+                {d: d1, s: 'low-in', m: 'm', v: tLowIn},
+                {d: d1, s: 'high-in', m: 'm', v: tHighIn},
+                {d: d1, s: 'high-out', m: 'm', v: tSameInHighOut},
+                {d: d1, s: 'more-req', m: 'm', v: tSameTokMoreReq},
+            ],
         });
-        expect(aggregateModelUsageTotals([event({usageAvailability: 'unreported'})])
-            .averageTokensPerReportedRequest).toBeNull();
-        expect(aggregateModelUsageTotals([event({usageAvailability: 'unreported'})])
-            .averageInputTokensPerReportedRequest).toBeNull();
-        expect(aggregateModelUsageTotals([event({usageAvailability: 'unreported'})])
-            .averageOutputTokensPerReportedRequest).toBeNull();
-
-        const invalid = aggregateModelUsageTotals([event({
-            inputTokens: Number.NaN,
-            outputTokens: -1,
-            totalTokens: 1.5,
-            cachedInputTokens: Number.MAX_SAFE_INTEGER + 1,
-            reasoningTokens: undefined,
-        })]);
-        expect(invalid).toMatchObject({
-            inputTokens: 0,
-            outputTokens: 0,
-            totalTokens: 0,
-            cachedInputTokens: 0,
-            reasoningTokens: 0,
-        });
-    });
-
-    it('分别计算每个已报告请求的平均输入和平均输出 Token', () => {
-        const totals = aggregateModelUsageTotals([
-            event({inputTokens: 80, outputTokens: 20, totalTokens: 100}),
-            event({inputTokens: 40, outputTokens: 10, totalTokens: 50}),
-            event({
-                outcome: 'error',
-                usageAvailability: 'unreported',
-                inputTokens: undefined,
-                outputTokens: undefined,
-                totalTokens: undefined,
-            }),
-        ]);
-
-        expect(totals).toMatchObject({
-            requestCount: 3,
-            reportedTokenRequests: 2,
-            averageTokensPerReportedRequest: 75,
-            averageInputTokensPerReportedRequest: 60,
-            averageOutputTokensPerReportedRequest: 15,
-        });
-    });
-
-    it('只用明确上报缓存读取明细的输入计算 Token 与请求命中率，并保留未知覆盖', () => {
-        const totals = aggregateModelUsageTotals([
-            event({inputTokens: 100, outputTokens: 10, totalTokens: 110, cachedInputTokens: 40, cacheWriteTokens: 5}),
-            event({inputTokens: 50, outputTokens: 5, totalTokens: 55, cachedInputTokens: 0, cacheWriteTokens: 8}),
-            event({inputTokens: 200, outputTokens: 20, totalTokens: 220, cachedInputTokens: undefined}),
-            event({usageAvailability: 'unreported', inputTokens: undefined, outputTokens: undefined, totalTokens: undefined}),
-        ]);
-
-        expect(totals).toMatchObject({
-            cachedInputTokens: 40,
-            cacheWriteTokens: 13,
-            cacheReportedRequests: 2,
-            cacheHitRequests: 1,
-            cacheEligibleInputTokens: 150,
-            cacheEligibleOutputTokens: 15,
-            cacheTokenHitRate: 40 / 150,
-            cacheRequestHitRate: 0.5,
-            cacheCoverageRate: 2 / 3,
-            averageUncachedInputTokensPerCacheReportedRequest: 55,
-            averageCachedInputTokensPerCacheReportedRequest: 20,
-            averageOutputTokensPerCacheReportedRequest: 7.5,
-            uncachedInputTokenShare: 110 / 165,
-            cachedInputTokenShare: 40 / 165,
-            outputTokenShare: 15 / 165,
-        });
-        expect(aggregateModelUsageTotals([
-            event({inputTokens: 2, cachedInputTokens: 3}),
-        ])).toMatchObject({
-            cacheReportedRequests: 0,
-            cacheTokenHitRate: null,
-            averageUncachedInputTokensPerCacheReportedRequest: null,
-        });
-        expect(aggregateModelUsageTotals([
-            event({inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedInputTokens: 0}),
-        ])).toMatchObject({
-            averageUncachedInputTokensPerCacheReportedRequest: 0,
-            averageCachedInputTokensPerCacheReportedRequest: 0,
-            averageOutputTokensPerCacheReportedRequest: 0,
-            uncachedInputTokenShare: null,
-            cachedInputTokenShare: null,
-            outputTokenShare: null,
-        });
-    });
-
-    it('按总 Token 排列服务模型分布，并以输入输出作为稳定排序依据', () => {
-        const snapshot = buildModelUsageDashboard([
-            event({serviceId: 'moonshot', configuredModel: 'kimi-k2.6', inputTokens: 120, outputTokens: 80, totalTokens: 200}),
-            event({serviceId: 'openai', configuredModel: 'gpt-5.6-luna', inputTokens: 150, outputTokens: 50, totalTokens: 200}),
-            event({serviceId: 'deepseek', configuredModel: 'deepseek-chat', inputTokens: 20, outputTokens: 10, totalTokens: 30}),
-        ], {range: '30d'}, {now: new Date(2026, 7, 29, 12).getTime()});
-
-        expect(snapshot.breakdown.map(({serviceId, model}) => [serviceId, model])).toEqual([
-            ['openai', 'gpt-5.6-luna'],
-            ['moonshot', 'kimi-k2.6'],
-            ['deepseek', 'deepseek-chat'],
-        ]);
-        expect(snapshot.breakdown[0]?.totals).toMatchObject({
-            inputTokens: 150,
-            outputTokens: 50,
-            totalTokens: 200,
-        });
-    });
-
-    it('删除自定义服务后新建身份不会继承同模型的旧用量', () => {
-        const retiredServiceId = 'custom:retired-profile';
-        const replacementServiceId = createNextCustomOpenAIProviderId([], () => 'replacement-profile');
-        const snapshot = buildModelUsageDashboard([
-            event({
-                serviceId: retiredServiceId,
-                configuredModel: 'shared-model',
-                inputTokens: 70,
-                outputTokens: 30,
-                totalTokens: 100,
-            }),
-            event({
-                serviceId: replacementServiceId,
-                configuredModel: 'shared-model',
-                inputTokens: 15,
-                outputTokens: 5,
-                totalTokens: 20,
-            }),
-        ], {range: '30d'}, {now: new Date(2026, 7, 29, 12).getTime()});
-
-        expect(replacementServiceId).not.toBe(retiredServiceId);
-        expect(snapshot.breakdown.map(({serviceId, totals}) => [serviceId, totals.totalTokens])).toEqual([
-            [retiredServiceId, 100],
-            [replacementServiceId, 20],
-        ]);
-    });
-
-    it('按本地午夜计算 today，并生成完整二十四小时时间线', () => {
-        const now = new Date(2026, 7, 29, 15, 30).getTime();
-        const today = new Date(2026, 7, 29, 0, 0).getTime();
-        const previousMinute = new Date(2026, 7, 28, 23, 59).getTime();
-        const snapshot = buildModelUsageDashboard([
-            event({startedAt: new Date(2026, 7, 29, 9, 20).getTime(), totalTokens: 12}),
-            event({startedAt: previousMinute, totalTokens: 99}),
-        ], {range: 'today'}, {now});
-
-        expect(getModelUsageRangeStart('today', now)).toBe(today);
-        expect(snapshot.selected.totals.requestCount).toBe(1);
-        expect(snapshot.metrics.today.totalTokens).toBe(12);
-        expect(snapshot.timeline).toHaveLength(24);
-        expect(snapshot.timeline[9]).toMatchObject({label: '09:00', startedAt: new Date(2026, 7, 29, 9).getTime()});
-        expect(snapshot.timeline[9].totals.requestCount).toBe(1);
-        expect(snapshot.timeline[8].totals.requestCount).toBe(0);
-    });
-
-    it('按真实 epoch 小时生成夏令时切换日的 23/25 个唯一时间桶', () => {
-        inTimezone('America/New_York', () => {
-            const springNow = new Date(2026, 2, 8, 12).getTime();
-            const spring = buildModelUsageDashboard([
-                event({startedAt: new Date(2026, 2, 8, 3, 15).getTime(), totalTokens: 13}),
-            ], {range: 'today'}, {now: springNow});
-
-            expect(spring.timeline).toHaveLength(23);
-            expect(new Set(spring.timeline.map((point) => point.key)).size).toBe(23);
-            expect(spring.timeline.map((point) => point.label)).not.toContain('02:00');
-            expect(spring.timeline.filter((point) => point.label === '03:00')).toHaveLength(1);
-            expect(spring.timeline.find((point) => point.label === '03:00')?.totals.totalTokens).toBe(13);
-            expect(spring.timeline.reduce((sum, point) => sum + point.totals.totalTokens, 0))
-                .toBe(spring.selected.totals.totalTokens);
-
-            const firstRepeatedHour = new Date(2026, 10, 1, 1, 15).getTime();
-            const fallNow = new Date(2026, 10, 1, 12).getTime();
-            const fall = buildModelUsageDashboard([
-                event({startedAt: firstRepeatedHour, totalTokens: 11}),
-                event({startedAt: firstRepeatedHour + 60 * 60 * 1000, totalTokens: 17}),
-            ], {range: 'today'}, {now: fallNow});
-
-            expect(fall.timeline).toHaveLength(25);
-            expect(new Set(fall.timeline.map((point) => point.key)).size).toBe(25);
-            expect(fall.timeline.filter((point) => point.label === '01:00')).toHaveLength(2);
-            expect(fall.timeline
-                .filter((point) => point.label === '01:00')
-                .map((point) => point.totals.totalTokens)).toEqual([11, 17]);
-            expect(fall.timeline.reduce((sum, point) => sum + point.totals.totalTokens, 0))
-                .toBe(fall.selected.totals.totalTokens);
-        });
-    });
-
-    it('七日和三十日均包含当天，筛选同时作用于指标、时间线和分组', () => {
-        const now = new Date(2026, 7, 29, 12).getTime();
-        const daysAgo = (days: number, hour = 10) => new Date(2026, 7, 29 - days, hour).getTime();
-        const events = [
-            event({startedAt: daysAgo(0), serviceId: 'moonshot', configuredModel: 'kimi-k2.6', totalTokens: 10}),
-            event({startedAt: daysAgo(0), serviceId: 'moonshot', configuredModel: 'kimi-k3', totalTokens: 80}),
-            event({startedAt: daysAgo(6), serviceId: 'moonshot', configuredModel: 'kimi-k2.6', totalTokens: 20}),
-            event({startedAt: daysAgo(7), serviceId: 'moonshot', configuredModel: 'kimi-k2.6', totalTokens: 30}),
-            event({startedAt: daysAgo(29), serviceId: 'moonshot', configuredModel: 'kimi-k2.6', totalTokens: 40}),
-            event({startedAt: daysAgo(0), serviceId: 'openai', configuredModel: 'gpt-5-mini', totalTokens: 50}),
-        ];
-        const snapshot = buildModelUsageDashboard(events, {
-            range: '7d',
-            serviceId: 'moonshot',
-            model: 'kimi-k2.6',
-        }, {now});
-
-        expect(snapshot.metrics.today.requestCount).toBe(1);
-        expect(snapshot.metrics.sevenDays.totalTokens).toBe(30);
-        expect(snapshot.metrics.thirtyDays.totalTokens).toBe(100);
-        expect(snapshot.selected.totals.totalTokens).toBe(30);
-        expect(snapshot.timeline).toHaveLength(7);
-        expect(snapshot.timeline.reduce((sum, point) => sum + point.totals.requestCount, 0)).toBe(2);
-        expect(snapshot.breakdown).toEqual([expect.objectContaining({
-            serviceId: 'moonshot',
-            model: 'kimi-k2.6',
-        })]);
-    });
-
-    it('维度优先使用实际响应模型，并稳定排序服务与模型', () => {
-        const dimensions = collectModelUsageDimensions([
-            event({serviceId: 'openai', configuredModel: 'configured', actualModel: 'gpt-5-mini'}),
-            event({serviceId: 'moonshot', configuredModel: 'kimi-k3'}),
-            event({serviceId: 'openai', configuredModel: 'configured', actualModel: 'gpt-5.6-luna'}),
-            {...event({serviceId: 'stored', configuredModel: 'configured'}), id: 'stored', schemaVersion: 1, model: 'stored-model'},
-            event({serviceId: 'custom', configuredModel: ''}),
-            event({serviceId: '   ', configuredModel: 'ignored'}),
-        ]);
-
-        expect(dimensions).toEqual([
-            {serviceId: 'custom', models: ['unknown']},
-            {serviceId: 'moonshot', models: ['kimi-k3']},
-            {serviceId: 'openai', models: ['gpt-5-mini', 'gpt-5.6-luna']},
-            {serviceId: 'stored', models: ['stored-model']},
-        ]);
-        expect(normalizeModelUsageFilter({range: '7d', serviceId: '  moonshot ', model: ' kimi-k3 '}))
-            .toEqual({range: '7d', serviceId: 'moonshot', model: 'kimi-k3'});
-        expect(normalizeModelUsageFilter({range: undefined})).toEqual({range: '30d'});
-        expect(normalizeModelUsageFilter({
-            range: 'invalid' as never,
-            serviceId: 42 as never,
-            model: '   ',
-        })).toEqual({range: '30d'});
-    });
-
-    it('空快照使用当前时间与三十日日线，breakdown 排序覆盖请求数、服务和模型', () => {
-        const before = Date.now();
-        const empty = buildModelUsageDashboard([]);
-        expect(empty.generatedAt).toBeGreaterThanOrEqual(before);
-        expect(empty.recordingStartedAt).toBeNull();
-        expect(empty.timeline).toHaveLength(30);
-
-        const providedMetadata = buildModelUsageDashboard([], {}, {
-            now: before,
-            recordingStartedAt: 123,
-            dimensions: [{serviceId: 'moonshot', models: ['kimi-k2.6']}],
-        });
-        expect(providedMetadata.recordingStartedAt).toBe(123);
-        expect(providedMetadata.dimensions).toEqual([{serviceId: 'moonshot', models: ['kimi-k2.6']}]);
-
-        const now = new Date(2026, 7, 29, 12).getTime();
-        const populated = buildModelUsageDashboard([
-            event({startedAt: now - 1_000, serviceId: 'b', configuredModel: 'z'}),
-            event({startedAt: now - 2_000, serviceId: 'b', configuredModel: 'z'}),
-            event({startedAt: now - 3_000, serviceId: 'a', configuredModel: 'y'}),
-            event({startedAt: now - 4_000, serviceId: 'a', configuredModel: 'x'}),
-        ], {range: '30d'}, {now});
-        expect(populated.breakdown.map(({serviceId, model}) => `${serviceId}/${model}`)).toEqual([
-            'b/z',
-            'a/x',
-            'a/y',
-        ]);
-    });
-});
-
-describe('输出速度统计', () => {
-    it('按同一组成功请求的总输出除以总耗时，排除失败及缺失数据', () => {
-        const totals = aggregateModelUsageTotals([
-            event({outputTokens: 100, durationMs: 1000}),
-            event({outputTokens: 100, durationMs: 3000}),
-            event({outputTokens: 900, durationMs: 1000, outcome: 'error'}),
-            event({durationMs: 5000}),
-            event({outputTokens: 700, durationMs: 1000, usageAvailability: 'unreported'}),
-            event({outputTokens: 100, durationMs: 0}),
-        ]);
-        expect(totals.outputTokensPerSecond).toBe(50);
-        expect(totals.speedReportedRequests).toBe(2);
-        expect(aggregateModelUsageTotals([]).outputTokensPerSecond).toBeNull();
-        expect(requestOutputTokensPerSecond(event({outputTokens: 0}))).toBe(0);
-    });
-    it('缺失、负数和非有限数不会形成虚假速度', () => {
-        for (const overrides of [
-            {outputTokens: undefined}, {outputTokens: -1}, {outputTokens: Infinity},
-            {outputTokens: 0.5}, {outputTokens: NaN}, {durationMs: 0},
-            {durationMs: -1}, {durationMs: Infinity}, {durationMs: NaN},
-            {durationMs: Number.MIN_VALUE}, {outcome: 'cancelled' as const},
-            {outcome: 'timeout' as const}, {usageAvailability: 'malformed' as const},
-        ]) expect(requestOutputTokensPerSecond(event({outputTokens: 10, ...overrides}))).toBeNull();
+        expect(tieBreak.breakdown.map((row) => row.serviceId)).toEqual(['high-in', 'high-out', 'more-req', 'low-in']);
     });
 });

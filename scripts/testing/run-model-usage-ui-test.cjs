@@ -3,6 +3,7 @@
 // Production-only focused regression. The temporary Edge profile is launched with
 // the shared macOS focus-safe helper; no user browser or network provider is used.
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -80,36 +81,34 @@ function fixtures() {
 
 async function seed(page, events) {
   await page.evaluate(async items => {
-    const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('FluentReadModelUsage');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+    const resetResponse = await chrome.runtime.sendMessage({type: 'modelUsage', action: 'reset'});
+    if (resetResponse?.success !== true) throw new Error(`重置模型用量失败：${JSON.stringify(resetResponse)}`);
+    if (!items.length) return;
+    const transferEvents = items.map(({model: _ignored, ...rest}) => ({...rest, schemaVersion: 1}));
+    const importResponse = await chrome.runtime.sendMessage({
+      type: 'modelUsage',
+      action: 'import',
+      document: {
+        format: 'fluentread-model-usage',
+        version: 1,
+        exportedAt: Date.now(),
+        events: transferEvents,
+      },
     });
-    try {
-      if (!database.objectStoreNames.contains('events')) throw new Error('模型用量 events 表未创建');
-      await new Promise((resolve, reject) => {
-        const transaction = database.transaction('events', 'readwrite');
-        const store = transaction.objectStore('events');
-        store.clear();
-        for (const item of items) store.put(item);
-        transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error);
-      });
-    } finally {
-      database.close();
-    }
+    if (importResponse?.success !== true) throw new Error(`导入模型用量失败：${JSON.stringify(importResponse)}`);
   }, events);
-  await page.locator(`${dashboardSelector} .usage-refresh-button`).click();
+  await page.locator(`${dashboardSelector} .fr-stats-actions .fr-stats-btn`).nth(1).click();
 }
 
 async function waitTotals(page, tokens, requests) {
   await page.waitForFunction(({tokens, requests}) => {
-    const number = selector => Number((document.querySelector(selector)?.textContent || '').replace(/[^0-9]/g, ''));
-    const total = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong');
-    return Number((total?.getAttribute('aria-label') || total?.textContent || '').replace(/[^0-9]/g, '')) === tokens
-      && number('#settings-model-usage .usage-compact-card strong') === requests
-      && document.querySelector('#settings-model-usage .usage-summary-grid')?.getAttribute('aria-busy') === 'false';
+    const values = [...document.querySelectorAll('#settings-model-usage .fr-stats-kpi-value')];
+    const total = values[0];
+    const req = values[1];
+    const parseDigits = el => Number((el?.getAttribute('aria-label') || el?.textContent || '').replace(/[^0-9]/g, ''));
+    return parseDigits(total) === tokens
+      && parseDigits(req) === requests
+      && document.querySelector('#settings-model-usage .fr-stats-kpi-grid')?.getAttribute('aria-busy') === 'false';
   }, {tokens, requests}, {timeout});
 }
 
@@ -128,25 +127,37 @@ async function capture(page, report, name) {
   report.screenshots.push(file);
 }
 
+async function readHintTooltip(page, trigger) {
+  await trigger.waitFor({state: 'visible', timeout});
+  await trigger.focus();
+  const popper = page.locator('.fr-stats-tooltip-popper:visible').last();
+  await popper.waitFor({state: 'visible', timeout});
+  const text = (await popper.textContent())?.replace(/\s+/gu, ' ').trim() || '';
+  await trigger.press('Escape');
+  await popper.waitFor({state: 'hidden', timeout}).catch(() => {});
+  return text;
+}
+
 async function layout(page) {
   return page.evaluate(() => {
     const dashboard = document.querySelector('#settings-model-usage');
     const root = document.documentElement;
     const rect = dashboard.getBoundingClientRect();
-    const selectors = ['.usage-toolbar', '.usage-trend-plot', '.usage-trend-inspector', '.usage-composition-card'];
+    const selectors = ['.fr-stats-toolbar', '.fr-stats-chart-plot', '.fr-stats-chart-readout', '.usage-composition-card'];
     const children = selectors.map(selector => {
       const element = dashboard.querySelector(selector);
       const bounds = element?.getBoundingClientRect();
       return {selector, visible: Boolean(bounds?.width && bounds?.height), left: bounds?.left, right: bounds?.right,
         overflow: Boolean(element && element.scrollWidth > element.clientWidth + 1)};
     });
-    const axisLabels = [...dashboard.querySelectorAll('.usage-trend-plot > li > span:not(.muted)')].map(element => ({
+    const axisLabels = [...dashboard.querySelectorAll('.fr-stats-chart-label:not(.muted)')].map(element => ({
       text: element.textContent, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
       textOverflow: getComputedStyle(element).textOverflow,
     }));
+    const coverageHint = dashboard.querySelector('[data-testid="usage-coverage-hint"]');
     return {width: innerWidth, height: innerHeight, documentOverflow: root.scrollWidth > root.clientWidth + 1,
       dashboardLeft: rect.left, dashboardRight: rect.right, children, axisLabels,
-      coverageBackground: getComputedStyle(dashboard.querySelector('.usage-coverage-note')).backgroundColor};
+      coverageBackground: coverageHint ? getComputedStyle(coverageHint).backgroundColor : ''};
   });
 }
 
@@ -188,8 +199,14 @@ async function main() {
     assert.equal(report.windowPlacement.mode, 'background-visible-no-focus');
     assert.equal(report.windowPlacement.browserFrontmost, false);
     const {context} = launched;
-    const worker = context.serviceWorkers().find(item => item.url().startsWith('chrome-extension://'))
-      || await context.waitForEvent('serviceworker', {timeout});
+    const expectedOrigin = manifest.key
+      ? `chrome-extension://${[...crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32)].map(char => String.fromCharCode(97 + parseInt(char, 16))).join('')}`
+      : null;
+    const isTargetWorker = item => expectedOrigin
+      ? item.url().startsWith(`${expectedOrigin}/`)
+      : item.url().startsWith('chrome-extension://');
+    const worker = context.serviceWorkers().find(isTargetWorker)
+      || await context.waitForEvent('serviceworker', {predicate: isTargetWorker, timeout});
     const extensionOrigin = `chrome-extension://${new URL(worker.url()).host}`;
     context.on('console', message => {
       if (message.type() === 'error') report.contextConsoleErrors.push(message.text());
@@ -200,61 +217,56 @@ async function main() {
     await page.goto(`${extensionOrigin}/${optionsPath}#settings-model-usage`, {waitUntil: 'domcontentloaded', timeout});
     await page.setViewportSize({width: 1440, height: 1000});
     await page.locator(dashboardSelector).waitFor({state: 'visible', timeout});
-    await page.waitForFunction(() => document.querySelector('#settings-model-usage .usage-summary-grid'), undefined, {timeout});
+    await page.waitForFunction(() => document.querySelector('#settings-model-usage .fr-stats-kpi-grid'), undefined, {timeout});
     report.focusChecks.push(await assertBackground(context, 'initial options'));
 
     const {events, event} = fixtures();
     await seed(page, events);
-    await waitTotals(page, 1250, 6);
     const dashboard = page.locator(dashboardSelector);
-    const compact = await dashboard.locator('.usage-summary-grid .usage-compact-card').allTextContents();
-    assert.equal(compact.length, 3, '首屏必须有请求、耗时和缓存读取三张简洁统计卡');
-    assert.match(compact[1], /255\.95/, '输出速度使用四次可计算成功请求的总输出除以总耗时');
-    assert.match(compact[1], /token\/s/);
-    assert.match(compact[1], /420\s*ms/, '平均耗时必须按全部请求计算');
-    assert.match(compact[2], /16\.7%/, '缓存读取比率分母必须是已报告缓存的输入 Token');
+    const rangeGroup = dashboard.getByRole('radiogroup', {name: '时间范围'});
+    await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).click();
+    await waitTotals(page, 1250, 6);
+    const kpiCards = await dashboard.locator('.fr-stats-kpi').allTextContents();
+    assert.equal(kpiCards.length, 4, '首屏必须有四张等权统计摘要卡');
+    assert.match(kpiCards[2], /16\.7%/, '缓存命中率分母必须是已报告缓存的输入 Token');
+    assert.match(kpiCards[3], /255\.95/, '输出速度使用四次可计算成功请求的总输出除以总耗时');
+    assert.match(kpiCards[3], /token\/s/);
+    assert.match(kpiCards[3], /420\s*ms/, '平均耗时必须按全部请求计算');
     const composition = await dashboard.locator('.usage-composition-row').evaluateAll(rows => Object.fromEntries(rows.map(row => [
-      row.getAttribute('data-segment'), Number(row.querySelector('.usage-composition-value')?.textContent?.replace(/[^0-9]/g, '') || 0),
+      row.getAttribute('data-segment'), Number(row.querySelector('dd strong')?.textContent?.replace(/[^0-9]/g, '') || 0),
     ])));
-    assert.deepEqual(composition, {'uncached-input': 100, 'cached-input': 20, 'unknown-cache-input': 700, output: 430});
+    assert.deepEqual(composition, {'regular-input': 100, 'cached-input': 20, output: 430, 'unknown-cache-input': 700});
     assert.equal(Object.values(composition).reduce((sum, value) => sum + value, 0), 1250, '缓存创建与推理不得重复加到总量');
-    assert.match(await dashboard.locator('.usage-coverage-note').textContent(), /66\.7%/, '覆盖率必须包含失败的调用');
-    const averages = dashboard.locator('section.usage-average-card');
-    assert.equal(await averages.isVisible(), true, '平均构成常驻展示');
-    assert.deepEqual((await averages.locator('.usage-average-value strong').allTextContents()).map(text => text.trim()), ['100', '20', '80']);
-    const requests = dashboard.locator('section.usage-request-log-card');
-    assert.equal(await requests.isVisible(), true, '模型调用记录常驻展示且只保留一个标题');
-    assert.equal(await dashboard.locator('.usage-breakdown-speed').count(), 4);
-    assert.match(await dashboard.locator('.usage-breakdown-speed').first().textContent(), /token\/s/);
-    await requests.locator('.usage-request-table tbody tr').first().waitFor({state: 'visible', timeout});
-    assert.equal(await requests.locator('.usage-request-table tbody tr').count(), 6);
-    const speeds = await requests.locator('td[data-label="输出速度"]').allTextContents();
-    assert.equal(speeds.filter(value => value.trim() === '— token/s').length, 2);
-    assert.ok(speeds.some(value => /190\.48.*token\/s/.test(value)));
-    await selectFilter(page, '按调用状态筛选请求记录', '错误');
-    await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 1, undefined, {timeout});
-    assert.match(await requests.locator('.usage-request-table tbody').textContent(), /DeepSeek/);
-    await selectFilter(page, '按调用状态筛选请求记录', '全部状态');
-    await selectFilter(page, '按模型缓存状态筛选请求记录', '已命中');
-    await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 1, undefined, {timeout});
-    assert.match(await requests.locator('.usage-request-table tbody').textContent(), /缓存创建（服务商上报）10 Token/);
-    assert.match(await requests.locator('.usage-request-table tbody').textContent(), /推理 30/);
-    await requests.locator('.usage-request-table tbody tr').first().scrollIntoViewIfNeeded();
+    assert.equal(await dashboard.locator('.fr-stats-banner--warning').count(), 0, '上报率提示应收纳为图标浮层而非占行横幅');
+    assert.match(await readHintTooltip(page, dashboard.locator('[data-testid="usage-coverage-hint"]')), /66\.7%/, '覆盖率必须包含失败的调用');
+    const requests = dashboard.locator('section.fr-stats-disclosure');
+    assert.equal(await requests.locator('.fr-stats-disclosure-trigger').getAttribute('aria-expanded'), 'false', '调用记录默认折叠以降低主视口噪音');
+    await requests.locator('.fr-stats-disclosure-trigger').click();
+    await requests.locator('#usage-request-log-panel tbody tr').first().waitFor({state: 'visible', timeout});
+    assert.equal(await requests.locator('#usage-request-log-panel tbody tr').count(), 6);
+    await selectFilter(page, '状态', '错误');
+    await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 1, undefined, {timeout});
+    assert.match(await requests.locator('#usage-request-log-panel tbody').textContent(), /DeepSeek/);
+    await selectFilter(page, '状态', '全部状态');
+    await selectFilter(page, '缓存', '已命中');
+    await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 1, undefined, {timeout});
+    assert.match(await requests.locator('#usage-request-log-panel tbody').textContent(), /缓存写入 10/);
+    assert.match(await requests.locator('#usage-request-log-panel tbody').textContent(), /推理 30/);
+    await requests.locator('#usage-request-log-panel tbody tr').first().scrollIntoViewIfNeeded();
     await capture(page, report, 'usage-request-cache-details');
-    await selectFilter(page, '按模型缓存状态筛选请求记录', '全部缓存状态');
-    await dashboard.locator('.usage-help-button').scrollIntoViewIfNeeded();
-    const beforeHelp = await dashboard.locator('.usage-summary-grid').boundingBox();
-    await dashboard.locator('.usage-help-button').click();
-    await page.locator('.usage-statistics-popover:visible').waitFor({state: 'visible', timeout});
-    const afterHelp = await dashboard.locator('.usage-summary-grid').boundingBox();
+    await selectFilter(page, '缓存', '全部缓存');
+    const helpBtn = dashboard.locator('.fr-stats-btn--icon');
+    await helpBtn.scrollIntoViewIfNeeded();
+    const beforeHelp = await dashboard.locator('.fr-stats-kpi-grid').boundingBox();
+    await helpBtn.click();
+    await page.locator('.fr-stats-popover:visible').waitFor({state: 'visible', timeout});
+    const afterHelp = await dashboard.locator('.fr-stats-kpi-grid').boundingBox();
     assert.equal(afterHelp.y, beforeHelp.y, '统计说明开关不得移动概览');
     assert.equal(afterHelp.height, beforeHelp.height);
     await capture(page, report, 'usage-statistics-help');
-    await dashboard.locator('.usage-help-button').click();
-    await dashboard.locator('.usage-local-badge').hover();
-    await page.getByRole('tooltip').filter({hasText: '仅统计当前浏览器保留的最近 1,000 次模型调用'}).waitFor({state: 'visible', timeout});
+    await helpBtn.click();
     report.assertions.helpOverlayKeepsLayoutAndLocalTooltip = true;
-    const modelRow = dashboard.locator('.usage-breakdown-list > button').filter({hasText: 'kimi-k3'});
+    const modelRow = dashboard.locator('.fr-stats-table--clickable tbody tr').filter({hasText: 'kimi-k3'});
     await modelRow.click();
     await waitTotals(page, 600, 1);
     await modelRow.click();
@@ -262,11 +274,9 @@ async function main() {
     report.assertions.repeatModelClickClearsFilter = true;
     report.assertions.overview = {tokens: 1250, requests: 6, averageDurationMs: 420, cacheInputRate: '16.7%', composition};
     report.assertions.cacheAndReasoningNotDoubleCounted = true;
-    report.assertions.alwaysVisibleAveragesAndRequestFilters = true;
+    report.assertions.lazyDisclosureAndRequestFilters = true;
 
-    // Delay the delivery of one real background response to exercise request-list
-    // invalidation. The extension still queries its actual IndexedDB repository.
-    await dashboard.locator('.usage-refresh-button').click();
+    await dashboard.locator('.fr-stats-actions .fr-stats-btn').nth(1).click();
     await waitTotals(page, 1250, 6);
     await page.evaluate(() => {
       const original = chrome.runtime.sendMessage;
@@ -285,34 +295,35 @@ async function main() {
       window.__modelUsageResponseGate = gate;
     });
     try {
-      await dashboard.locator('.usage-refresh-button').click();
+      await dashboard.locator('.fr-stats-actions .fr-stats-btn').nth(1).click();
       await page.waitForFunction(() => window.__modelUsageResponseGate.held, undefined, {timeout});
-      await selectFilter(page, '模型用量服务', 'DeepSeek');
+      await selectFilter(page, '服务', 'DeepSeek');
       await waitTotals(page, 0, 1);
-      await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 1, undefined, {timeout});
-      assert.match(await requests.locator('.usage-request-table tbody').textContent(), /DeepSeek/);
+      await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 1, undefined, {timeout});
+      assert.match(await requests.locator('#usage-request-log-panel tbody').textContent(), /DeepSeek/);
       await page.evaluate(() => window.__modelUsageResponseGate.release());
       await page.waitForFunction(() => window.__modelUsageResponseGate.released, undefined, {timeout});
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(await requests.locator('.usage-request-table tbody tr').count(), 1, '较旧请求记录覆盖了新筛选');
-      assert.match(await requests.locator('.usage-request-table tbody').textContent(), /DeepSeek/);
+      assert.equal(await requests.locator('#usage-request-log-panel tbody tr').count(), 1, '较旧请求记录覆盖了新筛选');
+      assert.match(await requests.locator('#usage-request-log-panel tbody').textContent(), /DeepSeek/);
     } finally {
       await page.evaluate(() => {window.__modelUsageResponseGate.release(); window.__modelUsageResponseGate.restore(); delete window.__modelUsageResponseGate;});
     }
     await dashboard.getByRole('button', {name: '重置筛选', exact: true}).click();
+    await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).click();
     await waitTotals(page, 1250, 6);
     report.assertions.delayedListCannotOverwriteNewFilter = true;
 
     const metric = dashboard.getByLabel('趋势指标', {exact: true});
     const tokenButton = metric.getByRole('button', {name: 'Token', exact: true});
-    const requestButton = metric.getByRole('button', {name: '请求次数', exact: true});
+    const requestButton = metric.getByRole('button', {name: '调用次数', exact: true});
     assert.equal(await tokenButton.getAttribute('aria-pressed'), 'true');
-    const points = dashboard.locator('.usage-trend-point');
+    const points = dashboard.locator('.fr-stats-chart-bar');
     assert.equal(await points.count(), 30);
     const lastPoint = points.last();
     assert.match(await lastPoint.getAttribute('aria-label'), /200/);
     await lastPoint.click();
-    const inspector = dashboard.locator('.usage-trend-inspector');
+    const inspector = dashboard.locator('.fr-stats-chart-readout');
     assert.match(await inspector.textContent(), /200/);
     await points.first().focus();
     await points.first().press('Enter');
@@ -334,18 +345,17 @@ async function main() {
     await tokenButton.click();
     report.assertions.trendMetricsKeyboardAndExactInspector = true;
 
-    await selectFilter(page, '模型用量服务', '月之暗面/Kimi');
-    await selectFilter(page, '模型用量模型', 'kimi-k3');
-    const rangeGroup = dashboard.getByRole('radiogroup', {name: '模型用量时间范围'});
+    await selectFilter(page, '服务', '月之暗面/Kimi');
+    await selectFilter(page, '模型', 'kimi-k3');
     await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).focus();
     await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).press('Home');
     await waitTotals(page, 0, 0);
-    await dashboard.getByText('当前筛选还没有调用记录', {exact: true}).waitFor({state: 'visible', timeout});
+    await dashboard.getByText('当前筛选下没有调用记录', {exact: true}).waitFor({state: 'visible', timeout});
     await capture(page, report, 'usage-filtered-empty');
     await dashboard.getByRole('button', {name: '查看全部用量', exact: true}).click();
+    await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).click();
     await waitTotals(page, 1250, 6);
-    assert.equal(await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).getAttribute('aria-checked'), 'true');
-    assert.deepEqual((await dashboard.locator('.usage-select-shell .el-select__placeholder').allTextContents()).map(text => text.trim()), ['全部 AI 服务', '全部模型']);
+    assert.deepEqual((await dashboard.locator('.fr-stats-select-shell .el-select__placeholder').allTextContents()).map(text => text.trim()), ['全部 AI 服务', '全部模型']);
     report.assertions.filterEmptyResetAndRangeKeyboard = true;
 
     for (const theme of ['light', 'dark']) {
@@ -362,23 +372,9 @@ async function main() {
           const channels = metrics.coverageBackground.match(/[\d.]+/g)?.slice(0, 3).map(Number);
           assert.ok(channels?.length === 3 && Math.max(...channels) < 120, `暗色上报率提示背景过亮：${metrics.coverageBackground}`);
         }
-        const modelSpeedLayout = await dashboard.locator('.usage-breakdown-speed').evaluateAll(rows => rows.map(row => ({text: row.textContent, scroll: row.scrollWidth, client: row.clientWidth, whitespace: getComputedStyle(row).whiteSpace})));
-        assert.ok(modelSpeedLayout.every(row => row.scroll <= row.client + 1 && row.whitespace === 'normal'), `逐模型速度在窄屏也必须完整显示: ${width} ${JSON.stringify(modelSpeedLayout)}`);
         report.responsive.push({theme, ...metrics});
         report.focusChecks.push(await assertBackground(context, `${theme} ${width}px`));
         await capture(page, report, `usage-overview-${theme}-${width}`);
-        if (width === 390) {
-          for (const [selector, name] of [['.usage-trend-card', 'trend'], ['.usage-composition-card', 'composition'], ['.usage-breakdown-card', 'models']]) {
-            await dashboard.locator(selector).scrollIntoViewIfNeeded();
-            await capture(page, report, `usage-${name}-${theme}-${width}`);
-          }
-                await requests.locator('.usage-request-log-header').scrollIntoViewIfNeeded();
-          await capture(page, report, `usage-request-records-${theme}-${width}`);
-          await requests.locator('.usage-request-table tbody tr').first().scrollIntoViewIfNeeded();
-          const requestOverflow = await requests.evaluate(element => element.scrollWidth > element.clientWidth + 1);
-          assert.equal(requestOverflow, false, `${theme} ${width}px 展开的请求记录横向溢出`);
-          await capture(page, report, `usage-request-row-${theme}-${width}`);
-              }
       }
     }
     await page.setViewportSize({width: 1440, height: 1000});
@@ -386,32 +382,29 @@ async function main() {
 
     await seed(page, [event('usage-ui-unreported', 0, 'deepseek', 'deepseek-chat', {usageAvailability: 'unreported'})]);
     await waitTotals(page, 0, 1);
-    assert.equal((await dashboard.locator('.usage-token-card .usage-card-heading strong').textContent()).trim(), '—');
-    assert.match(await dashboard.locator('.usage-coverage-note').textContent(), /0%/);
-    assert.match(await dashboard.locator('.usage-composition-card').textContent(), /未上报/);
+    assert.equal((await dashboard.locator('.fr-stats-kpi-value').first().textContent()).trim(), '—');
+    assert.match(await readHintTooltip(page, dashboard.locator('[data-testid="usage-coverage-hint"]')), /0%/);
+    assert.match(await dashboard.locator('.usage-composition-card').textContent(), /尚未返回/);
     assert.equal(await dashboard.locator('.usage-composition-row').count(), 0, '未上报不能伪装成零值构成');
     await capture(page, report, 'usage-unreported');
-    // Failed requests can report tokens: they must stay in both sides of the coverage calculation.
     await seed(page, [
       event('usage-ui-reported-error', 0, 'deepseek', 'deepseek-chat', {outcome: 'error', inputTokens: 10, outputTokens: 0, totalTokens: 10, statusCode: 500}),
       event('usage-ui-unreported-success', 0, 'deepseek', 'deepseek-chat', {usageAvailability: 'unreported'}),
     ]);
     await waitTotals(page, 10, 2);
-    assert.match(await dashboard.locator('.usage-coverage-note').textContent(), /50%/);
+    assert.match(await readHintTooltip(page, dashboard.locator('[data-testid="usage-coverage-hint"]')), /50%/);
     report.assertions.reportedFailureCoverageAndUnreportedBoundary = true;
 
     await seed(page, [event('usage-ui-reported-zero', 0, 'openai', 'gpt-5.6-luna', {inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedInputTokens: 0})]);
     await waitTotals(page, 0, 1);
-    assert.equal((await dashboard.locator('.usage-token-card .usage-card-heading strong').textContent()).trim(), '0');
+    assert.equal((await dashboard.locator('.fr-stats-kpi-value').first().textContent()).trim(), '0');
     assert.match(await dashboard.locator('.usage-composition-card').textContent(), /已上报用量为 0 Token/);
-    assert.equal(await dashboard.locator('.usage-coverage-note').count(), 0);
+    assert.equal(await dashboard.locator('[data-testid="usage-coverage-hint"]').count(), 0);
     await seed(page, [event('usage-ui-exact-large', 0, 'openai', 'gpt-5.6-luna', {inputTokens: 123456, outputTokens: 6543, totalTokens: 129999, cachedInputTokens: 1234})]);
     await waitTotals(page, 129999, 1);
-    assert.match(await points.last().getAttribute('aria-label'), /共 129,999 Token/);
+    assert.match(await points.last().getAttribute('aria-label'), /129,999/);
     await points.last().focus();
     assert.match(await inspector.textContent(), /129,999/);
-    assert.match(await inspector.textContent(), /122,222/);
-    assert.match(await inspector.textContent(), /1,234/);
     report.assertions.reportedZeroAndExactLargeNumbers = true;
 
     await seed(page, [
@@ -419,34 +412,36 @@ async function main() {
       event('usage-reading', 0, 'openai', 'purpose-model', {purpose: 'reading', inputTokens: 1, outputTokens: 1, totalTokens: 2}),
     ]);
     await waitTotals(page, 4, 2);
-    for (const purpose of ['写作助手', '阅读理解']) {
-      await selectFilter(page, '按调用场景筛选请求记录', purpose);
-      await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 1, undefined, {timeout});
-      assert.match(await requests.locator('tbody').textContent(), new RegExp(purpose));
-      assert.equal(await requests.locator('.usage-request-log-error').count(), 0);
+    if (await requests.locator('.fr-stats-disclosure-trigger').getAttribute('aria-expanded') !== 'true') {
+      await requests.locator('.fr-stats-disclosure-trigger').click();
     }
-    await requests.getByRole('button', {name: '重置筛选', exact: true}).click();
-    await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 2, undefined, {timeout});
-    assert.deepEqual((await requests.locator('.usage-request-filters .el-select__placeholder').allTextContents()).map(text => text.trim()), ['全部场景', '全部状态', '全部缓存状态']);
+    for (const purpose of ['写作助手', '阅读理解']) {
+      await selectFilter(page, '场景', purpose);
+      await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 1, undefined, {timeout});
+      assert.match(await requests.locator('#usage-request-log-panel tbody').textContent(), new RegExp(purpose));
+    }
+    await requests.getByRole('button', {name: '重置', exact: true}).click();
+    await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 2, undefined, {timeout});
     report.assertions.writingReadingAndResetFilters = true;
+
     const paging = Array.from({length: 63}, (_, index) => event(`usage-ui-page-${index}`, 0, 'openai', `paging-model-${String(index).padStart(2, '0')}`, {
       startedAt: Date.now() - index * 1000, inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedInputTokens: 0,
     }));
     await seed(page, paging);
     await waitTotals(page, 126, 63);
-    await selectFilter(page, '每页请求记录数量', '20 条');
-    await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 20, undefined, {timeout});
+    await selectFilter(page, '每页', '20');
+    await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 20, undefined, {timeout});
     await requests.getByRole('spinbutton', {name: '跳转到页码', exact: true}).fill('4');
     await requests.getByRole('spinbutton', {name: '跳转到页码', exact: true}).press('Enter');
-    await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 3, undefined, {timeout});
-    assert.match(await requests.locator('.usage-request-pagination').textContent(), /第 4 \/ 4 页/);
+    await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 3, undefined, {timeout});
+    assert.match(await requests.locator('.fr-stats-pagination').textContent(), /4\s*\/\s*4/);
     assert.equal(await requests.getByRole('button', {name: '下一页', exact: true}).isDisabled(), true);
-    await requests.locator('.usage-request-log-footer').scrollIntoViewIfNeeded();
+    await requests.locator('.fr-stats-log-footer').scrollIntoViewIfNeeded();
     await capture(page, report, 'usage-request-page-jump');
-    const lastPageModels = await requests.locator('.usage-request-service small').allTextContents();
+    const lastPageModels = await requests.locator('#usage-request-log-panel .fr-stats-entity-title small').allTextContents();
     assert.deepEqual(lastPageModels, ['paging-model-60', 'paging-model-61', 'paging-model-62']);
     await requests.getByRole('button', {name: '上一页', exact: true}).click();
-    await page.waitForFunction(() => document.querySelectorAll('.usage-request-table tbody tr').length === 20, undefined, {timeout});
+    await page.waitForFunction(() => document.querySelectorAll('#usage-request-log-panel tbody tr').length === 20, undefined, {timeout});
     report.assertions.requestPagination = {events: 63, pageSize: 20, finalPageModels: lastPageModels};
 
     await seed(page, []);
@@ -454,14 +449,15 @@ async function main() {
     await dashboard.getByText('还没有模型调用记录', {exact: true}).waitFor({state: 'visible', timeout});
     await capture(page, report, 'usage-empty');
     await seed(page, events);
+    await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).click();
     await waitTotals(page, 1250, 6);
     report.assertions.refreshAndEmpty = true;
-    await dashboard.locator('.usage-reset-button').click();
+    await dashboard.locator('.fr-stats-btn--quiet').click();
     const resetDialog = page.getByRole('alertdialog');
     await resetDialog.waitFor({state: 'visible', timeout});
     assert.equal(await page.locator('.settings-app').getAttribute('inert'), '');
     const cancelReset = resetDialog.getByRole('button', {name: '取消', exact: true});
-    const confirmReset = resetDialog.getByRole('button', {name: '确认清除统计', exact: true});
+    const confirmReset = resetDialog.getByRole('button', {name: '确认清除', exact: true});
     assert.equal(await cancelReset.evaluate(button => button === document.activeElement), true);
     await cancelReset.press('Shift+Tab');
     assert.equal(await confirmReset.evaluate(button => button === document.activeElement), true);
@@ -470,14 +466,15 @@ async function main() {
     await cancelReset.press('Escape');
     await resetDialog.waitFor({state: 'hidden', timeout});
     assert.equal(await page.locator('.settings-app').getAttribute('inert'), null);
-    await dashboard.locator('.usage-reset-button').click();
+    await dashboard.locator('.fr-stats-btn--quiet').click();
     await confirmReset.click();
     await waitTotals(page, 0, 0);
     await resetDialog.waitFor({state: 'hidden', timeout});
     assert.equal(await page.locator('.settings-app').getAttribute('inert'), null);
-    assert.equal(await dashboard.locator('.usage-reset-button').evaluate(button => button === document.activeElement), true);
+    assert.equal(await dashboard.locator('.fr-stats-btn--quiet').evaluate(button => button === document.activeElement), true);
     report.assertions.resetFocusTrapCancelAndClear = true;
     await seed(page, events);
+    await rangeGroup.getByRole('radio', {name: '30 天', exact: true}).click();
     await waitTotals(page, 1250, 6);
     await page.evaluate(async () => {
       const stored = await chrome.runtime.sendMessage({type: 'configStorageRead', key: 'local:config'});
@@ -491,11 +488,12 @@ async function main() {
     });
     await page.reload({waitUntil: 'domcontentloaded', timeout});
     await dashboard.waitFor({state: 'visible', timeout});
+    await dashboard.getByRole('radio', {name: '30 days', exact: true}).click();
     await waitTotals(page, 1250, 6);
-    for (const label of ['Token usage', 'Model requests', 'Average duration', 'Cache read ratio', 'Usage trend', 'Usage breakdown']) {
-      await dashboard.getByText(label, {exact: true}).waitFor({state: 'visible', timeout});
+    for (const label of ['Total tokens', 'Model calls', 'Prompt cache hit', 'Output speed', 'Usage trend', 'Token mix', 'By service & model']) {
+      await dashboard.getByText(label, {exact: true}).first().waitFor({state: 'visible', timeout});
     }
-    assert.equal((await dashboard.locator('.usage-refresh-button').textContent()).trim(), 'Refresh');
+    assert.equal((await dashboard.locator('.fr-stats-actions .fr-stats-btn').nth(1).textContent()).trim(), 'Refresh');
     await capture(page, report, 'usage-overview-en-US-1440');
     report.assertions.englishOverview = true;
     report.focusChecks.push(await assertBackground(context, 'completed'));

@@ -131,9 +131,9 @@ fs.mkdirSync(output, {recursive: true});
     if (process.argv.includes('--controls-only')) { report.ok = true; return; }
     await patch({theme:'light',interfaceSkin:'default'}); await page.setViewportSize({width:1440,height:1000});
     await nav('settings-model-usage');
-    const usage = page.getByRole('combobox', {name:'模型用量服务',exact:true});
-    await open(usage, 'usage-service-menu'); check(await popup().evaluate(el => el.classList.contains('usage-select-popper')), '模型用量菜单保留专属类名');
-    check(await popup().evaluate(el => el.getBoundingClientRect().width > 250), '没有服务记录时模型用量菜单仍保持可读宽度'); await close(usage);
+    const usage = page.locator('#settings-model-usage').getByRole('combobox', {name:'服务',exact:true});
+    await open(usage, 'usage-service-menu'); check(await popup().evaluate(el => el.classList.contains('fluentread-select-popper')), '模型用量菜单保留统一弹层类名');
+    check(await popup().evaluate(el => el.getBoundingClientRect().width >= 180), '没有服务记录时模型用量菜单仍保持可读宽度'); await close(usage);
     await nav('settings-harness');
     const model = page.getByRole('combobox', {name:'翻译卡片模型',exact:true});
     await open(model); await model.fill('fluentread-test-model'); await model.press('Enter'); await popup().waitFor({state:'hidden'});

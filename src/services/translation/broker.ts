@@ -68,7 +68,7 @@ import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
 import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {supportsVisionTransport} from '@/src/core/config/vision';
 import {PrivacyProtectionError} from '@/src/core/privacy/policy';
-import {measureTranslationText} from '@/src/services/translation-stats/measure';
+import {measureTranslationText} from '@/src/core/stats/translationStatsMeasure';
 import {
     getRemainingDeadlineMs,
     getSingleSlotProtocol,

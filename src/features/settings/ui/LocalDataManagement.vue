@@ -178,7 +178,7 @@ import {
   type VocabularyImportResult,
   vocabularyImportNeedsConfirmation,
 } from '@/src/features/vocabulary/public';
-import type {ModelUsageImportResult, ModelUsageTransferDocument} from '@/src/services/model-usage/types';
+import type {ModelUsageImportResult, ModelUsageTransferDocument} from '@/src/core/stats/modelUsageTypes';
 import {prepareHydratedConfigForExport, requestConfigSave} from '@/src/services/config';
 import {toRestorableConfig} from '@/src/services/config/history';
 import SettingsGroup from './components/SettingsGroup.vue';

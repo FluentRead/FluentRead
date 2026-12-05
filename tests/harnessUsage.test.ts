@@ -73,7 +73,7 @@ describe('Harness usage event', () => {
         const document = await source.exportData(300);
         expect(document.events[0]).toMatchObject({purpose: 'reading', totalTokens: 12});
         await expect(target.importData(document)).resolves.toMatchObject({receivedCount: 1, importedCount: 1});
-        await expect(target.database.events.where('purpose').equals('reading').count()).resolves.toBe(1);
+        await expect(target.getRequestLog({filter: {range: '30d', purpose: 'reading'}}, 300)).resolves.toMatchObject({totalCount: 1});
         await expect(target.importData(document)).resolves.toMatchObject({receivedCount: 1, importedCount: 0, duplicateCount: 1});
     });
 });

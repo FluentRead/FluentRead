@@ -20,11 +20,11 @@ import {
 import {
     assertArchiveSafety,
     awaitDocumentRead,
+    createTimeSlicer,
     parseXmlAttributes,
     readArchiveText,
     resolveZipPath,
     xmlDecode,
-    yieldDocumentTask,
     type CreateDocumentDownloadOptions,
 } from './binaryShared';
 
@@ -72,7 +72,7 @@ export async function parseEpub(fileName: string, bytes: Uint8Array, signal?: Ab
         throw new Error(`ePub 解析失败：${String(error)}`);
     }
     signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'ePub');
+    assertArchiveSafety(zip, 'ePub', bytes.byteLength);
 
     const mimetypeEntry = zip.file('mimetype');
     const containerEntry = zip.file('META-INF/container.xml');
@@ -105,7 +105,9 @@ export async function parseEpub(fileName: string, bytes: Uint8Array, signal?: Ab
 
     const segments: DocumentSegment[] = [];
     const chapters: EpubDocumentChapter[] = [];
+    const yieldIfNeeded = createTimeSlicer();
     for (const [chapterIndex, {path, mediaType}] of orderedChapters.entries()) {
+        signal?.throwIfAborted();
         const entry = zip.file(path);
         if (!entry) continue;
         const source = await readArchiveText(entry, signal);
@@ -121,6 +123,7 @@ export async function parseEpub(fileName: string, bytes: Uint8Array, signal?: Ab
             });
         });
         chapters.push({path, source, segmentOffset, segmentCount: parsed.segments.length, title, mediaType});
+        await yieldIfNeeded();
     }
 
     if (segments.length === 0) throw new Error('ePub 中没有找到可翻译的章节文字');
@@ -145,7 +148,7 @@ export async function renderEpub(
     options.signal?.throwIfAborted();
     const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
     options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'ePub');
+    assertArchiveSafety(zip, 'ePub', document.binary.bytes.byteLength);
     const {readEpubHeadingTranslations, readEpubNavigation, renderEpubNavigation, resolveEpubNavigationTarget} = await import('../core/epubNavigation');
     const container = zip.file('META-INF/container.xml');
     const epub = container && await readEpubPackage(zip, container, options.signal);
@@ -179,8 +182,9 @@ export async function renderEpub(
     const destinations = new Set([...navigation.values()].flatMap(file => file.targets.map(target => target?.path)));
     const headings = new Map<string, Map<string, string>>();
     const changedPaths = new Set<string>();
+    const yieldIfNeeded = createTimeSlicer();
     for (const chapter of document.binary.chapters) {
-        await yieldDocumentTask();
+        await yieldIfNeeded();
         options.signal?.throwIfAborted();
         const parsedChapter = parseDocument('chapter.html', chapter.source);
         const chapterTranslations = translations.slice(chapter.segmentOffset, chapter.segmentOffset + chapter.segmentCount);

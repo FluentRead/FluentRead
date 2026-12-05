@@ -1,6 +1,6 @@
 # Document translation
 
-Read, annotate, and export 16 local formats (19 file extensions—PDF, EPUB, Office, LaTeX, subtitles) inside your browser. Open **toolbar popup → Document translation**, click **Read PDF** on academic paper pages, or paste an arXiv URL directly.
+Read, annotate, and export 19 local formats (22 file extensions—PDF, EPUB, Office including native `.doc`/`.ppt`/`.xls`, LaTeX, subtitles) inside your browser. Open **toolbar popup → Document translation**, click **Read PDF** on academic paper pages, or paste an arXiv URL directly.
 
 <LiveDemo kind="document-live" en />
 
@@ -11,22 +11,23 @@ Read, annotate, and export 16 local formats (19 file extensions—PDF, EPUB, Off
 3. Translations stream from your current page onward. Switch **Original / Bilingual / Translation** or **Pause / Resume** anytime.
 
 ::: info Files stay on your device
-All 16 formats (19 extensions) are parsed and exported locally in your browser. Only text segments go to your chosen provider—or stay 100% offline with local models.
+All 19 formats (22 extensions) are parsed and exported locally in your browser. Only text segments go to your chosen provider—or stay 100% offline with local models.
 :::
 
 ## Supported formats
 
-Supports 16 formats (19 extensions):
+Supports 19 formats (22 extensions) with tiered per-file size limits:
 
 | Category | Formats | Limits & highlights |
 | --- | --- | --- |
-| PDF | `.pdf` | 50 MB; direct arXiv / public URL open, scanned OCR & embedded image OCR translation |
-| eBooks & Office | `.epub`, `.docx`, `.pptx`, `.xlsx` | PPTX 50 MB, others 10 MB; preserves layout, tables & formulas |
-| Academic & text | `.tex`, `.html`/`.htm`, `.md`/`.markdown`, `.txt` | 10 MB; compilable LaTeX protecting math & environments |
-| Data tables | `.json`, `.csv`, `.tsv` | 10 MB; pick specific columns in CSV / TSV |
-| Subtitles | `.srt`, `.vtt`, `.ass`/`.ssa`, `.lrc` | 10 MB; keeps timestamps & styling tags |
+| PDF | `.pdf` | 300 MB; direct arXiv / public URL open, 64 KiB range-transport streaming, scanned OCR & embedded image OCR translation |
+| Presentations | `.pptx`, `.ppt` | 250 MB; native legacy `.ppt` binary parsing, exports as modern `.pptx` to preserve layout |
+| eBooks & Office | `.epub`, `.docx`, `.doc`, `.xlsx`, `.xls` | 150 MB; native legacy `.doc`/`.xls` parsing (OLE2/BIFF/RTF/WordML/HTML sniffing), exports as modern `.docx`/`.xlsx` |
+| Academic & text | `.tex`, `.html`/`.htm`, `.md`/`.markdown`, `.txt` | 50 MB; compilable LaTeX protecting math & environments |
+| Data tables | `.json`, `.csv`, `.tsv` | 50 MB; pick specific columns in CSV / TSV |
+| Subtitles | `.srt`, `.vtt`, `.ass`/`.ssa`, `.lrc` | 50 MB; keeps timestamps & styling tags |
 
-> Convert legacy `.doc`, `.ppt`, or `.xls` files to `.docx`, `.pptx`, or `.xlsx` before importing.
+> Legacy `.doc`, `.ppt`, and `.xls` files are parsed natively right in the browser (including magic-byte sniffing for misnamed containers) and exported as modern `.docx`, `.pptx`, and `.xlsx` files to preserve formatting. Remove password encryption or DRM before importing protected legacy Office files.
 
 ## PDF views & notes {#what-are-the-limits-for-pdfs}
 
@@ -38,7 +39,17 @@ Supports 16 formats (19 extensions):
 ## Export & batch {#edit-and-download}
 
 1. **Review & edit**: Search or filter untranslated segments and polish any wording inline.
-2. **Download**: Export **Bilingual** or **Translation only** (Original or Reflow for PDF). Local history keeps up to 20 recent documents (80 MiB total) across refreshes.
+2. **Download**: Export **Bilingual** or **Translation only** (Original or Reflow for PDF). Local split-store IndexedDB history keeps up to 20 recent documents (300 MiB total pool, caching original files up to 100 MiB per file; files above 100 MiB retain lightweight translation metadata) across refreshes.
+
+<details class="guide-details">
+<summary>Large-file handling &amp; performance optimizations</summary>
+
+- **On-demand PDF chunk loading**: Uses a 64 KiB Range Transport with a bounded 2-page prefetch pipeline so large PDFs are never cloned whole into the worker heap.
+- **Zero-recompression archives &amp; tiered zip-bomb guards**: Supports ZIP64 and `STORE` passthrough for unchanged media entries while enforcing tiered text/media caps and compression-ratio checks.
+- **Auto-paginated preview &amp; in-place patching**: Rich documents over 1,000 segments auto-paginate in the reader and patch only visible-page DOM nodes as translations stream in.
+- **Split-store IndexedDB history**: Separates lightweight metadata and translations from original binary payloads so progress updates never rewrite large files; files over 100 MiB skip original payload caching with a reminder to download.
+
+</details>
 
 ### Batch queue {#batch-translation}
 

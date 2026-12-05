@@ -1,25 +1,36 @@
 /**
  * @file src/features/document-translation/core/formats/shared.ts
  * 文件职责：定义文档翻译核心领域模型、多格式片段数据结构、文本切分与字面量归并辅助函数及基础 HTML 扫描/转义工具。
- * 主要内容：声明 PDF/ePub/DOCX/JSON/Markdown/字幕/表格的统一解析产物类型与字节上限常量，提供去空白片段登记、按行尾切分及受引号保护的 HTML 标签扫描。
+ * 主要内容：声明 PDF/ePub/DOCX/DOC/PPTX/PPT/XLSX/XLS/JSON/Markdown/字幕/表格的统一解析产物类型、分级字节上限与大文件提示阈值常量，提供去空白片段登记、线性扫描按行尾切分及受引号保护的 HTML 标签扫描。
  * 模块边界：作为 core/formats/* 各格式解析与渲染模块的共享底座，不依赖具体格式实现，也不涉及文件读写或翻译网络调用。
  */
 import type {MarkdownTable} from '../markdownTable';
 import type {DelimitedColumn} from '../delimited';
 import type {LatexToken} from '../latex';
 
-export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
-/** 带插图的论文与扫描件常超过 10 MB；PDF 按页解析、译文量只取决于文字，单独放宽上限。 */
-export const PDF_MAX_BYTES = 50 * 1024 * 1024;
-/** 演示文稿常包含高分辨率图片与媒体资源，单独放宽至与 PDF 相同的上限。 */
-export const PPTX_MAX_BYTES = 50 * 1024 * 1024;
+/** 纯文本、标记语言、结构化数据与字幕的通用文件上限（50 MiB）。 */
+export const DOCUMENT_MAX_BYTES = 50 * 1024 * 1024;
+/** 富文本办公文档与电子书上限（150 MiB）：覆盖 DOCX、DOC、XLSX、XLS 与 EPUB。 */
+export const RICH_DOCUMENT_MAX_BYTES = 150 * 1024 * 1024;
+/** 演示文稿常包含高分辨率图片与媒体资源，放宽至 250 MiB（覆盖 PPTX 与 PPT）。 */
+export const PPTX_MAX_BYTES = 250 * 1024 * 1024;
+export const PRESENTATION_MAX_BYTES = PPTX_MAX_BYTES;
+/** 带插图的论文、书籍与扫描件常体积较大；PDF 按页解析、译文量只取决于文字，放宽至 300 MiB。 */
+export const PDF_MAX_BYTES = 300 * 1024 * 1024;
+/** 大文件非阻塞提示阈值：二进制文档超过 50 MiB、纯文本超过 10 MiB 或分段数超过 3,000 时提示建议。 */
+export const LARGE_DOCUMENT_WARNING_BYTES = 50 * 1024 * 1024;
+export const LARGE_TEXT_WARNING_BYTES = 10 * 1024 * 1024;
+export const LARGE_DOCUMENT_WARNING_SEGMENTS = 3_000;
 
 export const SUPPORTED_DOCUMENT_EXTENSIONS = [
     'pdf',
     'epub',
     'docx',
+    'doc',
     'pptx',
+    'ppt',
     'xlsx',
+    'xls',
     'html',
     'htm',
     'txt',
@@ -40,8 +51,11 @@ export type DocumentFormat =
     | 'pdf'
     | 'epub'
     | 'docx'
+    | 'doc'
     | 'pptx'
+    | 'ppt'
     | 'xlsx'
+    | 'xls'
     | 'html'
     | 'txt'
     | 'markdown'
@@ -232,8 +246,11 @@ export type BinaryDocumentData =
     | {kind: 'pdf'; bytes: Uint8Array; pages: PdfDocumentPage[]}
     | {kind: 'epub'; bytes: Uint8Array; chapters: EpubDocumentChapter[]}
     | {kind: 'docx'; bytes: Uint8Array; parts: DocxDocumentPart[]; inlineFormatting?: true}
+    | {kind: 'doc'; bytes: Uint8Array; parts: DocxDocumentPart[]; sourceContainer?: string}
     | {kind: 'pptx'; bytes: Uint8Array; parts: PptxDocumentPart[]}
-    | {kind: 'xlsx'; bytes: Uint8Array; sheets: XlsxDocumentSheet[]; sharedStringsPath?: string; sharedStringsSource?: string};
+    | {kind: 'ppt'; bytes: Uint8Array; parts: PptxDocumentPart[]; sourceContainer?: string}
+    | {kind: 'xlsx'; bytes: Uint8Array; sheets: XlsxDocumentSheet[]; sharedStringsPath?: string; sharedStringsSource?: string}
+    | {kind: 'xls'; bytes: Uint8Array; sheets: XlsxDocumentSheet[]; sourceContainer?: string};
 
 export interface LiteralPart {
     kind: 'literal';
@@ -361,21 +378,27 @@ export function addSegment(
 
 export function splitWithEndings(value: string): Array<{start: number; end: number; textEnd: number; text: string}> {
     const lines: Array<{start: number; end: number; textEnd: number; text: string}> = [];
-    const pattern = /[^\r\n]*(?:\r\n|\n|\r|$)/gu;
-    let match = pattern.exec(value);
-    while (match) {
-        if (match[0] === '' && match.index === value.length) break;
-        const raw = match[0];
-        const endingLength = raw.endsWith('\r\n') ? 2 : raw.endsWith('\n') || raw.endsWith('\r') ? 1 : 0;
-        const start = match.index;
-        const end = start + raw.length;
-        lines.push({
-            start,
-            end,
-            textEnd: end - endingLength,
-            text: raw.slice(0, raw.length - endingLength),
-        });
-        match = pattern.exec(value);
+    const length = value.length;
+    let start = 0;
+    let nextLf = value.indexOf('\n');
+    let nextCr = value.indexOf('\r');
+    while (start < length) {
+        if (nextLf >= 0 && nextLf < start) nextLf = value.indexOf('\n', start);
+        if (nextCr >= 0 && nextCr < start) nextCr = value.indexOf('\r', start);
+        let textEnd: number;
+        let end: number;
+        if (nextCr >= 0 && (nextLf < 0 || nextCr < nextLf)) {
+            textEnd = nextCr;
+            end = nextCr + 1 === nextLf ? nextLf + 1 : nextCr + 1;
+        } else if (nextLf >= 0) {
+            textEnd = nextLf;
+            end = nextLf + 1;
+        } else {
+            textEnd = length;
+            end = length;
+        }
+        lines.push({start, end, textEnd, text: value.slice(start, textEnd)});
+        start = end;
     }
     return lines;
 }

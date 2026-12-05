@@ -21,10 +21,10 @@ import {
 import {
     assertArchiveSafety,
     awaitDocumentRead,
+    createTimeSlicer,
     readArchiveText,
     xmlDecode,
     xmlEscape,
-    yieldDocumentTask,
     type CreateDocumentDownloadOptions,
 } from './binaryShared';
 
@@ -89,7 +89,7 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
         throw new Error(`DOCX 解析失败：${String(error)}`);
     }
     signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'DOCX');
+    assertArchiveSafety(zip, 'DOCX', bytes.byteLength);
     if (!zip.file('[Content_Types].xml') || !zip.file('word/document.xml')) {
         throw new Error('DOCX 文件结构无效，文件可能已损坏或扩展名不正确');
     }
@@ -111,8 +111,10 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
         });
     const segments: DocumentSegment[] = [];
     const parts: DocxDocumentPart[] = [];
+    const yieldIfNeeded = createTimeSlicer();
 
     for (const path of partPaths) {
+        signal?.throwIfAborted();
         const source = await readArchiveText(zip.file(path)!, signal);
         const paragraphSegments: DocxDocumentPart['paragraphSegments'] = [];
         const tableAt = docxTableLocator(source);
@@ -138,9 +140,14 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
                 partSegmentIndex += 1;
             }
             paragraphIndex += 1;
+            if (paragraphIndex % 256 === 0) {
+                await yieldIfNeeded();
+                signal?.throwIfAborted();
+            }
             paragraphMatch = DOCX_PARAGRAPH_PATTERN.exec(source);
         }
         if (paragraphSegments.length > 0) parts.push({path, source, paragraphSegments});
+        await yieldIfNeeded();
     }
 
     if (segments.length === 0) throw new Error('DOCX 中没有找到可翻译的段落文字');
@@ -207,10 +214,11 @@ export async function renderDocx(
     options.signal?.throwIfAborted();
     const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
     options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'DOCX');
+    assertArchiveSafety(zip, 'DOCX', document.binary.bytes.byteLength);
     preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(document.binary.parts.map(part => part.path)));
+    const yieldIfNeeded = createTimeSlicer();
     for (const part of document.binary.parts) {
-        await yieldDocumentTask();
+        await yieldIfNeeded();
         options.signal?.throwIfAborted();
         zip.file(part.path, await renderDocxPart(document, part, translations, mode), {createFolders: false});
     }

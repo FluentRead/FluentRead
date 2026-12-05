@@ -377,11 +377,28 @@ export function createDocumentSegmentTranslator(
         const singleRequestTimeout = gateway.getRequestTimeout?.(service, false);
         const batchRequestTimeout = gateway.getRequestTimeout?.(service, true);
         const enableAIContext = options.enableAIContext === true;
-        const blocks = Object.freeze(buildDocumentDiscourseBlocks(segments).map(block => Object.freeze(block)));
-        const blockSections = new Map(blocks.map(block => [Number(block.id), block.section]));
-        const reuseKeys = new Map(segments.map(segment => [segment.id, JSON.stringify([
-            blockSections.get(segment.id), segment.source, subtitlePositions && isTimedSubtitleCue(segment) ? segment.id : '',
-        ])]));
+        const blocks = enableAIContext ? Object.freeze(buildDocumentDiscourseBlocks(segments).map(block => Object.freeze(block))) : undefined;
+        const reuseKeys = new Map<number, string>();
+        if (blocks) {
+            for (let index = 0; index < segments.length; index += 1) {
+                const segment = segments[index];
+                const subtitleKey = subtitlePositions && isTimedSubtitleCue(segment) ? String(segment.id) : '';
+                reuseKeys.set(segment.id, `${blocks[index].section}\x1f${subtitleKey}\x1f${segment.source}`);
+            }
+        } else {
+            let section = 'document';
+            let chapterLabel: string | undefined;
+            for (let index = 0; index < segments.length; index += 1) {
+                const segment = segments[index];
+                const label = segment.contextLabel;
+                const pageLabel = label && /^(?:第\s*\d+\s*页|Page\s+\d+)$/iu.test(label.trim());
+                const changedChapter = label && !pageLabel && label !== chapterLabel;
+                if (changedChapter || segment.role === 'title' || segment.role === 'heading') section = `section:${segment.id}`;
+                if (changedChapter) chapterLabel = label;
+                const subtitleKey = subtitlePositions && isTimedSubtitleCue(segment) ? String(segment.id) : '';
+                reuseKeys.set(segment.id, `${section}\x1f${subtitleKey}\x1f${segment.source}`);
+            }
+        }
         const reuseKey = ({id}: DocumentSegment) => reuseKeys.get(id)!;
         const segmentById = new Map(segments.map(segment => [segment.id, segment]));
         const discourse = enableAIContext ? createDiscourseContext() : undefined;
@@ -389,7 +406,7 @@ export function createDocumentSegmentTranslator(
         const languageKey = JSON.stringify([sourceLanguage, targetLanguage, service, model, glossaryOptions.glossaryRevision]);
         const prepareDiscourse = (id: number, origins: string[]) => {
             // 同一冻结材料只算一次全文版本；章节焦点移动保留有界译文，读取后文不会退化为前缀参考。
-            discourse?.replace(materialId, languageKey, blocks, String(id));
+            discourse?.replace(materialId, languageKey, blocks!, String(id));
             return discourse?.prepare(String(id), origins, options.signal);
         };
         const confirmed = new Set(options.confirmedTranslationIds);

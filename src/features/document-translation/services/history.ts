@@ -2,8 +2,8 @@
  * @file src/features/document-translation/services/history.ts
  * PDF 批注：高亮、下划线及备注与原文件同记录保存，恢复时校验页号、归一矩形和容量；删除或淘汰文档时一并清除。
  * 文件职责：在浏览器本地保存最近翻译过的文档及其译文，使文档翻译首页可以列出记录并一键恢复阅读。
- * 主要内容：以文件内容摘要为稳定标识（无拷贝摘要视图），在独立的 IndexedDB 库中保存原始文件字节、去重后的解析结果快照（保存时剥离与原文件一致的 parsed.binary.bytes 占位，读取时重新挂载 record.bytes 且不改写调用方对象）、译文、进度与设置指纹；字节校验采用按 32 位字宽比较的 bytesEqual，同快照恢复直接短路跳过位置扫描；解析规则变化后按原文与双向唯一的原生位置或邻文恢复未变化片段的独立校订，歧义校订独立保留，复用同文件中页号、展示尺寸与旋转一致的已识别扫描页；原文件、逐行及逐项稳定几何均一致时，保留因字体指标修正而合并的连续普通文字段，使用新字形重建边界而不拼接译文；其余文字页保持新解析结果，统一重编号全文片段；本次复用的旧索引保留独立校订与空槽并从原文匹配池排除，不写入解析快照；列表与淘汰使用游标逐条提取摘要和原始字节数，不聚合持有所有原文件及解析快照，同条原地更新且体积未增长时跳过全库淘汰扫描，按事务内保存序列排序（旧记录按更新时间排序），并在超过条数或总字节上限时淘汰最旧的记录；普通查询在数据库不可用时降级为默认值，受检读取则明确报告不可用；其他标签页需要升级或删除时让出连接，不影响打开和翻译文档。
- * 保存生命周期：提供可区分读取失败与确实没有记录的检查接口；超时撤销后续写入资格并取消活跃写事务，只有真实事务提交后才确认保存成功；放弃的数据库打开请求迟到成功时关闭旧连接，旧连接事件不能重置已恢复连接；重译跳过缓存只接受并保存显式 true，刷新后继续当前重译不会恢复旧缓存。
+ * 主要内容：以文件内容摘要为稳定标识（无拷贝摘要视图），在 IndexedDB v3 拆表结构中将轻量元数据与译文（documents）同原始字节与解析快照（payloads）分离存储：首页列表与容量淘汰只扫 documents 不反序列化大文件，同文件译文续存复用既有 payloads 零重写，单文件超过 100 MiB 时跳过原文件持久化并返回 payloadSkipped 标志、保留轻量译文记录而不触发存储报错；保存载荷时剥离与原文件一致的 parsed.binary.bytes 占位，读取时重新挂载 record.bytes 且不改写调用方对象；兼容直接读取或升级旧版 v1/v2 内联记录；字节校验采用按 32 位字宽比较的 bytesEqual，同快照恢复直接短路跳过位置扫描；解析规则变化后按原文与双向唯一的原生位置或邻文恢复未变化片段的独立校订，歧义校订独立保留，复用同文件中页号、展示尺寸与旋转一致的已识别扫描页；普通查询在数据库不可用时降级为默认值，受检读取则明确报告不可用；其他标签页需要升级或删除时让出连接，不影响打开和翻译文档。
+ * 保存生命周期：提供可区分读取失败与确实没有记录的检查接口；大载荷首次写入按字节动态放宽超时预算，超时撤销后续写入资格并取消活跃写事务，只有真实事务提交后才确认保存成功；放弃的数据库打开请求迟到成功时关闭旧连接，旧连接事件不能重置已恢复连接；重译跳过缓存只接受并保存显式 true，刷新后继续当前重译不会恢复旧缓存。
  * 模块边界：只负责本地存取与已有译文匹配，不解析文档、不发起翻译、不读取配置，也不把任何内容发送到网络；页面状态、解析版本与何时保存由文档页面组合根决定。
  */
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
@@ -13,14 +13,25 @@ import {normalizeWebArticleProgress} from '../core/webArticle';
 import type {DocumentSegment, ParsedDocument, PdfDocumentBlock, PdfDocumentLine, PdfDocumentPage, PdfDocumentRun} from '../core/document';
 
 export const DOCUMENT_HISTORY_MAX_ENTRIES = 20;
-export const DOCUMENT_HISTORY_MAX_BYTES = 80 * 1024 * 1024;
+export const DOCUMENT_HISTORY_MAX_BYTES = 300 * 1024 * 1024;
+export const DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES = 100 * 1024 * 1024;
 const DATABASE = 'FluentReadDocumentHistory';
+const DATABASE_VERSION = 3;
 const STORE = 'documents';
 const META = 'metadata';
+const PAYLOADS = 'payloads';
 const GENERATION = 'generation';
 const SEQUENCE = 'sequence';
 const ARTICLE_PROGRESS_PREFIX = 'article-position:';
 const EMPTY_BYTES = new Uint8Array(0);
+const LARGE_PAYLOAD_TIMEOUT_THRESHOLD = 4 * 1024 * 1024;
+const LARGE_PAYLOAD_MAX_TIMEOUT_MS = 30_000;
+
+export interface DocumentHistoryLimits {
+    maxEntries?: number;
+    maxBytes?: number;
+    maxSingleFileBytes?: number;
+}
 
 /** 按 32 位字宽快速比对二进制视图内容，优先命中引用和底层切片相等。 */
 export function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -60,6 +71,8 @@ export interface DocumentHistorySummary {
     updatedAt: number;
     /** 列表读取时观察到的本地写入身份，用于安全删除。 */
     historyVersion?: string;
+    /** 仅当原文件超过单文件缓存上限而跳过载荷存储时为 false；缺省表示已缓存原文件载荷。 */
+    hasPayload?: boolean;
 }
 export interface DocumentHistoryRecord extends DocumentHistorySummary {
     /** 批注与原始文件同生命周期、同一事务保存；删除历史时一起清除。 */
@@ -95,7 +108,7 @@ export interface DocumentHistory {
     /** 明确区分没有记录与读取不可用，供后续可能写回同一标识的导入使用。 */
     loadChecked(id: string): Promise<{status: 'ok'; record: DocumentHistoryRecord | null; version: string} | {status: 'unavailable'}>;
     save(record: DocumentHistoryRecord): Promise<boolean>;
-    saveChecked(record: DocumentHistoryRecord, expected: DocumentHistoryVersion): Promise<{status: 'saved'; version: string} | {status: 'conflict' | 'unavailable'}>;
+    saveChecked(record: DocumentHistoryRecord, expected: DocumentHistoryVersion): Promise<{status: 'saved'; version: string; payloadSkipped?: boolean} | {status: 'conflict' | 'unavailable'}>;
     remove(id: string): Promise<boolean>;
     removeChecked(id: string, expected: string): Promise<{status: 'removed' | 'conflict' | 'unavailable'}>;
     loadArticleProgress(id: string): Promise<number | undefined>;
@@ -341,16 +354,33 @@ function historyOrder(record: DocumentHistoryRecord): number {
     return record.storageOrder ?? 0;
 }
 
-function summary(record: DocumentHistoryRecord): DocumentHistorySummary {
-    const {id, name, format, size, sourceUrl, total, completed, updatedAt} = record;
-    const binary = (record.parsed as Partial<ParsedDocument> | undefined)?.binary;
-    const pendingOcrPages = binary?.kind === 'pdf' && Array.isArray(binary.pages)
+function countPendingOcrPages(parsed: unknown): number {
+    const binary = (parsed as Partial<ParsedDocument> | undefined)?.binary;
+    return binary?.kind === 'pdf' && Array.isArray(binary.pages)
         ? binary.pages.filter(page => page?.scanned === true || page?.scanned === false && Array.isArray(page.blocks) && page.blocks.length === 0).length : 0;
-    return {id, name, format, size, ...(sourceUrl ? {sourceUrl} : {}), total, completed, updatedAt,
-        ...(pendingOcrPages ? {pendingOcrPages} : {})};
 }
 
-type StoredDocumentHistoryRecord = DocumentHistoryRecord & {parsedBinaryShared?: boolean};
+function summary(record: StoredDocumentHistoryRecord): DocumentHistorySummary {
+    const {id, name, format, size, sourceUrl, total, completed, updatedAt} = record;
+    const pendingOcrPages = typeof record.pendingOcrPages === 'number' ? record.pendingOcrPages : countPendingOcrPages(record.parsed);
+    return {id, name, format, size, ...(sourceUrl ? {sourceUrl} : {}), total, completed, updatedAt,
+        ...(pendingOcrPages ? {pendingOcrPages} : {}),
+        ...(record.hasPayload === false ? {hasPayload: false} : {})};
+}
+
+type StoredDocumentHistoryRecord = Omit<DocumentHistoryRecord, 'bytes'> & {
+    bytes?: Uint8Array;
+    parsedBinaryShared?: boolean;
+    payloadBytes?: number;
+};
+
+interface StoredDocumentHistoryPayload {
+    id: string;
+    bytes: Uint8Array;
+    parsed?: unknown;
+    parsedVersion?: number;
+    parsedBinaryShared?: boolean;
+}
 
 /** 与 record.bytes 一致的解析二进制字节只在主字段存一份，写入快照时用空视图占位，不改写调用方内存对象。 */
 function stripStoredParsedBinaryBytes(parsed: unknown, bytes: Uint8Array): {parsed: unknown; shared: boolean} {
@@ -365,37 +395,94 @@ function stripStoredParsedBinaryBytes(parsed: unknown, bytes: Uint8Array): {pars
     return {parsed: {...snapshot, binary: {...binaryRecord, bytes: EMPTY_BYTES}}, shared: true};
 }
 
-function prepareRecordForStorage(record: StoredDocumentHistoryRecord, storageVersion: string): StoredDocumentHistoryRecord {
-    const {bypassCache, parsedBinaryShared: _ignoredShared, ...snapshot} = record;
-    const {parsed, shared} = stripStoredParsedBinaryBytes(snapshot.parsed, record.bytes);
-    return {
-        ...snapshot,
-        ...(shared ? {parsed, parsedBinaryShared: true} : {}),
+function prepareSplitRecordForStorage(
+    record: DocumentHistoryRecord,
+    storageVersion: string,
+    payloadSkipped: boolean,
+): {meta: StoredDocumentHistoryRecord; payload: StoredDocumentHistoryPayload | null; payloadBytes: number} {
+    const {
+        bypassCache,
+        bytes,
+        parsed: rawParsed,
+        parsedVersion,
+        pendingOcrPages: _ignoredPendingOcr,
+        hasPayload: _ignoredHasPayload,
+        ...rest
+    } = record;
+    const {parsedBinaryShared: _ignoredShared, payloadBytes: _ignoredPayloadBytes, ...metaFields} = rest as StoredDocumentHistoryRecord;
+    const pendingOcrPages = countPendingOcrPages(rawParsed);
+    const payloadBytes = payloadSkipped ? 0 : bytes.byteLength;
+    const meta: StoredDocumentHistoryRecord = {
+        ...metaFields,
+        ...(pendingOcrPages ? {pendingOcrPages} : {}),
         ...(bypassCache === true ? {bypassCache: true} : {}),
+        ...(parsedVersion !== undefined ? {parsedVersion} : {}),
         storageVersion,
-        bytes: record.bytes,
+        payloadBytes,
+        hasPayload: !payloadSkipped,
         translations: [...record.translations],
         retainedRevisions: normalizeDocumentRetainedRevisions(Array.isArray(record.retainedRevisions) ? record.retainedRevisions : []),
     };
+    if (payloadSkipped) return {meta, payload: null, payloadBytes: 0};
+    const {parsed, shared} = stripStoredParsedBinaryBytes(rawParsed, bytes);
+    const payload: StoredDocumentHistoryPayload = {
+        id: record.id,
+        bytes,
+        ...(parsed !== undefined ? {parsed} : {}),
+        ...(parsedVersion !== undefined ? {parsedVersion} : {}),
+        ...(shared ? {parsedBinaryShared: true} : {}),
+    };
+    return {meta, payload, payloadBytes};
 }
 
-/** 兼容旧记录；不把字符串、数字或其它 truthy 值当作用户确认的重译策略，并恢复共享的解析二进制视图。 */
-function hydrateDocumentHistoryRecord(record: StoredDocumentHistoryRecord): DocumentHistoryRecord {
-    const {bypassCache, parsedBinaryShared, ...snapshot} = record;
-    if (parsedBinaryShared === true && snapshot.parsed && typeof snapshot.parsed === 'object') {
-        const parsedRecord = snapshot.parsed as {binary?: unknown};
+function storedPayloadBytes(record: StoredDocumentHistoryRecord): number {
+    if (typeof record.payloadBytes === 'number') {
+        if (!Number.isSafeInteger(record.payloadBytes) || record.payloadBytes < 0) throw new Error('Invalid history payload size');
+        return record.payloadBytes;
+    }
+    if (record.hasPayload === false) return 0;
+    return record.bytes!.byteLength;
+}
+
+/** 兼容旧版内联记录与 v3 拆表载荷；不把字符串、数字或其它 truthy 值当作用户确认的重译策略，并恢复共享的解析二进制视图。 */
+function hydrateDocumentHistoryRecord(
+    record: StoredDocumentHistoryRecord,
+    payload?: StoredDocumentHistoryPayload | null,
+): DocumentHistoryRecord {
+    const {bypassCache, parsedBinaryShared: inlineShared, payloadBytes: _ignoredPayloadBytes, hasPayload, ...snapshot} = record;
+    const bytes = payload?.bytes ?? snapshot.bytes ?? EMPTY_BYTES;
+    const parsed = payload ? payload.parsed : snapshot.parsed;
+    const parsedVersion = payload?.parsedVersion ?? snapshot.parsedVersion;
+    const shared = payload ? payload.parsedBinaryShared === true : inlineShared === true;
+    const hydrated: DocumentHistoryRecord = {
+        ...snapshot,
+        bytes,
+        ...(parsed !== undefined ? {parsed} : {}),
+        ...(parsedVersion !== undefined ? {parsedVersion} : {}),
+        ...(hasPayload === false ? {hasPayload: false} : {}),
+    };
+    if (shared && hydrated.parsed && typeof hydrated.parsed === 'object') {
+        const parsedRecord = hydrated.parsed as {binary?: unknown};
         if (parsedRecord.binary && typeof parsedRecord.binary === 'object') {
-            snapshot.parsed = {...parsedRecord, binary: {...parsedRecord.binary, bytes: snapshot.bytes}};
+            hydrated.parsed = {...parsedRecord, binary: {...parsedRecord.binary, bytes: hydrated.bytes}};
         }
     }
-    return bypassCache === true ? {...snapshot, bypassCache: true} : snapshot;
+    return bypassCache === true ? {...hydrated, bypassCache: true} : hydrated;
 }
 
-export function createDocumentHistory(factory: IDBFactory | undefined = globalThis.indexedDB, timeoutMs = 3000): DocumentHistory {
+export function createDocumentHistory(
+    factory: IDBFactory | undefined = globalThis.indexedDB,
+    timeoutMs = 3000,
+    limits: DocumentHistoryLimits = {},
+): DocumentHistory {
+    const maxEntries = limits.maxEntries ?? DOCUMENT_HISTORY_MAX_ENTRIES;
+    const maxBytes = limits.maxBytes ?? DOCUMENT_HISTORY_MAX_BYTES;
+    const maxSingleFileBytes = limits.maxSingleFileBytes ?? DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES;
     let opening: Promise<IDBDatabase> | undefined;
     let connection: IDBDatabase | undefined;
     let openingGeneration = 0;
     const openingOwners = new WeakMap<AbortSignal, number>();
+    const cachedPayloads = new Map<string, {bytes: Uint8Array; parsed: unknown; parsedVersion: number | undefined; version: string}>();
     const releaseOpening = () => {
         openingGeneration++;
         opening = undefined;
@@ -408,7 +495,7 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
         const generation = ++openingGeneration;
         openingOwners.set(signal, generation);
         return opening = new Promise<IDBDatabase>((resolve, reject) => {
-            const opened = factory!.open(DATABASE, 2);
+            const opened = factory!.open(DATABASE, DATABASE_VERSION);
             opened.onupgradeneeded = () => {
                 if (generation !== openingGeneration || signal.aborted) {opened.transaction!.abort();return;}
                 const db = opened.result;
@@ -418,6 +505,7 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
                     meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
                     meta.put({key: SEQUENCE, value: 0});
                 }
+                if (!db.objectStoreNames.contains(PAYLOADS)) db.createObjectStore(PAYLOADS, {keyPath: 'id'});
             };
             opened.onsuccess = () => {
                 const database = opened.result;
@@ -441,10 +529,10 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
         return database.transaction(STORE, 'readonly').objectStore(STORE);
     };
     /** 撤销资格贯穿数据库打开等待与真实事务；请求成功还不代表事务已经提交。 */
-    const write = async (signal: AbortSignal, enqueue: (target: IDBObjectStore, meta: IDBObjectStore) => void): Promise<void> => {
+    const write = async (signal: AbortSignal, enqueue: (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore) => void): Promise<void> => {
         const database = await open(signal);
         signal.throwIfAborted();
-        const transaction = database.transaction([STORE, META], 'readwrite');
+        const transaction = database.transaction([STORE, META, PAYLOADS], 'readwrite');
         const settled = new Promise<void>((resolve, reject) => {
             transaction.oncomplete = () => resolve();
             transaction.onabort = () => reject(transaction.error);
@@ -454,12 +542,12 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
         };
         signal.addEventListener('abort', abort, {once: true});
         try {
-            try {enqueue(transaction.objectStore(STORE), transaction.objectStore(META));} catch {abort();}
+            try {enqueue(transaction.objectStore(STORE), transaction.objectStore(META), transaction.objectStore(PAYLOADS));} catch {abort();}
             await settled;
         } finally {signal.removeEventListener('abort', abort);}
     };
     /** 历史记录是锦上添花：任何存储错误都退化为默认值，绝不打断文档流程。 */
-    const guarded = async <T>(fallback: T, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const guarded = async <T>(fallback: T, work: (signal: AbortSignal) => Promise<T>, effectiveTimeoutMs = timeoutMs): Promise<T> => {
         if (!factory) return fallback;
         // 被其他标签页占用的数据库可能迟迟不响应；超过时限同样按“没有记录”处理，不能卡住打开文件。
         const controller = new AbortController();
@@ -469,11 +557,14 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
             controller.abort();
             if (generation === openingGeneration) releaseOpening();
             resolve(fallback);
-        }, timeoutMs);});
+        }, effectiveTimeoutMs);});
         const result = await Promise.race([work(controller.signal).catch(() => fallback), expired]);
         clearTimeout(timer);
         return result;
     };
+    const payloadWriteTimeout = (payloadBytes: number) => timeoutMs >= 1000 && payloadBytes >= LARGE_PAYLOAD_TIMEOUT_THRESHOLD
+        ? Math.min(LARGE_PAYLOAD_MAX_TIMEOUT_MS, timeoutMs + Math.ceil(payloadBytes / LARGE_PAYLOAD_TIMEOUT_THRESHOLD) * 1000)
+        : timeoutMs;
     const all = async (signal: AbortSignal): Promise<Array<{summary: DocumentHistorySummary; bytes: number; order: number; version: DocumentHistoryVersion}>> => {
         const target = await readStore(signal);
         return new Promise((resolve, reject) => {
@@ -488,19 +579,21 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
                     signal.throwIfAborted();
                     const current = cursor.result;
                     if (!current) {finished = true;return;}
-                    const value = current.value as DocumentHistoryRecord;
-                    entries.push({summary: summary(value), bytes: value.bytes.byteLength, order: historyOrder(value), version: documentHistoryVersion(value)});
+                    const value = current.value as StoredDocumentHistoryRecord;
+                    entries.push({summary: summary(value), bytes: storedPayloadBytes(value), order: historyOrder(value as DocumentHistoryRecord), version: documentHistoryVersion(value as DocumentHistoryRecord)});
                     current.continue();
                 } catch (error) {reject(error);}
             };
         });
     };
     // 保存、限额计算、淘汰及删除世代推进必须在同一事务完成。
-    const deleteEntry = (target: IDBObjectStore, meta: IDBObjectStore, id: string) => {
+    const deleteEntry = (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore, id: string) => {
         target.delete(id);
+        payloads.delete(id);
         meta.delete(ARTICLE_PROGRESS_PREFIX + id);
+        cachedPayloads.delete(id);
     };
-    const enforceLimit = (target: IDBObjectStore, meta: IDBObjectStore, protectedId: string, signal: AbortSignal) => {
+    const enforceLimit = (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore, protectedId: string, signal: AbortSignal) => {
         const entries: Array<{id: string; updatedAt: number; order: number; bytes: number}> = [];
         const cursor = target.openCursor();
         cursor.onsuccess = () => {
@@ -508,15 +601,15 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
                 signal.throwIfAborted();
                 const current = cursor.result;
                 if (current) {
-                    const value = current.value as DocumentHistoryRecord;
-                    entries.push({id: value.id, updatedAt: value.updatedAt, order: historyOrder(value), bytes: value.bytes.byteLength});
+                    const value = current.value as StoredDocumentHistoryRecord;
+                    entries.push({id: value.id, updatedAt: value.updatedAt, order: historyOrder(value as DocumentHistoryRecord), bytes: storedPayloadBytes(value)});
                     current.continue();return;
                 }
                 entries.sort((a, b) => Number(b.id === protectedId) - Number(a.id === protectedId) || b.order - a.order || b.updatedAt - a.updatedAt);
                 let bytes = 0, removed = false;
                 for (const [index, entry] of entries.entries()) {
                     bytes += entry.bytes;
-                    if (index >= DOCUMENT_HISTORY_MAX_ENTRIES || bytes > DOCUMENT_HISTORY_MAX_BYTES) {deleteEntry(target, meta, entry.id);removed = true;}
+                    if (index >= maxEntries || bytes > maxBytes) {deleteEntry(target, meta, payloads, entry.id);removed = true;}
                 }
                 if (removed) meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
             } catch {target.transaction.abort();}
@@ -535,7 +628,7 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
             } catch {target.transaction.abort();}
         };
     };
-    const readVersion = (target: IDBObjectStore, meta: IDBObjectStore, id: string, done: (record: DocumentHistoryRecord | null, version: string) => void) => {
+    const readVersion = (target: IDBObjectStore, meta: IDBObjectStore, id: string, done: (record: StoredDocumentHistoryRecord | null, version: string) => void) => {
         const recordRequest = target.get(id), generationRequest = meta.get(GENERATION);
         let pending = 2;
         const complete = () => {
@@ -543,8 +636,8 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
             try {
                 const generation = generationRequest.result?.value;
                 if (typeof generation !== 'string' || !generation.startsWith('g:')) throw new Error('Invalid history generation');
-                let record = (recordRequest.result as DocumentHistoryRecord | undefined) ?? null;
-                if (record && documentHistoryVersion(record) === 'legacy') {
+                let record = (recordRequest.result as StoredDocumentHistoryRecord | undefined) ?? null;
+                if (record && documentHistoryVersion(record as DocumentHistoryRecord) === 'legacy') {
                     record = {...record, storageVersion: `v:${globalThis.crypto.randomUUID()}`};
                     target.put(record);
                 }
@@ -556,28 +649,75 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
     };
     const loadChecked: DocumentHistory['loadChecked'] = id => guarded<Awaited<ReturnType<DocumentHistory['loadChecked']>>>({status: 'unavailable'}, async signal => {
         let result: Awaited<ReturnType<DocumentHistory['loadChecked']>> = {status: 'unavailable'};
-        await write(signal, (target, meta) => readVersion(target, meta, id, (record, version) => {
-            result = {status: 'ok', record: record ? hydrateDocumentHistoryRecord(record) : null, version};
-        }));
+        await write(signal, (target, meta, payloads) => {
+            const payloadRequest = payloads.get(id);
+            let pending = 2;
+            let loadedRecord: StoredDocumentHistoryRecord | null = null;
+            let loadedVersion = '';
+            const finish = () => {
+                if (--pending) return;
+                const payload = (payloadRequest.result as StoredDocumentHistoryPayload | undefined) ?? null;
+                result = {status: 'ok', record: loadedRecord ? hydrateDocumentHistoryRecord(loadedRecord, payload) : null, version: loadedVersion};
+            };
+            payloadRequest.onsuccess = finish;
+            readVersion(target, meta, id, (record, version) => {
+                loadedRecord = record;
+                loadedVersion = version;
+                finish();
+            });
+        });
         return result;
     });
     type CheckedSave = Awaited<ReturnType<DocumentHistory['saveChecked']>>;
-    const saveChecked: DocumentHistory['saveChecked'] = (record, expected) => guarded<CheckedSave>({status: 'unavailable'}, async signal => {
-        if (!record.id || record.bytes.byteLength > DOCUMENT_HISTORY_MAX_BYTES) return {status: 'unavailable'};
-        const version = `v:${globalThis.crypto.randomUUID()}`;
-        const saved = prepareRecordForStorage(record, version);
-        let conflict = false;
-        await write(signal, (target, meta) => readVersion(target, meta, record.id, (current, actual) => {
-            if (actual !== expected) {conflict = true;return;}
-            nextOrder(target, meta, order => {
-                target.put({...saved, storageOrder: order});
-                if (!current || !(current.bytes instanceof Uint8Array) || saved.bytes.byteLength > current.bytes.byteLength) {
-                    enforceLimit(target, meta, record.id, signal);
-                }
-            });
-        }));
-        return conflict ? {status: 'conflict'} : {status: 'saved', version};
-    });
+    const saveChecked: DocumentHistory['saveChecked'] = (record, expected) => {
+        if (!record.id) return Promise.resolve({status: 'unavailable'});
+        const payloadSkipped = record.bytes.byteLength > maxSingleFileBytes;
+        const payloadBytes = payloadSkipped ? 0 : record.bytes.byteLength;
+        const cached = cachedPayloads.get(record.id);
+        const likelyReusePayload = Boolean(!payloadSkipped && cached && cached.version === expected
+            && cached.bytes === record.bytes && cached.parsed === record.parsed && cached.parsedVersion === record.parsedVersion);
+        return guarded<CheckedSave>({status: 'unavailable'}, async signal => {
+            const version = `v:${globalThis.crypto.randomUUID()}`;
+            const prepared = prepareSplitRecordForStorage(record, version, payloadSkipped);
+            let conflict = false;
+            await write(signal, (target, meta, payloads) => readVersion(target, meta, record.id, (current, actual) => {
+                if (actual !== expected) {conflict = true;return;}
+                nextOrder(target, meta, order => {
+                    const canReusePayload = Boolean(
+                        !payloadSkipped
+                        && current
+                        && current.hasPayload === true
+                        && current.payloadBytes === prepared.payloadBytes
+                        && cached
+                        && cached.version === current.storageVersion
+                        && cached.bytes === record.bytes
+                        && cached.parsed === record.parsed
+                        && cached.parsedVersion === record.parsedVersion,
+                    );
+                    if (payloadSkipped) {
+                        payloads.delete(record.id);
+                    } else if (!canReusePayload) {
+                        payloads.put(prepared.payload!);
+                    }
+                    target.put({...prepared.meta, storageOrder: order});
+                    let previousBytes: number | undefined;
+                    if (current) {
+                        try {previousBytes = storedPayloadBytes(current);} catch {previousBytes = undefined;}
+                    }
+                    if (!current || previousBytes === undefined || prepared.payloadBytes > previousBytes) {
+                        enforceLimit(target, meta, payloads, record.id, signal);
+                    }
+                });
+            }));
+            if (conflict) return {status: 'conflict'};
+            if (payloadSkipped) {
+                cachedPayloads.delete(record.id);
+                return {status: 'saved', version, payloadSkipped: true};
+            }
+            cachedPayloads.set(record.id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
+            return {status: 'saved', version};
+        }, likelyReusePayload ? timeoutMs : payloadWriteTimeout(payloadBytes));
+    };
 
     return {
         list: () => guarded<DocumentHistorySummary[]>([], async signal => (await all(signal)).map(entry => entry.summary)),
@@ -585,15 +725,27 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
         load: async id => {const result = await loadChecked(id);return result.status === 'ok' ? result.record : null;},
         loadChecked,
         saveChecked,
-        save: record => guarded(false, async signal => {
-            if (!record.id || record.bytes.byteLength > DOCUMENT_HISTORY_MAX_BYTES) return false;
-            const saved = prepareRecordForStorage(record, `v:${globalThis.crypto.randomUUID()}`);
-            await write(signal, (target, meta) => nextOrder(target, meta, order => {target.put({...saved, storageOrder: order});enforceLimit(target, meta, record.id, signal);}));
-            return true;
-        }),
+        save: record => {
+            if (!record.id) return Promise.resolve(false);
+            const payloadSkipped = record.bytes.byteLength > maxSingleFileBytes;
+            const payloadBytes = payloadSkipped ? 0 : record.bytes.byteLength;
+            return guarded(false, async signal => {
+                const version = `v:${globalThis.crypto.randomUUID()}`;
+                const prepared = prepareSplitRecordForStorage(record, version, payloadSkipped);
+                await write(signal, (target, meta, payloads) => nextOrder(target, meta, order => {
+                    if (payloadSkipped) payloads.delete(record.id);
+                    else payloads.put(prepared.payload!);
+                    target.put({...prepared.meta, storageOrder: order});
+                    enforceLimit(target, meta, payloads, record.id, signal);
+                }));
+                if (payloadSkipped) cachedPayloads.delete(record.id);
+                else cachedPayloads.set(record.id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
+                return true;
+            }, payloadWriteTimeout(payloadBytes));
+        },
         removeChecked: (id, expected) => guarded<{status: 'removed' | 'conflict' | 'unavailable'}>({status: 'unavailable'}, async signal => {
             let conflict = false;
-            await write(signal, (target, meta) => {
+            await write(signal, (target, meta, payloads) => {
                 const read = target.get(id), generation = meta.get(GENERATION);
                 let pending = 2;
                 const complete = () => {
@@ -601,9 +753,9 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
                     try {
                         const value = generation.result?.value;
                         if (typeof value !== 'string' || !value.startsWith('g:')) throw new Error('Invalid history generation');
-                        const record = (read.result as DocumentHistoryRecord | undefined) ?? null;
-                        if (!record || documentHistoryVersion(record) !== expected) {conflict = true;return;}
-                        deleteEntry(target, meta, id);
+                        const record = (read.result as StoredDocumentHistoryRecord | undefined) ?? null;
+                        if (!record || documentHistoryVersion(record as DocumentHistoryRecord) !== expected) {conflict = true;return;}
+                        deleteEntry(target, meta, payloads, id);
                         meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
                     } catch {target.transaction.abort();}
                 };
@@ -611,7 +763,7 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
             });
             return {status: conflict ? 'conflict' : 'removed'};
         }),
-        remove: id => guarded(false, async signal => {await write(signal, (target, meta) => {deleteEntry(target, meta, id);meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});});return true;}),
+        remove: id => guarded(false, async signal => {await write(signal, (target, meta, payloads) => {deleteEntry(target, meta, payloads, id);meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});});return true;}),
         // 位置与文档属于同一历史生命周期，单独写入以避免滚动引发译文校订的跨标签冲突。
         loadArticleProgress: id => guarded<number | undefined>(undefined, async signal => {
             let position: number | undefined;
@@ -635,8 +787,10 @@ export function createDocumentHistory(factory: IDBFactory | undefined = globalTh
             return saved;
         }),
         clear: () => guarded(false, async signal => {
-            await write(signal, (target, meta) => {
+            await write(signal, (target, meta, payloads) => {
                 target.clear();
+                payloads.clear();
+                cachedPayloads.clear();
                 meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
                 const entries = meta.openKeyCursor();
                 entries.onsuccess = () => {

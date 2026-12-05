@@ -215,13 +215,25 @@ async function collectTarget(root, target, productVersion, userscriptVersion, ou
         assert(source.startsWith('// ==UserScript==') && source.includes('// ==/UserScript=='),
             `${target} is missing its userscript metadata header`);
         const headerEnd = source.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length;
+        const expectedMeta = `${source.slice(0, headerEnd)}\n`;
         const matches = [...source.slice(0, headerEnd).matchAll(/^\/\/\s*@version\s+([^\r\n]+)$/gmu)];
         assert(matches.length === 1 && matches[0][1].trim() === userscriptVersion,
             `${target} metadata version does not match userscriptVersion`);
         assert(source.slice(headerEnd).trim(), `${target} has no script body`);
         const scriptPrefix = `fluent-read-${userscriptVersion}-${target}`;
-        const assets = [asset(target, `${scriptPrefix}.user.js`, userscriptVersion, 'userscript', script)];
-        const resources = files.filter(name => name !== 'fluent-read.user.js');
+        const assets = [
+            asset(target, `${scriptPrefix}.user.js`, userscriptVersion, 'userscript', script),
+            asset(target, 'fluent-read.user.js', userscriptVersion, 'userscript-latest', script),
+        ];
+        if (files.includes('fluent-read.meta.js')) {
+            const meta = await nonemptyFile(join(directory, 'fluent-read.meta.js'));
+            assert.equal(meta.toString('utf8'), expectedMeta,
+                `${target} fluent-read.meta.js does not match fluent-read.user.js metadata header`);
+            assets.push(asset(target, 'fluent-read.meta.js', userscriptVersion, 'userscript-meta', meta));
+        } else {
+            assets.push(asset(target, 'fluent-read.meta.js', userscriptVersion, 'userscript-meta', Buffer.from(expectedMeta, 'utf8')));
+        }
+        const resources = files.filter(name => name !== 'fluent-read.user.js' && name !== 'fluent-read.meta.js');
         if (resources.length) {
             assets.push(asset(target, `${scriptPrefix}-resources.zip`, userscriptVersion,
                 'userscript-resources', await zipDirectory(directory, resources)));

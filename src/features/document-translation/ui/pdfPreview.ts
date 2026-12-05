@@ -8,6 +8,7 @@ import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {pdfFallbackBidiLine, withPdfFallbackBidiDirection} from '../core/pdfFallbackBidi';
 import {getPdfResources, hasCustomPdfAssetRoot} from '../services/pdfResources';
 import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from '../services/pdfBinaryDataFactory';
+import {createPdfDocumentSource} from '../services/pdfRangeTransport';
 import type {PDFDocumentProxy, PDFPageProxy} from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 import type {
@@ -112,14 +113,15 @@ function browserPdfDocument(bytes: Uint8Array): BrowserPdfResource {
         promise: undefined!, controller: new AbortController(), users: 0,
         unload: () => releasePdfDocument(bytes),
     };
-    const promise = import('pdfjs-dist/legacy/build/pdf.mjs').then(({getDocument, GlobalWorkerOptions}) => {
+    const promise = import('pdfjs-dist/legacy/build/pdf.mjs').then((pdfJs) => {
+        const {getDocument, GlobalWorkerOptions} = pdfJs;
         resource.controller.signal.throwIfAborted();
         GlobalWorkerOptions.workerSrc = workerUrl;
         const binaryDataFactoryOptions: {BinaryDataFactory?: PdfBinaryDataFactoryConstructor} = pdfAssetRoot
             ? {BinaryDataFactory: createPdfBinaryDataFactory({preferLocalDataAssets: hasCustomPdfAssetRoot()})}
             : {};
         resource.task = getDocument({
-            data: new Uint8Array(bytes),
+            ...createPdfDocumentSource(pdfJs, bytes),
             disableFontFace: false,
             disableWorkerRendering: true,
             useWorkerFetch: false,

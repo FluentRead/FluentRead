@@ -1765,6 +1765,8 @@ export const esESMessages = {
     "sectionTranslation.settings.hotkeyConflict": "{feature} ya usa este atajo. Elige otra combinación.",
     "popup.displayMode.bilingual": "Mostrar solo la traducción",
     "popup.displayMode.translationOnly": "Mostrar original y traducción",
+    "popup.quickSettings.autoTranslateEmails": "Traducir correos automáticamente",
+    "popup.quickSettings.autoTranslateEmailsHint": "Traducir automáticamente el cuerpo de los correos al abrirlos",
     "popup.sectionTranslation": "Zona",
     "popup.sectionTranslationTitle": "Traducción parcial: haz clic o arrastra para seleccionar y confirma",
     "popup.sectionTranslationShortcut": "Atajo: {shortcut}",

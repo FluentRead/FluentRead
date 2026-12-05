@@ -1765,6 +1765,8 @@ export const jaJPMessages = {
     "sectionTranslation.settings.hotkeyConflict": "このショートカットは{feature}で使われています。別の組み合わせを選んでください。",
     "popup.displayMode.bilingual": "訳文のみ表示",
     "popup.displayMode.translationOnly": "原文と訳文を表示",
+    "popup.quickSettings.autoTranslateEmails": "メールを自動翻訳",
+    "popup.quickSettings.autoTranslateEmailsHint": "メールを開いたときに本文を自動で翻訳します",
     "popup.sectionTranslation": "部分",
     "popup.sectionTranslationTitle": "部分翻訳：クリックまたはドラッグで選択して確定",
     "popup.sectionTranslationShortcut": "ショートカット {shortcut}",

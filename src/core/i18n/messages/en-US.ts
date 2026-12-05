@@ -909,6 +909,8 @@ export const enUSMessages = {
     "sectionTranslation.settings.hotkeyConflict": "{feature} already uses this shortcut. Please choose another combination.",
     "popup.displayMode.bilingual": "Show translation only",
     "popup.displayMode.translationOnly": "Show original and translation",
+    "popup.quickSettings.autoTranslateEmails": "Auto-translate emails",
+    "popup.quickSettings.autoTranslateEmailsHint": "Automatically translate email bodies when opened",
     "popup.sectionTranslation": "Section",
     "popup.sectionTranslationTitle": "Section translation: click or drag to select, then confirm",
     "popup.sectionTranslationShortcut": "Shortcut: {shortcut}",

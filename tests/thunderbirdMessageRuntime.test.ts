@@ -1,7 +1,9 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+    createThunderbirdPopupTranslateHandler,
     installThunderbirdMessageRuntime,
     THUNDERBIRD_MESSAGE_CONTENT_SCRIPT,
+    THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE,
     type ThunderbirdMessageApi,
 } from '@/src/app/background/thunderbirdMessageRuntime';
 import {TabTranslationStateStore} from '@/src/app/background/tabTranslationState';
@@ -576,5 +578,135 @@ describe('Thunderbird message display runtime', () => {
         });
         await vi.waitFor(() => expect(consoleWarn).toHaveBeenCalledTimes(1));
         expect(consoleWarn.mock.calls[0][0]).toContain('注册 Thunderbird');
+    });
+
+    it('routes Thunderbird popup translate/restore through on-demand executeScript fallback and syncs badge state', async () => {
+        const executeScript = vi.fn().mockResolvedValue(undefined);
+        const wait = vi.fn().mockResolvedValue(undefined);
+        const setBadgeText = vi.fn().mockResolvedValue(undefined);
+        const setBadgeBackgroundColor = vi.fn().mockResolvedValue(undefined);
+        const setBadgeTextColor = vi.fn().mockResolvedValue(undefined);
+        const states = new TabTranslationStateStore();
+        const sendMessage = vi.fn()
+            // fullPage: missing receiver -> executeScript -> 1st poll fails -> 2nd succeeds -> contextMenuTranslate(fullPage)
+            .mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+            .mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+            .mockResolvedValueOnce({status: 'success', isTranslated: false})
+            .mockResolvedValueOnce({status: 'success', isTranslated: true, toolbarStatus: 'translating', documentToken: 'tb-doc-1'})
+            // restore: already injected -> contextMenuTranslate(restore)
+            .mockResolvedValueOnce({status: 'success', isTranslated: true})
+            .mockResolvedValueOnce({status: 'success', isTranslated: false, toolbarStatus: 'idle', documentToken: 'tb-doc-1'});
+
+        const api: ThunderbirdMessageApi = {
+            messageDisplayScripts: {register: vi.fn().mockResolvedValue({})},
+            messageDisplayAction: {
+                onClicked: {addListener: vi.fn()},
+                setBadgeText,
+                setBadgeBackgroundColor,
+                setBadgeTextColor,
+            },
+            messageDisplay: {
+                getDisplayedMessages: vi.fn().mockResolvedValue({messages: [{id: 42}]}),
+            },
+            tabs: {
+                get: vi.fn().mockResolvedValue({id: 7, type: 'mail'}),
+                executeScript,
+                sendMessage,
+            },
+        };
+
+        const runtime = installThunderbirdMessageRuntime(api, {tabTranslationStates: states});
+        const onStateChanged = vi.fn((tabId: number) => { void runtime.update(tabId); });
+        const handler = createThunderbirdPopupTranslateHandler(api, {
+            runtimeId: 'ext-tb',
+            extensionOrigin: 'moz-extension://ext-tb/',
+            tabTranslationStates: states,
+            onStateChanged,
+            wait,
+        });
+
+        const sender = {id: 'ext-tb', url: 'moz-extension://ext-tb/popup.html'};
+        const translated = await handler.handle(
+            {type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'},
+            {sender},
+        );
+        expect(translated).toEqual({status: 'success', isTranslated: true, toolbarStatus: 'translating', documentToken: 'tb-doc-1'});
+        expect(executeScript).toHaveBeenCalledTimes(1);
+        expect(executeScript).toHaveBeenCalledWith(7, {file: THUNDERBIRD_MESSAGE_CONTENT_SCRIPT});
+        expect(wait).toHaveBeenCalledWith(50);
+        expect(states.get(7)).toMatchObject({isTranslated: true, toolbarStatus: 'translating'});
+        expect(onStateChanged).toHaveBeenCalledWith(7);
+        await vi.waitFor(() => expect(setBadgeText).toHaveBeenLastCalledWith({tabId: 7, text: '…'}));
+
+        const restored = await handler.handle(
+            {type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'restore'},
+            {sender},
+        );
+        expect(restored).toEqual({status: 'success', isTranslated: false, toolbarStatus: 'idle', documentToken: 'tb-doc-1'});
+        expect(executeScript).toHaveBeenCalledTimes(1);
+        expect(states.get(7)).toMatchObject({isTranslated: false, toolbarStatus: 'idle'});
+        await vi.waitFor(() => expect(setBadgeText).toHaveBeenLastCalledWith({tabId: 7, text: ''}));
+    });
+
+    it('rejects untrusted senders, non-mail tabs, empty displays, and mid-inject email switches gracefully', async () => {
+        const executeScript = vi.fn().mockResolvedValue(undefined);
+        const sendMessage = vi.fn();
+        const getTab = vi.fn();
+        const getDisplayedMessages = vi.fn();
+        const warn = vi.fn();
+        const api: ThunderbirdMessageApi = {
+            messageDisplayScripts: {register: vi.fn().mockResolvedValue({})},
+            messageDisplayAction: {onClicked: {addListener: vi.fn()}},
+            messageDisplay: {getDisplayedMessages},
+            tabs: {get: getTab, executeScript, sendMessage},
+        };
+        const handler = createThunderbirdPopupTranslateHandler(api, {
+            runtimeId: 'ext-tb',
+            extensionOrigin: 'moz-extension://ext-tb/',
+            wait: vi.fn().mockResolvedValue(undefined),
+            warn,
+        });
+        const trustedSender = {id: 'ext-tb', url: 'moz-extension://ext-tb/popup.html'};
+
+        // Untrusted sender / bad origin / invalid args
+        await expect(handler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'}, {sender: {id: 'other'}}))
+            .resolves.toEqual({status: 'unavailable', reason: 'untrusted-sender'});
+        await expect(handler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'}, {sender: {id: 'ext-tb', url: 'https://evil.example/'}}))
+            .resolves.toEqual({status: 'unavailable', reason: 'untrusted-sender'});
+        await expect(handler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: -1, action: 'fullPage'}, {sender: trustedSender}))
+            .resolves.toEqual({status: 'unavailable', reason: 'invalid-tab'});
+        await expect(handler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'section'}, {sender: trustedSender}))
+            .resolves.toEqual({status: 'unavailable', reason: 'invalid-action'});
+
+        // Non-mail tab (e.g. Calendar / Settings / Add-ons) must NOT call executeScript
+        getTab.mockResolvedValueOnce({id: 7, type: 'content'});
+        await expect(handler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'}, {sender: trustedSender}))
+            .resolves.toEqual({status: 'unavailable', reason: 'not-mail-tab'});
+
+        // Empty 3-pane selection (no email open) must NOT call executeScript
+        getTab.mockResolvedValueOnce({id: 7, type: 'mail'});
+        getDisplayedMessages.mockResolvedValueOnce({messages: []});
+        await expect(handler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'}, {sender: trustedSender}))
+            .resolves.toEqual({status: 'unavailable', reason: 'no-displayed-message'});
+        expect(executeScript).not.toHaveBeenCalled();
+
+        // Switched email mid-injection aborts cleanly without translating the new email
+        getTab.mockResolvedValueOnce({id: 7, type: 'mail'});
+        getDisplayedMessages.mockResolvedValueOnce({messages: [{id: 100}]}).mockResolvedValueOnce({messages: [{id: 101}]});
+        sendMessage.mockRejectedValueOnce(new Error('Receiving end does not exist.'))
+            .mockResolvedValueOnce({status: 'success', isTranslated: false});
+        await expect(handler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'}, {sender: trustedSender}))
+            .resolves.toEqual({status: 'unavailable', reason: 'stale-message'});
+        expect(executeScript).toHaveBeenCalledTimes(1);
+        expect(sendMessage).toHaveBeenCalledTimes(2);
+
+        // Missing MailExtension API returns unsupported
+        const unsupportedHandler = createThunderbirdPopupTranslateHandler({tabs: {sendMessage}}, {
+            runtimeId: 'ext-tb',
+            extensionOrigin: 'moz-extension://ext-tb/',
+        });
+        await expect(unsupportedHandler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'}, {sender: trustedSender}))
+            .resolves.toEqual({status: 'unavailable', reason: 'unsupported'});
+        expect(warn).not.toHaveBeenCalled();
     });
 });

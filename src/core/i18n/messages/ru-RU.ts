@@ -1765,6 +1765,8 @@ export const ruRUMessages = {
     "sectionTranslation.settings.hotkeyConflict": "Это сочетание уже использует функция «{feature}». Выберите другое.",
     "popup.displayMode.bilingual": "Показать только перевод",
     "popup.displayMode.translationOnly": "Показать оригинал и перевод",
+    "popup.quickSettings.autoTranslateEmails": "Автоперевод писем",
+    "popup.quickSettings.autoTranslateEmailsHint": "Автоматически переводить текст письма при открытии",
     "popup.sectionTranslation": "Часть",
     "popup.sectionTranslationTitle": "Перевод фрагмента: нажмите или протяните для выбора, затем подтвердите",
     "popup.sectionTranslationShortcut": "Сочетание клавиш: {shortcut}",

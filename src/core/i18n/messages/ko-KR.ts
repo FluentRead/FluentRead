@@ -1765,6 +1765,8 @@ export const koKRMessages = {
     "sectionTranslation.settings.hotkeyConflict": "이 단축키는 이미 {feature}에서 사용 중입니다. 다른 조합을 선택하세요.",
     "popup.displayMode.bilingual": "번역문만 표시",
     "popup.displayMode.translationOnly": "원문과 번역문 표시",
+    "popup.quickSettings.autoTranslateEmails": "이메일 자동 번역",
+    "popup.quickSettings.autoTranslateEmailsHint": "이메일을 열 때 본문을 자동으로 번역합니다",
     "popup.sectionTranslation": "부분",
     "popup.sectionTranslationTitle": "부분 번역: 클릭하거나 드래그하여 선택한 뒤 확인",
     "popup.sectionTranslationShortcut": "단축키 {shortcut}",

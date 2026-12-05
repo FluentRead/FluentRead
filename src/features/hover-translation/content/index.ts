@@ -1,7 +1,7 @@
 /**
  * @file src/features/hover-translation/content/index.ts
  * 文件职责：实现按住配置快捷键并移动鼠标触发的悬浮翻译手势控制器，统一管理按键集合、平台差异、节流采样和启停清理。
- * 主要内容：定义可注入的配置、常量与依赖接口，从可信鼠标进入、移动或按下采集位置，按配置原值复用鼠标与划词快捷键解析并按绘制帧合并连续采样；编辑区与输入法组合输入优先接收键盘事件，焦点变化或开始组词时撤销旧手势；区分单次切换、连续移动和触摸手势，触摸与共享划词归属绑定手势开始，配置变化、仲裁、离开视口、失焦、页面隐藏与卸载统一撤销待执行工作及失效坐标。
+ * 主要内容：定义可注入的配置、常量与依赖接口，从可信鼠标进入、移动或按下采集位置，按配置原值复用鼠标与划词快捷键解析并按绘制帧合并连续采样；在失焦窗格（如 Thunderbird 三栏邮件正文的未聚焦 pane）收不到 keydown 时，对纯修饰键悬浮配置从可信 MouseEvent 修饰状态回退同步连续翻译并避免重复触发；编辑区与输入法组合输入优先接收键盘事件，焦点变化或开始组词时撤销旧手势；区分单次切换、连续移动和触摸手势，触摸与共享划词归属绑定手势开始，配置变化、仲裁、离开视口、失焦、页面隐藏与卸载统一撤销待执行工作及失效坐标。
  * 模块边界：该模块只识别手势和调用注入的 handleTranslation/cancelPending，不读取具体翻译服务或创建译文；配置源、站点禁用判断和全文运行时由 app composition root 提供。
  */
 import {addPressedHotkeyEventKey, deletePressedHotkeyEventKey, parseHotkey} from '@/src/core/hotkey';
@@ -83,13 +83,33 @@ export function normalizeHoverHotkeyParts(hotkeyString: string | undefined): str
         .filter(Boolean);
 }
 
+const PURE_MODIFIER_KEYS = new Set(['control', 'alt', 'shift', 'meta']);
+
+function isPureModifierHotkey(hotkeyParts: readonly string[]): boolean {
+    return hotkeyParts.length > 0 && hotkeyParts.every(key => PURE_MODIFIER_KEYS.has(key));
+}
+
 export function matchesPressedHotkeyParts(
-    hotkeyParts: string[],
+    hotkeyParts: readonly string[],
     pressed: ReadonlySet<string>,
 ): boolean {
     return hotkeyParts.length > 0
         && hotkeyParts.every(key => pressed.has(key))
         && hotkeyParts.length === pressed.size;
+}
+
+function matchesMouseEventModifiers(
+    event: Pick<MouseEvent, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>,
+    hotkeyParts: readonly string[],
+    isMac: boolean,
+): boolean {
+    if (!isPureModifierHotkey(hotkeyParts)) return false;
+    const active = new Set<string>();
+    if (event.altKey) active.add('alt');
+    if (event.ctrlKey || (event.metaKey && !isMac)) active.add('control');
+    if (event.metaKey && isMac) active.add('meta');
+    if (event.shiftKey) active.add('shift');
+    return matchesPressedHotkeyParts(hotkeyParts, active);
 }
 
 function addPressedKey(event: KeyboardEvent, pressed: Set<string>, keyByCode: Map<string, string>, isMac: boolean): void {
@@ -141,6 +161,7 @@ export function mountHoverTranslationContentFeature(
     let lastHoverX: number | undefined;
     let lastHoverY: number | undefined;
     let hasHoverWork = false;
+    let pointerModifierFallback = false;
     // 固定热键激活时的位置；mouseover 可以先于 mousemove 更新当前坐标。
     let gestureStartKnown = false;
     let gestureObservedMovement = false;
@@ -183,6 +204,7 @@ export function mountHoverTranslationContentFeature(
         screen.hasSlideTranslation = false;
         screen.gestureHotkey = '';
         screen.gestureSharedWithSelection = false;
+        pointerModifierFallback = false;
         gestureStartKnown = false;
         gestureObservedMovement = false;
         mouseHotkeysPressed.clear();
@@ -320,6 +342,7 @@ export function mountHoverTranslationContentFeature(
         if (discardTypingGesture(event)) return;
         if (discardUnavailableHoverGesture()) return;
         if (event.repeat) return;
+        pointerModifierFallback = false;
         if (isMac && event.metaKey) {
             if (screen.hotkeyPressed) {
                 screen.otherKeyPressed = true;
@@ -440,16 +463,43 @@ export function mountHoverTranslationContentFeature(
         if (signal.aborted) return;
         noteExternalHostGesture();
         rememberMousePosition(event);
-        // 完全空闲时仅记录位置与宿主交互；已有手势或待工作才需要读取页面/配置状态并执行取消。
-        if (!hasHoverGestureOrWork()) return;
+        const hasModifierKey = Boolean(event.ctrlKey || event.altKey || event.shiftKey || event.metaKey);
+        const canCheckPointerFallback = hasModifierKey && !screen.hotkeyPressed && !screen.otherKeyPressed && mouseHotkeysPressed.size === 0;
+        // 完全空闲时仅记录位置与宿主交互；已有手势、待工作或带修饰键的回退候选才检查快捷键与可用性。
+        if (!hasHoverGestureOrWork() && !canCheckPointerFallback) return;
+        const shortcut = getConfiguredMouseShortcut();
+        const shouldStartPointerFallback = canCheckPointerFallback && matchesMouseEventModifiers(event, shortcut.parts, isMac);
+        if (!hasHoverGestureOrWork() && !shouldStartPointerFallback) return;
         if (discardUnavailableHoverGesture()) return;
         if (longPressTimer !== undefined
             && (Math.abs(event.clientX - longPressStart.x) > 10 || Math.abs(event.clientY - longPressStart.y) > 10)) {
             cancelLongPress();
         }
+        if (pointerModifierFallback) {
+            if (!matchesMouseEventModifiers(event, shortcut.parts, isMac)) {
+                if (hasModifierKey) cancelHoverWork();
+                else cancelHoverFrame();
+                resetHoverHotkeyState();
+                lastHoverX = lastHoverY = undefined;
+                return;
+            }
+        } else if (shouldStartPointerFallback) {
+            // isEditingInPage 仅读取事件 composedPath 与 document.activeElement；此处复用同一编辑区判定。
+            if (isEditingInPage(event as unknown as KeyboardEvent, rootDocument)) return;
+            for (const part of shortcut.parts) mouseHotkeysPressed.add(part);
+            if (matchesPressed(getConfiguredSelectionHotkeyParts()) && deps.hasActiveSelectionTranslationCandidate()) {
+                mouseHotkeysPressed.clear();
+                return;
+            }
+            screen.hotkeyPressed = true;
+            screen.otherKeyPressed = false;
+            screen.hasSlideTranslation = true;
+            screen.gestureHotkey = shortcut.identity;
+            pointerModifierFallback = true;
+        }
         // 额外按键已取消的手势保持作废，释放组合键的一部分也不能再启动新任务。
         // hasSlideTranslation 仍保留至完整释放，避免把连续移动的结尾误当成单次切换。
-        if (screen.hotkeyPressed && !screen.otherKeyPressed && matchesPressed(getConfiguredMouseShortcut().parts)) {
+        if (screen.hotkeyPressed && !screen.otherKeyPressed && matchesPressed(shortcut.parts)) {
             // 相同坐标不构成滑动；未知初始位置的首个可信移动仍保留原有行为。
             if (!screen.hasSlideTranslation && !gestureObservedMovement && gestureStartKnown
                 && event.clientX === gestureStartX && event.clientY === gestureStartY) return;

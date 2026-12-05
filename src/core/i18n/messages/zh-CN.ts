@@ -904,6 +904,8 @@ export const zhCNMessages = {
     "sectionTranslation.settings.hotkeyConflict": "这个快捷键已用于{feature}，请换一个组合键",
     "popup.displayMode.bilingual": "只显示译文",
     "popup.displayMode.translationOnly": "显示原文和译文",
+    "popup.quickSettings.autoTranslateEmails": "自动翻译邮件",
+    "popup.quickSettings.autoTranslateEmailsHint": "打开邮件时自动翻译正文",
     "popup.sectionTranslation": "局部",
     "popup.sectionTranslationTitle": "局部翻译：点击或按住左键划选，再确认翻译",
     "popup.sectionTranslationShortcut": "快捷键 {shortcut}",

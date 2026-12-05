@@ -1,14 +1,16 @@
 /**
  * @file src/app/background/thunderbirdMessageRuntime.ts
- * 文件职责：在 Thunderbird 中把现有全文翻译内容脚本接入邮件阅读窗口与邮件工具栏按钮。
- * 主要内容：注册邮件显示脚本并在启动期先探测接收端再按需补注入已打开邮件；按标签页串行化邮件工具栏点击，缺少接收端时注入脚本并带退避轮询就绪状态；优先监听 `onMessagesDisplayed`（缺失时回退 `onMessageDisplayed`）重置状态并同步角标，在标签页关闭时清理内存状态。
+ * 文件职责：在 Thunderbird 中把现有全文翻译内容脚本接入邮件阅读窗口、邮件工具栏按钮与主工具栏 Popup 兜底注入。
+ * 主要内容：注册邮件显示脚本并在启动期先探测接收端再按需补注入已打开邮件；按标签页串行化邮件工具栏点击，缺少接收端时注入脚本并带退避轮询就绪状态；为 Popup 提供同源校验、邮件显示校验、按需注入及角标同步的后台翻译处理器；优先监听 `onMessagesDisplayed`（缺失时回退 `onMessageDisplayed`）重置状态并同步角标，在标签页关闭时清理内存状态。
  * 模块边界：只适配 Thunderbird MailExtension API、共享标签页状态仓库与现有 content 消息协议，不读取邮件原文、不发起翻译请求，也不改变浏览器版 manifest。
  */
 
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
+import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import type {TabTranslationStateStore} from './tabTranslationState';
 
 export const THUNDERBIRD_MESSAGE_CONTENT_SCRIPT = 'content-scripts/content.js';
+export const THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE = 'thunderbirdTranslateMessageTab' as const;
 
 interface MessageDisplayScriptRegistration {
     register(options: {
@@ -32,6 +34,7 @@ interface MessageDisplayApi {
 }
 
 interface MailTabs {
+    get?(tabId: number): Promise<{id?: number; type?: string} | undefined>;
     query?(queryInfo: Record<string, unknown>): Promise<Array<{id?: number; type?: string}>>;
     executeScript?(tabId: number, details: {file: string}): Promise<unknown>;
     sendMessage(tabId: number, message: {type: string; action?: 'fullPage' | 'restore'}): Promise<unknown>;
@@ -49,7 +52,7 @@ export type ThunderbirdWarn = (message: string, error: unknown) => void;
 
 export interface ThunderbirdMessageRuntimeOptions {
     warn?: ThunderbirdWarn;
-    tabTranslationStates?: Pick<TabTranslationStateStore, 'get' | 'reset' | 'delete'>;
+    tabTranslationStates?: Pick<TabTranslationStateStore, 'get' | 'reset' | 'delete'> & Partial<Pick<TabTranslationStateStore, 'setTranslated'>>;
     onStateChanged?: (tabId: number) => void;
     wait?: (ms: number) => Promise<void>;
 }
@@ -59,9 +62,35 @@ export interface ThunderbirdMessageRuntime {
     update(tabId: number): Promise<void>;
 }
 
+export interface ThunderbirdTranslateMessageTabMessage {
+    type: typeof THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE;
+    tabId?: unknown;
+    action?: unknown;
+}
+
+export interface ThunderbirdPopupTranslateContext {
+    sender?: {
+        id?: string;
+        url?: string;
+    };
+}
+
+export interface ThunderbirdPopupTranslateOptions {
+    runtimeId: string;
+    extensionOrigin?: string;
+    tabTranslationStates?: Pick<TabTranslationStateStore, 'setTranslated'>;
+    onStateChanged?: (tabId: number) => void;
+    wait?: (ms: number) => Promise<void>;
+    warn?: ThunderbirdWarn;
+}
+
 interface TranslationStateReply {
     status?: string;
     isTranslated?: boolean;
+    action?: unknown;
+    documentToken?: unknown;
+    toolbarStatus?: unknown;
+    diagnostic?: unknown;
 }
 
 const BADGES = {
@@ -109,19 +138,122 @@ function isValidTabId(tabId: unknown): tabId is number {
     return typeof tabId === 'number' && Number.isInteger(tabId) && tabId >= 0;
 }
 
-async function hasDisplayedMessage(api: ThunderbirdMessageApi, tabId: number): Promise<boolean> {
+function extractDisplayedMessageKey(value: unknown): string | null {
+    if (Array.isArray(value)) {
+        if (value.length === 0) return null;
+        const first = value[0] as {id?: unknown} | undefined;
+        return first && (typeof first.id === 'number' || typeof first.id === 'string') ? `id:${first.id}` : 'displayed';
+    }
+    if (value && typeof value === 'object') {
+        const record = value as {messages?: unknown; id?: unknown};
+        if (Array.isArray(record.messages)) return extractDisplayedMessageKey(record.messages);
+        return typeof record.id === 'number' || typeof record.id === 'string' ? `id:${record.id}` : 'displayed';
+    }
+    return value ? 'displayed' : null;
+}
+
+async function getDisplayedMessageKey(api: ThunderbirdMessageApi, tabId: number): Promise<string | null> {
     if (typeof api.messageDisplay?.getDisplayedMessages === 'function') {
-        const result = await api.messageDisplay.getDisplayedMessages(tabId);
-        if (Array.isArray(result)) return result.length > 0;
-        if (result && typeof result === 'object' && Array.isArray((result as {messages?: unknown[]}).messages)) {
-            return (result as {messages: unknown[]}).messages.length > 0;
-        }
-        return Boolean(result);
+        return extractDisplayedMessageKey(await api.messageDisplay.getDisplayedMessages(tabId));
     }
     if (typeof api.messageDisplay?.getDisplayedMessage === 'function') {
-        return Boolean(await api.messageDisplay.getDisplayedMessage(tabId));
+        return extractDisplayedMessageKey(await api.messageDisplay.getDisplayedMessage(tabId));
     }
-    return true;
+    return 'unknown';
+}
+
+async function hasDisplayedMessage(api: ThunderbirdMessageApi, tabId: number): Promise<boolean> {
+    return (await getDisplayedMessageKey(api, tabId)) !== null;
+}
+
+async function ensureMessageContentScriptState(
+    api: ThunderbirdMessageApi,
+    tabId: number,
+    isStale: () => boolean,
+    wait: (ms: number) => Promise<void>,
+): Promise<TranslationStateReply | undefined> {
+    if (isStale()) return undefined;
+    const queryState = () => api.tabs.sendMessage(tabId, {
+        type: 'getFullPageTranslationState',
+    }) as Promise<TranslationStateReply | undefined>;
+    try {
+        return await queryState();
+    } catch (initialError) {
+        if (isStale()) return undefined;
+        if (typeof api.tabs.executeScript !== 'function') throw initialError;
+        await api.tabs.executeScript(tabId, {file: THUNDERBIRD_MESSAGE_CONTENT_SCRIPT});
+        return await queryStateAfterInject(queryState, isStale, wait);
+    }
+}
+
+/** 供 Thunderbird 主工具栏 Popup 在内容脚本尚未注入时复用同一按需注入、重试与角标同步链路。 */
+export function createThunderbirdPopupTranslateHandler<TContext extends ThunderbirdPopupTranslateContext>(
+    api: ThunderbirdMessageApi,
+    options: ThunderbirdPopupTranslateOptions,
+): BackgroundMessageHandler<TContext, ThunderbirdTranslateMessageTabMessage> {
+    const wait = options.wait ?? defaultWait;
+    const warn: ThunderbirdWarn = options.warn ?? ((message, error) => console.warn(message, error));
+    return {
+        type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE,
+        async handle(message, context) {
+            const sender = context.sender;
+            if (!sender || sender.id !== options.runtimeId) {
+                return {status: 'unavailable', reason: 'untrusted-sender'};
+            }
+            if (options.extensionOrigin && (typeof sender.url !== 'string' || !sender.url.startsWith(options.extensionOrigin))) {
+                return {status: 'unavailable', reason: 'untrusted-sender'};
+            }
+            if (!api.messageDisplayScripts || !api.messageDisplayAction) {
+                return {status: 'unavailable', reason: 'unsupported'};
+            }
+            if (!isValidTabId(message.tabId)) {
+                return {status: 'unavailable', reason: 'invalid-tab'};
+            }
+            const action = message.action;
+            if (action !== 'fullPage' && action !== 'restore') {
+                return {status: 'unavailable', reason: 'invalid-action'};
+            }
+            const tabId = message.tabId;
+            try {
+                if (typeof api.tabs.get === 'function') {
+                    const tab = await api.tabs.get(tabId);
+                    if (!tab || (tab.type && !MAIL_TAB_TYPES.has(tab.type))) {
+                        return {status: 'unavailable', reason: 'not-mail-tab'};
+                    }
+                }
+                const initialMessageKey = await getDisplayedMessageKey(api, tabId);
+                if (initialMessageKey === null) {
+                    return {status: 'unavailable', reason: 'no-displayed-message'};
+                }
+                const state = await ensureMessageContentScriptState(api, tabId, () => false, wait);
+                if (state?.status === 'disabled') return state;
+                if (state?.status !== 'success') {
+                    return {status: 'unavailable', reason: 'no-receiver'};
+                }
+                const currentMessageKey = await getDisplayedMessageKey(api, tabId);
+                if (currentMessageKey === null || (initialMessageKey !== 'unknown' && currentMessageKey !== initialMessageKey)) {
+                    return {status: 'unavailable', reason: 'stale-message'};
+                }
+                const response = await api.tabs.sendMessage(tabId, {
+                    type: 'contextMenuTranslate',
+                    action,
+                }) as TranslationStateReply | undefined;
+                if (response?.status === 'success' && typeof response.isTranslated === 'boolean') {
+                    const toolbarStatus = response.toolbarStatus === undefined
+                        ? (response.isTranslated ? 'translating' : 'idle')
+                        : normalizeTranslationToolbarStatus(response.toolbarStatus);
+                    options.tabTranslationStates?.setTranslated(tabId, response.isTranslated, toolbarStatus);
+                    options.onStateChanged?.(tabId);
+                }
+                return response ?? {status: 'unavailable', reason: 'empty-response'};
+            } catch (error) {
+                if (!isMissingReceiverError(error)) {
+                    warn('[FluentRead] Thunderbird Popup 邮件翻译操作失败', error);
+                }
+                return {status: 'unavailable', reason: 'no-receiver'};
+            }
+        },
+    };
 }
 
 /** 邮件正文脚本与按钮使用同一份 FluentRead 消息协议，浏览器版无额外副作用。 */
@@ -242,24 +374,20 @@ export function installThunderbirdMessageRuntime(
         const epoch = tabEpochs.get(tabId) ?? 0;
         const isStale = () => (tabEpochs.get(tabId) ?? 0) !== epoch;
         const execute = async (): Promise<void> => {
-            if (isStale()) return;
-            const queryState = () => api.tabs.sendMessage(tabId, {
-                type: 'getFullPageTranslationState',
-            }) as Promise<TranslationStateReply | undefined>;
-            let state: TranslationStateReply | undefined;
-            try {
-                state = await queryState();
-            } catch (initialError) {
-                if (isStale()) return;
-                if (typeof api.tabs.executeScript !== 'function') throw initialError;
-                await api.tabs.executeScript(tabId, {file: THUNDERBIRD_MESSAGE_CONTENT_SCRIPT});
-                state = await queryStateAfterInject(queryState, isStale, wait);
-            }
+            const state = await ensureMessageContentScriptState(api, tabId, isStale, wait);
             if (isStale() || state?.status !== 'success') return;
-            await api.tabs.sendMessage(tabId, {
+            const reply = await api.tabs.sendMessage(tabId, {
                 type: 'contextMenuTranslate',
                 action: state.isTranslated ? 'restore' : 'fullPage',
-            });
+            }) as TranslationStateReply | undefined;
+            if (!isStale() && reply?.status === 'success' && typeof reply.isTranslated === 'boolean') {
+                const toolbarStatus = reply.toolbarStatus === undefined
+                    ? (reply.isTranslated ? 'translating' : 'idle')
+                    : normalizeTranslationToolbarStatus(reply.toolbarStatus);
+                tabTranslationStates?.setTranslated?.(tabId, reply.isTranslated, toolbarStatus);
+                if (onStateChanged) onStateChanged(tabId);
+                else void update(tabId);
+            }
         };
         const job = (clickQueues.get(tabId) ?? Promise.resolve())
             .then(execute)

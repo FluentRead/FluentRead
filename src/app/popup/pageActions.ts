@@ -1,7 +1,7 @@
 /**
  * @file src/app/popup/pageActions.ts
  * 文件职责：管理 Popup 的标签页状态读取、全文/局部操作和站点规则即时翻译归属。
- * 主要内容：区分状态读取、页面翻译与规则保存的操作归属，确定来源丢失时立即提供重新打开指引；新文档通知只触发去重的只读握手，合并在途完成通知且不撤销当前操作；写规则前复验实际标签页，确认后台保存后反馈；原生在线 PDF 交给扩展阅读器，导航和失活使旧回复失效。
+ * 主要内容：区分状态读取、页面翻译与规则保存的操作归属，确定来源丢失时立即提供重新打开指引；Thunderbird 接收端缺失时经后台复用按需脚本注入与角标同步，无打开邮件时继续返回打开邮件提示；新文档通知只触发去重的只读握手，合并在途完成通知且不撤销当前操作；写规则前复验实际标签页，确认后台保存后反馈；原生在线 PDF 交给扩展阅读器，导航和失活使旧回复失效。
  * 模块边界：只通过注入端口读取标签页、发送已有消息、提交站点字段补丁和修改界面状态，不直接访问存储、创建观察器或实现网页翻译。
  */
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic} from '@/src/services/diagnostics'
@@ -21,6 +21,7 @@ export interface PopupPagePorts {
   warning: () => string
   getTab: () => Promise<PopupActiveTab | undefined>
   send: (tabId: number, message: {type: string; action?: string}) => Promise<unknown>
+  sendRuntime?: (message: {type: string; tabId: number; action: 'fullPage' | 'restore'}) => Promise<unknown>
   persistRule: (patch: PopupSiteRulePatch) => Promise<void>
   openPdf?: (sourceUrl: string) => Promise<unknown>
   notice: (message: string, type?: 'success' | 'error') => void
@@ -32,6 +33,12 @@ export interface PopupPagePorts {
 }
 
 const THUNDERBIRD_MAIL_URL_PATTERN = /^(?:about:(?:3pane|message)$|(?:imap|mailbox|imap-message|mailbox-message|news|snews|nntp):)/iu
+const THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE = 'thunderbirdTranslateMessageTab'
+
+function defaultThunderbirdRuntimeSender(): PopupPagePorts['sendRuntime'] {
+  const runtime = (globalThis as {browser?: {runtime?: {sendMessage?: (message: unknown) => Promise<unknown>}}}).browser?.runtime
+  return typeof runtime?.sendMessage === 'function' ? message => runtime.sendMessage!(message) : undefined
+}
 
 function isSupportedTargetUrl(url: string, thunderbird: boolean): boolean {
   if (url === '' || /^(?:https?|file):/u.test(url)) return true
@@ -119,7 +126,24 @@ export function createPopupPageActions(ports: PopupPagePorts) {
         const warning = ports.warning();if (warning) {ports.notice(warning, 'error');ports.onFailure?.(diagnoseFailure(undefined, {reason: 'configuration'}));return}
       }
       responseVersion = stateSequence
-      const response = await ports.send(tabId, {type: 'contextMenuTranslate', action}) as {status?: unknown; isTranslated?: unknown} | undefined
+      let response: {status?: unknown; isTranslated?: unknown} | undefined
+      try {
+        response = await ports.send(tabId, {type: 'contextMenuTranslate', action}) as {status?: unknown; isTranslated?: unknown} | undefined
+      } catch (error) {
+        if (!ports.thunderbird || (action !== 'fullPage' && action !== 'restore') || diagnoseFailure(error).code !== 'page-unavailable') {
+          throw error
+        }
+        const sendRuntime = ports.sendRuntime ?? defaultThunderbirdRuntimeSender()
+        if (!sendRuntime) throw error
+        let fallback: {status?: unknown; isTranslated?: unknown} | undefined
+        try {
+          fallback = await sendRuntime({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId, action}) as {status?: unknown; isTranslated?: unknown} | undefined
+        } catch {
+          throw error
+        }
+        if (fallback?.status !== 'success' && fallback?.status !== 'failed') throw error
+        response = fallback
+      }
       if (!task.current() || ((action === 'fullPage' || action === 'restore') && responseVersion !== stateSequence)) return
       if (response?.status !== 'success') {
         acceptStatus(response)

@@ -919,6 +919,8 @@ export const zhTWMessages = {
     "sectionTranslation.settings.hotkeyConflict": "這個快速鍵已用於{feature}，請換一個組合鍵",
     "popup.displayMode.bilingual": "只顯示譯文",
     "popup.displayMode.translationOnly": "顯示原文和譯文",
+    "popup.quickSettings.autoTranslateEmails": "自動翻譯郵件",
+    "popup.quickSettings.autoTranslateEmailsHint": "開啟郵件時自動翻譯正文",
     "popup.sectionTranslation": "局部",
     "popup.sectionTranslationTitle": "局部翻譯：點擊或按住左鍵劃選，再確認翻譯",
     "popup.sectionTranslationShortcut": "快速鍵 {shortcut}",

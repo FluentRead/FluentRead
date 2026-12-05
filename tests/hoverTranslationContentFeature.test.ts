@@ -1943,3 +1943,97 @@ describe('selection shortcut parsing in hover arbitration', () => {
         } finally { split.mockRestore(); }
     });
 });
+
+describe('失焦窗格纯修饰键 MouseEvent 回退（Thunderbird 三栏阅读窗格）', () => {
+    it('未收到 keydown 时，按住 Ctrl 移动鼠标可触发连续悬浮翻译，同坐标重复移动不重复触发，松开或叠加额外修饰键后干净退出', () => {
+        const {deps, documentTarget, windowTarget} = mountHarness({}, false);
+
+        // 首次带 ctrlKey 的 mousemove 直接启动连续悬浮翻译
+        documentTarget.emit('mousemove', trustedEvent({clientX: 24, clientY: 48, ctrlKey: true}));
+        expect(vi.mocked(deps.handleTranslation).mock.calls).toEqual([[24, 48, {delayMs: 120, continuous: true}]]);
+
+        // 同坐标重复 mousemove 不重复触发，也不额外排帧
+        windowTarget.flushAnimationFrame();
+        documentTarget.emit('mousemove', trustedEvent({clientX: 24, clientY: 48, ctrlKey: true}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(1);
+
+        // 同一绘制帧内多次移动只合并提交最后坐标
+        documentTarget.emit('mousemove', trustedEvent({clientX: 30, clientY: 52, ctrlKey: true}));
+        documentTarget.emit('mousemove', trustedEvent({clientX: 36, clientY: 60, ctrlKey: true}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(2);
+        windowTarget.flushAnimationFrame();
+        expect(vi.mocked(deps.handleTranslation).mock.calls).toEqual([
+            [24, 48, {delayMs: 120, continuous: true}],
+            [30, 52, {delayMs: 120, continuous: true}],
+            [36, 60, {delayMs: 120, continuous: true}],
+        ]);
+
+        // 松开 Ctrl 后继续移动鼠标：清理帧与回退态，不触发新翻译也不取消已完成工作
+        documentTarget.emit('mousemove', trustedEvent({clientX: 40, clientY: 64}));
+        expect(windowTarget.animationFrames.size).toBe(0);
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(3);
+        expect(deps.cancelPendingHoverTranslation).not.toHaveBeenCalled();
+
+        // 再次按住 Ctrl 移动恢复触发；中途叠加 Shift 立即取消待执行悬浮并退出回退态
+        documentTarget.emit('mousemove', trustedEvent({clientX: 50, clientY: 70, ctrlKey: true}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(4);
+        documentTarget.emit('mousemove', trustedEvent({clientX: 54, clientY: 74, ctrlKey: true, shiftKey: true}));
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+        ['Alt', {altKey: true}, 'MacIntel'],
+        ['Shift', {shiftKey: true}, 'MacIntel'],
+        ['Meta', {metaKey: true}, 'MacIntel'],
+        ['Control', {metaKey: true}, 'Win32'],
+        ['Control+Shift', {ctrlKey: true, shiftKey: true}, 'MacIntel'],
+    ] as const)('支持纯修饰键配置 %s 的失焦回退，不误触不匹配的修饰键组合', (hotkey, modifiers, platform) => {
+        const {deps, documentTarget} = mountHarness({navigator: {platform} as Navigator}, false);
+        deps.config.hotkey = hotkey;
+
+        // 仅按不匹配的修饰键不触发翻译
+        documentTarget.emit('mousemove', trustedEvent({clientX: 10, clientY: 10, ...('altKey' in modifiers ? {shiftKey: true} : {altKey: true})}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+
+        documentTarget.emit('mousemove', trustedEvent({clientX: 20, clientY: 30, ...modifiers}));
+        expect(vi.mocked(deps.handleTranslation).mock.calls).toEqual([[20, 30, {delayMs: 120, continuous: true}]]);
+    });
+
+    it.each([
+        ['Control+a', 'Control+a'],
+        ['`', '`'],
+        ['doubleClick', 'doubleClick'],
+    ])('非纯修饰键快捷键 %s 不受 MouseEvent 修饰键回退影响', (_label, hotkey) => {
+        const {deps, documentTarget} = mountHarness({}, false);
+        deps.config.hotkey = hotkey;
+        documentTarget.emit('mousemove', trustedEvent({clientX: 18, clientY: 28, ctrlKey: true}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+    });
+
+    it('编辑区目标与共享划词有效选区下不启动 MouseEvent 修饰键回退；聚焦后收到 keyup 不重复触发单次翻译', () => {
+        const {document} = parseHTML('<html><body><input id="box"></body></html>');
+        const input = document.getElementById('box')!;
+        const hasSelection = vi.fn(() => false);
+        const {deps, documentTarget, windowTarget} = mountHarness({
+            hasActiveSelectionTranslationCandidate: hasSelection,
+        }, false);
+
+        // 编辑区事件跳过回退
+        documentTarget.emit('mousemove', trustedEvent({clientX: 12, clientY: 24, ctrlKey: true, composedPath: () => [input]}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+
+        // 共享划词快捷键且存在有效选区时让行划词
+        hasSelection.mockReturnValue(true);
+        documentTarget.emit('mousemove', trustedEvent({clientX: 14, clientY: 26, ctrlKey: true}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+
+        // 选区消失后进入回退，随后收到 keyup/keydown 不重复触发单次切换
+        hasSelection.mockReturnValue(false);
+        documentTarget.emit('mousemove', trustedEvent({clientX: 16, clientY: 28, ctrlKey: true}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(1);
+        windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(1);
+    });
+});

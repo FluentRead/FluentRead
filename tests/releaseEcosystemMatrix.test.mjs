@@ -39,6 +39,7 @@ const MATRIX_SOURCE_FILES = [
     'src/core/site-adaptation/types.ts',
     'src/core/site-adaptation/manifest.ts',
     'src/core/config/localTranslation.ts',
+    'src/core/config/localCompanion.ts',
 ];
 
 async function createMatrixFixture(t) {
@@ -52,7 +53,7 @@ async function createMatrixFixture(t) {
     return root;
 }
 
-test('live repository passes checkEcosystemMatrix across all 8 targets and 10 protocols', async () => {
+test('live repository passes checkEcosystemMatrix across all 8 targets and 11 protocols', async () => {
     const result = await checkEcosystemMatrix({root: REPO_ROOT});
     assert.equal(result.ok, true);
     assert.equal(result.schemaVersion, 1);
@@ -119,6 +120,15 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
                 await writeFile(file, content);
             },
             pattern: /Protocol chatgptPlanBridge drift/u,
+        },
+        {
+            name: 'Protocol version drift (localCompanion)',
+            mutate: async root => {
+                const file = path.join(root, 'src/core/config/localCompanion.ts');
+                const content = (await readFile(file, 'utf8')).replace("LOCAL_COMPANION_PROTOCOL_VERSION = '1.1'", "LOCAL_COMPANION_PROTOCOL_VERSION = '9.9'");
+                await writeFile(file, content);
+            },
+            pattern: /Protocol localCompanion drift/u,
         },
         {
             name: 'Zotero vite.config.ts stale Bistutu URL',

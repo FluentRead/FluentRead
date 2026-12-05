@@ -1,0 +1,22 @@
+{
+  "writingPrecheck.title": "Revisión local de escritura",
+  "writingPrecheck.description": "Comprueba localmente en milisegundos ortografía inglesa, palabras repetidas, artículos, puntuación y espacios CJK-latín sin red, con acceso directo al pulido profundo con IA.",
+  "writingPrecheck.badgeLocal": "Revisión local",
+  "writingPrecheck.severity.error": "Corregir",
+  "writingPrecheck.severity.style": "Estilo",
+  "writingPrecheck.category.spelling": "Ortografía",
+  "writingPrecheck.category.grammar": "Gramática",
+  "writingPrecheck.category.repetition": "Repetición",
+  "writingPrecheck.category.punctuation": "Puntuación",
+  "writingPrecheck.category.spacing": "Espaciado",
+  "writingPrecheck.action.accept": "Aplicar",
+  "writingPrecheck.action.ignoreOnce": "Ignorar esta vez",
+  "writingPrecheck.action.ignoreWord": "Ignorar palabra",
+  "writingPrecheck.action.aiPolish": "Pulir frase con IA",
+  "writingPrecheck.action.previous": "Incidencia anterior",
+  "writingPrecheck.action.next": "Incidencia siguiente",
+  "writingPrecheck.action.close": "Cerrar tarjeta de revisión",
+  "writingPrecheck.counter": "{current} / {total}",
+  "writingPrecheck.latency": "Local: {ms} ms",
+  "writingPrecheck.noSuggestions": "No hay sustitución directa; prueba el pulido con IA."
+}

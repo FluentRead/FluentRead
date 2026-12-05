@@ -434,4 +434,29 @@ describe('Writing model runtime', () => {
     resolveGen({assistant: {role: 'assistant', content: []}, text: 'too late', toolCalls: []});
     await expect(pending).resolves.toMatchObject({success: false, errorCode: 'timeout'});
   });
+
+  it('includes bounded precheckHints in non-translate polish prompt and omits them in translate intent', async () => {
+    const capturedUsers: string[] = [];
+    mocks.customGenerate = async (input) => {
+      capturedUsers.push(String(input.messages[0]?.content ?? ''));
+      return {assistant: {role: 'assistant', content: []}, text: 'Polished output', toolCalls: []};
+    };
+
+    const polishRes = await createWritingRuntime(config)(
+      {...request, intent: 'polish', precheckHints: ['[spelling] "teh" -> "the"']},
+      controller().signal,
+      vi.fn(),
+    );
+    expect(polishRes).toMatchObject({success: true, text: 'Polished output'});
+    expect(capturedUsers[0]).toContain('本地预检提示');
+    expect(capturedUsers[0]).toContain('[spelling]');
+
+    const translateRes = await createWritingRuntime(config)(
+      {...request, intent: 'translate', precheckHints: ['[spelling] "teh" -> "the"']},
+      controller().signal,
+      vi.fn(),
+    );
+    expect(translateRes).toMatchObject({success: true});
+    expect(capturedUsers[1]).not.toContain('本地预检提示');
+  });
 });

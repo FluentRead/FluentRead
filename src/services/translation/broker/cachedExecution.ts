@@ -209,7 +209,8 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             context,
             pageContext,
             message.validateInlineCodeTranslation === true ? 'inline-code-v1'
-                : message.validateTranslationSlots === true ? 'slot-protocol' : 'single',
+                : message.markupMode === 'inline-markup' ? 'inline-markup-v1'
+                    : message.validateTranslationSlots === true ? 'slot-protocol' : 'single',
             message.modelOverride,
             message.sourceLanguageDetectionText,
             message.subtitleContext,

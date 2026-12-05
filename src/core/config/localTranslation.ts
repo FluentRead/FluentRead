@@ -74,6 +74,49 @@ export const LOCAL_TRANSLATION_MODEL_IDS = {
 
 export type LocalTranslationModelId = typeof LOCAL_TRANSLATION_MODEL_IDS[keyof typeof LOCAL_TRANSLATION_MODEL_IDS];
 
+export type LocalTranslationEngine = 'bergamot' | 'opus' | 'hunyuan' | 'legacy';
+
+export interface BergamotModelSpec {
+    readonly id: string;
+    readonly engine: 'bergamot';
+    readonly direction: `${string}-${string}`;
+    readonly qualityTier: 'tiny' | 'base-memory' | 'base';
+    readonly pivotVia?: 'en';
+    readonly supportsInlineAlignment: true;
+    readonly downloadSizeMb: number;
+    readonly memoryMb: readonly [number, number];
+}
+
+export const BERGAMOT_MODEL_SPECS: readonly BergamotModelSpec[] = [
+    {
+        id: 'fluentread/bergamot-en-zh',
+        engine: 'bergamot',
+        direction: 'en-zh',
+        qualityTier: 'base-memory',
+        supportsInlineAlignment: true,
+        downloadSizeMb: 44,
+        memoryMb: [60, 150],
+    },
+    {
+        id: 'fluentread/bergamot-en-ja',
+        engine: 'bergamot',
+        direction: 'en-ja',
+        qualityTier: 'base-memory',
+        supportsInlineAlignment: true,
+        downloadSizeMb: 46,
+        memoryMb: [60, 150],
+    },
+    {
+        id: 'fluentread/bergamot-ja-en',
+        engine: 'bergamot',
+        direction: 'ja-en',
+        qualityTier: 'base-memory',
+        supportsInlineAlignment: true,
+        downloadSizeMb: 42,
+        memoryMb: [60, 150],
+    },
+] as const;
+
 export interface LocalTranslationModel {
     value: LocalTranslationModelId;
     label: string;
@@ -82,9 +125,10 @@ export interface LocalTranslationModel {
     languagesKey: string;
     downloadSizeMb: number;
     memoryMb: readonly [number, number];
-    engine: 'opus' | 'hunyuan' | 'legacy';
+    engine: LocalTranslationEngine;
     repositories: readonly string[];
     opusLanguages?: readonly [string, string];
+    supportsInlineAlignment?: boolean;
     supersededBy?: LocalTranslationModelId;
     legacy?: boolean;
 }

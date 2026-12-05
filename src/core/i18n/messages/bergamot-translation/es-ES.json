@@ -1,0 +1,8 @@
+{
+  "bergamotTranslation.title": "Traducción sin conexión ligera y rápida (Bergamot)",
+  "bergamotTranslation.description": "Traducción neuronal compacta sin conexión con poda léxica y alineación de etiquetas HTML en línea (17–52 MB por dirección).",
+  "bergamotTranslation.badge": "Ligero y rápido",
+  "bergamotTranslation.inlineMarkupSupported": "Alineación de etiquetas HTML en línea",
+  "bergamotTranslation.fallbackNotice": "Falló la validación del marcado en línea; se recurrió a texto plano.",
+  "bergamotTranslation.runtimeNotReady": "El motor ligero sin conexión no está conectado; se usa el servicio de traducción activo."
+}

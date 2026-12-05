@@ -1,0 +1,22 @@
+{
+  "writingPrecheck.title": "Локальная предпроверка письма",
+  "writingPrecheck.description": "Локально за миллисекунды проверяет английскую орфографию, повторы слов, артикли, пунктуацию и пробелы CJK-латиница без сети и передаёт фразу ИИ для глубокой правки.",
+  "writingPrecheck.badgeLocal": "Локально",
+  "writingPrecheck.severity.error": "Ошибка",
+  "writingPrecheck.severity.style": "Стиль",
+  "writingPrecheck.category.spelling": "Орфография",
+  "writingPrecheck.category.grammar": "Грамматика",
+  "writingPrecheck.category.repetition": "Повтор",
+  "writingPrecheck.category.punctuation": "Пунктуация",
+  "writingPrecheck.category.spacing": "Пробелы",
+  "writingPrecheck.action.accept": "Применить",
+  "writingPrecheck.action.ignoreOnce": "Пропустить раз",
+  "writingPrecheck.action.ignoreWord": "Игнорировать слово",
+  "writingPrecheck.action.aiPolish": "Глубокая правка ИИ",
+  "writingPrecheck.action.previous": "Предыдущая",
+  "writingPrecheck.action.next": "Следующая",
+  "writingPrecheck.action.close": "Закрыть карточку проверки",
+  "writingPrecheck.counter": "{current} / {total}",
+  "writingPrecheck.latency": "Локально {ms} мс",
+  "writingPrecheck.noSuggestions": "Нет прямой замены; попробуйте глубокую правку ИИ."
+}

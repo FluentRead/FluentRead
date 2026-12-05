@@ -9,6 +9,7 @@ import {createInformationHighlightBackgroundRuntime} from '@/src/features/inform
 import {createLocalTtsBackgroundRuntime} from '@/src/features/local-tts/background/runtime';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {createBrowserEdgeAiHubHandlers, type EdgeAiHubMessageContext} from './handlers/edgeAiHub';
+import {createLocalCompanionHandler} from './localCompanionRuntime';
 
 export function createLocalModelMessageHandlers<TContext extends EdgeAiHubMessageContext>(): Array<BackgroundMessageHandler<TContext>> {
     return [
@@ -16,5 +17,6 @@ export function createLocalModelMessageHandlers<TContext extends EdgeAiHubMessag
         ...createInformationHighlightBackgroundRuntime(),
         ...createLocalTtsBackgroundRuntime(),
         ...createBrowserEdgeAiHubHandlers<TContext>(),
+        createLocalCompanionHandler<TContext>(),
     ];
 }

@@ -1,0 +1,22 @@
+{
+  "writingPrecheck.title": "로컬 글쓰기 사전 점검",
+  "writingPrecheck.description": "입력창에서 영어 철자, 중복 단어, 관사, 문장부호 및 한영 띄어쓰기를 밀리초 단위로 오프라인 점검하고 AI 심층 다듬기로 바로 연결합니다.",
+  "writingPrecheck.badgeLocal": "로컬 점검",
+  "writingPrecheck.severity.error": "수정 필요",
+  "writingPrecheck.severity.style": "스타일 제안",
+  "writingPrecheck.category.spelling": "철자",
+  "writingPrecheck.category.grammar": "문법",
+  "writingPrecheck.category.repetition": "중복 단어",
+  "writingPrecheck.category.punctuation": "문장부호",
+  "writingPrecheck.category.spacing": "띄어쓰기",
+  "writingPrecheck.action.accept": "바로 적용",
+  "writingPrecheck.action.ignoreOnce": "이번만 무시",
+  "writingPrecheck.action.ignoreWord": "이 단어 무시",
+  "writingPrecheck.action.aiPolish": "AI 문장 심층 다듬기",
+  "writingPrecheck.action.previous": "이전 항목",
+  "writingPrecheck.action.next": "다음 항목",
+  "writingPrecheck.action.close": "사전 점검 카드 닫기",
+  "writingPrecheck.counter": "{current} / {total}",
+  "writingPrecheck.latency": "로컬 {ms} ms",
+  "writingPrecheck.noSuggestions": "자동 교정 제안이 없습니다. AI 심층 다듬기를 시도해 보세요."
+}

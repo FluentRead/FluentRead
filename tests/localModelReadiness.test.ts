@@ -72,4 +72,30 @@ describe('local video model download port', () => {
     await expect(requestLocalVideoModelDownload('tiny', vi.fn(async () => { throw 'port closed'; })))
       .rejects.toThrow(LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR);
   });
+
+  it('times out hung status and download messages so the X player never stays stuck checking or downloading', async () => {
+    vi.useFakeTimers();
+    try {
+      const pendingStatus = requestDownloadedLocalVideoModels(
+        vi.fn(() => new Promise(() => undefined)),
+        50,
+      );
+      const statusCheck = expect(pendingStatus).rejects.toThrow(LOCAL_VIDEO_MODEL_STATUS_ERROR);
+      await vi.advanceTimersByTimeAsync(51);
+      await statusCheck;
+      expect(vi.getTimerCount()).toBe(0);
+
+      const pendingDownload = requestLocalVideoModelDownload(
+        'small',
+        vi.fn(() => new Promise(() => undefined)),
+        50,
+      );
+      const downloadCheck = expect(pendingDownload).rejects.toThrow(LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR);
+      await vi.advanceTimersByTimeAsync(51);
+      await downloadCheck;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -4,12 +4,16 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {createContext, runInContext} from 'node:vm';
+import {build as viteBuild, type Plugin} from 'vite';
+import vue from '@vitejs/plugin-vue';
 import {extensionCspBuildPlugin, patchExtensionVendorSource, type ExtensionVendorSource} from '../scripts/testing/extension-csp-build';
+import {attachRolldownTransformFilters, configureContentScriptVuePlugin} from '../scripts/testing/wxt-vite-helpers';
 import {defuddleEntityBuildPlugin, patchDefuddleEntitySource, replaceDefuddleEntityDecoder} from '../scripts/testing/defuddle-entity-build';
 import {decodeTextareaHtml} from '../src/shared/text/htmlEntities';
 
 const require = createRequire(import.meta.url);
 const transformersRequire = createRequire(require.resolve('@huggingface/transformers-kokoro'));
+const vueRequire = createRequire(require.resolve('vue'));
 const sources: Record<ExtensionVendorSource, string> = {
     'jszip': require.resolve('jszip/dist/jszip.min.js'),
     'pdfjs-main': require.resolve('pdfjs-dist/legacy/build/pdf.mjs'),
@@ -18,6 +22,7 @@ const sources: Record<ExtensionVendorSource, string> = {
     'lodash-root': createRequire(require.resolve('element-plus')).resolve('lodash-es/_root.js'),
     'onnx-asyncify': path.join(path.dirname(transformersRequire.resolve('onnxruntime-web/webgpu')), 'ort-wasm-simd-threaded.asyncify.mjs'),
     'onnx-jspi': path.join(path.dirname(transformersRequire.resolve('onnxruntime-web/webgpu')), 'ort-wasm-simd-threaded.jspi.mjs'),
+    'vue-runtime-dom': vueRequire.resolve('@vue/runtime-dom/dist/runtime-dom.esm-bundler.js'),
 };
 const original = (kind: ExtensionVendorSource) => fs.readFileSync(sources[kind], 'utf8');
 const patched = (kind: ExtensionVendorSource) => patchExtensionVendorSource(kind, original(kind));
@@ -115,6 +120,7 @@ describe('extension dependency CSP packaging', () => {
         expect(transform('wrapper', `${sources.jszip}?commonjs-proxy`)).toBeUndefined();
         expect(transform(original('jszip'), sources.jszip)?.code).toBe(patched('jszip'));
         expect(transform(original('lodash-root'), sources['lodash-root'])?.code).toBe(patched('lodash-root'));
+        expect(transform(original('vue-runtime-dom'), sources['vue-runtime-dom'])?.code).toBe(patched('vue-runtime-dom'));
         const emitFile = vi.fn(() => 'fixture');
         const load = plugin.load as (this: unknown, id: string) => string | undefined;
         expect(load.call({emitFile}, sources['pdfjs-worker'])).toBeUndefined();
@@ -152,6 +158,69 @@ describe('extension dependency CSP packaging', () => {
         expect(assets[0].source).toBe(patched('pdfjs-worker'));
         expect(output.find((file: {type: string}) => file.type === 'chunk').code).toContain(assets[0].fileName);
     });
+
+    it('Vue runtime-dom 不在模块初始化时注册 TrustedTypePolicy("vue")，内容脚本 SFC 不生成 createStaticVNode innerHTML 路径', async () => {
+        const patchedVueDom = patched('vue-runtime-dom');
+        expect(patchedVueDom).not.toContain('trustedTypes');
+        expect(patchedVueDom).not.toContain('createPolicy');
+        expect(patchedVueDom).toContain('const unsafeToTrustedHTML = (val) => val;');
+
+        const virtualEntry = '\0test-vue-tt-entry.js';
+        const virtualSfc = '/virtual/TrustedTypesFixture.vue';
+        const sfcSource = `<template><div class="fr-tt"><svg viewBox="0 0 24 24"><path d="M1 1"/><path d="M2 2"/><path d="M3 3"/><path d="M4 4"/><path d="M5 5"/><path d="M6 6"/><path d="M7 7"/></svg><span>{{ label }}</span></div></template><script setup lang="ts">defineProps<{label: string}>();</script>`;
+        const harness: Plugin = {
+            name: 'test-vue-tt-harness',
+            enforce: 'pre',
+            resolveId(id) {
+                if (id === virtualEntry || id === virtualSfc) return id;
+                return null;
+            },
+            load(id) {
+                if (id === virtualEntry) {
+                    return `import {createApp, h} from 'vue'; import Fixture from ${JSON.stringify(virtualSfc)}; export const mount = (el) => createApp({render: () => h(Fixture, {label: 'ok'})}).mount(el);`;
+                }
+                if (id === virtualSfc) return sfcSource;
+                return null;
+            },
+        };
+        const buildWithEntryType = async (type: 'content-script' | 'options') => {
+            const config: {plugins: unknown[]} = {plugins: [harness, extensionCspBuildPlugin(), vue()]};
+            configureContentScriptVuePlugin([{type, name: type === 'content-script' ? 'content' : 'options'}], config);
+            attachRolldownTransformFilters(config);
+            const result = await viteBuild({
+                configFile: false,
+                logLevel: 'error',
+                plugins: config.plugins as Plugin[],
+                build: {
+                    write: false,
+                    target: 'chrome137',
+                    minify: false,
+                    modulePreload: false,
+                    rolldownOptions: {
+                        input: virtualEntry,
+                        preserveEntrySignatures: 'strict',
+                        output: {format: 'es'},
+                    },
+                },
+            });
+            const first = Array.isArray(result) ? result[0]! : result;
+            if (!('output' in first)) throw new Error('Expected RollupOutput');
+            return first.output
+                .filter((item): item is Extract<typeof item, {type: 'chunk'}> => item.type === 'chunk')
+                .map((chunk) => chunk.code)
+                .join('\n');
+        };
+
+        const contentCode = await buildWithEntryType('content-script');
+        expect(contentCode).not.toContain('trustedTypes');
+        expect(contentCode).not.toContain('createPolicy');
+        expect(contentCode).not.toContain('createStaticVNode');
+
+        const optionsCode = await buildWithEntryType('options');
+        expect(optionsCode).not.toContain('trustedTypes');
+        expect(optionsCode).not.toContain('createPolicy');
+        expect(optionsCode).toContain('createStaticVNode');
+    }, 20_000);
 });
 
 describe.each([

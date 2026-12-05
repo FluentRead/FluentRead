@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import {basename, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import vue from '@vitejs/plugin-vue';
 import type {Entrypoint, EntrypointGroup} from 'wxt';
 import type {InlineConfig} from 'vite';
 import {scopedChineseCatalogBuildPlugin} from '../i18n/scopedChineseCatalogPlugin';
@@ -25,6 +26,9 @@ export const SHARED_CONTENT_SCRIPT_NAMES: ReadonlySet<string> = new Set([
 ]);
 const SHADOW_UI_CONTENT_SCRIPT_NAMES = new Set(['content', 'neteaseMailFrame']);
 const VIRTUAL_ISOLATED_CS_PREFIX = '\0virtual:wxt-content-script-isolated-world-entrypoint?';
+const CONTENT_PRELOAD_HELPER_ID = '\0vite/preload-helper.js';
+const UNPREFIXED_CONTENT_PRELOAD_HELPER_ID = 'vite/preload-helper.js';
+const CONTENT_SAFE_PRELOAD_HELPER_CODE = 'export const __vitePreload = (baseModule) => baseModule();\n';
 const WXT_SHADOW_ROOT_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]content-script-ui[\\/]shadow-root\.mjs$/u;
 const WXT_CUSTOM_EVENTS_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]internal[\\/]custom-events\.mjs$/u;
 const WXT_CONTENT_SCRIPT_CONTEXT_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]content-script-context\.mjs$/u;
@@ -74,7 +78,7 @@ const ROLLDOWN_TRANSFORM_FILTERS: Readonly<Record<string, RolldownTransformFilte
         code: /\b(?:ContentScriptContext|InvalidMatchPattern|MatchPattern|browser|createIframeUi|createIntegratedUi|createShadowRootUi|defineAppConfig|defineBackground|defineContentScript|defineUnlistedScript|defineWxtPlugin|fakeBrowser|getAppConfig|injectScript|storage|useAppConfig)\b/,
     },
     'fluentread-extension-csp-vendor': {
-        id: /(?:^|[\\/])(?:jszip[\\/]dist[\\/]jszip\.min\.js|pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs|@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js|lodash-es[\\/]_root\.js)$/,
+        id: /(?:^|[\\/])(?:jszip[\\/]dist[\\/]jszip\.min\.js|pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs|@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js|lodash-es[\\/]_root\.js|@vue[\\/]runtime-dom[\\/]dist[\\/]runtime-dom\.esm-bundler\.js)$/,
     },
     'fluentread-fontkit-slim': {id: /(?:^|[\\/])@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js$/},
     'fluentread-defuddle-entity-decoder': {id: /(?:^|[\\/])defuddle[\\/]dist[\\/]index\.js$/},
@@ -360,6 +364,29 @@ export function tldtsLabelTextNoInlineBuildPlugin() {
     };
 }
 
+/**
+ * 内容脚本运行在任意第三方宿主页面（含启用 `require-trusted-types-for 'script'` 的站点），
+ * 禁用 Vue 模板编译器 `hoistStatic` 以杜绝 `stringifyStatic -> createStaticVNode -> insertStaticContent(innerHTML)`；
+ * 扩展 UI 页面保留默认静态提升与字符串化优化。
+ */
+export function configureContentScriptVuePlugin(
+    entrypoints: readonly {type: string; name?: string}[],
+    viteConfig: {plugins?: unknown[]},
+): void {
+    if (entrypoints.length === 0
+        || !Array.isArray(viteConfig.plugins)
+        || viteConfig.plugins.length === 0
+        || !entrypoints.every((entrypoint) => entrypoint.type === 'content-script')) return;
+    let replaced = false;
+    const nextPlugins = viteConfig.plugins.map((plugin) => {
+        if (!plugin || typeof plugin !== 'object' || Array.isArray(plugin)) return plugin;
+        if ((plugin as {name?: unknown}).name !== 'vite:vue') return plugin;
+        replaced = true;
+        return vue({template: {compilerOptions: {hoistStatic: false}}});
+    });
+    if (replaced) viteConfig.plugins = nextPlugins;
+}
+
 /** 为 legacy Rollup/unplugin transform 挂接 Rolldown 原生过滤器，在 Rust 侧跳过无关模块以减少跨边界调用。 */
 export function attachRolldownTransformFilters(viteConfig: {plugins?: unknown[]}): void {
     if (!Array.isArray(viteConfig.plugins) || viteConfig.plugins.length === 0) return;
@@ -520,17 +547,14 @@ export function sharedContentScriptBuildPlugin(
     const ctxStopOldPattern = /stopOldScripts\(\)\s*\{\s*document\.dispatchEvent\(new CustomEvent\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE,([\s\S]*?)type:\s*ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE,/u;
     const ctxListenNewerPattern = /listenForNewerScripts\(\)\s*\{\s*const cb = \(event\) => \{([\s\S]*?)document\.addEventListener\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE, cb\);\s*this\.onInvalidated\(\(\) => document\.removeEventListener\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE, cb\)\);\s*\}/u;
     const locationWatcherEvent = 'new WxtLocationChangeEvent(newUrl, lastUrl)';
-    const preloadHelperId = '\0vite/preload-helper.js';
-    const unprefixedPreloadHelperId = 'vite/preload-helper.js';
-    const contentSafePreloadHelperCode = 'export const __vitePreload = (baseModule) => baseModule();\n';
 
     return {
         name: 'fluentread-shared-content-scripts',
         resolveId: {
             order: 'pre' as const,
             handler(source: string) {
-                if (source === preloadHelperId || source === unprefixedPreloadHelperId) {
-                    return preloadHelperId;
+                if (source === CONTENT_PRELOAD_HELPER_ID || source === UNPREFIXED_CONTENT_PRELOAD_HELPER_ID) {
+                    return CONTENT_PRELOAD_HELPER_ID;
                 }
                 return null;
             },
@@ -538,8 +562,8 @@ export function sharedContentScriptBuildPlugin(
         load: {
             order: 'pre' as const,
             handler(id: string) {
-                if (id === preloadHelperId || id === unprefixedPreloadHelperId) {
-                    return contentSafePreloadHelperCode;
+                if (id === CONTENT_PRELOAD_HELPER_ID || id === UNPREFIXED_CONTENT_PRELOAD_HELPER_ID) {
+                    return CONTENT_SAFE_PRELOAD_HELPER_CODE;
                 }
                 return null;
             },

@@ -292,4 +292,64 @@ describe('video AI model cache', () => {
         await assertion;
         vi.useRealTimers();
     });
+    it('isolates shared-directory IDB failures or timeouts from local CacheStorage model state reads', async () => {
+        vi.useFakeTimers();
+        const urls = VIDEO_AI_Q4_MODEL_FILES.map(file => getVideoAiModelFileUrl('tiny', file));
+        vi.stubGlobal('caches', {has: async () => true, open: async () => ({keys: async () => urls.map(url => new Request(url))})});
+        // 模拟共享目录 IndexedDB 被阻塞或挂起，不得阻断本机模型状态读取。
+        vi.stubGlobal('indexedDB', {
+            open: () => {
+                const req: Record<string, unknown> = {};
+                queueMicrotask(() => (req.onblocked as (() => void) | undefined)?.());
+                return req;
+            },
+        });
+        await expect(readCachedVideoAiModelState(['tiny'])).resolves.toEqual({
+            models: ['tiny'], localModels: ['tiny'], sharedModels: [],
+        });
+
+        // 模拟共享目录 IndexedDB 永不回调，应在有界超时内降级回退本机模型状态。
+        vi.stubGlobal('indexedDB', {open: () => ({})});
+        const pending = readCachedVideoAiModelState(['tiny']);
+        await vi.advanceTimersByTimeAsync(5_001);
+        await expect(pending).resolves.toEqual({
+            models: ['tiny'], localModels: ['tiny'], sharedModels: [],
+        });
+        expect(vi.getTimerCount()).toBe(0);
+    });
+    it('times out a hung local CacheStorage read cleanly instead of hanging forever', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('caches', {has: () => new Promise<boolean>(() => undefined)});
+        const pending = readCachedVideoAiModelState(['tiny']);
+        const checked = expect(pending).rejects.toThrow('无法读取模型缓存（读取超时），请重试');
+        await vi.advanceTimersByTimeAsync(8_001);
+        await checked;
+        expect(vi.getTimerCount()).toBe(0);
+    });
+    it('does not block download start or connecting progress when navigator.storage.estimate or shared IDB hangs', async () => {
+        vi.useFakeTimers();
+        const entries = new Map<string, Response>();
+        const cache = {
+            match: vi.fn(async (url: string) => entries.get(url)),
+            put: vi.fn(async (url: string, response: Response) => {
+                await response.arrayBuffer();
+                entries.set(url, new Response('ok', {headers: {'Content-Length': '2'}}));
+            }),
+        };
+        vi.stubGlobal('caches', {open: async () => cache});
+        vi.stubGlobal('indexedDB', {open: () => ({})});
+        vi.stubGlobal('navigator', {
+            language: 'zh-CN',
+            storage: {estimate: () => new Promise(() => undefined)},
+        });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('ok', {headers: {'Content-Length': '2'}})));
+        const reports: DownloadProgress[] = [];
+        const pending = cacheVideoAiQ4ModelFiles('small', progress => reports.push(progress));
+        // 4s 共享目录超时 + 3s storage.estimate 超时后立即开始连接并上报首个 connecting 进度。
+        await vi.advanceTimersByTimeAsync(8_000);
+        await pending;
+        expect(reports[0]).toMatchObject({loaded: 0, total: 590_000_000, transfer: {state: 'connecting'}});
+        expect(entries.size).toBe(VIDEO_AI_SMALL_MODEL_FILES.length);
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

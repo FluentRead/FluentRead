@@ -88,6 +88,18 @@ describe('内容页完整识别缓存', () => {
     send.mockRejectedValue(new Error('unavailable'));
     expect(await cache.get(request)).toBeNull();
   });
+  it('后台字幕缓存读取超时后安全返回 null，不阻塞 X AI 字幕入口', async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = new VideoTranscriptionCacheClient(() => new Promise(() => undefined));
+      const pending = cache.get(request);
+      await vi.advanceTimersByTimeAsync(5_001);
+      await expect(pending).resolves.toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('只向后台发送文本结果，写入失败不影响当前字幕', async () => {
     const send = vi.fn().mockResolvedValue({success: true});
     const cache = new VideoTranscriptionCacheClient(send);

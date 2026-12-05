@@ -43,6 +43,7 @@ import {
 import {
     aiSdkGatewayStubBuildPlugin,
     attachRolldownTransformFilters,
+    configureContentScriptVuePlugin,
     configureExtensionUiChunks,
     configureSharedContentScriptBuild,
     extendRemoteConfigBuildConfig,
@@ -92,6 +93,7 @@ export {
     extendSubframeSiteRulesBuildConfig,
     extendScopedChineseCatalogBuildConfig,
     pruneEntrypointVitePlugins,
+    configureContentScriptVuePlugin,
     attachRolldownTransformFilters,
     groupModuleWorkers,
     groupContentScriptRuntimes,
@@ -296,6 +298,7 @@ export default defineConfig({
             extendSubframeSiteRulesBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendScopedChineseCatalogBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             pruneEntrypointVitePlugins(entrypoints, viteConfig as {plugins?: unknown[]});
+            configureContentScriptVuePlugin(entrypoints, viteConfig as {plugins?: unknown[]});
             attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});
             configureSharedContentScriptBuild(entrypoints, viteConfig);
             configureExtensionUiChunks(entrypoints, viteConfig);

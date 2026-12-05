@@ -60,7 +60,8 @@ interface PendingPrepareJob {
   model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>;
   keepWarm: boolean;
   streamId: string;
-  onProgress?: (progress: DownloadProgress) => void;
+  progressListeners: Set<(progress: DownloadProgress) => void>;
+  lastProgress?: DownloadProgress;
   preference: ModelSourcePreference;
   customMirrorUrl?: string;
   abortController: AbortController;
@@ -84,7 +85,7 @@ let removingModel = false;
 let workerDisposing = false;
 let pendingTranscription: PendingTranscriptionJob | null = null;
 const pendingPrepare: PendingPrepareJob[] = [];
-const pendingPreparePromises = new Map<string, Promise<LocalVideoTranscriptionPreparation>>();
+const pendingPrepareEntries = new Map<string, {promise: Promise<LocalVideoTranscriptionPreparation>; job: PendingPrepareJob}>();
 let activePrepareJob: PendingPrepareJob | null = null;
 let idleDisposeTimer: number | undefined;
 let firstAudioWarmLease: {streamId: string; deadlineAt: number} | null = null;
@@ -462,7 +463,12 @@ function drainQueue(): void {
           prepareJob.model,
           prepareJob.keepWarm,
           prepareJob.streamId,
-          prepareJob.onProgress,
+          prepareJob.keepWarm ? undefined : (progress) => {
+            prepareJob.lastProgress = progress;
+            for (const listener of prepareJob.progressListeners) {
+              try { listener(progress); } catch { /* 进度展示异常不能中断模型下载。 */ }
+            }
+          },
           prepareJob.preference,
           prepareJob.abortController.signal,
           prepareJob.customMirrorUrl,
@@ -510,36 +516,49 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
     : undefined;
   const streamId = keepWarm && typeof options?.streamId === 'string' ? options.streamId.trim() : '';
   const requestKey = `${normalizedModel}:${keepWarm ? 'warm' : 'cache'}:${streamId}`;
-  const existing = pendingPreparePromises.get(requestKey);
-  if (existing) return existing;
-
-  const request = new Promise<LocalVideoTranscriptionPreparation>((resolve, reject) => {
-    if (streamId && activeStreamId && activeStreamId !== streamId) {
-      reject(new Error('另一个标签页正在使用本地 AI 字幕，请先停止后再试'));
-      return;
+  const existing = pendingPrepareEntries.get(requestKey);
+  if (existing) {
+    // 合并并发预下载时保留新调用方的进度订阅，并立即回放最近一次真实字节进度。
+    if (!keepWarm && options?.onProgress) {
+      existing.job.progressListeners.add(options.onProgress);
+      if (existing.job.lastProgress) {
+        try { options.onProgress(existing.job.lastProgress); } catch { /* ignore */ }
+      }
     }
-    clearIdleDisposal();
-    pendingPrepare.push({
+    return existing.promise;
+  }
+
+  let createdJob!: PendingPrepareJob;
+  const request = new Promise<LocalVideoTranscriptionPreparation>((resolve, reject) => {
+    const progressListeners = new Set<(progress: DownloadProgress) => void>();
+    if (options?.onProgress) progressListeners.add(options.onProgress);
+    createdJob = {
       model: normalizedModel,
       keepWarm,
       streamId,
-      onProgress: options?.onProgress,
+      progressListeners,
       preference,
       customMirrorUrl,
       abortController: new AbortController(),
       resolve,
       reject,
-    });
+    };
+    if (streamId && activeStreamId && activeStreamId !== streamId) {
+      reject(new Error('另一个标签页正在使用本地 AI 字幕，请先停止后再试'));
+      return;
+    }
+    clearIdleDisposal();
+    pendingPrepare.push(createdJob);
     drainQueue();
   });
-  pendingPreparePromises.set(requestKey, request);
+  pendingPrepareEntries.set(requestKey, {promise: request, job: createdJob});
   void request.then(
     () => {
       // 同键准备在 Map 非空时只复用该 Promise；此回调是唯一移除入口。
-      pendingPreparePromises.delete(requestKey);
+      pendingPrepareEntries.delete(requestKey);
     },
     () => {
-      pendingPreparePromises.delete(requestKey);
+      pendingPrepareEntries.delete(requestKey);
     },
   );
   return request;
@@ -643,7 +662,7 @@ export function disposeLocalVideoTranscriber(): void {
 /** 空闲时释放已加载 Worker，再删除指定模型；使用或下载过程中拒绝删除。 */
 export async function removeLocalVideoTranscriptionModel(model: unknown): Promise<void> {
   if (!VIDEO_LOCAL_TRANSCRIPTION_MODELS.some(item => item.value === model)) throw new Error('无效的本地字幕模型');
-  if (removingModel || queueRunning || pendingTranscription || pendingPrepare.length || pendingPreparePromises.size || workerDisposing) throw new Error('模型正在使用或下载，请结束后再清除');
+  if (removingModel || queueRunning || pendingTranscription || pendingPrepare.length || pendingPrepareEntries.size || workerDisposing) throw new Error('模型正在使用或下载，请结束后再清除');
   removingModel = true;
   try {
     clearIdleDisposal();

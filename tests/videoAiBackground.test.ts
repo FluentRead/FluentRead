@@ -391,6 +391,48 @@ describe('video subtitle background ownership', () => {
         expect(offscreen.sendIfPresent).not.toHaveBeenCalled();
         await cancel.handle({type: 'fluentReadCancelLocalVideoTranscription', streamId: 's', generation: 2}, context(1));
     });
+    it('does not block fluentReadGetLocalVideoModelState behind a long-running move or remove offscreen RPC', async () => {
+        installModelKeys(['tiny']);
+        const f = setup();
+        f.storage.get.mockResolvedValue({fluentReadVideoLocalTranscriptionModels: ['tiny']});
+        const gate = deferred<{success: boolean; error?: string}>();
+        f.offscreen.send.mockReturnValueOnce(gate.promise);
+        const move = find(f.handlers, 'fluentReadMoveLocalVideoModelToShared');
+        const state = find(f.handlers, 'fluentReadGetLocalVideoModelState');
+        const moving = move.handle({type: move.type, model: 'tiny'}, {});
+        await expect(state.handle({type: state.type}, context(1))).resolves.toMatchObject({
+            success: true, models: ['tiny'], localModels: ['tiny'],
+        });
+        gate.resolve({success: true});
+        await expect(moving).resolves.toEqual({success: true, models: []});
+    });
+    it('bounds fluentReadGetLocalVideoModelState with a timeout and supports cancelling prepare', async () => {
+        vi.useFakeTimers();
+        try {
+            const f = setup();
+            f.storage.get.mockReturnValueOnce(new Promise(() => undefined));
+            const state = find(f.handlers, 'fluentReadGetLocalVideoModelState');
+            const pending = state.handle({type: state.type}, context(1));
+            const checked = expect(pending).rejects.toThrow('无法读取模型缓存（读取超时），请重试');
+            await vi.advanceTimersByTimeAsync(10_001);
+            await checked;
+            expect(vi.getTimerCount()).toBe(0);
+
+            const cancelPrepare = find(f.handlers, 'fluentReadCancelLocalVideoModelPrepare');
+            f.offscreen.sendIfPresent.mockResolvedValueOnce({success: true, cancelled: true});
+            await expect(cancelPrepare.handle({type: cancelPrepare.type, model: 'small'}, context(1)))
+                .resolves.toEqual({success: true, cancelled: true});
+            expect(f.offscreen.sendIfPresent).toHaveBeenCalledWith(
+                {type: 'VIDEO_AI_CANCEL_PREPARE', model: 'small'},
+                {timeoutMs: 5_000},
+            );
+            f.offscreen.sendIfPresent.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'));
+            await expect(cancelPrepare.handle({type: cancelPrepare.type, model: 'small'}, context(1)))
+                .resolves.toEqual({success: true, cancelled: false});
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe('native video background ownership', () => {

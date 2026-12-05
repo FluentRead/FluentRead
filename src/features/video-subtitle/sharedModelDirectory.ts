@@ -62,6 +62,7 @@ const HANDLE_STORE = 'directories';
 const HANDLE_KEY = 'whisper-model-directory';
 const SHARED_DIRECTORY_ROOT = ['FluentRead', 'whisper'] as const;
 const SHARE_PERMISSION_ERROR = '共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹';
+const IDB_OPERATION_TIMEOUT_MS = 5_000;
 const MAX_SHARED_MODEL_FILE_BYTES = 384 * 1024 * 1024;
 const ALLOWED_FILES = new Set<string>([
   ...VIDEO_AI_Q4_MODEL_FILES,
@@ -69,29 +70,70 @@ const ALLOWED_FILES = new Set<string>([
   ...VIDEO_AI_SMALL_MODEL_FILES,
 ]);
 
-function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+function requestResult<T>(request: IDBRequest<T>, timeoutMs = IDB_OPERATION_TIMEOUT_MS): Promise<T> {
   return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('无法读取共享模型目录授权'));
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('读取共享模型目录授权超时，请重试'));
+    }, timeoutMs);
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callback();
+    };
+    request.onsuccess = () => finish(() => resolve(request.result));
+    request.onerror = () => finish(() => reject(request.error || new Error('无法读取共享模型目录授权')));
   });
 }
 
-function openDirectoryDatabase(): Promise<IDBDatabase> {
+function openDirectoryDatabase(timeoutMs = IDB_OPERATION_TIMEOUT_MS): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') return Promise.reject(new Error('当前浏览器不支持保存共享目录授权'));
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('打开共享模型目录授权超时，请重试'));
+    }, timeoutMs);
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callback();
+    };
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(HANDLE_STORE)) request.result.createObjectStore(HANDLE_STORE);
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('无法打开共享模型目录授权'));
+    request.onblocked = () => finish(() => reject(new Error('共享模型目录授权数据库被占用，请重试')));
+    request.onsuccess = () => {
+      const database = request.result;
+      if (settled) {
+        try { database.close(); } catch { /* 超时后到达的连接立即关闭。 */ }
+        return;
+      }
+      database.onversionchange = () => {
+        try { database.close(); } catch { /* 释放连接避免阻塞升级。 */ }
+      };
+      finish(() => resolve(database));
+    };
+    request.onerror = () => finish(() => reject(request.error || new Error('无法打开共享模型目录授权')));
   });
 }
 
 async function readStoredDirectory(): Promise<FileSystemDirectoryHandle | undefined> {
   const database = await openDirectoryDatabase();
   try {
-    const transaction = database.transaction(HANDLE_STORE, 'readonly');
+    let transaction: IDBTransaction;
+    try {
+      transaction = database.transaction(HANDLE_STORE, 'readonly');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotFoundError') return undefined;
+      throw error;
+    }
     const value = await requestResult(transaction.objectStore(HANDLE_STORE).get(HANDLE_KEY));
     return value && typeof value === 'object' && (value as FileSystemDirectoryHandle).kind === 'directory'
       ? value as FileSystemDirectoryHandle

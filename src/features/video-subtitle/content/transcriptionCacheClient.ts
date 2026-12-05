@@ -95,16 +95,44 @@ export function getVideoTranscriptionCacheRequest(
   }, model, videoSourceLanguage: language};
 }
 
+const VIDEO_AI_CACHE_GET_TIMEOUT_MS = 5_000;
+
 export class VideoTranscriptionCacheClient {
+  private readonly pendingCancels = new Set<() => void>();
   constructor(private readonly send: (message: unknown) => Promise<unknown>) {}
+  dispose(): void {
+    for (const cancel of [...this.pendingCancels]) cancel();
+    this.pendingCancels.clear();
+  }
   async get(request: VideoAiSubtitleCacheRequest): Promise<VideoSubtitleCue[] | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
     try {
-      const result = await this.send({type: 'fluentReadGetVideoAiSubtitleCache', ...request}) as
-        {success?: boolean; hit?: boolean; cues?: VideoSubtitleCue[]} | undefined;
+      const timeout = new Promise<undefined>(resolve => {
+        cancel = () => {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          resolve(undefined);
+        };
+        timer = setTimeout(() => cancel?.(), VIDEO_AI_CACHE_GET_TIMEOUT_MS);
+        this.pendingCancels.add(cancel);
+      });
+      const pending = this.send({type: 'fluentReadGetVideoAiSubtitleCache', ...request});
+      void pending.catch(() => undefined);
+      const result = await Promise.race([
+        pending,
+        timeout,
+      ]) as {success?: boolean; hit?: boolean; cues?: VideoSubtitleCue[]} | undefined;
       if (!result?.success || !result.hit || !Array.isArray(result.cues)) return null;
       const cues = normalizeCompletedVideoAiSubtitleCues(result.cues);
       return cues.length ? cues : null;
     } catch { return null; }
+    finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (cancel) this.pendingCancels.delete(cancel);
+    }
   }
   async set(request: VideoAiSubtitleCacheRequest, cues: readonly VideoSubtitleCue[]): Promise<void> {
     try { await this.send({type: 'fluentReadSetVideoAiSubtitleCache', ...request, cues}); }

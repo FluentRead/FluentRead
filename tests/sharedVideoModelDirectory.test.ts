@@ -192,4 +192,58 @@ describe('user-authorized shared Whisper directory', () => {
         await expect(cache.put(url, response)).rejects.toThrow('超过大小限制');
         expect(f.files.size).toBe(0);
     });
+    it('rejects blocked or timed-out IndexedDB opens cleanly and tolerates a missing object store', async () => {
+        vi.useFakeTimers();
+        try {
+            // onblocked 必须立即失败，避免挂死。
+            vi.stubGlobal('indexedDB', {
+                open: () => {
+                    const req: Record<string, unknown> = {};
+                    queueMicrotask(() => (req.onblocked as (() => void) | undefined)?.());
+                    return req;
+                },
+            });
+            await expect(createSharedVideoAiModelCache()).rejects.toThrow('被占用');
+            expect(vi.getTimerCount()).toBe(0);
+
+            // 超时后若延迟收到 onsuccess，必须立即关闭迟到连接。
+            let lateRequest: Record<string, any> | undefined;
+            const lateClose = vi.fn();
+            vi.stubGlobal('indexedDB', {
+                open: () => {
+                    lateRequest = {};
+                    return lateRequest;
+                },
+            });
+            const pending = createSharedVideoAiModelCache();
+            const checked = expect(pending).rejects.toThrow('超时');
+            await vi.advanceTimersByTimeAsync(5_001);
+            await checked;
+            lateRequest!.result = {close: lateClose};
+            lateRequest!.onsuccess?.();
+            expect(lateClose).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(0);
+
+            // 数据库存在但缺少 directories 存储区时安全返回 undefined。
+            const closeMissing = vi.fn();
+            vi.stubGlobal('indexedDB', {
+                open: () => {
+                    const req: Record<string, any> = {};
+                    queueMicrotask(() => {
+                        req.result = {
+                            objectStoreNames: {contains: () => false},
+                            transaction: () => {throw new DOMException('missing store', 'NotFoundError');},
+                            close: closeMissing,
+                        };
+                        req.onsuccess?.();
+                    });
+                    return req;
+                },
+            });
+            await expect(createSharedVideoAiModelCache()).resolves.toBeUndefined();
+            expect(closeMissing).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

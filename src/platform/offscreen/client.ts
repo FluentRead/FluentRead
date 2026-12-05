@@ -87,6 +87,12 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+type RecoverableOffscreenError = Error & {unresponsiveExistingDocument?: true};
+
+function isUnresponsiveExistingDocumentError(error: unknown): boolean {
+    return error instanceof Error && (error as RecoverableOffscreenError).unresponsiveExistingDocument === true;
+}
+
 function isMissingReceiverError(error: unknown): boolean {
     const message = errorMessage(error);
     return message.includes('Receiving end does not exist')
@@ -314,6 +320,7 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
         forceRecreate: boolean,
         signal: AbortSignal,
         deadlineAt: number,
+        state: {checkingExistingReceiver: boolean},
     ): Promise<DocumentPreparationResult> => {
         const offscreen = dependencies.getOffscreen();
         if (!offscreen || typeof offscreen.createDocument !== 'function') {
@@ -347,7 +354,9 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
             }));
             throwIfAborted(signal);
         }
+        if (!createdDocument) state.checkingExistingReceiver = true;
         await waitForReceiver(signal, deadlineAt);
+        state.checkingExistingReceiver = false;
         return {createdDocument};
     };
 
@@ -388,14 +397,24 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
         // 排队、getContexts、closeDocument 和 createDocument 的每个 await 边界。
         // 文档准备是共享资源，不能继承首个调用方可能只剩数毫秒的业务预算。
         const deadlineAt = Date.now() + preparationTimeoutMs;
+        const state = {checkingExistingReceiver: false};
         const promise = runWithinDeadline(
-            () => prepareDocument(forceRecreate, controller.signal, deadlineAt),
+            () => prepareDocument(forceRecreate, controller.signal, deadlineAt, state),
             deadlineAt,
             'Offscreen 文档准备超时',
             rebuildSignal,
             () => controller.abort(),
         ).catch((error) => {
             documentReady = false;
+            const offscreen = dependencies.getOffscreen();
+            if (state.checkingExistingReceiver && !forceRecreate
+                && typeof offscreen?.closeDocument === 'function'
+                && error instanceof Error && !isAbortError(error) && !isMissingReceiverError(error)
+                && (error.message === 'Offscreen 消息响应超时'
+                    || error.message === 'Offscreen 文档准备超时'
+                    || error.message === 'Offscreen 文档未确认接收端就绪')) {
+                (error as RecoverableOffscreenError).unresponsiveExistingDocument = true;
+            }
             throw error;
         }).finally(() => {
             // 在途准备只能被复用或等待；只有本次 finally 可以释放槽位。
@@ -424,7 +443,7 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
             );
         } catch (error) {
             if (isAbortError(error)) throw error;
-            if (!isMissingReceiverError(error)) {
+            if (!isMissingReceiverError(error) && !isUnresponsiveExistingDocumentError(error)) {
                 throw new Error(`无法创建 Offscreen 文档：${errorMessage(error)}`);
             }
             try {
@@ -470,7 +489,10 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
                 ? messageTimeoutMs
                 : normalizeTimeoutMs(options.timeoutMs, MAX_OFFSCREEN_TIMEOUT_MS);
             const deadlineAt = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
-            const preparationDeadlineAt = deadlineAt ?? Date.now() + preparationTimeoutMs;
+            const maxPreparationBudgetMs = preparationTimeoutMs * 2;
+            const preparationDeadlineAt = deadlineAt === undefined
+                ? Date.now() + maxPreparationBudgetMs
+                : Math.min(deadlineAt, Date.now() + maxPreparationBudgetMs);
             const cancel = () => sendCancellation(options.cancelMessage);
             if (!documentReady || preparingDocument) {
                 await ensureDocumentWithin(preparationDeadlineAt, options.signal, cancel);

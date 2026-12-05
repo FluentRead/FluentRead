@@ -43,6 +43,34 @@ export const VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE = '{model}/resolve/{revision}/'
 
 const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 const MODEL_FILE_DOWNLOAD_TIMEOUT_MS = 120_000;
+const LOCAL_CACHE_STATE_TIMEOUT_MS = 8_000;
+const LOCAL_CACHE_OPEN_TIMEOUT_MS = 10_000;
+const SHARED_CACHE_STATE_TIMEOUT_MS = 4_000;
+const STORAGE_ESTIMATE_TIMEOUT_MS = 3_000;
+
+function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  let pending: Promise<T>;
+  try {
+    pending = operation();
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  void pending.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const raced = Promise.race([
+    pending,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error(timeoutMessage);
+        error.name = 'TimeoutError';
+        reject(error);
+      }, timeoutMs);
+    }),
+  ]);
+  const clear = () => { if (timer !== undefined) clearTimeout(timer); };
+  void raced.then(clear, clear);
+  return raced;
+}
 
 export function getVideoAiModelFileUrl(model: unknown, file: string): string {
   const modelId = getVideoLocalTranscriptionModelId(normalizeVideoLocalTranscriptionModel(model));
@@ -58,8 +86,23 @@ interface ResolvedVideoAiModelCache {
 /** Transformers.js 使用共享目录优先、扩展 CacheStorage 兜底的同一缓存接口。 */
 export async function createVideoAiModelCache(): Promise<ResolvedVideoAiModelCache> {
   if (typeof caches === 'undefined') throw new Error('当前浏览器不支持本地模型缓存');
-  const localCache = await caches.open(TRANSFORMERS_CACHE_NAME);
-  const sharedCache = await createSharedVideoAiModelCache();
+  const localCache = await withTimeout(
+    () => caches.open(TRANSFORMERS_CACHE_NAME),
+    LOCAL_CACHE_OPEN_TIMEOUT_MS,
+    '打开本地模型缓存超时，请重试',
+  );
+  let sharedCache: SharedVideoAiModelCache | undefined;
+  try {
+    sharedCache = await withTimeout(
+      () => createSharedVideoAiModelCache(),
+      SHARED_CACHE_STATE_TIMEOUT_MS,
+      '读取共享模型目录授权超时',
+    );
+  } catch (error) {
+    // 共享目录 IndexedDB 阻塞、超时或受损不能阻塞本地缓存下载与识别；回退浏览器内缓存。
+    console.warn('[FluentRead] 无法连接共享模型目录，已回退使用浏览器内模型缓存', error);
+    sharedCache = undefined;
+  }
   if (!sharedCache) return {cache: localCache, localCache};
   return {
     localCache,
@@ -77,6 +120,7 @@ export async function createVideoAiModelCache(): Promise<ResolvedVideoAiModelCac
  * Tiny/Base 保留实际 Worker 支持的完整 q4 或 q8，Small 仅 FP32 encoder/q4 decoder。
  * 后台可直接读取同扩展 origin 的 Request 元数据，不读取模型响应体、
  * 不创建缺失缓存，也不删除登记或 q8 回退文件，避免与进行中的下载竞态。
+ * 共享目录的 IndexedDB/文件系统异常独立隔离，不影响本机缓存状态返回。
  */
 export async function readCachedVideoAiModelState(receipts: unknown): Promise<{
   models: VideoLocalTranscriptionModel[];
@@ -91,17 +135,51 @@ export async function readCachedVideoAiModelState(receipts: unknown): Promise<{
   let localModels: VideoLocalTranscriptionModel[] = [];
   let sharedModels: VideoLocalTranscriptionModel[] = [];
   try {
-    if (models.length && await caches.has(TRANSFORMERS_CACHE_NAME)) {
-      const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-      const urls = new Set((await cache.keys()).map(request => request.url));
-      localModels = models.filter(model => {
-        const complete = (files: readonly string[]) => files.every(file => urls.has(getVideoAiModelFileUrl(model, file)));
-        return getVideoAiModelFileSets(model).some(complete);
+    if (models.length) {
+      localModels = await new Promise<VideoLocalTranscriptionModel[]>((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          const error = new Error('读取本地模型缓存超时');
+          error.name = 'TimeoutError';
+          reject(error);
+        }, LOCAL_CACHE_STATE_TIMEOUT_MS);
+        const finish = (callback: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          callback();
+        };
+        void (async () => {
+          if (!await caches.has(TRANSFORMERS_CACHE_NAME)) {
+            finish(() => resolve([]));
+            return;
+          }
+          const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
+          const urls = new Set((await cache.keys()).map(request => request.url));
+          finish(() => resolve(models.filter(model => {
+            const complete = (files: readonly string[]) => files.every(file => urls.has(getVideoAiModelFileUrl(model, file)));
+            return getVideoAiModelFileSets(model).some(complete);
+          })));
+        })().catch(error => finish(() => reject(error)));
       });
     }
-    sharedModels = await readSharedVideoAiModels(await createSharedVideoAiModelCache());
   } catch (error) {
-    throw new Error('无法读取模型缓存，请重试', {cause: error});
+    const timedOut = error instanceof Error && error.name === 'TimeoutError';
+    throw new Error(timedOut ? '无法读取模型缓存（读取超时），请重试' : '无法读取模型缓存，请重试', {cause: error});
+  }
+  if (typeof indexedDB !== 'undefined') {
+    try {
+      sharedModels = await withTimeout(
+        async () => readSharedVideoAiModels(await createSharedVideoAiModelCache()),
+        SHARED_CACHE_STATE_TIMEOUT_MS,
+        '读取共享模型目录超时',
+      );
+    } catch (error) {
+      console.warn('[FluentRead] 读取共享视频模型状态失败，已回退仅返回本机缓存状态', error);
+      sharedModels = [];
+    }
   }
   return {models: [...new Set([...localModels, ...sharedModels])], localModels, sharedModels};
 }
@@ -169,7 +247,11 @@ export async function cacheVideoAiModelFiles(
           continue;
         }
       } else {
-        const cached = await cache.match(url);
+        const cached = await withTimeout(
+          () => cache.match(url),
+          LOCAL_CACHE_STATE_TIMEOUT_MS,
+          '检查本地模型缓存超时',
+        ).catch(() => undefined);
         if (cached) {
           progress.cached(Number(cached.headers.get('Content-Length')));
           continue;
@@ -178,7 +260,13 @@ export async function cacheVideoAiModelFiles(
 
       if (!resolved.sharedCache && !checkedStorageBudget) {
         checkedStorageBudget = true;
-        const estimate = await (typeof navigator === 'undefined' ? undefined : navigator.storage?.estimate?.().catch(() => undefined));
+        const estimate = typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function'
+          ? await withTimeout(
+            () => navigator.storage.estimate(),
+            STORAGE_ESTIMATE_TIMEOUT_MS,
+            '检查浏览器存储配额超时',
+          ).catch(() => undefined)
+          : undefined;
         if (!hasSufficientStorage(estimate, getVideoLocalTranscriptionDownloadBytes(normalizedModel))) {
           throw new DOMException('模型存储空间不足', 'QuotaExceededError');
         }

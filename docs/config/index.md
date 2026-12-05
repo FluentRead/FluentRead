@@ -66,5 +66,6 @@
     <a href="/config/translation-engines">翻译服务与模型配置 →</a>
     <a href="/config/appearance">译文外观与阅读辅助 →</a>
     <a href="/config/backup-sync">备份与同步 →</a>
+    <a href="/config/github-gist-sync">GitHub Gist 云同步指南 →</a>
   </div>
 </div>

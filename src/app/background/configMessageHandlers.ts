@@ -25,6 +25,10 @@ import {createGoogleDriveSyncRuntime} from './googleDriveSyncRuntime';
 import {GOOGLE_DRIVE_SYNC_MESSAGE_TYPE} from './handlers/googleDriveSync';
 import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import {createWebDavBackupRuntime} from './webDavBackupRuntime';
+import {createOneDriveSyncRuntime} from './oneDriveSyncRuntime';
+import {createDropboxSyncRuntime} from './dropboxSyncRuntime';
+import {createBrowserSyncRuntime} from './browserSyncRuntime';
+import {createGitHubGistSyncRuntime} from './githubGistSyncRuntime';
 import {createConfigAutoBackupRestoreHandler} from './handlers/configAutoBackup';
 import {createConfigStorageReadHandler, createPopupStartupHandler} from './handlers/configStorage';
 import {createConfigCountIncrementHandler} from './handlers/configCount';
@@ -83,6 +87,10 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         ...createOfficialSiteRuleHandlers<TContext>(),
         googleDriveHandler,
         createWebDavBackupRuntime(mutations),
+        createOneDriveSyncRuntime(mutations),
+        createDropboxSyncRuntime(mutations),
+        createBrowserSyncRuntime(mutations),
+        createGitHubGistSyncRuntime(mutations),
         createPopupStartupHandler({
             ready: configReady,
             getSetupCompleted: () => config.uiLanguageSetupCompleted,

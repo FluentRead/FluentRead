@@ -46,6 +46,7 @@ import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
 import {userscriptChineseMessages} from './userscript';
 import {safariPermissionsChineseMessages} from './safariPermissions';
+import {cloudSyncHubChineseMessages} from './cloudSyncHub';
 import zhCNCountForms from './count-forms/zh-CN.json';
 
 export const zhCNMessages = {
@@ -64,6 +65,7 @@ export const zhCNMessages = {
     ...freePublicProvidersChineseMessages,
     ...userscriptChineseMessages,
     ...safariPermissionsChineseMessages,
+    ...cloudSyncHubChineseMessages,
     "settings.backup.includeContext": "包含单词上下文",
     "feedback.serviceHint": "检查所选服务的连接或模型配置后再试。",
     "feedback.retryHint": "稍后重试，原文和当前选区会继续保留。",
@@ -404,7 +406,6 @@ export const zhCNMessages = {
     "writing.experience.suggestionThanks": "感谢与跟进",
     "writing.experience.suggestionProgress": "说明进展",
     "writing.experience.suggestionDecline": "礼貌婉拒",
-
     "glossary.serviceReady": "当前网页翻译服务支持术语库；按语言和网站范围应用",
     "glossary.serviceUnavailable": "当前网页翻译服务或模型不支持术语库，词库仍可编辑",
     "glossary.configureService": "选择翻译服务",
@@ -517,7 +518,6 @@ export const zhCNMessages = {
     "settings.services.freeWeights.aria": "{service} 当前权重 {weight}",
     "settings.services.freeWeights.unavailable": "服务暂时繁忙，请稍后再试",
     "settings.services.freeWeights.sequential": "优先顺序模式按列表依次尝试，不使用权重",
-
     "inputTranslation.systemRoleLabel": "角色",
     "inputTranslation.userRoleLabel": "任务",
     "inputTranslation.editDefaultPrompt": "从默认提示词开始编辑",
@@ -527,7 +527,6 @@ export const zhCNMessages = {
     "inputTranslation.historyModel": "输入框翻译模型",
     "inputTranslation.historyPrompt": "输入框翻译提示词",
     "inputTranslation.historySystemPrompt": "输入框翻译系统提示词",
-
     "inputTranslation.systemPromptDescription": "定义翻译角色、语气与输出规则",
     "inputTranslation.userPromptDescription": "描述翻译任务，可引用原文和目标语言",
     "inputTranslation.promptLimit": "最多 {count} 字符",

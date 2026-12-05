@@ -48,6 +48,7 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
@@ -66,6 +67,7 @@ export const jaJPMessages = {
     ...popupSponsorMessages['ja-JP'],
     ...freePublicProvidersMessages['ja-JP'],
     ...safariPermissionsMessages['ja-JP'],
+    ...cloudSyncHubMessages['ja-JP'],
     ...interfaceSkinRandomMessages['ja-JP'],
     ...userscriptMessages['ja-JP'],
     "settings.backup.includeContext": "単語の文脈を含める",
@@ -408,7 +410,6 @@ export const jaJPMessages = {
     "writing.experience.suggestionThanks": "お礼とフォローアップ",
     "writing.experience.suggestionProgress": "進捗を伝える",
     "writing.experience.suggestionDecline": "丁寧に断る",
-
     "glossary.serviceReady": "現在のウェブ翻訳サービスは用語集に対応しています。言語・サイト範囲に従って適用されます。",
     "glossary.serviceUnavailable": "現在のウェブ翻訳サービスまたはモデルは用語集に未対応です。編集は可能です。",
     "glossary.configureService": "翻訳サービスを選択",
@@ -521,7 +522,6 @@ export const jaJPMessages = {
     "settings.services.freeWeights.aria": "{service} の現在の重み {weight}",
     "settings.services.freeWeights.unavailable": "サービスが一時的に混み合っています。しばらくしてから再試行してください。",
     "settings.services.freeWeights.sequential": "優先順モードではリスト順に試行し、重みは使用しません。",
-
     "inputTranslation.systemRoleLabel": "役割",
     "inputTranslation.userRoleLabel": "タスク",
     "inputTranslation.editDefaultPrompt": "既定のプロンプトを編集する",
@@ -531,7 +531,6 @@ export const jaJPMessages = {
     "inputTranslation.historyModel": "入力欄翻訳モデル",
     "inputTranslation.historyPrompt": "入力欄翻訳プロンプト",
     "inputTranslation.historySystemPrompt": "入力欄翻訳システムプロンプト",
-
     "inputTranslation.systemPromptDescription": "翻訳の役割、文体、出力ルールを定義します。",
     "inputTranslation.userPromptDescription": "原文と翻訳先言語を使って翻訳タスクを記述します。",
     "inputTranslation.promptLimit": "最大{count}文字",

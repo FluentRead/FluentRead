@@ -34,7 +34,9 @@ import {
     createSafariBackgroundPage,
     createSafariManifest,
     EXTENSION_HOST_PERMISSIONS,
+    resolveDropboxAppKey,
     resolveGoogleDriveWebClientId,
+    resolveOneDriveClientId,
     resolveOnnxWasmVariant,
     SAFARI_HOST_PERMISSIONS,
 } from './scripts/testing/wxt-manifest-helpers';
@@ -123,7 +125,7 @@ export function createExtensionManifest(
             'contextMenus',
             'declarativeNetRequestWithHostAccess',
             ...(env.browser === 'safari' ? ['activeTab'] : []),
-            ...(env.browser === 'chrome' ? ['identity'] : []),
+            ...(['chrome', 'edge', 'firefox'].includes(env.browser) ? ['identity'] : []),
             ...(capabilities.offscreenDocument ? ['offscreen'] : []),
         ],
         content_security_policy: {
@@ -229,6 +231,8 @@ export default defineConfig({
                 'process.env.VUE_APP_VERSION': JSON.stringify(packageJson.version),
                 '__FLUENTREAD_ONNX_WASM_VARIANT__': JSON.stringify(resolveOnnxWasmVariant(env.browser)),
                 '__FLUENTREAD_GOOGLE_WEB_CLIENT_ID__': JSON.stringify(resolveGoogleDriveWebClientId()),
+                '__FLUENTREAD_ONEDRIVE_CLIENT_ID__': JSON.stringify(resolveOneDriveClientId()),
+                '__FLUENTREAD_DROPBOX_APP_KEY__': JSON.stringify(resolveDropboxAppKey()),
             },
         };
     },

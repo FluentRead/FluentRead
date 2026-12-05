@@ -36,7 +36,7 @@ import {sectionTranslationRulesLegacyText} from './sectionTranslationRulesLegacy
 import {createLegacyCorrectionText} from './legacy-corrections';
 import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsEnglishMessages} from './localTts';
-import {translationStatsEnglishMessages} from './translationStats';
+import {localInsightsMessages} from './localInsights';
 import {localTranslationEnglishMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
@@ -470,7 +470,7 @@ export const enUSMessages = {
     "options.userscriptUnavailableTitle": "Unavailable in the userscript",
     "options.userscriptUnavailableDescription": "This feature needs the browser extension runtime. Install the FluentRead extension to use it.",
     ...localTtsEnglishMessages,
-    ...translationStatsEnglishMessages,
+    ...localInsightsMessages['en-US'],
     "settings.services.library.freeReady": "No API key needed. Available free services are selected automatically.",
     "settings.services.library.keepOne": "Keep at least one service enabled.",
     "settings.services.library.defaultReplacement": "{service} will become the default for webpage translation.",

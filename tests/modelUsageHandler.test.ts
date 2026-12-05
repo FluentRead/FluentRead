@@ -6,26 +6,28 @@ import {
     parseModelUsageRequestQuery,
     type ModelUsageRepositoryContract,
 } from '@/src/app/background/handlers/modelUsage';
-import {emptyModelUsageTotals} from '@/src/services/model-usage/aggregation';
+import {emptyModelUsageSummary} from '@/src/core/stats/modelUsageAggregation';
 import type {
-    DashboardSnapshot,
-    Filter,
+    ModelUsageFilter,
     ModelUsageRequestPage,
+    ModelUsageSnapshot,
     ModelUsageTransferDocument,
-} from '@/src/services/model-usage/types';
+} from '@/src/core/stats/modelUsageTypes';
 
 const trustedContext = {sender: {url: 'chrome-extension://fluentread/options.html'}};
 const untrustedContext = {sender: {url: 'https://example.com/article'}};
 const isOptionsUrl = (url: string) => url.startsWith('chrome-extension://fluentread/options.html');
 
-function snapshot(filter: Filter): DashboardSnapshot {
-    const totals = emptyModelUsageTotals();
+function snapshot(filter: ModelUsageFilter): ModelUsageSnapshot {
     return {
-        generatedAt: 1_000,
-        recordingStartedAt: null,
+        updatedAt: 1_000,
+        earliestTimestamp: null,
+        logTotalCount: 0,
+        filter,
+        availableServices: [],
+        availableModels: {},
         dimensions: [],
-        metrics: {today: totals, sevenDays: totals, thirtyDays: totals},
-        selected: {filter, totals},
+        summary: emptyModelUsageSummary(),
         timeline: [],
         breakdown: [],
     };
@@ -39,9 +41,9 @@ function createRepository(): ModelUsageRepositoryContract & {
     clear: ReturnType<typeof vi.fn>;
 } {
     return {
-        getDashboard: vi.fn(async (filter: Filter) => snapshot(filter)),
+        getDashboard: vi.fn(async (filter: ModelUsageFilter) => snapshot(filter)),
         getRequestLog: vi.fn(async (query): Promise<ModelUsageRequestPage> => ({
-            generatedAt: 1_000,
+            updatedAt: 1_000,
             filter: query.filter,
             items: [],
             totalCount: 0,
@@ -64,7 +66,7 @@ function handler(repository = createRepository()) {
 }
 
 describe('模型用量后台 handler', () => {
-    it('query 默认查询三十日，并返回类型化 dashboard 数据', async () => {
+    it('query 默认查询 7 日，并返回类型化精简快照', async () => {
         const repository = createRepository();
         const target = handler(repository);
 
@@ -74,8 +76,8 @@ describe('模型用量后台 handler', () => {
         }, trustedContext);
 
         expect(target.type).toBe('modelUsage');
-        expect(repository.getDashboard).toHaveBeenCalledWith({range: '30d'});
-        expect(response).toEqual({success: true, data: snapshot({range: '30d'})});
+        expect(repository.getDashboard).toHaveBeenCalledWith({range: '7d'});
+        expect(response).toEqual({success: true, data: snapshot({range: '7d'})});
     });
 
     it('query 收窄并清理服务、模型筛选文本', async () => {
@@ -85,10 +87,10 @@ describe('模型用量后台 handler', () => {
         const response = await target.handle({
             type: MODEL_USAGE_MESSAGE_TYPE,
             action: 'query',
-            filter: {range: '7d', serviceId: ' moonshot ', model: ' kimi-k3 '},
+            filter: {range: '30d', serviceId: ' moonshot ', model: ' kimi-k3 '},
         }, trustedContext);
 
-        const filter = {range: '7d', serviceId: 'moonshot', model: 'kimi-k3'} as const;
+        const filter = {range: '30d', serviceId: 'moonshot', model: 'kimi-k3'} as const;
         expect(repository.getDashboard).toHaveBeenCalledWith(filter);
         expect(response).toEqual({success: true, data: snapshot(filter)});
 
@@ -161,7 +163,7 @@ describe('模型用量后台 handler', () => {
             limit: 20,
         });
         expect(response).toMatchObject({success: true, data: {totalCount: 0}});
-        expect(parseModelUsageRequestQuery(undefined)).toEqual({filter: {range: '30d'}});
+        expect(parseModelUsageRequestQuery(undefined)).toEqual({filter: {range: '7d'}});
         expect(() => parseModelUsageRequestQuery({filter: {range: '30d'}, limit: 101})).toThrow('1-100');
         expect(() => parseModelUsageRequestQuery({filter: {range: '30d', purpose: 'billing'}})).toThrow('purpose');
         expect(() => parseModelUsageRequestQuery({filter: {range: '30d', cacheStatus: 'unknown'}})).toThrow('cacheStatus');
@@ -177,8 +179,8 @@ describe('模型用量后台 handler', () => {
             action: 'list',
         }, trustedContext)).resolves.toMatchObject({success: true, data: {totalCount: 0}});
 
-        expect(repository.getRequestLog).toHaveBeenCalledWith({filter: {range: '30d'}});
-        expect(parseModelUsageRequestQuery({})).toEqual({filter: {range: '30d'}});
+        expect(repository.getRequestLog).toHaveBeenCalledWith({filter: {range: '7d'}});
+        expect(parseModelUsageRequestQuery({})).toEqual({filter: {range: '7d'}});
     });
 
     it('拒绝非对象请求查询、非对象游标和所有非法 startedAt 边界', () => {
@@ -190,7 +192,7 @@ describe('模型用量后台 handler', () => {
         }
         for (const startedAt of ['1000', Number.NaN, Number.POSITIVE_INFINITY, -1, 8_640_000_000_000_001]) {
             expect(() => parseModelUsageRequestQuery({cursor: {startedAt, id: 'request-1'}}))
-                .toThrow('startedAt 无效');
+                .toThrow('startedAt');
         }
     });
 

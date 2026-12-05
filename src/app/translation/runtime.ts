@@ -74,7 +74,7 @@ const broker = createTranslationBroker({
             : 0,
         recordModelUsage: async (events, generation) => {
             if (!isExtensionModelUsageRuntime()) return;
-            await getModelUsageRepository().recordMany(events, generation);
+            getModelUsageRepository().recordBuffered(events, generation);
         },
         captureTranslationStatsGeneration: () => isExtensionModelUsageRuntime()
             ? getTranslationStatsRepository().captureGeneration()

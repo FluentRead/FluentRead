@@ -33,7 +33,7 @@ import {
     type TranslationProvider,
     type TranslationProviderRequest,
 } from '@/src/services/translation/types';
-import type {TranslationRequestStatsEvent} from '@/src/services/translation-stats/types';
+import type {TranslationRequestStatsEvent} from '@/src/core/stats/translationStatsTypes';
 
 function createMemoryCache() {
     const map = new Map<string, string>();

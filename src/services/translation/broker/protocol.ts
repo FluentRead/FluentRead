@@ -30,7 +30,7 @@ import {
 import {hasTranslationContent} from '@/src/core/translation/result';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 import {isValidInlineCodeSource, isValidInlineCodeTranslation} from '@/src/core/translation/inlineCodeMarkers';
-import type {TranslationRouteAttempt} from '@/src/services/translation-stats/types';
+import type {TranslationRouteAttempt} from '@/src/core/stats/translationStatsTypes';
 
 /** 单次公开翻译请求的观测累加器，只记录服务标识与数值，随 execution 传入缓存和 provider 路径。 */
 export interface TranslationRequestTrace {

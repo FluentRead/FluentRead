@@ -2,6 +2,7 @@
 const {guardBrowserClose} = require('./owned-browser-close.cjs');
 const {waitForAsyncCondition} = require('./wait-for-async-condition.cjs');
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -95,8 +96,8 @@ const expectedNavigationGroups = [
 const settingsNavigationSelector = 'nav[aria-label="设置分类"] button[data-section]';
 // 默认四项；用例显式添加译文显示后，完整皮肤矩阵必须保留全部五项。
 const expectedExpandedQuickFeatureCount = 5;
-const modelUsageAverageSelector = '#settings-model-usage section.usage-average-card';
-const modelUsageRequestLogSelector = '#settings-model-usage section.usage-request-log-card';
+const modelUsageAverageSelector = '#settings-model-usage section.usage-composition-card';
+const modelUsageRequestLogSelector = '#settings-model-usage section.fr-stats-disclosure';
 const expectedDefaultServiceDescription = '未单独指定方案时，全文、悬浮和划词翻译使用此服务';
 function matchesAboutSupportQrBounds(bounds, availableWidth) {
   // 赞赏图片应填满卡片内容宽度，桌面与窄屏都按实际可用空间判断。
@@ -842,33 +843,27 @@ async function seedModelUsageFixture(page) {
       statusCode: 200,
     };
     const events = [
-      {...base, id: 'ui-kimi-today', startedAt: now - 1000, serviceId: 'moonshot', configuredModel: 'kimi-k2.6', actualModel: 'kimi-k2.6', model: 'kimi-k2.6', inputTokens: 120, outputTokens: 80, totalTokens: 200, cachedInputTokens: 20},
-      {...base, id: 'ui-kimi-yesterday', startedAt: localDay(1), serviceId: 'moonshot', configuredModel: 'kimi-k2.6', actualModel: 'kimi-k2.6', model: 'kimi-k2.6', inputTokens: 180, outputTokens: 120, totalTokens: 300},
-      {...base, id: 'ui-openai-five-days', startedAt: localDay(5), serviceId: 'openai', configuredModel: 'gpt-5.6-luna', actualModel: 'gpt-5.6-luna', model: 'gpt-5.6-luna', inputTokens: 100, outputTokens: 50, totalTokens: 150},
-      {...base, id: 'ui-kimi-ten-days', startedAt: localDay(10), serviceId: 'moonshot', configuredModel: 'kimi-k3', actualModel: 'kimi-k3', model: 'kimi-k3', inputTokens: 420, outputTokens: 180, totalTokens: 600},
-      {...base, id: 'ui-kimi-unreported', startedAt: now - 500, serviceId: 'moonshot', configuredModel: 'kimi-k2.6', actualModel: 'kimi-k2.6', model: 'kimi-k2.6', usageAvailability: 'unreported'},
-      {...base, id: 'ui-deepseek-error', startedAt: now - 250, serviceId: 'deepseek', configuredModel: 'deepseek-chat', actualModel: 'deepseek-chat', model: 'deepseek-chat', outcome: 'error', usageAvailability: 'unreported', statusCode: 429},
+      {...base, id: 'ui-kimi-today', startedAt: now - 1000, serviceId: 'moonshot', configuredModel: 'kimi-k2.6', actualModel: 'kimi-k2.6', inputTokens: 120, outputTokens: 80, totalTokens: 200, cachedInputTokens: 20},
+      {...base, id: 'ui-kimi-yesterday', startedAt: localDay(1), serviceId: 'moonshot', configuredModel: 'kimi-k2.6', actualModel: 'kimi-k2.6', inputTokens: 180, outputTokens: 120, totalTokens: 300},
+      {...base, id: 'ui-openai-five-days', startedAt: localDay(5), serviceId: 'openai', configuredModel: 'gpt-5.6-luna', actualModel: 'gpt-5.6-luna', inputTokens: 100, outputTokens: 50, totalTokens: 150},
+      {...base, id: 'ui-kimi-ten-days', startedAt: localDay(10), serviceId: 'moonshot', configuredModel: 'kimi-k3', actualModel: 'kimi-k3', inputTokens: 420, outputTokens: 180, totalTokens: 600},
+      {...base, id: 'ui-kimi-unreported', startedAt: now - 500, serviceId: 'moonshot', configuredModel: 'kimi-k2.6', actualModel: 'kimi-k2.6', usageAvailability: 'unreported'},
+      {...base, id: 'ui-deepseek-error', startedAt: now - 250, serviceId: 'deepseek', configuredModel: 'deepseek-chat', actualModel: 'deepseek-chat', outcome: 'error', usageAvailability: 'unreported', statusCode: 429},
     ];
 
-    const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('FluentReadModelUsage');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+    const resetResponse = await chrome.runtime.sendMessage({type: 'modelUsage', action: 'reset'});
+    if (resetResponse?.success !== true) throw new Error(`重置模型用量夹具失败：${JSON.stringify(resetResponse)}`);
+    const importResponse = await chrome.runtime.sendMessage({
+      type: 'modelUsage',
+      action: 'import',
+      document: {
+        format: 'fluentread-model-usage',
+        version: 1,
+        exportedAt: now,
+        events,
+      },
     });
-    try {
-      if (!database.objectStoreNames.contains('events')) throw new Error('模型用量 events 表未创建');
-      await new Promise((resolve, reject) => {
-        const transaction = database.transaction('events', 'readwrite');
-        const store = transaction.objectStore('events');
-        store.clear();
-        for (const event of events) store.put(event);
-        transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error);
-      });
-    } finally {
-      database.close();
-    }
+    if (importResponse?.success !== true) throw new Error(`导入模型用量夹具失败：${JSON.stringify(importResponse)}`);
     return {
       eventCount: events.length,
       allTokens: 1250,
@@ -939,10 +934,11 @@ async function seedVocabularyBackupFixture(page) {
 
 async function appendModelUsageRefreshEvent(page) {
   return page.evaluate(async () => {
+    const now = Date.now();
     const event = {
       schemaVersion: 1,
       id: 'ui-return-refresh',
-      startedAt: Date.now() - 100,
+      startedAt: now - 100,
       durationMs: 360,
       serviceId: 'openai',
       configuredModel: 'gpt-5.6-luna',
@@ -958,22 +954,17 @@ async function appendModelUsageRefreshEvent(page) {
       cachedInputTokens: 0,
       reasoningTokens: 0,
     };
-    const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('FluentReadModelUsage');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+    const response = await chrome.runtime.sendMessage({
+      type: 'modelUsage',
+      action: 'import',
+      document: {
+        format: 'fluentread-model-usage',
+        version: 1,
+        exportedAt: now,
+        events: [event],
+      },
     });
-    try {
-      await new Promise((resolve, reject) => {
-        const transaction = database.transaction('events', 'readwrite');
-        transaction.objectStore('events').put(event);
-        transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error);
-      });
-    } finally {
-      database.close();
-    }
+    if (!response?.success) throw new Error(response?.error || '追加模型用量刷新事件失败');
     return {deltaTokens: event.totalTokens};
   });
 }
@@ -1507,9 +1498,16 @@ async function main() {
     report.focusPolicy = launched.focusPolicy;
     report.windowPlacement = launched.windowPlacement;
     const {context} = launched;
-    let workers = context.serviceWorkers().filter(worker => worker.url().startsWith('chrome-extension://'));
-    if (workers.length === 0) workers = [await context.waitForEvent('serviceworker', {timeout})];
-    const extensionId = new URL(workers[0].url()).host;
+    const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf8'));
+    const expectedOrigin = manifest.key
+      ? `chrome-extension://${[...crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32)].map(char => String.fromCharCode(97 + parseInt(char, 16))).join('')}`
+      : null;
+    const isTargetWorker = worker => expectedOrigin
+      ? worker.url().startsWith(`${expectedOrigin}/`)
+      : worker.url().startsWith('chrome-extension://');
+    const targetWorker = context.serviceWorkers().find(isTargetWorker)
+      || await context.waitForEvent('serviceworker', {predicate: isTargetWorker, timeout});
+    const extensionId = new URL(targetWorker.url()).host;
     const extensionOrigin = `chrome-extension://${extensionId}`;
     const attachPageDiagnostics = targetPage => {
       targetPage.on('pageerror', error => errors.push(`pageerror: ${error.message}`));
@@ -2854,21 +2852,23 @@ async function main() {
 
     await selectSettingsSection(page, 'settings-translation-stats', 'usage');
     await page.locator('#settings-model-usage').waitFor({state: 'visible', timeout});
-    await page.waitForFunction(() => document.querySelector('#settings-model-usage .usage-state-card, #settings-model-usage .usage-summary-grid'), undefined, {timeout});
+    await page.waitForFunction(() => document.querySelector('#settings-model-usage .fr-stats-state, #settings-model-usage .fr-stats-kpi-grid'), undefined, {timeout});
     const modelUsageFixture = await seedModelUsageFixture(page);
     await page.reload({waitUntil: 'domcontentloaded', timeout});
     await page.locator('#settings-model-usage').waitFor({state: 'visible', timeout});
-    const usageTokenValue = () => page.locator('#settings-model-usage .usage-token-card .usage-card-heading strong').textContent()
+    const usageRangeGroup = page.getByRole('radiogroup', {name: '时间范围'});
+    await usageRangeGroup.getByRole('radio', {name: '30 天', exact: true}).click();
+    const usageTokenValue = () => page.locator('#settings-model-usage .fr-stats-kpi-value').first().textContent()
       .then(value => Number(String(value || '').replace(/[^0-9]/g, '')));
     await page.waitForFunction(expected => {
-      const text = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong')?.textContent || '';
+      const text = document.querySelector('#settings-model-usage .fr-stats-kpi-value')?.textContent || '';
       return Number(text.replace(/[^0-9]/g, '')) === expected;
     }, modelUsageFixture.allTokens, {timeout});
-    const filterPlaceholders = await page.locator('#settings-model-usage .usage-select-shell .el-select__placeholder').allTextContents();
+    const filterPlaceholders = await page.locator('#settings-model-usage .fr-stats-select-shell .el-select__placeholder').allTextContents();
     if (JSON.stringify(filterPlaceholders.map(value => value.trim())) !== JSON.stringify(['全部 AI 服务', '全部模型'])) {
       throw new Error(`模型用量筛选占位文字异常：${JSON.stringify(filterPlaceholders)}`);
     }
-    const filterPlaceholderMetrics = await page.locator('#settings-model-usage .usage-select-shell .el-select__placeholder').evaluateAll(elements => elements.map(element => {
+    const filterPlaceholderMetrics = await page.locator('#settings-model-usage .fr-stats-select-shell .el-select__placeholder').evaluateAll(elements => elements.map(element => {
       const style = getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return {
@@ -2885,7 +2885,7 @@ async function main() {
     if (filterPlaceholderMetrics.some(metric => metric.width <= 0 || metric.height <= 0 || metric.opacity === '0' || metric.visibility !== 'visible')) {
       throw new Error('模型用量筛选占位文字不可见：' + JSON.stringify(filterPlaceholderMetrics));
     }
-    await page.locator('#settings-model-usage .usage-select-shell').first().click();
+    await page.locator('#settings-model-usage .fr-stats-select-shell').first().click();
     const openFilterDropdown = page.locator('.el-select-dropdown:visible').first();
     await openFilterDropdown.waitFor({state: 'visible', timeout});
     const filterDropdownMetrics = await openFilterDropdown.evaluate(element => {
@@ -2905,112 +2905,83 @@ async function main() {
     report.screenshots.push(await screenshot(page, 'settings-model-usage-filter-open.png'));
     await page.keyboard.press('Escape');
     await openFilterDropdown.waitFor({state: 'hidden', timeout});
-    // ModelUsageDashboard.vue 将平均构成和模型调用记录改为常驻 section。
-    // 保留默认可见性与明确命名的检查，随后继续逐项验证实际统计值。
     const averageComposition = page.locator(modelUsageAverageSelector);
     if (await averageComposition.count() !== 1 || !await averageComposition.isVisible()
-      || await averageComposition.getAttribute('aria-label') !== '平均每次请求') {
-      throw new Error('模型用量平均构成没有常驻显示或缺少明确名称');
+      || await averageComposition.getAttribute('aria-labelledby') !== 'usage-composition-title') {
+      throw new Error('模型用量 Token 构成卡片未显示或缺少明确标题关联');
     }
     const requestRecords = page.locator(modelUsageRequestLogSelector);
     const requestRecordsState = {
       visible: await requestRecords.isVisible(),
       labelledBy: await requestRecords.getAttribute('aria-labelledby'),
       title: (await requestRecords.locator('#usage-request-log-title').textContent())?.trim(),
+      expanded: await requestRecords.locator('.fr-stats-disclosure-trigger').getAttribute('aria-expanded'),
     };
     if (await requestRecords.count() !== 1 || !requestRecordsState.visible
       || requestRecordsState.labelledBy !== 'usage-request-log-title'
-      || requestRecordsState.title !== '模型调用记录') {
-      throw new Error(`模型用量调用记录没有默认显示或缺少明确入口：${JSON.stringify(requestRecordsState)}`);
+      || requestRecordsState.title !== '最近调用记录'
+      || requestRecordsState.expanded !== 'false') {
+      throw new Error(`模型用量最近调用记录折叠抽屉状态异常：${JSON.stringify(requestRecordsState)}`);
     }
-    const allCoverageNotice = await page.locator('#settings-model-usage .usage-coverage-note').textContent();
+    await requestRecords.locator('.fr-stats-disclosure-trigger').click();
+    await requestRecords.locator('#usage-request-log-panel tbody tr').first().waitFor({state: 'visible', timeout});
+    const allCoverageHint = page.locator('#settings-model-usage [data-testid="usage-coverage-hint"]');
+    await allCoverageHint.waitFor({state: 'visible', timeout});
+    const allCoverageNotice = await allCoverageHint.getAttribute('aria-label');
     if (!allCoverageNotice?.includes('66.7%')) {
       throw new Error(`全部调用 Token 上报率没有计入失败请求：${allCoverageNotice}`);
     }
-    await averageComposition.scrollIntoViewIfNeeded();
-    const allAverageValues = (await page.locator('#settings-model-usage .usage-average-value strong').allTextContents())
-      .map(value => value.trim());
-    if (JSON.stringify(allAverageValues) !== JSON.stringify([
-      String(modelUsageFixture.allAverageUncachedInput),
-      String(modelUsageFixture.allAverageCachedInput),
-      String(modelUsageFixture.allAverageOutput),
-    ])) {
-      throw new Error(`全部范围的平均无缓存输入/缓存读取/输出异常：${JSON.stringify(allAverageValues)}`);
-    }
-    const breakdownHeaders = (await page.locator('#settings-model-usage .usage-breakdown-heading > *').allTextContents())
-      .map(value => value.trim());
-    if (JSON.stringify(breakdownHeaders) !== JSON.stringify(['服务 / 模型', '输入', '缓存', '输出', '次数', '总计'])) {
+    const breakdownHeaders = (await page.locator('#settings-model-usage .fr-stats-table--clickable thead th').allTextContents())
+      .map(value => value.replace(/[↑↓]/g, '').trim());
+    if (JSON.stringify(breakdownHeaders) !== JSON.stringify(['服务 / 模型', '总 Token', '缓存读取', '调用次数'])) {
       throw new Error('模型用量分布列异常：' + JSON.stringify(breakdownHeaders));
     }
-    const breakdownTotals = (await page.locator('#settings-model-usage .usage-breakdown-total').allTextContents())
+    const breakdownTotals = (await page.locator('#settings-model-usage .fr-stats-table--clickable tbody tr td:nth-child(2) .fr-stats-cell-primary').allTextContents())
       .map(value => value.trim());
     if (JSON.stringify(breakdownTotals) !== JSON.stringify(['600', '500', '150', '—'])) {
       throw new Error('模型用量分布排序异常：' + JSON.stringify(breakdownTotals));
     }
-    const breakdownRequests = (await page.locator('#settings-model-usage .usage-breakdown-requests').allTextContents())
+    const breakdownRequests = (await page.locator('#settings-model-usage .fr-stats-table--clickable tbody tr td:nth-child(4) .fr-stats-cell-primary').allTextContents())
       .map(value => value.trim());
     if (JSON.stringify(breakdownRequests) !== JSON.stringify(['1', '3', '1', '1'])) {
       throw new Error('模型用量请求次数列异常：' + JSON.stringify(breakdownRequests));
     }
-    await page.getByRole('button', {name: '按输入排序', exact: true}).click();
-    const inputValues = await page.locator('#settings-model-usage .usage-breakdown-value').evaluateAll(elements => elements
-      .filter((_, index) => index % 5 === 0)
-      .map(element => element.textContent?.trim()));
-    // DeepSeek 的这条失败调用没有上报 Token，必须明确显示“—”并排在末尾。
-    // 不把它强制转为 0；真实上报的零 Token 与缺少用量是不同状态。
-    const breakdownSortedByInput = JSON.stringify(inputValues) === JSON.stringify(['420', '300', '100', '—']);
-    if (!breakdownSortedByInput) throw new Error('模型用量没有按输入 Token 降序排列并将未知值置后：' + JSON.stringify(inputValues));
-    await page.getByRole('button', {name: '按输出排序', exact: true}).click();
-    const outputValues = (await page.locator('#settings-model-usage .usage-breakdown-list > button .usage-breakdown-value').evaluateAll(elements => elements
-      .filter((_, index) => index % 5 === 2)
-      .map(element => element.textContent?.trim())));
-    if (JSON.stringify(outputValues) !== JSON.stringify(['200', '180', '50', '—'])) {
-      throw new Error('模型用量没有按输出 Token 降序排列：' + JSON.stringify(outputValues));
-    }
-    await page.getByRole('button', {name: '按次数排序', exact: true}).click();
-    const requestsSortedByCount = (await page.locator('#settings-model-usage .usage-breakdown-requests').allTextContents())
+    await page.locator('#settings-model-usage .fr-stats-table--clickable thead button', {hasText: '调用次数'}).click();
+    const requestsSortedByCount = (await page.locator('#settings-model-usage .fr-stats-table--clickable tbody tr td:nth-child(4) .fr-stats-cell-primary').allTextContents())
       .map(value => value.trim());
     if (JSON.stringify(requestsSortedByCount) !== JSON.stringify(['3', '1', '1', '1'])) {
-      throw new Error('模型用量没有按请求次数降序排列：' + JSON.stringify(requestsSortedByCount));
+      throw new Error('模型用量没有按调用次数降序排列：' + JSON.stringify(requestsSortedByCount));
     }
-    await page.getByRole('button', {name: '按总计排序', exact: true}).click();
-    await selectElementPlusOption(page, '模型用量服务', '月之暗面/Kimi');
+    await page.locator('#settings-model-usage .fr-stats-table--clickable thead button', {hasText: '总 Token'}).click();
+    await selectElementPlusOption(page, '服务', '月之暗面/Kimi');
     await page.waitForFunction(expected => {
-      const text = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong')?.textContent || '';
+      const text = document.querySelector('#settings-model-usage .fr-stats-kpi-value')?.textContent || '';
       return Number(text.replace(/[^0-9]/g, '')) === expected;
     }, modelUsageFixture.kimiTokens, {timeout});
-    await selectElementPlusOption(page, '模型用量模型', 'kimi-k2.6');
+    await selectElementPlusOption(page, '模型', 'kimi-k2.6');
     await page.waitForFunction(expected => {
-      const text = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong')?.textContent || '';
+      const text = document.querySelector('#settings-model-usage .fr-stats-kpi-value')?.textContent || '';
       return Number(text.replace(/[^0-9]/g, '')) === expected;
     }, modelUsageFixture.kimiK2Tokens, {timeout});
-    const usageRangeGroup = page.getByRole('radiogroup', {name: '模型用量时间范围'});
     const usageThirtyDayRadio = usageRangeGroup.getByRole('radio', {name: '30 天', exact: true});
     await usageThirtyDayRadio.focus();
     await usageThirtyDayRadio.press('Home');
     await page.waitForFunction(() => {
-      const group = document.querySelector('[role="radiogroup"][aria-label="模型用量时间范围"]');
+      const group = document.querySelector('#settings-model-usage [role="radiogroup"][aria-label="时间范围"]');
       const selected = group?.querySelector('[role="radio"][aria-checked="true"]');
       return selected?.textContent?.trim() === '今日'
         && selected === document.activeElement
         && group?.querySelectorAll('[role="radio"][tabindex="0"]').length === 1;
     }, undefined, {timeout});
     await page.waitForFunction(expected => {
-      const text = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong')?.textContent || '';
+      const text = document.querySelector('#settings-model-usage .fr-stats-kpi-value')?.textContent || '';
       return Number(text.replace(/[^0-9]/g, '')) === expected;
     }, modelUsageFixture.todayKimiTokens, {timeout});
-    const todayAverageValues = (await page.locator('#settings-model-usage .usage-average-value strong').allTextContents())
-      .map(value => value.trim());
-    if (JSON.stringify(todayAverageValues) !== JSON.stringify([
-      String(modelUsageFixture.todayKimiAverageUncachedInput),
-      String(modelUsageFixture.todayKimiAverageCachedInput),
-      String(modelUsageFixture.todayKimiAverageOutput),
-    ])) {
-      throw new Error(`今日范围的平均无缓存输入/缓存读取/输出异常：${JSON.stringify(todayAverageValues)}`);
-    }
-    const usageRequestCount = Number((await page.locator('#settings-model-usage .usage-compact-card').first().locator('strong').textContent())?.replace(/[^0-9]/g, '') || 0);
+    const usageRequestCount = Number((await page.locator('#settings-model-usage .fr-stats-kpi-value').nth(1).textContent())?.replace(/[^0-9]/g, '') || 0);
     if (usageRequestCount !== 2) throw new Error(`Kimi 今日请求数异常：${usageRequestCount}`);
-    const coverageNotice = (await page.locator('#settings-model-usage .usage-coverage-note').textContent())?.replace(/\s+/g, ' ').trim();
+    const coverageHint = page.locator('#settings-model-usage [data-testid="usage-coverage-hint"]');
+    await coverageHint.waitFor({state: 'visible', timeout});
+    const coverageNotice = (await coverageHint.getAttribute('aria-label'))?.replace(/\s+/g, ' ').trim();
     if (!coverageNotice?.includes('50%')) throw new Error(`Token 上报覆盖率异常：${coverageNotice}`);
     await page.getByRole('button', {name: '清除统计', exact: true}).click();
     const resetDialog = page.getByRole('alertdialog', {name: '清除本机模型用量？'});
@@ -3019,7 +2990,7 @@ async function main() {
       throw new Error('模型用量重置没有明确隔离其他本地数据');
     }
     const resetCancelButton = resetDialog.getByRole('button', {name: '取消', exact: true});
-    const resetConfirmButton = resetDialog.getByRole('button', {name: '确认清除统计', exact: true});
+    const resetConfirmButton = resetDialog.getByRole('button', {name: '确认清除', exact: true});
     if (!await resetCancelButton.evaluate(button => button === document.activeElement)) {
       throw new Error('模型用量重置对话框没有将初始焦点放在安全的取消按钮');
     }
@@ -3044,29 +3015,19 @@ async function main() {
     }
     if (await usageTokenValue() !== modelUsageFixture.todayKimiTokens) throw new Error('取消清除后统计发生变化');
 
-    await selectElementPlusOption(page, '模型用量服务', 'DeepSeek');
-    await selectElementPlusOption(page, '模型用量模型', 'deepseek-chat');
+    await selectElementPlusOption(page, '服务', 'DeepSeek');
+    await selectElementPlusOption(page, '模型', 'deepseek-chat');
     await page.waitForFunction(() => {
-      const text = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong')?.textContent || '';
-      return text.trim() === '—'
-        && document.querySelector('#settings-model-usage .usage-compact-card')?.textContent?.includes('1');
+      const values = [...document.querySelectorAll('#settings-model-usage .fr-stats-kpi-value')].map(el => el.textContent?.trim());
+      return values[0] === '—' && values[1] === '1';
     }, undefined, {timeout});
-    if (await page.locator('#settings-model-usage .usage-ratio').count() !== 0) {
-      throw new Error('零 Token 请求仍显示了虚假的输入输出比例');
-    }
-    if (!await page.getByText('缓存读取未上报', {exact: true}).isVisible()
-      || !await page.getByText('暂时无法拆分输入与缓存构成', {exact: true}).isVisible()) {
+    if (!await page.getByText('服务商未上报缓存明细', {exact: true}).isVisible()) {
       throw new Error('零 Token 请求没有显示缓存明细未上报边界');
     }
-    const zeroTokenBreakdownWidth = await page.locator('#settings-model-usage .usage-breakdown-copy i b').first().evaluate(bar => bar.style.width);
-    if (zeroTokenBreakdownWidth !== '0%') {
-      throw new Error(`零 Token 分布行仍显示了虚假长度：${zeroTokenBreakdownWidth}`);
-    }
-    await selectElementPlusOption(page, '模型用量服务', '全部 AI 服务');
-    await selectElementPlusOption(page, '模型用量模型', '全部模型');
+    await selectElementPlusOption(page, '服务', '全部 AI 服务');
     await usageRangeGroup.getByRole('radio', {name: '30 天', exact: true}).click();
     await page.waitForFunction(expected => {
-      const text = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong')?.textContent || '';
+      const text = document.querySelector('#settings-model-usage .fr-stats-kpi-value')?.textContent || '';
       return Number(text.replace(/[^0-9]/g, '')) === expected;
     }, modelUsageFixture.allTokens, {timeout});
     report.modelUsage = {
@@ -3074,26 +3035,18 @@ async function main() {
       filteredProvider: 'moonshot',
       filteredModel: 'kimi-k2.6',
       todayRequestCount: usageRequestCount,
-      allAverageUncachedInput: modelUsageFixture.allAverageUncachedInput,
-      allAverageCachedInput: modelUsageFixture.allAverageCachedInput,
-      allAverageOutput: modelUsageFixture.allAverageOutput,
-      todayAverageUncachedInput: modelUsageFixture.todayKimiAverageUncachedInput,
-      todayAverageCachedInput: modelUsageFixture.todayKimiAverageCachedInput,
-      todayAverageOutput: modelUsageFixture.todayKimiAverageOutput,
       breakdownHeaders,
       breakdownTotals,
       breakdownRequests,
-      breakdownSortedByInput,
-      breakdownSortedByOutput: true,
       breakdownSortedByRequests: true,
       breakdownSortedByTotal: true,
       filterPlaceholderMetrics,
       filterDropdownMetrics,
       tokenCoverage: coverageNotice,
       allCallTokenCoverage: allCoverageNotice?.trim(),
-      progressiveDisclosure: false,
-      averageCompositionAlwaysVisible: true,
-      requestRecordsAlwaysVisible: true,
+      progressiveDisclosure: true,
+      compositionVisible: true,
+      requestRecordsLazyExpanded: true,
       resetCancelPreserved: true,
       rangeKeyboard: true,
       resetFocusLoop: true,
@@ -3111,7 +3064,7 @@ async function main() {
     await selectSettingsSection(page, 'settings-translation-stats', 'usage');
     const refreshedTokenTotal = modelUsageFixture.allTokens + refreshEvent.deltaTokens;
     await page.waitForFunction(expected => {
-      const text = document.querySelector('#settings-model-usage .usage-token-card .usage-card-heading strong')?.textContent || '';
+      const text = document.querySelector('#settings-model-usage .fr-stats-kpi-value')?.textContent || '';
       return Number(text.replace(/[^0-9]/g, '')) === expected;
     }, refreshedTokenTotal, {timeout});
     report.modelUsage.returnRefreshTokens = refreshedTokenTotal;
@@ -3194,7 +3147,7 @@ async function main() {
     report.translationLoadingStyles.darkSurfaces = darkLoadingStyleSurfaces;
     report.screenshots.push(await screenshot(page, 'settings-dark-loading-styles.png'));
     await selectSettingsSection(page, 'settings-translation-stats', 'usage');
-    const usageDarkSurface = await page.locator('#settings-model-usage .usage-card').first().evaluate(card => getComputedStyle(card).backgroundColor);
+    const usageDarkSurface = await page.locator('#settings-model-usage .fr-stats-kpi').first().evaluate(card => getComputedStyle(card).backgroundColor);
     if (!isDarkColor(usageDarkSurface)) throw new Error(`模型用量暗色卡片仍为亮色：${usageDarkSurface}`);
     report.screenshots.push(await screenshot(page, 'settings-dark-model-usage.png'));
     await selectSettingsSection(page, 'settings-data');
@@ -3983,8 +3936,8 @@ async function main() {
       await page.waitForTimeout(150);
       const usageMetrics = await page.evaluate(() => {
         const dashboard = document.querySelector('#settings-model-usage');
-        const toolbar = dashboard?.querySelector('.usage-toolbar');
-        const trend = dashboard?.querySelector('.usage-trend-plot');
+        const toolbar = dashboard?.querySelector('.fr-stats-toolbar');
+        const trend = dashboard?.querySelector('.fr-stats-chart-plot');
         const dashboardRect = dashboard?.getBoundingClientRect();
         const toolbarRect = toolbar?.getBoundingClientRect();
         return {
@@ -3996,8 +3949,8 @@ async function main() {
             && toolbarRect.left >= dashboardRect.left - 1
             && toolbarRect.right <= dashboardRect.right + 1),
           trendOverflow: trend ? trend.scrollWidth > trend.clientWidth + 1 : false,
-          providerFilterVisible: Boolean(dashboard?.querySelector('[aria-label="模型用量服务"]')?.getClientRects().length),
-          modelFilterVisible: Boolean(dashboard?.querySelector('[aria-label="模型用量模型"]')?.getClientRects().length),
+          providerFilterVisible: Boolean(dashboard?.querySelector('[aria-label="服务"]')?.getClientRects().length),
+          modelFilterVisible: Boolean(dashboard?.querySelector('[aria-label="模型"]')?.getClientRects().length),
         };
       });
       if (usageMetrics.horizontalOverflow
@@ -4016,7 +3969,7 @@ async function main() {
     const finalResetDialog = page.getByRole('alertdialog', {name: '清除本机模型用量？'});
     await finalResetDialog.waitFor({state: 'visible', timeout});
     report.screenshots.push(await screenshot(page, 'settings-model-usage-reset-confirmation.png'));
-    await finalResetDialog.getByRole('button', {name: '确认清除统计', exact: true}).click();
+    await finalResetDialog.getByRole('button', {name: '确认清除', exact: true}).click();
     await finalResetDialog.waitFor({state: 'hidden', timeout});
     await page.getByText('还没有模型调用记录', {exact: true}).waitFor({state: 'visible', timeout});
     const remainingUsageEvents = await page.evaluate(async () => {

@@ -784,6 +784,83 @@
         "tests/interfaceSettingsLifecycle.test.ts"
       ],
       "scenario": "保留原始官方品牌图标不变，为 15 套工艺 Popup 皮肤叠加专属外缘趣味装饰并隔离渐变 ID"
+    },
+    "src/ui/components/stats/StatsInfoHint.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "统计指标提示按钮的悬停与焦点辅助浮层渲染及 ShadowRoot 适配"
+    },
+    "src/ui/components/stats/StatsKpiCard.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "翻译概览与模型用量顶部四列 KPI 摘要卡片的主值、进度条、语义图标与口径提示渲染"
+    },
+    "src/ui/components/stats/StatsToolbar.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "统计筛选栏、方向键时间范围单选切换、统计说明浮层与刷新/清除动作触发"
+    },
+    "src/ui/components/stats/StatsTrendChart.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "统计趋势柱图指标切换、悬停与键盘方向导航及底部检视摘要同步"
+    },
+    "src/ui/components/stats/StatsDisclosureCard.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "默认折叠抽屉卡片的展开/收起切换及懒挂载请求明细面板"
+    },
+    "src/ui/components/stats/StatsResetDialog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "模态清除确认弹窗的焦点陷阱、Escape 关闭、会话版本号事件隔离与确认操作"
+    },
+    "src/features/translation-stats/ui/TranslationServiceTable.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "翻译概览四列服务表现与免费线路表的排序、行点击筛选与悬停明细提示"
+    },
+    "src/features/translation-stats/ui/TranslationRequestLog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "按需展开的翻译请求明细筛选、排序、分页与指定页跳转"
+    },
+    "src/features/model-usage/ui/ModelTokenComposition.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "模型用量三主类 Token 构成条、占比清单与单行平均调用摘要展示"
+    },
+    "src/features/model-usage/ui/ModelBreakdownList.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "模型用量四列服务与模型分布的排序、点击联动筛选与速度提示"
+    },
+    "src/features/model-usage/ui/ModelRequestLog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/usageDashboardLifecycle.test.ts"
+      ],
+      "scenario": "按需展开的模型调用记录场景/状态/缓存筛选、Token 胶囊渲染与指定页跳转"
     }
   }
 }

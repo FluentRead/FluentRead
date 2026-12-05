@@ -35,7 +35,7 @@ import {sectionTranslationRulesLegacyText} from './sectionTranslationRulesLegacy
 import {createLegacyCorrectionText} from './legacy-corrections';
 import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsJapaneseMessages} from './localTts';
-import {translationStatsJapaneseMessages} from './translationStats';
+import {localInsightsMessages} from './localInsights';
 import {localTranslationJapaneseMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
@@ -469,7 +469,7 @@ export const jaJPMessages = {
     "options.userscriptUnavailableTitle": "ユーザースクリプトでは利用できません",
     "options.userscriptUnavailableDescription": "この機能にはブラウザー拡張機能の実行環境が必要です。利用するには FluentRead 拡張機能をインストールしてください。",
     ...localTtsJapaneseMessages,
-    ...translationStatsJapaneseMessages,
+    ...localInsightsMessages['ja-JP'],
     "settings.services.library.freeReady": "API キーは不要です。利用可能な無料サービスを自動で選択します。",
     "settings.services.library.keepOne": "少なくとも1つのサービスを有効にしてください。",
     "settings.services.library.defaultReplacement": "ウェブページ翻訳の既定のサービスが {service} に変わります。",

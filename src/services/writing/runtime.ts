@@ -20,7 +20,7 @@ import {
 } from '@/src/core/config/writing';
 import {createHarnessGenerator, normalizeHarnessModelError} from '@/src/services/harness/generation';
 import {createHarnessUsageEvent} from '@/src/services/harness/usage';
-import type {ModelUsageEvent} from '@/src/services/model-usage/types';
+import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
 import type {WritingErrorCode, WritingProgress, WritingRequest, WritingResponse} from '@/src/features/writing-assistant/types';
 
 const IDLE_STREAM_TIMEOUT_MS = 30000;

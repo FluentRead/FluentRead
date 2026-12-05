@@ -11,7 +11,7 @@ import {getTranslationServiceUnavailableMessage} from '@/src/services/translatio
 import {cancelResponseReader} from '@/src/platform/http/runtime';
 import type {HarnessMessage} from '@/src/core/harness/surface';
 import type {HarnessGenerate, HarnessGenerateResult, HarnessToolCall, HarnessToolDefinition} from '@/src/core/harness/loop';
-import type {ModelUsageEvent} from '@/src/services/model-usage/types';
+import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
 import {createChatGPTPlanHarnessModel, type ChatGPTPlanPromptMessage, type ChatGPTPlanPromptPart, type ChatGPTPlanUsage} from './chatgptPlanModel';
 import {createHarnessStreamExecutor, type HarnessStreamOptions} from './modelGateway';
 import {createHarnessUsageEvent, type HarnessUsage} from './usage';

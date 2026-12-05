@@ -19,12 +19,12 @@ import {TranslationProviderDeadlineError} from '../requestDeadline';
 import {TranslationRequestSchedulerDeadlineError} from '../requestScheduler';
 import {waitForBoundedPersistence} from '../persistenceBarrier';
 import {serializeTranslationError} from '../errors';
-import {measureImageDataUrlBytes, measureTranslationText} from '@/src/services/translation-stats/measure';
+import {measureTranslationText} from '@/src/core/stats/translationStatsMeasure';
 import {
     TRANSLATION_STATS_MAX_ROUTE_ATTEMPTS,
     type TranslationRequestOutcome,
     type TranslationRequestSource,
-} from '@/src/services/translation-stats/types';
+} from '@/src/core/stats/translationStatsTypes';
 import type {TranslationRequestExecution, TranslationRequestTrace} from './protocol';
 
 export function modelUsagePurpose(message: TranslationRequestMessage): TranslationModelUsageRecord['purpose'] {
@@ -138,7 +138,7 @@ export function createBrokerTelemetry(options: BrokerTelemetryOptions) {
         startedAt: number,
         generation: number,
         outcome: TranslationRequestOutcome,
-        result?: string | string[],
+        _result?: string | string[],
         error?: unknown,
     ): void {
         if (!deps.recordTranslationRequest) return;
@@ -154,12 +154,8 @@ export function createBrokerTelemetry(options: BrokerTelemetryOptions) {
                 mode: imageInput ? 'image' : Array.isArray(message.origin) ? 'batch' : 'single',
                 segmentCount: input.segmentCount,
                 sourceChars: input.chars,
-                sourceBytes: input.bytes + measureImageDataUrlBytes(imageInput),
-                ...(result !== undefined ? {resultChars: measureTranslationText(result).chars} : {}),
                 source: translationRequestSource(trace, input.segmentCount),
                 cachedSegments: trace.cachedSegments,
-                upstreamCalls: trace.upstreamCalls,
-                upstreamMs: trace.upstreamMs,
                 outcome,
                 ...(trace.routeAttempts.length > 0 ? {
                     routes: [...new Set(trace.routeAttempts.map((attempt) => attempt.route))],

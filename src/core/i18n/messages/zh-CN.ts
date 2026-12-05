@@ -31,7 +31,7 @@ import googleDriveText from './google-drive/zh-CN.json';
 import cloudBackupText from './cloud-backup/zh-CN.json';
 import type {MessageCatalog} from '../types';
 import {localTtsChineseMessages} from './localTts';
-import {translationStatsChineseMessages} from './translationStats';
+import {localInsightsChineseMessages} from './localInsights';
 import {localTranslationChineseMessages} from './localTranslation';
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import task7ChineseMessages from './task7-features/zh-CN.json';
@@ -465,7 +465,7 @@ export const zhCNMessages = {
     "options.userscriptUnavailableTitle": "油猴脚本暂不支持此功能",
     "options.userscriptUnavailableDescription": "此功能需要浏览器扩展的运行环境。请安装流畅阅读浏览器扩展后使用。",
     ...localTtsChineseMessages,
-    ...translationStatsChineseMessages,
+    ...localInsightsChineseMessages,
     "settings.services.library.freeReady": "无需 API Key，自动选择可用的免费服务",
     "settings.services.library.keepOne": "至少保留一个服务",
     "settings.services.library.defaultReplacement": "默认网页翻译将改用 {service}。",

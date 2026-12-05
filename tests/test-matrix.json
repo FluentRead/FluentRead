@@ -673,6 +673,7 @@
       "tests/oneDriveSync.test.ts",
       "tests/oneDriveSyncClient.test.ts",
       "tests/pkceSession.test.ts",
+      "tests/modelUsageI18n.test.ts",
       "tests/iconActionButton.test.ts",
       "tests/learningCenterI18n.test.ts",
       "tests/materialWorkspaceSubcomponents.test.ts",

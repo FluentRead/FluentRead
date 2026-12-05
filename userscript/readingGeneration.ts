@@ -6,7 +6,7 @@
  */
 import type {Config} from '@/src/core/config/model';
 import type {HarnessGenerate, HarnessToolDefinition} from '@/src/core/harness/loop';
-import type {ModelUsageEvent} from '@/src/services/model-usage/types';
+import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
 import {normalizeHarnessTransportError} from '@/src/services/harness/modelConfig';
 import {createHarnessStreamExecutor} from '@/src/services/harness/modelGateway';
 

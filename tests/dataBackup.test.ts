@@ -19,7 +19,7 @@ import {
     MODEL_USAGE_TRANSFER_FORMAT,
     MODEL_USAGE_TRANSFER_VERSION,
     type ModelUsageTransferDocument,
-} from '@/src/services/model-usage/types';
+} from '@/src/core/stats/modelUsageTypes';
 
 function vocabulary(): VocabularyBookExport {
     return {

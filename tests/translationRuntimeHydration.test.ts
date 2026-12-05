@@ -18,7 +18,7 @@ async function runtimeFixture(service = 'freeTranslation', aiRequestTimeoutMs = 
     const cache = {setLimits: vi.fn(async () => {}), get: vi.fn(async () => null), set: vi.fn(async () => true),
         clear: vi.fn(async () => {}), cleanup: vi.fn(async () => {}), getStats: vi.fn(async () => ({entries: 2, bytes: 8}))};
     vi.doMock('@/src/services/translation/cache', () => ({buildTranslationCacheKey: JSON.stringify, translationCache: cache}));
-    const modelUsage = {captureGeneration: vi.fn(() => 7), recordMany: vi.fn(async () => 1)};
+    const modelUsage = {captureGeneration: vi.fn(() => 7), recordBuffered: vi.fn(), recordMany: vi.fn(async () => 1)};
     const translationStats = {captureGeneration: vi.fn(() => 11), record: vi.fn()};
     const getModelUsageRepository = vi.fn(() => modelUsage);
     const getTranslationStatsRepository = vi.fn(() => translationStats);
@@ -73,7 +73,7 @@ describe('实际翻译 composition 的水合与总截止时间', () => {
         await expect(f.runtime.translateWithCache({origin: 'Readable English source text.'})).resolves.toBe('真实翻译结果');
         if (records) {
             expect(f.modelUsage.captureGeneration).toHaveBeenCalledOnce();
-            expect(f.modelUsage.recordMany).toHaveBeenCalledWith([expect.objectContaining({inputTokens: 4, outputTokens: 2})], 7);
+            expect(f.modelUsage.recordBuffered).toHaveBeenCalledWith([expect.objectContaining({inputTokens: 4, outputTokens: 2})], 7);
             expect(f.translationStats.captureGeneration).toHaveBeenCalledOnce();
             expect(f.translationStats.record).toHaveBeenCalledWith(expect.objectContaining({outcome: 'success'}), 11);
         } else {
@@ -155,11 +155,14 @@ describe('实际 Vite 翻译组合根的统计可达性', () => {
         const platform = resolve(root, 'userscript/platform.ts');
         const usage = resolve(root, 'src/platform/storage/modelUsageRepository.ts');
         const stats = resolve(root, 'src/platform/storage/translationStatsRepository.ts');
-        const usageAggregation = resolve(root, 'src/services/model-usage/aggregation.ts');
-        const statsAggregation = resolve(root, 'src/services/translation-stats/aggregation.ts');
+        const usageAggregation = resolve(root, 'src/core/stats/modelUsageAggregation.ts');
+        const statsAggregation = resolve(root, 'src/core/stats/translationStatsAggregation.ts');
         // 数据库、聚合、handler 和组合根使用真实源码；网络/配置等无关端口外置，避免此构建测试启动页面。
         const owned = new Set([runtime, platform, usage, stats, usageAggregation, statsAggregation,
-            resolve(root, 'src/services/model-usage/types.ts'), resolve(root, 'src/services/translation-stats/types.ts'),
+            resolve(root, 'src/core/stats/timeBuckets.ts'), resolve(root, 'src/core/stats/sanitize.ts'),
+            resolve(root, 'src/core/stats/modelUsageTypes.ts'), resolve(root, 'src/core/stats/modelUsageCodec.ts'),
+            resolve(root, 'src/core/stats/translationStatsTypes.ts'), resolve(root, 'src/core/stats/translationStatsCodec.ts'),
+            resolve(root, 'src/services/stats/protocol.ts'),
             resolve(root, 'src/app/background/handlers/modelUsage.ts')]);
         const similar = resolve(fixture, 'modelUsageRepository.ts');
         const rawUsage = usage + '?raw';

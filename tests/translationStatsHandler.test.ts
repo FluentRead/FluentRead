@@ -6,17 +6,17 @@ import {
     parseTranslationStatsRequestQuery,
     type TranslationStatsRepositoryContract,
 } from '@/src/app/background/handlers/translationStats';
-import {buildTranslationStatsSnapshot} from '@/src/services/translation-stats/aggregation';
-import type {TranslationStatsRequestPage} from '@/src/services/translation-stats/types';
+import {buildTranslationStatsSnapshot} from '@/src/core/stats/translationStatsAggregation';
+import type {TranslationStatsRequestPage} from '@/src/core/stats/translationStatsTypes';
 
 const trustedContext = {sender: {url: 'chrome-extension://fluentread/options.html#settings-translation-stats'}};
 const isOptionsUrl = (url: string) => url.startsWith('chrome-extension://fluentread/options.html');
 
 function createRepository() {
     return {
-        getDashboard: vi.fn(async (filter) => buildTranslationStatsSnapshot([], filter, {now: 1_000})),
+        getDashboard: vi.fn(async (filter) => buildTranslationStatsSnapshot({rollups: [], filter, now: 1_000})),
         getRequestLog: vi.fn(async (query): Promise<TranslationStatsRequestPage> => ({
-            generatedAt: 1_000,
+            updatedAt: 1_000,
             filter: query.filter,
             sort: query.sort ?? 'recent',
             offset: query.offset ?? 0,
@@ -88,7 +88,7 @@ describe('翻译统计后台消息协议', () => {
         expect(handler.type).toBe(TRANSLATION_STATS_MESSAGE_TYPE);
 
         const snapshot = await handler.handle({type: 'translationStats', action: 'query', filter: {range: 'today'}}, trustedContext);
-        expect(snapshot).toMatchObject({success: true, data: {selected: {filter: {range: 'today'}}}});
+        expect(snapshot).toMatchObject({success: true, data: {filter: {range: 'today'}}});
         expect(repository.getDashboard).toHaveBeenCalledWith({range: 'today'});
 
         const page = await handler.handle({type: 'translationStats', action: 'list', query: {filter: {range: '30d'}, limit: 50}}, trustedContext);

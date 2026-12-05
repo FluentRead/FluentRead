@@ -35,7 +35,7 @@ import {sectionTranslationRulesLegacyText} from './sectionTranslationRulesLegacy
 import {createLegacyCorrectionText} from './legacy-corrections';
 import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsKoreanMessages} from './localTts';
-import {translationStatsKoreanMessages} from './translationStats';
+import {localInsightsMessages} from './localInsights';
 import {localTranslationKoreanMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
@@ -469,7 +469,7 @@ export const koKRMessages = {
     "options.userscriptUnavailableTitle": "유저스크립트에서 사용할 수 없음",
     "options.userscriptUnavailableDescription": "이 기능에는 브라우저 확장 프로그램의 실행 환경이 필요합니다. FluentRead 확장 프로그램을 설치해 사용하세요.",
     ...localTtsKoreanMessages,
-    ...translationStatsKoreanMessages,
+    ...localInsightsMessages['ko-KR'],
     "settings.services.library.freeReady": "API 키 없이 사용 가능한 무료 서비스를 자동으로 선택합니다.",
     "settings.services.library.keepOne": "서비스를 하나 이상 활성화해 두세요.",
     "settings.services.library.defaultReplacement": "웹페이지 번역에 기본으로 사용할 서비스가 {service}(으)로 바뀝니다.",

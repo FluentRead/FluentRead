@@ -322,7 +322,7 @@ describe('userscript remote UI language data', () => {
         const defaultCols = packMessageCatalog(userscriptPageMessages(zhCNMessages));
         provider.restoreDefaultMessageColumns([defaultCols[0], defaultCols[1]]);
         const original = UI_LANGUAGE_BUNDLES['en-US'];
-        const messages = Object.fromEntries(Object.entries(original.messages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.')));
+        const messages = Object.fromEntries(Object.entries(original.messages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.') && !key.startsWith('modelUsage.')));
         const expected = {...original, messages, legacyText: {...original.legacyText, ...mimoRetirementLegacyText['en-US']}};
         const core = await import('@/src/core/i18n');
         expect(core.hasUiLanguageBundle('en-US')).toBe(false);

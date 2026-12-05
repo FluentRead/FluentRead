@@ -1,29 +1,24 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {emptyTranslationStatsTotals} from '@/src/services/translation-stats/aggregation';
+import {emptyTranslationStatsTotals} from '@/src/core/stats/translationStatsAggregation';
+import type {
+    TranslationRouteItem,
+    TranslationStatsServiceItem,
+    TranslationStatsTimelinePoint,
+    TranslationStatsTotals,
+} from '@/src/core/stats/translationStatsTypes';
 import {
-    breakdownMetric,
     buildErrorKindRows,
-    buildHistogramRows,
     buildTrendBars,
-    formatStatsBytes,
     formatStatsCompact,
     formatStatsDuration,
     formatStatsNumber,
     formatStatsPercent,
     requestPageRange,
     routeMetric,
-    sortBreakdown,
+    serviceMetric,
     sortRoutes,
-    trimHistogramRows,
+    sortServices,
 } from '@/src/features/translation-stats/model/presentation';
-import {emptyTranslationRouteTotals} from '@/src/services/translation-stats/aggregation';
-import type {
-    TranslationRouteBreakdownItem,
-    TranslationRouteTotals,
-    TranslationStatsBreakdownItem,
-    TranslationStatsTimelinePoint,
-    TranslationStatsTotals,
-} from '@/src/services/translation-stats/types';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,12 +30,44 @@ function point(key: string, overrides: Partial<TranslationStatsTotals>): Transla
     return {key, label: key, startedAt: 0, totals: totals(overrides)};
 }
 
-function item(serviceId: string, model: string, overrides: Partial<TranslationStatsTotals>): TranslationStatsBreakdownItem {
-    return {serviceId, model, totals: totals(overrides)};
+function service(serviceId: string, model: string, overrides: Partial<TranslationStatsServiceItem>): TranslationStatsServiceItem {
+    return {
+        serviceId,
+        model,
+        requestCount: 0,
+        completed: 0,
+        failed: 0,
+        cancelled: 0,
+        successRate: null,
+        sourceChars: 0,
+        averageSourceChars: null,
+        averageDurationMs: null,
+        maxDurationMs: null,
+        share: 0,
+        ...overrides,
+    };
+}
+
+function route(id: string, overrides: Partial<TranslationRouteItem>): TranslationRouteItem {
+    return {
+        serviceId: 'freeTranslation',
+        route: id,
+        attemptCount: 0,
+        completed: 0,
+        failed: 0,
+        cancelled: 0,
+        successRate: null,
+        chars: 0,
+        averageChars: null,
+        averageDurationMs: null,
+        maxDurationMs: null,
+        share: 0,
+        ...overrides,
+    };
 }
 
 describe('翻译统计展示模型', () => {
-    it('同语言面板重复渲染复用全部数量、比例、时长与字节格式器', async () => {
+    it('同语言面板重复渲染复用全部数量、比例与时长格式器', async () => {
         vi.resetModules();
         const format = await import('@/src/features/translation-stats/model/presentation');
         const formatter = vi.spyOn(Intl, 'NumberFormat');
@@ -52,17 +79,14 @@ describe('翻译统计展示模型', () => {
             expect(format.formatStatsDuration(2345, 'en-US')).toBe('2.35 sec');
             expect(format.formatStatsDuration(12_340, 'en-US')).toBe('12.3 sec');
             expect(format.formatStatsDuration(125_000, 'en-US')).toBe('2 min 5 sec');
-            expect(format.formatStatsBytes(512, 'en-US')).toBe('512 byte');
-            expect(format.formatStatsBytes(1536, 'en-US')).toBe('1.5 kB');
-            expect(format.formatStatsBytes(3 * 1024 * 1024, 'en-US')).toBe('3 MB');
         }
-        expect(formatter).toHaveBeenCalledTimes(11);
+        expect(formatter).toHaveBeenCalledTimes(8);
     });
 
     it('请求趋势按结果分段，耗时与文本量按最大值计算柱高', () => {
         const points = [
-            point('a', {requestCount: 4, outcomes: {success: 2, error: 1, timeout: 0, cancelled: 1}, averageDurationMs: 500, sourceChars: 100}),
-            point('b', {requestCount: 2, outcomes: {success: 2, error: 0, timeout: 0, cancelled: 0}, averageDurationMs: null, sourceChars: 400}),
+            point('a', {requestCount: 4, completed: 2, failed: 1, cancelled: 1, averageDurationMs: 500, sourceChars: 100}),
+            point('b', {requestCount: 2, completed: 2, failed: 0, cancelled: 0, averageDurationMs: null, sourceChars: 400}),
             point('c', {}),
         ];
 
@@ -79,26 +103,13 @@ describe('翻译统计展示模型', () => {
 
         const latency = buildTrendBars(points, 'latency');
         expect(latency.maximum).toBe(500);
-        expect(latency.bars.map((bar) => [bar.value, bar.height, bar.segments.length])).toEqual([[500, 100, 0], [null, 0, 0], [null, 0, 0]]);
+        expect(latency.bars.map((bar) => [bar.value, bar.height, bar.segments.length])).toEqual([
+            [500, 100, 0],
+            [null, 0, 0],
+            [null, 0, 0],
+        ]);
         expect(buildTrendBars(points, 'chars').bars.map((bar) => bar.height)).toEqual([25, 100, 0]);
         expect(buildTrendBars([], 'requests')).toEqual({maximum: 0, bars: []});
-    });
-
-    it('分布行携带上下界、占比和相对最大桶比例', () => {
-        expect(buildHistogramRows([1, 3, 0], [100, 200])).toEqual({
-            total: 4,
-            rows: [
-                {index: 0, lower: null, upper: 100, count: 1, share: 0.25, ratio: 1 / 3},
-                {index: 1, lower: 100, upper: 200, count: 3, share: 0.75, ratio: 1},
-                {index: 2, lower: 200, upper: null, count: 0, share: 0, ratio: 0},
-            ],
-        });
-        expect(buildHistogramRows([0, 0], [10]).rows.map((row) => [row.share, row.ratio])).toEqual([[0, 0], [0, 0]]);
-
-        const rows = buildHistogramRows([3, 0, 1, 0, 0, 0, 0, 0], [1, 2, 3, 4, 5, 6, 7]).rows;
-        expect(trimHistogramRows(rows).map((row) => row.index)).toEqual([0, 1, 2, 3, 4]);
-        expect(trimHistogramRows(rows, 1).map((row) => row.index)).toEqual([0, 1, 2]);
-        expect(trimHistogramRows(buildHistogramRows([0, 0, 0, 0, 0, 0, 0, 9], [1, 2, 3, 4, 5, 6, 7]).rows)).toHaveLength(8);
     });
 
     it('失败原因只保留出现过的分类并按次数降序', () => {
@@ -110,46 +121,40 @@ describe('翻译统计展示模型', () => {
         expect(buildErrorKindRows(emptyTranslationStatsTotals().errorKinds)).toEqual([]);
     });
 
-    it('服务表现按指标排序，缺失值始终在后且同值按请求量与名称稳定排序', () => {
+    it('服务表现按精简指标排序，缺失值始终在后且同值按请求量与名称稳定排序', () => {
         const rows = [
-            item('google', '', {requestCount: 10, successRate: 0.9, averageDurationMs: 400, p95DurationMs: 900, maxDurationMs: 1_500, averageSourceChars: 80}),
-            item('openai', 'gpt-b', {requestCount: 5, successRate: 1, averageDurationMs: 1_200, p95DurationMs: 2_000, maxDurationMs: 3_000, averageSourceChars: 300}),
-            item('openai', 'gpt-a', {requestCount: 5, successRate: 1, averageDurationMs: 1_200, p95DurationMs: 2_000, maxDurationMs: 3_000, averageSourceChars: 300}),
-            item('deepL', '', {requestCount: 2, successRate: null, averageDurationMs: null, p95DurationMs: null, maxDurationMs: null, averageSourceChars: null}),
-            item('bing', '', {requestCount: 7, successRate: null, averageDurationMs: null, p95DurationMs: null, maxDurationMs: null, averageSourceChars: null}),
+            service('google', '', {requestCount: 10, successRate: 0.9, averageDurationMs: 400}),
+            service('openai', 'gpt-b', {requestCount: 5, successRate: 1, averageDurationMs: 1_200}),
+            service('openai', 'gpt-a', {requestCount: 5, successRate: 1, averageDurationMs: 1_200}),
+            service('deepL', '', {requestCount: 2, successRate: null, averageDurationMs: null}),
+            service('bing', '', {requestCount: 7, successRate: null, averageDurationMs: null}),
         ];
-        const ids = (key: Parameters<typeof sortBreakdown>[1], direction: Parameters<typeof sortBreakdown>[2]) => sortBreakdown(rows, key, direction)
+        const ids = (key: Parameters<typeof sortServices>[1], direction: Parameters<typeof sortServices>[2]) => sortServices(rows, key, direction)
             .map((row) => `${row.serviceId}:${row.model}`);
 
         expect(ids('requests', 'desc')).toEqual(['google:', 'bing:', 'openai:gpt-a', 'openai:gpt-b', 'deepL:']);
         expect(ids('average', 'asc')).toEqual(['google:', 'openai:gpt-a', 'openai:gpt-b', 'bing:', 'deepL:']);
         expect(ids('successRate', 'desc')).toEqual(['openai:gpt-a', 'openai:gpt-b', 'google:', 'bing:', 'deepL:']);
-        expect(ids('size', 'asc')[0]).toBe('google:');
-        expect(ids('p95', 'desc')[0]).toBe('openai:gpt-a');
-        expect(ids('max', 'asc').slice(-2)).toEqual(['bing:', 'deepL:']);
-        expect(breakdownMetric(rows[0].totals, 'max')).toBe(1_500);
+        expect(serviceMetric(rows[0], 'requests')).toBe(10);
+        expect(serviceMetric(rows[0], 'successRate')).toBe(0.9);
+        expect(serviceMetric(rows[0], 'average')).toBe(400);
         expect(rows.map((row) => row.serviceId)).toEqual(['google', 'openai', 'openai', 'deepL', 'bing']);
     });
 
     it('免费线路按尝试次数、成功率和耗时排序，缺失耗时的线路排在最后', () => {
-        const route = (id: string, overrides: Partial<TranslationRouteTotals>): TranslationRouteBreakdownItem => ({
-            serviceId: 'freeTranslation', route: id, totals: {...emptyTranslationRouteTotals(), ...overrides},
-        });
         const rows = [
-            route('microsoft', {attemptCount: 12, successRate: 0.9, averageDurationMs: 300, p95DurationMs: 700, maxDurationMs: 900, averageChars: 40}),
-            route('google', {attemptCount: 5, successRate: 1, averageDurationMs: 700, p95DurationMs: 1_200, maxDurationMs: 1_500, averageChars: 60}),
-            route('deeplx', {attemptCount: 9, successRate: 0, averageDurationMs: null, p95DurationMs: null, maxDurationMs: null, averageChars: 20}),
+            route('microsoft', {attemptCount: 12, successRate: 0.9, averageDurationMs: 300}),
+            route('google', {attemptCount: 5, successRate: 1, averageDurationMs: 700}),
+            route('deeplx', {attemptCount: 9, successRate: 0, averageDurationMs: null}),
         ];
         const ids = (key: Parameters<typeof sortRoutes>[1], direction: Parameters<typeof sortRoutes>[2]) => sortRoutes(rows, key, direction).map((row) => row.route);
 
         expect(ids('attempts', 'desc')).toEqual(['microsoft', 'deeplx', 'google']);
         expect(ids('average', 'asc')).toEqual(['microsoft', 'google', 'deeplx']);
         expect(ids('successRate', 'desc')).toEqual(['google', 'microsoft', 'deeplx']);
-        expect(ids('p95', 'desc')[0]).toBe('google');
-        expect(ids('max', 'asc').at(-1)).toBe('deeplx');
-        expect(ids('size', 'desc')[0]).toBe('google');
-        expect(routeMetric(rows[0].totals, 'attempts')).toBe(12);
-        expect(rows.map((row) => row.route)).toEqual(['microsoft', 'google', 'deeplx']);
+        expect(routeMetric(rows[0], 'attempts')).toBe(12);
+        expect(routeMetric(rows[0], 'successRate')).toBe(0.9);
+        expect(routeMetric(rows[0], 'average')).toBe(300);
 
         const tied = [
             route('bing', {attemptCount: 4, averageDurationMs: 500}),
@@ -169,7 +174,7 @@ describe('翻译统计展示模型', () => {
         expect(requestPageRange(60, 20, 45)).toEqual({start: 45, end: 45, pageIndex: 3, pageCount: 3});
     });
 
-    it('按界面语言格式化数量、紧凑数量、百分比、耗时与字节，并为无效值兜底', () => {
+    it('按界面语言格式化数量、紧凑数量、百分比与耗时，并为无效值兜底', () => {
         expect(formatStatsNumber(12_345.6, 'en-US')).toBe('12,346');
         expect(formatStatsNumber(Number.NaN, 'en-US')).toBe('0');
         expect(formatStatsCompact(9_999, 'en-US')).toBe('9,999');
@@ -184,9 +189,5 @@ describe('翻译统计展示模型', () => {
         expect(formatStatsDuration(2_345, 'en-US')).toBe('2.35 sec');
         expect(formatStatsDuration(12_340, 'en-US')).toBe('12.3 sec');
         expect(formatStatsDuration(125_000, 'en-US')).toBe('2 min 5 sec');
-        expect(formatStatsBytes(512, 'en-US')).toBe('512 byte');
-        expect(formatStatsBytes(Number.POSITIVE_INFINITY, 'en-US')).toBe('0 byte');
-        expect(formatStatsBytes(1_536, 'en-US')).toBe('1.5 kB');
-        expect(formatStatsBytes(3 * 1_024 * 1_024, 'en-US')).toBe('3 MB');
     });
 });

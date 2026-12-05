@@ -345,24 +345,14 @@ describe('settings center CLI remaining current UI contracts', () => {
         expect(matchesPalettePopupSurfaces(metrics)).toBe(false);
     });
 
-    it('finds current always-visible model usage sections and their exact accessible names', () => {
-        const {modelUsageAverageSelector, modelUsageRequestLogSelector} = bindings(['modelUsageAverageSelector', 'modelUsageRequestLogSelector']);
+    it('keeps model usage composition and lazy collapsible request log headings accessible', () => {
         const dashboard = productionSource('src/features/model-usage/ui/ModelUsageDashboard.vue');
-        const average = dashboard.match(/<section\b[^>]*class="usage-average-card"[^>]*>/)?.[0];
-        const requests = dashboard.match(/<section\b[^>]*class="usage-card usage-request-log-card"[^>]*>/)?.[0];
-        const title = dashboard.match(/<strong id="usage-request-log-title">[^<]*<\/strong>/)?.[0];
-        expect(average).toBeDefined(); expect(requests).toBeDefined(); expect(title).toBeDefined();
-        const {document} = parseHTML(`<html><body><div id="settings-model-usage">${average}</section>${requests}${title}</section></div></body></html>`);
-        const averageSection = document.querySelector(modelUsageAverageSelector)!;
-        const requestSection = document.querySelector(modelUsageRequestLogSelector)!;
-        expect(averageSection.getAttribute('aria-label')).toBe('平均每次请求');
-        expect(requestSection.getAttribute('aria-labelledby')).toBe('usage-request-log-title');
-        expect(requestSection.querySelector('#usage-request-log-title')?.textContent).toBe('模型调用记录');
-        expect(averageSection.querySelector('summary')).toBeNull();
-        expect(requestSection.querySelector('summary')).toBeNull();
-        const legacy = parseHTML('<html><body><div id="settings-model-usage"><details class="usage-average-card"><summary>平均</summary></details><details class="usage-request-log-card" open><summary>请求记录</summary></details></div></body></html>').document;
-        expect(legacy.querySelector(modelUsageAverageSelector)).toBeNull();
-        expect(legacy.querySelector(modelUsageRequestLogSelector)).toBeNull();
+        const composition = productionSource('src/features/model-usage/ui/ModelTokenComposition.vue');
+        expect(composition).toContain('class="fr-stats-card usage-composition-card"');
+        expect(composition).toContain('aria-labelledby="usage-composition-title"');
+        expect(dashboard).toContain('heading-id="usage-request-log-title"');
+        expect(dashboard).toContain('panel-id="usage-request-log-panel"');
+        expect(dashboard).toContain('StatsDisclosureCard');
     });
 
     it('retains the exact production default-service help copy', () => {

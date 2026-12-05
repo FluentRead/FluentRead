@@ -15,7 +15,7 @@ import type {ReadingProgress, ReadingRequest, ReadingResponse} from '@/src/featu
 import {runHarnessLoop} from '@/src/core/harness/loop';
 import {buildReadingEvidence, EVIDENCE_INSTRUCTION, formatReadingEvidence, validateReadingEvidence} from '@/src/core/harness/evidence';
 import type {HarnessMessage} from '@/src/core/harness/surface';
-import type {ModelUsageEvent} from '@/src/services/model-usage/types';
+import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
 import {vocabularyStudyPrompt} from '@/src/features/vocabulary/public';
 import {readMemory, type HarnessMemoryReader} from './memoryRecall';
 import {truncateUtf16} from '@/src/shared/function/truncateUtf16';

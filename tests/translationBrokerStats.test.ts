@@ -9,7 +9,7 @@ import {
     markTranslationRemainingBudget,
     reportTranslationRoute,
 } from '@/src/services/translation/requestSnapshot';
-import type {TranslationRequestStatsEvent} from '@/src/services/translation-stats/types';
+import type {TranslationRequestStatsEvent} from '@/src/core/stats/translationStatsTypes';
 import {createFreeFallbackRunner} from '@/src/services/translation/freeFallback';
 import {getTranslationErrorMessage} from '@/src/features/full-page-translation/core/errorMessage';
 
@@ -144,7 +144,7 @@ describe('翻译 broker 请求统计', () => {
         await expect(harness.translate({origin: 'deadline before route', useCache: false}))
             .rejects.toMatchObject({kind: 'timeout', retryable: false, message: '请求超时'});
         expect(translate).not.toHaveBeenCalled();
-        expect(harness.events()[0]).toMatchObject({outcome: 'timeout', errorKind: 'timeout', upstreamCalls: 1});
+        expect(harness.events()[0]).toMatchObject({outcome: 'timeout', errorKind: 'timeout'});
         expect(harness.events()[0]).not.toHaveProperty('routeAttempts');
     });
 
@@ -185,7 +185,7 @@ describe('翻译 broker 请求统计', () => {
         expect(harness.events()[0].routeAttempts?.map(attempt => attempt.outcome)).toEqual(['timeout', 'error']);
     });
 
-    it('单条请求记录规模、服务耗时与结果字符，并在缓存命中时标记来源', async () => {
+    it('单条请求记录精简规模与耗时，并在缓存命中时标记来源', async () => {
         harness.provider.mockImplementationOnce(async (message: TranslationProviderRequest) => {
             harness.advance(250);
             return `译文:${String(message.origin)}`;
@@ -204,15 +204,11 @@ describe('翻译 broker 请求统计', () => {
             mode: 'single',
             segmentCount: 1,
             sourceChars: 8,
-            sourceBytes: 12,
-            resultChars: 11,
             source: 'network',
             cachedSegments: 0,
-            upstreamCalls: 1,
-            upstreamMs: 250,
             outcome: 'success',
         });
-        expect(cached).toMatchObject({source: 'cache', cachedSegments: 1, upstreamCalls: 0, upstreamMs: 0, durationMs: 0});
+        expect(cached).toMatchObject({source: 'cache', cachedSegments: 1, durationMs: 0});
         expect(JSON.stringify(harness.events())).not.toContain('Hello');
     });
 
@@ -231,13 +227,13 @@ describe('翻译 broker 请求统计', () => {
         release();
         await Promise.all([owner, waiter]);
 
-        expect(harness.events().map((event) => [event.mode, event.source, event.cachedSegments, event.segmentCount, event.resultChars]))
+        expect(harness.events().map((event) => [event.mode, event.source, event.cachedSegments, event.segmentCount, event.sourceChars]))
             .toEqual([
-                ['batch', 'network', 0, 2, 6],
-                ['batch', 'cache', 2, 2, 6],
-                ['batch', 'partial', 1, 3, 9],
-                ['batch', 'network', 0, 2, 6],
-                ['batch', 'shared', 0, 2, 6],
+                ['batch', 'network', 0, 2, 2],
+                ['batch', 'cache', 2, 2, 2],
+                ['batch', 'partial', 1, 3, 3],
+                ['batch', 'network', 0, 2, 2],
+                ['batch', 'shared', 0, 2, 2],
             ]);
     });
 
@@ -256,11 +252,8 @@ describe('翻译 broker 请求统计', () => {
             outcome: 'error',
             errorKind: 'rate-limit',
             statusCode: 429,
-            upstreamCalls: 1,
-            upstreamMs: 40,
             durationMs: 40,
         });
-        expect(harness.events()[0]).not.toHaveProperty('resultChars');
     });
 
     it('超时和取消分别记录结果，取消不附带失败原因', async () => {
@@ -277,7 +270,7 @@ describe('翻译 broker 请求统计', () => {
         const [timeout, aborted] = harness.events();
         expect(timeout).toMatchObject({outcome: 'timeout', errorKind: 'timeout', source: 'network'});
         expect(timeout).not.toHaveProperty('statusCode');
-        expect(aborted).toMatchObject({outcome: 'cancelled', upstreamCalls: 1});
+        expect(aborted).toMatchObject({outcome: 'cancelled'});
         expect(aborted).not.toHaveProperty('errorKind');
     });
 
@@ -295,10 +288,10 @@ describe('翻译 broker 请求统计', () => {
         ]);
     });
 
-    it('图片请求按图片模式计入解码字节，统计端口异常只告警', async () => {
+    it('图片请求按图片模式记录字符规模，统计端口异常只告警', async () => {
         const imageRequest = attachTranslationImageInput({origin: 'caption'}, IMAGE);
         await expect(harness.translate(imageRequest)).rejects.toThrow('图片识别需要支持视觉输入的 AI 翻译服务');
-        expect(harness.events()[0]).toMatchObject({mode: 'image', sourceChars: 7, sourceBytes: 7 + 9, outcome: 'error'});
+        expect(harness.events()[0]).toMatchObject({mode: 'image', sourceChars: 7, outcome: 'error'});
 
         harness.record.mockImplementationOnce(() => {
             throw new Error('stats offline');

@@ -438,7 +438,8 @@ describe('Writing model runtime', () => {
   it('includes bounded precheckHints in non-translate polish prompt and omits them in translate intent', async () => {
     const capturedUsers: string[] = [];
     mocks.customGenerate = async (input) => {
-      capturedUsers.push(String(input.messages[0]?.content ?? ''));
+      const firstMessage = input.messages[0] as {content?: unknown} | undefined;
+      capturedUsers.push(String(firstMessage?.content ?? ''));
       return {assistant: {role: 'assistant', content: []}, text: 'Polished output', toolCalls: []};
     };
 

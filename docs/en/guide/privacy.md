@@ -47,7 +47,7 @@ The first translated PDF export downloads a fixed ~5 MB font from JSDMirror, an 
 | Translation cache | Defaults to at most 5 MiB or 2,000 entries for up to 24 hours; adjustable and clearable |
 | English dictionary and PDF font | Verified files cached in browser CacheStorage for reuse, excluded from cloud backups; clearing browser data or uninstalling may require re-downloading |
 | X recognition transcripts | Text and timing for up to 32 videos and 7 days, with no saved audio; clearable in video settings |
-| Recent documents | Local IndexedDB holds original files, parsed content, translations, edits, progress, and settings fingerprint; up to 20 documents and 80 MiB of originals, evicting least-recently-updated items with no time expiry |
+| Recent documents | Local split-store IndexedDB stores metadata/translations separately from original files and parsed snapshots; up to 20 documents and 300 MiB total pool (originals over 100 MiB skip payload caching while keeping lightweight metadata), evicting least-recently-updated items with no time expiry |
 
 Delete individual or all recent documents from the document home page; they never enter cloud backups. Download files you want to keep. Uninstalling or clearing browser data may remove local records. Clearing translation cache preserves learning collections.
 

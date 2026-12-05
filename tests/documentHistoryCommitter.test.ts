@@ -133,7 +133,7 @@ describe('document history durable revision ownership', () => {
         expect(task.savedRevision).toBe(2);
         // 真实 IndexedDB 的两次 open 各有独立连接；旧请求迟到后释放自己的连接，不能借用当前已恢复的连接。
         const lateDatabase = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = actualOpen('FluentReadDocumentHistory', 2);
+            const request = actualOpen('FluentReadDocumentHistory', 3);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
         });

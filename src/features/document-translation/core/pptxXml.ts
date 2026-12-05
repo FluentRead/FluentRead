@@ -6,6 +6,9 @@
  */
 import {SaxesParser} from 'saxes';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
+import {isTranslatablePptxText} from './officeTextFilter';
+
+export {isTranslatablePptxText};
 
 const PPTX_PARAGRAPH_PATTERN = /<a:p(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/a:p\s*>)/gu;
 const PPTX_SHAPE_PATTERN = /<p:sp(?=[\s>])[\s\S]*?<\/p:sp\s*>/gu;
@@ -143,14 +146,6 @@ function readXmlRoot(xml: string): XmlNode | undefined {
         return undefined;
     }
     return roots[0];
-}
-
-/** 过滤幻灯片中纯数字、版本号、网址、邮箱与代码标识符，避免无意义送翻或破坏编号占位。 */
-export function isTranslatablePptxText(value: string): boolean {
-    const trimmed = value.trim();
-    return /\p{L}/u.test(trimmed)
-        && !/^(?:[a-z][\w+.-]*:\/\/|mailto:|www\.)\S+$|^[^@\s]+@[^@\s]+\.[^@\s]+$/iu.test(trimmed)
-        && !/^(?:true|false|null|NaN|#[0-9a-f]{3,8}|v?\d+(?:\.\d+)+[\w.-]*|[\d.]+e[+-]?\d+|\d{4}-\d{2}-\d{2}[Tt]\d.*|[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/iu.test(trimmed);
 }
 
 function analyzePptxParagraph(xml: string): AnalyzedPptxParagraph | undefined {

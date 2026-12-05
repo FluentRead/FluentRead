@@ -40,8 +40,8 @@ const features = [
     kind: 'document',
     title: t('文档翻译', 'Document translation'),
     description: t(
-      '导入 PDF、ePub 或 Word 文件，对照阅读原文与译文，并可校订、下载翻译结果。',
-      'Import PDF, ePub or Word files to read alongside their translations, then edit or download the results.'
+      '支持 PDF（最高 300 MB）、ePub、Office（含原生 .doc/.ppt/.xls）等 19 种格式，本机对照阅读、校订并导出翻译结果。',
+      'Translate 19 local formats including up to 300 MB PDFs, ePub, and native .doc/.ppt/.xls files with side-by-side reading, editing, and export.'
     ),
     path: '/guide/document-translation',
   },

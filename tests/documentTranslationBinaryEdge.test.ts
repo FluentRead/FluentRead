@@ -183,22 +183,36 @@ describe('EPUB navigation XML', () => {
 });
 
 describe('binary document low-level contracts', () => {
-    it('限制压缩项数量、单项大小和解压总量', () => {
-        const tooMany = Object.fromEntries(Array.from({length: 4_001}, (_, index) => [
+    it('限制压缩项数量、单项大小、解压总量与异常压缩比', () => {
+        const tooMany = Object.fromEntries(Array.from({length: 12_001}, (_, index) => [
             `entry-${index}`,
             {_data: {uncompressedSize: 1}},
         ]));
         expect(() => assertArchiveSafety({files: tooMany} as unknown as JSZip, 'ePub')).toThrow('过多压缩项');
 
         expect(() => assertArchiveSafety({
-            files: {large: {_data: {uncompressedSize: 24 * 1024 * 1024 + 1}}},
+            files: {'word/document.xml': {_data: {uncompressedSize: 64 * 1024 * 1024 + 1}}},
         } as unknown as JSZip, 'DOCX')).toThrow('单个内容项过大');
 
-        const total = Object.fromEntries(Array.from({length: 5}, (_, index) => [
-            `entry-${index}`,
-            {_data: {uncompressedSize: 20 * 1024 * 1024}},
+        expect(() => assertArchiveSafety({
+            files: {'ppt/media/video.mp4': {_data: {uncompressedSize: 250 * 1024 * 1024}}},
+        } as unknown as JSZip, 'PPTX', 240 * 1024 * 1024)).not.toThrow();
+
+        expect(() => assertArchiveSafety({
+            files: {'ppt/media/video.mp4': {_data: {uncompressedSize: 250 * 1024 * 1024 + 1}}},
+        } as unknown as JSZip, 'PPTX')).toThrow('单个内容项过大');
+
+        const total = Object.fromEntries(Array.from({length: 3}, (_, index) => [
+            `ppt/media/clip-${index}.mp4`,
+            {_data: {uncompressedSize: 220 * 1024 * 1024}},
         ]));
-        expect(() => assertArchiveSafety({files: total} as unknown as JSZip, 'ePub')).toThrow('解压后内容过大');
+        expect(() => assertArchiveSafety({files: total} as unknown as JSZip, 'PPTX')).toThrow('解压后内容过大');
+
+        const bomb = Object.fromEntries(Array.from({length: 2}, (_, index) => [
+            `part-${index}.xml`,
+            {_data: {uncompressedSize: 50 * 1024 * 1024}},
+        ]));
+        expect(() => assertArchiveSafety({files: bomb} as unknown as JSZip, 'DOCX', 512 * 1024)).toThrow('压缩比异常过高');
         expect(() => assertArchiveSafety({files: {safe: {}}} as unknown as JSZip, 'DOCX')).not.toThrow();
     });
 

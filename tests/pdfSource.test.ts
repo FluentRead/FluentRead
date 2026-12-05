@@ -100,6 +100,13 @@ describe('Online PDF streamed import ownership and memory', () => {
         expect(progress).toHaveBeenLastCalledWith({received: pdfBytes.length, total: pdfBytes.length});
         expect(request).toHaveBeenCalledWith('https://arxiv.org/pdf/1706.03762', {signal: undefined, credentials: 'omit', referrerPolicy: 'no-referrer'});
     });
+    it('stops probing the PDF header after the first 1024 bytes across multi-chunk streams', async () => {
+        const firstChunk = new Uint8Array(1024);
+        firstChunk.set(pdfBytes);
+        const secondChunk = new Uint8Array([0x25, 0x25, 0x45, 0x4f, 0x46]);
+        const file = await fetchOnlinePdf('https://example.com/long.pdf', {fetch: download(new Response(stream([firstChunk, secondChunk])))});
+        expect(file.size).toBe(1029);
+    });
     it.each(['https://example.com/Paper.PDF', 'https://example.com/download/%3Cpaper%3E', 'https://example.com/', 'https://example.com/%E0%A4'])('provides a safe local filename for %s', async url => {
         const file = await fetchOnlinePdf(url, {fetch: download(new Response(pdfBytes))});
         expect(file.name.endsWith('.pdf') || file.name.endsWith('.PDF')).toBe(true);
@@ -155,13 +162,15 @@ describe('Online PDF streamed import ownership and memory', () => {
     });
     it('stops an unknown-length stream immediately when its real bytes exceed the limit', async () => {
         const cancel = vi.fn();
-        const response = new Response(new ReadableStream({start(c) {c.enqueue(new Uint8Array(PDF_MAX_BYTES + 1));}, cancel}));
-        await expect(fetchOnlinePdf('https://example.com/a.pdf', {fetch: download(response)})).rejects.toThrow('MB');
+        const limit = 1024 * 1024;
+        const response = new Response(new ReadableStream({start(c) {c.enqueue(new Uint8Array(limit + 1));}, cancel}));
+        await expect(fetchOnlinePdf('https://example.com/a.pdf', {fetch: download(response), maxBytes: limit})).rejects.toThrow('1 MB');
         expect(cancel).toHaveBeenCalledOnce();
     });
     it('checks fallback arrayBuffer size before creating the imported File', async () => {
-        const response = {ok: true, url: '', headers: new Headers(), body: null, arrayBuffer: async () => new ArrayBuffer(PDF_MAX_BYTES + 1)} as Response;
-        await expect(fetchOnlinePdf('https://example.com/a.pdf', {fetch: download(response)})).rejects.toThrow('MB');
+        const limit = 1024 * 1024;
+        const response = {ok: true, url: '', headers: new Headers(), body: null, arrayBuffer: async () => new ArrayBuffer(limit + 1)} as Response;
+        await expect(fetchOnlinePdf('https://example.com/a.pdf', {fetch: download(response), maxBytes: limit})).rejects.toThrow('1 MB');
     });
     it('cancels a stalled stream on abort, releases its lock, and never returns a partial PDF', async () => {
         const cancel = vi.fn(); const controller = new AbortController();

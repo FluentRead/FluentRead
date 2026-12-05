@@ -1,8 +1,8 @@
 /**
  * @file src/features/document-translation/core/document.ts
- * 文件职责：作为文档翻译核心领域模型的统一入口，提供格式识别、MIME 与大小上限元数据、多格式文本解析分发（含 LaTeX `.tex`）及双语/纯译文无损渲染，并承载 PDF/EPUB/DOCX/PPTX/XLSX 二进制文档的类型契约。
+ * 文件职责：作为文档翻译核心领域模型的统一入口，提供格式识别、MIME 与分级大小上限元数据、多格式文本解析分发（含 LaTeX `.tex`）及双语/纯译文无损渲染，并承载 PDF/EPUB/DOCX/DOC/PPTX/PPT/XLSX/XLS 二进制文档的类型契约。
  * 主要内容：聚合导出核心数据结构与辅助方法，协调 Markdown/TXT、HTML、LaTeX、字幕、JSON 与 CSV/TSV 格式解析子模块，并实现按列筛选、有界长度渲染与下载文件命名。
- * 模块边界：该文件不读取 File、不解析 PDF/EPUB/DOCX/PPTX/XLSX 二进制，也不发起翻译请求；具体格式解析下沉至 ./formats/* 与 ./latex 子模块，文件 I/O 归 services/binary。
+ * 模块边界：该文件不读取 File、不解析 PDF/EPUB/DOCX/DOC/PPTX/PPT/XLSX/XLS 二进制，也不发起翻译请求；具体格式解析下沉至 ./formats/* 与 ./latex 子模块，文件 I/O 归 services/binary。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {escapeMarkdownTableTranslation} from './markdownTable';
@@ -10,8 +10,13 @@ import {encodeDelimitedCell, isSpreadsheetFormula} from './delimited';
 import {parseLatexDocument, renderLatexTranslation, sanitizeLatexCommandText} from './latex';
 import {
     DOCUMENT_MAX_BYTES,
+    LARGE_DOCUMENT_WARNING_BYTES,
+    LARGE_DOCUMENT_WARNING_SEGMENTS,
+    LARGE_TEXT_WARNING_BYTES,
     PDF_MAX_BYTES,
     PPTX_MAX_BYTES,
+    PRESENTATION_MAX_BYTES,
+    RICH_DOCUMENT_MAX_BYTES,
     SUPPORTED_DOCUMENT_EXTENSIONS,
     type BinaryDocumentData,
     type DocumentFormat,
@@ -63,8 +68,13 @@ import {
 export type {DelimitedColumn} from './delimited';
 export {
     DOCUMENT_MAX_BYTES,
+    LARGE_DOCUMENT_WARNING_BYTES,
+    LARGE_DOCUMENT_WARNING_SEGMENTS,
+    LARGE_TEXT_WARNING_BYTES,
     PDF_MAX_BYTES,
     PPTX_MAX_BYTES,
+    PRESENTATION_MAX_BYTES,
+    RICH_DOCUMENT_MAX_BYTES,
     SUPPORTED_DOCUMENT_EXTENSIONS,
     formatJsonPath,
     inspectMarkdownLine,
@@ -116,8 +126,11 @@ const FORMAT_LABELS: Record<DocumentFormat, string> = {
     pdf: 'PDF 文件',
     epub: 'ePub 电子书',
     docx: 'DOCX 文档',
+    doc: 'DOC 文档',
     pptx: 'PPTX 演示文稿',
+    ppt: 'PPT 演示文稿',
     xlsx: 'XLSX 电子表格',
+    xls: 'XLS 电子表格',
     html: 'HTML 文件',
     txt: 'TXT 文件',
     markdown: 'Markdown 文件',
@@ -141,8 +154,11 @@ export function getDocumentFormat(fileName: string): DocumentFormat | null {
     if (extension === 'pdf') return 'pdf';
     if (extension === 'epub') return 'epub';
     if (extension === 'docx') return 'docx';
+    if (extension === 'doc') return 'doc';
     if (extension === 'pptx') return 'pptx';
+    if (extension === 'ppt') return 'ppt';
     if (extension === 'xlsx') return 'xlsx';
+    if (extension === 'xls') return 'xls';
     if (extension === 'html' || extension === 'htm') return 'html';
     if (extension === 'txt') return 'txt';
     if (extension === 'md' || extension === 'markdown') return 'markdown';
@@ -156,11 +172,12 @@ export function getDocumentFormat(fileName: string): DocumentFormat | null {
     return null;
 }
 
-/** 一个文件允许的最大字节数：PDF 与 PPTX 使用更宽的上限，其余格式沿用通用上限。 */
+/** 按格式分类返回单文件最大字节数：PDF 300 MiB、演示文稿 250 MiB、富文本办公与电子书 150 MiB、其余纯文本与结构化格式 50 MiB。 */
 export function getDocumentMaxBytes(fileName: string): number {
     const format = getDocumentFormat(fileName);
     if (format === 'pdf') return PDF_MAX_BYTES;
-    if (format === 'pptx') return PPTX_MAX_BYTES;
+    if (format === 'pptx' || format === 'ppt') return PRESENTATION_MAX_BYTES;
+    if (format === 'docx' || format === 'doc' || format === 'xlsx' || format === 'xls' || format === 'epub') return RICH_DOCUMENT_MAX_BYTES;
     return DOCUMENT_MAX_BYTES;
 }
 
@@ -185,8 +202,11 @@ export function getDocumentMimeType(format: DocumentFormat): string {
     if (format === 'pdf') return 'application/pdf';
     if (format === 'epub') return 'application/epub+zip';
     if (format === 'docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    if (format === 'doc') return 'application/msword';
     if (format === 'pptx') return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    if (format === 'ppt') return 'application/vnd.ms-powerpoint';
     if (format === 'xlsx') return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (format === 'xls') return 'application/vnd.ms-excel';
     if (format === 'html') return 'text/html;charset=utf-8';
     if (format === 'json') return 'application/json;charset=utf-8';
     if (format === 'csv') return 'text/csv;charset=utf-8';
@@ -200,7 +220,7 @@ export function parseDocument(fileName: string, content: string, options: ParseD
     if (!format) {
         throw new Error('暂不支持该文件格式，请选择 PDF、ePub、HTML、JSON、TXT、DOCX、Markdown 或字幕文件');
     }
-    if (format === 'pdf' || format === 'epub' || format === 'docx' || format === 'pptx' || format === 'xlsx') {
+    if (format === 'pdf' || format === 'epub' || format === 'docx' || format === 'doc' || format === 'pptx' || format === 'ppt' || format === 'xlsx' || format === 'xls') {
         throw new Error(`${getDocumentFormatLabel(format)}需要按二进制文件解析，请重新打开该文件`);
     }
 

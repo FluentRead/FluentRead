@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/core/preview.ts
- * 文件职责：把已解析文档与对应译文转换成安全、可阅读的隔离预览 HTML，统一支持原文、双语和纯译文阅读，以及多种主题、字体与双语版式。
- * 主要内容：提供主动 HTML 剥离、HTML5 阅读器外壳、阅读外观样式与无障碍轻量等待动画；纯文本原样转义并识别多空行场景分隔、水平分割线及中英文章节标题；Markdown 与 LaTeX 支持原译配对、YAML frontmatter 折叠卡片、块级/行内数学公式、带语言标头的代码块、嵌套列表与任务复选框、连续引用与 GitHub Callout、删除线/单下划线斜体/安全外链/内联图片与可横向滚动表格，并为每个片段标注 data-segment-id 供增量补丁同步。
+ * 文件职责：把已解析文档与对应译文转换成安全、可阅读的隔离预览 HTML，统一支持原文、双语和纯译文阅读，以及多种主题、字体、双语版式与超大文档分段分页切片。
+ * 主要内容：提供主动 HTML 剥离、HTML5 阅读器外壳、阅读外观样式、行内 Markdown 单段安全渲染器 renderInlineMarkdownPreviewHtml、按片段范围切片的 segmentRange 分页常量与辅助、无障碍轻量等待动画；纯文本原样转义并识别多空行场景分隔、水平分割线及中英文章节标题；Markdown 与 LaTeX 支持原译配对、YAML frontmatter 折叠卡片、块级/行内数学公式、带语言标头的代码块、嵌套列表与任务复选框、连续引用与 GitHub Callout、删除线/单下划线斜体/安全外链/内联图片与可横向滚动表格，并为每个片段标注 data-segment-id 供增量补丁同步。
  * 模块边界：本模块只生成展示字符串，不操作真实 DOM、不执行脚本也不修改文档模型；源文件解析由 document.ts 完成，原位增量同步由 ui/richPreviewSync.ts 负责，二进制分页预览由 pdfPreview.ts 负责。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
@@ -21,11 +21,20 @@ export type DocumentBilingualLayout = 'split' | 'stacked';
 export type DocumentReadingTheme = 'auto' | 'light' | 'sepia' | 'green' | 'dark';
 export type DocumentReadingFontFamily = 'sans' | 'serif';
 
+export const RICH_PREVIEW_PAGINATION_THRESHOLD = 1_000;
+export const RICH_PREVIEW_PAGE_SIZE = 200;
+
+export interface DocumentPreviewSegmentRange {
+    start: number;
+    end: number;
+}
+
 export interface DocumentPreviewOptions {
     bilingualLayout?: DocumentBilingualLayout;
     readingTheme?: DocumentReadingTheme;
     fontFamily?: DocumentReadingFontFamily;
     lineHeight?: number;
+    segmentRange?: DocumentPreviewSegmentRange;
 }
 
 const PREVIEW_SOFT_BREAK = '\u2028';
@@ -224,6 +233,11 @@ function inlineMarkdown(value: string): string {
         .replace(/~~([^~\n]+)~~/gu, '<del>$1</del>')
         .replace(/(?<!\*)\*([^*]+)\*(?!\*)/gu, '<em>$1</em>')
         .replace(/(?<![\p{L}\p{N}_])_([^_\n]+?)_(?![\p{L}\p{N}_])/gu, '<em>$1</em>');
+}
+
+/** 供增量补丁单段渲染安全的行内 Markdown HTML，复用与整页预览一致的转义与白名单规则。 */
+export function renderInlineMarkdownPreviewHtml(value: string): string {
+    return inlineMarkdown(value.replace(/\r\n?|\n/gu, PREVIEW_SOFT_BREAK));
 }
 
 function removeMarkdownMarker(value: string, kind: 'heading' | 'list-item' | 'quote' | 'paragraph'): string {
@@ -567,30 +581,75 @@ function renderTextPreview(
     translatedBlocks: readonly string[],
     mode: DocumentPreviewMode,
     options?: DocumentPreviewOptions,
+    range?: DocumentPreviewSegmentRange,
 ): string {
     const sceneBreaks = detectTxtSceneBreaks(document);
-    const body = document.segments.map((segment, index) => {
+    const start = range ? range.start : 0;
+    const end = range ? range.end : document.segments.length;
+    const pieces: string[] = [];
+    for (let index = start; index < end; index += 1) {
+        const segment = document.segments[index];
         const prefix = sceneBreaks.has(segment.id)
             ? '<div class="reader-unit scene-break" data-reader-unit aria-hidden="true"></div>'
             : '';
         const source = segment.source;
         if (TXT_DIVIDER_PATTERN.test(source.trim())) {
-            return `${prefix}<div class="reader-unit horizontal-rule" data-reader-unit data-segment-id="${segment.id}"></div>`;
+            pieces.push(`${prefix}<div class="reader-unit horizontal-rule" data-reader-unit data-segment-id="${segment.id}"></div>`);
+            continue;
         }
         const isHeading = source.length <= 120
             && !source.includes('\n')
             && !source.includes(PREVIEW_SOFT_BREAK)
             && TXT_CHAPTER_HEADING_PATTERN.test(source.trim());
         const translation = mode === 'source' ? '' : translatedBlocks[index] || source;
-        return prefix + pairedUnit(source, translation, mode, isHeading ? 'heading' : 'paragraph', {
+        pieces.push(prefix + pairedUnit(source, translation, mode, isHeading ? 'heading' : 'paragraph', {
             headingLevel: 2,
             headingClass: isHeading ? 'reader-heading' : '',
             segmentId: segment.id,
             plainText: true,
-        });
-    }).join('');
+        }));
+    }
     const layoutAttr = options?.bilingualLayout ? ` data-bilingual-layout="${options.bilingualLayout}"` : '';
-    return readerShell(`<article class="text-article" data-reader-mode="${mode}"${layoutAttr}>${body}</article>`, options);
+    return readerShell(`<article class="text-article" data-reader-mode="${mode}"${layoutAttr}>${pieces.join('')}</article>`, options);
+}
+
+function clampPreviewRange(total: number, range?: DocumentPreviewSegmentRange): DocumentPreviewSegmentRange | undefined {
+    if (!range) return undefined;
+    const start = Math.max(0, Math.min(total, Math.floor(range.start)));
+    const end = Math.max(start, Math.min(total, Math.floor(range.end)));
+    if (start === 0 && end >= total) return undefined;
+    return {start, end};
+}
+
+/** 按片段下标范围截取连续文档 parts，Markdown 保持整行分组完整，保留全局 segmentIndex 供原位补丁匹配。 */
+function sliceParsedDocumentForRange(document: ParsedDocument, range: DocumentPreviewSegmentRange): ParsedDocument {
+    const parts = document.parts;
+    let firstPart = -1;
+    let lastPart = -1;
+    for (let index = 0; index < parts.length; index += 1) {
+        const part = parts[index];
+        if (part.kind === 'segment' && part.segmentIndex >= range.start && part.segmentIndex < range.end) {
+            if (firstPart < 0) firstPart = index;
+            lastPart = index;
+        }
+    }
+    if (firstPart < 0) return {...document, parts: [], markdownCodeBlocks: undefined, markdownTables: undefined};
+    if (document.format === 'markdown') {
+        const startGroup = parts[firstPart].bilingualGroup;
+        if (startGroup !== undefined) {
+            while (firstPart > 0 && parts[firstPart - 1].bilingualGroup === startGroup) firstPart -= 1;
+        }
+        const endGroup = parts[lastPart].bilingualGroup;
+        if (endGroup !== undefined) {
+            while (lastPart + 1 < parts.length && parts[lastPart + 1].bilingualGroup === endGroup) lastPart += 1;
+        }
+    }
+    return {
+        ...document,
+        parts: parts.slice(firstPart, lastPart + 1),
+        markdownCodeBlocks: undefined,
+        markdownTables: undefined,
+    };
 }
 
 function annotateHtmlBilingualSegments(html: string, document: ParsedDocument, translations: readonly string[]): string {
@@ -615,40 +674,52 @@ export function createDocumentPreviewHtml(
     mode: DocumentPreviewMode,
     options?: DocumentPreviewOptions,
 ): string {
-    const previewTranslations = mode !== 'source' && ['markdown', 'txt', 'tex'].includes(document.format)
-        ? Array.from({length: document.segments.length}, (_, index) => {
+    const range = clampPreviewRange(document.segments.length, options?.segmentRange);
+    let previewTranslations: readonly string[] = translations;
+    if (mode !== 'source' && ['markdown', 'txt', 'tex'].includes(document.format)) {
+        const start = range ? range.start : 0;
+        const end = range ? range.end : document.segments.length;
+        const mapped = new Array<string>(document.segments.length);
+        for (let index = start; index < end; index += 1) {
             const translation = translations[index];
-            return translation === undefined
+            mapped[index] = translation === undefined
                 ? document.segments[index].source
                 : translation.replace(/\r\n?|\n/gu, PREVIEW_SOFT_BREAK);
-        })
-        : translations;
+        }
+        previewTranslations = mapped;
+    }
     if (document.format === 'html') {
-        const rendered = renderDocument(document, mode === 'source' ? [] : translations, mode === 'source' ? 'translated' : mode);
-        const annotated = mode === 'bilingual' ? annotateHtmlBilingualSegments(rendered, document, translations) : rendered;
+        const target = range ? sliceParsedDocumentForRange(document, range) : document;
+        const rendered = renderDocument(target, mode === 'source' ? [] : translations, mode === 'source' ? 'translated' : mode);
+        const annotated = mode === 'bilingual' ? annotateHtmlBilingualSegments(rendered, target, translations) : rendered;
         return readerShell(annotated, options, true);
     }
     if (document.format === 'markdown') {
-        const source = renderDocument(document, [], 'translated');
-        const translated = mode === 'source' ? source : renderDocument(document, previewTranslations, 'translated');
-        return renderMarkdownPreview(document, source, translated, previewTranslations, mode, options);
+        const target = range ? sliceParsedDocumentForRange(document, range) : document;
+        const source = renderDocument(target, [], 'translated');
+        const translated = mode === 'source' ? source : renderDocument(target, previewTranslations, 'translated');
+        return renderMarkdownPreview(target, source, translated, previewTranslations, mode, options);
     }
     if (document.format === 'txt') {
-        return renderTextPreview(document, previewTranslations, mode, options);
+        return renderTextPreview(document, previewTranslations, mode, options, range);
     }
     if (document.format === 'tex') {
-        const body = document.segments.map((segment, index) => {
+        const start = range ? range.start : 0;
+        const end = range ? range.end : document.segments.length;
+        const pieces: string[] = [];
+        for (let index = start; index < end; index += 1) {
+            const segment = document.segments[index];
             const kind = segment.role === 'title' || segment.role === 'heading'
                 ? 'heading'
                 : segment.role === 'list-item' ? 'list-item' : 'paragraph';
             const sourceText = stripDocumentInlineMarkers(segment.source);
             const translatedText = mode === 'source' ? '' : stripDocumentInlineMarkers(previewTranslations[index] || segment.source);
-            return pairedUnit(sourceText, translatedText, mode, kind, {
+            pieces.push(pairedUnit(sourceText, translatedText, mode, kind, {
                 headingLevel: segment.role === 'title' ? 1 : 2,
                 segmentId: segment.id,
-            });
-        }).join('');
-        return readerShell(`<article class="text-article" data-reader-mode="${mode}">${body}</article>`);
+            }));
+        }
+        return readerShell(`<article class="text-article" data-reader-mode="${mode}">${pieces.join('')}</article>`, options);
     }
     throw new Error(`不支持为 ${document.format} 生成富文档预览`);
 }

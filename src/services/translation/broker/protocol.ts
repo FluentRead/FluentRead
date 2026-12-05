@@ -262,6 +262,12 @@ export function validatePublicTranslationRequest(message: TranslationRequestMess
     if (message.validateInlineCodeTranslation !== undefined && typeof message.validateInlineCodeTranslation !== 'boolean') {
         throw new TypeError('翻译请求字段 validateInlineCodeTranslation 必须是布尔值');
     }
+    if (message.markupMode !== undefined && message.markupMode !== 'plain' && message.markupMode !== 'inline-markup') {
+        throw new TypeError('翻译请求字段 markupMode 必须是 plain 或 inline-markup');
+    }
+    if (message.priority !== undefined && message.priority !== 'interactive' && message.priority !== 'batch') {
+        throw new TypeError('翻译请求字段 priority 必须是 interactive 或 batch');
+    }
     if (message.subtitleContext !== undefined
         && (typeof message.subtitleContext !== 'string' || message.subtitleContext.length > SUBTITLE_CONTEXT_LIMIT)) {
         throw new TypeError('翻译请求字段 subtitleContext 必须是不超过 1200 字符的字符串');

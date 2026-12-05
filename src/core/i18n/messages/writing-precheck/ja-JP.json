@@ -1,0 +1,22 @@
+{
+  "writingPrecheck.title": "ローカル文章プリチェック",
+  "writingPrecheck.description": "入力欄で英語のスペル、重複語、冠詞、句読点、和欧混植スペースをミリ秒単位でローカル検証し、ワンクリックで AI 推敲へ引き継ぎます。",
+  "writingPrecheck.badgeLocal": "ローカル検証",
+  "writingPrecheck.severity.error": "修正候補",
+  "writingPrecheck.severity.style": "スタイル提案",
+  "writingPrecheck.category.spelling": "スペル",
+  "writingPrecheck.category.grammar": "文法",
+  "writingPrecheck.category.repetition": "重複語",
+  "writingPrecheck.category.punctuation": "句読点",
+  "writingPrecheck.category.spacing": "和欧スペース",
+  "writingPrecheck.action.accept": "ワンクリック適用",
+  "writingPrecheck.action.ignoreOnce": "今回のみ無視",
+  "writingPrecheck.action.ignoreWord": "この語を無視",
+  "writingPrecheck.action.aiPolish": "AI で文全体を推敲",
+  "writingPrecheck.action.previous": "前の指摘",
+  "writingPrecheck.action.next": "次の指摘",
+  "writingPrecheck.action.close": "プリチェックカードを閉じる",
+  "writingPrecheck.counter": "{current} / {total}",
+  "writingPrecheck.latency": "ローカル {ms} ms",
+  "writingPrecheck.noSuggestions": "自動置換候補はありません。AI 推敲をお試しください。"
+}

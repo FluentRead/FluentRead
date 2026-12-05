@@ -108,6 +108,9 @@ export interface TranslationGlossaryTerm {
     readonly target: string;
 }
 
+export type TranslationMarkupMode = 'plain' | 'inline-markup';
+export type TranslationRequestPriority = 'interactive' | 'batch';
+
 export interface TranslationRequestMessageBase {
     /** null/缺省跟随入口默认；空数组显式关闭此次术语干预。 */
     glossaryIds?: readonly string[] | null;
@@ -136,6 +139,10 @@ export interface TranslationRequestMessageBase {
     validateTranslationSlots?: boolean;
     /** 行内代码的单条标记协议；仅已验证的响应可进入独立缓存。 */
     validateInlineCodeTranslation?: boolean;
+    /** 行内 HTML 占位标签对齐协议模式；启用 'inline-markup' 时独立隔离缓存键。 */
+    markupMode?: TranslationMarkupMode;
+    /** 本地推理请求优先级；划词/输入框使用 'interactive'，全文段落使用 'batch'。 */
+    priority?: TranslationRequestPriority;
     /** 视频字幕、文档等独立入口使用的翻译服务；普通网页请求不设置。 */
     serviceOverride?: string;
     /** 文档、翻译中心等独立入口指定的实际模型；普通网页请求不设置。 */

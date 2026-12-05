@@ -1,0 +1,8 @@
+{
+  "bergamotTranslation.title": "초고속 경량 오프라인 번역 (Bergamot)",
+  "bergamotTranslation.description": "어휘 쇼트리스트 가지치기와 단어 수준 인라인 HTML 태그 정렬을 지원하는 경량 오프라인 번역(단방향 17–52 MB).",
+  "bergamotTranslation.badge": "초고속 경량",
+  "bergamotTranslation.inlineMarkupSupported": "인라인 HTML 태그 정렬 지원",
+  "bergamotTranslation.fallbackNotice": "인라인 마크업 정렬 검증에 실패하여 일반 텍스트로 자동 전환했습니다.",
+  "bergamotTranslation.runtimeNotReady": "경량 오프라인 NMT 런타임이 연결되지 않아 기본 번역 엔진으로 전환합니다."
+}

@@ -15,6 +15,8 @@ interface TranslationRequest {
     text: string;
     sourceLanguage: string;
     targetLanguage: string;
+    format?: 'plain' | 'inline-markup';
+    priority?: 'interactive' | 'batch';
     singleThread?: boolean;
 }
 interface DisposalRequest {requestId: number; type: 'dispose'; model?: LocalTranslationModelId; singleThread?: boolean}
@@ -33,7 +35,8 @@ export interface LocalTranslationWorkerResponse {
 }
 const envelope = {requestId: isPositiveSafeInteger, singleThread: optional(isBoolean)};
 const translation = shape<TranslationRequest>({...envelope, type: oneOf('translate'), model: isLocalTranslationModel,
-    text: isNonEmptyString, sourceLanguage: isNonEmptyString, targetLanguage: isNonEmptyString});
+    text: isNonEmptyString, sourceLanguage: isNonEmptyString, targetLanguage: isNonEmptyString,
+    format: optional(oneOf('plain', 'inline-markup')), priority: optional(oneOf('interactive', 'batch'))});
 const disposal = shape<DisposalRequest>({...envelope, type: oneOf('dispose'), model: optional(isLocalTranslationModel)});
 const request: Validator<LocalTranslationWorkerRequest> = (value): value is LocalTranslationWorkerRequest => translation(value) || disposal(value);
 const response = shape<LocalTranslationWorkerResponse>({

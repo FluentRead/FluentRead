@@ -452,6 +452,7 @@ const props = withDefaults(defineProps<{
   dark?: boolean;
   canHideOnSite?: boolean;
   externalError?: string;
+  precheckHints?: readonly string[];
   applyDraft?: (text: string, mode?: WritingApplyMode) => string | undefined | Promise<string | undefined>;
 }>(), {
   dark: undefined,
@@ -1126,6 +1127,7 @@ function generate(optionsArg: {
     length: effectiveLength,
     customPrompt: config.value.writing.customPrompt || undefined,
     site: props.site,
+    ...(props.precheckHints?.length ? {precheckHints: props.precheckHints} : {}),
   };
   run(request, !optionsArg.preferenceOnly, optionsArg.label ?? '');
 }

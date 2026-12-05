@@ -1,0 +1,22 @@
+{
+  "writingPrecheck.title": "Pré-vérification locale d'écriture",
+  "writingPrecheck.description": "Vérifie localement en quelques millisecondes l'orthographe anglaise, les répétitions, les articles, la ponctuation et les espaces CJK-latin, puis passe en douceur au polissage IA.",
+  "writingPrecheck.badgeLocal": "Vérif. locale",
+  "writingPrecheck.severity.error": "À corriger",
+  "writingPrecheck.severity.style": "Conseil de style",
+  "writingPrecheck.category.spelling": "Orthographe",
+  "writingPrecheck.category.grammar": "Grammaire",
+  "writingPrecheck.category.repetition": "Répétition",
+  "writingPrecheck.category.punctuation": "Ponctuation",
+  "writingPrecheck.category.spacing": "Espacement",
+  "writingPrecheck.action.accept": "Appliquer",
+  "writingPrecheck.action.ignoreOnce": "Ignorer cette fois",
+  "writingPrecheck.action.ignoreWord": "Ignorer ce mot",
+  "writingPrecheck.action.aiPolish": "Polir la phrase avec l'IA",
+  "writingPrecheck.action.previous": "Problème précédent",
+  "writingPrecheck.action.next": "Problème suivant",
+  "writingPrecheck.action.close": "Fermer la carte de vérification",
+  "writingPrecheck.counter": "{current} / {total}",
+  "writingPrecheck.latency": "Local : {ms} ms",
+  "writingPrecheck.noSuggestions": "Aucune correction directe disponible ; essayez le polissage IA."
+}

@@ -191,6 +191,12 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
         Boolean(candidate.context) || Boolean(candidate.pageContext) || Boolean(candidate.discourseContext) || Boolean(candidate.subtitleContext) ||
         (candidate.glossaryContext !== undefined && candidate.glossaryContext !== 'page')
     )) throw new TypeError('行内代码翻译请求格式无效');
+    if (candidate.markupMode !== undefined && candidate.markupMode !== 'plain' && candidate.markupMode !== 'inline-markup') {
+        throw new TypeError('翻译请求字段 markupMode 必须是 plain 或 inline-markup');
+    }
+    if (candidate.priority !== undefined && candidate.priority !== 'interactive' && candidate.priority !== 'batch') {
+        throw new TypeError('翻译请求字段 priority 必须是 interactive 或 batch');
+    }
     if (candidate.enableNativeBatch !== undefined && typeof candidate.enableNativeBatch !== 'boolean') {
         throw new TypeError('翻译请求字段 enableNativeBatch 必须是布尔值');
     }
@@ -231,6 +237,8 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
     if (import.meta.env.BROWSER !== 'userscript' && candidate.documentBatch === true) base.documentBatch = true;
     if (typeof candidate.validateTranslationSlots === 'boolean') base.validateTranslationSlots = candidate.validateTranslationSlots;
     if (typeof candidate.validateInlineCodeTranslation === 'boolean') base.validateInlineCodeTranslation = candidate.validateInlineCodeTranslation;
+    if (candidate.markupMode === 'plain' || candidate.markupMode === 'inline-markup') base.markupMode = candidate.markupMode;
+    if (candidate.priority === 'interactive' || candidate.priority === 'batch') base.priority = candidate.priority;
     if (isModelThinkingPreference(candidate.thinkingOverride)) base.thinkingOverride = candidate.thinkingOverride;
     if (candidate.allowSmartRouting === true) base.allowSmartRouting = true;
     if (typeof candidate.requestTimeoutMs === 'number') base.requestTimeoutMs = candidate.requestTimeoutMs;

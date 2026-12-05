@@ -1106,8 +1106,8 @@ describe('i18n 全量界面扫描', () => {
       // 品牌名与纯排版模板在多数语言下与英文一致，强行改写反而破坏菜单文案。
       'settings.interface.font.options.inter.label',
       'contextMenu.groupPlain', 'contextMenu.standalone', 'contextMenu.withShortcut', 'contextMenu.withLanguage', 'contextMenuSettings.withReason',
-      // 快捷键徽标 Alt+← 在各语言界面保持一致。
-      'paperIndex.returnPill.shortcut']);
+      // 快捷键徽标 Alt+←、纯数字计数模板与标准本机回环占位地址跨语言保持原样。
+      'paperIndex.returnPill.shortcut', 'writingPrecheck.counter', 'localCompanion.endpointPlaceholder']);
     // “Original” 在法语与西班牙语中拼写与英文相同，视频字幕菜单的短标签沿用该词。
     const videoOriginalLabels = ['video.modeOriginal', 'video.downloadOriginalShort'];
     // Interface 与 Annotations 也是法语原生用词，PDF 菜单沿用紧凑的标准标签。

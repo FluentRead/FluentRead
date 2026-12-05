@@ -48,6 +48,7 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
@@ -66,6 +67,7 @@ export const koKRMessages = {
     ...popupSponsorMessages['ko-KR'],
     ...freePublicProvidersMessages['ko-KR'],
     ...safariPermissionsMessages['ko-KR'],
+    ...cloudSyncHubMessages['ko-KR'],
     ...interfaceSkinRandomMessages['ko-KR'],
     ...userscriptMessages['ko-KR'],
     "settings.backup.includeContext": "단어 문맥 포함",
@@ -408,7 +410,6 @@ export const koKRMessages = {
     "writing.experience.suggestionThanks": "감사 및 후속 연락",
     "writing.experience.suggestionProgress": "진행 상황 공유",
     "writing.experience.suggestionDecline": "정중히 거절",
-
     "glossary.serviceReady": "현재 웹 번역 서비스는 용어집을 지원하며 언어와 사이트 범위에 따라 적용합니다.",
     "glossary.serviceUnavailable": "현재 웹 번역 서비스 또는 모델은 용어집을 지원하지 않습니다. 편집은 가능합니다.",
     "glossary.configureService": "번역 서비스 선택",
@@ -521,7 +522,6 @@ export const koKRMessages = {
     "settings.services.freeWeights.aria": "{service} 현재 가중치 {weight}",
     "settings.services.freeWeights.unavailable": "서비스가 일시적으로 혼잡합니다. 잠시 후 다시 시도하세요.",
     "settings.services.freeWeights.sequential": "우선순위 모드는 목록 순서대로 시도하며 가중치를 사용하지 않습니다.",
-
     "inputTranslation.systemRoleLabel": "역할",
     "inputTranslation.userRoleLabel": "작업",
     "inputTranslation.editDefaultPrompt": "기본 프롬프트로 편집 시작",
@@ -531,7 +531,6 @@ export const koKRMessages = {
     "inputTranslation.historyModel": "입력란 번역 모델",
     "inputTranslation.historyPrompt": "입력란 번역 프롬프트",
     "inputTranslation.historySystemPrompt": "입력란 번역 시스템 프롬프트",
-
     "inputTranslation.systemPromptDescription": "번역 역할, 어조와 출력 규칙을 정의합니다.",
     "inputTranslation.userPromptDescription": "원문과 대상 언어를 포함하여 번역 작업을 설명합니다.",
     "inputTranslation.promptLimit": "최대 {count}자",

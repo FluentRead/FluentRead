@@ -198,12 +198,20 @@
       ],
       "scenario": "实际录制设置、配置切换与KeepAlive"
     },
+    "src/features/settings/ui/BrowserSyncBackup.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、浏览器同步实时配额进度条、配额预警与敏感配置 E2EE 口令门禁拦截"
+    },
     "src/features/settings/ui/CloudConfigBackup.vue": {
       "kind": "behavior",
       "tests": [
-        "tests/safariReadiness.test.ts"
+        "tests/safariReadiness.test.ts",
+        "tests/cloudSyncHubUi.test.ts"
       ],
-      "scenario": "真实 SFC 挂载、Safari 默认 WebDAV、方式切换持久化与已保存偏好复原"
+      "scenario": "真实 SFC 挂载、六大供应商网格切换、动态隐私说明、Safari 默认 WebDAV 与本地选择持久化"
     },
     "src/features/settings/ui/ConfigManagement.vue": {
       "kind": "behavior",
@@ -219,6 +227,13 @@
       ],
       "scenario": "实际菜单功能开关及隐藏后旧事件"
     },
+    "src/features/settings/ui/DropboxSync.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、未配置构建提示与同步状态透传"
+    },
     "src/features/settings/ui/FeatureServiceSettings.vue": {
       "kind": "behavior",
       "tests": [
@@ -233,16 +248,54 @@
       ],
       "scenario": "真实客户端模板七语即时切换、扩展/脚本入口区别、显隐和归一化事件及关闭状态"
     },
+    "src/features/settings/ui/GitHubGistSync.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、PAT 引导弹窗、连接测试与保存、过度权限告警、私密 Gist 直达链接与清除连接"
+    },
     "src/features/settings/ui/GoogleDriveSync.vue": {
-      "kind": "frozen-debt",
-      "sourceSha256": "d16fc451ca9b1a1d40b40574b228aad61290b68b8d55ec385ef4f2d5a866f07f",
-      "reason": "把 Google Drive 作为配置云备份的一种存储方式接入共用界面。 当前尚未登记可确认的自动组件行为消费者；不把父组件mock或源码契约算作该组件行为证明。",
-      "exitCriteria": "修改此文件前，以真实SFC执行对应事件/异步/取消场景并登记消费者，或纳入正式逐文件严格覆盖；不得刷新冻结hash延续豁免。",
-      "browser": {
-        "runner": "scripts/testing/run-google-drive-sync-ui-test.cjs",
-        "scope": "真实同步页预览和上传下载方向、失败恢复",
-        "limitation": "身份及Drive响应为受控端口；本轮未执行浏览器，不能证明真实账号。"
-      }
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、Google Drive 同步入口、状态横幅与更换账号透传"
+    },
+    "src/features/settings/ui/OneDriveSync.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、未配置构建提示与同步状态透传"
+    },
+    "src/features/settings/ui/cloud-sync/CloudSyncAutoSyncCard.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、定时自动同步状态徽章、周期切换与立即执行安全合并"
+    },
+    "src/features/settings/ui/cloud-sync/CloudSyncPreviewDialog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、两步差异预览、全部与仅冲突筛选切换及脱敏分组标记"
+    },
+    "src/features/settings/ui/cloud-sync/CloudSyncScopeSecurityBar.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、同步范围开关、自定义 E2EE 口令状态栏与浏览器同步敏感门禁引导"
+    },
+    "src/features/settings/ui/cloud-sync/CloudSyncStatusHero.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/cloudSyncHubUi.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、供应商状态横幅、连接信息展示与零知识口令保护徽章"
     },
     "src/features/settings/ui/HarnessSettings.vue": {
       "kind": "behavior",

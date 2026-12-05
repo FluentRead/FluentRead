@@ -1385,11 +1385,14 @@ describe('extension manifest capability contract', () => {
         const digest = createHash('sha256').update(Buffer.from(GOOGLE_DRIVE_EXTENSION_PUBLIC_KEY, 'base64')).digest('hex').slice(0, 32);
         expect([...digest].map(value => String.fromCharCode(97 + parseInt(value, 16))).join('')).toBe(GOOGLE_DRIVE_EXTENSION_ID);
         expect(permissionsFor('chrome', 3).filter(permission => permission === 'identity')).toHaveLength(1);
-        for (const browser of ['edge', 'firefox', 'safari']) {
+        for (const browser of ['edge', 'firefox'] as const) {
             const manifest = createExtensionManifest({browser, manifestVersion: browser === 'firefox' ? 2 : 3});
             expect(manifest.oauth2).toBeUndefined(); expect(manifest.key).toBeUndefined();
-            expect(manifest.permissions).not.toContain('identity');
+            expect(manifest.permissions?.filter(permission => permission === 'identity')).toHaveLength(1);
         }
+        const safari = createExtensionManifest({browser: 'safari', manifestVersion: 2});
+        expect(safari.oauth2).toBeUndefined(); expect(safari.key).toBeUndefined();
+        expect(safari.permissions).not.toContain('identity');
     });
     it('builds a separate Thunderbird package with mail display access and no browser page injection', async () => {
         const packageUrl = pathToFileURL(resolve(PROJECT_ROOT, 'scripts/thunderbird/package.mjs')).href;
@@ -1429,6 +1432,7 @@ describe('extension manifest capability contract', () => {
         expect(mail.permissions).toContain('messagesRead');
         expect(mail.permissions).not.toContain('contextMenus');
         expect(mail.permissions).not.toContain('declarativeNetRequestWithHostAccess');
+        expect(mail.permissions).not.toContain('identity');
         expect(mail.permissions.filter((permission: string) => permission === 'messagesModify')).toHaveLength(1);
         expect(mail.permissions.filter((permission: string) => permission === 'messagesRead')).toHaveLength(1);
         expect(mail.web_accessible_resources).toEqual(['popup.html', 'content-scripts/chunks/*.js']);

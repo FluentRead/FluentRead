@@ -8,7 +8,7 @@
 import {buildDriveSyncDiff, driveSyncPayload, driveValuesEqual, parseDriveSyncPayload, resolveDriveSyncDiff, toDriveSyncConfig, parseDriveSyncSnapshot, projectDriveSyncConfig, restoreDriveSyncSettings, validateDriveSyncConsent, type DriveSyncConfig, type DriveSyncDiff} from '@/src/core/config/driveSync';
 import {DEFAULT_LEARNING_SYNC_SCOPE, hasAnyLearningSyncScope, normalizeLearningSyncScope, type LearningSyncBundle, type LearningSyncPreviewSummary, type LearningSyncScope} from '@/src/core/config/learningSync';
 import {GOOGLE_DRIVE_APPLICATION_PASSPHRASE} from '@/src/platform/google-drive/constants';
-import {decryptDriveConfig, DriveEncryptionError, encryptDriveConfig, decryptDrivePreview, encryptDrivePreview, inspectDriveEncryptedEnvelope, validateDrivePassphrase, type DriveEncryptionKeyMode} from '@/src/platform/google-drive/encryption';
+import {decryptDriveConfig, deriveDriveEncryptionKey, DriveEncryptionError, encryptDriveConfig, encryptDriveConfigWithKey, decryptDrivePreview, encryptDrivePreviewWithKey, inspectDriveEncryptedEnvelope, validateDrivePassphrase, type DerivedDriveEncryptionKey, type DriveEncryptionKeyMode} from '@/src/platform/google-drive/encryption';
 import {canMutateCloudFile, CloudSyncError, type CloudSyncAccount as DriveAccount, type CloudSyncSession as DriveSession, type CloudSyncFile as DriveFile, type CloudSyncRemote as DriveRemote} from '@/src/core/config/cloudSync';
 import type {LearningCloudSyncService} from './learningCloudSync';
 
@@ -62,6 +62,8 @@ export interface DriveSyncPorts<Session extends DriveSession = DriveSession> {
     now(): number;
     accountChangedError?: string;
     learning?: LearningCloudSyncService;
+    /** 若为 true（如 browser.storage.sync），上传敏感凭据前必须启用自定义端到端加密口令。 */
+    requireCustomPassphraseForSensitive?: boolean;
     /** 仅在认证及读取端口可在取消后阻止后续带凭据请求时启用。 */
 }
 interface Pending {
@@ -74,10 +76,12 @@ interface Pending {
     proof: string;
     keyMode: DriveEncryptionKeyMode;
     remoteKeyMode: DriveEncryptionKeyMode | null;
+    remoteEnvelopeVersion: 1 | 2 | 3 | null;
     learningScope: LearningSyncScope;
     localLearning: LearningSyncBundle | null;
     remoteLearning: LearningSyncBundle | null;
     mergedLearning: LearningSyncBundle | null;
+    derivedKey?: DerivedDriveEncryptionKey;
 }
 function emptyState(): DriveSyncState {return {version: 1, connected: false, accountId: '', baseline: '', lastSyncedAt: null};}
 function readState(value: unknown): DriveSyncState {
@@ -105,7 +109,7 @@ async function decryptRemotePayload(
     targetKeyMode: DriveEncryptionKeyMode,
     passphrase: string,
     legacyPassphrase?: string,
-): Promise<{payload: unknown; remoteKeyMode: DriveEncryptionKeyMode}> {
+): Promise<{payload: unknown; remoteKeyMode: DriveEncryptionKeyMode; remoteEnvelopeVersion: 1 | 2 | 3}> {
     const metadata = inspectDriveEncryptedEnvelope(content);
     if (metadata.keyMode === 'custom') {
         if (targetKeyMode !== 'custom') {
@@ -114,6 +118,7 @@ async function decryptRemotePayload(
         return {
             payload: await decryptDriveConfig(content, passphrase, {expectedKeyMode: 'custom'}),
             remoteKeyMode: 'custom',
+            remoteEnvelopeVersion: metadata.version,
         };
     }
     const decryptPassphrase = targetKeyMode === 'custom'
@@ -122,6 +127,7 @@ async function decryptRemotePayload(
     return {
         payload: await decryptDriveConfig(content, decryptPassphrase, {expectedKeyMode: 'app'}),
         remoteKeyMode: 'app',
+        remoteEnvelopeVersion: metadata.version,
     };
 }
 export function createRemoteConfigSync<Session extends DriveSession>(ports: DriveSyncPorts<Session>) {
@@ -222,6 +228,9 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
         validateDriveSyncConsent(includeSensitive);
         validateDrivePassphrase(passphrase);
         const targetKeyMode: DriveEncryptionKeyMode = options?.keyMode ?? 'app';
+        if (ports.requireCustomPassphraseForSensitive && includeSensitive && targetKeyMode !== 'custom') {
+            throw new DriveEncryptionError('当前同步后端上传敏感凭据前，必须先启用自定义端到端加密口令。', 'passphrase-required');
+        }
         const learningScope = normalizeLearningSyncScope(options?.learningScope);
         const interactive = options?.interactive ?? true;
         pending = null;
@@ -238,6 +247,7 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
         const decryptedRemote = remote ? await decryptRemotePayload(remote.content, targetKeyMode, passphrase, options?.legacyPassphrase) : null;
         const remoteSnapshot = decryptedRemote ? parseDriveSyncSnapshot(decryptedRemote.payload) : null;
         const remoteKeyMode = decryptedRemote?.remoteKeyMode ?? null;
+        const remoteEnvelopeVersion = decryptedRemote?.remoteEnvelopeVersion ?? null;
         const remoteIncludesSensitive = remoteSnapshot?.includesSensitive ?? false;
         const sensitiveDiff = includeSensitive && remoteIncludesSensitive;
         const remoteConfig = remoteSnapshot ? projectDriveSyncConfig(remoteSnapshot.config, sensitiveDiff) : null;
@@ -245,9 +255,14 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
         if (remote && state.accountId === session.account.id && state.baseline) {
             // 普通基线不能给新增的敏感差异提供删除建议；完整基线可安全投影成普通设置。
             try {
-                const decryptedBaseline = await decryptRemotePayload(state.baseline, targetKeyMode, passphrase, options?.legacyPassphrase);
+                let decryptedBaseline = decryptedRemote!;
+                if (state.baseline !== remote.content) {
+                    decryptedBaseline = await decryptRemotePayload(state.baseline, targetKeyMode, passphrase, options?.legacyPassphrase);
+                }
                 const snapshot = parseDriveSyncSnapshot(decryptedBaseline.payload);
-                if (!sensitiveDiff || snapshot.includesSensitive) baseline = projectDriveSyncConfig(snapshot.config, sensitiveDiff);
+                if (!sensitiveDiff || snapshot.includesSensitive) {
+                    baseline = projectDriveSyncConfig(snapshot.config, sensitiveDiff);
+                }
             } catch {baseline = null;}
         }
         const diff = remoteConfig ? buildDriveSyncDiff(baseline, projectDriveSyncConfig(local, sensitiveDiff), remoteConfig) : null;
@@ -273,6 +288,8 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
             changes: diff?.changes ?? [],
             expiresAt: ports.now() + 10 * 60_000,
         };
+        const derivedKey = await deriveDriveEncryptionKey(passphrase, {keyMode: targetKeyMode});
+        signal.throwIfAborted();
         pending = {
             preview,
             local,
@@ -283,18 +300,20 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
             proof: await proof(preview.id, passphrase, targetKeyMode),
             keyMode: targetKeyMode,
             remoteKeyMode,
+            remoteEnvelopeVersion,
             learningScope,
             localLearning,
             remoteLearning,
             mergedLearning: learningPreview?.merged ?? null,
+            derivedKey,
         };
         // MV3 休眠后的授权范围同时保存在密文与事务元数据中；完整原始本机快照供检测与回滚。
-        const content = await encryptDrivePreview({
+        const content = await encryptDrivePreviewWithKey({
             preview: {...preview, changes: []},
             local: originalLocal,
             proof: pending.proof,
             ...(hasAnyLearningSyncScope(learningScope) ? {learningScope, localLearning} : {}),
-        }, passphrase, {keyMode: targetKeyMode});
+        }, derivedKey);
         signal.throwIfAborted();
         await ports.writeState({
             ...state,
@@ -359,6 +378,7 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
                 diff: remoteConfig ? buildDriveSyncDiff(baseline, projectDriveSyncConfig(local, sensitiveDiff), remoteConfig) : null,
                 keyMode: targetKeyMode,
                 remoteKeyMode: decryptedRemote?.remoteKeyMode ?? null,
+                remoteEnvelopeVersion: decryptedRemote?.remoteEnvelopeVersion ?? null,
                 learningScope,
                 localLearning,
                 remoteLearning,
@@ -371,6 +391,9 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
         delete state.prepared;
         await ports.writeState(state);
         if (!current || current.preview.id !== id || current.preview.expiresAt <= ports.now()) throw new CloudSyncError('同步预览已失效，请重新生成。');
+        if (ports.requireCustomPassphraseForSensitive && current.preview.includeSensitive && targetKeyMode !== 'custom') {
+            throw new DriveEncryptionError('当前同步后端上传敏感凭据前，必须先启用自定义端到端加密口令。', 'passphrase-required');
+        }
         if (await proof(id, passphrase, targetKeyMode) !== current.proof) throw new CloudSyncError('同步口令已修改，请重新生成预览。');
         if (!state.connected) throw new CloudSyncError('本次同步授权已结束，请重新生成预览。');
         const session = await ports.auth.open(false);
@@ -401,7 +424,12 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
             ? ports.learning.selectCloudBundle(direction, current.learningScope, current.localLearning, current.remoteLearning, current.mergedLearning)
             : current.remoteLearning;
         const learningChanged = !driveValuesEqual(nextCloudLearning ?? null, current.remoteLearning ?? null);
-        const encryptionChanged = Boolean(current.remote && current.remoteKeyMode !== targetKeyMode);
+        const encryptionChanged = Boolean(
+            current.remote && (
+                current.remoteKeyMode !== targetKeyMode
+                || (targetKeyMode === 'custom' && current.remoteEnvelopeVersion === 2)
+            ),
+        );
         const remoteChanged = !current.remoteConfig
             || current.preview.includeSensitive !== current.preview.remoteIncludesSensitive
             || !driveValuesEqual(cloudConfig, current.remoteConfig)
@@ -409,7 +437,9 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
             || encryptionChanged;
         const content = direction === 'download' || !remoteChanged
             ? current.remote!.content
-            : await encryptDriveConfig(driveSyncPayload(next, current.preview.includeSensitive, nextCloudLearning), passphrase, {keyMode: targetKeyMode});
+            : current.derivedKey
+                ? await encryptDriveConfigWithKey(driveSyncPayload(next, current.preview.includeSensitive, nextCloudLearning), current.derivedKey)
+                : await encryptDriveConfig(driveSyncPayload(next, current.preview.includeSensitive, nextCloudLearning), passphrase, {keyMode: targetKeyMode});
         if (!sameRemote(await ports.api.read(session), current.remote)) throw new CloudSyncError('云端配置已变化，请重新生成同步预览。');
         if (direction !== 'download' && remoteChanged) {
             if (current.remote?.file.readOnly) throw new CloudSyncError('云端备份缺少安全覆盖所需的版本信息；仍可恢复，请重新读取后重试。');

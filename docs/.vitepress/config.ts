@@ -144,6 +144,7 @@ const guide = (en = false): DefaultTheme.SidebarItem[] => {
       text: en ? 'Sync, apps & help' : '多平台与帮助',
       items: [
         item('备份与同步', 'Backup & sync', '/config/backup-sync'),
+        item('GitHub Gist 云同步', 'GitHub Gist sync', '/config/github-gist-sync'),
         item('WebDAV 备份', 'WebDAV', '/guide/webdav'),
         item('翻译统计', 'Statistics', '/guide/translation-stats'),
         item('离线安装', 'Offline install', '/guide/offline-install'),

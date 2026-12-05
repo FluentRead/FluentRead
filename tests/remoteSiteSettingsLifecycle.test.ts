@@ -28,6 +28,7 @@ vi.mock('element-plus/es/components/input/style/css',()=>({}));
 vi.mock('element-plus/es/components/pagination/style/css',()=>({}));
 vi.mock('element-plus/es/components/popover/style/css',()=>({}));
 vi.mock('element-plus/es/components/switch/style/css',()=>({}));
+vi.mock('element-plus/es/components/tooltip/style/css',()=>({}));
 vi.mock('element-plus',()=>({
   ElMessage:{success:(...args:unknown[])=>ports.success(...args)},
   ElAlert:{props:['title','description'],setup:(props:any)=>()=>Vue.h('div',{role:'alert'},[props.title,props.description])},
@@ -35,6 +36,7 @@ vi.mock('element-plus',()=>({
   ElInput:{props:['modelValue','disabled'],emits:['update:modelValue'],setup:(props:any,{attrs,emit}:any)=>()=>Vue.h('input',{...attrs,value:props.modelValue,disabled:props.disabled,onInput:(event:Event)=>emit('update:modelValue',(event.target as HTMLInputElement).value)})},
   ElSwitch:{props:['modelValue','disabled'],emits:['update:modelValue','change'],setup:(props:any,{attrs,emit}:any)=>()=>Vue.h('button',{...attrs,type:'button',role:'switch',disabled:props.disabled,'aria-checked':String(props.modelValue),onClick:()=>{emit('update:modelValue',!props.modelValue);emit('change',!props.modelValue)}})},
   ElPopover:{props:['visible'],emits:['update:visible'],setup:(props:any,{slots,emit}:any)=>()=>Vue.h('div',{'data-popover-visible':String(props.visible)},[slots.reference?.(),Vue.h('button',{'data-popover-visibility':'',onClick:()=>emit('update:visible',!props.visible)},'Toggle details'),slots.default?.()])},
+  ElTooltip:{props:['content'],setup:(props:any,{slots}:any)=>()=>Vue.h('div',{'data-tooltip-content':props.content},[slots.default?.(),slots.content?.()])},
   ElPagination:{props:['currentPage'],emits:['update:currentPage'],setup:(props:any,{emit}:any)=>()=>Vue.h('button',{'data-next-page':'',onClick:()=>emit('update:currentPage',props.currentPage+1)},'Next page')},
   ElTooltip:{props:['content'],setup:(props:any,{slots,expose}:any)=>{expose({onOpen(){},onClose(){},hide(){}});return()=>Vue.h('span',{'data-tooltip-content':props.content},[slots.default?.(),slots.content?.()])}},
 }));

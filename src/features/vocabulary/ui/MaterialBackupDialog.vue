@@ -80,7 +80,7 @@
             <div class="fr-material-dialog-card">
               <div class="fr-material-dialog-card-info">
                 <strong>{{ messages['materials.exportBackup'] }}</strong>
-                <p>将材料来源、原句定位与材料笔记导出为本地 JSON 备份。</p>
+                <p>{{ messages['materials.exportBackupDesc'] }}</p>
               </div>
               <button
                 type="button"
@@ -96,7 +96,7 @@
             <div class="fr-material-dialog-card">
               <div class="fr-material-dialog-card-info">
                 <strong>{{ messages['materials.importBackup'] }}</strong>
-                <p>从本地材料 JSON 备份合并恢复，不会覆盖较新的材料记录。</p>
+                <p>{{ messages['materials.importBackupDesc'] }}</p>
               </div>
               <button
                 type="button"
@@ -112,7 +112,7 @@
             <div v-if="canShowTemporaryBackups" class="fr-material-dialog-card">
               <div class="fr-material-dialog-card-info">
                 <strong>{{ messages['materials.tempFiles'] }}</strong>
-                <p>检查未清理或中断下载的浏览器临时备份文件。</p>
+                <p>{{ messages['materials.tempFilesDesc'] }}</p>
               </div>
               <button
                 type="button"
@@ -206,7 +206,7 @@
             <div v-if="!confirmClear" class="fr-material-danger-row">
               <div>
                 <strong>{{ messages['materials.clearAll'] }}</strong>
-                <p>仅删除材料主题、阅读位置与材料笔记，原有收藏、问答和学习笔记仍保留。</p>
+                <p>{{ messages['materials.clearAllDesc'] }}</p>
               </div>
               <button type="button" class="fr-material-dialog-danger-outline" :disabled="busy" @click="confirmClear = true">
                 {{ messages['materials.clearAll'] }}

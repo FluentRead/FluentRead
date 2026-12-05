@@ -170,5 +170,19 @@
   "memory.emptyTitle": "還沒有學習筆記",
   "memory.emptyHint": "在講解回答下點擊「儲存學習筆記」，或直接在此新建。",
   "memory.noMatchesTitle": "沒有符合的筆記",
-  "memory.noMatchesHint": "調整關鍵字或切換分類試試。"
+  "memory.noMatchesHint": "調整關鍵字或切換分類試試。",
+  "materials.exportBackupDesc": "將材料來源、原句定位與材料筆記匯出為本機 JSON 備份。",
+  "materials.importBackupDesc": "從本機材料 JSON 備份合併還原，不會覆寫較新的材料記錄。",
+  "materials.tempFilesDesc": "檢查未清理或中斷下載的瀏覽器暫存備份檔案。",
+  "materials.clearAllDesc": "僅刪除材料主題、閱讀位置與材料筆記，原有收藏、問答和學習筆記仍保留。",
+  "materials.filterReferencesLabel": "篩選關聯內容",
+  "materials.filterEmpty": "目前分類尚無記錄。",
+  "materials.noMatchesTitle": "沒有符合的材料",
+  "materials.noMatchesHint": "嘗試調整關鍵字或切換主題篩選。",
+  "saved.studyFooterDisabled": "按需講解使用劃詞翻譯的服務與模型",
+  "saved.studyFooterWithContext": "點擊時傳送目前表達與收藏原句",
+  "saved.studyFooterTermOnly": "點擊時僅傳送目前表達",
+  "saved.studyTooltipDisabled": "按需講解使用劃詞翻譯的服務與模型，掌握程度由你在複習時確認。",
+  "saved.studyTooltipWithContext": "點擊時傳送目前表達和收藏原句；AI 講解與回饋不會自動改變掌握程度。",
+  "saved.studyTooltipTermOnly": "目前僅傳送表達；可在劃詞翻譯設定中允許參考原句，AI 講解不會自動改變掌握程度。"
 }

@@ -170,5 +170,19 @@
   "memory.emptyTitle": "Aún no hay notas de estudio",
   "memory.emptyHint": "Pulsa «Guardar nota de estudio» bajo una explicación o crea una aquí.",
   "memory.noMatchesTitle": "No hay notas coincidentes",
-  "memory.noMatchesHint": "Prueba a cambiar la palabra clave o la categoría."
+  "memory.noMatchesHint": "Prueba a cambiar la palabra clave o la categoría.",
+  "materials.exportBackupDesc": "Exporta fuentes, anclas de frases y notas de materiales a una copia JSON local.",
+  "materials.importBackupDesc": "Combina y restaura desde una copia JSON local sin sobrescribir registros más recientes.",
+  "materials.tempFilesDesc": "Revisa archivos temporales de copia sin limpiar o descargas interrumpidas del navegador.",
+  "materials.clearAllDesc": "Solo elimina temas, posiciones y notas de materiales; se conservan tus guardados, preguntas y notas de estudio.",
+  "materials.filterReferencesLabel": "Filtrar elementos vinculados",
+  "materials.filterEmpty": "Aún no hay registros en esta categoría.",
+  "materials.noMatchesTitle": "No hay materiales coincidentes",
+  "materials.noMatchesHint": "Prueba con otra palabra clave o cambia el filtro de tema.",
+  "saved.studyFooterDisabled": "Las explicaciones usan el servicio y modelo de traducción por selección",
+  "saved.studyFooterWithContext": "Envía la expresión y la frase guardada al hacer clic",
+  "saved.studyFooterTermOnly": "Envía solo esta expresión al hacer clic",
+  "saved.studyTooltipDisabled": "Las explicaciones usan el servicio y modelo de selección; tú confirmas el dominio al repasar.",
+  "saved.studyTooltipWithContext": "Envía la expresión y la frase guardada al hacer clic; las explicaciones de IA nunca cambian el dominio automáticamente.",
+  "saved.studyTooltipTermOnly": "Solo se envía la expresión; permite el contexto en los ajustes de selección. Las explicaciones de IA no cambian el dominio."
 }

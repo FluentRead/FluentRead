@@ -170,5 +170,19 @@
   "memory.emptyTitle": "学習メモはまだありません",
   "memory.emptyHint": "解説下の「学習メモに保存」をクリックするか、ここから新しく作成できます。",
   "memory.noMatchesTitle": "一致するメモがありません",
-  "memory.noMatchesHint": "キーワードや種類フィルターを調整してみてください。"
+  "memory.noMatchesHint": "キーワードや種類フィルターを調整してみてください。",
+  "materials.exportBackupDesc": "教材の出典、原文位置、教材メモをローカル JSON バックアップに書き出します。",
+  "materials.importBackupDesc": "ローカル JSON バックアップから統合復元します。より新しい教材記録は上書きしません。",
+  "materials.tempFilesDesc": "未削除またはダウンロード中断となったブラウザ一時バックアップを確認します。",
+  "materials.clearAllDesc": "教材トピック・読書位置・教材メモのみ削除します。保存済み表現・Q&A・学習メモは残ります。",
+  "materials.filterReferencesLabel": "関連コンテンツを絞り込む",
+  "materials.filterEmpty": "この分類にはまだ記録がありません。",
+  "materials.noMatchesTitle": "一致する教材がありません",
+  "materials.noMatchesHint": "キーワードを変えるか、トピック絞り込みを切り替えてみてください。",
+  "saved.studyFooterDisabled": "解説は選択翻訳のサービスとモデルを使用します",
+  "saved.studyFooterWithContext": "クリック時にこの表現と保存済み原文を送信します",
+  "saved.studyFooterTermOnly": "クリック時にこの表現のみ送信します",
+  "saved.studyTooltipDisabled": "解説は選択翻訳のサービスとモデルを使用します。習熟度は復習時にあなたが確認します。",
+  "saved.studyTooltipWithContext": "クリック時にこの表現と保存済み原文を送信します。AI 解説とフィードバックで習熟度が自動変更されることはありません。",
+  "saved.studyTooltipTermOnly": "現在は表現のみ送信します。選択翻訳の設定で原文参照を許可できます。AI 解説で習熟度は自動変更されません。"
 }

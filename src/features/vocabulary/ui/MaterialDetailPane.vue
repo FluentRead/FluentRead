@@ -152,7 +152,7 @@
       </button>
     </p>
 
-    <div v-if="material.references.length" class="fr-material-ref-filters" role="tablist" aria-label="筛选关联内容">
+    <div v-if="material.references.length" class="fr-material-ref-filters" role="tablist" :aria-label="messages['materials.filterReferencesLabel']">
       <button
         v-for="chip in filterChips"
         :key="chip.id"
@@ -187,7 +187,7 @@
         阅读位置已保存。收藏原句或添加笔记，稍后在这里继续。
       </p>
       <p v-else-if="!filteredReferences.length" class="fr-material-empty-refs">
-        <span>当前分类暂无记录。</span>
+        <span>{{ messages['materials.filterEmpty'] }}</span>
         <button type="button" class="fr-material-inline-btn" @click="activeFilter = 'all'">
           {{ messages['common.resetFilters'] }}
         </button>

@@ -179,14 +179,14 @@ const model = ref('');
 const mode = ref<'understand' | 'use'>('understand');
 
 const footerScopeSummary = computed(() => {
-    if (!enabled.value) return '按需讲解使用划词翻译的服务与模型';
-    return contextAllowed.value ? '点击时发送当前表达与收藏原句' : '点击时仅发送当前表达';
+    if (!enabled.value) return lc.value['saved.studyFooterDisabled'];
+    return contextAllowed.value ? lc.value['saved.studyFooterWithContext'] : lc.value['saved.studyFooterTermOnly'];
 });
 const footerScopeTooltip = computed(() => {
-    if (!enabled.value) return '按需讲解使用划词翻译的服务与模型，掌握程度由你在复习时确认。';
+    if (!enabled.value) return lc.value['saved.studyTooltipDisabled'];
     return contextAllowed.value
-        ? '点击时发送当前表达和收藏原句；AI 讲解与反馈不会自动改变掌握程度。'
-        : '当前仅发送表达；可在划词翻译设置中允许参考原句，AI 讲解不会自动改变掌握程度。';
+        ? lc.value['saved.studyTooltipWithContext']
+        : lc.value['saved.studyTooltipTermOnly'];
 });
 
 let generation = 0;

@@ -162,8 +162,8 @@
       v-else-if="!materials.length && !loading && !error"
       icon="search"
       compact
-      title="没有匹配的材料"
-      description="尝试调整关键词或切换主题筛选。"
+      :title="lc['materials.noMatchesTitle']"
+      :description="lc['materials.noMatchesHint']"
     >
       <button type="button" class="fr-material-empty-cta" @click="query = ''; topic = ''">
         {{ lc['common.resetFilters'] }}

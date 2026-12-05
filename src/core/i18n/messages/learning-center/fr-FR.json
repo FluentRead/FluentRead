@@ -170,5 +170,19 @@
   "memory.emptyTitle": "Aucune note d’étude",
   "memory.emptyHint": "Cliquez sur « Enregistrer comme note » sous une explication ou créez-en une ici.",
   "memory.noMatchesTitle": "Aucune note correspondante",
-  "memory.noMatchesHint": "Ajustez le mot-clé ou la catégorie."
+  "memory.noMatchesHint": "Ajustez le mot-clé ou la catégorie.",
+  "materials.exportBackupDesc": "Exporter les sources, repères de phrases et notes de supports en sauvegarde JSON locale.",
+  "materials.importBackupDesc": "Fusionner et restaurer depuis une sauvegarde JSON locale sans écraser les éléments plus récents.",
+  "materials.tempFilesDesc": "Vérifier les fichiers de sauvegarde temporaires non nettoyés ou interrompus du navigateur.",
+  "materials.clearAllDesc": "Supprime uniquement les thèmes, positions et notes de supports ; vos enregistrements, Q&R et notes d’étude sont conservés.",
+  "materials.filterReferencesLabel": "Filtrer les éléments liés",
+  "materials.filterEmpty": "Aucun élément dans cette catégorie.",
+  "materials.noMatchesTitle": "Aucun support correspondant",
+  "materials.noMatchesHint": "Essayez un autre mot-clé ou changez le filtre de thème.",
+  "saved.studyFooterDisabled": "Les explications utilisent le service et le modèle de la traduction par sélection",
+  "saved.studyFooterWithContext": "Envoie l’expression et la phrase enregistrée au clic",
+  "saved.studyFooterTermOnly": "Envoie uniquement l’expression au clic",
+  "saved.studyTooltipDisabled": "Les explications utilisent le service et le modèle de la traduction par sélection ; vous confirmez la maîtrise lors des révisions.",
+  "saved.studyTooltipWithContext": "Envoie l’expression et la phrase enregistrée au clic ; les explications IA ne modifient jamais la maîtrise automatiquement.",
+  "saved.studyTooltipTermOnly": "Seule l’expression est envoyée ; autorisez le contexte dans les réglages de sélection. Les explications IA ne modifient pas la maîtrise."
 }

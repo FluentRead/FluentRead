@@ -170,5 +170,19 @@
   "memory.emptyTitle": "还没有学习笔记",
   "memory.emptyHint": "在讲解回答下点击「保存学习笔记」，或直接在此新建。",
   "memory.noMatchesTitle": "没有匹配的笔记",
-  "memory.noMatchesHint": "调整关键词或切换分类试试。"
+  "memory.noMatchesHint": "调整关键词或切换分类试试。",
+  "materials.exportBackupDesc": "将材料来源、原句定位与材料笔记导出为本地 JSON 备份。",
+  "materials.importBackupDesc": "从本地材料 JSON 备份合并恢复，不会覆盖较新的材料记录。",
+  "materials.tempFilesDesc": "检查未清理或中断下载的浏览器临时备份文件。",
+  "materials.clearAllDesc": "仅删除材料主题、阅读位置与材料笔记，原有收藏、问答和学习笔记仍保留。",
+  "materials.filterReferencesLabel": "筛选关联内容",
+  "materials.filterEmpty": "当前分类暂无记录。",
+  "materials.noMatchesTitle": "没有匹配的材料",
+  "materials.noMatchesHint": "尝试调整关键词或切换主题筛选。",
+  "saved.studyFooterDisabled": "按需讲解使用划词翻译的服务与模型",
+  "saved.studyFooterWithContext": "点击时发送当前表达与收藏原句",
+  "saved.studyFooterTermOnly": "点击时仅发送当前表达",
+  "saved.studyTooltipDisabled": "按需讲解使用划词翻译的服务与模型，掌握程度由你在复习时确认。",
+  "saved.studyTooltipWithContext": "点击时发送当前表达和收藏原句；AI 讲解与反馈不会自动改变掌握程度。",
+  "saved.studyTooltipTermOnly": "当前仅发送表达；可在划词翻译设置中允许参考原句，AI 讲解不会自动改变掌握程度。"
 }

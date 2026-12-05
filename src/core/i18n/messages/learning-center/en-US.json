@@ -170,5 +170,19 @@
   "memory.emptyTitle": "No learning notes yet",
   "memory.emptyHint": "Click \"Save learning note\" under an explanation or create one directly here.",
   "memory.noMatchesTitle": "No matching notes",
-  "memory.noMatchesHint": "Try adjusting your keyword or category filter."
+  "memory.noMatchesHint": "Try adjusting your keyword or category filter.",
+  "materials.exportBackupDesc": "Export material sources, sentence anchors, and notes to a local JSON backup.",
+  "materials.importBackupDesc": "Merge and restore from a local JSON backup without overwriting newer records.",
+  "materials.tempFilesDesc": "Inspect uncleaned or interrupted browser temporary backup files.",
+  "materials.clearAllDesc": "Deletes only material topics, positions, and material notes; saved items, Q&A, and study notes remain.",
+  "materials.filterReferencesLabel": "Filter linked items",
+  "materials.filterEmpty": "No items in this category yet.",
+  "materials.noMatchesTitle": "No matching materials",
+  "materials.noMatchesHint": "Try another keyword or switch the topic filter.",
+  "saved.studyFooterDisabled": "Explanations use the AI service and model in Selection translation",
+  "saved.studyFooterWithContext": "Sends this expression and saved sentence on click",
+  "saved.studyFooterTermOnly": "Sends only this expression on click",
+  "saved.studyTooltipDisabled": "Explanations use the AI service and model in Selection translation; you confirm mastery during review.",
+  "saved.studyTooltipWithContext": "Sends this expression and saved sentence on click; AI explanations and feedback never change mastery automatically.",
+  "saved.studyTooltipTermOnly": "Only the expression is sent; allow sentence context in Selection settings. AI explanations never change mastery automatically."
 }

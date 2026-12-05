@@ -12,7 +12,7 @@
           <button
             type="button"
             class="entry-open"
-            :title="sentence ? lc['saved.studySentence'] : lc['saved.studyExpression']"
+            :title="sentence ? t('learning.collection.listenLearn') : t('learning.collection.learnUsage')"
             @click="emit('study')"
             data-i18n-ignore
           >
@@ -57,6 +57,7 @@
         />
 
         <IconActionButton
+          class="entry-study"
           icon="sparkles"
           :label="sentence ? lc['saved.studySentence'] : lc['saved.studyExpression']"
           variant="brand"
@@ -154,7 +155,7 @@ import {vocabularySourceContext} from '../source';
 import SavedExplanation from './SavedExplanation.vue';
 import VocabularySource from './VocabularySource.vue';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     entry: VocabularyEntry;
     translation: string;
     playing: boolean;
@@ -166,7 +167,9 @@ const props = defineProps<{
     preview?: string;
     statusTone?: VocabularyStatusTone;
     sourceHost?: string;
-}>();
+}>(), {
+    isSentence: undefined,
+});
 
 const emit = defineEmits<{
     study: [];

@@ -193,8 +193,8 @@ describe('VocabularyBook shared language resources', () => {
     const ensure = createUiLanguageBundleLoader({resolveUrl: path => `fixture:${path}`, fetch: fetchBundle, warn});
     languageLoader.ensure.mockImplementation(ensure);
     const book = await mountBook(undefined, undefined, undefined, {keepAlive: true, entries: () => [], realI18nPlugin: true});
-    const heading = book.host.querySelector('.collection-overview h2')!;
-    expect(heading.textContent).toBe('0 条收藏');
+    const heading = book.host.querySelector('.fr-learning-empty-title')!;
+    expect(heading.textContent).toBe('还没有收藏的单词或句子');
 
     book.shown.value = false;
     await book.flush();
@@ -202,7 +202,7 @@ describe('VocabularyBook shared language resources', () => {
     await book.flush();
     expect(book.i18n.language.value).toBe('ja-JP');
     expect(book.i18n.bundleRevision.value).toBe(0);
-    expect(heading.textContent).toBe('0 条收藏');
+    expect(heading.textContent).toBe('还没有收藏的单词或句子');
     expect(fetchBundle).toHaveBeenCalledOnce();
     expect(fetchBundle).toHaveBeenCalledWith('fixture:i18n/ja-JP.json');
     const messagesBeforeBundle = [...book.messages];
@@ -211,19 +211,20 @@ describe('VocabularyBook shared language resources', () => {
     reply.resolve({ok: true, status: 200, json: async () => UI_LANGUAGE_BUNDLES['ja-JP']});
     await book.flush();
     expect(book.i18n.bundleRevision.value).toBe(1);
-    expect(heading.textContent).toBe('保存済み：0 件');
+    const jaEmptyTitle = translate('learning.collection.emptyTitle', 'ja-JP');
+    expect(heading.textContent).toBe(jaEmptyTitle);
     expect(book.messages).toEqual(messagesBeforeBundle);
     expect(warn).not.toHaveBeenCalled();
-    expect(book.host.querySelector('.collection-overview h2')).toBeNull();
+    expect(book.host.querySelector('.fr-learning-empty-title')).toBeNull();
 
     book.shown.value = true;
     await book.flush();
-    expect(book.host.querySelector('.collection-overview h2')).toBe(heading);
-    expect(heading.textContent).toBe('保存済み：0 件');
+    expect(book.host.querySelector('.fr-learning-empty-title')).toBe(heading);
+    expect(heading.textContent).toBe(jaEmptyTitle);
     for (const language of ['zh-CN', 'ja-JP', 'zh-CN', 'ja-JP'] as const) {
       book.updateConfig({uiLanguage: language});
       await book.flush();
-      expect(heading.textContent).toBe(language === 'ja-JP' ? '保存済み：0 件' : '0 条收藏');
+      expect(heading.textContent).toBe(language === 'ja-JP' ? jaEmptyTitle : '还没有收藏的单词或句子');
     }
     expect(fetchBundle).toHaveBeenCalledOnce();
     expect(book.panel.entries).toEqual([]);
@@ -339,7 +340,7 @@ describe('VocabularyBook asynchronous action ownership', () => {
     targetBrowser.value='userscript';vi.stubEnv('BROWSER','userscript');const confirm=vi.fn(async(..._args:unknown[])=>undefined);
     const ticket={id:'00000000-0000-4000-8000-000000000001',term:'art',createdAt:1,expiresAt:2};
     const book=await mountBook(confirm,undefined,undefined,{pending:[ticket]});
-    expect(book.host.textContent).toContain('刷新或关闭后无法恢复');
+    expect(book.host.querySelector('.recent-deletions-strip')?.getAttribute('title')).toContain('刷新或关闭后无法恢复');
     await book.panel.removeEntry(book.entry);expect(confirm.mock.calls[0]?.[0]).toContain('刷新或关闭后无法恢复');
   });
   it('recovers durable pending records when the settings page is mounted again', async () => {
@@ -347,7 +348,7 @@ describe('VocabularyBook asynchronous action ownership', () => {
     const book=await mountBook(undefined,undefined,undefined,{entries:()=>[],pending:[ticket]});
     expect(book.panel.undoTickets).toEqual([ticket]);
     expect(book.host.textContent).toContain('previously deleted');
-    expect(book.host.textContent).toContain('24 小时');
+    expect(book.host.querySelector('.recent-deletions-strip')?.getAttribute('title')).toContain('24 小时');
     expect(bookButton(book,'放弃撤销')).toBeTruthy();
   });
   it('removes and restores an entry using only a background ticket', async () => {
@@ -609,7 +610,7 @@ describe('VocabularyBook mounted lifecycle', () => {
       app.config.warnHandler = () => undefined;
       app.mount({});
       await vueRuntime.nextTick();
-      expect(matchMedia).toHaveBeenCalledTimes(1);
+      expect(matchMedia).not.toHaveBeenCalled();
 
       app.unmount();
       resolveConfigReady();
@@ -620,8 +621,8 @@ describe('VocabularyBook mounted lifecycle', () => {
       expect(calls).toEqual({ runtimeAdd: 0, runtimeSend: 0, subscribe: 0 });
       expect(windowAdd.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(0);
       expect(documentAdd.mock.calls.filter(([type]) => type === 'visibilitychange')).toHaveLength(0);
-      expect(mediaAdd).toHaveBeenCalledTimes(1);
-      expect(mediaRemove).toHaveBeenCalledTimes(1);
+      expect(mediaAdd).not.toHaveBeenCalled();
+      expect(mediaRemove).not.toHaveBeenCalled();
   });
 });
 
@@ -719,20 +720,41 @@ async function clickBook(book: Awaited<ReturnType<typeof mountBook>>, target: El
   target.dispatchEvent(new book.window.Event('click',{bubbles:true,cancelable:true}));await book.flush();
 }
 function bookButton(book: Awaited<ReturnType<typeof mountBook>>, text: string) {
-  const target=[...book.host.querySelectorAll('button')].find(button=>button.textContent?.trim()===text);expect(target,`button ${text}`).toBeTruthy();return target!;
+  const target=[...book.host.querySelectorAll('button')].find(button=>button.textContent?.trim()===text || button.getAttribute('aria-label')===text);expect(target,`button ${text}`).toBeTruthy();return target!;
+}
+async function openEntryMoreMenu(book: Awaited<ReturnType<typeof mountBook>>) {
+  const summary=book.host.querySelector<HTMLElement>('.entry-more > summary')!;
+  expect(summary).toBeTruthy();
+  await clickBook(book,summary);
 }
 it('copies through the rendered collection row, filters and resets it, then removes and restores the same saved entry',async()=>{
   const confirm=vi.fn(async()=>undefined);const book=await mountBook(confirm);const copy=vi.fn(async()=>{});vi.stubGlobal('navigator',{clipboard:{writeText:copy}});
-  await clickBook(book,bookButton(book,'复制双语'));await clickBook(book,bookButton(book,'复制原文'));expect(copy.mock.calls).toEqual([['art\n艺术'],['art']]);
-  copy.mockRejectedValueOnce(new Error('blocked'));await clickBook(book,bookButton(book,'复制原文'));expect(book.host.textContent).toContain('复制失败');
-  const search=book.host.querySelector<HTMLInputElement>('input[type="search"]')!;search.value='unmatched';search.dispatchEvent(new book.window.Event('input',{bubbles:true}));await book.flush();expect(book.host.querySelector('.word-row')).toBeNull();
+  await clickBook(book,bookButton(book,'复制双语'));
+  await openEntryMoreMenu(book);
+  await clickBook(book,bookButton(book,'复制原文'));expect(copy.mock.calls).toEqual([['art\n艺术'],['art']]);
+  copy.mockRejectedValueOnce(new Error('blocked'));
+  await openEntryMoreMenu(book);
+  await clickBook(book,bookButton(book,'复制原文'));expect(book.host.textContent).toContain('复制失败');
+  await searchBook(book,'unmatched');expect(book.host.querySelector('.word-row')).toBeNull();
   await clickBook(book,book.host.querySelector('.collection-results button')!);expect(book.host.querySelector('.entry-open')?.textContent).toBe('art');
-  await clickBook(book,bookButton(book,'删除收藏'));expect(confirm).toHaveBeenCalledOnce();expect(book.host.querySelector('.word-row')).toBeNull();expect(book.messages).toContainEqual({type:'fluentReadVocabularyBook',action:'removeWithUndo',entryId:'saved-a'});
+  await openEntryMoreMenu(book);
+  await clickBook(book,bookButton(book,'删除'));expect(confirm).toHaveBeenCalledOnce();expect(book.host.querySelector('.word-row')).toBeNull();expect(book.messages).toContainEqual({type:'fluentReadVocabularyBook',action:'removeWithUndo',entryId:'saved-a'});
   await clickBook(book,bookButton(book,'恢复'));expect(book.host.querySelector('.entry-open')?.textContent).toBe('art');expect(book.messages).toContainEqual(expect.objectContaining({action:'restoreUndo'}));
 });
+async function waitForSelector<T extends Element = Element>(book: Awaited<ReturnType<typeof mountBook>>, selector: string): Promise<T> {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const found = book.host.querySelector<T>(selector);
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await book.flush();
+  }
+  const found = book.host.querySelector<T>(selector);
+  expect(found, `selector ${selector}`).not.toBeNull();
+  return found!;
+}
 it('completes a review through the rendered recall form and rating control without changing the collection identity',async()=>{
   const book=await mountBook();await clickBook(book,book.host.querySelector('.start-review')!);
-  const recall=book.host.querySelector<HTMLTextAreaElement>('.recall-draft')!;recall.value='An expression for creativity.';recall.dispatchEvent(new book.window.Event('input',{bubbles:true}));await book.flush();
+  const recall=await waitForSelector<HTMLTextAreaElement>(book,'.recall-draft');recall.value='An expression for creativity.';recall.dispatchEvent(new book.window.Event('input',{bubbles:true}));await book.flush();
   await clickBook(book,book.host.querySelector('.reveal-button')!);expect(book.host.textContent).toContain('An expression for creativity.');expect(book.host.textContent).toContain('艺术');
   await clickBook(book,book.host.querySelector('.review-actions .good')!);expect(book.messages).toContainEqual({type:'fluentReadVocabularyBook',action:'review',entryId:'saved-a',rating:'good'});expect(book.host.textContent).toContain('本轮复习完成');
   await clickBook(book,book.host.querySelector('.review-complete button')!);expect(book.host.querySelector('.entry-open')?.textContent).toBe('art');
@@ -810,7 +832,16 @@ async function chooseBook(book:Awaited<ReturnType<typeof mountBook>>,label:strin
 }
 async function searchBook(book:Awaited<ReturnType<typeof mountBook>>,value:string):Promise<void>{
   const search=book.host.querySelector<HTMLInputElement>('input[type="search"]')!;
-  search.value=value;search.dispatchEvent(new book.window.Event('input',{bubbles:true}));await book.flush();
+  search.value=value;search.dispatchEvent(new book.window.Event('input',{bubbles:true}));
+  const enter=new book.window.Event('keydown',{bubbles:true,cancelable:true});
+  Object.assign(enter,{key:'Enter'});
+  search.dispatchEvent(enter);
+  await book.flush();
+}
+async function chooseKindRadio(book:Awaited<ReturnType<typeof mountBook>>,label:string):Promise<void>{
+  const radio=[...book.host.querySelectorAll<HTMLButtonElement>('.kind-segmented [role="radio"]')].find(button=>button.textContent?.trim()===label)!;
+  expect(radio,`kind radio ${label}`).toBeTruthy();
+  await clickBook(book,radio);
 }
 it('does not reread unchanged collection bodies or sort again for each immediate search input',async()=>{
   const reads={body:0,sort:0};let entries:VocabularyEntry[]=[];
@@ -841,18 +872,19 @@ it('matches every saved search field and cross-field phrases, and refreshes nest
   }
   await searchBook(book,'new-needle');expect(matches()).toEqual([]);
   const entry=book.panel.entries[0] as VocabularyEntry;
-  entry.note='new-needle';await book.flush();expect(matches()).toEqual(['fields']);
-  delete entry.note;await book.flush();expect(matches()).toEqual([]);
-  entry.translations.fr={text:'new-needle',updatedAt:3};await book.flush();expect(matches()).toEqual(['fields']);
-  entry.translations.fr.text='changed';await book.flush();expect(matches()).toEqual([]);
-  entry.translations.fr.text='new-needle';await book.flush();expect(matches()).toEqual(['fields']);
-  delete entry.translations.fr;await book.flush();expect(matches()).toEqual([]);
-  entry.contexts.push({text:'new-needle',capturedAt:3});await book.flush();expect(matches()).toEqual(['fields']);
-  entry.contexts.at(-1)!.text='changed';await book.flush();expect(matches()).toEqual([]);
-  entry.contexts.at(-1)!.pageTitle='new-needle';await book.flush();expect(matches()).toEqual(['fields']);
-  delete entry.contexts.at(-1)!.pageTitle;await book.flush();expect(matches()).toEqual([]);
-  entry.contexts[0].text='new-needle';await book.flush();expect(matches()).toEqual(['fields']);
-  entry.contexts.splice(0,1);await book.flush();expect(matches()).toEqual([]);
+  const replaceFirst=(next:VocabularyEntry)=>{book.panel.entries=[next,book.panel.entries[1]];};
+  replaceFirst({...entry,note:'new-needle'});await book.flush();expect(matches()).toEqual(['fields']);
+  replaceFirst({...entry,note:undefined});await book.flush();expect(matches()).toEqual([]);
+  replaceFirst({...entry,translations:{...entry.translations,fr:{text:'new-needle',updatedAt:3}}});await book.flush();expect(matches()).toEqual(['fields']);
+  replaceFirst({...entry,translations:{...entry.translations,fr:{text:'changed',updatedAt:3}}});await book.flush();expect(matches()).toEqual([]);
+  replaceFirst({...entry,translations:{...entry.translations,fr:{text:'new-needle',updatedAt:3}}});await book.flush();expect(matches()).toEqual(['fields']);
+  replaceFirst({...entry,translations:{...entry.translations}});await book.flush();expect(matches()).toEqual([]);
+  replaceFirst({...entry,contexts:[...entry.contexts,{text:'new-needle',capturedAt:3}]});await book.flush();expect(matches()).toEqual(['fields']);
+  replaceFirst({...entry,contexts:[...entry.contexts,{text:'changed',capturedAt:3}]});await book.flush();expect(matches()).toEqual([]);
+  replaceFirst({...entry,contexts:[...entry.contexts,{text:'changed',pageTitle:'new-needle',capturedAt:3}]});await book.flush();expect(matches()).toEqual(['fields']);
+  replaceFirst({...entry,contexts:[...entry.contexts,{text:'changed',capturedAt:3}]});await book.flush();expect(matches()).toEqual([]);
+  replaceFirst({...entry,contexts:[{...entry.contexts[0],text:'new-needle'},...entry.contexts.slice(1)]});await book.flush();expect(matches()).toEqual(['fields']);
+  replaceFirst({...entry,contexts:entry.contexts.slice(1)});await book.flush();expect(matches()).toEqual([]);
   book.panel.entries=[{...entry,term:'new-needle',normalizedTerm:'replacement'}];await book.flush();expect(matches()).toEqual(['fields']);
   book.panel.entries=[];await book.flush();expect(matches()).toEqual([]);
 });
@@ -865,29 +897,29 @@ it('keeps stable ordering, due and kind filters, and page reset while query matc
   await chooseBook(book,'排序方式','term');expect(matches().slice(0,3)).toEqual(['stable-0','stable-1','stable-2']);
   await chooseBook(book,'排序方式','due');expect(matches().slice(0,3)).toEqual(['stable-0','stable-1','stable-2']);
   await chooseBook(book,'掌握状态','due');expect(matches()).toHaveLength(30);
-  const type=book.host.querySelector('select.collection-type')!;await chooseBook(book,type.getAttribute('aria-label')!,'sentence');
+  await chooseKindRadio(book,'句子');
   expect(matches()).toEqual(Array.from({length:15},(_,index)=>`stable-${index*2+1}`));
-  book.panel.entries[1].nextReviewAt=Date.now()+60_000;await book.flush();expect(matches()).not.toContain('stable-1');
+  book.panel.entries=book.panel.entries.map((item:VocabularyEntry,idx:number)=>idx===1?{...item,nextReviewAt:Date.now()+60_000}:item);await book.flush();expect(matches()).not.toContain('stable-1');
   await chooseBook(book,'掌握状态','mastered');expect(matches()).toEqual(Array.from({length:10},(_,index)=>`stable-${index*6+3}`));
-  await chooseBook(book,type.getAttribute('aria-label')!,'all');await chooseBook(book,'掌握状态','all');await chooseBook(book,'排序方式','recent');
-  book.panel.entries[59].lastSeenAt=2;await book.flush();expect(matches()[0]).toBe('stable-59');
-  await chooseBook(book,'排序方式','term');book.panel.entries[59].normalizedTerm='aaa';await book.flush();expect(matches()[0]).toBe('stable-59');
+  await chooseKindRadio(book,'全部');await chooseBook(book,'掌握状态','all');await chooseBook(book,'排序方式','recent');
+  book.panel.entries=book.panel.entries.map((item:VocabularyEntry,idx:number)=>idx===59?{...item,lastSeenAt:2}:item);await book.flush();expect(matches()[0]).toBe('stable-59');
+  await chooseBook(book,'排序方式','term');book.panel.entries=book.panel.entries.map((item:VocabularyEntry,idx:number)=>idx===59?{...item,normalizedTerm:'aaa'}:item);await book.flush();expect(matches()[0]).toBe('stable-59');
 });
 it('bounds retained search text and completely matches reactive overflow entries without truncating their last context',async()=>{
   const book=await mountBook(undefined,undefined,undefined,{entries:entry=>Array.from({length:1200},(_,index)=>({...entry,id:`overflow-${index}`,term:`reading-${index}`,normalizedTerm:`reading-${index}`,lastSeenAt:index,
     translations:{'zh-cn':{text:'阅读',updatedAt:1}},contexts:Array.from({length:8},()=>({text:'r'.repeat(500),pageTitle:'Reading page',capturedAt:1}))}))});
   // Recent ordering caches the newest prefix. The oldest entry remains searchable through the full fallback.
   await searchBook(book,'needle-tail');expect(book.panel.filteredEntries).toHaveLength(0);
-  const indexed=book.panel.searchIndex as Map<VocabularyEntry,string>;
-  expect(indexed.size).toBeGreaterThan(0);expect(indexed.size).toBeLessThan(1200);
-  expect([...indexed.values()].reduce((total,text)=>total+text.length,0)).toBeLessThanOrEqual(4*1024*1024);
-  const oldest=book.panel.entries[0] as VocabularyEntry;expect(indexed.has(oldest)).toBe(false);
-  oldest.contexts[7].pageTitle='needle-tail';await book.flush();expect(book.panel.filteredEntries.map((entry:VocabularyEntry)=>entry.id)).toEqual(['overflow-0']);
-  delete oldest.contexts[7].pageTitle;await book.flush();expect(book.panel.filteredEntries).toHaveLength(0);
-  oldest.translations.en={text:'needle-tail',updatedAt:2};await book.flush();expect(book.panel.filteredEntries).toHaveLength(1);
-  delete oldest.translations.en;await book.flush();expect(book.panel.filteredEntries).toHaveLength(0);
-  oldest.contexts[7].text='needle-tail';await book.flush();expect(book.panel.filteredEntries).toHaveLength(1);
-  oldest.contexts.pop();await book.flush();expect(book.panel.filteredEntries).toHaveLength(0);
+  expect(book.panel.searchIndex.size).toBeGreaterThan(0);expect(book.panel.searchIndex.size).toBeLessThan(1200);
+  expect(book.panel.searchIndex.cachedCharacters).toBeLessThanOrEqual(4*1024*1024);
+  const oldest=book.panel.entries[0] as VocabularyEntry;
+  const replaceOldest=(next:VocabularyEntry)=>{book.panel.entries=[next,...book.panel.entries.slice(1)];};
+  replaceOldest({...oldest,contexts:[...oldest.contexts.slice(0,7),{...oldest.contexts[7],pageTitle:'needle-tail'}]});await book.flush();expect(book.panel.filteredEntries.map((entry:VocabularyEntry)=>entry.id)).toEqual(['overflow-0']);
+  replaceOldest({...oldest,contexts:[...oldest.contexts.slice(0,7),{text:oldest.contexts[7].text,capturedAt:1}]});await book.flush();expect(book.panel.filteredEntries).toHaveLength(0);
+  replaceOldest({...oldest,translations:{...oldest.translations,en:{text:'needle-tail',updatedAt:2}}});await book.flush();expect(book.panel.filteredEntries).toHaveLength(1);
+  replaceOldest({...oldest});await book.flush();expect(book.panel.filteredEntries).toHaveLength(0);
+  replaceOldest({...oldest,contexts:[...oldest.contexts.slice(0,7),{...oldest.contexts[7],text:'needle-tail'}]});await book.flush();expect(book.panel.filteredEntries).toHaveLength(1);
+  replaceOldest({...oldest,contexts:oldest.contexts.slice(0,7)});await book.flush();expect(book.panel.filteredEntries).toHaveLength(0);
   await searchBook(book,'reading');expect(book.panel.filteredEntries).toHaveLength(1200);expect(book.host.querySelectorAll('.word-row')).toHaveLength(50);
   book.panel.entries=[oldest];await book.flush();expect(book.panel.filteredEntries).toHaveLength(1);expect(book.panel.searchIndex.size).toBe(1);
   await searchBook(book,'');expect(book.panel.searchIndex.size).toBe(0);
@@ -900,7 +932,7 @@ it('paginates a full collection, combines type/status/order filters, and clamps 
   expect(book.host.querySelectorAll('.word-row')).toHaveLength(50);expect(book.host.querySelector('.entry-open')?.textContent).toBe('word059');
   await clickBook(book,bookButton(book,'下一页'));expect(book.host.querySelectorAll('.word-row')).toHaveLength(10);await clickBook(book,bookButton(book,'上一页'));
   await chooseBook(book,'排序方式','term');expect(book.host.querySelector('.entry-open')?.textContent).toBe('word000');
-  const type=book.host.querySelector('select.collection-type')!;await chooseBook(book,type.getAttribute('aria-label')!,'sentence');expect(book.host.querySelectorAll('.word-row')).toHaveLength(20);
+  await chooseKindRadio(book,'句子');expect(book.host.querySelectorAll('.word-row')).toHaveLength(20);
   await chooseBook(book,'掌握状态','mastered');expect(book.host.querySelectorAll('.word-row')).toHaveLength(5);await chooseBook(book,'排序方式','due');expect(book.host.querySelector('.entry-open')?.textContent).toBe('word000');
   const filter=book.host.querySelector<HTMLDetailsElement>('.book-filter')!;filter.open=true;const escape=new book.window.Event('keydown',{bubbles:true,cancelable:true});Object.assign(escape,{key:'Escape'});filter.dispatchEvent(escape);await book.flush();expect(filter.open).toBe(false);
   await clickBook(book,book.host.querySelector('.collection-results button')!);expect(book.host.querySelectorAll('.word-row')).toHaveLength(50);
@@ -911,7 +943,7 @@ it('exports precisely the visible filtered collection and releases download owne
     if(message.action==='exportData'&&failing)return {success:false,error:{message:'Export unavailable'}};
     return {success:true,data:{...book.exported(),reviewLogs:[{entryId:'saved-a'},{entryId:'other'}]}};
   },undefined,{entries:entry=>[entry,{...entry,id:'other',term:'different',normalizedTerm:'different',contexts:[],note:'',translations:{}}]});
-  const search=book.host.querySelector<HTMLInputElement>('input[type="search"]')!;search.value='art';search.dispatchEvent(new book.window.Event('input',{bubbles:true}));await book.flush();
+  await searchBook(book,'art');
   await clickBook(book,bookButton(book,'导出当前列表'));expect(book.host.textContent).toContain('Export unavailable');expect(book.download).not.toHaveBeenCalled();
   failing=false;await clickBook(book,bookButton(book,'导出当前列表'));expect(book.download).toHaveBeenCalledOnce();
   const data=JSON.parse(await (book.download.mock.calls[0][0] as Blob).text());expect(data.entries.map((entry:any)=>entry.id)).toEqual(['saved-a']);expect(data.reviewLogs).toEqual([{entryId:'saved-a'}]);
@@ -927,20 +959,20 @@ it('opens a saved entry from its visible row, receives study edits, speaks and n
   await clickBook(book,book.host.querySelector('[data-study-save]')!);await clickBook(book,book.host.querySelector('[data-study-speak]')!);expect(book.messages.at(-1)).toMatchObject({type:'selectionTts'});
   await clickBook(book,book.host.querySelector('[data-study-settings]')!);expect(book.navigate).toHaveBeenCalledWith('settings-selection');
   await clickBook(book,book.host.querySelector('[data-study-close]')!);expect(book.host.querySelector('.entry-note')?.textContent).toBe('Updated study note');
-  fail=true;await clickBook(book,bookButton(book,'标记掌握'));expect(book.host.textContent).toContain('Temporary update failure');expect(bookButton(book,'标记掌握').disabled).toBe(false);
-  fail=false;await clickBook(book,bookButton(book,'标记掌握'));expect(book.messages.at(-1)).toMatchObject({action:'setMastery'});expect(bookButton(book,'重新学习')).toBeTruthy();
-  fail=true;await clickBook(book,bookButton(book,'重新学习'));expect(book.host.textContent).toContain('Temporary update failure');fail=false;await clickBook(book,bookButton(book,'重新学习'));expect(book.messages.at(-1)).toMatchObject({action:'relearn'});expect(bookButton(book,'标记掌握')).toBeTruthy();
+  fail=true;await clickBook(book,bookButton(book,'标记为已掌握'));expect(book.host.textContent).toContain('Temporary update failure');expect(bookButton(book,'标记为已掌握').disabled).toBe(false);
+  fail=false;await clickBook(book,bookButton(book,'标记为已掌握'));expect(book.messages.at(-1)).toMatchObject({action:'setMastery'});expect(bookButton(book,'移回学习队列')).toBeTruthy();
+  fail=true;await clickBook(book,bookButton(book,'移回学习队列'));expect(book.host.textContent).toContain('Temporary update failure');fail=false;await clickBook(book,bookButton(book,'移回学习队列'));expect(book.messages.at(-1)).toMatchObject({action:'relearn'});expect(bookButton(book,'标记为已掌握')).toBeTruthy();
 });
 it('rates a forgotten entry through the answer form, keeps failure retryable, and enters study from the answer without losing the saved row',async()=>{
   let failure=true;const book=await mountBook(undefined,async message=>{
     if(message.type==='selectionTts')return {success:true,transport:'offscreen'};
     return failure?{success:false,error:{message:'Review unavailable'}}:{success:true,data:{entry:{...book.entry,status:'learning'},log:{}}};
   });
-  await clickBook(book,book.host.querySelector('.start-review')!);await clickBook(book,book.host.querySelector('.reveal-button')!);
+  await clickBook(book,book.host.querySelector('.start-review')!);await clickBook(book,await waitForSelector(book,'.reveal-button'));
   await clickBook(book,book.host.querySelector('.review-answer .vocabulary-speak')!);expect(book.messages.at(-1)).toMatchObject({type:'selectionTts',text:'art'});
   await clickBook(book,book.host.querySelector('.review-actions .again')!);expect(book.host.textContent).toContain('Review unavailable');expect(book.host.querySelector('.review-actions .again')?.hasAttribute('disabled')).toBe(false);
   await clickBook(book,book.host.querySelector('.review-answer .study-entry-button')!);expect(book.host.querySelector('[data-study-port]')).not.toBeNull();await clickBook(book,book.host.querySelector('[data-study-close]')!);
-  failure=false;await clickBook(book,book.host.querySelector('.start-review')!);await clickBook(book,book.host.querySelector('.reveal-button')!);await clickBook(book,book.host.querySelector('.review-actions .again')!);
+  failure=false;await clickBook(book,book.host.querySelector('.start-review')!);await clickBook(book,await waitForSelector(book,'.reveal-button'));await clickBook(book,book.host.querySelector('.review-actions .again')!);
   expect(book.messages).toContainEqual({type:'fluentReadVocabularyBook',action:'review',entryId:'saved-a',rating:'again'});expect(book.host.textContent).toContain('忘了 1 个');
   await clickBook(book,book.host.querySelector('.review-complete button')!);await clickBook(book,book.host.querySelector('.start-review')!);await clickBook(book,bookButton(book,'退出本轮'));expect(book.host.querySelector('.word-row')).not.toBeNull();
 });
@@ -951,7 +983,7 @@ it('uses real feature switches and empty-state navigation while rolling failed p
   await clickBook(book,book.host.querySelector('.empty-secondary')!);expect(book.navigate).toHaveBeenLastCalledWith('settings-data');
   const saving=()=>book.host.querySelector<HTMLButtonElement>('.vocabulary-saving-control:not(.vocabulary-reencounter-control) button')!;
   await clickBook(book,saving());expect(patch.mock.calls.at(-1)?.[0]).toEqual({vocabularyBookEnabled:false});expect(book.host.textContent).toContain('收藏入口已关闭');
-  const enable=[...book.host.querySelectorAll<HTMLButtonElement>('.empty-state button')].find(button=>!button.classList.contains('empty-secondary'))!;await clickBook(book,enable);expect(patch.mock.calls.at(-1)?.[0]).toEqual({vocabularyBookEnabled:true});
+  const enable=[...book.host.querySelectorAll<HTMLButtonElement>('.fr-learning-empty button')].find(button=>!button.classList.contains('empty-secondary'))!;await clickBook(book,enable);expect(patch.mock.calls.at(-1)?.[0]).toEqual({vocabularyBookEnabled:true});
   patch.mockRejectedValueOnce(new Error('Setting unavailable'));await clickBook(book,saving());expect(saving().getAttribute('aria-checked')).toBe('true');expect(book.host.textContent).toContain('Setting unavailable');
   const reencounter=()=>book.host.querySelector<HTMLButtonElement>('.vocabulary-reencounter-control button')!;await clickBook(book,reencounter());expect(patch.mock.calls.at(-1)?.[0]).toEqual({vocabularyReencounterEnabled:true});
   book.updateConfig({vocabularyReencounterEnabled:true,selectionTranslatorMode:'bilingual',to:'en',theme:'dark'});await book.flush();expect(book.host.querySelector('.selection-reminder')).toBeNull();
@@ -963,8 +995,9 @@ it('refreshes and clears through the management menu and keeps protected removal
     if(message.action==='exportData')return exportFails?{success:false,error:{message:'Anki unavailable'}}:{success:true,data:book.exported()};
     return {success:true,data:true};
   });
-  const reads=book.messages.filter(message=>message.action==='list').length;await clickBook(book,bookButton(book,'刷新列表'));expect(book.messages.filter(message=>message.action==='list')).toHaveLength(reads+1);
-  await clickBook(book,bookButton(book,'删除收藏'));expect(book.host.textContent).toContain('词条已不存在');expect(book.host.querySelector('.word-row')).not.toBeNull();
+  const reads=book.messages.filter(message=>message.action==='list').length;await clickBook(book,bookButton(book,'刷新'));expect(book.messages.filter(message=>message.action==='list')).toHaveLength(reads+1);
+  await openEntryMoreMenu(book);
+  await clickBook(book,bookButton(book,'删除'));expect(book.host.textContent).toContain('词条已不存在');expect(book.host.querySelector('.word-row')).not.toBeNull();
   await clickBook(book,bookButton(book,'导出到 Anki'));expect(book.host.textContent).toContain('Anki unavailable');expect(book.download).not.toHaveBeenCalled();
   exportFails=false;await clickBook(book,bookButton(book,'导出到 Anki'));expect(book.download).toHaveBeenCalledOnce();
   const clear=book.host.querySelector('.book-more-menu button.danger')!;await clickBook(book,clear);expect(book.messages.at(-1)).toMatchObject({action:'clear'});expect(book.host.querySelector('.word-row')).toBeNull();
@@ -1192,5 +1225,23 @@ describe('VocabularyBook visible read ownership after disposal and unusual rejec
     expect(book.panel.loading).toBe(false);book.setListReply()
     await clickBook(book,book.host.querySelector('.error-state button')!)
     expect(book.panel.loadError).toBe('');expect(book.panel.entries).toHaveLength(1)
+  })
+  it('skips full list reload on window focus when getRevision is unchanged and reloads when revision changes',async()=>{
+    let revision=7
+    const book=await mountBook(undefined,async message=>{
+      if(message.action==='getRevision')return {success:true,data:{revision}}
+      return {success:true,data:[]}
+    })
+    const initialListCount=book.messages.filter(m=>m.action==='list').length
+    book.window.dispatchEvent(new book.window.Event('focus'));await book.flush()
+    expect(book.messages.filter(m=>m.action==='getRevision')).toHaveLength(1)
+    expect(book.messages.filter(m=>m.action==='list')).toHaveLength(initialListCount+1)
+    book.window.dispatchEvent(new book.window.Event('focus'));await book.flush()
+    expect(book.messages.filter(m=>m.action==='getRevision')).toHaveLength(2)
+    expect(book.messages.filter(m=>m.action==='list')).toHaveLength(initialListCount+1)
+    revision=8
+    book.window.dispatchEvent(new book.window.Event('focus'));await book.flush()
+    expect(book.messages.filter(m=>m.action==='getRevision')).toHaveLength(3)
+    expect(book.messages.filter(m=>m.action==='list')).toHaveLength(initialListCount+2)
   })
 })

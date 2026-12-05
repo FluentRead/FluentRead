@@ -8,6 +8,7 @@ import type {BackgroundMessageHandler} from '@/src/services/messaging/background
 import {reencounterSnapshot, reencounterTerm} from '../domain/reencounter';
 import type {VocabularyEntry} from '../learningModel';
 import {
+    VOCABULARY_BATCH_MAX_IDS,
     VOCABULARY_BOOK_CHANGED_MESSAGE,
     VOCABULARY_BOOK_MESSAGE,
     type VocabularyBookChangedMessage,
@@ -45,6 +46,7 @@ export interface VocabularyBookChangeBroadcastAdapter {
 export interface VocabularyBookRepositoryContract {
     list(options?: VocabularyListOptions): Promise<unknown>;
     get(entryId: string): Promise<unknown>;
+    getBatch?(entryIds: readonly string[]): Promise<Record<string, unknown>>;
     getByTerm(sourceLanguage: string, term: string): Promise<unknown>;
     upsert(input: VocabularyUpsertInput): Promise<{id: string}>;
     updateNote(entryId: string, note: string): Promise<unknown>;
@@ -102,6 +104,22 @@ function requiredText(value: unknown, message: string): string {
 
 function vocabularyEntryId(value: unknown): string {
     return requiredText(value, '缺少有效的单词条目标识');
+}
+
+function validateBatchIds(value: unknown): string[] {
+    if (!Array.isArray(value)) throw new VocabularyBookHandlerError('invalid-input', '批量查询标识列表无效');
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+        const id = vocabularyEntryId(item);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        unique.push(id);
+        if (unique.length > VOCABULARY_BATCH_MAX_IDS) {
+            throw new VocabularyBookHandlerError('invalid-input', `单次最多查询 ${VOCABULARY_BATCH_MAX_IDS} 条收藏`);
+        }
+    }
+    return unique;
 }
 
 function vocabularyUndoId(value: unknown): string {
@@ -228,6 +246,11 @@ export function createVocabularyBookChangedAckHandler():
 export function createVocabularyBookHandler(
     dependencies: VocabularyBookBackgroundDependencies,
 ): BackgroundMessageHandler<VocabularyBackgroundContext, VocabularyBookRuntimeMessage, VocabularyBookResponse> {
+    let revision = 0;
+    const recordMutation = (reason: VocabularyBookChangedMessage['reason'], entryId?: string): void => {
+        revision += 1;
+        notifyVocabularyBookChanged(dependencies, reason, entryId);
+    };
     return {
         type: VOCABULARY_BOOK_MESSAGE,
         async handle(message, context) {
@@ -235,6 +258,23 @@ export function createVocabularyBookHandler(
             try {
                 // 步骤 1：先在后台信任边界收窄 action 与必要参数。
                 switch (message.action) {
+                    case 'getRevision':
+                        return {success: true, data: {revision}};
+                    case 'getBatch': {
+                        const ids = validateBatchIds(message.ids);
+                        if (ids.length === 0) return {success: true, data: {entries: {}}};
+                        if (dependencies.vocabularyBook.getBatch) {
+                            const entries = await dependencies.vocabularyBook.getBatch(ids);
+                            return {success: true, data: {entries}};
+                        }
+                        const entries: Record<string, unknown> = {};
+                        const records = await Promise.all(ids.map((id) => dependencies.vocabularyBook.get(id)));
+                        for (let index = 0; index < ids.length; index += 1) {
+                            const record = records[index];
+                            if (record) entries[ids[index]] = record;
+                        }
+                        return {success: true, data: {entries}};
+                    }
                     case 'reencounterList':
                     case 'reencounterGet': {
                         await dependencies.configReady;
@@ -263,7 +303,7 @@ export function createVocabularyBookHandler(
                         if (!dependencies.isVocabularyBookEnabled()) throw new VocabularyBookHandlerError('invalid-input', '请先在单词本页面开启功能');
                         if (isPrivate()) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不保存单词本数据');
                         const entry = await dependencies.vocabularyBook.upsert(validateUpsertInput(message.input));
-                        notifyVocabularyBookChanged(dependencies, 'upsert', entry.id);
+                        recordMutation('upsert', entry.id);
                         return {success: true, data: entry};
                     }
                     case 'updateNote': {
@@ -271,27 +311,27 @@ export function createVocabularyBookHandler(
                         if (typeof message.note !== 'string') throw new VocabularyBookHandlerError('invalid-input', '解释内容无效');
                         const entryId = vocabularyEntryId(message.entryId);
                         const entry = await dependencies.vocabularyBook.updateNote(entryId, message.note);
-                        notifyVocabularyBookChanged(dependencies, 'note', entryId);
+                        recordMutation('note', entryId);
                         return {success: true, data: entry};
                     }
                     case 'review': {
                         if (isPrivate()) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
                         const entryId = vocabularyEntryId(message.entryId);
                         const result = await dependencies.vocabularyBook.review(entryId, validateReviewRating(message.rating));
-                        notifyVocabularyBookChanged(dependencies, 'review', entryId);
+                        recordMutation('review', entryId);
                         return {success: true, data: result};
                     }
                     case 'setMastery': {
                         if (isPrivate()) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
                         const entryId = vocabularyEntryId(message.entryId);
                         const result = await dependencies.vocabularyBook.setMastery(entryId);
-                        notifyVocabularyBookChanged(dependencies, 'manual-mastered', entryId);
+                        recordMutation('manual-mastered', entryId);
                         return {success: true, data: result};
                     }
                     case 'relearn': {
                         const entryId = vocabularyEntryId(message.entryId);
                         const result = await dependencies.vocabularyBook.relearn(entryId);
-                        notifyVocabularyBookChanged(dependencies, 'relearn', entryId);
+                        recordMutation('relearn', entryId);
                         return {success: true, data: result};
                     }
                     case 'getReviewLogs':
@@ -299,7 +339,7 @@ export function createVocabularyBookHandler(
                     case 'remove': {
                         const entryId = vocabularyEntryId(message.entryId);
                         const removed = await dependencies.vocabularyBook.remove(entryId);
-                        if (removed) notifyVocabularyBookChanged(dependencies, 'remove', entryId);
+                        if (removed) recordMutation('remove', entryId);
                         return {success: true, data: removed};
                     }
                     case 'removeWithUndo':
@@ -315,28 +355,28 @@ export function createVocabularyBookHandler(
                         if (message.action === 'removeWithUndo') {
                             const entryId = vocabularyEntryId(message.entryId);
                             const ticket = await dependencies.vocabularyUndo.removeWithUndo(entryId);
-                            if (ticket) notifyVocabularyBookChanged(dependencies, 'remove', entryId);
+                            if (ticket) recordMutation('remove', entryId);
                             return {success: true, data: ticket};
                         }
                         const undoId = vocabularyUndoId(message.undoId);
                         if (message.action === 'discardUndo') {
                             await dependencies.vocabularyUndo.discardUndo(undoId);
-                            notifyVocabularyBookChanged(dependencies, 'undo');
+                            recordMutation('undo');
                             return {success: true, data: true};
                         }
                         const result = await dependencies.vocabularyUndo.restoreUndo(undoId);
-                        if (result === 'restored') notifyVocabularyBookChanged(dependencies, 'import');
+                        if (result === 'restored') recordMutation('import');
                         return {success: true, data: result};
                     }
                     case 'clear':
                         await dependencies.vocabularyBook.clear();
-                        notifyVocabularyBookChanged(dependencies, 'clear');
+                        recordMutation('clear');
                         return {success: true, data: true};
                     case 'exportData':
                         return {success: true, data: await dependencies.vocabularyBook.exportData(validateExportOptions(message.options))};
                     case 'importData': {
                         const result = await dependencies.vocabularyBook.importData(validateImportData(message.data));
-                        notifyVocabularyBookChanged(dependencies, 'import');
+                        recordMutation('import');
                         return {success: true, data: result};
                     }
                     default:

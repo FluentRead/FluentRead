@@ -1366,6 +1366,11 @@ export default defineConfig({
                 'src/core/stats/translationStatsTypes.ts',
                 'src/services/stats/protocol.ts',
                 'src/ui/components/stats/useStatsBackgroundInert.ts',
+                'src/core/i18n/messages/learningCenter.ts',
+                'src/features/vocabulary/model/vocabularyViewModel.ts',
+                'src/features/vocabulary/ui/useVocabularySpeech.ts',
+                'src/ui/components/IconActionButton.vue',
+                'src/ui/components/LearningEmptyState.vue',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

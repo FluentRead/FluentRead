@@ -385,15 +385,18 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(personalVue).toContain('--accent-action:#e6376b')
     expect(personalVue).toContain('--danger:#f5a3b8')
 
-    // Primary CTA contrast token (--fr-color-brand-action) & review-complete checkmark contrast in VocabularyBook & MaterialWorkspace
-    const vocabVue = read('src/features/vocabulary/ui/VocabularyBook.vue')
-    expect(vocabVue).toContain('background:var(--fr-color-brand-action)')
-    expect(vocabVue).toContain('background:var(--fr-color-brand-action-hover)')
-    expect(vocabVue).toContain('.review-complete > span { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 50%; color: var(--fr-success); background: var(--fr-success-soft); font-size: 25px; }')
+    // Primary CTA contrast token (--fr-color-brand-action) & review-complete checkmark contrast in Vocabulary & Materials views
+    const vocabToolbarVue = read('src/features/vocabulary/ui/VocabularyToolbar.vue')
+    expect(vocabToolbarVue).toContain('background: var(--fr-color-brand-action)')
+    expect(vocabToolbarVue).toContain('background: var(--fr-color-brand-action-hover)')
+    const vocabReviewVue = read('src/features/vocabulary/ui/VocabularyReviewView.vue')
+    expect(vocabReviewVue).toContain('background: var(--fr-color-brand-action)')
+    expect(vocabReviewVue).toContain('background: var(--fr-color-brand-action-hover)')
+    expect(vocabReviewVue).toMatch(/\.review-complete-icon\s*\{[^}]*color:\s*var\(--fr-success\);[^}]*background:\s*var\(--fr-success-soft\);/s)
 
-    const materialVue = read('src/features/vocabulary/ui/MaterialWorkspace.vue')
-    expect(materialVue).toContain('background:var(--fr-color-brand-action)')
-    expect(materialVue).toContain('background:var(--fr-color-brand-action-hover)')
+    const materialDetailVue = read('src/features/vocabulary/ui/MaterialDetailPane.vue')
+    expect(materialDetailVue).toContain('--fr-color-brand-action')
+    expect(materialDetailVue).toContain('--fr-color-brand-action-hover')
 
     // Image loading overlay stays invariant white on dark stroke across light and dark modes
     const imageControlsCss = read('src/features/image-translation/ui/image-controls.css')

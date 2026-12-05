@@ -9,6 +9,7 @@ import {Config, normalizeConfig} from '@/src/core/config/model';
 import * as appearance from '@/src/core/config/interfaceAppearance';
 import * as harness from '@/src/core/config/harness';
 import * as learning from '@/src/features/vocabulary/learningModel';
+import * as learningCenter from '@/src/core/i18n/messages/learningCenter';
 import * as source from '@/src/features/vocabulary/source';
 import * as translationResult from '@/src/core/translation/result';
 import * as catalog from '@/src/core/config/catalog';
@@ -136,7 +137,9 @@ describe('content UI localization boundaries', () => {
         const entry = {id: 'saved', term: '打开听读与解释', kind: 'expression', contexts: [], translations: {}, status: 'new'};
         const mounted = ui.mount('src/features/vocabulary/ui/CollectionEntry.vue', {entry, translation: '', playing: false, speechPhase: 'idle', busy: false, status: 'New', review: ''}, {
             '../learningModel': learning, '../source': source,
+            '@/src/core/i18n/messages/learningCenter': learningCenter,
             './SavedExplanation.vue': {default: {render: () => null}}, './VocabularySource.vue': {default: {render: () => null}},
+            '@/src/ui/components/IconActionButton.vue': {default: {render: () => null}},
             '@/src/ui/components/UiIcon.vue': {default: {render: () => null}}, '@/src/core/translation/result': translationResult,
         });
         await tick();

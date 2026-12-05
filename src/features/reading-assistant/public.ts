@@ -8,6 +8,6 @@ export {captureReadingSelection} from './selectionContext';
 export {createReadingEvidenceAnchor} from './evidenceAnchor';
 export type {ReadingEvidenceAnchor} from './evidenceAnchor';
 export type {ReadingSelection} from './types';
-export {streamReading, getHarnessSession} from './client';
+export {streamReading, getHarnessSession, getHarnessSessionsBatch} from './client';
 export {clearLearningMemories, deleteLearningMemory, listLearningMemories, saveLearningMemory} from './client';
 export type {LearningMemory} from '@/src/services/harness/learningMemory';

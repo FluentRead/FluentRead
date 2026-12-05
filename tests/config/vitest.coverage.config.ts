@@ -1319,6 +1319,11 @@ export default defineConfig({
                 'src/platform/browser/safariSitePermissions.ts',
                 'src/app/background/handlers/contentUiCss.ts',
                 'src/app/content/safariRouteWatcher.ts',
+                'src/core/i18n/messages/learningCenter.ts',
+                'src/features/vocabulary/model/vocabularyViewModel.ts',
+                'src/features/vocabulary/ui/useVocabularySpeech.ts',
+                'src/ui/components/IconActionButton.vue',
+                'src/ui/components/LearningEmptyState.vue',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

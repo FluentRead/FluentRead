@@ -652,7 +652,13 @@
       "tests/userscriptUxLogic.test.ts",
       "tests/safariSitePermissions.test.ts",
       "tests/contentUiCssHandler.test.ts",
-      "tests/safariRouteWatcher.test.ts"
+      "tests/safariRouteWatcher.test.ts",
+      "tests/iconActionButton.test.ts",
+      "tests/learningCenterI18n.test.ts",
+      "tests/materialWorkspaceSubcomponents.test.ts",
+      "tests/useVocabularySpeech.test.ts",
+      "tests/vocabularySubcomponents.test.ts",
+      "tests/vocabularyViewModel.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

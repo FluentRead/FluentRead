@@ -540,4 +540,17 @@ describe('vocabulary repository untrusted imports', () => {
     await expect(repository.getByTerm('en', 'stable')).resolves.toMatchObject({reviewCount: 2});
     await expect(repository.getByTerm('en', 'zebra')).resolves.toMatchObject({lapseCount: 2});
   });
+
+  it('batch-reads vocabulary entries in one read transaction with defensive clones and empty/missing handling', async () => {
+    expect(await repository.getBatch([])).toEqual({});
+    const first = await repository.upsert(baseInput({term: 'Alpha', translation: '甲'}), NOW);
+    const second = await repository.upsert(baseInput({term: 'Beta', translation: '乙'}), NOW + 1);
+    const batch = await repository.getBatch([first.id, first.id, second.id, 'missing-id']);
+    expect(Object.keys(batch).sort()).toEqual([first.id, second.id].sort());
+    expect(batch[first.id].term).toBe('Alpha');
+    expect(batch[second.id].term).toBe('Beta');
+    // Verify defensive clone
+    batch[first.id].term = 'Mutated';
+    expect((await repository.get(first.id))?.term).toBe('Alpha');
+  });
 });

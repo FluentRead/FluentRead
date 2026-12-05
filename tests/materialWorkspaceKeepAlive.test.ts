@@ -50,6 +50,31 @@ vi.mock('@/src/services/config/store', () => ({
   config: {harness: {memoryEnabled: false}}, configReady: Promise.resolve(), subscribeConfig: () => () => {},
 }));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome'}}));
+vi.mock('element-plus', () => {
+  const passThrough = {setup: (_: unknown, {slots}: any) => () => runtime.h('span', slots.default?.())};
+  return {
+    ElOption: {props: ['value', 'label'], setup: (props: any) => () => runtime.h('option', {value: props.value}, props.label)},
+    ElTooltip: passThrough,
+  };
+});
+vi.mock('@/src/ui/components/UiSelect.vue', () => ({
+  default: {
+    inheritAttrs: false,
+    props: ['modelValue', 'disabled'],
+    emits: ['update:modelValue', 'change'],
+    setup: (props: any, {attrs, emit, slots}: any) => () => runtime.h('span', [
+      runtime.h('select', {
+        ...attrs,
+        value: props.modelValue,
+        disabled: props.disabled,
+        onChange: (event: any) => {
+          emit('update:modelValue', event.target.value);
+          emit('change', event.target.value);
+        },
+      }, slots.default?.()),
+    ]),
+  },
+}));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language: runtime.ref('zh-CN'), t: (key: string) => key})}));
 vi.mock('@/src/features/vocabulary/ui/public', async () => {
   const component = (await import('@/src/features/vocabulary/ui/MaterialWorkspace.vue')).default;
@@ -178,7 +203,7 @@ describe('actual learning-center material pane under an outer KeepAlive', () => 
     expect(ui.errors).toEqual([]);
   });
 
-  it('reopens the released session after a clean hidden round trip', async () => {
+  it('keeps the current session without rescanning across a clean hidden round trip and reopens if stale', async () => {
     const ui = await mount(), owner = ui.panel;
     expect(ui.api.materialList).toHaveBeenCalledTimes(1);
     await ui.hide();
@@ -187,7 +212,24 @@ describe('actual learning-center material pane under an outer KeepAlive', () => 
     expect(ui.removeListener).not.toHaveBeenCalled();
     await ui.show();
     expect(ui.panel).toBe(owner);
+    expect(ui.api.materialList).toHaveBeenCalledTimes(1);
+    const pages = (globalThis as any)[KEY].pages;
+    vi.spyOn(pages, 'detail').mockRejectedValueOnce(new (await import('./helpers/materialPageFixture')).FixturePageError('stale-operation', 'Session expired'));
+    await ui.panel.select('a');
+    await ui.flush();
     expect(ui.api.materialList).toHaveBeenCalledTimes(2);
+    expect(ui.errors).toEqual([]);
+  });
+
+  it('invalidates clear-confirm dialog state when deactivated under KeepAlive', async () => {
+    const ui = await mount();
+    ui.panel.openBackupDialog('clear');
+    await vi.waitFor(() => expect(ui.document.querySelector('[role="dialog"]')).not.toBeNull());
+    expect(ui.document.body.textContent).toContain('清空全部材料？');
+    await ui.hide();
+    await ui.show();
+    expect(ui.document.querySelector('[role="dialog"]')).toBeNull();
+    expect(ui.document.body.textContent).not.toContain('确认清空');
     expect(ui.errors).toEqual([]);
   });
 
@@ -202,7 +244,7 @@ describe('actual learning-center material pane under an outer KeepAlive', () => 
     expect(ui.api.materialList).toHaveBeenCalledTimes(2);
     expect(ui.panel.materials.map((item: MaterialRecord) => item.title)).toEqual(['Changed while another settings page was open']);
     await ui.hide(); await ui.show();
-    expect(ui.api.materialList).toHaveBeenCalledTimes(3);
+    expect(ui.api.materialList).toHaveBeenCalledTimes(2);
     expect(ui.addListener).toHaveBeenCalledTimes(1);
   });
 

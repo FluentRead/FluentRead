@@ -479,4 +479,72 @@ describe('vocabulary browser changed broadcaster', () => {
         await flushMicrotasks();
         expect(sendTabMessage).toHaveBeenCalledWith(1, {type: VOCABULARY_BOOK_CHANGED_MESSAGE, reason: 'import'});
     });
+
+    it('tracks monotonic revision on mutations and resolves getBatch via repository or get fallback', async () => {
+        const {dependencies, repository} = createDependencies();
+        const handler = createVocabularyBookHandler(dependencies);
+
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getRevision'}, {})).toEqual({
+            success: true,
+            data: {revision: 0},
+        });
+        await handler.handle({
+            type: VOCABULARY_BOOK_MESSAGE,
+            action: 'upsert',
+            input: {sourceLanguage: 'en', targetLanguage: 'zh-CN', term: 'art', translation: '艺术'},
+        }, {});
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getRevision'}, {})).toEqual({
+            success: true,
+            data: {revision: 1},
+        });
+        await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'clear'}, {});
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getRevision'}, {})).toEqual({
+            success: true,
+            data: {revision: 2},
+        });
+
+        // Empty batch returns empty map without hitting storage
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getBatch', ids: []}, {})).toEqual({
+            success: true,
+            data: {entries: {}},
+        });
+        expect(repository.get).not.toHaveBeenCalled();
+
+        // Fallback via get() when repository.getBatch is absent; deduplicates IDs and skips missing entries
+        repository.get
+            .mockResolvedValueOnce({id: 'a', term: 'alpha'} as never)
+            .mockResolvedValueOnce(null as never);
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getBatch', ids: ['a', 'a', 'missing']}, {})).toEqual({
+            success: true,
+            data: {entries: {a: {id: 'a', term: 'alpha'}}},
+        });
+        expect(repository.get).toHaveBeenCalledTimes(2);
+
+        // Uses repository.getBatch directly when available
+        const getBatch = vi.fn(async (ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, {id}])));
+        const withBatch = createVocabularyBookHandler({
+            ...dependencies,
+            vocabularyBook: {...dependencies.vocabularyBook, getBatch},
+        });
+        expect(await withBatch.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getBatch', ids: ['x', 'y', 'x']}, {})).toEqual({
+            success: true,
+            data: {entries: {x: {id: 'x'}, y: {id: 'y'}}},
+        });
+        expect(getBatch).toHaveBeenCalledWith(['x', 'y']);
+
+        // Rejects non-array, empty-string IDs, and over-limit batches
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getBatch', ids: 'bad'}, {})).toMatchObject({
+            success: false,
+            error: {code: 'invalid-input'},
+        });
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getBatch', ids: ['']}, {})).toMatchObject({
+            success: false,
+            error: {code: 'invalid-input'},
+        });
+        const tooMany = Array.from({length: 101}, (_, i) => `id-${i}`);
+        expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'getBatch', ids: tooMany}, {})).toMatchObject({
+            success: false,
+            error: {code: 'invalid-input'},
+        });
+    });
 });

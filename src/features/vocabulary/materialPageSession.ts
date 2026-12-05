@@ -5,12 +5,15 @@
  * 模块边界：不保存材料全文与来源地址，不处理消息鉴权或帧传输；当前存储仍须逐次物化单条材料记录。
  */
 import {MaterialError} from './materialModel';
+import type {MaterialRecord} from './materialProtocol';
 import type {MaterialRepository, MaterialSnapshotVersion} from './materialRepository';
 import {matchesNormalizedMaterialSearch, normalizeMaterialSearch, summarizeMaterial, type MaterialSummary, type MaterialSummaryQuery} from './materialSummary';
 
-type Repository = Pick<MaterialRepository, 'openSnapshot'|'readSnapshotRecord'|'checkSnapshot'>;
+type Repository = Pick<MaterialRepository, 'openSnapshot'|'readSnapshotRecord'|'checkSnapshot'>
+    & Partial<Pick<MaterialRepository, 'readSnapshotRecords'>>;
 type SortKey = {id:string; lastReadAt:number; updatedAt:number; ordinal:number};
 type TopicEntry = {value:string; first:SortKey; position:number};
+export const MATERIAL_SCAN_CHUNK_SIZE = 64;
 export const MATERIAL_PAGE_MAX_ITEMS = 30;
 export const MATERIAL_TOPIC_PAGE_MAX_ITEMS = 100;
 /** Target for serialized summary values; a larger individual value is returned intact alone. */
@@ -114,15 +117,13 @@ export async function createMaterialPageSession(repository:Repository, input:Mat
         check(signal);
         let total = 0;
         let processed = 0;
-        for (const id of snapshot.ids) {
-            check(signal);
-            const item = await repository.readSnapshotRecord(version, id, signal);
+        const consumeRecord = (id: string, item: MaterialRecord | null): void => {
             check(signal);
             if (!item || item.id !== id) throw new MaterialError('storage-error', '材料快照记录不存在');
             processed++;
             onProgress?.(processed, snapshot.ids.length);
             check(signal);
-            if ((item.archivedAt !== null) !== query.archived) continue;
+            if ((item.archivedAt !== null) !== query.archived) return;
             total++;
             if (!Array.isArray(item.topics) || item.topics.length > 30) throw new MaterialError('storage-error', '材料主题不可用');
             const key:SortKey = {id:item.id, lastReadAt:item.lastReadAt, updatedAt:item.updatedAt, ordinal:processed-1};
@@ -132,8 +133,26 @@ export async function createMaterialPageSession(repository:Repository, input:Mat
                 const existing = uniqueTopics.get(value);
                 if (!existing || compareKeys(key,existing.first) < 0) uniqueTopics.set(value,{value,first:key,position});
             }
-            if ((query.topic && !item.topics.includes(query.topic)) || !matchesNormalizedMaterialSearch(item, search)) continue;
+            if ((query.topic && !item.topics.includes(query.topic)) || !matchesNormalizedMaterialSearch(item, search)) return;
             index.push(key);
+        };
+        if (repository.readSnapshotRecords) {
+            for (let start = 0; start < snapshot.ids.length; start += MATERIAL_SCAN_CHUNK_SIZE) {
+                check(signal);
+                const slice = snapshot.ids.slice(start, start + MATERIAL_SCAN_CHUNK_SIZE);
+                const records = await repository.readSnapshotRecords(version, slice, signal);
+                check(signal);
+                if (records.length !== slice.length) throw new MaterialError('storage-error', '材料快照记录不存在');
+                for (let offset = 0; offset < slice.length; offset++) {
+                    consumeRecord(slice[offset], records[offset]);
+                }
+            }
+        } else {
+            for (const id of snapshot.ids) {
+                check(signal);
+                const item = await repository.readSnapshotRecord(version, id, signal);
+                consumeRecord(id, item);
+            }
         }
         index.sort(compareKeys);
         const topicEntries = [...uniqueTopics.values()]; uniqueTopics.clear();

@@ -21,14 +21,16 @@ describe('VocabularyBook component lifecycle wiring', () => {
   it('keeps learning and domain actions in the wordbook while routing full restore to one page', () => {
     expect(source).toContain("emit('navigate', 'settings-data')");
     const center = readFileSync(resolve(process.cwd(), 'src/features/settings/ui/LearningCenter.vue'), 'utf8');
+    const toolbar = readFileSync(resolve(process.cwd(), 'src/features/vocabulary/ui/VocabularyToolbar.vue'), 'utf8');
+    const combined = `${source}\n${toolbar}`;
     expect(center).toContain("emit('navigate', 'settings-data')");
     expect(source).toContain('>从备份恢复</button>');
-    expect(source).toContain('>导出到 Anki</button>');
-    expect(source).toContain("t('learning.collection.clear')");
-    expect(source).not.toContain('独立备份与迁移');
-    expect(source).not.toContain('分别管理');
-    expect(source).not.toContain('class="data-panel"');
-    expect(source).not.toContain('导出 FluentRead JSON');
+    expect(toolbar).toContain("lc['saved.exportAnki']");
+    expect(toolbar).toContain("lc['saved.clearAll']");
+    expect(combined).not.toContain('独立备份与迁移');
+    expect(combined).not.toContain('分别管理');
+    expect(combined).not.toContain('class="data-panel"');
+    expect(combined).not.toContain('导出 FluentRead JSON');
   });
 
   it('registers async listeners and initial load only after configReady is still active', () => {

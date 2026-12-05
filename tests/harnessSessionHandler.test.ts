@@ -39,4 +39,39 @@ describe('Harness history access', () => {
         const ready = Promise.reject(new Error('config unavailable'));
         expect(await createReadingSessionHandler({...deps, ready})({action: 'sessions-list'}, sender)).toMatchObject({success: false});
     });
+    it('handles sessions-get-batch via store.getBatch or get fallback with deduplication and validation', async () => {
+        const {handle, store, deps} = setup();
+        // Empty array short-circuits cleanly
+        expect(await handle({action: 'sessions-get-batch', sessionIds: []}, sender)).toEqual({success: true, sessions: {}});
+        expect(store.get).not.toHaveBeenCalled();
+
+        // Fallback to store.get when getBatch is absent
+        const sessionA = {id: 'a', text: 'Alpha', context: '', createdAt: 1, updatedAt: 1, intent: 'meaning' as const, turns: []};
+        store.get.mockResolvedValueOnce(sessionA).mockResolvedValueOnce(null);
+        expect(await handle({action: 'sessions-get-batch', sessionIds: ['a', 'a', 'missing']}, sender)).toEqual({
+            success: true,
+            sessions: {a: sessionA},
+        });
+        expect(store.get).toHaveBeenCalledTimes(2);
+
+        // Delegates to store.getBatch when provided
+        const getBatch = vi.fn().mockResolvedValue({a: sessionA});
+        const batchHandle = createReadingSessionHandler({...deps, store: {...store, getBatch}});
+        expect(await batchHandle({action: 'sessions-get-batch', sessionIds: ['a', 'a']}, sender)).toEqual({
+            success: true,
+            sessions: {a: sessionA},
+        });
+        expect(getBatch).toHaveBeenCalledWith(['a']);
+
+        // Rejects invalid payloads
+        for (const bad of [
+            {action: 'sessions-get-batch'},
+            {action: 'sessions-get-batch', sessionIds: 'not-array'},
+            {action: 'sessions-get-batch', sessionIds: ['bad id']},
+            {action: 'sessions-get-batch', sessionIds: [42]},
+            {action: 'sessions-get-batch', sessionIds: Array.from({length: 101}, (_, i) => `s-${i}`)},
+        ]) {
+            expect(await handle(bad, sender)).toMatchObject({success: false});
+        }
+    });
 });

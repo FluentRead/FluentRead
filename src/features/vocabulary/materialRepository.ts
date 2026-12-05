@@ -119,6 +119,19 @@ export class MaterialRepository {
             return await this.db.materials.get(id) ?? null;
         });
     }
+    /** 单事务批量读取同快照中的一组材料，保持版本校验与取消边界。 */
+    async readSnapshotRecords(revision: MaterialSnapshotVersion, ids: readonly string[], signal?:AbortSignal): Promise<Array<MaterialRecord | null>> {
+        for (const id of ids) this.id(id);
+        if (ids.length === 0) {
+            await this.checkSnapshot(revision, signal);
+            return [];
+        }
+        return this.snapshotTransaction('r', [this.db.materials, this.db.meta], signal, async () => {
+            await this.requireRevision(revision);
+            const records = await this.db.materials.bulkGet([...ids]);
+            return records.map(record => record ?? null);
+        });
+    }
     async checkSnapshot(revision: MaterialSnapshotVersion, signal?:AbortSignal): Promise<void> {
         await this.snapshotTransaction('r', [this.db.meta], signal, () => this.requireRevision(revision));
     }

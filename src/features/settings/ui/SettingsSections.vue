@@ -538,10 +538,10 @@
 
     <div v-if="hasVisitedSection('settings-translation-stats')" v-show="props.activeSection === 'settings-translation-stats'">
       <SettingsPanel name="overview" :active="props.activePanel">
-        <TranslationStatsDashboard :active="viewActive && props.activeSection === 'settings-translation-stats' && props.activePanel !== 'usage'" />
+        <TranslationStatsDashboard v-if="visitedStatsPanels.overview" :active="viewActive && props.activeSection === 'settings-translation-stats' && props.activePanel !== 'usage'" />
       </SettingsPanel>
       <SettingsPanel name="usage" :active="props.activePanel">
-        <ModelUsageDashboard :active="viewActive && props.activeSection === 'settings-translation-stats' && props.activePanel === 'usage'" :query-root="props.queryRoot" />
+        <ModelUsageDashboard v-if="visitedStatsPanels.usage" :active="viewActive && props.activeSection === 'settings-translation-stats' && props.activePanel === 'usage'" :query-root="props.queryRoot" />
       </SettingsPanel>
     </div>
     <ConfigManagement v-if="hasVisitedSection('settings-data')" v-show="props.activeSection === 'settings-data'" id="settings-data" :config="config" :active="viewActive && props.activeSection === 'settings-data'" :active-panel="props.activePanel" />
@@ -605,7 +605,7 @@ import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch, onAct
 
 import {isValidAzureEndpoint} from '@/src/core/config/azure';
 import { getMultilingualTargetLanguageLabel, options, resolveConfiguredModel, services } from '@/src/core/config/catalog';
-import GlossaryLibrarySelect from '@/src/ui/components/GlossaryLibrarySelect.vue';
+const GlossaryLibrarySelect = defineAsyncComponent(() => import('@/src/ui/components/GlossaryLibrarySelect.vue').then(module => module.default));
 import {
   getCustomOpenAIProvider,
   isCustomOpenAIProviderId,
@@ -730,12 +730,12 @@ const ParagraphCopySettings = defineAsyncComponent(() => import('./ParagraphCopy
 const SectionTranslationSettings = defineAsyncComponent(() => import('./SectionTranslationSettings.vue'));
 const ParagraphHandlingSettings = defineAsyncComponent(() => import('./ParagraphHandlingSettings.vue'));
 const TranslationCacheSettings = defineAsyncComponent(() => import('./TranslationCacheSettings.vue'));
-import AiMultiSegmentSettings from './AiMultiSegmentSettings.vue';
+const AiMultiSegmentSettings = defineAsyncComponent(() => import('./AiMultiSegmentSettings.vue').then(module => module.default));
 import type {AiMultiSegmentLimits} from '@/src/core/config/aiMultiSegment';
 import SettingsGroup from './components/SettingsGroup.vue';
 import SettingsDisclosure from './components/SettingsDisclosure.vue';
-import ExcludedLanguageSettings from './ExcludedLanguageSettings.vue';
-import ExcludedTagSettings from './ExcludedTagSettings.vue';
+const ExcludedLanguageSettings = defineAsyncComponent(() => import('./ExcludedLanguageSettings.vue').then(module => module.default));
+const ExcludedTagSettings = defineAsyncComponent(() => import('./ExcludedTagSettings.vue').then(module => module.default));
 import SettingsItem from './components/SettingsItem.vue';
 import SettingsNumberInput from './components/SettingsNumberInput.vue';
 import RequestLimitFields from './services/RequestLimitFields.vue';
@@ -781,10 +781,11 @@ const props = withDefaults(defineProps<{
 })
 // 分区首次访问后继续保留实例，避免切换菜单时销毁未保存的编辑副本或异步组件状态。
 const visitedSections = ref(new Set<string>())
+const visitedStatsPanels = ref({overview: false, usage: false})
 const hasVisitedSection = (section: string): boolean => visitedSections.value.has(section)
-watch(() => props.activeSection, (section) => {
-  if (!section || visitedSections.value.has(section)) return
-  visitedSections.value = new Set([...visitedSections.value, section])
+watch(() => [props.activeSection, props.activePanel] as const, ([section, panel]) => {
+  if (section && !visitedSections.value.has(section)) visitedSections.value = new Set([...visitedSections.value, section])
+  if (section === 'settings-translation-stats') visitedStatsPanels.value[panel === 'usage' ? 'usage' : 'overview'] = true
 }, {immediate: true})
 const {language, t, translateLegacy} = useUiI18n();
 const viewActive = ref(true);
@@ -857,18 +858,10 @@ function openSettingsSection(section: string, targetId?: string): void {
   pendingScroll = window.requestAnimationFrame(scrollWhenMounted);
 }
 
-// 初始化深色模式媒体查询
 const darkModeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-// 更新主题函数
 function updateTheme(theme: string) {
   if (disposed) return;
-  if (theme === 'auto') {
-    // 自动模式下，直接使用系统主题
-    applyInterfaceTheme(darkModeMediaQuery.matches, props.appearanceRoot);
-  } else {
-    // 手动模式下，使用选择的主题
-    applyInterfaceTheme(theme === 'dark', props.appearanceRoot);
-  }
+  applyInterfaceTheme(theme === 'auto' ? darkModeMediaQuery.matches : theme === 'dark', props.appearanceRoot);
 }
 // 配置信息
 const config = ref(new Config());
@@ -1080,9 +1073,10 @@ const selectedVideoServiceLabel = computed(() => {
   const service = config.value.videoService || config.value.service;
   return serviceOptionsWithCustomProviders.value.find(item => item.value === service)?.label || service;
 });
-const configuredServiceIds = computed(() => platformAvailableServiceOptions.value
-  .filter(item => !item.disabled && hasSavedServiceConfiguration(item.value, config.value))
-  .map(item => item.value));
+const configuredServiceIds = computed(() => !hasVisitedSection('settings-services') ? []
+  : platformAvailableServiceOptions.value
+    .filter(item => !item.disabled && hasSavedServiceConfiguration(item.value, config.value))
+    .map(item => item.value));
 const videoGlossaryDescription = computed(() => {
   if (!config.value.glossaryEnabled) return t('glossary.disabledHint');
   const service = config.value.videoService || config.value.service;
@@ -1110,21 +1104,13 @@ function setAIMultiSegmentLimits(limits: AiMultiSegmentLimits): void {
   updateConfigAtomically(draft => Object.assign(draft, limits));
 }
 
-// 监听主题变化
-watch(() => config.value.theme, (newTheme) => {
-  updateTheme(newTheme || 'auto');
-});
-
-// 使用 onchange 监听系统主题变化
-darkModeMediaQuery.onchange = () => {
-  if (config.value.theme === 'auto') {
-    updateTheme('auto');
-  }
-};
-
-// 组件卸载时清理
+watch(() => config.value.theme, (newTheme) => { updateTheme(newTheme || 'auto'); });
+const handleSystemThemeChange = () => { if (config.value.theme === 'auto') updateTheme('auto'); };
+if (typeof darkModeMediaQuery.addEventListener === 'function') darkModeMediaQuery.addEventListener('change', handleSystemThemeChange);
+else darkModeMediaQuery.onchange = handleSystemThemeChange;
 onUnmounted(() => {
-  darkModeMediaQuery.onchange = null;
+  if (typeof darkModeMediaQuery.removeEventListener === 'function') darkModeMediaQuery.removeEventListener('change', handleSystemThemeChange);
+  else darkModeMediaQuery.onchange = null;
   configEditor.dispose();
 });
 

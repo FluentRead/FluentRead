@@ -93,6 +93,33 @@ describe('后台配置 IndexedDB 读取 handler', () => {
             )).rejects.toThrow('读取键无效');
         }
     });
+
+    it('并发网页回读同一键时合并单次仓库读取并复用脱敏投影，登记失败不阻断读取', async () => {
+        let releaseRead!: (value: unknown) => void;
+        const read = vi.fn(() => new Promise(resolve => { releaseRead = resolve; }));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const handler = createConfigStorageReadHandler({
+            ready: Promise.resolve(),
+            read,
+            isExtensionUrl: url => url.startsWith('chrome-extension://fluentread/'),
+            registerContentReceiver: vi.fn().mockRejectedValue(new Error('register failed')),
+        });
+        const first = handler.handle(
+            {type: CONFIG_STORAGE_READ_MESSAGE, key: 'local:config'},
+            {sender: {url: 'https://a.example', tab: {id: 1}}},
+        );
+        const second = handler.handle(
+            {type: CONFIG_STORAGE_READ_MESSAGE, key: 'local:config'},
+            {sender: {url: 'https://b.example', tab: {id: 2}}},
+        );
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+        releaseRead({on: true, token: {openai: 'secret'}, __fluentCountOperations: [{id: 'op-1'}]});
+        const [r1, r2] = await Promise.all([first, second]);
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(r1).toEqual({success: true, value: {on: true}});
+        expect(r2).toEqual({success: true, value: {on: true}});
+        expect(warn).toHaveBeenCalledWith('[FluentRead] 网页配置通知登记失败');
+    });
 });
 
 describe('Popup 启动提示', () => {

@@ -8,13 +8,19 @@ import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {detectChineseScript} from '@/src/core/language/detect';
 import {identifyTextLanguage} from '@/src/core/language/identify';
 import {GlossaryPlaceholderError, validateGlossaryProtectedTokens} from '@/src/core/glossary/protection';
-import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {getTranslationGlossarySourceSlots} from '@/src/services/translation/requestSnapshot';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
-import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
+import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
 import {MIRAI_GUEST_HEADER} from '@/src/platform/http/freeGuestHeaders';
 import {translateFreeTextChunks} from './freeTextChunks';
+import {
+    assertFreeWebNotAborted as checkAbort,
+    classifyFreeHttpFailure,
+    fetchFreeJson,
+    fetchFreeText,
+    translateFreeGlossarySlots,
+} from './freeWebCommon';
 
 export type ExtendedFreeWebProvider =
     | 'iflyrecFree'
@@ -24,8 +30,6 @@ export type ExtendedFreeWebProvider =
     | 'tartuNlpFree'
     | 'duckDuckGoFree'
     | 'miraiFree';
-
-type FreeFailure = 'rate-limit' | 'quota' | 'blocked' | 'unavailable' | 'request';
 
 const IFLYREC_URL = 'https://www.iflyrec.com/TranslationService/v1/textTranslation';
 const VIVALDI_URL = 'https://mimir.vivaldi.com/translate';
@@ -60,15 +64,8 @@ export function resetExtendedFreeWebRuntimeForTests(): void {
     cachedDuckDuckGoVqd = undefined;
 }
 
-function checkAbort(signal?: AbortSignal): void {
-    if (signal?.aborted) throw abortErrorFromSignal(signal);
-}
-
 function failure(message: string, statusCode: 400 | 403 | 429 | 502 = 502): Error {
-    const freeFailure: FreeFailure = statusCode === 429 ? 'rate-limit'
-        : statusCode === 403 ? 'blocked'
-            : statusCode === 400 ? 'request' : 'unavailable';
-    return Object.assign(new Error(message), {statusCode, freeFailure});
+    return Object.assign(new Error(message), {statusCode, freeFailure: classifyFreeHttpFailure(statusCode)});
 }
 
 function normalizeTag(value: string, target: boolean): string {
@@ -235,18 +232,8 @@ function mapBcp47Language(tag: string): string {
     return primaryCode(tag);
 }
 
-async function fetchJson<T>(url: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
-    checkAbort(signal);
-    const response = await runtimeFetch(url, {...init, credentials: 'omit', signal});
-    try {
-        checkAbort(signal);
-        if (!response.ok) throw createHttpStatusError(response, '免费翻译请求失败');
-        const result = await readJsonResponse<T>(response, '免费翻译返回的不是有效 JSON');
-        checkAbort(signal);
-        return result;
-    } finally {
-        cancelUnreadResponseBody(response);
-    }
+function fetchJson<T>(url: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
+    return fetchFreeJson<T>(url, init, signal, '免费翻译请求失败', '免费翻译返回的不是有效 JSON');
 }
 
 async function callIflyrecBatchRaw(texts: readonly string[], from: string, to: string, signal?: AbortSignal): Promise<string[]> {
@@ -285,20 +272,11 @@ async function getDuckDuckGoVqd(forceRefresh: boolean, signal?: AbortSignal): Pr
     if (!forceRefresh && cachedDuckDuckGoVqd && cachedDuckDuckGoVqd.expiresAt > Date.now()) {
         return cachedDuckDuckGoVqd.value;
     }
-    checkAbort(signal);
-    const response = await runtimeFetch(DUCKDUCKGO_INIT_URL, {method: 'GET', credentials: 'omit', signal});
-    try {
-        checkAbort(signal);
-        if (!response.ok) throw createHttpStatusError(response, 'DuckDuckGo 翻译初始化失败');
-        const html = await response.text();
-        checkAbort(signal);
-        const vqd = html.match(/vqd=["']?([0-9-]+)["']?/iu)?.[1];
-        if (!vqd) throw failure('DuckDuckGo 翻译初始化失败');
-        cachedDuckDuckGoVqd = {value: vqd, expiresAt: Date.now() + DUCKDUCKGO_VQD_TTL_MS};
-        return vqd;
-    } finally {
-        cancelUnreadResponseBody(response);
-    }
+    const {text: html} = await fetchFreeText(DUCKDUCKGO_INIT_URL, signal, 'DuckDuckGo 翻译初始化失败');
+    const vqd = html.match(/vqd=["']?([0-9-]+)["']?/iu)?.[1];
+    if (!vqd) throw failure('DuckDuckGo 翻译初始化失败');
+    cachedDuckDuckGoVqd = {value: vqd, expiresAt: Date.now() + DUCKDUCKGO_VQD_TTL_MS};
+    return vqd;
 }
 
 async function translateDuckDuckGoChunk(text: string, from: string, to: string, signal?: AbortSignal): Promise<string> {
@@ -337,20 +315,11 @@ async function translateDuckDuckGoChunk(text: string, from: string, to: string, 
 interface MiraiGuestSession {tran: string; cookie: string; refreshed: boolean;}
 
 async function bootstrapMiraiGuest(signal?: AbortSignal): Promise<{tran: string; cookie: string}> {
-    checkAbort(signal);
-    const response = await runtimeFetch(MIRAI_HOME_URL, {method: 'GET', credentials: 'omit', signal});
-    try {
-        checkAbort(signal);
-        if (!response.ok) throw createHttpStatusError(response, 'Mirai 访客初始化失败');
-        const cookie = response.headers.get('set-cookie')?.match(/(?:^|[,;]\s*)translate_session=([A-Za-z0-9%._~|+/=-]{1,4096})/u)?.[1];
-        const html = await response.text();
-        checkAbort(signal);
-        const tran = html.match(/tran["':\s=]+["']([A-Za-z0-9_-]{16,256})["']/iu)?.[1];
-        if (!cookie || !tran) throw failure('Mirai 访客初始化失败');
-        return {tran, cookie};
-    } finally {
-        cancelUnreadResponseBody(response);
-    }
+    const {text: html, headers} = await fetchFreeText(MIRAI_HOME_URL, signal, 'Mirai 访客初始化失败');
+    const cookie = headers.get('set-cookie')?.match(/(?:^|[,;]\s*)translate_session=([A-Za-z0-9%._~|+/=-]{1,4096})/u)?.[1];
+    const tran = html.match(/tran["':\s=]+["']([A-Za-z0-9_-]{16,256})["']/iu)?.[1];
+    if (!cookie || !tran) throw failure('Mirai 访客初始化失败');
+    return {tran, cookie};
 }
 
 async function translateMiraiChunk(text: string, from: string, to: string, session: MiraiGuestSession, signal?: AbortSignal): Promise<string> {
@@ -394,6 +363,11 @@ async function translateMiraiChunk(text: string, from: string, to: string, sessi
     }
 }
 
+function hasInvalidNativeBatchSlot(texts: readonly string[]): boolean {
+    return texts.some(text => typeof text !== 'string' || !text.trim()
+        || Array.from(text).length > MAX_CHUNK_CODEPOINTS || Boolean(getTranslationGlossarySourceSlots(text)));
+}
+
 /** 讯飞听见原生数组合批；任一槽超单段上限时作为请求错误交回逐段或换线，不在单次 attempt 内串行循环。 */
 export async function translateIflyrecBatch(
     texts: readonly string[],
@@ -403,10 +377,7 @@ export async function translateIflyrecBatch(
 ): Promise<string[]> {
     checkAbort(signal);
     if (!texts.length) return [];
-    if (texts.some(text => typeof text !== 'string' || !text.trim()
-        || Array.from(text).length > MAX_CHUNK_CODEPOINTS || Boolean(getTranslationGlossarySourceSlots(text)))) {
-        throw failure('讯飞听见合批槽位超限或含内部槽协议', 400);
-    }
+    if (hasInvalidNativeBatchSlot(texts)) throw failure('讯飞听见合批槽位超限或含内部槽协议', 400);
     const {from, to} = resolveIflyrecDirection(source, target, texts.join('\n'));
     return callIflyrecBatchRaw(texts, from, to, signal);
 }
@@ -420,10 +391,7 @@ export async function translateVivaldiBatch(
 ): Promise<string[]> {
     checkAbort(signal);
     if (!texts.length) return [];
-    if (texts.some(text => typeof text !== 'string' || !text.trim()
-        || Array.from(text).length > MAX_CHUNK_CODEPOINTS || Boolean(getTranslationGlossarySourceSlots(text)))) {
-        throw failure('Vivaldi 合批槽位超限或含内部槽协议', 400);
-    }
+    if (hasInvalidNativeBatchSlot(texts)) throw failure('Vivaldi 合批槽位超限或含内部槽协议', 400);
     const from = mapBcp47Language(normalizeTag(source, false));
     const to = mapBcp47Language(normalizeTag(target, true));
     if (from && from === to) return [...texts];
@@ -525,12 +493,7 @@ export async function translateExtendedFreeWebText(
 
     const chunkOptions = options?.splitLines === false ? {splitLines: false} : undefined;
     const translatePlain = (plain: string) => translateFreeTextChunks(plain, MAX_CHUNK_CODEPOINTS, translateChunk, signal, true, chunkOptions);
-    if (!slots) return translatePlain(text);
-    const translated: string[] = [];
-    for (const slot of slots.texts) translated.push(await translatePlain(slot));
-    const result = rebuildTranslationSlots(slots.packet, translated);
-    if (result === null) throw failure('免费翻译返回的文本槽结构无效');
-    return result;
+    return translateFreeGlossarySlots(text, slots, translatePlain, () => failure('免费翻译返回的文本槽结构无效'));
 }
 
 /** 沿用免费池已冻结的语言和取消上下文，不读取独立服务配置。 */

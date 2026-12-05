@@ -64,7 +64,31 @@ export function createTranslationRequestSnapshot<T extends object>(message: T): 
 
 const TRANSLATION_ACCEPT_UNCHANGED_RESULT = Symbol('fluentread.translation-accept-unchanged-result');
 const TRANSLATION_IMAGE_TEXT_BATCH = Symbol('fluentread.image-text-batch');
+const TRANSLATION_FROZEN_SNAPSHOT = Symbol();
+const TRANSLATION_SNAPSHOT_BASE = Symbol();
+const EMPTY_FROZEN_RECORD: Readonly<Record<string, never>> = Object.freeze({});
 type ImageTextBatchMark = {[TRANSLATION_IMAGE_TEXT_BATCH]?: true | {readonly originCount: number; readonly labelSlots: readonly number[]}};
+
+export function isTranslationProviderConfigSnapshot(value: unknown): value is TranslationProviderConfigSnapshot {
+    return Boolean(value && typeof value === 'object'
+        && (value as {[TRANSLATION_FROZEN_SNAPSHOT]?: unknown})[TRANSLATION_FROZEN_SNAPSHOT] === true);
+}
+
+/** 仅附着在不改变端点或凭据字段的派生快照上，让 WeakMap 缓存继续命中稳定基线。 */
+export function attachTranslationSnapshotBase<T extends object>(
+    derived: T,
+    base: TranslationProviderConfigSnapshot,
+): T {
+    Object.defineProperty(derived, TRANSLATION_SNAPSHOT_BASE, {value: getTranslationSnapshotBase(base)});
+    return derived;
+}
+
+export function getTranslationSnapshotBase(
+    snapshot: TranslationProviderConfigSnapshot,
+): TranslationProviderConfigSnapshot {
+    return (snapshot as {[TRANSLATION_SNAPSHOT_BASE]?: TranslationProviderConfigSnapshot})[TRANSLATION_SNAPSHOT_BASE]
+        ?? snapshot;
+}
 
 /** 同图文字批次保留位置和邻文；标记只在后台流转，不能由 runtime JSON 自报。 */
 export function markImageTextBatch<T extends {origin: string | string[]}>(message: T, labelSlots?: readonly number[]): T {
@@ -514,7 +538,7 @@ export function createTranslationProviderConfigSnapshot(
         freeTranslationWeights?: unknown;
     };
     const privacy = normalizePrivacyPolicy(source.privacyProtection);
-    return Object.freeze({
+    const snapshot = {
         ...providerSource,
         privacyProtection: Object.freeze({...privacy, categories: Object.freeze(privacy.categories)}),
         privacyProtectionSecretTerms: Object.freeze(normalizePrivacyTerms(source.privacyProtectionSecretTerms)),
@@ -562,7 +586,31 @@ export function createTranslationProviderConfigSnapshot(
         youdaoAppSecret: source.youdaoAppSecret ?? '',
         tencentSecretId: source.tencentSecretId ?? '',
         tencentSecretKey: source.tencentSecretKey ?? '',
-    }) as TranslationProviderConfigSnapshot;
+    };
+    Object.defineProperty(snapshot, TRANSLATION_FROZEN_SNAPSHOT, {value: true});
+    return Object.freeze(snapshot) as TranslationProviderConfigSnapshot;
+}
+
+/** 免费链剥离凭据与代理；仅浅拷贝并冻结被剥离字段，避免重复深冻术语库与映射表。 */
+export function createAnonymousFreeConfigSnapshot(
+    source: TranslationProviderConfigSnapshot,
+    defaultDeeplx: string,
+): TranslationProviderConfigSnapshot {
+    const stripped = {
+        ...source,
+        token: EMPTY_FROZEN_RECORD,
+        secret: EMPTY_FROZEN_RECORD,
+        customHeaders: EMPTY_FROZEN_RECORD,
+        proxy: EMPTY_FROZEN_RECORD,
+        requireApiKey: EMPTY_FROZEN_RECORD,
+        youdaoAppKey: '',
+        youdaoAppSecret: '',
+        tencentSecretId: '',
+        tencentSecretKey: '',
+        deeplx: defaultDeeplx,
+    };
+    Object.defineProperty(stripped, TRANSLATION_FROZEN_SNAPSHOT, {value: true});
+    return Object.freeze(stripped) as TranslationProviderConfigSnapshot;
 }
 
 export function attachTranslationProviderConfig<T extends object>(

@@ -351,8 +351,17 @@ async function pruneStoredModelUsageEvents(
     await events.bulkDelete(expired);
 }
 
+interface PendingModelUsageWrite {
+    readonly candidates: StoredModelUsageEvent[];
+    readonly expectedGeneration: number;
+    readonly resolve: (inserted: number) => void;
+    readonly reject: (error: unknown) => void;
+}
+
 export class ModelUsageRepository {
     private usageGeneration = 0;
+    private activeWrite: Promise<void> | null = null;
+    private queuedWrites: PendingModelUsageWrite[] = [];
 
     constructor(readonly database: FluentReadModelUsageDatabase = new FluentReadModelUsageDatabase()) {}
 
@@ -361,25 +370,103 @@ export class ModelUsageRepository {
         return this.usageGeneration;
     }
 
-    /** 整批先完成白名单重建，再在一个事务中补写缺失事件；相同 id 的重试保持幂等。 */
-    async recordMany(
-        events: readonly ModelUsageEvent[],
-        expectedGeneration = this.usageGeneration,
-    ): Promise<number> {
-        if (events.length === 0) return 0;
-        const normalized = events.map(normalizeStoredModelUsageEvent);
-        if (expectedGeneration !== this.usageGeneration) return 0;
-        const unique = new Map<string, StoredModelUsageEvent>();
-        for (const event of normalized) {
-            const previous = unique.get(event.id);
-            if (previous && !sameEvent(previous, event)) {
-                throw new Error(`模型用量事件 id 冲突: ${event.id}`);
+    private async commitWriteBatch(batch: readonly PendingModelUsageWrite[]): Promise<void> {
+        const active = batch.filter((item) => {
+            if (item.expectedGeneration !== this.usageGeneration) {
+                item.resolve(0);
+                return false;
             }
-            unique.set(event.id, event);
+            return true;
+        });
+        if (active.length === 0) return;
+        // 单批次直通：零额外聚合开销，保持单批冲突检测与原有事务回滚语义。
+        if (active.length === 1) {
+            const only = active[0]!;
+            try {
+                const inserted = await this.commitSingleCandidates(only.candidates, only.expectedGeneration);
+                only.resolve(inserted);
+            } catch (error) {
+                only.reject(error);
+            }
+            return;
         }
+        // 并发到达的多个批次合并进同一 IndexedDB rw 事务，将 N 次串行提交与 count/prune 折叠为 1 次。
+        const mergedById = new Map<string, StoredModelUsageEvent>();
+        const safeItems: PendingModelUsageWrite[] = [];
+        const conflictingItems: PendingModelUsageWrite[] = [];
+        for (const item of active) {
+            const hasCrossConflict = item.candidates.some((event) => {
+                const existing = mergedById.get(event.id);
+                return existing !== undefined && !sameEvent(existing, event);
+            });
+            if (hasCrossConflict) {
+                conflictingItems.push(item);
+                continue;
+            }
+            for (const event of item.candidates) mergedById.set(event.id, event);
+            safeItems.push(item);
+        }
+        try {
+            const perItemInserted = await this.database.transaction('rw', this.database.events, async () => {
+                const allIds = [...mergedById.keys()];
+                const existingRecords = await this.database.events.bulkGet(allIds);
+                const storedById = new Map<string, StoredModelUsageEvent>();
+                allIds.forEach((id, index) => {
+                    const stored = existingRecords[index];
+                    if (stored) storedById.set(id, stored);
+                });
+                const counts: number[] = [];
+                const pendingAll: StoredModelUsageEvent[] = [];
+                const insertedIds = new Set<string>();
+                for (const item of safeItems) {
+                    if (item.expectedGeneration !== this.usageGeneration) {
+                        counts.push(0);
+                        continue;
+                    }
+                    let inserted = 0;
+                    for (const event of item.candidates) {
+                        const stored = storedById.get(event.id);
+                        if (stored) {
+                            if (!sameEvent(stored, event)) throw new Error(`模型用量事件 id 冲突: ${event.id}`);
+                            continue;
+                        }
+                        if (!insertedIds.has(event.id)) {
+                            insertedIds.add(event.id);
+                            pendingAll.push(event);
+                            inserted += 1;
+                        }
+                    }
+                    counts.push(inserted);
+                }
+                if (pendingAll.length > 0) await this.database.events.bulkAdd(pendingAll);
+                await pruneStoredModelUsageEvents(this.database.events);
+                return counts;
+            });
+            safeItems.forEach((item, index) => item.resolve(perItemInserted[index]!));
+        } catch {
+            // 合批中若某条与库内冲突，回退逐项提交，避免单条冲突影响同批健康事件。
+            for (const item of safeItems) {
+                try {
+                    item.resolve(await this.commitSingleCandidates(item.candidates, item.expectedGeneration));
+                } catch (error) {
+                    item.reject(error);
+                }
+            }
+        }
+        for (const item of conflictingItems) {
+            try {
+                item.resolve(await this.commitSingleCandidates(item.candidates, item.expectedGeneration));
+            } catch (error) {
+                item.reject(error);
+            }
+        }
+    }
 
+    private commitSingleCandidates(
+        candidates: readonly StoredModelUsageEvent[],
+        expectedGeneration: number,
+    ): Promise<number> {
         return this.database.transaction('rw', this.database.events, async () => {
-            const candidates = [...unique.values()];
             const existing = await this.database.events.bulkGet(candidates.map((event) => event.id));
             // clear 可在 bulkGet 等待期间同步推进 generation；此时不得再补写旧请求。
             if (expectedGeneration !== this.usageGeneration) return 0;
@@ -395,6 +482,38 @@ export class ModelUsageRepository {
             if (pending.length > 0) await this.database.events.bulkAdd(pending);
             await pruneStoredModelUsageEvents(this.database.events);
             return pending.length;
+        });
+    }
+
+    private drainWriteQueue(): void {
+        if (this.activeWrite) return;
+        const batch = this.queuedWrites.splice(0);
+        this.activeWrite = this.commitWriteBatch(batch).finally(() => {
+            this.activeWrite = null;
+            if (this.queuedWrites.length > 0) this.drainWriteQueue();
+        });
+    }
+
+    /** 整批先完成白名单重建，再在一个事务中补写缺失事件；相同 id 的重试保持幂等，高并发写入自动合并事务。 */
+    async recordMany(
+        events: readonly ModelUsageEvent[],
+        expectedGeneration = this.usageGeneration,
+    ): Promise<number> {
+        if (events.length === 0) return 0;
+        const normalized = events.map(normalizeStoredModelUsageEvent);
+        if (expectedGeneration !== this.usageGeneration) return 0;
+        const unique = new Map<string, StoredModelUsageEvent>();
+        for (const event of normalized) {
+            const previous = unique.get(event.id);
+            if (previous && !sameEvent(previous, event)) {
+                throw new Error(`模型用量事件 id 冲突: ${event.id}`);
+            }
+            unique.set(event.id, event);
+        }
+        const candidates = [...unique.values()];
+        return new Promise<number>((resolve, reject) => {
+            this.queuedWrites.push({candidates, expectedGeneration, resolve, reject});
+            this.drainWriteQueue();
         });
     }
 

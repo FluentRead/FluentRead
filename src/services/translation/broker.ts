@@ -27,6 +27,7 @@ import {
     attachTranslationImageInput,
     attachTranslationProviderConfig,
     attachTranslationRequestControl,
+    attachTranslationSnapshotBase,
     createTranslationProviderConfigSnapshot,
     createTranslationRequestSnapshot,
     getTranslationGlossaryContext,
@@ -35,6 +36,7 @@ import {
     getTranslationProviderConfig,
     getTranslationRequestControl,
     isPrivacyImageInputAllowed,
+    isTranslationProviderConfigSnapshot,
     isUnchangedTranslationResultAllowed,
     seedSnapshotGlossaryEntries,
 } from './requestSnapshot';
@@ -205,8 +207,13 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             providerStartedAt + (explicitProviderBudget ?? DEFAULT_PROVIDER_TIMEOUT_MS), now, requestControl?.signal);
         throwIfRequestAborted(requestControl?.signal);
 
-        // 步骤 1：圈选等受信后台事务沿用开始时的 symbol 快照；未附着的公开请求才在 cache/provider await 前复制配置。
-        let current = getTranslationProviderConfig(message, () => createTranslationProviderConfigSnapshot(config()));
+        // 步骤 1：圈选等受信后台事务沿用开始时的 symbol 快照；未附着的公开请求复用已冻结基线，仅在可变配置输入时复制冻结。
+        let current = getTranslationProviderConfig(message, () => {
+            const source = config();
+            return isTranslationProviderConfigSnapshot(source)
+                ? source
+                : createTranslationProviderConfigSnapshot(source);
+        });
         const serviceOverride = message.serviceOverride;
         const selectedService = serviceOverride || current.service;
         const providerBudget = explicitProviderBudget ?? (deps.serviceTypes.isAI(selectedService)
@@ -359,12 +366,14 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         const matchedGlossaryTerms = resolvedGlossaryEntries.map(({source, target}) => ({source, target: target || source}));
         const glossaryTerms = supportsGlossary ? matchedGlossaryTerms : [];
         // Provider 只读取命中当前原文的词对；配置原文与域规则不会进入请求 JSON。
-        current = Object.freeze({...current,
+        // 保留原冻结基线标识，使 endpointMemo 与 quotaDigest WeakMap 跨请求复用。
+        current = Object.freeze(attachTranslationSnapshotBase({
+            ...current,
             glossaryTerms: Object.freeze(glossaryTerms.map(term => Object.freeze({...term}))),
             glossaryMatchContext: Object.freeze({context: glossaryContext, sourceLanguage, targetLanguage, pageUrl: glossarySource?.pageUrl,
                 preserveCommonWebTerms: supportsGlossary && glossaryContext === 'page' && !imageInput && modelUsagePurpose(message) === 'translation',
                 glossaryIds: selectedGlossaryIds ? Object.freeze([...selectedGlossaryIds]) : null}),
-        });
+        }, current));
         if (supportsGlossary && resolvedGlossaryEntries.length) {
             seedSnapshotGlossaryEntries(current, message.origin, resolvedGlossaryEntries);
         }

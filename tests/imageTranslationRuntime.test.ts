@@ -3603,6 +3603,28 @@ it('大量文本节点的批量更新采用有界保守检查', async () => {
     expect(env.bitmap()).toBeNull();
 });
 
+it('新增纯非媒体元素跳过同步资源复核，新增媒体或样式节点立即复核', async () => {
+    const env = setup(); env.hover(); env.click(); await flush(); expect(env.bitmap()).not.toBeNull();
+    const read = vi.spyOn(env.image, 'getAttribute');
+    const host = document.createElement('div'); document.body.append(host);
+    const plainCard = document.createElement('div');
+    plainCard.append(document.createElement('span'));
+    env.observers[0].callback([{type: 'childList', target: host, addedNodes: [plainCard], removedNodes: []} as unknown as MutationRecord], {} as MutationObserver);
+    expect(read.mock.calls.filter(([name]) => name === 'srcset')).toHaveLength(0);
+
+    Object.defineProperty(env.image, 'currentSrc', {configurable: true, get: () => 'https://example.test/reselected.png'});
+    const styleNode = document.createElement('style');
+    env.observers[0].callback([{type: 'childList', target: host, addedNodes: [styleNode], removedNodes: []} as unknown as MutationRecord], {} as MutationObserver);
+    expect(env.bitmap()).toBeNull();
+
+    env.click(); await flush(); expect(env.bitmap()).not.toBeNull();
+    Object.defineProperty(env.image, 'currentSrc', {configurable: true, get: () => 'https://example.test/reselected-2.png'});
+    const wrapper = document.createElement('div');
+    wrapper.append(document.createElement('img'));
+    env.observers[0].callback([{type: 'childList', target: host, addedNodes: [wrapper], removedNodes: []} as unknown as MutationRecord], {} as MutationObserver);
+    expect(env.bitmap()).toBeNull();
+});
+
 it('getImageData 对无需缩放的 data:/blob: 光栅图片走零 Canvas 直通路径，异常或需缩放时安全回退 Canvas', async () => {
     const env = setup();
     const img = document.createElement('img') as HTMLImageElement;

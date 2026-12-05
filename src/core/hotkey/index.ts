@@ -152,6 +152,18 @@ export function deletePressedHotkeyEventKey(
   if (key) pressed.delete(key);
 }
 
+const parsedHotkeyCache = new Map<string, ParsedHotkey>();
+const MAX_PARSED_HOTKEY_CACHE = 128;
+
+function isMacPlatform(): boolean {
+  const platform = typeof navigator !== 'undefined' ? navigator.platform : '';
+  return /Mac|iPod|iPhone|iPad/.test(platform);
+}
+
+function cloneParsedHotkey(parsed: ParsedHotkey): ParsedHotkey {
+  return {...parsed, modifiers: [...parsed.modifiers]};
+}
+
 /**
  * 解析快捷键字符串
  * @param hotkeyString 快捷键字符串，如 "Ctrl+Alt+T"
@@ -168,6 +180,18 @@ export function parseHotkey(hotkeyString: string): ParsedHotkey {
     };
   }
 
+  const isMac = isMacPlatform();
+  const cacheKey = `${isMac ? 'm:' : 'o:'}${hotkeyString}`;
+  const cached = parsedHotkeyCache.get(cacheKey);
+  if (cached) return cloneParsedHotkey(cached);
+
+  const result = parseNonEmptyHotkey(hotkeyString, isMac);
+  if (parsedHotkeyCache.size >= MAX_PARSED_HOTKEY_CACHE) parsedHotkeyCache.clear();
+  parsedHotkeyCache.set(cacheKey, result);
+  return cloneParsedHotkey(result);
+}
+
+function parseNonEmptyHotkey(hotkeyString: string, isMac: boolean): ParsedHotkey {
   const parts = hotkeyString.toLowerCase().split('+').map(part => part.trim());
   // 录制器用 join('+') 保存组合；普通键本身为 '+' 时，尾部两个空段代表该键。
   if (parts.length >= 2 && parts.at(-1) === '' && parts.at(-2) === '') {
@@ -242,7 +266,7 @@ export function parseHotkey(hotkeyString: string): ParsedHotkey {
   }
 
   // 生成显示名称
-  const displayName = generateDisplayName(modifiers, key);
+  const displayName = generateDisplayName(modifiers, key, isMac);
 
   return {
     modifiers,
@@ -258,9 +282,7 @@ export function parseHotkey(hotkeyString: string): ParsedHotkey {
  * @param key 普通按键
  * @returns 显示名称
  */
-function generateDisplayName(modifiers: string[], key: string): string {
-  const platform = typeof navigator !== 'undefined' ? navigator.platform : '';
-  const isMac = /Mac|iPod|iPhone|iPad/.test(platform);
+function generateDisplayName(modifiers: string[], key: string, isMac: boolean): string {
   const modifierDisplayNames: Record<string, string> = isMac ?
     {
       ctrl: 'Control',

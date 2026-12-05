@@ -56,8 +56,14 @@ export function getFullPageTranslationCandidateConcurrency(
     return aiLimits ? Math.max(concurrency, aiLimits.maxSegments) : concurrency;
 }
 
+const invocationIdentityCache = new WeakMap<FullPageTranslationConfigSnapshot, string>();
+const slotCacheKeyPrefixCache = new WeakMap<FullPageTranslationConfigSnapshot, string>();
+const requestCacheKeyPrefixCache = new WeakMap<FullPageTranslationConfigSnapshot, string>();
+
 export function getTranslationInvocationIdentity(snapshot: FullPageTranslationConfigSnapshot): string {
-    return JSON.stringify([
+    const cached = invocationIdentityCache.get(snapshot);
+    if (cached !== undefined) return cached;
+    const identity = JSON.stringify([
         snapshot.profileId ?? '', snapshot.service, snapshot.model, snapshot.thinking,
         snapshot.sourceLanguage, snapshot.targetLanguage, snapshot.displayMode, snapshot.style,
         snapshot.longParagraphLineBreak ?? false, snapshot.translationBeforeOriginal ?? false,
@@ -68,6 +74,8 @@ export function getTranslationInvocationIdentity(snapshot: FullPageTranslationCo
         ...(snapshot.compositeConnectionFingerprint ? [snapshot.compositeConnectionFingerprint] : []),
         ...(snapshot.promptFingerprint ? [snapshot.promptFingerprint] : []),
     ]);
+    invocationIdentityCache.set(snapshot, identity);
+    return identity;
 }
 
 export interface FullPageTranslationCacheEntry {
@@ -187,8 +195,10 @@ export function isAbortError(error: unknown): boolean {
     return error instanceof Error && error.name === 'AbortError';
 }
 
-export function createCacheKey(origin: string, snapshot: FullPageTranslationConfigSnapshot): string {
-    return JSON.stringify({
+function getSlotCacheKeyPrefix(snapshot: FullPageTranslationConfigSnapshot): string {
+    const cached = slotCacheKeyPrefixCache.get(snapshot);
+    if (cached !== undefined) return cached;
+    const prefix = JSON.stringify({
         glossaryRevision: snapshot.glossaryRevision,
         glossaryIds: snapshot.glossaryIds,
         service: snapshot.service,
@@ -201,18 +211,19 @@ export function createCacheKey(origin: string, snapshot: FullPageTranslationConf
         excludedLanguages: snapshot.excludedLanguages,
         enableAIContext: snapshot.enableAIContext,
         enableNativeBatch: snapshot.enableNativeBatch !== false,
-        origin,
-    });
+    }).slice(0, -1);
+    slotCacheKeyPrefixCache.set(snapshot, prefix);
+    return prefix;
 }
 
-export function createRequestCacheKey(
-    origins: readonly string[],
-    snapshot: FullPageTranslationConfigSnapshot,
-    pageContextGeneration: number,
-    aiBatchOwnerIdentity?: number,
-    discourseContext?: string,
-): string {
-    return JSON.stringify({
+export function createCacheKey(origin: string, snapshot: FullPageTranslationConfigSnapshot): string {
+    return `${getSlotCacheKeyPrefix(snapshot)},"origin":${JSON.stringify(origin)}}`;
+}
+
+function getRequestCacheKeyPrefix(snapshot: FullPageTranslationConfigSnapshot): string {
+    const cached = requestCacheKeyPrefixCache.get(snapshot);
+    if (cached !== undefined) return cached;
+    const prefix = JSON.stringify({
         glossaryRevision: snapshot.glossaryRevision,
         glossaryIds: snapshot.glossaryIds,
         service: snapshot.service,
@@ -228,6 +239,19 @@ export function createRequestCacheKey(
         enableAIMultiSegment: snapshot.enableAIMultiSegment,
         aiMultiSegmentLimits: getAIMultiSegmentLimits(snapshot),
         enableNativeBatch: snapshot.enableNativeBatch !== false,
+    }).slice(0, -1);
+    requestCacheKeyPrefixCache.set(snapshot, prefix);
+    return prefix;
+}
+
+export function createRequestCacheKey(
+    origins: readonly string[],
+    snapshot: FullPageTranslationConfigSnapshot,
+    pageContextGeneration: number,
+    aiBatchOwnerIdentity?: number,
+    discourseContext?: string,
+): string {
+    const tail = JSON.stringify({
         context: getPageSourceTitle(),
         pageUrl: document.location?.href ?? document.URL ?? '',
         pageContextGeneration,
@@ -235,6 +259,7 @@ export function createRequestCacheKey(
         discourseContext: discourseRequestIdentity(discourseContext, origins),
         origins,
     });
+    return `${getRequestCacheKeyPrefix(snapshot)},${tail.slice(1)}`;
 }
 
 /** 可取消地等待异步工作，调用者退出时及时解除监听且消费迟到的结果。 */

@@ -1,0 +1,14 @@
+{
+  "popup.translationCount.plural.one": "{count} 次翻译",
+  "popup.translationCount.plural.few": "{count} 次翻译",
+  "popup.translationCount.plural.many": "{count} 次翻译",
+  "popup.translationCount.plural.other": "{count} 次翻译",
+  "common.itemCount.plural.one": "{count} 项",
+  "common.itemCount.plural.few": "{count} 项",
+  "common.itemCount.plural.many": "{count} 项",
+  "common.itemCount.plural.other": "{count} 项",
+  "glossary.entryCount.plural.one": "{count} 条术语",
+  "glossary.entryCount.plural.few": "{count} 条术语",
+  "glossary.entryCount.plural.many": "{count} 条术语",
+  "glossary.entryCount.plural.other": "{count} 条术语"
+}

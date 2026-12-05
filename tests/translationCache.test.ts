@@ -804,4 +804,27 @@ describe('translation cache definite oversize rejection', () => {
     await expect(translationCacheDb.entries.count()).resolves.toBe(0);
     expect(encode).not.toHaveBeenCalled();
   });
+
+  it('throttles redundant expired scans on burst writes under capacity and coalesces startup cleanup', async () => {
+    await translationCache.setLimits({maxBytes: TRANSLATION_CACHE_MAX_BYTES, maxEntries: 100}, 10_000);
+    const whereSpy = vi.spyOn(translationCacheDb.entries, 'where');
+
+    // 启动紧邻的 cleanup 在 2 秒内与 setLimits 合并，不重复扫库。
+    await translationCache.cleanup(10_500);
+    expect(whereSpy).not.toHaveBeenCalled();
+
+    // 容量内 60 秒窗口内的连续单条与批量写入跳过重复过期全扫。
+    await expect(translationCache.set('burst-1', '译文1', 11_000)).resolves.toBe(true);
+    await expect(translationCache.setMany([
+      {key: 'burst-2', value: '译文2'},
+      {key: 'burst-3', value: '译文3'},
+    ], 11_500)).resolves.toBe(2);
+    expect(whereSpy).not.toHaveBeenCalled();
+
+    // 超过 60 秒或超过 2 秒维护合并窗后恢复扫描与清理。
+    await expect(translationCache.set('after-window', '译文4', 80_000)).resolves.toBe(true);
+    expect(whereSpy).toHaveBeenCalledTimes(1);
+    await translationCache.cleanup(90_000);
+    expect(whereSpy).toHaveBeenCalledTimes(2);
+  });
 });

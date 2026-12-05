@@ -75,15 +75,13 @@
         </button>
       </header>
 
-      <div v-if="query && filteredResults.length" ref="searchResultsElement" class="search-results" @keydown.esc.stop.prevent="closeSearchResults">
-        <button v-for="result in filteredResults" :key="result.id" type="button" @click="selectResult(result)">
+      <div v-if="query && filteredResults.length" ref="searchResultsElement" class="search-results" role="listbox" :aria-label="t('options.search')" @keydown="handleSearchResultsKeydown" @keydown.esc.stop.prevent="closeSearchResults">
+        <button v-for="result in filteredResults" :key="result.id" type="button" role="option" @click="selectResult(result)">
           <span><strong>{{ result.label }}</strong><small>{{ result.searchDescription }}</small></span>
           <UiIcon name="arrow-right" :size="14" />
         </button>
       </div>
       <div v-else-if="query" class="search-empty">{{ t('options.searchEmpty', {query}) }}</div>
-
-
 
       <section ref="settingsContentElement" class="settings-card" :class="{ 'services-view': activeSection === 'settings-services', 'translation-center-view': activeSection === 'settings-translation-center', 'vocabulary-view': activeSection === 'settings-vocabulary' }" :aria-label="activeItem.heading">
         <KeepAlive>
@@ -274,6 +272,28 @@ function focusSearchResult(event: KeyboardEvent) {
   result.focus()
 }
 
+function handleSearchResultsKeydown(event: KeyboardEvent) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const buttons = Array.from(searchResultsElement.value?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+  if (!buttons.length) return
+  event.preventDefault()
+  const current = buttons.indexOf(event.target as HTMLButtonElement)
+  if (event.key === 'Home') {
+    buttons[0].focus()
+    return
+  }
+  if (event.key === 'End') {
+    buttons[buttons.length - 1].focus()
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    if (current <= 0) searchInput.value?.focus()
+    else buttons[current - 1].focus()
+    return
+  }
+  buttons[(current + 1) % buttons.length].focus()
+}
+
 function closeSearchResults() {
   query.value = ''
   searchInput.value?.focus()
@@ -414,12 +434,14 @@ void configReady
 type SearchResult = {id: string; sectionId: string; targetId?: string; panelId?: string; label: string; searchDescription: string}
 const filteredResults = computed<SearchResult[]>(() => {
   const searchQuery = query.value
-  const keyword = searchQuery ? searchQuery.toLocaleLowerCase() : ''
+  if (!searchQuery) return []
+  const keyword = searchQuery.toLocaleLowerCase()
   const languageSearch = isUiLanguageSearch(searchQuery)
-  const results: SearchResult[] = [
+  const navLabelById = new Map<string, string>(localizedNavigationItems.value.map(item => [item.id, item.label]))
+  const rawResults: SearchResult[] = [
     ...Object.entries(settingsPagePanels).flatMap(([sectionId, panels]) => panels
-      .filter(panel => isAvailableSettingsEntry(panel) && searchQuery && `${t(panel.labelKey)} ${panel.searchTerms}`.toLocaleLowerCase().includes(keyword))
-      .map(panel => ({id: `${sectionId}/${panel.id}`, sectionId, panelId: panel.id, label: t(panel.labelKey), searchDescription: localizedNavigationItems.value.find(item => item.id === sectionId)?.label ?? ''}))),
+      .filter(panel => isAvailableSettingsEntry(panel) && `${t(panel.labelKey)} ${panel.searchTerms}`.toLocaleLowerCase().includes(keyword))
+      .map(panel => ({id: `${sectionId}/${panel.id}`, sectionId, panelId: panel.id, label: t(panel.labelKey), searchDescription: navLabelById.get(sectionId) ?? ''}))),
     ...filterSettingsSearchTargets(searchQuery, localizedSearchTargets.value).map(target => ({
       id: target.id,
       sectionId: target.sectionId,
@@ -439,8 +461,16 @@ const filteredResults = computed<SearchResult[]>(() => {
     })),
   ]
   if (languageSearch) {
-    const languageIndex = results.findIndex(result => result.id === 'settings-general')
-    if (languageIndex > 0) results.unshift(...results.splice(languageIndex, 1))
+    const languageIndex = rawResults.findIndex(result => result.id === 'settings-general')
+    if (languageIndex > 0) rawResults.unshift(...rawResults.splice(languageIndex, 1))
+  }
+  const seenDestinations = new Set<string>()
+  const results: SearchResult[] = []
+  for (const result of rawResults) {
+    const destination = `${result.sectionId}:${result.targetId ?? ''}:${result.panelId ?? ''}`
+    if (seenDestinations.has(destination)) continue
+    seenDestinations.add(destination)
+    results.push(result)
   }
   return results
 })

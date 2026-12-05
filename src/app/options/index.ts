@@ -20,13 +20,10 @@ import {
 } from 'element-plus'
 import {
   CircleCheckFilled,
-  Coffee,
   Download,
   Edit,
-  InfoFilled,
   Loading,
   Refresh,
-  Setting,
   Upload,
   Warning,
   WarningFilled,
@@ -47,10 +44,9 @@ import 'element-plus/es/components/switch/style/css'
 import 'element-plus/es/components/tooltip/style/css'
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
-import 'element-plus/es/components/color-picker/style/css'
 import '@/src/features/settings/ui/settings-page.css'
 import {createUiI18nPlugin} from '@/src/ui/i18n'
-import '@/src/ui/styles/interface-skins.css'
+import '@/src/ui/styles/interface-font.css'
 import {config, configReady, getConfigHydrationStatus, subscribeConfig} from '@/src/services/config/store'
 import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles'
 
@@ -68,13 +64,10 @@ const ELEMENT_COMPONENTS: Component[] = [
 
 const ELEMENT_ICONS: Record<string, Component> = {
   CircleCheckFilled,
-  Coffee,
   Download,
   Edit,
-  InfoFilled,
   Loading,
   Refresh,
-  Setting,
   Upload,
   Warning,
   WarningFilled,

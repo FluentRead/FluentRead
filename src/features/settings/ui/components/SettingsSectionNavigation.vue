@@ -18,7 +18,7 @@
 </template>
 <script setup lang="ts">
 import './settings-navigation.css'
-import {nextTick, onBeforeUnmount, ref, shallowRef, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, ref, shallowRef, watch} from 'vue'
 import type {SettingsPagePanel} from '@/src/features/settings/model/navigation'
 import {useUiI18n} from '@/src/ui/i18n'
 
@@ -29,6 +29,7 @@ const emit = defineEmits<{
   (event: 'navigate'): void
 }>()
 const {t, translateLegacy} = useUiI18n()
+const panelById = computed(() => new Map(props.panels.map(panel => [panel.id, panel])))
 const anchors = shallowRef<Anchor[]>([])
 const activeAnchor = ref('')
 const navigation = ref<HTMLElement | null>(null)
@@ -124,15 +125,19 @@ watch(() => [props.container, props.sectionId] as const, ([container]) => {
   emit('availability-change', false)
   if (!container) return
   let frame = 0
+  let scrollFrame = 0
+  let scrollPending = false
+  let lastAvailable = false
   const sizeObserver = new ResizeObserver(() => scheduleRefresh())
   const refresh = () => {
     frame = 0
     const next: Anchor[] = []
     const seen = new Set<string>()
+    const lookup = panelById.value
     for (const element of container.querySelectorAll<HTMLElement>('[data-settings-panel], [data-settings-anchor]')) {
       if (!element.getClientRects().length || !element.getBoundingClientRect().height) continue
       const id = element.dataset.settingsAnchor || element.dataset.settingsPanel || ''
-      const panel = props.panels.find(item => item.id === id)
+      const panel = lookup.get(id)
       const label = element.dataset.settingsAnchorLabel || ''
       if (seen.has(id) || (!panel && !label)) continue
       seen.add(id)
@@ -149,16 +154,34 @@ watch(() => [props.container, props.sectionId] as const, ([container]) => {
       return item.element !== previous.element || item.id !== previous.id || item.label !== previous.label || item.labelKey !== previous.labelKey
     })) anchors.value = next
     if (pendingAnchor && !next.some(anchor => anchor.element === pendingAnchor?.element)) cancelPendingAnchor()
-    emit('availability-change', next.length > 1)
+    const available = next.length > 1
+    if (available !== lastAvailable) {
+      lastAvailable = available
+      emit('availability-change', available)
+    }
     revealPendingAnchor()
     updateActiveAnchor()
   }
   function scheduleRefresh(): void {
     if (!frame) frame = requestAnimationFrame(refresh)
   }
+  const onScroll = () => {
+    if (!scrollFrame) {
+      updateActiveAnchor()
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = 0
+        if (scrollPending) {
+          scrollPending = false
+          updateActiveAnchor()
+        }
+      })
+    } else {
+      scrollPending = true
+    }
+  }
   const observer = new MutationObserver(scheduleRefresh)
   observer.observe(container, {subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'open', 'data-settings-anchor-label']})
-  container.addEventListener('scroll', updateActiveAnchor, {passive: true})
+  container.addEventListener('scroll', onScroll, {passive: true})
   for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
     container.addEventListener(event, cancelPendingAnchor, {capture: true, passive: true})
   }
@@ -167,8 +190,11 @@ watch(() => [props.container, props.sectionId] as const, ([container]) => {
     observer.disconnect()
     sizeObserver.disconnect()
     cancelAnimationFrame(frame)
+    cancelAnimationFrame(scrollFrame)
+    scrollFrame = 0
+    scrollPending = false
     cancelPendingAnchor()
-    container.removeEventListener('scroll', updateActiveAnchor)
+    container.removeEventListener('scroll', onScroll)
     for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
       container.removeEventListener(event, cancelPendingAnchor, true)
     }

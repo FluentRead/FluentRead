@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     isImageTranslatorMounted: vi.fn(),
     isImageTranslatorNeeded: vi.fn(),
     isMangaReaderPage: vi.fn(),
+    isTranslationProgressPanelMounted: vi.fn(),
     mountAreaTranslator: vi.fn(),
     mountFloatingBall: vi.fn(),
     mountImageTranslator: vi.fn(),
@@ -60,10 +61,10 @@ describe('reading UI registry bindings', () => {
         vi.stubGlobal('document', {getElementById});
         mocks.isAreaTranslatorMounted.mockReturnValue(true);
         mocks.isImageTranslatorMounted.mockReturnValue(true);
+        mocks.isTranslationProgressPanelMounted.mockReturnValue(true);
         expect(features.map(feature => feature.isMounted?.())).toEqual([true, true, true, true, undefined, true]);
         expect(getElementById.mock.calls).toEqual([
             ['fluent-read-floating-ball-container'], ['fluent-read-selection-translator-container'],
-            ['fluent-read-translation-status-container'],
         ]);
     });
 

@@ -555,7 +555,6 @@ import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
 import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n';
 import {
   options,
-  services,
   resolveConfiguredModel,
   servicesType,
 } from '@/src/core/config/catalog';
@@ -587,7 +586,7 @@ import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
 import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
-import {waitForSettingsTask} from '@/src/features/settings/model/taskWait';
+import {useSafariFreePool} from './useSafariFreePool';
 import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
 import {applyInterfaceFont, applyInterfaceSkin, persistPopupStartupAppearance, resolveRuntimeInterfaceSkin} from '@/src/ui/interfaceAppearance';
 import { requestTranslationCacheClear } from './cache';
@@ -599,9 +598,7 @@ import PopupSiteRule from './PopupSiteRule.vue';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {isBrowserTabId} from '@/src/platform/browser/ids';
 import {canOpenTranslationSidepanel, openTranslationSidepanel} from '@/src/platform/browser/translationSidepanel';
-import {readFreePoolAccess, requestFreeProviderAccess, subscribeFreeProviderAccessChanges, type FreePoolAccess} from '@/src/platform/browser/freeProviderPermissions';
 import {getOriginDisplayHost, hasSafariOriginAccess, requestSafariOriginAccess, toOriginMatchPattern} from '@/src/platform/browser/safariSitePermissions';
-import {FREE_TRANSLATION_PROVIDERS} from '@/src/core/config/freeTranslation';
 import {createPdfReaderUrl, getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
 import {
   getTranslationServiceUnavailableMessage,
@@ -719,18 +716,31 @@ const sectionTranslationLabel = computed(() => {
   return `${title} · ${t('popup.sectionTranslationShortcut', {shortcut})}`;
 });
 // 自定义接口名称属于用户配置；内置服务才复用旧 UI 名称的本地化。
+const builtInServiceLabels = new Map<string, string>(
+  options.services.filter((item: any) => !item.disabled).map((item: any) => [item.value, item.label]),
+);
 const customProviderNames = computed(() => new Map([...config.value.customOpenAIProviders, ...config.value.compositeTranslationProviders].map(provider => [provider.id, provider.name])));
-const allServiceOptions = computed(() => withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
-  options.services,
-  config.value.customOpenAIProviders,
-), config.value.compositeTranslationProviders).filter((item: any) => !item.disabled).map((item: any) => ({
-  ...item,
-  label: customProviderNames.value.get(item.value) ?? translateLegacy(item.label),
-  description: item.description ? translateLegacy(item.description) : item.description,
-  searchTerms: [...(item.searchTerms || []), customProviderNames.value.get(item.value) ?? translateLegacy(item.label)],
-})));
-const providerLabels = computed(() => new Map(allServiceOptions.value.map(item => [item.value, item.label])));
-const providerLabel = (service: string) => providerLabels.value.get(service) || service;
+const allServiceOptions = computed(() => {
+  if (!drawerMounted.value || activeDrawer.value !== 'services') return [];
+  return withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
+    options.services,
+    config.value.customOpenAIProviders,
+  ), config.value.compositeTranslationProviders).filter((item: any) => !item.disabled).map((item: any) => {
+    const localizedLabel = customProviderNames.value.get(item.value) ?? translateLegacy(item.label);
+    return {
+      ...item,
+      label: localizedLabel,
+      description: item.description ? translateLegacy(item.description) : item.description,
+      searchTerms: [...(item.searchTerms || []), localizedLabel],
+    };
+  });
+});
+const providerLabel = (service: string) => {
+  const customName = customProviderNames.value.get(service);
+  if (customName !== undefined) return customName || service;
+  const builtInLabel = builtInServiceLabels.get(service);
+  return (builtInLabel ? translateLegacy(builtInLabel) : '') || service;
+};
 const assignedProviders = computed(() => [...new Set([
   config.value.service,
   ...featureServiceDefinitions.map(feature => getFeatureService(config.value, feature) || config.value.service),
@@ -976,7 +986,6 @@ const pageConfigurationIdentity = computed(() => JSON.stringify([config.value.on
   config.value.customModel[config.value.service], config.value.disabledExtensionDomains.join(','), config.value.alwaysTranslateDomains.join(','),
   config.value.autoTranslate, credentialWarning.value, createApiKeyCheckRevision(config.value, config.value.service)]));
 const pageContext = useSettingsActionContext(() => popupContext.active.value, () => [pageConfigurationIdentity.value]);
-const safariFreePool = computed(() => browserCapabilities.browser === 'safari' && config.value.service === services.freeTranslation);
 const isSafari = computed(() => browserCapabilities.browser === 'safari');
 const sponsorEnabled = computed(() => !isSafari.value);
 const safariSiteOriginPattern = computed(() => toOriginMatchPattern(pageState.url));
@@ -1016,62 +1025,6 @@ function grantSafariSiteAccess(): Promise<void> | void {
     }
   })();
 }
-const freePoolAccess = shallowRef<FreePoolAccess | null>(null);
-const freePoolLoading = ref(false), freePoolBusy = ref(false), freePoolError = ref<'' | 'safari.freePool.error' | 'safari.freePool.requestDenied'>('');
-let freePoolGeneration = 0;
-let freePoolReadController: AbortController | undefined;
-let freePoolRefreshQueued = false;
-let stopFreePoolEvents: (() => void) | undefined;
-const freePoolStatus = computed(() => {
-  if (freePoolLoading.value || freePoolBusy.value) return t('safari.freePool.loading');
-  if (freePoolError.value) return t(freePoolError.value);
-  const access = freePoolAccess.value;
-  if (access?.grantedIds.length) return t('safari.freePool.availableCount', {count: access.grantedIds.length, total: config.value.freeTranslationOrder.length});
-  const provider = FREE_TRANSLATION_PROVIDERS.find(item => item.id === access?.preferredGrant?.id);
-  return t('safari.freePool.needsAccess', {provider: provider ? translateLegacy(provider.label) : ''});
-});
-// 仅在无可用授权线路或权限异常/拒绝时提示；已有可用线路时保持与其他浏览器一致的简洁主界面。
-const safariFreePoolNoticeVisible = computed(() => safariFreePool.value && (
-  Boolean(freePoolError.value)
-  || (freePoolAccess.value !== null && freePoolAccess.value.grantedIds.length === 0)
-));
-function refreshFreePoolAccess(clearError = true, preserveReady = false): void {
-  const generation = ++freePoolGeneration, current = popupContext.capture();
-  const shouldRead = popupContext.active.value && safariFreePool.value;
-  const keepReady = preserveReady && shouldRead && freePoolAccess.value !== null;
-  freePoolReadController?.abort();freePoolReadController = undefined;
-  // 焦点回程只复查已有快照，不在 pointerdown 与 click 之间禁用已经就绪的按钮。
-  if (!keepReady) freePoolAccess.value = null;
-  if (clearError) freePoolError.value = '';freePoolBusy.value = false;freePoolRefreshQueued = false;
-  freePoolLoading.value = shouldRead && !keepReady;
-  if (!shouldRead) return;
-  const controller = new AbortController();freePoolReadController = controller;
-  void waitForSettingsTask(readFreePoolAccess(config.value.freeTranslationOrder, {signal: controller.signal}), controller.signal, 10_000, t('safari.freePool.error')).then(access => {
-    if (current() && generation === freePoolGeneration) freePoolAccess.value = access;
-  }).catch(() => {
-    if (current() && generation === freePoolGeneration) {freePoolAccess.value = null;freePoolError.value = 'safari.freePool.error';}
-  }).finally(() => {if (generation === freePoolGeneration) freePoolLoading.value = false;});
-}
-watch(() => [popupContext.active.value, popupContext.revision.value, safariFreePool.value, config.value.freeTranslationOrder.join('\0')], () => refreshFreePoolAccess(), {flush: 'sync', immediate: true});
-function freePoolAccessChanged(change: 'added' | 'removed' = 'added', preserveReady = false): void {
-  // 自己授权时的 added/focus 不能淘汰最初点击；removed 始终取消迟到的继续操作。
-  if (change === 'added' && freePoolBusy.value) {freePoolRefreshQueued = true;return;}
-  if (change === 'removed' && freePoolBusy.value) pageActions.invalidate();
-  refreshFreePoolAccess(true, change === 'added' && preserveReady);
-}
-function freePoolPageFocused(): void {freePoolAccessChanged('added', true);}
-function freePoolPageVisible(): void {if (document.visibilityState === 'visible') freePoolPageFocused();}
-onMounted(() => {
-  if (browserCapabilities.browser !== 'safari') return;
-  stopFreePoolEvents = subscribeFreeProviderAccessChanges(freePoolAccessChanged);
-  window.addEventListener('focus', freePoolPageFocused);
-  document.addEventListener('visibilitychange', freePoolPageVisible);
-});
-onUnmounted(() => {
-  stopFreePoolEvents?.();
-  window.removeEventListener('focus', freePoolPageFocused);
-  document.removeEventListener('visibilitychange', freePoolPageVisible);
-});
 const cacheContext = useSettingsActionContext(() => popupContext.active.value, () => []);
 let cacheController: AbortController | undefined;
 const tabSource = createPopupTabSource(window.location?.search || '', {
@@ -1096,6 +1049,31 @@ const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: star
 watch(pageContext.revision, () => {pageActions.invalidate();readPageResult(undefined);if (!config.value.on || currentSiteExtensionDisabled.value) pageTranslated.value = false}, {flush: 'sync'});
 const pageRenderRevision = ref(0);
 watch(() => [pageState.tabId, pageState.url, pageState.translated, pageState.busy, pageState.savingRule], () => {pageRenderRevision.value += 1}, {flush: 'sync'});
+const {
+  safariFreePool,
+  safariFreePoolNoticeVisible,
+  freePoolAccess,
+  freePoolLoading,
+  freePoolBusy,
+  freePoolError,
+  freePoolStatus,
+  runPageWithFreePoolAccess,
+} = useSafariFreePool({
+  config,
+  popupContext,
+  pageContext,
+  pageState,
+  pageRenderRevision,
+  pageTranslated,
+  currentPdfSource,
+  currentSiteExtensionDisabled,
+  translating,
+  invalidatePageActions: () => pageActions.invalidate(),
+  executePageAction: action => action === 'retry' ? pageActions.retry() : action === 'toggle' ? togglePageTranslation() : startSectionTranslation(),
+  t,
+  translateLegacy,
+});
+defineExpose({freePoolAccess, freePoolError});
 const pageButtons = computed(() => {
   const current = pageContext.capture(), version = pageRenderRevision.value;
   const owns = () => current() && version === pageRenderRevision.value;
@@ -1103,51 +1081,6 @@ const pageButtons = computed(() => {
     always: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value)},
     disabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value)}};
 });
-function runPageWithFreePoolAccess(action: 'toggle' | 'section' | 'retry'): Promise<void> | void {
-  const run = () => action === 'retry' ? pageActions.retry() : action === 'toggle' ? togglePageTranslation() : startSectionTranslation();
-  // 恢复原文与打开 PDF 阅读器不产生新的免费池请求，不能被授权状态阻挡。
-  if ((action === 'toggle' && (pageTranslated.value || currentPdfSource.value)) || !safariFreePool.value) return run();
-  if (!pageContext.active.value || !config.value.on || translating.value || pageState.savingRule || currentSiteExtensionDisabled.value
-      || freePoolBusy.value || freePoolLoading.value) return;
-  const access = freePoolAccess.value;
-  const provider = access?.grantedIds.length ? undefined : access?.preferredGrant;
-  if (!access || (!access.grantedIds.length && !provider)) {freePoolError.value = 'safari.freePool.error';return;}
-  const current = pageContext.capture(), owner = config.value, render = pageRenderRevision.value;
-  // 点击持有独立读取代次；旧焦点查询的成功、失败和 finally 都不能接管本次操作。
-  freePoolReadController?.abort();
-  const generation = ++freePoolGeneration, controller = new AbortController();freePoolReadController = controller;
-  const identity = [owner.service, owner.from, owner.to, owner.freeTranslationOrder.join('\0'), pageState.tabId, pageState.url];
-  const owns = () => current() && generation === freePoolGeneration && config.value === owner && render === pageRenderRevision.value
-    && identity.every((value, index) => value === [owner.service, owner.from, owner.to, owner.freeTranslationOrder.join('\0'), pageState.tabId, pageState.url][index]);
-  let request: Promise<boolean> | undefined;
-  // request 必须在实际 click 中同步调用；此处之前不能 await、查询标签页或转交 background。
-  freePoolBusy.value = true;freePoolLoading.value = false;freePoolError.value = '';
-  try {if (provider) request = requestFreeProviderAccess(provider.id);} catch {
-    if (owns()) {freePoolError.value = 'safari.freePool.error';freePoolBusy.value = false;}
-    return;
-  }
-  return (async () => {
-    try {
-      if (request && !await request) {if (owns()) freePoolError.value = 'safari.freePool.requestDenied';return;}
-      if (!owns()) return;
-      // 展示中的旧 grant 不授权翻译；先读当前许可，失败时也不继续展示旧 grant。
-      freePoolAccess.value = null;
-      const refreshed = await waitForSettingsTask(readFreePoolAccess(owner.freeTranslationOrder, {signal: controller.signal}), controller.signal, 10_000, t('safari.freePool.error'));
-      if (!owns()) return;
-      freePoolAccess.value = refreshed;
-      if (provider ? !refreshed.grantedIds.includes(provider.id) : !refreshed.grantedIds.length) {freePoolError.value = 'safari.freePool.requestDenied';return;}
-      freePoolError.value = '';
-      // pageActions 仍复验实际标签页；授权等待中导航不能把旧翻译意图移交到新网页。
-      return await run();
-    } catch {if (owns()) freePoolError.value = 'safari.freePool.error';}
-    finally {finishFreePoolAction(generation);}
-  })();
-}
-function finishFreePoolAction(generation: number): void {
-  if (generation !== freePoolGeneration) return;
-  freePoolBusy.value = false;
-  if (freePoolRefreshQueued) refreshFreePoolAccess(false, true);
-}
 const donationRevision = ref(0);
 watch(donationVisible, () => {donationRevision.value += 1}, {flush: 'sync'});
 
@@ -1358,7 +1291,9 @@ watch([() => config.value.interfaceSkin, () => config.value.interfaceSkinMode], 
 });
 watch(() => config.value.interfaceFont, font => applyInterfaceFont(font));
 watch(popupUsesContentHeight, applyPopupHeightMode, {immediate: true});
-darkMode.onchange = () => { if (config.value.theme === 'auto') applyTheme('auto'); };
+const handleSystemThemeChange = () => { if (config.value.theme === 'auto') applyTheme('auto'); };
+if (typeof darkMode.addEventListener === 'function') darkMode.addEventListener('change', handleSystemThemeChange);
+else darkMode.onchange = handleSystemThemeChange;
 
 async function openDonation() {
   if (!sponsorEnabled.value || !popupContext.active.value || donationVisible.value) return;
@@ -1522,7 +1457,8 @@ onUnmounted(() => {
   browser.tabs.onUpdated.removeListener(handleTabUpdated);
   browser.tabs.onActivated.removeListener(handleTabActivated);
   browser.tabs.onRemoved.removeListener(handleTabRemoved);
-  darkMode.onchange = null;
+  if (typeof darkMode.removeEventListener === 'function') darkMode.removeEventListener('change', handleSystemThemeChange);
+  else darkMode.onchange = null;
   delete document.documentElement.dataset.popupHeight;
   clearNotice();
 });

@@ -26,10 +26,12 @@ import {createTranslationCore} from './helpers/translationCore';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import productionReleaseCases from './fixtures/target-language-releases.json';
 import {
+    evaluateElementHardGuard,
     evaluateHardGuard,
     getElementTagName,
     isDocumentSurfaceNoTranslateShell,
     isTextInNestedTranslationTooltip,
+    isTranslationTooltip,
     findElementsAtPoint,
     findTextPointAtPoint,
     findNodeAtPoint,
@@ -5486,5 +5488,14 @@ describe('候选扫描的失效 DOM 边界', () => {
         expect(getOpenShadowRoots(document)).toEqual([shadow]);
     });
 
-
+    it('普通 tooltip 类缺少 tooltip-inner 子元素时不按 tooltip 跳过，且自定义排除回调生效', () => {
+        const {document} = page('<div class="tooltip" id="plain-tip"><span>Not tooltip inner</span></div><p id="excluded">Skip me</p>');
+        const plainTip = document.getElementById('plain-tip')!;
+        expect(isTranslationTooltip(plainTip)).toBe(false);
+        const excluded = document.getElementById('excluded')!;
+        expect(evaluateElementHardGuard(excluded, {isExcludedElement: (el) => el === excluded})).toEqual({
+            prune: true,
+            reason: 'excluded-tag',
+        });
+    });
 });

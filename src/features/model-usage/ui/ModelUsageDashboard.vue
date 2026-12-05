@@ -537,6 +537,9 @@ const numberFormatter = computed(() => new Intl.NumberFormat(language.value, {ma
 const requestDateFormatter = computed(() => new Intl.DateTimeFormat(language.value, {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 }))
+const shortDateFormatter = computed(() => new Intl.DateTimeFormat(language.value, {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+}))
 const rangeOptions: Array<{value: Range; label: string}> = [
   {value: 'today', label: '今日'},
   {value: '7d', label: '7 天'},
@@ -746,9 +749,7 @@ function averageTokenTitle(value: number | null): string {
 }
 
 function formatDate(timestamp: number): string {
-  return new Intl.DateTimeFormat(language.value, {
-    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(timestamp)
+  return shortDateFormatter.value.format(timestamp)
 }
 
 function formatRequestTime(timestamp: number): string {

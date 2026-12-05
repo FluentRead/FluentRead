@@ -137,10 +137,22 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     let generation = 0;
     let disposed = false;
     let signature = '';
+    let cachedHref = '';
+    let cachedUrl: URL | null = null;
+    const readCurrentUrl = (): URL => {
+        const href = window.location.href;
+        if (!cachedUrl || cachedHref !== href) {
+            cachedHref = href;
+            cachedUrl = new URL(href);
+        }
+        return cachedUrl;
+    };
     const routeHref = () => {
-        const url = new URL(window.location.href);
-        if (course) url.hash = '';
-        return url.href;
+        const url = readCurrentUrl();
+        if (!course || !url.hash) return url.href;
+        const withoutHash = new URL(url.href);
+        withoutHash.hash = '';
+        return withoutHash.href;
     };
     let route = routeHref();
     let video: HTMLVideoElement | null = null;
@@ -173,6 +185,20 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     let pollPaused = false;
     let boundVideo: HTMLVideoElement | null = null;
     const boundTracks = new Set<TextTrack>();
+    let appliedAppearanceHost: HTMLElement | null = null;
+    let appliedAppearanceKey = '';
+    let cachedAppearanceKey = '';
+    let cachedAppearanceVars: Record<string, string> | null = null;
+    const readAppearanceVars = () => {
+        const s = config.videoSubtitleAppearance;
+        const key = `${s.skin}|${s.textColor}|${s.translationColor}|${s.position}|${s.bilingualOrder}|${s.bottomOffset}|${s.autoBottom}|${s.backgroundVisible}|${s.backgroundOpacity}|${s.outlineStyle}|${s.outlineColor}|${s.outlineWidth}|${s.lineSpacing}|${s.maxWidth}|${s.fontScale}|${s.karaoke}|${s.readingAnnotation}`;
+        if (!cachedAppearanceVars || cachedAppearanceKey !== key) {
+            cachedAppearanceKey = key;
+            cachedAppearanceVars = getVideoSubtitleAppearanceCssVars(s);
+        }
+        return {key, vars: cachedAppearanceVars};
+    };
+    let lastHostGeometryKey = '';
     let scrollFrame: number | undefined;
     const readSafeViewport = (): VisualViewportRect => {
         if (!safeViewport) safeViewport = getSafeVisualViewportRect(window);
@@ -850,7 +876,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         }
         bindVideoEvents(video);
         const enabled = captionsEnabled();
-        const baseRequest = course && video ? getCourseCaptionRequest(course, new URL(window.location.href), video, config.from, config.to) : null;
+        const baseRequest = course && video ? getCourseCaptionRequest(course, readCurrentUrl(), video, config.from, config.to) : null;
         const identity = baseRequest?.key || '';
         if (identity !== courseIdentity) {
             courseIdentity = identity;
@@ -920,8 +946,12 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         const hideInlineTools = Boolean(course || controlsHost);
         if (mode.hidden !== hideInlineTools) mode.hidden = hideInlineTools;
         if (toolsBar && toolsBar.hidden !== hideInlineTools) toolsBar.hidden = hideInlineTools;
-        const appearance = getVideoSubtitleAppearanceCssVars(config.videoSubtitleAppearance);
-        for (const [key, value] of Object.entries(appearance)) setStyleIfChanged(host.style, key, value);
+        const {key: appearanceKey, vars: appearance} = readAppearanceVars();
+        if (appliedAppearanceHost !== host || appliedAppearanceKey !== appearanceKey) {
+            for (const [key, value] of Object.entries(appearance)) setStyleIfChanged(host.style, key, value);
+            appliedAppearanceHost = host;
+            appliedAppearanceKey = appearanceKey;
+        }
         const viewport = readSafeViewport();
         const bounds = selection?.bounds;
         const areaLeft = bounds ? bounds.left : viewport.left;
@@ -931,23 +961,28 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         const width = areaWidth * config.videoSubtitleAppearance.maxWidth / 100;
         const left = areaLeft + (areaWidth - width) / 2;
         const top = areaTop, height = areaHeight;
-        setStyleIfChanged(host.style, 'left', `${left}px`, 'important'); setStyleIfChanged(host.style, 'width', `${width}px`, 'important');
         const position = config.videoSubtitleAppearance.position;
-        setStyleIfChanged(host.style, 'top', `${top + height * (position === 'top' ? .08 : position === 'center' ? .5 : 1 - Math.max(.08, config.videoSubtitleAppearance.bottomOffset / 100))}px`, 'important');
-        setStyleIfChanged(host.style, 'transform', position === 'top' ? 'none' : position === 'center' ? 'translateY(-50%)' : 'translateY(-100%)', 'important');
+        const maximumHeight = Math.max(24, height * (position === 'center' ? .9 : .84));
+        const panel = sourceLine.parentElement!;
+        const hostGeometryKey = `${left}|${top}|${width}|${height}|${position}|${config.videoSubtitleAppearance.bottomOffset}`;
+        if (lastHostGeometryKey !== hostGeometryKey) {
+            lastHostGeometryKey = hostGeometryKey;
+            setStyleIfChanged(host.style, 'left', `${left}px`, 'important');
+            setStyleIfChanged(host.style, 'width', `${width}px`, 'important');
+            setStyleIfChanged(host.style, 'top', `${top + height * (position === 'top' ? .08 : position === 'center' ? .5 : 1 - Math.max(.08, config.videoSubtitleAppearance.bottomOffset / 100))}px`, 'important');
+            setStyleIfChanged(host.style, 'transform', position === 'top' ? 'none' : position === 'center' ? 'translateY(-50%)' : 'translateY(-100%)', 'important');
+            setStyleIfChanged(panel.style, 'max-height', `${maximumHeight}px`);
+        }
         if (host.hidden) host.hidden = false;
         if (mode.value !== config.videoSubtitleDisplayMode) mode.value = config.videoSubtitleDisplayMode;
         const sourceHidden = config.videoSubtitleDisplayMode === 'translation-only';
         if (sourceLine.hidden !== sourceHidden) sourceLine.hidden = sourceHidden;
-        const panel = sourceLine.parentElement!;
         // 只移动现有译文节点；翻译、读音请求和工具焦点不随顺序切换重建。
         if (config.videoSubtitleAppearance.bilingualOrder === 'translation-first') {
             if (translatedLine.nextElementSibling !== sourceLine) panel.insertBefore(translatedLine, sourceLine);
         } else if (readingLine && readingLine.nextElementSibling !== translatedLine) {
             panel.insertBefore(translatedLine, readingLine.nextElementSibling);
         }
-        const maximumHeight = Math.max(24, height * (position === 'center' ? .9 : .84));
-        setStyleIfChanged(panel.style, 'max-height', `${maximumHeight}px`);
         layoutInputs = {width, height, maximumHeight, fontSize: 20 * config.videoSubtitleAppearance.fontScale / 100,
             fontFamily: appearance['--fluent-read-video-subtitle-font-family'], lineSpacing: appearance['--fluent-read-video-subtitle-line-spacing']};
         if (sourceLine.textContent !== source) sourceLine.textContent = source;
@@ -1020,7 +1055,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         pollPaused = true;
         cache.retainPrefetches([]);
     };
-    const invalidateLayout = () => { fittedInputs = null; schedule(); };
+    const invalidateLayout = () => { fittedInputs = null; lastHostGeometryKey = ''; schedule(); };
     const onViewportChange = () => { safeViewport = null; invalidateLayout(); };
     const onScroll = () => {
         if (disposed || scrollFrame !== undefined) return;

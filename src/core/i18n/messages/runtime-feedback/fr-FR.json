@@ -304,7 +304,6 @@
   "图片 OCR 请求超时": "La demande d’OCR de l’image a expiré",
   "图片 OCR 语言包清除失败": "Impossible de supprimer les modules linguistiques OCR",
   "图片 OCR 语言包下载失败": "Échec du téléchargement des modules linguistiques OCR",
-  "图片 OCR 语言包配置无效，请重新下载语言包": "La configuration des modules linguistiques OCR n’est pas valide. Téléchargez-les à nouveau.",
   "OCR 语言包列表不能为空": "Sélectionnez au moins un module linguistique OCR",
   "OCR 语言包列表包含不支持的语言": "La liste des modules OCR contient une langue non prise en charge",
   "正在清除语言包，请稍后重试": "Les modules linguistiques sont en cours de suppression. Réessayez plus tard.",

@@ -76,6 +76,7 @@
 <script setup lang="ts">
 import {computed, defineComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, watch} from 'vue'
 import {localeContextKey, useLocale} from 'element-plus'
+import 'element-plus/es/components/color-picker/style/css'
 import {FOCUS_AFTER_TRAPPED} from 'element-plus/es/components/focus-trap/index'
 import English from 'element-plus/es/locale/lang/en'
 import type {Language, TranslatePair} from 'element-plus/es/locale'

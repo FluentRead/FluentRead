@@ -89,6 +89,7 @@ describe('网页翻译配置捕获与词库摘要复用', () => {
         expect(translateTextBatch).toHaveBeenCalledOnce();
         fixture.config.customBody.google = '{"fixture":"changed"}';
         const next = captureFullPageTranslationConfig();
+        expect(getTranslationInvocationIdentity(first)).toBe(getTranslationInvocationIdentity(first));
         expect(getTranslationInvocationIdentity(next)).not.toBe(getTranslationInvocationIdentity(first));
         await expect(translateTextSlots(['First paragraph', 'Second paragraph'], next, undefined, undefined, session)).resolves.toEqual(['译:First paragraph', '译:Second paragraph']);
         expect(translateTextBatch).toHaveBeenCalledTimes(2);

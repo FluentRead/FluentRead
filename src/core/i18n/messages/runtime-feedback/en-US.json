@@ -304,7 +304,6 @@
   "图片 OCR 请求超时": "The image OCR request timed out",
   "图片 OCR 语言包清除失败": "Could not remove the image OCR language packs",
   "图片 OCR 语言包下载失败": "The image OCR language packs failed to download",
-  "图片 OCR 语言包配置无效，请重新下载语言包": "The image OCR language pack configuration is invalid. Download the language packs again.",
   "OCR 语言包列表不能为空": "Select at least one OCR language pack",
   "OCR 语言包列表包含不支持的语言": "The OCR language pack list contains an unsupported language",
   "正在清除语言包，请稍后重试": "Language packs are being removed. Try again later.",

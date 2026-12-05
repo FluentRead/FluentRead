@@ -5,11 +5,14 @@
  * 模块边界：只访问固定供应商官方端点，不读取用户凭据、代理或存储；超时、并发、竞争和冷却由免费翻译编排层负责。
  */
 import {translateFreeTextChunks} from './freeTextChunks';
-import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {getTranslationGlossarySourceSlots} from '@/src/services/translation/requestSnapshot';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
-import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
-import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
+import {
+    assertFreeWebNotAborted as checkAbort,
+    classifyFreeHttpFailure,
+    fetchFreeJson,
+    translateFreeGlossarySlots,
+} from './freeWebCommon';
 
 export type OfficialFreeWebProvider = 'alibabaFree' | 'laraFree';
 const ALIBABA_BASE = 'https://translate.alibaba.com/api/translate';
@@ -39,16 +42,11 @@ export function resetAlibabaCsrfCache(): void {
     cachedAlibabaCsrf = null;
 }
 
-function checkAbort(signal?: AbortSignal): void {
-    if (signal?.aborted) throw abortErrorFromSignal(signal);
-}
-
 function failure(statusCode = 502): Error {
-    const freeFailure = statusCode === 429 ? 'rate-limit'
-        : statusCode === 402 || statusCode === 456 ? 'quota'
-            : statusCode === 401 || statusCode === 403 ? 'blocked'
-                : statusCode >= 400 && statusCode < 500 ? 'request' : 'unavailable';
-    return Object.assign(new Error(`官方网页翻译请求失败: ${statusCode}`), {statusCode, freeFailure});
+    return Object.assign(new Error(`官方网页翻译请求失败: ${statusCode}`), {
+        statusCode,
+        freeFailure: classifyFreeHttpFailure(statusCode),
+    });
 }
 
 function language(value: string, target: boolean): string {
@@ -68,16 +66,8 @@ function providerLanguage(provider: OfficialFreeWebProvider, code: string): stri
     return code;
 }
 
-async function json(url: string, init: RequestInit, signal?: AbortSignal): Promise<WebResponse | null> {
-    checkAbort(signal);
-    const response = await runtimeFetch(url, {...init, credentials: 'omit', signal});
-    try {
-        checkAbort(signal);
-        if (!response.ok) throw createHttpStatusError(response, '官方网页翻译请求失败');
-        const result = await readJsonResponse<WebResponse | null>(response, '官方网页翻译返回的不是有效 JSON');
-        checkAbort(signal);
-        return result;
-    } finally {cancelUnreadResponseBody(response);}
+function json(url: string, init: RequestInit, signal?: AbortSignal): Promise<WebResponse | null> {
+    return fetchFreeJson<WebResponse | null>(url, init, signal, '官方网页翻译请求失败', '官方网页翻译返回的不是有效 JSON');
 }
 
 async function fetchAlibabaCsrf(signal?: AbortSignal): Promise<AlibabaCsrfEntry> {
@@ -179,12 +169,12 @@ export async function translateOfficialFreeWebText(
     const to = providerLanguage(provider, language(target, true));
     if (from && from === to) return text;
     const slots = getTranslationGlossarySourceSlots(text);
-    if (!slots) return translatePlain(provider, text, from, to, signal, options);
-    const translated: string[] = [];
-    for (const slot of slots.texts) translated.push(await translatePlain(provider, slot, from, to, signal, options));
-    const result = rebuildTranslationSlots(slots.packet, translated);
-    if (result === null) throw failure();
-    return result;
+    return translateFreeGlossarySlots(
+        text,
+        slots,
+        plain => translatePlain(provider, plain, from, to, signal, options),
+        () => failure(),
+    );
 }
 
 /** 沿用免费池已冻结的语言和取消上下文，不读取独立服务配置。 */

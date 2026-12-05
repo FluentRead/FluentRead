@@ -6,14 +6,16 @@
  */
 import {detectChineseScript} from '@/src/core/language/detect';
 import {identifyTextLanguage} from '@/src/core/language/identify';
-import {segmentScriptWords} from '@/src/core/language/scripts';
-import {createLanguageDetectionCopy} from '@/src/core/language/technicalTokens';
-import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {getTranslationGlossarySourceSlots} from '@/src/services/translation/requestSnapshot';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
-import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
-import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
 import {translateFreeTextChunks} from './freeTextChunks';
+import {
+    assertFreeWebNotAborted as checkAbort,
+    classifyFreeHttpFailure,
+    fetchFreeJson,
+    hasNonLatinHanScript,
+    translateFreeGlossarySlots,
+} from './freeWebCommon';
 
 export type PublicFreeWebProvider =
     | 'so360Free'
@@ -42,13 +44,11 @@ interface PublicWebResponse {
     translation?: unknown;
 }
 
-function checkAbort(signal?: AbortSignal): void {
-    if (signal?.aborted) throw abortErrorFromSignal(signal);
-}
-
 function failure(statusCode: 400 | 403 | 502 = 502): Error {
-    const freeFailure = statusCode === 403 ? 'blocked' : statusCode === 400 ? 'request' : 'unavailable';
-    return Object.assign(new Error(`官方免费翻译请求失败: ${statusCode}`), {statusCode, freeFailure});
+    return Object.assign(new Error(`官方免费翻译请求失败: ${statusCode}`), {
+        statusCode,
+        freeFailure: classifyFreeHttpFailure(statusCode),
+    });
 }
 
 function normalizeLanguage(value: string, target: boolean): string {
@@ -60,16 +60,6 @@ function normalizeLanguage(value: string, target: boolean): string {
     return code;
 }
 
-/** 360 翻译匿名网页接口仅支持中英互译；夹带假名、谚文等其他文字体系时直接交回换线。 */
-function hasUnsupportedSo360Script(text: string): boolean {
-    const words = segmentScriptWords(createLanguageDetectionCopy(text).text);
-    return words.some(word =>
-        word.script !== 'Latin'
-        && word.script !== 'Han'
-        && !(word.script === 'Greek' && word.letters === 1),
-    );
-}
-
 function resolveSo360Language(code: string, text: string): 'en' | 'zh' {
     if (code === 'auto') {
         const script = detectChineseScript(text);
@@ -78,7 +68,7 @@ function resolveSo360Language(code: string, text: string): 'en' | 'zh' {
         const identification = identifyTextLanguage(text);
         if ((identification.status === 'identified'
             && identification.languages.some(lang => !['en', 'zh-Hans', 'zh-Hant'].includes(lang)))
-            || hasUnsupportedSo360Script(text)) {
+            || hasNonLatinHanScript(text)) {
             throw failure(400);
         }
         return 'en';
@@ -131,16 +121,8 @@ function providerLanguage(provider: PublicFreeWebProvider, code: string, target:
     return code.split('-')[0]!;
 }
 
-async function fetchJson(url: string, init: RequestInit, signal?: AbortSignal): Promise<PublicWebResponse | null> {
-    checkAbort(signal);
-    const response = await runtimeFetch(url, {...init, credentials: 'omit', signal});
-    try {
-        checkAbort(signal);
-        if (!response.ok) throw createHttpStatusError(response, '官方免费翻译请求失败');
-        const result = await readJsonResponse<PublicWebResponse | null>(response, '官方免费翻译返回的不是有效 JSON');
-        checkAbort(signal);
-        return result;
-    } finally {cancelUnreadResponseBody(response);}
+function fetchJson(url: string, init: RequestInit, signal?: AbortSignal): Promise<PublicWebResponse | null> {
+    return fetchFreeJson<PublicWebResponse | null>(url, init, signal, '官方免费翻译请求失败', '官方免费翻译返回的不是有效 JSON');
 }
 
 async function detectTranslateComLanguage(text: string, signal?: AbortSignal): Promise<string> {
@@ -245,12 +227,7 @@ export async function translatePublicFreeWebText(
         true,
         chunkOptions,
     );
-    if (!slots) return translatePlain(text);
-    const translated: string[] = [];
-    for (const slot of slots.texts) translated.push(await translatePlain(slot));
-    const result = rebuildTranslationSlots(slots.packet, translated);
-    if (result === null) throw failure();
-    return result;
+    return translateFreeGlossarySlots(text, slots, translatePlain, () => failure());
 }
 
 /** 沿用免费池已冻结的语言和取消上下文，不读取独立服务配置。 */

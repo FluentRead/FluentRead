@@ -25,23 +25,23 @@
             <p>{{ t('settings.history.recentHint') }}</p>
           </div>
         </header>
-        <div v-if="historyEntries.length" class="version-list">
+        <div v-if="historyRows.length" class="version-list">
           <button
-            v-for="entry in historyEntries"
+            v-for="{entry, title, change} in historyRows"
             :key="entry.version"
             type="button"
             class="version-entry"
             :class="{ current: entry.version === currentHistoryVersion }"
-            :aria-label="`${historyTitle(entry)}，v${entry.version}，${formatTime(entry.savedAt)}`"
+            :aria-label="`${title}，v${entry.version}，${formatTime(entry.savedAt)}`"
             @click="openHistoryPreview(entry)"
           >
             <span class="version-badge">v{{ entry.version }}</span>
             <span class="version-copy">
-              <strong>{{ historyTitle(entry) }}</strong>
-              <span v-if="soleChange(entry)" class="change-values">
-                <span class="change-before">{{ translateLegacy(soleChange(entry)!.before) }}</span>
+              <strong>{{ title }}</strong>
+              <span v-if="change" class="change-values">
+                <span class="change-before">{{ translateLegacy(change.before) }}</span>
                 <span class="change-arrow" aria-hidden="true">→</span>
-                <span class="change-after">{{ translateLegacy(soleChange(entry)!.after) }}</span>
+                <span class="change-after">{{ translateLegacy(change.after) }}</span>
               </span>
               <small v-else-if="!entry.diff">{{ t('settings.history.noPrevious') }}</small>
               <small v-else-if="entry.diff.changeCount > 1">{{ t('settings.history.changeCount', {count: entry.diff.changeCount}) }}</small>
@@ -165,8 +165,8 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onActivated, onDeactivated, onUnmounted, ref, shallowRef, watch} from 'vue';
-import CloudConfigBackup from './CloudConfigBackup.vue';
+import {computed, defineAsyncComponent, nextTick, onActivated, onDeactivated, onUnmounted, ref, shallowRef, watch} from 'vue';
+const CloudConfigBackup = defineAsyncComponent(() => import('./CloudConfigBackup.vue').then(module => module.default));
 import {ElMessage} from 'element-plus';
 import browser from 'webextension-polyfill';
 import {getMultilingualTargetLanguageLabel, options} from '@/src/core/config/catalog';
@@ -205,6 +205,11 @@ const sendRuntimeMessage = browser.runtime.sendMessage.bind(browser.runtime);
 const configHistory = ref<ConfigHistoryState>(getConfigHistorySnapshot());
 const configBackups = ref<ConfigAutoBackupState>(getConfigAutoBackupsSnapshot());
 const historyEntries = computed(() => buildConfigHistoryTimeline(configHistory.value.entries));
+const historyRows = computed(() => historyEntries.value.map(entry => ({
+  entry,
+  title: historyTitle(entry),
+  change: soleChange(entry),
+})));
 const backupEntries = computed(() => [...configBackups.value.entries].reverse());
 const currentHistoryVersion = computed(() => configHistory.value.entries[configHistory.value.cursor]?.version ?? null);
 
@@ -226,22 +231,25 @@ onUnmounted(() => {
   unsubscribeBackups();
 });
 
+const fullDateFormatter = computed(() => new Intl.DateTimeFormat(language.value, {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+}));
+const shortDateFormatter = computed(() => new Intl.DateTimeFormat(language.value, {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+}));
+
 function formatTime(savedAt: string): string {
   const date = new Date(savedAt);
   if (Number.isNaN(date.getTime())) return translateLegacy('时间未知');
-  return new Intl.DateTimeFormat(language.value, {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).format(date);
+  return fullDateFormatter.value.format(date);
 }
 
 /** 列表里只显示到分钟，完整时间保留在悬停提示和无障碍名称里。 */
 function formatShortTime(savedAt: string): string {
   const date = new Date(savedAt);
   if (Number.isNaN(date.getTime())) return translateLegacy('时间未知');
-  return new Intl.DateTimeFormat(language.value, {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(date);
+  return shortDateFormatter.value.format(date);
 }
 
 function snapshotSummary(value: ConfigHistoryEntry['config'] | ConfigAutoBackupEntry['config']): string {

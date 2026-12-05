@@ -181,9 +181,14 @@ export function extendSubframePageContextBuildConfig(
     viteConfig.plugins = [...(viteConfig.plugins ?? []), subframePageContextBuildPlugin()];
 }
 
+const CONTENT_SITE_RULES_SCRIPT_NAMES = new Set([
+    ...SUBFRAME_CONTENT_SCRIPT_NAMES,
+    ...SHARED_CONTENT_SCRIPT_NAMES,
+]);
+
 /**
- * 受限子 frame（youtubeEmbed、supportedFrame、neteaseMailFrame）只消费后台已规范化的域名名单，
- * 不必各自内联 261 KB 的 tldts Public Suffix 数据表；顶层网页、后台与设置页仍保留完整 tldts 实现。
+ * 内容脚本（顶层网页与受限子 frame）只消费后台已规范化的域名名单，写入站点规则也会经由后台权威使用完整 tldts 归一化，
+ * 不必在每张网页中加载 125 KB+ 的 tldts Public Suffix 数据表；后台与扩展 UI 页面继续保留完整 tldts 实现。
  */
 export function subframeSiteRulesBuildPlugin(projectRoot = PROJECT_ROOT) {
     const domainModule = /[\\/]src[\\/]core[\\/]site-rules[\\/]domain(?:\.ts)?$/u;
@@ -208,7 +213,7 @@ export function extendSubframeSiteRulesBuildConfig(
     viteConfig: {plugins?: unknown[]},
 ): void {
     if (entrypoints.length === 0 || !entrypoints.every((entrypoint) =>
-        entrypoint.type === 'content-script' && typeof entrypoint.name === 'string' && SUBFRAME_CONTENT_SCRIPT_NAMES.has(entrypoint.name))) return;
+        entrypoint.type === 'content-script' && typeof entrypoint.name === 'string' && CONTENT_SITE_RULES_SCRIPT_NAMES.has(entrypoint.name))) return;
     viteConfig.plugins = [...(viteConfig.plugins ?? []), subframeSiteRulesBuildPlugin()];
 }
 
@@ -331,6 +336,30 @@ export function pruneEntrypointVitePlugins(
     });
 }
 
+/**
+ * 阻止 Rolldown/OXC 压缩器把 tldts 的 68 KB Public Suffix 字符串常量内联到 3 处调用点，
+ * 避免 background.js 与两份 domain-parser chunk 各自重复携带 ~136 KB 冗余字面量。
+ */
+export function tldtsLabelTextNoInlineBuildPlugin() {
+    const tldtsTrieModule = /[\\/]node_modules[\\/]tldts[\\/]dist[\\/]es6[\\/]src[\\/]data[\\/]trie\.js$/u;
+    const labelDeclPattern = /\bexport const labelText = ("[^"]+");/u;
+    return {
+        name: 'fluentread-tldts-no-inline',
+        transform: {
+            filter: {id: tldtsTrieModule},
+            handler(code: string, id: string) {
+                if (!tldtsTrieModule.test(id)) return null;
+                if (!labelDeclPattern.test(code)) return null;
+                const transformed = code.replace(
+                    labelDeclPattern,
+                    'export let labelText = $1;\nif (typeof labelText !== "string") labelText = "";',
+                );
+                return {code: transformed, map: null};
+            },
+        },
+    };
+}
+
 /** 为 legacy Rollup/unplugin transform 挂接 Rolldown 原生过滤器，在 Rust 侧跳过无关模块以减少跨边界调用。 */
 export function attachRolldownTransformFilters(viteConfig: {plugins?: unknown[]}): void {
     if (!Array.isArray(viteConfig.plugins) || viteConfig.plugins.length === 0) return;
@@ -350,6 +379,10 @@ export function attachRolldownTransformFilters(viteConfig: {plugins?: unknown[]}
         return entry;
     };
     viteConfig.plugins = viteConfig.plugins.map(apply);
+    const hasTldtsNoInline = viteConfig.plugins.some(
+        (entry) => Boolean(entry && typeof entry === 'object' && !Array.isArray(entry) && (entry as {name?: unknown}).name === 'fluentread-tldts-no-inline'),
+    );
+    if (!hasTldtsNoInline) viteConfig.plugins.push(tldtsLabelTextNoInlineBuildPlugin());
 }
 
 /** 这些入口都由 new Worker(..., {type: 'module'}) 启动，可共享一次 ESM 构建及依赖 chunk。 */
@@ -402,6 +435,7 @@ export interface SharedContentScriptEntry {
 interface SharedContentBundleChunk {
     readonly type: 'chunk';
     readonly fileName: string;
+    code?: string;
     readonly imports?: readonly string[];
     readonly dynamicImports?: readonly string[];
     readonly viteMetadata?: {readonly importedCss?: ReadonlySet<string>};
@@ -427,7 +461,7 @@ function buildClassicContentScriptLoader(name: string, esmEntryPath: string, isP
     if (SHADOW_UI_CONTENT_SCRIPT_NAMES.has(name)) {
         const cssLiteral = JSON.stringify(`/content-scripts/${name}.css`);
         const warnFn = isProduction ? '()=>{}' : 'console.warn.bind(console)';
-        const loadCssFn = `async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);return await res.text();}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a&&typeof r?.sendMessage==="function"){try{const bg=await r.sendMessage({type:"loadContentUiCss",path:${cssLiteral}});if(bg?.success&&typeof bg.css==="string"&&bg.css)return bg.css;}catch{}}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}}`;
+        const loadCssFn = `(()=>{let p;return()=>p||(p=(async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);return await res.text();}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a&&typeof r?.sendMessage==="function"){try{const bg=await r.sendMessage({type:"loadContentUiCss",path:${cssLiteral}});if(bg?.success&&typeof bg.css==="string"&&bg.css)return bg.css;}catch{}}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}})().finally(()=>{p=undefined;}));})()`;
         return `(()=>{${guardRuntime}const w=${warnFn};(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={})[${JSON.stringify(name)}]={reset:"/* WXT Shadow Root Reset */ :host{all:initial !important;}",loadCss:${loadCssFn}};${loadEsm}})();\n`;
     }
     return `(()=>{${guardRuntime}${loadEsm}})();\n`;
@@ -486,9 +520,30 @@ export function sharedContentScriptBuildPlugin(
     const ctxStopOldPattern = /stopOldScripts\(\)\s*\{\s*document\.dispatchEvent\(new CustomEvent\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE,([\s\S]*?)type:\s*ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE,/u;
     const ctxListenNewerPattern = /listenForNewerScripts\(\)\s*\{\s*const cb = \(event\) => \{([\s\S]*?)document\.addEventListener\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE, cb\);\s*this\.onInvalidated\(\(\) => document\.removeEventListener\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE, cb\)\);\s*\}/u;
     const locationWatcherEvent = 'new WxtLocationChangeEvent(newUrl, lastUrl)';
+    const preloadHelperId = '\0vite/preload-helper.js';
+    const unprefixedPreloadHelperId = 'vite/preload-helper.js';
+    const contentSafePreloadHelperCode = 'export const __vitePreload = (baseModule) => baseModule();\n';
 
     return {
         name: 'fluentread-shared-content-scripts',
+        resolveId: {
+            order: 'pre' as const,
+            handler(source: string) {
+                if (source === preloadHelperId || source === unprefixedPreloadHelperId) {
+                    return preloadHelperId;
+                }
+                return null;
+            },
+        },
+        load: {
+            order: 'pre' as const,
+            handler(id: string) {
+                if (id === preloadHelperId || id === unprefixedPreloadHelperId) {
+                    return contentSafePreloadHelperCode;
+                }
+                return null;
+            },
+        },
         transform: {
             order: 'pre' as const,
             handler(code: string, id: string) {
@@ -622,6 +677,20 @@ export function sharedContentScriptBuildPlugin(
                 for (const cssFile of intermediateCss.keys()) {
                     delete bundle[cssFile];
                 }
+                // 动态导入的 SFC CSS 已合并进 content-scripts/<name>.css，清除残留的 __vite__mapDeps CSS 路径引用。
+                if (intermediateCss.size > 0) {
+                    for (const chunk of chunks.values()) {
+                        if (typeof chunk.code !== 'string' || !chunk.code.includes('assets/cs-')) continue;
+                        let nextCode = chunk.code;
+                        for (const cssFile of intermediateCss.keys()) {
+                            nextCode = nextCode
+                                .replaceAll(`"${cssFile}"`, '""')
+                                .replaceAll(`'${cssFile}'`, "''")
+                                .replaceAll(`\`${cssFile}\``, '``');
+                        }
+                        chunk.code = nextCode;
+                    }
+                }
             },
         },
     };
@@ -647,7 +716,6 @@ export function configureSharedContentScriptBuild(
                 target.codeSplitting = {
                     groups: [
                         {name: 'vue-runtime', test: /[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]/u},
-                        {name: 'domain-parser', test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
                     ],
                 };
             }
@@ -671,7 +739,7 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string}[
         target.codeSplitting = {groups: [
             {name: 'vue-runtime', test: /[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]/u},
             {name: 'domain-parser', test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
-            {name: 'zh-cn-catalog', test: /[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]/u},
+            {name: 'zh-cn-catalog', test: /[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!pdfWorkspace(?:\.[jt]s)?$)/u},
         ]};
     }
 }

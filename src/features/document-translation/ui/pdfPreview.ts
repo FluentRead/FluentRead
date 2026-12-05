@@ -321,13 +321,11 @@ export function sampledForegroundRgb(
             if (snapshot && (localX < 0 || localY < 0 || localX >= snapshot.width || localY >= snapshot.height)) continue;
             const offset = snapshot ? (localY * snapshot.width + localX) * 4 : (pointY * safeWidth + pointX) * 4;
             if (pixels[offset + 3] === 0) continue;
-            const color: [number, number, number] = [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
-            const distance = Math.hypot(
-                color[0] - background[0],
-                color[1] - background[1],
-                color[2] - background[2],
-            );
-            if (distance >= 48) candidates.push({color, distance});
+            const dr = pixels[offset] - background[0];
+            const dg = pixels[offset + 1] - background[1];
+            const db = pixels[offset + 2] - background[2];
+            const distanceSq = dr * dr + dg * dg + db * db;
+            if (distanceSq >= 2304) candidates.push({color: [pixels[offset], pixels[offset + 1], pixels[offset + 2]], distance: distanceSq});
         }
     }
     if (candidates.length === 0) return [17, 24, 39];
@@ -1057,6 +1055,7 @@ export const renderPdfReadingPages: PdfReadingRenderer = async function* (input)
     const budget = resolvePdfExportRasterBudget(preset);
     let canvas: HTMLCanvasElement | undefined;
     let source: HTMLCanvasElement | undefined;
+    let sourceLease: ReturnType<typeof acquirePdfDocument> | undefined;
     try {
         for (const page of pages) {
             input.signal?.throwIfAborted();
@@ -1064,6 +1063,7 @@ export const renderPdfReadingPages: PdfReadingRenderer = async function* (input)
             const regionCrops: PdfReadingRegionCrop[] = [];
             if (regions.length) {
                 if (typeof globalThis.document === 'undefined') throw new Error('当前环境无法保留 PDF 公式图表，请在浏览器扩展中下载');
+                sourceLease ??= acquirePdfDocument(input.sourceBytes);
                 source ??= await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal);
                 canvas ??= document.createElement('canvas');
                 for (const item of regions) {
@@ -1093,5 +1093,6 @@ export const renderPdfReadingPages: PdfReadingRenderer = async function* (input)
     } finally {
         if (canvas) canvas.width = canvas.height = 0;
         if (source) source.width = source.height = 0;
+        sourceLease?.release();
     }
 };

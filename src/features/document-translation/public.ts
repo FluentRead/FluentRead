@@ -95,3 +95,8 @@ export {
     type PdfFigureImageWorkflowPorts,
     type PdfFigureProgress,
 } from './services/pdfFigureImageTranslate';
+export {buildPdfPaperDocumentInput, extractPdfPageInternalLinks, normalizePdfAnnotationRect} from './services/pdfLinkAnnotations';
+export {createPaperSymbolHighlightController, PAPER_SYMBOL_HIGHLIGHT_NAME} from './ui/paperSymbolHighlight';
+export {computePaperPopoverPosition} from './ui/paperPopoverPosition';
+export {createPdfPaperWorkbench} from './ui/pdfPaperWorkbench';
+export {extractArxivHtmlPaperIndex, extractLatexFromMathElement, mountArxivHtmlPaperOverlay} from './content/arxivHtmlPaperOverlay';

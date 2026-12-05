@@ -6,6 +6,7 @@
  */
 import {isSameArxivPaper, readArxivPaperUrl} from '@/src/features/document-translation/core/arxivPaperUrl';
 import {getPaperPdfSite, resolvePaperPdfUrl} from '@/src/features/document-translation/core/paperPdfSites';
+import type {UiLanguage} from '@/src/core/i18n';
 import brandIcon from '../../../public/icon/32.png?inline';
 import {isPmcPaperReadingPage, mountPmcPaperReading} from './pmcPaperReading';
 
@@ -35,6 +36,7 @@ function readPaperLink(anchor: HTMLAnchorElement, source: ArxivPaper, kind: 'htm
 interface PaperReadingPorts {
     bilingualLabel: string;
     pdfLabel: string;
+    uiLanguage?: UiLanguage;
     openPdf(url: string): Promise<boolean>;
     onPdfOpenFailed(): void;
     startBilingual(): void;
@@ -129,6 +131,12 @@ export function mountPaperReading(document: Document, href: string, signal: Abor
     if (signal.aborted) return;
     if (isPmcPaperReadingPage(href)) {
         mountPmcPaperReading(document, href, signal, ports);
+        return;
+    }
+    const arxiv = readArxivPaperUrl(href);
+    if (arxiv?.kind === 'html' && document.querySelector('article.ltx_document')) {
+        void import('@/src/features/document-translation/content/arxivHtmlPaperOverlay')
+            .then(mod => mod.mountArxivHtmlPaperOverlay(document, href, signal, {language: ports.uiLanguage}));
         return;
     }
     const site = getPaperPdfSite(href);

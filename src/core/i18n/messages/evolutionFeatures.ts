@@ -6,20 +6,22 @@
  */
 import type {UiLanguage} from '../types';
 import {siteDiagnosticChineseMessages, siteDiagnosticMessages} from './siteDiagnostic';
+import {paperIndexChineseMessages, paperIndexMessages} from './paperIndex';
 
 export const evolutionFeaturesChineseMessages = {
     ...siteDiagnosticChineseMessages,
+    ...paperIndexChineseMessages,
 } as const;
 
 export type EvolutionFeaturesMessageKey = keyof typeof evolutionFeaturesChineseMessages;
 
 export const evolutionFeaturesMessages: Readonly<Record<UiLanguage, Readonly<Record<EvolutionFeaturesMessageKey, string>>>> = {
     'zh-CN': evolutionFeaturesChineseMessages,
-    'zh-TW': {...siteDiagnosticMessages['zh-TW']},
-    'en-US': {...siteDiagnosticMessages['en-US']},
-    'ja-JP': {...siteDiagnosticMessages['ja-JP']},
-    'ko-KR': {...siteDiagnosticMessages['ko-KR']},
-    'fr-FR': {...siteDiagnosticMessages['fr-FR']},
-    'ru-RU': {...siteDiagnosticMessages['ru-RU']},
-    'es-ES': {...siteDiagnosticMessages['es-ES']},
+    'zh-TW': {...siteDiagnosticMessages['zh-TW'], ...paperIndexMessages['zh-TW']},
+    'en-US': {...siteDiagnosticMessages['en-US'], ...paperIndexMessages['en-US']},
+    'ja-JP': {...siteDiagnosticMessages['ja-JP'], ...paperIndexMessages['ja-JP']},
+    'ko-KR': {...siteDiagnosticMessages['ko-KR'], ...paperIndexMessages['ko-KR']},
+    'fr-FR': {...siteDiagnosticMessages['fr-FR'], ...paperIndexMessages['fr-FR']},
+    'ru-RU': {...siteDiagnosticMessages['ru-RU'], ...paperIndexMessages['ru-RU']},
+    'es-ES': {...siteDiagnosticMessages['es-ES'], ...paperIndexMessages['es-ES']},
 };

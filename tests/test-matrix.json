@@ -686,7 +686,10 @@
       "tests/siteAdaptationDomSnapshot.test.ts",
       "tests/siteAdaptationHostIndex.test.ts",
       "tests/siteAdaptationManifestAndRollback.test.ts",
-      "tests/siteDiagnosticSnapshotModal.test.ts"
+      "tests/siteDiagnosticSnapshotModal.test.ts",
+      "tests/arxivHtmlPaperOverlay.test.ts",
+      "tests/paperIndexCore.test.ts",
+      "tests/paperPdfWorkbench.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

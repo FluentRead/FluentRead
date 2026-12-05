@@ -93,6 +93,48 @@
       ],
       "scenario": "实际术语编辑、保存与来源选择"
     },
+    "src/features/glossary/ui/GlossaryEntryWorkspace.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/glossarySettingsComponent.test.ts"
+      ],
+      "scenario": "实际术语库词条工作区：作用域标签交互、搜索过滤、词条增删改查与区分大小写选项"
+    },
+    "src/features/glossary/ui/GlossaryHelpTip.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/glossarySettingsComponent.test.ts"
+      ],
+      "scenario": "实际术语库轻量帮助提示图标与无障碍提示交互"
+    },
+    "src/features/glossary/ui/GlossaryImportDialog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/glossarySettingsComponent.test.ts"
+      ],
+      "scenario": "实际术语导入对话框：文件与粘贴切换、格式解析预览、错误提示及确认导入"
+    },
+    "src/features/glossary/ui/GlossaryLibraryRail.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/glossarySettingsComponent.test.ts"
+      ],
+      "scenario": "实际术语库切换胶囊条、状态指示、词条计数与优先级排序对话框"
+    },
+    "src/features/glossary/ui/GlossaryLibrarySettingsDialog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/glossarySettingsComponent.test.ts"
+      ],
+      "scenario": "实际术语库设置对话框：名称、语言与域名范围保存、CSV/TSV/JSON 导出及危险删除区"
+    },
+    "src/features/glossary/ui/GlossaryPreviewDialog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/glossarySettingsComponent.test.ts"
+      ],
+      "scenario": "实际术语匹配预览对话框：上下文切换、命中高亮、冲突与作用域诊断"
+    },
     "src/features/image-translation/ui/ImageOcrSettings.vue": {
       "kind": "behavior",
       "tests": [
@@ -383,6 +425,34 @@
         "tests/remoteSiteSettingsLifecycle.test.ts"
       ],
       "scenario": "实际SFC高级规则表单、JSON导入导出、保存失败重试、旧草稿冲突和目录导航"
+    },
+    "src/features/settings/ui/site-rules/SiteRuleCatalog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/remoteSiteSettingsLifecycle.test.ts"
+      ],
+      "scenario": "实际网站适配规则目录：我的规则与内置规则切换、跨源即时搜索、分页与启用切换"
+    },
+    "src/features/settings/ui/site-rules/SiteRuleDetail.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/remoteSiteSettingsLifecycle.test.ts"
+      ],
+      "scenario": "实际网站适配规则侧栏详情检查器：模式徽章提示、域名摘要与内置规则覆写入口"
+    },
+    "src/features/settings/ui/site-rules/SiteRuleEditorForm.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/remoteSiteSettingsLifecycle.test.ts"
+      ],
+      "scenario": "实际网站适配规则可视化表单：匹配域名路径、内容区与排除选择器校验及保存取消"
+    },
+    "src/features/settings/ui/site-rules/SiteRuleBackupDialog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/remoteSiteSettingsLifecycle.test.ts"
+      ],
+      "scenario": "实际网站适配规则 JSON 导入导出、官方规则刷新与配置备份对话框"
     },
     "src/features/settings/ui/SiteRulePreview.vue": {
       "kind": "behavior",

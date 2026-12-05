@@ -9,6 +9,7 @@ import {parseHTML} from 'linkedom'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {Config, normalizeConfig} from '@/src/core/config/model'
 import {zhCNMessages} from '@/src/core/i18n/messages/zh-CN'
+import {getThunderbirdPopupMessages, thunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup'
 import {enUSMessages} from '@/src/core/i18n/messages/en-US'
 import {extractConfigCredentials, sanitizeConfigCredentials} from '@/src/core/config/credentials'
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage'
@@ -1347,5 +1348,71 @@ describe('Popup 快捷键提示与能力边界',()=>{
     fixture.capabilities.browser='firefox'
     await drain()
     expect(document.querySelector('.donation-button')).not.toBeNull()
+  })
+  it('Thunderbird 弹窗在翻译元信息栏展示自动翻译邮件胶囊并持久化、隐藏站点规则、省略快捷键后缀并保留显示模式切换',async()=>{
+    localized=true;englishLoaded=true
+    vi.stubGlobal('navigator',{platform:'MacIntel',languages:['zh-CN'],onLine:true})
+    fixture.capabilities.browser='thunderbird'
+    config.floatingBallHotkey='Alt+T';config.autoTranslate=false;config.display=1
+    getTab.mockResolvedValue([{id:7,windowId:3,url:'about:3pane'}])
+    send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{status:'success',isTranslated:false,documentToken:'tb-mail-auto'}:{status:'success',isTranslated:message.action==='fullPage',documentToken:'tb-mail-auto'})
+    await mount()
+    const {messages,records}=await attachPersistence()
+
+    const meta=document.querySelector('.translation-meta')!
+    const autoButton=()=>button('thunderbird-auto-translate')
+    const displayToggle=()=>button('popup-display-mode')
+    const translateButton=()=>button('page-translation')
+
+    // 隐藏网站规则与局部翻译，左侧展示自动翻译邮件胶囊，右侧保留双语/仅译文按钮。
+    expect(document.querySelector('[data-popup-module="siteRule"]')).toBeNull()
+    expect(document.querySelector('[data-testid="section-translation"]')).toBeNull()
+    expect(meta.contains(autoButton())).toBe(true)
+    expect(meta.contains(displayToggle())).toBe(true)
+    expect(autoButton().classList.contains('site-rule-button')).toBe(true)
+    expect(autoButton().getAttribute('aria-pressed')).toBe('false')
+    expect(autoButton().classList.contains('enabled')).toBe(false)
+    expect(autoButton().textContent?.trim()).toBe(thunderbirdPopupMessages['zh-CN']['popup.quickSettings.autoTranslateEmails'])
+    expect(getThunderbirdPopupMessages('unknown-locale')).toBe(thunderbirdPopupMessages['zh-CN'])
+
+    // 主按钮文案与 title 均省略（⌥+T）快捷键后缀（翻译/还原两态均省略）。
+    expect(translateButton().querySelector('.translate-label')?.textContent).toBe(zhCNMessages['popup.compact.translate'])
+    expect(translateButton().getAttribute('title')).toBe(zhCNMessages['popup.translateCurrentPage'])
+    runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'translated',documentToken:'tb-mail-auto'},{id:'fixture-extension',url:'imap://user@mail.example/fetch>UID>2',tab:{id:7,url:'about:3pane'},frameId:0})
+    await drain()
+    expect(translateButton().querySelector('.translate-label')?.textContent).toBe(zhCNMessages['popup.compact.restore'])
+    expect(translateButton().getAttribute('title')).toBe(zhCNMessages['popup.restoreCurrentPage'])
+
+    // 点击自动翻译邮件胶囊可切换 config.autoTranslate 并通过共享持久化队列保存。
+    const staleEnableToggle=eventOf(autoButton())
+    eventOf(autoButton())();await drain();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
+    expect(state.config.autoTranslate).toBe(true)
+    expect(autoButton().getAttribute('aria-pressed')).toBe('true')
+    expect(autoButton().classList.contains('enabled')).toBe(true)
+    expect(records.get('local:config')).toMatchObject({autoTranslate:true})
+    expect(messages.at(-1)!.config).toEqual({autoTranslate:true})
+
+    // 切换英文界面时胶囊文案随之更新，再次点击关闭自动翻译邮件并保存。
+    locale.value='en-US';await drain()
+    expect(autoButton().textContent?.trim()).toBe(thunderbirdPopupMessages['en-US']['popup.quickSettings.autoTranslateEmails'])
+    eventOf(autoButton())();await drain();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
+    expect(state.config.autoTranslate).toBe(false)
+    expect(autoButton().getAttribute('aria-pressed')).toBe('false')
+    expect(records.get('local:config')).toMatchObject({autoTranslate:false})
+
+    // 过期回调不能改写已变更的状态。
+    const savedCount=messages.length
+    staleEnableToggle();await drain()
+    expect(state.config.autoTranslate).toBe(false)
+    expect(messages).toHaveLength(savedCount)
+
+    // 双语/仅译文按钮仍可正常切换。
+    eventOf(displayToggle())();await drain();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
+    expect(state.config.display).toBe(0)
+  })
+  it('普通浏览器弹窗不展示 Thunderbird 自动翻译邮件胶囊',async()=>{
+    await mount()
+    expect(document.querySelector('[data-testid="thunderbird-auto-translate"]')).toBeNull()
+    expect(document.querySelector('[data-popup-module="siteRule"]')).not.toBeNull()
   })
 })

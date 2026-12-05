@@ -85,16 +85,16 @@
 
   <!-- 网站规则 -->
   <section v-if="hasVisitedSection('settings-sites')" v-show="props.activeSection === 'settings-sites'" id="settings-sites" class="settings-section site-settings-section">
-    <SettingsPanel name="rules">
+    <SettingsPanel name="rules" :active="props.activePanel">
       <SitePreferencesSettings :settings="config" :save-preferences="persistConfigPatch" />
     </SettingsPanel>
-    <SettingsPanel name="adaptation">
-      <ServiceRepairReturn :active="viewActive && props.activeSection === 'settings-sites'" :context="siteRepairContext" context-key="settings-sites:adaptation" />
-      <SiteAdaptationSettings :model-value="config.siteAdaptation" :save-settings="saveSiteAdaptationSettings" :inspect-rule-id="siteRuleInspectId" :active="viewActive && props.activeSection === 'settings-sites'"
+    <SettingsPanel name="adaptation" :active="props.activePanel">
+      <ServiceRepairReturn :active="viewActive && props.activeSection === 'settings-sites' && (!props.activePanel || props.activePanel === 'adaptation')" :context="siteRepairContext" context-key="settings-sites:adaptation" />
+      <SiteAdaptationSettings :model-value="config.siteAdaptation" :save-settings="saveSiteAdaptationSettings" :inspect-rule-id="siteRuleInspectId" :active="viewActive && props.activeSection === 'settings-sites' && (!props.activePanel || props.activePanel === 'adaptation')"
         :official-release="officialSiteRuleRelease" :official-updates-enabled="officialSiteRuleUpdatesEnabled" :checking-official-rules="checkingOfficialSiteRules"
         @refresh-official="updateOfficialSiteRules(true)" />
     </SettingsPanel>
-    <SettingsPanel name="preview">
+    <SettingsPanel name="preview" :active="props.activePanel">
       <SiteRulePreview :settings="config" :adaptation="config.siteAdaptation" :scope="config.translationScope"
         :official-pack="officialSiteRuleRelease?.pack" @inspect-rule="inspectSiteRule" />
     </SettingsPanel>

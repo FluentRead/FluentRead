@@ -2,7 +2,7 @@
  * @file src/core/site-rules/domain.ts
  *
  * 文件职责：实现站点规则所需的域名规范化、eTLD+1 匹配和自动翻译决策，统一处理 URL、主机名与配置列表。
- * 主要内容：基于 tldts 解析基础域，清洗网站名单并计算自动翻译及网站仅译文偏好；页面私有 matcher 按名单内容变化重建索引，复用最近地址的基础域，避免每次路由重新解析整份名单，同时保留原纯函数和非法输入边界。
+ * 主要内容：基于 tldts 解析基础域并用有界缓存复用重复主机名解析，清洗网站名单并计算自动翻译及网站仅译文偏好；页面私有 matcher 按名单内容变化重建索引，复用最近地址的基础域，避免每次路由重新解析整份名单，同时保留原纯函数和非法输入边界。
  * 模块边界：本文件属于 core 领域层，只定义规则、类型与纯转换；不直接读写浏览器存储、不发起网络请求、不挂载 Vue/WXT 入口，持久化、协议调用和界面编排分别由 services、providers 与 features 承担。
  */
 
@@ -12,6 +12,9 @@ const DOMAIN_PARSE_OPTIONS = {
     allowPrivateDomains: true,
     extractHostname: false,
 } as const;
+
+const BASE_DOMAIN_CACHE_MAX = 256;
+const baseDomainCache = new Map<string, string | null>();
 
 const SCHEME_PATTERN = /^[a-z][a-z\d+.-]*:/iu;
 const HTTP_SCHEME_PATTERN = /^https?:/iu;
@@ -65,6 +68,32 @@ function isValidDnsHostname(hostname: string): boolean {
         label.length > 0 && label.length <= 63 && DNS_LABEL_PATTERN.test(label));
 }
 
+function resolveBaseDomainFromHostname(hostname: string): string | null {
+    const cached = baseDomainCache.get(hostname);
+    if (cached !== undefined) return cached;
+
+    let result: string | null = null;
+    const registrableDomain = getDomain(hostname, DOMAIN_PARSE_OPTIONS);
+    if (registrableDomain && isValidDnsHostname(hostname)) {
+        result = registrableDomain.toLowerCase();
+    } else {
+        const parsed = parse(hostname, DOMAIN_PARSE_OPTIONS);
+        if (parsed.isIp) {
+            result = hostname;
+        } else if (!hostname.includes('.')
+            && parsed.isIcann !== true
+            && parsed.isPrivate !== true
+            && isValidDnsHostname(hostname)) {
+            result = hostname;
+        }
+    }
+
+    if (baseDomainCache.size >= BASE_DOMAIN_CACHE_MAX) baseDomainCache.clear();
+    baseDomainCache.set(hostname, result);
+    // 纯 public suffix（例如 com、co.uk、github.io）和非法主机名不能成为规则。
+    return result;
+}
+
 /**
  * 将网页 URL 或裸域名归一化为可注册域名（eTLD+1）。
  * localhost、单标签主机和 IP 没有可注册域名，保留精确 hostname。
@@ -76,22 +105,7 @@ export function getSiteBaseDomain(input: string | URL): string | null {
     const hostname = normalizeHostname(url);
     if (!hostname) return null;
 
-    const registrableDomain = getDomain(hostname, DOMAIN_PARSE_OPTIONS);
-    if (registrableDomain && isValidDnsHostname(hostname)) {
-        return registrableDomain.toLowerCase();
-    }
-
-    const parsed = parse(hostname, DOMAIN_PARSE_OPTIONS);
-    if (parsed.isIp) return hostname;
-    if (!hostname.includes('.')
-        && parsed.isIcann !== true
-        && parsed.isPrivate !== true
-        && isValidDnsHostname(hostname)) {
-        return hostname;
-    }
-
-    // 纯 public suffix（例如 com、co.uk、github.io）和非法主机名不能成为规则。
-    return null;
+    return resolveBaseDomainFromHostname(hostname);
 }
 
 /** 将存储或导入值转换为稳定、有序且去重的可注册域名列表。 */

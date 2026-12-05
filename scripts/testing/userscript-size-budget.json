@@ -1,7 +1,7 @@
 {
-  "baselineBytes": 4123840,
+  "baselineBytes": 4280419,
   "softWarnDeltaBytes": 20000,
   "hardMaxDeltaBytes": 64000,
-  "updatedFromCommit": "c2ccab747",
+  "updatedFromCommit": "2cd24e5dc",
   "notes": "Unified standalone userscript build (.output/userscript/fluent-read.user.js, zero @require, built-in Quick Panel + Full Options). Normal UI/copy PRs within +20 kB pass cleanly; +20 kB..+64 kB emits a soft [userscript-size] WARN without breaking CI; >+64 kB hard-fails to block unexpected dependency, asset, or model bloat. Refresh baseline explicitly with: node scripts/verify-userscript-build.mjs --update-baseline"
 }

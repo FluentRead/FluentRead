@@ -283,7 +283,7 @@
               <PopupLayoutEditor
                 :items="popupModuleEditorItems"
                 :order="props.config.popupModuleOrder"
-                :default-order="DEFAULT_POPUP_MODULE_ORDER"
+                :default-order="popupModuleDefaultOrder"
                 scope="popupModule"
                 copy-prefix="settings.interface.popupLayout"
                 @update:order="setPopupModuleOrder"
@@ -305,7 +305,7 @@
               <PopupLayoutEditor
                 :items="popupQuickFeatureEditorItems"
                 :order="props.config.popupQuickFeatureOrder"
-                :default-order="DEFAULT_POPUP_QUICK_FEATURE_ORDER"
+                :default-order="popupQuickFeatureDefaultOrder"
                 scope="quickFeature"
                 copy-prefix="settings.interface.popupLayout"
                 @update:order="setPopupQuickFeatureOrder"
@@ -886,20 +886,28 @@ const fontStatusText = computed(() => {
   return `${t('settings.interface.font.downloading')} ${Math.floor(state.loaded / Math.max(1, state.total) * 100)}%`
 })
 
+const isThunderbird = computed(() => browserCapabilities.browser === 'thunderbird')
+const popupModuleDefaultOrder = computed(() => isThunderbird.value
+  ? DEFAULT_POPUP_MODULE_ORDER.filter((id) => id !== 'siteRule')
+  : DEFAULT_POPUP_MODULE_ORDER)
+const popupQuickFeatureDefaultOrder = computed(() => isThunderbird.value
+  ? DEFAULT_POPUP_QUICK_FEATURE_ORDER.filter((id) => ['hover', 'selection', 'appearance'].includes(id))
+  : DEFAULT_POPUP_QUICK_FEATURE_ORDER)
+
 const popupModuleEditorItems = computed(() => popupModuleOptions.map((module) => ({
   id: module.id,
   label: t(module.labelKey),
   description: t(module.descriptionKey),
   visible: module.visibilityKey ? props.config.interfaceVisibility[module.visibilityKey] : true,
   required: module.required,
-})))
+})).filter((module) => !isThunderbird.value || module.id !== 'siteRule'))
 
 const popupQuickFeatureEditorItems = computed(() => popupQuickFeatureOptions.map((feature) => ({
   id: feature.id,
   label: t(feature.labelKey),
   description: t(feature.descriptionKey),
   visible: props.config.popupQuickFeatureVisibility[feature.id],
-})))
+})).filter((feature) => !isThunderbird.value || ['hover', 'selection', 'appearance'].includes(feature.id)))
 
 function setPopupModuleOrder(order: string[]) {
   if (!layoutEditorActive.value) return

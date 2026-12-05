@@ -359,10 +359,10 @@ describe('OptionsApp mounted hash navigation', () => {
     await runtime.nextTick();expect(scrollTo).not.toHaveBeenCalled();
     state.selectSection('settings-about');expect(location.hash).toBe('#settings-general');
   });
-  it('keeps website rules continuous and uses panel metadata only to locate destinations', async () => {
+  it('uses dedicated tabs for website rules while keeping image translation continuous', async () => {
     const {state} = await mountOptions('#settings-sites');
-    expect(state.activePanels).toEqual([]);
-    expect(state.contentComponentProps.activePanel).toBeUndefined();
+    expect(state.activePanels.map((panel: {id: string}) => panel.id)).toEqual(['rules', 'adaptation', 'preview']);
+    expect(state.contentComponentProps.activePanel).toBe('rules');
     state.selectSection('settings-image-translation');
     expect(state.activePanels).toEqual([]);
     expect(state.contentComponentProps.activePanel).toBeUndefined();
@@ -828,7 +828,13 @@ describe('OptionsApp actual client navigation controls and system events', () =>
 });
 
 describe('OptionsApp actual client URL targets', () => {
-  it.each([['settings-sites','adaptation'],['settings-sites','preview'],['settings-interface','font']])('accepts only a registered panel in current section %s/%s',async(section,panel)=>{
+  it.each([['settings-sites','adaptation'],['settings-sites','preview']])('activates the registered tab panel in tabbed section %s/%s',async(section,panel)=>{
+    const mounted=await mountClientOptions(section,'chrome',undefined,{target:panel});
+    expect(mounted.host.querySelector('[data-settings-child]')?.getAttribute('data-active-section')).toBe(section);
+    expect(mounted.host.querySelector(`[data-settings-category="${panel}"]`)?.getAttribute('aria-current')).toBe('true');
+    expect(mounted.errors).toEqual([]);expect(mounted.location.search).toBe('?target='+encodeURIComponent(panel));
+  });
+  it.each([['settings-interface','font']])('accepts only a registered panel in current section %s/%s',async(section,panel)=>{
     const mounted=await mountClientOptions(section,'chrome',undefined,{target:panel});
     expect(mounted.host.querySelector('[data-settings-child]')?.getAttribute('data-active-section')).toBe(section);
     expect(mounted.targetQueries).toContain(`[data-settings-panel="${panel}"]`);

@@ -107,7 +107,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             requestRegistry: translationRequestRegistry,
         }),
         ...createPopupNavigationHandlers(capabilities),
-        ...(thunderbirdMessageRuntime.createThunderbirdBackgroundHandlers?.<BackgroundRuntimeContext>(capabilities, browser as unknown as thunderbirdMessageRuntime.ThunderbirdMessageApi, {runtimeId: browser.runtime.id, extensionOrigin: browser.runtime.getURL('/'), tabTranslationStates: options.tabTranslationStates, onStateChanged: options.onFullPageStateChanged}) ?? []),
+        ...(capabilities.browser === 'thunderbird' && typeof thunderbirdMessageRuntime.createThunderbirdBackgroundHandlers === 'function' ? thunderbirdMessageRuntime.createThunderbirdBackgroundHandlers<BackgroundRuntimeContext>(capabilities, browser as unknown as thunderbirdMessageRuntime.ThunderbirdMessageApi, {runtimeId: browser.runtime.id, extensionOrigin: browser.runtime.getURL('/'), tabTranslationStates: options.tabTranslationStates, onStateChanged: options.onFullPageStateChanged}) : []),
         ...createFullPageTranslationStateHandlers({
             stateStore: options.tabTranslationStates,
             isTabId: isBrowserTabId,

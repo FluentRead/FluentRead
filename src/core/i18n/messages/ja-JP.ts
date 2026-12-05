@@ -46,6 +46,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
+import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -65,6 +66,7 @@ export const jaJPMessages = {
     ...documentLandingMessages['ja-JP'],
     ...pdfFigureTranslationMessages['ja-JP'],
     ...popupSponsorMessages['ja-JP'],
+    ...thunderbirdPopupMessages['ja-JP'],
     ...freePublicProvidersMessages['ja-JP'],
     ...safariPermissionsMessages['ja-JP'],
     ...cloudSyncHubMessages['ja-JP'],
@@ -1765,8 +1767,6 @@ export const jaJPMessages = {
     "sectionTranslation.settings.hotkeyConflict": "このショートカットは{feature}で使われています。別の組み合わせを選んでください。",
     "popup.displayMode.bilingual": "訳文のみ表示",
     "popup.displayMode.translationOnly": "原文と訳文を表示",
-    "popup.quickSettings.autoTranslateEmails": "メールを自動翻訳",
-    "popup.quickSettings.autoTranslateEmailsHint": "メールを開いたときに本文を自動で翻訳します",
     "popup.sectionTranslation": "部分",
     "popup.sectionTranslationTitle": "部分翻訳：クリックまたはドラッグで選択して確定",
     "popup.sectionTranslationShortcut": "ショートカット {shortcut}",

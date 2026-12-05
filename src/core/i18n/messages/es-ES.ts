@@ -46,6 +46,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
+import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -65,6 +66,7 @@ export const esESMessages = {
     ...documentLandingMessages['es-ES'],
     ...pdfFigureTranslationMessages['es-ES'],
     ...popupSponsorMessages['es-ES'],
+    ...thunderbirdPopupMessages['es-ES'],
     ...freePublicProvidersMessages['es-ES'],
     ...safariPermissionsMessages['es-ES'],
     ...cloudSyncHubMessages['es-ES'],
@@ -1765,8 +1767,6 @@ export const esESMessages = {
     "sectionTranslation.settings.hotkeyConflict": "{feature} ya usa este atajo. Elige otra combinación.",
     "popup.displayMode.bilingual": "Mostrar solo la traducción",
     "popup.displayMode.translationOnly": "Mostrar original y traducción",
-    "popup.quickSettings.autoTranslateEmails": "Traducir correos automáticamente",
-    "popup.quickSettings.autoTranslateEmailsHint": "Traducir automáticamente el cuerpo de los correos al abrirlos",
     "popup.sectionTranslation": "Zona",
     "popup.sectionTranslationTitle": "Traducción parcial: haz clic o arrastra para seleccionar y confirma",
     "popup.sectionTranslationShortcut": "Atajo: {shortcut}",

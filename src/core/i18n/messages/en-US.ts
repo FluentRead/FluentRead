@@ -47,6 +47,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
+import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -66,6 +67,7 @@ export const enUSMessages = {
     ...documentLandingMessages['en-US'],
     ...pdfFigureTranslationMessages['en-US'],
     ...popupSponsorMessages['en-US'],
+    ...thunderbirdPopupMessages['en-US'],
     ...freePublicProvidersMessages['en-US'],
     ...safariPermissionsMessages['en-US'],
     ...cloudSyncHubMessages['en-US'],
@@ -909,8 +911,6 @@ export const enUSMessages = {
     "sectionTranslation.settings.hotkeyConflict": "{feature} already uses this shortcut. Please choose another combination.",
     "popup.displayMode.bilingual": "Show translation only",
     "popup.displayMode.translationOnly": "Show original and translation",
-    "popup.quickSettings.autoTranslateEmails": "Auto-translate emails",
-    "popup.quickSettings.autoTranslateEmailsHint": "Automatically translate email bodies when opened",
     "popup.sectionTranslation": "Section",
     "popup.sectionTranslationTitle": "Section translation: click or drag to select, then confirm",
     "popup.sectionTranslationShortcut": "Shortcut: {shortcut}",

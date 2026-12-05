@@ -46,6 +46,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
+import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -65,6 +66,7 @@ export const ruRUMessages = {
     ...documentLandingMessages['ru-RU'],
     ...pdfFigureTranslationMessages['ru-RU'],
     ...popupSponsorMessages['ru-RU'],
+    ...thunderbirdPopupMessages['ru-RU'],
     ...freePublicProvidersMessages['ru-RU'],
     ...safariPermissionsMessages['ru-RU'],
     ...cloudSyncHubMessages['ru-RU'],
@@ -1765,8 +1767,6 @@ export const ruRUMessages = {
     "sectionTranslation.settings.hotkeyConflict": "Это сочетание уже использует функция «{feature}». Выберите другое.",
     "popup.displayMode.bilingual": "Показать только перевод",
     "popup.displayMode.translationOnly": "Показать оригинал и перевод",
-    "popup.quickSettings.autoTranslateEmails": "Автоперевод писем",
-    "popup.quickSettings.autoTranslateEmailsHint": "Автоматически переводить текст письма при открытии",
     "popup.sectionTranslation": "Часть",
     "popup.sectionTranslationTitle": "Перевод фрагмента: нажмите или протяните для выбора, затем подтвердите",
     "popup.sectionTranslationShortcut": "Сочетание клавиш: {shortcut}",

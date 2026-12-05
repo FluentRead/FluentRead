@@ -46,6 +46,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
+import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -65,6 +66,7 @@ export const frFRMessages = {
     ...documentLandingMessages['fr-FR'],
     ...pdfFigureTranslationMessages['fr-FR'],
     ...popupSponsorMessages['fr-FR'],
+    ...thunderbirdPopupMessages['fr-FR'],
     ...freePublicProvidersMessages['fr-FR'],
     ...safariPermissionsMessages['fr-FR'],
     ...cloudSyncHubMessages['fr-FR'],
@@ -1765,8 +1767,6 @@ export const frFRMessages = {
     "sectionTranslation.settings.hotkeyConflict": "{feature} utilise déjà ce raccourci. Choisissez une autre combinaison.",
     "popup.displayMode.bilingual": "Afficher uniquement la traduction",
     "popup.displayMode.translationOnly": "Afficher l’original et la traduction",
-    "popup.quickSettings.autoTranslateEmails": "Traduire automatiquement les e-mails",
-    "popup.quickSettings.autoTranslateEmailsHint": "Traduire automatiquement le corps des e-mails à l’ouverture",
     "popup.sectionTranslation": "Zone",
     "popup.sectionTranslationTitle": "Traduction partielle : cliquez ou glissez pour sélectionner, puis confirmez",
     "popup.sectionTranslationShortcut": "Raccourci : {shortcut}",

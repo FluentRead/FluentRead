@@ -604,9 +604,31 @@
     "src/features/vocabulary/ui/CollectionEntry.vue": {
       "kind": "behavior",
       "tests": [
-        "tests/vocabularyTtsPageCancellationRuntime.test.ts"
+        "tests/vocabularyTtsPageCancellationRuntime.test.ts",
+        "tests/vocabularySubcomponents.test.ts"
       ],
-      "scenario": "实际词条模板播放事件和页面取消"
+      "scenario": "实际词条模板播放事件、页面取消、更多菜单与来源信息按需挂载"
+    },
+    "src/features/vocabulary/ui/VocabularyRecentDeletions.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/vocabularySubcomponents.test.ts"
+      ],
+      "scenario": "真实单行最近删除撤销条的快捷恢复、多条展开收起与丢弃事件"
+    },
+    "src/features/vocabulary/ui/VocabularyReviewView.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/vocabularySubcomponents.test.ts"
+      ],
+      "scenario": "真实异步加载主动回忆复习卡片的草稿输入、揭晓答案、朗读、评分与本轮完成态"
+    },
+    "src/features/vocabulary/ui/VocabularyToolbar.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/vocabularySubcomponents.test.ts"
+      ],
+      "scenario": "真实收藏工具栏的防抖搜索、KPI 胶囊筛选、词句分段切换、筛选/管理面板与导入导出动作"
     },
     "src/features/vocabulary/ui/ReencounterPanel.vue": {
       "kind": "behavior",
@@ -686,6 +708,34 @@
         "limitation": "本地确定性素材；不代表线上供应商、Firefox、Safari或移动真机验收"
       }
     },
+    "src/features/vocabulary/ui/MaterialBackupDialog.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/materialWorkspaceSubcomponents.test.ts"
+      ],
+      "scenario": "真实懒加载材料备份与清空弹窗的流式导出、恢复确认、临时文件与取消清理"
+    },
+    "src/features/vocabulary/ui/MaterialDetailPane.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/materialWorkspaceSubcomponents.test.ts"
+      ],
+      "scenario": "真实材料详情面板的分类筛选胶囊、继续阅读跳转、笔记与来源编辑事件"
+    },
+    "src/features/vocabulary/ui/MaterialListItem.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/materialWorkspaceSubcomponents.test.ts"
+      ],
+      "scenario": "真实材料列表项的类型图标提示、域名展示、主题胶囊截断与选中激活态"
+    },
+    "src/features/vocabulary/ui/MaterialReferenceCard.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/materialWorkspaceSubcomponents.test.ts"
+      ],
+      "scenario": "真实材料关联卡片的收藏/问答/笔记样式区分、问答默认折叠与失效条目提示"
+    },
     "src/app/document-translation/PdfSourceEditor.vue": {
       "kind": "behavior",
       "tests": [
@@ -720,6 +770,13 @@
         "tests/commandPalette.test.ts"
       ],
       "scenario": "真实命令面板开关、预设及自定义快捷键录制、跨功能冲突校验与停用清理"
+    },
+    "src/ui/components/LearningToolbar.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/iconActionButton.test.ts"
+      ],
+      "scenario": "学习中心共享工具栏各命名插槽（search/filters/actions）及 aria-label 条件渲染"
     },
     "src/ui/components/PopupBrandIcon.vue": {
       "kind": "behavior",

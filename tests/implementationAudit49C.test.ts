@@ -386,7 +386,7 @@ describe.each(['history','memory'] as const)('audit49C %s 清空确认归属', k
         ? {success:true,sessions:[{id:'session-fixture',text:'Retained reading fixture',intent:'meaning',updatedAt:1,turnCount:1}],hasMore:false}
         : {success:true,memories:[{id:'12345678-1234-4234-8234-123456789abc',kind:'note',content:'Retained fixture',updatedAt:1,createdAt:1}]};
     const action = () => kind==='history'?'sessions-clear':'memory-clear';
-    const clearButton = (host:HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent===(kind==='history'?'清空记录':'learning.memoryClear'))!;
+    const clearButton = (host:HTMLElement) => host.querySelector<HTMLButtonElement>(kind==='history'?'[data-history-action="clear"]':'[data-memory-action="clear"]')!;
     const dialog = (host:HTMLElement) => host.querySelector<HTMLElement>('[data-dialog-visible="true"]');
     const button = (host:HTMLElement, label:string) => [...dialog(host)!.querySelectorAll<HTMLButtonElement>('button')].find(item=>item.textContent===label)!;
     const calls = () => ports.send.mock.calls.filter(([message])=>message.action===action());

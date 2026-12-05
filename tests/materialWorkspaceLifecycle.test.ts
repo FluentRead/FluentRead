@@ -44,8 +44,34 @@ vi.mock('@/src/features/vocabulary/materialPageClient', async () => ({
 vi.mock('webextension-polyfill', () => ({default: {get runtime() {return (globalThis as any).__fluentreadMaterialUiTest.browser.runtime;}}}));
 vi.mock('@/src/features/reading-assistant/public', () => ({getHarnessSession: (...args: unknown[]) => (globalThis as any).__fluentreadMaterialUiTest.getSession(...args), listLearningMemories: (...args: unknown[]) => (globalThis as any).__fluentreadMaterialUiTest.memories(...args)}));
 vi.mock('@/src/features/reading-assistant/ui/answer/public', () => ({ReadingAnswer: {render: () => null}}));
+vi.mock('element-plus', () => {
+  const passThrough = {setup: (_: unknown, {slots}: any) => () => runtime.h('span', slots.default?.())};
+  return {
+    ElOption: {props: ['value', 'label'], setup: (props: any) => () => runtime.h('option', {value: props.value}, props.label)},
+    ElTooltip: passThrough,
+  };
+});
+vi.mock('@/src/ui/components/UiSelect.vue', () => ({
+  default: {
+    inheritAttrs: false,
+    props: ['modelValue', 'disabled'],
+    emits: ['update:modelValue', 'change'],
+    setup: (props: any, {attrs, emit, slots}: any) => () => runtime.h('span', [
+      runtime.h('select', {
+        ...attrs,
+        value: props.modelValue,
+        disabled: props.disabled,
+        onChange: (event: any) => {
+          emit('update:modelValue', event.target.value);
+          emit('change', event.target.value);
+        },
+      }, slots.default?.()),
+    ]),
+  },
+}));
+vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language: runtime.ref('zh-CN'), t: (key: string) => key})}));
 vi.mock('@/src/ui/dateFormat', () => ({useRenderDateFormatter: () => () => '10/15'}));
-async function mount(options: {supportsSpill?:boolean;shown?: import('vue').Ref<boolean>; list?: (...args: any[]) => Promise<MaterialRecord[]>; session?: (...args: any[]) => Promise<unknown>; update?: (...args: any[]) => Promise<MaterialRecord>; memories?: () => Promise<unknown[]>; getEntry?: (message: unknown) => Promise<unknown>; surface?: ReturnType<typeof parseHTML>} = {}) {
+async function mount(options: {openBackup?:boolean;supportsSpill?:boolean;shown?: import('vue').Ref<boolean>; list?: (...args: any[]) => Promise<MaterialRecord[]>; session?: (...args: any[]) => Promise<unknown>; update?: (...args: any[]) => Promise<MaterialRecord>; memories?: () => Promise<unknown[]>; getEntry?: (message: unknown) => Promise<unknown>; surface?: ReturnType<typeof parseHTML>} = {}) {
   let items = [record(),record('b')]; let listener: ((message: unknown) => void) | undefined;
   const api = {
     materialList:vi.fn(options.list || (async ({archived}: {archived:boolean}) => items.filter(item => Boolean(item.archivedAt) === archived).map(item => structuredClone(item)))),
@@ -100,18 +126,69 @@ async function mount(options: {supportsSpill?:boolean;shown?: import('vue').Ref<
     },
     insertStaticContent(html, parent, anchor) {const box = document.createElement('div'); box.innerHTML = html; const first = box.firstChild!, last = box.lastChild!; while(box.firstChild) parent.insertBefore(box.firstChild, anchor || null); return [first,last];},
   });
-  let panel: any; const openTab=vi.fn();
-  const material=()=>runtime.h(component,{onOpenTab:openTab,ref:(instance:any)=>{if(instance) panel=instance.$.setupState;}});
+  let rawPanel: any; const openTab=vi.fn();
+  const material=()=>runtime.h(component,{onOpenTab:openTab,ref:(instance:any)=>{if(instance) rawPanel=instance.$.setupState;}});
   const otherPage={render:()=>runtime.h('div',{'data-material-test-other':''})};
   const app = renderer.createApp({render:()=>options.shown
     ? runtime.h(runtime.KeepAlive,null,{default:()=>options.shown!.value?material():runtime.h(otherPage)})
     : material()});
   app.mount(document.querySelector('main')!);
-  let active=true; const unmount=()=>{if(active){active=false;app.unmount();}}; dispose.push(async()=>{if(panel?.fallbackDownloadPending)await panel.releaseFallbackDownload();while(panel?.lateBackupWarning)panel.clearLateBackupWarning();while(panel?.lateBackupStatus)panel.clearLateBackupStatus();unmount();});
+  const backupProps = new Set([
+    'exportMaterials','importMaterials','openTemporaryBackups','closeTemporaryBackups',
+    'recoverTemporaryBackup','removeTemporaryBackup','releaseFallbackDownload','retryFallbackDownload',
+    'handoffFallbackFile','clearMaterials','answerExportCapacity','cancelLargeRestore',
+    'checkPendingImport','endPendingImport','forgetPendingImport','clearLateBackupWarning',
+    'clearLateBackupStatus','exportController','backupWarning','exportRunning','exportKeepOpen',
+    'exportBuffered','exportCapacityPrompt','largeRestoreRunning','pendingImport','canForgetPending',
+    'showTemporaryBackups','temporaryItems','temporaryDelete','temporaryError','confirmClear',
+    'fallbackDownloadUrl','fallbackDownloadPending','fallbackDownloadUncertain',
+    'lateBackupWarning','lateBackupStatus',
+  ]);
+  const panel: any = new Proxy({}, {
+    get(_target, prop) {
+      if (prop === 'lateBackupWarning') return rawPanel?.sharedBackupBridge?.lateBackupWarnings.value[0] ?? '';
+      if (prop === 'lateBackupStatus') return rawPanel?.sharedBackupBridge?.lateBackupStatuses.value[0] ?? '';
+      if (prop === 'fallbackDownloadUrl') return rawPanel?.sharedBackupBridge?.fallbackDownloadUrl.value ?? '';
+      if (prop === 'fallbackDownloadPending') return rawPanel?.sharedBackupBridge?.fallbackDownloadPending.value ?? false;
+      if (prop === 'fallbackDownloadUncertain') return rawPanel?.sharedBackupBridge?.fallbackDownloadUncertain.value ?? false;
+      if (prop === 'confirmClear') return rawPanel?.backupDialogRef?.confirmClear ?? false;
+      if (prop === 'exportCapacityPrompt') return rawPanel?.backupDialogRef?.exportCapacityPrompt ?? null;
+      if (typeof prop === 'string' && backupProps.has(prop)) return rawPanel?.backupDialogRef?.[prop];
+      return rawPanel?.[prop];
+    },
+    set(_target, prop, value) {
+      if (typeof prop === 'string' && backupProps.has(prop)) {
+        if (rawPanel?.backupDialogRef) rawPanel.backupDialogRef[prop] = value;
+        return true;
+      }
+      if (rawPanel) rawPanel[prop] = value;
+      return true;
+    },
+  });
+  let active=true; const unmount=()=>{if(active){active=false;app.unmount();}}; dispose.push(async()=>{if(panel?.fallbackDownloadPending)await panel.releaseFallbackDownload?.();rawPanel?.sharedBackupBridge?.lateBackupWarnings.value.splice(0);rawPanel?.sharedBackupBridge?.lateBackupStatuses.value.splice(0);unmount();});
   const flush=async()=>{for(let i=0;i<15;i++){await Promise.resolve();await runtime.nextTick();}};
   await flush();
-  return {panel,api,backup,cap,exportReceive,exportStart,browserSave,spillBackup,spillRelease,recoverTemporary,listTemporary,removeTemporary,exportPort,flush,unmount,document,window,openTab,removeListener,notify:()=>listener?.({type:'fluentReadMaterialsChanged'})};
+  const shouldOpenBackup = options.openBackup ?? true;
+  if (shouldOpenBackup) {
+    rawPanel.backupDialogOpen = true;
+    await vi.waitFor(() => expect(rawPanel.backupDialogRef).toBeTruthy());
+    await flush();
+  }
+  return {panel,rawPanel,api,backup,cap,exportReceive,exportStart,browserSave,spillBackup,spillRelease,recoverTemporary,listTemporary,removeTemporary,exportPort,flush,unmount,document,window,openTab,removeListener,notify:()=>listener?.({type:'fluentReadMaterialsChanged'})};
 }
+describe('material workspace lazy backup isolation',()=>{
+  it('does not mount MaterialBackupDialog or preflight backup context during normal browsing',async()=>{
+    const ui=await mount({openBackup:false});
+    expect(ui.rawPanel.backupDialogRef).toBeNull();
+    expect((globalThis as any)[KEY].prepareBackupContext).not.toHaveBeenCalled();
+    expect(ui.document.querySelector('[role="dialog"]')).toBeNull();
+    expect(ui.document.querySelector('[aria-label="确认清空全部材料"]')).toBeNull();
+    await activate(ui,namedButton(ui,'备份与恢复材料'));
+    await vi.waitFor(()=>expect(ui.rawPanel.backupDialogRef).toBeTruthy());
+    expect(ui.document.querySelector('[role="dialog"]')).toBeTruthy();
+    expect((globalThis as any)[KEY].prepareBackupContext).toHaveBeenCalledTimes(1);
+  });
+});
 describe('material workspace action ownership',()=>{
   it.each(['export','edit'] as const)('applies a pending topic search after %s finishes',async operation=>{
     const items=Array.from({length:4},(_,index)=>({...record(String(index)),topics:Array.from({length:30},(_,n)=>`Topic ${index*30+n}`)}));
@@ -270,7 +347,9 @@ describe('material workspace action ownership',()=>{
 });
 
 function namedButton(ui: Awaited<ReturnType<typeof mount>>, name: string) {
-  const target = [...ui.document.querySelectorAll('button')].find(button => button.textContent?.trim() === name);
+  const target = [...ui.document.querySelectorAll('button')].find(
+    button => button.textContent?.trim() === name || button.getAttribute('aria-label') === name,
+  );
   expect(target, `button ${name}`).toBeTruthy(); return target!;
 }
 async function activate(ui: Awaited<ReturnType<typeof mount>>, target: Element) {
@@ -302,7 +381,7 @@ it('uses the real material template to search, organize, cancel edits and save a
   expect(note.value).toBe('A personal thought.');await editField(ui,note,'A revised personal thought.');
   note.closest('form')!.dispatchEvent(new ui.window.Event('submit',{bubbles:true,cancelable:true}));await ui.flush();
   expect(ui.api.materialCapture).toHaveBeenCalledWith(expect.objectContaining({referenceMode:'update-existing',reference:expect.objectContaining({id:'note-1',note:'A revised personal thought.'})}));
-  expect(ui.document.body.textContent).toContain('笔记已保存');await activate(ui,namedButton(ui,'编辑'));await activate(ui,namedButton(ui,'取消编辑'));expect(note.value).toBe('');await activate(ui,namedButton(ui,'编辑'));await activate(ui,namedButton(ui,'删除笔记'));expect(ui.api.materialRemoveReference).toHaveBeenCalledWith('a','note','note-1');expect(note.value).toBe('');await activate(ui,namedButton(ui,'材料列表'));expect(ui.document.querySelector('.fr-material-detail')).toBeNull();
+  expect(ui.document.body.textContent).toContain('笔记已保存');await activate(ui,namedButton(ui,'编辑'));await activate(ui,namedButton(ui,'取消编辑'));expect(note.value).toBe('');await activate(ui,namedButton(ui,'编辑'));await activate(ui,namedButton(ui,'删除'));expect(ui.api.materialRemoveReference).toHaveBeenCalledWith('a','note','note-1');expect(note.value).toBe('');await activate(ui,namedButton(ui,'返回列表'));expect(ui.document.querySelector('.fr-material-detail')).toBeNull();
 });
 
 it('renders document/video positions, mixed learning records and recoverable partial failures without dropping source quotes',async()=>{
@@ -317,7 +396,7 @@ it('renders document/video positions, mixed learning records and recoverable par
   await activate(ui,ui.document.querySelector('[data-material-id="a"]')!);
   expect(ui.document.body.textContent).toContain('第 3 页');expect(ui.document.body.textContent).toContain('Overview');
   expect(ui.document.body.textContent).toContain('Session source');expect(ui.document.body.textContent).toContain('A learning memory.');
-  expect(ui.document.body.textContent).toContain('部分学习内容读取失败');expect(ui.document.body.textContent).toContain('原记录已删除或过期');
+  expect(ui.document.body.textContent).toContain('部分学习内容读取失败');expect(ui.document.querySelector('[aria-label*="原记录已删除或过期"]')).toBeTruthy();
   await activate(ui,namedButton(ui,'重试'));expect(ui.document.body.textContent).not.toContain('部分学习内容读取失败');expect(ui.document.body.textContent).toContain('reference');expect(ui.document.body.textContent).toContain('Saved note');
   await activate(ui,namedButton(ui,'整理材料'));expect(ui.document.querySelector('input[type="url"]')).toBeNull();
   namedButton(ui,'保存').closest('form')!.dispatchEvent(new ui.window.Event('submit',{bubbles:true,cancelable:true}));await ui.flush();expect(ui.api.materialUpdate).not.toHaveBeenCalled();expect(ui.document.body.textContent).toContain('材料没有需要保存的更改');

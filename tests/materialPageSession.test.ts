@@ -422,4 +422,38 @@ describe('paged material query sessions', () => {
         finish(); await expect(outcome).resolves.toMatchObject({name:'AbortError'}); await close;
         expect(closed).toBe(true); await expect(session.getPage({offset:0})).rejects.toMatchObject({name:'AbortError'});
     });
+    it('scans real repository snapshots in chunked readSnapshotRecords transactions and rejects mismatched lengths', async () => {
+        const db = new MaterialDatabase(`MaterialPageSession-batch-${++serial}`);
+        databases.push(db);
+        const repo = new MaterialRepository(db);
+        for (let index = 0; index < 70; index += 1) {
+            await repo.capture({
+                source: {kind: 'article', url: `https://example.test/chunk-${index}`, title: `Chunk ${index}`},
+                capturedAt: 1000 + index,
+            }, 1000 + index);
+        }
+        const batchSpy = vi.spyOn(repo, 'readSnapshotRecords');
+        const singleSpy = vi.spyOn(repo, 'readSnapshotRecord');
+        const session = await createMaterialPageSession(repo);
+        // 70 records read in 2 chunks of 64 instead of 70 separate transactions
+        expect(batchSpy).toHaveBeenCalledTimes(2);
+        expect(singleSpy).not.toHaveBeenCalled();
+        expect(session.total).toBe(70);
+        const page = await session.getPage({offset: 0, limit: 5});
+        expect(page.items).toHaveLength(5);
+
+        // Empty readSnapshotRecords verifies snapshot revision cleanly
+        expect(await repo.readSnapshotRecords(session.snapshot, [])).toEqual([]);
+        // Missing record returns null in batch
+        expect(await repo.readSnapshotRecords(session.snapshot, ['nonexistent'])).toEqual([null]);
+        await session.close();
+
+        // Short chunk length returned by repository throws storage-error
+        const broken = fake([material('a'), material('b')]);
+        const brokenRepo = {
+            ...broken.repository,
+            readSnapshotRecords: vi.fn(async () => [material('a')]),
+        };
+        await expect(createMaterialPageSession(brokenRepo)).rejects.toThrow('材料快照记录不存在');
+    });
 });

@@ -1258,7 +1258,7 @@ describe('options UI composition architecture', () => {
     expect(source('src/features/writing-assistant/markdown.ts')).toContain("@/src/features/reading-assistant/answer/public")
     expect(sourceBody('src/features/reading-assistant/ui/answer/public.ts').trim()).toBe("export {default as ReadingAnswer} from '../ReadingAnswer.vue';")
     expect(sourceBody('src/features/reading-assistant/ui/panel/public.ts').trim()).toBe("export {default as ReadingPanel} from '../ReadingPanel.vue';")
-    for (const file of ['src/features/vocabulary/ui/VocabularyBook.vue', 'src/features/vocabulary/ui/ReencounterPanel.vue',
+    for (const file of ['src/features/vocabulary/ui/VocabularyReviewView.vue', 'src/features/vocabulary/ui/ReencounterPanel.vue',
       'src/features/vocabulary/ui/VocabularyStudy.vue', 'src/features/writing-assistant/ui/WritingPanel.vue']) {
       expect(source(file), file).toContain("@/src/features/reading-assistant/ui/answer/public")
     }

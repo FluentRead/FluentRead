@@ -36,6 +36,11 @@
       "version": 1,
       "source": "src/core/site-adaptation/types.ts"
     },
+    "siteRuleManifest": {
+      "version": 2,
+      "source": "src/core/site-adaptation/manifest.ts",
+      "symbol": "SITE_RULE_MANIFEST_FORMAT"
+    },
     "localTranslationSnapshot": {
       "version": 2,
       "source": "src/core/config/localTranslation.ts"

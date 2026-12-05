@@ -11,6 +11,7 @@ import selfHelpText from './self-help/es-ES.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {siteDiagnosticMessages} from './siteDiagnostic';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -625,6 +626,7 @@ export const esESMessages = {
     ...privacyProtectionMessages["es-ES"],
     ...selectionDictionaryMessages["es-ES"],
     ...dictionaryWorkspaceMessages["es-ES"],
+    ...siteDiagnosticMessages["es-ES"],
     ...featureModelsMessages["es-ES"],
     ...translationFontAlignmentMessages["es-ES"],
     ...edgeAiMessages["es-ES"],

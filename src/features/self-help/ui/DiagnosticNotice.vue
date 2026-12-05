@@ -22,6 +22,7 @@
       </div>
       <div class="diagnostic-tools">
         <button type="button" data-diagnostic-preview :aria-expanded="Boolean(preview)" @click="togglePreview">{{ text(preview ? 'diagnostics.report.hidePreview' : 'diagnostics.report.preview') }}</button>
+        <button v-if="snapshotAvailable" type="button" data-diagnostic-snapshot @click="emit('snapshot')">{{ text('siteDiagnostic.trigger') }}</button>
         <button data-diagnostic-dismiss type="button" :disabled="busy" @click="emit('action', 'dismiss')">{{ text('diagnostics.ui.dismiss-notice') }}</button>
       </div>
       <div v-if="preview" class="diagnostic-report">
@@ -38,8 +39,8 @@ import {computed, nextTick, onBeforeUnmount, ref, useId, watch} from 'vue';
 import {buildDiagnosticReport, normalizeDiagnostic, type DiagnosticAction} from '@/src/services/diagnostics';
 import {resolveUiLanguageFromLocale, translate, type TranslationParams} from '@/src/core/i18n';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
-const props = withDefaults(defineProps<{diagnostic: unknown; language?: string; busy?: boolean; version?: string; feature?: 'popup' | 'services'}>(), {language: 'zh-CN', busy: false, feature: 'popup'});
-const emit = defineEmits<{action: [action: DiagnosticAction]}>();
+const props = withDefaults(defineProps<{diagnostic: unknown; language?: string; busy?: boolean; version?: string; feature?: 'popup' | 'services'; snapshotAvailable?: boolean}>(), {language: 'zh-CN', busy: false, feature: 'popup', snapshotAvailable: false});
+const emit = defineEmits<{action: [action: DiagnosticAction]; snapshot: []}>();
 const safe = computed(() => normalizeDiagnostic(props.diagnostic));
 const displayLanguage = computed(() => resolveUiLanguageFromLocale(props.language));
 const messageRevision = ref(0);

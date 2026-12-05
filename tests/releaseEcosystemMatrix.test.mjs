@@ -37,6 +37,7 @@ const MATRIX_SOURCE_FILES = [
     'src/core/personal-corrections/model.ts',
     'src/core/glossary/transfer.ts',
     'src/core/site-adaptation/types.ts',
+    'src/core/site-adaptation/manifest.ts',
     'src/core/config/localTranslation.ts',
 ];
 
@@ -51,7 +52,7 @@ async function createMatrixFixture(t) {
     return root;
 }
 
-test('live repository passes checkEcosystemMatrix across all 8 targets and 9 protocols', async () => {
+test('live repository passes checkEcosystemMatrix across all 8 targets and 10 protocols', async () => {
     const result = await checkEcosystemMatrix({root: REPO_ROOT});
     assert.equal(result.ok, true);
     assert.equal(result.schemaVersion, 1);
@@ -146,6 +147,15 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
                 await writeFile(file, `${content}\n// fixture {format: 'fluentread-complete-config', version: 3}\n`);
             },
             pattern: /Protocol driveSync versions drift/u,
+        },
+        {
+            name: 'Protocol version drift (siteRuleManifest)',
+            mutate: async root => {
+                const file = path.join(root, 'src/core/site-adaptation/manifest.ts');
+                const content = (await readFile(file, 'utf8')).replace('SITE_RULE_MANIFEST_FORMAT = 2', 'SITE_RULE_MANIFEST_FORMAT = 99');
+                await writeFile(file, content);
+            },
+            pattern: /Protocol siteRuleManifest drift/u,
         },
         {
             name: 'Chrome identity drift',

@@ -12,6 +12,7 @@ import selfHelpText from './self-help/zh-CN.json';
 import {compositeTranslationChineseMessages} from './compositeTranslation';
 import {aiRequestTimeoutChineseMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceChineseMessages} from './dictionaryWorkspace';
+import {siteDiagnosticChineseMessages} from './siteDiagnostic';
 import {featureModelsChineseMessages} from './featureModels';
 import {translationFontAlignmentChineseMessages} from './translationFontAlignment';
 import {edgeAiChineseMessages} from './edgeAi';
@@ -621,6 +622,7 @@ export const zhCNMessages = {
     ...privacyProtectionChineseMessages,
     ...selectionDictionaryChineseMessages,
     ...dictionaryWorkspaceChineseMessages,
+    ...siteDiagnosticChineseMessages,
     ...featureModelsChineseMessages,
     ...edgeAiChineseMessages,
     ...smartRoutingChineseMessages,

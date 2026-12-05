@@ -11,6 +11,7 @@ import selfHelpText from './self-help/ru-RU.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {siteDiagnosticMessages} from './siteDiagnostic';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -625,6 +626,7 @@ export const ruRUMessages = {
     ...privacyProtectionMessages["ru-RU"],
     ...selectionDictionaryMessages["ru-RU"],
     ...dictionaryWorkspaceMessages["ru-RU"],
+    ...siteDiagnosticMessages["ru-RU"],
     ...featureModelsMessages["ru-RU"],
     ...translationFontAlignmentMessages["ru-RU"],
     ...edgeAiMessages["ru-RU"],

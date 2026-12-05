@@ -32,7 +32,7 @@
   "localCompanion.capability.asr": "Transcription vocale (Whisper)",
   "localCompanion.capability.tts": "Synthèse vocale locale (TTS)",
   "localCompanion.capability.llm": "LLM local (MLX / llama.cpp)",
-  "localCompanion.capability.stateSync": "Synchro préférences / glossaire / vocabulaire anonymisés",
+  "localCompanion.capability.stateSync": "Synchro réglages et lexiques anonymisés",
   "localCompanion.syncSafetyNote": "Garantie de sécurité : la synchronisation supprime automatiquement toutes les clés API cloud et s'exécute uniquement en arrière-plan de confiance.",
   "localCompanion.feedback.connected": "Companion est prêt (FOCP v{version}) avec {count} capacités natives.",
   "localCompanion.feedback.paired": "Appairage sécurisé réussi et jeton local enregistré.",

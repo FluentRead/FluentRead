@@ -32,7 +32,7 @@
   "localCompanion.capability.asr": "음성 자막 전사 (Whisper)",
   "localCompanion.capability.tts": "로컬 음성 합성 (TTS)",
   "localCompanion.capability.llm": "로컬 LLM (MLX / llama.cpp)",
-  "localCompanion.capability.stateSync": "비식별 설정 / 용어집 / 단어장 동기화",
+  "localCompanion.capability.stateSync": "설정·용어집·단어장 비식별 동기화",
   "localCompanion.syncSafetyNote": "보안 보장: 동기화 시 모든 클라우드 API 키와 비밀 토큰을 자동 제거하며 신뢰된 백그라운드 컨텍스트에서만 통신합니다.",
   "localCompanion.feedback.connected": "컴패니언 준비 완료(FOCP v{version}), 네이티브 기능 {count}개 감지됨.",
   "localCompanion.feedback.paired": "안전하게 페어링되어 로컬 토큰이 바인딩되었습니다.",

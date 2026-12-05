@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/LocalCompanionSettings.vue
- * 文件职责：在设置中心提供 FOCP v1.1「本地算力伴侣（Local Companion）」管理卡片，呈现诚实连接状态灯、安全配对网关、本机能力发现标签与按能力路由开关。
- * 主要内容：严格通过 Background 消息通道（LOCAL_COMPANION_MESSAGE_TYPE）读写状态与发起探测，支持未启用/未连接/已配对就绪/已降级回浏览器运行四态状态灯、127.0.0.1 回环地址实时校验、192-bit 一次性配对码脱敏掩码输入、一键测试连接与解除配对、实时渲染已发现的硬件与原生算力能力标签及按能力路由开关；全部样式消费 tokens.css 语义变量（零硬编码十六进制色值），自动适配亮暗色与 10 套传统色皮肤。
+ * 文件职责：在设置中心提供 FOCP v1.1「本地算力伴侣（Local Companion）」单层分组卡片，与 EdgeAiResourceHub 及 SettingsGroup 共用统一的澄明编辑级视觉语言。
+ * 主要内容：严格通过 Background 消息通道（LOCAL_COMPANION_MESSAGE_TYPE）读写状态与发起探测，采用与原生 SettingsGroup 一致的单层容器与 1px 细分隔线表单结构（零卡片套卡片）；顶部行将总开关与四态诚实状态灯齐平融入卡片首行；提供 36px 等高对齐的 127.0.0.1 回环地址与 192-bit 配对码输入行（含线性眼睛显隐 SVG 图标）、实时硬件/能力标签、桌面端 2 列单行按能力路由开关列表（窄屏自动 1 列、杜绝孤字断行）及嵌入卡片底部的盾牌图标安全承诺条；全部样式消费 tokens.css 语义变量（零硬编码十六进制色值），自动适配亮暗色与 10 套传统色皮肤。
  * 模块边界：纯设置中心 UI 与交互层，不直接发起回环 fetch 请求、不接触 browser.storage 或暴露明文云端 API Key；在 userscript 构建中被完全排除。
  -->
 <template>
@@ -12,7 +12,7 @@
     :description="t('localCompanion.description')"
   >
     <div class="companion-card">
-      <!-- 顶部：总开关 + 诚实连接状态灯 -->
+      <!-- 首行：总开关 + 诚实连接状态灯（与上方标题栏左右严格齐平） -->
       <div class="companion-top-bar">
         <div class="companion-enable-copy">
           <div class="companion-heading-row">
@@ -42,39 +42,43 @@
       </div>
 
       <!-- 反馈提示横幅 -->
-      <p
-        v-if="feedbackText"
-        class="companion-feedback"
-        :class="feedbackKind === 'error' ? 'is-error' : 'is-success'"
-        :role="feedbackKind === 'error' ? 'alert' : 'status'"
-        data-testid="companion-feedback"
-      >
-        {{ feedbackText }}
-      </p>
+      <div v-if="feedbackText" class="companion-feedback-wrap">
+        <p
+          class="companion-feedback"
+          :class="feedbackKind === 'error' ? 'is-error' : 'is-success'"
+          :role="feedbackKind === 'error' ? 'alert' : 'status'"
+          data-testid="companion-feedback"
+        >
+          {{ feedbackText }}
+        </p>
+      </div>
 
-      <!-- 配置与配对区域（启用时展开） -->
+      <!-- 配置与配对区域（启用时展开，以 1px 细分隔线清晰分层） -->
       <div v-if="prefs.enabled" class="companion-body" data-testid="companion-body">
-        <!-- 回环地址与一键测试连接 -->
-        <section class="companion-panel">
-          <div class="companion-field-row">
-            <label class="companion-field">
-              <span class="companion-label">{{ t('localCompanion.endpointLabel') }}</span>
-              <input
-                :value="endpointDraft"
-                type="url"
-                class="companion-input"
-                data-testid="companion-endpoint-input"
-                :placeholder="t('localCompanion.endpointPlaceholder')"
-                :disabled="busy"
-                :aria-invalid="!endpointValid ? 'true' : undefined"
-                :aria-describedby="!endpointValid ? 'companion-endpoint-error' : undefined"
-                @input="endpointDraft = ($event.target as HTMLInputElement).value"
-                @blur="commitEndpoint"
-              >
+        <!-- 1. 本机回环地址与测试连接 -->
+        <section class="companion-section">
+          <div class="companion-section-head">
+            <label class="companion-label" for="companion-endpoint-input">
+              {{ t('localCompanion.endpointLabel') }}
             </label>
+          </div>
+          <div class="companion-input-row">
+            <input
+              id="companion-endpoint-input"
+              :value="endpointDraft"
+              type="url"
+              class="companion-input is-mono"
+              data-testid="companion-endpoint-input"
+              :placeholder="t('localCompanion.endpointPlaceholder')"
+              :disabled="busy"
+              :aria-invalid="!endpointValid ? 'true' : undefined"
+              :aria-describedby="!endpointValid ? 'companion-endpoint-error' : undefined"
+              @input="endpointDraft = ($event.target as HTMLInputElement).value"
+              @blur="commitEndpoint"
+            >
             <el-button
-              size="small"
               type="primary"
+              class="companion-action-btn"
               data-testid="companion-test-btn"
               :disabled="busy || !endpointValid"
               :loading="testing"
@@ -94,21 +98,28 @@
           </p>
         </section>
 
-        <!-- 192-bit 安全配对区 -->
-        <section class="companion-panel">
-          <div class="companion-panel-head">
-            <span class="companion-label">{{ t('localCompanion.pairCodeLabel') }}</span>
-            <span class="companion-token-meta" data-testid="companion-token-status">
+        <!-- 2. 192-bit 一次性配对码 -->
+        <section class="companion-section">
+          <div class="companion-section-head">
+            <label class="companion-label" for="companion-pair-input">
+              {{ t('localCompanion.pairCodeLabel') }}
+            </label>
+            <span
+              class="companion-token-meta"
+              :class="{'is-paired': paired}"
+              data-testid="companion-token-status"
+            >
               {{ paired ? t('localCompanion.tokenStatusPaired', {masked: maskedToken}) : t('localCompanion.tokenStatusUnpaired') }}
             </span>
           </div>
 
-          <div class="companion-field-row">
+          <div class="companion-input-row">
             <div class="companion-secret-wrap">
               <input
+                id="companion-pair-input"
                 :value="pairCodeDraft"
                 :type="showPairCode ? 'text' : 'password'"
-                class="companion-input is-mono"
+                class="companion-input is-mono is-secret"
                 data-testid="companion-pair-input"
                 autocomplete="off"
                 spellcheck="false"
@@ -122,17 +133,51 @@
                 class="companion-mask-btn"
                 data-testid="companion-mask-toggle"
                 :aria-label="t('localCompanion.action.toggleMask')"
+                :title="t('localCompanion.action.toggleMask')"
                 :aria-pressed="showPairCode"
                 @click="showPairCode = !showPairCode"
               >
-                {{ showPairCode ? '●' : '○' }}
+                <svg
+                  v-if="showPairCode"
+                  class="companion-icon"
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                  <line x1="2" y1="2" x2="22" y2="22" />
+                </svg>
+                <svg
+                  v-else
+                  class="companion-icon"
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
               </button>
             </div>
 
             <div class="companion-pair-actions">
               <el-button
-                size="small"
                 type="primary"
+                class="companion-action-btn"
                 data-testid="companion-pair-btn"
                 :disabled="busy || !endpointValid || !pairCodeValid"
                 :loading="pairing"
@@ -142,7 +187,7 @@
               </el-button>
               <el-button
                 v-if="paired"
-                size="small"
+                class="companion-action-btn"
                 data-testid="companion-unpair-btn"
                 :disabled="busy"
                 @click="handleUnpair"
@@ -162,9 +207,9 @@
           </p>
         </section>
 
-        <!-- 实时本机硬件与能力发现标签 -->
-        <section class="companion-panel" data-testid="companion-capabilities-panel">
-          <div class="companion-panel-head">
+        <!-- 3. 已发现的本机算力能力 -->
+        <section class="companion-section" data-testid="companion-capabilities-panel">
+          <div class="companion-section-head">
             <span class="companion-label">{{ t('localCompanion.capabilitiesTitle') }}</span>
             <span v-if="hardwareLabel" class="companion-hw-pill" data-testid="companion-hardware-badge">
               {{ t('localCompanion.hardwareLabel') }}: {{ hardwareLabel }}
@@ -186,9 +231,9 @@
           </p>
         </section>
 
-        <!-- 按能力路由策略开关 -->
-        <section class="companion-panel" data-testid="companion-routing-panel">
-          <div class="companion-panel-head">
+        <!-- 4. 按能力路由策略（桌面端 2 列清爽单行开关列表，窄屏 1 列） -->
+        <section class="companion-section companion-routing-section" data-testid="companion-routing-panel">
+          <div class="companion-section-head">
             <span class="companion-label">{{ t('localCompanion.routingTitle') }}</span>
           </div>
           <div class="companion-routing-grid">
@@ -211,9 +256,25 @@
           </div>
         </section>
 
-        <p class="companion-safety-note" data-testid="companion-safety-note">
-          {{ t('localCompanion.syncSafetyNote') }}
-        </p>
+        <!-- 5. 嵌入式安全承诺底栏 -->
+        <footer class="companion-safety-bar" data-testid="companion-safety-note">
+          <svg
+            class="companion-safety-icon"
+            viewBox="0 0 24 24"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          <p class="companion-safety-text">{{ t('localCompanion.syncSafetyNote') }}</p>
+        </footer>
       </div>
     </div>
   </SettingsGroup>
@@ -422,14 +483,15 @@ watch(() => props.active, isActive => {
 .companion-card {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-3);
 }
 
 .companion-top-bar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--fr-space-3);
+  gap: var(--fr-space-4);
+  min-height: var(--fr-settings-row-min-height, 62px);
+  padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, var(--fr-space-5));
 }
 
 .companion-enable-copy {
@@ -437,6 +499,7 @@ watch(() => props.active, isActive => {
   flex-direction: column;
   gap: var(--fr-space-1);
   min-width: 0;
+  flex: 1;
 }
 
 .companion-heading-row {
@@ -447,14 +510,16 @@ watch(() => props.active, isActive => {
 }
 
 .companion-enable-title {
-  font-size: var(--fr-text-md);
+  font-size: var(--fr-text-base);
   font-weight: 600;
+  line-height: 1.45;
   color: var(--fr-color-ink);
 }
 
 .companion-enable-desc {
   margin: 0;
   font-size: var(--fr-text-sm);
+  line-height: 1.55;
   color: var(--fr-color-muted);
 }
 
@@ -466,6 +531,8 @@ watch(() => props.active, isActive => {
   border-radius: var(--fr-radius-full);
   font-size: var(--fr-text-xs);
   font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
   border: 1px solid var(--fr-color-line);
   background: var(--fr-color-surface-soft);
   color: var(--fr-color-muted);
@@ -494,6 +561,7 @@ watch(() => props.active, isActive => {
   height: 7px;
   border-radius: var(--fr-radius-full);
   background: var(--fr-color-muted);
+  flex-shrink: 0;
 }
 
 .companion-status-dot.is-ready {
@@ -509,11 +577,16 @@ watch(() => props.active, isActive => {
   background: var(--fr-danger);
 }
 
+.companion-feedback-wrap {
+  padding: 0 var(--fr-card-padding-inline, var(--fr-space-5)) var(--fr-space-3);
+}
+
 .companion-feedback {
   margin: 0;
   padding: var(--fr-space-2) var(--fr-space-3);
   border-radius: var(--fr-radius-sm);
   font-size: var(--fr-text-sm);
+  line-height: 1.5;
 }
 
 .companion-feedback.is-success {
@@ -529,20 +602,21 @@ watch(() => props.active, isActive => {
 .companion-body {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-3);
+  border-top: 1px solid var(--fr-card-border, var(--fr-color-line));
 }
 
-.companion-panel {
+.companion-section {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-2);
-  padding: var(--fr-space-3);
-  border: 1px solid var(--fr-color-line);
-  border-radius: var(--fr-radius-md);
-  background: var(--fr-color-surface-soft);
+  padding: var(--fr-space-4) var(--fr-card-padding-inline, var(--fr-space-5));
 }
 
-.companion-panel-head {
+.companion-section + .companion-section {
+  border-top: 1px solid var(--fr-card-border, var(--fr-color-line));
+}
+
+.companion-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -551,29 +625,32 @@ watch(() => props.active, isActive => {
 }
 
 .companion-label {
-  font-size: var(--fr-text-sm);
+  font-size: var(--fr-text-base);
   font-weight: 600;
+  line-height: 1.45;
   color: var(--fr-color-ink);
 }
 
 .companion-token-meta {
   font-size: var(--fr-text-xs);
+  line-height: 1.4;
   color: var(--fr-color-muted);
   font-family: var(--fr-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.companion-field-row {
+.companion-token-meta.is-paired {
+  padding: 2px 8px;
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-success-soft);
+  color: var(--fr-success);
+  font-weight: 600;
+}
+
+.companion-input-row {
   display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
+  align-items: center;
   gap: var(--fr-space-2);
-}
-
-.companion-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: 1 1 220px;
   min-width: 0;
 }
 
@@ -586,40 +663,63 @@ watch(() => props.active, isActive => {
 }
 
 .companion-input {
+  flex: 1 1 220px;
   width: 100%;
   min-width: 0;
-  height: 34px;
+  height: 36px;
   padding: 0 var(--fr-space-3);
   border: 1px solid var(--fr-color-line-strong);
-  border-radius: var(--fr-radius-sm);
+  border-radius: var(--fr-control-radius, var(--fr-radius-sm));
   background: var(--fr-color-surface);
   color: var(--fr-color-ink);
   font-size: var(--fr-text-base);
+  line-height: 1.4;
   box-sizing: border-box;
-  transition: border-color var(--fr-duration-fast) var(--fr-ease-out);
+  transition:
+    border-color var(--fr-duration-fast) var(--fr-ease-out),
+    box-shadow var(--fr-duration-fast) var(--fr-ease-out);
 }
 
 .companion-input.is-mono {
   font-family: var(--fr-font-mono);
-  padding-right: 36px;
+}
+
+.companion-input.is-secret {
+  padding-right: 40px;
+}
+
+.companion-input:hover:not(:disabled) {
+  border-color: var(--fr-color-brand-border);
 }
 
 .companion-input:focus-visible {
+  border-color: var(--fr-color-brand);
+  box-shadow: var(--fr-focus-ring);
   outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: 2px;
+  outline-offset: 1px;
+}
+
+.companion-input[aria-invalid="true"] {
+  border-color: var(--fr-danger);
 }
 
 .companion-mask-btn {
   position: absolute;
-  right: 6px;
-  width: 24px;
-  height: 24px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: var(--fr-radius-xs);
   background: transparent;
   color: var(--fr-color-muted);
   cursor: pointer;
+  transition:
+    background-color var(--fr-duration-instant) var(--fr-ease-out),
+    color var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .companion-mask-btn:hover {
@@ -629,85 +729,192 @@ watch(() => props.active, isActive => {
 
 .companion-mask-btn:focus-visible {
   outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: 2px;
+  outline-offset: 1px;
+}
+
+.companion-icon {
+  display: block;
+  flex-shrink: 0;
 }
 
 .companion-pair-actions {
   display: flex;
   align-items: center;
   gap: var(--fr-space-2);
+  flex-shrink: 0;
+}
+
+.companion-input-row :deep(.el-button.companion-action-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 36px;
+  min-height: 36px;
+  margin-left: 0;
+  padding: 0 var(--fr-space-4);
+  border-radius: var(--fr-control-radius, var(--fr-radius-sm));
+  font-size: var(--fr-text-base);
+  font-weight: 500;
+  line-height: 1;
+  transition:
+    background-color var(--fr-duration-instant) var(--fr-ease-out),
+    border-color var(--fr-duration-instant) var(--fr-ease-out),
+    transform var(--fr-duration-instant) var(--fr-ease-out);
+}
+
+.companion-input-row :deep(.el-button.companion-action-btn:active:not(:disabled)) {
+  transform: scale(0.985);
+}
+
+.companion-input-row :deep(.el-button.companion-action-btn > span) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  line-height: 1;
 }
 
 .companion-inline-error {
   margin: 0;
-  font-size: var(--fr-text-xs);
+  font-size: var(--fr-text-sm);
+  line-height: 1.5;
   color: var(--fr-danger);
 }
 
 .companion-hw-pill {
-  padding: 2px 8px;
+  padding: 2px 10px;
   border-radius: var(--fr-radius-full);
   background: var(--fr-brand-soft, var(--fr-color-brand-soft));
   color: var(--fr-color-brand-strong);
   font-size: var(--fr-text-xs);
   font-weight: 600;
   font-family: var(--fr-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .companion-cap-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--fr-space-2);
 }
 
 .companion-cap-chip {
-  padding: 3px 9px;
+  padding: 4px 10px;
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-full);
-  background: var(--fr-color-surface);
+  background: var(--fr-color-surface-soft);
   color: var(--fr-color-ink);
-  font-size: var(--fr-text-xs);
+  font-size: var(--fr-text-sm);
   font-weight: 500;
+  line-height: 1.35;
 }
 
 .companion-muted {
   margin: 0;
   font-size: var(--fr-text-sm);
+  line-height: 1.55;
   color: var(--fr-color-muted);
+}
+
+.companion-routing-section {
+  padding-bottom: var(--fr-space-3);
 }
 
 .companion-routing-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--fr-space-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--fr-space-6);
+  row-gap: 0;
 }
 
 .companion-routing-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--fr-space-2);
-  padding: var(--fr-space-2) var(--fr-space-3);
-  border: 1px solid var(--fr-color-line);
-  border-radius: var(--fr-radius-sm);
-  background: var(--fr-color-surface);
+  gap: var(--fr-space-3);
+  min-width: 0;
+  min-height: 48px;
+  padding: var(--fr-space-1) var(--fr-space-2);
+  margin-inline: calc(var(--fr-space-2) * -1);
+  border-bottom: 1px solid var(--fr-color-line);
+  border-radius: var(--fr-radius-xs);
+  cursor: pointer;
+  transition: background-color var(--fr-duration-instant) var(--fr-ease-out);
+}
+
+.companion-routing-item:hover {
+  background: var(--fr-color-surface-soft);
+}
+
+.companion-routing-item:nth-last-child(-n + 2) {
+  border-bottom: 0;
 }
 
 .companion-routing-name {
-  font-size: var(--fr-text-sm);
+  min-width: 0;
+  font-size: var(--fr-text-base);
+  font-weight: 500;
+  line-height: 1.45;
   color: var(--fr-color-ink);
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
-.companion-safety-note {
+.companion-safety-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--fr-space-2);
+  padding: var(--fr-space-3) var(--fr-card-padding-inline, var(--fr-space-5));
+  border-top: 1px solid var(--fr-card-border, var(--fr-color-line));
+  background: var(--fr-color-surface-soft);
+}
+
+.companion-safety-icon {
+  flex-shrink: 0;
+  color: var(--fr-success);
+}
+
+.companion-safety-text {
   margin: 0;
-  font-size: var(--fr-text-xs);
+  font-size: var(--fr-text-sm);
+  line-height: 1.5;
   color: var(--fr-color-muted);
 }
 
+@media (max-width: 780px) {
+  .companion-routing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .companion-routing-item:nth-last-child(2) {
+    border-bottom: 1px solid var(--fr-color-line);
+  }
+
+  .companion-routing-item:last-child {
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .companion-input-row {
+    flex-wrap: wrap;
+  }
+
+  .companion-pair-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .companion-input {
+  .companion-input,
+  .companion-mask-btn,
+  .companion-routing-item,
+  .companion-input-row :deep(.el-button.companion-action-btn) {
     transition: none;
+  }
+
+  .companion-input-row :deep(.el-button.companion-action-btn:active:not(:disabled)) {
+    transform: none;
   }
 }
 </style>

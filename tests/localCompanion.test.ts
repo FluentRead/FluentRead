@@ -819,12 +819,17 @@ describe('LocalCompanionSettings Vue behavior and token discipline', () => {
         expect(container.querySelector('[data-testid="companion-hardware-badge"]')?.textContent).toContain('apple-silicon-mlx');
         expect(container.querySelectorAll('[data-discovered-cap]').length).toBe(3);
 
-        // Pairing code mask toggle + invalid code error + valid pair + routing switch + unpair
+        // Pairing code mask toggle (linear eye SVG icon, no bare circle) + safety shield icon + invalid code error + valid pair + routing switch + unpair
         const pairInput = container.querySelector('[data-testid="companion-pair-input"]')!;
+        const maskToggle = container.querySelector('[data-testid="companion-mask-toggle"]')!;
         expect(pairInput.getAttribute('type')).toBe('password');
+        expect(maskToggle.querySelector('svg')).not.toBeNull();
+        expect(maskToggle.textContent?.trim()).toBe('');
+        expect(container.querySelector('[data-testid="companion-safety-note"] svg')).not.toBeNull();
         trigger('companion-mask-toggle', 'onClick');
         await settle();
         expect(pairInput.getAttribute('type')).toBe('text');
+        expect(maskToggle.querySelector('svg')).not.toBeNull();
 
         trigger('companion-pair-input', 'onInput', {target: {value: 'short'}});
         await settle();

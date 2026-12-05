@@ -32,7 +32,7 @@
   "localCompanion.capability.asr": "語音字幕轉寫（Whisper）",
   "localCompanion.capability.tts": "本地語音合成（TTS）",
   "localCompanion.capability.llm": "本機大模型（MLX / llama.cpp）",
-  "localCompanion.capability.stateSync": "脫敏偏好 / 術語 / 生詞本同步",
+  "localCompanion.capability.stateSync": "偏好與詞庫脫敏同步",
   "localCompanion.syncSafetyNote": "安全承諾：同步通道自動剝離所有雲端 API 金鑰與私密權杖，僅在受信任擴充背景上下文通訊。",
   "localCompanion.feedback.connected": "伴侶已就緒（FOCP v{version}），已發現 {count} 項原生算力能力。",
   "localCompanion.feedback.paired": "已完成安全配對並綁定本機權杖。",

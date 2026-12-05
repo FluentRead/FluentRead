@@ -32,7 +32,7 @@
   "localCompanion.capability.asr": "Transcripción de voz (Whisper)",
   "localCompanion.capability.tts": "Síntesis de voz local (TTS)",
   "localCompanion.capability.llm": "LLM local (MLX / llama.cpp)",
-  "localCompanion.capability.stateSync": "Sincronización sanitizada de preferencias / glosario / vocabulario",
+  "localCompanion.capability.stateSync": "Sincronización segura de ajustes y glosario",
   "localCompanion.syncSafetyNote": "Garantía de seguridad: la sincronización elimina automáticamente todas las claves API en la nube y solo opera desde el segundo plano confiable de la extensión.",
   "localCompanion.feedback.connected": "Companion está listo (FOCP v{version}) con {count} capacidades nativas.",
   "localCompanion.feedback.paired": "Emparejado de forma segura con token local vinculado.",

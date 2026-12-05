@@ -32,7 +32,7 @@
   "localCompanion.capability.asr": "Speech Transcription (Whisper)",
   "localCompanion.capability.tts": "Local Speech Synthesis (TTS)",
   "localCompanion.capability.llm": "Local LLM (MLX / llama.cpp)",
-  "localCompanion.capability.stateSync": "Desensitized Preferences / Glossary / Vocabulary Sync",
+  "localCompanion.capability.stateSync": "Desensitized Settings & Lexicon Sync",
   "localCompanion.syncSafetyNote": "Security guarantee: sync automatically strips all cloud API keys and secrets, and runs strictly in the trusted extension background context.",
   "localCompanion.feedback.connected": "Companion is ready (FOCP v{version}) with {count} native capabilities.",
   "localCompanion.feedback.paired": "Paired securely and bound local Bearer token.",

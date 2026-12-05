@@ -32,7 +32,7 @@
   "localCompanion.capability.asr": "Распознавание речи (Whisper)",
   "localCompanion.capability.tts": "Локальный синтез речи (TTS)",
   "localCompanion.capability.llm": "Локальная LLM (MLX / llama.cpp)",
-  "localCompanion.capability.stateSync": "Синхронизация настроек, глоссария и словаря без ключей",
+  "localCompanion.capability.stateSync": "Безопасная синхронизация настроек и словаря",
   "localCompanion.syncSafetyNote": "Гарантия безопасности: синхронизация удаляет все облачные API-ключи и выполняется строго из доверенного фонового процесса расширения.",
   "localCompanion.feedback.connected": "Компаньон готов (FOCP v{version}), обнаружено возможностей: {count}.",
   "localCompanion.feedback.paired": "Безопасное сопряжение завершено, локальный токен привязан.",

@@ -32,7 +32,7 @@
   "localCompanion.capability.asr": "音声文字起こし（Whisper）",
   "localCompanion.capability.tts": "ローカル音声合成（TTS）",
   "localCompanion.capability.llm": "ローカル LLM（MLX / llama.cpp）",
-  "localCompanion.capability.stateSync": "匿名化設定 / 用語集 / 単語帳同期",
+  "localCompanion.capability.stateSync": "設定・用語集・単語帳の匿名同期",
   "localCompanion.syncSafetyNote": "安全保証：同期時にクラウド API キーや秘密トークンを自動除去し、信頼済み拡張バックグラウンドでのみ通信します。",
   "localCompanion.feedback.connected": "コンパニオン準備完了（FOCP v{version}）、{count} 件のネイティブ機能を検出しました。",
   "localCompanion.feedback.paired": "安全にペアリングされ、ローカルトークンをバインドしました。",

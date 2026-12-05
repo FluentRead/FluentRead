@@ -1,7 +1,7 @@
 /**
  * @file src/features/writing-assistant/precheck/controller.ts
  * 文件职责：在网页编辑框中编排本地毫秒级写作预检的防抖调度、输入法 IME 组合态保护、原生 CSS.highlights 零 DOM 污染高亮与视口防遮挡定位。
- * 主要内容：监听输入与组合事件（180ms 防抖，IME 组合期间绝不打断或修改节点）；针对 contenteditable 优先注册 fluentread-precheck-error 与 fluentread-precheck-style 原生自定义高亮，保留撤销栈与宿主框架虚拟文档；支持点击/光标聚焦定位命中问题、一键忽略此次/忽略此词与彻底卸载清理。
+ * 主要内容：监听输入与组合事件（180ms 防抖，IME 组合期间绝不打断或修改节点）；针对 contenteditable 优先注册仅含细腻波浪下划线的 fluentread-precheck-error / fluentread-precheck-style 与仅作用于当前激活项柔和微弱高亮的 fluentread-precheck-active 原生自定义高亮，保留撤销栈与宿主框架虚拟文档；单次遍历缓存 Range 避免布局抖动与重复 DOM 扫描，支持点击/光标聚焦定位命中问题、一键忽略此次/忽略此词与彻底卸载清理。
  * 模块边界：只管理编辑框预检状态、原生高亮注册表与纯几何定位计算，不发起网络请求或直接修改持久配置，写回操作由调用方复用既有编辑框写回管线执行。
  */
 
@@ -15,11 +15,13 @@ import {
 export const WRITING_PRECHECK_DEBOUNCE_MS = 180;
 export const PRECHECK_HIGHLIGHT_ERROR_NAME = 'fluentread-precheck-error';
 export const PRECHECK_HIGHLIGHT_STYLE_NAME = 'fluentread-precheck-style';
+export const PRECHECK_HIGHLIGHT_ACTIVE_NAME = 'fluentread-precheck-active';
 export const PRECHECK_HIGHLIGHT_STYLE_ID = 'fluentread-precheck-highlight-style';
 
-const HIGHLIGHT_STYLE_CSS = [
-    `::highlight(${PRECHECK_HIGHLIGHT_ERROR_NAME}){text-decoration:underline wavy var(--fr-danger,#b42348);text-decoration-thickness:1.5px;text-underline-offset:2px;background-color:color-mix(in srgb,var(--fr-danger,#b42348) 10%,transparent)}`,
-    `::highlight(${PRECHECK_HIGHLIGHT_STYLE_NAME}){text-decoration:underline dotted var(--fr-info,#2563a6);text-decoration-thickness:1.5px;text-underline-offset:2px;background-color:color-mix(in srgb,var(--fr-info,#2563a6) 8%,transparent)}`,
+export const PRECHECK_HIGHLIGHT_STYLE_CSS = [
+    `::highlight(${PRECHECK_HIGHLIGHT_ERROR_NAME}){text-decoration:underline wavy var(--fr-danger,rgb(180 35 72));text-decoration-thickness:1.5px;text-underline-offset:3px;text-decoration-skip-ink:none}`,
+    `::highlight(${PRECHECK_HIGHLIGHT_STYLE_NAME}){text-decoration:underline wavy var(--fr-info,rgb(37 99 166));text-decoration-thickness:1.25px;text-underline-offset:3px;text-decoration-skip-ink:none}`,
+    `::highlight(${PRECHECK_HIGHLIGHT_ACTIVE_NAME}){background-color:color-mix(in srgb,var(--fr-color-brand,rgb(239 71 118)) 12%,transparent)}`,
 ].join('');
 
 export interface PrecheckRect {
@@ -81,13 +83,13 @@ export interface WritingPrecheckController {
     destroy(): void;
 }
 
-/** 计算就地修正浮卡的视口安全坐标，空间不足时自动上下翻转并贴边防遮挡。 */
+/** 计算就地修正浮卡的视口安全坐标，留出清晰呼吸间隙并在空间不足时自动上下翻转。 */
 export function computePrecheckCardPosition(
     anchorRect: PrecheckRect,
     cardSize: {readonly width: number; readonly height: number},
     viewport: PrecheckViewport,
     margin = 12,
-    gap = 8,
+    gap = 12,
 ): PrecheckCardPlacement {
     const minLeft = viewport.offsetLeft + margin;
     const maxLeft = Math.max(minLeft, viewport.offsetLeft + viewport.width - cardSize.width - margin);
@@ -142,14 +144,13 @@ function collectEditorTextNodes(root: HTMLElement): Text[] {
     return nodes;
 }
 
-/** 将 UTF-16 字符偏移映射为 contenteditable 内的原生 DOM Range，绝不修改原 DOM 结构。 */
-export function buildPrecheckTextRange(editor: HTMLElement, start: number, end: number): Range | null {
-    if (isInputOrTextarea(editor)) return null;
-    const doc = editor.ownerDocument;
-    if (typeof doc?.createRange !== 'function') return null;
-    const textNodes = collectEditorTextNodes(editor);
-    if (textNodes.length === 0) return null;
-
+function buildRangeFromTextNodes(
+    doc: Document | null | undefined,
+    textNodes: readonly Text[],
+    start: number,
+    end: number,
+): Range | null {
+    if (typeof doc?.createRange !== 'function' || textNodes.length === 0) return null;
     const range = doc.createRange();
     if (typeof range?.setStart !== 'function' || typeof range?.setEnd !== 'function') return null;
     let offset = 0;
@@ -169,6 +170,13 @@ export function buildPrecheckTextRange(editor: HTMLElement, start: number, end: 
     return null;
 }
 
+/** 将 UTF-16 字符偏移映射为 contenteditable 内的原生 DOM Range，绝不修改原 DOM 结构。 */
+export function buildPrecheckTextRange(editor: HTMLElement, start: number, end: number): Range | null {
+    if (isInputOrTextarea(editor)) return null;
+    const textNodes = collectEditorTextNodes(editor);
+    return buildRangeFromTextNodes(editor.ownerDocument, textNodes, start, end);
+}
+
 function resolveDefaultHighlightRegistry(): HighlightRegistryLike | null {
     const cssApi = (globalThis as {CSS?: {highlights?: HighlightRegistryLike}}).CSS;
     return cssApi?.highlights ?? null;
@@ -183,7 +191,7 @@ function ensureHighlightStyle(doc: Document): void {
     if (!doc.head || doc.getElementById(PRECHECK_HIGHLIGHT_STYLE_ID)) return;
     const style = doc.createElement('style');
     style.id = PRECHECK_HIGHLIGHT_STYLE_ID;
-    style.textContent = HIGHLIGHT_STYLE_CSS;
+    style.textContent = PRECHECK_HIGHLIGHT_STYLE_CSS;
     doc.head.appendChild(style);
 }
 
@@ -208,6 +216,7 @@ export function createWritingPrecheckController(
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     let destroyed = false;
     let runToken = 0;
+    let issueRanges: Array<Range | null> = [];
 
     let state: WritingPrecheckState = {
         issues: [],
@@ -234,15 +243,30 @@ export function createWritingPrecheckController(
     }
 
     function clearHighlights(doc: Document | null | undefined): void {
+        issueRanges = [];
         const registry = getRegistry();
         if (registry) {
             registry.delete(PRECHECK_HIGHLIGHT_ERROR_NAME);
             registry.delete(PRECHECK_HIGHLIGHT_STYLE_NAME);
+            registry.delete(PRECHECK_HIGHLIGHT_ACTIVE_NAME);
         }
         removeHighlightStyle(doc);
     }
 
-    function syncHighlights(targetEditor: HTMLElement, issues: readonly WritingPrecheckIssue[]): 'css-highlights' | 'none' {
+    function syncActiveHighlight(index: number): void {
+        const registry = getRegistry();
+        const createHighlight = getCreateHighlight();
+        if (!registry || !createHighlight) return;
+        const activeRange = index >= 0 ? issueRanges[index] ?? null : null;
+        if (activeRange) registry.set(PRECHECK_HIGHLIGHT_ACTIVE_NAME, createHighlight(activeRange));
+        else registry.delete(PRECHECK_HIGHLIGHT_ACTIVE_NAME);
+    }
+
+    function syncHighlights(
+        targetEditor: HTMLElement,
+        issues: readonly WritingPrecheckIssue[],
+        activeIndex: number,
+    ): 'css-highlights' | 'none' {
         const registry = getRegistry();
         const createHighlight = getCreateHighlight();
         if (!registry || !createHighlight || isInputOrTextarea(targetEditor)) {
@@ -250,19 +274,23 @@ export function createWritingPrecheckController(
             return 'none';
         }
 
+        const doc = targetEditor.ownerDocument;
+        const textNodes = issues.length > 0 ? collectEditorTextNodes(targetEditor) : [];
         const errorRanges: Range[] = [];
         const styleRanges: Range[] = [];
-        for (const issue of issues) {
-            const range = buildPrecheckTextRange(targetEditor, issue.start, issue.end);
-            if (!range) continue;
-            if (issue.severity === 'error') errorRanges.push(range);
-            else styleRanges.push(range);
-        }
+        issueRanges = issues.map(issue => {
+            const range = buildRangeFromTextNodes(doc, textNodes, issue.start, issue.end);
+            if (range) {
+                if (issue.severity === 'error') errorRanges.push(range);
+                else styleRanges.push(range);
+            }
+            return range;
+        });
 
         if (errorRanges.length > 0 || styleRanges.length > 0) {
-            ensureHighlightStyle(targetEditor.ownerDocument);
+            ensureHighlightStyle(doc);
         } else {
-            removeHighlightStyle(targetEditor.ownerDocument);
+            removeHighlightStyle(doc);
         }
 
         if (errorRanges.length > 0) registry.set(PRECHECK_HIGHLIGHT_ERROR_NAME, createHighlight(...errorRanges));
@@ -271,6 +299,7 @@ export function createWritingPrecheckController(
         if (styleRanges.length > 0) registry.set(PRECHECK_HIGHLIGHT_STYLE_NAME, createHighlight(...styleRanges));
         else registry.delete(PRECHECK_HIGHLIGHT_STYLE_NAME);
 
+        syncActiveHighlight(activeIndex);
         return 'css-highlights';
     }
 
@@ -297,12 +326,12 @@ export function createWritingPrecheckController(
             return state;
         }
 
-        const highlightMode = syncHighlights(currentEditor, result.issues);
         const nextIndex = result.issues.length === 0
             ? -1
             : state.activeIssueIndex >= 0 && state.activeIssueIndex < result.issues.length
                 ? state.activeIssueIndex
                 : 0;
+        const highlightMode = syncHighlights(currentEditor, result.issues, nextIndex);
 
         return emitState({
             issues: result.issues,
@@ -373,6 +402,7 @@ export function createWritingPrecheckController(
 
     function setActiveIssueIndex(index: number): void {
         if (index < -1 || index >= state.issues.length) return;
+        syncActiveHighlight(index);
         emitState({...state, activeIssueIndex: index});
     }
 
@@ -391,7 +421,7 @@ export function createWritingPrecheckController(
         if (!editor || !editor.isConnected) return null;
         const issue = state.issues[state.activeIssueIndex];
         if (!issue) return null;
-        const range = buildPrecheckTextRange(editor, issue.start, issue.end);
+        const range = issueRanges[state.activeIssueIndex] ?? buildPrecheckTextRange(editor, issue.start, issue.end);
         const rawRect = range?.getBoundingClientRect?.() ?? editor.getBoundingClientRect?.();
         if (!rawRect) return null;
         return {

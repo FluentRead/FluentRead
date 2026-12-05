@@ -1,7 +1,7 @@
 <!--
  * @file src/features/writing-assistant/ui/WritingPrecheckCard.vue
- * 文件职责：在网页输入框附近渲染克制精良的本地写作预检就地修正浮卡，实现本地毫秒级预检与 AI 深度润色的两段式交互衔接。
- * 主要内容：消费 shadow-tokens.css 语义变量（零硬编码十六进制色值，自动适配亮暗色与 10 套传统色皮肤），基于 computePrecheckCardPosition 实现视口防遮挡定位；展示问题分类与严重级徽章、简洁原因说明、一键采纳修正按钮、忽略此次/忽略此词次级操作及一键升级「AI 深度润色整句」按钮；完整支持 Escape/Enter/左右方向键导航与 prefers-reduced-motion。
+ * 文件职责：在网页输入框附近渲染贴合 FluentRead 原生划词卡语言的本地写作预检就地修正浮卡，实现本地毫秒级预检与 AI 深度润色的两段式交互衔接。
+ * 主要内容：消费 shadow-tokens.css 语义变量（零硬编码十六进制色值，自动适配亮暗色与 10 套传统色皮肤），基于 computePrecheckCardPosition（含清晰呼吸间隙）实现视口防遮挡定位；采用与原生划词卡一致的浅底标题栏 + 线性 SVG 导航/关闭/星辉图标 + 亮暗双轨高对比主按钮；完整支持 Escape / Enter / ArrowLeft / ArrowRight / Alt+ArrowUp / Alt+ArrowDown 键盘导航与 prefers-reduced-motion。
  * 模块边界：纯受控展示与交互组件，不直接修改宿主 DOM、不持有定时器或发起网络请求，所有替换、忽略与 AI 润色升级均通过事件回调通知宿主。
  -->
 <template>
@@ -41,9 +41,23 @@
             data-testid="precheck-prev"
             :disabled="activeIndex <= 0"
             :aria-label="t('writingPrecheck.action.previous')"
+            :title="t('writingPrecheck.action.previous')"
             @click="emit('navigate', activeIndex - 1)"
           >
-            ‹
+            <svg
+              class="fr-precheck-icon"
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
           </button>
           <span class="fr-precheck-counter" data-testid="precheck-counter">
             {{ t('writingPrecheck.counter', {current: activeIndex + 1, total: issues.length}) }}
@@ -54,9 +68,23 @@
             data-testid="precheck-next"
             :disabled="activeIndex >= issues.length - 1"
             :aria-label="t('writingPrecheck.action.next')"
+            :title="t('writingPrecheck.action.next')"
             @click="emit('navigate', activeIndex + 1)"
           >
-            ›
+            <svg
+              class="fr-precheck-icon"
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
           </button>
         </template>
         <button
@@ -64,9 +92,24 @@
           class="fr-precheck-icon-btn"
           data-testid="precheck-close"
           :aria-label="t('writingPrecheck.action.close')"
+          :title="t('writingPrecheck.action.close')"
           @click="emit('close')"
         >
-          ×
+          <svg
+            class="fr-precheck-icon"
+            viewBox="0 0 24 24"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
         </button>
       </div>
     </header>
@@ -121,7 +164,23 @@
         data-testid="precheck-ai-polish"
         @click="emit('aiPolish', activeIssue)"
       >
-        {{ t('writingPrecheck.action.aiPolish') }}
+        <svg
+          class="fr-precheck-icon"
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m12 3-1.9 5.1L5 10l5.1 1.9L12 17l1.9-5.1L19 10l-5.1-1.9L12 3Z" />
+          <path d="M5 3v4" />
+          <path d="M3 5h4" />
+        </svg>
+        <span>{{ t('writingPrecheck.action.aiPolish') }}</span>
       </button>
     </footer>
   </section>
@@ -177,7 +236,7 @@ const cardStyle = computed((): Record<string, string> => {
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
   };
-  const placement = computePrecheckCardPosition(props.anchorRect, {width: 340, height: 156}, viewport);
+  const placement = computePrecheckCardPosition(props.anchorRect, {width: 348, height: 168}, viewport);
   return {
     left: `${placement.left}px`,
     top: `${placement.top}px`,
@@ -191,12 +250,14 @@ function handleKeydown(event: KeyboardEvent): void {
     emit('close');
     return;
   }
-  if (event.key === 'ArrowLeft' && activeIndex.value > 0) {
+  const isPrev = event.key === 'ArrowLeft' || (event.altKey && event.key === 'ArrowUp');
+  if (isPrev && activeIndex.value > 0) {
     event.preventDefault();
     emit('navigate', activeIndex.value - 1);
     return;
   }
-  if (event.key === 'ArrowRight' && activeIndex.value < props.issues.length - 1) {
+  const isNext = event.key === 'ArrowRight' || (event.altKey && event.key === 'ArrowDown');
+  if (isNext && activeIndex.value < props.issues.length - 1) {
     event.preventDefault();
     emit('navigate', activeIndex.value + 1);
     return;
@@ -214,9 +275,9 @@ function handleKeydown(event: KeyboardEvent): void {
 .fr-precheck-card {
   position: fixed;
   z-index: 2147483645;
-  width: min(340px, calc(100vw - 24px));
+  width: min(348px, calc(100vw - 24px));
   box-sizing: border-box;
-  padding: var(--fr-space-3);
+  overflow: hidden;
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-lg);
   background: var(--fr-color-surface);
@@ -233,7 +294,10 @@ function handleKeydown(event: KeyboardEvent): void {
   align-items: center;
   justify-content: space-between;
   gap: var(--fr-space-2);
-  margin-bottom: var(--fr-space-2);
+  min-height: 38px;
+  padding: var(--fr-space-2) var(--fr-space-3);
+  border-bottom: 1px solid var(--fr-color-line);
+  background: var(--fr-color-surface-soft);
 }
 
 .fr-precheck-badges {
@@ -245,8 +309,8 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 .fr-precheck-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--fr-radius-full);
   flex-shrink: 0;
 }
@@ -260,16 +324,20 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 .fr-precheck-category {
-  font-size: var(--fr-text-sm);
+  font-size: var(--fr-text-base);
   font-weight: 600;
+  line-height: 1.35;
   color: var(--fr-color-ink);
+  white-space: nowrap;
 }
 
 .fr-precheck-severity {
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: var(--fr-radius-full);
   font-size: var(--fr-text-xs);
   font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .fr-precheck-severity.is-error {
@@ -286,19 +354,22 @@ function handleKeydown(event: KeyboardEvent): void {
   font-size: var(--fr-text-xs);
   color: var(--fr-color-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .fr-precheck-nav {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--fr-space-1);
   flex-shrink: 0;
 }
 
 .fr-precheck-counter {
+  padding: 0 2px;
   font-size: var(--fr-text-xs);
   color: var(--fr-color-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .fr-precheck-icon-btn {
@@ -312,9 +383,10 @@ function handleKeydown(event: KeyboardEvent): void {
   border-radius: var(--fr-radius-xs);
   background: transparent;
   color: var(--fr-color-muted);
-  font-size: var(--fr-text-md);
   cursor: pointer;
-  transition: background-color var(--fr-duration-instant) var(--fr-ease-out), color var(--fr-duration-instant) var(--fr-ease-out);
+  transition:
+    background-color var(--fr-duration-instant) var(--fr-ease-out),
+    color var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-precheck-icon-btn:hover:not(:disabled) {
@@ -323,8 +395,13 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 .fr-precheck-icon-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: not-allowed;
+}
+
+.fr-precheck-icon {
+  display: block;
+  flex-shrink: 0;
 }
 
 .fr-precheck-icon-btn:focus-visible,
@@ -338,47 +415,60 @@ function handleKeydown(event: KeyboardEvent): void {
 .fr-precheck-body {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-2);
+  gap: var(--fr-space-3);
+  padding: var(--fr-space-3);
 }
 
 .fr-precheck-message {
   margin: 0;
-  font-size: var(--fr-text-sm);
+  font-size: var(--fr-text-base);
+  line-height: 1.5;
   color: var(--fr-color-ink);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .fr-precheck-suggestions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--fr-space-2);
 }
 
 .fr-precheck-accept-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  min-height: 32px;
+  padding: 0 var(--fr-space-3);
   border: 1px solid var(--fr-color-line-strong);
   border-radius: var(--fr-radius-sm);
   background: var(--fr-color-surface-soft);
   color: var(--fr-color-ink);
   font-size: var(--fr-text-sm);
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--fr-duration-instant) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out);
+  transition:
+    background-color var(--fr-duration-instant) var(--fr-ease-out),
+    border-color var(--fr-duration-instant) var(--fr-ease-out),
+    box-shadow var(--fr-duration-instant) var(--fr-ease-out),
+    transform var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-precheck-accept-btn.is-primary {
   border-color: var(--fr-color-brand-action);
-  background: var(--fr-color-brand-action);
-  color: var(--fr-color-surface);
+  background: var(--fr-color-brand-action-gradient);
+  color: var(--fr-color-on-brand, white);
+  box-shadow: var(--fr-shadow-brand-action);
 }
 
 .fr-precheck-accept-btn.is-primary:hover {
-  background: var(--fr-color-brand-action-hover);
+  border-color: var(--fr-color-brand-action-hover);
+  background: var(--fr-color-brand-action-gradient-hover);
+  box-shadow: var(--fr-shadow-brand-action-hover);
 }
 
 .fr-precheck-accept-btn:not(.is-primary):hover {
+  border-color: var(--fr-color-brand-border);
   background: var(--fr-color-surface-hover);
 }
 
@@ -397,6 +487,7 @@ function handleKeydown(event: KeyboardEvent): void {
 .fr-precheck-empty {
   margin: 0;
   font-size: var(--fr-text-sm);
+  line-height: 1.5;
   color: var(--fr-color-muted);
 }
 
@@ -406,26 +497,35 @@ function handleKeydown(event: KeyboardEvent): void {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--fr-space-2);
-  margin-top: var(--fr-space-3);
-  padding-top: var(--fr-space-2);
+  padding: var(--fr-space-2) var(--fr-space-3);
   border-top: 1px solid var(--fr-color-line);
+  background: var(--fr-color-surface);
 }
 
 .fr-precheck-secondary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--fr-space-1);
 }
 
 .fr-precheck-ghost-btn {
-  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 var(--fr-space-2);
   border: 1px solid transparent;
   border-radius: var(--fr-radius-xs);
   background: transparent;
   color: var(--fr-color-muted);
   font-size: var(--fr-text-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--fr-duration-instant) var(--fr-ease-out), color var(--fr-duration-instant) var(--fr-ease-out);
+  transition:
+    background-color var(--fr-duration-instant) var(--fr-ease-out),
+    color var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-precheck-ghost-btn:hover {
@@ -434,15 +534,25 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 .fr-precheck-ai-btn {
-  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--fr-color-brand-border);
   border-radius: var(--fr-radius-sm);
   background: var(--fr-color-brand-soft);
   color: var(--fr-color-brand-strong);
   font-size: var(--fr-text-sm);
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--fr-duration-instant) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out);
+  transition:
+    background-color var(--fr-duration-instant) var(--fr-ease-out),
+    border-color var(--fr-duration-instant) var(--fr-ease-out),
+    transform var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-precheck-ai-btn:hover {

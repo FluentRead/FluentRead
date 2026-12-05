@@ -185,15 +185,25 @@ describe('WritingPrecheckCard Vue behavior and token discipline', () => {
         trigger('precheck-next', 'onClick');
         expect(events.navigate).toHaveBeenCalledWith(1);
 
-        // Keyboard shortcuts on card
-        const keyEvent = (key: string, target: unknown = card, currentTarget: unknown = card) => ({
+        // Linear SVG icons on navigation, close, and AI polish buttons
+        expect(container.querySelector('[data-testid="precheck-prev"] svg')).not.toBeNull();
+        expect(container.querySelector('[data-testid="precheck-next"] svg')).not.toBeNull();
+        expect(container.querySelector('[data-testid="precheck-close"] svg')).not.toBeNull();
+        expect(container.querySelector('[data-testid="precheck-ai-polish"] svg')).not.toBeNull();
+
+        // Keyboard shortcuts on card (ArrowLeft/Right, Alt+ArrowUp/Down, Enter, Escape)
+        const keyEvent = (key: string, target: unknown = card, currentTarget: unknown = card, altKey = false) => ({
             key,
+            altKey,
             target,
             currentTarget,
             preventDefault: vi.fn(),
         });
         trigger('writing-precheck-card', 'onKeydown', keyEvent('ArrowRight'));
         expect(events.navigate).toHaveBeenLastCalledWith(1);
+        trigger('writing-precheck-card', 'onKeydown', keyEvent('ArrowDown', card, card, true));
+        expect(events.navigate).toHaveBeenLastCalledWith(1);
+        trigger('writing-precheck-card', 'onKeydown', keyEvent('ArrowDown', card, card, false));
         trigger('writing-precheck-card', 'onKeydown', keyEvent('Enter'));
         expect(events.accept).toHaveBeenCalledTimes(3);
         trigger('writing-precheck-card', 'onKeydown', keyEvent('Enter', {}, card)); // child target ignored
@@ -214,6 +224,9 @@ describe('WritingPrecheckCard Vue behavior and token discipline', () => {
         expect(container.querySelector('[data-testid="precheck-no-suggestions"]')).not.toBeNull();
         trigger('writing-precheck-card', 'onKeydown', keyEvent('ArrowLeft'));
         expect(events.navigate).toHaveBeenLastCalledWith(0);
+        trigger('writing-precheck-card', 'onKeydown', keyEvent('ArrowUp', card, card, true));
+        expect(events.navigate).toHaveBeenLastCalledWith(0);
+        trigger('writing-precheck-card', 'onKeydown', keyEvent('ArrowUp', card, card, false));
         trigger('precheck-prev', 'onClick');
         expect(events.navigate).toHaveBeenLastCalledWith(0);
         trigger('precheck-close', 'onClick');

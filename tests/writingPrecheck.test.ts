@@ -19,9 +19,11 @@ import {
     buildPrecheckTextRange,
     computePrecheckCardPosition,
     createWritingPrecheckController,
+    PRECHECK_HIGHLIGHT_ACTIVE_NAME,
     PRECHECK_HIGHLIGHT_ERROR_NAME,
-    PRECHECK_HIGHLIGHT_STYLE_NAME,
+    PRECHECK_HIGHLIGHT_STYLE_CSS,
     PRECHECK_HIGHLIGHT_STYLE_ID,
+    PRECHECK_HIGHLIGHT_STYLE_NAME,
 } from '@/src/features/writing-assistant/precheck/controller';
 import {createWritingPrecheckSession} from '@/src/features/writing-assistant/precheck/session';
 import {parseWritingRequest} from '@/src/features/writing-assistant/background';
@@ -236,7 +238,11 @@ describe('precheck controller, IME protection, CSS.highlights, and two-stage ses
         expect(state.highlightMode).toBe('css-highlights');
         expect(registryStore.has(PRECHECK_HIGHLIGHT_ERROR_NAME)).toBe(true);
         expect(registryStore.has(PRECHECK_HIGHLIGHT_STYLE_NAME)).toBe(true);
+        expect(registryStore.has(PRECHECK_HIGHLIGHT_ACTIVE_NAME)).toBe(true);
         expect(document.getElementById(PRECHECK_HIGHLIGHT_STYLE_ID)).not.toBeNull();
+        expect(PRECHECK_HIGHLIGHT_STYLE_CSS).not.toMatch(/#[0-9a-fA-F]{3,8}\b/u);
+        expect(PRECHECK_HIGHLIGHT_STYLE_CSS).toContain(`::highlight(${PRECHECK_HIGHLIGHT_ACTIVE_NAME}){background-color:`);
+        expect(PRECHECK_HIGHLIGHT_STYLE_CSS.split(`::highlight(${PRECHECK_HIGHLIGHT_ACTIVE_NAME})`)[0]).not.toContain('background-color');
 
         // IME composition must suppress input checks completely
         const compStart = new document.defaultView!.Event('compositionstart');
@@ -259,7 +265,10 @@ describe('precheck controller, IME protection, CSS.highlights, and two-stage ses
 
         // Ignore issue & ignore word update highlights cleanly
         expect(controller.findIssueAtOffset(1)).toBe(0);
+        controller.setActiveIssueIndex(-1);
+        expect(registryStore.has(PRECHECK_HIGHLIGHT_ACTIVE_NAME)).toBe(false);
         controller.setActiveIssueIndex(0);
+        expect(registryStore.has(PRECHECK_HIGHLIGHT_ACTIVE_NAME)).toBe(true);
         controller.setActiveIssueIndex(99); // ignored out-of-bounds
         expect(controller.getActiveIssueRect()).toEqual({left: 40, top: 60, right: 120, bottom: 80, width: 80, height: 20});
 
@@ -292,6 +301,7 @@ describe('precheck controller, IME protection, CSS.highlights, and two-stage ses
         expect(controller.getActiveIssueRect()).toBeNull();
         expect(registry.delete).toHaveBeenCalledWith(PRECHECK_HIGHLIGHT_ERROR_NAME);
         expect(registry.delete).toHaveBeenCalledWith(PRECHECK_HIGHLIGHT_STYLE_NAME);
+        expect(registry.delete).toHaveBeenCalledWith(PRECHECK_HIGHLIGHT_ACTIVE_NAME);
     });
 
     it('gracefully falls back when Range API, CSS.highlights, or textarea rect is unavailable', async () => {
@@ -395,7 +405,7 @@ describe('precheck controller, IME protection, CSS.highlights, and two-stage ses
             {width: 340, height: 150},
             {offsetLeft: 0, offsetTop: 0, width: 1200, height: 800},
         );
-        expect(below).toEqual({left: 100, top: 108, placement: 'below'});
+        expect(below).toEqual({left: 100, top: 112, placement: 'below'});
 
         const above = computePrecheckCardPosition(
             {left: 1000, top: 700, right: 1100, bottom: 720, width: 100, height: 20},
@@ -404,7 +414,7 @@ describe('precheck controller, IME protection, CSS.highlights, and two-stage ses
         );
         expect(above.placement).toBe('above');
         expect(above.left).toBe(848);
-        expect(above.top).toBe(542);
+        expect(above.top).toBe(538);
 
         const cramped = computePrecheckCardPosition(
             {left: 0, top: 60, right: 40, bottom: 80, width: 40, height: 20},

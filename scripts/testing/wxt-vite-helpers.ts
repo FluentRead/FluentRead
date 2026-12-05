@@ -461,7 +461,7 @@ function buildClassicContentScriptLoader(name: string, esmEntryPath: string, isP
     if (SHADOW_UI_CONTENT_SCRIPT_NAMES.has(name)) {
         const cssLiteral = JSON.stringify(`/content-scripts/${name}.css`);
         const warnFn = isProduction ? '()=>{}' : 'console.warn.bind(console)';
-        const loadCssFn = `(()=>{let p;return()=>p||(p=(async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);return await res.text();}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}})().finally(()=>{p=undefined;}));})()`;
+        const loadCssFn = `(()=>{let p;return()=>p||(p=(async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);return await res.text();}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a&&typeof r?.sendMessage==="function"){try{const bg=await r.sendMessage({type:"loadContentUiCss",path:${cssLiteral}});if(bg?.success&&typeof bg.css==="string"&&bg.css)return bg.css;}catch{}}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}})().finally(()=>{p=undefined;}));})()`;
         return `(()=>{${guardRuntime}const w=${warnFn};(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={})[${JSON.stringify(name)}]={reset:"/* WXT Shadow Root Reset */ :host{all:initial !important;}",loadCss:${loadCssFn}};${loadEsm}})();\n`;
     }
     return `(()=>{${guardRuntime}${loadEsm}})();\n`;

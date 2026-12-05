@@ -48,6 +48,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -65,6 +66,7 @@ export const ruRUMessages = {
     ...pdfFigureTranslationMessages['ru-RU'],
     ...popupSponsorMessages['ru-RU'],
     ...freePublicProvidersMessages['ru-RU'],
+    ...safariPermissionsMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",
@@ -1167,7 +1169,7 @@ export const ruRUMessages = {
     'video.modelSmallName': 'Small · Качество',
     'video.modelSmallHint': 'Надёжнее для разных языков, требует больше памяти',
     'video.modelChoiceHint': 'Для разных языков рекомендуется Small; на менее мощных устройствах выберите Tiny или Base',
-    'video.modelDeviceHint': 'Поддерживаются настольные Chrome, Edge и Firefox. Первая загрузка требует интернета; Small занимает около 590 МБ. Скорость зависит от GPU, CPU и памяти.',
+    'video.modelDeviceHint': 'Поддерживаются современные браузеры. Первая загрузка требует интернета; Small занимает около 590 МБ. Скорость зависит от GPU, CPU и памяти.',
     'video.modelSize': '~{size} МБ',
     'video.modelRecommended': 'Рекомендуется',
     'video.modelDownloaded': 'Загружена',

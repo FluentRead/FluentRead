@@ -34,6 +34,20 @@ export const EXTENSION_HOST_PERMISSIONS: readonly string[] = [
 ];
 
 /**
+ * Safari MV2 将 host_permissions 合并入 permissions；仅保留 <all_urls>，
+ * 避免与 optional_permissions 中的免费服务精确域重复，也避免在 Safari 设置页列出多余主机条目。
+ */
+export const SAFARI_HOST_PERMISSIONS: readonly string[] = ['<all_urls>'];
+
+const SAFARI_ACTION_ICONS: Readonly<Record<string, string>> = {
+    '16': 'icon/16.png',
+    '32': 'icon/32.png',
+    '48': 'icon/48.png',
+    '64': 'icon/64.png',
+    '128': 'icon/128.png',
+};
+
+/**
  * 按目标浏览器选择本地 ONNX WASM 变体：
  * - Chrome / Edge（已通过 minimum_chrome_version 137 锁定 JSPI）：使用体积更小且无栈改写开销的 JSPI 变体；
  * - Firefox（strict_min_version 140.0，JSPI 直到 Firefox 153 才默认开启，且 Thunderbird 复用 Firefox 产物）与 Safari：使用兼容更广的 Asyncify 变体。
@@ -71,6 +85,38 @@ export function configureSafariBackgroundPage(
         throw new Error('Safari 后台入口已变化，无法安全生成显式 UTF-8 页面');
     }
     manifest.background = {persistent: false, page: 'safari-background.html'};
+}
+
+/**
+ * 修正 WXT 为 Safari MV2 生成的清单细节：
+ * - 移除 Safari 不支持的 options_ui.open_in_tab（Safari 原生即在新标签页打开 options_ui.page），消除 packager 告警；
+ * - 为 browser_action 补齐多分辨率 default_icon，避免 Retina 工具栏与扩展列表模糊；
+ * - 移除 Safari 不支持的 content_scripts[].match_about_blank，消除 packager 告警；
+ * - 保留 5 个桥接脚本的 world: "MAIN"，避免在未提供 CSP 兼容替代方案前退化到隔离世界。
+ */
+export function configureSafariManifest(
+    env: Pick<ConfigEnv, 'browser' | 'manifestVersion'>,
+    manifest: {
+        options_ui?: {page?: string; open_in_tab?: boolean};
+        browser_action?: {default_popup?: string; default_title?: string; default_icon?: unknown};
+        content_scripts?: Array<{match_about_blank?: boolean}>;
+    },
+): void {
+    if (env.browser !== 'safari' || env.manifestVersion !== 2) return;
+    if (manifest.options_ui && 'open_in_tab' in manifest.options_ui) {
+        const {open_in_tab: _ignoredOpenInTab, ...restOptionsUi} = manifest.options_ui;
+        manifest.options_ui = restOptionsUi;
+    }
+    if (manifest.browser_action && !manifest.browser_action.default_icon) {
+        manifest.browser_action = {...manifest.browser_action, default_icon: {...SAFARI_ACTION_ICONS}};
+    }
+    if (Array.isArray(manifest.content_scripts)) {
+        manifest.content_scripts = manifest.content_scripts.map(entry => {
+            if (!('match_about_blank' in entry)) return entry;
+            const {match_about_blank: _ignored, ...rest} = entry;
+            return rest;
+        });
+    }
 }
 
 /**
@@ -160,7 +206,7 @@ export function createFirefoxManifest(env: Pick<ConfigEnv, 'browser'>): Partial<
     } as Partial<UserManifest>;
 }
 
-/** 生成 Safari 最低版本与 MV2 服务域可选权限字段。 */
+/** 生成 Safari 最低版本、原生快捷键命令与 MV2 服务域可选权限字段。 */
 export function createSafariManifest(env: Pick<ConfigEnv, 'browser' | 'manifestVersion'>): Partial<UserManifest> {
     if (env.browser !== 'safari') return {};
     // Safari 26 起支持现有 DNR initiatorDomains/requestMethods 隔离条件；iOS 与 Safari 版本号一致。
@@ -169,7 +215,14 @@ export function createSafariManifest(env: Pick<ConfigEnv, 'browser' | 'manifestV
         browser_specific_settings: {safari: {strict_min_version: '26.0'}},
         // iOS 26.2 单变量验收中，只有显式 optional_permissions 才实际弹出服务域授权。
         // 这是 MV2 字段；required 网页访问保持原样，授权入口每次仅请求一个服务的精确域。
-        ...(env.manifestVersion === 2 ? {optional_permissions: Object.values(FREE_PROVIDER_ORIGINS).flat()} : {}),
+        // 快捷键不预设 suggested_key，避免与 macOS/Safari 系统热键冲突，用户可在 Safari 设置 → 扩展中自由绑定。
+        ...(env.manifestVersion === 2 ? {
+            commands: {
+                _execute_browser_action: {description: '__MSG_commandOpenPopup__'},
+                'toggle-page-translation': {description: '__MSG_commandTogglePageTranslation__'},
+            },
+            optional_permissions: Object.values(FREE_PROVIDER_ORIGINS).flat(),
+        } : {}),
     } as Partial<UserManifest>;
 }
 

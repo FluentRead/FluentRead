@@ -650,7 +650,10 @@
       "tests/pdfPipelineCore.test.ts",
       "tests/pdfPipelinePassword.test.ts",
       "tests/pdfWorkspaceModel.test.ts",
-      "tests/pdfFigureLightbox.test.ts"
+      "tests/pdfFigureLightbox.test.ts",
+      "tests/safariSitePermissions.test.ts",
+      "tests/contentUiCssHandler.test.ts",
+      "tests/safariRouteWatcher.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

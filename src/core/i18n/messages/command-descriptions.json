@@ -1,0 +1,22 @@
+{
+  "openPopup": {
+    "zh-CN": "打开流畅阅读快捷面板",
+    "zh-TW": "開啟流暢閱讀快捷面板",
+    "en-US": "Open FluentRead popup",
+    "ja-JP": "FluentRead パネルを開く",
+    "ko-KR": "FluentRead 패널 열기",
+    "fr-FR": "Ouvrir le panneau FluentRead",
+    "ru-RU": "Открыть панель FluentRead",
+    "es-ES": "Abrir el panel de FluentRead"
+  },
+  "togglePageTranslation": {
+    "zh-CN": "双语翻译或还原当前网页",
+    "zh-TW": "雙語翻譯或還原目前網頁",
+    "en-US": "Translate or restore current page",
+    "ja-JP": "現在のページを翻訳または元に戻す",
+    "ko-KR": "현재 페이지 번역 또는 원문 복원",
+    "fr-FR": "Traduire ou restaurer la page actuelle",
+    "ru-RU": "Перевести или восстановить текущую страницу",
+    "es-ES": "Traducir o restaurar la página actual"
+  }
+}

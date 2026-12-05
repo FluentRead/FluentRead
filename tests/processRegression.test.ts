@@ -19,6 +19,7 @@ const nativeGroups = [
     'tests/releasePublish.test.mjs',
     'tests/releaseEdge.test.mjs',
     'tests/releaseSafariProject.test.mjs',
+    'tests/safariContainerUi.test.mjs',
     'tests/releaseStorePreflight.test.mjs',
   ], arguments: ['--test-concurrency=1']},
   {name: 'agent bridge', files: ['tests/agentBridge.test.mjs'], arguments: []},

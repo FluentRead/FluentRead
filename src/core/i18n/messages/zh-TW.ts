@@ -47,6 +47,7 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import countForms from './count-forms.json';
 import zhTWLegacyBase from './zh-tw-legacy/zh-TW.json';
 
@@ -77,6 +78,7 @@ export const zhTWMessages = {
     ...interfaceSkinRandomMessages['zh-TW'],
     ...popupSponsorMessages['zh-TW'],
     ...freePublicProvidersMessages['zh-TW'],
+    ...safariPermissionsMessages['zh-TW'],
     "settings.backup.includeContext": "包含單字上下文",
     "feedback.serviceHint": "檢查所選服務的連接或模型設定後再試。",
     "feedback.retryHint": "稍後重試，原文和當前選區會繼續保留。",
@@ -1436,7 +1438,7 @@ export const zhTWMessages = {
     'video.modelSmallName': 'Small · 高品質',
     'video.modelSmallHint': '多語種更可靠，記憶體占用更高',
     'video.modelChoiceHint': '多語種推薦 Small；輕量設備可選 Tiny 或 Base',
-    'video.modelDeviceHint': '支援桌面版 Chrome、Edge 和 Firefox。首次下載需聯網；Small 約 590 MB，辨識速度取決於 GPU、CPU 和記憶體。',
+    'video.modelDeviceHint': '支援桌面端現代瀏覽器。首次下載需聯網；Small 約 590 MB，辨識速度取決於 GPU、CPU 和記憶體。',
     'video.modelSize': '約 {size} MB',
     'video.modelRecommended': '推薦',
     'video.modelDownloaded': '已下載',

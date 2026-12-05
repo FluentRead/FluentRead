@@ -1,9 +1,9 @@
 /**
  * @file src/core/i18n/bundles.ts
  *
- * 文件职责：静态汇总中文以外六种界面语言的完整资源包，作为构建期 JSON 生成、userscript 单文件产物与测试的唯一来源。
+ * 文件职责：静态汇总中文以外七种界面语言的完整资源包，作为构建期 JSON 生成、userscript 单文件产物与测试的唯一来源。
  * 主要内容：导出包含稳定资源、旧文案词典和按语言展开的旧文案模板的 UI_LANGUAGE_BUNDLES，
- * 以及生成按需加载文件的 createUiLanguageBundleFiles、生成七语扩展名称、安装说明和工具栏提示的 createExtensionMetadataLocaleFiles。
+ * 以及生成按需加载文件的 createUiLanguageBundleFiles、生成八语扩展名称、安装说明、工具栏提示与快捷键描述的 createExtensionMetadataLocaleFiles。
  * 模块边界：扩展的 content、background 和扩展页面不得直接 import 本文件，否则会把六种语言重新打进每个 bundle；
  * 它们通过 src/platform/i18n 按当前界面语言加载构建产物。本文件不访问浏览器 API，也不读写配置。
  */
@@ -20,6 +20,7 @@ import {koKRLegacyText, koKRMessages} from './messages/ko-KR';
 import {ruRULegacyText, ruRUMessages} from './messages/ru-RU';
 import productDescriptions from './messages/product-descriptions.json';
 import toolbarDescriptions from './messages/toolbar-descriptions.json';
+import commandDescriptions from './messages/command-descriptions.json';
 import {UI_LANGUAGE_OPTIONS} from './language';
 import type {RegisteredUiLanguage, UiLanguageBundle} from './types';
 
@@ -54,6 +55,8 @@ export function createExtensionMetadataLocaleFiles(): Array<{relativeDest: strin
                 extensionName: {message: name},
                 extensionDescription: {message: productDescriptions[language]},
                 extensionToolbarTitle: {message: `${name} · ${toolbarDescriptions[language]}`},
+                commandOpenPopup: {message: commandDescriptions.openPopup[language]},
+                commandTogglePageTranslation: {message: commandDescriptions.togglePageTranslation[language]},
             }),
         };
     });

@@ -26,6 +26,10 @@ const NON_TYPING_CUSTOM_ROLES = new Set([
     'menuitemradio',
     'menuitemcheckbox',
     'tab',
+    'article',
+    'link',
+    'img',
+    'heading',
 ]);
 // 这些标签天生可聚焦；焦点停在它们上面不代表用户正在输入文字（文本型 INPUT 已由 isTypingTarget 先行拦下）。
 const NATIVE_FOCUSABLE_TAGS = ['A', 'AREA', 'AUDIO', 'BUTTON', 'DETAILS', 'EMBED', 'IFRAME', 'INPUT', 'LABEL', 'OBJECT', 'SUMMARY', 'VIDEO'];
@@ -72,9 +76,11 @@ export function isEditingInPage(event: KeyboardEvent, pageDocument: Document = d
 
 /**
  * 判断按键是否是用户正在输入的字符：输入法组合期间，或在输入场景内按下不含 Control/Alt/Meta 的组合
- * （如 Shift+1、F9、数字）。页面级快捷键遇到这类按键必须让行，不能 preventDefault 吞掉字符。
+ * （如 Shift+1、F9、数字）。macOS Safari 在中文输入法或 Option 死键下会为修饰键组合设置 keyCode=229，
+ * 仅在未按下 Control/Alt/Meta 时把非组合态的 229 当作输入法按键，避免误吞页面级快捷键。
  */
 export function isTypingKeystroke(event: KeyboardEvent, pageDocument: Document = document): boolean {
-    if (event.isComposing || event.keyCode === 229) return true;
-    return !event.ctrlKey && !event.altKey && !event.metaKey && isEditingInPage(event, pageDocument);
+    if (event.isComposing) return true;
+    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    return event.keyCode === 229 || isEditingInPage(event, pageDocument);
 }

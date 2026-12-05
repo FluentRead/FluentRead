@@ -94,6 +94,7 @@ export function mountSelectionTranslator(ctx?: ContentScriptContext) {
     hostId: 'fluent-read-selection-translator-container',
     component: SelectionTranslator,
     zIndex: 2_147_483_646,
+    hostPosition: 'static',
     // 词卡包含复制、朗读和翻译动作，closed root 防止宿主页通过合成 DOM 事件调用这些能力。
     mode: 'closed',
     props: {

@@ -33,15 +33,22 @@ export interface VueShadowUiOptions {
   configureApp?: (app: VueApp, container: HTMLElement) => void;
   /** 让 Shadow UI 承载一个独立的全视口页面，而不是零尺寸浮层。 */
   viewport?: boolean;
+  /** 控制浮层宿主定位；static 可避免在 Safari 中与外层 !important 定位覆盖冲突或额外建立层叠上下文。 */
+  hostPosition?: 'relative' | 'static';
 }
 
 const SHADOW_FOUNDATION_PREFIX = '@layer fr-f,fr-t;@layer fr-f{:host{all:initial!important;display:block!important;position:';
 
 const SHADOW_FOUNDATION_SUFFIX = 'contain:none!important;color-scheme:light dark}html,body{width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:visible!important}:host[data-fluent-read-viewport-ui="true"]{display:block!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;pointer-events:auto!important}:host[data-fluent-read-viewport-ui="true"]>div{width:100%!important;height:100%!important;overflow:hidden!important}:host([data-fluent-read-ui-suspended="true"]){visibility:hidden!important;pointer-events:none!important}*,*::before,*::after{box-sizing:border-box}}';
 
-const OVERLAY_FOUNDATION_CSS = `${SHADOW_FOUNDATION_PREFIX}relative!important;width:0!important;height:0!important;overflow:visible!important;${SHADOW_FOUNDATION_SUFFIX}`;
-
-const VIEWPORT_FOUNDATION_CSS = `${SHADOW_FOUNDATION_PREFIX}fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;${SHADOW_FOUNDATION_SUFFIX}`;
+function buildShadowFoundationCss(viewport: boolean | undefined, hostPosition: 'relative' | 'static' | undefined, zIndex: number): string {
+  if (viewport) {
+    return `${SHADOW_FOUNDATION_PREFIX}fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;z-index:${zIndex}!important;${SHADOW_FOUNDATION_SUFFIX}`;
+  }
+  const position = hostPosition === 'static' ? 'static' : 'relative';
+  const zIndexRule = position === 'static' ? '' : `z-index:${zIndex}!important;`;
+  return `${SHADOW_FOUNDATION_PREFIX}${position}!important;width:0!important;height:0!important;overflow:visible!important;${zIndexRule}${SHADOW_FOUNDATION_SUFFIX}`;
+}
 
 const LAYERED_SHADOW_TOKENS_CSS = `@layer fr-t{${shadowTokensCss}}`;
 
@@ -85,7 +92,8 @@ export async function createVueShadowUi(
   let currentMount: VueShadowMount | undefined;
   let initialMount: VueShadowMount | null | undefined;
   const useConstructableTokens = typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype;
-  const foundationCss = (options.viewport ? VIEWPORT_FOUNDATION_CSS : OVERLAY_FOUNDATION_CSS)
+  const zIndex = options.zIndex ?? 2_147_483_647;
+  const foundationCss = buildShadowFoundationCss(options.viewport, options.hostPosition, zIndex)
     + (useConstructableTokens ? '' : LAYERED_SHADOW_TOKENS_CSS);
   // `viewport` 是 userscript 对 WXT Shadow UI 契约的扩展字段；扩展构建使用 WXT
   // 类型，userscript alias 使用本地兼容实现，因此在边界处保留运行时字段并收窄类型。
@@ -96,7 +104,7 @@ export async function createVueShadowUi(
     // 保留同一 Vue 实例和交互状态，清理仍由 WXT 与 feature 生命周期负责。
     anchor: 'html',
     alignment: 'top-left',
-    zIndex: options.zIndex ?? 2_147_483_647,
+    zIndex,
     mode: options.mode ?? 'open',
     viewport: options.viewport,
     scopeRoot: options.viewport,

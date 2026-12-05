@@ -1,0 +1,12 @@
+{
+  "safari.permissions.siteTitle": "需要 Safari 網站存取權限",
+  "safari.permissions.sitePromptKnown": "Safari 尚未允許流暢閱讀存取 {host}。授權後即可直接翻譯目前網頁。",
+  "safari.permissions.sitePromptRedacted": "Safari 目前限制了擴充功能讀取此分頁。請前往 Safari「設定 → 擴充功能 → 流暢閱讀」允許存取此網站（或所有網站），然後重新點擊翻譯。",
+  "safari.permissions.allowThisSite": "允許存取此網站",
+  "safari.permissions.granting": "正在請求授權…",
+  "safari.permissions.accessDenied": "未獲得授權。你可以重試，或在 Safari「設定 → 擴充功能 → 流暢閱讀」中允許存取。",
+  "safari.permissions.siteGranted": "已允許存取 {host}。若頁面尚未就緒，重新整理目前網頁後即可翻譯。",
+  "safari.permissions.serviceAccessNeeded": "Safari 尚未授權存取 {host}，測試連線與翻譯請求可能會失敗。",
+  "safari.permissions.grantServiceAccess": "授權存取 {host}",
+  "safari.permissions.dismiss": "關閉提示"
+}

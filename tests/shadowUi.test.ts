@@ -226,7 +226,20 @@ describe('Vue Shadow UI 平台适配器', () => {
     const [, options] = mocks.createShadowRootUi.mock.calls[0];
     options.onMount({});
     expect(options).toEqual(expect.objectContaining({zIndex: 99, mode: 'closed'}));
+    expect(options.css).toContain('position:relative!important;');
+    expect(options.css).toContain('z-index:99!important;');
     expect(mocks.createApp).toHaveBeenCalledWith({name: 'ClosedFixture'}, props);
+
+    await createVueShadowUi({} as never, {
+      name: 'static-host-ui',
+      hostId: 'static-host',
+      component: {name: 'StaticHostFixture'},
+      zIndex: 123,
+      hostPosition: 'static',
+    });
+    const [, staticOptions] = mocks.createShadowRootUi.mock.calls[1];
+    expect(staticOptions.css).toContain('position:static!important;');
+    expect(staticOptions.css).not.toContain('z-index:123!important;');
   });
 
   it('保留 WXT 创建失败，让 feature 运行时决定如何降级', async () => {

@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {
     createFullPageScrollController,
+    runInFullPageCommitBatch,
     withFullPageViewportAnchor,
     withFullPageRestorationAnchors,
 } from '@/src/features/full-page-translation/content/viewportStability';
@@ -871,5 +872,66 @@ describe('全文翻译视口稳定性', () => {
         active = false;
         controller.note();
         expect(controller.isScrolling).toBe(false);
+    });
+
+    it('同帧多次全文提交合并为单次锚点事务，超批上限顺延下帧且单个异常不影响同批其余提交', async () => {
+        const rafQueue: FrameRequestCallback[] = [];
+        const cancelRaf = vi.fn();
+        Object.defineProperty(window, 'requestAnimationFrame', {
+            configurable: true,
+            value: vi.fn((cb: FrameRequestCallback) => {
+                rafQueue.push(cb);
+                return rafQueue.length;
+            }),
+        });
+        Object.defineProperty(window, 'cancelAnimationFrame', {configurable: true, value: cancelRaf});
+        Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
+        Object.defineProperty(window, 'scrollY', {configurable: true, value: 100});
+        const anchor = document.createElement('div');
+        document.body.append(anchor);
+        anchor.getBoundingClientRect = () => ({width: 200, height: 40, top: 120, bottom: 160} as DOMRect);
+        const hitTest = vi.fn(() => anchor);
+        Object.defineProperty(document, 'elementFromPoint', {configurable: true, value: hitTest});
+
+        const nodes = Array.from({length: 14}, () => {
+            const el = document.createElement('p');
+            document.body.append(el);
+            el.getBoundingClientRect = () => ({width: 200, height: 30, top: -60, bottom: -30} as DOMRect);
+            return el;
+        });
+
+        const settledPromise = Promise.allSettled(nodes.map((node, index) => runInFullPageCommitBatch(node, () => {
+            if (index === 1) throw new Error('boom');
+            return withFullPageViewportAnchor(() => index, [node]);
+        })));
+
+        expect(rafQueue).toHaveLength(1);
+        rafQueue.shift()!(16);
+        // 第一批 12 个节点仅执行一次命中测试锚点事务，剩余 2 个顺延到下一帧
+        expect(hitTest).toHaveBeenCalledOnce();
+        expect(rafQueue).toHaveLength(1);
+        rafQueue.shift()!(32);
+        expect(hitTest).toHaveBeenCalledTimes(2);
+
+        const settled = await settledPromise;
+        expect(settled[0]).toEqual({status: 'fulfilled', value: 0});
+        expect(settled[1].status).toBe('rejected');
+        expect(settled[13]).toEqual({status: 'fulfilled', value: 13});
+
+        // RAF 挂起时 32ms 兜底定时器触发提交并取消旧帧（兼容缺少 cancelAnimationFrame 的宿主）
+        const stalled = runInFullPageCommitBatch(nodes[0], () => 'fallback');
+        await vi.advanceTimersByTimeAsync(32);
+        expect(await stalled).toBe('fallback');
+        expect(cancelRaf).toHaveBeenCalledOnce();
+        Object.defineProperty(window, 'cancelAnimationFrame', {configurable: true, value: undefined});
+        const stalledNoCancel = runInFullPageCommitBatch(nodes[0], () => 'fallback-no-cancel');
+        await vi.advanceTimersByTimeAsync(32);
+        expect(await stalledNoCancel).toBe('fallback-no-cancel');
+
+        // 后台标签页使用 setTimeout(0) 回退提交
+        Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+        const hiddenRun = runInFullPageCommitBatch(nodes[0], () => 'hidden-ok');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await hiddenRun).toBe('hidden-ok');
     });
 });

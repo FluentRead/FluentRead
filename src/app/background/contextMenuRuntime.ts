@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/contextMenuRuntime.ts
  * 文件职责：管理后台右键菜单的安装、状态同步和点击路由，让菜单结构随设置重建，让标题随当前标签页的翻译与网站状态更新。
- * 主要内容：等待配置就绪后创建菜单并记录已落地属性，按顺序执行原生写入与重建。轻量动作直接发往目标 frame，全文和网站开关按文档排队，旧文档回复及失败提示均受归属检查。一键翻译模式在工具栏右键菜单提供快捷面板。
+ * 主要内容：等待配置就绪后创建菜单并记录已落地属性，按顺序执行原生写入与重建；Safari 省略不支持的 visible 创建字段并隔离单项创建失败以保留其余菜单。轻量动作直接发往目标 frame，全文和网站开关按文档排队，旧文档回复及失败提示均受归属检查。一键翻译模式在工具栏右键菜单提供快捷面板。
  * 模块边界：这里只编排 browser.contextMenus、tabs 与 app 层状态，不推导菜单结构、不渲染文案、不执行翻译；结构归 core/context-menu，文案归 core/context-menu/presentation，动作归 contextMenuActions。
  */
 import {buildContextMenuPlan, resolveContextMenuPresentation, type ContextMenuPlanItem} from '@/src/core/context-menu/domain';
@@ -56,24 +56,22 @@ export function installBackgroundContextMenus(
         captureState: createContextMenuStateCapture(tabTranslationStates),
     });
 
+    const isSafari = browserCapabilities.browser === 'safari';
     const createItems = async (snapshot: ContextMenuSettingsSnapshot): Promise<ContextMenuPlanItem[]> => {
         if (snapshot.toolbarQuickPanel) await createToolbarQuickPanelMenu(snapshot.titleContext.language);
-        const items = snapshot.enabled ? [...buildContextMenuPlan(snapshot.toggles)] : [];
+        const items = snapshot.enabled ? [...buildContextMenuPlan(snapshot.toggles)] : [], created: ContextMenuPlanItem[] = [];
         const initial = resolveContextMenuPresentation(items, NEUTRAL_STATE, snapshot.display);
         for (const [index, item] of items.entries()) {
             if (snapshot !== settings) break;
-            const properties = {
-                title: renderContextMenuTitle(initial[index], snapshot.titleContext),
-                visible: initial[index].visible,
-            };
-            await menus.create({
-                id: item.menuItemId,
-                ...properties,
-                contexts: [...item.contexts],
-            });
+            const properties = {title: renderContextMenuTitle(initial[index], snapshot.titleContext), visible: initial[index].visible};
+            const descriptor = {id: item.menuItemId, title: properties.title, ...(isSafari ? {} : {visible: properties.visible}), contexts: [...item.contexts]};
+            if (isSafari) {
+                try { await menus.create(descriptor); } catch (error) { console.warn('[FluentRead] Safari 右键菜单项创建失败，已跳过:', item.menuItemId, error); continue; }
+            } else await menus.create(descriptor);
             appliedPresentations.set(item.menuItemId, properties);
+            created.push(item);
         }
-        return items;
+        return created;
     };
 
     const sync = (): Promise<void> => {

@@ -1314,6 +1314,10 @@ export default defineConfig({
                 'src/providers/translation/aiHttp.ts',
                 'src/providers/translation/freeWebCommon.ts',
                 'src/shared/onnx/workerHelpers.ts',
+                'src/core/i18n/messages/safariPermissions.ts',
+                'src/platform/browser/safariSitePermissions.ts',
+                'src/app/background/handlers/contentUiCss.ts',
+                'src/app/content/safariRouteWatcher.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

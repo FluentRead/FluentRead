@@ -604,7 +604,7 @@ describe('options UI composition architecture', () => {
     expect(videoModelSettings).toContain('最多保留 32 个视频、7 天')
     expect(videoModelSettings).toContain('video-model-management')
     expect(videoModelSettings).toContain('当前模型已下载，可直接生成')
-    expect(source('src/core/i18n/messages/zh-CN.ts')).toMatch(/['"]video\.modelDeviceHint['"]:.*支持桌面版 Chrome、Edge 和 Firefox/u)
+    expect(source('src/core/i18n/messages/zh-CN.ts')).toMatch(/['"]video\.modelDeviceHint['"]:.*支持桌面端现代浏览器/u)
     expect(videoAppearanceSettings).toContain('VIDEO_SUBTITLE_SKINS')
     expect(videoAppearanceSettings).toContain('data-video-subtitle-preview')
     expect(videoAppearanceSettings).toContain('subtitle-appearance-advanced')

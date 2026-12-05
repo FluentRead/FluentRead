@@ -613,7 +613,7 @@ describe('OptionsApp actual learning-panel reload callback', () => {
 // remain the actual Options template/setup; async feature modules are counted display ports.
 type AboutClientFixture = {supportGlobal?: string};
 type ClientRouteFixture = {target: string; internal?: boolean; initialSection?: string};
-async function mountClientOptions(requestedSection: string, browser: 'userscript' | 'chrome' | 'firefox', about?: AboutClientFixture, route?: ClientRouteFixture, client?: {onClose: () => void}) {
+async function mountClientOptions(requestedSection: string, browser: 'userscript' | 'chrome' | 'firefox' | 'safari', about?: AboutClientFixture, route?: ClientRouteFixture, client?: {onClose: () => void}) {
   const scope = current!;
   if (!owns(scope)) throw inactive();
   vi.stubEnv('BROWSER', browser);
@@ -741,7 +741,7 @@ async function mountClientOptions(requestedSection: string, browser: 'userscript
   app.config.warnHandler = () => undefined;app.config.errorHandler = error => errors.push(error);
   let mounted = false;
   scope.unmount = () => {if (mounted) {mounted = false;app.unmount();}frames.clear();host.remove();};unmount = scope.unmount;
-  app.mount(host);mounted = true;
+  const vm = app.mount(host);mounted = true;
   const settle = async () => {
     await runtime.nextTick();
     await vi.dynamicImportSettled();
@@ -761,7 +761,7 @@ async function mountClientOptions(requestedSection: string, browser: 'userscript
       width: image.getAttribute('width'), height: image.getAttribute('height')};
   };
   const notifyDialogClosed = () => {if (!dialogNotifications.closed) throw new Error('Dialog display port is not mounted');dialogNotifications.closed();};
-  return {host, loads, learningProps, errors, language, t: i18n.t, location, prefix, unsubscribe, settle, rail, choose, navigateHash, targetQueries, highlightedPanels, media, emitMedia, theme, config,
+  return {host, vm, loads, learningProps, errors, language, t: i18n.t, location, prefix, unsubscribe, settle, rail, choose, navigateHash, targetQueries, highlightedPanels, media, emitMedia, theme, config,
     images, previewState, notifyDialogClosed, dialogSlotEvaluations: () => dialogSlotRuns,
     hostDocumentState, initialHostDocumentState, dispose: () => scope.unmount?.(),
     search: host.querySelector<HTMLInputElement>('input[type="search"]')!};
@@ -1076,5 +1076,45 @@ describe('OptionsApp actual client lazy About image ownership', () => {
     sendKey(options.at(-1)!, 'Home');
     sendKey(options[0], 'ArrowUp');
     expect(focused).toEqual([options[1], options.at(-1)!, options[0], searchInput]);
+  });
+
+  it('hides About sponsor section, WeChat contact, and QR dialog on Safari while deduplicating About links', async () => {
+    const safari = await mountClientOptions('settings-about', 'safari', {});
+    expect(safari.host.querySelector('.about-support-panel')).toBeNull();
+    expect(safari.host.querySelector('.about-support-wechat')).toBeNull();
+    expect(safari.host.querySelector('.about-support-kofi-link')).toBeNull();
+    expect(safari.host.querySelector('a[href*="ko-fi"]')).toBeNull();
+    expect(safari.host.querySelector('.about-support-qr')).toBeNull();
+    expect(safari.host.querySelector('.about-wechat-contact')).toBeNull();
+    expect(safari.host.querySelector('[data-about-dialog-port]')).toBeNull();
+    expect(safari.host.querySelector('.about-grid')?.classList.contains('about-grid-single')).toBe(true);
+    const links = Array.from(safari.host.querySelectorAll<HTMLAnchorElement>('.about-links a')).map(link => link.getAttribute('href'));
+    expect(links).toEqual([
+      'https://read.thinkstu.com',
+      'https://read.thinkstu.com/guide/getting-started',
+      'https://github.com/Bistutu/FluentRead',
+      'https://github.com/Bistutu/FluentRead/issues',
+    ]);
+    expect(safari.images.support).not.toHaveBeenCalled();
+    expect(safari.images.contact).not.toHaveBeenCalled();
+
+    // Direct calls to openQrPreview('support' | 'contact') are both blocked on Safari.
+    (safari.vm.$ as any).setupState.openQrPreview('support');
+    (safari.vm.$ as any).setupState.openQrPreview('contact');
+    await safari.settle();
+    expect(safari.host.querySelector('[data-about-dialog-port]')).toBeNull();
+    expect(safari.images.support).not.toHaveBeenCalled();
+    expect(safari.images.contact).not.toHaveBeenCalled();
+    expect(safari.errors).toEqual([]);
+  });
+
+  it('keeps the About sponsor section, WeChat contact, and QR dialog intact on non-Safari browsers', async () => {
+    const chrome = await mountClientOptions('settings-about', 'chrome', {});
+    expect(chrome.host.querySelector('.about-support-panel')).not.toBeNull();
+    expect(chrome.host.querySelector('.about-support-kofi-link')?.getAttribute('href')).toBe('https://ko-fi.com/thinkstu');
+    expect(chrome.host.querySelector('.about-wechat-contact')).not.toBeNull();
+    expect(chrome.host.querySelector('[data-about-dialog-port]')).not.toBeNull();
+    expect(chrome.host.querySelector('.about-grid')?.classList.contains('about-grid-single')).toBe(false);
+    expect(chrome.errors).toEqual([]);
   });
 });

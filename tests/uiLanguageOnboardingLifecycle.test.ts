@@ -280,7 +280,7 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(error.textContent).not.toMatch(/private-token|secret.invalid|设置页|Reopen settings/u)
     expect(error.textContent!.length).toBeGreaterThan(10);expect(button('.onboarding-confirm').hasAttribute('disabled')).toBe(false)
   })
-  it('启用场景步骤时：语言确认进入第二步，展示步骤进度、图标芯片、返回语言以及多选应用', async () => {
+  it('启用场景步骤时：默认选中默认模式可一键开始，支持图标网格切换、返回语言与多选应用', async () => {
     const {Config} = await import('@/src/core/config/model')
     const currentConfig = new Config();currentConfig.display = 0;currentConfig.glossaryEnabled = false
     const applyScenarioPatch = vi.fn(async (patch: Record<string, unknown>) => {Object.assign(currentConfig, patch)})
@@ -290,9 +290,27 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(saved).toHaveBeenCalledWith('zh-TW');expect(confirmed).not.toHaveBeenCalled()
     expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
     expect(button('[data-testid="onboarding-step-indicator"]').textContent).toBe('2/2')
-    expect(document.activeElement).toBe(button('[data-scenario="academic"]'))
-    expect(document.querySelectorAll('.onboarding-scenario-chip').length).toBeGreaterThanOrEqual(15)
-    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart')
+    expect(document.activeElement).toBe(button('[data-scenario="default"]'))
+    expect(document.querySelector('#scenario-onboarding-title small')).toBeNull()
+    expect(document.querySelectorAll('[data-scenario]')).toHaveLength(6)
+    expect(document.querySelectorAll('.onboarding-scenario-option')).toHaveLength(5)
+    expect(document.querySelectorAll('.onboarding-scenario-chip')).toHaveLength(0)
+    expect(document.querySelector('[data-testid="onboarding-scenario-skip"]')).toBeNull()
+    expect(button('[data-scenario="default"]').getAttribute('aria-pressed')).toBe('true')
+    expect(button('[data-scenario="default"]').textContent).toContain('scenarioPresets.onboarding.defaultHint')
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent?.trim()).toBe('')
+    expect(button('[data-testid="onboarding-scenario-apply"]').hasAttribute('disabled')).toBe(false)
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.startNow')
+
+    // 悬停或键盘聚焦预览某专项场景说明，移开/失焦后恢复静默
+    callback(button('[data-scenario="developer"]'), 'onMouseenter')();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent).toContain('scenarioPresets.developer.shortHint')
+    callback(button('[data-scenario="developer"]'), 'onMouseleave')();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent?.trim()).toBe('')
+    callback(button('[data-scenario="academic"]'), 'onFocus')();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent).toContain('scenarioPresets.academic.shortHint')
+    callback(button('[data-scenario="academic"]'), 'onBlur')();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent?.trim()).toBe('')
 
     // 支持从第二步返回第一步重新调整语言（并恢复已选语言焦点），再回到第二步
     focus.mockClear()
@@ -303,16 +321,26 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(document.activeElement).toBe(button('[data-language="zh-TW"]'))
     const pendingBack = confirmAction()();requests[1].gate.resolve();await pendingBack;await settle()
     expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
-    expect(document.activeElement).toBe(button('[data-scenario="academic"]'))
+    expect(document.activeElement).toBe(button('[data-scenario="default"]'))
 
-    const academic = button('[data-scenario="academic"]'), developer = button('[data-scenario="developer"]')
+    const defaultOption = button('[data-scenario="default"]'), academic = button('[data-scenario="academic"]'), developer = button('[data-scenario="developer"]')
     callback(academic)();callback(developer)();await settle()
+    expect(defaultOption.getAttribute('aria-pressed')).toBe('false')
     expect(academic.getAttribute('aria-pressed')).toBe('true');expect(developer.getAttribute('aria-pressed')).toBe('true')
     expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart (2)')
     callback(developer)();await settle()
     expect(developer.getAttribute('aria-pressed')).toBe('false')
-    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart (1)')
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart')
 
+    // 取消最后一个专项场景或点选默认模式，自动切回默认模式并保持一键可开始
+    callback(academic)();await settle()
+    expect(defaultOption.getAttribute('aria-pressed')).toBe('true')
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.startNow')
+    callback(academic)();callback(defaultOption)();await settle()
+    expect(defaultOption.getAttribute('aria-pressed')).toBe('true')
+    expect(academic.getAttribute('aria-pressed')).toBe('false')
+
+    callback(academic)();await settle()
     await callback(button('[data-testid="onboarding-scenario-apply"]'))();await settle()
     expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('common.loading')
     expect(applyScenarioPatch).toHaveBeenCalledOnce()
@@ -331,31 +359,32 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(applyScenarioPatch).not.toHaveBeenCalled()
     expect(confirmed).toHaveBeenCalledOnce()
   })
-  it('启用场景步骤时可跳过不写入场景补丁，并保护非活跃或异步卸载边界', async () => {
+  it('默认模式一键开始不写入额外场景补丁，并保护非活跃或异步卸载边界', async () => {
     const {Config} = await import('@/src/core/config/model')
     const currentConfig = new Config()
     let releasePatch!: () => void
     const applyScenarioPatch = vi.fn(() => new Promise<void>(resolve => {releasePatch = resolve}))
     await mount({initialLanguage: 'en-US', enableScenarioStep: true, currentConfig, applyScenarioPatch})
     const pending = confirmAction()();requests[0].gate.resolve();await pending;await settle()
-    await callback(button('[data-testid="onboarding-scenario-skip"]'))();await settle()
+    await callback(button('[data-testid="onboarding-scenario-apply"]'))();await settle()
     expect(applyScenarioPatch).not.toHaveBeenCalled();expect(confirmed).toHaveBeenCalledOnce();expect(confirmed).toHaveBeenCalledWith('en-US')
 
     // 二次触发在 committed 后被忽略
-    await state.finishScenario(true);state.toggleScenario('academic')
+    await state.finishScenario(true);state.toggleScenario('academic');state.previewScenario('developer')
     expect(applyScenarioPatch).not.toHaveBeenCalled()
 
-    // 异步应用补丁期间卸载，不触发 confirmed
+    // 非 CJK 语言多选使用英文逗号分隔组合说明
     app?.unmount();app = undefined;await settle();saved.mockClear();confirmed.mockClear()
     const freshConfig = new Config();freshConfig.display = 0
     await mount({initialLanguage: 'en-US', enableScenarioStep: true, currentConfig: freshConfig, applyScenarioPatch})
     const langPending = confirmAction()();requests[1].gate.resolve();await langPending;await settle()
-    callback(button('[data-scenario="academic"]'))();await settle()
+    callback(button('[data-scenario="academic"]'))();callback(button('[data-scenario="developer"]'))();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent).toContain('scenarioPresets.onboarding.multiSummary')
     const applyPending = callback(button('[data-testid="onboarding-scenario-apply"]'))()
     invalidate('unmount');releasePatch();await applyPending;await settle()
     expect(confirmed).not.toHaveBeenCalled()
   })
-  it('场景预设保存失败时展示可重试错误，并支持 initialStep=scenario 直接恢复第二步', async () => {
+  it('场景预设保存失败时展示可重试错误与跳过兜底，并支持 initialStep=scenario 直接恢复第二步', async () => {
     const {Config} = await import('@/src/core/config/model')
     const currentConfig = new Config();currentConfig.display = 0
     const applyScenarioPatch = vi.fn(async () => {throw new Error('persist failed')})
@@ -366,6 +395,9 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(applyScenarioPatch).toHaveBeenCalledOnce()
     expect(confirmed).not.toHaveBeenCalled()
     expect(button('[data-testid="onboarding-scenario-error"]').textContent).toBe('scenarioPresets.onboarding.saveFailed')
+    expect(document.querySelector('[data-testid="onboarding-scenario-skip"]')).not.toBeNull()
+    await callback(button('[data-testid="onboarding-scenario-skip"]'))();await settle()
+    expect(confirmed).toHaveBeenCalledOnce();expect(confirmed).toHaveBeenCalledWith('zh-TW')
 
     // 异步失败期间卸载，不回写错误
     let rejectLate!: (error: Error) => void

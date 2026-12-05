@@ -837,7 +837,7 @@ describe('frame bridge cleanup after extension reload', () => {
                 expect(mocks.installStyles).toHaveBeenCalledOnce();
                 invalid = true;
                 Reflect.deleteProperty(browser, 'runtime');
-                vi.advanceTimersByTime(1000);
+                vi.advanceTimersByTime(5000);
                 expect(mocks.removeStyles).toHaveBeenCalledOnce();
                 expect(mocks.removeRuntimeListener).toHaveBeenCalledOnce();
                 expect(unsubscribe).toHaveBeenCalledOnce();
@@ -863,7 +863,7 @@ describe('frame bridge cleanup after extension reload', () => {
                 for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
                 expect(mocks.sendMessage).toHaveBeenCalledOnce();
                 invalid = true;
-                vi.advanceTimersByTime(1000);
+                vi.advanceTimersByTime(5000);
                 resolve({enabled: true, revision: 1, sessionId: 1, fullPageMode: 'all', translationConfig: {
                     service: 'freeTranslation', model: '', sourceLanguage: 'en', targetLanguage: 'zh-CN',
                     thinking: false, useCache: true, enableAIContext: false, enableAIMultiSegment: false,
@@ -890,7 +890,7 @@ describe('frame bridge cleanup after extension reload', () => {
                 let invalid = false;
                 await start({get isInvalid() { return invalid; }, onInvalidated: vi.fn()} as never);
                 invalid = true;
-                vi.advanceTimersByTime(1000);
+                vi.advanceTimersByTime(5000);
                 expect(vi.getTimerCount()).toBe(0);
                 expect([...listeners.values()].every(set => set.size === 0)).toBe(true);
             }

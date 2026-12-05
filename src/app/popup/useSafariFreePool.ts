@@ -75,6 +75,12 @@ export function useSafariFreePool(options: UseSafariFreePoolOptions) {
     return t('safari.freePool.needsAccess', {provider: provider ? translateLegacy(provider.label) : ''});
   });
 
+  // 仅在无可用授权线路或权限异常/拒绝时提示；已有可用线路时保持与其他浏览器一致的简洁主界面。
+  const safariFreePoolNoticeVisible = computed(() => safariFreePool.value && (
+    Boolean(freePoolError.value)
+    || (freePoolAccess.value !== null && freePoolAccess.value.grantedIds.length === 0)
+  ));
+
   function refreshFreePoolAccess(clearError = true, preserveReady = false): void {
     const generation = ++freePoolGeneration;
     const current = popupContext.capture();
@@ -212,6 +218,7 @@ export function useSafariFreePool(options: UseSafariFreePoolOptions) {
 
   return {
     safariFreePool,
+    safariFreePoolNoticeVisible,
     freePoolAccess,
     freePoolLoading,
     freePoolBusy,

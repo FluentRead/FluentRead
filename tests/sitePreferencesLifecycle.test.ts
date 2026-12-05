@@ -24,6 +24,10 @@ vi.mock('element-plus', async () => {
             return () => h('div', attrs, [h('input', {'data-select-port': '', value: props.modelValue, disabled: props.disabled,
                 onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value)}), slots.default?.()]);
         }}),
+        ElTooltip: defineComponent({props: ['content'], setup: (props, {slots, expose}) => {
+            expose({onOpen() {}, onClose() {}, hide() {}});
+            return () => h('span', {'data-tooltip-content': props.content}, [slots.default?.(), slots.content?.()]);
+        }}),
     };
 });
 
@@ -194,5 +198,23 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
         expect(props.settings.floatingBallDisabledDomains).toEqual(['hidden.net']);
         const global = get<HTMLInputElement>('.rule-toggle-row input');global.checked = false;fire(global, 'change');await settle();expect(props.settings.autoTranslate).toBe(false);
         props.settings.on = false;await settle();expect(host.textContent).toContain('插件已关闭');
+    });
+
+    it('支持按偏好维度筛选网站列表并在重新添加时重置筛选', async () => {
+        await mount({
+            alwaysTranslateDomains: ['alpha.com'],
+            disabledExtensionDomains: ['beta.com'],
+            floatingBallDisabledDomains: ['gamma.com'],
+            translationOnlyDomains: ['delta.com'],
+        });
+        const chips = [...host.querySelectorAll<HTMLButtonElement>('.preference-filters button')];
+        expect(chips).toHaveLength(5);
+        chips[1]!.click(); await settle();
+        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(1);
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('alpha.com');
+        chips[2]!.click(); await settle();
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('beta.com');
+        chips[0]!.click(); await settle();
+        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(4);
     });
 });

@@ -643,3 +643,42 @@ describe('术语占位符保护与本地回填', () => {
         expect(() => packet.restore(packet.text.replace(a, 'swap').replace(b, a).replace('swap', b))).toThrow(GlossaryPlaceholderError);
     });
 });
+
+describe('术语库高频匹配缓存与 Unicode 快速预筛边界', () => {
+    it('深度冻结词库复用规范化索引，可变词库原地修改立即生效', () => {
+        const mutable = [library({domains: ['docs.example.com'], entries: [entry('API', '接口')]})];
+        const frozen = Object.freeze([Object.freeze({
+            ...library({domains: ['docs.example.com'], entries: [entry('API', '接口')]}),
+            domains: Object.freeze(['docs.example.com']),
+            entries: Object.freeze([Object.freeze(entry('API', '接口'))]),
+        })]) as unknown as readonly GlossaryLibrary[];
+        const ctx = context({text: 'API guide', pageUrl: 'https://docs.example.com/intro'});
+        expect(resolveGlossary(frozen, ctx).terms).toEqual([{source: 'API', target: '接口'}]);
+        expect(resolveGlossary(frozen, ctx).terms).toEqual([{source: 'API', target: '接口'}]);
+
+        expect(resolveGlossary(mutable, ctx).terms).toEqual([{source: 'API', target: '接口'}]);
+        mutable[0].entries[0].target = '新接口';
+        expect(resolveGlossary(mutable, ctx).terms).toEqual([{source: 'API', target: '新接口'}]);
+    });
+
+    it('特殊 Unicode 折叠字符（ſ / K）不因 ASCII 预筛漏判，超大规模词库缓存有界淘汰仍精确匹配', () => {
+        expect(resolveGlossary([library({entries: [entry('kelvin', '开尔文'), entry('system', '系统')]})],
+            context({text: '\u212aelvin and \u017fy\u017ftem'})).terms)
+            .toEqual([{source: 'kelvin', target: '开尔文'}, {source: 'system', target: '系统'}]);
+
+        const manyEntries = Array.from({length: 500}, (_, index) => entry(`unique_term_${index}`, `译名_${index}`, index % 2 === 0));
+        const libraries = Array.from({length: 5}, (_, libIndex) => library({
+            id: `perf-${libIndex}`,
+            entries: manyEntries.map((item, idx) => ({...item, id: `t-${idx}`, source: `lib${libIndex}_${item.source}`})),
+        }));
+        const started = performance.now();
+        for (let round = 0; round < 5; round += 1) {
+            const matched = resolveGlossary(libraries, context({text: 'Reading lib4_unique_term_499 and lib0_unique_term_0 today.'}));
+            expect(matched.terms).toEqual([
+                {source: 'lib4_unique_term_499', target: '译名_499'},
+                {source: 'lib0_unique_term_0', target: '译名_0'},
+            ]);
+        }
+        expect(performance.now() - started).toBeLessThan(2000);
+    });
+});

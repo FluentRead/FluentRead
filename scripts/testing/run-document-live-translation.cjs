@@ -242,6 +242,7 @@ async function installBuiltinGlossaryForLiveRun({page, origin, presetId, checkFo
   await checkFocus('builtin-glossary-options-open');
   await page.goto(origin + '/options.html#settings-glossary', {waitUntil: 'domcontentloaded'});
   const glossary = page.getByTestId('glossary-settings'); await glossary.waitFor();
+  await glossary.getByTestId('glossary-tab-builtins').click();
   const card = glossary.getByTestId('builtin-' + presetId); await card.waitFor();
   const cardName = (await card.locator('h4').innerText()).trim();
   const before = await page.evaluate(readPublicGlossaryState, presetId);

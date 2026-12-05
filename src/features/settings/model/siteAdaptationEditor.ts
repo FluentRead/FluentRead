@@ -5,7 +5,7 @@
  * 模块边界：不读写配置、不访问网络或文件；调用方传入浏览器 document 以校验 CSS 支持。
  */
 
-import {composeSiteAdapters, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
+import {matchSiteRulesForUrl, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
 import {parseSiteRulePack, SITE_RULE_LIMITS, validateSelectors} from '@/src/core/site-adaptation/schema';
 import type {SiteAdaptationSettings, SiteRule, SiteRuleIssue, SiteRulePack, SiteRulePackParseResult} from '@/src/core/site-adaptation/types';
 
@@ -238,7 +238,7 @@ export interface SiteRulePreviewItem {
 }
 export type SiteRulePreview = {ok: true; url: string; rules: SiteRulePreviewItem[]} | {ok: false};
 
-/** 只解析网址，不打开或请求该网站。停用规则仍显示，以解释未生效原因。 */
+/** 只解析网址，不打开或请求该网站。停用规则仍显示，以解释未生效原因；直接复用主机名索引避免全量编译内置规则。 */
 export function previewSiteRules(
     input: string, builtin: SiteRulePack, settings: SiteAdaptationSettings, scope: 'content' | 'all' = 'content',
 ): SiteRulePreview {
@@ -246,16 +246,27 @@ export function previewSiteRules(
     try { url = new URL(input.trim()); }
     catch { return {ok: false}; }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return {ok: false};
-    const ruleMap = new Map(builtin.rules.map((rule) => [rule.id, {rule, source: 'builtin' as const}]));
-    const customRules = new Map(settings.custom.rules.map((rule) => [rule.id, rule]));
-    const adapters = composeSiteAdapters(builtin, {...settings, enabled: true, disabledRuleIds: []});
-    const rules = adapters.filter((adapter) => adapter.matches(url))
-        .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0))
-        .map((adapter): SiteRulePreviewItem => {
-            const custom = customRules.get(adapter.id);
-            const selected = custom ? {rule: custom, source: 'custom' as const} : ruleMap.get(adapter.id)!;
-            const applicable = scope !== 'all' || selected.rule.allScopes === true;
-            return {...selected, applicable, enabled: applicable && settings.enabled && !settings.disabledRuleIds.includes(adapter.id)};
+    const customIds = new Set(settings.custom.rules.map((rule) => rule.id));
+    const disabledIds = new Set(settings.disabledRuleIds);
+    const builtinOrder = customIds.size > 0
+        ? new Map(builtin.rules.map((rule, index) => [rule.id, index]))
+        : null;
+    const matched: {rule: SiteRule; source: 'builtin' | 'custom'; order: number}[] = [];
+    const matchedBuiltin = matchSiteRulesForUrl(builtin, url);
+    matchedBuiltin.forEach((rule, index) => {
+        if (customIds.has(rule.id)) return;
+        matched.push({rule, source: 'builtin', order: builtinOrder?.get(rule.id) ?? index});
+    });
+    const matchedCustom = matchSiteRulesForUrl(settings.custom, url);
+    matchedCustom.forEach((rule, index) => {
+        const order = builtinOrder?.get(rule.id) ?? (builtin.rules.length + index);
+        matched.push({rule, source: 'custom', order});
+    });
+    const rules = matched
+        .sort((left, right) => (right.rule.priority ?? 0) - (left.rule.priority ?? 0) || left.order - right.order)
+        .map(({rule, source}): SiteRulePreviewItem => {
+            const applicable = scope !== 'all' || rule.allScopes === true;
+            return {rule, source, applicable, enabled: applicable && settings.enabled && !disabledIds.has(rule.id)};
         });
     return {ok: true, url: url.href, rules};
 }

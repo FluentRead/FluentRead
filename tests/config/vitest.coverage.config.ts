@@ -1371,6 +1371,11 @@ export default defineConfig({
                 'src/features/vocabulary/ui/useVocabularySpeech.ts',
                 'src/ui/components/IconActionButton.vue',
                 'src/ui/components/LearningEmptyState.vue',
+                'src/core/i18n/messages/glossaryWorkspace.ts',
+                'src/core/i18n/messages/siteRulesWorkspace.ts',
+                'src/features/glossary/model/glossaryViewModel.ts',
+                'src/features/glossary/model/useGlossaryStore.ts',
+                'src/features/settings/model/siteRuleWorkspace.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

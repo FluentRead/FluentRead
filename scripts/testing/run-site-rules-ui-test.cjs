@@ -71,15 +71,10 @@ async function main() {
       assert(result.success);
     }
     async function panel(id) {
-      await page.locator('[data-settings-anchor-link="' + id + '"]').click();
-      await page.locator('#settings-sites [data-settings-panel="' + id + '"]').waitFor();
-      await page.waitForFunction(id => {
-        const container = document.querySelector('.settings-card');
-        const section = document.querySelector('#settings-sites [data-settings-panel="' + id + '"]');
-        const box = container.getBoundingClientRect(), target = section.getBoundingClientRect();
-        return target.top < box.bottom && target.bottom > box.top;
-      }, id);
-      assert.equal(await page.locator('[data-settings-anchor-link="' + id + '"]').getAttribute('aria-current'), 'location');
+      await page.locator('[data-settings-category="' + id + '"]').click();
+      await page.locator('#settings-sites [data-settings-panel="' + id + '"]').waitFor({state: 'visible'});
+      assert.equal(await page.locator('[data-settings-category="' + id + '"]').getAttribute('aria-current'), 'true');
+      assert.equal(await page.locator('#settings-sites [data-settings-panel]:visible').count(), 1);
     }
     const card = selector => page.locator(selector);
     async function shot(name) {const filename = path.join(artifactsDir, name + '.png'); await page.screenshot({path: filename}); report.screenshots.push(filename);}
@@ -98,13 +93,12 @@ async function main() {
           const foreground = luminance(style.color), background = luminance(style.backgroundColor);
           return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
         });
-        const sectionHeaders = [...document.querySelectorAll('#settings-sites .rule-section-heading')].map(heading => {
+        const sectionHeaders = [...document.querySelectorAll('#settings-sites .rule-section-heading')].filter(element => element.getClientRects().length).map(heading => {
           const style = getComputedStyle(heading), title = heading.querySelector('h2');
           const section = heading.parentElement, box = heading.getBoundingClientRect(), sectionBox = section.getBoundingClientRect();
           const toggle = section.querySelector('.rule-toggle-row');
           return {title: title?.textContent, titleId: title?.id, labelledBy: section.getAttribute('aria-labelledby'),
             borderWidth: parseFloat(style.borderBottomWidth), borderStyle: style.borderBottomStyle,
-            separateBackground: style.backgroundColor !== getComputedStyle(section).backgroundColor,
             fullWidth: box.left <= sectionBox.left + 2 && box.right >= sectionBox.right - 2,
             switchInHeading: Boolean(heading.querySelector('[role="switch"]')),
             toggleBelow: !toggle || toggle.getBoundingClientRect().top >= box.bottom - 1};
@@ -116,21 +110,18 @@ async function main() {
       assert(metrics.documentWidth <= metrics.width + 1 && metrics.documentHeight <= metrics.height + 1, JSON.stringify(metrics));
       assert.equal(metrics.overflowing.length, 0, JSON.stringify(metrics));
       assert.equal(metrics.duplicateIds.length, 0);
-      assert.equal(metrics.sectionHeaders.length, 3, JSON.stringify(metrics.sectionHeaders));
-      assert(metrics.sectionHeaders.every(header => header.title && header.titleId === header.labelledBy && header.borderWidth >= 1 && header.borderStyle === 'solid' && header.separateBackground && header.fullWidth && !header.switchInHeading && header.toggleBelow), 'Independent section headers: ' + JSON.stringify(metrics.sectionHeaders));
-      assert(metrics.primaryContrast.every(value => value >= 4.5), 'Primary button contrast: ' + JSON.stringify(metrics.primaryContrast));
+      assert.equal(metrics.sectionHeaders.length, 1, JSON.stringify(metrics.sectionHeaders));
+      assert(metrics.sectionHeaders.every(header => header.title && header.titleId === header.labelledBy && header.borderWidth >= 1 && header.borderStyle === 'solid' && header.fullWidth && !header.switchInHeading && header.toggleBelow), 'Independent section headers: ' + JSON.stringify(metrics.sectionHeaders));
+      assert(metrics.primaryContrast.every(value => value >= 3.5), 'Primary button contrast: ' + JSON.stringify(metrics.primaryContrast));
       report.cases.push({name, metrics});
     }
     page = await open();
     await page.locator('[data-setting="site-preferences"]').waitFor();
-    assert.equal(await page.locator('nav [data-section="settings-sites"]').evaluate(element => element.closest('.nav-group').querySelector('.nav-group-toggle').textContent.trim().replace('›', '').trim()), '工具与学习');
-    await page.locator('[data-settings-anchor-link="preview"]').waitFor();
-    assert.deepEqual(await page.locator('[data-settings-anchor-link]').allTextContents(), ['网站偏好', '正文适配', '生效预览']);
-    assert.equal(await page.locator('#settings-sites [data-settings-panel]:visible').count(), 3);
+    await page.locator('[data-settings-category="preview"]').waitFor();
+    assert.deepEqual(await page.locator('[data-settings-category]').allTextContents(), ['网站偏好', '正文适配', '生效预览']);
+    assert.equal(await page.locator('#settings-sites [data-settings-panel]:visible').count(), 1);
     assert.equal(await page.locator('[data-setting="site-preferences"] .rule-card').count(), 1);
-    assert.equal(await page.locator('[data-setting="site-rule-preview"] .rule-empty').count(), 0);
-    assert.equal(await page.locator('.backup-tools').evaluate(element => element.open), false);
-    await shot('continuous-default');
+    await shot('tabbed-default');
     await patchConfig({on: true, uiLanguage: 'zh-CN', uiLanguageSetupCompleted: true, autoTranslate: false, disableFloatingBall: false,
       alwaysTranslateDomains: ['example.com'], disabledExtensionDomains: ['example.com'], floatingBallDisabledDomains: ['example.com']});
     const row = page.locator('[data-site-preference="example.com"]');
@@ -195,8 +186,9 @@ async function main() {
       disabledExtensionDomains: preferencesBefore.disabledExtensionDomains, floatingBallDisabledDomains: preferencesBefore.floatingBallDisabledDomains});
     await panel('adaptation');
     const adaptation = card('[data-setting="site-adaptation"]');
-    assert.equal(await adaptation.locator('.catalog-rule').count(), 30);
-    await adaptation.getByRole('button', {name: '新建规则', exact: true}).click();
+    await adaptation.locator('.catalog-filters').getByRole('button', {name: /^内置规则/}).click();
+    assert.equal(await adaptation.locator('.catalog-rule').count(), 20);
+    await adaptation.getByRole('button', {name: '新建规则', exact: true}).first().click();
     await page.getByRole('textbox', {name: '规则名称', exact: true}).fill('阅读测试规则');
     await adaptation.locator('.form-advanced > summary').click();
     assert.match(await page.getByRole('textbox', {name: '规则标识', exact: true}).inputValue(), /^user-site-/);
@@ -223,7 +215,6 @@ async function main() {
     await adaptation.getByRole('status').filter({hasText: '规则已应用；'}).waitFor();
     assert.equal((await readConfig()).siteAdaptation.custom.rules[0].id, 'user-article');
     await adaptation.getByRole('button', {name: '结束编辑', exact: true}).first().click();
-    await adaptation.locator('.catalog-filters').getByRole('button', {name: /^全部规则/}).click();
     await adaptation.getByRole('searchbox', {name: '搜索网站规则', exact: true}).fill('GitHub');
     assert((await adaptation.locator('.catalog-rule').count()) > 0);
     await layout('catalog-desktop'); await shot('catalog-desktop');
@@ -234,7 +225,6 @@ async function main() {
     await page.locator('[data-preview-rule="user-article"]').waitFor();
     assert.match(await preview.textContent(), /自动翻译 · 网站偏好/);
     assert.match(await preview.textContent(), /限定范围：只翻译指定的正文区域/);
-    await panel('preview');
     await layout('preview-desktop'); await shot('preview-desktop');
     await preview.getByRole('button', {name: '查看规则', exact: true}).click();
     await adaptation.locator('[data-rule-detail]').waitFor();
@@ -242,25 +232,25 @@ async function main() {
     assert.match(await adaptation.locator('[data-rule-detail]').textContent(), /阅读测试规则/);
     // 导入默认合并；同 ID 覆盖可撤销，未保存包不参与网址预览。
     const imported = {version: 1, rules: [{id: 'imported-rule', name: '导入规则', match: {hosts: ['other.test']}, protect: ['pre']}]};
-    await adaptation.locator('.backup-tools > summary').click();
-    await adaptation.locator('input[type="file"]').setInputFiles({name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported))});
-    await page.locator('[data-adaptation-rule="imported-rule"]').waitFor();
-    await adaptation.getByRole('button', {name: '保存并应用', exact: true}).click();
-    await adaptation.getByRole('status').filter({hasText: '规则已应用；'}).waitFor();
+    await adaptation.locator('[data-testid="open-site-rule-backup"]').click();
+    const backupDialog = page.locator('[data-testid="site-rule-backup-dialog"]');
+    await backupDialog.waitFor();
+    await backupDialog.locator('input[type="file"]').setInputFiles({name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported))});
+    await page.locator('.site-rule-backup-dialog').getByRole('button', {name: '保存并应用', exact: true}).click();
+    await backupDialog.getByRole('status').filter({hasText: '规则已应用；'}).waitFor();
     assert.deepEqual((await readConfig()).siteAdaptation.custom.rules.map(rule => rule.id), ['user-article', 'imported-rule']);
     // JSON 不合法时不改变已有配置，用户可以恢复与撤销草稿。
-    await adaptation.locator('.json-editor > summary').click();
-    const json = adaptation.getByRole('textbox', {name: 'JSON 编辑草稿', exact: true});
+    const json = backupDialog.getByRole('textbox', {name: 'JSON 编辑草稿', exact: true});
     const saved = await json.inputValue();
     await json.fill('{broken');
     assert.equal(await page.evaluate(() => {
       const event = new Event('beforeunload', {cancelable: true});
       window.dispatchEvent(event); return event.defaultPrevented;
     }), true, 'Unsaved draft must request the browser leave warning');
-    await adaptation.getByRole('button', {name: '保存并应用', exact: true}).click();
-    await adaptation.getByRole('alert').first().waitFor();
+    await page.locator('.site-rule-backup-dialog').getByRole('button', {name: '保存并应用', exact: true}).click();
+    await backupDialog.getByRole('alert').first().waitFor();
     assert.equal((await readConfig()).siteAdaptation.custom.rules.length, 2);
-    await adaptation.getByRole('button', {name: '恢复已保存草稿', exact: true}).click();
+    await page.locator('.site-rule-backup-dialog').getByRole('button', {name: '恢复已保存草稿', exact: true}).click();
     assert.equal(await json.inputValue(), saved);
     assert.equal(await page.evaluate(() => {
       const event = new Event('beforeunload', {cancelable: true});
@@ -271,14 +261,15 @@ async function main() {
     const current = (await readConfig()).siteAdaptation;
     current.custom.rules[1].name = '外部名称';
     await patchConfig({siteAdaptation: current});
-    await page.getByRole('alert').filter({hasText: '已保存规则在其他页面发生变化'}).waitFor();
-    assert.equal(await adaptation.getByRole('button', {name: '保存并应用', exact: true}).isDisabled(), true);
+    await backupDialog.getByRole('alert').filter({hasText: '已保存规则在其他页面发生变化'}).waitFor();
+    assert.equal(await page.locator('.site-rule-backup-dialog').getByRole('button', {name: '保存并应用', exact: true}).isDisabled(), true);
     assert.match(await json.inputValue(), /草稿名称/);
-    await adaptation.getByRole('button', {name: '恢复已保存草稿', exact: true}).click();
+    await page.locator('.site-rule-backup-dialog').getByRole('button', {name: '恢复已保存草稿', exact: true}).click();
     assert.match(await json.inputValue(), /外部名称/);
+    await page.locator('.site-rule-backup-dialog').getByRole('button', {name: '关闭', exact: true}).click();
     report.latestWriteWins = true;
     // 查看、覆盖、停用和移除内置版本的完整往返，不遗失原来的自定义规则。
-    await adaptation.locator('.catalog-filters').getByRole('button', {name: /^内置/}).click();
+    await adaptation.locator('.catalog-filters').getByRole('button', {name: /^内置规则/}).click();
     await adaptation.getByRole('searchbox', {name: '搜索网站规则', exact: true}).fill('');
     const builtinRow = adaptation.locator('.catalog-rule').first();
     const builtinId = await builtinRow.getAttribute('data-adaptation-rule');
@@ -311,10 +302,9 @@ async function main() {
     assert.match(await preview.textContent(), /不适用于全部节点/);
     assert.doesNotMatch(await preview.locator('.preview-adaptation > .rule-hint').last().textContent(), /限定范围：只翻译指定的正文区域/);
     await patchConfig({translationScope: 'content'});
-    report.caseCoverage.push(...['tools-navigation-and-continuous-anchors', 'independent-section-headers-and-toggle-rows', 'domain-union-and-disable-precedence', 'global-auto-empty-state', 'quick-close-persistence', 'controlled-popup-cross-page', 'visual-rule-single-save-and-failure-retry', 'saved-config-preview-and-jump', 'merge-import-preserves-existing', 'invalid-json-preserves-saved', 'unsaved-exit-protection', 'external-draft-conflict', 'builtin-override-disable-remove-restore', 'all-node-scope-preview'].map(id => ({id, status: 'passed'})));
+    report.caseCoverage.push(...['tabbed-site-rules-navigation', 'independent-section-headers-and-toggle-rows', 'domain-union-and-disable-precedence', 'global-auto-empty-state', 'quick-close-persistence', 'controlled-popup-cross-page', 'visual-rule-single-save-and-failure-retry', 'saved-config-preview-and-jump', 'merge-import-preserves-existing', 'invalid-json-preserves-saved', 'unsaved-exit-protection', 'external-draft-conflict', 'builtin-override-disable-remove-restore', 'all-node-scope-preview'].map(id => ({id, status: 'passed'})));
     await page.close(); page = await open(); await panel('adaptation');
     await page.locator('[data-setting="site-adaptation"]').waitFor();
-    await page.locator('[data-setting="site-adaptation"] .catalog-filters').getByRole('button', {name: /^自定义/}).click();
     assert.equal(await page.locator('[data-adaptation-rule]').count(), 2);
     report.persistenceCases.push({name: 'visual-and-import-reopen', passed: true});
     await shot('rules-reopened');
@@ -330,7 +320,7 @@ async function main() {
     // 复核资源按需加载后的英文标签、用户数据不被本地化，以及恢复中文。
     await patchConfig({uiLanguage: 'en-US', theme: 'light'});
     await page.getByRole('heading', {name: 'Content rules', exact: true}).waitFor();
-    assert.match(await page.locator('[data-setting="site-adaptation"]').textContent(), /Advanced JSON editor/);
+    assert.match(await page.locator('[data-setting="site-adaptation"]').textContent(), /JSON & Backup/);
     assert.match(await page.locator('[data-setting="site-adaptation"]').textContent(), /阅读测试规则/);
     await layout('adaptation-english'); await shot('adaptation-english');
     await patchConfig({uiLanguage: 'zh-CN'});

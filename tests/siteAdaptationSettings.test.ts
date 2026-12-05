@@ -10,7 +10,23 @@ import {
     reconcileSiteRuleDraft, searchSiteRules, setSiteRuleEnabled, SITE_ADAPTATION_EXAMPLE,
     buildSiteRuleFromForm, createSiteRuleForm, listSiteRuleCatalog, mergeSiteRuleDraft, upsertSiteRuleDraft,
 } from '@/src/features/settings/model/siteAdaptationEditor';
-import {resolveSiteRule} from '@/src/core/site-adaptation/compiler';
+import {
+    filterSitePreferences,
+    filterSiteRuleCatalog,
+    indexSiteRuleCatalog,
+    paginateItems,
+    resolveCatalogRuleMode,
+    summarizeRuleHosts,
+    summarizeSitePreferences,
+    summarizeSiteRuleCatalog,
+} from '@/src/features/settings/model/siteRuleWorkspace';
+import {
+    getSiteRulesWorkspaceMessage,
+    siteRulesWorkspaceChineseMessages,
+    siteRulesWorkspaceMessages,
+    type SiteRulesWorkspaceMessageKey,
+} from '@/src/core/i18n/messages/siteRulesWorkspace';
+import {composeSiteAdapters, matchSiteRulesForUrl, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
 // 扩展运行时按需加载界面语言；本文件验证全部语言的文案契约，因此一次注册全部资源包。
@@ -125,17 +141,13 @@ describe('site adaptation settings persistence and editor behavior', () => {
         expect(parseSiteAdaptationDraft(draft, document)).toEqual({ok: true, pack: SITE_ADAPTATION_EXAMPLE});
     });
 
-    it('localizes adaptation controls and detailed guidance in every interface language', () => {
+    it('localizes adaptation controls and modular workspace copy in every interface language', () => {
         for (const language of ['en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
             for (const label of ['网站适配', '保存并应用', 'JSON 编辑草稿', '网址匹配预览', '撤销草稿替换',
-                '按主域名生效，包含所有子域', '检查已保存规则，不访问网站', '检查规则',
-                '选择要翻译和保留原文的区域', '匹配网站', '翻译范围', '高级选项', 'JSON 与备份',
+                '检查规则', '匹配网站', '翻译范围', '高级选项', 'JSON 与备份',
                 '只停用这条规则，其他匹配规则仍会生效', '放弃尚未保存的规则修改？', '每行填写一项，保存后应用到网页',
                 '结束编辑', '区域', '基于 CSS 选择器', '移除区域', '一行一个 CSS 选择器', '区域描述', '区域描述（可选）', '用于辅助辨认该区域位置或作用',
-                '将所有选择器选中的节点作为整体翻译', '每个匹配节点分别作为一个翻译单元，不合并多个节点；关闭后继续识别其内部正文。',
-                '只使用本身匹配选择器的节点；例如 article p 直接匹配段落。',
-                '从当前节点向上查找（含自身），使用第一个匹配本区域选择器的节点；例如 article p 内的 span 会归入所在段落。',
-                '仅在节点的直接子级 <br> 处分段；嵌套在其他标签内的 <br> 不分段。']) {
+                '将所有选择器选中的节点作为整体翻译']) {
                 expect(translateLegacyText(label, language)).not.toBe(label);
             }
         }
@@ -145,6 +157,21 @@ describe('site adaptation settings persistence and editor behavior', () => {
             expect(translateLegacyText(guide, locale)).not.toBe(guide);
         }
         expect(translateLegacyText(guide, 'en-US')).toContain('URL matching only');
+
+        const workspaceKeys = Object.keys(siteRulesWorkspaceChineseMessages) as SiteRulesWorkspaceMessageKey[];
+        expect(workspaceKeys.length).toBeGreaterThan(30);
+        for (const locale of ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
+            for (const key of workspaceKeys) {
+                const value = siteRulesWorkspaceMessages[locale][key];
+                expect(value?.trim(), `${locale}.${key}`).toBeTruthy();
+                if (locale !== 'zh-TW') expect(value, `${locale}.${key}`).not.toBe(siteRulesWorkspaceChineseMessages[key]);
+            }
+        }
+        expect(getSiteRulesWorkspaceMessage('en-US', 'adaptation.pageInfo', {start: 1, end: 20, total: 212}))
+            .toBe('1–20 of 212');
+        expect(getSiteRulesWorkspaceMessage('unknown-locale', 'adaptation.pageInfo', {start: 1}))
+            .toBe('第 1–{end} 条，共 {total} 条');
+        expect(getSiteRulesWorkspaceMessage('zh-CN', 'prefs.filterAll')).toBe('全部');
     });
 
     it('reports syntax, field and browser-selector errors without accepting invalid drafts', () => {
@@ -339,5 +366,107 @@ describe('site adaptation settings persistence and editor behavior', () => {
             .toMatchObject({ok: true, rules: [expect.objectContaining({source: 'custom'})]});
         expect(previewSiteRules('http://example.com/articles/private/one', pack(), configured))
             .toMatchObject({ok: true, rules: []});
+    });
+
+    it('matches rules via host index across deeply frozen packs, rejects shallow-frozen caching on mutation, and handles wildcards and non-web URLs', () => {
+        const deepFreeze = <T>(value: T): T => {
+            if (typeof value === 'object' && value !== null) {
+                Object.freeze(value);
+                for (const nested of Object.values(value)) deepFreeze(nested);
+            }
+            return value;
+        };
+        const frozenPack = deepFreeze({
+            version: 1 as const,
+            rules: [
+                rule('exact-one', {match: {hosts: ['docs.example.com', ''], paths: ['/guide/*']}}),
+                rule('exact-two', {match: {hosts: ['docs.example.com']}}),
+                rule('wildcard-one', {match: {hosts: ['*.example.com'], excludePaths: ['/private/*']}}),
+                rule('wildcard-two', {match: {hosts: ['*.example.com']}}),
+            ],
+        });
+        expect(matchSiteRulesForUrl(frozenPack, new URL('file:///tmp/page'))).toEqual([]);
+        expect(matchSiteRulesForUrl(frozenPack, {protocol: 'https:', hostname: '', pathname: '/'} as URL)).toEqual([]);
+        const first = matchSiteRulesForUrl(frozenPack, new URL('https://docs.example.com/guide/start'));
+        const second = matchSiteRulesForUrl(frozenPack, new URL('https://docs.example.com/guide/start'));
+        expect(first.map((item) => item.id)).toEqual(['exact-one', 'exact-two', 'wildcard-one', 'wildcard-two']);
+        expect(second.map((item) => item.id)).toEqual(first.map((item) => item.id));
+        expect(matchSiteRulesForUrl(frozenPack, new URL('https://a.b.example.com/private/x')).map((item) => item.id))
+            .toEqual(['wildcard-two']);
+        expect(composeSiteAdapters(frozenPack, settings()).map((item) => item.id))
+            .toEqual(['exact-one', 'exact-two', 'wildcard-one', 'wildcard-two']);
+        expect(composeSiteAdapters(frozenPack, settings()).map((item) => item.id))
+            .toEqual(['exact-one', 'exact-two', 'wildcard-one', 'wildcard-two']);
+
+        // 仅浅层冻结外层对象而未冻结 rules / hosts 时绝不缓存，避免后续原地修改读到陈旧结果。
+        const mutableRules = [rule('initial-rule', {match: {hosts: ['alpha.example.com']}})];
+        const shallowFrozenPack = Object.freeze({version: 1 as const, rules: mutableRules});
+        expect(matchSiteRulesForUrl(shallowFrozenPack, new URL('https://alpha.example.com/')).map((item) => item.id))
+            .toEqual(['initial-rule']);
+        expect(composeSiteAdapters(shallowFrozenPack, settings()).map((item) => item.id))
+            .toEqual(['initial-rule']);
+        mutableRules.push(rule('added-later', {match: {hosts: ['beta.example.com']}}));
+        mutableRules[0]!.match.hosts.push('gamma.example.com');
+        expect(matchSiteRulesForUrl(shallowFrozenPack, new URL('https://beta.example.com/')).map((item) => item.id))
+            .toEqual(['added-later']);
+        expect(matchSiteRulesForUrl(shallowFrozenPack, new URL('https://gamma.example.com/')).map((item) => item.id))
+            .toEqual(['initial-rule']);
+        expect(composeSiteAdapters(shallowFrozenPack, settings()).map((item) => item.id))
+            .toEqual(['initial-rule', 'added-later']);
+    });
+
+    it('summarizes, cross-searches, paginates, and formats website rules workspace models', () => {
+        const builtin: SiteRulePack = {
+            version: 1,
+            profiles: {strict: {mode: 'focus', content: [{css: ['main p']}]}},
+            rules: [
+                rule('builtin-focus', {name: 'Builtin Focus', profile: 'strict', match: {hosts: ['a.example.com', 'b.example.com', 'c.example.com']}}),
+                rule('builtin-augment', {name: 'Builtin Augment', match: {hosts: ['reddit.com']}}),
+            ],
+        };
+        const custom = pack(rule('user-rule', {name: 'My Blog', match: {hosts: ['blog.example.com']}}));
+        const catalog = listSiteRuleCatalog(builtin, settings({custom, disabledRuleIds: ['builtin-augment']}));
+        const indexed = indexSiteRuleCatalog(catalog);
+        expect(indexed.map((item) => [item.rule.id, item.mode])).toEqual([
+            ['builtin-focus', 'focus'],
+            ['builtin-augment', 'augment'],
+            ['user-rule', 'augment'],
+        ]);
+        expect(indexed[0]!.hostSummary).toEqual({
+            visible: ['a.example.com', 'b.example.com'],
+            overflowCount: 1,
+            overflowText: 'c.example.com',
+        });
+        expect(resolveCatalogRuleMode(catalog[0]!)).toBe('focus');
+        expect(summarizeSiteRuleCatalog(catalog)).toEqual({all: 3, custom: 1, builtin: 2, disabled: 1});
+
+        expect(filterSiteRuleCatalog(indexed, 'custom', '').map((item) => item.rule.id)).toEqual(['user-rule']);
+        expect(filterSiteRuleCatalog(indexed, 'builtin', '').map((item) => item.rule.id)).toEqual(['builtin-focus', 'builtin-augment']);
+        expect(filterSiteRuleCatalog(indexed, 'disabled', '').map((item) => item.rule.id)).toEqual(['builtin-augment']);
+        // 全部与跨源搜索均将自定义规则置顶。
+        expect(filterSiteRuleCatalog(indexed, 'all', '').map((item) => item.rule.id)[0]).toBe('user-rule');
+        expect(filterSiteRuleCatalog(indexed, 'custom', 'reddit').map((item) => item.rule.id)).toEqual(['builtin-augment']);
+        expect(filterSiteRuleCatalog(indexed, 'custom', 'example.com').map((item) => item.rule.id)).toEqual(['user-rule', 'builtin-focus']);
+
+        expect(paginateItems([], 1, 20)).toEqual({items: [], page: 1, totalPages: 1, total: 0, start: 0, end: 0});
+        expect(paginateItems([1, 2, 3, 4, 5], 2, 2)).toEqual({items: [3, 4], page: 2, totalPages: 3, total: 5, start: 3, end: 4});
+        expect(paginateItems([1, 2, 3], 99, 2)).toEqual({items: [3], page: 2, totalPages: 2, total: 3, start: 3, end: 3});
+
+        expect(summarizeRuleHosts(['a.com', 'b.com', 'c.com', 'd.com'], 2)).toEqual({
+            visible: ['a.com', 'b.com'], overflowCount: 2, overflowText: 'c.com, d.com',
+        });
+        expect(summarizeRuleHosts(['a.com'], 2)).toEqual({visible: ['a.com'], overflowCount: 0, overflowText: ''});
+
+        const prefRows = [
+            {domain: 'a.com', alwaysTranslate: true, extensionDisabled: false, floatingBallHidden: false, translationOnly: true},
+            {domain: 'b.com', alwaysTranslate: false, extensionDisabled: true, floatingBallHidden: true, translationOnly: false},
+        ];
+        expect(summarizeSitePreferences(prefRows)).toEqual({all: 2, always: 1, disabled: 1, hidden: 1, single: 1});
+        expect(filterSitePreferences(prefRows, '', 'all')).toHaveLength(2);
+        expect(filterSitePreferences(prefRows, '', 'always').map((row) => row.domain)).toEqual(['a.com']);
+        expect(filterSitePreferences(prefRows, '', 'disabled').map((row) => row.domain)).toEqual(['b.com']);
+        expect(filterSitePreferences(prefRows, '', 'hidden').map((row) => row.domain)).toEqual(['b.com']);
+        expect(filterSitePreferences(prefRows, '', 'single').map((row) => row.domain)).toEqual(['a.com']);
+        expect(filterSitePreferences(prefRows, 'A.COM', 'always').map((row) => row.domain)).toEqual(['a.com']);
     });
 });

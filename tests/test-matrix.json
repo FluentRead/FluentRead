@@ -679,7 +679,8 @@
       "tests/materialWorkspaceSubcomponents.test.ts",
       "tests/useVocabularySpeech.test.ts",
       "tests/vocabularySubcomponents.test.ts",
-      "tests/vocabularyViewModel.test.ts"
+      "tests/vocabularyViewModel.test.ts",
+      "tests/glossaryViewModel.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

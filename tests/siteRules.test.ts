@@ -116,7 +116,12 @@ describe('页面私有网站规则索引', () => {
             expect(matcher.isExtensionDisabled(href)).toBe(false);
             expect(matcher.shouldAutoTranslate(href)).toBe(true);
         }
-        expect(parserCalls.domain).toBe(100);
+        // 同主机的连续路由变更复用有界域名解析缓存，无需重复调用 tldts。
+        expect(parserCalls.domain).toBe(0);
+        // 超过有界缓存上限后仍能安全清理并保持精确域名判定。
+        for (let index = 0; index < 270; index += 1) {
+            expect(getSiteBaseDomain(`https://cache-probe-${index}.example.org/page`)).toBe('example.org');
+        }
         config.alwaysTranslateDomains[499] = 'replacement.com';
         matcher.update(config);
         expect(matcher.shouldAutoTranslate('https://always-499.com/article/99')).toBe(false);

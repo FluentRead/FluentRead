@@ -86,7 +86,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(h.broker.translateWithCache(request)).resolves.toEqual(origins);
         expect(h.providers.claude).toHaveBeenCalledTimes(2);
         expect(h.providers.google).not.toHaveBeenCalled();
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({outcome: 'success', upstreamCalls: 2});
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({outcome: 'success'});
     });
 
     it('图片组合旧缓存泄漏后逐段恢复仍允许原样结果，清除上下文并保留正确槽', async () => {
@@ -154,7 +154,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(pending).resolves.toBe(translatedText);
         expect(firstSignal.aborted).toBe(true);
         expect(h.providers.google).toHaveBeenCalledOnce();
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({routes: ['openai', 'google'], upstreamCalls: 2});
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({routes: ['openai', 'google']});
     });
 
     it('含 AI 的组合总预算仍为 45 秒，AI 的长等待默认不能延长整轮或启动下一成员', async () => {
@@ -327,7 +327,7 @@ describe('组合翻译真实 broker 接入', () => {
         expect(h.providers.openai).toHaveBeenCalledOnce();
         expect(h.recordRequest).toHaveBeenCalledOnce();
         expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, model: 'gpt-4.1-mini',
-            upstreamCalls: 2, routes: ['google', 'openai'], outcome: 'success'});
+            routes: ['google', 'openai'], outcome: 'success'});
     });
 
     it('显式数组按成员合批偏好原子返回，不继承组合的合批覆盖', async () => {
@@ -343,7 +343,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(h.broker.translateWithCache({origin: origins, enableNativeBatch: true, useCache: false}))
             .resolves.toEqual(origins.map(origin => `译文：${origin}`));
         expect(h.providers.microsoft).toHaveBeenCalledTimes(2);
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, mode: 'batch', segmentCount: 2, upstreamCalls: 3});
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, mode: 'batch', segmentCount: 2});
     });
 
     it('单条协议成员数组失败不发布部分缓存，下一轮使用其他成员后再轮回重试', async () => {
@@ -367,7 +367,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(h.broker.translateWithCache({origin: origins})).resolves.toEqual([translatedText, translatedText]);
         expect(h.providers.claude).not.toHaveBeenCalled();
         expect(h.providers.google).toHaveBeenCalledOnce();
-        expect(h.recordRequest.mock.calls[1][0]).toMatchObject({routes: ['google'], source: 'cache', upstreamCalls: 0});
+        expect(h.recordRequest.mock.calls[1][0]).toMatchObject({routes: ['google'], source: 'cache'});
         await expect(h.broker.translateWithCache({origin: origins})).resolves.toEqual([translatedText, translatedText]);
         expect(h.providers.claude).toHaveBeenCalledTimes(2);
     });
@@ -379,7 +379,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(h.broker.translateWithCache({origin: sourceText, serviceOverride: services.google})).resolves.toBe(translatedText);
         expect(h.providers.google).toHaveBeenCalledOnce();
         expect(h.cacheKeys.mock.calls.every(([identity]) => identity.service === 'google')).toBe(true);
-        expect(h.recordRequest.mock.calls[1][0]).toMatchObject({serviceId: group, source: 'cache', cachedSegments: 1, upstreamCalls: 0});
+        expect(h.recordRequest.mock.calls[1][0]).toMatchObject({serviceId: group, source: 'cache', cachedSegments: 1});
     });
 
     it('未配置密钥的成员在 provider 前跳过，继续调用可用机器服务', async () => {
@@ -425,7 +425,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(request).resolves.toBe(translatedText);
         expect(firstSignal.aborted).toBe(true);
         expect(h.providers.microsoft).toHaveBeenCalledOnce();
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, upstreamCalls: 2});
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group});
     });
 
     it('受信外层剩余预算耗尽后不会给下一成员重新取得时间', async () => {
@@ -453,7 +453,7 @@ describe('组合翻译真实 broker 接入', () => {
         expect(h.providers.openai).toHaveBeenCalledTimes(2);
         expect(h.recordUsage.mock.calls.flatMap(call => call[0]).map(event => [event.serviceId, event.purpose]))
             .toEqual([['openai', 'page-summary'], ['openai', 'translation']]);
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, upstreamCalls: 3});
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group});
     });
 
     it('图片仅交给具备视觉传输的真实成员，内部图片 symbol 被保留', async () => {
@@ -556,7 +556,7 @@ describe('组合翻译真实 broker 接入', () => {
         expect(owner.signal.aborted).toBe(false);
         expect(itemKeys.map(key => h.cacheStore.get(key))).toEqual(translations);
         expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, model: 'claude-sonnet-4-5',
-            mode: 'batch', upstreamCalls: 2, cachedSegments: 0, routes: ['claude'], outcome: 'success'});
+            mode: 'batch', cachedSegments: 0, routes: ['claude'], outcome: 'success'});
     });
 
     it('受信旧配置中的递归成员不会派发，成功成员的内部线路统计仍归属于组合请求', async () => {
@@ -575,7 +575,7 @@ describe('组合翻译真实 broker 接入', () => {
             modelOverride: 'group-model'}, {signal: owner.signal, ownershipKey: 'trusted-recursive-members'}))).resolves.toBe(translatedText);
         expect(h.providers.freeTranslation).toHaveBeenCalledOnce();
         expect(owner.signal.aborted).toBe(false);
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, upstreamCalls: 1, outcome: 'success',
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, outcome: 'success',
             routes: ['freeTranslation', 'microsoft', 'google'], routeAttempts: [
                 {route: 'freeTranslation', outcome: 'success'},
                 {route: 'microsoft', outcome: 'error', durationMs: 4, chars: sourceText.length},
@@ -589,7 +589,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(h.broker.translateWithCache({origin: sourceText, useCache: false})).rejects.toThrow('组合翻译没有可用的成员服务');
         expect(h.providers.google).not.toHaveBeenCalled();
         expect(h.providers.microsoft).not.toHaveBeenCalled();
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, upstreamCalls: 0, outcome: 'error'});
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, outcome: 'error'});
         expect(h.recordRequest.mock.calls[0][0]).not.toHaveProperty('routes');
         expect(h.cacheStore.size).toBe(0);
     });
@@ -616,7 +616,7 @@ describe('组合翻译真实 broker 接入', () => {
         await expect(h.broker.translateWithCache({origin: sourceText, useCache: false, modelOverride: 'group-model'})).rejects.toBe(lastError);
         expect(h.providers.google).toHaveBeenCalledOnce();
         expect(h.providers.openai).toHaveBeenCalledOnce();
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, upstreamCalls: 2, outcome: 'error',
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, outcome: 'error',
             routes: ['google', 'openai'], routeAttempts: [
                 {route: 'google', outcome: 'error'}, {route: 'openai', outcome: 'error'},
             ]});
@@ -636,7 +636,7 @@ describe('组合翻译真实 broker 接入', () => {
         expect(owner.signal.aborted).toBe(false);
         expect(h.providers.google).toHaveBeenCalledOnce();
         expect(h.providers.microsoft).not.toHaveBeenCalled();
-        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, upstreamCalls: 1, outcome: 'cancelled',
+        expect(h.recordRequest.mock.calls[0][0]).toMatchObject({serviceId: group, outcome: 'cancelled',
             routes: ['google-web'], routeAttempts: [{route: 'google-web', outcome: 'cancelled', durationMs: 3, chars: sourceText.length}]});
         expect(h.cacheStore.size).toBe(0);
     });

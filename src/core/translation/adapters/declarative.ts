@@ -142,11 +142,21 @@ function normalizeHostname(hostname: string): string {
     return hostname.toLowerCase().replace(/\.$/u, '');
 }
 
-function matchesHost(url: URL, rule: string | DeclarativeHostRule): boolean {
-    const hostname = normalizeHostname(url.hostname);
-    const expected = normalizeHostname(typeof rule === 'string' ? rule : rule.hostname);
-    if (!expected || hostname === expected) return hostname === expected;
-    return typeof rule !== 'string' && rule.includeSubdomains === true && hostname.endsWith(`.${expected}`);
+interface CompiledHostRule {
+    hostname: string;
+    includeSubdomains: boolean;
+    suffix: string;
+}
+
+function compileHostRule(rule: string | DeclarativeHostRule): CompiledHostRule {
+    const hostname = normalizeHostname(typeof rule === 'string' ? rule : rule.hostname);
+    const includeSubdomains = typeof rule !== 'string' && rule.includeSubdomains === true;
+    return {hostname, includeSubdomains, suffix: `.${hostname}`};
+}
+
+function matchesCompiledHost(hostname: string, rule: CompiledHostRule): boolean {
+    if (!rule.hostname || hostname === rule.hostname) return hostname === rule.hostname;
+    return rule.includeSubdomains && hostname.endsWith(rule.suffix);
 }
 
 function matchesPathname(pathname: string, patterns: readonly RegExp[] | undefined): boolean {
@@ -168,6 +178,7 @@ function matchesPathname(pathname: string, patterns: readonly RegExp[] | undefin
 export function createDeclarativeAdapter(
     definition: DeclarativeSiteAdapterDefinition,
 ): TranslationSiteAdapter {
+    const compiledHosts = definition.hosts.map(compileHostRule);
     const pruneRules = definition.prune ?? [];
     const targetRules = definition.targets ?? [];
     const originalRules = definition.keepOriginal ?? [];
@@ -179,7 +190,8 @@ export function createDeclarativeAdapter(
         priority: definition.priority,
         genericCandidatePolicy: definition.genericCandidatePolicy,
         matches(url: URL): boolean {
-            return definition.hosts.some((host) => matchesHost(url, host)) &&
+            const hostname = normalizeHostname(url.hostname);
+            return compiledHosts.some((host) => matchesCompiledHost(hostname, host)) &&
                 matchesPathname(url.pathname, definition.pathnames);
         },
         decide(element: Element, _context: AdapterContext): AdapterDecision {

@@ -201,39 +201,51 @@ async function main() {
     const ui = options.getByTestId('glossary-settings');
     await ui.waitFor({state: 'visible'});
     await shot(options, 'glossary-empty');
+    const settingsDialog = () => options.getByRole('dialog', {name: '词库设置', exact: true});
+    const closeSettingsDialog = async () => {
+      if (await settingsDialog().isVisible()) {
+        await settingsDialog().locator('.el-dialog__headerbtn').click();
+        await settingsDialog().waitFor({state: 'hidden'});
+      }
+    };
     const showPanel = async (root, name) => {
       const checkDialog = root.page().getByRole('dialog', {name: '匹配预览', exact: true});
       if (name !== '匹配预览' && await checkDialog.isVisible()) await checkDialog.locator('.el-dialog__headerbtn').click();
+      if (name !== '词库设置') await closeSettingsDialog();
       if (name === '内置词库') {
-        await root.getByTestId('builtin-glossaries').scrollIntoViewIfNeeded();
+        await root.getByTestId('glossary-tab-builtins').click();
+        await root.getByTestId('builtin-glossaries').waitFor({state: 'visible'});
+      } else if (name === '我的术语库') {
+        await root.getByTestId('glossary-tab-libraries').click();
       } else if (name === '匹配预览') {
         if (!(await checkDialog.isVisible())) {
           await root.locator('.glossary-main-toolbar').getByRole('button', {name, exact: true}).click();
           await checkDialog.waitFor();
         }
-        const conditions = checkDialog.locator('.glossary-preview-options');
-        if (await conditions.count() && !(await conditions.evaluate(element => element.open))) await conditions.locator('summary').click();
+        const conditions = checkDialog.getByRole('button', {name: '语言与网站条件', exact: true});
+        if (await conditions.count() && await conditions.getAttribute('aria-expanded') !== 'true') await conditions.click();
       }
     };
     const showSection = name => showPanel(ui, name);
     const toolbarAction = name => ui.locator('.glossary-main-toolbar').getByRole('button', {name, exact: true}).click();
     const selectLibrary = async (root, index) => {
-      const select = root.locator('.glossary-library-picker [role="combobox"]');
-      await select.click({force: true});
-      const list = options.locator(`[id="${await select.getAttribute('aria-controls')}"]`);
-      await list.getByRole('option').nth(index).evaluate(element => element.click());
+      await closeSettingsDialog();
+      const pills = root.locator('.glossary-rail-pill');
+      await pills.nth(index).click();
     };
     const showSettings = async () => {
       await showSection('我的术语库');
-      const toggle = ui.getByRole('button', {name: '词库设置', exact: true});
-      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+      if (!(await settingsDialog().isVisible())) {
+        await ui.getByRole('button', {name: '词库设置', exact: true}).click();
+        await settingsDialog().waitFor({state: 'visible'});
+      }
     };
     assert.equal(await ui.locator('.glossary-more').count(), 0, '术语库管理不使用更多菜单');
     assert.equal(await ui.locator('.glossary-main-toolbar').getByRole('button', {name: '匹配预览', exact: true}).count(), 0, '空词库不引导无效检查');
     await shot(options, 'glossary-empty-guidance');
     if (suite === 'ui') {
       const toggle = ui.getByRole('button', {name: '词库设置', exact: true});
-      const name = ui.getByLabel('词库名称', {exact: true});
+      const name = settingsDialog().getByLabel('词库名称', {exact: true});
       const stableSettings = async expanded => {
         await options.waitForFunction(expected => document.querySelector('.glossary-settings-toggle')?.getAttribute('aria-expanded') === String(expected), expanded);
         const frames = await ui.locator('.glossary-editor').evaluate(async element => {
@@ -257,17 +269,19 @@ async function main() {
       await name.fill('常用术语'); await name.press('Tab');
       await waitConfig(config => config.glossaryLibraries[0]?.name === '常用术语');
       for (let round = 0; round < 3; round++) {
-        await toggle.focus(); await toggle.press(round % 2 ? 'Space' : 'Enter');
+        await closeSettingsDialog();
         await stableSettings(false); assert.equal(await name.isVisible(), false);
-        await toggle.click(); await stableSettings(true); assert.equal(await name.isVisible(), true);
+        await toggle.focus(); await toggle.press(round % 2 ? 'Space' : 'Enter');
+        await settingsDialog().waitFor({state: 'visible'});
+        await stableSettings(true); assert.equal(await name.isVisible(), true);
       }
+      await shot(options, 'glossary-empty-settings');
+      await closeSettingsDialog(); await stableSettings(false);
       await toolbarAction('导入术语库');
       const importDialog = options.getByRole('dialog', {name: '导入术语库', exact: true});
-      await importDialog.waitFor(); await stableSettings(true);
+      await importDialog.waitFor();
       await importDialog.getByRole('button', {name: '取消', exact: true}).click();
-      await importDialog.waitFor({state: 'hidden'}); await stableSettings(true);
-      await shot(options, 'glossary-empty-settings');
-      await toggle.click(); await stableSettings(false);
+      await importDialog.waitFor({state: 'hidden'});
       await ui.getByRole('button', {name: '添加词条', exact: true}).click();
       const form = ui.locator('.glossary-entry-form');
       await form.getByLabel('原词', {exact: true}).fill('large language model');
@@ -293,13 +307,15 @@ async function main() {
       await selectLibrary(ui, 0); await stableSettings(false);
       assert.equal(await form.getByLabel('原词', {exact: true}).inputValue(), 'draft-example');
       await form.getByRole('button', {name: '取消', exact: true}).click();
-      const priority = ui.locator('.glossary-order-details');
-      await priority.locator(':scope > summary').click();
-      assert(await priority.getByRole('button', {name: '上移 常用术语', exact: true}).isDisabled());
-      await priority.getByRole('button', {name: '上移 技术术语', exact: true}).click();
+      await ui.getByRole('button', {name: '调整词库优先级', exact: true}).click();
+      const priorityDialog = options.getByRole('dialog', {name: '词库优先级', exact: true});
+      await priorityDialog.waitFor({state: 'visible'});
+      assert(await priorityDialog.getByRole('button', {name: '上移 常用术语', exact: true}).isDisabled());
+      await priorityDialog.getByRole('button', {name: '上移 技术术语', exact: true}).click();
       await waitConfig(config => config.glossaryLibraries[0]?.id === secondId);
       assert.equal(await ui.getByRole('cell', {name: '大语言模型', exact: true}).count(), 1, '排序保留正在编辑的词库');
-      await priority.locator(':scope > summary').click();
+      await priorityDialog.locator('.el-dialog__headerbtn').click();
+      await priorityDialog.waitFor({state: 'hidden'});
       await toolbarAction('导入术语库');
       await importDialog.getByRole('radio', {name:'粘贴内容',exact:true}).check();
       await importDialog.getByRole('textbox', {name:'粘贴内容',exact:true}).fill('source,target,tgt_lng\ncomponent,组件,zh-CN');
@@ -309,12 +325,12 @@ async function main() {
       await ui.getByRole('cell', {name: '组件', exact: true}).waitFor();
       await showSettings();
       const downloadPromise = options.waitForEvent('download');
-      await ui.getByRole('button', {name: '导出', exact: true}).click();
+      await settingsDialog().getByRole('button', {name: '导出', exact: true}).click();
       const download = await downloadPromise;
       const csvPath = path.join(artifactsDir, 'imported-glossary.csv');
       await download.saveAs(csvPath);
       assert(fs.readFileSync(csvPath, 'utf8').includes('component'));
-      await ui.getByRole('button', {name: '删除词库', exact: true}).click();
+      await settingsDialog().getByRole('button', {name: '删除词库', exact: true}).click();
       await options.locator('.el-message-box').getByRole('button', {name: '取消', exact: true}).click();
       assert.equal((await readConfig()).glossaryLibraries.length, 3, '取消删除保留词库');
       await options.reload({waitUntil: 'domcontentloaded'}); await ui.waitFor();
@@ -332,7 +348,7 @@ async function main() {
         await showSettings(); await stableSettings(true);
         assert(await options.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
         if (width === 390) await shot(options, 'glossary-settings-narrow');
-        await toggle.click(); await stableSettings(false);
+        await closeSettingsDialog(); await stableSettings(false);
       }
       await options.setViewportSize({width: 1440, height: 960});
       await showSettings();
@@ -371,7 +387,7 @@ async function main() {
     await showSection('匹配预览');
     await options.getByTestId('glossary-preview').getByLabel('输入一段原文', {exact: true}).fill('large language model');
     await options.getByTestId('glossary-preview').getByTestId('glossary-matches').getByRole('cell', {name: '大语言模型', exact: true}).waitFor();
-    await options.getByTestId('glossary-preview').locator('.glossary-preview-options summary').click();
+    await options.getByTestId('glossary-preview').getByRole('button', {name: '语言与网站条件', exact: true}).click();
     await shot(options, 'glossary-first-match');
     assert.equal((await readConfig()).glossaryEnabled, false, '关闭总开关时仍能匹配，预览不会自动开启实际翻译');
     await options.setViewportSize({width: 390, height: 850});
@@ -379,7 +395,7 @@ async function main() {
     await shot(options, 'glossary-match-narrow');
     await options.setViewportSize({width: 1440, height: 960});
     await showSettings();
-    await ui.getByRole('button', {name: '删除词库', exact: true}).click();
+    await settingsDialog().getByRole('button', {name: '删除词库', exact: true}).click();
     await options.locator('.el-message-box').getByRole('button', {name: '删除', exact: true}).click();
     await waitConfig(config => config.glossaryLibraries.length === 0);
     report.cases.push('empty glossary guides entry creation; first saved term matches without manual library setup');
@@ -426,7 +442,7 @@ async function main() {
     assertAdoptedBuiltin(builtinState.glossaryLibraries[0], aiBuiltin);
     const deleteBuiltin = async () => {
       await showSettings();
-      await ui.getByRole('button', {name: '删除词库', exact: true}).click();
+      await settingsDialog().getByRole('button', {name: '删除词库', exact: true}).click();
       await options.locator('.el-message-box').getByRole('button', {name: '删除', exact: true}).click();
       await waitConfig(config => config.glossaryLibraries.length === 0);
     };
@@ -438,28 +454,29 @@ async function main() {
     await deleteBuiltin();
     report.cases.push('complete source catalog, searchable real preview, exact ordered editable-copy adoption, source version persistence, deletion and exact re-addition; live pipeline sends only two matched terms and none when disabled');
     await toolbarAction('新建术语库');
-    const editor = ui.getByRole('region', {name: '词库设置'});
-    await editor.getByLabel('词库名称', {exact: true}).fill('技术词库');
-    await editor.getByLabel('词库名称', {exact: true}).press('Tab');
+    await settingsDialog().waitFor({state: 'visible'});
+    await settingsDialog().getByLabel('词库名称', {exact: true}).fill('技术词库');
+    await settingsDialog().getByLabel('词库名称', {exact: true}).press('Tab');
     await waitConfig(config => config.glossaryLibraries[0]?.name === '技术词库');
+    await chooseComboboxOption(options, settingsDialog().getByRole('combobox', {name: '源语言', exact: true}), 'English');
+    await waitConfig(config => config.glossaryLibraries[0].sourceLanguage === 'en');
+    await chooseComboboxOption(options, settingsDialog().getByRole('combobox', {name: '目标语言', exact: true}), 'Simplified Chinese');
+    await waitConfig(config => config.glossaryLibraries[0].targetLanguage === 'zh-hans');
+    await settingsDialog().getByLabel('适用网站', {exact: true}).fill('127.0.0.1');
+    await settingsDialog().getByLabel('适用网站', {exact: true}).press('Tab');
+    await waitConfig(config => config.glossaryLibraries[0].domains[0] === '127.0.0.1');
+    await closeSettingsDialog();
     const addTerm = async (source, target, caseSensitive = false) => {
       await ui.getByRole('button', {name: '添加词条', exact: true}).click();
       const form = ui.locator('.glossary-entry-form');
       await form.getByLabel('原词', {exact: true}).fill(source);
       await form.getByLabel('译词', {exact: true}).fill(target);
-      if (caseSensitive) {await form.locator('.glossary-entry-options summary').click(); await form.getByLabel('区分大小写').check();}
+      if (caseSensitive) await form.getByLabel('区分大小写').check();
       await form.getByRole('button', {name: '保存', exact: true}).click();
       await form.waitFor({state: 'hidden'});
     };
     await addTerm('agent', '智能体');
     await addTerm('FluentRead', '', true);
-    await chooseComboboxOption(options, editor.getByRole('combobox', {name: '源语言', exact: true}), 'English');
-    await waitConfig(config => config.glossaryLibraries[0].sourceLanguage === 'en');
-    await chooseComboboxOption(options, editor.getByRole('combobox', {name: '目标语言', exact: true}), 'Simplified Chinese');
-    await waitConfig(config => config.glossaryLibraries[0].targetLanguage === 'zh-hans');
-    await editor.getByLabel('适用网站', {exact: true}).fill('127.0.0.1');
-    await editor.getByLabel('适用网站', {exact: true}).press('Tab');
-    await waitConfig(config => config.glossaryLibraries[0].domains[0] === '127.0.0.1');
     await ui.getByRole('switch', {name: '启用术语库'}).check();
     await waitConfig(config => config.glossaryEnabled);
     await showSection('匹配预览');
@@ -484,7 +501,7 @@ async function main() {
     await selectLibrary(ui, 0);
     await showSettings();
     const downloadPromise = options.waitForEvent('download');
-    await editor.getByRole('button', {name: '导出', exact: true}).click();
+    await settingsDialog().getByRole('button', {name: '导出', exact: true}).click();
     const download = await downloadPromise;
     const exportPath = path.join(artifactsDir, 'technical-glossary.csv');
     await download.saveAs(exportPath);
@@ -616,7 +633,7 @@ async function main() {
 
     await options.reload({waitUntil: 'domcontentloaded'});
     await showSettings();
-    const nameInput = options.getByTestId('glossary-settings').getByRole('region', {name: '词库设置'}).getByLabel('词库名称', {exact: true});
+    const nameInput = settingsDialog().getByLabel('词库名称', {exact: true});
     await activateExtensionTabWithoutForeground(context, options, 30000);
     currentPage = options;
     await nameInput.evaluate(input => {
@@ -660,7 +677,7 @@ async function main() {
     await finalSection('匹配预览');
     await options.getByTestId('glossary-preview').getByLabel('输入一段原文', {exact: true}).fill('The agent uses FluentRead.');
     assert.equal(await options.getByTestId('glossary-preview').getByRole('combobox', {name: '源语言', exact: true}).evaluate(input => input.closest('.el-select').querySelector('.el-select__selected-item:not(.el-select__input-wrapper)').textContent.trim()), '自动检测');
-    await options.getByTestId('glossary-preview').locator('.glossary-diagnostic-details summary').click();
+    await options.getByTestId('glossary-preview').getByRole('button', {name: '查看未命中的原因', exact: true}).click();
     await options.getByTestId('glossary-preview').locator('.glossary-diagnostics').getByText('网址未填写或不在适用范围', {exact: true}).first().waitFor();
     await options.getByTestId('glossary-preview').getByLabel('网页网址（可选）', {exact: true}).fill(`${fixture.url}/article`);
     await options.getByTestId('glossary-preview').getByTestId('glossary-matches').waitFor();
@@ -719,7 +736,7 @@ async function main() {
     await options.setViewportSize({width: 1440, height: 960});
     await options.reload({waitUntil: 'domcontentloaded'});
     await options.getByTestId('glossary-settings').getByRole('cell', {name: '大语言模型', exact: true}).waitFor();
-    assert((await options.locator('.glossary-scope-summary').innerText()).includes('所有网站'));
+    assert((await options.locator('.glossary-scope-chips').innerText()).includes('所有网站'));
     assert.equal(await options.getByRole('dialog', {name: '匹配预览', exact: true}).isVisible(), false);
     await shot(options, 'glossary-overview');
     report.requests = fixture.requests;

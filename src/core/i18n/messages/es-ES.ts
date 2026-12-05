@@ -37,7 +37,6 @@ import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsSpanishMessages} from './localTts';
 import {translationStatsSpanishMessages} from './translationStats';
 import {localTranslationSpanishMessages} from './localTranslation';
-
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
@@ -50,7 +49,7 @@ import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
-
+import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
 export const esESMessages = {
@@ -68,6 +67,7 @@ export const esESMessages = {
     ...freePublicProvidersMessages['es-ES'],
     ...safariPermissionsMessages['es-ES'],
     ...interfaceSkinRandomMessages['es-ES'],
+    ...userscriptMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
     "feedback.serviceHint": "Revisa la conexión o el modelo del servicio seleccionado e inténtalo de nuevo.",
     "feedback.retryHint": "Vuelve a intentarlo en un momento. Se conservarán el texto original y la selección.",

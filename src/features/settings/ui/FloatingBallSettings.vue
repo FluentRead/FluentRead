@@ -16,7 +16,7 @@
     <template v-if="enabled">
       <SettingsItem
         :label="t('settings.floatingBall.clickAction')"
-        :description="t(isUserscript ? 'settings.floatingBall.clickDescriptionUserscript' : 'settings.floatingBall.clickDescription')"
+        :description="t('settings.floatingBall.clickDescription')"
       >
         <SegmentedControl
           :model-value="props.config.floatingBallClickAction"
@@ -52,7 +52,7 @@
       <SettingsItem
         v-if="props.config.floatingBallClickAction !== 'settings'"
         :label="t('settings.floatingBall.settingsEntry')"
-        :description="t(isUserscript ? 'settings.floatingBall.settingsEntryDescriptionUserscript' : 'settings.floatingBall.settingsEntryDescription')"
+        :description="t('settings.floatingBall.settingsEntryDescription')"
         :disabled="props.config.floatingBallToolsDisplay === 'hidden'"
       >
         <el-switch
@@ -180,7 +180,6 @@ const enabled = computed({
     emit('toggle', value);
   },
 });
-const isUserscript = import.meta.env.BROWSER === 'userscript';
 
 const advancedCustomized = computed(() =>
   props.config.floatingBallHoverDelay !== DEFAULT_FLOATING_BALL_HOVER_DELAY
@@ -198,7 +197,7 @@ const toolsDisplayOptions = computed<{label: string; value: FloatingBallToolsDis
 
 const clickActionOptions = computed<{label: string; value: FloatingBallClickAction}[]>(() => [
   {label: t('settings.floatingBall.click.translate'), value: 'translate'},
-  {label: t(isUserscript ? 'settings.floatingBall.click.settings' : 'settings.floatingBall.click.quickPanel'), value: 'settings'},
+  {label: t('settings.floatingBall.click.quickPanel'), value: 'settings'},
   {label: t('settings.floatingBall.click.none'), value: 'none'},
 ]);
 

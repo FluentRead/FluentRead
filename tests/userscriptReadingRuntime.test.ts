@@ -44,7 +44,6 @@ vi.mock('webextension-polyfill', async () => ({default: (await import('@/userscr
 
 import browser, {setPlatformMessageHandler, resetPlatformMessageHandler, UNHANDLED_RUNTIME_MESSAGE, type UserscriptRuntimePort} from '@/userscript/browser';
 import {createPlatformMessageHandler} from '@/userscript/platform';
-import {createPlatformMessageHandler as createFullPlatformMessageHandler} from '@/userscript/platformFull';
 import {streamReading, listHarnessSessions, getHarnessSession, clearHarnessSessions, saveLearningMemory, listLearningMemories} from '@/src/features/reading-assistant/client';
 
 const values = new Map<string, unknown>();
@@ -81,7 +80,7 @@ beforeEach(() => {
 });
 afterEach(async () => {resetPlatformMessageHandler();await Promise.resolve();expect(state.listeners.size).toBe(0);vi.unstubAllGlobals();});
 
-describe.each([['compact', createPlatformMessageHandler], ['full', createFullPlatformMessageHandler]] as const)('%s userscript public reading', (_name, createHandler) => {
+describe.each([['unified', createPlatformMessageHandler]] as const)('%s userscript public reading', (_name, createHandler) => {
     it('ignores a pageshow callback already queued before the reading owner was disposed',async()=>{
         const listener=vi.spyOn(page,'addEventListener'),handler=createHandler(vi.fn());setPlatformMessageHandler(handler);
         await completed(begin());const callback=listener.mock.calls.find(([name])=>name==='pageshow')![1] as (event:Event)=>void;

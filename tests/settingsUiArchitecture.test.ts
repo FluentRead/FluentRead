@@ -252,11 +252,10 @@ describe('options UI composition architecture', () => {
     expect(settingsGroupTitles(interfaceSettings)).toEqual([
       "translateLegacy('界面与弹窗')",
       "t('settings.interface.popupLayout.label')",
-      "t('settings.interface.popupLayout.label')",
       "t('settings.interface.font.label')",
     ])
     expect(interfaceSettings).toContain("v-if=\"browserCapabilities.browser !== 'userscript'\"")
-    expect(interfaceSettings).toContain('data-userscript-unavailable="popup-layout"')
+    expect(interfaceSettings).not.toContain('data-userscript-unavailable="popup-layout"')
     expect(interfaceSettings).not.toContain('interface-font-advanced')
     expect(interfaceSettings).toContain('interface-font-card-status')
     expect(interfaceSettings).toContain('clearInterfaceFont')
@@ -704,34 +703,12 @@ describe('options UI composition architecture', () => {
     expect(serviceIcon).toContain('v-else-if="isCustomOpenAIService"')
   })
 
-  it('keeps dynamic OpenAI-compatible profiles editable in userscript settings', () => {
-    const userscriptSettings = source('userscript/SettingsPanel.vue')
+  it('keeps dynamic OpenAI-compatible profiles selectable in userscript QuickPanel', () => {
+    const quickPanel = source('userscript/QuickPanel.vue')
 
-    expect(userscriptSettings).toContain('withCustomOpenAIServiceOptions(')
-    expect(userscriptSettings).toContain('draft.value.customOpenAIProviders')
-    expect(userscriptSettings).toContain('selectedCustomOpenAIProvider.value?.models')
-    expect(userscriptSettings).toContain('isCustomOpenAIService.value || servicesType.isUseModel')
-    expect(userscriptSettings).toContain('v-model.trim="customOpenAIEndpoint"')
-    expect(userscriptSettings).toContain('provider.id === service ? {...provider, endpoint} : provider')
-    expect(userscriptSettings).toContain('if (service === services.custom) draft.value.custom = endpoint')
-    expect(userscriptSettings).toContain('draft.value.customModels[service] = normalizeCustomOpenAIModels')
-    expect(userscriptSettings).toContain('function removeSelectedCustomModel()')
-    expect(userscriptSettings).toContain('删除当前自定义模型')
-    expect(userscriptSettings).not.toContain('v-model.trim="draft.custom" inputmode="url"')
-    const serviceFieldsetStart = userscriptSettings.indexOf('<legend>翻译服务</legend>')
-    const serviceFieldsetEnd = userscriptSettings.indexOf('</fieldset>', serviceFieldsetStart)
-    const serviceFieldsetSource = userscriptSettings.slice(serviceFieldsetStart, serviceFieldsetEnd)
-    const advancedRequestStart = userscriptSettings.indexOf('<summary>高级 AI 请求设置</summary>')
-    const advancedRequestEnd = userscriptSettings.indexOf('</details>', advancedRequestStart)
-    const advancedRequestSource = userscriptSettings.slice(advancedRequestStart, advancedRequestEnd)
-    expect(serviceFieldsetStart).toBeGreaterThanOrEqual(0)
-    expect(serviceFieldsetEnd).toBeGreaterThan(serviceFieldsetStart)
-    expect(serviceFieldsetSource).not.toContain('Thinking')
-    expect(advancedRequestStart).toBeGreaterThanOrEqual(0)
-    expect(advancedRequestEnd).toBeGreaterThan(advancedRequestStart)
-    expect(advancedRequestSource).toContain(":aria-label=\"t('modelThinking.ariaLabel')\"")
-    expect(advancedRequestSource).toContain('v-model="selectedModelThinking"')
-    expect(userscriptSettings).not.toContain('customModelThinking')
+    expect(quickPanel).toContain('withCustomOpenAIServiceOptions(')
+    expect(quickPanel).toContain('draft.customOpenAIProviders')
+    expect(quickPanel).toContain('filterAvailableTranslationServices(')
   })
 
   it('offers selectable paragraph loading animations with true runtime previews', () => {
@@ -741,7 +718,6 @@ describe('options UI composition architecture', () => {
     const preview = source('src/ui/components/TranslationLoadingPreview.vue')
     const indicator = source('src/ui/translationLoadingIndicator.ts')
     const pageStyles = source('src/app/content/page.css')
-    const userscriptSettings = source('userscript/SettingsPanel.vue')
     const userscriptSmoke = source('scripts/run-userscript-smoke-test.cjs')
 
     expect(settings).not.toContain('<TranslationLoadingStyleSettings :config="config" />')
@@ -767,12 +743,8 @@ describe('options UI composition architecture', () => {
     expect(indicator).toContain("from './styles/translation-loading-indicator.css?inline'")
     expect(indicator).not.toContain("classList.add('static')")
     expect(pageStyles).not.toMatch(/@keyframes\s+spin\b/u)
-    expect(userscriptSettings).toContain('v-model="selectedLoadingStyle"')
-    expect(userscriptSettings).not.toContain(':disabled="!draft.animations"')
     expect(picker).not.toContain('<el-switch')
     expect(picker).not.toContain(':disabled="!props.config.animations"')
-    expect(userscriptSettings).toContain('<TranslationLoadingPreview :loading-style="draft.translationLoadingStyle"')
-    expect(userscriptSettings).toContain('aria-label="当前动画参考"')
     expect(userscriptSmoke).toContain("translationLoadingStyle: 'orbit'")
     expect(userscriptSmoke).toContain('userscriptLoadingStyle')
     expect(userscriptSmoke).toContain('HOST PAGE')
@@ -1154,8 +1126,8 @@ describe('options UI composition architecture', () => {
       '全文翻译',
       '鼠标悬浮翻译',
     ])
-    expect(interactions).toContain("v-if=\"browserCapabilities.browser === 'userscript'\"")
-    expect(interactions).toContain('data-userscript-unavailable="context-menu"')
+    expect(interactions).toContain("browserCapabilities.browser !== 'userscript'")
+    expect(interactions).not.toContain('data-userscript-unavailable="context-menu"')
     expect(interactions).toContain('<FloatingBallSettings :config="config"')
     expect(interactions).toContain('id="floating-ball-settings"')
     expect(translation).toContain('aria-label="鼠标悬浮快捷键"')

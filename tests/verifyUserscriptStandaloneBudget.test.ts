@@ -1,7 +1,7 @@
 /**
  * @file tests/verifyUserscriptStandaloneBudget.test.ts
- * 文件职责：验证独立油猴脚本体积预算配置、软告警/硬上限分层判定与校验脚本的契约保留。
- * 主要内容：覆盖预算 JSON 校验、ok/warn/fail 精确边界、显式基线刷新以及独立脚本断言与体积门禁联动行为。
+ * 文件职责：验证统一独立版油猴脚本体积预算配置、软告警/硬上限分层判定与校验脚本的契约保留。
+ * 主要内容：覆盖预算 JSON 校验、ok/warn/fail 精确边界、显式基线刷新以及统一构建断言、VM 兼容层与体积门禁联动行为。
  * 模块边界：仅使用内存数据与临时目录夹具，不执行真实油猴打包，也不修改仓库内正式预算文件。
  */
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -15,7 +15,7 @@ import {
     updateUserscriptSizeBudget,
     validateUserscriptSizeBudget,
 } from '../scripts/testing/userscript-size-budget.mjs';
-import {verifyUserscriptStandaloneBuild} from '../scripts/verify-userscript-standalone-build.mjs';
+import {verifyUserscriptBuild} from '../scripts/verify-userscript-build.mjs';
 
 const PROJECT_ROOT = resolve(__dirname, '..');
 const tempDirs: string[] = [];
@@ -26,6 +26,12 @@ function createTempDir(prefix: string): string {
     return dir;
 }
 
+const VALID_COMPATIBILITY_PRELUDE = `(function(){
+if(typeof Object.fromEntries!=='function'){Object.defineProperty(Object,'fromEntries',{configurable:true,writable:true,value:function(e){var r={};Array.from(e).forEach(function(i){Object.defineProperty(r,i[0],{configurable:true,enumerable:true,writable:true,value:i[1]});});return r;}});}
+if(typeof Promise.allSettled!=='function'){Object.defineProperty(Promise,'allSettled',{configurable:true,writable:true,value:function(v){return Promise.all(Array.from(v,function(x){return Promise.resolve(x).then(function(val){return {status:'fulfilled',value:val};},function(err){return {status:'rejected',reason:err};});}));}});}
+if(typeof Array.prototype.flatMap!=='function'){Object.defineProperty(Array.prototype,'flatMap',{configurable:true,writable:true,value:function(cb,t){var s=Object(this),l=Number(s.length)||0,r=[];for(var i=0;i<l;i++){if(!(i in s))continue;var m=cb.call(t,s[i],i,s);if(Array.isArray(m)){for(var j=0;j<m.length;j++)if(j in m)r.push(m[j]);}else r.push(m);}return r;}});}
+}());`;
+
 function buildValidStandaloneFixture(targetBytes: number, extraChunk = ''): string {
     const {userscriptVersion} = JSON.parse(readFileSync(resolve(PROJECT_ROOT, 'package.json'), 'utf8')) as {userscriptVersion: string};
     const {version: vueVersion} = JSON.parse(readFileSync(resolve(PROJECT_ROOT, 'node_modules/vue/package.json'), 'utf8')) as {version: string};
@@ -34,20 +40,33 @@ function buildValidStandaloneFixture(targetBytes: number, extraChunk = ''): stri
         '// ==UserScript==',
         `// @version      ${userscriptVersion}`,
         '// @inject-into  content',
+        '// @connect      *',
+        '// @grant        GM.getValue',
+        '// @grant        GM.setValue',
         '// @grant        GM.xmlHttpRequest',
         '// @grant        GM_xmlhttpRequest',
         '// @grant        GM.openInTab',
         '// @grant        GM_openInTab',
         '// ==/UserScript==',
-        'const route = "fluentread-userscript-settings";',
-        'const capability = "__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:userscript:mv2__";',
         '/* pako 2.1.0 — MIT */',
         `/* @vue/runtime-dom ${vueVersion} — MIT */`,
         `/* element-plus ${elementPlusVersion} — MIT */`,
+        '/* FluentRead userscript execution guard:start */',
+        'if (!globalThis.__fluentReadUserscriptBootstrapped) {',
+        '/* FluentRead userscript compatibility prelude:start */',
+        VALID_COMPATIBILITY_PRELUDE,
+        '/* FluentRead userscript compatibility prelude:end */',
+        'globalThis.__FLUENTREAD_ICON_DATA__="";',
+        'globalThis.__fluentReadUserscriptCssCompressed="";',
+        'globalThis.__fluentReadUserscriptOptionsCssCompressed="";',
+        'const route = "fluentread-userscript-settings";',
+        'const capability = "__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:userscript:mv2__";',
         extraChunk,
+        '}',
+        '/* FluentRead userscript execution guard:end */',
     ].join('\n');
     const padLength = Math.max(0, targetBytes - Buffer.byteLength(base));
-    return base + 'a'.repeat(padLength);
+    return base + (padLength > 0 ? `\n// ${'a'.repeat(Math.max(0, padLength - 4))}` : '');
 }
 
 afterEach(() => {
@@ -60,7 +79,7 @@ afterEach(() => {
 describe('userscript standalone size budget', () => {
     it('仓库内置预算 JSON 保持预期的基线与软/硬增量阈值', () => {
         const budget = loadUserscriptSizeBudget(DEFAULT_USERSCRIPT_SIZE_BUDGET_PATH);
-        expect(budget.baselineBytes).toBe(4_172_269);
+        expect(budget.baselineBytes).toBe(4_226_533);
         expect(budget.softWarnDeltaBytes).toBe(20_000);
         expect(budget.hardMaxDeltaBytes).toBe(64_000);
     });
@@ -135,12 +154,12 @@ describe('userscript standalone size budget', () => {
         expect(reloaded).toEqual(updated);
     });
 
-    it('校验脚本在软线内通过、软硬之间告警不失败、超硬线失败，并严格保留协议与排除断言', () => {
+    it('校验脚本在软线内通过、软硬之间告警不失败、超硬线失败，并严格保留协议与排除断言', async () => {
         const dir = createTempDir('fluentread-standalone-verify-');
         const budgetPath = join(dir, 'budget.json');
         const artifactPath = join(dir, 'fluent-read.user.js');
         writeFileSync(budgetPath, JSON.stringify({
-            baselineBytes: 2_000,
+            baselineBytes: 3_000,
             softWarnDeltaBytes: 500,
             hardMaxDeltaBytes: 1_500,
         }, null, 2));
@@ -149,31 +168,32 @@ describe('userscript standalone size budget', () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
         // 1. 软线内：通过且无告警
-        writeFileSync(artifactPath, buildValidStandaloneFixture(2_300), 'utf8');
-        const okResult = verifyUserscriptStandaloneBuild(['--artifact', artifactPath, '--budget', budgetPath]);
+        writeFileSync(artifactPath, buildValidStandaloneFixture(3_300), 'utf8');
+        const okResult = await verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath]);
         expect(okResult.status).toBe('ok');
         expect(warnSpy).not.toHaveBeenCalled();
 
         // 2. 软线与硬线之间：输出 WARN 但不抛错
-        writeFileSync(artifactPath, buildValidStandaloneFixture(2_900), 'utf8');
-        const warnResult = verifyUserscriptStandaloneBuild(['--artifact', artifactPath, '--budget', budgetPath]);
+        writeFileSync(artifactPath, buildValidStandaloneFixture(3_900), 'utf8');
+        const warnResult = await verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath]);
         expect(warnResult.status).toBe('warn');
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('[userscript-size] WARN'));
 
         // 3. 超出硬上限：抛错阻断
-        writeFileSync(artifactPath, buildValidStandaloneFixture(3_600), 'utf8');
-        expect(() => verifyUserscriptStandaloneBuild(['--artifact', artifactPath, '--budget', budgetPath]))
-            .toThrow(/\[userscript-size\] FAIL/u);
+        writeFileSync(artifactPath, buildValidStandaloneFixture(4_600), 'utf8');
+        await expect(verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath]))
+            .rejects.toThrow(/\[userscript-size\] FAIL/u);
 
         // 4. 即使体积很小，协议/排除项断言仍然严格生效
-        writeFileSync(artifactPath, buildValidStandaloneFixture(1_000, 'const bad = "fluent-read-writing-assistant";'), 'utf8');
-        expect(() => verifyUserscriptStandaloneBuild(['--artifact', artifactPath, '--budget', budgetPath]))
-            .toThrow(/Writing assistant runtime must be excluded/u);
+        writeFileSync(artifactPath, buildValidStandaloneFixture(2_000, 'const bad = "fluent-read-writing-assistant";'), 'utf8');
+        await expect(verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath]))
+            .rejects.toThrow(/Writing assistant runtime must be excluded/u);
 
         // 5. --update-baseline 在断言通过后刷新基线
-        writeFileSync(artifactPath, buildValidStandaloneFixture(2_800), 'utf8');
-        verifyUserscriptStandaloneBuild(['--artifact', artifactPath, '--budget', budgetPath, '--update-baseline', '--commit', 'abc1234']);
-        expect(loadUserscriptSizeBudget(budgetPath).baselineBytes).toBe(2_800);
+        const updateFixture = buildValidStandaloneFixture(3_800);
+        writeFileSync(artifactPath, updateFixture, 'utf8');
+        await verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath, '--update-baseline', '--commit', 'abc1234']);
+        expect(loadUserscriptSizeBudget(budgetPath).baselineBytes).toBe(Buffer.byteLength(updateFixture));
         expect(loadUserscriptSizeBudget(budgetPath).updatedFromCommit).toBe('abc1234');
         expect(logSpy).toHaveBeenCalled();
     });

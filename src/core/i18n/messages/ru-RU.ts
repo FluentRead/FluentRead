@@ -37,7 +37,6 @@ import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsRussianMessages} from './localTts';
 import {translationStatsRussianMessages} from './translationStats';
 import {localTranslationRussianMessages} from './localTranslation';
-
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
@@ -50,7 +49,7 @@ import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
-
+import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
 export const ruRUMessages = {
@@ -68,6 +67,7 @@ export const ruRUMessages = {
     ...freePublicProvidersMessages['ru-RU'],
     ...safariPermissionsMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],
+    ...userscriptMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",
     "feedback.retryHint": "Повторите попытку чуть позже. Исходный текст и выделенная область сохранятся.",

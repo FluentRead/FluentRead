@@ -46,7 +46,7 @@
     </SettingsItem>
     </div>
   </SettingsGroup>
-  <el-dialog v-model="promptEditorOpen" :title="t('area.settings.visionPrompt')" width="min(640px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog v-model="promptEditorOpen" :title="t('area.settings.visionPrompt')" width="min(640px, calc(100vw - 32px))" :append-to-body="!optionsUiRoot" destroy-on-close>
     <p class="area-prompt-description">{{ t('area.settings.visionPromptDescription') }}</p>
     <el-input :model-value="props.config.areaVisionPrompt" data-testid="area-vision-prompt" type="textarea" :rows="8" :aria-label="t('area.settings.visionPrompt')" @update:model-value="updateVisionPrompt" />
     <template #footer>
@@ -67,7 +67,8 @@
 
 <script setup lang="ts">
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
-import {computed, defineAsyncComponent, ref, watch} from 'vue';
+import {computed, defineAsyncComponent, inject, ref, watch} from 'vue';
+const optionsUiRoot = inject<HTMLElement | null>('fluentread:options-ui-root', null);
 import {Edit} from '@element-plus/icons-vue';
 import {ElMessage} from 'element-plus';
 import type {Config} from '@/src/core/config/model';

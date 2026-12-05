@@ -6,6 +6,6 @@ export interface UserscriptBaselineUpdateResult {
     updated: UserscriptSizeBudget;
 }
 
-export function verifyUserscriptStandaloneBuild(
+export function verifyUserscriptBuild(
     argv?: string[],
-): UserscriptSizeEvaluation | UserscriptBaselineUpdateResult;
+): Promise<UserscriptSizeEvaluation | UserscriptBaselineUpdateResult>;

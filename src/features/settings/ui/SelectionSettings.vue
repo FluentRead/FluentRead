@@ -11,7 +11,7 @@
       <template v-if="enabled">
         <SettingsItem :label="t('selection.dictionary.source')" :help="t('selection.dictionary.help')" data-settings-anchor="dictionary" :data-settings-anchor-label="t('selection.dictionary.source')">
           <UiSelect v-model="dictionarySource" :filterable="false" :aria-label="t('selection.dictionary.source')" data-testid="selection-dictionary-source">
-            <ElOption v-for="option in dictionarySourceOptions" :key="option.value" :value="option.value" :label="option.label" :disabled="option.value === 'ecdict-local' && browserCapabilities.browser === 'userscript'" />
+            <ElOption v-for="option in dictionarySourceOptions" :key="option.value" :value="option.value" :label="option.label" />
           </UiSelect>
         </SettingsItem>
         <DictionaryWorkspaceSettings v-if="extensionDictionaryWorkspace && config.selectionDictionaryWorkspace" :config="config" />
@@ -29,7 +29,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import {computed, inject, ref} from 'vue';
 import {ElMessage, ElOption} from 'element-plus';
 import {findClickSelectionHotkeyConflict, normalizeClickSelectionHotkey} from '@/src/core/config/clickSelection';
 import {WORD_DICTIONARY_SOURCE_OPTIONS} from '@/src/core/config/selectionDictionary';
@@ -47,12 +47,15 @@ import HarnessSettings from './HarnessSettings.vue';
 import DictionaryWorkspaceSettings from './DictionaryWorkspaceSettings.vue';
 
 const props = defineProps<{config: Config}>();
+const optionsUiRoot = inject<HTMLElement | null>('fluentread:options-ui-root', null);
 const extensionDictionaryWorkspace = import.meta.env.BROWSER !== 'userscript';
-const dictionarySourceOptions = computed(() => [...WORD_DICTIONARY_SOURCE_OPTIONS.map(option => ({
-  value: option.value,
-  label: option.value === 'auto' ? t('selection.dictionary.auto')
-    : option.value === 'ecdict-local' ? t('selection.dictionary.local') : translateLegacy(option.label),
-})), ...(extensionDictionaryWorkspace ? props.config.selectionDictionaryWorkspace?.recipes || [] : []).map(recipe => ({value: `recipe:${recipe.id}`, label: recipe.name}))]);
+const dictionarySourceOptions = computed(() => [...WORD_DICTIONARY_SOURCE_OPTIONS
+  .filter(option => option.value !== 'ecdict-local' || browserCapabilities.browser !== 'userscript')
+  .map(option => ({
+    value: option.value,
+    label: option.value === 'auto' ? t('selection.dictionary.auto')
+      : option.value === 'ecdict-local' ? t('selection.dictionary.local') : translateLegacy(option.label),
+  })), ...(extensionDictionaryWorkspace ? props.config.selectionDictionaryWorkspace?.recipes || [] : []).map(recipe => ({value: `recipe:${recipe.id}`, label: recipe.name}))]);
 const dictionarySource = computed({get: () => extensionDictionaryWorkspace && props.config.selectionDictionaryRecipe ? `recipe:${props.config.selectionDictionaryRecipe}` : props.config.selectionDictionarySource,
   set: (value: string) => {
     if (extensionDictionaryWorkspace && value.startsWith('recipe:')) props.config.selectionDictionaryRecipe = value.slice(7);
@@ -64,7 +67,11 @@ const enabled = computed({get: () => props.config.selectionTranslatorMode !== 'd
     const owner = findClickSelectionHotkeyConflict({...props.config,
       selectionTranslatorMode: previousMode.value, disableSelectionTranslator: false},
       normalizeClickSelectionHotkey(props.config.selectionClickSelectHotkey));
-    if (owner) {ElMessage.warning(t('quickTranslation.legacyConflictEdit', {feature: translateLegacy(owner)}));return;}
+    if (owner) {
+      const message = t('quickTranslation.legacyConflictEdit', {feature: translateLegacy(owner)});
+      ElMessage.warning(optionsUiRoot ? {message, appendTo: optionsUiRoot} : message);
+      return;
+    }
   }
   if (!value && props.config.selectionTranslatorMode !== 'disabled') previousMode.value = props.config.selectionTranslatorMode;
   props.config.selectionTranslatorMode = value ? previousMode.value : 'disabled';

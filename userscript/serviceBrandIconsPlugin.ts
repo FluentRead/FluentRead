@@ -33,7 +33,7 @@ function validateBrandPaths(value: unknown): asserts value is Record<string, Arr
     }
 }
 
-/** 普通、Greasy Fork 与扩展出口不替换；只接受无 query/虚拟前缀的精确物理模块。 */
+/** 扩展出口不替换；只接受无 query/虚拟前缀的精确物理模块。 */
 export function createUserscriptServiceBrandIconsCompressionPlugin(root: string, enabled = false, standalone = false): Plugin {
     const sourcePath = enabled
         ? normalizePath(realpathSync(resolve(root, 'src/ui/assets/serviceBrandIcons.ts')))

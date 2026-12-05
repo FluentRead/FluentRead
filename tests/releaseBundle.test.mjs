@@ -109,10 +109,7 @@ async function fixture(t) {
     await write(root, '.output/safari-mv2/safari-background.html', '<script src="./background.js"></script>');
     await write(root, '.output/safari-mv2/background.js', 'console.log("safari");');
     await write(root, '.output/safari-mv2/icon/16.png', 'fixture-icon');
-    for (const target of ['userscript', 'userscript-standalone', 'userscript-greasyfork']) {
-        await write(root, `.output/${target}/fluent-read.user.js`, userscript());
-    }
-    await write(root, '.output/userscript-greasyfork/fluentread-data.v1.js', 'var fixtureData = {};');
+    await write(root, '.output/userscript/fluent-read.user.js', userscript());
     return root;
 }
 
@@ -130,17 +127,15 @@ test('all standard release targets preserve built archives, independent versions
     const result = await bundleRelease({root});
     assert.equal(result.productVersion, productVersion);
     assert.equal(result.userscriptVersion, userscriptVersion);
-    assert.equal(result.assets.length, 10);
+    assert.equal(result.assets.length, 9);
     assert.deepEqual([...new Set(result.assets.map(asset => asset.target))], RELEASE_TARGETS);
     assert.equal(result.assets.find(asset => asset.target === 'obsidian').version, '0.0.1');
     assert.equal(result.assets.find(asset => asset.target === 'zotero').version, '3.1.4');
     assert.equal(result.assets.find(asset => asset.target === 'userscript').fileName,
         'fluent-read-2.0.2-userscript.user.js');
-    assert.equal(result.assets.find(asset => asset.target === 'userscript-standalone').fileName,
-        'fluent-read-2.0.2-userscript-standalone.user.js');
     assert.equal(result.assets.find(asset => asset.target === 'safari').fileName,
         `${prefix}-safari-webextension-unsigned.zip`);
-    assert.equal(new Set(result.assets.map(asset => asset.fileName)).size, 10);
+    assert.equal(new Set(result.assets.map(asset => asset.fileName)).size, 9);
     for (const asset of result.assets) {
         assert.equal(asset.signed, false);
         assert((await readFile(asset.path)).length > 0);
@@ -214,15 +209,14 @@ test('directory archives retain installable layout and bytes deterministically a
     }
 });
 
-test('optional Greasy Fork source and additional resources keep installable script separate from sidecar ZIP', async t => {
+test('additional userscript resources keep installable script separate from sidecar ZIP', async t => {
     const root = await fixture(t);
-    await write(root, '.output/userscript-greasyfork/resources/example.json', {value: true});
-    const {assets} = await bundleRelease({root, targets: ['userscript-greasyfork']});
+    await write(root, '.output/userscript/resources/example.json', {value: true});
+    const {assets} = await bundleRelease({root, targets: ['userscript']});
     assert.equal(assets.length, 2);
-    assert.equal(assets[0].fileName, 'fluent-read-2.0.2-userscript-greasyfork.user.js');
+    assert.equal(assets[0].fileName, 'fluent-read-2.0.2-userscript.user.js');
     assert.equal((await readFile(assets[0].path)).toString(), userscript());
     const resources = await JSZip.loadAsync(await readFile(assets[1].path));
-    assert(resources.file('fluentread-data.v1.js'));
     assert.equal(await resources.file('resources/example.json').async('string'), '{"value":true}');
     assert(!resources.file('fluent-read.user.js'));
 });
@@ -346,8 +340,6 @@ test('plugin IDs, required files and userscript headers are checked independentl
     await assert.rejects(bundleRelease({root, targets: ['userscript']}), /metadata header/u);
     await write(root, '.output/userscript/fluent-read.user.js', userscript().replace("console.log('fixture');", ''));
     await assert.rejects(bundleRelease({root, targets: ['userscript']}), /no script body/u);
-    await rm(join(root, '.output/userscript-greasyfork/fluentread-data.v1.js'));
-    await assert.rejects(bundleRelease({root, targets: ['userscript-greasyfork']}), /pinned data resource/u);
 });
 
 test('directory packaging rejects linked input files and output paths inside the build', async t => {
@@ -360,12 +352,11 @@ test('directory packaging rejects linked input files and output paths inside the
     await assert.rejects(bundleRelease({root, targets: ['safari']}), /valid version/u);
 });
 
-test('CLI selection is explicit, supports repeated targets, and excludes Greasy Fork from --all', () => {
+test('CLI selection is explicit, supports repeated targets, and rejects removed variant targets', () => {
     assert.deepEqual(parseBundleArgs(['--target', 'chrome', '--target', 'firefox', '--out-dir', 'custom/assets']),
         {targets: ['chrome', 'firefox'], outDir: 'custom/assets'});
     assert.deepEqual(parseBundleArgs(['--all']).targets, RELEASE_TARGETS);
-    assert(!parseBundleArgs(['--all']).targets.includes('userscript-greasyfork'));
-    for (const arguments_ of [[], ['--target'], ['--out-dir'], ['--target', 'docker'],
+    for (const arguments_ of [[], ['--target'], ['--out-dir'], ['--target', 'docker'], ['--target', 'userscript-greasyfork'], ['--target', 'userscript-standalone'],
         ['--all', '--target', 'chrome'], ['--all', '--all'], ['--target', 'chrome', '--target', 'chrome'], ['--unknown']]) {
         assert.throws(() => parseBundleArgs(arguments_));
     }

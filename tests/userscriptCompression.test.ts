@@ -1,9 +1,11 @@
-import {gzipSync, gunzipSync} from 'node:zlib';
+import {gzipSync} from 'node:zlib';
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {parseHTML} from 'linkedom';
 import {inflateGzipBase64} from '@/userscript/compression';
 import {encodeUserscriptData} from '@/userscript/buildDataEncoding';
-import {inflateWithPako as inflateWithBundledPako} from '@/userscript/pakoBundled';
-import {inflateBytesWithPako as inflateBytesWithBundledPako, decodeUtf8WithPako as decodeUtf8WithBundledPako} from '@/userscript/pakoBundled';
+import {inflateWithPako as inflateWithBundledPako} from '@/userscript/pakoRuntime';
+import {inflateBytesWithPako as inflateBytesWithBundledPako, decodeUtf8WithPako as decodeUtf8WithBundledPako} from '@/userscript/pakoRuntime';
+import {createShadowRootUi, ensureUserscriptCss} from '@/userscript/shadow-root';
 
 /** 模拟 Safari Userscripts 中解压流在读取阶段异步拒绝，而不是模拟真实隔离世界。 */
 class RejectingDecompressionStream {
@@ -25,68 +27,47 @@ describe('userscript compressed assets', () => {
     it('inflates real gzip data with the browser stream API', async () => {
         const source = 'FluentRead 样式和 English settings';
         const encoded = gzipSync(source).toString('base64');
-        const ungzip = vi.fn();
-        vi.stubGlobal('pako', {ungzip});
         await expect(inflateGzipBase64(encoded)).resolves.toBe(source);
-        expect(ungzip).not.toHaveBeenCalled();
     });
 
     it.each([
         {encoding: 'Base64', encode: (bytes: Buffer) => bytes.toString('base64')},
         {encoding: 'ASCII85', encode: (bytes: Buffer) => encodeUserscriptData(bytes)},
-    ])('falls back to pako when the stream asynchronously rejects $encoding data', async ({encode}) => {
+    ])('falls back to bundled pako when the stream asynchronously rejects $encoding data', async ({encode}) => {
         const source = 'FluentRead 样式和设置 🦦';
-        const ungzip = vi.fn(inflateWithBundledPako);
         vi.stubGlobal('DecompressionStream', RejectingDecompressionStream);
-        vi.stubGlobal('pako', {ungzip});
 
         await expect(inflateGzipBase64(encode(gzipSync(source)))).resolves.toBe(source);
-        expect(ungzip).toHaveBeenCalledOnce();
     });
 
-    it('falls back to pako when constructing the stream throws', async () => {
-        const ungzip = vi.fn(inflateWithBundledPako);
+    it('falls back to bundled pako when constructing the stream throws', async () => {
         vi.stubGlobal('DecompressionStream', class {constructor() {throw new TypeError('stream unavailable');}});
-        vi.stubGlobal('pako', {ungzip});
 
         await expect(inflateGzipBase64(gzipSync('constructor recovery').toString('base64'))).resolves.toBe('constructor recovery');
-        expect(ungzip).toHaveBeenCalledOnce();
     });
 
     it('keeps fallback gzip errors visible and can decode a later valid asset', async () => {
         const corrupted = gzipSync('damaged');
         corrupted[corrupted.length - 8] ^= 1;
         vi.stubGlobal('DecompressionStream', RejectingDecompressionStream);
-        vi.stubGlobal('pako', {ungzip: inflateWithBundledPako});
 
         await expect(inflateGzipBase64(corrupted.toString('base64'))).rejects.toBe('incorrect data check');
         await expect(inflateGzipBase64(gzipSync('recovered').toString('base64'))).resolves.toBe('recovered');
     });
 
-    it('reports a missing pako dependency when stream decompression fails', async () => {
-        vi.stubGlobal('DecompressionStream', RejectingDecompressionStream);
-        vi.stubGlobal('pako', undefined);
-
-        await expect(inflateGzipBase64(gzipSync('unavailable').toString('base64')))
-            .rejects.toThrow('当前浏览器缺少 gzip 解压能力');
-    });
-
-    it('uses the preloaded pako global when an older browser lacks DecompressionStream', async () => {
+    it('uses bundled pako when an older browser lacks DecompressionStream', async () => {
         const source = 'FluentRead 旧浏览器样式';
         const encoded = gzipSync(source).toString('base64');
-        const ungzip = vi.fn((bytes: Uint8Array) => gunzipSync(bytes).toString('utf8'));
         vi.stubGlobal('DecompressionStream', undefined);
-        vi.stubGlobal('pako', {ungzip});
 
         await expect(inflateGzipBase64(encoded)).resolves.toBe(source);
-        expect(ungzip).toHaveBeenCalledOnce();
     });
 
     it.each([false, true])('restores standalone ASCII85 static gzip data with legacy fallback=%s', async fallback => {
         const source = 'FluentRead 静态 CSS / JSON / JPEG URL e\u0301 🦦 العربية'.repeat(2000);
         const encoded = encodeUserscriptData(gzipSync(source));
         expect(encoded.startsWith('~85:')).toBe(true);
-        if (fallback) {vi.stubGlobal('DecompressionStream', undefined); vi.stubGlobal('pako', {ungzip: (bytes: Uint8Array) => gunzipSync(bytes).toString('utf8')});}
+        if (fallback) vi.stubGlobal('DecompressionStream', undefined);
         await expect(inflateGzipBase64(encoded)).resolves.toBe(source);
     });
 
@@ -207,5 +188,71 @@ describe('userscript packaged UTF-8 byte decoding', () => {
         expect(decodeUtf8WithBundledPako(view)).toBe(source);
         expect(Array.from(backing)).toEqual(Array.from(original));
         expect(managerUngzip).not.toHaveBeenCalled();
+    });
+});
+
+describe('userscript 2-tier shadow-root CSS inflation and constructable stylesheet cache', () => {
+    afterEach(() => {
+        globalThis.__fluentReadUserscriptCss = undefined;
+        globalThis.__fluentReadUserscriptCssCompressed = undefined;
+        globalThis.__fluentReadUserscriptOptionsCss = undefined;
+        globalThis.__fluentReadUserscriptOptionsCssCompressed = undefined;
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    it('lazily inflates page and options CSS independently and caches both tiers', async () => {
+        globalThis.__fluentReadUserscriptCssCompressed = gzipSync(':root{--page-token:1}.ball{color:red}').toString('base64');
+        globalThis.__fluentReadUserscriptOptionsCssCompressed = gzipSync(':root.dark{--opt-token:2}.el-button{color:blue}').toString('base64');
+
+        const pageCss = await ensureUserscriptCss('page');
+        expect(pageCss).toBe(':root{--page-token:1}.ball{color:red}');
+        expect(globalThis.__fluentReadUserscriptCss).toBe(pageCss);
+        expect(globalThis.__fluentReadUserscriptOptionsCss).toBeUndefined();
+
+        const optionsCss = await ensureUserscriptCss('options');
+        expect(optionsCss).toBe(':root.dark{--opt-token:2}.el-button{color:blue}');
+        expect(globalThis.__fluentReadUserscriptOptionsCss).toBe(optionsCss);
+    });
+
+    it('shares constructable CSSStyleSheet instances across ShadowRoots and rewrites :root to :host once', async () => {
+        const replacedTexts: string[] = [];
+        class FakeCSSStyleSheet {
+            cssText = '';
+            replaceSync(text: string) {
+                this.cssText = text;
+                replacedTexts.push(text);
+            }
+        }
+        vi.stubGlobal('CSSStyleSheet', FakeCSSStyleSheet);
+        globalThis.__fluentReadUserscriptCss = ':root{--fr-a:1}.quick{display:flex}';
+        globalThis.__fluentReadUserscriptOptionsCss = ':root.dark{--fr-b:2}.options{display:grid}';
+
+        const dom = parseHTML('<html><body></body></html>');
+        const originalAttach = dom.window.HTMLElement.prototype.attachShadow;
+        dom.window.HTMLElement.prototype.attachShadow = function (init: ShadowRootInit) {
+            const shadow = originalAttach.call(this, init);
+            Object.defineProperty(shadow, 'adoptedStyleSheets', {value: [], writable: true, configurable: true});
+            return shadow;
+        };
+        vi.stubGlobal('document', dom.document);
+
+        const ballUi = await createShadowRootUi({}, {name: 'ball', cssScope: 'page', scopeRoot: true, onMount: () => ({})});
+        const quickUi = await createShadowRootUi({}, {name: 'quick', cssScope: 'page', scopeRoot: true, onMount: () => ({})});
+        const optionsUi = await createShadowRootUi({}, {name: 'options', cssScope: 'options', scopeRoot: true, onMount: () => ({})});
+
+        const ballSheets = (ballUi.shadow as unknown as {adoptedStyleSheets: FakeCSSStyleSheet[]}).adoptedStyleSheets;
+        const quickSheets = (quickUi.shadow as unknown as {adoptedStyleSheets: FakeCSSStyleSheet[]}).adoptedStyleSheets;
+        const optionsSheets = (optionsUi.shadow as unknown as {adoptedStyleSheets: FakeCSSStyleSheet[]}).adoptedStyleSheets;
+
+        expect(ballSheets).toHaveLength(2);
+        expect(quickSheets).toHaveLength(2);
+        expect(optionsSheets).toHaveLength(3);
+        expect(ballSheets[0]).toBe(quickSheets[0]);
+        expect(optionsSheets[0]).toBe(ballSheets[0]);
+        expect(ballSheets[0].cssText).toBe(':host{--fr-a:1}.quick{display:flex}');
+        expect(optionsSheets[1].cssText).toBe(':host(.dark){--fr-b:2}.options{display:grid}');
+        expect(ballUi.shadow.querySelector('style')).toBeNull();
+        expect(replacedTexts.filter(text => text.includes('--fr-a:1'))).toHaveLength(1);
     });
 });

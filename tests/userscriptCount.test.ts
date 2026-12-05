@@ -130,8 +130,13 @@ describe('userscript 跨标签翻译计数', () => {
         storage.values.set('local:config', {count: 2});
 
         const recovered = createUserscriptCountCoordinator({storage, createId: createSequentialId('recovered-context')});
+        const list = storage.list.bind(storage);
+        let listCalls = 0;
+        storage.list = async () => {listCalls += 1; return list();};
         await expect(recovered.initialize(2)).resolves.toBe(14);
+        expect(listCalls).toBe(1);
         await expect(recovered.getTotal()).resolves.toBe(14);
+        expect(listCalls).toBe(2);
     });
 
     it('运行期间 GM 数据被清空后会重新建立基数，而不是信任失效的进程标记', async () => {
@@ -157,5 +162,39 @@ describe('userscript 跨标签翻译计数', () => {
         await expect(coordinator.increment(0, 'overflow-operation-1')).rejects.toThrow('无效的翻译计数增量');
         await expect(coordinator.increment(1, 'bad id')).rejects.toThrow('无效的翻译计数操作标识');
         await expect(coordinator.increment(1, 'overflow-operation-2')).rejects.toThrow('超过安全整数范围');
+    });
+
+    it('ensureUserscriptConfig 回写计数投影时保留 __fluentConfigRevision 与 __fluentCountOperations', async () => {
+        const gmStore = new Map<string, unknown>([
+            [`${USERSCRIPT_COUNT_BASE_PREFIX}tab-a`, JSON.stringify({version: 1, value: 10})],
+            [`${USERSCRIPT_COUNT_REPLICA_PREFIX}tab-a`, JSON.stringify({version: 1, value: 5, recentOperations: ['op-1']})],
+            ['local:config', JSON.stringify({
+                on: true,
+                service: 'freeTranslation',
+                from: 'auto',
+                to: 'zh-Hans',
+                count: 10,
+                __fluentConfigRevision: 7,
+                __fluentCountOperations: ['op-1'],
+            })],
+        ]);
+        const prevGet = globalThis.GM_getValue;
+        const prevSet = globalThis.GM_setValue;
+        const prevList = globalThis.GM_listValues;
+        globalThis.GM_getValue = ((key: string, fallback: unknown) => (gmStore.has(key) ? gmStore.get(key) : fallback)) as NonNullable<typeof globalThis.GM_getValue>;
+        globalThis.GM_setValue = (key: string, value: unknown) => {gmStore.set(key, value);};
+        globalThis.GM_listValues = () => [...gmStore.keys()];
+        try {
+            const {ensureUserscriptConfig} = await import('@/userscript/initialize');
+            await ensureUserscriptConfig();
+            const stored = JSON.parse(String(gmStore.get('local:config'))) as Record<string, unknown>;
+            expect(stored.count).toBe(15);
+            expect(stored.__fluentConfigRevision).toBe(7);
+            expect(stored.__fluentCountOperations).toEqual(['op-1']);
+        } finally {
+            globalThis.GM_getValue = prevGet;
+            globalThis.GM_setValue = prevSet;
+            globalThis.GM_listValues = prevList;
+        }
     });
 });

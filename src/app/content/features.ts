@@ -15,6 +15,7 @@ export {
     resetFullPageTranslationRouteState,
     createPageTranslationDisplayModeSync,
     restoreOriginalContent,
+    subscribeFullPageTranslationProgress,
 } from '@/src/features/full-page-translation/public';
 export {
     isTranslationProgressPanelMounted,
@@ -22,8 +23,13 @@ export {
     unmountTranslationProgressPanel,
 } from '@/src/features/full-page-translation/ui/public';
 export {
+    getFloatingBallAnchorElement,
     isFloatingBallAllowedOnPage,
+    isFloatingBallHiddenForPage,
     mountFloatingBall,
+    restoreFloatingBallForPage,
+    setFloatingBallPopupOpen,
+    subscribeFloatingBallHiddenForPage,
     unmountFloatingBall,
 } from '@/src/features/floating-ball/public';
 export {getActiveVideoSubtitleModeController} from '@/src/features/video-subtitle/content/activeModeController';

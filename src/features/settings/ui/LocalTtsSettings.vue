@@ -6,7 +6,7 @@
  -->
 <template>
   <SettingsGroup class="speech-settings" :title="t('settings.experience.speechTitle')" data-testid="speech-settings">
-    <SettingsItem class="speech-source-row" :label="t('settings.localTts.source')" :description="modeDescription">
+    <SettingsItem v-if="browserCapabilities.extensionDom" class="speech-source-row" :label="t('settings.localTts.source')" :description="modeDescription">
       <SegmentedControl
         :model-value="ttsMode"
         :onUpdate:modelValue="actions.mode"
@@ -68,7 +68,7 @@
     </SettingsItem>
 
     <SettingsItem
-      v-if="ttsMode !== 'local-only'"
+      v-if="!browserCapabilities.extensionDom || ttsMode !== 'local-only'"
       class="speech-online-sources-row"
       :label="t('settings.tts.onlineSources')"
       :description="t('settings.tts.onlineSourcesDescription')"
@@ -125,7 +125,7 @@
     </SettingsItem>
 
     <SettingsItem
-      v-if="ttsMode !== 'local-only' && onlineSources.includes('openai')"
+      v-if="(!browserCapabilities.extensionDom || ttsMode !== 'local-only') && onlineSources.includes('openai')"
       class="speech-openai-row"
       :class="{'is-missing-key': !hasOpenAiKey}"
       :label="t('settings.tts.openAiVoice')"
@@ -166,7 +166,7 @@
     </SettingsItem>
 
     <SettingsItem
-      v-if="ttsMode !== 'local-only'"
+      v-if="!browserCapabilities.extensionDom || ttsMode !== 'local-only'"
       class="speech-voice-row"
       :label="t('settings.experience.onlineSpeechTitle')"
       :help="translateLegacy('留空时根据语言自动尝试免费 Edge 音色；选择多个音色后，朗读失败时按此顺序尝试，无需 API Key')"
@@ -214,7 +214,7 @@
     </SettingsItem>
 
     <SettingsItem
-      v-if="ttsMode !== 'online-only'"
+      v-if="browserCapabilities.extensionDom && ttsMode !== 'online-only'"
       class="speech-voice-row"
       :label="t('settings.localTts.voice')"
       data-testid="speech-local-voice"
@@ -250,7 +250,7 @@
       </button>
     </SettingsItem>
 
-    <div v-if="ttsMode !== 'online-only'" class="local-tts-model-row" data-testid="local-tts-model-row">
+    <div v-if="browserCapabilities.extensionDom && ttsMode !== 'online-only'" class="local-tts-model-row" data-testid="local-tts-model-row">
       <div class="local-tts-model-copy">
         <div class="local-tts-model-heading">
           <span class="local-tts-model-icon" aria-hidden="true"><Cpu /></span>
@@ -300,7 +300,6 @@
       </button>
     </div>
 
-    <p v-if="ttsMode !== 'online-only' && !browserCapabilities.extensionDom" class="local-tts-warning" role="status">{{ t('settings.localTts.unavailable') }}</p>
     <div v-if="errorMessage" class="local-tts-error-row">
       <p class="local-tts-error" role="alert">{{ errorMessage }}</p>
       <button
@@ -415,6 +414,7 @@ const hasOpenAiKey = computed<boolean>(() => (
 ))
 
 const fallbackChain = computed<FallbackNodeId[]>(() => {
+  if (!browserCapabilities.extensionDom) return [...onlineSources.value, 'browser']
   if (ttsMode.value === 'local-only') return ['local']
   if (ttsMode.value === 'online-only') return [...onlineSources.value, 'browser']
   if (ttsMode.value === 'local-first') return ['local', ...onlineSources.value, 'browser']

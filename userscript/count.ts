@@ -1,7 +1,7 @@
 /**
  * @file userscript/count.ts
  * 文件职责：为 userscript 提供跨网页标签不丢增量的翻译计数存储，并把共享配置中的 count 降为可重建投影。
- * 主要内容：迁移旧计数基数、为每个顶层文档创建独立单调副本、串行写入副本并聚合全部有效计数。
+ * 主要内容：迁移旧计数基数、为每个顶层文档创建独立单调副本、串行写入副本并单趟聚合全部有效计数。
  * 模块边界：本文件只访问专用 GM 键，不读取网页 URL、正文或凭据；扩展版本仍使用后台配置 mutation coordinator。
  */
 import {
@@ -93,7 +93,7 @@ function addSafeCount(total: number, value: number): number {
 
 /**
  * 每个协调器只写自己的副本键，因此不同标签不会发生“同时读取 N，再都写 N+1”的覆盖。
- * 旧 count 以唯一候选键迁移；首次并发启动时取候选最大值，避免把同一旧值重复相加。
+ * 旧 count 以唯一候选键迁移；单趟枚举并读取全部基数与副本键，减少启动时的 GM 存储开销。
  */
 export function createUserscriptCountCoordinator(
     options: UserscriptCountCoordinatorOptions = {},
@@ -115,23 +115,7 @@ export function createUserscriptCountCoordinator(
         )))];
     };
 
-    const ensureBase = async (): Promise<void> => {
-        if (baseInitialized) return;
-        const keys = await getCountKeys();
-        const baseKeys = keys.filter((key) => key.startsWith(USERSCRIPT_COUNT_BASE_PREFIX));
-        const bases = await Promise.all(baseKeys.map((key) => storage.get(key)));
-        if (bases.some((value) => parseBaseRecord(value) !== null)) {
-            baseInitialized = true;
-            return;
-        }
-
-        baseCandidateKey ??= `${USERSCRIPT_COUNT_BASE_PREFIX}${createId()}`;
-        await storage.set(baseCandidateKey, {version: 1, value: legacyCount} satisfies CountBaseRecord);
-        baseInitialized = true;
-    };
-
     const getTotal = async (): Promise<number> => {
-        await ensureBase();
         const keys = await getCountKeys();
         let base = 0;
         let hasBase = false;
@@ -150,17 +134,21 @@ export function createUserscriptCountCoordinator(
             if (record) replicas = addSafeCount(replicas, record.value);
         }));
         if (!hasBase) {
-            // 用户在脚本运行期间清空 GM 数据时，废弃进程内标记并重新建立迁移基数。
             baseInitialized = false;
-            await ensureBase();
-            return getTotal();
+            baseCandidateKey ??= `${USERSCRIPT_COUNT_BASE_PREFIX}${createId()}`;
+            await storage.set(baseCandidateKey, {version: 1, value: legacyCount} satisfies CountBaseRecord);
+            baseInitialized = true;
+            cachedTotal = addSafeCount(legacyCount, replicas);
+            return cachedTotal;
         }
+        baseInitialized = true;
         cachedTotal = addSafeCount(base, replicas);
         return cachedTotal;
     };
 
     const runIncrement = async (delta: number, operationId: string): Promise<number> => {
-        await ensureBase();
+        // 首次增量前确保基数与缓存总数已由单趟聚合初始化；热路径不枚举全部历史副本。
+        const knownTotal = !baseInitialized || cachedTotal === null ? await getTotal() : cachedTotal;
         replicaKey ??= `${USERSCRIPT_COUNT_REPLICA_PREFIX}${createId()}`;
         const current = parseReplicaRecord(await storage.get(replicaKey)) ?? {
             version: 1,
@@ -173,10 +161,7 @@ export function createUserscriptCountCoordinator(
             return getTotal();
         }
 
-        // 热路径使用启动/可见性同步得到的总数，不枚举全部历史副本；没有缓存时才执行完整聚合。
-        const knownTotal = cachedTotal ?? await getTotal();
         const nextTotal = addSafeCount(knownTotal, delta);
-
         const next: CountReplicaRecord = {
             version: 1,
             value: addSafeCount(current.value, delta),

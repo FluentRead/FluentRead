@@ -6,7 +6,12 @@
  */
 import type {CloudSyncProviderId} from '@/src/core/config/cloudSync';
 import {GOOGLE_DRIVE_APPLICATION_PASSPHRASE} from '@/src/platform/google-drive/constants';
-import {DriveEncryptionError, validateDrivePassphrase, type DriveEncryptionKeyMode} from '@/src/platform/google-drive/encryption';
+import {
+    DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH,
+    DriveEncryptionError,
+    validateDrivePassphrase,
+    type DriveEncryptionKeyMode,
+} from '@/src/platform/google-drive/encryption';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
 
 export type CloudPassphraseProvider = CloudSyncProviderId;
@@ -80,7 +85,7 @@ export function createCloudPassphraseStore(ports: CloudPassphraseStorePorts) {
             try {
                 const record = await ports.sessionStorage.get(sessionKey);
                 const candidate = record?.[sessionKey];
-                if (typeof candidate === 'string' && candidate.trim().length >= 12) return candidate;
+                if (typeof candidate === 'string' && candidate.trim().length >= DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH) return candidate;
             } catch {
                 // 会话存储不可用时回退到当前后台进程内存。
             }
@@ -101,7 +106,7 @@ export function createCloudPassphraseStore(ports: CloudPassphraseStorePorts) {
 
     async function readDevicePassphrase(): Promise<string | null> {
         const record = await ports.deviceStorage.getItem<Partial<StoredDevicePassphraseRecord>>(deviceKey);
-        return record?.version === 1 && typeof record.passphrase === 'string' && record.passphrase.trim().length >= 12
+        return record?.version === 1 && typeof record.passphrase === 'string' && record.passphrase.trim().length >= DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH
             ? record.passphrase
             : null;
     }
@@ -145,7 +150,7 @@ export function createCloudPassphraseStore(ports: CloudPassphraseStorePorts) {
         } else if (scope !== 'none') {
             const existing = await readStoredPassphrase();
             if (!existing.passphrase) {
-                throw new DriveEncryptionError('请输入至少 12 个字符的自定义端到端同步口令', 'invalid-passphrase');
+                throw new DriveEncryptionError(`请输入至少 ${DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH} 个字符的自定义端到端同步口令`, 'invalid-passphrase');
             }
             effectivePassphrase = existing.passphrase;
         }

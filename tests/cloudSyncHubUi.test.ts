@@ -335,8 +335,12 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
             expect(host.querySelector(`[data-testid="cloud-method-${id}"]`), id).not.toBeNull();
         }
         expect(host.querySelector('[data-provider="google-drive"]')?.textContent).toContain('settings.cloudHub.pill.chromiumDesktop');
+        expect(host.querySelector('[data-provider="google-drive"]')?.getAttribute('title')).toBe('settings.cloudHub.provider.google-drive.summary');
+        expect(host.querySelector('.cloud-provider-summary')).toBeNull();
+        expect(host.querySelector('[data-testid="cloud-hub-recommendation"]')).toBeNull();
         expect(host.querySelector('[data-testid="cloud-privacy-content"]')?.textContent).toContain('settings.drive.privacyStorage');
         expect(host.querySelector('[data-testid="google-drive-sync"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-auto-sync-manual"]')).not.toBeNull();
 
         const switchTo = async (id: string) => {
             const radio = host.querySelector<HTMLInputElement>(`[data-testid="cloud-method-${id}"]`)!;
@@ -420,20 +424,40 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         const host = mountComponent(BrowserSyncBackup);
         await settle();
 
-        expect(host.querySelector('[data-testid="browser-sync-quota-text"]')?.textContent).toContain('chunks=12');
+        expect(host.querySelector('[data-testid="browser-sync-quota-text"]')?.textContent).toBe('84.0 / 90 KB');
+        expect(host.querySelector('.browser-quota-inline')?.getAttribute('title')).toContain('chunks=12');
         expect(host.querySelector('[data-testid="browser-sync-quota-bar"]')?.getAttribute('aria-valuenow')).toBe('94');
         expect(host.querySelector('[data-testid="browser-sync-quota-warning"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="browser-sync-hint"]')).toBeNull();
 
-        // E2EE gate banner appears because sensitive is enabled while in compatible mode
+        // E2EE gate banner appears because sensitive is enabled while in default encryption mode
         expect(host.querySelector('[data-testid="cloud-e2ee-sensitive-gate"]')).not.toBeNull();
         // Clicking sync blocks before calling client.prepare
         await click(host, '[data-testid="browser-sync-sync-now"]');
         expect(mocks.browserSyncPrepare).not.toHaveBeenCalled();
         expect(host.textContent).toContain('settings.cloudHub.e2eeGate.title');
 
-        // Clicking one-click setup opens E2EE passphrase dialog
+        // Clicking one-click setup opens E2EE passphrase dialog with Default vs Custom comparison and 6-char min validation
         await click(host, '[data-testid="cloud-e2ee-gate-setup"]');
+        expect(host.querySelector('[data-testid="cloud-e2ee-compare"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-app-bound-note"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="cloud-e2ee-setup-passphrase"]')).not.toBeNull();
+
+        // 5-char passphrase is rejected as too-short
+        await typeInput(host, '[data-testid="cloud-e2ee-setup-passphrase"]', '12345');
+        await typeInput(host, '[data-testid="cloud-e2ee-setup-confirm"]', '12345');
+        const ack = host.querySelector<HTMLInputElement>('[data-testid="cloud-e2ee-setup-ack"]')!;
+        ack.checked = true;
+        ack.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+        await settle();
+        expect(host.querySelector('[data-testid="cloud-e2ee-setup-strength"]')?.textContent).toContain('settings.cloud.e2ee.strength.too-short');
+        expect(host.querySelector<HTMLButtonElement>('[data-testid="cloud-e2ee-setup-confirm-btn"]')!.disabled).toBe(true);
+
+        // 6-char passphrase is accepted (app-bound E2EE v3)
+        await typeInput(host, '[data-testid="cloud-e2ee-setup-passphrase"]', '123456');
+        await typeInput(host, '[data-testid="cloud-e2ee-setup-confirm"]', '123456');
+        expect(host.querySelector('[data-testid="cloud-e2ee-setup-strength"]')?.textContent).toContain('settings.cloud.e2ee.strength.weak');
+        expect(host.querySelector<HTMLButtonElement>('[data-testid="cloud-e2ee-setup-confirm-btn"]')!.disabled).toBe(false);
     });
 
     it('guides GitHubGistSync PAT setup, surfaces excessive scope warning, shows direct secret Gist link, and clears connection', async () => {

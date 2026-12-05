@@ -104,16 +104,22 @@ describe('Cloud Sync Multi-Provider Foundation Contracts', () => {
         const derived = await deriveDriveEncryptionKey(pass, {keyMode: 'custom', salt: customSalt});
         expect(derived.key.extractable).toBe(false);
         expect(derived.keyMode).toBe('custom');
+        expect(derived.version).toBe(3);
         expect(derived.salt).toEqual(customSalt);
 
         const c1 = await encryptDriveConfigWithKey({hello: 'world'}, derived);
         const c2 = await encryptDriveConfigWithKey({hello: 'world'}, derived);
         const p1 = await encryptDrivePreviewWithKey({preview: true}, derived);
+        expect(JSON.parse(c1).version).toBe(3);
         expect(JSON.parse(c1).iv).not.toBe(JSON.parse(c2).iv);
         expect(JSON.parse(c1).salt).toBe(derived.saltBase64);
         expect(JSON.parse(p1).salt).toBe(derived.saltBase64);
         expect(await decryptDriveConfig(c1, pass, {expectedKeyMode: 'custom'})).toEqual({hello: 'world'});
         expect(await decryptDriveConfigWithKey(c1, derived, {expectedKeyMode: 'custom'})).toEqual({hello: 'world'});
+
+        // Legacy v2 envelope with matching salt cannot be decrypted with v3 derived key
+        const v2Mismatch = {...JSON.parse(c1), version: 2};
+        await expect(decryptDriveConfigWithKey(JSON.stringify(v2Mismatch), derived)).rejects.toMatchObject({code: 'unsupported'});
 
         // Validation guards on deriveDriveEncryptionKey & decryptDriveConfigWithKey
         await expect(deriveDriveEncryptionKey(pass, {keyMode: 'bad' as 'app'})).rejects.toMatchObject({code: 'unsupported'});

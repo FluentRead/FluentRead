@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/RemoteConfigSync.vue
-文件职责：作为六类云同步供应商共用的配置云备份编排界面，协调状态横幅、范围与自定义端到端加密栏、定时自动同步卡片、两步差异预览与删除确认流程。
-主要内容：拆分并组合 CloudSyncStatusHero、CloudSyncScopeSecurityBar、CloudSyncAutoSyncCard 与 CloudSyncPreviewDialog 四个职责单一的子组件；保持基础配置、学习数据与敏感配置三项范围控制及本机持久化偏好，对要求敏感凭据必须使用零知识口令的供应商（如 browser-sync）提供前置门禁引导；保留全部既有 data-testid、脱敏预览、两步确认与安全删除契约。
+文件职责：作为六类云同步供应商共用的配置云备份编排界面，协调统一首屏状态与主操作横幅、紧凑图标化范围与双列端到端加密/自动同步工具区、两步差异预览及安全删除流程。
+主要内容：支持通过 initialStatus 在首帧零闪烁渲染已缓存状态，将同步、配置与删除入口收拢至 CloudSyncStatusHero 首屏操作区；采用 DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH（6 位）校验个人同步口令；通过 CloudSyncScopeSecurityBar 与 CloudSyncAutoSyncCard 组成等高双列工具区，保留全部既有 data-testid、脱敏预览、两步确认与安全删除契约。
 模块边界：只消费后台脱敏预览、口令状态、自动同步状态与同步记录，不直接发起云端网络请求或读写扩展敏感凭据；单次自定义口令仅在组件内存短暂持有并随取消或卸载立即清空。
 -->
 <template>
@@ -14,10 +14,56 @@
       :status-text="statusText"
       :e2ee-tone="e2eeStatusTone"
     >
+      <template #meta>
+        <slot name="record" :status="status" :status-text="statusText">
+          <span v-if="resolvedHeroAccount" :data-testid="status?.account?.email ? `${kind}-last-account` : 'cloud-hero-account'">
+            {{ status?.account?.email ? t('settings.drive.lastAccount', {email: status.account.email}) : resolvedHeroAccount }}
+          </span>
+          <span v-if="locationDisplay" data-testid="cloud-hero-location">{{ locationDisplay }}</span>
+          <span data-testid="cloud-hero-last-sync">{{ statusText || t('settings.cloudHub.hero.notSyncedYet') }}</span>
+        </slot>
+      </template>
+
+      <template #actions>
+        <div class="drive-action-buttons">
+          <slot name="actions" :available="status?.available === true" :busy="busy" :sync="prepare">
+            <el-button
+              v-if="status?.available"
+              type="primary"
+              :loading="busy"
+              :disabled="busy"
+              :aria-label="t('settings.cloud.syncNow', {provider})"
+              :data-testid="`${kind}-sync-now`"
+              @click="prepare"
+            >
+              {{ t('settings.cloudHub.hero.syncAction') }}
+            </el-button>
+          </slot>
+          <el-button
+            v-if="status?.available"
+            class="cloud-hero-delete"
+            link
+            type="danger"
+            :loading="deleting"
+            :aria-busy="deleting"
+            :disabled="busy || previewVisible || consentVisible || deleteVisible"
+            :title="t('settings.cloud.deleteBackup')"
+            :aria-label="t('settings.cloud.deleteBackup')"
+            :data-testid="`${kind}-delete-backup`"
+            @click="prepareDeletion"
+          >
+            <el-icon v-if="!deleting"><Delete /></el-icon>
+          </el-button>
+        </div>
+      </template>
+
       <template v-if="$slots.telemetry" #telemetry>
         <slot name="telemetry" :status="status" :busy="busy" />
       </template>
     </CloudSyncStatusHero>
+
+    <el-alert v-if="error && !previewVisible" :title="error" :type="uploadUnverified ? 'warning' : 'error'" :closable="false" show-icon class="drive-error" />
+    <el-alert v-if="status?.cleanupPending && !previewVisible" :title="t('settings.cloud.cleanupPending')" type="warning" :closable="false" show-icon class="drive-error" />
 
     <slot name="connection" :busy="busy" :status="status" />
 
@@ -74,50 +120,20 @@
       @submit-setup-on-enter="submitSetupOnEnter"
       @confirm-setup-e2ee="confirmSetupE2ee"
       @confirm-disable-e2ee="confirmDisableE2ee"
-    />
-
-    <CloudSyncAutoSyncCard
-      v-if="hasAutoSyncSupport && status?.available"
-      :kind="kind"
-      :auto-sync-state="autoSyncState"
-      :disabled="busy || previewVisible"
-      @toggle="toggleAutoSync"
-      @select-interval="selectAutoSyncInterval"
-      @run-now="runAutoSyncNow"
-    />
-
-    <el-alert v-if="error && !previewVisible" :title="error" :type="uploadUnverified ? 'warning' : 'error'" :closable="false" show-icon class="drive-error" />
-    <el-alert v-if="status?.cleanupPending && !previewVisible" :title="t('settings.cloud.cleanupPending')" type="warning" :closable="false" show-icon class="drive-error" />
-
-    <div class="drive-actions">
-      <div class="drive-action-buttons">
-        <slot name="actions" :available="status?.available === true" :busy="busy" :sync="prepare">
-          <el-button v-if="status?.available" type="primary" :loading="busy" :disabled="busy" :data-testid="`${kind}-sync-now`" @click="prepare">
-            {{ t('settings.cloud.syncNow', {provider}) }}
-          </el-button>
-        </slot>
-      </div>
-      <slot name="record" :status="status" :status-text="statusText">
-        <div v-if="status?.account?.email || statusText" class="drive-record" role="status">
-          <p v-if="status?.account?.email" :data-testid="`${kind}-last-account`">{{ t('settings.drive.lastAccount', {email: status.account.email}) }}</p>
-          <p v-if="statusText" class="drive-status">{{ statusText }}</p>
-        </div>
-      </slot>
-    </div>
-
-    <div v-if="status?.available" class="cloud-delete-entry">
-      <el-button
-        link
-        type="danger"
-        :loading="deleting"
-        :aria-busy="deleting"
-        :disabled="busy || previewVisible || consentVisible || deleteVisible"
-        :data-testid="`${kind}-delete-backup`"
-        @click="prepareDeletion"
-      >
-        <el-icon v-if="!deleting"><Delete /></el-icon>{{ t('settings.cloud.deleteBackup') }}
-      </el-button>
-    </div>
+    >
+      <template #utility-side>
+        <CloudSyncAutoSyncCard
+          :kind="kind"
+          :auto-sync-state="autoSyncState"
+          :disabled="busy || previewVisible"
+          :supported="hasAutoSyncSupport"
+          :available="status?.available === true"
+          @toggle="toggleAutoSync"
+          @select-interval="selectAutoSyncInterval"
+          @run-now="runAutoSyncNow"
+        />
+      </template>
+    </CloudSyncScopeSecurityBar>
 
     <el-dialog
       v-model="deleteVisible"
@@ -283,7 +299,7 @@ import './cloud-sync/cloud-sync.css';
 import {useUiI18n} from '@/src/ui/i18n';
 import {CLOUD_SYNC_PROVIDERS, type CloudSyncProviderId} from '@/src/core/config/cloudSync';
 import {CloudBackupRequestError, type CloudBackupCommitOptions, type CloudBackupPrepareOptions, type createCloudBackupClient} from '@/src/services/config/cloudBackupClient';
-import {evaluatePassphraseStrength} from '@/src/platform/google-drive/encryption';
+import {DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH, evaluatePassphraseStrength} from '@/src/platform/google-drive/encryption';
 import {DEFAULT_LEARNING_SYNC_SCOPE, hasAnyLearningSyncScope, type LearningSyncScope} from '@/src/core/config/learningSync';
 import type {CloudPassphraseConfigInput, CloudPassphraseRememberScope, CloudPassphraseStatus} from '@/src/services/config/cloudPassphraseStore';
 import type {CloudAutoSyncConfigPatch, CloudAutoSyncIntervalMinutes, CloudAutoSyncStatus} from '@/src/services/config/cloudAutoSync';
@@ -313,9 +329,11 @@ const props = withDefaults(defineProps<{
   accountDisplay?: string;
   locationDisplay?: string;
   deleteManualKey?: string;
+  initialStatus?: DriveSyncStatus;
 }>(), {
   allowSwitchAccount: undefined,
   requireCustomPassphraseForSensitive: undefined,
+  initialStatus: undefined,
 });
 
 const emit = defineEmits<{
@@ -361,7 +379,10 @@ const hasAutoSyncSupport = computed(() => (
   && typeof client.runAutoSyncNow === 'function'
 ));
 
-const status = ref<DriveSyncStatus | null>(null);
+const status = ref<DriveSyncStatus | null>(props.initialStatus ?? null);
+watch(() => props.initialStatus, next => {
+  if (!status.value && next) status.value = next;
+});
 const busy = ref(false);
 const deleting = ref(false);
 const includeSensitive = ref(false);
@@ -409,11 +430,11 @@ const showUnlockBar = computed(() => e2eeEnabled.value && !showUnlockedBar.value
 
 const setupStrength = computed(() => evaluatePassphraseStrength(setupPassphrase.value));
 const setupStrengthLabel = computed(() => t(`settings.cloud.e2ee.strength.${setupStrength.value}`));
-const setupLengthValid = computed(() => setupPassphrase.value.trim().length >= 12 && setupPassphrase.value.length <= 1024);
+const setupLengthValid = computed(() => setupPassphrase.value.trim().length >= DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH && setupPassphrase.value.length <= 1024);
 const setupMismatch = computed(() => Boolean(setupConfirm.value && setupPassphrase.value !== setupConfirm.value));
 const canSubmitSetup = computed(() => setupLengthValid.value && setupPassphrase.value === setupConfirm.value && setupAcknowledged.value);
 
-const unlockLengthValid = computed(() => unlockDraft.value.trim().length >= 12 && unlockDraft.value.length <= 1024);
+const unlockLengthValid = computed(() => unlockDraft.value.trim().length >= DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH && unlockDraft.value.length <= 1024);
 const canSyncWithCustomPassphrase = computed(() => showUnlockedBar.value || showEphemeralReadyBar.value || unlockLengthValid.value);
 
 const autoSyncState = ref<CloudAutoSyncStatus | null>(null);

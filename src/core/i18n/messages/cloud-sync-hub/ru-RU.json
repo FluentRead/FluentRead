@@ -33,9 +33,9 @@
   "settings.cloudHub.hero.providerLabel": "Активный провайдер",
   "settings.cloudHub.hero.accountFallback": "Аккаунт не подключён",
   "settings.cloudHub.hero.notSyncedYet": "Ещё не синхронизировано",
-  "settings.cloudHub.hero.e2eeZeroKnowledge": "E2EE с нулевым разглашением",
-  "settings.cloudHub.hero.e2eeCompatible": "Совместимый режим",
-  "settings.cloudHub.hero.e2eeLocked": "Фраза заблокирована",
+  "settings.cloudHub.hero.e2eeZeroKnowledge": "Личная фраза",
+  "settings.cloudHub.hero.e2eeCompatible": "Шифрование по умолчанию",
+  "settings.cloudHub.hero.e2eeLocked": "Требуется ввод фразы",
   "settings.cloudHub.hero.statusReady": "Готово",
   "settings.cloudHub.hero.statusUnavailable": "Недоступно",
   "settings.cloudHub.e2eeGate.title": "Для конфиденциальных данных требуется своя фраза E2EE",
@@ -160,5 +160,14 @@
   "settings.githubGist.error.invalidResponse": "GitHub вернул неподдерживаемый формат ответа.",
   "settings.githubGist.error.http": "Ошибка запроса к GitHub (HTTP {status}).",
   "settings.githubGist.error.encryptedOnly": "В секретный Gist можно загружать только локально зашифрованные настройки допустимого размера.",
-  "settings.githubGist.error.verify": "Не удалось подтвердить загруженную копию Gist. Обновите страницу для проверки."
+  "settings.githubGist.error.verify": "Не удалось подтвердить загруженную копию Gist. Обновите страницу для проверки.",
+  "settings.cloudHub.hero.syncAction": "Синхронизировать",
+  "settings.cloudHub.e2ee.defaultTitle": "Шифрование по умолчанию (без пароля)",
+  "settings.cloudHub.e2ee.defaultHint": "Локальное шифрование встроенным ключом без запоминания пароля; любой обладатель файла сможет расшифровать его стандартным способом.",
+  "settings.cloudHub.e2ee.customTitle": "Личная фраза (расшифровка только у вас)",
+  "settings.cloudHub.e2ee.customHint": "Ваша фраза (от 6 символов) + идентификатор приложения шифруют данные локально; при утере восстановление невозможно.",
+  "settings.cloudHub.e2ee.appBoundNote": "Фраза объединяется с идентификатором FluentRead для локального шифрования перед загрузкой и никогда не отправляется в открытом виде.",
+  "settings.cloudHub.scope.requiredBadge": "Обязательно",
+  "settings.cloudHub.autoSync.manualTitle": "Ручная синхронизация по запросу",
+  "settings.cloudHub.autoSync.manualHint": "Долгосрочные токены не сохраняются; доступ выдаётся на одну операцию и сразу очищается."
 }

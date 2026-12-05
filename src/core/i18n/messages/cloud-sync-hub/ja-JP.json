@@ -33,9 +33,9 @@
   "settings.cloudHub.hero.providerLabel": "選択中の同期先",
   "settings.cloudHub.hero.accountFallback": "アカウント未接続",
   "settings.cloudHub.hero.notSyncedYet": "未同期",
-  "settings.cloudHub.hero.e2eeZeroKnowledge": "ゼロ知識 E2EE",
-  "settings.cloudHub.hero.e2eeCompatible": "互換モード",
-  "settings.cloudHub.hero.e2eeLocked": "パスフレーズ未解除",
+  "settings.cloudHub.hero.e2eeZeroKnowledge": "個人パスフレーズ保護",
+  "settings.cloudHub.hero.e2eeCompatible": "標準暗号化",
+  "settings.cloudHub.hero.e2eeLocked": "ロック解除が必要",
   "settings.cloudHub.hero.statusReady": "同期可能",
   "settings.cloudHub.hero.statusUnavailable": "利用不可",
   "settings.cloudHub.e2eeGate.title": "機密情報の同期にはカスタム E2EE パスフレーズが必要です",
@@ -160,5 +160,14 @@
   "settings.githubGist.error.invalidResponse": "GitHub から認識できない応答が返されました。再試行してください。",
   "settings.githubGist.error.http": "GitHub リクエストに失敗しました（HTTP {status}）。",
   "settings.githubGist.error.encryptedOnly": "シークレット Gist には有効サイズの暗号化設定のみアップロードできます。",
-  "settings.githubGist.error.verify": "アップロード後の Gist 検証を完了できませんでした。再読み込みして確認してください。"
+  "settings.githubGist.error.verify": "アップロード後の Gist 検証を完了できませんでした。再読み込みして確認してください。",
+  "settings.cloudHub.hero.syncAction": "今すぐ同期",
+  "settings.cloudHub.e2ee.defaultTitle": "標準暗号化（パスワード不要）",
+  "settings.cloudHub.e2ee.defaultHint": "アプリ標準キーで端末内暗号化し、別端末でも記憶不要。ファイルを入手した第三者は標準方式で復号可能です。",
+  "settings.cloudHub.e2ee.customTitle": "個人パスフレーズ（本人のみ復号）",
+  "settings.cloudHub.e2ee.customHint": "あなたのパスフレーズ（6 文字以上）とアプリ識別子を組み合わせて端末内暗号化。忘れると復元できません。",
+  "settings.cloudHub.e2ee.appBoundNote": "パスフレーズは FluentRead のアプリ識別子と結合して端末内で暗号化され、平文は送信されません。",
+  "settings.cloudHub.scope.requiredBadge": "必須",
+  "settings.cloudHub.autoSync.manualTitle": "手動オンデマンド同期",
+  "settings.cloudHub.autoSync.manualHint": "長期トークンは保存せず、同期ごとに認証して終了後に一時セッションを消去します。"
 }

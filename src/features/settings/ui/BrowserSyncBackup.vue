@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/BrowserSyncBackup.vue
-文件职责：将浏览器原生同步（browser.storage.sync）接入多供应商云同步中心，提供免配置一键同步、实时存储配额进度条、敏感凭据 E2EE 门禁提醒与定时自动同步入口。
-主要内容：绑定 browserSyncClient 到共用 RemoteConfigSync 界面，并在状态横幅的 telemetry 插槽渲染精确的已用/上限 KB 配额进度条与分片数量；在同步完成、删除备份或状态刷新后自动刷新配额读数，容量吃紧时提示关闭学习数据或切换其他供应商。
+文件职责：将浏览器原生同步（browser.storage.sync）接入多供应商云同步中心，提供免配置一键同步、首屏横幅内联配额进度条、敏感凭据 E2EE 门禁提醒与定时自动同步入口。
+主要内容：绑定 browserSyncClient 到共用 RemoteConfigSync 界面并透传首帧缓存状态；在状态横幅 telemetry 插槽以紧凑单行进度条展示已用/上限 KB（悬停提示分片数），去除冗余提示文案；同步完成或状态刷新后自动更新配额读数，容量吃紧时提示关闭学习数据或切换其他供应商。
 模块边界：只消费扩展后台返回的脱敏同步状态与配额摘要，不直接访问 browser.storage.sync，不读写用户配置或 API 密钥。
 -->
 <template>
@@ -11,27 +11,26 @@
     kind="browser-sync"
     require-custom-passphrase-for-sensitive
     :account-display="t('settings.cloudHub.browserSync.accountLabel')"
+    :initial-status="initialStatus"
     @busy="emit('busy', $event)"
     @status-updated="handleStatusUpdated"
   >
     <template #telemetry>
       <div v-if="quota" class="browser-quota" data-testid="browser-sync-quota">
-        <div class="browser-quota-header">
-          <strong>{{ t('settings.cloudHub.browserSync.quotaTitle') }}</strong>
-          <span data-testid="browser-sync-quota-text">
-            {{ t('settings.cloudHub.browserSync.quotaUsage', {used: usedKb, max: maxKb, chunks: quota.chunkCount}) }}
-          </span>
-        </div>
-        <div
-          class="browser-quota-track"
-          role="progressbar"
-          :aria-label="t('settings.cloudHub.browserSync.quotaTitle')"
-          :aria-valuenow="quotaPercent"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          data-testid="browser-sync-quota-bar"
-        >
-          <div class="browser-quota-fill" :class="quotaToneClass" :style="{width: `${quotaPercent}%`}" />
+        <div class="browser-quota-inline" :title="quotaTooltip">
+          <span class="browser-quota-label">{{ t('settings.cloudHub.browserSync.quotaTitle') }}</span>
+          <div
+            class="browser-quota-track"
+            role="progressbar"
+            :aria-label="t('settings.cloudHub.browserSync.quotaTitle')"
+            :aria-valuenow="quotaPercent"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            data-testid="browser-sync-quota-bar"
+          >
+            <div class="browser-quota-fill" :class="quotaToneClass" :style="{width: `${quotaPercent}%`}" />
+          </div>
+          <span class="browser-quota-value" data-testid="browser-sync-quota-text">{{ usedKb }} / {{ maxKb }} KB</span>
         </div>
         <el-alert
           v-if="!quota.fits || quotaPercent >= 92"
@@ -42,12 +41,6 @@
           data-testid="browser-sync-quota-warning"
         />
       </div>
-    </template>
-
-    <template #connection="{status}">
-      <p v-if="status?.available && !status.lastSyncedAt" class="browser-sync-hint" data-testid="browser-sync-hint">
-        {{ t('settings.cloudHub.browserSync.zeroConfigHint') }}
-      </p>
     </template>
   </RemoteConfigSync>
 </template>
@@ -60,6 +53,10 @@ import {useUiI18n} from '@/src/ui/i18n';
 import {browserSyncClient, type BrowserSyncQuotaStatus} from '@/src/services/config/browserSyncClient';
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import RemoteConfigSync from './RemoteConfigSync.vue';
+
+defineProps<{
+  initialStatus?: DriveSyncStatus;
+}>();
 
 const emit = defineEmits<{
   busy: [value: boolean];
@@ -77,6 +74,11 @@ const quotaPercent = computed(() => {
 });
 const usedKb = computed(() => quota.value ? (quota.value.usedBytes / 1024).toFixed(1) : '0.0');
 const maxKb = computed(() => quota.value ? Math.round(quota.value.maxBytes / 1024) : 90);
+const quotaTooltip = computed(() => (
+  quota.value
+    ? t('settings.cloudHub.browserSync.quotaUsage', {used: usedKb.value, max: maxKb.value, chunks: quota.value.chunkCount})
+    : ''
+));
 const quotaToneClass = computed(() => {
   if (!quota.value) return '';
   if (!quota.value.fits || quotaPercent.value >= 92) return 'is-danger';
@@ -102,12 +104,3 @@ onUnmounted(() => {
   alive = false;
 });
 </script>
-
-<style scoped>
-.browser-sync-hint {
-  margin: 0 0 var(--fr-space-4, 16px);
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.65;
-  color: var(--muted, var(--el-text-color-secondary));
-}
-</style>

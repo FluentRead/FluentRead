@@ -33,9 +33,9 @@
   "settings.cloudHub.hero.providerLabel": "当前同步服务",
   "settings.cloudHub.hero.accountFallback": "尚未连接账号",
   "settings.cloudHub.hero.notSyncedYet": "尚未同步",
-  "settings.cloudHub.hero.e2eeZeroKnowledge": "零知识口令",
-  "settings.cloudHub.hero.e2eeCompatible": "兼容模式",
-  "settings.cloudHub.hero.e2eeLocked": "口令未解锁",
+  "settings.cloudHub.hero.e2eeZeroKnowledge": "个人口令保护",
+  "settings.cloudHub.hero.e2eeCompatible": "默认加密",
+  "settings.cloudHub.hero.e2eeLocked": "待输入口令",
   "settings.cloudHub.hero.statusReady": "可同步",
   "settings.cloudHub.hero.statusUnavailable": "不可用",
   "settings.cloudHub.e2eeGate.title": "同步敏感凭据需先开启自定义端到端加密",
@@ -160,5 +160,14 @@
   "settings.githubGist.error.invalidResponse": "GitHub 返回了无法识别的响应格式，请重试。",
   "settings.githubGist.error.http": "GitHub 请求失败（HTTP {status}），请稍后重试。",
   "settings.githubGist.error.encryptedOnly": "仅允许向私密 Gist 上传有效大小的本地加密配置。",
-  "settings.githubGist.error.verify": "上传后的 Gist 备份未能确认，请重新读取检查；本机配置未被替换。"
+  "settings.githubGist.error.verify": "上传后的 Gist 备份未能确认，请重新读取检查；本机配置未被替换。",
+  "settings.cloudHub.hero.syncAction": "立即同步",
+  "settings.cloudHub.e2ee.defaultTitle": "默认加密（免记密码）",
+  "settings.cloudHub.e2ee.defaultHint": "使用应用默认口令本地加密，换设备免记密码；拿到备份文件的人可按默认方式解开。",
+  "settings.cloudHub.e2ee.customTitle": "个人口令保护（仅你可解）",
+  "settings.cloudHub.e2ee.customHint": "你的口令（至少 6 位）+ 应用标识联合本地加密；仅你可解，遗忘无法找回。",
+  "settings.cloudHub.e2ee.appBoundNote": "口令将与流畅阅读应用标识结合后在本地完成加密，不会上传明文。",
+  "settings.cloudHub.scope.requiredBadge": "必选",
+  "settings.cloudHub.autoSync.manualTitle": "手动按次同步",
+  "settings.cloudHub.autoSync.manualHint": "不保存长期令牌，每次操作按需授权，退出即清除临时会话。"
 }

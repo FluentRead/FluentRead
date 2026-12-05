@@ -1,8 +1,8 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
-文件职责：作为 FluentRead 六大云同步供应商（Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV）的统一入口中心，提供卡片式供应商切换、动态隐私安全说明与按需面板加载。
-主要内容：展示带品牌 SVG 图标、能力标签、状态圆点与推荐提示的 6 供应商网格；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；通过 defineAsyncComponent 延迟加载新增供应商面板并在油猴环境编译期裁剪，持久化上次选择的供应商（Safari 默认 WebDAV），并在操作进行中锁定切换。
-模块边界：只持有供应商选择、最近观测状态与忙碌锁状态；各供应商凭据、OAuth 授权与同步事务均由独立包装组件及后台客户端执行。
+文件职责：作为 FluentRead 多供应商云同步（Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 及按构建开启的 OneDrive）的紧凑统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
+主要内容：展示紧凑定高的供应商图标瓷砖网格（含品牌 SVG 图标、状态圆点、精简能力徽章与悬停说明提示）；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建通过别名编译期裁剪全部同步面板，持久化上次选择（Safari 默认 WebDAV）并在忙碌时锁定切换。
+模块边界：只持有供应商选择、最近观测状态缓存与忙碌锁状态；各供应商凭据、OAuth 授权与同步事务均由独立包装组件及后台客户端执行。
 -->
 <template>
   <section class="cloud-backup" aria-labelledby="cloud-backup-title" data-testid="cloud-config-backup">
@@ -37,6 +37,7 @@
           class="cloud-provider-card"
           :class="{'is-selected': selected === item.id, 'is-disabled': busy}"
           :data-provider="item.id"
+          :title="t(item.summaryKey)"
         >
           <input
             v-model="selected"
@@ -80,7 +81,6 @@
               :data-testid="`cloud-status-dot-${item.id}`"
             />
           </span>
-          <span class="cloud-provider-summary">{{ t(item.summaryKey) }}</span>
           <span class="cloud-provider-pills">
             <span v-for="pillKey in item.pills" :key="pillKey" class="cloud-pill">{{ t(pillKey) }}</span>
             <span
@@ -92,23 +92,25 @@
           </span>
         </label>
       </div>
-      <p class="cloud-hub-recommendation" data-testid="cloud-hub-recommendation">{{ t('settings.cloudHub.recommendation') }}</p>
     </template>
 
     <el-alert v-if="!hasExtensionBackground" :title="t('settings.cloud.unavailable')" type="info" :closable="false" show-icon />
-    <GoogleDriveSync v-else-if="selected === 'google-drive'" @busy="busy = $event" @status-updated="recordStatus('google-drive', $event)" />
-    <WebDavBackup v-else-if="selected === 'webdav'" @busy="busy = $event" @status-updated="recordStatus('webdav', $event)" />
-    <component
-      :is="activeLazyPanel"
-      v-else-if="activeLazyPanel"
-      @busy="busy = $event"
-      @status-updated="recordStatus(selected, $event)"
-    />
+    <div v-else class="cloud-workspace" data-testid="cloud-provider-workspace">
+      <KeepAlive>
+        <component
+          :is="activePanel"
+          :key="selected"
+          :initial-status="observedStatuses[selected]"
+          @busy="busy = $event"
+          @status-updated="recordStatus(selected, $event)"
+        />
+      </KeepAlive>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch, type Component} from 'vue';
+import {computed, onMounted, onUnmounted, reactive, ref, watch, type Component} from 'vue';
 import browser from 'webextension-polyfill';
 import {ElAlert, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
@@ -120,6 +122,10 @@ import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import {useUiI18n} from '@/src/ui/i18n';
 import GoogleDriveSync from './GoogleDriveSync.vue';
 import WebDavBackup from './WebDavBackup.vue';
+import OneDriveSync from './OneDriveSync.vue';
+import DropboxSync from './DropboxSync.vue';
+import GitHubGistSync from './GitHubGistSync.vue';
+import BrowserSyncBackup from './BrowserSyncBackup.vue';
 
 declare const __FLUENTREAD_ONEDRIVE_CLIENT_ID__: string | undefined;
 
@@ -128,14 +134,14 @@ const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
 const oneDriveEnabled = typeof __FLUENTREAD_ONEDRIVE_CLIENT_ID__ === 'string'
   && ONEDRIVE_CLIENT_ID_PATTERN.test(__FLUENTREAD_ONEDRIVE_CLIENT_ID__.trim());
 
-const lazyPanels: Partial<Record<CloudSyncProviderId, Component>> = hasExtensionBackground
-  ? {
-    ...(oneDriveEnabled ? {onedrive: defineAsyncComponent(() => import('./OneDriveSync.vue'))} : {}),
-    dropbox: defineAsyncComponent(() => import('./DropboxSync.vue')),
-    'github-gist': defineAsyncComponent(() => import('./GitHubGistSync.vue')),
-    'browser-sync': defineAsyncComponent(() => import('./BrowserSyncBackup.vue')),
-  }
-  : {};
+const panelComponents: Readonly<Record<CloudSyncProviderId, Component>> = {
+  'google-drive': GoogleDriveSync,
+  onedrive: OneDriveSync,
+  dropbox: DropboxSync,
+  'github-gist': GitHubGistSync,
+  'browser-sync': BrowserSyncBackup,
+  webdav: WebDavBackup,
+};
 
 const providerBrandNames: Readonly<Record<CloudSyncProviderId, string>> = {
   'google-drive': 'Google Drive',
@@ -186,7 +192,7 @@ watch(selected, value => {
   try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }
 });
 
-const activeLazyPanel = computed(() => lazyPanels[selected.value] ?? null);
+const activePanel = computed(() => panelComponents[selected.value]);
 const privacyStorageKey = computed(() => (
   selected.value === 'google-drive'
     ? 'settings.drive.privacyStorage'
@@ -272,7 +278,7 @@ onUnmounted(() => {
 
 <style scoped>
 .cloud-backup {
-  padding: var(--fr-space-6, 24px);
+  padding: var(--fr-space-5, 20px) var(--fr-space-6, 24px);
   margin-bottom: var(--fr-space-6, 24px);
   border: 1px solid var(--line, var(--el-border-color));
   border-radius: 16px;
@@ -284,7 +290,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: -24px -24px 20px;
+  margin: -20px -24px 16px;
   padding: 12px 24px;
   border-bottom: 1px solid var(--line);
   border-radius: 15px 15px 0 0;
@@ -295,7 +301,7 @@ onUnmounted(() => {
 }
 .cloud-description {
   font-size: var(--fr-text-sm, 12px);
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--muted);
   margin: 0;
 }
@@ -340,16 +346,19 @@ onUnmounted(() => {
 }
 .cloud-methods {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: 8px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line, var(--el-border-color-lighter));
 }
 .cloud-provider-card {
   position: relative;
   display: grid;
-  align-content: start;
+  align-content: space-between;
   gap: 6px;
-  padding: 12px 14px;
+  min-height: 64px;
+  padding: 9px 11px;
   border: 1px solid var(--line, var(--el-border-color));
   border-radius: var(--fr-radius-md, 10px);
   background: var(--surface, var(--el-bg-color));
@@ -384,14 +393,14 @@ onUnmounted(() => {
 .cloud-provider-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
 }
 .cloud-provider-icon {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--fr-radius-xs, 6px);
   background: var(--surface-soft, var(--el-fill-color-light));
   color: var(--ink, var(--el-text-color-primary));
@@ -402,8 +411,8 @@ onUnmounted(() => {
   color: var(--brand-strong, var(--el-color-primary));
 }
 .cloud-provider-icon svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 .cloud-provider-title {
   font-size: var(--fr-text-base, 13px);
@@ -430,28 +439,24 @@ onUnmounted(() => {
 .cloud-provider-dot.is-unavailable {
   background: var(--fr-danger, var(--el-color-danger));
 }
-.cloud-provider-summary {
-  font-size: var(--fr-text-xs, 11px);
-  line-height: 1.5;
-  color: var(--muted, var(--el-text-color-secondary));
-  overflow-wrap: anywhere;
-}
 .cloud-provider-pills {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 4px;
-  min-height: 20px;
+  min-height: 18px;
 }
 .cloud-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: var(--fr-radius-full, 9999px);
   background: var(--surface-soft, var(--el-fill-color-light));
   color: var(--muted, var(--el-text-color-secondary));
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
-  line-height: 1.55;
+  line-height: 1.45;
+  white-space: nowrap;
 }
 .cloud-provider-card.is-selected .cloud-pill:not(.is-connected):not(.is-muted):not(.is-unavailable) {
   background: var(--surface, var(--el-bg-color));
@@ -469,27 +474,25 @@ onUnmounted(() => {
   background: var(--fr-danger-soft, var(--el-color-danger-light-9));
   color: var(--fr-danger, var(--el-color-danger));
 }
-.cloud-hub-recommendation {
-  margin: 0 0 18px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line, var(--el-border-color-lighter));
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.55;
-  color: var(--muted, var(--el-text-color-secondary));
-}
-@media (max-width: 820px) {
-  .cloud-methods {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.cloud-workspace {
+  min-height: 220px;
 }
 @media (max-width: 600px) {
   .cloud-backup {
     padding: 16px;
   }
   .cloud-backup > header {
-    margin: -16px -16px 16px;
+    margin: -16px -16px 14px;
     padding: 12px 16px;
   }
+  .cloud-methods {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cloud-workspace {
+    min-height: 0;
+  }
+}
+@media (max-width: 390px) {
   .cloud-methods {
     grid-template-columns: 1fr;
   }
@@ -506,7 +509,7 @@ onUnmounted(() => {
 }
 @media (any-pointer: coarse) {
   .cloud-provider-card {
-    min-height: 44px;
+    min-height: 52px;
   }
 }
 </style>

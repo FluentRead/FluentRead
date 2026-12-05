@@ -33,9 +33,9 @@
   "settings.cloudHub.hero.providerLabel": "Active sync provider",
   "settings.cloudHub.hero.accountFallback": "Not connected yet",
   "settings.cloudHub.hero.notSyncedYet": "Not synced yet",
-  "settings.cloudHub.hero.e2eeZeroKnowledge": "Zero-knowledge E2EE",
-  "settings.cloudHub.hero.e2eeCompatible": "Compatible mode",
-  "settings.cloudHub.hero.e2eeLocked": "Passphrase locked",
+  "settings.cloudHub.hero.e2eeZeroKnowledge": "Personal passphrase",
+  "settings.cloudHub.hero.e2eeCompatible": "Default encryption",
+  "settings.cloudHub.hero.e2eeLocked": "Unlock needed",
   "settings.cloudHub.hero.statusReady": "Ready",
   "settings.cloudHub.hero.statusUnavailable": "Unavailable",
   "settings.cloudHub.e2eeGate.title": "Custom E2EE passphrase required for sensitive credentials",
@@ -160,5 +160,14 @@
   "settings.githubGist.error.invalidResponse": "GitHub returned an unrecognized response format. Please retry.",
   "settings.githubGist.error.http": "GitHub request failed (HTTP {status}). Please retry later.",
   "settings.githubGist.error.encryptedOnly": "Only valid locally encrypted backups can be uploaded to a Secret Gist.",
-  "settings.githubGist.error.verify": "Uploaded Gist backup could not be verified. Reload to inspect; local settings are unchanged."
+  "settings.githubGist.error.verify": "Uploaded Gist backup could not be verified. Reload to inspect; local settings are unchanged.",
+  "settings.cloudHub.hero.syncAction": "Sync now",
+  "settings.cloudHub.e2ee.defaultTitle": "Default encryption (no password)",
+  "settings.cloudHub.e2ee.defaultHint": "Encrypted locally with the built-in app key so you never need to remember a password; anyone with the file can decrypt it using the app default.",
+  "settings.cloudHub.e2ee.customTitle": "Personal passphrase (only you can decrypt)",
+  "settings.cloudHub.e2ee.customHint": "Your passphrase (6+ chars) combined with FluentRead's app identifier encrypts locally; only you can decrypt and forgotten passphrases cannot be recovered.",
+  "settings.cloudHub.e2ee.appBoundNote": "Combined with FluentRead's app identifier for local encryption before upload; plaintext is never sent.",
+  "settings.cloudHub.scope.requiredBadge": "Required",
+  "settings.cloudHub.autoSync.manualTitle": "On-demand manual sync",
+  "settings.cloudHub.autoSync.manualHint": "No long-lived tokens stored; authorizes per sync and clears the temporary session afterward."
 }

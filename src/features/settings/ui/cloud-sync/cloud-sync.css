@@ -32,20 +32,36 @@
 .fluentread-cloud-sync-dialog.cloud-compact-dialog .el-dialog__body {
   padding-bottom: 16px;
 }
+.fluentread-cloud-sync-dialog .el-input,
+.fluentread-webdav-connection-dialog .el-input {
+  width: 100%;
+  max-width: none;
+}
 .fluentread-cloud-delete-help {
   max-width: calc(100vw - 40px);
 }
 
-/* 主同步容器与状态横幅 */
+/* 主同步容器与首屏状态操作横幅 */
 .drive-sync {
   color: var(--ink, var(--el-text-color-primary));
+}
+.cloud-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .cloud-hero {
   display: grid;
-  gap: var(--fr-space-3, 12px);
-  padding: var(--fr-space-4, 16px);
-  margin-bottom: var(--fr-space-4, 16px);
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
   border: 1px solid var(--line, var(--el-border-color-lighter));
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--surface-soft, var(--el-fill-color-light));
@@ -53,7 +69,7 @@
 .cloud-hero-top {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
 }
@@ -61,7 +77,7 @@
   display: grid;
   gap: 4px;
   min-width: 0;
-  flex: 1 1 220px;
+  flex: 1 1 240px;
 }
 .cloud-hero-provider-row {
   display: flex;
@@ -93,32 +109,52 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: 2px 8px;
   margin: 0;
   font-size: var(--fr-text-sm, 12px);
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--muted, var(--el-text-color-secondary));
   overflow-wrap: anywhere;
 }
-.cloud-hero-badges {
+.cloud-hero-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cloud-hero-meta > span + span::before {
+  content: '·';
+  opacity: 0.55;
+}
+.cloud-hero-actions {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
+}
+.cloud-hero-delete {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--fr-radius-sm, 8px);
+}
+.cloud-hero-delete:not(.is-disabled):hover,
+.cloud-hero-delete:not(.is-disabled):focus-visible {
+  background: var(--fr-danger-soft, var(--el-color-danger-light-9));
+  color: var(--fr-danger, var(--el-color-danger));
 }
 .cloud-hero-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
+  gap: 4px;
+  padding: 2px 8px;
   border-radius: var(--fr-radius-full, 9999px);
   border: 1px solid var(--line, var(--el-border-color-lighter));
   background: var(--surface, var(--el-bg-color));
   color: var(--muted, var(--el-text-color-secondary));
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.45;
   white-space: nowrap;
 }
 .cloud-hero-pill.is-zero-knowledge {
@@ -132,73 +168,185 @@
   color: var(--fr-warning, var(--el-color-warning));
 }
 .cloud-hero-pill svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   flex-shrink: 0;
 }
 .cloud-hero-telemetry {
-  padding-top: var(--fr-space-3, 12px);
+  padding-top: 9px;
   border-top: 1px solid var(--line, var(--el-border-color-lighter));
 }
 
-/* 同步范围与端到端加密卡片 */
+/* 紧凑单行图标化同步范围条 */
 .cloud-scope {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.cloud-scope-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 11px;
   border: 1px solid var(--line, var(--el-border-color-lighter));
   border-radius: var(--fr-radius-md, 10px);
-  padding: var(--fr-space-4, 16px);
+  background: var(--surface, var(--el-fill-color-blank));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+}
+.cloud-scope-pill.is-active {
+  border-color: color-mix(in srgb, var(--brand-strong, var(--el-color-primary)) 35%, var(--line, var(--el-border-color-lighter)));
+  background: var(--brand-soft, var(--el-color-primary-light-9));
+}
+.cloud-scope-pill-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+.cloud-scope-pill.is-locked .cloud-scope-pill-label {
+  cursor: default;
+}
+.cloud-scope-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--fr-radius-xs, 6px);
+  background: var(--surface-soft, var(--el-fill-color-light));
+  color: var(--muted, var(--el-text-color-secondary));
+  flex-shrink: 0;
+}
+.cloud-scope-pill.is-active .cloud-scope-icon {
+  background: var(--surface, var(--el-bg-color));
+  color: var(--brand-strong, var(--el-color-primary));
+}
+.cloud-scope-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.cloud-scope-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.cloud-scope-copy strong {
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 500;
+  color: var(--ink, var(--el-text-color-primary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-scope-req {
+  padding: 0 5px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--surface-soft, var(--el-fill-color-light));
+  color: var(--muted, var(--el-text-color-secondary));
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+.cloud-scope-pill > .el-switch {
+  flex-shrink: 0;
+}
+
+/* 等高双列安全与自动同步工具区 */
+.cloud-utility-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+  margin-top: 10px;
+}
+.cloud-utility-grid.is-single {
+  grid-template-columns: 1fr;
+}
+.cloud-utility-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: 112px;
+  border: 1px solid var(--line, var(--el-border-color-lighter));
+  border-radius: var(--fr-radius-md, 10px);
+  padding: 12px 14px;
   background: var(--surface, var(--el-fill-color-blank));
 }
-.cloud-scope-option {
+.cloud-autosync.is-manual {
+  background: var(--surface-soft, var(--el-fill-color-light));
+}
+.cloud-utility-head {
   display: flex;
-  gap: var(--fr-space-4, 16px);
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
 }
-.cloud-scope-option + .cloud-scope-option {
-  margin-top: var(--fr-space-3, 12px);
-  padding-top: var(--fr-space-3, 12px);
-  border-top: 1px solid var(--line, var(--el-border-color-lighter));
-}
-.cloud-scope-option > label {
+.cloud-utility-label {
   display: grid;
   gap: 5px;
   flex: 1;
   min-width: 0;
   cursor: pointer;
 }
-.cloud-scope-option:first-child > label {
+.cloud-autosync.is-manual .cloud-utility-label {
   cursor: default;
 }
-.cloud-scope-option strong {
-  font-size: var(--fr-text-base, 13px);
-  font-weight: 500;
-  color: var(--ink, var(--el-text-color-primary));
+.cloud-utility-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
-.cloud-scope-option label > span {
+.cloud-utility-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--fr-radius-xs, 6px);
+  background: var(--surface-soft, var(--el-fill-color-light));
+  color: var(--ink, var(--el-text-color-primary));
+  flex-shrink: 0;
+}
+.cloud-autosync.is-manual .cloud-utility-icon {
+  background: var(--surface, var(--el-bg-color));
+  color: var(--muted, var(--el-text-color-secondary));
+}
+.cloud-utility-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.cloud-utility-desc {
   font-size: var(--fr-text-sm, 12px);
-  line-height: 1.65;
+  line-height: 1.55;
   color: var(--muted, var(--el-text-color-secondary));
   overflow-wrap: anywhere;
 }
-.cloud-scope-option > .el-switch {
+.cloud-utility-head > .el-switch {
   flex-shrink: 0;
 }
 
 .cloud-e2ee-gate {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
-  margin-top: var(--fr-space-3, 12px);
-  padding: 12px 14px;
+  gap: 8px 10px;
+  margin-top: 10px;
+  padding: 9px 11px;
   border: 1px solid color-mix(in srgb, var(--fr-warning, var(--el-color-warning)) 35%, transparent);
   border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-warning-soft, var(--el-color-warning-light-9));
 }
 .cloud-e2ee-gate-copy {
   display: grid;
-  gap: 4px;
-  flex: 1 1 220px;
+  gap: 3px;
+  flex: 1 1 180px;
   min-width: 0;
 }
 .cloud-e2ee-gate-copy strong {
@@ -208,27 +356,50 @@
 }
 .cloud-e2ee-gate-copy p {
   margin: 0;
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.6;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: 1.5;
   color: var(--muted, var(--el-text-color-regular));
 }
 
-.e2ee,
-.cloud-autosync {
-  margin-top: var(--fr-space-4, 16px);
+.e2ee-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.e2ee-compare-card {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 10px 12px;
   border: 1px solid var(--line, var(--el-border-color-lighter));
-  border-radius: var(--fr-radius-md, 10px);
-  padding: var(--fr-space-4, 16px);
-  background: var(--surface, var(--el-fill-color-blank));
+  border-radius: var(--fr-radius-sm, 8px);
+  background: var(--surface-soft, var(--el-fill-color-light));
 }
-.e2ee-row > label {
-  cursor: pointer;
+.e2ee-compare-card.is-highlight {
+  border-color: color-mix(in srgb, var(--brand-strong, var(--el-color-primary)) 40%, var(--line, var(--el-border-color-lighter)));
+  background: var(--brand-soft, var(--el-color-primary-light-9));
 }
+.e2ee-compare-card strong {
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+  color: var(--ink, var(--el-text-color-primary));
+}
+.e2ee-compare-card p {
+  margin: 0;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: 1.55;
+  color: var(--muted, var(--el-text-color-secondary));
+}
+
 .e2ee-title {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 600;
+  color: var(--ink, var(--el-text-color-primary));
 }
 .e2ee-badge {
   font-size: var(--fr-text-xs, 11px);
@@ -451,39 +622,21 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 12px;
-  padding-top: 12px;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--line, var(--el-border-color-lighter));
   font-size: var(--fr-text-sm, 12px);
 }
 .cloud-autosync-status {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   font-size: var(--fr-text-sm, 12px);
   color: var(--muted, var(--el-text-color-secondary));
 }
 
-/* 操作栏、记录与删除 */
-.drive-record {
-  display: grid;
-  gap: 4px;
-  flex: 1 1 240px;
-  min-width: 0;
-  margin-inline-start: auto;
-  text-align: right;
-}
-.drive-record p {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: var(--fr-text-base, 13px);
-  line-height: 1.5;
-}
-.drive-status {
-  color: var(--muted, var(--el-text-color-secondary));
-}
-.drive-error,
-.drive-actions {
-  margin-top: var(--fr-space-4, 16px);
+/* 提示条与横幅操作按钮 */
+.drive-error {
+  margin-bottom: 10px;
 }
 .drive-preview-notice {
   margin: 0 0 20px;
@@ -501,16 +654,11 @@
   margin-top: 2px;
   flex-shrink: 0;
 }
-.drive-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-}
 .drive-action-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
   max-width: 100%;
 }
 .drive-action-buttons:empty {
@@ -520,29 +668,10 @@
   flex-shrink: 0;
   max-width: 100%;
   margin: 0;
-  min-height: 34px;
+  min-height: 32px;
   height: auto;
-  white-space: normal;
-  line-height: 1.5;
-  padding: 8px 16px;
-}
-
-.cloud-delete-entry {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 12px;
-  margin-top: 12px;
-  border-top: 1px solid var(--line, var(--el-border-color-lighter));
-}
-.cloud-delete-entry .el-icon {
-  margin-inline-end: 5px;
-}
-.cloud-delete-entry .el-button:not(.is-disabled),
-.cloud-delete-entry .el-button.is-loading {
-  color: var(--fr-danger, var(--el-color-danger));
-}
-.cloud-delete-entry .el-button.is-loading::before {
-  background: transparent;
+  white-space: nowrap;
+  line-height: 1.4;
 }
 .cloud-delete-account {
   display: flex;
@@ -1268,30 +1397,31 @@ label.drive-value {
   margin: 0;
 }
 
-/* 浏览器配额进度条 */
+/* 浏览器内联配额进度条 */
 .browser-quota {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
-.browser-quota-header {
+.browser-quota-inline {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
+  gap: 10px;
   font-size: var(--fr-text-sm, 12px);
 }
-.browser-quota-header strong {
+.browser-quota-label {
   font-weight: 500;
   color: var(--ink, var(--el-text-color-primary));
+  white-space: nowrap;
 }
-.browser-quota-header span {
+.browser-quota-value {
   color: var(--muted, var(--el-text-color-secondary));
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .browser-quota-track {
-  height: 7px;
-  width: 100%;
+  height: 6px;
+  flex: 1;
+  min-width: 80px;
   border-radius: var(--fr-radius-full, 9999px);
   background: var(--line, var(--el-border-color-lighter));
   overflow: hidden;
@@ -1309,6 +1439,24 @@ label.drive-value {
   background: var(--fr-danger, var(--el-color-danger));
 }
 
+@media (max-width: 720px) {
+  .cloud-utility-grid {
+    grid-template-columns: 1fr;
+  }
+  .cloud-utility-card {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .cloud-scope {
+    grid-template-columns: 1fr;
+  }
+  .e2ee-compare {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 600px) {
   .drive-values {
     grid-template-columns: 1fr;
@@ -1317,11 +1465,13 @@ label.drive-value {
     grid-template-columns: 1fr;
     gap: 6px;
   }
-  .drive-record {
-    flex: none;
+  .cloud-hero-actions {
     width: 100%;
-    margin-inline-start: 0;
-    text-align: left;
+    justify-content: flex-start;
+  }
+  .browser-quota-inline {
+    flex-wrap: wrap;
+    gap: 6px 10px;
   }
   .drive-footer-row {
     flex-wrap: wrap;
@@ -1347,6 +1497,7 @@ label.drive-value {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cloud-scope-pill,
   .seg-btn,
   .drive-operation,
   .cloud-merge-card,
@@ -1357,9 +1508,8 @@ label.drive-value {
 
 @media (forced-colors: active) {
   .cloud-hero,
-  .cloud-scope,
-  .e2ee,
-  .cloud-autosync,
+  .cloud-scope-pill,
+  .cloud-utility-card,
   .drive-operation,
   .cloud-merge-card,
   .seg-btn.is-active {

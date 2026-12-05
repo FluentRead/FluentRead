@@ -33,9 +33,9 @@
   "settings.cloudHub.hero.providerLabel": "Proveedor activo",
   "settings.cloudHub.hero.accountFallback": "Sin cuenta conectada",
   "settings.cloudHub.hero.notSyncedYet": "Aún no sincronizado",
-  "settings.cloudHub.hero.e2eeZeroKnowledge": "E2EE conocimiento cero",
-  "settings.cloudHub.hero.e2eeCompatible": "Modo compatible",
-  "settings.cloudHub.hero.e2eeLocked": "Frase bloqueada",
+  "settings.cloudHub.hero.e2eeZeroKnowledge": "Frase personal",
+  "settings.cloudHub.hero.e2eeCompatible": "Cifrado predeterminado",
+  "settings.cloudHub.hero.e2eeLocked": "Requiere desbloqueo",
   "settings.cloudHub.hero.statusReady": "Listo",
   "settings.cloudHub.hero.statusUnavailable": "No disponible",
   "settings.cloudHub.e2eeGate.title": "Se requiere una frase E2EE personalizada para credenciales sensibles",
@@ -160,5 +160,14 @@
   "settings.githubGist.error.invalidResponse": "GitHub devolvió un formato de respuesta no reconocido.",
   "settings.githubGist.error.http": "Error en la solicitud a GitHub (HTTP {status}).",
   "settings.githubGist.error.encryptedOnly": "Solo se pueden subir copias cifradas locales válidas a un Gist secreto.",
-  "settings.githubGist.error.verify": "No se pudo verificar el respaldo subido al Gist. Recarga para revisarlo."
+  "settings.githubGist.error.verify": "No se pudo verificar el respaldo subido al Gist. Recarga para revisarlo.",
+  "settings.cloudHub.hero.syncAction": "Sincronizar ahora",
+  "settings.cloudHub.e2ee.defaultTitle": "Cifrado predeterminado (sin contraseña)",
+  "settings.cloudHub.e2ee.defaultHint": "Cifrado localmente con la clave integrada para no recordar contraseñas; quien obtenga el archivo podría descifrarlo con el modo predeterminado.",
+  "settings.cloudHub.e2ee.customTitle": "Frase personal (solo tú descifras)",
+  "settings.cloudHub.e2ee.customHint": "Tu frase (6+ caracteres) combinada con el identificador de FluentRead cifra localmente; si la olvidas, no se puede recuperar.",
+  "settings.cloudHub.e2ee.appBoundNote": "Se combina con el identificador de FluentRead para cifrar en local antes de subir; nunca se envía en claro.",
+  "settings.cloudHub.scope.requiredBadge": "Obligatorio",
+  "settings.cloudHub.autoSync.manualTitle": "Sincronización manual a demanda",
+  "settings.cloudHub.autoSync.manualHint": "No guarda tokens permanentes; autoriza en cada sincronización y limpia la sesión temporal al terminar."
 }

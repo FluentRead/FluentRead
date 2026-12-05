@@ -12,6 +12,7 @@
     kind="github-gist"
     :account-display="accountLabel"
     :location-display="locationSummary"
+    :initial-status="initialStatus"
     @busy="setSyncBusy"
     @status-updated="emit('statusUpdated', $event)"
   >
@@ -54,10 +55,11 @@
         type="primary"
         :loading="syncBusy"
         :disabled="busy"
+        :aria-label="t('settings.cloud.syncNow', {provider: 'GitHub Gist'})"
         data-testid="github-gist-sync-now"
         @click="sync"
       >
-        {{ t('settings.cloud.syncNow', {provider: 'GitHub Gist'}) }}
+        {{ t('settings.cloudHub.hero.syncAction') }}
       </el-button>
       <el-button
         :type="connection ? 'default' : 'primary'"
@@ -71,10 +73,12 @@
     </template>
 
     <template #record="{status, statusText}">
-      <div v-if="connection" class="gist-record" role="status">
-        <p data-testid="github-gist-account">{{ accountLabel }}</p>
-        <p v-if="status?.lastSyncedAt" class="gist-record-secondary">{{ statusText }}</p>
-      </div>
+      <template v-if="connection">
+        <span data-testid="github-gist-account">{{ accountLabel }}</span>
+        <span v-if="locationSummary" data-testid="cloud-hero-location">{{ locationSummary }}</span>
+        <span data-testid="cloud-hero-last-sync">{{ status?.lastSyncedAt ? statusText : t('settings.cloudHub.hero.notSyncedYet') }}</span>
+      </template>
+      <span v-else data-testid="cloud-hero-last-sync">{{ t('settings.cloudHub.gist.notConfigured') }}</span>
     </template>
   </RemoteConfigSync>
 
@@ -194,6 +198,10 @@ import {CloudBackupRequestError, type CloudBackupPrepareOptions} from '@/src/ser
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import RemoteConfigSync from './RemoteConfigSync.vue';
 import {useSettingsActionContext} from '../model/useSettingsActionContext';
+
+defineProps<{
+  initialStatus?: DriveSyncStatus;
+}>();
 
 const emit = defineEmits<{
   busy: [value: boolean];
@@ -431,49 +439,46 @@ async function clearConnection() {
   color: var(--ink, var(--el-text-color-regular));
 }
 .gist-connection {
-  margin-bottom: var(--fr-space-4, 16px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: var(--fr-space-3, 12px);
+  padding: 10px 14px;
+  border: 1px solid var(--line, var(--el-border-color-lighter));
+  border-radius: var(--fr-radius-md, 10px);
+  background: var(--surface-soft, var(--el-fill-color-light));
 }
 .gist-connection strong {
-  font-size: var(--fr-text-md, 14px);
-  font-weight: 500;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
 }
 .gist-connection p {
-  margin: 5px 0 0;
+  margin: 0;
   font-size: var(--fr-text-sm, 12px);
-  line-height: 1.65;
+  line-height: 1.55;
   color: var(--muted, var(--el-text-color-secondary));
 }
 .gist-inline-error {
-  margin-bottom: var(--fr-space-4, 16px);
-}
-.gist-record {
-  flex: 1 1 260px;
-  min-width: 0;
-  margin-inline-start: auto;
-  text-align: right;
-}
-.gist-record p {
-  margin: 0;
-  font-size: var(--fr-text-base, 13px);
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.gist-record-secondary {
-  color: var(--muted, var(--el-text-color-secondary));
+  margin-bottom: var(--fr-space-3, 12px);
 }
 .gist-form {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 .gist-form > label {
   font-size: var(--fr-text-base, 13px);
+  font-weight: 500;
   margin-top: 6px;
   color: var(--ink, var(--el-text-color-primary));
 }
+.gist-form > label:first-child {
+  margin-top: 0;
+}
 .gist-hint {
-  margin: 2px 0 6px;
+  margin: 0 0 6px;
   font-size: var(--fr-text-sm, 12px);
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--muted, var(--el-text-color-secondary));
 }
 .gist-hint a {

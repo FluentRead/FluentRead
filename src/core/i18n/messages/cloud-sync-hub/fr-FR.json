@@ -33,9 +33,9 @@
   "settings.cloudHub.hero.providerLabel": "Fournisseur actif",
   "settings.cloudHub.hero.accountFallback": "Aucun compte connecté",
   "settings.cloudHub.hero.notSyncedYet": "Pas encore synchronisé",
-  "settings.cloudHub.hero.e2eeZeroKnowledge": "E2EE zéro connaissance",
-  "settings.cloudHub.hero.e2eeCompatible": "Mode compatible",
-  "settings.cloudHub.hero.e2eeLocked": "Phrase verrouillée",
+  "settings.cloudHub.hero.e2eeZeroKnowledge": "Phrase personnelle",
+  "settings.cloudHub.hero.e2eeCompatible": "Chiffrement par défaut",
+  "settings.cloudHub.hero.e2eeLocked": "Déverrouillage requis",
   "settings.cloudHub.hero.statusReady": "Prêt",
   "settings.cloudHub.hero.statusUnavailable": "Indisponible",
   "settings.cloudHub.e2eeGate.title": "Phrase secrète E2EE personnalisée requise pour les identifiants sensibles",
@@ -160,5 +160,14 @@
   "settings.githubGist.error.invalidResponse": "GitHub a renvoyé un format de réponse non reconnu.",
   "settings.githubGist.error.http": "Échec de la requête GitHub (HTTP {status}).",
   "settings.githubGist.error.encryptedOnly": "Seules des sauvegardes chiffrées locales valides peuvent être envoyées vers un Gist secret.",
-  "settings.githubGist.error.verify": "Impossible de vérifier la sauvegarde envoyée sur le Gist. Rechargez pour contrôler."
+  "settings.githubGist.error.verify": "Impossible de vérifier la sauvegarde envoyée sur le Gist. Rechargez pour contrôler.",
+  "settings.cloudHub.hero.syncAction": "Synchroniser",
+  "settings.cloudHub.e2ee.defaultTitle": "Chiffrement par défaut (sans mot de passe)",
+  "settings.cloudHub.e2ee.defaultHint": "Chiffré localement avec la clé intégrée sans mot de passe à retenir ; toute personne possédant le fichier peut le déchiffrer par défaut.",
+  "settings.cloudHub.e2ee.customTitle": "Phrase personnelle (vous seul déchiffrez)",
+  "settings.cloudHub.e2ee.customHint": "Votre phrase (6+ caractères) combinée à l'identifiant FluentRead chiffre en local ; impossible à récupérer en cas d'oubli.",
+  "settings.cloudHub.e2ee.appBoundNote": "Combinée à l'identifiant FluentRead pour chiffrer en local avant l'envoi ; aucun texte clair n'est transmis.",
+  "settings.cloudHub.scope.requiredBadge": "Requis",
+  "settings.cloudHub.autoSync.manualTitle": "Synchronisation manuelle à la demande",
+  "settings.cloudHub.autoSync.manualHint": "Aucun jeton persistant enregistré ; autorisation ponctuelle puis effacement de la session temporaire."
 }

@@ -76,6 +76,7 @@ interface Pending {
     proof: string;
     keyMode: DriveEncryptionKeyMode;
     remoteKeyMode: DriveEncryptionKeyMode | null;
+    remoteEnvelopeVersion: 1 | 2 | 3 | null;
     learningScope: LearningSyncScope;
     localLearning: LearningSyncBundle | null;
     remoteLearning: LearningSyncBundle | null;
@@ -108,7 +109,7 @@ async function decryptRemotePayload(
     targetKeyMode: DriveEncryptionKeyMode,
     passphrase: string,
     legacyPassphrase?: string,
-): Promise<{payload: unknown; remoteKeyMode: DriveEncryptionKeyMode}> {
+): Promise<{payload: unknown; remoteKeyMode: DriveEncryptionKeyMode; remoteEnvelopeVersion: 1 | 2 | 3}> {
     const metadata = inspectDriveEncryptedEnvelope(content);
     if (metadata.keyMode === 'custom') {
         if (targetKeyMode !== 'custom') {
@@ -117,6 +118,7 @@ async function decryptRemotePayload(
         return {
             payload: await decryptDriveConfig(content, passphrase, {expectedKeyMode: 'custom'}),
             remoteKeyMode: 'custom',
+            remoteEnvelopeVersion: metadata.version,
         };
     }
     const decryptPassphrase = targetKeyMode === 'custom'
@@ -125,6 +127,7 @@ async function decryptRemotePayload(
     return {
         payload: await decryptDriveConfig(content, decryptPassphrase, {expectedKeyMode: 'app'}),
         remoteKeyMode: 'app',
+        remoteEnvelopeVersion: metadata.version,
     };
 }
 export function createRemoteConfigSync<Session extends DriveSession>(ports: DriveSyncPorts<Session>) {
@@ -244,6 +247,7 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
         const decryptedRemote = remote ? await decryptRemotePayload(remote.content, targetKeyMode, passphrase, options?.legacyPassphrase) : null;
         const remoteSnapshot = decryptedRemote ? parseDriveSyncSnapshot(decryptedRemote.payload) : null;
         const remoteKeyMode = decryptedRemote?.remoteKeyMode ?? null;
+        const remoteEnvelopeVersion = decryptedRemote?.remoteEnvelopeVersion ?? null;
         const remoteIncludesSensitive = remoteSnapshot?.includesSensitive ?? false;
         const sensitiveDiff = includeSensitive && remoteIncludesSensitive;
         const remoteConfig = remoteSnapshot ? projectDriveSyncConfig(remoteSnapshot.config, sensitiveDiff) : null;
@@ -296,6 +300,7 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
             proof: await proof(preview.id, passphrase, targetKeyMode),
             keyMode: targetKeyMode,
             remoteKeyMode,
+            remoteEnvelopeVersion,
             learningScope,
             localLearning,
             remoteLearning,
@@ -373,6 +378,7 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
                 diff: remoteConfig ? buildDriveSyncDiff(baseline, projectDriveSyncConfig(local, sensitiveDiff), remoteConfig) : null,
                 keyMode: targetKeyMode,
                 remoteKeyMode: decryptedRemote?.remoteKeyMode ?? null,
+                remoteEnvelopeVersion: decryptedRemote?.remoteEnvelopeVersion ?? null,
                 learningScope,
                 localLearning,
                 remoteLearning,
@@ -418,7 +424,12 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
             ? ports.learning.selectCloudBundle(direction, current.learningScope, current.localLearning, current.remoteLearning, current.mergedLearning)
             : current.remoteLearning;
         const learningChanged = !driveValuesEqual(nextCloudLearning ?? null, current.remoteLearning ?? null);
-        const encryptionChanged = Boolean(current.remote && current.remoteKeyMode !== targetKeyMode);
+        const encryptionChanged = Boolean(
+            current.remote && (
+                current.remoteKeyMode !== targetKeyMode
+                || (targetKeyMode === 'custom' && current.remoteEnvelopeVersion === 2)
+            ),
+        );
         const remoteChanged = !current.remoteConfig
             || current.preview.includeSensitive !== current.preview.remoteIncludesSensitive
             || !driveValuesEqual(cloudConfig, current.remoteConfig)

@@ -58,24 +58,28 @@ All 6 cloud sync options share the same scope controls, two-step diff preview, a
 
 All learning asset toggles are off by default; when enabled, the sync preview shows per-category local/cloud counts and incoming `+N / ~M` diffs before confirmation.
 
-### End-to-end encryption (E2EE) passphrase
+### End-to-end encryption: Default encryption vs. Custom passphrase (zero-knowledge)
 
-Cloud backups derive an `AES-256-GCM` key locally with `PBKDF2-SHA256` (600,000 iterations) and authenticated additional data (AAD) to prevent downgrade attacks:
+Every cloud backup derives an `AES-256-GCM` key locally with `PBKDF2-SHA256` (600,000 iterations + random 16-byte salt) and authenticated additional data (AAD) to prevent downgrade attacks. Two modes are available:
 
-- **Legacy compatible mode (default app passphrase):** Uses the fixed public application passphrase (v1 envelope) for zero-password convenience, though **anyone obtaining the file can decrypt it**. **Browser Native Sync blocks Sensitive settings in compatible mode.**
-- **Custom E2EE passphrase (zero-knowledge):** Protects cloud files with your own passphrase of at least 12 characters (v2 envelope binding `keyMode: "custom"` into AAD). Custom passphrases are never stored in `browser.storage.sync`, config exports, logs, or cloud files. You can keep the passphrase for a single sync, for the current browser session only, or saved on this device in the extension’s background encrypted store (for scheduled GitHub Gist, Browser Native Sync, or WebDAV auto-sync), with one-click forget.
+| Encryption mode | Mechanism & envelope version | Trade-offs & security boundary |
+| --- | --- | --- |
+| **Default encryption (no password to remember)** | Encrypts locally with the built-in default application passphrase (v1 envelope) | Zero password to remember across devices; however, **anyone who obtains the file can decrypt it using the default method**. Protection depends on your cloud account, folder permissions, and device security. **Browser Native Sync blocks Sensitive settings under Default encryption.** |
+| **Custom passphrase (Personal passphrase / zero-knowledge)** | Combines your personal passphrase (**minimum 6 characters**, e.g. a 6-digit PIN or any 6–1024 character passphrase) with FluentRead’s app-scoped identifier before PBKDF2-SHA256 (600,000 iterations) derivation (v3 envelope binding `keyMode: "custom"` & `app-bound` into AAD) | **Only you can decrypt the backup**—neither cloud providers nor maintainers can read it. Longer mixed passphrases resist offline brute-force attacks significantly better. **Forgotten passphrases cannot be recovered.** |
+
+- **Passphrase retention boundary:** Custom passphrases are never stored in `browser.storage.sync`, config exports, logs, or cloud files. You can keep the passphrase for a single sync, for the current browser session only, or saved on this device in the extension’s background encrypted store (for scheduled GitHub Gist, Browser Native Sync, or WebDAV auto-sync), with one-click forget.
   - **Device retention boundary:** When “Keep on this device” is selected, the passphrase is stored in the extension’s background local encrypted IndexedDB using the same at-rest protection boundary as `local:credentials`—protecting against `browser.storage.sync`, config exports, logs, and web page / content-script access. However, anyone with full access to your local browser profile could still reach local extension storage; choose per-sync or session-only retention for maximum isolation.
 
-::: danger Zero-knowledge & encryption notice
-- In legacy compatible mode, files use a **fixed public application passphrase**—anyone who obtains the file can decrypt it. Enable a **custom E2EE passphrase** when syncing sensitive settings or using GitHub Gist / visible app folders.
-- **Browser Native Sync (`browser.storage.sync`) strictly requires a custom E2EE passphrase before sensitive credentials can be uploaded**, preventing browser vendor sync servers from ever receiving credentials encrypted under the public app passphrase.
-- Under zero-knowledge encryption, forgetting your custom passphrase means remote backups cannot be recovered. Keep a safe copy of your passphrase.
+::: danger Encryption & passphrase safety notice
+- **Default encryption** uses the fixed public application passphrase—anyone who obtains the file can decrypt it. Enable a **Custom passphrase** when syncing sensitive settings or using GitHub Gist / visible app folders.
+- **Browser Native Sync (`browser.storage.sync`) strictly requires a Custom passphrase before sensitive credentials can be uploaded**, preventing browser vendor sync servers from ever receiving credentials encrypted under Default encryption.
+- While custom passphrases accept a minimum of **6 characters** for convenience, **longer passphrases mixing letters, digits, and symbols resist offline brute-force attacks much better**. Under zero-knowledge encryption, **forgetting your passphrase means remote backups cannot be recovered**—keep a safe copy.
 :::
 
 - Cloud backups exclude reading chats, usage statistics, and recent documents; sensitive and learning toggles are stored per browser.
 - Short-lived OAuth access tokens, GitHub PATs, and WebDAV connection URLs/usernames/passwords are **never** included in cloud backups or config exports.
 - Turning off Sensitive settings does not retroactively scrub older cloud files—perform a Basic save/merge to rewrite the current file and manage provider version history separately.
-- Current versions seamlessly read legacy-compatible (v1) backups: when you switch to a custom E2EE passphrase, an existing legacy backup is decrypted on read and re-encrypted with your custom passphrase (v2) when you save or merge. If a remote backup requires a custom passphrase and none (or the wrong one) is supplied, FluentRead prompts without modifying local data.
+- **Backward compatibility & automatic upgrade:** Current versions seamlessly decrypt both **Default encryption (v1)** and legacy **Custom passphrase (v2)** backups, and automatically re-encrypt them into the app-bound **v3** envelope on your next confirmed save or merge (while AAD strictly blocks v1/v2/v3 downgrade or spoofing). If a remote backup uses a custom passphrase and none (or the wrong one) is supplied, FluentRead prompts without modifying local data.
 
 ### Optional scheduled auto-sync (GitHub Gist / Browser Native Sync / WebDAV)
 

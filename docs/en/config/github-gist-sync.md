@@ -40,8 +40,8 @@ Your PAT is stored strictly in the extension’s encrypted background store (`lo
 ::: warning Important: Secret Gist ≠ private access control — use a Custom E2EE Passphrase
 On GitHub, a **Secret Gist** is unlisted (not indexed in search), **not** access-controlled to your account alone—anyone who obtains the exact URL can read its raw contents.
 
-- Legacy compatible mode encrypts with the fixed public application passphrase (v1), which anyone holding the file can decrypt.
-- **Strongly recommended** (especially when syncing **Sensitive settings** / API keys): configure a **Custom E2EE Passphrase** of at least 12 characters (v2 zero-knowledge envelope using `PBKDF2-SHA256` with 600,000 iterations + `AES-256-GCM` + AAD). Even if the Secret Gist URL is leaked, the file cannot be decrypted without your passphrase.
+- **Default encryption** uses the built-in public application passphrase (v1), which anyone holding the file can decrypt.
+- **Strongly recommended** (especially when syncing **Sensitive settings** / API keys): configure a **Custom passphrase** of **at least 6 characters** (v3 zero-knowledge app-bound envelope using `PBKDF2-SHA256` with 600,000 iterations + `AES-256-GCM` + AAD). Even if the Secret Gist URL is leaked, the file cannot be decrypted without your passphrase (longer mixed passphrases resist offline brute-force better; forgotten passphrases cannot be recovered).
 :::
 
 ## 4. First sync, scopes & scheduled auto-sync

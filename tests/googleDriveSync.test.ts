@@ -330,8 +330,8 @@ describe('Google Drive 同步事务', () => {
         preview = await f.service.prepare(password, undefined, undefined, true);
         f.state = {...f.state as DriveSyncState, connected: false};
         await expect(f.service.commit(preview.id, password, 'upload', {})).rejects.toThrow('授权已结束');
-        await expect(f.service.prepare('short', undefined, undefined, true)).rejects.toThrow('12');
-        await expect(f.service.commit('missing', 'short', 'upload', {})).rejects.toThrow('12');
+        await expect(f.service.prepare('short', undefined, undefined, true)).rejects.toThrow('6');
+        await expect(f.service.commit('missing', 'short', 'upload', {})).rejects.toThrow('6');
     });
     it('旧连接及过期事务在状态检查时清理，不发起 Google 请求', async () => {
         const f = await synced();

@@ -10,7 +10,12 @@ import type {CloudAutoSyncConfigPatch, createCloudAutoSync} from '@/src/services
 import type {CloudPassphraseConfigInput, createCloudPassphraseStore} from '@/src/services/config/cloudPassphraseStore';
 import type {DriveSyncDirection, RemoteSyncCommitOptions, RemoteSyncPrepareOptions} from '@/src/services/config/remoteConfigSync';
 import {GOOGLE_DRIVE_APPLICATION_PASSPHRASE} from '@/src/platform/google-drive/constants';
-import {DriveEncryptionError, type DriveEncryptionKeyMode} from '@/src/platform/google-drive/encryption';
+import {
+    DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH,
+    DRIVE_PASSPHRASE_MAX_LENGTH,
+    DriveEncryptionError,
+    type DriveEncryptionKeyMode,
+} from '@/src/platform/google-drive/encryption';
 import {CloudSyncError} from '@/src/core/config/cloudSync';
 import {DriveConfigError} from '@/src/core/config/driveSync';
 import {hasAnyLearningSyncScope, LearningSyncError, normalizeLearningSyncScope} from '@/src/core/config/learningSync';
@@ -102,7 +107,7 @@ function parseKeyMode(value: unknown): DriveEncryptionKeyMode | undefined {
 
 function parseOptionalPassphrase(value: unknown): string | undefined {
     if (value === undefined) return undefined;
-    if (typeof value !== 'string') throw new DriveEncryptionError('同步口令至少需要 12 个字符，最多 1024 个字符', 'invalid-passphrase');
+    if (typeof value !== 'string') throw new DriveEncryptionError(`同步口令至少需要 ${DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH} 个字符，最多 ${DRIVE_PASSPHRASE_MAX_LENGTH} 个字符`, 'invalid-passphrase');
     return value;
 }
 

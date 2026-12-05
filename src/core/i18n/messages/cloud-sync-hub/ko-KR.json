@@ -33,9 +33,9 @@
   "settings.cloudHub.hero.providerLabel": "현재 동기화 서비스",
   "settings.cloudHub.hero.accountFallback": "연결된 계정 없음",
   "settings.cloudHub.hero.notSyncedYet": "아직 동기화되지 않음",
-  "settings.cloudHub.hero.e2eeZeroKnowledge": "영지식 E2EE",
-  "settings.cloudHub.hero.e2eeCompatible": "호환 모드",
-  "settings.cloudHub.hero.e2eeLocked": "암호 잠김",
+  "settings.cloudHub.hero.e2eeZeroKnowledge": "개인 암호 보호",
+  "settings.cloudHub.hero.e2eeCompatible": "기본 암호화",
+  "settings.cloudHub.hero.e2eeLocked": "잠금 해제 필요",
   "settings.cloudHub.hero.statusReady": "동기화 가능",
   "settings.cloudHub.hero.statusUnavailable": "사용 불가",
   "settings.cloudHub.e2eeGate.title": "민감한 자격 증명 동기화에는 사용자 지정 E2EE 암호가 필요합니다",
@@ -160,5 +160,14 @@
   "settings.githubGist.error.invalidResponse": "GitHub에서 인식할 수 없는 응답을 반환했습니다. 다시 시도하세요.",
   "settings.githubGist.error.http": "GitHub 요청에 실패했습니다(HTTP {status}).",
   "settings.githubGist.error.encryptedOnly": "유효한 크기의 로컬 암호화 설정만 비공개 Gist에 업로드할 수 있습니다.",
-  "settings.githubGist.error.verify": "업로드된 Gist 백업을 확인할 수 없습니다. 새로고침하여 확인하세요."
+  "settings.githubGist.error.verify": "업로드된 Gist 백업을 확인할 수 없습니다. 새로고침하여 확인하세요.",
+  "settings.cloudHub.hero.syncAction": "지금 동기화",
+  "settings.cloudHub.e2ee.defaultTitle": "기본 암호화 (비밀번호 불필요)",
+  "settings.cloudHub.e2ee.defaultHint": "앱 기본 키로 로컬 암호화되어 기기 변경 시 기억할 필요가 없지만, 파일을 얻은 사람은 기본 방식으로 복호화할 수 있습니다.",
+  "settings.cloudHub.e2ee.customTitle": "개인 암호 보호 (본인만 복호화)",
+  "settings.cloudHub.e2ee.customHint": "개인 암호(6자 이상)와 앱 식별자를 결합해 로컬 암호화합니다. 본인만 복호화할 수 있으며 분실 시 복구할 수 없습니다.",
+  "settings.cloudHub.e2ee.appBoundNote": "암호는 FluentRead 앱 식별자와 결합해 로컬에서 암호화되며 평문은 업로드되지 않습니다.",
+  "settings.cloudHub.scope.requiredBadge": "필수",
+  "settings.cloudHub.autoSync.manualTitle": "수동 요청 동기화",
+  "settings.cloudHub.autoSync.manualHint": "장기 토큰을 저장하지 않고 동기화 시에만 인증하며 종료 후 임시 세션을 지웁니다."
 }

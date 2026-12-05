@@ -38,7 +38,7 @@ const providerTiers = computed(() => [
     label: t('本机离线', 'Offline local'),
     summary: t('待译文字完全不离开你的电脑，断网可用；适合隐私敏感文档。', 'Text never leaves your device and works offline; ideal for sensitive documents.'),
     note: t('免密钥 · 首次需下载模型或安装 Ollama', 'No key · Needs model download or Ollama'),
-    examples: [t('内置本地模型', 'Built-in local models'), 'Ollama', t('Chrome / Edge 内置翻译', 'Browser built-in API')],
+    examples: [t('内置本地模型（如 Hy-MT3）', 'Built-in local models (e.g. Hy-MT3)'), 'Ollama', t('Chrome / Edge 内置翻译', 'Browser built-in API')],
   },
 ])
 

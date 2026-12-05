@@ -2,10 +2,10 @@
  * @file src/features/document-translation/ui/useDocumentTasks.ts
  * PDF 批注：当前文件的可选批注数组由同一个任务拥有，切换文件不共享批注状态，历史提交沿用文件修订。
  * 文件职责：持有文档阅读页面的任务队列和当前任务选择，为阅读、校订、翻译与导出提供同一份响应式任务状态。
- * 主要内容：定义每份文件的译文、人工确认、重译缓存策略、修订、导出和历史读取失败状态，提供无额外数组分配的译文完成计数辅助、单次响应式提交整批译文的 applyDocumentTranslations/setDocumentTranslationBatch、基于批次增量 O(1) 更新的 completedCount/hasTranslation 及最近批次变更片段信号（translationBatchVersion/lastBatchSegmentIds），以可写 computed 将当前任务字段交给页面；没有打开文件时使用独立空状态，切换不复制译文或修订，清空后不保留旧任务引用。
+ * 主要内容：定义每份文件的译文、人工确认、重译缓存策略、修订、导出和历史读取失败状态，使用 markRaw 隔离大译文数组的深层 Vue 代理开销，提供无额外数组分配的译文完成计数辅助、基于 requestAnimationFrame 与后台标签 32ms 定时回退的批次合帧调度器 createTranslationBatchScheduler、单次响应式提交整批译文的 applyDocumentTranslations/setDocumentTranslationBatch、基于批次增量 O(1) 更新的 completedCount/hasTranslation 及最近批次变更片段信号（translationBatchVersion/lastBatchSegmentIds），以可写 computed 将当前任务字段交给页面；没有打开文件时使用独立空状态，切换不复制译文或修订，清空后不保留旧任务引用。
  * 模块边界：只管理文档 feature 的页面模型，不发起网络、OCR、解析、历史保存或下载；异步提交资格和资源释放由任务运行时与页面生命周期负责，配置草稿独立管理。
  */
-import {computed, reactive, ref, shallowRef, toRaw, type WritableComputedRef} from 'vue';
+import {computed, markRaw, reactive, ref, shallowRef, toRaw, type WritableComputedRef} from 'vue';
 import type {ParsedDocument} from '../core/document';
 import type {PdfAnnotation} from '../core/pdfAnnotations';
 import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
@@ -47,6 +47,8 @@ export interface DocumentQueueItem extends DocumentTaskState {
     /** 最后读取或成功写入的历史记录身份；null 表示确认没有记录。 */
     historyVersion?: string | null;
     historyConflict?: boolean;
+    /** 超过单文件历史缓存阈值时跳过原文件字节落盘，仅保留轻量译文摘要。 */
+    historyPayloadSkipped?: boolean;
     sourceUrl?: string;
     translatedAt?: number;
     retainedRevisions?: DocumentRetainedRevision[];
@@ -54,9 +56,50 @@ export interface DocumentQueueItem extends DocumentTaskState {
 
 export function createDocumentTaskState(): DocumentTaskState {
     return {
-        document: null, translations: [], confirmedTranslationIds: [], fingerprint: '',
+        document: null, translations: markRaw([]), confirmedTranslationIds: [], fingerprint: '',
         state: 'ready', revision: 0, downloaded: 0, error: '', batchTranslation: true, bypassCache: false,
         pdfFigureImages: {},
+    };
+}
+
+export interface TranslationBatchScheduler {
+    schedule(): void;
+    cancel(): void;
+    isScheduled(): boolean;
+}
+
+/** 将同一帧内并发到达的译文片段合并为一次响应式提交；标签页隐藏或无 rAF 环境自动退回 32ms 定时器。 */
+export function createTranslationBatchScheduler(
+    flush: () => void,
+    fallbackDelayMs = 32,
+): TranslationBatchScheduler {
+    let rafId: number | undefined;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+        if (rafId !== undefined) {
+            globalThis.cancelAnimationFrame?.(rafId);
+            rafId = undefined;
+        }
+        if (timerId !== undefined) {
+            clearTimeout(timerId);
+            timerId = undefined;
+        }
+    };
+    const run = () => {
+        cancel();
+        flush();
+    };
+    return {
+        schedule() {
+            if (rafId !== undefined || timerId !== undefined) return;
+            const hidden = typeof globalThis.document !== 'undefined' && globalThis.document.visibilityState === 'hidden';
+            if (!hidden && typeof globalThis.requestAnimationFrame === 'function') {
+                rafId = globalThis.requestAnimationFrame(run);
+            }
+            timerId = setTimeout(run, fallbackDelayMs);
+        },
+        cancel,
+        isScheduled: () => rafId !== undefined || timerId !== undefined,
     };
 }
 
@@ -98,7 +141,7 @@ export function applyDocumentTranslations(
         if (had !== has && (!scopedSegmentIds || scopedSegmentIds.has(id))) delta += has ? 1 : -1;
         next[id] = translation;
     }
-    if (next) task.translations = next;
+    if (next) task.translations = markRaw(next);
     return delta;
 }
 
@@ -132,7 +175,10 @@ export function useDocumentTasks() {
     }
 
     const parsedDocument = field('document');
-    const translatedSegments = field('translations');
+    const translatedSegments = computed<string[]>({
+        get: () => (activeTask.value ?? emptyState).translations,
+        set: value => { (activeTask.value ?? emptyState).translations = markRaw(value); },
+    });
     const completedCount = computed(() => {
         const translations = translatedSegments.value;
         const segments = parsedDocument.value?.segments;

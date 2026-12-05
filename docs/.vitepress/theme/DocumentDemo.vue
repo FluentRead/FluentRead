@@ -68,7 +68,7 @@ const pages = computed(() =>
           <span class="dd-file-icon" aria-hidden="true">PDF</span>
           energy-report.pdf
         </span>
-        <small>{{ t('支持 PDF、Word、ePub 等格式', 'PDF, Word, ePub and more') }}</small>
+        <small>{{ t('支持 PDF、Word（.doc/.docx）、PPT/Excel、ePub 等 19 种格式', '19 formats including PDF, .doc/.docx, .ppt/.pptx, .xls/.xlsx, ePub') }}</small>
       </div>
       <template v-else>
         <div

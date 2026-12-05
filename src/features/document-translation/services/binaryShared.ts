@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/services/binaryShared.ts
- * 文件职责：提供 PDF、EPUB、DOCX、PPTX 与 XLSX 二进制文档解析与导出共用的协议类型、文件大小与归档安全校验、流式解压读取及 XML/ZIP 路径工具函数。
- * 主要内容：定义二进制文档导入与 PDF 光栅/阅读导出接口；实现可取消的异步读取包装、防炸弹压缩项检查、XML 实体编解码与属性解析、ZIP 相对路径规范化及中位数计算。
+ * 文件职责：提供 PDF、EPUB、DOCX、PPTX、XLSX 及旧版 Office 二进制文档解析与导出共用的协议类型、文件大小与分层归档安全校验、流式解压读取、零拷贝字节视图、UTF-8 长度估算、时间片协作让出及 XML/ZIP 路径工具函数。
+ * 主要内容：定义二进制文档导入与 PDF 光栅/阅读导出接口；实现可取消的异步读取包装、区分文本与媒体的分层防炸弹压缩项及压缩比检查、OLE2 流上限常量、O(N) 零分配 utf8ByteLength、16ms 时间片让出器 createTimeSlicer、XML 实体编解码与属性解析、ZIP 相对路径规范化及中位数计算。
  * 模块边界：仅提供二进制文档服务层共用的基础契约与纯工具函数，不加载 PDF.js/pdf-lib，也不承担具体文档格式的解析或导出编排。
  */
 import type JSZip from 'jszip';
@@ -22,10 +22,24 @@ export type {PdfOcrRegionCandidate, PdfPageClassification};
 /** PDF 导出质量与体积预设：compact 偏小体积、balanced 均衡、high-fidelity 优先清晰度。 */
 export type PdfExportQualityPreset = 'compact' | 'balanced' | 'high-fidelity';
 
-const BINARY_DOCUMENT_FORMATS = new Set<DocumentFormat>(['pdf', 'epub', 'docx', 'pptx', 'xlsx']);
-const ARCHIVE_ENTRY_LIMIT = 4_000;
-const ARCHIVE_ENTRY_BYTES_LIMIT = 24 * 1024 * 1024;
-const ARCHIVE_TOTAL_BYTES_LIMIT = 96 * 1024 * 1024;
+const BINARY_DOCUMENT_FORMATS = new Set<string>(['pdf', 'epub', 'docx', 'pptx', 'xlsx', 'doc', 'ppt', 'xls']);
+export const ARCHIVE_ENTRY_LIMIT = 12_000;
+export const ARCHIVE_TEXT_ENTRY_BYTES_LIMIT = 64 * 1024 * 1024;
+export const ARCHIVE_ENTRY_BYTES_LIMIT = ARCHIVE_TEXT_ENTRY_BYTES_LIMIT;
+export const ARCHIVE_MEDIA_ENTRY_BYTES_LIMIT = 250 * 1024 * 1024;
+export const ARCHIVE_TOTAL_BYTES_LIMIT = 640 * 1024 * 1024;
+export const ARCHIVE_RATIO_CHECK_MIN_BYTES = 64 * 1024 * 1024;
+export const ARCHIVE_STREAM_RATIO_CHECK_MIN_BYTES = 16 * 1024 * 1024;
+export const ARCHIVE_MAX_COMPRESSION_RATIO = 100;
+export const CFB_MAX_STREAM_BYTES = 128 * 1024 * 1024;
+export const CFB_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+
+const ARCHIVE_MEDIA_ENTRY_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|ico|emf|wmf|svgz|mp4|m4v|mov|avi|wmv|webm|mkv|mp3|m4a|wav|ogg|flac|aac|ttf|otf|woff2?|pdf|bin|ole|zip)$/iu;
+const ARCHIVE_MEDIA_DIR_PATTERN = /(?:^|\/)(?:media|embeddings|images|audio|video|fonts)\//iu;
+
+export function isArchiveMediaEntry(path: string): boolean {
+    return ARCHIVE_MEDIA_ENTRY_PATTERN.test(path) || ARCHIVE_MEDIA_DIR_PATTERN.test(path);
+}
 
 export interface PdfTextItem {
     str: string;
@@ -78,6 +92,8 @@ export interface DocumentFileLike {
 export interface ParseDocumentFileOptions {
     signal?: AbortSignal;
     onPdfProgress?: (progress: {completed: number; total: number}) => void;
+    /** 可选原始字节回调：文本文件解码时复用已读缓冲，避免导入工作流二次读取 File.arrayBuffer()。 */
+    onSourceBytes?: (bytes: Uint8Array) => void;
     /** 加密 PDF 的可选密码或按需获取回调；返回空值时触发 PASSWORD_REQUIRED。 */
     password?: string | ((reason: 'need-password' | 'incorrect-password') => Promise<string | undefined> | string | undefined);
 }
@@ -220,9 +236,53 @@ export function assertDocumentSize(size: number, fileName: string): void {
 
 export const yieldDocumentTask = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
+function yieldCooperativeTask(): Promise<void> {
+    const schedulerYield = (globalThis as {scheduler?: {yield?: () => Promise<void>}}).scheduler?.yield;
+    return typeof schedulerYield === 'function' ? schedulerYield() : yieldDocumentTask();
+}
+
+/** 按时间片协作让出主线程：达到预算才让出，兼顾进度/取消响应与避免嵌套 setTimeout(0) 的 4ms 钳位空转。 */
+export function createTimeSlicer(budgetMs = 16): () => Promise<void> {
+    let lastYieldAt = performance.now();
+    return async () => {
+        if (performance.now() - lastYieldAt < budgetMs) return;
+        await yieldCooperativeTask();
+        lastYieldAt = performance.now();
+    };
+}
+
+/** O(N) 计算字符串的 UTF-8 字节数，不分配临时 Uint8Array 编码副本。 */
+export function utf8ByteLength(value: string): number {
+    let bytes = 0;
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code <= 0x7f) {
+            bytes += 1;
+        } else if (code <= 0x7ff) {
+            bytes += 2;
+        } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+            const next = value.charCodeAt(index + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                bytes += 4;
+                index += 1;
+            } else {
+                bytes += 3;
+            }
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
+
 export function toUint8Array(value: ArrayBuffer | Uint8Array): Uint8Array {
     if (value instanceof Uint8Array) return new Uint8Array(value);
     return new Uint8Array(value.slice(0));
+}
+
+/** 接管已独占的二进制缓冲区视图，避免为刚读取的 File.arrayBuffer() 额外复制一份完整字节。 */
+export function takeUint8Array(value: ArrayBuffer | Uint8Array): Uint8Array {
+    return value instanceof Uint8Array ? value : new Uint8Array(value);
 }
 
 /** 在解压流上核对实际字节，避免伪造的中央目录大小绕过限制后先分配整份内容。 */
@@ -233,6 +293,7 @@ export function readArchiveText(entry: JSZip.JSZipObject, signal?: AbortSignal):
         const stream = (entry as JSZip.JSZipObject & {
             internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array>;
         }).internalStream('uint8array');
+        const compressedSize = Number((entry as JSZip.JSZipObject & {_data?: {compressedSize?: number}})._data?.compressedSize ?? 0);
         const decoder = new TextDecoder('utf-8', {ignoreBOM: true});
         let chunks: string[] = [];
         let size = 0;
@@ -252,7 +313,10 @@ export function readArchiveText(entry: JSZip.JSZipObject, signal?: AbortSignal):
         stream.on('data', chunk => {
             if (finished) return;
             size += chunk.byteLength;
-            if (size > ARCHIVE_ENTRY_BYTES_LIMIT) {
+            const exceedsCompressionRatio = compressedSize > 0
+                && size > ARCHIVE_STREAM_RATIO_CHECK_MIN_BYTES
+                && size / compressedSize > ARCHIVE_MAX_COMPRESSION_RATIO;
+            if (size > ARCHIVE_TEXT_ENTRY_BYTES_LIMIT || exceedsCompressionRatio) {
                 fail(new Error('压缩项实际解压内容过大，已停止解析'));
                 return;
             }
@@ -271,22 +335,35 @@ export function readArchiveText(entry: JSZip.JSZipObject, signal?: AbortSignal):
     });
 }
 
-export function assertArchiveSafety(zip: JSZip, label: 'ePub' | 'DOCX' | 'PPTX' | 'XLSX'): void {
-    const entries = Object.values(zip.files);
+export function assertArchiveSafety(
+    zip: JSZip,
+    label: 'ePub' | 'DOCX' | 'PPTX' | 'XLSX',
+    compressedBytes?: number,
+): void {
+    const entries = Object.entries(zip.files);
     if (entries.length > ARCHIVE_ENTRY_LIMIT) {
         throw new Error(`${label} 文件包含过多压缩项，已停止解析`);
     }
     let totalBytes = 0;
-    entries.forEach((entry) => {
+    entries.forEach(([path, entry]) => {
         const size = Number((entry as typeof entry & {_data?: {uncompressedSize?: number}})._data?.uncompressedSize ?? 0);
         if (!Number.isSafeInteger(size) || size < 0) throw new Error(`${label} 文件中的内容项大小无效，已停止解析`);
-        if (size > ARCHIVE_ENTRY_BYTES_LIMIT) {
+        const entryLimit = isArchiveMediaEntry(path) ? ARCHIVE_MEDIA_ENTRY_BYTES_LIMIT : ARCHIVE_TEXT_ENTRY_BYTES_LIMIT;
+        if (size > entryLimit) {
             throw new Error(`${label} 文件中的单个内容项过大，已停止解析`);
         }
         totalBytes += size;
     });
     if (totalBytes > ARCHIVE_TOTAL_BYTES_LIMIT) {
         throw new Error(`${label} 文件解压后内容过大，已停止解析`);
+    }
+    if (
+        compressedBytes !== undefined
+        && compressedBytes > 0
+        && totalBytes > ARCHIVE_RATIO_CHECK_MIN_BYTES
+        && totalBytes / compressedBytes > ARCHIVE_MAX_COMPRESSION_RATIO
+    ) {
+        throw new Error(`${label} 文件压缩比异常过高，已停止解析`);
     }
 }
 

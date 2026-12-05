@@ -617,10 +617,34 @@ const hasAnyTranslation = computed(() => {
   return false;
 });
 const showPreTranslationHint = computed(() => props.mode === 'bilingual' && !readable.value && !hasAnyTranslation.value && !props.translating);
-const readingPlans = computed(() => new Map<number, PdfReadingPlan>(readable.value ? residentIndexes.value.flatMap(index => {
-  const page = pages.value[index];
-  return page ? [[page.pageNumber, buildPdfReadingPlan(props.document, page, props.mode === 'source' ? [] : props.translations)] as [number, PdfReadingPlan]] : [];
-}) : []));
+const readingPlanPageCache = new WeakMap<PdfDocumentPage, {document: ParsedDocument; mode: PdfReaderMode; signature: string; plan: PdfReadingPlan}>();
+const readingPlans = computed(() => {
+  const map = new Map<number, PdfReadingPlan>();
+  if (!readable.value) return map;
+  const doc = props.document;
+  const mode = props.mode;
+  const translations = mode === 'source' ? [] : props.translations;
+  for (const index of residentIndexes.value) {
+    const page = pages.value[index];
+    if (!page) continue;
+    let signature = '';
+    if (mode !== 'source') {
+      for (let i = 0; i < page.segmentIndexes.length; i += 1) {
+        const segIdx = page.segmentIndexes[i];
+        signature += `${segIdx}:${translations[segIdx] ?? ''}\x1f`;
+      }
+    }
+    const cached = readingPlanPageCache.get(page);
+    if (cached && cached.document === doc && cached.mode === mode && cached.signature === signature) {
+      map.set(page.pageNumber, cached.plan);
+      continue;
+    }
+    const plan = buildPdfReadingPlan(doc, page, translations);
+    readingPlanPageCache.set(page, {document: doc, mode, signature, plan});
+    map.set(page.pageNumber, plan);
+  }
+  return map;
+});
 const stackedBilingual = computed(() => !readable.value && props.mode === 'bilingual' && viewportWidth.value < 900);
 const medianPageWidth = computed(() => {
   const list = pages.value;
@@ -842,10 +866,7 @@ const outline = computed<OutlineItem[]>(() => {
     return {...entry, y: entry.y || matched?.y || 0, segmentIndex: matched?.segmentIndex ?? -1};
   });
 });
-const hasTranslatedSegment = computed(() => props.translations.some((value, index) => {
-  const source = props.document.segments[index]?.source;
-  return Boolean(source && hasDistinctTranslation(source, value));
-}));
+const hasTranslatedSegment = hasAnyTranslation;
 function syncFallbackOutlineTranslations(): void {
   if (closed || !mounted || outlineLanguage.value !== 'translated' || props.translating || !props.translateOutlineTitles || !hasTranslatedSegment.value) return;
   const key = props.outlineTranslationKey ?? '';
@@ -888,16 +909,48 @@ function syncFallbackOutlineTranslations(): void {
     }
   });
 }
-const outlineItems = computed(() => (outline.value.length ? outline.value : pages.value.map((page, pageIndex) => ({id: `pdf-page-${page.pageNumber}`, pageIndex, y: 0, level: 1, source: t('document.pdfReading.pageNumber', {page: page.pageNumber}), segmentIndex: -1}))).map(item => {
-  if (outlineLanguage.value !== 'translated') return {...item, title: item.source};
-  if (item.segmentIndex >= 0) {
-    const segmentSource = props.document.segments[item.segmentIndex]?.source ?? item.source;
-    const translated = resolvePdfOutlineTranslation(item.source, segmentSource, props.translations[item.segmentIndex]);
-    return {...item, title: translated ?? item.source};
+let outlineItemsCache: {
+  sourceList: readonly OutlineItem[];
+  language: 'source' | 'translated';
+  fallback: ReadonlyMap<string, string>;
+  signature: string;
+  items: Array<OutlineItem & {title: string}>;
+} | null = null;
+const outlineItems = computed(() => {
+  const baseList: readonly OutlineItem[] = outline.value.length
+    ? outline.value
+    : pages.value.map((page, pageIndex) => ({id: `pdf-page-${page.pageNumber}`, pageIndex, y: 0, level: 1, source: t('document.pdfReading.pageNumber', {page: page.pageNumber}), segmentIndex: -1}));
+  const language = outlineLanguage.value;
+  const fallback = fallbackOutlineTranslations.value;
+  let signature = '';
+  if (language === 'translated') {
+    for (let i = 0; i < baseList.length; i += 1) {
+      const segIdx = baseList[i].segmentIndex;
+      if (segIdx >= 0) signature += `${segIdx}:${props.translations[segIdx] ?? ''}\x1f`;
+    }
   }
-  const fallback = fallbackOutlineTranslations.value.get(item.source);
-  return {...item, title: hasDistinctTranslation(item.source, fallback) ? fallback! : item.source};
-}));
+  if (
+    outlineItemsCache
+    && outlineItemsCache.sourceList === baseList
+    && outlineItemsCache.language === language
+    && outlineItemsCache.fallback === fallback
+    && outlineItemsCache.signature === signature
+  ) {
+    return outlineItemsCache.items;
+  }
+  const items = baseList.map(item => {
+    if (language !== 'translated') return {...item, title: item.source};
+    if (item.segmentIndex >= 0) {
+      const segmentSource = props.document.segments[item.segmentIndex]?.source ?? item.source;
+      const translated = resolvePdfOutlineTranslation(item.source, segmentSource, props.translations[item.segmentIndex]);
+      return {...item, title: translated ?? item.source};
+    }
+    const fallbackTitle = fallback.get(item.source);
+    return {...item, title: hasDistinctTranslation(item.source, fallbackTitle) ? fallbackTitle! : item.source};
+  });
+  outlineItemsCache = {sourceList: baseList, language, fallback, signature, items};
+  return items;
+});
 const outlineByPosition = computed(() => outlineItems.value.map((item, order) => {
   const layout = layouts.value[item.pageIndex];
   return {id: item.id, order, position: layout ? layout.top + item.y * scale.value : Infinity};

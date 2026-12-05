@@ -323,12 +323,26 @@ describe('binary document translation formats', () => {
         expect(getDocumentMimeType('pdf')).toBe('application/pdf');
         expect(getDocumentMimeType('epub')).toBe('application/epub+zip');
         expect(getDocumentMimeType('docx')).toContain('wordprocessingml.document');
+        expect(getDocumentMimeType('doc')).toBe('application/msword');
+        expect(getDocumentMimeType('ppt')).toBe('application/vnd.ms-powerpoint');
+        expect(getDocumentMimeType('xls')).toBe('application/vnd.ms-excel');
         expect(getDocumentAcceptAttribute()).toContain('.pdf');
-        // PDF 单独放宽到 50 MB，其余格式（含无法识别的扩展名）沿用 10 MB。
-        expect(getDocumentMaxBytes('paper.PDF')).toBe(50 * 1024 * 1024);
-        expect([getDocumentMaxBytes('book.epub'), getDocumentMaxBytes('notes.md'), getDocumentMaxBytes('unknown.bin')]).toEqual([10 * 1024 * 1024, 10 * 1024 * 1024, 10 * 1024 * 1024]);
+        // 分级上限：PDF 300 MiB、PPT/PPTX 250 MiB、DOCX/DOC/XLSX/XLS/EPUB 150 MiB、其余纯文本与未知扩展名 50 MiB。
+        expect(getDocumentMaxBytes('paper.PDF')).toBe(300 * 1024 * 1024);
+        expect([getDocumentMaxBytes('deck.pptx'), getDocumentMaxBytes('deck.ppt')]).toEqual([250 * 1024 * 1024, 250 * 1024 * 1024]);
+        expect([
+            getDocumentMaxBytes('book.epub'),
+            getDocumentMaxBytes('draft.docx'),
+            getDocumentMaxBytes('legacy.doc'),
+            getDocumentMaxBytes('sheet.xlsx'),
+            getDocumentMaxBytes('legacy.xls'),
+        ]).toEqual([150 * 1024 * 1024, 150 * 1024 * 1024, 150 * 1024 * 1024, 150 * 1024 * 1024, 150 * 1024 * 1024]);
+        expect([getDocumentMaxBytes('notes.md'), getDocumentMaxBytes('unknown.bin')]).toEqual([50 * 1024 * 1024, 50 * 1024 * 1024]);
         expect(getDocumentAcceptAttribute()).toContain('.epub');
         expect(getDocumentAcceptAttribute()).toContain('.docx');
+        expect(getDocumentAcceptAttribute()).toContain('.doc');
+        expect(getDocumentAcceptAttribute()).toContain('.ppt');
+        expect(getDocumentAcceptAttribute()).toContain('.xls');
     });
 
     it('按 PDF 页解析版面文本块、坐标和页码上下文', async () => {
@@ -819,8 +833,8 @@ describe('binary document translation formats', () => {
 
     it('拒绝解压后单项过大的 ePub/DOCX 压缩包', async () => {
         const zip = new JSZip();
-        // 保留真实的 24 MiB + 1 字节内容；字节输入与低压缩级别减少单 worker 覆盖率 CI 的夹具构造成本。
-        zip.file('oversized.txt', new Uint8Array(24 * 1024 * 1024 + 1).fill(0x78));
+        // 保留真实的 64 MiB + 1 字节文本项；字节输入与低压缩级别减少单 worker 覆盖率 CI 的夹具构造成本。
+        zip.file('oversized.txt', new Uint8Array(64 * 1024 * 1024 + 1).fill(0x78));
         const bytes = await zip.generateAsync({type: 'uint8array', compression: 'DEFLATE', compressionOptions: {level: 1}});
         expect(bytes.byteLength).toBeLessThan(getDocumentMaxBytes('oversized.epub'));
         expect(bytes.byteLength).toBeLessThan(getDocumentMaxBytes('oversized.docx'));

@@ -3,7 +3,7 @@
  */
 import {MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, requestUrl} from 'obsidian';
 import {translationLanguageOptions} from '../../src/core/language/catalog';
-import {DOCUMENT_MAX_BYTES, parseDocument, renderDocument} from '../../src/features/document-translation/core/document';
+import {parseDocument, renderDocument} from '../../src/features/document-translation/core/document';
 import {prepareMarkdownSegments} from './markdown';
 import {renderBilingualPdfNote} from './output';
 import {disposePdfWorker, extractPdfSegments} from './pdf';
@@ -18,6 +18,9 @@ interface FluentReadObsidianSettings {
 const LANGUAGE_OPTIONS: Record<string, string> = Object.fromEntries(
     translationLanguageOptions.map(({value, label}) => [value, label]),
 );
+
+/** Obsidian 实验性桌面插件独立维持 10 MiB 单文件上限，避免主文档翻译扩容影响库内同步笔记体验。 */
+export const OBSIDIAN_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 
 const DEFAULT_SETTINGS: FluentReadObsidianSettings = {sourceLanguage: 'auto', targetLanguage: 'zh-Hans'};
 
@@ -154,7 +157,7 @@ export default class FluentReadObsidianPlugin extends Plugin {
             new Notice('FluentRead is already translating this file.');
             return;
         }
-        if (file.stat.size > DOCUMENT_MAX_BYTES) {
+        if (file.stat.size > OBSIDIAN_DOCUMENT_MAX_BYTES) {
             new Notice('This file exceeds FluentRead’s 10 MB document limit.');
             return;
         }
@@ -173,7 +176,7 @@ export default class FluentReadObsidianPlugin extends Plugin {
             const source = isPdf ? '' : beganInView
                 ? activeView.getViewData() : await this.app.vault.read(file);
             if (!isCurrent()) return;
-            if (!isPdf && (source.length > DOCUMENT_MAX_BYTES || new TextEncoder().encode(source).byteLength > DOCUMENT_MAX_BYTES)) {
+            if (!isPdf && (source.length > OBSIDIAN_DOCUMENT_MAX_BYTES || new TextEncoder().encode(source).byteLength > OBSIDIAN_DOCUMENT_MAX_BYTES)) {
                 throw new Error('This note exceeds FluentRead’s 10 MB document limit.');
             }
             const document = isPdf ? null : parseDocument(fileName, source);
@@ -181,7 +184,7 @@ export default class FluentReadObsidianPlugin extends Plugin {
             if (isPdf) {
                 const bytes = await this.app.vault.readBinary(file);
                 if (!isCurrent()) return;
-                if (bytes.byteLength > DOCUMENT_MAX_BYTES) throw new Error('This PDF exceeds FluentRead’s 10 MB document limit.');
+                if (bytes.byteLength > OBSIDIAN_DOCUMENT_MAX_BYTES) throw new Error('This PDF exceeds FluentRead’s 10 MB document limit.');
                 segments = await extractPdfSegments(bytes, controller.signal);
             } else segments = document!.segments;
             if (!isCurrent()) return;

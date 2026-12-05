@@ -48,7 +48,7 @@ See the [user guide](https://read.thinkstu.com/en/guide/) for instructions and s
 
 ## Installation
 
-[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](./docs/maintainers/releases.md#本地打包) · [Userscript](https://greasyfork.org/en/scripts/482986) · [Integrations (Obsidian / Zotero / Thunderbird)](./integrations/)
+[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](./docs/maintainers/releases.md#本地打包) · [Userscript](./docs/en/guide/userscript.md) · [Integrations (Obsidian / Zotero / Thunderbird)](./integrations/)
 
 1. Install the extension and refresh the webpage.
 2. Open FluentRead, pick your interface language (8 languages including Simplified & Traditional Chinese), and optionally apply a scenario preset (Academic, Developer, Language Learning, Media & Manga, or Cross-border Work).

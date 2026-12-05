@@ -47,10 +47,10 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {userscriptMessages} from './userscript';
 import {safariPermissionsMessages} from './safariPermissions';
 import countForms from './count-forms.json';
 import zhTWLegacyBase from './zh-tw-legacy/zh-TW.json';
-
 const onboardingTraditionalChineseMessages = {
     'language.saveFailed': '無法切換介面語言，請重試。',
     'language.onboardingWelcomeEyebrow': '歡迎使用',
@@ -63,7 +63,6 @@ const onboardingTraditionalChineseMessages = {
     'common.loading': '載入中…',
     'common.retry': '重試',
 } as const;
-
 export const zhTWMessages = {
     "toolbar.click.label": "工具列圖示點擊行為",
     "toolbar.click.description": "一鍵翻譯時，右鍵圖示可開啟快捷面板。",
@@ -78,6 +77,7 @@ export const zhTWMessages = {
     ...interfaceSkinRandomMessages['zh-TW'],
     ...popupSponsorMessages['zh-TW'],
     ...freePublicProvidersMessages['zh-TW'],
+    ...userscriptMessages['zh-TW'],
     ...safariPermissionsMessages['zh-TW'],
     "settings.backup.includeContext": "包含單字上下文",
     "feedback.serviceHint": "檢查所選服務的連接或模型設定後再試。",

@@ -15,13 +15,14 @@
       </div>
     </footer>
   </form>
-  <el-dialog :key="revision" :model-value="deleteOpen && active" :onUpdate:modelValue="deleteActions.open" :title="t('settings.services.composite.deleteTitle')" width="min(460px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog :key="revision" :model-value="deleteOpen && active" :onUpdate:modelValue="deleteActions.open" :title="t('settings.services.composite.deleteTitle')" width="min(460px, calc(100vw - 32px))" :append-to-body="!optionsUiRoot" destroy-on-close>
     <p>{{ t('settings.services.composite.deleteConfirm', {name: provider?.name || ''}) }}</p>
     <template #footer><el-button :onClick="deleteActions.cancel">{{ t('common.cancel') }}</el-button><el-button type="danger" :onClick="deleteActions.confirm">{{ t('common.confirm') }}</el-button></template>
   </el-dialog>
 </template>
 <script setup lang="ts">
-import {computed, reactive, ref, watch, withModifiers} from 'vue'
+import {computed, inject, reactive, ref, watch, withModifiers} from 'vue'
+const optionsUiRoot = inject<HTMLElement | null>('fluentread:options-ui-root', null)
 import type {Config} from '@/src/core/config/model'
 import {getCompositeTranslationProvider} from '@/src/core/config/compositeTranslation'
 import {useUiI18n, localizeServiceOptions} from '@/src/ui/i18n'

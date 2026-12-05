@@ -515,7 +515,7 @@
       <button type="button" class="delete-service-button" data-testid="custom-service-delete" @click="confirmDeleteProvider"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" /></svg>删除服务</button>
     </div>
   </section>
-  <el-dialog :key="serviceActionRevision" :model-value="serviceActionOpen" :onUpdate:modelValue="serviceActionButtons.open" :title="serviceActionTitle" width="min(460px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog :key="serviceActionRevision" :model-value="serviceActionOpen" :onUpdate:modelValue="serviceActionButtons.open" :title="serviceActionTitle" width="min(460px, calc(100vw - 32px))" :append-to-body="!optionsUiRoot" destroy-on-close>
     <p>{{ serviceActionMessage }}</p>
     <template #footer>
       <el-button :onClick="serviceActionButtons.cancel">{{ t(pendingServiceAction?.kind === 'sync' ? 'settings.services.prompts.syncCancel' : 'common.cancel') }}</el-button>
@@ -526,7 +526,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
+const optionsUiRoot = inject<HTMLElement | null>('fluentread:options-ui-root', null)
 import type { Config } from '@/src/core/config/model'
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation'
 import type { TranslationParams } from '@/src/core/i18n'
@@ -1648,14 +1649,14 @@ function performServiceAction(action: ServiceAction | null): void {
   if (action.kind === 'reset') {
     action.config.system_role[action.service] = defaultOption.system_role
     action.config.user_role[action.service] = defaultOption.user_role
-    ElMessage.success(translateLegacy('已恢复当前 AI 服务默认模板'))
+    ElMessage.success(optionsUiRoot ? {message: translateLegacy('已恢复当前 AI 服务默认模板'), appendTo: optionsUiRoot} : translateLegacy('已恢复当前 AI 服务默认模板'))
   } else if (action.kind === 'sync') {
     // 来源仍属于这次确认；目标允许删增，保留 main 按确认时刻重新计算全部可用 AI 服务的语义。
     const count = listPromptTemplateSyncTargets(action.config, action.service).length
     const next = applyPromptTemplateSync(action.config, action.service)
     action.config.system_role = next.system_role
     action.config.user_role = next.user_role
-    ElMessage.success(t('settings.services.prompts.syncDone', {count}))
+    ElMessage.success(optionsUiRoot ? {message: t('settings.services.prompts.syncDone', {count}), appendTo: optionsUiRoot} : t('settings.services.prompts.syncDone', {count}))
   } else emit('delete:custom-provider')
 }
 function resetCustomTemplate(): void {

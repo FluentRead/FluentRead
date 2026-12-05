@@ -8,7 +8,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {checkEcosystemMatrix} from './check-ecosystem-matrix.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-export const EXPECTED_TARGETS = ['chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian', 'userscript', 'userscript-standalone', 'safari'];
+export const EXPECTED_TARGETS = ['chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian', 'userscript', 'safari'];
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const BASENAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -96,9 +96,9 @@ export async function finalizeRelease({root = ROOT, directory = path.join(root, 
         '- Chrome / Edge: ZIP archives for unpacked installation or preparing an existing store submission.',
         '- Firefox: unsigned ZIP plus matching source ZIP; ordinary Firefox installations require Mozilla signing.',
         '- Thunderbird / Zotero: unsigned XPI integration packages; Obsidian: extract its ZIP into the plugin directory.',
-        '- Userscript: install the standard or standalone .user.js file in a userscript manager; supporting resources are included where required.',
+        '- Userscript: install the self-contained .user.js file in a userscript manager (zero external @require dependencies).',
         '- Safari: unsigned web-extension source ZIP, requiring Apple packaging/signing before normal installation; this is not a signed Safari app.',
-        '- Browser stores, Greasy Fork and Apple App Store are not updated by this Release.', '',
+        '- Browser stores and Apple App Store are not updated by this Release.', '',
         `Component versions: userscript ${versions.componentVersions.userscript}; Zotero ${versions.componentVersions.zotero}; Obsidian ${versions.componentVersions.obsidian}.`,
         'Component versions are independent and are preserved in each package.', '',
         'Verify downloads with SHA256SUMS.txt. release-manifest.json records the target, internal version, source commit and checksum of every asset.', '',

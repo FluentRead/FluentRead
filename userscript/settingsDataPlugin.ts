@@ -62,7 +62,6 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
         targets.set(normalizePath(resolve(root, 'src/core/config/featureServices.ts')), {names: ['featureServiceDefinitions']});
         targets.set(normalizePath(resolve(root, 'src/core/glossary/builtins.ts')), {names: ['BUILTIN_GLOSSARIES']});
         targets.set(normalizePath(resolve(root, 'src/core/config/videoSubtitleAppearance.ts')), {names: ['VIDEO_SUBTITLE_SKINS']});
-        targets.set(normalizePath(resolve(root, 'src/features/settings/model/chromeTranslationPreparation.ts')), {names: ['TEST_SAMPLES']});
         targets.set(normalizePath(resolve(root, 'src/core/i18n/messages/privacyProtection.ts')), {
             names: ['privacyProtectionChineseMessages', 'privacyProtectionEnglishMessages', 'privacyProtectionMessages'],
             sharedLocale: {table: 'privacyProtectionMessages', key: 'zh-CN', reference: 'privacyProtectionChineseMessages'},
@@ -71,7 +70,6 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
             names: ['aiRequestTimeoutChineseMessages', 'aiRequestTimeoutMessages'],
             sharedLocale: {table: 'aiRequestTimeoutMessages', key: 'zh-CN', reference: 'aiRequestTimeoutChineseMessages'},
         });
-        targets.set(normalizePath(resolve(root, 'src/core/config/driveSync.ts')), {names: ['VISIBLE_FIELDS']});
         targets.set(normalizePath(resolve(root, 'src/features/settings/model/navigation.ts')), {names: ['settingsPagePanels', 'settingsSearchTargets', 'STATIC_NAVIGATION_GROUPS']});
         targets.set(normalizePath(resolve(root, 'src/core/config/translationLoadingStyle.ts')), {names: ['translationLoadingStyleOptions']});
         targets.set(normalizePath(resolve(root, 'src/core/config/freeTranslation.ts')), {names: ['FREE_TRANSLATION_PROVIDERS']});
@@ -86,7 +84,6 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
         targets.set(normalizePath(resolve(root, 'src/core/harness/promptDefaults.ts')), {names: ['GRAMMAR_CARD_FORMAT']});
         targets.set(normalizePath(resolve(root, 'src/services/diagnostics/index.ts')), {names: ['diagnosticUiKeys']});
         targets.set(normalizePath(resolve(root, 'src/core/language/codes.ts')), {names: ['LANGUAGE_ALIASES', 'DEFAULT_SCRIPTS']});
-        targets.set(normalizePath(resolve(root, 'src/features/image-translation/ocrLanguages.ts')), {names: ['IMAGE_OCR_LANGUAGE_PACKS']});
         targets.set(normalizePath(resolve(root, 'src/core/config/selectionPreview.ts')), {names: ['learningPreviewAnswers']});
         targets.set(normalizePath(resolve(root, 'src/ui/translationLoadingIndicator.ts')), {names: ['HOST_IMPORTANT_STYLES']});
         targets.set(normalizePath(resolve(root, 'src/core/config/localTts.ts')), {names: ['LOCAL_TTS_MODE_OPTIONS', 'LOCAL_TTS_VOICE_OPTIONS']});
@@ -99,7 +96,7 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
         'HARNESS_TRANSLATED_PROMPTS', 'localizedTargetLanguageLabels', 'BUILTIN_GLOSSARIES',
         'multilingualTargetLanguageLabels', 'englishTargetLanguageLabels',
         'currentModelIds', 'cloudCredentialLabels', 'featureServiceDefinitions',
-        'VIDEO_SUBTITLE_SKINS', 'TEST_SAMPLES', 'settingsPagePanels', 'settingsSearchTargets', 'STATIC_NAVIGATION_GROUPS',
+        'VIDEO_SUBTITLE_SKINS', 'settingsPagePanels', 'settingsSearchTargets', 'STATIC_NAVIGATION_GROUPS',
         'translationLoadingStyleOptions', 'FREE_TRANSLATION_PROVIDERS', 'translationLanguageOptions',
         'PARTS', 'SENTENCE_HIGHLIGHT_STYLES', 'SELECTION_TTS_VOICE_OPTIONS',
         'LOCAL_TTS_MODE_OPTIONS', 'LOCAL_TTS_VOICE_OPTIONS',

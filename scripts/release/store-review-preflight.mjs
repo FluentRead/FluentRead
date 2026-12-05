@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * @file scripts/release/store-review-preflight.mjs
- * 自动化多商店审核预检（Chrome / Edge / Firefox AMO / Safari / Greasy Fork）：
- * 校验最终构建清单、CSP、身份标识、本地化 metadata、权限与 PRIVACY.md 披露映射、AMO 告警边界、
- * Safari PrivacyInfo.xcprivacy（及可选 Xcode 工程）与 Greasy Fork 体积/头信息/许可规则。
+ * 自动化多商店审核预检（Chrome / Edge / Firefox AMO / Safari）：
+ * 校验最终构建清单、CSP、身份标识、本地化 metadata、权限与 PRIVACY.md 披露映射、AMO 告警边界
+ * 与 Safari PrivacyInfo.xcprivacy（及可选 Xcode 工程）。
  * 产出确定性 <target>-preflight.json 与 <target>-review-notes.md；不执行真实签名或商店上传。
  */
 import {createHash} from 'node:crypto';
@@ -17,10 +17,9 @@ import {
     verifySafariBuild,
     verifySafariXcodeProject,
 } from '../safari/xcode-project.mjs';
-import {resolveExpectedVendorNotices} from '../verify-userscript-greasyfork-build.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-export const SUPPORTED_STORE_TARGETS = ['chrome', 'edge', 'firefox-amo', 'safari', 'greasyfork'];
+export const SUPPORTED_STORE_TARGETS = ['chrome', 'edge', 'firefox-amo', 'safari'];
 const EXPECTED_CSP = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';";
 
 function assert(condition, message) {
@@ -217,13 +216,6 @@ function buildReviewNotesMarkdown(target, result, disclosures) {
         lines.push('2. Open any public HTTPS article (e.g., an English Wikipedia page), click the FluentRead toolbar/page-menu entry, and grant webpage access when Safari prompts.');
         lines.push('3. Click **Translate**; if using the built-in free translation pool on Safari, allow the single prompted translation provider host and verify bilingual translation and **Restore original** toggle cleanly.');
         lines.push('4. Optional: select a short sentence to verify selection translation, or open **Settings** to configure a custom provider or WebDAV cloud backup.');
-        lines.push('');
-    }
-    if (target === 'greasyfork') {
-        lines.push('## Greasy Fork Compliance Summary', '');
-        lines.push(`- Source size: \`${result.bytes}\` bytes (limit: \`2000000\` bytes)`);
-        lines.push(`- Pinned immutable CDN commit: \`${result.pinnedCommit ?? 'n/a'}\``);
-        lines.push('- License: `GPL-3.0-only`, non-minified readable source with externalized vendor & data resources.');
         lines.push('');
     }
     if (result.errors.length) {
@@ -462,70 +454,6 @@ async function preflightSafari(root, buildDir, matrix, disclosures, safariProjec
     };
 }
 
-async function preflightGreasyFork(root, buildDir, vendorDir, matrix, disclosures) {
-    const errors = [];
-    verifyPrivacyDocsExist(root, disclosures, errors);
-    const pkg = await readJson(path.join(root, 'package.json'));
-    const scriptPath = path.join(buildDir, 'fluent-read.user.js');
-    const dataPath = path.join(buildDir, 'fluentread-data.v1.js');
-    const vendorPath = path.join(vendorDir, 'fluentread-vendor.v1.js');
-
-    const source = await readFile(scriptPath, 'utf8');
-    const bytes = Buffer.byteLength(source);
-    const maxBytes = matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes;
-    if (!source.startsWith('// ==UserScript==\n')) errors.push('Greasy Fork script must start with // ==UserScript==');
-    if (bytes > maxBytes) errors.push(`Greasy Fork source exceeds ${maxBytes} bytes (${bytes} bytes)`);
-    const versionMatch = /^\/\/ @version\s+(\S+)$/mu.exec(source);
-    if (versionMatch?.[1] !== pkg.userscriptVersion) {
-        errors.push(`Greasy Fork @version mismatch: expected=${pkg.userscriptVersion}, actual=${versionMatch?.[1]}`);
-    }
-    const namespaceMatch = /^\/\/ @namespace\s+(\S+)$/mu.exec(source);
-    if (namespaceMatch?.[1] !== matrix.targets['userscript-greasyfork'].identity) {
-        errors.push(`Greasy Fork @namespace mismatch: expected=${matrix.targets['userscript-greasyfork'].identity}, actual=${namespaceMatch?.[1]}`);
-    }
-    if (!/^\/\/ @license\s+GPL-3\.0-only$/mu.test(source)) {
-        errors.push('Greasy Fork metadata must declare @license GPL-3.0-only');
-    }
-    if (/^\/\/ @require\s+http:\/\//gmu.test(source)) {
-        errors.push('Greasy Fork @require must not contain local http:// URLs');
-    }
-    const requirePattern = /^\/\/ @require\s+https:\/\/cdn\.jsdelivr\.net\/gh\/FluentRead\/FluentRead@([a-f0-9]{40})\/userscript\/resources\/(fluentread-(?:vendor|data)\.v1\.js)$/gmu;
-    const matches = [...source.matchAll(requirePattern)];
-    if (matches.length !== 2 || matches[0][1] !== matches[1][1]) {
-        errors.push('Greasy Fork source must pin both vendor and data resources to the same 40-char commit SHA');
-    }
-    if (source.includes('Symbol.for("Dexie")')) {
-        errors.push('Greasy Fork source must not register host Dexie singleton');
-    }
-    if (!existsSync(dataPath)) {
-        errors.push(`Missing Greasy Fork data resource: ${dataPath}`);
-    }
-    if (existsSync(vendorPath)) {
-        const vendor = await readFile(vendorPath, 'utf8');
-        for (const expected of resolveExpectedVendorNotices(root)) {
-            if (!vendor.includes(expected.notice)) {
-                errors.push(`Greasy Fork vendor notice missing or drifted: expected "${expected.notice}"`);
-            }
-        }
-    } else {
-        errors.push(`Missing Greasy Fork vendor resource: ${vendorPath}`);
-    }
-
-    return {
-        target: 'greasyfork',
-        version: pkg.userscriptVersion,
-        passed: errors.length === 0,
-        signed: false,
-        storeSubmissionPerformed: false,
-        identity: matrix.targets['userscript-greasyfork'].identity,
-        bytes,
-        maxSourceBytes: maxBytes,
-        pinnedCommit: matches[0]?.[1] ?? null,
-        permissions: [],
-        errors,
-    };
-}
-
 export async function runStoreReviewPreflight({
     root = ROOT,
     targets,
@@ -563,14 +491,6 @@ export async function runStoreReviewPreflight({
             result = await preflightFirefoxAmo(root, path.resolve(root, dirs.firefox ?? '.output/firefox-mv2'), matrix, disclosures, amoLintReport, pkg.version);
         } else if (target === 'safari') {
             result = await preflightSafari(root, path.resolve(root, dirs.safari ?? '.output/safari-mv2'), matrix, disclosures, safariProject, pkg.version);
-        } else if (target === 'greasyfork') {
-            result = await preflightGreasyFork(
-                root,
-                path.resolve(root, dirs.greasyfork ?? '.output/userscript-greasyfork'),
-                path.resolve(root, dirs.greasyforkVendor ?? '.output/userscript-vendor'),
-                matrix,
-                disclosures,
-            );
         }
         const jsonPath = path.join(resolvedOutDir, `${target}-preflight.json`);
         const notesPath = path.join(resolvedOutDir, `${target}-review-notes.md`);
@@ -604,19 +524,17 @@ export function parseStorePreflightArgs(argv) {
         else if (arg === '--edge-dir') opts.dirs.edge = value;
         else if (arg === '--firefox-dir') opts.dirs.firefox = value;
         else if (arg === '--safari-dir') opts.dirs.safari = value;
-        else if (arg === '--greasyfork-dir') opts.dirs.greasyfork = value;
-        else if (arg === '--greasyfork-vendor-dir') opts.dirs.greasyforkVendor = value;
         else throw new Error(`Unknown option: ${arg}`);
         i += 1;
     }
-    assert(opts.targets.length > 0, 'Specify at least one --target <chrome|edge|firefox-amo|safari|greasyfork|all>');
+    assert(opts.targets.length > 0, 'Specify at least one --target <chrome|edge|firefox-amo|safari|all>');
     return opts;
 }
 
 async function main() {
     const opts = parseStorePreflightArgs(process.argv.slice(2));
     if (opts.help) {
-        console.log('Usage: node scripts/release/store-review-preflight.mjs --target <chrome|edge|firefox-amo|safari|greasyfork|all> [--out-dir reports/release/preflight] [--amo-lint-report FILE] [--safari-project DIR]');
+        console.log('Usage: node scripts/release/store-review-preflight.mjs --target <chrome|edge|firefox-amo|safari|all> [--out-dir reports/release/preflight] [--amo-lint-report FILE] [--safari-project DIR]');
         return;
     }
     const summary = await runStoreReviewPreflight(opts);

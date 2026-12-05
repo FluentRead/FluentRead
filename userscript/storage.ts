@@ -6,6 +6,7 @@ const listeners = new Map<string, Set<StorageListener>>();
 const memoryFallback = new Map<string, unknown>();
 const observedValues = new Map<string, unknown>();
 const readOwners = new Map<string, object>();
+const gmChangeListeners = new Map<string, () => void>();
 let refreshListenersInstalled = false;
 type ConfigPreparationResult = {success: true} | {success: false; error: unknown};
 let settleConfigPreparation: ((result: ConfigPreparationResult) => void) | undefined;
@@ -114,9 +115,9 @@ function comparable(value: unknown): string {
     }
 }
 
-/** 旧式 GM API 没有可靠的变更监听，因此页面重新获得焦点或可见时主动对比已订阅键。 */
+/** 仅对未建立 GM_addValueChangeListener 的已订阅键执行焦点/可见性回退轮询。 */
 async function refreshWatchedValues(): Promise<void> {
-    await Promise.all([...listeners.keys()].map(async (key) => {
+    await Promise.all([...listeners.keys()].filter((key) => !gmChangeListeners.has(key)).map(async (key) => {
         const bucket = listeners.get(key);
         const owner = {};
         readOwners.set(key, owner);
@@ -143,6 +144,59 @@ function installRefreshListeners(): void {
     document.addEventListener('visibilitychange', refreshOnVisible);
 }
 
+function removeRefreshListenersIfUnused(): void {
+    if (!refreshListenersInstalled || [...listeners.keys()].some((key) => !gmChangeListeners.has(key))) return;
+    window.removeEventListener('focus', refreshOnFocus);
+    document.removeEventListener('visibilitychange', refreshOnVisible);
+    refreshListenersInstalled = false;
+}
+
+function installGmValueChangeListener(key: string, bucket: Set<StorageListener>): void {
+    if (gmChangeListeners.has(key)) return;
+    const addListener = getUserscriptFunction('GM_addValueChangeListener', 'addValueChangeListener');
+    if (typeof addListener !== 'function') return;
+    const removeListener = getUserscriptFunction('GM_removeValueChangeListener', 'removeValueChangeListener');
+    let active = true;
+    let listenerId: unknown;
+    let hasListenerId = false;
+    const detach = () => {
+        active = false;
+        if (hasListenerId && typeof removeListener === 'function') {
+            try {
+                void Promise.resolve(removeListener(listenerId)).catch(() => undefined);
+            } catch {
+                // 管理器释放旧监听失败不应阻断其他订阅清理。
+            }
+        }
+    };
+    try {
+        const registration = addListener(key, (_changedKey: string, _oldValue: unknown, rawNewValue: unknown, remote: boolean) => {
+            if (!active || remote === false || listeners.get(key) !== bucket) return;
+            const nextValue = rawNewValue === undefined ? null : decodeStoredValue(rawNewValue);
+            const previousValue = observedValues.get(key);
+            readOwners.set(key, {});
+            if (comparable(previousValue) === comparable(nextValue)) return;
+            observedValues.set(key, nextValue);
+            notifyListeners(key, nextValue, previousValue);
+        });
+        gmChangeListeners.set(key, detach);
+        if (registration && typeof (registration as PromiseLike<unknown>).then === 'function') {
+            void Promise.resolve(registration).then((resolvedId) => {
+                listenerId = resolvedId;
+                hasListenerId = resolvedId !== undefined;
+                if (!active && hasListenerId && typeof removeListener === 'function') {
+                    void Promise.resolve(removeListener(listenerId)).catch(() => undefined);
+                }
+            }).catch(() => undefined);
+        } else {
+            listenerId = registration;
+            hasListenerId = registration !== undefined;
+        }
+    } catch {
+        // 部分脚本管理器声明了监听 API 但运行期不支持；仍可依靠焦点刷新同步。
+    }
+}
+
 export const storage = {
     writeOwner: true,
     getItem<T>(key: string): Promise<T | null> {
@@ -161,7 +215,8 @@ export const storage = {
         const bucket = listeners.get(key) || new Set<StorageListener>();
         bucket.add(callback as StorageListener);
         listeners.set(key, bucket);
-        installRefreshListeners();
+        installGmValueChangeListener(key, bucket);
+        if (!gmChangeListeners.has(key)) installRefreshListeners();
         if (!observedValues.has(key)) {
             const owner = {};
             readOwners.set(key, owner);
@@ -178,11 +233,10 @@ export const storage = {
             if (bucket.size === 0 && listeners.get(key) === bucket) {
                 listeners.delete(key);
                 readOwners.delete(key);
-                if (listeners.size === 0 && refreshListenersInstalled) {
-                    window.removeEventListener('focus', refreshOnFocus);
-                    document.removeEventListener('visibilitychange', refreshOnVisible);
-                    refreshListenersInstalled = false;
-                }
+                observedValues.delete(key);
+                gmChangeListeners.get(key)?.();
+                gmChangeListeners.delete(key);
+                removeRefreshListenersIfUnused();
             }
         };
     },

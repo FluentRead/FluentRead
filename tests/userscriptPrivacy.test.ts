@@ -41,9 +41,10 @@ describe('standalone userscript privacy boundaries', () => {
         const pageDocument = Object.assign(new EventTarget(), {readyState: 'complete', visibilityState: 'visible'});
         vi.stubGlobal('window', pageWindow);
         vi.stubGlobal('document', pageDocument);
-        vi.stubGlobal('__FLUENTREAD_FULL_OPTIONS__', false);
         vi.stubGlobal('__fluentReadUserscriptBootstrapped', undefined);
         vi.stubGlobal('__fluentReadUserscriptCssCompressed', undefined);
+        vi.stubGlobal('requestIdleCallback', (cb: () => void) => {cb(); return 1;});
+        vi.stubGlobal('cancelIdleCallback', vi.fn());
         vi.stubGlobal('GM', undefined);
         vi.stubGlobal('GM_registerMenuCommand', undefined);
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -63,8 +64,8 @@ describe('standalone userscript privacy boundaries', () => {
         const start = vi.fn((ctx: NonNullable<typeof context>) => {context = ctx; return startup;});
         const mockedPaths = [
             '@/src/platform/shadow-ui/pageBridge', '@/src/platform/http/runtime', '@/userscript/http',
-            '@/userscript/initialize', '@/userscript/storage', '@/userscript/count', '@/userscript/compression',
-            '@/userscript/settings', '@/userscript/platform', '@/entrypoints/content',
+            '@/userscript/initialize', '@/userscript/storage', '@/userscript/count',
+            '@/userscript/settings', '@/userscript/quickPanel', '@/userscript/platform', '@/entrypoints/content',
             '@/src/app/content/features', '@/src/services/config/store',
         ];
         vi.doMock('@/src/platform/shadow-ui/pageBridge', () => ({installShadowAndRouteBridge: () => disposeBridge}));
@@ -76,8 +77,13 @@ describe('standalone userscript privacy boundaries', () => {
             getStoredValue: vi.fn(), listStoredKeys: vi.fn(), setStoredValue: vi.fn(), storage: {watch: vi.fn()},
         }));
         vi.doMock('@/userscript/count', () => ({getUserscriptConfigCount: count}));
-        vi.doMock('@/userscript/compression', () => ({inflateGzipBase64: vi.fn()}));
-        vi.doMock('@/userscript/settings', () => ({openUserscriptSettings: opens, closeUserscriptSettings: closes}));
+        vi.doMock('@/userscript/settings', () => ({openUserscriptSettings: opens, closeUserscriptSettings: closes, isUserscriptSettingsOpen: () => false}));
+        vi.doMock('@/userscript/quickPanel', () => ({
+            openUserscriptQuickPanel: vi.fn().mockResolvedValue(undefined),
+            toggleUserscriptQuickPanel: vi.fn().mockResolvedValue(undefined),
+            closeUserscriptQuickPanel: vi.fn(),
+            subscribeUserscriptQuickPanelOpen: () => () => undefined,
+        }));
         vi.doMock('@/entrypoints/content', () => ({default: {main: start}}));
         vi.doMock('@/src/app/content/features', () => ({
             isFullPageTranslationActive: () => false, restoreOriginalContent: vi.fn(), autoTranslateEnglishPage: translate,
@@ -93,8 +99,6 @@ describe('standalone userscript privacy boundaries', () => {
         const exerciseEvents = () => {
             pageWindow.dispatchEvent(new Event('fluentread-userscript-open-settings'));
             pageWindow.dispatchEvent(new Event('fluentread-userscript-close-settings'));
-            pageWindow.dispatchEvent(new Event('focus'));
-            pageDocument.dispatchEvent(new Event('visibilitychange'));
         };
         try {
             const {default: adapter, UNHANDLED_RUNTIME_MESSAGE} = await import('@/userscript/browser');
@@ -110,7 +114,7 @@ describe('standalone userscript privacy boundaries', () => {
             // 先证明同一组公开入口确实活跃，避免“从未装上监听器”也让清理测试通过。
             exerciseEvents();
             expect(opens).toHaveBeenCalledOnce(); expect(closes).toHaveBeenCalledOnce();
-            expect(count).toHaveBeenCalledTimes(3);
+            expect(count).toHaveBeenCalledTimes(1);
             await expect(adapter.tabs.sendMessage(1, {type: 'userscriptTogglePageTranslation'})).resolves.toEqual({success: true});
             expect(translate).toHaveBeenCalledOnce();
 
@@ -126,14 +130,14 @@ describe('standalone userscript privacy boundaries', () => {
             expect(context?.isInvalid).toBe(true);
             expect(disposeBridge).toHaveBeenCalledOnce();
             expect(closes).toHaveBeenCalledTimes(2);
-            for (const type of ['fluentread-userscript-open-settings', 'fluentread-userscript-close-settings', 'focus', 'pagehide']) {
+            for (const type of ['fluentread-userscript-open-settings', 'fluentread-userscript-close-settings', 'pagehide']) {
                 const listener = windowListeners.mock.calls.find(([registered]) => registered === type)?.[1];
                 expect(listener).toBeTruthy();
                 expect(windowRemovals).toHaveBeenCalledWith(type, listener);
             }
-            const visibilityListener = documentListeners.mock.calls.find(([type]) => type === 'visibilitychange')?.[1];
-            expect(visibilityListener).toBeTruthy();
-            expect(documentRemovals).toHaveBeenCalledWith('visibilitychange', visibilityListener);
+            const routeListener = documentListeners.mock.calls.find(([type]) => type === 'fluentread-route-change')?.[1];
+            expect(routeListener).toBeTruthy();
+            expect(documentRemovals).toHaveBeenCalledWith('fluentread-route-change', routeListener);
             // 启动失败重置平台闭包；真正离页保留适配器供最后一次计数 flush。
             await expect(adapter.runtime.sendMessage({type: 'privacy-platform-probe'})).resolves.toEqual(
                 phase === 'bootstrap failure' ? undefined : {success: true},

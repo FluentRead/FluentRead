@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import {createUserscriptSettingsDataPlugin} from '@/userscript/settingsDataPlugin';
 import * as originalAppearance from '@/src/core/config/interfaceAppearance';
-import fs, {readFileSync, readdirSync, realpathSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {readFileSync, readdirSync, realpathSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {createHash, createHmac, createCipheriv} from 'node:crypto';
@@ -33,13 +33,13 @@ import {createUserscriptServiceBrandIconsCompressionPlugin} from '@/userscript/s
 import originalServiceBrandPaths from '@/src/ui/assets/serviceBrandPaths.json';
 import {getSupportImageUrl as getNormalSupportImageUrl, getContactImageUrl as getNormalContactImageUrl} from '@/src/app/options/aboutImages';
 import ordinaryContactAsset from '@/src/app/options/assets/wechat-contact.jpg';
-import {inflateWithPako as inflateBundledFrancData} from '@/userscript/pakoBundled';
-import {inflateBytesWithPako as inflateBundledTldtsData, decodeUtf8WithPako as decodeBundledTldtsLabels} from '@/userscript/pakoBundled';
+import {inflateWithPako as inflateBundledFrancData, inflateBytesWithPako as inflateBundledTldtsData, decodeUtf8WithPako as decodeBundledTldtsLabels} from '@/userscript/pakoRuntime';
 import {data as lockedFrancData} from 'franc-min/data.js';
 import {createUserscriptInlineCssCompressionPlugin} from '@/userscript/inlineCssPlugin';
 import {
     default as userscriptConfig,
     bundledLibraryNotices,
+    classifyUserscriptCssTier,
     executionGuardEnd,
     executionGuardStart,
     createUserscriptCatalogCompressionPlugin,
@@ -152,7 +152,7 @@ describe('userscript bundled CommonJS initialization', () => {
         const imports = Object.entries(cryptoImports);
         if (order === 'aes-first') imports.sort(([left], [right]) => left === 'aes' ? -1 : right === 'aes' ? 1 : 0);
         const source = imports.map(([name, file]) => `import ${name} from ${JSON.stringify(requirePackage.resolve(file))};`).join('\n')
-            + `\nimport * as pako from ${JSON.stringify(resolve(process.cwd(), 'userscript/pakoBundled.ts'))};`
+            + `\nimport * as pako from ${JSON.stringify(resolve(process.cwd(), 'userscript/pakoRuntime.ts'))};`
             + `\nimport Dexie from ${JSON.stringify(resolve(process.cwd(), 'userscript/dexie.ts'))};`
             + '\nglobalThis.commonjsOwnerResult={md5,sha256,hmac,aes,utf8,base64,ecb,pkcs7,pako,Dexie};';
         const code = await bundledCommonjsOwner(source);
@@ -386,14 +386,14 @@ describe('userscript build gzip portability', () => {
         try {
             const plugin = createUserscriptCatalogCompressionPlugin() as unknown as {
                 resolveId: (source: string, importer: string) => string | null;
-                load: (id: string) => string | null;
+                load: (id: string) => Promise<string> | null;
             };
             const importer = resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts');
             for (const name of ['established', 'websites', 'profiles']) {
                 const expected = JSON.parse(readFileSync(resolve(process.cwd(), `src/core/site-adaptation/catalog/${name}.json`), 'utf8'));
                 const id = plugin.resolveId(`./catalog/${name}.json`, importer);
                 expect(id).not.toBeNull();
-                const source = plugin.load(id!);
+                const source = await plugin.load(id!);
                 const encoded = encodedDataBytes(source!)[0];
                 expect(gunzipSync(encoded)).toEqual(Buffer.from(JSON.stringify(expected)));
                 expect(JSON.parse(inflateBundledFrancData(encoded))).toEqual(expected);
@@ -427,7 +427,7 @@ describe('userscript bundled library notices', () => {
                 body: readFileSync(manifest.name === 'franc-min'
                     ? resolve(root, 'public/third-party-notices/franc-min-MIT.txt') : resolve(packageRoot, file), 'utf8').trim()};
         });
-        const shared = originals.slice(0, 4), tinycolor = originals[4], pako = originals[5], franc = originals[6];
+        const shared = originals.slice(0, 4), tinycolor = originals[4], franc = originals[6];
         expect(shared.every(notice => notice.body === shared[0].body)).toBe(true);
         // 相同 MIT 授权正文不能掩盖不同的完整版权文本。
         expect(tinycolor.body).toContain('Permission is hereby granted');
@@ -437,13 +437,16 @@ describe('userscript bundled library notices', () => {
         const result = bundledLibraryNotices([
             `\0${ids[0]}`, resolve(root, 'src/app/content/runtime.ts'), ...ids, ids[0],
         ]);
-        expect(result).toBe([
-            `/*\n${tinycolor.heading}\n${tinycolor.body}\n*/`,
-            `/*\n${shared.map(notice => notice.heading).join('\n')}\n${shared[0].body}\n*/`,
-            `/*\n${franc.heading}\n${franc.body}\n*/`,
-            `/*\n${pako.heading}\n${pako.body}\n*/`,
-        ].join('\n'));
-        for (const notice of originals) expect(result.split(notice.heading)).toHaveLength(2);
+        const license = readFileSync(resolve(root, 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
+        const terms = license.slice(license.indexOf('Permission is hereby granted')).trim();
+        const normalize = (value: string) => value.replace(/\s+/gu, ' ').trim();
+        const restored = normalize(result.replaceAll('[Shared MIT terms below]', terms));
+        for (const notice of originals) {
+            expect(result.split(notice.heading)).toHaveLength(2);
+            expect(restored).toContain(normalize(notice.body));
+        }
+        expect(result).toContain(`/*\n${shared.map(notice => notice.heading).join('\n')}\n`);
+        expect(result.split(terms)).toHaveLength(2);
         expect(franc.body.split('\n').filter(line => line.startsWith('Copyright'))).toHaveLength(4);
         expect(bundledLibraryNotices([...ids].reverse())).toBe(result);
         expect(bundledLibraryNotices([`\0${ids[0]}`, resolve(root, 'src/app/content/runtime.ts')])).toBe('');
@@ -484,57 +487,44 @@ describe('userscript bundled library notices', () => {
         } finally {rmSync(fixture, {recursive: true, force: true});}
     });
 
-    // Real standalone Vite configuration compresses large catalogs in workers. Give
-    // those tests time to finish cleanup before another case changes the environment.
-    it('standalone shares only complete canonical MIT terms across real bundled dependencies and nested notices', async () => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
-        try {
-            vi.resetModules();
-            const {bundledLibraryNotices: standaloneNotices} = await import('@/userscript/vite.config');
-            const root = process.cwd();
-            const require = createRequire(resolve(root, 'package.json'));
-            const packages = [
-                realpathSync(resolve(root, 'node_modules/@ctrl/tinycolor')),
-                realpathSync(resolve(root, 'node_modules/pako')),
-                realpathSync(resolve(root, 'node_modules/.pnpm/lodash-es@4.17.21/node_modules/lodash-es')),
-                realpathSync(resolve(root, 'node_modules/.pnpm/node-fetch-native@1.6.7/node_modules/node-fetch-native')),
-                realpathSync(resolve(root, 'node_modules/franc-min')),
-            ].map(packageRoot => {
-                const manifest = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'));
-                const file = readdirSync(packageRoot).find(name => /^LICEN[CS]E(?:[.-].*)?$/iu.test(name))!;
-                return {moduleId: require.resolve(resolve(packageRoot, 'package.json')),
-                    heading: `${manifest.name} ${manifest.version} — ${manifest.license}`,
-                    body: readFileSync(manifest.name === 'franc-min'
-                        ? resolve(root, 'public/third-party-notices/franc-min-MIT.txt') : resolve(packageRoot, file), 'utf8').trim()};
-            });
-            const license = readFileSync(resolve(root, 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
-            const terms = license.slice(license.indexOf('Permission is hereby granted')).trim();
-            const result = standaloneNotices(packages.map(item => item.moduleId));
-            const marker = '[Shared MIT terms below]';
-            const normalize = (text: string) => text.replace(/\s+/gu, ' ').trim();
-            const restored = normalize(result.replaceAll(marker, terms).replaceAll('[Shared single-quoted MIT terms below]', terms.replace(/"/gu, "'")));
-            for (const notice of packages) {
-                expect(result.split(notice.heading)).toHaveLength(2);
-                expect(restored).toContain(normalize(notice.body));
-            }
-            // node-fetch-native 的四段完整 MIT 与 lodash 后附说明均来自真实依赖许可。
-            expect(result.split(marker)).toHaveLength(8);
-            expect(result.split(terms)).toHaveLength(2);
-            expect(result.lastIndexOf(terms)).toBeGreaterThan(result.lastIndexOf('Copyright'));
-            const completeNotices = packages.map(item => `/*\n${item.heading}\n${item.body}\n*/`).join('\n');
-            expect(Buffer.byteLength(completeNotices) - Buffer.byteLength(result)).toBeGreaterThan(5_000);
-            expect(standaloneNotices(packages.map(item => item.moduleId).reverse())).toBe(result);
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
-    }, 30_000);
+    it('shares only complete canonical MIT terms across real bundled dependencies and nested notices', () => {
+        const root = process.cwd();
+        const require = createRequire(resolve(root, 'package.json'));
+        const packages = [
+            realpathSync(resolve(root, 'node_modules/@ctrl/tinycolor')),
+            realpathSync(resolve(root, 'node_modules/pako')),
+            realpathSync(resolve(root, 'node_modules/.pnpm/lodash-es@4.17.21/node_modules/lodash-es')),
+            realpathSync(resolve(root, 'node_modules/.pnpm/node-fetch-native@1.6.7/node_modules/node-fetch-native')),
+            realpathSync(resolve(root, 'node_modules/franc-min')),
+        ].map(packageRoot => {
+            const manifest = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'));
+            const file = readdirSync(packageRoot).find(name => /^LICEN[CS]E(?:[.-].*)?$/iu.test(name))!;
+            return {moduleId: require.resolve(resolve(packageRoot, 'package.json')),
+                heading: `${manifest.name} ${manifest.version} — ${manifest.license}`,
+                body: readFileSync(manifest.name === 'franc-min'
+                    ? resolve(root, 'public/third-party-notices/franc-min-MIT.txt') : resolve(packageRoot, file), 'utf8').trim()};
+        });
+        const license = readFileSync(resolve(root, 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
+        const terms = license.slice(license.indexOf('Permission is hereby granted')).trim();
+        const result = bundledLibraryNotices(packages.map(item => item.moduleId));
+        const marker = '[Shared MIT terms below]';
+        const normalize = (text: string) => text.replace(/\s+/gu, ' ').trim();
+        const restored = normalize(result.replaceAll(marker, terms).replaceAll('[Shared single-quoted MIT terms below]', terms.replace(/"/gu, "'")));
+        for (const notice of packages) {
+            expect(result.split(notice.heading)).toHaveLength(2);
+            expect(restored).toContain(normalize(notice.body));
+        }
+        expect(result.split(marker)).toHaveLength(8);
+        expect(result.split(terms)).toHaveLength(2);
+        expect(result.lastIndexOf(terms)).toBeGreaterThan(result.lastIndexOf('Copyright'));
+        const completeNotices = packages.map(item => `/*\n${item.heading}\n${item.body}\n*/`).join('\n');
+        expect(Buffer.byteLength(completeNotices) - Buffer.byteLength(result)).toBeGreaterThan(5_000);
+        expect(bundledLibraryNotices(packages.map(item => item.moduleId).reverse())).toBe(result);
+    });
 
-    it('standalone shares icon and DeepLX terms only when the complete identical terms follow', async () => {
+    it('shares icon and DeepLX terms only when the complete identical terms follow', () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-icons-shared-mit-'));
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
         try {
-            vi.resetModules();
-            const {bundledLibraryNotices: standaloneNotices, wrapUserscriptEntry: standaloneWrap} = await import('@/userscript/vite.config');
             const iconLicense = readFileSync(resolve(process.cwd(), 'public/third-party-notices/lobe-icons-MIT.txt'), 'utf8').trim();
             const license = readFileSync(resolve(process.cwd(), 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
             const terms = license.slice(license.indexOf('Permission is hereby granted')).trim();
@@ -545,37 +535,33 @@ describe('userscript bundled library notices', () => {
                 writeFileSync(resolve(directory, 'LICENSE'), `Copyright (c) ${owner}\n\n${terms}`);
                 return resolve(directory, 'index.js');
             });
-            const notices = standaloneNotices(ids);
-            const wrapped = standaloneWrap('ENTRY_SENTINEL', 'BOOTSTRAP_SENTINEL', notices);
+            const notices = bundledLibraryNotices(ids);
+            const wrapped = wrapUserscriptEntry('ENTRY_SENTINEL', 'BOOTSTRAP_SENTINEL', notices);
             const normalize = (value: string) => value.replace(/\s+/gu, ' ').trim();
             expect(normalize(wrapped.replaceAll('[Shared MIT terms below]', terms))).toContain(normalize(iconLicense));
             expect(wrapped.split(terms)).toHaveLength(2);
             expect(wrapped).toContain('Copyright (c) First owner');
             expect(wrapped).toContain('Copyright (c) Second owner');
-            expect(standaloneWrap('entry', 'bootstrap')).toContain(iconLicense);
-            expect(standaloneWrap('entry', 'bootstrap', 'Shared MIT permission and warranty terms for the references above:')).toContain(iconLicense);
+            expect(wrapUserscriptEntry('entry', 'bootstrap')).toContain(iconLicense);
+            expect(wrapUserscriptEntry('entry', 'bootstrap', 'Shared MIT permission and warranty terms for the references above:')).toContain(iconLicense);
 
             const transport = readFileSync(resolve(process.cwd(), 'src/platform/http/deeplxRuntime.ts'), 'utf8');
             const inline = transport.slice(transport.indexOf('/*! @license'), transport.indexOf('\n\nimport'));
             const entry = `PRECEDING_CODE;${inline}FOLLOWING_CODE;`;
-            const withTransport = standaloneWrap(entry, 'BOOTSTRAP_SENTINEL', notices);
+            const withTransport = wrapUserscriptEntry(entry, 'BOOTSTRAP_SENTINEL', notices);
             expect(withTransport).toContain('PRECEDING_CODE;\nFOLLOWING_CODE;');
             expect(normalize(withTransport.replaceAll('[Shared MIT terms below]', terms))).toContain(normalize(inline));
             expect(withTransport.indexOf('@deeplx/core')).toBeLessThan(withTransport.indexOf(terms));
             expect(withTransport.split(terms)).toHaveLength(2);
-            expect(standaloneWrap(entry, 'bootstrap')).toContain(entry);
+            expect(wrapUserscriptEntry(entry, 'bootstrap')).toContain(entry);
             const alteredEntry = entry.replace('FITNESS FOR A PARTICULAR PURPOSE', 'FITNESS FOR A SPECIFIC PURPOSE');
-            expect(standaloneWrap(alteredEntry, 'bootstrap', notices)).toContain(alteredEntry);
-        } finally {vi.unstubAllEnvs();vi.resetModules();rmSync(fixture, {recursive: true, force: true});}
-    }, 30_000);
+            expect(wrapUserscriptEntry(alteredEntry, 'bootstrap', notices)).toContain(alteredEntry);
+        } finally {rmSync(fixture, {recursive: true, force: true});}
+    });
 
-    it('standalone shares identical single-quoted MIT terms without changing licenses or attribution', async () => {
+    it('shares identical single-quoted MIT terms without changing licenses or attribution', () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-single-quoted-mit-'));
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
         try {
-            vi.resetModules();
-            const {bundledLibraryNotices: standaloneNotices} = await import('@/userscript/vite.config');
             const license = readFileSync(resolve(process.cwd(), 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
             const canonical = license.slice(license.indexOf('Permission is hereby granted')).trim();
             const singleQuoted = canonical.replace(/"/gu, "'");
@@ -592,7 +578,7 @@ describe('userscript bundled library notices', () => {
                 writeFileSync(resolve(directory, 'LICENSE'), body);
                 return resolve(directory, 'index.js');
             });
-            const result = standaloneNotices(ids);
+            const result = bundledLibraryNotices(ids);
             const marker = '[Shared single-quoted MIT terms below]';
             const normalize = (value: string) => value.replace(/\s+/gu, ' ').trim();
             const restored = normalize(result.replaceAll(marker, singleQuoted));
@@ -601,17 +587,13 @@ describe('userscript bundled library notices', () => {
             expect(result.split(singleQuoted)).toHaveLength(2);
             expect(result).toContain(bodies[2]);
             expect(result).toContain(bodies[3]);
-            expect(standaloneNotices([ids[0]])).toContain(bodies[0]);
-        } finally {vi.unstubAllEnvs();vi.resetModules();rmSync(fixture, {recursive: true, force: true});}
-    }, 30_000);
+            expect(bundledLibraryNotices([ids[0]])).toContain(bodies[0]);
+        } finally {rmSync(fixture, {recursive: true, force: true});}
+    });
 
-    it('standalone preserves copyright, sources, surrounding clauses, different terms and non-MIT notices', async () => {
+    it('preserves copyright, sources, surrounding clauses, different terms and non-MIT notices', () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-shared-mit-notices-'));
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
         try {
-            vi.resetModules();
-            const {bundledLibraryNotices: standaloneNotices} = await import('@/userscript/vite.config');
             const license = readFileSync(resolve(process.cwd(), 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
             const terms = license.slice(license.indexOf('Permission is hereby granted')).trim();
             const firstPrefix = 'Copyright (c) First owner\nSource: https://example.com/first\n\n';
@@ -630,7 +612,7 @@ describe('userscript bundled library notices', () => {
                 writeFileSync(resolve(directory, 'LICENSE'), body);
                 return resolve(directory, 'index.js');
             });
-            const result = standaloneNotices([...ids, ids[0]]);
+            const result = bundledLibraryNotices([...ids, ids[0]]);
             expect(result).toContain(firstPrefix + '[Shared MIT terms below]' + firstSuffix);
             expect(result).toContain(secondPrefix + '[Shared MIT terms below]');
             expect(result).toContain(bodies[2]);
@@ -638,13 +620,13 @@ describe('userscript bundled library notices', () => {
             expect(result.split('mit-0 1.0.0 — MIT')).toHaveLength(2);
             expect(result.split('[Shared MIT terms below]')).toHaveLength(3);
             expect(result.split(terms)).toHaveLength(2);
-            expect(standaloneNotices([ids[0]])).toBe(`/*\nmit-0 1.0.0 — MIT\n${bodies[0]}\n*/`);
-            expect(standaloneNotices([ids[2], ids[3]])).not.toContain('Shared MIT');
-            expect(standaloneNotices([])).toBe('');
+            expect(bundledLibraryNotices([ids[0]])).toBe(`/*\nmit-0 1.0.0 — MIT\n${bodies[0]}\n*/`);
+            expect(bundledLibraryNotices([ids[2], ids[3]])).not.toContain('Shared MIT');
+            expect(bundledLibraryNotices([])).toBe('');
             writeFileSync(resolve(ids[0], '../LICENSE'), 'Copyright (c) Owner\n*/\nUntrusted code');
-            expect(() => standaloneNotices([ids[0]])).toThrow('Unsafe bundled library license comment: mit-0');
-        } finally {rmSync(fixture, {recursive: true, force: true});vi.unstubAllEnvs();vi.resetModules();}
-    }, 30_000);
+            expect(() => bundledLibraryNotices([ids[0]])).toThrow('Unsafe bundled library license comment: mit-0');
+        } finally {rmSync(fixture, {recursive: true, force: true});}
+    });
 });
 
 describe('standalone settings compression compatibility', () => {
@@ -756,51 +738,6 @@ describe('userscript inline CSS compression', () => {
     });
 });
 
-describe('authoritative site catalogs with an external pinned data asset', () => {
-    it.each(['unchanged', 'old-asset', 'reordered', 'removed-rule', 'missing-runtime-rule'] as const)
-    ('reconciles %s without mutating the external asset', async variant => {
-        const vm = await vi.importActual<typeof import('node:vm')>('node:vm');
-        const authoritative = JSON.parse(readFileSync(resolve(process.cwd(), 'src/core/site-adaptation/catalog/established.json'), 'utf8'));
-        const data = vm.runInNewContext(readFileSync(resolve(process.cwd(), 'userscript/resources/fluentread-data.v1.js'), 'utf8'), {}, {timeout: 5000});
-        data.siteCatalogs.established = structuredClone(authoritative);
-        // 固定资源刷新后仍明确构造旧版本和重排资源，避免依赖当前磁盘恰好陈旧。
-        if (variant === 'old-asset') data.siteCatalogs.established.shift();
-        if (variant === 'reordered' || variant === 'missing-runtime-rule') data.siteCatalogs.established.reverse();
-        if (variant === 'removed-rule') data.siteCatalogs.established.push({id: 'removed-pinned-rule', match: {hosts: ['removed.invalid']}});
-        vi.doMock('node:vm', () => ({...vm, runInNewContext: () => data}));
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
-        try {
-            vi.resetModules();
-            const {createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const {transformWithEsbuild} = await import('vite-userscript');
-            const plugin = createPlugin();
-            const resolveId = typeof plugin.resolveId === 'function' ? plugin.resolveId : plugin.resolveId!.handler;
-            const load = typeof plugin.load === 'function' ? plugin.load : plugin.load!.handler;
-            const id = await Reflect.apply(resolveId, {}, ['./catalog/established.json', resolve(process.cwd(), 'src/core/site-adaptation/pack.ts')]);
-            const source = await Reflect.apply(load, {}, [id]);
-            const compiled = await transformWithEsbuild(source, 'pinned-catalog.js', {format: 'cjs', target: 'es2018'});
-            if (variant === 'missing-runtime-rule') data.siteCatalogs.established = data.siteCatalogs.established.filter((rule: {id: string}) => rule.id !== 'openrouter');
-            const before = JSON.stringify(data), original = data.siteCatalogs.established;
-            const realm = {module: {exports: {} as any}, __FLUENTREAD_USERSCRIPT_DATA__: data};
-            if (variant === 'missing-runtime-rule') {
-                expect(() => vm.runInNewContext(compiled.code, realm, {timeout: 5000})).toThrow('Missing pinned userscript site rule: openrouter');
-            } else {
-                vm.runInNewContext(compiled.code, realm, {timeout: 5000});
-                const result = realm.module.exports.default;
-                expect(result).toEqual(authoritative);
-                if (variant === 'unchanged') expect(result).toBe(original);
-                for (const rule of original) {
-                    const expected = authoritative.find((current: {id: string}) => current.id === rule.id);
-                    if (expected && JSON.stringify(rule) === JSON.stringify(expected)) expect(result.find((current: {id: string}) => current.id === rule.id)).toBe(rule);
-                }
-            }
-            expect(JSON.stringify(data)).toBe(before);
-        } finally {vi.doUnmock('node:vm');vi.unstubAllEnvs();vi.resetModules();}
-    }, 30_000);
-});
-
 describe('userscript browser shim injection', () => {
     const registeredSupplementKeys = ['learning.panelLoadError', 'learning.reloadPage', ...Object.keys(aiRequestTimeoutMessages['en-US']),
         'sectionTranslation.picker.dragging', 'sectionTranslation.scope.selected', 'settings.services.deeplx.defaultRoute'];
@@ -854,34 +791,19 @@ describe('userscript browser shim injection', () => {
         expect(JSON.stringify(baseline)).toBe(before);
         expect(JSON.stringify(original)).toBe(originalBefore);
     });
-    it.each(['standard', 'standalone'] as const)('keeps %s runtime icon inline and pins only the standard manager icon', async mode => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', mode === 'standalone' ? '1' : '');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '');
-        try {
-            vi.resetModules();
-            const {default: config} = await import('@/userscript/vite.config');
-            const plugins = (config as {plugins: Array<{name: string; generateBundle?: {handler: Function}}>}).plugins;
-            const plugin = plugins.find(item => item.name === 'bundle-userscript-css')!;
-            const entry = {type: 'chunk', isEntry: true, code: 'var fixture = 1;', moduleIds: []};
-            await Reflect.apply(plugin.generateBundle!.handler, {}, [{}, {'entry.js': entry}]);
-            const iconBytes = readFileSync(resolve(process.cwd(), 'public/icon/64.png'));
-            const encodedIcon = JSON.parse(entry.code.match(/globalThis\.__FLUENTREAD_ICON_DATA__=("[^"]+");/u)![1]) as string;
-            const {restoreUserscriptIcon} = await import('@/userscript/iconData');
-            const runtimeIcon = restoreUserscriptIcon(encodedIcon);
-            expect(Buffer.from(runtimeIcon.split(',')[1], 'base64')).toEqual(iconBytes);
-            const metadataIcon = entry.code.match(/^\/\/ @icon\s+(.+)$/mu)![1];
-            if (mode === 'standalone') expect(metadataIcon).toBe(runtimeIcon);
-            else {
-                const pinned = metadataIcon.match(/^https:\/\/cdn\.jsdelivr\.net\/gh\/FluentRead\/FluentRead@([a-f0-9]{40})\/public\/icon\/64\.png$/u);
-                expect(pinned).not.toBeNull();
-                // 固定公开资源不属于 main 的祖先，干净 CI 不必包含其旧 Git 对象；
-                // 对照已发布 PNG 的精确 pin 和 SHA256，继续拒绝图标漂移或非固定地址。
-                expect(pinned![1]).toBe('b43682e165ae060b30e7e9d071dfdd5e48a5f295');
-                expect(createHash('sha256').update(iconBytes).digest('hex')).toBe('4226fc057f80b2308a6153b3316bc02b31b74f1a7f92504e9f45f30d245b5535');
-                expect(metadataIcon).not.toBe(runtimeIcon);
-            }
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
-    }, 30_000);
+    it('keeps unified standalone runtime and metadata icons inline without external CDN URLs', async () => {
+        const plugins = (userscriptConfig as {plugins: Array<{name: string; generateBundle?: {handler: Function}}>}).plugins;
+        const plugin = plugins.find(item => item.name === 'bundle-userscript-css')!;
+        const entry = {type: 'chunk', isEntry: true, code: 'var fixture = 1;', moduleIds: []};
+        await Reflect.apply(plugin.generateBundle!.handler, {}, [{}, {'entry.js': entry}]);
+        const iconBytes = readFileSync(resolve(process.cwd(), 'public/icon/64.png'));
+        const encodedIcon = JSON.parse(entry.code.match(/globalThis\.__FLUENTREAD_ICON_DATA__=("[^"]+");/u)![1]) as string;
+        const {restoreUserscriptIcon} = await import('@/userscript/iconData');
+        const runtimeIcon = restoreUserscriptIcon(encodedIcon);
+        expect(Buffer.from(runtimeIcon.split(',')[1], 'base64')).toEqual(iconBytes);
+        const metadataIcon = entry.code.match(/^\/\/ @icon\s+(.+)$/mu)![1];
+        expect(metadataIcon).toBe(runtimeIcon);
+    });
     it.each<readonly [string, Record<string, string>, Record<string, string>]>([
         ['zh-CN', extensionChinese, zhCNMessages],
         ...Object.entries(extensionBundles).map(([language, bundle]) => [language, bundle.messages, userscriptMessages(bundle.messages)] as const),
@@ -1114,110 +1036,27 @@ describe('userscript browser shim injection', () => {
             expect(committed).toBe(readFileSync(resolve(process.cwd(), path), 'utf8'));
         }
     });
-    it('keeps normal Chinese catalog compression synchronous and does not invoke standalone compression',()=>{
-        const compress=vi.fn(async()=>{throw Error('standalone compressor must not run');});
-        const plugin=createUserscriptCatalogCompressionPlugin(compress) as unknown as {resolveId:(source:string,importer:string)=>string;load:(id:string)=>string};
-        const id=plugin.resolveId('./messages/zh-CN',resolve(process.cwd(),'src/core/i18n/index.ts'));
-        expect(plugin.load(id)).toContain('export const zhCNMessages');expect(compress).not.toHaveBeenCalled();
-    });
-    it('embeds the Chinese fallback catalog, minus the extension document and full-options statistics keys, as lossless static data', () => {
+    it('embeds the Chinese fallback catalog, minus the extension document and statistics keys, as lossless static data', async () => {
         const plugin = createUserscriptCatalogCompressionPlugin() as unknown as {
             resolveId: (source: string, importer: string) => string | null;
-            load: (id: string) => string | null;
+            load: (id: string) => Promise<string>;
         };
         const id = plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts'));
         expect(id).toBeTruthy();
-        const moduleSource = plugin.load(id!);
-        const base64 = moduleSource?.match(/atob\("([A-Za-z0-9+/=]+)"\)/u)?.[1];
-        expect(base64).toBeTruthy();
-        const restored = JSON.parse(gunzipSync(Buffer.from(base64!, 'base64')).toString('utf8'));
-        // 标准脚本不挂载文档页与完整设置里的请求统计；其余文案逐项验证。
+        const moduleSource = await plugin.load(id!);
+        const encoded = JSON.parse(moduleSource.match(/decodeUserscriptData\(("[^"\n]+")\)/u)![1]) as string;
+        const {restoreDefaultMessageColumns} = await import('@/userscript/defaultMessageData');
+        const restored = restoreDefaultMessageColumns(JSON.parse(gunzipSync(decodeUserscriptData(encoded)).toString('utf8')));
         const readerOnly = Object.keys(zhCNMessages).filter(key => (key.startsWith('document.') || key.startsWith('translationStats.')));
         expect(readerOnly.length).toBeGreaterThan(0);
         const embedded = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !(key.startsWith('document.') || key.startsWith('translationStats.'))));
         expect(Object.keys(embedded)).toHaveLength(Object.keys(zhCNMessages).length - readerOnly.length);
         expect(restored).toEqual(embedded);
-        vi.stubGlobal('pako', {ungzip});
-        try {
-            expect(JSON.parse(inflateWithPako(new Uint8Array(Buffer.from(base64!, 'base64'))))).toEqual(embedded);
-        } finally {
-            vi.unstubAllGlobals();
-        }
-        expect(moduleSource).toContain(createHash('sha256').update(gunzipSync(Buffer.from(base64!, 'base64'))).digest('hex'));
+        expect(restoreDefaultMessageColumns(JSON.parse(inflateWithPako(decodeUserscriptData(encoded))))).toEqual(embedded);
+        expect(moduleSource).toContain(createHash('sha256').update(gunzipSync(decodeUserscriptData(encoded))).digest('hex'));
     });
 
-    it.each(['0', '1'])('emits immutable Greasy Fork data except in explicit resource preparation mode %s', async prepare => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_PREPARE_RESOURCES', prepare);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
-        try {
-            vi.resetModules();
-            const {default: config} = await import('@/userscript/vite.config');
-            const plugin = (config as {plugins: any[]}).plugins.find(item => item.name === 'bundle-userscript-css');
-            const emitFile = vi.fn();
-            const entry = {type: 'chunk', isEntry: true, code: 'var fixture = 1;', moduleIds: []};
-            await Reflect.apply(plugin.generateBundle.handler, {emitFile}, [{}, {'entry.js': entry}]);
-            const resource = emitFile.mock.calls[0][0];
-            expect(resource.fileName).toBe('fluentread-data.v1.js');
-            const pinned = readFileSync(resolve(process.cwd(), 'userscript/resources/fluentread-data.v1.js'), 'utf8');
-            if (prepare === '0') {
-                expect(resource.source).toBe(pinned);
-                await expect(Reflect.apply(plugin.generateBundle.handler, {emitFile}, [{}, {'entry.js': entry,
-                    'fixture.css': {type: 'asset', fileName: 'fixture.css', source: 'changed CSS'},
-                }])).rejects.toThrow('Greasy Fork CSS changed');
-            }
-            else {
-                expect(resource.source).not.toBe(pinned);
-                const current = runInNewContext(resource.source, {}, {timeout: 5000});
-                expect(current.english).toEqual(UI_LANGUAGE_BUNDLES['en-US']);
-                expect(current.zhCNMessages).toEqual(zhCNMessages);
-            }
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
-    }, 30_000);
-
-    it('updates every changed Chinese message when Greasy Fork uses its pinned old data', async () => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
-        let pinnedRead: {mockRestore(): void} | undefined;
-        try {
-            const resourcePath = resolve(process.cwd(), 'userscript/resources/fluentread-data.v1.js');
-            const data = runInNewContext(readFileSync(resourcePath, 'utf8'), {}, {timeout: 5000});
-            const current = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.')));
-            const changedKey = 'settings.floatingBall.hoverDelayHelp';
-            const addedKey = Object.keys(current).find(key => key !== changedKey && data.zhCNMessages[key] === current[key])!;
-            expect(addedKey).toBeTruthy();
-            data.zhCNMessages = {...data.zhCNMessages, [changedKey]: 'Pinned stale Chinese fixture'};
-            delete data.zhCNMessages[addedKey];
-            const before = JSON.stringify(data), staleSource = `globalThis.__FLUENTREAD_USERSCRIPT_DATA__=${before};`;
-            const nativeRead = fs.readFileSync;
-            // 固定旧文案与缺失键，不依赖当前已提交资源碰巧落后于源码。
-            pinnedRead = vi.spyOn(fs, 'readFileSync').mockImplementation(((file, options) =>
-                file === resourcePath ? staleSource : nativeRead(file, options)) as typeof readFileSync);
-            vi.resetModules();
-            const {createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const {transformWithEsbuild} = await import('vite-userscript');
-            const plugin = createPlugin();
-            const resolveId = typeof plugin.resolveId === 'function' ? plugin.resolveId : plugin.resolveId!.handler;
-            const load = typeof plugin.load === 'function' ? plugin.load : plugin.load!.handler;
-            const id = await Reflect.apply(resolveId, {}, ['./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts')]);
-            const source = await Reflect.apply(load, {}, [id]);
-            const compiled = await transformWithEsbuild(source, 'pinned-chinese.js', {format: 'cjs', target: 'es2018'});
-            const realm = {module: {exports: {} as {zhCNMessages: Record<string, string>}}, __FLUENTREAD_USERSCRIPT_DATA__: data,
-                Uint8Array, atob, require: () => ({inflateWithPako: (bytes: Uint8Array) => ungzip(bytes, {to: 'string'})})};
-            runInNewContext(compiled.code, realm, {timeout: 5000});
-            const result = realm.module.exports.zhCNMessages;
-            for (const [key, value] of Object.entries(current)) expect(result[key]).toBe(value);
-            expect(result['settings.floatingBall.hoverDelayHelp']).toBeTruthy();
-            expect(Object.keys(result).some(key => result[key] !== data.zhCNMessages[key])).toBe(true);
-            expect(data.zhCNMessages[changedKey]).toBe('Pinned stale Chinese fixture');
-            expect(data.zhCNMessages).not.toHaveProperty(addedKey);
-            expect(JSON.stringify(data)).toBe(before);
-        } finally {pinnedRead?.mockRestore();vi.unstubAllEnvs();vi.resetModules();}
-    }, 30_000);
-
-    it('embeds the English bundle without the extension document and full-options statistics keys and preserves every other field', () => {
+    it('embeds the English bundle without the extension document and statistics keys and preserves every other field', async () => {
         const defines = (userscriptConfig as {define: Record<string, string>}).define;
         const compressed = JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__) as Record<string, string>;
         expect(Object.keys(compressed)).toEqual(['en-US']);
@@ -1226,113 +1065,74 @@ describe('userscript browser shim injection', () => {
         expect(readerOnly.length).toBeGreaterThan(0);
         const messages = Object.fromEntries(Object.entries(original.messages).filter(([key]) => !readerOnly.includes(key)));
         const expected = {...original, messages};
-        const bytes = Buffer.from(compressed['en-US'], 'base64');
-        const restored = unpackUiLanguageBundle(JSON.parse(gunzipSync(bytes).toString('utf8')));
-        // 整包比较同时约束保留 messages、legacyText、legacyPatterns 及其余 bundle 字段。
+        const bytes = decodeUserscriptData(compressed['en-US']);
+        const defaultKeys = Object.keys(zhCNMessages).filter(key => !key.startsWith('document.') && !key.startsWith('translationStats.')).sort();
+        const restored = unpackUiLanguageBundle(JSON.parse(gunzipSync(bytes).toString('utf8')), defaultKeys);
         expect(restored).toEqual(expected);
         expect(Object.keys(restored.messages)).toHaveLength(Object.keys(original.messages).length - readerOnly.length);
-        // 读出实际 define 后再走现有脚本解码端口，不以另造的 fixture 压缩串代替构建配置。
-        vi.stubGlobal('pako', {ungzip});
-        try {
-            expect(unpackUiLanguageBundle(JSON.parse(inflateWithPako(bytes)))).toEqual(expected);
-        } finally {
-            vi.unstubAllGlobals();
-        }
-    });
-    it('applies the same page capability boundary to the embedded English catalog and preserves learning-center source copy', () => {
-        const defines = (userscriptConfig as {define: Record<string, string>}).define;
-        const compressed = JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__)['en-US'];
-        const restored = unpackUiLanguageBundle(JSON.parse(gunzipSync(Buffer.from(compressed, 'base64')).toString('utf8')));
-        const english = UI_LANGUAGE_BUNDLES['en-US'];
-        const messages = Object.fromEntries(Object.entries(english.messages).filter(([key]) => !(key.startsWith('document.') || key.startsWith('translationStats.'))));
-        expect(Object.keys(messages).length).toBeLessThan(Object.keys(english.messages).length);
-        expect(restored).toEqual({...english, messages});
+        expect(unpackUiLanguageBundle(JSON.parse(inflateWithPako(bytes)), defaultKeys)).toEqual(expected);
         expect(restored.legacyText['回到视频片段']).toBe(extensionBundles['en-US'].legacyText['回到视频片段']);
     });
 
-    it.each([[false, false], [true, false], [false, true], [true, true]])(
-        'preserves every actual UI update and Chinese loader mode, standalone=%s greasy=%s', async (standalone, greasy) => {
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone ? '1' : '0');
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy ? '1' : '0');
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
-            try {
-                vi.resetModules();
-                const {default: config, createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-                const defines = (config as {define: Record<string, string>}).define;
-                const value = JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_UPDATES__) as string;
-                const bytes = standalone ? decodeUserscriptData(value) : Buffer.from(value, 'base64');
-                const actual = unpackLanguageUpdates(JSON.parse(gunzipSync(bytes).toString('utf8')));
-                const pinned = greasy ? runInNewContext(readFileSync(resolve(process.cwd(), 'userscript/resources/fluentread-data.v1.js'), 'utf8'), {}, {timeout: 5000}) as {english: typeof UI_LANGUAGE_BUNDLES['en-US']} : undefined;
-                const expected = Object.fromEntries(Object.entries(UI_LANGUAGE_BUNDLES).flatMap(([language, baseline]) => {
-                    if (language === 'en-US' && !pinned) return [];
-                    const current = currentUserscriptLanguageBundle(language as Parameters<typeof currentUserscriptLanguageBundle>[0]);
-                    return [[language, createUserscriptLanguageUpdate(current, language === 'en-US' ? pinned!.english : baseline)]];
-                }));
-                expect(actual).toEqual(expected);
-                const plugin = createPlugin() as unknown as {resolveId: (source: string, importer: string) => string; load: (id: string) => string | Promise<string>};
-                const source = plugin.load(plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts')));
-                expect(source instanceof Promise).toBe(standalone && !greasy);
-                expect(await source).toContain('zhCNMessages');
-            } finally {vi.unstubAllEnvs(); vi.resetModules();}
-        }, 30_000,
-    );
-
-    it('applies the same absent-page boundary to standalone and preserves every remaining message', async () => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-        try {
-            vi.resetModules();
-            const {default: standalone, createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const defines = (standalone as {define: Record<string, string>}).define;
-            const plugin = createPlugin() as unknown as {resolveId: (source: string, importer: string) => string; load: (id: string) => Promise<string>};
-            const source = await plugin.load(plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts')));
-            const {transformWithEsbuild} = await import('vite-userscript');
-            const provider = await import('@/userscript/defaultMessageData');
-            const compiled = await transformWithEsbuild(source, 'standalone-chinese.js', {format: 'cjs', target: 'es2018'});
-            const realm = {module: {exports: {} as {zhCNMessages: Record<string, string>}}, require: (id: string) => {
-                if (id === '@/userscript/pakoRuntime') return {inflateWithPako: (bytes: Uint8Array) => ungzip(bytes, {to: 'string'})};
-                if (id === '@/userscript/dataEncoding') return {decodeUserscriptData};
-                if (id === '@/userscript/defaultMessageData') return provider;
-                throw new Error(`Unexpected generated import: ${id}`);
-            }};
-            runInNewContext(compiled.code, realm, {timeout: 5000});
-            const chinese = realm.module.exports.zhCNMessages;
-            const english = unpackUiLanguageBundle(JSON.parse(gunzipSync(decodeUserscriptData(JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__)['en-US'])).toString('utf8')), provider.readDefaultMessageKeys());
-            for (const [original, restored] of [[UI_LANGUAGE_BUNDLES['en-US'].messages, english.messages], [zhCNMessages, chinese]]) {
-                const keys = Object.keys(original).filter(key => key.startsWith('translationStats.'));
-                expect(keys.length).toBeGreaterThan(100);
-                for (const key of keys) expect(restored).not.toHaveProperty(key);
-                expect(restored).toEqual(Object.fromEntries(Object.entries(original).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.'))));
-                expect(Object.keys(restored).some(key => key.startsWith('document.'))).toBe(false);
-            }
-            expect(defines.__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__).toBe((userscriptConfig as {define: Record<string, string>}).define.__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__);
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
+    it('preserves every actual UI update and Chinese loader in unified standalone mode', async () => {
+        const defines = (userscriptConfig as {define: Record<string, string>}).define;
+        const value = JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_UPDATES__) as string;
+        const bytes = decodeUserscriptData(value);
+        const actual = unpackLanguageUpdates(JSON.parse(gunzipSync(bytes).toString('utf8')));
+        const expected = Object.fromEntries(Object.entries(UI_LANGUAGE_BUNDLES).flatMap(([language, baseline]) => {
+            if (language === 'en-US') return [];
+            const current = currentUserscriptLanguageBundle(language as Parameters<typeof currentUserscriptLanguageBundle>[0]);
+            return [[language, createUserscriptLanguageUpdate(current, baseline)]];
+        }));
+        expect(actual).toEqual(expected);
+        const plugin = createUserscriptCatalogCompressionPlugin() as unknown as {resolveId: (source: string, importer: string) => string; load: (id: string) => Promise<string>};
+        const source = plugin.load(plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts')));
+        expect(source instanceof Promise).toBe(true);
+        expect(await source).toContain('zhCNMessages');
     }, 30_000);
 
-    it('rejects the standalone Chinese catalog load if its isolated compression fails', async () => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
+    it('applies the same absent-page boundary and preserves every remaining message', async () => {
+        const defines = (userscriptConfig as {define: Record<string, string>}).define;
+        const plugin = createUserscriptCatalogCompressionPlugin() as unknown as {resolveId: (source: string, importer: string) => string; load: (id: string) => Promise<string>};
+        const source = await plugin.load(plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts')));
+        const {transformWithEsbuild} = await import('vite-userscript');
+        const provider = await import('@/userscript/defaultMessageData');
+        const compiled = await transformWithEsbuild(source, 'standalone-chinese.js', {format: 'cjs', target: 'es2018'});
+        const realm = {module: {exports: {} as {zhCNMessages: Record<string, string>}}, require: (id: string) => {
+            if (id === '@/userscript/pakoRuntime') return {inflateWithPako: (bytes: Uint8Array) => ungzip(bytes, {to: 'string'})};
+            if (id === '@/userscript/dataEncoding') return {decodeUserscriptData};
+            if (id === '@/userscript/defaultMessageData') return provider;
+            throw new Error(`Unexpected generated import: ${id}`);
+        }};
+        runInNewContext(compiled.code, realm, {timeout: 5000});
+        const chinese = realm.module.exports.zhCNMessages;
+        const english = unpackUiLanguageBundle(JSON.parse(gunzipSync(decodeUserscriptData(JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__)['en-US'])).toString('utf8')), provider.readDefaultMessageKeys());
+        for (const [original, restored] of [[UI_LANGUAGE_BUNDLES['en-US'].messages, english.messages], [zhCNMessages, chinese]]) {
+            const keys = Object.keys(original).filter(key => key.startsWith('translationStats.'));
+            expect(keys.length).toBeGreaterThan(100);
+            for (const key of keys) expect(restored).not.toHaveProperty(key);
+            expect(restored).toEqual(Object.fromEntries(Object.entries(original).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.'))));
+            expect(Object.keys(restored).some(key => key.startsWith('document.'))).toBe(false);
+        }
+    }, 30_000);
+
+    it('rejects the Chinese catalog load if its isolated compression fails', async () => {
         try {
-            vi.resetModules();
-            const {createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
             const gzipModule = await import('@/userscript/buildGzip');
             const worker = vi.spyOn(gzipModule, 'gzipLargeStandaloneUserscriptData')
                 .mockRejectedValueOnce(new Error('controlled Chinese catalog failure'));
-            const plugin = createPlugin() as unknown as {resolveId:(source:string, importer:string)=>string;load:(id:string)=>Promise<string>};
+            const plugin = createUserscriptCatalogCompressionPlugin(gzipModule.gzipLargeStandaloneUserscriptData) as unknown as {resolveId:(source:string, importer:string)=>string;load:(id:string)=>Promise<string>};
             const id = plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts'));
             await expect(plugin.load(id)).rejects.toThrow('controlled Chinese catalog failure');
             expect(worker).toHaveBeenCalledOnce();
             worker.mockRestore();
-        } finally {vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.resetModules();}
+        } finally {vi.restoreAllMocks();}
     }, 30_000);
 
-    it('initializes shared keys through the actual standalone loader dependency graph without provider prewarming', async () => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
+    it('initializes shared keys through the actual loader dependency graph without provider prewarming', async () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-language-owner-'));
         try {
-            vi.resetModules();
-            const {default: standalone, createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const config = standalone as unknown as import('vite-userscript').UserConfig;
+            const config = userscriptConfig as unknown as import('vite-userscript').UserConfig;
             const entry = resolve(fixture, 'entry.mjs');
             writeFileSync(entry, [
                 'import {ensureUiLanguageBundle} from "@/userscript/uiLanguageBundles";',
@@ -1342,7 +1142,7 @@ describe('userscript browser shim injection', () => {
             ].join('\n'));
             const {build} = await import('vite-userscript');
             const result = await build({root: process.cwd(), configFile: false, publicDir: false, logLevel: 'silent',
-                plugins: [createPlugin() as unknown as import('vite-userscript').Plugin], resolve: config.resolve, define: config.define,
+                plugins: [createUserscriptCatalogCompressionPlugin() as unknown as import('vite-userscript').Plugin], resolve: config.resolve, define: config.define,
                 build: {...config.build, write: false, outDir: resolve(fixture, 'unused-output'),
                     lib: {entry, name: 'LanguageOwner', formats: ['iife']},
                     rollupOptions: {output: {inlineDynamicImports: true}}}});
@@ -1373,88 +1173,53 @@ describe('userscript browser shim injection', () => {
                 .toBe('Connection: Google; custom services: 2; credentials and addresses hidden');
             expect(api.hasUiLanguageBundle('fr-FR')).toBe(false);
             expect(request).not.toHaveBeenCalled();
-        } finally {rmSync(fixture, {recursive: true, force: true});vi.unstubAllEnvs();vi.resetModules();}
+        } finally {rmSync(fixture, {recursive: true, force: true});}
     }, 30_000);
 
-    // Two modes each compress three catalogs using multiple gzip configurations.
-    it('standard and standalone site catalogs preserve the same decoded rules', async () => {
-        const results: Array<Array<{encoded:string; bytes:Buffer}>> = [];
-        try {
-            for (const standalone of ['0', '1']) {
-                vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-                vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
-                vi.resetModules();
-                const {createUserscriptCatalogCompressionPlugin} = await import('@/userscript/vite.config');
-                const plugin = createUserscriptCatalogCompressionPlugin() as unknown as {resolveId:(source:string,importer:string)=>string|null;load:(id:string)=>string|null|Promise<string>};
-                const importer = resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts');
-                const sample=[];
-                for (const name of ['established', 'websites', 'profiles']) {
-                    const id = plugin.resolveId(`./catalog/${name}.json`, importer)!;
-                    const source = (await plugin.load(id))!;
-                    const encoded = JSON.parse(source.match(/decodeUserscriptData\(("[^"\n]+")\)/u)![1]) as string;
-                    const bytes = Buffer.from(decodeUserscriptData(encoded));
-                    const original = JSON.parse(readFileSync(resolve(process.cwd(), `src/core/site-adaptation/catalog/${name}.json`), 'utf8'));
-                    expect(gunzipSync(bytes)).toEqual(Buffer.from(JSON.stringify(original)));
-                    if (standalone === '1') expect(bytes.length).toBeLessThanOrEqual(gzipUserscriptBuildData(Buffer.from(JSON.stringify(original)), undefined, true).length);
-                    sample.push({encoded, bytes});
-                }
-                results.push(sample);
-            }
-            expect(results[0].every(item=>item.encoded.startsWith('~85:'))).toBe(true);
-            expect(results[1].every(item=>item.encoded.startsWith('~91:'))).toBe(true);
-            for (let index = 0; index < results[0].length; index++) {
-                expect(results[1][index].bytes.length).toBeLessThanOrEqual(results[0][index].bytes.length);
-                expect(gunzipSync(results[1][index].bytes)).toEqual(gunzipSync(results[0][index].bytes));
-            }
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
+    it('compresses site catalogs with compact Base91 and preserves exact decoded rules', async () => {
+        const plugin = createUserscriptCatalogCompressionPlugin() as unknown as {resolveId:(source:string,importer:string)=>string|null;load:(id:string)=>Promise<string>};
+        const importer = resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts');
+        for (const name of ['established', 'websites', 'profiles']) {
+            const id = plugin.resolveId(`./catalog/${name}.json`, importer)!;
+            const source = (await plugin.load(id))!;
+            const encoded = JSON.parse(source.match(/decodeUserscriptData\(("[^"\n]+")\)/u)![1]) as string;
+            expect(encoded.startsWith('~91:')).toBe(true);
+            const bytes = Buffer.from(decodeUserscriptData(encoded));
+            const original = JSON.parse(readFileSync(resolve(process.cwd(), `src/core/site-adaptation/catalog/${name}.json`), 'utf8'));
+            expect(gunzipSync(bytes)).toEqual(Buffer.from(JSON.stringify(original)));
+            expect(bytes.length).toBeLessThanOrEqual(gzipUserscriptBuildData(Buffer.from(JSON.stringify(original)), undefined, true).length);
+        }
     }, 15_000);
 
-    it('propagates a standalone site catalog worker failure', async () => {
-        try {
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
-            vi.resetModules();
-            const {createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const gzipModule = await import('@/userscript/buildGzip');
-            const worker = vi.spyOn(gzipModule, 'gzipLargeStandaloneUserscriptData').mockRejectedValueOnce(new Error('controlled catalog worker failure'));
-            const plugin = createPlugin() as unknown as {resolveId:(source:string,importer:string)=>string;load:(id:string)=>Promise<string>};
-            const id = plugin.resolveId('./catalog/websites.json', resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts'));
-            await expect(plugin.load(id)).rejects.toThrow('controlled catalog worker failure');
-            expect(worker).toHaveBeenCalledOnce();
-            worker.mockRestore();
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
+    it('propagates a site catalog worker failure', async () => {
+        const worker = vi.fn().mockRejectedValueOnce(new Error('controlled catalog worker failure'));
+        const plugin = createUserscriptCatalogCompressionPlugin(worker) as unknown as {resolveId:(source:string,importer:string)=>string;load:(id:string)=>Promise<string>};
+        const id = plugin.resolveId('./catalog/websites.json', resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts'));
+        await expect(plugin.load(id)).rejects.toThrow('controlled catalog worker failure');
+        expect(worker).toHaveBeenCalledOnce();
     }, 30_000);
 
     it('keeps the compact catalog gzip when the worker candidate is larger', async () => {
-        try {
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
-            vi.resetModules();
-            const {createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const gzipModule = await import('@/userscript/buildGzip');
-            const worker = vi.spyOn(gzipModule, 'gzipLargeStandaloneUserscriptData')
-                .mockImplementationOnce(async data => Buffer.alloc(data.byteLength + 1));
-            try {
-                const plugin = createPlugin() as unknown as {resolveId:(source:string,importer:string)=>string;load:(id:string)=>Promise<string>};
-                const id = plugin.resolveId('./catalog/websites.json', resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts'));
-                const input = Buffer.from(JSON.stringify(JSON.parse(readFileSync(resolve(process.cwd(), 'src/core/site-adaptation/catalog/websites.json'), 'utf8'))));
-                const bytes = Buffer.from(encodedDataBytes(await plugin.load(id))[0]);
-                expect(bytes).toEqual(gzipUserscriptBuildData(input, undefined, true));
-                expect(gunzipSync(bytes)).toEqual(input);
-            } finally {worker.mockRestore();}
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
+        const worker = vi.fn().mockImplementationOnce(async (data: Buffer) => Buffer.alloc(data.byteLength + 1));
+        const plugin = createUserscriptCatalogCompressionPlugin(worker) as unknown as {resolveId:(source:string,importer:string)=>string;load:(id:string)=>Promise<string>};
+        const id = plugin.resolveId('./catalog/websites.json', resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts'));
+        const input = Buffer.from(JSON.stringify(JSON.parse(readFileSync(resolve(process.cwd(), 'src/core/site-adaptation/catalog/websites.json'), 'utf8'))));
+        const bytes = Buffer.from(encodedDataBytes(await plugin.load(id))[0]);
+        expect(worker).toHaveBeenCalledOnce();
+        expect(bytes).toEqual(gzipUserscriptBuildData(input, undefined, true));
+        expect(gunzipSync(bytes)).toEqual(input);
     }, 30_000);
 
     it('keeps all site rule JSON data intact when embedding compressed offline catalogs', async () => {
         const plugin = createUserscriptCatalogCompressionPlugin() as unknown as {
             resolveId: (source: string, importer: string) => string | null;
-            load: (id: string) => string | null;
+            load: (id: string) => Promise<string> | null;
         };
         const importer = resolve(process.cwd(), 'src/core/site-adaptation/catalog.ts');
         for (const name of ['established', 'websites', 'profiles']) {
             const id = plugin.resolveId(`./catalog/${name}.json`, importer);
             expect(id).toContain('fluentread-userscript-site-catalog:');
-            const moduleSource = plugin.load(id!);
+            const moduleSource = await plugin.load(id!);
             const encoded = encodedDataBytes(moduleSource!)[0];
             const original = JSON.parse(readFileSync(resolve(process.cwd(), `src/core/site-adaptation/catalog/${name}.json`), 'utf8'));
             expect(JSON.parse(gunzipSync(encoded).toString('utf8'))).toEqual(original);
@@ -1472,7 +1237,7 @@ describe('userscript browser shim injection', () => {
             expect(moduleSource).toContain(createHash('sha256').update(JSON.stringify(original)).digest('hex'));
         }
         expect(plugin.resolveId('./catalog/other.json', importer)).toBeNull();
-    });
+    }, 15_000);
 
     it('wraps the complete single-file runtime in a duplicate-injection guard', () => {
         const wrapped = wrapUserscriptEntry('ENTRY_SENTINEL', 'BOOTSTRAP_SENTINEL');
@@ -1490,19 +1255,7 @@ describe('userscript browser shim injection', () => {
 
         const notices = wrapped.slice(0, guardStart);
         const iconsLicense = readFileSync(resolve(process.cwd(), 'public/third-party-notices/lobe-icons-MIT.txt'), 'utf8');
-        const tinycolorLicense = readFileSync(resolve(process.cwd(), 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
-        const permissionStart = 'Permission is hereby granted';
-        const iconsStart = iconsLicense.indexOf(permissionStart);
-        const tinycolorStart = tinycolorLicense.indexOf(permissionStart);
-        expect(notices).toContain(iconsLicense.slice(0, iconsStart).trimEnd());
-        expect(notices).toContain('@ctrl/tinycolor 3.6.1 — MIT');
-        expect(notices).toContain(tinycolorLicense.slice(0, tinycolorStart).trimEnd());
-        expect(notices).toContain(iconsLicense.slice(iconsStart).trimEnd());
-        const sharedMitStart = notices.indexOf(`/*\n${iconsLicense.slice(0, iconsStart).trimEnd()}`);
-        expect(sharedMitStart).toBeGreaterThanOrEqual(0);
-        const sharedMitEnd = notices.indexOf('\n*/', sharedMitStart);
-        expect(sharedMitEnd).toBeGreaterThan(sharedMitStart);
-        expect(notices.slice(sharedMitStart, sharedMitEnd + 3).split(permissionStart)).toHaveLength(2);
+        expect(notices).toContain(`/*\n${iconsLicense}\n*/`);
         const unicodeLicense = readFileSync(resolve(process.cwd(), 'public/third-party-notices/unicode-17.0.0.txt'), 'utf8');
         expect(notices).toContain(`/*\n${unicodeLicense}\n*/`);
         expect(wrapped.slice(guardStart)).toBe([
@@ -1807,7 +1560,7 @@ describe('userscript locked franc pure-data encoding', () => {
         expect(Buffer.from(bytes)).toEqual(gzipUserscriptBuildData(Buffer.from(JSON.stringify(lockedFrancData))));
         const restored = restoreData(transformed.code);
         expect(Object.keys(restored)).toEqual(Object.keys(lockedFrancData));
-        expect(Object.getPrototypeOf(restored)).toBe(Object.getPrototypeOf(lockedFrancData));
+        expect(Object.getPrototypeOf(restored)?.constructor?.name).toBe('Object');
         let models = 0;
         for (const [script, values] of Object.entries(lockedFrancData)) {
             expect(Object.keys(restored[script])).toEqual(Object.keys(values));
@@ -1916,34 +1669,14 @@ describe('userscript locked franc pure-data encoding', () => {
         expect(createPlugin(false, '/unavailable-root').transform('export const data = {', dataPath)).toBeNull();
     });
 
-    it.each([
-        ['ordinary', '0', '0', true],
-        ['standalone', '1', '0', true],
-        ['greasy-fork', '0', '1', false],
-        ['standalone-and-greasy', '1', '1', false],
-    ] as const)('binds the actual %s config target to the exact data plugin and existing pako alias', async (_label, standalone, greasy, enabled) => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
-        try {
-            vi.resetModules();
-            const {default: configuration, userscriptAliases: aliases} = await import('@/userscript/vite.config');
-            const config = configuration as unknown as {plugins: Array<{name?: string; transform?: unknown}>};
-            const plugin = config.plugins.find(item => item.name === 'compress-standalone-franc-data') as unknown as ReturnType<typeof createPlugin>;
-            expect(plugin).toBeDefined();
-            const result = await plugin.transform(original, dataPath);
-            if (enabled) {
-                expect(restoreData(result!.code)).toEqual(lockedFrancData);
-                expect(result!.code.includes('decodeUserscriptData(')).toBe(enabled);
-            }
-            else expect(result).toBeNull();
-            const bundled = aliases.find(alias => alias.find === '@/userscript/pakoRuntime');
-            expect(bundled?.replacement).toBe(standalone === '1' ? resolve(process.cwd(), 'userscript/pakoBundled.ts') : undefined);
-        } finally {
-            vi.unstubAllEnvs();
-            vi.resetModules();
-        }
+    it('binds the unified standalone config to the exact franc data plugin with bundled pakoRuntime', async () => {
+        const config = userscriptConfig as unknown as {plugins: Array<{name?: string; transform?: unknown}>};
+        const plugin = config.plugins.find(item => item.name === 'compress-standalone-franc-data') as unknown as ReturnType<typeof createPlugin>;
+        expect(plugin).toBeDefined();
+        const result = await plugin.transform(original, dataPath);
+        expect(restoreData(result!.code)).toEqual(lockedFrancData);
+        expect(result!.code.includes('decodeUserscriptData(')).toBe(true);
+        expect(userscriptAliases.find(alias => alias.find === '@/userscript/pakoRuntime')).toBeUndefined();
     }, 30_000);
 
     it.each([
@@ -1965,10 +1698,11 @@ describe('userscript locked franc pure-data encoding', () => {
         }
     });
 
-    it('propagates restoration failure and retains the original module heading/digest instead of a fallback detector', () => {
+    it('propagates restoration failure on lazy access and retains the original module heading/digest', () => {
         const transformed = createPlugin().transform(original, dataPath)!;
         const failure = new Error('controlled decoder failure');
-        expect(() => restoreData(transformed.code, () => {throw failure;})).toThrow(failure);
+        const lazy = restoreData(transformed.code, () => {throw failure;});
+        expect(() => lazy.Latin).toThrow(failure);
         expect(transformed.code.startsWith(original.slice(0, original.indexOf('export const data')))).toBe(true);
         expect(transformed.code).toContain('source sha256 ' + createHash('sha256').update(original).digest('hex'));
         // 不改真实库文件/module id，现有 bundledLibraryNotices 根据原 package 归属保留 MIT。
@@ -2001,7 +1735,7 @@ describe('standalone locked public and private suffix pure-data encoding', () =>
         transform: (code: string, id: string) => {code: string; map: null} | null;
     };
     const restoreData = (moduleSource: string, inflate = inflateBundledTldtsData, decode = decodeBundledTldtsLabels): TrieData => {
-        const body = moduleSource.replace("import {inflateBytesWithPako, decodeUtf8WithPako} from '@/userscript/pakoBundled';", '')
+        const body = moduleSource.replace("import {inflateBytesWithPako, decodeUtf8WithPako} from '@/userscript/pakoRuntime';", '')
             .replace("import {decodeUserscriptData} from '@/userscript/dataEncoding';", '')
             .replace(/\bexport const\b/gu, 'const');
         // 仅执行原厂或生成的纯数据声明，复用真实 bundled decoder；不运行匹配算法或完整 userscript。
@@ -2184,37 +1918,18 @@ describe('standalone locked public and private suffix pure-data encoding', () =>
         expect(createPlugin(false).transform(original, id)).toBeNull();
     });
 
-    it.each([
-        ['ordinary', '0', '0', false],
-        ['standalone', '1', '0', true],
-        ['greasy-fork', '0', '1', false],
-        ['standalone-and-greasy', '1', '1', false],
-    ] as const)('binds the actual %s config to the suffix data plugin and existing bundled decoder only in standalone mode', async (_label, standalone, greasy, enabled) => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
-        try {
-            vi.resetModules();
-            const {default: configuration, userscriptAliases: aliases} = await import('@/userscript/vite.config');
-            const config = configuration as unknown as {plugins: Array<{name?: string; transform?: unknown}>};
-            const plugin = config.plugins.find(item => item.name === 'compress-standalone-tldts-data') as unknown as ReturnType<typeof createPlugin>;
-            expect(plugin).toBeDefined();
-            const transformed = await plugin.transform(original, dataPath);
-            if (enabled) {
-                const restored = restoreData(transformed!.code);
-                expect(transformed!.code).toContain('decodeUserscriptData(');
-                for (const name of arrayNames) expect(Array.from(restored[name])).toEqual(Array.from(locked[name]));
-                expect(restored.labelText).toBe(locked.labelText);
-                expect(restored.rulesRoot).toBe(locked.rulesRoot);
-                expect(restored.exceptionsRoot).toBe(locked.exceptionsRoot);
-            } else expect(transformed).toBeNull();
-            const bundled = aliases.find(alias => alias.find === '@/userscript/pakoRuntime');
-            expect(bundled?.replacement).toBe(standalone === '1' ? resolve(process.cwd(), 'userscript/pakoBundled.ts') : undefined);
-        } finally {
-            vi.unstubAllEnvs();
-            vi.resetModules();
-        }
+    it('binds the unified standalone config to the suffix data plugin with bundled pakoRuntime', async () => {
+        const config = userscriptConfig as unknown as {plugins: Array<{name?: string; transform?: unknown}>};
+        const plugin = config.plugins.find(item => item.name === 'compress-standalone-tldts-data') as unknown as ReturnType<typeof createPlugin>;
+        expect(plugin).toBeDefined();
+        const transformed = await plugin.transform(original, dataPath);
+        const restored = restoreData(transformed!.code);
+        expect(transformed!.code).toContain('decodeUserscriptData(');
+        for (const name of arrayNames) expect(Array.from(restored[name])).toEqual(Array.from(locked[name]));
+        expect(restored.labelText).toBe(locked.labelText);
+        expect(restored.rulesRoot).toBe(locked.rulesRoot);
+        expect(restored.exceptionsRoot).toBe(locked.exceptionsRoot);
+        expect(userscriptAliases.find(alias => alias.find === '@/userscript/pakoRuntime')).toBeUndefined();
     }, 30_000);
 
     it.each([
@@ -2245,23 +1960,14 @@ describe('standalone locked public and private suffix pure-data encoding', () =>
     });
 
     it('retains the actual original tldts MIT notice when the transformed module id enters the standalone entry', async () => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
-        try {
-            vi.resetModules();
-            const {default: configuration} = await import('@/userscript/vite.config');
-            const plugins = (configuration as {plugins: Array<{name: string; generateBundle?: {handler: Function}}>}).plugins;
-            const plugin = plugins.find(item => item.name === 'bundle-userscript-css')!;
-            const entry = {type: 'chunk', isEntry: true, code: 'var suffixOwnerFixture = 1;', moduleIds: [dataPath]};
-            await Reflect.apply(plugin.generateBundle!.handler, {}, [{}, {'entry.js': entry}]);
-            expect(entry.code).toContain('tldts 7.4.19 — MIT');
-            expect(entry.code).toContain(originalLicense.trim());
-            expect(entry.moduleIds).toEqual([dataPath]);
-            expect(readFileSync(resolve(packageRoot, 'LICENSE'), 'utf8')).toBe(originalLicense);
-        } finally {
-            vi.unstubAllEnvs();
-            vi.resetModules();
-        }
+        const plugins = (userscriptConfig as {plugins: Array<{name: string; generateBundle?: {handler: Function}}>}).plugins;
+        const plugin = plugins.find(item => item.name === 'bundle-userscript-css')!;
+        const entry = {type: 'chunk', isEntry: true, code: 'var suffixOwnerFixture = 1;', moduleIds: [dataPath]};
+        await Reflect.apply(plugin.generateBundle!.handler, {}, [{}, {'entry.js': entry}]);
+        expect(entry.code).toContain('tldts 7.4.19 — MIT');
+        expect(entry.code).toContain(originalLicense.trim());
+        expect(entry.moduleIds).toEqual([dataPath]);
+        expect(readFileSync(resolve(packageRoot, 'LICENSE'), 'utf8')).toBe(originalLicense);
     }, 30_000);
 
 
@@ -2489,19 +2195,10 @@ describe('standalone About images at explicit use boundaries', () => {
         expect(createPlugin(false).load(id)).toBeNull();
     });
 
-    it.each([
-        ['ordinary', '0', '0', false], ['standalone', '1', '0', true],
-        ['greasy-fork', '0', '1', false], ['standalone-and-greasy', '1', '1', false],
-    ] as const)('uses the actual %s config plugin, Vite alias resolution and asset path', async (_label, standalone, greasy, enabled) => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
+    it('uses the unified standalone config plugin, Vite alias resolution and asset path', async () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-about-images-owner-'));
         try {
-            vi.resetModules();
-            const {default: configuration} = await import('@/userscript/vite.config');
-            const config = configuration as unknown as import('vite-userscript').UserConfig;
+            const config = userscriptConfig as unknown as import('vite-userscript').UserConfig;
             const plugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'compress-standalone-about-images');
             expect(plugin).toBeDefined();
             const entryPath = resolve(fixture, 'entry.mjs');
@@ -2527,15 +2224,10 @@ describe('standalone About images at explicit use boundaries', () => {
             const normalUrl = 'controlled-captured-normal-url';
             const support = api.getSupportImageUrl(normalUrl);
             assertImage(api.getContactImageUrl(), 'contact');
-            if (enabled) {
-                assertImage(support, 'support');expect(decode).not.toHaveBeenCalled();
-                expect(chunk.code).not.toContain(expectedUrl('support'));
-                expect(chunk.code).not.toContain(expectedUrl('contact'));
-                expect(chunk.moduleIds).not.toContain(resolve(root, 'src/app/options/assets/wechat-contact.jpg'));
-            } else {
-                expect(support).toBe(normalUrl);expect(decode).not.toHaveBeenCalled();
-                expect(chunk.moduleIds).toContain(resolve(root, 'src/app/options/assets/wechat-contact.jpg'));
-            }
+            assertImage(support, 'support');expect(decode).not.toHaveBeenCalled();
+            expect(chunk.code).not.toContain(expectedUrl('support'));
+            expect(chunk.code).not.toContain(expectedUrl('contact'));
+            expect(chunk.moduleIds).not.toContain(resolve(root, 'src/app/options/assets/wechat-contact.jpg'));
             api.getSupportImageUrl('other-normal-url');api.getContactImageUrl();
             expect(decode).not.toHaveBeenCalled();
             const bootstrapPlugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'bundle-userscript-css') as unknown as {
@@ -2543,13 +2235,10 @@ describe('standalone About images at explicit use boundaries', () => {
             };
             await Reflect.apply(bootstrapPlugin.generateBundle.handler, {emitFile: vi.fn()}, [{}, {'entry.js': chunk}]);
             expect(chunk.code).not.toMatch(/globalThis\.__FLUENTREAD_APPROVE_DATA__\s*=/u);
-            if (enabled) {
-                expect(chunk.code).not.toContain(expectedUrl('support'));
-                expect(chunk.code).not.toContain(expectedUrl('contact'));
-            }
+            expect(chunk.code).not.toContain(expectedUrl('support'));
+            expect(chunk.code).not.toContain(expectedUrl('contact'));
         } finally {
             rmSync(fixture, {recursive: true, force: true});
-            vi.unstubAllEnvs();vi.resetModules();
         }
     }, 30_000);
 });
@@ -2731,17 +2420,10 @@ describe('standalone service brand paths at actual icon use', () => {
         });
     });
 
-    it.each([
-        ['ordinary', '0', '0', false], ['standalone', '1', '0', true],
-        ['greasy-fork', '0', '1', false], ['standalone-and-greasy', '1', '1', false],
-    ] as const)('uses the actual %s Vite mode, alias and real complete data without eager restoration', async (_label, standalone, greasy, enabled) => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
+    it('uses the unified standalone Vite config, alias and real complete data without eager restoration', async () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-service-brands-mode-owner-'));
         try {
-            vi.resetModules();
-            const {default: configuration} = await import('@/userscript/vite.config');
-            const config = configuration as unknown as import('vite-userscript').UserConfig;
+            const config = userscriptConfig as unknown as import('vite-userscript').UserConfig;
             const plugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'compress-standalone-service-brand-icons');
             expect(plugin).toBeDefined();
             const entryPath = resolve(fixture, 'entry.mjs');
@@ -2756,7 +2438,7 @@ describe('standalone service brand paths at actual icon use', () => {
             const chunk = outputs[0].output[0];
             expect(chunk.imports).toEqual([]);expect(chunk.dynamicImports).toEqual([]);
             expect(chunk.moduleIds).toContain(helperId);
-            expect(chunk.moduleIds.includes(dataPath)).toBe(!enabled);
+            expect(chunk.moduleIds.includes(dataPath)).toBe(false);
             const decode = vi.fn(), parse = vi.fn(JSON.parse), hostData = {controlledHostData: true};
             const realm = {serviceBrandOwner: undefined as BrandApi | undefined, atob, Uint8Array, ArrayBuffer, JSON: {parse}, controlledHostData: hostData,
                 __observeUserscriptDataDecode: decode};
@@ -2767,10 +2449,10 @@ describe('standalone service brand paths at actual icon use', () => {
             for (const service of unknownServices) expect(api.getServiceBrandIcon(service)).toBeUndefined();
             expect(decode).not.toHaveBeenCalled();expect(parse).not.toHaveBeenCalled();
             assertAllBrands(api);
-            expect(decode).toHaveBeenCalledTimes(enabled ? 1 : 0);expect(parse).toHaveBeenCalledTimes(enabled ? 1 : 0);
+            expect(decode).toHaveBeenCalledTimes(1);expect(parse).toHaveBeenCalledTimes(1);
             expect(realm.controlledHostData).toBe(hostData);
             expect(readFileSync(resolve(root, 'public/third-party-notices/lobe-icons-MIT.txt'), 'utf8')).toContain('Copyright (c) 2023 LobeHub');
-        } finally {rmSync(fixture, {recursive: true, force: true});vi.unstubAllEnvs();vi.resetModules();}
+        } finally {rmSync(fixture, {recursive: true, force: true});}
     }, 30_000);
 });
 
@@ -2857,23 +2539,14 @@ describe('standalone OpenAI transport build boundary', () => {
         } finally {rmSync(fixture, {recursive: true, force: true});}
     }, 30_000);
 
-    it.each([
-        ['ordinary', '0', '0', true], ['standalone', '1', '0', true],
-        ['greasy-fork', '0', '1', false], ['standalone-and-greasy', '1', '1', false],
-    ] as const)('executes real %s owner builds and preserves the expected SDK module reachability', async (_label, standalone, greasy, lightweight) => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
+    it('executes real unified standalone owner build and preserves the lightweight OpenAI transport', async () => {
         vi.stubGlobal('window', {});
         const forbiddenFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => { throw new Error('Unexpected global network request'); });
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-openai-owner-'));
         try {
-            vi.resetModules();
-            const {default: configuration} = await import('@/userscript/vite.config');
-            const config = configuration as unknown as import('vite-userscript').UserConfig;
+            const config = userscriptConfig as unknown as import('vite-userscript').UserConfig;
             const plugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'standalone-openai-transport');
-            expect(Boolean(plugin)).toBe(lightweight);
+            expect(Boolean(plugin)).toBe(true);
             const callerSources = new Map(callers.map(id => {
                 const match = readFileSync(id, 'utf8').match(/import\s*\{translateWithOpenAICompatibleAiSdk\}\s*from\s*['"]([^'"]+)['"]/u);
                 if (!match) throw new Error(`Production caller changed: ${id}`);
@@ -2886,13 +2559,12 @@ describe('standalone OpenAI transport build boundary', () => {
             const loadedCallers = new Set<string>();
             const boundary: import('vite-userscript').Plugin = {name: 'controlled-openai-consumer', enforce: 'pre', load(id) {
                 if (callerSources.has(id)) { loadedCallers.add(id); return callerSources.get(id); }
-                // 共享编排另有独立合同测试；这里保留真实 execution.run 的可达性，且不替换任何 SDK 模块。
                 if (id === transport) return 'export function translateOpenAICompatible(call, execution) { return execution.run(call); } export const AI_SDK_MAX_RETRIES=2, AI_SDK_REQUEST_TIMEOUT_MS=120000;';
                 return null;
             }};
             const {build} = await import('vite-userscript');
             const result = await build({root, configFile: false, publicDir: false, logLevel: 'silent',
-                plugins: [...(plugin ? [plugin] : []), boundary], resolve: config.resolve, define: config.define,
+                plugins: [plugin!, boundary], resolve: config.resolve, define: config.define,
                 build: {...config.build, write: false, outDir: resolve(fixture, 'unused-output'),
                     lib: {entry: entryPath, name: 'OpenAIOwnerFixture', formats: ['iife']}}});
             const outputs = Array.isArray(result) ? result : [result];
@@ -2900,11 +2572,10 @@ describe('standalone OpenAI transport build boundary', () => {
             if (!('output' in outputs[0]) || outputs[0].output.length !== 1 || outputs[0].output[0].type !== 'chunk') throw new Error('Expected one actual owner build');
             const chunk = outputs[0].output[0];
             expect(chunk.dynamicImports).toEqual([]);
-            // 纯 re-export 的消费模块会被 Rollup 合并；load 证据仍固定三个真实 importer 的解析。
             expect([...loadedCallers].sort()).toEqual(callers.slice().sort());
             expect(chunk.moduleIds).toContain(transport);
-            expect(chunk.moduleIds.includes(standaloneOwner)).toBe(lightweight);
-            expect(chunk.moduleIds.includes(`${owner}.ts`)).toBe(!lightweight);
+            expect(chunk.moduleIds.includes(standaloneOwner)).toBe(true);
+            expect(chunk.moduleIds.includes(`${owner}.ts`)).toBe(false);
             expect(chunk.moduleIds.includes(http)).toBe(true);
             expect(chunk.imports).toEqual([]);
             expect(chunk.moduleIds.filter(id => /\/node_modules\/(?:@ai-sdk\/|ai\/|zod\/)/u.test(id))).toEqual([]);
@@ -3016,25 +2687,21 @@ describe('userscript appearance registry data owner', () => {
         try{expect(()=>plugin().transform(fixture(),id)).toThrow('unique exported const literal arrays');}
         finally{spy.mockRestore();syncBuiltinESMExports();}
     });
-    it.each([
-        ['standard','0','0',true],['standalone','1','0',true],['greasy-fork','0','1',false],['standalone-greasy','1','1',false],
-    ] as const)('uses the actual %s Vite mode and existing codec alias to preserve the complete API',async(_label,standalone,greasy,enabled)=>{
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE',standalone);vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE',greasy);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL','https://fixture.invalid/vendor.js');vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL','https://fixture.invalid/data.js');
+    it('uses the unified standalone Vite config and codec to preserve the complete appearance API',async()=>{
         const directory=mkdtempSync(resolve(tmpdir(),'fluentread-appearance-owner-'));
         try{
-            vi.resetModules();const {default:configuration}=await import('@/userscript/vite.config');const config=configuration as unknown as import('vite-userscript').UserConfig;
+            const config=userscriptConfig as unknown as import('vite-userscript').UserConfig;
             const selected=(config.plugins as import('vite-userscript').Plugin[]).find(item=>item.name==='standalone-settings-data');expect(selected).toBeDefined();
             const entry=resolve(directory,'entry.ts');writeFileSync(entry,'import * as appearance from "@/src/core/config/interfaceAppearance";globalThis.appearanceOwner=appearance;');
             const {build}=await import('vite-userscript');const result=await build({root,configFile:false,publicDir:false,logLevel:'silent',plugins:[selected!,observeDataDecoder()],resolve:config.resolve,
                 build:{...config.build,write:false,outDir:resolve(directory,'unused'),lib:{entry,name:'AppearanceOwner',formats:['iife']},rollupOptions:{output:{inlineDynamicImports:true}}}});
             const results=Array.isArray(result)?result:[result];if(results.length!==1||!('output' in results[0])||results[0].output.length!==1||results[0].output[0].type!=='chunk')throw Error('Expected one real appearance consumer chunk');
             const chunk=results[0].output[0];expect(chunk.imports).toEqual([]);expect(chunk.dynamicImports).toEqual([]);
-            const decode=vi.fn(),realm={appearanceOwner:undefined as typeof originalAppearance|undefined,atob,Uint8Array,ArrayBuffer,pako:{ungzip},__observeUserscriptDataDecode:decode};
+            const decode=vi.fn(),realm={appearanceOwner:undefined as typeof originalAppearance|undefined,atob,Uint8Array,ArrayBuffer,__observeUserscriptDataDecode:decode};
             // Standalone shares one skin/font group decode, plus the two independently compressed popup catalogs.
-            runInNewContext(chunk.code,realm,{timeout:5000});expect(realm.appearanceOwner).toBeDefined();complete(realm.appearanceOwner!);expect(decode).toHaveBeenCalledTimes(enabled?(standalone==='1'?3:2):0);
+            runInNewContext(chunk.code,realm,{timeout:5000});expect(realm.appearanceOwner).toBeDefined();complete(realm.appearanceOwner!);expect(decode).toHaveBeenCalledTimes(3);
             expect(readFileSync(resolve(root,'public/third-party-notices/lobe-icons-MIT.txt'),'utf8')).toContain('Copyright (c) 2023 LobeHub');
-        }finally{rmSync(directory,{recursive:true,force:true});vi.unstubAllEnvs();vi.resetModules();}
+        }finally{rmSync(directory,{recursive:true,force:true});}
     }, 30_000);
 });
 
@@ -3046,9 +2713,7 @@ describe('standalone immutable glossary and UI catalogs', () => {
         ['src/core/config/catalog/services.ts', ['cloudCredentialLabels']],
         ['src/core/config/featureServices.ts', ['featureServiceDefinitions']],
         ['src/core/config/videoSubtitleAppearance.ts', ['VIDEO_SUBTITLE_SKINS']],
-        ['src/features/settings/model/chromeTranslationPreparation.ts', ['TEST_SAMPLES']],
         ['src/core/i18n/messages/aiRequestTimeout.ts', ['aiRequestTimeoutChineseMessages', 'aiRequestTimeoutMessages']],
-        ['src/core/config/driveSync.ts', ['VISIBLE_FIELDS']],
         ['src/features/settings/model/navigation.ts', ['settingsPagePanels', 'settingsSearchTargets', 'STATIC_NAVIGATION_GROUPS']],
         ['src/core/config/translationLoadingStyle.ts', ['translationLoadingStyleOptions']],
         ['src/core/config/freeTranslation.ts', ['FREE_TRANSLATION_PROVIDERS']],
@@ -3133,25 +2798,44 @@ describe('standalone shared AI timeout locale data', () => {
     });
 });
 
-describe('userscript bundled CSS encoding', () => {
-    it.each(['0', '1'])('preserves exact gzip bytes and CSS in standalone mode %s', async standalone => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
-        try {
-            vi.resetModules();
-            const {default: configuration} = await import('@/userscript/vite.config');
-            const {gzipUserscriptBuildData} = await import('@/userscript/buildGzip');
-            const plugin = (configuration as {plugins: Array<{name:string;generateBundle?:{handler:Function}}>}).plugins.find(item => item.name === 'bundle-userscript-css')!;
-            const entry = {type:'chunk', isEntry:true, code:'var fixture = 1;', moduleIds:[]};
-            const css = '/* 世界 */\n:root{--text:"quoted";color:red}';
-            const bundle = {'entry.js':entry, 'fixture.css':{type:'asset', fileName:'fixture.css', source:css}};
-            await Reflect.apply(plugin.generateBundle!.handler, {}, [{}, bundle]);
-            const encoded = JSON.parse(entry.code.match(/globalThis\.__fluentReadUserscriptCssCompressed=("[^"\n]*")/)![1]);
-            expect(encoded.startsWith('~91:')).toBe(standalone === '1');
-            const bytes = standalone === '1' ? decodeUserscriptData(encoded) : Buffer.from(encoded, 'base64');
-            expect(Buffer.from(bytes)).toEqual(gzipUserscriptBuildData(Buffer.from(css)));
-            expect(gunzipSync(bytes).toString('utf8')).toBe(css);
-            expect(bundle).not.toHaveProperty('fixture.css');
-        } finally {vi.unstubAllEnvs();vi.resetModules();}
+describe('userscript 2-tier CSS split and compression', () => {
+    it('classifies Page Core vs Options CSS cleanly at module boundaries', () => {
+        const root = process.cwd();
+        expect(classifyUserscriptCssTier(resolve(root, 'userscript/QuickPanel.vue?vue&type=style&index=0&scoped=abc&lang.css'))).toBe('page');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/features/floating-ball/ui/FloatingBall.vue?vue&type=style&index=0&lang.css'))).toBe('page');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/ui/styles/shadow-tokens.css'))).toBe('page');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/ui/styles/tokens.css'))).toBe('page');
+        expect(classifyUserscriptCssTier(resolve(root, 'node_modules/element-plus/es/components/select/style/css.css'))).toBe('options');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/features/settings/ui/settings-page.css'))).toBe('options');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/features/settings/ui/interface-font-previews.css'))).toBe('options');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/app/options/OptionsApp.vue?vue&type=style&index=0&lang.css'))).toBe('options');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/ui/styles/interface-skins/popup-skins-themes.css'))).toBe('options');
+    });
+
+    it('emits compressed Page Core CSS and lazy Options CSS separately with compact Base91', async () => {
+        const root = process.cwd();
+        const plugins = (userscriptConfig as {plugins: Array<{name:string;buildStart?:Function;transform?:Function;generateBundle?:{handler:Function}}>}).plugins;
+        const splitPlugin = plugins.find(item => item.name === 'split-userscript-css')!;
+        const bundlePlugin = plugins.find(item => item.name === 'bundle-userscript-css')!;
+        const optionsStyleId = resolve(root, 'src/features/settings/ui/settings-page.css');
+        const unusedStyleId = resolve(root, 'src/features/settings/ui/unused.css');
+        splitPlugin.buildStart!();
+        expect(splitPlugin.transform!(':root{--opt:1}', optionsStyleId)).toEqual({code: '', map: null});
+        expect(splitPlugin.transform!(':root{--dead:1}', unusedStyleId)).toEqual({code: '', map: null});
+        expect(splitPlugin.transform!('.ball{color:red}', resolve(root, 'src/features/floating-ball/ui/FloatingBall.vue?vue&type=style&index=0&lang.css'))).toBeNull();
+
+        const entry = {type:'chunk', isEntry:true, code:'var fixture = 1;', moduleIds:[optionsStyleId]};
+        const pageCss = '/* 世界 */\n:root{--text:"quoted";color:red}';
+        const bundle = {'entry.js':entry, 'fixture.css':{type:'asset', fileName:'fixture.css', source:pageCss}};
+        await Reflect.apply(bundlePlugin.generateBundle!.handler, {}, [{}, bundle]);
+        const encodedPage = JSON.parse(entry.code.match(/globalThis\.__fluentReadUserscriptCssCompressed=("[^"\n]*")/)![1]);
+        const encodedOptions = JSON.parse(entry.code.match(/globalThis\.__fluentReadUserscriptOptionsCssCompressed=("[^"\n]*")/)![1]);
+        expect(encodedPage.startsWith('~91:')).toBe(true);
+        expect(encodedOptions.startsWith('~91:')).toBe(true);
+        expect(gunzipSync(decodeUserscriptData(encodedPage)).toString('utf8')).toBe(pageCss);
+        const restoredOptions = gunzipSync(decodeUserscriptData(encodedOptions)).toString('utf8');
+        expect(restoredOptions).toContain('--opt:1');
+        expect(restoredOptions).not.toContain('--dead:1');
+        expect(bundle).not.toHaveProperty('fixture.css');
     }, 30_000);
 });

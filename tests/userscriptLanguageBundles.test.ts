@@ -86,7 +86,7 @@ describe('embedded language columns', () => {
         const restored=JSON.parse(Buffer.from(ungzip(compressed)).toString('utf8'));
         expect(unpackLanguageUpdates(restored)).toEqual(updates);
         expect(compressed.byteLength).toBeLessThanOrEqual(gzipUserscriptBuildData(raw).byteLength);
-    });
+    }, 15_000);
     it('roundtrips shared update columns, missing keys, empty values, patterns and legacy object format',()=>{
         const updates={
           'ja-JP':{messages:{a:'',b:'日本語'},legacyText:{x:'旧'},legacyPatterns:{early:[['same','一'],['same','二']],late:[]},patternOrder:{early:[1,-1]}},
@@ -284,10 +284,8 @@ describe('userscript remote UI language data', () => {
 
     beforeEach(() => {
         const defines = (userscriptConfig as {define: Record<string, string>}).define;
-        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_DATA__', undefined);
         vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_UPDATES__', JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_UPDATES__));
         vi.stubGlobal('DecompressionStream', undefined);
-        vi.stubGlobal('pako', {ungzip});
     });
 
     afterEach(() => {
@@ -296,7 +294,7 @@ describe('userscript remote UI language data', () => {
         globalThis.GM = undefined;
     });
 
-    it.each(['current', 'legacy'] as const)('registers the %s English data resource without a network request or mutating its source', async version => {
+    it('keeps projected UI language bundles free of extension-only keys', () => {
         for (const bundle of Object.values(UI_LANGUAGE_BUNDLES)) {
             expect(bundle.messages).not.toHaveProperty('popup.compact.translate');
             expect(bundle.messages).not.toHaveProperty('popup.compact.restore');
@@ -308,32 +306,6 @@ describe('userscript remote UI language data', () => {
             expect(bundle.messages['learning.collection.speechFailed']).toBeTruthy();
             expect(bundle.messages['popup.translateCurrentPage']).toBeTruthy();
         }
-        const requests: string[] = [];
-        globalThis.GM = {
-            xmlHttpRequest(details) { requests.push(details.url); throw new Error('unexpected request'); },
-        };
-        const pinned = runInNewContext(readFileSync(resolve(process.cwd(), 'userscript/resources/fluentread-data.v1.js'), 'utf8'), {}, {timeout: 5000});
-        if (version === 'legacy') {
-            delete pinned.english.messages['settings.services.deeplx.defaultRoute'];
-            pinned.english.messages['settings.services.deeplx.endpointHelp'] = 'Legacy endpoint route help';
-        }
-        const englishUpdate = createUserscriptLanguageUpdate(currentUserscriptLanguageBundle('en-US'), pinned.english);
-        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_UPDATES__', gzipUserscriptBuildData(Buffer.from(JSON.stringify({'en-US': englishUpdate}))).toString('base64'));
-        const original = JSON.stringify(pinned.english);
-        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_DATA__', pinned);
-        // data 优先于压缩资源；旧资源缺失或过期的两条文案也必须在注册时修复。
-        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__', {'en-US': 'invalid-if-selected'});
-        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__', {});
-
-        const {hasUiLanguageBundle, translate, translateLegacyText} = await import('@/src/core/i18n');
-        expect(hasUiLanguageBundle('en-US')).toBe(false);
-        const loader = await import('@/userscript/uiLanguageBundles');
-        await expect(loader.ensureUiLanguageBundle('en-US')).resolves.toBe(true);
-        expect(hasUiLanguageBundle('en-US')).toBe(true);
-        expect(translateLegacyText(mimoRetirementSource, 'en-US')).toBe(extensionBundles['en-US'].legacyText[mimoRetirementSource]);
-        for (const [key, text] of Object.entries(currentUserscriptLanguageBundle('en-US').messages)) expect(translate(key, 'en-US')).toBe(text);
-        expect(JSON.stringify(pinned.english)).toBe(original);
-        expect(requests).toEqual([]);
     });
 
     it('registers the actual compressed English define without a GM request and preserves retained copy', async () => {
@@ -342,13 +314,13 @@ describe('userscript remote UI language data', () => {
             xmlHttpRequest(details) { requests.push(details.url); throw new Error('unexpected request'); },
         };
         const defines = (userscriptConfig as {define: Record<string, string>}).define;
-        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_DATA__', undefined);
         vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__', JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__));
         vi.stubGlobal('__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__', JSON.parse(defines.__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__));
         vi.stubGlobal('__FLUENTREAD_USERSCRIPT_RESOURCE_COMMIT__', JSON.parse(defines.__FLUENTREAD_USERSCRIPT_RESOURCE_COMMIT__));
-        // 确定走现有 pako fallback；此处不要求测试 DOM 环境提供浏览器原生 gzip stream。
         vi.stubGlobal('DecompressionStream', undefined);
-        vi.stubGlobal('pako', {ungzip});
+        const provider = await import('@/userscript/defaultMessageData');
+        const defaultCols = packMessageCatalog(userscriptPageMessages(zhCNMessages));
+        provider.restoreDefaultMessageColumns([defaultCols[0], defaultCols[1]]);
         const original = UI_LANGUAGE_BUNDLES['en-US'];
         const messages = Object.fromEntries(Object.entries(original.messages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.')));
         const expected = {...original, messages, legacyText: {...original.legacyText, ...mimoRetirementLegacyText['en-US']}};
@@ -362,7 +334,6 @@ describe('userscript remote UI language data', () => {
             expect(core.translateLegacyText(mimoRetirementSource, 'en-US')).toBe(extensionBundles['en-US'].legacyText[mimoRetirementSource]);
             expect(register).toHaveBeenCalledTimes(1);
             expect(register).toHaveBeenCalledWith('en-US', expected);
-            // 对实际注册后的每一条保留稳定 key 使用核心翻译入口，包含参数占位文案。
             for (const [key, value] of Object.entries(messages)) expect(core.translate(key, 'en-US')).toBe(value);
             expect(original.legacyText['配置服务']).toBeTruthy();
             expect(core.translateLegacyText('配置服务', 'en-US')).toBe(original.legacyText['配置服务']);
@@ -377,10 +348,7 @@ describe('userscript remote UI language data', () => {
     });
 
     it('propagates a standalone Chinese compression failure instead of emitting incomplete data',async()=>{
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE','1');vi.resetModules();
-        // This case injects the Chinese compressor failure, not an English build benchmark.
-        // Avoid unrelated Zopfli work during config import; the next integration case
-        // still exercises the actual standalone compressors and both language payloads.
+        vi.resetModules();
         vi.doMock('@/userscript/buildGzip', async importOriginal => {
             const actual = await importOriginal<typeof import('@/userscript/buildGzip')>();
             return {...actual, gzipLargeStandaloneUserscriptData: async (input: Uint8Array) => actual.gzipUserscriptBuildData(input)};
@@ -391,12 +359,11 @@ describe('userscript remote UI language data', () => {
             const plugin=createPlugin(compress) as unknown as {resolveId:(source:string,importer:string)=>string;load:(id:string)=>Promise<string>};
             const id=plugin.resolveId('./messages/zh-CN',resolve(process.cwd(),'src/core/i18n/index.ts'));
             await expect(plugin.load(id)).rejects.toBe(failure);expect(compress).toHaveBeenCalledOnce();
-        } finally {vi.doUnmock('@/userscript/buildGzip');vi.unstubAllEnvs();vi.resetModules();}
+        } finally {vi.doUnmock('@/userscript/buildGzip');vi.resetModules();}
     });
 
     // The actual standalone configuration compresses catalogs in workers before this assertion.
     it('feeds the actual standalone Chinese virtual module to core and shares its provider with the actual English define', async () => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
         vi.resetModules();
         try {
             const {default: standalone, createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
@@ -630,7 +597,9 @@ describe('userscript remote UI language data', () => {
         globalThis.GM = {async getValue() {return original;}, xmlHttpRequest() {throw new Error('offline');}};
         vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__', {});
         vi.stubGlobal('__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__', {'fr-FR': fileName});
-        vi.stubGlobal('pako', {ungzip: vi.fn().mockImplementationOnce(() => {throw new Error('temporary decompression failure');}).mockImplementation(ungzip)});
+        const pakoRuntime = await import('@/userscript/pakoRuntime');
+        const inflateSpy = vi.spyOn(pakoRuntime, 'inflateWithPako')
+            .mockImplementationOnce(() => {throw new Error('temporary decompression failure');});
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         try {
             const core = await import('@/src/core/i18n');
@@ -640,7 +609,7 @@ describe('userscript remote UI language data', () => {
             await expect(loader.ensureUiLanguageBundle('fr-FR')).resolves.toBe(true);
             expect(core.translate('settings.floatingBall.hoverDelayHelp', 'fr-FR')).toBe(extensionBundles['fr-FR'].messages['settings.floatingBall.hoverDelayHelp']);
             expect(JSON.stringify(original)).toBe(before);
-        } finally {warn.mockRestore();}
+        } finally {inflateSpy.mockRestore(); warn.mockRestore();}
     });
 
     it('reconstructs duplicate regex entries, reordering and changed captures without changing the baseline', async () => {

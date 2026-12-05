@@ -155,11 +155,7 @@ function verificationOwners(path: string, strictCoverage: Set<string>): Verifica
         // 固定 Unicode 源、全标量集合对照与离线再生成检查由图片排版专项负责。
         || path === 'scripts/generate-image-grapheme-space-data.mjs'
         || path === 'scripts/generate-image-line-punctuation-data.mjs'
-        || path === 'scripts/build-userscript-standalone.mjs'
-        || path === 'scripts/build-userscript-greasyfork.mjs'
         || path === 'scripts/verify-userscript-build.mjs'
-        || path === 'scripts/verify-userscript-greasyfork-build.mjs'
-        || path === 'scripts/verify-userscript-standalone-build.mjs'
         || path === 'scripts/export-site-rule-pack.mjs'
         || path === 'scripts/update-readme-contributors.mjs'
         || path.startsWith('vitest.')

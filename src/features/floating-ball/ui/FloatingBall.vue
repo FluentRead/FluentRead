@@ -21,7 +21,7 @@
     @pointermove="keepMangaToolsVisible"
     @focusin="handleFocusIn"
     @focusout="handleFocusOut"
-    @pointerdown.capture="!isUserscript && handleBallPointerDown($event)"
+    @pointerdown.capture="handleBallPointerDown($event)"
     @keydown.esc="handleDocumentKeydown"
   >
     <button
@@ -32,7 +32,7 @@
       :aria-label="mainActionLabel"
       :aria-pressed="mainTranslates ? isTranslating : undefined"
       :aria-busy="mainTranslates ? displayTranslationStatus === 'translating' : undefined"
-      :aria-expanded="!isUserscript && presentation.clickAction === 'settings' ? popupOpen : undefined"
+      :aria-expanded="presentation.clickAction === 'settings' ? popupOpen : undefined"
       :title="mainActionTitle"
       @pointerdown="startDrag"
       @lostpointercapture="cancelPointerInteraction"
@@ -116,7 +116,7 @@
         type="button"
         :aria-label="settingsActionLabel"
         :title="settingsActionLabel"
-        :aria-expanded="isUserscript ? undefined : popupOpen"
+        :aria-expanded="popupOpen"
         @click.stop="onSettingsClick($event)"
       >
         <svg viewBox="6 4 16 16" fill="none" aria-hidden="true">
@@ -131,8 +131,8 @@
         class="floating-ball-tool floating-ball-hide"
         type="button"
         :aria-label="hideActionLabel"
-        :aria-expanded="isUserscript ? undefined : hideMenuOpen"
-        :aria-controls="!isUserscript && hideMenuOpen ? 'fr-floating-ball-hide-options' : undefined"
+        :aria-expanded="hideMenuOpen"
+        :aria-controls="hideMenuOpen ? 'fr-floating-ball-hide-options' : undefined"
         :title="hideActionLabel"
         @click.stop="handleHideClick"
       >
@@ -143,7 +143,7 @@
     </div>
 
     <div
-      v-if="!isUserscript && hideMenuOpen"
+      v-if="hideMenuOpen"
       id="fr-floating-ball-hide-options"
       ref="hidePanel"
       class="floating-ball-hide-panel"
@@ -169,7 +169,6 @@ import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/d
 import {useUiI18n} from '@/src/ui/i18n';
 
 const {translateLegacy: t, t: translateMessage} = useUiI18n();
-const isUserscript = import.meta.env.BROWSER === 'userscript';
 const DRAG_THRESHOLD = 6;
 const HOVER_EXIT_DELAY = 140;
 const MANGA_IDLE_DELAY = 2500;
@@ -248,7 +247,7 @@ const showSettingsTool = computed(() => showPageTools.value && presentation.valu
 const showMangaReadingTool = computed(() => !!(props.manga?.available && props.manga.active && !props.manga.areaFallback && props.onMangaReading));
 
 const hideChoices = computed<FloatingBallHideScope[]>(() => props.canHideOnSite ? ['page', 'site', 'global'] : ['page', 'global']);
-const hideActionLabel = computed(() => translateMessage(isUserscript ? 'floatingBall.hide.page' : 'floatingBall.hide.title'));
+const hideActionLabel = computed(() => translateMessage('floatingBall.hide.title'));
 const displayTranslationStatus = computed(() => isTranslating.value ? translationStatus.value : 'idle');
 const translationIndicator = computed(() => ({idle: '', translating: '…', translated: '✓', error: '!'}[displayTranslationStatus.value]));
 const translationActionLabel = computed(() => {
@@ -310,8 +309,7 @@ const mangaTitle = computed(() => {
   return [message, pct, mangaProgressSummary.value, pendingErrors, t('暂停并显示原图')].filter(Boolean).join(' · ');
 });
 const mangaReadingLabel = computed(() => t(isMangaReadingOpen.value ? '关闭漫画文字' : '查看漫画文字'));
-const settingsActionLabel = computed(() => translateMessage(isUserscript
-  ? 'settings.floatingBall.click.settings' : 'settings.floatingBall.click.quickPanel'));
+const settingsActionLabel = computed(() => translateMessage('settings.floatingBall.click.quickPanel'));
 const mainAction = computed(() => mainTranslates.value ? translationActionLabel.value
   : presentation.value.clickAction === 'settings' ? settingsActionLabel.value : '');
 const mainActionLabel = computed(() => {
@@ -731,13 +729,16 @@ function setPosition(nextSide: 'left' | 'right', nextVertical: number | null) {
   verticalPosition.value = nextVertical;
 }
 
-defineExpose(isUserscript
-  ? {toggleTranslation, setTranslationState, setTranslationStatus, setPosition}
-  : {toggleTranslation, setTranslationState, setTranslationStatus, setPosition,
-    setPopupOpen: (open: boolean) => {
-      if (!open && popupOpen.value) touchExpanded.value = false;
-      popupOpen.value = open;
-    }});
+defineExpose({
+  toggleTranslation,
+  setTranslationState,
+  setTranslationStatus,
+  setPosition,
+  setPopupOpen: (open: boolean) => {
+    if (!open && popupOpen.value) touchExpanded.value = false;
+    popupOpen.value = open;
+  },
+});
 
 function closeHideMenu(restoreFocus = false) {
   if (!hideMenuOpen.value) return;
@@ -746,10 +747,6 @@ function closeHideMenu(restoreFocus = false) {
 }
 
 function handleHideClick(event: MouseEvent) {
-  if (isUserscript) {
-    props.onHide?.('page', event);
-    return;
-  }
   if (hideMenuOpen.value) {
     closeHideMenu();
     return;

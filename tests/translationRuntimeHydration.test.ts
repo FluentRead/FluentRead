@@ -136,13 +136,10 @@ describe('实际翻译 composition 的水合与总截止时间', () => {
 
 describe('实际 Vite 翻译组合根的统计可达性', () => {
     it.each([
-        ['compact', '0', 'userscript', false, false],
-        ['standalone', '1', 'userscript', true, false],
-        ['extension', '0', 'chrome', true, true],
-    ] as const)('%s 仅打包实际消费的统计仓库', async (_mode, standalone, browser, hasUsage, hasStats) => {
+        ['standalone', 'userscript', true, false],
+        ['extension', 'chrome', true, true],
+    ] as const)('%s 仅打包实际消费的统计仓库', async (_mode, browser, hasUsage, hasStats) => {
         vi.useRealTimers();
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
         const {mkdtempSync, realpathSync, writeFileSync, rmSync} = await import('node:fs');
         const {tmpdir} = await import('node:os');
         const {resolve, isAbsolute} = await import('node:path');
@@ -155,13 +152,13 @@ describe('实际 Vite 翻译组合根的统计可达性', () => {
         const root = process.cwd();
         const fixture = realpathSync(mkdtempSync(resolve(tmpdir(), 'fluentread-stats-build-')));
         const runtime = resolve(root, 'src/app/translation/runtime.ts');
-        const platformFull = resolve(root, 'userscript/platformFull.ts');
+        const platform = resolve(root, 'userscript/platform.ts');
         const usage = resolve(root, 'src/platform/storage/modelUsageRepository.ts');
         const stats = resolve(root, 'src/platform/storage/translationStatsRepository.ts');
         const usageAggregation = resolve(root, 'src/services/model-usage/aggregation.ts');
         const statsAggregation = resolve(root, 'src/services/translation-stats/aggregation.ts');
         // 数据库、聚合、handler 和组合根使用真实源码；网络/配置等无关端口外置，避免此构建测试启动页面。
-        const owned = new Set([runtime, platformFull, usage, stats, usageAggregation, statsAggregation,
+        const owned = new Set([runtime, platform, usage, stats, usageAggregation, statsAggregation,
             resolve(root, 'src/services/model-usage/types.ts'), resolve(root, 'src/services/translation-stats/types.ts'),
             resolve(root, 'src/app/background/handlers/modelUsage.ts')]);
         const similar = resolve(fixture, 'modelUsageRepository.ts');
@@ -171,8 +168,8 @@ describe('实际 Vite 翻译组合根的统计可达性', () => {
         writeFileSync(entry, `import {translateWithCache} from ${JSON.stringify(runtime)};
             import {marker} from ${JSON.stringify(similar)};
             import source from ${JSON.stringify(rawUsage)};
-            ${standalone === '1' ? `import {createPlatformMessageHandler} from ${JSON.stringify(platformFull)};` : ''}
-            globalThis.statsBuildFixture = {translateWithCache, marker, source${standalone === '1' ? ', createPlatformMessageHandler' : ''}};`);
+            ${browser === 'userscript' ? `import {createPlatformMessageHandler} from ${JSON.stringify(platform)};` : ''}
+            globalThis.statsBuildFixture = {translateWithCache, marker, source${browser === 'userscript' ? ', createPlatformMessageHandler' : ''}};`);
         try {
             const result = await build({root, configFile: false, publicDir: false, logLevel: 'silent',
                 resolve: resolveOptions, define: {...config.define, 'import.meta.env.BROWSER': JSON.stringify(browser)},
@@ -193,8 +190,8 @@ describe('实际 Vite 翻译组合根的统计可达性', () => {
             expect(moduleIds.includes(usageAggregation)).toBe(hasUsage);
             expect(moduleIds.includes(stats)).toBe(hasStats);
             expect(moduleIds.includes(statsAggregation)).toBe(hasStats);
-            expect(moduleIds.includes(platformFull)).toBe(standalone === '1');
-            if (standalone === '1') expect(moduleIds).toContain(resolve(root, 'src/app/background/handlers/modelUsage.ts'));
+            expect(moduleIds.includes(platform)).toBe(browser === 'userscript');
+            if (browser === 'userscript') expect(moduleIds).toContain(resolve(root, 'src/app/background/handlers/modelUsage.ts'));
             expect(moduleIds).toContain(similar); expect(moduleIds).toContain(rawUsage);
             expect(chunks.map(chunk => chunk.code).join('\n')).toContain('similarly-named-owner');
         } finally { rmSync(fixture, {recursive: true, force: true}); }

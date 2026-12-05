@@ -253,7 +253,7 @@ describe('popup feature visibility', () => {
         const popup = source('src/app/popup/PopupLanguageSelect.vue');
         const center = source('src/features/translation-center/ui/TranslationCenter.vue');
         const documentApp = source('src/app/document-translation/DocumentApp.vue');
-        const userscript = source('userscript/SettingsPanel.vue');
+        const userscript = source('userscript/QuickPanel.vue');
         for (const entry of [popup, center, documentApp, userscript]) {
             expect(entry).toContain('options.from');
             expect(entry).not.toContain('options.form');
@@ -442,7 +442,7 @@ describe('popup feature visibility', () => {
             && prop.name === 'data-testid' && prop.value?.content === 'speech-online-voices'))!;
         expect(voiceRow).toBeDefined();
         expect(voiceRow.children).toContain(voiceControls[0]);
-        expect(directive(voiceRow, 'if')).toBe("ttsMode !== 'local-only'");
+        expect(directive(voiceRow, 'if')).toBe("!browserCapabilities.extensionDom || ttsMode !== 'local-only'");
         // 译文样式迁到界面风格页的样式卡片；弹窗“译文显示”只保留翻译模式并跳转到那里。
         expect(settings).not.toContain('v-model="config.style"');
         expect(translationStyle).toContain('@click="selectPreset(preset.value)"');

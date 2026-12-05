@@ -1309,6 +1309,7 @@ export default defineConfig({
                 'src/features/image-translation/services/recognitionPipeline.ts',
                 'src/features/image-translation/services/typographyCore.ts',
                 'src/features/document-translation/ui/pdfFigureLightbox.ts',
+                'src/core/i18n/messages/userscript.ts',
                 'src/app/content/syncedSubframeRuntime.ts',
                 'src/app/popup/useSafariFreePool.ts',
                 'src/providers/translation/aiHttp.ts',

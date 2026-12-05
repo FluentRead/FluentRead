@@ -86,6 +86,7 @@ import {searchServiceOptions, splitServiceChoices, type ServiceOption, type Serv
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {useUiI18n} from '@/src/ui/i18n';
 import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 type Field = {id: string; feature?: FeatureServiceDefinition};
 type PickerSession = {field: Field; config: Config; selected: string; service: string; current: () => boolean};
@@ -99,7 +100,11 @@ const session = shallowRef<PickerSession | null>(null);
 const editing = computed(() => session.value?.field || null);
 const searchInput = shallowRef<HTMLInputElement | null>(null);
 const results = shallowRef<HTMLElement | null>(null), panel = shallowRef<HTMLElement | null>(null);
-const fields: Field[] = [{id: 'default'}, ...featureServiceDefinitions.map(feature => ({id: feature.id, feature}))];
+const USERSCRIPT_FEATURE_IDS = new Set(['hover', 'selection', 'input', 'reading']);
+const availableFeatureDefinitions = import.meta.env.BROWSER === 'userscript' || browserCapabilities.browser === 'userscript'
+  ? featureServiceDefinitions.filter(feature => USERSCRIPT_FEATURE_IDS.has(feature.id))
+  : featureServiceDefinitions;
+const fields: Field[] = [{id: 'default'}, ...availableFeatureDefinitions.map(feature => ({id: feature.id, feature}))];
 const labels = computed(() => {
   const result = new Map<string, string>();
   for (const option of props.serviceOptions) if (!result.has(option.value)) result.set(option.value, option.label);

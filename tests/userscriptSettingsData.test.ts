@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {runInNewContext} from 'node:vm';
-import {inflateWithPako} from '@/userscript/pakoBundled';
+import {inflateWithPako} from '@/userscript/pakoRuntime';
 import {decodeUserscriptData} from '@/userscript/dataEncoding';
 import {gzipUserscriptBuildData} from '@/userscript/buildGzip';
 import ts from 'typescript';
@@ -27,7 +27,6 @@ const tables = [
     ['src/services/diagnostics/index.ts', 'diagnosticUiKeys'],
     ['src/core/language/codes.ts', 'LANGUAGE_ALIASES'],
     ['src/core/language/codes.ts', 'DEFAULT_SCRIPTS'],
-    ['src/features/image-translation/ocrLanguages.ts', 'IMAGE_OCR_LANGUAGE_PACKS'],
     ['src/core/config/selectionPreview.ts', 'learningPreviewAnswers'],
     ['src/ui/translationLoadingIndicator.ts', 'HOST_IMPORTANT_STYLES'],
 ] as const;
@@ -82,21 +81,9 @@ describe('standalone static settings data representation', () => {
             .replace(/import \{decodeUserscriptData as __fluentreadDecodeSettingsData\} from '@\/userscript\/dataEncoding';\n/u, '')).toBe(source);
     });
 
-    it.each([
-        ['ordinary', '0', '0', false],
-        ['standalone', '1', '0', true],
-        ['greasy-fork', '0', '1', false],
-        ['standalone-and-greasy', '1', '1', false],
-    ] as const)('preserves full language labels through the actual %s Vite configuration', async (_label, standalone, greasy, enabled) => {
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
+    it('preserves full language labels through the actual unified Vite configuration', async () => {
         try {
             vi.resetModules();
-            // This case checks real settings-plugin registration and complete label data.
-            // Unrelated large UI-message worker compression has its own real-worker suite.
-            // Keep its lossless baseline here; the settings AST/codec remain the real ones.
             vi.doMock('@/userscript/buildGzip', async original => {
                 const actual = await original<typeof import('@/userscript/buildGzip')>();
                 return {...actual, gzipLargeStandaloneUserscriptData: async (data: Uint8Array) => actual.gzipUserscriptBuildData(data)};
@@ -108,26 +95,22 @@ describe('standalone static settings data representation', () => {
             const path = resolve(root, 'src/core/config/catalog/targetLanguageLabels.ts');
             const original = readFileSync(path, 'utf8');
             const result = run(original, path);
-            if (!enabled) expect(result).toBeNull();
-            else {
-                const resolveId = plugin.resolveId as (id: string) => string | undefined;
-                const virtualId = resolveId('virtual:fluentread-standalone-settings-data');
-                expect(virtualId).toBeTypeOf('string');
-                const load = plugin.load as (id: string) => Promise<string>;
-                const module = await load.call({addWatchFile: () => {}}, virtualId!);
-                const group = {decodeUserscriptData, inflateWithPako,
-                    getSettingsData: undefined as undefined | ((index: number) => unknown)};
-                runInNewContext(module.replace(/^import .*;\n/gmu, '')
-                    .replace('export function getSettingsData', 'globalThis.getSettingsData = function'), group, {timeout: 1000});
-                expect(group.getSettingsData).toBeTypeOf('function');
-                for (const name of ['multilingualTargetLanguageLabels', 'englishTargetLanguageLabels']) {
-                    expect(JSON.stringify(value(initializer(result!.code, name), {__fluentreadGetSettingsData: group.getSettingsData})))
-                        .toBe(JSON.stringify(value(initializer(original, name))));
-                }
+            const resolveId = plugin.resolveId as (id: string) => string | undefined;
+            const virtualId = resolveId('virtual:fluentread-standalone-settings-data');
+            expect(virtualId).toBeTypeOf('string');
+            const load = plugin.load as (id: string) => Promise<string>;
+            const module = await load.call({addWatchFile: () => {}}, virtualId!);
+            const group = {decodeUserscriptData, inflateWithPako,
+                getSettingsData: undefined as undefined | ((index: number) => unknown)};
+            runInNewContext(module.replace(/^import .*;\n/gmu, '')
+                .replace('export function getSettingsData', 'globalThis.getSettingsData = function'), group, {timeout: 1000});
+            expect(group.getSettingsData).toBeTypeOf('function');
+            for (const name of ['multilingualTargetLanguageLabels', 'englishTargetLanguageLabels']) {
+                expect(JSON.stringify(value(initializer(result!.code, name), {__fluentreadGetSettingsData: group.getSettingsData})))
+                    .toBe(JSON.stringify(value(initializer(original, name))));
             }
         } finally {
             vi.doUnmock('@/userscript/buildGzip');
-            vi.unstubAllEnvs();
             vi.resetModules();
         }
     });

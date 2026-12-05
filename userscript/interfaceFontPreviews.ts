@@ -18,7 +18,7 @@ function declaration(rule: string, name: string): string | undefined {
 
 /** 仅在设置页挂载时调用；字体实例属于返回句柄，不复用其他挂载的实例。 */
 export function installUserscriptInterfaceFontPreviews(
-    css = globalThis.__fluentReadUserscriptCss || '',
+    css = globalThis.__fluentReadUserscriptOptionsCss || globalThis.__fluentReadUserscriptCss || '',
 ): UserscriptInterfaceFontPreviewMount {
     let disposed = false;
     const installed: FontFace[] = [];

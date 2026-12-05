@@ -14,13 +14,11 @@ function parseArgs(argv) {
     installLabel: '从文件安装',
     saveLabel: '保存并关闭',
     installedLabel: '脚本已安装。',
-    settingsMode: 'compact',
   };
   const names = new Set([
     'artifact', 'managerExtension', 'browserPath', 'playwrightRoot',
     'focusSafeHelper', 'artifactsDir', 'timeout', 'installMode',
     'installLabel', 'saveLabel', 'installedLabel',
-    'settingsMode',
   ]);
   for (let index = 0; index < argv.length; index += 2) {
     const token = argv[index];
@@ -40,7 +38,6 @@ function parseArgs(argv) {
   args.timeout = Number(args.timeout);
   if (!Number.isSafeInteger(args.timeout) || args.timeout < 1000) throw new Error('--timeout must be at least 1000 ms');
   if (!['file', 'url'].includes(args.installMode)) throw new Error('--install-mode must be file or url');
-  if (!['compact', 'full'].includes(args.settingsMode)) throw new Error('--settings-mode must be compact or full');
   return args;
 }
 
@@ -64,9 +61,8 @@ function readUserscriptMetadata(source) {
   if (!source.startsWith('// ==UserScript==\n')) throw new Error('Artifact lacks userscript metadata');
   const version = source.match(/^\/\/ @version\s+(\S+)$/m)?.[1];
   const requires = [...source.matchAll(/^\/\/ @require\s+(\S+)$/gm)].map((match) => match[1]);
-  if (requires.some((url) => !url.startsWith('https://')
-    && !/^http:\/\/127\.0\.0\.1:\d+\/fluentread-(?:vendor|data)\.v1\.js$/u.test(url))) {
-    throw new Error('Unsupported userscript @require URL in manager smoke test');
+  if (requires.length > 0) {
+    throw new Error(`Unified standalone userscript must have zero @require declarations: ${requires.join(', ')}`);
   }
   if (!version) throw new Error('Artifact lacks a version declaration');
   return {version, requires};
@@ -138,41 +134,6 @@ async function withSettingsShadow(page, callback, values = []) {
     if (objectId) await cdp.send('Runtime.releaseObject', {objectId}).catch(() => {});
     await cdp.detach();
   }
-}
-
-async function readFloatingBallSetting(page) {
-  return withSettingsShadow(page, function () {
-    const label = [...this.querySelectorAll('label.toggle')]
-      .find((item) => item.textContent.includes('显示全文翻译悬浮球'));
-    const input = label?.querySelector('input[type="checkbox"]');
-    if (!input) throw new Error('Floating ball setting was not found');
-    return input.checked;
-  });
-}
-
-async function saveFloatingBallSetting(page, enabled, timeout) {
-  const before = await withSettingsShadow(page, function (nextValue) {
-    const label = [...this.querySelectorAll('label.toggle')]
-      .find((item) => item.textContent.includes('显示全文翻译悬浮球'));
-    const input = label?.querySelector('input[type="checkbox"]');
-    if (!input) throw new Error('Floating ball setting was not found');
-    const previous = input.checked;
-    if (previous !== nextValue) input.click();
-    const save = this.querySelector('footer button.primary');
-    if (!save || save.disabled) throw new Error('Settings save button is not ready');
-    save.click();
-    return previous;
-  }, [enabled]);
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeout) {
-    const status = await withSettingsShadow(page, function () {
-      return this.querySelector('footer .status')?.textContent || '';
-    });
-    if (status.includes('设置已保存')) return {before, status};
-    if (status.includes('保存失败')) throw new Error(`Settings save failed: ${status}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error('Settings did not report a completed save');
 }
 
 async function hoverToggle(page, expected, timeout) {
@@ -278,23 +239,6 @@ async function main() {
       Object.defineProperty(window, '__fluentReadHostDexieBeforeInjection', {value: hostDexie});
       window[Symbol.for('Dexie')] = hostDexie;
     });
-    const requested = new Set(metadata.requires);
-    const successfulRequires = new Set();
-    context.on('response', (response) => {
-      if (!requested.has(response.url())) return;
-      evidence.responses.push({url: response.url(), status: response.status()});
-    });
-    context.on('requestfinished', (request) => {
-      if (!requested.has(request.url())) return;
-      void request.response().then((response) => {
-        if (response && response.status() >= 200 && response.status() < 400) successfulRequires.add(request.url());
-      }).catch((error) => {
-        evidence.requestFailures.push({url: request.url(), error: error.message});
-      });
-    });
-    context.on('requestfailed', (request) => {
-      if (requested.has(request.url())) evidence.requestFailures.push({url: request.url(), error: request.failure()?.errorText});
-    });
     const isManagerWorker = (worker) => worker.url().endsWith('/sw.js');
     const worker = context.serviceWorkers().find(isManagerWorker)
       || await context.waitForEvent('serviceworker', {predicate: isManagerWorker, timeout: args.timeout});
@@ -335,13 +279,7 @@ async function main() {
       }, metadata.version, {timeout: args.timeout});
       evidence.dashboardRegistered = true;
     }
-    // The editor can close while Violentmonkey is still downloading @require files.
-    // A new tab opened in that interval can receive the entry before Vue is available.
-    while (successfulRequires.size < requested.size && Date.now() - installStartedAt < args.timeout) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
     evidence.requireReadyMs = Date.now() - installStartedAt;
-    if (successfulRequires.size < requested.size) throw new Error('Script manager did not finish @require downloads');
     evidence.managerInstalled = true;
 
     const page = await focusSafe.newPageWithoutForeground(context, args.timeout);
@@ -387,16 +325,14 @@ async function main() {
     evidence.hostDexieAfterHover = await readHostDexie(page);
     if (!evidence.hostDexieAfterHover.sameInstance) throw new Error('Hover translation replaced the host Dexie singleton');
 
-    if (args.settingsMode === 'full') {
-      // A trusted click invokes the installed manager's GM.openInTab path.
-      // Directly navigating to the hash would miss a broken settings entry.
-      await page.evaluate(() => {
-        const trigger = document.createElement('button');
-        trigger.id = 'fluentread-test-open-settings';
-        trigger.textContent = 'Open FluentRead settings';
-        trigger.addEventListener('click', () => window.dispatchEvent(new CustomEvent('fluentread-userscript-open-settings')));
-        document.body.appendChild(trigger);
-      });
+    // A trusted click with newTab invokes the installed manager's GM.openInTab path.
+    await page.evaluate(() => {
+      const trigger = document.createElement('button');
+      trigger.id = 'fluentread-test-open-settings';
+      trigger.textContent = 'Open FluentRead settings';
+      trigger.addEventListener('click', () => window.dispatchEvent(new CustomEvent('fluentread-userscript-open-settings', {detail: {newTab: true}})));
+      document.body.appendChild(trigger);
+    });
       const openedPage = context.waitForEvent('page', {timeout: args.timeout});
       await page.locator('#fluentread-test-open-settings').click();
       const settingsPage = await openedPage;
@@ -549,72 +485,7 @@ async function main() {
       if (evidence.windowPlacement?.browserFrontmost !== false
         || evidence.focusPolicy !== 'launchservices-no-foreground') throw new Error('Browser focus isolation failed');
       evidence.status = 'passed';
-      console.log(`Verified full Options userscript ${metadata.version} in ${evidence.manager}; evidence: ${args.artifactsDir}`);
-      return;
-    }
-
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluentread-userscript-open-settings')));
-    await page.waitForFunction(() => Boolean(document.querySelector('#fluent-read-userscript-settings-container')), undefined, {timeout: args.timeout});
-    evidence.settings = await page.evaluate(() => ({
-      open: Boolean(document.querySelector('#fluent-read-userscript-settings-container')),
-      closedShadow: document.querySelector('#fluent-read-userscript-settings-container')?.shadowRoot === null,
-    }));
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluentread-userscript-close-settings')));
-
-    const toggle = (expected) => fullPageToggle(page, expected, args.timeout);
-    evidence.translated = await toggle(1);
-    evidence.translatedScreenshot = path.join(args.artifactsDir, 'translated.png');
-    await page.screenshot({path: evidence.translatedScreenshot});
-    evidence.restored = await toggle(0);
-    evidence.retranslated = await toggle(1);
-
-    // Exercise the actual manager-backed GM storage, not just a simulated API.
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluentread-userscript-open-settings')));
-    await page.locator('#fluent-read-userscript-settings-container').waitFor({state: 'attached', timeout: args.timeout});
-    evidence.persistence = {initial: await readFloatingBallSetting(page)};
-    if (!evidence.persistence.initial) throw new Error('Floating ball was disabled before persistence test');
-    evidence.persistence.disabled = await saveFloatingBallSetting(page, false, args.timeout);
-    await page.locator('#fluent-read-floating-ball-container').waitFor({state: 'detached', timeout: args.timeout});
-    await page.reload({waitUntil: 'domcontentloaded'});
-    await page.waitForFunction(() => Boolean(document.querySelector('#fluent-read-page-styles')), undefined, {timeout: args.timeout});
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluentread-userscript-open-settings')));
-    await page.locator('#fluent-read-userscript-settings-container').waitFor({state: 'attached', timeout: args.timeout});
-    evidence.persistence.afterReload = await readFloatingBallSetting(page);
-    evidence.hostDexieAfterReload = await readHostDexie(page);
-    if (!evidence.hostDexieAfterReload.sameInstance) throw new Error('Reload replaced the host Dexie singleton');
-    if (evidence.persistence.afterReload || await page.locator('#fluent-read-floating-ball-container').count()) {
-      throw new Error('Floating ball preference was lost after reloading the userscript page');
-    }
-    evidence.persistence.reenabled = await saveFloatingBallSetting(page, true, args.timeout);
-    await page.locator('#fluent-read-floating-ball-container').waitFor({state: 'attached', timeout: args.timeout});
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluentread-userscript-close-settings')));
-    evidence.windowPlacement = session.windowPlacement;
-    evidence.focusPolicy = session.focusPolicy;
-
-    for (const url of metadata.requires) {
-      if (!successfulRequires.has(url)) throw new Error(`@require did not return success: ${url}`);
-    }
-    if (evidence.requestFailures.length || evidence.consoleErrors.length) throw new Error('Network or console errors occurred');
-    if (evidence.initial.original !== fixture.original) throw new Error('Initial source text changed');
-    if (evidence.initial.pageVue !== 'undefined' || evidence.initial.pageElementPlus !== 'undefined'
-      || evidence.initial.pageVendor !== 'undefined') {
-      throw new Error('Userscript leaked library globals into the host page');
-    }
-    if (!evidence.settings.open || !evidence.settings.closedShadow) throw new Error('Settings did not open in a closed Shadow DOM');
-    if ([evidence.translated, evidence.restored, evidence.retranslated].some((state, index) =>
-      state.original !== fixture.original || state.adjacentOriginal !== fixture.adjacent
-      || state.count !== [1, 0, 1][index] || state.adjacentCount !== [1, 0, 1][index]
-      || state.url !== fixture.url)) throw new Error('Translation altered the original page');
-    if (!/[\u3400-\u9fff]/u.test(evidence.translated.translation)
-      || !/[\u3400-\u9fff]/u.test(evidence.translated.adjacentTranslation)
-      || !/[\u3400-\u9fff]/u.test(evidence.retranslated.translation)
-      || !/[\u3400-\u9fff]/u.test(evidence.retranslated.adjacentTranslation)) {
-      throw new Error('Translation did not produce Chinese text');
-    }
-    if (evidence.windowPlacement?.mode !== 'background-visible-no-focus'
-      || evidence.windowPlacement.browserFrontmost !== false
-      || evidence.focusPolicy !== 'launchservices-no-foreground') throw new Error('Browser focus isolation failed');
-    evidence.status = 'passed';
+      console.log(`Verified unified standalone userscript ${metadata.version} in ${evidence.manager}; evidence: ${args.artifactsDir}`);
   } catch (error) {
     evidence.status = 'failed';
     evidence.failure = error.message;

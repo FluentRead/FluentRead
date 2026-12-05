@@ -197,10 +197,70 @@ describe('悬浮球 content runtime', () => {
     await onHide('page', {isTrusted: true});
     expect(mounted.remove).toHaveBeenCalledOnce();
     expect(runtime.isFloatingBallAllowedOnPage()).toBe(false);
+    expect(runtime.isFloatingBallHiddenForPage()).toBe(true);
     expect(runtime.mountFloatingBall()).toBeNull();
     expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
     expect(mocks.requestConfigPatch).not.toHaveBeenCalled();
     expect(mocks.restoreOriginalContent).not.toHaveBeenCalled();
+    // 可主动取消当前文档临时隐藏并恢复挂载；未隐藏或禁用时不重复挂载。
+    mocks.config.disableFloatingBall = true;
+    runtime.restoreFloatingBallForPage();
+    expect(runtime.isFloatingBallHiddenForPage()).toBe(false);
+    expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
+    runtime.restoreFloatingBallForPage();
+    mocks.config.disableFloatingBall = false;
+    await onHide('page', {isTrusted: true});
+    expect(runtime.isFloatingBallHiddenForPage()).toBe(true);
+    runtime.restoreFloatingBallForPage();
+    await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2));
+    runtime.unmountFloatingBall();
+  });
+
+  it('userscript 临时隐藏悬浮球后给出可恢复提示，并隔离通知异常与失效上下文', async () => {
+    vi.stubEnv('BROWSER', 'userscript');
+    const context = {isInvalid: false};
+    mocks.createVueShadowUi.mockResolvedValue(ui());
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    try {
+      await runtime.mountFloatingBall(context as never);
+      const {onHide} = mocks.createVueShadowUi.mock.calls[0][1].props;
+      const observedHidden: boolean[] = [];
+      const unsubscribeHidden = runtime.subscribeFloatingBallHiddenForPage((hidden) => {
+        observedHidden.push(hidden);
+      });
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const unsubscribeThrowing = runtime.subscribeFloatingBallHiddenForPage(() => {
+        throw new Error('listener boom');
+      });
+      await onHide('page', {isTrusted: true});
+      expect(observedHidden).toEqual([true]);
+      expect(consoleError).toHaveBeenCalledWith('[FluentRead] 悬浮球隐藏状态通知失败', expect.any(Error));
+      unsubscribeThrowing();
+      consoleError.mockRestore();
+      expect(mocks.showPageNotice).toHaveBeenCalledWith(
+        '悬浮球已临时隐藏，刷新页面或从脚本菜单可恢复。',
+        'success',
+        {key: 'userscript-floating-ball-hidden'},
+      );
+      runtime.restoreFloatingBallForPage();
+      expect(observedHidden).toEqual([true, false]);
+      unsubscribeHidden();
+      await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2));
+      mocks.showPageNotice.mockImplementationOnce(() => {throw new Error('notice unavailable');});
+      await onHide('page', {isTrusted: true});
+      expect(observedHidden).toEqual([true, false]);
+      expect(runtime.isFloatingBallHiddenForPage()).toBe(true);
+      runtime.restoreFloatingBallForPage();
+      await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(3));
+      mocks.showPageNotice.mockClear();
+      context.isInvalid = true;
+      await onHide('page', {isTrusted: true});
+      expect(mocks.showPageNotice).not.toHaveBeenCalled();
+    } finally {
+      runtime.restoreFloatingBallForPage();
+      runtime.unmountFloatingBall();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('网站和全局隐藏通过各自的配置字段保存，并保留已有网站', async () => {
@@ -491,31 +551,71 @@ describe('悬浮球 content runtime', () => {
     else Reflect.set(globalThis, 'location', originalLocation);
   });
 
-  it('userscript 悬浮球继续打开脚本设置入口', async () => {
+  it('userscript 悬浮球打开快捷面板、支持三档隐藏与锚点/弹窗状态同步', async () => {
     vi.stubEnv('BROWSER', 'userscript');
+    vi.stubGlobal('location', {href: 'https://docs.example.com/article'});
     Object.defineProperty(document, 'fullscreenElement', {configurable: true, value: document.createElement('video')});
-    mocks.createVueShadowUi.mockResolvedValueOnce(ui({toggleTranslation: vi.fn()}));
+    const setPopupOpen = vi.fn();
+    const mounted = ui({toggleTranslation: vi.fn(), setPopupOpen});
+    const mainButton = document.createElement('button');
+    mainButton.className = 'floating-ball-main';
+    mounted.uiContainer.append(mainButton);
+    mocks.createVueShadowUi.mockResolvedValueOnce(mounted);
     const runtime = await import('@/src/features/floating-ball/content/runtime');
     await runtime.mountFloatingBall({} as never);
-    const {onSettingsClick, onHide, onPositionChanged, presentation} = mocks.createVueShadowUi.mock.calls[0][1].props;
-    onSettingsClick({isTrusted: true, currentTarget: document.createElement('button')});
+    const {onSettingsClick, onHide, onHideMenuOpen, onPositionChanged, presentation, canHideOnSite} = mocks.createVueShadowUi.mock.calls[0][1].props;
+    expect(canHideOnSite).toBe(true);
+    expect(runtime.getFloatingBallAnchorElement()).toBe(mainButton);
+
+    const anchorButton = document.createElement('button');
+    document.body.append(anchorButton);
+    onSettingsClick({isTrusted: true, currentTarget: anchorButton});
     await Promise.resolve();
-    expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'openOptionsPage'});
+    expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'userscriptOpenQuickPanel'});
+    expect(runtime.getFloatingBallAnchorElement()).toBe(anchorButton);
+
+    runtime.setFloatingBallPopupOpen(true);
+    expect(setPopupOpen).toHaveBeenCalledWith(true);
+    onHideMenuOpen();
+    expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'userscriptCloseQuickPanel'});
+    expect(setPopupOpen).toHaveBeenLastCalledWith(false);
+
+    // 3-scope hide works in userscript (site & global persist via requestConfigPatch)
+    await onHide('site', {isTrusted: true});
+    expect(mocks.requestConfigPatch).toHaveBeenCalledWith(
+      {floatingBallDisabledDomains: ['example.com']}, expect.any(Function),
+    );
     await onHide('global', {isTrusted: true});
-    expect(mocks.requestConfigPatch).not.toHaveBeenCalled();
+    expect(mocks.requestConfigPatch).toHaveBeenCalledWith(
+      {disableFloatingBall: true}, expect.any(Function),
+    );
+
+    runtime.setFloatingBallPopupOpen(true);
+    mocks.sendMessage.mockRejectedValueOnce(new Error('close failed'));
     onPositionChanged('left', 0.4);
+    await Promise.resolve();
+    expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'userscriptCloseQuickPanel'});
     expect(mocks.requestConfigPatch).toHaveBeenCalledWith(
       {floatingBallPosition: 'left', floatingBallVerticalPosition: 0.4}, expect.any(Function),
     );
     mocks.subscribeConfig.mock.calls[0][0]({...mocks.config, floatingBallCompact: true});
     expect(presentation.compact).toBe(true);
     expect(mocks.createAnchoredPopup).not.toHaveBeenCalled();
+
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    mocks.sendMessage.mockRejectedValueOnce(new Error('settings unavailable'));
-    onSettingsClick({isTrusted: true});
+    mocks.sendMessage.mockRejectedValueOnce(new Error('quick panel unavailable'));
+    onSettingsClick({isTrusted: true, currentTarget: anchorButton});
     await Promise.resolve();
-    expect(consoleError).toHaveBeenCalledWith('[FluentRead] 打开设置页失败', expect.any(Error)); consoleError.mockRestore();
+    expect(consoleError).toHaveBeenCalledWith('[FluentRead] 打开快捷面板失败', expect.any(Error));
+    consoleError.mockRestore();
+
+    // Unmounting floating ball (e.g. pause / site disable from Quick Panel) must NOT close Quick Panel
+    runtime.setFloatingBallPopupOpen(true);
+    mocks.sendMessage.mockClear();
     runtime.unmountFloatingBall();
+    await Promise.resolve();
+    expect(mocks.sendMessage).not.toHaveBeenCalledWith({type: 'userscriptCloseQuickPanel'});
+    expect(runtime.getFloatingBallAnchorElement()).toBeNull();
     Object.defineProperty(document, 'fullscreenElement', {configurable: true, value: null});
   });
 

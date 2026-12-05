@@ -33,7 +33,6 @@ import type {MessageCatalog} from '../types';
 import {localTtsChineseMessages} from './localTts';
 import {translationStatsChineseMessages} from './translationStats';
 import {localTranslationChineseMessages} from './localTranslation';
-
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import task7ChineseMessages from './task7-features/zh-CN.json';
 import {scenarioPresetsChineseMessages} from './scenarioPresets';
@@ -45,8 +44,8 @@ import {pdfFigureTranslationChineseMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
 import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
+import {userscriptChineseMessages} from './userscript';
 import {safariPermissionsChineseMessages} from './safariPermissions';
-
 import zhCNCountForms from './count-forms/zh-CN.json';
 
 export const zhCNMessages = {
@@ -63,6 +62,7 @@ export const zhCNMessages = {
     ...interfaceSkinRandomChineseMessages,
     ...popupSponsorChineseMessages,
     ...freePublicProvidersChineseMessages,
+    ...userscriptChineseMessages,
     ...safariPermissionsChineseMessages,
     "settings.backup.includeContext": "包含单词上下文",
     "feedback.serviceHint": "检查所选服务的连接或模型配置后再试。",

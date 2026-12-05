@@ -223,10 +223,7 @@ jobs:
             userscripts)
               pnpm build:userscript
               node scripts/verify-userscript-build.mjs
-              pnpm build:userscript:standalone
-              node scripts/verify-userscript-standalone-build.mjs
               node scripts/release/bundle.mjs --target userscript
-              node scripts/release/bundle.mjs --target userscript-standalone
               ;;
             safari)
               pnpm build:safari

@@ -55,13 +55,13 @@ export function createContextMenuClickHandler({ready, getSettings, getPlan, tabT
                     isSiteDisabled: disabled,
                     isTranslating: state.isTranslated && state.toolbarStatus === 'translating',
                     pageKind,
-                }, snapshot.display).find(entry => entry.menuItemId === item.menuItemId);
-                if (!presentation || !presentation.action) return;
+                }, snapshot.display).find(entry => entry.menuItemId === item.menuItemId)!;
                 if (!presentation.visible) {
                     await reportContextMenuFailure(tabId, info, disabled ? 'disabled' : 'unavailable', currentDocument);
                     return;
                 }
-                const result = await withContextMenuDeadline(runContextMenuAction(presentation.action, tabId, info, tab, state.isTranslated), 5_000);
+                const action = presentation.action!;
+                const result = await withContextMenuDeadline(runContextMenuAction(action, tabId, info, tab, state.isTranslated), 5_000);
                 if (!currentDocument()) return;
                 if (!result.handled) {
                     await reportContextMenuFailure(tabId, info, result.reason ?? 'failed', currentDocument);
@@ -69,7 +69,7 @@ export function createContextMenuClickHandler({ready, getSettings, getPlan, tabT
                 }
                 if (typeof result.isSiteDisabled === 'boolean') tabTranslationStates.setSiteDisabled(tabId, result.isSiteDisabled);
                 if (typeof result.isTranslated === 'boolean') tabTranslationStates.setTranslated(tabId, result.isTranslated, result.toolbarStatus);
-                if (presentation.action === 'translatePage' || presentation.action === 'toggleSite') {
+                if (action === 'translatePage' || action === 'toggleSite') {
                     // 展示刷新有自己的顺序与归属门禁，不让原生菜单写入占用已经确认完成的点击队列。
                     void update(tabId, tabTranslationStates.get(tabId)).catch(() => undefined);
                 }

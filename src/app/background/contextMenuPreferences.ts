@@ -34,7 +34,7 @@ export interface ContextMenuSettingsSnapshot {
 type ContextMenuConfigSource = typeof config;
 
 function formatCompactShortcut(displayName: string): string {
-    const platform = typeof navigator !== 'undefined' ? navigator.platform : '';
+    const platform = globalThis.navigator?.platform ?? '';
     let formatted = displayName;
     if (/Mac|iPod|iPhone|iPad/u.test(platform)) {
         formatted = formatted

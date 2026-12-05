@@ -35,7 +35,7 @@ import {
 import {renderContextMenuTitle} from '@/src/core/context-menu/presentation';
 import {imageMenuEnabled} from '@/src/app/background/imageContextMenu';
 import {readContextMenuSettings} from '@/src/app/background/contextMenuPreferences';
-import {classifyContextMenuPageKind, resolveContextMenuSiteDisabled} from '@/src/app/background/contextMenuPageContext';
+import {classifyContextMenuPageKind, getDocumentReaderBaseUrl, resolveContextMenuSiteDisabled} from '@/src/app/background/contextMenuPageContext';
 import {handleNativePdfSelectionMenuClick, runContextMenuAction, toggleSiteExtensionDisabled} from '@/src/app/background/contextMenuActions';
 import {reportContextMenuFailure} from '@/src/app/background/contextMenuFeedback';
 import {withContextMenuDeadline} from '@/src/app/background/contextMenuDelivery';
@@ -254,6 +254,11 @@ describe('网站被关闭时的菜单出口', () => {
             {id: contextMenuItemId('page', 'group'), title: '流畅阅读（此网站已关闭）', action: null},
             {id: contextMenuItemId('page', 'translatePage'), title: '恢复在此网站使用', action: 'toggleSite'},
         ]);
+        const disabledPdfGroup = titlesFor({translateArea: true, toggleSite: true}, {isTranslated: false, isSiteDisabled: true, pageKind: 'pdf'});
+        expect(disabledPdfGroup.filter(item => item.bucket === 'page' && item.visible).map(item => ({id: item.id, title: item.title, action: item.action}))).toEqual([
+            {id: contextMenuItemId('page', 'group'), title: '流畅阅读（此网站已关闭）', action: null},
+            {id: contextMenuItemId('page', 'toggleSite'), title: '恢复在此网站使用', action: 'toggleSite'},
+        ]);
     });
 
     it('用户已启用网站开关时它保持可见，不因兜底而重复出现', () => {
@@ -334,6 +339,10 @@ describe('页面类型分类与站点停用判断', () => {
         expect(resolveContextMenuSiteDisabled('https://sub.example.com/', true, [])).toBe(false);
         expect(resolveContextMenuSiteDisabled(undefined, true, [])).toBe(true);
         expect(resolveContextMenuSiteDisabled('file:///tmp/a.html', true, [])).toBe(true);
+        vi.stubGlobal('browser', undefined);
+        expect(getDocumentReaderBaseUrl()).toBe('');
+        vi.stubGlobal('browser', {runtime: {getURL: () => 'chrome-extension://ext/document.html?x=1'}});
+        expect(getDocumentReaderBaseUrl()).toBe('chrome-extension://ext/document.html');
     });
 });
 
@@ -371,6 +380,16 @@ describe('右键菜单设置快照', () => {
         state.config.floatingBallHotkey = 'custom';
         state.config.customFloatingBallHotkey = 'Alt+不存在的键';
         expect(readContextMenuSettings().titleContext.shortcut).toBe('');
+    });
+
+    it('跨平台快捷键格式在 macOS、Windows 与无 navigator 环境下均正确格式化', () => {
+        state.config.floatingBallHotkey = 'Alt+T';
+        vi.stubGlobal('navigator', {platform: 'MacIntel'});
+        expect(readContextMenuSettings().titleContext.shortcut).toBe('⌥T');
+        vi.stubGlobal('navigator', {platform: 'Win32'});
+        expect(readContextMenuSettings().titleContext.shortcut).toBe('Alt+T');
+        vi.stubGlobal('navigator', undefined);
+        expect(readContextMenuSettings().titleContext.shortcut).toBe('Alt+T');
     });
 
     it('扩展总开关或右键开关关闭时整套菜单不再创建', () => {
@@ -543,10 +562,10 @@ describe('右键菜单动作执行', () => {
     });
 
     it('整页翻译与恢复原文始终作用于顶层文档，并回传新的翻译状态', async () => {
-        const sendMessage = vi.fn().mockResolvedValue({status: 'success', isTranslated: true});
+        const sendMessage = vi.fn().mockResolvedValue({status: 'success', isTranslated: true, toolbarStatus: 'translating'});
         vi.stubGlobal('browser', {tabs: {sendMessage}});
         expect(await runContextMenuAction('translatePage', 4, {frameId: 2}, {id: 4}, false))
-            .toEqual({handled: true, isTranslated: true});
+            .toEqual({handled: true, isTranslated: true, toolbarStatus: 'translating'});
         expect(sendMessage).toHaveBeenLastCalledWith(4, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0});
         sendMessage.mockResolvedValue({status: 'success'});
         expect(await runContextMenuAction('translatePage', 4, {}, {id: 4}, true))

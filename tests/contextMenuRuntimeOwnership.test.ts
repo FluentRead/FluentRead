@@ -458,6 +458,13 @@ describe('右键菜单原生写入的异步归属', () => {
         api.tabs.onActivated.addListener.mock.calls[0][0]({tabId: 9});await settle();
         expect(api.tabs.sendMessage).not.toHaveBeenCalled();
         expect(api.contextMenus.update).toHaveBeenCalledWith(pageId, expect.objectContaining({visible: false}));
+
+        // 无关的 tab 属性变化（如 favicon）不触发菜单查询，在不可翻译页点击隐藏项反馈 unavailable
+        api.tabs.query.mockClear();
+        api.tabs.onUpdated.addListener.mock.calls[0][0](9, {favIconUrl: 'https://example.com/favicon.ico'});await settle();
+        expect(api.tabs.query).not.toHaveBeenCalled();
+        api.contextMenus.onClicked.addListener.mock.calls[0][0]({menuItemId: pageId, pageUrl: 'chrome://extensions'}, {id: 9, url: 'chrome://extensions'});await settle();
+        expect(state.feedback).toHaveBeenCalledWith(9, expect.any(Object), 'unavailable', expect.any(Function));
     });
 
     it('点击整页翻译回传 translating 状态后立即变为停止翻译，不受同态广播取消', async () => {

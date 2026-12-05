@@ -1,7 +1,7 @@
 /**
  * @file src/features/section-translation/content/index.ts
  * 文件职责：把局部翻译接入网页运行时：监听可选的进入快捷键、为 Popup 与独立快捷方案提供进入容器选择的入口，并在用户点选区域后调用全文翻译引擎翻译或恢复该区域，用页内通知说明无法完成的情况。
- * 主要内容：导出 mountSectionTranslationContentFeature 与 startSectionTranslationPicker；组装选区记忆的持久化、自动补齐和提醒端口，携带方案请求覆盖和最近指针位置进入选择模式，支持同方案取消与跨方案切换，过滤输入场景、站点停用与总开关；用挂载取消域停止旧区域任务，仅为最新确认报告结果。
+ * 主要内容：导出 mountSectionTranslationContentFeature 与 startSectionTranslationPicker；组装选区记忆的持久化、自动补齐和提醒端口，首次打开选择模式时按需动态导入 picker 浮层模块，以原始数值记录最近指针位置避免每帧对象分配，支持同方案取消与跨方案切换，过滤输入场景、站点停用与总开关；用挂载取消域停止旧区域任务，仅为最新确认报告结果。
  * 模块边界：本模块只做入口编排与结果提示，不绘制高亮、不实现区域判定，也不直接操作译文 DOM；选择界面归 ./picker，区域翻译与恢复归全文翻译 feature 的公开接口，按键口径归 core/config/sectionTranslation。
  */
 import {matchesSectionTranslationHotkey} from '@/src/core/config/sectionTranslation';
@@ -23,7 +23,29 @@ import {createRememberedSectionRuntime} from './remembered';
 import {showSectionReminder} from './reminder';
 import {saveRememberedSection, sectionRememberScopes, SectionRuleSaveError} from './save';
 import {isEditingInPage} from '@/src/shared/dom/editingTarget';
-import {isSectionPickerActive, startSectionPicker, stopSectionPicker, type SectionPickerPoint} from './picker';
+import type {SectionPickerOptions, SectionPickerPoint} from './picker';
+
+type SectionPickerModule = typeof import('./picker');
+let loadedPicker: SectionPickerModule | null = null;
+let pickerLoadPromise: Promise<SectionPickerModule> | null = null;
+
+function isPickerActive(): boolean {
+    return loadedPicker?.isSectionPickerActive() === true;
+}
+
+function stopPicker(): void {
+    loadedPicker?.stopSectionPicker();
+}
+
+function loadPicker(): Promise<SectionPickerModule> {
+    pickerLoadPromise ??= import('./picker').then(mod => {
+        loadedPicker = mod;
+        return mod;
+    }).finally(() => {
+        pickerLoadPromise = null;
+    });
+    return pickerLoadPromise;
+}
 
 export interface SectionTranslationContentOptions {
     isSiteDisabled: () => boolean;
@@ -69,7 +91,11 @@ export function mountSectionTranslationContentFeature(
     const lifetime = controller.signal;
     const abort = (): void => controller.abort();
     signal.addEventListener('abort', abort, {once: true});
-    let pointer: SectionPickerPoint | null = null;
+    let pointerX = Number.NaN;
+    let pointerY = Number.NaN;
+    const readPointer = (): SectionPickerPoint | null => (
+        Number.isFinite(pointerX) && Number.isFinite(pointerY) ? {x: pointerX, y: pointerY} : null
+    );
     const matchesConfiguredHotkey = (event: KeyboardEvent): boolean => config.sectionTranslationHotkeyEnabled === true
         && matchesSectionTranslationHotkey(event, config.sectionTranslationHotkey, config.customSectionTranslationHotkey);
 
@@ -82,7 +108,7 @@ export function mountSectionTranslationContentFeature(
         document,
         href: () => document.location.href,
         rules: () => config.sectionTranslationRules,
-        enabled: () => !lifetime.aborted && !options.isSiteDisabled() && config.on === true && !isFullPageTranslationActive() && !isSectionPickerActive(),
+        enabled: () => !lifetime.aborted && !options.isSiteDisabled() && config.on === true && !isFullPageTranslationActive() && !isPickerActive(),
         resolve: resolveSectionLocators,
         translate: async (roots, rule, signal) => {
             const profile = rule.profileId ? config.quickTranslationProfiles.find(item => item.id === rule.profileId && item.action === 'section') : undefined;
@@ -100,16 +126,16 @@ export function mountSectionTranslationContentFeature(
         if (!isCurrent()) return false;
         remembered.pause();
         // 快捷方案再次触发时退出当前选择；切换方案时重新进入，让高亮盘点与请求使用同一方案。
-        if (isSectionPickerActive()) {
+        if (isPickerActive()) {
             if (!invocation) return true;
-            stopSectionPicker();
+            stopPicker();
             if (activeProfileId === invocation.profileId) { activeProfileId = ''; return true; }
         }
         activeProfileId = invocation?.profileId ?? '';
         const revision = ++selectionRevision;
         const profileHotkey = config.quickTranslationProfiles?.find(profile => profile.id === invocation?.profileId)?.hotkey;
-        return startSectionPicker({
-            initialPoint: pointer,
+        const pickerOptions: SectionPickerOptions = {
+            initialPoint: readPointer(),
             rememberScopes: sectionRememberScopes(document.location?.href ?? ''),
             onRemember: async (selection, choice) => {
                 const current = (): boolean => isCurrent() && revision === selectionRevision;
@@ -143,17 +169,23 @@ export function mountSectionTranslationContentFeature(
             text,
             isExitHotkey: event => matchesConfiguredHotkey(event) || Boolean(profileHotkey && matchesHotkey(event, profileHotkey)),
             isEditing: isEditingInPage,
-        });
+        };
+        if (loadedPicker) return loadedPicker.startSectionPicker(pickerOptions);
+        void loadPicker().then(picker => {
+            if (isCurrent() && revision === selectionRevision) picker.startSectionPicker(pickerOptions);
+        }).catch(() => undefined);
+        return true;
     };
 
     document.addEventListener('pointermove', (event) => {
         if (!event.isTrusted || activeStarter !== start) return;
-        pointer = {x: event.clientX, y: event.clientY};
+        pointerX = event.clientX;
+        pointerY = event.clientY;
     }, {capture: true, passive: true, signal: lifetime});
 
     document.addEventListener('keydown', (event) => {
         if (!event.isTrusted || activeStarter !== start) return;
-        if (event.repeat || !matchesConfiguredHotkey(event) || isSectionPickerActive()) return;
+        if (event.repeat || !matchesConfiguredHotkey(event) || isPickerActive()) return;
         if (options.isSiteDisabled() || config.on !== true || isEditingInPage(event)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -166,8 +198,9 @@ export function mountSectionTranslationContentFeature(
         selectionRevision += 1;
         resultRevision += 1;
         activeProfileId = '';
-        pointer = null;
-        stopSectionPicker();
+        pointerX = Number.NaN;
+        pointerY = Number.NaN;
+        stopPicker();
         // 规则监听器先收到导航时，旧选择器仍阻止自动处理；关闭后复核新页可用性。
         remembered.refresh();
     }, {signal: lifetime});
@@ -177,6 +210,6 @@ export function mountSectionTranslationContentFeature(
         // 替代挂载先取消旧控制器，AbortController 只结束一次，因此这里仍持有当前入口。
         activeStarter = null;
         activeController = null;
-        stopSectionPicker();
+        stopPicker();
     }, {once: true});
 }

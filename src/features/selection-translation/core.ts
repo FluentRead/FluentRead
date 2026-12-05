@@ -47,6 +47,7 @@ export {
 } from './domain/selectionFilter';
 
 export {
+    filterSelectionClientRects,
     chooseSelectionRect,
     getSelectionPopupAnchor,
     calculateSelectionPopupPosition,

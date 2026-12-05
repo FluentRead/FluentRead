@@ -21,10 +21,12 @@ import type {
 } from '../binaryShared';
 import {awaitDocumentRead} from '../binaryShared';
 import {
+    createPdfSourceEmbedder,
     drawFormXObject,
     type EmbeddedSourceForm,
-    type createPdfSourceEmbedder,
 } from '../pdfVectorEmbed';
+
+export {createPdfSourceEmbedder};
 import {tryRenderVectorLayoutPage, tryRenderVectorReadingPages} from '../pdfVectorLayout';
 import type {PdfExportExtendedOptions, PdfReadingRegionCrop} from './pdfExportPresets';
 

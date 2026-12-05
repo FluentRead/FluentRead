@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/RemoteConfigSync.vue
 文件职责：用清晰的保存、恢复、端到端口令保护、学习资产合并与可选自动同步流程完成 Google Drive 与 WebDAV 共用的配置云备份。
-主要内容：以同级选项依次展示始终同步且不可关闭的基础配置、默认关闭的学习数据（合并单词本及收藏上下文、个人校订与阅读材料元数据）以及默认关闭的敏感配置；敏感配置须明确同意且风险文案按加密模式自适应，选择在本机持续保存直到手动关闭。
+主要内容：存储方式未配置或暂不可用时隐藏同步范围、端到端加密与自动同步开关，避免在完成连接前堆砌无用选项；配置可用后以同级选项依次展示始终同步且不可关闭的基础配置、默认关闭的学习数据（合并单词本及收藏上下文、个人校订与阅读材料元数据）以及默认关闭的敏感配置；敏感配置须明确同意且风险文案按加密模式自适应，选择在本机持续保存直到手动关闭。
 以统一开关卡呈现自定义端到端加密：默认兼容态仅占一行；首次启用通过聚焦弹窗完成口令双输、强度条评估、三档留存分段选择与遗忘风险确认；已解锁态支持一键切换会话/本机留存与锁定；未解锁态（含云端要求口令或口令错误时）内联展示单输入框解锁条并支持回车或直接同步一步完成；关闭加密经确认弹窗原子切回兼容模式，消除半悬空状态。WebDAV 侧额外展示默认关闭的定时自动同步、分段周期与立即安全合并入口。
 预览说明旧备份范围、端到端升级提示、学习数据逐类增改数量和恢复保护，不在选项区重复展示范围摘要与恢复提示。
 风险确认集中展示存储方式、泄露风险与持续生效的选择；删除确认将云端删除范围、本机保留说明与加粗的确认词合入同一个提示块，输入框紧接其后；次要说明在独立浮层展示，避免展开时改变弹窗与按钮位置。
@@ -15,7 +15,7 @@ Drive 已上传但未完成核验时单独显示警示，不误报未上传，�
 <template>
   <section class="drive-sync" :data-testid="`${kind}-sync`" :aria-busy="busy">
     <slot name="connection" :busy="busy" />
-    <div class="cloud-scope" role="group" :aria-label="t('settings.cloud.scopeTitle')" data-testid="cloud-sync-scope">
+    <div v-if="status?.available" class="cloud-scope" role="group" :aria-label="t('settings.cloud.scopeTitle')" data-testid="cloud-sync-scope">
       <div class="cloud-scope-option">
         <label :for="`${kind}-include-settings`"><strong>{{ t('settings.cloud.basicSettings') }}</strong><span :id="`${kind}-settings-description`">{{ t('settings.cloud.scopeSettingsDescription') }}</span></label>
         <el-switch :id="`${kind}-include-settings`" :model-value="true" disabled :aria-label="t('settings.cloud.basicSettings')" :aria-describedby="`${kind}-settings-description`" data-testid="cloud-include-settings" />
@@ -29,7 +29,7 @@ Drive 已上传但未完成核验时单独显示警示，不误报未上传，�
         <el-switch :id="`${kind}-include-sensitive`" :model-value="includeSensitive" :disabled="busy || previewVisible" :aria-label="t('settings.cloud.includeSensitive')" :aria-describedby="`${kind}-sensitive-description`" data-testid="cloud-include-sensitive" @change="toggleSensitive" />
       </div>
     </div>
-    <div v-if="hasPassphraseSupport" class="e2ee" data-testid="cloud-e2ee-section">
+    <div v-if="hasPassphraseSupport && status?.available" class="e2ee" data-testid="cloud-e2ee-section">
       <div class="cloud-scope-option e2ee-row">
         <label :for="`${kind}-e2ee-enabled`">
           <strong class="e2ee-title">
@@ -104,12 +104,11 @@ Drive 已上传但未完成核验时单独显示警示，不误报未上传，�
           <el-button v-if="status?.available" type="primary" :loading="busy" :disabled="busy" :data-testid="`${kind}-sync-now`" @click="prepare">{{ t('settings.cloud.syncNow', {provider}) }}</el-button>
         </slot>
       </div>
-      <slot name="record" :status="status" :status-text="statusText">
-      <div v-if="status?.account?.email || statusText" class="drive-record" role="status">
+      <slot v-if="$slots.record" name="record" :status="status" :status-text="statusText" />
+      <div v-else-if="status?.account?.email || statusText" class="drive-record" role="status">
         <p v-if="status?.account?.email" :data-testid="`${kind}-last-account`">{{ t('settings.drive.lastAccount', {email: status.account.email}) }}</p>
         <p v-if="statusText" class="drive-status">{{ statusText }}</p>
       </div>
-      </slot>
     </div>
     <div v-if="status?.available" class="cloud-delete-entry"><el-button link type="danger" :loading="deleting" :aria-busy="deleting" :disabled="busy || previewVisible || consentVisible || deleteVisible" :data-testid="`${kind}-delete-backup`" @click="prepareDeletion"><el-icon v-if="!deleting"><Delete /></el-icon>{{ t('settings.cloud.deleteBackup') }}</el-button></div>
     <el-dialog v-model="deleteVisible" class="cloud-delete-dialog cloud-compact-dialog fluentread-cloud-sync-dialog" :title="t(deletion?.hasRemote ? 'settings.cloud.deleteTitle' : 'settings.cloud.deleteAbsent')" width="min(480px, calc(100vw - 24px))" :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" :before-close="cancelDeletion" destroy-on-close @closed="deletion = null">

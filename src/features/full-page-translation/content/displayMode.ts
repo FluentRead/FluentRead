@@ -71,10 +71,43 @@ export function refreshTranslationPresentation(node: HTMLElement, state: Transla
     return syncTranslationDisplayMode(node, state, state.mode === 'single' ? 0 : 1, true);
 }
 
+let cachedSiteDisplayHref: string | undefined;
+let cachedSiteDisplayMode: number | undefined;
+let cachedSiteDisplayDomains: readonly string[] = [];
+let cachedSiteDisplayResult = 0;
+
+function sameDomainEntries(left: readonly string[], right: readonly string[]): boolean {
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+        if (left[index] !== right[index]) return false;
+    }
+    return true;
+}
+
+/** 缓存当前页面地址与站点仅译文名单的解析结果，避免每段译文提交时重复运行域名解析。 */
+export function resolveCurrentSiteTranslationDisplay(
+    settings: SiteTranslationDisplayConfig,
+    href: string = typeof location === 'undefined' ? '' : location.href,
+): number {
+    const domains = settings.translationOnlyDomains ?? [];
+    if (domains.length === 0) return settings.display;
+    if (cachedSiteDisplayHref === href
+        && cachedSiteDisplayMode === settings.display
+        && sameDomainEntries(cachedSiteDisplayDomains, domains)) {
+        return cachedSiteDisplayResult;
+    }
+    const resolved = resolveSiteTranslationDisplay(settings, href);
+    cachedSiteDisplayHref = href;
+    cachedSiteDisplayMode = settings.display;
+    cachedSiteDisplayDomains = domains.slice();
+    cachedSiteDisplayResult = resolved;
+    return resolved;
+}
+
 /** 迟到的安全骨架重放完成后补齐当前显示偏好，避免同值配置去重留下旧模式。 */
 export function refreshTranslationDisplayMode(node: HTMLElement, state: TranslationState): boolean {
     if (!refreshBilingualTranslationSkeleton(node, state)) return false;
-    syncTranslationDisplayMode(node, state, resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href), false, config.translationBeforeOriginal);
+    syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
     return true;
 }
 
@@ -93,7 +126,7 @@ export function createPageTranslationDisplayModeSync<
     initial: T,
     applyPreferences: (next: T) => void,
 ): (next: T) => void {
-    const display = (settings: T) => resolveSiteTranslationDisplay(settings, typeof location === 'undefined' ? '' : location.href);
+    const display = (settings: T) => resolveCurrentSiteTranslationDisplay(settings);
     let previous = display(initial);
     let previousOrder = Boolean(initial.translationBeforeOriginal);
     let previousMatchSourceFont = initial.matchSourceFont !== false;

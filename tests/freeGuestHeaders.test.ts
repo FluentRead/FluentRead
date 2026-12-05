@@ -8,6 +8,7 @@ import {describe, expect, it, vi} from 'vitest';
 import {
     createFreeGuestFetch,
     FREE_GUEST_RULE_ID,
+    hasAnyRawHeader,
     isFreeGuestUnavailableError,
     MIRAI_GUEST_HEADER,
     readFreeGuestRequest,
@@ -179,5 +180,20 @@ describe('freeGuestHeaders DNR transport', () => {
         releaseFirst();
         await expect(firstPromise).resolves.toBeInstanceOf(Response);
         expect(slowFetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it('fast-checks raw HeadersInit shapes in hasAnyRawHeader without constructing Headers', async () => {
+        const names = new Set([YOUDAO_GUEST_HEADER.toLowerCase(), MIRAI_GUEST_HEADER.toLowerCase()]);
+        expect(hasAnyRawHeader(undefined, names)).toBe(false);
+        expect(hasAnyRawHeader(new Headers({'Content-Type': 'text/plain'}), names)).toBe(false);
+        expect(hasAnyRawHeader(new Headers({[YOUDAO_GUEST_HEADER]: 'g1'}), names)).toBe(true);
+        expect(hasAnyRawHeader([['Content-Type', 'text/plain']], names)).toBe(false);
+        expect(hasAnyRawHeader([[MIRAI_GUEST_HEADER.toUpperCase(), 'm1']], names)).toBe(true);
+        expect(hasAnyRawHeader({'Content-Type': 'application/json'}, names)).toBe(false);
+        expect(hasAnyRawHeader({[YOUDAO_GUEST_HEADER]: 'g1'}, names)).toBe(true);
+        expect(readFreeGuestRequest(YOUDAO_URL, 'POST', new Headers())).toBeUndefined();
+        const wrapped = createFreeGuestFetch(createRulesApi(), 'ext-domain', vi.fn(async () => new Response('ok')));
+        await expect(wrapped(YOUDAO_URL, {headers: {[YOUDAO_GUEST_HEADER]: 'guest-1'}}))
+            .rejects.toMatchObject({freeGuestUnavailable: true});
     });
 });

@@ -1015,26 +1015,81 @@ describe('悬浮球 content runtime', () => {
 });
 
 describe('全文翻译进度面板 content runtime', () => {
-  it('只在开启且获得上下文后挂载，卸载幂等', async () => {
+  async function loadProgressPanelRuntime(activate = true) {
+    const progress = await import('@/src/features/full-page-translation/progress');
     const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+    const sessionId = activate ? progress.startFullPageTranslationProgress() : 0;
+    return {
+      runtime,
+      progress,
+      finish: (id = sessionId) => {
+        if (id > 0) progress.finishFullPageTranslationProgress(id);
+      },
+    };
+  }
+
+  async function primeProgressPanelComponent(runtime: Awaited<ReturnType<typeof loadProgressPanelRuntime>>['runtime']) {
+    const warmup = ui({panel: 'warmup'});
+    mocks.createVueShadowUi.mockResolvedValueOnce(warmup);
+    await runtime.mountTranslationProgressPanel({isInvalid: false} as never);
+    runtime.unmountTranslationProgressPanel();
+    mocks.createVueShadowUi.mockClear();
+  }
+
+  it('空闲页面仅建立轻量进度订阅不创建 Shadow UI，进入活跃翻译后按需挂载且卸载幂等', async () => {
+    const {runtime, progress} = await loadProgressPanelRuntime(false);
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(false);
     expect(runtime.mountTranslationProgressPanel()).toBeUndefined();
     mocks.config.translationProgressPanelEnabled = false;
     expect(runtime.mountTranslationProgressPanel({} as never)).toBeNull();
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(false);
     expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
 
+    // 空闲页面启用后：只挂载内存订阅，不提前创建 Shadow Root
     mocks.config.translationProgressPanelEnabled = true;
     const mountedUi = ui({panel: true});
     mocks.createVueShadowUi.mockResolvedValue(mountedUi);
-    await expect(runtime.mountTranslationProgressPanel()).resolves.toEqual({panel: true});
-    expect(mocks.createVueShadowUi).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    expect(runtime.mountTranslationProgressPanel({isInvalid: false} as never)).toBeNull();
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(true);
+    expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+
+    // 卸载后再进入活跃翻译，不会触发迟到挂载
+    runtime.unmountTranslationProgressPanel();
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(false);
+    const ignoredSession = progress.startFullPageTranslationProgress();
+    await Promise.resolve();
+    expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+    progress.finishFullPageTranslationProgress(ignoredSession);
+
+    // 重新启用并保持空闲，首次触发活跃翻译时才动态导入并创建 Shadow UI
+    expect(runtime.mountTranslationProgressPanel({isInvalid: false} as never)).toBeNull();
+    expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+    const activeSession = progress.startFullPageTranslationProgress();
+    await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       name: 'fluent-read-translation-progress-ui',
       hostId: 'fluent-read-translation-status-container',
       zIndex: 2_147_483_645,
-    }));
-    expect(runtime.mountTranslationProgressPanel()).toBeNull();
+    })));
+    await vi.waitFor(() => expect(runtime.mountTranslationProgressPanel()).toBeNull());
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(true);
+
+    // 宿主从文档脱离时 isTranslationProgressPanelMounted 返回 false
+    mountedUi.shadowHost.remove();
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(false);
+
     runtime.unmountTranslationProgressPanel();
     runtime.unmountTranslationProgressPanel();
     expect(mountedUi.remove).toHaveBeenCalledOnce();
+    progress.finishFullPageTranslationProgress(activeSession);
+  });
+
+  it('首次动态导入面板组件期间卸载时，导入完成后不再创建 Shadow UI', async () => {
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    const request = runtime.mountTranslationProgressPanel({isInvalid: false} as never)!;
+    runtime.unmountTranslationProgressPanel();
+    await expect(request).resolves.toBeNull();
+    expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+    finish();
   });
 
   it('挂载失败时降级为无面板并允许重试', async () => {
@@ -1042,20 +1097,22 @@ describe('全文翻译进度面板 content runtime', () => {
     mocks.createVueShadowUi
       .mockRejectedValueOnce(new Error('panel failed'))
       .mockResolvedValueOnce(ui({panel: true}));
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
 
     await expect(runtime.mountTranslationProgressPanel({} as never)).resolves.toBeNull();
     await expect(runtime.mountTranslationProgressPanel()).resolves.toEqual({panel: true});
     expect(consoleError).toHaveBeenCalledWith('[FluentRead] 翻译进度面板挂载失败', expect.any(Error));
     runtime.unmountTranslationProgressPanel();
+    finish();
     consoleError.mockRestore();
   });
 
   it('关闭功能时移除迟到面板，且不重试', async () => {
     const pending = pendingUi();
     const staleUi = ui({panel: true});
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValue(pending.promise);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
 
     const request = runtime.mountTranslationProgressPanel({} as never)!;
     mocks.config.translationProgressPanelEnabled = false;
@@ -1064,14 +1121,16 @@ describe('全文翻译进度面板 content runtime', () => {
     await expect(request).resolves.toBeNull();
     expect(staleUi.remove).toHaveBeenCalledOnce();
     expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
+    finish();
   });
 
   it('快速关闭再开启时丢弃旧请求并补发最终挂载', async () => {
     const pending = pendingUi();
     const staleUi = ui({panel: 'stale'});
     const currentUi = ui({panel: 'current'});
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(currentUi);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
 
     const request = runtime.mountTranslationProgressPanel({} as never)!;
     runtime.unmountTranslationProgressPanel();
@@ -1086,13 +1145,15 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(staleUi.remove).toHaveBeenCalledOnce();
     runtime.unmountTranslationProgressPanel();
     expect(currentUi.remove).toHaveBeenCalledOnce();
+    finish();
   });
 
   it('reopens a progress panel without waiting for an old rejected mount', async () => {
     const pending = pendingUi(); const current = ui({panel: 'current'});
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(current);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
     const old = runtime.mountTranslationProgressPanel({isInvalid: false} as never)!;
     runtime.unmountTranslationProgressPanel();
     const fresh = runtime.mountTranslationProgressPanel()!;
@@ -1104,14 +1165,15 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(prompt).toBe(true);
     pending.reject(new Error('old mount failed'));await old;
     expect(runtime.mountTranslationProgressPanel()).toBeNull();
-    runtime.unmountTranslationProgressPanel();expect(current.remove).toHaveBeenCalledOnce();log.mockRestore();
+    runtime.unmountTranslationProgressPanel();expect(current.remove).toHaveBeenCalledOnce();finish();log.mockRestore();
   });
 
   it('bounds hung progress panel creations and retries the latest request when a slot opens', async () => {
     const first = pendingUi(), second = pendingUi();
     const staleFirst = ui(), staleSecond = ui(), live = ui({panel: 'latest'});
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockResolvedValueOnce(live);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
     const old = runtime.mountTranslationProgressPanel({isInvalid: false} as never)!;
     runtime.unmountTranslationProgressPanel();
     const previous = runtime.mountTranslationProgressPanel()!;
@@ -1126,13 +1188,15 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(staleFirst.remove).toHaveBeenCalledOnce();expect(staleSecond.remove).toHaveBeenCalledOnce();
     expect(live.remove).not.toHaveBeenCalled();runtime.unmountTranslationProgressPanel();expect(live.remove).toHaveBeenCalledOnce();
     expect(mocks.dismissPageNotice).toHaveBeenCalledWith('translation-progress-mount-wait');
+    finish();
   });
 
   it('coalesces repeated blocked mount requests and suppresses a hidden notice after disabling the panel', async () => {
     const first = pendingUi(), second = pendingUi();
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
     runtime.mountTranslationProgressPanel({} as never);runtime.unmountTranslationProgressPanel();
     runtime.mountTranslationProgressPanel();runtime.unmountTranslationProgressPanel();
     mocks.showPageNotice.mockClear();
@@ -1145,13 +1209,15 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(mocks.showPageNotice).not.toHaveBeenCalled();
     runtime.unmountTranslationProgressPanel();
     first.resolve(ui());second.resolve(ui());await Promise.all([first.promise, second.promise]);
+    finish();
   });
 
   it('defers the recovery notice until the page is visible and removes it on disable', async () => {
     const first = pendingUi(), second = pendingUi();
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
     runtime.mountTranslationProgressPanel({} as never);runtime.unmountTranslationProgressPanel();
     runtime.mountTranslationProgressPanel();runtime.unmountTranslationProgressPanel();
     mocks.showPageNotice.mockClear();runtime.mountTranslationProgressPanel();
@@ -1162,13 +1228,15 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(mocks.showPageNotice).toHaveBeenCalledOnce();
     runtime.unmountTranslationProgressPanel();expect(mocks.dismissPageNotice).toHaveBeenCalledWith('translation-progress-mount-wait');
     first.resolve(ui());second.resolve(ui());await Promise.all([first.promise, second.promise]);
+    finish();
   });
 
   it.each(['show', 'listen', 'dismiss', 'remove'] as const)('keeps the panel lifecycle safe when notice %s fails', async failure => {
     const first = pendingUi(), second = pendingUi(), third = pendingUi();
-    mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
+    mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
     runtime.mountTranslationProgressPanel({} as never);runtime.unmountTranslationProgressPanel();runtime.mountTranslationProgressPanel();runtime.unmountTranslationProgressPanel();
     if (failure === 'show') mocks.showPageNotice.mockImplementationOnce(() => {throw new Error('show');});
     if (failure === 'listen') {Object.defineProperty(document, 'visibilityState', {configurable:true,value:'hidden'});vi.spyOn(document,'addEventListener').mockImplementationOnce(() => {throw new Error('listen');});}
@@ -1178,15 +1246,16 @@ describe('全文翻译进度面板 content runtime', () => {
     if (failure === 'remove') {Object.defineProperty(document, 'visibilityState', {configurable:true,value:'visible'});document.dispatchEvent(new Event('visibilitychange'));}
     first.resolve(ui());await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(3));
     third.resolve(ui());await vi.waitFor(() => expect(mocks.dismissPageNotice).toHaveBeenCalledWith('translation-progress-mount-wait'));
-    expect(log).toHaveBeenCalled();runtime.unmountTranslationProgressPanel();second.resolve(ui());await second.promise;vi.restoreAllMocks();
+    expect(log).toHaveBeenCalled();runtime.unmountTranslationProgressPanel();second.resolve(ui());await second.promise;finish();vi.restoreAllMocks();
   });
 
   it.each([false, true])('cleans a hidden recovery listener on disable, even if removal throws: %s', async throws => {
     const first = pendingUi(), second = pendingUi();
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
     runtime.mountTranslationProgressPanel({} as never);runtime.unmountTranslationProgressPanel();
     runtime.mountTranslationProgressPanel();runtime.unmountTranslationProgressPanel();runtime.mountTranslationProgressPanel();
     if (throws) vi.spyOn(document, 'removeEventListener').mockImplementationOnce(() => {throw new Error('remove');});
@@ -1194,13 +1263,14 @@ describe('全文翻译进度面板 content runtime', () => {
     Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
     document.dispatchEvent(new Event('visibilitychange'));expect(mocks.showPageNotice).not.toHaveBeenCalled();
     if (throws) expect(log).toHaveBeenCalled();
-    first.resolve(ui());second.resolve(ui());await Promise.all([first.promise, second.promise]);vi.restoreAllMocks();
+    first.resolve(ui());second.resolve(ui());await Promise.all([first.promise, second.promise]);finish();vi.restoreAllMocks();
   });
 
   it('does not let an older progress creation clear a newer pending mount', async () => {
     const first = pendingUi(), second = pendingUi();const stale = ui(), live = ui({panel: 'new'});
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
     const old = runtime.mountTranslationProgressPanel({isInvalid: false} as never)!;
     runtime.unmountTranslationProgressPanel();const current = runtime.mountTranslationProgressPanel()!;
     first.resolve(stale);await old;
@@ -1208,11 +1278,13 @@ describe('全文翻译进度面板 content runtime', () => {
     second.resolve(live);await expect(current).resolves.toEqual({panel: 'new'});
     expect(stale.remove).toHaveBeenCalledOnce();expect(live.remove).not.toHaveBeenCalled();
     runtime.unmountTranslationProgressPanel();
+    finish();
   });
 
   it('preserves the new owner during synchronous unmount and remount from creation', async () => {
     const first = pendingUi(), second = pendingUi();const stale = ui(), live = ui({panel: 'new'});
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     let current: Promise<unknown> | null | undefined;
     mocks.createVueShadowUi.mockImplementationOnce(() => {
       runtime.unmountTranslationProgressPanel();current = runtime.mountTranslationProgressPanel();return first.promise;
@@ -1222,27 +1294,30 @@ describe('全文翻译进度面板 content runtime', () => {
     first.resolve(stale);await old;expect(runtime.mountTranslationProgressPanel()).toBe(current);
     second.resolve(live);await expect(current).resolves.toEqual({panel: 'new'});
     expect(stale.remove).toHaveBeenCalledOnce();runtime.unmountTranslationProgressPanel();
+    finish();
   });
 
   it('releases the progress panel creation slot on synchronous creation failure', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
+    await primeProgressPanelComponent(runtime);
     mocks.createVueShadowUi.mockImplementationOnce(() => {throw new Error('synchronous failure');}).mockResolvedValueOnce(ui({panel: 'retry'}));
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
     expect(await runtime.mountTranslationProgressPanel({isInvalid: false} as never)).toBeNull();
     await expect(runtime.mountTranslationProgressPanel()).resolves.toEqual({panel: 'retry'});
-    expect(error).toHaveBeenCalled();runtime.unmountTranslationProgressPanel();error.mockRestore();
+    expect(error).toHaveBeenCalled();runtime.unmountTranslationProgressPanel();finish();error.mockRestore();
   });
 
   it('面板没有 exposed instance 时仍保持单例', async () => {
     const mountedUi = {remove: vi.fn()};
     mocks.createVueShadowUi.mockResolvedValue(mountedUi);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
 
     await expect(runtime.mountTranslationProgressPanel({} as never)).resolves.toBeNull();
     expect(runtime.mountTranslationProgressPanel()).toBeNull();
     expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
     runtime.unmountTranslationProgressPanel();
     expect(mountedUi.remove).toHaveBeenCalledOnce();
+    finish();
   });
 
   it('阴影宿主从页面脱离后重新挂载，不滞留在失效单例', async () => {
@@ -1250,7 +1325,7 @@ describe('全文翻译进度面板 content runtime', () => {
     const detachedUi = {remove: vi.fn(), shadowHost: detachedHost, mounted: {}};
     const liveUi = {remove: vi.fn(), shadowHost: {isConnected: true}, mounted: {}};
     mocks.createVueShadowUi.mockResolvedValueOnce(detachedUi).mockResolvedValueOnce(liveUi);
-    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+    const {runtime, finish} = await loadProgressPanelRuntime(true);
 
     await runtime.mountTranslationProgressPanel({isInvalid: false} as never);
     await runtime.mountTranslationProgressPanel();
@@ -1258,6 +1333,7 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);
     runtime.unmountTranslationProgressPanel();
     expect(liveUi.remove).toHaveBeenCalledOnce();
+    finish();
   });
 });
 

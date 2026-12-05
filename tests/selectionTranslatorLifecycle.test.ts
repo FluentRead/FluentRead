@@ -6127,3 +6127,170 @@ it('omits native PDF annotation actions from userscript while preserving the sel
     expect(fixture.renderPort!.root.querySelector('.fr-translation-tooltip')).not.toBeNull();
     expect(markSelection).not.toHaveBeenCalled(); expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
 });
+
+describe('Safari WebKit selection positioning, gesture recovery and CSS contract', () => {
+    it('drops WebKit trailing zero-width client rects, refreshes stale visualViewport, recovers stuck pointer selection, and ignores unrelated container scroll', async () => {
+        const fixture = mountSelection(false, {acceptsRange: () => true, normalizeText: (text: string) => text}, 'safari', true);
+        fixture.config.selectionTranslatorTrigger = 'icon';
+        fixture.config.selectionTranslatorDelay = 0;
+        fixture.state.selectionConfigVersion += 1;
+        fixture.notifyConfig();
+        await Vue.nextTick();
+
+        const domDocument = fixture.renderPort!.document;
+        const article = domDocument.createElement('p');
+        article.textContent = 'Safari selection positioning test.';
+        const mainScroller = domDocument.createElement('main');
+        mainScroller.append(article);
+        const unrelatedSidebar = domDocument.createElement('aside');
+        domDocument.body.append(mainScroller, unrelatedSidebar);
+        const source = article.firstChild!;
+        const realLineRect = {left: 80, right: 320, top: 200, bottom: 224, width: 240, height: 24};
+        const phantomZeroWidthRect = {left: 0, right: 0, top: 224, bottom: 248, width: 0, height: 24};
+        const range = Vue.markRaw({
+            startContainer: source,
+            endContainer: source,
+            commonAncestorContainer: source,
+            startOffset: 0,
+            endOffset: article.textContent.length,
+            collapsed: false,
+            getClientRects: () => [realLineRect, phantomZeroWidthRect],
+            getBoundingClientRect: () => realLineRect,
+            cloneRange: () => range,
+            toString: () => article.textContent!,
+        });
+        let activeSelection: Record<string, unknown> = {
+            rangeCount: 0,
+            isCollapsed: true,
+            anchorNode: null,
+            anchorOffset: 0,
+            getRangeAt: () => { throw new Error('empty'); },
+            toString: () => '',
+        };
+        Object.assign(fixture.window, {
+            visualViewport: {width: 1200, height: 900, offsetLeft: 0, offsetTop: 0},
+            getSelection: () => activeSelection,
+        });
+
+        const dispatchDoc = (type: string, event: Record<string, unknown>) => {
+            for (const handler of fixture.listeners.get(`document:${type}`) ?? []) handler(event);
+        };
+        const dispatchWin = (type: string, event: Record<string, unknown>) => {
+            for (const handler of fixture.listeners.get(`window:${type}`) ?? []) handler(event);
+        };
+
+        // 1. User drags selection (buttons: 1 while dragging) and misses pointerup (e.g. released outside Safari window);
+        // pointermove with buttons === 0 recovers isSelecting and anchors indicator to realLineRect (not phantomZeroWidthRect at x=0)
+        dispatchDoc('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', target: article, composedPath: () => [article]});
+        activeSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: source,
+            anchorOffset: 0,
+            getRangeAt: () => range,
+            toString: () => article.textContent!,
+        };
+        dispatchDoc('pointermove', {isTrusted: true, pointerType: 'mouse', buttons: 1, clientX: 200, clientY: 210, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, target: article});
+        expect(fixture.state.showIndicator).toBe(false);
+        dispatchDoc('pointermove', {isTrusted: true, pointerType: 'mouse', buttons: 0, clientX: 330, clientY: 230, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, target: article});
+        await vi.advanceTimersByTimeAsync(40);
+        await Vue.nextTick();
+
+        expect(fixture.state.showIndicator).toBe(true);
+        // Indicator must anchor near realLineRect.right (320 + 14 = 334), NOT near phantomZeroWidthRect.right (0 + 14 = 14)
+        expect(Number.parseFloat(fixture.state.indicatorStyle.left)).toBe(334);
+        expect(Number.parseFloat(fixture.state.indicatorStyle.top)).toBe(238);
+        // visualViewport change without resize event is picked up cleanly in updatePosition()
+        expect(fixture.state.viewportSize.width).toBe(1200);
+
+        // 2. Unrelated scrollable container scroll must NOT dismiss active selection
+        dispatchWin('scroll', {target: unrelatedSidebar});
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+
+        // 3. Ancestor scroll container DOES dismiss the unopened indicator
+        dispatchWin('scroll', {target: mainScroller});
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+
+        // 4. Shadow DOM selection: unrelated scroll is ignored while host-ancestor scroll dismisses it
+        const shadowWrapper = domDocument.createElement('section');
+        const shadowHost = domDocument.createElement('safari-card');
+        const shadowRoot = shadowHost.attachShadow({mode: 'open'});
+        const shadowPara = domDocument.createElement('p');
+        shadowPara.textContent = 'Shadow selection text.';
+        shadowRoot.appendChild(shadowPara);
+        shadowWrapper.appendChild(shadowHost);
+        domDocument.body.appendChild(shadowWrapper);
+        const shadowSource = shadowPara.firstChild!;
+        const shadowRange = Vue.markRaw({
+            startContainer: shadowSource,
+            endContainer: shadowSource,
+            commonAncestorContainer: shadowSource,
+            startOffset: 0,
+            endOffset: shadowPara.textContent.length,
+            collapsed: false,
+            getClientRects: () => [realLineRect],
+            getBoundingClientRect: () => realLineRect,
+            cloneRange: () => shadowRange,
+            toString: () => shadowPara.textContent!,
+        });
+        dispatchDoc('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', target: shadowHost, composedPath: () => [shadowPara, shadowRoot, shadowHost]});
+        activeSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: shadowSource,
+            anchorOffset: 0,
+            getRangeAt: () => shadowRange,
+            toString: () => shadowPara.textContent!,
+        };
+        dispatchDoc('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, target: shadowHost, composedPath: () => [shadowPara, shadowRoot, shadowHost]});
+        await vi.advanceTimersByTimeAsync(40);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+        dispatchWin('scroll', {target: unrelatedSidebar});
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+        dispatchWin('scroll', {target: shadowWrapper});
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+
+        // 5. window.blur resets stuck isSelecting so subsequent keyboard selectionchange works cleanly
+        activeSelection = {
+            rangeCount: 0,
+            isCollapsed: true,
+            anchorNode: null,
+            anchorOffset: 0,
+            getRangeAt: () => { throw new Error('empty'); },
+            toString: () => '',
+        };
+        dispatchDoc('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', target: article, composedPath: () => [article]});
+        dispatchWin('blur', {});
+        activeSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: source,
+            anchorOffset: 0,
+            getRangeAt: () => range,
+            toString: () => article.textContent!,
+        };
+        dispatchDoc('keydown', {isTrusted: true, key: 'ArrowRight', shiftKey: true, repeat: false, isComposing: false, target: article, composedPath: () => [article]});
+        dispatchDoc('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(40);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+        dispatchWin('scroll', {target: fixture.document});
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('declares Safari WebKit appearance: none and explicit background-color fallbacks in selection-translator.css', async () => {
+        const {readFileSync} = await import('node:fs');
+        const {resolve} = await import('node:path');
+        const css = readFileSync(resolve(__dirname, '../src/features/selection-translation/ui/selection-translator.css'), 'utf8');
+        expect(css).toMatch(/\.fr-selection-indicator\s*\{[^}]*-webkit-appearance:\s*none;\s*appearance:\s*none;[^}]*background-color:\s*var\(--fr-color-surface\)/u);
+        expect(css).toMatch(/\.fr-error-state button\s*\{[^}]*-webkit-appearance:\s*none;\s*appearance:\s*none;/u);
+        expect(css).toMatch(/\.fr-error-state \.fr-recovery-primary\s*\{[^}]*background-color:\s*var\(--fr-color-brand-action\);\s*background-image:\s*var\(--fr-color-brand-action-gradient\)/u);
+    });
+});

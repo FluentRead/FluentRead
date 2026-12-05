@@ -38,7 +38,6 @@ import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsEnglishMessages} from './localTts';
 import {translationStatsEnglishMessages} from './translationStats';
 import {localTranslationEnglishMessages} from './localTranslation';
-
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
@@ -49,9 +48,9 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {userscriptMessages} from './userscript';
-
 import countForms from './count-forms.json';
 
 export const enUSMessages = {
@@ -67,6 +66,7 @@ export const enUSMessages = {
     ...pdfFigureTranslationMessages['en-US'],
     ...popupSponsorMessages['en-US'],
     ...freePublicProvidersMessages['en-US'],
+    ...safariPermissionsMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],
     ...userscriptMessages['en-US'],
     "settings.backup.includeContext": "Include vocabulary context",
@@ -1428,7 +1428,7 @@ export const enUSMessages = {
     'video.modelSmallName': 'Small · Quality',
     'video.modelSmallHint': 'More reliable across languages, uses more memory',
     'video.modelChoiceHint': 'Small is recommended for multiple languages; choose Tiny or Base on lighter devices',
-    'video.modelDeviceHint': 'Desktop Chrome, Edge and Firefox are supported. The first download needs internet; Small is about 590 MB. Speed depends on GPU, CPU and memory.',
+    'video.modelDeviceHint': 'Modern desktop browsers are supported. The first download needs internet; Small is about 590 MB. Speed depends on GPU, CPU and memory.',
     'video.modelSize': '~{size} MB',
     'video.modelRecommended': 'Recommended',
     'video.modelDownloaded': 'Downloaded',

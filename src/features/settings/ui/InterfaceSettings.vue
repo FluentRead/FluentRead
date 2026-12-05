@@ -361,12 +361,12 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
                   {{ t('settings.interface.font.active') }}
                 </span>
-                <button v-else type="button" class="interface-font-action" :class="{'is-download': !availableInterfaceFonts.includes(font.value)}" @click.stop.prevent="selectInterfaceFont(font.value)">
-                  <svg v-if="!availableInterfaceFonts.includes(font.value)" class="interface-font-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <button v-else type="button" class="interface-font-action" :class="{'is-download': !availableFontSet.has(font.value)}" @click.stop.prevent="selectInterfaceFont(font.value)">
+                  <svg v-if="!availableFontSet.has(font.value)" class="interface-font-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M7 17H6a4 4 0 0 1-.6-7.95 6.5 6.5 0 0 1 12.5-1.9A5 5 0 0 1 19 17h-2M12 11v10m-3-3 3 3 3-3" />
                   </svg>
                   <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
-                  {{ t(availableInterfaceFonts.includes(font.value) ? 'settings.interface.font.useFont' : 'settings.interface.font.downloadAndUse') }}
+                  {{ t(availableFontSet.has(font.value) ? 'settings.interface.font.useFont' : 'settings.interface.font.downloadAndUse') }}
                 </button>
               </template>
               <button
@@ -404,6 +404,7 @@
 
 <script lang="ts" setup>
 import './interface-font-previews.css'
+import '@/src/ui/styles/interface-skins.css'
 import SettingsPanel from './components/SettingsPanel.vue'
 import {computed, defineAsyncComponent, inject, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue'
 import {ElMessage} from 'element-plus'
@@ -831,17 +832,29 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', syncCurrentDateKey)
   if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', handleDocumentVisibilityChange)
 })
+const availableFontSet = computed(() => new Set(availableInterfaceFonts.value))
+const clearableFontMeta = computed(() => {
+  const cached = cachedInterfaceFonts.value
+  const cachedSet = new Set(cached)
+  const loadState = interfaceFontLoadState.value
+  const meta = {} as Record<InterfaceFont, {canClear: boolean; sizeLabel: string}>
+  for (const option of interfaceFontOptions) {
+    const font = option.value
+    const assets = font !== 'system' && cachedSet.has(font) ? getClearableInterfaceFontAssets(font, cached) : []
+    const canClear = assets.length > 0 && !(loadState.font === font && loadState.status === 'loading')
+    const bytes = assets.reduce((sum, asset) => sum + asset.bytes, 0)
+    const sizeLabel = bytes < 1024 ? `${bytes} B`
+      : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB`
+        : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    meta[font] = {canClear, sizeLabel}
+  }
+  return meta
+})
 function clearFontSize(font: InterfaceFont): string {
-  const bytes = getClearableInterfaceFontAssets(font, cachedInterfaceFonts.value).reduce((sum, asset) => sum + asset.bytes, 0)
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return clearableFontMeta.value[font]?.sizeLabel ?? '0 B'
 }
 function canClearFont(font: InterfaceFont): boolean {
-  return font !== 'system'
-    && cachedInterfaceFonts.value.includes(font)
-    && getClearableInterfaceFontAssets(font, cachedInterfaceFonts.value).length > 0
-    && !(interfaceFontLoadState.value.font === font && interfaceFontLoadState.value.status === 'loading')
+  return Boolean(clearableFontMeta.value[font]?.canClear)
 }
 function confirmClearFont(font: InterfaceFont): void {
   if (!fontEditorActive.value || !canClearFont(font) || clearingFont.value || fontClearDialogOpen.value) return

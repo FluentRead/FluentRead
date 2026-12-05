@@ -52,7 +52,6 @@
 #fluent-read-video-learning-panel[data-dragging=true] .fr-video-learning-heading { cursor: grabbing; }
 #fluent-read-video-learning-panel .fr-video-learning svg.fr-video-learning-grip { width: 12px; height: 16px; color: var(--fr-learning-muted); stroke-width: 3; }
 #fluent-read-video-learning-panel .fr-video-learning-heading strong { font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#fluent-read-video-learning-panel .fr-video-learning-brand { width: 7px; height: 7px; border-radius: 50%; background: var(--fr-video-menu-brand); flex: none; }
 #fluent-read-video-learning-panel .fr-video-learning-header-actions { flex: none; display: flex; align-items: center; gap: 2px; }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-icon { padding: 6px; min-width: 32px; color: var(--fr-learning-muted); }
 #fluent-read-video-learning-panel .fr-video-learning-help-toggle { font-weight: 600; }

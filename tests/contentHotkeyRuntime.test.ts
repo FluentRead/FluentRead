@@ -340,12 +340,60 @@ describe('全文快捷键与录制器使用同一逻辑按键', () => {
     });
 
     it('isTypingKeystroke 只把输入法组合与输入场景内无 Control/Alt/Meta 的按键视为字符输入', async () => {
-        const {isTypingKeystroke} = await import('@/src/shared/dom/editingTarget');
+        const {isTypingKeystroke, isEditingInPage} = await import('@/src/shared/dom/editingTarget');
         const input = {tagName: 'INPUT', getAttribute: () => null};
         const key = (overrides: Record<string, unknown>) => keyboardEvent({altKey: false, composedPath: () => [input], ...overrides}) as unknown as KeyboardEvent;
         expect(isTypingKeystroke(key({keyCode: 229, composedPath: () => []}), document)).toBe(true);
+        expect(isTypingKeystroke(key({altKey: true, keyCode: 229, isComposing: false, composedPath: () => []}), document)).toBe(false);
+        expect(isTypingKeystroke(key({altKey: true, isComposing: true, composedPath: () => []}), document)).toBe(true);
         expect(isTypingKeystroke(key({}), document)).toBe(true);
         for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) expect(isTypingKeystroke(key({[modifier]: true}), document)).toBe(false);
+        const articleCustom = {tagName: 'SHREDDIT-POST', getAttribute: (name: string) => name === 'role' ? 'article' : null, hasAttribute: () => false, closest: () => null};
+        Object.defineProperty(document, 'activeElement', {configurable: true, value: articleCustom});
+        expect(isEditingInPage(key({composedPath: () => []}), document)).toBe(false);
+    });
+
+    it('Safari 遗留修饰键自愈、visibilitychange/pagehide/contextmenu 复位与修饰键传播仲裁', async () => {
+        const winListeners = new Map<string, Listener[]>();
+        vi.stubGlobal('window', {
+            getSelection: mocks.getSelection,
+            addEventListener: vi.fn((type: string, fn: Listener) => {
+                winListeners.set(type, [...(winListeners.get(type) ?? []), fn]);
+            }),
+        });
+        const {createContentHotkeyRuntime} = await import('@/src/app/content/hotkeyRuntime');
+        const toggleFullPage = vi.fn();
+        const runtime = createContentHotkeyRuntime(() => false, {toggleFullPage});
+        runtime.installFloatingBallHotkey(new AbortController().signal);
+        const docListeners = (document as typeof document & {__listeners: Map<string, Listener[]>}).__listeners;
+        const keydown = docListeners.get('keydown')!.at(-1)!;
+
+        // 遗留 Control 修饰键在后续 Alt+T 按下时被自愈移除，不再卡死全文快捷键
+        keydown(keyboardEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true, altKey: false}));
+        keydown(keyboardEvent({key: 'Alt', code: 'AltLeft', altKey: true, ctrlKey: false}));
+        keydown(keyboardEvent({key: '†', code: 'KeyT', altKey: true, ctrlKey: false, keyCode: 229}));
+        expect(toggleFullPage).toHaveBeenCalledOnce();
+
+        // visibilitychange(hidden)、contextmenu 与 pagehide 均清除遗留按键集合
+        Object.defineProperty(document, 'hidden', {configurable: true, value: false});
+        docListeners.get('visibilitychange')!.at(-1)!({});
+        Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+        docListeners.get('visibilitychange')!.at(-1)!({});
+        keydown(keyboardEvent({key: 'Shift', code: 'ShiftLeft', shiftKey: true, altKey: false}));
+        docListeners.get('contextmenu')!.at(-1)!({});
+        keydown(keyboardEvent({key: 'Alt', code: 'AltLeft', altKey: true}));
+        winListeners.get('pagehide')!.at(-1)!({});
+        keydown(keyboardEvent({key: 'Alt', code: 'AltLeft', altKey: true}));
+        keydown(keyboardEvent({key: 't', code: 'KeyT', altKey: true}));
+        expect(toggleFullPage).toHaveBeenCalledTimes(2);
+
+        // shouldAllowModifierPropagation 仅放行当前全文快捷键确实使用的修饰键
+        const allow = runtime.selectionShortcutPorts.shouldAllowModifierPropagation!;
+        expect(allow(keyboardEvent({key: 'Alt', code: 'AltLeft'}) as unknown as KeyboardEvent)).toBe(true);
+        expect(allow(keyboardEvent({key: 'Control', code: 'ControlLeft'}) as unknown as KeyboardEvent)).toBe(false);
+        expect(allow(keyboardEvent({key: 't', code: 'KeyT'}) as unknown as KeyboardEvent)).toBe(false);
+        mocks.config.floatingBallHotkey = 'none';
+        expect(allow(keyboardEvent({key: 'Alt', code: 'AltLeft'}) as unknown as KeyboardEvent)).toBe(false);
     });
 
     it('输入框内带 Alt 的全文快捷键仍然生效，输入法组合期间不触发', async () => {

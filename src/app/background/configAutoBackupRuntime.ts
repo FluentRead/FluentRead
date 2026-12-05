@@ -24,8 +24,9 @@ export interface ConfigAutoBackupAlarmApi {
 
 export interface ConfigAutoBackupRuntimeDependencies {
     alarms: ConfigAutoBackupAlarmApi;
-    ready: Promise<void>;
+    ready: PromiseLike<void>;
     getSnapshot(): ConfigAutoBackupState;
+    getLastSavedAt?(): string | undefined;
     capture(options: {savedAt: string}): Promise<ConfigAutoBackupState>;
     now(): number;
     warn(message: string, error: unknown): void;
@@ -35,8 +36,7 @@ export interface InstalledConfigAutoBackupRuntime {
     ready: Promise<void>;
 }
 
-export function isConfigAutoBackupDue(state: ConfigAutoBackupState, now: number): boolean {
-    const lastSavedAt = state.entries.at(-1)?.savedAt;
+function isSavedAtDue(lastSavedAt: string | undefined, now: number): boolean {
     if (!lastSavedAt) return true;
     const lastSavedTime = new Date(lastSavedAt).getTime();
     return !Number.isFinite(lastSavedTime)
@@ -44,10 +44,14 @@ export function isConfigAutoBackupDue(state: ConfigAutoBackupState, now: number)
         || now - lastSavedTime >= CONFIG_AUTO_BACKUP_INTERVAL_MS;
 }
 
-function getConfigAutoBackupInitialDelayMinutes(state: ConfigAutoBackupState, now: number): number {
+export function isConfigAutoBackupDue(state: ConfigAutoBackupState, now: number): boolean {
+    return isSavedAtDue(state.entries.at(-1)?.savedAt, now);
+}
+
+function getInitialDelayMinutesFromSavedAt(lastSavedAt: string | undefined, now: number): number {
     // alarm 查询期间存储订阅可能更新快照；捕获失败或时间失效时尽快重试。
-    if (isConfigAutoBackupDue(state, now)) return 1;
-    const lastSavedTime = new Date(state.entries.at(-1)!.savedAt).getTime();
+    if (isSavedAtDue(lastSavedAt, now)) return 1;
+    const lastSavedTime = new Date(lastSavedAt!).getTime();
     const remainingMinutes = (
         lastSavedTime + CONFIG_AUTO_BACKUP_INTERVAL_MS - now
     ) / (60 * 1000);
@@ -64,13 +68,18 @@ export function installConfigAutoBackupRuntime(
     dependencies: ConfigAutoBackupRuntimeDependencies,
 ): InstalledConfigAutoBackupRuntime {
     let captureQueue: Promise<boolean> = Promise.resolve(false);
+    const readLastSavedAt = (): string | undefined => (
+        dependencies.getLastSavedAt
+            ? dependencies.getLastSavedAt()
+            : dependencies.getSnapshot().entries.at(-1)?.savedAt
+    );
     const captureIfDue = (): Promise<boolean> => {
         const capture = captureQueue
             .catch(() => false)
             .then(async () => {
                 await dependencies.ready;
                 const now = dependencies.now();
-                if (!isConfigAutoBackupDue(dependencies.getSnapshot(), now)) return false;
+                if (!isSavedAtDue(readLastSavedAt(), now)) return false;
                 await dependencies.capture({savedAt: new Date(now).toISOString()});
                 return true;
             });
@@ -97,8 +106,8 @@ export function installConfigAutoBackupRuntime(
             await dependencies.alarms.create(CONFIG_AUTO_BACKUP_ALARM, {
                 delayInMinutes: captured
                     ? CONFIG_AUTO_BACKUP_INTERVAL_MINUTES
-                    : getConfigAutoBackupInitialDelayMinutes(
-                        dependencies.getSnapshot(),
+                    : getInitialDelayMinutesFromSavedAt(
+                        readLastSavedAt(),
                         dependencies.now(),
                     ),
                 periodInMinutes: CONFIG_AUTO_BACKUP_INTERVAL_MINUTES,

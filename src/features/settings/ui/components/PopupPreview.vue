@@ -19,7 +19,7 @@
       </span>
       <span class="preview-header-actions">
         <span v-if="sidepanelAvailable" class="preview-header-icon"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12.5 3.5v13M5.5 8h4M5.5 11h4"/></svg></span>
-        <span class="preview-donation"><Coffee /><span>{{ t('popup.sponsorLabel') }}</span></span>
+        <span v-if="sponsorEnabled" class="preview-donation"><Coffee /><span>{{ t('popup.sponsorLabel') }}</span></span>
         <span class="preview-settings"><Setting /><span>{{ translateLegacy('设置') }}</span></span>
       </span>
     </header>
@@ -155,6 +155,7 @@ import {Coffee, Setting} from '@element-plus/icons-vue'
 import {version} from '@/package.json'
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue'
 import PopupBrandIcon from '@/src/ui/components/PopupBrandIcon.vue'
+import {browserCapabilities} from '@/src/platform/browser/capabilities'
 import {canOpenTranslationSidepanel} from '@/src/platform/browser/translationSidepanel'
 import {
   POPUP_QUICK_FEATURE_IDS,
@@ -187,6 +188,7 @@ const emit = defineEmits<{'edit:scope': [scope: 'popupModule' | 'quickFeature']}
 const {t, translateLegacy} = useUiI18n()
 const iconUrl = globalThis.__FLUENTREAD_ICON_DATA__ || '/icon/128.png'
 const sidepanelAvailable = import.meta.env.BROWSER !== 'userscript' && canOpenTranslationSidepanel()
+const sponsorEnabled = computed(() => browserCapabilities.browser !== 'safari')
 
 // 固定范例用于比较外观，不表示这些服务、快捷键或开关已在用户配置中启用。
 const sampleQuickFeatureIds: PopupQuickFeatureId[] = ['hover', 'selection', 'image', 'document']

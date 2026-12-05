@@ -1,7 +1,7 @@
 /**
  * @file src/features/command-palette/content/runtime.ts
  * 文件职责：管理网页内容脚本中的全局命令面板生命周期、快捷键监听、封闭 Shadow DOM 惰性挂载与命令动作分派。
- * 主要内容：监听已配置的命令面板快捷键（默认 Alt+K）并在输入框无修饰键时避让宿主输入，首次触发才创建 Shadow UI，复用纯领域目录构建与最近命令排序，卸载或停用时完整释放监听器、代次与挂载节点。
+ * 主要内容：监听已配置的命令面板快捷键（默认 Alt+K）并在输入框无修饰键时避让宿主输入，首次触发时动态导入面板组件并创建 Shadow UI，复用纯领域目录构建与最近命令排序并透传当前主题设置，卸载或停用时完整释放监听器、代次与挂载节点。
  * 模块边界：本运行时不直接导入其他业务 feature 的内部实现，所有翻译、切换与导航动作均由调用方通过 CommandPaletteActionPorts 注入；配置读取走共享 config store。
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
@@ -19,7 +19,8 @@ import {
     recordRecentCommand,
     type CommandPaletteActionId,
 } from '../core';
-import CommandPalette, {type CommandPaletteOpenPayload} from '../ui/CommandPalette.vue';
+import type {Component} from 'vue';
+import type {CommandPaletteOpenPayload} from '../ui/CommandPalette.vue';
 
 export type CommandPaletteActionResult = boolean | void | Promise<boolean | void>;
 
@@ -72,6 +73,7 @@ let recentCommands: CommandPaletteActionId[] = [];
 let generation = 0;
 let openPending = false;
 let desiredOpen = false;
+let loadedCommandPalette: Component | null = null;
 
 function paletteInstance(): PaletteInstance | null {
     return (ui?.mounted?.instance as PaletteInstance | null) ?? null;
@@ -105,10 +107,12 @@ async function ensurePalette(): Promise<PaletteInstance | null> {
     if (!controller || !context || context.isInvalid || config.on === false) return null;
     if (ui) return paletteInstance();
     const current = generation;
+    const component = loadedCommandPalette ?? (loadedCommandPalette = (await import('../ui/CommandPalette.vue')).default);
+    if (current !== generation || !controller || !context || context.isInvalid || (config.on as boolean) === false) return null;
     const created = await createVueShadowUi(context, {
         name: 'fluent-read-command-palette-ui',
         hostId: HOST_ID,
-        component: CommandPalette,
+        component,
         mode: 'closed',
     });
     if (current !== generation || !controller || context?.isInvalid || (config.on as boolean) === false) {
@@ -205,6 +209,7 @@ export async function openCommandPalette(): Promise<void> {
         commands,
         recentIds: recentCommands,
         shortcutHint: commandPaletteHotkeyDisplayName(config.commandPaletteHotkey, config.customCommandPaletteHotkey),
+        theme: config.theme,
         onExecute: (id) => runCommandAction(id, ports),
     });
 }

@@ -206,7 +206,6 @@
       "tests/translationBrokerStats.test.ts",
       "tests/localInsightsHandlers.test.ts",
       "tests/optionsNavigation.test.ts",
-      "tests/ocrWorkerRuntime.test.ts",
       "tests/offscreenTranslation.test.ts",
       "tests/localTranslation.test.ts",
       "tests/localTranslationArtifacts.test.ts",
@@ -395,7 +394,6 @@
       "tests/modelCacheRemoval.test.ts",
       "tests/downloadProgress.test.ts",
       "tests/downloadProgressTransport.test.ts",
-      "tests/ocrModelDownload.test.ts",
       "tests/writingCore.test.ts",
       "tests/hotkeyConflicts.test.ts",
       "tests/writingEntryPlacement.test.ts",
@@ -651,7 +649,10 @@
       "tests/pdfPipelinePassword.test.ts",
       "tests/pdfWorkspaceModel.test.ts",
       "tests/pdfFigureLightbox.test.ts",
-      "tests/userscriptUxLogic.test.ts"
+      "tests/userscriptUxLogic.test.ts",
+      "tests/safariSitePermissions.test.ts",
+      "tests/contentUiCssHandler.test.ts",
+      "tests/safariRouteWatcher.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",
@@ -739,10 +740,6 @@
       "tests/imageModelTestCache.test.ts",
       "tests/imageLoads.test.ts",
       "tests/imageOcrRuntime.test.ts",
-      "tests/documentOcrScripts.test.ts",
-      "tests/documentOcrNumbers.test.ts",
-      "tests/documentOcrCjk.test.ts",
-      "tests/documentOcrBullets.test.ts",
       "tests/imageOcrStatusCancellation.test.ts",
       "tests/imageSourceAuthorization.test.ts",
       "tests/imageTargetLanguage.test.ts",

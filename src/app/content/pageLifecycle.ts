@@ -1,9 +1,11 @@
 /**
  * @file src/app/content/pageLifecycle.ts
  * 文件职责：绑定文档真正离开与往返缓存生命周期，并等待可挂载的页面基础 DOM，避免过晚建立翻译入口或过早挂载 UI。
- * 主要内容：仅接受浏览器可信的页面生命周期，在配置等待前记录暂停状态；上下文检查在后台降频、往返缓存内停止，恢复前核查重载失效并释放自己的监听，基础 DOM 等待不依赖整页资源完成。
+ * 主要内容：仅接受浏览器可信的页面生命周期，在配置等待前记录暂停状态；上下文检查在页面隐藏与往返缓存内暂停以降低后台标签页唤醒频率，回到前台时立即核查失效并放宽可见态轮询间隔，基础 DOM 等待不依赖整页资源完成。
  * 模块边界：只管理页面生命周期和基础 DOM 就绪，不访问配置、不启动翻译，具体暂停、恢复、销毁和功能挂载由组合根注入。
  */
+export const VISIBLE_CONTEXT_POLL_MS = 5000;
+
 export function installContentPageLifecycle(
     target: EventTarget,
     signal: AbortSignal,
@@ -40,11 +42,12 @@ export function installContentPageLifecycle(
     };
     const scheduleCheck = (): void => {
         stopChecking();
-        if (!context || !pollContext || suspended || disposed || signal.aborted) return;
+        if (!context || !pollContext || suspended || disposed || signal.aborted
+            || pageDocument?.visibilityState === 'hidden') return;
         timer = setTimeout(() => {
             timer = undefined;
             if (checkContext()) scheduleCheck();
-        }, pageDocument?.visibilityState === 'hidden' ? 5000 : 1000);
+        }, VISIBLE_CONTEXT_POLL_MS);
     };
     const abort = (): void => { disposed = true; cleanup(); };
     const pagehide = (event: Event): void => {

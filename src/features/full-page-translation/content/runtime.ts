@@ -36,7 +36,6 @@ import type {
 } from "@/src/core/translation/public";
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import { config } from "@/src/services/config/store";
-import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
 import type { FullPageTranslationMode } from "@/src/core/config/model";
 import { consumeEagerTranslationBudget } from "@/src/features/full-page-translation/content/eagerTranslation";
 import {cancelTranslationQueueSession, createTranslationQueueSession} from "@/src/services/translation/queue";
@@ -57,7 +56,7 @@ import {blocksBilingualRemountCandidate, createBilingualRemountCapitulationRegis
     createRemovedTranslationOwnerResolver, createBilingualRemountPreparationBatch, forgetBilingualRemountCandidate, stabilizeBilingualArtifact,
     transferEquivalentBilingualOwners as adoptEquivalentBilingualOwners, type RemovedTranslationOwnerResolver}
     from '@/src/features/full-page-translation/content/bilingualRemount';
-import {refreshTranslationDisplayMode as refreshBilingualTranslationSkeleton, syncTranslationDisplayMode} from './displayMode';
+import {refreshTranslationDisplayMode as refreshBilingualTranslationSkeleton, resolveCurrentSiteTranslationDisplay, syncTranslationDisplayMode} from './displayMode';
 import {isAnchorNearViewport, TranslationSourceStabilityGate} from './sourceStabilityGate';
 import {transferEquivalentSyntheticBilingualSegments} from
     '@/src/features/full-page-translation/content/syntheticRemount';
@@ -98,6 +97,7 @@ import {
 } from '@/src/features/full-page-translation/content/titleTranslation';
 import {
     createFullPageScrollController,
+    runInFullPageCommitBatch,
     withFullPageViewportAnchor,
 } from '@/src/features/full-page-translation/content/viewportStability';
 import {queueFullPageCandidate, queueFullPageFailedCandidate, removeFullPagePending, createFullPageDispatchPlan, type FullPageDispatchPlan} from '@/src/features/full-page-translation/content/fullPageQueue';
@@ -297,7 +297,7 @@ function markFailedTranslation(
             () => { scheduleFullPageProgressPublish(owner); scheduleFullPageDrain(owner); }, retryIsCurrent);
         const retrySnapshot = snapshot?.requestOverridesApplied ? snapshot : undefined;
         void translateTarget(candidate,
-            retrySnapshot?.displayMode ?? (resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href) === styles.bilingualTranslation ? "bilingual" : "single"),
+            retrySnapshot?.displayMode ?? (resolveCurrentSiteTranslationDisplay(config) === styles.bilingualTranslation ? "bilingual" : "single"),
             false, undefined, retrySnapshot, true);
         return true;
     };
@@ -339,9 +339,6 @@ async function renderTranslation(
 
     try {
         const result = await request;
-        // 缓存命中/批量响应会在同一个微任务检查点完成很多段。给每个全文提交独立的
-        // 浏览器任务，让输入与绘制能够穿插；让出后仍须复验取消、generation 和宿主节点。
-        if (owner) await new Promise<void>(resolve => window.setTimeout(resolve, 0));
         if (state.controller.signal.aborted) return staleOutcome(detachedLayoutAttempt());
         if (import.meta.env.BROWSER !== 'userscript' && !await waitForCaller(
             personalCorrectionIsCurrent(result.personalCorrection, node), state.controller.signal,
@@ -351,6 +348,8 @@ async function renderTranslation(
                 (state.layoutDetachedDiscard === true || (!state.controller.signal.aborted && getTranslationState(node) === state));
             return staleOutcome(detached);
         }
+        // 缓存命中/批量响应会在同一帧完成多段；全文提交按帧合并到单次锚点事务中，减少 WebKit 同步重排。
+        const commit = (): TranslationTargetOutcome => {
         if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return staleOutcome(
             detachedLayoutAttempt());
         if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return staleOutcome();
@@ -382,7 +381,7 @@ async function renderTranslation(
                         inlineCodeClasses: inlineCodePacket?.codeClasses,
                         inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
                     });
-                    syncTranslationDisplayMode(node, state, resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href), false, config.translationBeforeOriginal);
+                    syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
                 }
                 return {status: "committed"};
             }
@@ -446,8 +445,10 @@ async function renderTranslation(
                 inlineCodeSourceTexts: result.inlineCodePacket?.sourceTexts}));
         setRenderedStyleAttribute(node);
         if (import.meta.env.BROWSER !== 'userscript') registerPersonalCorrectionResult(node, state, result.personalCorrection);
-        syncTranslationDisplayMode(node, state, resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href), false, config.translationBeforeOriginal);
+        syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
         return {status: "committed"};
+        };
+        return owner ? await runInFullPageCommitBatch(node, commit) : commit();
     } catch (error) {
         if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return staleOutcome(detachedLayoutAttempt());
         if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return staleOutcome();

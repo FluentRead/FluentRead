@@ -10,6 +10,13 @@ import type {InferenceBackend} from '@/src/core/messaging/inference';
 import {createLocalInferenceBudget, withLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 import {
+    createWorkerAbortError,
+    createWorkerLifecycleError,
+    isWorkerLifecycleError,
+    resolveExtensionAssetUrl,
+    toWorkerError,
+} from '@/src/shared/onnx/workerHelpers';
+import {
     LOCAL_TTS_MODEL,
     LOCAL_TTS_MODEL_ID,
     LOCAL_TTS_MODEL_DTYPE,
@@ -44,8 +51,6 @@ interface PendingWorkerRequest {
     onAbort: () => void;
 }
 
-type WorkerLifecycleError = Error & {retryableWorkerFailure?: true};
-
 const SYNTHESIS_TIMEOUT_MS = 120_000;
 
 let worker: Worker | null = null;
@@ -69,25 +74,7 @@ function normalizeLocalTtsSpeed(speed: number): number {
         : 1;
 }
 
-function createWorkerLifecycleError(message: string): WorkerLifecycleError {
-    const error = new Error(message) as WorkerLifecycleError;
-    error.retryableWorkerFailure = true;
-    return error;
-}
-
-function isWorkerLifecycleError(error: unknown): error is WorkerLifecycleError {
-    return error instanceof Error && (error as WorkerLifecycleError).retryableWorkerFailure === true;
-}
-
-function toError(value: unknown, fallback: string): Error {
-    return value instanceof Error ? value : new Error(typeof value === 'string' ? value : fallback);
-}
-
-function createAbortError(): Error {
-    const error = new Error('本地 TTS 请求已取消');
-    error.name = 'AbortError';
-    return error;
-}
+const createAbortError = () => createWorkerAbortError('本地 TTS 请求已取消');
 
 /** 释放调用者的等待；不声称中断 Cache Storage 等底层操作。 */
 function awaitCancellable<T>(promise: Promise<T>, signal: AbortSignal | undefined, lifetime: AbortSignal): Promise<T> {
@@ -144,11 +131,7 @@ function terminateWorker(error?: Error): void {
 
 function getWorker(): Worker {
     if (worker) return worker;
-    const getUrl = (globalThis as typeof globalThis & {
-        chrome?: {runtime?: {getURL?: (value: string) => string}};
-    }).chrome?.runtime?.getURL;
-    const workerUrl = getUrl?.('localTtsWorker.js')
-        || new URL('localTtsWorker.js', window.location.href).toString();
+    const workerUrl = resolveExtensionAssetUrl('localTtsWorker.js', window.location.href);
     const next = new Worker(workerUrl, {type: 'module'});
     next.onmessage = (event: MessageEvent<unknown>) => {
         if (worker !== next) return;
@@ -217,7 +200,7 @@ function requestWorkerNow(
             window.clearTimeout(timeout);
             signal.removeEventListener('abort', onAbort);
             pendingRequests.delete(requestId);
-            const workerError = toError(error, '无法启动本地 TTS Worker');
+            const workerError = toWorkerError(error, '无法启动本地 TTS Worker');
             terminateWorker(workerError);
             reject(workerError);
         }

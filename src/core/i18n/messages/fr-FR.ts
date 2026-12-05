@@ -37,7 +37,6 @@ import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsFrenchMessages} from './localTts';
 import {translationStatsFrenchMessages} from './translationStats';
 import {localTranslationFrenchMessages} from './localTranslation';
-
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
@@ -48,9 +47,9 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {userscriptMessages} from './userscript';
-
 import countForms from './count-forms.json';
 
 export const frFRMessages = {
@@ -66,6 +65,7 @@ export const frFRMessages = {
     ...pdfFigureTranslationMessages['fr-FR'],
     ...popupSponsorMessages['fr-FR'],
     ...freePublicProvidersMessages['fr-FR'],
+    ...safariPermissionsMessages['fr-FR'],
     ...interfaceSkinRandomMessages['fr-FR'],
     ...userscriptMessages['fr-FR'],
     "settings.backup.includeContext": "Inclure le contexte du vocabulaire",
@@ -1169,7 +1169,7 @@ export const frFRMessages = {
     'video.modelSmallName': 'Small · Qualité',
     'video.modelSmallHint': 'Plus fiable dans plusieurs langues, utilise plus de mémoire',
     'video.modelChoiceHint': 'Small est recommandé pour plusieurs langues ; choisissez Tiny ou Base sur un appareil moins puissant',
-    'video.modelDeviceHint': 'Chrome, Edge et Firefox pour ordinateur sont compatibles. Le premier téléchargement nécessite internet ; Small fait environ 590 Mo. La vitesse dépend du GPU, du CPU et de la mémoire.',
+    'video.modelDeviceHint': 'Compatible avec les navigateurs de bureau modernes. Le premier téléchargement nécessite internet ; Small fait environ 590 Mo. La vitesse dépend du GPU, du CPU et de la mémoire.',
     'video.modelSize': '~{size} Mo',
     'video.modelRecommended': 'Recommandé',
     'video.modelDownloaded': 'Téléchargé',

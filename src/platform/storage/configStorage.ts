@@ -297,16 +297,18 @@ export function createBackgroundConfigStorage(options: BackgroundConfigStorageOp
     const ensureMigrated = (): Promise<void> => {
         if (migration) return migration;
         migration = (async () => {
-            // 清理标记优先于主记录判断：旧版本可能只有历史或凭据，没有
-            // local:config。此时中断恢复也必须沿用已迁入的完整快照，不能再次扫描
-            // 残缺 legacy 后把已成功迁入、已成功清理的记录 bulkDelete 掉。
-            if (await repository.has(CONFIG_LEGACY_CLEANUP_MARKER_KEY)) {
+            // 清理标记优先于主记录判断：并发查询两个键，减少冷启动串行 IndexedDB 往返。
+            const [hasCleanupMarker, hasPrimary] = await Promise.all([
+                repository.has(CONFIG_LEGACY_CLEANUP_MARKER_KEY),
+                repository.has(CONFIG_PRIMARY_INDEXED_DB_KEY),
+            ]);
+            if (hasCleanupMarker) {
                 await resumeLegacyCleanup();
                 return;
             }
             // 没有待恢复迁移时，IndexedDB 主配置一旦存在就是唯一权威源；后续
             // 后台启动直接使用，完全不读取或清理旧 storage。
-            if (await repository.has(CONFIG_PRIMARY_INDEXED_DB_KEY)) return;
+            if (hasPrimary) return;
 
             const legacyEntries = new Map<string, unknown>();
             for (const key of CONFIG_INDEXED_DB_KEYS) {

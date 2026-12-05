@@ -11,6 +11,7 @@ import {imageTranslationFailureResponse} from '@/src/features/image-translation/
 import {OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
 import {
     cancelRequest,
+    createCancellableRequestTracker,
     errorMessage,
     optionalTitle,
     parseOcrLanguages,
@@ -30,19 +31,9 @@ import {
 
 export function createImageRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     let removingOcrModels = false;
-    const activeImageOperations = new Map<string, AbortController>();
-    const cancelledImageOperations = new Set<string>();
+    const imageRequests = createCancellableRequestTracker(512);
+    const activeImageOperations = imageRequests.active;
     let legacyImageRequestSequence = 0;
-
-    const rememberImageCancellation = (requestId: string) => {
-        if (cancelledImageOperations.has(requestId)) return;
-        cancelledImageOperations.add(requestId);
-        // Set 的插入顺序只包含尚未消费的取消；已消费 ID 的旧队列项
-        // 不能在 ID 再用后误删新的取消，也不必维护重复历史或移动数组。
-        if (cancelledImageOperations.size > 512) {
-            cancelledImageOperations.delete(cancelledImageOperations.values().next().value!);
-        }
-    };
 
     const startImageOperation = (
         message: Record<string, unknown>,
@@ -56,7 +47,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
             requestId = message.requestId === undefined
                 ? `legacy-image-${++legacyImageRequestSequence}`
                 : requiredRequestId(message.requestId);
-            if (cancelledImageOperations.delete(requestId)) {
+            if (imageRequests.consumeCancellation(requestId)) {
                 sendResponse({success: false, cancelled: true, requestId, error: '图片 OCR 请求已取消'});
                 return;
             }
@@ -174,7 +165,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
             return true;
         },
         [OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE]: (message, _sender, sendResponse) => {
-            cancelRequest(activeImageOperations, message, sendResponse, rememberImageCancellation);
+            cancelRequest(activeImageOperations, message, sendResponse, imageRequests.rememberCancellation);
             return true;
         },
         FLUENT_READ_IMAGE_OCR_REMOVE_OFFSCREEN: (message, _sender, sendResponse) => {

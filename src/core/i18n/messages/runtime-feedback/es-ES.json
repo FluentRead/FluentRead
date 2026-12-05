@@ -304,7 +304,6 @@
   "图片 OCR 请求超时": "La solicitud de OCR de la imagen agotó el tiempo de espera",
   "图片 OCR 语言包清除失败": "No se pudieron eliminar los paquetes de idioma de OCR",
   "图片 OCR 语言包下载失败": "No se pudieron descargar los paquetes de idioma de OCR",
-  "图片 OCR 语言包配置无效，请重新下载语言包": "La configuración de los paquetes de idioma de OCR no es válida. Vuelve a descargarlos.",
   "OCR 语言包列表不能为空": "Selecciona al menos un paquete de idioma de OCR",
   "OCR 语言包列表包含不支持的语言": "La lista de paquetes de OCR incluye un idioma no admitido",
   "正在清除语言包，请稍后重试": "Se están eliminando los paquetes de idioma. Vuelve a intentarlo más tarde.",

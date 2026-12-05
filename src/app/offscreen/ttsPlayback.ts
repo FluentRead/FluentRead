@@ -61,6 +61,7 @@ interface PreparedPlayback {
     readonly tokens?: readonly SpeechTextToken[];
     stateVersion: number;
     timer?: ReturnType<typeof setInterval>;
+    lastProgressKey?: string;
 }
 
 function parseOptionalString(value: unknown, field: string): string | undefined {
@@ -178,7 +179,11 @@ export class SelectionTtsPlayer {
         const {audio, request} = playback;
         const position = parseSpeechPlaybackPosition({currentTime: audio.currentTime, duration: audio.duration});
         const progress = audioSpeechProgress(request.text!, audio.currentTime ?? NaN, audio.duration ?? NaN, request.timings, playback.tokens);
-        if (position && progress) this.dependencies.notifyProgress(request, progress, position);
+        if (!position || !progress) return;
+        const key = `${progress.start}:${progress.end}:${Math.round(progress.fraction * 100)}:${position.currentTime.toFixed(2)}:${position.duration.toFixed(2)}`;
+        if (playback.lastProgressKey === key) return;
+        playback.lastProgressKey = key;
+        this.dependencies.notifyProgress(request, progress, position);
     }
 
     seek(value: unknown): boolean {

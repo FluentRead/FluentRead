@@ -288,6 +288,22 @@ describe('P0-2 & P1-1: Reentrant ESM boot & hardened classic loader', () => {
         expect(await cssHelper.loadCss()).toBe('');
         expect(uiRun.warnings.length).toBe(1);
 
+        // Safari CSP 拦截内容脚本直接 fetch(content.css) 时，通过后台 loadContentUiCss 安全回退恢复样式
+        const sendMessageMock = vi.fn().mockResolvedValueOnce({success: true, css: '.fr-recovered{position:fixed}'});
+        const cspRun = runLoader(contentLoader, {
+            browser: {runtime: {...cssRuntime, sendMessage: sendMessageMock}},
+            fetch: vi.fn().mockRejectedValue(new TypeError('Load failed')),
+            importImpl: async () => ({__fluentReadBoot: vi.fn()}),
+        });
+        const cspCssHelper = (cspRun.globalObj.__FLUENTREAD_CONTENT_UI_CSS__ as Record<string, {loadCss: () => Promise<string>}>).content!;
+        expect(await cspCssHelper.loadCss()).toBe('.fr-recovered{position:fixed}');
+        expect(sendMessageMock).toHaveBeenCalledWith({type: 'loadContentUiCss', path: '/content-scripts/content.css'});
+        expect(cspRun.warnings.length).toBe(0);
+
+        sendMessageMock.mockRejectedValueOnce(new Error('background unavailable'));
+        expect(await cspCssHelper.loadCss()).toBe('');
+        expect(cspRun.warnings.length).toBe(1);
+
         cssRuntimeAlive = false;
         fetchMock.mockClear();
         expect(await cssHelper.loadCss()).toBe('');

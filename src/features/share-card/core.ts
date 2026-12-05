@@ -20,10 +20,18 @@ export function validateCardExcerpt(excerpt: ShareCardExcerpt): 'empty' | 'long'
     if (!cleanCardText(excerpt.original) || !cleanCardText(excerpt.translation)) return 'empty';
     return excerpt.original.length + excerpt.translation.length > SHARE_CARD_MAX_CHARACTERS ? 'long' : null;
 }
+let cachedCardSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedCardGraphemeSegmenter: Intl.Segmenter | undefined;
+
 /** Intl.Segmenter 保持组合字、旗帜和 ZWJ emoji 完整；旧环境至少保持 Unicode 码点完整。 */
 export function cardGraphemes(text: string): string[] {
-    if (typeof Intl.Segmenter === 'function') {
-        return Array.from(new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(text), item => item.segment);
+    const Segmenter = Intl.Segmenter;
+    if (typeof Segmenter === 'function') {
+        if (cachedCardSegmenterCtor !== Segmenter) {
+            cachedCardSegmenterCtor = Segmenter;
+            cachedCardGraphemeSegmenter = new Segmenter(undefined, {granularity: 'grapheme'});
+        }
+        return Array.from(cachedCardGraphemeSegmenter!.segment(text), item => item.segment);
     }
     return Array.from(text);
 }

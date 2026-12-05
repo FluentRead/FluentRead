@@ -89,15 +89,13 @@
         </div>
       </header>
 
-      <div v-if="query && filteredResults.length" ref="searchResultsElement" class="search-results" @keydown.esc.stop.prevent="closeSearchResults">
-        <button v-for="result in filteredResults" :key="result.id" type="button" @click="selectResult(result)">
+      <div v-if="query && filteredResults.length" ref="searchResultsElement" class="search-results" role="listbox" :aria-label="t('options.search')" @keydown="handleSearchResultsKeydown" @keydown.esc.stop.prevent="closeSearchResults">
+        <button v-for="result in filteredResults" :key="result.id" type="button" role="option" @click="selectResult(result)">
           <span><strong>{{ result.label }}</strong><small>{{ result.searchDescription }}</small></span>
           <UiIcon name="arrow-right" :size="14" />
         </button>
       </div>
       <div v-else-if="query" class="search-empty">{{ t('options.searchEmpty', {query}) }}</div>
-
-
 
       <section ref="settingsContentElement" class="settings-card" :class="{ 'services-view': activeSection === 'settings-services', 'translation-center-view': activeSection === 'settings-translation-center', 'vocabulary-view': activeSection === 'settings-vocabulary' }" :aria-label="activeItem.heading">
         <KeepAlive>
@@ -118,7 +116,7 @@
               <h2 data-i18n-ignore>{{ t('brand.tagline') }}</h2>
             </div>
           </header>
-          <div class="about-grid">
+          <div class="about-grid" :class="{ 'about-grid-single': !sponsorEnabled }">
             <section class="about-panel about-links-panel" :aria-label="t('options.aboutLearnMore')">
               <h3>{{ t('options.aboutLearnMore') }}</h3>
               <p class="about-panel-description">{{ t('options.aboutLinksDescription') }}</p>
@@ -129,6 +127,7 @@
                   <UiIcon name="external" :size="16" />
                 </a>
                 <button
+                  v-if="sponsorEnabled"
                   ref="wechatContactTrigger"
                   class="about-wechat-contact"
                   type="button"
@@ -141,7 +140,7 @@
                 </button>
               </div>
             </section>
-            <article class="about-panel about-support-panel">
+            <article v-if="sponsorEnabled" class="about-panel about-support-panel">
               <h3>{{ t('popup.donationTitle') }}</h3>
               <p class="about-panel-description">{{ t('options.aboutThanks') }}</p>
               <div class="about-support-options">
@@ -178,6 +177,7 @@
 
     </main>
     <el-dialog
+      v-if="sponsorEnabled"
       v-model="approvePreviewVisible"
       class="about-qr-dialog"
       :class="qrPreviewKind === 'contact' ? 'about-wechat-contact-dialog' : 'about-approve-dialog'"
@@ -243,6 +243,7 @@ const props = defineProps<{
 }>()
 let disposed = false
 const version = process.env.VUE_APP_VERSION
+const sponsorEnabled = computed(() => browserCapabilities.browser !== 'safari')
 const websiteUrl = 'https://read.thinkstu.com'
 const iconUrl = globalThis.__FLUENTREAD_ICON_DATA__ || '/icon/128.png'
 const approveUrl = globalThis.__FLUENTREAD_APPROVE_DATA__ || '/misc/approve.jpg'
@@ -252,6 +253,7 @@ const approvePreviewTrigger = ref<HTMLButtonElement | null>(null)
 const wechatContactTrigger = ref<HTMLButtonElement | null>(null)
 const qrPreviewKind = ref<'contact' | 'support'>('support')
 function openQrPreview(kind: 'contact' | 'support') {
+  if (!sponsorEnabled.value) return
   const nextUrl = kind === 'contact' ? getContactImageUrl() : getSupportImageUrl(approveUrl)
   qrPreviewKind.value = kind
   qrPreviewUrl.value = nextUrl
@@ -264,7 +266,7 @@ function restoreApprovePreviewFocus() {
 }
 const aboutLinks = [
   {href: websiteUrl, icon: 'globe', label: 'options.aboutWebsite', description: 'options.aboutWebsiteDescription'},
-  {href: 'https://read.thinkstu.com/', icon: 'book', label: 'options.aboutDocs', description: 'options.aboutDocsDescription'},
+  {href: 'https://read.thinkstu.com/guide/getting-started', icon: 'book', label: 'options.aboutDocs', description: 'options.aboutDocsDescription'},
   {href: 'https://github.com/Bistutu/FluentRead', icon: 'card', label: 'options.aboutProject', description: 'options.aboutProjectDescription'},
   {href: 'https://github.com/Bistutu/FluentRead/issues', icon: 'info', label: 'options.aboutFeedback', description: 'options.aboutFeedbackDescription'},
 ]
@@ -284,6 +286,28 @@ function focusSearchResult(event: KeyboardEvent) {
   if (event.isComposing || !result) return
   event.preventDefault()
   result.focus()
+}
+
+function handleSearchResultsKeydown(event: KeyboardEvent) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const buttons = Array.from(searchResultsElement.value?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+  if (!buttons.length) return
+  event.preventDefault()
+  const current = buttons.indexOf(event.target as HTMLButtonElement)
+  if (event.key === 'Home') {
+    buttons[0].focus()
+    return
+  }
+  if (event.key === 'End') {
+    buttons[buttons.length - 1].focus()
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    if (current <= 0) searchInput.value?.focus()
+    else buttons[current - 1].focus()
+    return
+  }
+  buttons[(current + 1) % buttons.length].focus()
 }
 
 function closeSearchResults() {
@@ -442,14 +466,16 @@ void configReady
 type SearchResult = {id: string; sectionId: string; targetId?: string; panelId?: string; label: string; searchDescription: string}
 const filteredResults = computed<SearchResult[]>(() => {
   const searchQuery = query.value
-  const keyword = searchQuery ? searchQuery.toLocaleLowerCase() : ''
+  if (!searchQuery) return []
+  const keyword = searchQuery.toLocaleLowerCase()
   const languageSearch = isUiLanguageSearch(searchQuery)
-  const results: SearchResult[] = [
+  const navLabelById = new Map<string, string>(localizedNavigationItems.value.map(item => [item.id, item.label]))
+  const rawResults: SearchResult[] = [
     ...Object.entries(settingsPagePanels)
       .filter(([sectionId]) => !isUserscript || !userscriptUnavailableSections.has(sectionId))
       .flatMap(([sectionId, panels]) => panels
-      .filter(panel => isAvailableSettingsEntry(panel) && searchQuery && `${t(panel.labelKey)} ${panel.searchTerms}`.toLocaleLowerCase().includes(keyword))
-      .map(panel => ({id: `${sectionId}/${panel.id}`, sectionId, panelId: panel.id, label: t(panel.labelKey), searchDescription: localizedNavigationItems.value.find(item => item.id === sectionId)?.label ?? ''}))),
+        .filter(panel => isAvailableSettingsEntry(panel) && `${t(panel.labelKey)} ${panel.searchTerms}`.toLocaleLowerCase().includes(keyword))
+        .map(panel => ({id: `${sectionId}/${panel.id}`, sectionId, panelId: panel.id, label: t(panel.labelKey), searchDescription: navLabelById.get(sectionId) ?? ''}))),
     ...filterSettingsSearchTargets(searchQuery, localizedSearchTargets.value).map(target => ({
       id: target.id,
       sectionId: target.sectionId,
@@ -469,8 +495,16 @@ const filteredResults = computed<SearchResult[]>(() => {
     })),
   ]
   if (languageSearch) {
-    const languageIndex = results.findIndex(result => result.id === 'settings-general')
-    if (languageIndex > 0) results.unshift(...results.splice(languageIndex, 1))
+    const languageIndex = rawResults.findIndex(result => result.id === 'settings-general')
+    if (languageIndex > 0) rawResults.unshift(...rawResults.splice(languageIndex, 1))
+  }
+  const seenDestinations = new Set<string>()
+  const results: SearchResult[] = []
+  for (const result of rawResults) {
+    const destination = `${result.sectionId}:${result.targetId ?? ''}:${result.panelId ?? ''}`
+    if (seenDestinations.has(destination)) continue
+    seenDestinations.add(destination)
+    results.push(result)
   }
   return results
 })

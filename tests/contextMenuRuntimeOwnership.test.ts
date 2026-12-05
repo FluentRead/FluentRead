@@ -44,6 +44,20 @@ describe('右键菜单原生写入的异步归属', () => {
             expect(api.contextMenus.update).not.toHaveBeenCalled();expect(log).toHaveBeenCalledWith('不支持右键菜单');
         } finally {state.capabilities.browser = 'chrome';}
     });
+    it('Safari 创建右键菜单时省略 visible 字段并隔离单项创建失败以保留其余菜单', async () => {
+        state.capabilities.browser = 'safari';
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const failure = new Error('unsupported context');
+        api.contextMenus.create.mockRejectedValueOnce(failure).mockResolvedValue(undefined);
+        try {
+            await install();await settle();
+            expect(api.contextMenus.create.mock.calls.length).toBeGreaterThan(1);
+            for (const [descriptor] of api.contextMenus.create.mock.calls) {
+                expect(descriptor).not.toHaveProperty('visible');
+            }
+            expect(warn).toHaveBeenCalledOnce();
+        } finally {state.capabilities.browser = 'chrome';}
+    });
     it.each([2, 3])('一键翻译的面板入口独立于网页右键菜单和总开关，manifest %s 使用对应上下文', async version => {
         Object.assign(state.config, {toolbarClickAction: 'translate', contextMenuEnabled: false, on: false});
         api.runtime.getManifest = () => ({manifest_version: version});await install();await settle();

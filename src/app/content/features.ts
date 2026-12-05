@@ -18,6 +18,7 @@ export {
     subscribeFullPageTranslationProgress,
 } from '@/src/features/full-page-translation/public';
 export {
+    isTranslationProgressPanelMounted,
     mountTranslationProgressPanel,
     unmountTranslationProgressPanel,
 } from '@/src/features/full-page-translation/ui/public';
@@ -29,7 +30,6 @@ export {
     restoreFloatingBallForPage,
     setFloatingBallPopupOpen,
     subscribeFloatingBallHiddenForPage,
-    toggleFloatingBallTranslation,
     unmountFloatingBall,
 } from '@/src/features/floating-ball/public';
 export {getActiveVideoSubtitleModeController} from '@/src/features/video-subtitle/content/activeModeController';
@@ -65,8 +65,6 @@ export {
     unmountImageTranslator,
 } from '@/src/features/image-translation/public';
 export {
-    isSameLanguage,
-    normalizeSelectionText,
     readSelectionText,
     shouldIgnoreSelection,
 } from '@/src/features/selection-translation/public';

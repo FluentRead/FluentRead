@@ -2,9 +2,10 @@
  * @file src/app/document-translation/runtime.ts
  * 字幕能力：通用提示词模型及含已启用 AI 成员的组合可消费相邻 cue；专用 MT 模型沿用原协议。
  * 文件职责：把通用翻译客户端、配置 store、图片翻译公开 OCR/背景修复契约与文档 feature 的纯服务连接起来，为页面提供可直接调用的分段翻译、扫描/混合 PDF 识别和文件下载适配器。
- * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；通过 image-translation 公开端口 recognizeDocumentImage 组装“渲染页面 → 文档保真文字识别 → 换算坐标”的扫描与混合区域识别器，输出真实的 baseline、fontSize 与复核框；默认原版与重排导出优先启用矢量 PDF 管线，接入 rasterizePdfBlockPatch 单块缺字微图回退与基于 repairScannedDocumentRegion 的扫描页纹理背景修复，仅在实际触发时按需借用并释放 PDF.js 租约。
+ * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；通过 image-translation 公开端口 recognizeDocumentImage 与异步 renderPdfPageBlob/canvasToImageBytes 临时 ObjectURL（在 finally 中即时释放）组装“非阻塞渲染页面 → 文档保真文字识别 → 换算坐标”的扫描与混合区域识别器，输出真实的 baseline、fontSize 与复核框；默认原版与重排导出优先启用矢量 PDF 管线，接入 rasterizePdfBlockPatch 单块缺字微图回退与基于 repairScannedDocumentRegion 的扫描页纹理背景修复（复用单张补丁画布与原位脏矩形写入），仅在实际触发时按需借用并释放 PDF.js 租约。
  * 模块边界：本文件是 app adapter，不解析源文件、不维护页面进度，也不直接引入 image-translation 内部 Worker 实现；业务算法归 document-translation 与 image-translation 各自 feature，网络请求归 translation client。
  */
+import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import {getTranslationTimeout, translateText, translateTextBatch} from '@/src/services/translation/client';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {buildGlossaryRevision} from '@/src/core/glossary';
@@ -27,7 +28,7 @@ import {
     rasterizePdfReadingPages,
     rasterizePdfTranslationPage,
     renderPdfFigureImage,
-    renderPdfPageImage,
+    renderPdfPageBlob,
     renderPdfReadingPages,
     renderPdfSourceCanvas,
     sampledBackgroundRgb,
@@ -106,45 +107,41 @@ export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgro
             const scaleX = canvas.width / Math.max(1, input.width);
             const scaleY = canvas.height / Math.max(1, input.height);
             const patches: PdfBackgroundRepairPatch[] = [];
-            for (const block of input.blocks) {
-                input.signal?.throwIfAborted();
-                const bx = Math.max(0, Math.floor(block.x * scaleX));
-                const by = Math.max(0, Math.floor(block.y * scaleY));
-                const bw = Math.max(1, Math.min(canvas.width - bx, Math.ceil(block.width * scaleX)));
-                const bh = Math.max(1, Math.min(canvas.height - by, Math.ceil(block.height * scaleY)));
-                const pad = Math.max(6, Math.min(20, Math.round(Math.min(bw, bh) * 0.25)));
-                const cropX = Math.max(0, bx - pad);
-                const cropY = Math.max(0, by - pad);
-                const cropW = Math.min(canvas.width - cropX, bx + bw + pad - cropX);
-                const cropH = Math.min(canvas.height - cropY, by + bh + pad - cropY);
-                if (cropW < 2 || cropH < 2) return [];
-                const snapshot = context.getImageData(cropX, cropY, cropW, cropH);
-                const rgba = snapshot.data as Uint8ClampedArray;
-                const relX = bx - cropX;
-                const relY = by - cropY;
-                const pixelView = {data: rgba, width: cropW, height: cropH, x: cropX, y: cropY};
-                const bg = sampledBackgroundRgb(context, bx, by, bw, bh, pixelView);
-                const fg = sampledForegroundRgb(context, bx, by, bw, bh, bg, pixelView);
-                const repaired = repairScannedDocumentRegion(
-                    rgba,
-                    cropW,
-                    cropH,
-                    [{x: relX, y: relY, width: bw, height: bh}],
-                    {inPlace: true},
-                );
-                if (repaired.repairedBoxes <= 0) return [];
-                const patchCanvas = globalThis.document.createElement('canvas');
-                patchCanvas.width = bw;
-                patchCanvas.height = bh;
-                try {
+            let patchCanvas: HTMLCanvasElement | undefined;
+            try {
+                for (const block of input.blocks) {
+                    input.signal?.throwIfAborted();
+                    const bx = Math.max(0, Math.floor(block.x * scaleX));
+                    const by = Math.max(0, Math.floor(block.y * scaleY));
+                    const bw = Math.max(1, Math.min(canvas.width - bx, Math.ceil(block.width * scaleX)));
+                    const bh = Math.max(1, Math.min(canvas.height - by, Math.ceil(block.height * scaleY)));
+                    const pad = Math.max(6, Math.min(20, Math.round(Math.min(bw, bh) * 0.25)));
+                    const cropX = Math.max(0, bx - pad);
+                    const cropY = Math.max(0, by - pad);
+                    const cropW = Math.min(canvas.width - cropX, bx + bw + pad - cropX);
+                    const cropH = Math.min(canvas.height - cropY, by + bh + pad - cropY);
+                    if (cropW < 2 || cropH < 2) return [];
+                    const snapshot = context.getImageData(cropX, cropY, cropW, cropH);
+                    const rgba = snapshot.data as Uint8ClampedArray;
+                    const relX = bx - cropX;
+                    const relY = by - cropY;
+                    const pixelView = {data: rgba, width: cropW, height: cropH, x: cropX, y: cropY};
+                    const bg = sampledBackgroundRgb(context, bx, by, bw, bh, pixelView);
+                    const fg = sampledForegroundRgb(context, bx, by, bw, bh, bg, pixelView);
+                    const repaired = repairScannedDocumentRegion(
+                        rgba,
+                        cropW,
+                        cropH,
+                        [{x: relX, y: relY, width: bw, height: bh}],
+                        {inPlace: true},
+                    );
+                    if (repaired.repairedBoxes <= 0) return [];
+                    patchCanvas ??= globalThis.document.createElement('canvas');
+                    patchCanvas.width = bw;
+                    patchCanvas.height = bh;
                     const patchCtx = patchCanvas.getContext('2d');
                     if (!patchCtx) return [];
-                    const cropped = new Uint8ClampedArray(bw * bh * 4);
-                    for (let row = 0; row < bh; row += 1) {
-                        const srcOffset = ((relY + row) * cropW + relX) * 4;
-                        cropped.set(repaired.pixels.subarray(srcOffset, srcOffset + bw * 4), row * bw * 4);
-                    }
-                    patchCtx.putImageData(new ImageData(cropped, bw, bh), 0, 0);
+                    patchCtx.putImageData(snapshot, -relX, -relY, relX, relY, bw, bh);
                     const data = await canvasToImageBytes(patchCanvas, input.signal, 'jpeg', budget.jpegQuality);
                     patches.push({
                         x: block.x,
@@ -155,9 +152,9 @@ export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgro
                         format: 'jpeg',
                         foreground: fg,
                     });
-                } finally {
-                    patchCanvas.width = patchCanvas.height = 0;
                 }
+            } finally {
+                if (patchCanvas) patchCanvas.width = patchCanvas.height = 0;
             }
             return patches;
         } finally {
@@ -239,19 +236,34 @@ function mapRecognizedDocumentLines(
     }));
 }
 
+async function withTransientImageUrl<T>(
+    bytes: Uint8Array,
+    format: 'png' | 'jpeg',
+    operation: (url: string) => Promise<T>,
+): Promise<T> {
+    const url = URL.createObjectURL(new Blob([asArrayBufferBytes(bytes)], {type: format === 'jpeg' ? 'image/jpeg' : 'image/png'}));
+    try {
+        return await operation(url);
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
 /**
- * 扫描版 PDF 的页面识别器：把一页渲染成图像，经 image-translation 公开的 recognizeDocumentImage 入口执行文档保真识别，
+ * 扫描版 PDF 的页面识别器：通过异步非阻塞 Blob 渲染单页图像并经短生命周期 ObjectURL 交给 image-translation 公开的 recognizeDocumentImage 入口执行文档保真识别，
  * 再把识别框、基线、字号与复核标记换算回页面坐标。识别引擎体积较大，只在真正需要识别时才按需载入。
  */
 export function createPdfPageRecognizer(sourceLanguage: string): (input: PdfPageRecognitionInput) => Promise<PdfPageRecognition> {
     return async ({bytes, pageNumber, width, height, signal, useCache}) => {
-        const rendered = await renderPdfPageImage(bytes, pageNumber, width, signal);
+        const rendered = await renderPdfPageBlob(bytes, pageNumber, width, signal);
         const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
         signal?.throwIfAborted();
-        const lines = await recognizeDocumentImage(rendered.image, sourceLanguage, signal, {
-            documentLayout: 'auto',
-            ...(useCache === false ? {useCache: false} : {}),
-        });
+        const lines = await withTransientImageUrl(rendered.bytes, rendered.format, imageUrl =>
+            recognizeDocumentImage(imageUrl, sourceLanguage, signal, {
+                documentLayout: 'auto',
+                ...(useCache === false ? {useCache: false} : {}),
+            }),
+        );
         const scaleX = width / rendered.width, scaleY = height / rendered.height;
         const toPage = <T extends {x: number; y: number; width: number; height: number}>(box: T): T => ({...box,
             x: box.x * scaleX, y: box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY});
@@ -369,21 +381,23 @@ export function createPdfHybridOcrEngine(sourceLanguage: string): PdfOcrEngine {
                     const cropCanvas = globalThis.document.createElement('canvas');
                     cropCanvas.width = cropW;
                     cropCanvas.height = cropH;
-                    let cropDataUrl = '';
+                    let cropBytes: Uint8Array;
                     try {
                         const cropCtx = cropCanvas.getContext('2d');
                         if (!cropCtx) return [];
                         cropCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-                        cropDataUrl = cropCanvas.toDataURL('image/png');
+                        cropBytes = await canvasToImageBytes(cropCanvas, input.signal, 'png');
                     } finally {
                         cropCanvas.width = cropCanvas.height = 0;
                     }
                     const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
                     input.signal?.throwIfAborted();
-                    const lines = await recognizeDocumentImage(cropDataUrl, sourceLanguage, input.signal, {
-                        documentLayout: 'sparse',
-                        ...(input.useCache === false ? {useCache: false} : {}),
-                    });
+                    const lines = await withTransientImageUrl(cropBytes, 'png', cropUrl =>
+                        recognizeDocumentImage(cropUrl, sourceLanguage, input.signal, {
+                            documentLayout: 'sparse',
+                            ...(input.useCache === false ? {useCache: false} : {}),
+                        }),
+                    );
                     input.signal?.throwIfAborted();
                     return mapRecognizedDocumentLines(lines, input.pageWidth / canvas.width, input.pageHeight / canvas.height, cropX, cropY);
                 } finally {

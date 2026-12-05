@@ -32,6 +32,7 @@ import {
 } from '@/src/services/translation/requestSnapshot';
 import type {TranslationProviderConfigSnapshot, TranslationProviderRequestContext} from '@/src/services/translation/types';
 import {normalizeOpenAICompatibleUsage} from '../usage';
+import {buildAiTemplateInput} from '../aiHttp';
 import {normalizeTranslationMaxRetries} from '@/src/core/config/scheduling';
 import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {DEFAULT_AI_REQUEST_TIMEOUT_MS, normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
@@ -93,6 +94,17 @@ interface OpenAICompatibleResponseBody {
   model?: unknown;
   usage?: unknown;
   choices?: Array<{message?: {content?: unknown; refusal?: unknown}; finish_reason?: unknown}>;
+}
+
+const PRE_NORMALIZED_TEXT_RESPONSES = new WeakMap<Response, string>();
+
+/** 读取并释放由 normalizeSuccessfulTextResponse 预校验提取的文本，避免 standalone 执行器二次流式解析。 */
+function consumePreNormalizedOpenAIText(response: Response): string | undefined {
+  const text = PRE_NORMALIZED_TEXT_RESPONSES.get(response);
+  if (text === undefined) return undefined;
+  PRE_NORMALIZED_TEXT_RESPONSES.delete(response);
+  cancelUnreadResponseBody(response);
+  return text;
 }
 
 function nonNegativeToken(value: unknown): number | undefined {
@@ -163,12 +175,14 @@ async function normalizeSuccessfulTextResponse(
     headers.set('content-type', 'application/json');
     // 克隆已读完且下游改读重建响应，原始 tee 分支不会再被消费；立即丢弃其缓存。
     cancelUnreadResponseBody(response);
+    const normalizedResponse = new Response(JSON.stringify(normalizedBody), {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+    PRE_NORMALIZED_TEXT_RESPONSES.set(normalizedResponse, content);
     return {
-      response: new Response(JSON.stringify(normalizedBody), {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      }),
+      response: normalizedResponse,
       body,
     };
   } catch {
@@ -322,6 +336,7 @@ export interface OpenAICompatibleCall {
   readonly headers?: Record<string, string>;
   readonly requestBody: Record<string, unknown>;
   readonly fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  readonly consumeNormalizedText?: (response: Response) => string | undefined;
   readonly signal: AbortSignal;
   readonly maxRetries: number;
 }
@@ -375,22 +390,10 @@ async function translateSingle(
     kind: 'bad-request', retryable: false,
   });
   const apiKey = current.token[service]?.trim() || '';
-  const imageInput = getTranslationImageInput(request);
-  const body = buildOpenAIChatPayload({
-      origin,
-      context: request.pageContext,
-      subtitleContext: request.subtitleContext,
-      prompt: request.summaryPrompt,
-      systemPrompt: request.summarySystemPrompt,
-      serviceOverride: service,
-      targetLanguage: request.targetLanguage,
-      modelOverride: request.modelOverride,
-      current,
-      thinkingOverride: request.thinkingOverride,
-      imageInput,
-  });
+  const templateInput = buildAiTemplateInput(request, origin, service, current);
+  const body = buildOpenAIChatPayload(templateInput);
   // 默认请求直接交给 transport 序列化；高级 JSON 保留原有线格式归一化。
-  const payload = validatePayload(!imageInput && current.customBody?.[service]?.trim()
+  const payload = validatePayload(!templateInput.imageInput && current.customBody?.[service]?.trim()
     ? JSON.parse(JSON.stringify(body)) : body);
 
   // 必须在 customBody 合并及 model 去空白之后处理，覆盖自定义模型、历史快照和
@@ -406,15 +409,18 @@ async function translateSingle(
     request.abortSignal,
   );
 
+  const transportFetch = compatibilityFetch(endpoint, request, payload.model, compactBatch);
+
   try {
     return await runPreparedRequest({
       endpoint,
       apiKey: service === services.azureOpenai ? undefined : apiKey || undefined,
       headers: providerHeaders(service, apiKey),
       requestBody,
-      fetch: (input, init) => compatibilityFetch(endpoint, request, payload.model, compactBatch)(input, {
+      fetch: (input, init) => transportFetch(input, {
         ...init, headers: mergeCustomHeaders(init?.headers, customHeaders),
       }),
+      consumeNormalizedText: consumePreNormalizedOpenAIText,
       signal: abortContext.signal,
       maxRetries: current.translationMaxRetries === undefined
         ? AI_SDK_MAX_RETRIES

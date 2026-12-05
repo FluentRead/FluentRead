@@ -37,7 +37,6 @@ import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsKoreanMessages} from './localTts';
 import {translationStatsKoreanMessages} from './translationStats';
 import {localTranslationKoreanMessages} from './localTranslation';
-
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
@@ -48,9 +47,9 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {userscriptMessages} from './userscript';
-
 import countForms from './count-forms.json';
 
 export const koKRMessages = {
@@ -66,6 +65,7 @@ export const koKRMessages = {
     ...pdfFigureTranslationMessages['ko-KR'],
     ...popupSponsorMessages['ko-KR'],
     ...freePublicProvidersMessages['ko-KR'],
+    ...safariPermissionsMessages['ko-KR'],
     ...interfaceSkinRandomMessages['ko-KR'],
     ...userscriptMessages['ko-KR'],
     "settings.backup.includeContext": "단어 문맥 포함",
@@ -1169,7 +1169,7 @@ export const koKRMessages = {
     'video.modelSmallName': 'Small · 고품질',
     'video.modelSmallHint': '여러 언어에서 더 안정적이며 메모리를 더 사용함',
     'video.modelChoiceHint': '여러 언어에는 Small을 권장합니다. 가벼운 기기에서는 Tiny 또는 Base를 선택하세요',
-    'video.modelDeviceHint': '데스크톱 Chrome, Edge, Firefox를 지원합니다. 첫 다운로드에는 인터넷이 필요하며 Small은 약 590 MB입니다. 속도는 GPU, CPU, 메모리에 따라 달라집니다.',
+    'video.modelDeviceHint': '최신 데스크톱 브라우저를 지원합니다. 첫 다운로드에는 인터넷이 필요하며 Small은 약 590 MB입니다. 속도는 GPU, CPU, 메모리에 따라 달라집니다.',
     'video.modelSize': '약 {size}MB',
     'video.modelRecommended': '추천',
     'video.modelDownloaded': '다운로드됨',

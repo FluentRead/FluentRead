@@ -11,17 +11,10 @@ import {resolveConfiguredModel, services} from "@/src/core/config/catalog";
 import {method, urls} from "@/src/core/config/constants";
 import {claudeMsgTemplate} from '@/src/services/translation/templates';
 import {appendOptionalHeader} from './auth';
-import {createHttpStatusError, createImageInputHttpError, readJsonResponse} from '@/src/platform/http/errors';
-import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
-import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
-import {
-    requireTranslationProviderConfig,
-    observeTranslationHttpResponse,
-    reportTranslationModelUsage,
-    reportTranslationModelUsageFailure,
-    getTranslationImageInput,
-} from '@/src/services/translation/requestSnapshot';
+import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
+import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
+import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest} from './aiHttp';
 import {normalizeClaudeUsage} from './usage';
 
 async function claude(message: TranslationProviderRequest<string>) {
@@ -33,111 +26,58 @@ async function claude(message: TranslationProviderRequest<string>) {
         current.customModel[service],
     );
     // 构建请求头
-    let headers = new Headers();
+    const headers = new Headers();
     headers.append('Content-Type', 'application/json');
     appendOptionalHeader(headers, 'x-api-key', current.token[service]);
     headers.append('anthropic-version', '2023-06-01');
     headers.append('anthropic-dangerous-direct-browser-access', 'true');
 
     const url = current.proxy[service]?.trim() || urls[services.claude];
+    const body = claudeMsgTemplate(buildAiTemplateInput(message, message.origin, service, current));
 
-    const body = claudeMsgTemplate({
-        origin: message.origin,
-        context: message.pageContext,
-        subtitleContext: message.subtitleContext,
-        prompt: message.summaryPrompt,
-        systemPrompt: message.summarySystemPrompt,
-        serviceOverride: service,
-        targetLanguage: message.targetLanguage,
-        modelOverride: message.modelOverride,
+    return executeAiJsonRequest({
+        message,
         current,
-        thinkingOverride: message.thinkingOverride,
-        imageInput: getTranslationImageInput(message),
-    });
-    // broker 数值是扣除排队/摘要后的预算；直接 provider 调用才使用冻结配置默认值。
-    const timeoutMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
-        ? Math.max(1, Math.floor(message.requestTimeoutMs)) : normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs);
-    const abortContext = createRuntimeAbortContext(timeoutMs, message.abortSignal);
-    const startedAt = Date.now();
-    let attemptReported = false;
-    try {
-        const resp = await runtimeFetch(url, {
+        configuredModel,
+        httpErrorLabel: '请求失败',
+        invalidJsonMessage: 'Claude 返回的不是有效 JSON',
+        fetch: (abortSignal) => runtimeFetch(url, {
             method: method.POST,
             headers,
             body,
-            signal: abortContext.signal,
-        });
-        observeTranslationHttpResponse(message, resp);
-        if (!resp.ok) {
-            reportTranslationModelUsageFailure(message, undefined, startedAt, configuredModel, resp.status);
-            attemptReported = true;
-            const error = getTranslationImageInput(message) ? await createImageInputHttpError(resp, '请求失败') : createHttpStatusError(resp, '请求失败');
-            cancelUnreadResponseBody(resp);
-            throw error;
-        }
+            signal: abortSignal,
+        }),
+        resolveUsage: (result, actualModel) => normalizeClaudeUsage(result?.usage, actualModel),
+        parseResult: (result, status) => {
+            // 旧兼容端点可省略 stop_reason；显式截断、工具交接、拒绝或错误不得作为完整译文。
+            const incompleteMessage = result?.type === 'error'
+                || result?.error != null
+                || (result?.stop_reason !== undefined
+                    && result.stop_reason !== 'end_turn' && result.stop_reason !== 'stop_sequence')
+                || (Array.isArray(result?.content) && result.content.some((item: any) =>
+                    item?.type === 'refusal' || item?.type === 'error' || item?.type === 'tool_use'));
+            if (incompleteMessage) {
+                if (current[TRANSLATION_COMPACT_BATCH] === true && result?.stop_reason === 'max_tokens') {
+                    throw createCompactBatchTruncatedError(status);
+                }
+                throw Object.assign(new Error('Claude 响应未完整完成，已拒绝部分输出'), {
+                    kind: 'response', retryable: false, statusCode: status,
+                });
+            }
 
-        const result = await readJsonResponse<any>(resp, 'Claude 返回的不是有效 JSON', abortContext.signal);
-        if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
-        const actualModel = typeof result?.model === 'string' && result.model.trim()
-            ? result.model
-            : configuredModel;
-        // 旧兼容端点可省略 stop_reason；显式截断、工具交接、拒绝或错误不得作为完整译文。
-        const incompleteMessage = result?.type === 'error'
-            || result?.error != null
-            || (result?.stop_reason !== undefined
-                && result.stop_reason !== 'end_turn' && result.stop_reason !== 'stop_sequence')
-            || (Array.isArray(result?.content) && result.content.some((item: any) =>
-                item?.type === 'refusal' || item?.type === 'error' || item?.type === 'tool_use'));
-        if (incompleteMessage) {
-            const compactTruncated = current[TRANSLATION_COMPACT_BATCH] === true && result?.stop_reason === 'max_tokens';
-            const error = Object.assign(
-                new Error(compactTruncated ? '批量翻译返回格式异常' : 'Claude 响应未完整完成，已拒绝部分输出'),
-                {
-                    kind: 'response', retryable: false, statusCode: resp.status,
-                    ...(compactTruncated ? {code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID'} : {}),
-                },
-            );
-            attemptReported = true;
-            reportTranslationModelUsage(message, {
-                ...normalizeClaudeUsage(result?.usage, actualModel),
-                startedAt,
-                durationMs: Math.max(0, Date.now() - startedAt),
-                outcome: 'error',
-                statusCode: resp.status,
-            });
-            throw error;
-        }
-
-        const translatedText = Array.isArray(result?.content)
-            ? result.content
-                .filter((item: unknown): item is {type?: string; text: string} => Boolean(
-                    item && typeof item === 'object' && typeof (item as {text?: unknown}).text === 'string'
-                        && (!(item as {type?: unknown}).type || (item as {type?: unknown}).type === 'text'),
-                ))
-                .map((item: {text: string}) => item.text)
-                .join('')
-            : '';
-        if (!translatedText.trim()) throw new Error('Claude 返回数据格式异常：缺少文本内容');
-        reportTranslationModelUsage(message, {
-            ...normalizeClaudeUsage(result?.usage, actualModel),
-            startedAt,
-            durationMs: Math.max(0, Date.now() - startedAt),
-            outcome: 'success',
-            statusCode: resp.status,
-        });
-        attemptReported = true;
-        return translatedText;
-    } catch (error) {
-        const failure = abortContext.didTimeout()
-            ? Object.assign(new Error('当前翻译服务请求超时，请稍后重试。'), {name: 'TimeoutError', kind: 'timeout', retryable: true})
-            : error;
-        if (!attemptReported) {
-            reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel);
-        }
-        throw failure;
-    } finally {
-        abortContext.cleanup();
-    }
+            const translatedText = Array.isArray(result?.content)
+                ? result.content
+                    .filter((item: unknown): item is {type?: string; text: string} => Boolean(
+                        item && typeof item === 'object' && typeof (item as {text?: unknown}).text === 'string'
+                            && (!(item as {type?: unknown}).type || (item as {type?: unknown}).type === 'text'),
+                    ))
+                    .map((item: {text: string}) => item.text)
+                    .join('')
+                : '';
+            if (!translatedText.trim()) throw new Error('Claude 返回数据格式异常：缺少文本内容');
+            return translatedText;
+        },
+    });
 }
 
 export default claude;

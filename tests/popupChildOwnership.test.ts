@@ -52,7 +52,7 @@ beforeEach(async () => {
   vi.doMock('@/src/core/config/catalog', () => ({options: fixture.options, getMultilingualTargetLanguageLabel: fixture.label}))
   vi.doMock('@/src/services/config/store', () => ({config: fixture.config, subscribeConfig: fixture.subscribe}))
   vi.doMock('@/src/ui/interfaceAppearance', () => ({applyInterfaceSkin: (value: string) => fixture.appearance('skin', value), applyInterfaceFont: (value: string) => fixture.appearance('font', value), applyInterfaceTheme: (value: string) => fixture.appearance('theme', value)}))
-  vi.doMock('element-plus', () => ({ElOption: {props: ['value', 'label'], setup: (props: {value: string; label: string}) => () => runtime.h('div', {'data-option': props.value}, props.label)}}))
+  vi.doMock('element-plus/es/components/select/index', () => ({ElOption: {props: ['value', 'label'], setup: (props: {value: string; label: string}) => () => runtime.h('div', {'data-option': props.value}, props.label)}}))
   vi.doMock('@/src/ui/components/UiSelect.vue', () => ({default: {inheritAttrs: false, setup(_: unknown, {attrs, slots, expose}: any) {
     const instance = runtime.getCurrentInstance()!, opened = runtime.ref(false), show = (value: boolean) => {opened.value = value;instance.vnode.props!.onVisibleChange(value)}
     expose({blur: () => {fixture.selectBlur();show(false)}});fixture.selects.push({instance, show})

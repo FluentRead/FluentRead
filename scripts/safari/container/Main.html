@@ -9,19 +9,69 @@
     <script src="../Script.js" defer></script>
 </head>
 <body>
-<main>
-    <header>
-        <img src="../Icon.png" width="56" height="56" alt="">
-        <div>
-            <div class="title-row"><h1>FluentRead</h1><span id="app-version" class="version" hidden></span></div>
-            <p id="subtitle">Translate in Safari</p>
+<main class="shell">
+    <header class="hero">
+        <img class="brand-icon" src="../Icon.png" width="52" height="52" alt="">
+        <div class="title-row">
+            <h1>FluentRead</h1>
+            <span id="app-version" class="version" hidden></span>
+        </div>
+        <p id="subtitle" class="sr-only">Translate in Safari</p>
+        <div id="status-pill" class="status-pill" data-state="checking">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-pill-text">Checking…</span>
         </div>
     </header>
-    <h2 id="heading">Enable the Safari extension</h2>
-    <ol><li id="step-enable"></li><li id="step-access"></li><li id="step-use"></li></ol>
-    <button id="open-settings" type="button" hidden></button>
-    <p id="manual-path" class="secondary"></p>
-    <p id="status" role="status" aria-live="polite"></p>
+
+    <section id="ready-view" class="ready-view" hidden>
+        <p id="ready-note" class="ready-note"></p>
+    </section>
+
+    <section id="setup-card" class="card" aria-labelledby="heading" hidden>
+        <h2 id="heading" class="sr-only">Enable the Safari extension</h2>
+        <ol class="checklist">
+            <li class="step-item">
+                <span class="step-num" aria-hidden="true">1</span>
+                <span id="step-enable" class="step-text"></span>
+            </li>
+            <li class="step-item">
+                <span class="step-num" aria-hidden="true">2</span>
+                <span id="step-access" class="step-text"></span>
+            </li>
+            <li class="step-item">
+                <span class="step-num" aria-hidden="true">3</span>
+                <span id="step-use" class="step-text"></span>
+            </li>
+        </ol>
+    </section>
+
+    <section id="local-dev-tip" class="dev-card" hidden>
+        <div class="dev-head">
+            <svg class="dev-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+                <path d="M8 2.25L14.25 13.25H1.75L8 2.25Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                <path d="M8 6.25V9.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                <circle cx="8" cy="11.4" r="0.8" fill="currentColor"/>
+            </svg>
+            <span id="dev-tip-title">Allow unsigned extensions in Safari</span>
+        </div>
+        <ol class="dev-steps">
+            <li id="dev-tip-step-1"></li>
+            <li id="dev-tip-step-2"></li>
+        </ol>
+        <p id="dev-tip-path" class="dev-path" hidden></p>
+    </section>
+
+    <div class="actions">
+        <button id="open-safari" class="btn btn-primary" type="button" hidden>
+            <span id="open-safari-label">Open Safari</span>
+        </button>
+        <button id="open-settings" class="btn btn-primary" type="button" hidden>
+            <span id="open-settings-label">Open Safari extension settings</span>
+        </button>
+    </div>
+
+    <p id="manual-path" class="footnote" hidden></p>
+    <p id="status" class="status-note" role="status" aria-live="polite" data-visible="false"></p>
 </main>
 </body>
 </html>

@@ -136,13 +136,13 @@
                   <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="config.documentService" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="翻译服务" filterable>
                     <ElOption :label="followDefaultLabel" value="" />
                     <ElOption v-if="config.documentService && documentServiceUnavailableMessage" :value="config.documentService" disabled :label="unavailableDocumentServiceLabel" />
-                    <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
+                    <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="item.label" />
                   </ElSelect>
                 </label>
                 <label class="landing-confirm-field">
                   <span>目标语言</span>
                   <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="config.to" :disabled="queueBusy" aria-label="目标语言" filterable>
-                    <ElOption v-for="item in options.to" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
+                    <ElOption v-for="item in localizedTargetOptions" :key="item.value" :value="item.value" :label="item.label" />
                   </ElSelect>
                 </label>
                 <label v-if="documentUsesModel" class="landing-confirm-field">
@@ -210,7 +210,7 @@
               <div class="format-strip">
                 <span class="format-strip-label">{{ t('document.landing.formatsLabel') }}</span>
                 <div class="format-list" aria-label="支持的文件格式">
-                  <span v-for="item in formatCards" :key="item.code" class="format-card" :title="`${item.code} · ${translateLegacy(item.label)}`"><b :class="item.tone">{{ item.code }}</b></span>
+                  <span v-for="item in localizedFormatCards" :key="item.code" class="format-card" :title="item.title"><b :class="item.tone">{{ item.code }}</b></span>
                 </div>
               </div>
               <div class="landing-privacy-row">
@@ -323,10 +323,10 @@
             <label class="toolbar-field"><span>翻译服务</span><ElSelect class="document-select toolbar-select toolbar-service" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="config.documentService" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="翻译服务" filterable>
               <ElOption :label="followDefaultLabel" value="" />
               <ElOption v-if="config.documentService && documentServiceUnavailableMessage" :value="config.documentService" disabled :label="unavailableDocumentServiceLabel" />
-              <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
+              <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="item.label" />
             </ElSelect></label>
             <label class="toolbar-field"><span>目标语言</span><ElSelect class="document-select toolbar-select toolbar-language" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="config.to" :disabled="queueBusy" aria-label="目标语言" filterable>
-              <ElOption v-for="item in options.to" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
+              <ElOption v-for="item in localizedTargetOptions" :key="item.value" :value="item.value" :label="item.label" />
             </ElSelect></label>
             <label v-if="documentUsesModel" class="toolbar-field"><span>模型</span><ElSelect class="document-select toolbar-select toolbar-model" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="selectedDocumentModelSelection" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="模型" filterable>
               <ElOption value="" :label="documentDefaultModelLabel" />
@@ -645,7 +645,7 @@
           </div>
         </section>
         <article class="document-reading-pane" aria-label="文档内容">
-        <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="documentQueue.find(item => item.id === activeDocumentId)?.retainedRevisions" :disabled="queueBusy" :can-save-memory="canSaveDocumentMemory" :can-promote-glossary="canPromoteDocumentGlossary" :busy-memory-segment-ids="busyMemorySegmentIds" :segment-memory-feedback="segmentMemoryFeedback" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" @save-memory="saveSegmentToReadingMemory" @promote-glossary="promoteSegmentToGlossary" />
+        <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="activeTask?.retainedRevisions" :disabled="queueBusy" :can-save-memory="canSaveDocumentMemory" :can-promote-glossary="canPromoteDocumentGlossary" :busy-memory-segment-ids="busyMemorySegmentIds" :segment-memory-feedback="segmentMemoryFeedback" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" @save-memory="saveSegmentToReadingMemory" @promote-glossary="promoteSegmentToGlossary" />
         <div v-show="readerTab === 'read'" ref="readingContent" class="reading-content" :class="{'reading-pdf': isPdfDocument}" :data-reader-kind="readerDescriptor.kind" :data-fluentread-material-fingerprint="activeTask?.historyId || undefined" :data-fluentread-material-title="parsedDocument.fileName" :data-fluentread-material-source="activeTask?.sourceUrl || undefined" :data-fluentread-material-page="isPdfDocument ? pdfPage : readerPage" :data-fluentread-material-section="isEpubDocument ? `epub:${epubChapterIndex}` : isDocxDocument ? `docx:${docxPartIndex}` : isXlsxDocument ? `xlsx:${xlsxSheetIndex}` : undefined" :data-reader-zoom="isPdfDocument ? undefined : readerScale" :tabindex="isPdfDocument || isRichDocument ? undefined : 0" @pointerdown="materialReadingPointerDown" @wheel.passive="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent">
         <PdfReader
           ref="materialPdfReader"
@@ -665,7 +665,7 @@
           :outline-target="outlineHost"
           :translate-outline-titles="translatePdfOutlineTitles"
           :outline-translation-key="pdfOutlineTranslationKey"
-          :source-url="documentQueue.find(item => item.id === activeDocumentId)?.sourceUrl"
+          :source-url="activeTask?.sourceUrl"
           :figure-images="pdfFigureImages"
           :figure-pending-keys="pdfFigurePendingKeys"
           :figure-errors="pdfFigureErrors"
@@ -743,8 +743,8 @@
                       <tr v-for="row in block.rows.filter(item => item.isHeader)" :key="`h-${row.rowIndex}`">
                         <th v-for="(cell, cellIndex) in row.cells" :key="cellIndex" :colspan="cell.colspan > 1 ? cell.colspan : undefined">
                           <section v-for="p in cell.paragraphs" :key="p.segmentIndex" class="docx-paragraph" :class="[`docx-role-${p.role}`, {'is-list-ordered': p.listOrdered}]" :data-segment="p.segmentIndex" :data-heading-level="p.headingLevel" :data-list-level="p.listLevel" @dblclick="editSegmentInProofread(p.segmentIndex)">
-                            <p v-if="docxParagraphShowsSource(p)" class="docx-source document-source" data-i18n-ignore><template v-for="(run, ri) in p.sourceRuns" :key="ri"><a v-if="run.href" class="docx-inline-link" :class="docxRunClasses(run)" :href="run.href" :target="run.href.startsWith('#') ? undefined : '_blank'" :rel="run.href.startsWith('#') ? undefined : 'noopener noreferrer'">{{ run.text }}</a><code v-else-if="run.code" class="docx-inline-code" :class="docxRunClasses(run)">{{ run.text }}</code><strong v-else-if="run.bold" :class="docxRunClasses(run)">{{ run.text }}</strong><em v-else-if="run.italic" :class="docxRunClasses(run)">{{ run.text }}</em><u v-else-if="run.underline" :class="docxRunClasses(run)">{{ run.text }}</u><s v-else-if="run.strike" :class="docxRunClasses(run)">{{ run.text }}</s><template v-else>{{ run.text }}</template></template></p>
-                            <p v-if="docxParagraphShowsTranslation(p)" class="docx-translation document-translation" data-i18n-ignore><template v-if="p.translationRuns.length"><template v-for="(run, ri) in p.translationRuns" :key="ri"><a v-if="run.href" class="docx-inline-link" :class="docxRunClasses(run)" :href="run.href" :target="run.href.startsWith('#') ? undefined : '_blank'" :rel="run.href.startsWith('#') ? undefined : 'noopener noreferrer'">{{ run.text }}</a><code v-else-if="run.code" class="docx-inline-code" :class="docxRunClasses(run)">{{ run.text }}</code><strong v-else-if="run.bold" :class="docxRunClasses(run)">{{ run.text }}</strong><em v-else-if="run.italic" :class="docxRunClasses(run)">{{ run.text }}</em><u v-else-if="run.underline" :class="docxRunClasses(run)">{{ run.text }}</u><s v-else-if="run.strike" :class="docxRunClasses(run)">{{ run.text }}</s><template v-else>{{ run.text }}</template></template></template><template v-else>{{ p.translationText || t('document.pdfReading.waitingTranslation') }}</template></p>
+                            <p v-if="docxParagraphShowsSource(p)" class="docx-source document-source" data-i18n-ignore><DocxRunList :runs="p.sourceRuns" /></p>
+                            <p v-if="docxParagraphShowsTranslation(p)" class="docx-translation document-translation" data-i18n-ignore><DocxRunList v-if="p.translationRuns.length" :runs="p.translationRuns" /><template v-else>{{ p.translationText || t('document.pdfReading.waitingTranslation') }}</template></p>
                           </section>
                         </th>
                       </tr>
@@ -753,8 +753,8 @@
                       <tr v-for="row in block.rows.filter(item => !item.isHeader)" :key="`b-${row.rowIndex}`">
                         <td v-for="(cell, cellIndex) in row.cells" :key="cellIndex" :colspan="cell.colspan > 1 ? cell.colspan : undefined">
                           <section v-for="p in cell.paragraphs" :key="p.segmentIndex" class="docx-paragraph" :class="[`docx-role-${p.role}`, {'is-list-ordered': p.listOrdered}]" :data-segment="p.segmentIndex" :data-heading-level="p.headingLevel" :data-list-level="p.listLevel" @dblclick="editSegmentInProofread(p.segmentIndex)">
-                            <p v-if="docxParagraphShowsSource(p)" class="docx-source document-source" data-i18n-ignore><template v-for="(run, ri) in p.sourceRuns" :key="ri"><a v-if="run.href" class="docx-inline-link" :class="docxRunClasses(run)" :href="run.href" :target="run.href.startsWith('#') ? undefined : '_blank'" :rel="run.href.startsWith('#') ? undefined : 'noopener noreferrer'">{{ run.text }}</a><code v-else-if="run.code" class="docx-inline-code" :class="docxRunClasses(run)">{{ run.text }}</code><strong v-else-if="run.bold" :class="docxRunClasses(run)">{{ run.text }}</strong><em v-else-if="run.italic" :class="docxRunClasses(run)">{{ run.text }}</em><u v-else-if="run.underline" :class="docxRunClasses(run)">{{ run.text }}</u><s v-else-if="run.strike" :class="docxRunClasses(run)">{{ run.text }}</s><template v-else>{{ run.text }}</template></template></p>
-                            <p v-if="docxParagraphShowsTranslation(p)" class="docx-translation document-translation" data-i18n-ignore><template v-if="p.translationRuns.length"><template v-for="(run, ri) in p.translationRuns" :key="ri"><a v-if="run.href" class="docx-inline-link" :class="docxRunClasses(run)" :href="run.href" :target="run.href.startsWith('#') ? undefined : '_blank'" :rel="run.href.startsWith('#') ? undefined : 'noopener noreferrer'">{{ run.text }}</a><code v-else-if="run.code" class="docx-inline-code" :class="docxRunClasses(run)">{{ run.text }}</code><strong v-else-if="run.bold" :class="docxRunClasses(run)">{{ run.text }}</strong><em v-else-if="run.italic" :class="docxRunClasses(run)">{{ run.text }}</em><u v-else-if="run.underline" :class="docxRunClasses(run)">{{ run.text }}</u><s v-else-if="run.strike" :class="docxRunClasses(run)">{{ run.text }}</s><template v-else>{{ run.text }}</template></template></template><template v-else>{{ p.translationText || t('document.pdfReading.waitingTranslation') }}</template></p>
+                            <p v-if="docxParagraphShowsSource(p)" class="docx-source document-source" data-i18n-ignore><DocxRunList :runs="p.sourceRuns" /></p>
+                            <p v-if="docxParagraphShowsTranslation(p)" class="docx-translation document-translation" data-i18n-ignore><DocxRunList v-if="p.translationRuns.length" :runs="p.translationRuns" /><template v-else>{{ p.translationText || t('document.pdfReading.waitingTranslation') }}</template></p>
                           </section>
                         </td>
                       </tr>
@@ -762,8 +762,8 @@
                   </table>
                 </div>
                 <section v-else class="docx-paragraph" :class="[`docx-role-${block.paragraph.role}`, {'is-list-ordered': block.paragraph.listOrdered}]" :data-segment="block.paragraph.segmentIndex" :data-heading-level="block.paragraph.headingLevel" :data-list-level="block.paragraph.listLevel" @dblclick="editSegmentInProofread(block.paragraph.segmentIndex)">
-                  <p v-if="docxParagraphShowsSource(block.paragraph)" class="docx-source document-source" data-i18n-ignore><template v-for="(run, ri) in block.paragraph.sourceRuns" :key="ri"><a v-if="run.href" class="docx-inline-link" :class="docxRunClasses(run)" :href="run.href" :target="run.href.startsWith('#') ? undefined : '_blank'" :rel="run.href.startsWith('#') ? undefined : 'noopener noreferrer'">{{ run.text }}</a><code v-else-if="run.code" class="docx-inline-code" :class="docxRunClasses(run)">{{ run.text }}</code><strong v-else-if="run.bold" :class="docxRunClasses(run)">{{ run.text }}</strong><em v-else-if="run.italic" :class="docxRunClasses(run)">{{ run.text }}</em><u v-else-if="run.underline" :class="docxRunClasses(run)">{{ run.text }}</u><s v-else-if="run.strike" :class="docxRunClasses(run)">{{ run.text }}</s><template v-else>{{ run.text }}</template></template></p>
-                  <p v-if="docxParagraphShowsTranslation(block.paragraph)" class="docx-translation document-translation" data-i18n-ignore><template v-if="block.paragraph.translationRuns.length"><template v-for="(run, ri) in block.paragraph.translationRuns" :key="ri"><a v-if="run.href" class="docx-inline-link" :class="docxRunClasses(run)" :href="run.href" :target="run.href.startsWith('#') ? undefined : '_blank'" :rel="run.href.startsWith('#') ? undefined : 'noopener noreferrer'">{{ run.text }}</a><code v-else-if="run.code" class="docx-inline-code" :class="docxRunClasses(run)">{{ run.text }}</code><strong v-else-if="run.bold" :class="docxRunClasses(run)">{{ run.text }}</strong><em v-else-if="run.italic" :class="docxRunClasses(run)">{{ run.text }}</em><u v-else-if="run.underline" :class="docxRunClasses(run)">{{ run.text }}</u><s v-else-if="run.strike" :class="docxRunClasses(run)">{{ run.text }}</s><template v-else>{{ run.text }}</template></template></template><template v-else>{{ block.paragraph.translationText || t('document.pdfReading.waitingTranslation') }}</template></p>
+                  <p v-if="docxParagraphShowsSource(block.paragraph)" class="docx-source document-source" data-i18n-ignore><DocxRunList :runs="block.paragraph.sourceRuns" /></p>
+                  <p v-if="docxParagraphShowsTranslation(block.paragraph)" class="docx-translation document-translation" data-i18n-ignore><DocxRunList v-if="block.paragraph.translationRuns.length" :runs="block.paragraph.translationRuns" /><template v-else>{{ block.paragraph.translationText || t('document.pdfReading.waitingTranslation') }}</template></p>
                   <button type="button" class="reader-edit-trigger" :aria-label="t('document.pdfReading.editInProofread')" :title="t('document.pdfReading.editInProofread')" @click.stop="editSegmentInProofread(block.paragraph.segmentIndex)">{{ t('document.pdfReading.editInProofread') }}</button>
                 </section>
               </template>
@@ -855,7 +855,7 @@
             <article v-for="row in currentXlsxRows" :key="row.index" class="json-table-row" :class="{ single: effectivePreviewMode !== 'bilingual' || (row.translation && !hasDistinctTranslation(row.source, row.translation)) }" :data-segment="row.index" @dblclick="editSegmentInProofread(row.index)">
               <code data-i18n-ignore>{{ row.cellRef }}</code>
               <p v-if="effectivePreviewMode !== 'translated' || (row.translation && !hasDistinctTranslation(row.source, row.translation))" class="json-source document-source" data-i18n-ignore>{{ row.source }}</p>
-              <p v-if="effectivePreviewMode !== 'source' && (!row.translation || hasDistinctTranslation(row.source, row.translation))" class="json-translation document-translation" data-i18n-ignore>{{ row.translation || translateLegacy('等待翻译…') }}</p>
+              <p v-if="effectivePreviewMode !== 'source' && (!row.translation || hasDistinctTranslation(row.source, row.translation))" class="json-translation document-translation" data-i18n-ignore>{{ row.translation || waitingTranslationLabel }}</p>
             </article>
           </div>
         </section>
@@ -963,7 +963,7 @@
             <div v-if="effectivePreviewMode !== 'translated' || (row.translation && !hasDistinctTranslation(row.source, row.translation))" class="reader-source document-source" data-i18n-ignore>
               {{ readerText(row.source) }}
             </div>
-            <p v-if="effectivePreviewMode !== 'source' && (!row.translation || hasDistinctTranslation(row.source, row.translation))" class="reader-translation document-translation" data-i18n-ignore>{{ row.translation ? readerText(row.translation) : translateLegacy('等待翻译…') }}</p>
+            <p v-if="effectivePreviewMode !== 'source' && (!row.translation || hasDistinctTranslation(row.source, row.translation))" class="reader-translation document-translation" data-i18n-ignore>{{ row.translation ? readerText(row.translation) : waitingTranslationLabel }}</p>
           </article>
         </div>
         <p v-if="!hasTranslation && !isPdfDocument" class="reader-empty">
@@ -985,14 +985,14 @@
           <label class="language-control">
             <span>源语言</span>
             <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-settings-dialog" v-model="config.from" :disabled="queueBusy" aria-label="文档源语言" filterable>
-              <ElOption v-for="item in sourceLanguageOptions" :key="item.value" :value="item.value" data-i18n-ignore :label="item.value === 'auto' ? translateLegacy(item.label) : getMultilingualTargetLanguageLabel(item.value, item.label, language)" />
+              <ElOption v-for="item in localizedDialogSourceOptions" :key="item.value" :value="item.value" data-i18n-ignore :label="item.label" />
             </ElSelect>
           </label>
           <span class="language-arrow" aria-hidden="true">→</span>
           <label class="language-control">
             <span>目标语言</span>
             <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-settings-dialog" v-model="config.to" :disabled="queueBusy" aria-label="文档目标语言" filterable>
-              <ElOption v-for="item in options.to" :key="item.value" :value="item.value" data-i18n-ignore :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)" />
+              <ElOption v-for="item in localizedDialogTargetOptions" :key="item.value" :value="item.value" data-i18n-ignore :label="item.label" />
             </ElSelect>
           </label>
           <label class="service-control">
@@ -1000,7 +1000,7 @@
             <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-settings-dialog" v-model="config.documentService" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="文档翻译服务" filterable>
               <ElOption :label="followDefaultLabel" value="" />
               <ElOption v-if="config.documentService && documentServiceUnavailableMessage" :value="config.documentService" disabled :label="unavailableDocumentServiceLabel" />
-              <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
+              <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="item.label" />
             </ElSelect>
           </label>
           <label v-if="documentUsesModel" class="model-control">
@@ -1166,7 +1166,7 @@ import {captureDocumentMaterialLocator, resolveMaterialDocumentResume} from './m
 
 import {ElOption} from 'element-plus';
 import 'element-plus/es/components/select/style/css';
-import {markRaw, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch} from 'vue';
+import {markRaw, computed, defineAsyncComponent, defineComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch, type PropType} from 'vue';
 import DocumentSegmentEditor from './DocumentSegmentEditor.vue';
 const PdfSourceEditor = defineAsyncComponent(() => import('./PdfSourceEditor.vue'));
 import browser from 'webextension-polyfill';
@@ -2256,6 +2256,28 @@ const accept = getDocumentAcceptAttribute();
 const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const maxFileSizeLabel = `${megabytes(DOCUMENT_MAX_BYTES)} (PDF / PPTX ${megabytes(PDF_MAX_BYTES)})`;
 const sourceLanguageOptions = options.from;
+const waitingTranslationLabel = computed(() => {
+  void language.value;
+  return translateLegacy('等待翻译…');
+});
+const localizedTargetOptions = computed(() => {
+  void language.value;
+  return options.to.map(item => ({value: item.value, label: translateLegacy(item.label)}));
+});
+function mapMultilingualLanguageOptions(
+  items: readonly {value: string; label: string}[],
+  language: Parameters<typeof getMultilingualTargetLanguageLabel>[2],
+  keepAutoLegacy = false,
+) {
+  return items.map(item => ({
+    value: item.value,
+    label: keepAutoLegacy && item.value === 'auto'
+      ? translateLegacy(item.label)
+      : getMultilingualTargetLanguageLabel(item.value, item.label, language),
+  }));
+}
+const localizedDialogSourceOptions = computed(() => mapMultilingualLanguageOptions(sourceLanguageOptions, language.value, true));
+const localizedDialogTargetOptions = computed(() => mapMultilingualLanguageOptions(options.to, language.value));
 const translationSettingsSummary = computed(() => {
   const label = (items: typeof options.from, value: string) => items.find(item => item.value === value)?.label || value;
   const service = serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label || effectiveDocumentService.value;
@@ -2287,7 +2309,7 @@ const landingPresetTooltip = computed(() => {
 });
 type OriginalDocumentDownloadSource = {fileName: string; blob: File} | {fileName: string; bytes: Uint8Array; mimeType: string};
 const originalDownloadSource = computed<OriginalDocumentDownloadSource | null>(() => {
-  const item = documentQueue.value.find(candidate => candidate.id === activeDocumentId.value);
+  const item = activeTask.value;
   if (!item?.document) return null;
   if (item.originalFile) return {fileName: item.name, blob: item.originalFile};
   // 最近翻译恢复的是已保存原始字节；不从解析文本或 PDF 预览重新生成文件。
@@ -2307,6 +2329,14 @@ const formatCards = [
   {code: 'TEX', label: 'LaTeX', tone: 'sand'},
   {code: 'SUB', label: '字幕 / 歌词', tone: 'violet'},
 ];
+const localizedFormatCards = computed(() => {
+  void language.value;
+  return formatCards.map(item => ({
+    code: item.code,
+    tone: item.tone,
+    title: `${item.code} · ${translateLegacy(item.label)}`,
+  }));
+});
 
 const serviceOptions = computed(() => filterEnabledTranslationServices(filterAvailableTranslationServices(withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
   options.services,
@@ -3255,6 +3285,32 @@ function docxRunClasses(run: DocxInlineRun): Record<string, boolean> {
     'docx-run-code': Boolean(run.code),
   };
 }
+const DocxRunList = defineComponent({
+  name: 'DocxRunList',
+  props: {
+    runs: {type: Array as PropType<readonly DocxInlineRun[]>, required: true},
+  },
+  setup(props) {
+    return () => props.runs.map((run, index) => {
+      if (run.href) {
+        const external = !run.href.startsWith('#');
+        return h('a', {
+          key: index,
+          class: ['docx-inline-link', docxRunClasses(run)],
+          href: run.href,
+          target: external ? '_blank' : undefined,
+          rel: external ? 'noopener noreferrer' : undefined,
+        }, run.text);
+      }
+      if (run.code) return h('code', {key: index, class: ['docx-inline-code', docxRunClasses(run)]}, run.text);
+      if (run.bold) return h('strong', {key: index, class: docxRunClasses(run)}, run.text);
+      if (run.italic) return h('em', {key: index, class: docxRunClasses(run)}, run.text);
+      if (run.underline) return h('u', {key: index, class: docxRunClasses(run)}, run.text);
+      if (run.strike) return h('s', {key: index, class: docxRunClasses(run)}, run.text);
+      return run.text;
+    });
+  },
+});
 
 const delimitedGrid = computed(() => parsedDocument.value?.delimitedColumns && delimitedViewMode.value === 'grid' && readerTab.value === 'read' && typeof buildDelimitedGrid === 'function'
   ? buildDelimitedGrid(parsedDocument.value, translatedSegments.value, {selectedColumns: selectedDelimitedColumns.value}) : null);
@@ -3579,10 +3635,10 @@ const configEditor = useConfigEditor({
   onReadyError: () => {configSaveError.value = t('document.config.loadFailed');},
 });
 
-// 翻译期间不订阅整份数组，避免每个片段都触发 O(n) 的深度遍历。
-watch(() => translating.value ? null : [...translatedSegments.value], (translations) => {
-  if (!translations) return;
-  settledTranslations.value = translations;
+// 翻译期间不订阅整份数组，仅在非翻译态且译文引用或修订号变化时同步，避免每次无效响应式评估都浅拷贝整表。
+watch([translating, translatedSegments, editRevision], ([isTranslating]) => {
+  if (isTranslating) return;
+  settledTranslations.value = [...translatedSegments.value];
 });
 watch([docxPartIndex, xlsxSheetIndex], () => { readerPage.value = 1; });
 
@@ -4131,7 +4187,7 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
     ...(bypassCache.value || glossaryTask ? {useCache: false} : {}),
     modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
     sourceLanguage: config.from, targetLanguage: config.to, batchTranslation: documentBatchTranslation.value,
-    materialId: documentQueue.value.find(item => item.id === activeDocumentId.value)?.historyId || `document:${activeDocumentId.value}`,
+    materialId: activeTask.value?.historyId || `document:${activeDocumentId.value}`,
     enableAIContext: documentAIContextEnabled.value};
   runState.value = 'ready';
   liveCompletedSegments.value = completedSegments.value;

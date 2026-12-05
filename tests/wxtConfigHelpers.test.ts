@@ -4,7 +4,7 @@
  * 主要内容：覆盖 Safari/Firefox/Chrome 清单片段、ONNX 变体、非字符转义、Chrome ZIP 校验、体积预算精确值与所有 wxt.config.ts 重导出标识。
  * 模块边界：纯构建配置辅助模块单测，不启动完整 WXT/Vite 扩展打包流程。
  */
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import JSZip from 'jszip';
@@ -33,9 +33,13 @@ describe('wxt.config extracted helpers', () => {
         expect(wxtConfig.resolveOnnxWasmVariant).toBe(manifestHelpers.resolveOnnxWasmVariant);
         expect(wxtConfig.createSafariBackgroundPage).toBe(manifestHelpers.createSafariBackgroundPage);
         expect(wxtConfig.configureSafariBackgroundPage).toBe(manifestHelpers.configureSafariBackgroundPage);
+        expect(wxtConfig.configureSafariManifest).toBe(manifestHelpers.configureSafariManifest);
         expect(wxtConfig.configureStableContentUiResources).toBe(manifestHelpers.configureStableContentUiResources);
+        expect(wxtConfig.assertNoSafariDisallowedOutputAssets).toBe(assetHelpers.assertNoSafariDisallowedOutputAssets);
         expect(wxtConfig.finalizeExtensionZip).toBe(assetHelpers.finalizeExtensionZip);
         expect(wxtConfig.isFastZipEnabled).toBe(assetHelpers.isFastZipEnabled);
+        expect(wxtConfig.pruneSafariDisallowedPublicAssets).toBe(assetHelpers.pruneSafariDisallowedPublicAssets);
+        expect(wxtConfig.safariAboutImagesStubBuildPlugin).toBe(assetHelpers.safariAboutImagesStubBuildPlugin);
         expect(wxtConfig.aiSdkGatewayStubBuildPlugin).toBe(viteHelpers.aiSdkGatewayStubBuildPlugin);
         expect(wxtConfig.remoteConfigStorageBuildPlugin).toBe(viteHelpers.remoteConfigStorageBuildPlugin);
         expect(wxtConfig.extendRemoteConfigBuildConfig).toBe(viteHelpers.extendRemoteConfigBuildConfig);
@@ -98,12 +102,40 @@ describe('wxt.config extracted helpers', () => {
         expect(firefox.browser_specific_settings?.gecko?.strict_min_version).toBe('140.0');
 
         const safari = manifestHelpers.createSafariManifest({browser: 'safari', manifestVersion: 2}) as {
+            commands?: Record<string, {description: string}>;
             optional_permissions?: string[];
             browser_specific_settings?: {safari?: {strict_min_version?: string}};
         };
         expect(safari.browser_specific_settings?.safari?.strict_min_version).toBe('26.0');
+        expect(safari.commands).toEqual({
+            _execute_browser_action: {description: '__MSG_commandOpenPopup__'},
+            'toggle-page-translation': {description: '__MSG_commandTogglePageTranslation__'},
+        });
         expect(Array.isArray(safari.optional_permissions)).toBe(true);
         expect(safari.optional_permissions!.length).toBeGreaterThan(0);
+        expect(manifestHelpers.SAFARI_HOST_PERMISSIONS).toEqual(['<all_urls>']);
+
+        const safariPost = {
+            options_ui: {page: 'options.html', open_in_tab: true},
+            browser_action: {default_popup: 'popup.html', default_title: '__MSG_extensionToolbarTitle__'},
+            content_scripts: [
+                {matches: ['https://*.mail.163.com/*'], all_frames: true, match_about_blank: true, js: ['content-scripts/neteaseMailFrame.js']},
+                {matches: ['<all_urls>'], world: 'MAIN', js: ['content-scripts/shadowBridge.js']},
+            ],
+        };
+        manifestHelpers.configureSafariManifest({browser: 'safari', manifestVersion: 2}, safariPost);
+        expect(safariPost.options_ui).toEqual({page: 'options.html'});
+        expect(safariPost.browser_action).toMatchObject({
+            default_popup: 'popup.html',
+            default_icon: {'16': 'icon/16.png', '32': 'icon/32.png', '48': 'icon/48.png', '64': 'icon/64.png', '128': 'icon/128.png'},
+        });
+        expect(safariPost.content_scripts[0]).not.toHaveProperty('match_about_blank');
+        expect(safariPost.content_scripts[1]).toHaveProperty('world', 'MAIN');
+
+        const nonSafariPost = {options_ui: {page: 'options.html', open_in_tab: true}, content_scripts: [{match_about_blank: true}]};
+        manifestHelpers.configureSafariManifest({browser: 'firefox', manifestVersion: 2}, nonSafariPost);
+        expect(nonSafariPost.options_ui).toEqual({page: 'options.html', open_in_tab: true});
+        expect(nonSafariPost.content_scripts[0]).toHaveProperty('match_about_blank', true);
 
         const chromeResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'chrome'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;
         const edgeResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'edge'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;
@@ -138,6 +170,60 @@ describe('wxt.config extracted helpers', () => {
         expect(assetHelpers.resolveExtensionBuildBudget('edge', false)).toBe(50_839_250);
         expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(59_899_250);
         expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(59_905_250);
+    });
+
+    it('pruneSafariDisallowedPublicAssets 仅在 Safari 构建中剔除赞赏二维码 misc/approve.jpg，保留其他平台', () => {
+        const safariFiles = [
+            {relativeDest: 'icon/128.png'},
+            {relativeDest: 'misc/approve.jpg'},
+            {relativeDest: 'misc\\approve.jpg'},
+            {relativeDest: '/misc/approve.jpg'},
+            {relativeDest: 'misc/other.png'},
+        ];
+        assetHelpers.pruneSafariDisallowedPublicAssets('safari', safariFiles);
+        expect(safariFiles.map(file => file.relativeDest)).toEqual(['icon/128.png', 'misc/other.png']);
+
+        for (const browser of ['chrome', 'edge', 'firefox']) {
+            const otherFiles = [
+                {relativeDest: 'icon/128.png'},
+                {relativeDest: 'misc/approve.jpg'},
+            ];
+            assetHelpers.pruneSafariDisallowedPublicAssets(browser, otherFiles);
+            expect(otherFiles.map(file => file.relativeDest)).toEqual(['icon/128.png', 'misc/approve.jpg']);
+        }
+    });
+
+    it('safariAboutImagesStubBuildPlugin 与 assertNoSafariDisallowedOutputAssets 阻止赞赏与微信二维码进入 Safari 产物', () => {
+        const stubPlugin = assetHelpers.safariAboutImagesStubBuildPlugin();
+        expect(stubPlugin.name).toBe('fluentread-safari-about-images-stub');
+        const resolvedRel = stubPlugin.resolveId('./aboutImages', '/repo/src/app/options/OptionsApp.vue?vue&type=script');
+        expect(resolvedRel).toBe('\0fluentread-safari-about-images-stub');
+        expect(stubPlugin.resolveId('@/src/app/options/aboutImages')).toBe('\0fluentread-safari-about-images-stub');
+        expect(stubPlugin.resolveId('./aboutImages', '/repo/src/app/popup/PopupApp.vue')).toBeNull();
+        expect(stubPlugin.resolveId('./other', '/repo/src/app/options/OptionsApp.vue')).toBeNull();
+        const stubCode = stubPlugin.load(resolvedRel!);
+        expect(stubCode).toContain('export function getSupportImageUrl() { return ""; }');
+        expect(stubCode).toContain('export function getContactImageUrl() { return ""; }');
+        expect(stubPlugin.load('\0other')).toBeNull();
+
+        const cleanDir = createTempDir('fluentread-safari-clean-');
+        mkdirSync(join(cleanDir, 'assets'), {recursive: true});
+        writeFileSync(join(cleanDir, 'assets', 'icon.png'), 'ok');
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('safari', cleanDir)).not.toThrow();
+
+        const leakedContactDir = createTempDir('fluentread-safari-contact-');
+        mkdirSync(join(leakedContactDir, 'assets'), {recursive: true});
+        writeFileSync(join(leakedContactDir, 'assets', 'wechat-contact-4zAM1Vue.jpg'), 'qr');
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('safari', leakedContactDir))
+            .toThrow(/wechat-contact-4zAM1Vue\.jpg/u);
+        // 非 Safari 平台允许保留联系与赞赏二维码
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('chrome', leakedContactDir)).not.toThrow();
+
+        const leakedApproveDir = createTempDir('fluentread-safari-approve-');
+        mkdirSync(join(leakedApproveDir, 'misc'), {recursive: true});
+        writeFileSync(join(leakedApproveDir, 'misc', 'approve.jpg'), 'qr');
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('safari', leakedApproveDir))
+            .toThrow(/misc\/approve\.jpg/u);
     });
 
     it('finalizeExtensionZip 验证 Chrome ZIP 固定身份并清理旧 store 包', async () => {
@@ -238,7 +324,16 @@ describe('wxt.config extracted helpers', () => {
         const choose = (id: string) => groups.find(group => group.test.test(id))?.name;
         expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
         expect(choose(String.raw`C:\app\src\core\i18n\messages\settings-copy\zh-CN.json`)).toBe('zh-cn-catalog');
+        expect(choose('/app/src/core/i18n/messages/pdfWorkspace.ts')).toBeUndefined();
         expect(choose('/app/src/core/i18n/index.ts')).toBeUndefined();
+
+        const tldtsPlugin = viteHelpers.tldtsLabelTextNoInlineBuildPlugin();
+        expect(tldtsPlugin.name).toBe('fluentread-tldts-no-inline');
+        const tldtsId = '/app/node_modules/tldts/dist/es6/src/data/trie.js';
+        const transformedTrie = tldtsPlugin.transform.handler('export const labelText = "orgcom";\n', tldtsId);
+        expect(transformedTrie?.code).toContain('export let labelText = "orgcom";');
+        expect(tldtsPlugin.transform.handler('export const other = "x";', tldtsId)).toBeNull();
+        expect(tldtsPlugin.transform.handler('export const labelText = "orgcom";', '/app/src/other.ts')).toBeNull();
 
         const gatewayPlugin = viteHelpers.aiSdkGatewayStubBuildPlugin();
         expect(gatewayPlugin.name).toBe('fluentread-ai-sdk-gateway-stub');
@@ -311,6 +406,11 @@ describe('wxt.config extracted helpers', () => {
         expect(viteCfg.plugins).toHaveLength(1);
 
         const plugin = viteHelpers.sharedContentScriptBuildPlugin(entries, true);
+        expect(plugin.resolveId.handler('\0vite/preload-helper.js')).toBe('\0vite/preload-helper.js');
+        expect(plugin.resolveId.handler('vite/preload-helper.js')).toBe('\0vite/preload-helper.js');
+        expect(plugin.resolveId.handler('./other.js')).toBeNull();
+        expect(plugin.load.handler('\0vite/preload-helper.js')).toBe('export const __vitePreload = (baseModule) => baseModule();\n');
+        expect(plugin.load.handler('./other.js')).toBeNull();
         const virtualEntrySource = readFileSync(
             join(process.cwd(), 'node_modules/wxt/dist/virtual/content-script-isolated-world-entrypoint.mjs'),
             'utf8',
@@ -402,6 +502,7 @@ describe('wxt.config extracted helpers', () => {
             'content-scripts/chunks/content.esm.js': {
                 type: 'chunk',
                 fileName: 'content-scripts/chunks/content.esm.js',
+                code: 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/cs-writing.css","assets/cs-content.css"])))=>i.map(i=>d[i]);',
                 imports: ['content-scripts/chunks/shared.js'],
                 dynamicImports: ['content-scripts/chunks/writing.js'],
                 viteMetadata: {importedCss: new Set(['assets/cs-content.css'])},
@@ -475,6 +576,7 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('content-scripts/chunks/videoSubtitleFrame.esm.js');
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('__fluentReadBoot');
         expect(Object.keys(bundle).filter((name) => name.startsWith('assets/cs-'))).toEqual([]);
+        expect((bundle['content-scripts/chunks/content.esm.js'] as {code?: string}).code).not.toContain('assets/cs-');
 
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))
             .toThrow(/ESM 入口缺失/u);

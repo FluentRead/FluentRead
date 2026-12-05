@@ -14,6 +14,8 @@ const TRANSLATION_ARTIFACT_SELECTOR = [
 ].join(',');
 
 const FULL_PAGE_SCROLL_IDLE_MS = 220;
+const MAX_FULL_PAGE_COMMIT_BATCH_SIZE = 12;
+const FULL_PAGE_COMMIT_RAF_FALLBACK_MS = 32;
 
 interface FullPageViewportAnchor {
     element: HTMLElement;
@@ -231,6 +233,56 @@ export function withFullPageViewportAnchor<T>(callback: () => T, excludedNodes: 
         anchorDepth -= 1;
         anchors.forEach(restoreViewportAnchor);
     }
+}
+
+interface QueuedFullPageCommit {
+    readonly node: Node;
+    readonly run: () => void;
+}
+
+let queuedFullPageCommits: QueuedFullPageCommit[] = [];
+let commitFlushScheduled = false;
+
+function scheduleFullPageCommitFlush(): void {
+    if (commitFlushScheduled) return;
+    commitFlushScheduled = true;
+    const useRaf = typeof window.requestAnimationFrame === 'function' && document.visibilityState !== 'hidden';
+    if (useRaf) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const frame = window.requestAnimationFrame(() => {
+            clearTimeout(timer);
+            flushFullPageCommitBatch();
+        });
+        timer = setTimeout(() => {
+            window.cancelAnimationFrame?.(frame);
+            flushFullPageCommitBatch();
+        }, FULL_PAGE_COMMIT_RAF_FALLBACK_MS);
+    } else {
+        setTimeout(flushFullPageCommitBatch, 0);
+    }
+}
+
+function flushFullPageCommitBatch(): void {
+    commitFlushScheduled = false;
+    const batch = queuedFullPageCommits.splice(0, MAX_FULL_PAGE_COMMIT_BATCH_SIZE);
+    withFullPageViewportAnchor(() => {
+        for (const item of batch) item.run();
+    }, batch.map(item => item.node));
+    if (queuedFullPageCommits.length > 0) scheduleFullPageCommitFlush();
+}
+
+/** 合并同帧就绪的全文译文提交到单次锚点事务中，减少 Safari WebKit 同步重排，同时按批上限让出渲染帧。 */
+export function runInFullPageCommitBatch<T>(node: Node, run: () => T): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        queuedFullPageCommits.push({
+            node,
+            run: () => {
+                try { resolve(run()); }
+                catch (error) { reject(error); }
+            },
+        });
+        scheduleFullPageCommitFlush();
+    });
 }
 
 /** 使用待恢复 owner 的祖先发现滚动面，不扫描整页；补偿采用面内相对位置。 */

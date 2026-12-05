@@ -6,7 +6,7 @@
  */
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import {Config} from '@/src/core/config/model'
-import {createPopupPageActions, type PopupActiveTab, type PopupPageState} from '@/src/app/popup/pageActions'
+import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupActiveTab, type PopupPageState} from '@/src/app/popup/pageActions'
 
 function deferred<T=unknown>() {let resolve!: (value:T)=>void,reject!: (error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}}
 async function settle() {for(let i=0;i<10;i++)await Promise.resolve()}
@@ -262,4 +262,14 @@ it('restores an already translated page before retry and drops a PDF-open comple
 
 it('retries an untranslated page directly without an unnecessary restore',async()=>{
   const f=setup();await f.actions.retry();expect(f.send).toHaveBeenCalledWith(7,{type:'contextMenuTranslate',action:'fullPage'});expect(f.send).toHaveBeenCalledOnce();
+})
+
+it('identifies Safari site-access diagnostics only for page-unavailable on normal or redacted webpages',()=>{
+  expect(isSafariSiteAccessDiagnostic('',{code:'page-unavailable'})).toBe(true)
+  expect(isSafariSiteAccessDiagnostic('https://example.com/article',{code:'page-unavailable'})).toBe(true)
+  expect(isSafariSiteAccessDiagnostic('http://localhost:3000',{code:'page-unavailable'})).toBe(true)
+  expect(isSafariSiteAccessDiagnostic('file:///tmp/demo.html',{code:'page-unavailable'})).toBe(false)
+  expect(isSafariSiteAccessDiagnostic('safari-extension://abc/options.html',{code:'page-unavailable'})).toBe(false)
+  expect(isSafariSiteAccessDiagnostic('https://example.com',{code:'network'})).toBe(false)
+  expect(isSafariSiteAccessDiagnostic('https://example.com',undefined)).toBe(false)
 })

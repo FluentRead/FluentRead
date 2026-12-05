@@ -10,6 +10,7 @@ import type {
     TranslationProviderConfigSnapshot,
 } from '../types';
 import type {CacheRequestMode, createTranslationIdentityPolicy} from '../requestIdentity';
+import {getTranslationSnapshotBase} from '../requestSnapshot';
 import {waitForBoundedPersistence} from '../persistenceBarrier';
 import {currentConfiguredModel} from '../templates';
 import {resolveCloudRegion, services} from '@/src/core/config/catalog';
@@ -88,10 +89,11 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
     /** 同一冻结配置派生 transport 的实际 key 与 pending 的有效 key 集合；摘要不进入成功缓存身份。 */
     function quotaDigest(execution: TranslationRequestExecution, model: string, transport = false): string {
         const current = execution.config;
-        let bySnapshot = quotaDigestCache.get(current);
+        const cacheOwner = getTranslationSnapshotBase(current);
+        let bySnapshot = quotaDigestCache.get(cacheOwner);
         if (!bySnapshot) {
             bySnapshot = new Map();
-            quotaDigestCache.set(current, bySnapshot);
+            quotaDigestCache.set(cacheOwner, bySnapshot);
         }
         const privateFlag = execution.privateContext === true ? 1 : execution.privateContext === false ? 0 : 2;
         const memoKey = `${execution.service}\u0000${model}\u0000${transport ? 1 : 0}\u0000${privateFlag}`;

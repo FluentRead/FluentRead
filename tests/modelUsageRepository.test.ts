@@ -594,6 +594,97 @@ describe('大模型用量 IndexedDB repository', () => {
         const snapshot = await repository.getDashboard({range: 'today'}, new Date(2026, 7, 29, 12).getTime());
         expect(snapshot.dimensions).toEqual([{serviceId: 'moonshot', models: ['kimi-k2.6']}]);
     });
+
+    it('高并发 recordMany 自动合批并正确处理幂等重放、批间冲突、库内冲突与代次失效', async () => {
+        const repository = createRepository('concurrent-coalesce');
+        // 预先落库一条记录，供后续合批验证已存在相同记录的幂等跳过与库内冲突回退。
+        await repository.recordMany([usageEvent({id: 'existing-1', totalTokens: 300})]);
+        const origTransaction = repository.database.transaction.bind(repository.database);
+        const origBulkGet = repository.database.events.bulkGet.bind(repository.database.events);
+
+        // 挂起第一笔事务让后续多笔写入在队列中累积成合批。
+        let releaseGate!: () => void;
+        const gate = new Promise<void>(resolve => { releaseGate = resolve; });
+        vi.spyOn(repository.database, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+            await gate;
+            return (origTransaction as (...params: unknown[]) => Promise<unknown>)(...args);
+        }) as never);
+
+        const first = repository.recordMany([usageEvent({id: 'lead-1'})]);
+        const b1 = repository.recordMany([usageEvent({id: 'batch-1'}), usageEvent({id: 'existing-1', totalTokens: 300})]);
+        const b2 = repository.recordMany([usageEvent({id: 'batch-1'}), usageEvent({id: 'batch-2'})]);
+        const crossConflict = repository.recordMany([usageEvent({id: 'batch-1', totalTokens: 999})]);
+        const staleGen = repository.recordMany([usageEvent({id: 'stale-1'})], repository.captureGeneration() - 1);
+
+        releaseGate();
+        await expect(first).resolves.toBe(1);
+        await expect(b1).resolves.toBe(1);
+        await expect(b2).resolves.toBe(1);
+        await expect(crossConflict).rejects.toThrow('id 冲突');
+        await expect(staleGen).resolves.toBe(0);
+        await expect(repository.database.events.count()).resolves.toBe(4);
+
+        // 合批中出现与库内已存记录冲突的批次时，回退逐项提交使健康并发批次仍正常落库。
+        let releaseGate2!: () => void;
+        const gate2 = new Promise<void>(resolve => { releaseGate2 = resolve; });
+        vi.spyOn(repository.database, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+            await gate2;
+            return (origTransaction as (...params: unknown[]) => Promise<unknown>)(...args);
+        }) as never);
+        const lead2 = repository.recordMany([usageEvent({id: 'lead-2'})]);
+        const healthy = repository.recordMany([usageEvent({id: 'healthy-after-conflict'})]);
+        const dbConflict = repository.recordMany([usageEvent({id: 'existing-1', totalTokens: 777})]);
+        const crossConflictOk = repository.recordMany([usageEvent({id: 'healthy-after-conflict', totalTokens: 888})]);
+        const crossHealthy = repository.recordMany([usageEvent({id: 'cross-healthy'})]);
+        releaseGate2();
+        await expect(lead2).resolves.toBe(1);
+        await expect(healthy).resolves.toBe(1);
+        await expect(dbConflict).rejects.toThrow('id 冲突');
+        await expect(crossConflictOk).rejects.toThrow('id 冲突');
+        await expect(crossHealthy).resolves.toBe(1);
+
+        // 合批事务内 bulkGet 返回期间同步推进 generation（如 clear）时，整批返回 0。
+        let releaseGate3!: () => void;
+        const gate3 = new Promise<void>(resolve => { releaseGate3 = resolve; });
+        vi.spyOn(repository.database, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+            await gate3;
+            return (origTransaction as (...params: unknown[]) => Promise<unknown>)(...args);
+        }) as never);
+        let bulkGetCount = 0;
+        vi.spyOn(repository.database.events, 'bulkGet').mockImplementation((async (keys: string[]) => {
+            bulkGetCount += 1;
+            const res = await origBulkGet(keys);
+            if (bulkGetCount === 2) {
+                void repository.clear();
+            }
+            return res;
+        }) as never);
+        const gen = repository.captureGeneration();
+        const lead3 = repository.recordMany([usageEvent({id: 'lead-3'})], gen);
+        const midClear1 = repository.recordMany([usageEvent({id: 'mid-clear-1'})], gen);
+        const midClear2 = repository.recordMany([usageEvent({id: 'mid-clear-2'})], gen);
+        releaseGate3();
+        await expect(lead3).resolves.toBe(1);
+        await expect(midClear1).resolves.toBe(0);
+        await expect(midClear2).resolves.toBe(0);
+        vi.restoreAllMocks();
+
+        // 队列全部为过期代次时直接返回 0（active.length === 0）。
+        let releaseGate4!: () => void;
+        const gate4 = new Promise<void>(resolve => { releaseGate4 = resolve; });
+        vi.spyOn(repository.database, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+            await gate4;
+            return (origTransaction as (...params: unknown[]) => Promise<unknown>)(...args);
+        }) as never);
+        const gen4 = repository.captureGeneration();
+        const lead4 = repository.recordMany([usageEvent({id: 'lead-4'})], gen4);
+        const queuedOld = repository.recordMany([usageEvent({id: 'queued-old'})], gen4);
+        const clearPromise = repository.clear();
+        releaseGate4();
+        await clearPromise;
+        await expect(lead4).resolves.toBe(0);
+        await expect(queuedOld).resolves.toBe(0);
+    });
 });
 
 const MAX_DATE_PLUS_ONE = 8_640_000_000_000_001;

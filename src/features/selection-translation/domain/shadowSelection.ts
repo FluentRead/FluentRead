@@ -77,9 +77,25 @@ function readUsableSelection(
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
     if (isIgnored?.(selection)) return 'ignored';
     const range = selection.getRangeAt(0);
+    if (range.collapsed) return null;
     const nativeText = selection.toString();
     if (!nativeText.trim()) return null;
     return {selection, range, nativeText, isForward: isSelectionForward(selection, range)};
+}
+
+function hasRetargetedShadowHostEndpoint(range: Range, doc: Document): boolean {
+    const touchesOpenShadowHost = (node: Node | null | undefined, offset: number): boolean => {
+        if (!node || node.nodeType !== 1) return false;
+        const element = node as Element;
+        if (isUsablePageShadowRoot(element.shadowRoot, doc)) return true;
+        for (const index of [offset, offset - 1]) {
+            const child = element.childNodes[index];
+            if (child?.nodeType === 1 && isUsablePageShadowRoot((child as Element).shadowRoot, doc)) return true;
+        }
+        return false;
+    };
+    return touchesOpenShadowHost(range.startContainer, range.startOffset)
+        || touchesOpenShadowHost(range.endContainer, range.endOffset);
 }
 
 function addShadowRootCandidate(target: ShadowRoot[], seen: Set<ShadowRoot>, root: unknown, doc: Document): void {
@@ -214,7 +230,7 @@ export function resolveActiveSelection(
     const rootSelection = view.getSelection?.() ?? null;
     const light = readUsableSelection(rootSelection, options.isIgnoredSelection);
     if (light === 'ignored') return null;
-    if (light) return light;
+    if (light && !hasRetargetedShadowHostEndpoint(light.range, doc)) return light;
 
     const hinted = collectHintedShadowRoots(doc, rootSelection, options.shadowRoots);
     if (hinted.length > 0) {
@@ -224,7 +240,8 @@ export function resolveActiveSelection(
     }
 
     const discovered = collectDocumentOpenShadowRoots(doc, new Set(hinted));
-    if (discovered.length === 0) return null;
+    if (discovered.length === 0) return light;
     const fromScan = resolveFromShadowRoots(rootSelection, doc, discovered, [...discovered, ...hinted], options.isIgnoredSelection);
-    return fromScan === 'ignored' ? null : fromScan;
+    if (fromScan === 'ignored') return null;
+    return fromScan ?? light;
 }

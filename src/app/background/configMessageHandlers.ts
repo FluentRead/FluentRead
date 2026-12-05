@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/configMessageHandlers.ts
  * 文件职责：集中组装后台配置消息处理器，使保存、翻译计数、历史恢复和自动备份恢复共享同一条修改队列。
- * 主要内容：连接配置 store 与配置消息 handler，让保存与补丁批次复用持久化实例；同时登记官方规则的读取及更新入口。
+ * 主要内容：连接配置 store 与配置消息 handler，让保存与补丁批次复用持久化实例；同时登记官方规则的读取及更新入口，并在非 Chrome 构建中通过编译期裁剪跳过 Google Drive 同步运行时以降低后台冷启动开销。
  * 模块边界：本文件属于后台 composition root，只负责依赖接线；消息参数校验位于 handlers，配置归一化、持久化和恢复规则位于 services/config。
  */
 import {
@@ -22,6 +22,8 @@ import {
 import {configStorage} from '@/src/platform/storage/configStorageRuntime';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {createGoogleDriveSyncRuntime} from './googleDriveSyncRuntime';
+import {GOOGLE_DRIVE_SYNC_MESSAGE_TYPE} from './handlers/googleDriveSync';
+import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import {createWebDavBackupRuntime} from './webDavBackupRuntime';
 import {createConfigAutoBackupRestoreHandler} from './handlers/configAutoBackup';
 import {createConfigStorageReadHandler, createPopupStartupHandler} from './handlers/configStorage';
@@ -35,12 +37,38 @@ import {
     type ConfigPersistenceContext,
 } from './handlers/configPersistence';
 
+const GOOGLE_DRIVE_CHROME_ONLY_REASON = 'Google Drive 同步仅支持桌面版 Google Chrome；请改用 WebDAV 或本地备份。';
+
+function createUnsupportedGoogleDriveSyncHandler<TContext extends ConfigPersistenceContext>(): BackgroundMessageHandler<TContext> {
+    return {
+        type: GOOGLE_DRIVE_SYNC_MESSAGE_TYPE,
+        async handle(message, context) {
+            if (!isTrustedSettingsSender(context.sender, browser.runtime.id, browser.runtime.getURL('options.html'))) {
+                return {success: false, error: 'Google Drive 同步仅允许从扩展设置页面操作。'};
+            }
+            const action = (message as {action?: unknown}).action;
+            if (action === 'status') {
+                return {success: true, data: {available: false, reason: GOOGLE_DRIVE_CHROME_ONLY_REASON, account: null, lastSyncedAt: null}};
+            }
+            if (action === 'passphraseStatus') {
+                return {success: true, data: {mode: 'app', hasStoredPassphrase: false, storageScope: 'none'}};
+            }
+            return {success: false, error: GOOGLE_DRIVE_CHROME_ONLY_REASON};
+        },
+    };
+}
+
 /** 把配置保存、计数、历史与备份恢复放入同一 mutation 队列。 */
 export function createConfigBackgroundHandlers<TContext extends ConfigPersistenceContext>(
     registerContentReceiver?: (sender: ConfigPersistenceContext['sender']) => Promise<void>,
 ): Array<BackgroundMessageHandler<TContext>> {
     // 与右键菜单等后台内部写入共用同一条队列，防止并发保存相互覆盖。
     const mutations = backgroundConfigMutations;
+    const googleDriveHandler = (import.meta.env.BROWSER === 'safari'
+        || import.meta.env.BROWSER === 'firefox'
+        || import.meta.env.BROWSER === 'edge')
+        ? createUnsupportedGoogleDriveSyncHandler<TContext>()
+        : createGoogleDriveSyncRuntime(mutations);
     const persistence = createConfigPersistenceHandler({
         ready: configReady,
         getCurrentConfig: () => config,
@@ -53,7 +81,7 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
     });
     return [
         ...createOfficialSiteRuleHandlers<TContext>(),
-        createGoogleDriveSyncRuntime(mutations),
+        googleDriveHandler,
         createWebDavBackupRuntime(mutations),
         createPopupStartupHandler({
             ready: configReady,

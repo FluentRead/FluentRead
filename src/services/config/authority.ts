@@ -80,6 +80,8 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
 
     const CONFIG_COUNT_OPERATIONS_FIELD = '__fluentCountOperations' as const;
 
+    let pendingSelfCountEcho: {revision: number; count: number; serialized: string} | null = null;
+
     const config = new Config();
     // 在观察和水合之前冻结规范字段；复用唯一公开实例，避免额外默认对象或 watch 扩权。
     const knownFields = new Set(Object.keys(config));
@@ -286,6 +288,16 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
 
         const storedRevision = getStoredConfigRevision(parsed);
         if (storedRevision && storedRevision < persistedConfigRevision) return;
+        // 后台自身 incrementConfigCount 触发的同步存储回声：跳过全量 normalizeConfig 与多次序列化。
+        if (pendingSelfCountEcho && storedRevision === pendingSelfCountEcho.revision && parsed.count === pendingSelfCountEcho.count) {
+            const echo = pendingSelfCountEcho;
+            pendingSelfCountEcho = null;
+            config.count = echo.count;
+            lastPersistedSerialized = echo.serialized;
+            rememberCommittedConfig(config, storedRevision);
+            notifyListeners(config);
+            return;
+        }
         if (!initialized) initializationStoredConfig = sanitizeConfigCredentials(parsed);
         const revisionAdvanced = storedRevision > persistedConfigRevision;
         const isConfirmedRequestEcho = options.confirmedRequestRevision === storedRevision
@@ -450,28 +462,26 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
                 ? extractConfigCredentials(parsed)
                 : null;
             storedCredentialsRevision = credentialWatchSequence;
-            const localCredentialsValue = await storage.getItem<unknown>(LOCAL_CREDENTIALS_STORAGE_KEY);
+            const shouldReadSession = configStorageWriteOwner
+                || Boolean(parsed && Object.prototype.hasOwnProperty.call(parsed, 'persistCredentials'));
+            let sessionReadError: unknown;
+            // 并发读取凭据、历史与旧会话，消除冷启动水合期间的串行 IndexedDB 往返。
+            const [localCredentialsValue, rawHistory, sessionCredentialsValue] = await Promise.all([
+                storage.getItem<unknown>(LOCAL_CREDENTIALS_STORAGE_KEY),
+                configStorageWriteOwner ? storage.getItem<unknown>(CONFIG_HISTORY_STORAGE_KEY) : Promise.resolve(null),
+                shouldReadSession
+                    ? storage.getItem<unknown>(SESSION_CREDENTIALS_STORAGE_KEY).catch((error) => {
+                        sessionReadError = error;
+                        return null;
+                    })
+                    : Promise.resolve(null),
+            ]);
             const localCredentials = parseStoredCredentials(localCredentialsValue);
-            // 历史清理是后台迁移职责，远程 UI 不为首屏读取整个历史。
-            const rawHistory = configStorageWriteOwner
-                ? await storage.getItem<unknown>(CONFIG_HISTORY_STORAGE_KEY) : null;
             const sanitizedRawHistory = sanitizeConfigHistoryCredentials(rawHistory);
             const historyNeedsSanitizing = rawHistory !== null
                 && rawHistory !== undefined
                 && serializeConfig(rawHistory) !== serializeConfig(sanitizedRawHistory);
-
-            let sessionCredentials: ConfigCredentials | null = null;
-            let sessionReadError: unknown;
-            try {
-                // 后台完成迁移后，远程页面只需唯一持久凭据；旧策略仍在时保留安全兜底。
-                if (configStorageWriteOwner || (parsed && Object.prototype.hasOwnProperty.call(parsed, 'persistCredentials'))) {
-                    sessionCredentials = parseStoredCredentials(
-                        await storage.getItem<unknown>(SESSION_CREDENTIALS_STORAGE_KEY),
-                    );
-                }
-            } catch (error) {
-                sessionReadError = error;
-            }
+            const sessionCredentials = parseStoredCredentials(sessionCredentialsValue);
 
             // config 读完后还要等待 local/history/session 凭据。若这段水合窗口内其他
             // 页面提交了更高 revision，当前 parsed 与凭据不再属于同一个原子快照；
@@ -639,22 +649,28 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
             const beforeSerialized = serializeConfig(config);
             const nextConfig = cloneNormalizedConfig(config);
             nextConfig.count = nextCount;
+            const nextSerialized = serializeConfig(nextConfig);
             const nextOperation = normalizedOperationId
                 ? {id: normalizedOperationId, delta: normalizedDelta, count: nextConfig.count}
                 : undefined;
             const persistedOperations = getPersistedCountOperations(nextOperation);
             // count 与 operationId 同属一个 storage 记录；串行接入 writeQueue，
             // 避免与并发 saveConfig 竞态导致凭据写入被跳过或计数被旧快照覆盖。
-            await storage.setItem(
-                CONFIG_STORAGE_KEY,
-                createStoredConfigRecord(nextConfig, persistedConfigRevision, persistedOperations),
-            );
+            pendingSelfCountEcho = {revision: persistedConfigRevision, count: nextCount, serialized: nextSerialized};
+            try {
+                await storage.setItem(
+                    CONFIG_STORAGE_KEY,
+                    createStoredConfigRecord(nextConfig, persistedConfigRevision, persistedOperations),
+                );
+            } finally {
+                pendingSelfCountEcho = null;
+            }
             if (lastPersistedSerialized === beforeSerialized) {
-                lastPersistedSerialized = serializeConfig(nextConfig);
+                lastPersistedSerialized = nextSerialized;
             }
             rememberCommittedConfig(nextConfig);
             // 后台存储会同步回放本次写入并已应用同一快照；仅在未收到回声时应用，避免订阅者重复通知。
-            if (serializeConfig(config) !== lastPersistedSerialized) applyConfig(nextConfig);
+            if (config.count !== nextCount || serializeConfig(config) !== nextSerialized) applyConfig(nextConfig);
             return {count: nextConfig.count, persistedOperations};
         });
         writeQueue = operationPromise.then(() => undefined, () => undefined);

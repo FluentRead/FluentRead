@@ -92,8 +92,12 @@ function shouldFallbackAITranslationBatch(error: unknown): boolean {
             || candidate.code === 'TRANSLATION_SLOT_RESPONSE_INVALID');
 }
 
+const batchSnapshotKeyCache = new WeakMap<FullPageTranslationConfigSnapshot, string>();
+
 function createTranslationBatchSnapshotKey(snapshot: FullPageTranslationConfigSnapshot): string {
-    return JSON.stringify({
+    const cached = batchSnapshotKeyCache.get(snapshot);
+    if (cached !== undefined) return cached;
+    const key = JSON.stringify({
         glossaryRevision: snapshot.glossaryRevision,
         glossaryIds: snapshot.glossaryIds,
         service: snapshot.service,
@@ -109,6 +113,8 @@ function createTranslationBatchSnapshotKey(snapshot: FullPageTranslationConfigSn
         aiMultiSegmentLimits: getAIMultiSegmentLimits(snapshot),
         enableNativeBatch: snapshot.enableNativeBatch !== false,
     });
+    batchSnapshotKeyCache.set(snapshot, key);
+    return key;
 }
 
 function createBatchScopeKey(snapshot: FullPageTranslationConfigSnapshot, session: FullPageTranslationSessionCache): string {

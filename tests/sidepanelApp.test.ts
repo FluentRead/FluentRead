@@ -47,17 +47,15 @@ describe('translation sidepanel app composition', () => {
         await click('.configure-service');expect(ports.createTab).toHaveBeenCalledWith({url: 'chrome-extension://fixture/options.html?service=custom%3Atest+with+spaces#settings-services'});
         await click('.configure-general');expect(ports.createTab).toHaveBeenLastCalledWith({url: 'chrome-extension://fixture/options.html#settings-general'});
     });
-    it('syncs theme, skin and font, then releases the exact media and config subscriptions', () => {
-        expect(ports.register).toHaveBeenCalledWith(document.documentElement);expect(ports.skin).toHaveBeenCalledWith('default');
+    it('syncs theme and font, then releases the exact media and config subscriptions', () => {
+        expect(ports.register).toHaveBeenCalledWith(document.documentElement);expect(ports.font).toHaveBeenCalledWith('system');
         ports.media.matches = true;ports.media.dispatchEvent(new Event('change'));expect(document.documentElement.classList.contains('dark')).toBe(true);
-        ports.config.theme = 'light';ports.config.interfaceSkin = 'qinghua';ports.config.interfaceSkinMode = 'random-daily';ports.config.interfaceFont = 'inter';
-        ports.resolveSkin.mockReturnValueOnce('matcha');subscription();
+        ports.config.theme = 'light';ports.config.interfaceFont = 'inter';subscription();
         expect(document.documentElement.classList.contains('dark')).toBe(false);expect(ports.font).toHaveBeenLastCalledWith('inter');
-        expect(ports.resolveSkin).toHaveBeenLastCalledWith('qinghua', 'random-daily');expect(ports.skin).toHaveBeenLastCalledWith('matcha');
         ports.config.theme = 'dark';subscription();expect(document.documentElement.classList.contains('dark')).toBe(true);
         app.unmount();app = {unmount() {}} as vue.App;
         expect(ports.release).toHaveBeenCalledOnce();expect(ports.releaseAppearance).toHaveBeenCalledOnce();
-        const calls = ports.skin.mock.calls.length;ports.media.dispatchEvent(new Event('change'));expect(ports.skin).toHaveBeenCalledTimes(calls);
+        const calls = ports.font.mock.calls.length;ports.media.dispatchEvent(new Event('change'));expect(ports.font).toHaveBeenCalledTimes(calls);
     });
     it('shows a navigation failure, permits retry and ignores a reply after unmount', async () => {
         ports.createTab.mockRejectedValueOnce(new Error('closed'));await click('.sidepanel-header button');expect(host.querySelector('[role="alert"]')).not.toBeNull();

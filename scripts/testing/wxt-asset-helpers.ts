@@ -6,6 +6,7 @@
  * - 提供 `isFastZipEnabled` 判断是否通过 `FLUENTREAD_ZIP_FAST=1` 启用本地快速打包模式；
  * - 提供 `escapeExtensionNoncharacters` 插件在 chunk 写出前将 U+FFFE/U+FFFF 转为 ASCII 转义；
  * - 提供 `resolveExtensionBuildBudget` 按浏览器与开发/生产模式计算精确磁盘体积预算；
+ * - 提供 `pruneSafariDisallowedPublicAssets`、`safariAboutImagesStubBuildPlugin` 与 `assertNoSafariDisallowedOutputAssets` 在 Safari 构建中剔除并校验 App Store 受限的赞赏与个人微信二维码资源；
  * - 提供 `collectStaticExtensionPublicAssets` 收集第三方许可、语言包与 PDF.js/wllama 静态资产。
  * 模块边界：纯构建期产物校验与静态资产清单模块，不负责 ONNX WASM 变体拼接或浏览器运行时逻辑。
  */
@@ -24,6 +25,80 @@ import {resolveOnnxWasmVariant} from './wxt-manifest-helpers';
 export type ExtensionPublicAsset =
     | {absoluteSrc: string; relativeDest: string}
     | {relativeDest: string; contents: string};
+
+/** Safari App Store 审核（Guideline 3.1.1 / 2.1）禁止随包分发外部赞赏与个人微信二维码资源。 */
+export const SAFARI_EXCLUDED_PUBLIC_ASSETS: ReadonlySet<string> = new Set([
+    'misc/approve.jpg',
+]);
+
+const SAFARI_DISALLOWED_OUTPUT_PATTERNS: readonly RegExp[] = [
+    /(?:^|\/)misc\/approve\.jpg$/iu,
+    /(?:^|\/)[^/]*wechat-contact[^/]*$/iu,
+];
+
+const ABOUT_IMAGES_MODULE = /[\\/]src[\\/]app[\\/]options[\\/]aboutImages(?:\.ts)?$/u;
+const RELATIVE_ABOUT_IMAGES = /^\.\.?[\\/]aboutImages(?:\.ts)?$/u;
+const OPTIONS_APP_DIR = /[\\/]src[\\/]app[\\/]options[\\/]/u;
+const SAFARI_ABOUT_IMAGES_VIRTUAL_ID = '\0fluentread-safari-about-images-stub';
+
+/**
+ * Safari 构建期将 aboutImages 替换为返回空串的桩模块，
+ * 避免 OptionsApp.vue 的静态导入把个人微信二维码 wechat-contact.jpg 打入 Safari 扩展包。
+ */
+export function safariAboutImagesStubBuildPlugin() {
+    return {
+        name: 'fluentread-safari-about-images-stub',
+        enforce: 'pre' as const,
+        resolveId(source: string, importer?: string) {
+            if (ABOUT_IMAGES_MODULE.test(source)) return SAFARI_ABOUT_IMAGES_VIRTUAL_ID;
+            if (importer && RELATIVE_ABOUT_IMAGES.test(source) && OPTIONS_APP_DIR.test(importer)) {
+                return SAFARI_ABOUT_IMAGES_VIRTUAL_ID;
+            }
+            return null;
+        },
+        load(id: string) {
+            if (id !== SAFARI_ABOUT_IMAGES_VIRTUAL_ID) return null;
+            return [
+                'export function getSupportImageUrl() { return ""; }',
+                'export function getContactImageUrl() { return ""; }',
+            ].join('\n');
+        },
+    };
+}
+
+/** 从 Safari 扩展公共资源列表中剔除受限赞赏资产，Chrome/Edge/Firefox 原样保留。 */
+export function pruneSafariDisallowedPublicAssets(
+    browser: string,
+    files: Array<{relativeDest: string}>,
+): void {
+    if (browser !== 'safari') return;
+    for (let index = files.length - 1; index >= 0; index -= 1) {
+        const normalized = files[index]!.relativeDest.replace(/\\/gu, '/').replace(/^\/+/u, '');
+        if (SAFARI_EXCLUDED_PUBLIC_ASSETS.has(normalized)) {
+            files.splice(index, 1);
+        }
+    }
+}
+
+/** 构建完成后递归核验 Safari 产物目录，禁止任何赞赏码或个人微信二维码残留。 */
+export function assertNoSafariDisallowedOutputAssets(browser: string, outDir: string): void {
+    if (browser !== 'safari' || !fs.existsSync(outDir)) return;
+    const violations: string[] = [];
+    const walk = (dir: string, prefix: string): void => {
+        for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+            const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+            if (entry.isDirectory()) {
+                walk(resolve(dir, entry.name), rel);
+            } else if (SAFARI_DISALLOWED_OUTPUT_PATTERNS.some(pattern => pattern.test(rel))) {
+                violations.push(rel);
+            }
+        }
+    };
+    walk(outDir, '');
+    if (violations.length > 0) {
+        throw new Error(`Safari 构建不得包含受限二维码资源：${violations.join(', ')}`);
+    }
+}
 
 /** 本地开发按需启用快速打包模式（FLUENTREAD_ZIP_FAST=1）；CI 环境始终强制关闭以防发布未最高压缩的商店包。 */
 export function isFastZipEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {

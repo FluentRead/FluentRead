@@ -14,6 +14,7 @@ import {
     isImageTranslatorMounted,
     isImageTranslatorNeeded,
     isMangaReaderPage,
+    isTranslationProgressPanelMounted,
     mountAreaTranslator,
     mountFloatingBall,
     mountImageTranslator,
@@ -122,7 +123,7 @@ export function createReaderContentFeatures(ctx: ContentScriptContext, config: C
                 disarmProgressTrigger();
                 unmountTranslationProgressPanel();
             },
-            isMounted: () => Boolean(progressTriggerCleanup || document.getElementById('fluent-read-translation-status-container')),
+            isMounted: () => Boolean(progressTriggerCleanup || isTranslationProgressPanelMounted()),
         },
     ];
 }

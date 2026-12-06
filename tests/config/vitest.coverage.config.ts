@@ -1424,6 +1424,13 @@ export default defineConfig({
                 'src/core/personal-corrections/store.ts',
                 'src/app/content/lazyImageTranslation.ts',
                 'src/features/image-translation/bridge/public.ts',
+                'src/features/input-translation/content/editableHostRange.ts',
+                'src/features/input-translation/content/sessionState.ts',
+                'src/features/input-translation/content/tooltipPositioning.ts',
+                'src/features/input-translation/content/tooltipRender.ts',
+                'src/features/input-translation/content/translationRunner.ts',
+                'src/features/input-translation/content/triggerImeHelpers.ts',
+                'src/features/input-translation/content/triggerSequence.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -40,6 +40,7 @@ const MATRIX_SOURCE_FILES = [
     'src/core/site-adaptation/manifest.ts',
     'src/core/config/localTranslation.ts',
     'src/core/config/localCompanion.ts',
+    'src/core/archive/manifest.ts',
 ];
 
 async function createMatrixFixture(t) {
@@ -53,7 +54,7 @@ async function createMatrixFixture(t) {
     return root;
 }
 
-test('live repository passes checkEcosystemMatrix across all 8 targets and 11 protocols', async () => {
+test('live repository passes checkEcosystemMatrix across all 8 targets and 12 protocols', async () => {
     const result = await checkEcosystemMatrix({root: REPO_ROOT});
     assert.equal(result.ok, true);
     assert.equal(result.schemaVersion, 1);

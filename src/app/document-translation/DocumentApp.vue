@@ -208,6 +208,10 @@
                 <button class="ghost-button" type="submit" :disabled="queueBusy">{{ t('document.pdfReading.openOnline') }}</button>
               </div>
             </form>
+            <div class="landing-archive-import">
+              <button class="ghost-button" type="button" :disabled="queueBusy" :title="t('bilingualArchive.importHint')" data-testid="import-bilingual-archive-button" @click="openFilePicker">{{ t('bilingualArchive.importButton') }}</button>
+              <small>{{ t('bilingualArchive.importHint') }}</small>
+            </div>
             </template>
 
             <p v-if="importError || errorMessage" class="notice error landing-error" role="alert">{{ importError || errorMessage }}</p>
@@ -345,6 +349,7 @@
               <ElOption v-for="column in parsedDocument.delimitedColumns" :key="column.index" :value="column.index" :label="delimitedColumnLabel(column)" :disabled="selectedDelimitedColumns.length === 1 && selectedDelimitedColumns[0] === column.index" />
             </ElSelect>
             <button class="ghost-button toolbar-settings-toggle" type="button" :title="translationSettingsSummary" @click="openDocumentSettings">{{ translateLegacy('翻译设置') }}</button>
+            <button v-if="!isRichDocument && readerTab === 'read' && parsedDocument" class="ghost-button read-along-trigger" :class="{active: readAlongOpen}" type="button" :aria-pressed="readAlongOpen" :title="t('readAlong.open')" data-testid="read-along-open-button" @click="toggleReadAlongBar"><svg class="read-along-trigger-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3.75 11.5V10a6.25 6.25 0 0 1 12.5 0v1.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><rect x="2.75" y="11" width="3.5" height="5.25" rx="1.5" stroke="currentColor" stroke-width="1.55"/><rect x="13.75" y="11" width="3.5" height="5.25" rx="1.5" stroke="currentColor" stroke-width="1.55"/></svg><span>{{ t('readAlong.open') }}</span></button>
             <div
               ref="downloadSplitRef"
               class="split-action-button split-action-download"
@@ -648,13 +653,19 @@
               <p v-if="requestEvidence.omittedGlossaryTerms" class="document-request-empty">{{ t('document.requestEvidence.moreGlossaryTerms', {count: requestEvidence.omittedGlossaryTerms}) }}</p>
             </div>
           </details>
-          <p v-if="downloadNotice" class="taskbar-toast" role="status"><span class="taskbar-toast-text">{{ downloadNotice }}</span><button type="button" class="taskbar-toast-dismiss" :aria-label="downloadCopy.close" data-testid="taskbar-toast-dismiss" @click="clearTaskbarToast"><UiIcon name="close" :size="12" /></button></p>
+          <p v-if="downloadNotice" class="taskbar-toast" role="status">
+            <span class="taskbar-toast-body">
+              <svg class="taskbar-toast-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M5.4 8.2 7.15 9.95 10.7 6.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="taskbar-toast-text" :title="downloadNotice">{{ downloadNotice }}</span>
+            </span>
+            <button type="button" class="taskbar-toast-dismiss" :aria-label="downloadCopy.close" :title="downloadCopy.close" data-testid="taskbar-toast-dismiss" @click="clearTaskbarToast"><UiIcon name="close" :size="12" /></button>
+          </p>
           <p v-if="!downloadOpen && !preparingDownload && downloadError" class="notice error task-notice" role="alert" data-testid="direct-download-error"><strong>{{ downloadCopy.failedTitle }}</strong>{{ getDocumentDownloadErrorCopy(language, downloadError) }} <button type="button" class="ghost-button" @click="openDownload(true)">{{ downloadCopy.retry }}</button></p>
           </div>
         </section>
         <article class="document-reading-pane" aria-label="文档内容">
         <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="activeTask?.retainedRevisions" :disabled="queueBusy" :can-save-memory="canSaveDocumentMemory" :can-promote-glossary="canPromoteDocumentGlossary" :busy-memory-segment-ids="busyMemorySegmentIds" :segment-memory-feedback="segmentMemoryFeedback" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" @save-memory="saveSegmentToReadingMemory" @promote-glossary="promoteSegmentToGlossary" />
-        <div v-show="readerTab === 'read'" ref="readingContent" class="reading-content" :class="{'reading-pdf': isPdfDocument}" :data-reader-kind="readerDescriptor.kind" :data-fluentread-material-fingerprint="activeTask?.historyId || undefined" :data-fluentread-material-title="parsedDocument.fileName" :data-fluentread-material-source="activeTask?.sourceUrl || undefined" :data-fluentread-material-page="isPdfDocument ? pdfPage : readerPage" :data-fluentread-material-section="isEpubDocument ? `epub:${epubChapterIndex}` : isDocxDocument ? `docx:${docxPartIndex}` : isXlsxDocument ? `xlsx:${xlsxSheetIndex}` : undefined" :data-reader-zoom="isPdfDocument ? undefined : readerScale" :tabindex="isPdfDocument || isRichDocument ? undefined : 0" @pointerdown="materialReadingPointerDown" @wheel.passive="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent">
+        <div v-show="readerTab === 'read'" ref="readingContent" class="reading-content" :class="{'reading-pdf': isPdfDocument, 'reader-with-read-along': readAlongOpen && readerTab === 'read' && parsedDocument}" :data-reader-kind="readerDescriptor.kind" :data-fluentread-material-fingerprint="activeTask?.historyId || undefined" :data-fluentread-material-title="parsedDocument.fileName" :data-fluentread-material-source="activeTask?.sourceUrl || undefined" :data-fluentread-material-page="isPdfDocument ? pdfPage : readerPage" :data-fluentread-material-section="isEpubDocument ? `epub:${epubChapterIndex}` : isDocxDocument ? `docx:${docxPartIndex}` : isXlsxDocument ? `xlsx:${xlsxSheetIndex}` : undefined" :data-reader-zoom="isPdfDocument ? undefined : readerScale" :tabindex="isPdfDocument || isRichDocument ? undefined : 0" @pointerdown="materialReadingPointerDown" @wheel.passive="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent">
         <PdfReader
           ref="materialPdfReader"
           v-if="isPdfDocument"
@@ -706,6 +717,7 @@
               <button type="button" :class="{selected: richFontFamily === 'sans'}" :aria-pressed="richFontFamily === 'sans'" @click="richFontFamily = 'sans'">{{ t('document.pdfReading.styleFont.sans') }}</button>
               <button type="button" :class="{selected: richFontFamily === 'serif'}" :aria-pressed="richFontFamily === 'serif'" @click="richFontFamily = 'serif'">{{ t('document.pdfReading.styleFont.serif') }}</button>
             </div>
+            <button v-if="readerTab === 'read' && parsedDocument" class="read-along-trigger" :class="{active: readAlongOpen}" type="button" :aria-pressed="readAlongOpen" :title="t('readAlong.open')" data-testid="read-along-open-button" @click="toggleReadAlongBar"><svg class="read-along-trigger-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3.75 11.5V10a6.25 6.25 0 0 1 12.5 0v1.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><rect x="2.75" y="11" width="3.5" height="5.25" rx="1.5" stroke="currentColor" stroke-width="1.55"/><rect x="13.75" y="11" width="3.5" height="5.25" rx="1.5" stroke="currentColor" stroke-width="1.55"/></svg><span>{{ t('readAlong.open') }}</span></button>
           </div>
           <iframe
             ref="richFrame"
@@ -979,6 +991,24 @@
         </p>
         <nav v-if="readerPageCount > 1" class="reader-pagination" aria-label="文档阅读分页"><button type="button" :disabled="readerPage === 1" @click="readerPage--">上一页</button><span>第 {{ readerPage }} / {{ readerPageCount }} 页</span><button type="button" :disabled="readerPage === readerPageCount" @click="readerPage++">下一页</button></nav>
         </div>
+        <div v-if="readAlongOpen && readerTab === 'read' && parsedDocument" class="read-along-dock">
+          <ReadAlongBar
+            :state="readAlongState"
+            :has-translation="hasTranslation"
+            :user-scroll-paused="readAlongScrollPaused"
+            @play="startReadAlong"
+            @pause="pauseReadAlong"
+            @resume="resumeReadAlong"
+            @stop="stopReadAlong"
+            @prev="stepReadAlong(-1)"
+            @next="stepReadAlong(1)"
+            @update:track="changeReadAlongTrack"
+            @update:rate="changeReadAlongRate"
+            @toggle-follow="toggleReadAlongFollow"
+            @return-to-active="returnToReadAlongActive"
+            @close="closeReadAlongBar"
+          />
+        </div>
         </article>
       </section>
       </div>
@@ -1159,6 +1189,10 @@
       <p v-if="!preparingDownload && downloadProgress" class="notice" role="status">{{ downloadProgress }}</p>
       <div v-for="(failure, index) in [originalDownloadError, downloadError].filter(Boolean)" :key="index" class="download-failure"><p class="notice" role="alert"><strong>{{ downloadCopy.failedTitle }}</strong>{{ getDocumentDownloadErrorCopy(language, failure) }}</p><details @toggle="positionDownloadPanel"><summary>{{ downloadCopy.details }}</summary><pre data-i18n-ignore>{{ failure }}</pre></details></div>
       <button v-if="!preparingDownload && !pendingDownloadMode" class="download-submit" type="button" :disabled="!hasTranslation || queueBusy || (isPdfDocument && !downloadPdfExportOptions.valid)" @click="requestDownload(downloadMode)">{{ downloadError ? downloadCopy.retry : downloadMode === 'bilingual' ? downloadCopy.bilingualAction : downloadCopy.translatedAction }}</button>
+      <div v-if="!preparingDownload && !pendingDownloadMode && parsedDocument" class="download-archive-row">
+        <button class="ghost-button download-archive-button" type="button" :disabled="queueBusy" data-testid="export-bilingual-archive-button" @click="exportBilingualArchiveSnapshot"><svg class="download-archive-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M12.25 3.25H6.5A1.75 1.75 0 0 0 4.75 5v10A1.75 1.75 0 0 0 6.5 16.75h7a1.75 1.75 0 0 0 1.75-1.75V7.75l-3-4.5Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><path d="M12 3.5v4h3.25M8 11.5h4M8 14h2.75" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg><span>{{ t('bilingualArchive.exportButton') }}</span></button>
+        <p class="download-archive-hint">{{ t('bilingualArchive.exportHint') }}</p>
+      </div>
       <footer class="download-original-row"><button class="download-original" type="button" :disabled="!originalDownloadSource" :title="downloadCopy.originalHint" @click="downloadOriginalDocument">{{ downloadCopy.original }}</button></footer>
     </dialog>
     <PdfSourceEditor v-if="sourceEditTarget && parsedDocument === sourceEditTarget.document" :document="sourceEditTarget.document" :page-number="sourceEditTarget.pageNumber" :block-index="sourceEditTarget.blockIndex" :disabled="queueBusy" @apply="applySourceEdit" @restore="restoreSourceEdit" @close="sourceEditTarget = null" />
@@ -1365,6 +1399,18 @@ import {
   type DelimitedColumn,
   ElSelect,
   UiIcon,
+  ReadAlongBar,
+  READ_ALONG_PORT_NAME,
+  buildReadAlongQueue,
+  createReadAlongController,
+  createReadAlongHighlighter,
+  type ReadAlongController,
+  type ReadAlongPortLike,
+  type ReadAlongStateSnapshot,
+  type ReadAlongTrack,
+  BILINGUAL_ARCHIVE_MANIFEST_MIME,
+  exportDocumentBilingualArchive,
+  restoreDocumentFromBilingualArchive,
   SegmentedControl,
 } from '@/src/app/document-translation';
 import {getDocumentDownloadCopy, getDocumentDownloadErrorCopy} from './downloadCopy';
@@ -2765,7 +2811,11 @@ function revokeEpubAssets(): void {
 
 function stepEpubChapter(delta: -1 | 1): void {
   const next = epubChapterIndex.value + delta;
-  if (next >= 0 && next < epubChapters.value.length) epubChapterIndex.value = next;
+  if (next >= 0 && next < epubChapters.value.length) {
+    readAlongController?.stop();
+    readAlongHighlighter.clear();
+    epubChapterIndex.value = next;
+  }
 }
 
 function resolveEpubRelativeHref(basePath: string, href: string): {path: string; fragment: string} | null {
@@ -2985,6 +3035,8 @@ function handleRichFrameLoad(): void {
   stopRichFrameListeners = undefined;
   const frameDoc = richFrame.value?.contentDocument || null;
   loadedRichDocument = frameDoc;
+  syncRichReadAlongSafePadding(frameDoc);
+  if (readAlongOpen.value) readAlongHighlighter.attach(frameDoc);
   refreshRichPreview(true);
   bindReaderZoomGestures();
   const frameWindow = richFrame.value?.contentWindow;
@@ -3757,7 +3809,47 @@ function showError(message: string): void {
 async function loadFiles(files: File[], sourceUrl?: string, confirmOnLanding = false): Promise<void> {
   if (disposed || queueBusy.value || !files.length) return;
   pendingLandingConfirmation = confirmOnLanding;
-  await importWorkflow.loadFiles(files, sourceUrl);
+  const remaining: File[] = [];
+  for (const file of files) {
+    if (/\.(?:html|htm)$/iu.test(file.name)) {
+      try {
+        const text = await file.text();
+        if (disposed) return;
+        if (text.includes(BILINGUAL_ARCHIVE_MANIFEST_MIME)) {
+          const restored = restoreDocumentFromBilingualArchive(text, file.name);
+          if (restored) {
+            const task = {
+              ...createDocumentTaskState(),
+              id: ++nextDocumentId,
+              name: restored.document.fileName,
+              sourceUrl: restored.manifest.sourceUrl ?? sourceUrl,
+              document: markRaw(restored.document),
+              originalFile: markRaw(file),
+              translations: [...restored.translations],
+            };
+            documentQueue.value.push(task);
+            activateDocument(documentQueue.value[documentQueue.value.length - 1]);
+            const translatedCount = restored.translations.filter(Boolean).length;
+            downloadNotice.value = restored.highlights.length > 0
+              ? t('bilingualArchive.importRestoredWithNotes', {
+                segments: restored.document.segments.length,
+                translated: translatedCount,
+                notes: restored.highlights.length,
+              })
+              : t('bilingualArchive.importRestored', {
+                segments: restored.document.segments.length,
+                translated: translatedCount,
+              });
+            continue;
+          }
+        }
+      } catch {
+        // 非双语归档或读取失败时交由常规导入管线处理。
+      }
+    }
+    remaining.push(file);
+  }
+  if (remaining.length) await importWorkflow.loadFiles(remaining, sourceUrl);
 }
 
 function cancelImport(): void {pendingLandingConfirmation = false; importWorkflow.cancel();}
@@ -3807,6 +3899,9 @@ function resetDocument(): void {
   downloadPdfPresentationOverride.value = null;
   closeActionMenus();
   const hadDocument = Boolean(parsedDocument.value);
+  readAlongController?.stop();
+  readAlongHighlighter.clear();
+  readAlongOpen.value = false;
   pendingEpubFragment = '';
   pendingRichLocateSegmentId = null;
   discardPendingTranslationBatch();
@@ -4919,6 +5014,176 @@ function downloadOriginalDocument(): void {
   }
 }
 
+const readAlongOpen = ref(false);
+const readAlongScrollPaused = ref(false);
+const readAlongState = ref<ReadAlongStateSnapshot>({
+  phase: 'idle',
+  track: 'bilingual-alternating',
+  rate: 1,
+  followViewport: true,
+  activeIndex: -1,
+  totalCount: 0,
+});
+let readAlongController: ReadAlongController | null = null;
+const readAlongHighlighter = createReadAlongHighlighter({
+  onUserScrollInterrupt: () => readAlongController?.markUserScrollInterrupt(),
+  reducedMotion: () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true,
+});
+
+function createWebSpeechReadAlongFallback() {
+  return (
+    utterance: {text: string; language: string},
+    rate: number,
+    callbacks: {onStart: () => void; onBoundary: (charIndex: number) => void; onEnd: () => void; onError: (message: string) => void},
+  ) => {
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
+    const UtteranceCtor = typeof window !== 'undefined' ? window.SpeechSynthesisUtterance : undefined;
+    if (!synth || typeof UtteranceCtor !== 'function') {
+      callbacks.onError(t('readAlong.error.webSpeechUnsupported'));
+      return () => undefined;
+    }
+    const speech = new UtteranceCtor(utterance.text);
+    speech.lang = utterance.language;
+    speech.rate = rate;
+    let active = true;
+    speech.onstart = () => { if (active) callbacks.onStart(); };
+    speech.onboundary = (event: SpeechSynthesisEvent) => { if (active && typeof event.charIndex === 'number') callbacks.onBoundary(event.charIndex); };
+    speech.onend = () => { if (active) callbacks.onEnd(); };
+    speech.onerror = (event: SpeechSynthesisErrorEvent) => { if (active) callbacks.onError(event.error || t('readAlong.error.webSpeechFailed')); };
+    synth.cancel();
+    synth.speak(speech);
+    return () => {
+      active = false;
+      try { synth.cancel(); } catch { /* 忽略清理错误 */ }
+    };
+  };
+}
+
+function ensureReadAlongController(): ReadAlongController {
+  if (readAlongController) return readAlongController;
+  const sessionId = `doc-ra-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  readAlongController = createReadAlongController({
+    sessionId,
+    connectPort: () => {
+      try {
+        if (typeof browser?.runtime?.connect === 'function') {
+          return browser.runtime.connect({name: READ_ALONG_PORT_NAME}) as unknown as ReadAlongPortLike;
+        }
+      } catch {
+        // 扩展端口不可用时自动回退至 Web Speech。
+      }
+      return null;
+    },
+    fallbackSpeak: createWebSpeechReadAlongFallback(),
+    highlighter: readAlongHighlighter,
+    onStateChange: (snapshot) => { readAlongState.value = snapshot; },
+    onFollowPausedChange: (paused) => { readAlongScrollPaused.value = paused; },
+  });
+  return readAlongController;
+}
+
+function syncReadAlongQueue(): void {
+  const doc = parsedDocument.value;
+  const controller = ensureReadAlongController();
+  if (!doc) {
+    controller.setQueue([]);
+    return;
+  }
+  const targetDoc = isRichDocument.value ? (richFrame.value?.contentDocument ?? null) : window.document;
+  readAlongHighlighter.attach(targetDoc);
+  const queue = buildReadAlongQueue(doc, translatedSegments.value, {
+    track: readAlongState.value.track,
+    sourceLanguage: config.from || 'auto',
+    targetLanguage: config.to || 'zh-CN',
+    ...(isEpubDocument.value ? {chapterIndex: epubChapterIndex.value} : {}),
+  });
+  controller.setQueue(queue);
+}
+
+function syncRichReadAlongSafePadding(frameDoc: Document | null = richFrame.value?.contentDocument ?? null): void {
+  const body = frameDoc?.body;
+  if (!body) return;
+  if (readAlongOpen.value && readerTab.value === 'read' && parsedDocument.value) {
+    body.style.paddingBottom = '92px';
+  } else {
+    body.style.removeProperty('padding-bottom');
+  }
+}
+
+function toggleReadAlongBar(): void {
+  if (readAlongOpen.value) {
+    closeReadAlongBar();
+    return;
+  }
+  readAlongOpen.value = true;
+  syncRichReadAlongSafePadding();
+  syncReadAlongQueue();
+}
+
+function closeReadAlongBar(): void {
+  readAlongController?.stop();
+  readAlongHighlighter.clear();
+  readAlongOpen.value = false;
+  syncRichReadAlongSafePadding();
+}
+
+function startReadAlong(): void { ensureReadAlongController().play(); }
+function pauseReadAlong(): void { readAlongController?.pause(); }
+function resumeReadAlong(): void { readAlongController?.resume(); }
+function stopReadAlong(): void { readAlongController?.stop(); }
+function stepReadAlong(delta: -1 | 1): void { readAlongController?.step(delta); }
+function changeReadAlongTrack(track: ReadAlongTrack): void {
+  ensureReadAlongController().setTrack(track);
+  syncReadAlongQueue();
+}
+function changeReadAlongRate(rate: number): void { ensureReadAlongController().setRate(rate); }
+function toggleReadAlongFollow(): void { ensureReadAlongController().setFollowViewport(!readAlongState.value.followViewport); }
+function returnToReadAlongActive(): void { readAlongController?.returnToActive(); }
+
+watch([parsedDocument, epubChapterIndex], () => {
+  syncRichReadAlongSafePadding();
+  if (!readAlongOpen.value) return;
+  readAlongController?.stop();
+  readAlongHighlighter.clear();
+  syncReadAlongQueue();
+});
+
+watch(readerTab, () => {
+  syncRichReadAlongSafePadding();
+});
+
+function exportBilingualArchiveSnapshot(): void {
+  const task = activeTask.value;
+  if (disposed || !task?.document || queueBusy.value) return;
+  originalDownloadError.value = '';
+  try {
+    const result = exportDocumentBilingualArchive({
+      document: task.document,
+      translations: translatedSegments.value,
+      sourceLanguage: config.from || 'auto',
+      targetLanguage: config.to || 'zh-CN',
+      generatorVersion: browser?.runtime?.getManifest?.()?.version || '0.0.44',
+      sourceUrl: task.sourceUrl,
+      defaultView: effectivePreviewMode.value === 'source' ? 'source' : effectivePreviewMode.value === 'translated' ? 'translated' : 'bilingual',
+      annotations: task.pdfAnnotations ?? [],
+      labels: {
+        bilingual: t('bilingualArchive.viewMode.bilingual'),
+        source: t('bilingualArchive.viewMode.source'),
+        translated: t('bilingualArchive.viewMode.translated'),
+        appendixTitle: t('bilingualArchive.appendixTitle'),
+        sourceLink: t('bilingualArchive.sourceLink'),
+      },
+    });
+    const blob = new Blob([asArrayBufferBytes(result.bytes)], {type: 'text/html;charset=utf-8'});
+    saveDownloadBlob(blob, result.fileName);
+    downloadNotice.value = t('bilingualArchive.exportSuccess', {fileName: result.fileName});
+    if (!preparingDownload.value) downloadDialog.value?.close();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    originalDownloadError.value = t('bilingualArchive.exportError', {reason});
+  }
+}
+
 function pdfExportProgress(progress: PdfExportProgress): string {
   return progress.phase === 'saving' ? t('document.export.saving')
     : t('document.export.pages', {completed: progress.completedPages, total: progress.totalPages});
@@ -5004,6 +5269,9 @@ onUnmounted(() => {
   recognitionWorkflow.dispose();
   pdfFigureWorkflow.dispose();
   exportWorkflow.dispose();
+  readAlongController?.dispose();
+  readAlongController = null;
+  readAlongHighlighter.dispose();
   resetDocument();
   window.document?.documentElement?.classList?.remove('dark');
   colorSchemeMedia.removeEventListener?.('change', applyTheme);

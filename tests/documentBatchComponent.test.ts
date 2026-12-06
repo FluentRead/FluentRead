@@ -80,6 +80,14 @@ beforeEach(async () => {
     getMissingCredentialMessage: () => '', getTranslationServiceUnavailableMessage: () => '', supportsTranslationGlossary: () => false,
     getCustomOpenAIProvider: () => undefined, filterAvailableTranslationServices: (items: unknown) => items,
     withCustomOpenAIServiceOptions: (items: unknown) => items,
+    createReadAlongHighlighter: () => ({highlight: () => {}, clear: () => {}, dispose: () => {}}),
+    createReadAlongController: () => ({play: () => {}, pause: () => {}, resume: () => {}, stop: () => {}, next: () => {}, prev: () => {}, seek: () => {}, setRate: () => {}, setTrack: () => {}, updateQueue: () => {}, getState: () => ({phase: 'idle', index: 0, total: 0, rate: 1, track: 'source'}), dispose: () => {}}),
+    buildReadAlongQueue: () => [],
+    ReadAlongBar: {},
+    READ_ALONG_PORT_NAME: 'fluentReadReadAlong',
+    BILINGUAL_ARCHIVE_MANIFEST_MIME: 'application/vnd.fluentread.bilingual-archive+json',
+    exportDocumentBilingualArchive: async () => ({html: '', fileName: 'archive.html', skippedAssets: 0}),
+    restoreDocumentFromBilingualArchive: () => null,
     useUiI18n: () => ({language: vue.ref('zh-CN'), t: (key: string) => key, translateLegacy: (text: string) => text}),
   };
   const exports: Record<string, any> = {};

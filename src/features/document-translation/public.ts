@@ -100,3 +100,34 @@ export {createPaperSymbolHighlightController, PAPER_SYMBOL_HIGHLIGHT_NAME} from 
 export {computePaperPopoverPosition} from './ui/paperPopoverPosition';
 export {createPdfPaperWorkbench} from './ui/pdfPaperWorkbench';
 export {extractArxivHtmlPaperIndex, extractLatexFromMathElement, mountArxivHtmlPaperOverlay} from './content/arxivHtmlPaperOverlay';
+export {
+    READ_ALONG_RATES,
+    buildReadAlongQueue,
+    normalizeReadAlongRate,
+    resolveReadAlongLanguage,
+    splitTextIntoReadAlongSentences,
+    stepReadAlongIndex,
+    type BuildReadAlongQueueOptions,
+    type ReadAlongBackendLabel,
+    type ReadAlongPhase,
+    type ReadAlongStateSnapshot,
+    type ReadAlongTrack,
+    type ReadAlongUtterance,
+} from './core/readAlong';
+export {
+    READ_ALONG_HIGHLIGHT_CSS,
+    READ_ALONG_SENTENCE_HIGHLIGHT_NAME,
+    READ_ALONG_WORD_HIGHLIGHT_NAME,
+    createReadAlongHighlighter,
+    type ReadAlongHighlightTarget,
+    type ReadAlongHighlighter,
+    type ReadAlongHighlighterOptions,
+} from './ui/readAlongHighlight';
+export {
+    createReadAlongController,
+    type ReadAlongController,
+    type ReadAlongControllerPorts,
+    type ReadAlongFallbackCallbacks,
+    type ReadAlongPortLike,
+} from './services/readAlongController';
+export const ReadAlongBar = /* @__PURE__ */ defineAsyncComponent(() => import('./ui/ReadAlongBar.vue').then(module => module.default));

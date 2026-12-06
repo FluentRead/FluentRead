@@ -693,7 +693,11 @@
       "tests/siteDiagnosticSnapshotModal.test.ts",
       "tests/arxivHtmlPaperOverlay.test.ts",
       "tests/paperIndexCore.test.ts",
-      "tests/paperPdfWorkbench.test.ts"
+      "tests/paperPdfWorkbench.test.ts",
+      "tests/bilingualArchive.test.ts",
+      "tests/epubCfi.test.ts",
+      "tests/readAlongStreaming.test.ts",
+      "tests/readAlongUi.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

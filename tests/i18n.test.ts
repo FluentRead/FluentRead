@@ -1105,6 +1105,7 @@ describe('i18n 全量界面扫描', () => {
     const common = new Set(['inputTranslation.intervalUnit', 'modelUsage.card.speedUnit', 'common.brand', 'metadata.popupTitle', 'settings.advanced.translationLoadingStyleOptionAria', 'reading.generatingAction',
       // 品牌名与纯排版模板在多数语言下与英文一致，强行改写反而破坏菜单文案。
       'settings.interface.font.options.inter.label',
+      'readAlong.backend.kokoroWebgpu', 'readAlong.backend.kokoroWasm',
       'contextMenu.groupPlain', 'contextMenu.standalone', 'contextMenu.withShortcut', 'contextMenu.withLanguage', 'contextMenuSettings.withReason',
       // 快捷键徽标 Alt+←、纯数字计数模板与标准本机回环占位地址跨语言保持原样。
       'paperIndex.returnPill.shortcut', 'writingPrecheck.counter', 'localCompanion.endpointPlaceholder']);
@@ -1114,14 +1115,16 @@ describe('i18n 全量界面扫描', () => {
     const frenchCognates = new Set(['document.pdfReading.theme.auto', 'document.pdfReading.annotations', 'learning.memoryNote', 'document.progressSegments', 'document.pageCount', 'document.pageNumber', 'options.aboutDocs', 'settings.advanced.animations', 'settings.advanced.translationLoadingStyle.minimal.label',
       // Style、Format、Original 同样是自然的法语短标签。
       'shareCard.style', 'shareCard.format', 'shareCard.original',
-      // Page、Zoom 与 Original 也是 PDF 阅读器中自然的法语短标签。
+      // Page、Zoom 与 Original 也是 PDF 阅读器中自然的法语短标签；Pause 与 Original 也是听读条的自然法语标签。
       'document.pdfReading.pageLabel', 'document.pdfReading.pageNumber', 'document.pdfReading.zoom', 'document.pdfReading.original',
       'paperIndex.meta.page', 'paperIndex.meta.occurrences',
+      'readAlong.pause', 'readAlong.track.source',
       'translationStats.filter.service', 'translationStats.source.network', 'translationStats.log.image', 'translationStats.routes.column.route',
       'translationStats.services.column.requests', 'translationStats.log.source', 'translationStats.log.column.size',
       'modelUsage.filter.service', 'modelUsage.log.cache', 'modelUsage.log.tokenCache', 'modelUsage.log.tokenTotal', ...videoOriginalLabels]);
     // Sepia、Tokens、Total 与 Error 是西班牙语中与英文同形的标准用词。
     const spanishCognates = new Set(['document.pdfReading.theme.sepia', ...videoOriginalLabels, 'shareCard.original', 'shareCard.theme.coral', 'document.pdfReading.zoom', 'document.pdfReading.original',
+      'readAlong.track.source',
       // Color 是自然的西班牙语短标签，与英文同形。
       'informationHighlight.color', 'modelUsage.trend.metric.tokens', 'modelUsage.trend.tokensUnit', 'modelUsage.log.column.tokens', 'modelUsage.log.tokenTotal', 'modelUsage.outcome.error']);
     for (const [locale, catalog] of Object.entries({'ja-JP': jaJPMessages, 'ko-KR': koKRMessages, 'fr-FR': frFRMessages, 'ru-RU': ruRUMessages, 'es-ES': esESMessages})) {

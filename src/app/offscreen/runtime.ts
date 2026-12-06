@@ -18,7 +18,8 @@ import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {parseSelectionTtsRoute} from '@/src/features/selection-translation/protocol';
 import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
 import {normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
-import {createSelectionTtsPlayer} from './ttsPlayback';
+import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
+import {parseReadAlongPortCommand, READ_ALONG_PORT_NAME, type ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
 import type {ChromeTranslationEnvironment} from './translation';
 import {
     disposeLocalTranslationWorker,
@@ -171,6 +172,38 @@ export function startOffscreenApp(): void {
             });
         },
     });
+    const readAlongPorts = new Set<chrome.runtime.Port>();
+    const emitReadAlongEvent = (event: ReadAlongPortEvent) => {
+        for (const port of readAlongPorts) {
+            try { port.postMessage(event); } catch { readAlongPorts.delete(port); }
+        }
+        void runtime.sendMessage(event, () => { void runtime.lastError; });
+    };
+    const readAlongPlayer = createReadAlongStreamPlayer({
+        createAudioContext: () => new AudioContext() as unknown as ReadAlongAudioContextPort,
+        synthesizeStream: async (request, onChunk, signal) => (await localTts.load()).synthesizeLocalTtsStream(request, onChunk, signal),
+        emitEvent: emitReadAlongEvent,
+    });
+    const handleReadAlongPortConnect = (port: chrome.runtime.Port) => {
+        if (port.name !== READ_ALONG_PORT_NAME) return;
+        readAlongPorts.add(port);
+        port.onMessage.addListener((raw: unknown) => {
+            try {
+                const command = parseReadAlongPortCommand(raw);
+                if (command.type === 'READ_ALONG_ENQUEUE') {
+                    void readAlongPlayer.enqueue(command);
+                } else {
+                    void readAlongPlayer.control(command);
+                }
+            } catch {
+                // 忽略格式不合法的外部端口消息，避免破坏现有会话。
+            }
+        });
+        port.onDisconnect.addListener(() => {
+            readAlongPorts.delete(port);
+        });
+    };
+    chrome.runtime.onConnect?.addListener(handleReadAlongPortConnect);
     const listener = createOffscreenMessageListener({
         runtimeId: chrome.runtime.id,
         readingAnnotation: {
@@ -185,6 +218,7 @@ export function startOffscreenApp(): void {
         },
         translate: async (data, signal) => (await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
         ttsPlayer,
+        readAlongPlayer,
         translateImage: async (...args) => (await imageTranslation.load()).translateImageInOffscreen(...args),
         translateArea: async (...args) => (await imageTranslation.load()).translateAreaInOffscreen(...args),
         cropArea: async (image, selection, signal) => (await imageTranslation.load()).cropAreaInOffscreen(image, selection, signal),
@@ -297,6 +331,9 @@ export function startOffscreenApp(): void {
         downloadNotifications.dispose();
         readingAnnotation.dispose();
         ttsPlayer.dispose();
+        readAlongPlayer.dispose();
+        readAlongPorts.clear();
+        chrome.runtime.onConnect?.removeListener(handleReadAlongPortConnect);
         chromeTranslation.dispose();
         imageTranslation.dispose();
         disposeLocalTranslationWorker();

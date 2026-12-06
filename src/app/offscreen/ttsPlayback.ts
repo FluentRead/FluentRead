@@ -16,10 +16,20 @@ import {
     parseSpeechPlaybackPosition,
     seekSpeechTime,
     speechTextTokens,
+    weightedAudioSpeechProgress,
+    type SpeechCue,
     type SpeechPlaybackPosition,
     type SpeechProgress,
     type SpeechTextToken,
 } from '@/src/core/tts/speechProgress';
+import type {
+    InferenceBackend,
+    ReadAlongControlCommand,
+    ReadAlongEnqueueCommand,
+    ReadAlongPortEvent,
+} from '@/src/core/messaging/offscreen';
+import {localTtsErrorCode, type LocalTtsStreamChunkPacket} from '@/src/features/local-tts/protocol';
+import type {LocalTtsStreamRequest} from '@/src/features/local-tts/offscreen/tts';
 
 export type {
     SelectionTtsPlaybackRequest,
@@ -264,4 +274,389 @@ export class SelectionTtsPlayer {
 
 export function createSelectionTtsPlayer(dependencies: SelectionTtsPlayerDependencies): SelectionTtsPlayer {
     return new SelectionTtsPlayer(dependencies);
+}
+
+export const READ_ALONG_PREBUFFER_AHEAD = 2;
+export const READ_ALONG_PREBUFFER_BEHIND = 1;
+export const READ_ALONG_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+export const READ_ALONG_GAPLESS_LEAD_SECONDS = 0.04;
+
+export interface ReadAlongAudioBufferPort {
+    readonly duration: number;
+    readonly length: number;
+    readonly sampleRate: number;
+    copyToChannel(source: Float32Array, channelNumber: number): void;
+}
+
+export interface ReadAlongAudioSourceNodePort {
+    buffer: ReadAlongAudioBufferPort | null;
+    readonly playbackRate: {value: number};
+    onended: (() => void) | null;
+    connect(destination: unknown): void;
+    disconnect(): void;
+    start(when?: number): void;
+    stop(): void;
+}
+
+export interface ReadAlongAudioContextPort {
+    readonly currentTime: number;
+    readonly state: 'suspended' | 'running' | 'closed';
+    readonly destination: unknown;
+    createBuffer(channels: number, length: number, sampleRate: number): ReadAlongAudioBufferPort;
+    createBufferSource(): ReadAlongAudioSourceNodePort;
+    suspend(): Promise<void>;
+    resume(): Promise<void>;
+    close(): Promise<void>;
+}
+
+export interface ReadAlongStreamPlayerDependencies {
+    readonly createAudioContext: () => ReadAlongAudioContextPort;
+    readonly synthesizeStream: (
+        request: LocalTtsStreamRequest,
+        onChunk: (packet: LocalTtsStreamChunkPacket) => void,
+        signal: AbortSignal,
+    ) => Promise<{voice: string; backend?: InferenceBackend; chunks: number}>;
+    readonly emitEvent: (event: ReadAlongPortEvent) => void;
+    readonly progressIntervalMs?: number;
+}
+
+interface ScheduledReadAlongChunk {
+    readonly utteranceId: string;
+    readonly text: string;
+    readonly tokens: readonly SpeechTextToken[];
+    readonly cue: SpeechCue;
+    readonly phonemes?: string;
+    readonly source: ReadAlongAudioSourceNodePort;
+    readonly startAt: number;
+    readonly duration: number;
+    readonly bytes: number;
+}
+
+interface CompletedReadAlongChunk {
+    readonly utteranceId: string;
+    readonly bytes: number;
+}
+
+/**
+ * Offscreen 连续听读流式播放器：在同线程上下文内消费 Worker 零拷贝移交的 Float32Array PCM，
+ * 以 Gapless AudioContext 队列实现无缝跨句衔接，严格执行 Ahead=2 / Behind=1 与 8 MiB 缓冲预算。
+ */
+export class ReadAlongStreamPlayer {
+    private context: ReadAlongAudioContextPort | null = null;
+    private sessionId: string | null = null;
+    private generation = 0;
+    private rate = 1;
+    private paused = false;
+    private disposed = false;
+    private activeAbort: AbortController | null = null;
+    private scheduledEndTime = 0;
+    private scheduled: ScheduledReadAlongChunk[] = [];
+    private behind: CompletedReadAlongChunk[] = [];
+    private pendingUtterances = 0;
+    private bufferedBytes = 0;
+    private progressTimer: ReturnType<typeof setInterval> | undefined;
+
+    constructor(private readonly dependencies: ReadAlongStreamPlayerDependencies) {}
+
+    getBufferedBytes(): number {
+        return this.bufferedBytes;
+    }
+
+    private ensureContext(): ReadAlongAudioContextPort {
+        if (!this.context || this.context.state === 'closed') {
+            this.context = this.dependencies.createAudioContext();
+        }
+        return this.context;
+    }
+
+    private stopProgressTimer(): void {
+        if (this.progressTimer !== undefined) {
+            clearInterval(this.progressTimer);
+            this.progressTimer = undefined;
+        }
+    }
+
+    private startProgressTimer(): void {
+        this.stopProgressTimer();
+        const interval = this.dependencies.progressIntervalMs ?? 80;
+        const tick = () => this.publishProgress();
+        this.progressTimer = setInterval(tick, interval);
+        tick();
+    }
+
+    private publishProgress(): void {
+        const ctx = this.context!;
+        const now = ctx.currentTime;
+        const active = this.scheduled.find(item => now >= item.startAt && now <= item.startAt + item.duration / this.rate)
+            ?? this.scheduled[0]!;
+        const elapsed = Math.max(0, Math.min(active.duration, (now - active.startAt) * this.rate));
+        const cueTime = active.cue.startTime + elapsed;
+        const totalDuration = Math.max(active.duration, active.cue.endTime);
+        const progress = weightedAudioSpeechProgress(
+            active.text,
+            cueTime,
+            totalDuration,
+            [active.cue],
+            active.tokens,
+            active.phonemes,
+        );
+        if (!progress) return;
+        this.dependencies.emitEvent({
+            type: 'READ_ALONG_PROGRESS',
+            sessionId: this.sessionId!,
+            generation: this.generation,
+            utteranceId: active.utteranceId,
+            progress,
+            currentTime: elapsed,
+            duration: active.duration,
+        });
+    }
+
+    private clearScheduledAudio(): void {
+        this.stopProgressTimer();
+        for (const item of this.scheduled) {
+            item.source.onended = null;
+            try { item.source.stop(); } catch { /* 已停止节点无需重复抛错 */ }
+            try { item.source.disconnect(); } catch { /* 断开失败不影响清理 */ }
+            item.source.buffer = null;
+        }
+        this.scheduled = [];
+        this.behind = [];
+        this.bufferedBytes = 0;
+        this.scheduledEndTime = 0;
+        this.pendingUtterances = 0;
+    }
+
+    private resetSession(nextSessionId: string | null, nextGeneration: number): void {
+        this.activeAbort?.abort();
+        this.activeAbort = null;
+        this.clearScheduledAudio();
+        this.sessionId = nextSessionId;
+        this.generation = nextGeneration;
+        this.paused = false;
+    }
+
+    private pruneBehind(): void {
+        while (this.behind.length > READ_ALONG_PREBUFFER_BEHIND) {
+            const evicted = this.behind.shift()!;
+            this.bufferedBytes = Math.max(0, this.bufferedBytes - evicted.bytes);
+        }
+    }
+
+    private schedulePcmChunk(
+        sessionId: string,
+        generation: number,
+        text: string,
+        tokens: readonly SpeechTextToken[],
+        packet: LocalTtsStreamChunkPacket,
+    ): boolean {
+        if (this.disposed || this.sessionId !== sessionId || this.generation !== generation) return false;
+        const chunkBytes = packet.pcm.byteLength;
+        while (this.bufferedBytes + chunkBytes > READ_ALONG_MAX_BUFFER_BYTES && this.behind.length > 0) {
+            const evicted = this.behind.shift()!;
+            this.bufferedBytes = Math.max(0, this.bufferedBytes - evicted.bytes);
+        }
+        if (this.bufferedBytes + chunkBytes > READ_ALONG_MAX_BUFFER_BYTES) return false;
+        const ctx = this.ensureContext();
+        if (ctx.state === 'suspended' && !this.paused) {
+            void ctx.resume().catch(() => undefined);
+        }
+        const audioBuffer = ctx.createBuffer(1, packet.pcm.length, packet.samplingRate);
+        audioBuffer.copyToChannel(packet.pcm, 0);
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.playbackRate.value = this.rate;
+        source.connect(ctx.destination);
+
+        const startAt = Math.max(ctx.currentTime + READ_ALONG_GAPLESS_LEAD_SECONDS, this.scheduledEndTime);
+        const wallDuration = audioBuffer.duration / this.rate;
+        this.scheduledEndTime = startAt + wallDuration;
+        this.bufferedBytes += chunkBytes;
+
+        const entry: ScheduledReadAlongChunk = {
+            utteranceId: packet.utteranceId,
+            text,
+            tokens,
+            cue: packet.cue,
+            phonemes: packet.phonemes,
+            source,
+            startAt,
+            duration: audioBuffer.duration,
+            bytes: chunkBytes,
+        };
+        const wasIdle = this.scheduled.length === 0;
+        this.scheduled.push(entry);
+
+        source.onended = () => {
+            source.onended = null;
+            if (this.disposed || this.sessionId !== sessionId || this.generation !== generation) return;
+            this.scheduled = this.scheduled.filter(item => item !== entry);
+            try { source.disconnect(); } catch { /* 忽略重复断开 */ }
+            source.buffer = null;
+            this.behind.push({utteranceId: entry.utteranceId, bytes: entry.bytes});
+            this.pruneBehind();
+            if (this.scheduled.length === 0 && this.pendingUtterances === 0) {
+                this.stopProgressTimer();
+                this.dependencies.emitEvent({
+                    type: 'READ_ALONG_STATE',
+                    sessionId,
+                    generation,
+                    phase: 'ended',
+                    activeUtteranceId: entry.utteranceId,
+                });
+            }
+        };
+
+        source.start(startAt);
+        if (wasIdle && !this.paused) {
+            this.dependencies.emitEvent({
+                type: 'READ_ALONG_STATE',
+                sessionId,
+                generation,
+                phase: 'playing',
+                activeUtteranceId: packet.utteranceId,
+                ...(packet.backend ? {backend: packet.backend} : {}),
+            });
+            this.startProgressTimer();
+        }
+        return true;
+    }
+
+    async enqueue(command: ReadAlongEnqueueCommand): Promise<{accepted: boolean; bufferedBytes: number}> {
+        if (this.disposed) return {accepted: false, bufferedBytes: 0};
+        if (this.sessionId === command.sessionId && command.generation < this.generation) {
+            return {accepted: false, bufferedBytes: this.bufferedBytes};
+        }
+        if (this.sessionId !== command.sessionId || command.generation > this.generation) {
+            this.resetSession(command.sessionId, command.generation);
+            this.activeAbort = new AbortController();
+        }
+        if (this.pendingUtterances >= READ_ALONG_PREBUFFER_AHEAD || this.bufferedBytes >= READ_ALONG_MAX_BUFFER_BYTES) {
+            return {accepted: false, bufferedBytes: this.bufferedBytes};
+        }
+        if (command.speed !== undefined) this.rate = command.speed;
+        const abort = this.activeAbort!;
+        const {sessionId, generation, utteranceId, text, language, voice} = command;
+        const tokens = speechTextTokens(text);
+        this.pendingUtterances += 1;
+        if (this.scheduled.length === 0) {
+            this.dependencies.emitEvent({
+                type: 'READ_ALONG_STATE',
+                sessionId,
+                generation,
+                phase: 'buffering',
+                activeUtteranceId: utteranceId,
+            });
+        }
+        try {
+            const result = await this.dependencies.synthesizeStream(
+                {
+                    text,
+                    language,
+                    preferredVoice: voice,
+                    speed: this.rate,
+                    generation,
+                    utteranceId,
+                },
+                (packet) => {
+                    this.schedulePcmChunk(sessionId, generation, text, tokens, packet);
+                },
+                abort.signal,
+            );
+            if (this.disposed || this.sessionId !== sessionId || this.generation !== generation) {
+                return {accepted: false, bufferedBytes: this.bufferedBytes};
+            }
+            return {accepted: result.chunks > 0, bufferedBytes: this.bufferedBytes};
+        } catch (error) {
+            if (!abort.signal.aborted && !this.disposed && this.sessionId === sessionId && this.generation === generation) {
+                this.dependencies.emitEvent({
+                    type: 'READ_ALONG_STATE',
+                    sessionId,
+                    generation,
+                    phase: 'error',
+                    activeUtteranceId: utteranceId,
+                    errorCode: localTtsErrorCode(error),
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+            return {accepted: false, bufferedBytes: this.bufferedBytes};
+        } finally {
+            if (this.sessionId === sessionId && this.generation === generation) {
+                this.pendingUtterances = Math.max(0, this.pendingUtterances - 1);
+                if (this.scheduled.length === 0 && this.pendingUtterances === 0 && !abort.signal.aborted && !this.disposed) {
+                    this.stopProgressTimer();
+                }
+            }
+        }
+    }
+
+    async control(command: ReadAlongControlCommand): Promise<boolean> {
+        if (this.disposed || this.sessionId !== command.sessionId) return false;
+        if (command.generation !== undefined && command.generation < this.generation) return false;
+        const sessionId = this.sessionId;
+        const generation = this.generation;
+        if (command.action === 'stop') {
+            this.resetSession(null, generation + 1);
+            this.dependencies.emitEvent({
+                type: 'READ_ALONG_STATE',
+                sessionId,
+                generation,
+                phase: 'idle',
+            });
+            return true;
+        }
+        if (command.action === 'pause') {
+            if (this.paused) return false;
+            this.paused = true;
+            this.stopProgressTimer();
+            if (this.context && this.context.state === 'running') {
+                await this.context.suspend();
+            }
+            this.dependencies.emitEvent({
+                type: 'READ_ALONG_STATE',
+                sessionId,
+                generation,
+                phase: 'paused',
+                activeUtteranceId: this.scheduled[0]?.utteranceId,
+            });
+            return true;
+        }
+        if (command.action === 'resume') {
+            if (!this.paused) return false;
+            this.paused = false;
+            if (this.context && this.context.state === 'suspended') {
+                await this.context.resume();
+            }
+            if (this.scheduled.length > 0) this.startProgressTimer();
+            this.dependencies.emitEvent({
+                type: 'READ_ALONG_STATE',
+                sessionId,
+                generation,
+                phase: 'playing',
+                activeUtteranceId: this.scheduled[0]?.utteranceId,
+            });
+            return true;
+        }
+        if (command.rate === undefined) return false;
+        this.rate = command.rate;
+        for (const item of this.scheduled) {
+            item.source.playbackRate.value = this.rate;
+        }
+        return true;
+    }
+
+    dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.resetSession(null, this.generation + 1);
+        const ctx = this.context;
+        this.context = null;
+        if (ctx && ctx.state !== 'closed') {
+            void ctx.close().catch(() => undefined);
+        }
+    }
+}
+
+export function createReadAlongStreamPlayer(dependencies: ReadAlongStreamPlayerDependencies): ReadAlongStreamPlayer {
+    return new ReadAlongStreamPlayer(dependencies);
 }

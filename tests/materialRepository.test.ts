@@ -432,14 +432,15 @@ describe('local material lifecycle', () => {
     it('round trips private material backups including topics, edited notes, archives and source history', async () => {
         const original = await repository.capture({source,reference:{kind:'note',id:'n',note:'private personal note'},locator:{kind:'text',quote:'private paragraph'}},100);
         await repository.update(original.id,{topics:['AI'],source:{...source,url:'https://moved.test/article'}},200);
-        await repository.archive(original.id);
-        const backup = await repository.exportData();
+        const archived = await repository.archive(original.id);
+        const archivedAt = archived.updatedAt;
+        const backup = await repository.exportData(archivedAt + 10);
         expect(backup.materials[0]).toMatchObject({topics:['AI'],references:[{note:'private personal note'}],source:{url:'https://moved.test/article'}});
-        await repository.clear();
-        expect(await repository.importData(backup)).toEqual({inserted:1,updated:0,skipped:0});
+        await repository.clear(archivedAt + 20);
+        expect(await repository.importData(backup, archivedAt + 30)).toEqual({inserted:1,updated:0,skipped:0});
         expect((await repository.list({archived:true}))[0]).toMatchObject({id:original.id,topics:['AI'],locator:{quote:'private paragraph'}});
-        expect((await repository.capture({source})).id).toBe(original.id);
-        expect(await repository.importData(backup)).toEqual({inserted:0,updated:0,skipped:1});
+        expect((await repository.capture({source}, archivedAt + 40)).id).toBe(original.id);
+        expect(await repository.importData(backup, archivedAt + 50)).toEqual({inserted:0,updated:0,skipped:1});
     });
     it('round trips long multilingual URLs and historical aliases through an actual backup',async()=>{
         const originalUrl = 'https://example.test/' + '中'.repeat(1000);

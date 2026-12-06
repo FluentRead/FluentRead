@@ -708,6 +708,26 @@ describe('图片 OCR 有界尺寸和可信文本', () => {
         }]);
     });
 
+    it('矮全角中文标点后紧接汉字时按高字框合行，后接非汉字时不误触发汉字间距', () => {
+        const lines = normalizeOcrLines([{paragraphs: [{lines: [{
+            text: '一，天',
+            bbox: {x0: 0, y0: 0, x1: 45, y1: 20},
+            words: [
+                {text: '一', bbox: {x0: 0, y0: 10, x1: 12, y1: 14}},
+                {text: '，', bbox: {x0: 14, y0: 10, x1: 20, y1: 14}},
+                {text: '天', bbox: {x0: 29, y0: 0, x1: 45, y1: 20}},
+            ],
+        }, {
+            text: '，A',
+            bbox: {x0: 0, y0: 40, x1: 45, y1: 60},
+            words: [
+                {text: '，', bbox: {x0: 0, y0: 50, x1: 6, y1: 54}},
+                {text: 'A', bbox: {x0: 15, y0: 40, x1: 31, y1: 60}},
+            ],
+        }]}]}]);
+        expect(lines.map(line => line.text)).toEqual(['一，天', '，', 'A']);
+    });
+
     it('空白译文不会擦除原字，正常译文去掉首尾空白', () => {
         const bbox = {x0: 0, y0: 0, x1: 50, y1: 10};
         const lines = [{text: 'one', bbox}, {text: 'two', bbox}, {text: 'three', bbox}];

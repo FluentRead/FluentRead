@@ -292,6 +292,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .fr-whole-page-bar {
+  --fr-wpb-ink: #1f1f24;
+  --fr-wpb-brand: #ef4776;
+  --fr-wpb-brand-strong: #d4235a;
+  --fr-wpb-on-brand: #ffffff;
+  --fr-wpb-idle: #8c8c96;
+  --fr-wpb-warn-bg: #d97706;
+  --fr-wpb-warn-ink: #b45309;
   position: fixed;
   top: 12px;
   left: 50%;
@@ -310,7 +317,7 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(14px) saturate(1.25);
   -webkit-backdrop-filter: blur(14px) saturate(1.25);
   box-shadow: 0 8px 28px rgba(24, 24, 30, 0.12), 0 1px 3px rgba(24, 24, 30, 0.06);
-  color: #1f1f24;
+  color: var(--fr-wpb-ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-size: 13px;
   line-height: 1.3;
@@ -319,10 +326,13 @@ onBeforeUnmount(() => {
 }
 
 .fr-whole-page-bar.fr-dark {
+  --fr-wpb-ink: #f2f2f5;
+  --fr-wpb-brand-strong: #ff7ba0;
+  --fr-wpb-warn-ink: #fbbf24;
   border-color: rgba(255, 255, 255, 0.14);
   background: rgba(28, 28, 33, 0.94);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.24);
-  color: #f2f2f5;
+  color: var(--fr-wpb-ink);
 }
 
 .fr-wpb-brand {
@@ -352,8 +362,8 @@ onBeforeUnmount(() => {
 }
 
 .fr-wpb-dot-ok {
-  background: #ef4776;
-  color: #ffffff;
+  background: var(--fr-wpb-brand);
+  color: var(--fr-wpb-on-brand);
 }
 
 .fr-wpb-dot-ok svg {
@@ -365,12 +375,12 @@ onBeforeUnmount(() => {
   width: 9px;
   height: 9px;
   margin: 0 3px;
-  background: #8c8c96;
+  background: var(--fr-wpb-idle);
 }
 
 .fr-wpb-dot-warn {
-  background: #d97706;
-  color: #ffffff;
+  background: var(--fr-wpb-warn-bg);
+  color: var(--fr-wpb-on-brand);
 }
 
 .fr-wpb-spinner {
@@ -384,7 +394,7 @@ onBeforeUnmount(() => {
   width: 4px;
   height: 4px;
   border-radius: 999px;
-  background: #ef4776;
+  background: var(--fr-wpb-brand);
   animation: fr-wpb-pulse 1s ease-in-out infinite;
 }
 
@@ -459,8 +469,8 @@ onBeforeUnmount(() => {
 }
 
 .fr-wpb-seg-btn.is-active {
-  background: #ef4776;
-  color: #ffffff;
+  background: var(--fr-wpb-brand);
+  color: var(--fr-wpb-on-brand);
   box-shadow: 0 2px 8px rgba(239, 71, 118, 0.28);
 }
 
@@ -493,7 +503,7 @@ onBeforeUnmount(() => {
 .fr-dark .fr-wpb-select {
   border-color: rgba(255, 255, 255, 0.16);
   background: rgba(42, 42, 49, 0.95);
-  color: #f2f2f5;
+  color: var(--fr-wpb-ink);
 }
 
 .fr-wpb-action {
@@ -535,21 +545,21 @@ onBeforeUnmount(() => {
 .fr-wpb-site-btn.is-active {
   border-color: rgba(239, 71, 118, 0.45);
   background: rgba(239, 71, 118, 0.12);
-  color: #d4235a;
+  color: var(--fr-wpb-brand-strong);
 }
 
 .fr-dark .fr-wpb-site-btn.is-active {
-  color: #ff7ba0;
+  color: var(--fr-wpb-brand-strong);
   background: rgba(239, 71, 118, 0.2);
 }
 
 .fr-wpb-retry {
   border-color: rgba(217, 119, 6, 0.45);
-  color: #b45309;
+  color: var(--fr-wpb-warn-ink);
 }
 
 .fr-dark .fr-wpb-retry {
-  color: #fbbf24;
+  color: var(--fr-wpb-warn-ink);
 }
 
 .fr-wpb-close {
@@ -587,7 +597,7 @@ onBeforeUnmount(() => {
 .fr-wpb-select:focus-visible,
 .fr-wpb-action:focus-visible,
 .fr-wpb-close:focus-visible {
-  outline: 2px solid #ef4776;
+  outline: 2px solid var(--fr-wpb-brand);
   outline-offset: 2px;
 }
 

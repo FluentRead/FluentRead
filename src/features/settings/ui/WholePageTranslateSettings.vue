@@ -195,7 +195,7 @@ function handleCustomHotkeyCancel(): void {
 .whole-page-hotkey-text {
   font-size: 12px;
   font-weight: 500;
-  color: var(--fr-text-secondary, #606266);
+  color: var(--fr-color-muted);
 }
 
 .whole-page-hotkey-placeholder {

@@ -1094,6 +1094,7 @@
       "tests/dictionaryScriptInitialization.test.ts",
       "tests/scenarioPresets.test.ts",
       "tests/commandPalette.test.ts",
+      "tests/wholePageTranslate.test.ts",
       "tests/firefoxAndroidReadiness.test.ts",
       "tests/safariReadiness.test.ts"
     ],

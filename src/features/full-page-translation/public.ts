@@ -15,6 +15,7 @@ export {
     readFullPageUnchangedCompletion,
     resetFullPageTranslationRouteState,
     restoreOriginalContent,
+    switchActiveFullPageDisplayMode,
     type PageTranslationInvocation,
 } from './content/runtime';
 export {beginBilingualArtifactHostWriteGesture as noteBilingualHostGesture} from './content/state';

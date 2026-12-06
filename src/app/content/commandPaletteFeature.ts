@@ -10,6 +10,7 @@ import type {Config} from '@/src/core/config/model';
 import {parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {areaTranslationHotkeyDisplayName} from '@/src/core/config/areaTranslation';
 import {sectionTranslationHotkeyDisplayName} from '@/src/core/config/sectionTranslation';
+import {wholePageTranslateHotkeyDisplayName} from '@/src/core/config/wholePageTranslate';
 import {
     resolveReservedVideoSubtitleModeHotkey,
     videoSubtitleModeHotkeyDisplayName,
@@ -25,12 +26,14 @@ import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
     autoTranslateEnglishPage,
     getActiveVideoSubtitleModeController,
+    getWholePageTranslateBarState,
     isCommandPaletteMounted,
     isFullPageTranslationActive,
     mountCommandPalette,
     restoreOriginalContent,
     startAreaTranslationFromContextMenu,
     startSectionTranslationPicker,
+    triggerWholePageReplaceTranslation,
     unmountCommandPalette,
     videoSubtitleModeLabelKey,
 } from './features';
@@ -69,6 +72,14 @@ export function createCommandPaletteContentFeature(
                 if (isFullPageTranslationActive()) restoreOriginalContent();
                 else autoTranslateEnglishPage();
             },
+            isWholePageReplaceActive: () => {
+                const bar = getWholePageTranslateBarState();
+                return bar.modeActive && bar.fullPageActive;
+            },
+            toggleWholePageReplace: () => {
+                triggerWholePageReplaceTranslation();
+            },
+            canWholePageReplace: () => config.on !== false,
             switchDisplayMode: async () => {
                 await requestConfigPatch({display: config.display === 1 ? 0 : 1}, sendConfigMessage);
             },
@@ -117,6 +128,9 @@ export function createCommandPaletteContentFeature(
             },
             shortcuts: () => ({
                 fullPage: formatConfiguredShortcut(config.floatingBallHotkey, config.customFloatingBallHotkey),
+                wholePageReplace: config.wholePageTranslateEnabled
+                    ? wholePageTranslateHotkeyDisplayName(config.wholePageTranslateHotkey, config.customWholePageTranslateHotkey)
+                    : undefined,
                 section: !isThunderbird && config.sectionTranslationHotkeyEnabled
                     ? sectionTranslationHotkeyDisplayName(config.sectionTranslationHotkey, config.customSectionTranslationHotkey)
                     : undefined,

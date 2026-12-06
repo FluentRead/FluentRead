@@ -251,6 +251,7 @@ import {useSettingsActionContext} from '../model/useSettingsActionContext'
 import {useQuickProfileDraft} from '../model/useQuickProfileDraft'
 import {resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation'
 import {resolveCommandPaletteHotkey} from '@/src/core/config/commandPalette'
+import {resolveWholePageTranslateHotkey} from '@/src/core/config/wholePageTranslate'
 import {resolveSectionTranslationHotkey} from '@/src/core/config/sectionTranslation'
 import {resolveReservedVideoSubtitleModeHotkey} from '@/src/core/config/videoSubtitleShortcut'
 import {resolveWritingHotkey} from '@/src/core/config/writing'
@@ -418,6 +419,7 @@ function legacyHotkeyEntries(): Array<{hotkey: string; label: string}> {
   const videoSubtitle = resolveReservedVideoSubtitleModeHotkey(props.config)
   if (videoSubtitle) entries.push({hotkey: videoSubtitle, label: t('video.modeShortcut.title')})
   if (props.config.commandPaletteEnabled) entries.push({hotkey: resolveCommandPaletteHotkey(props.config.commandPaletteHotkey, props.config.customCommandPaletteHotkey), label: translateLegacy('全局命令面板')})
+  if (props.config.wholePageTranslateEnabled) entries.push({hotkey: resolveWholePageTranslateHotkey(props.config.wholePageTranslateHotkey, props.config.customWholePageTranslateHotkey), label: t('wholePageTranslate.conflicts.owner')})
   const input = inputBoxTranslationTriggerHotkey(props.config.inputBoxTranslationTrigger, props.config.customInputBoxTranslationHotkey)
   if (input) entries.push({hotkey: input, label: translateLegacy('输入框翻译')})
   const writing = resolveWritingHotkey(props.config.writing)

@@ -21,6 +21,7 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('dictionary.')
         && !key.startsWith('scenarioPresets.')
         && !key.startsWith('commandPalette.')
+        && (!key.startsWith('wholePageTranslate.') || key === 'wholePageTranslate.conflicts.owner')
         && (!key.startsWith('learning.collection.speech') || key === 'learning.collection.speechFailed')
         && !key.startsWith('contextMenu.notice.') && !key.startsWith('video.learning.') && !key.startsWith('video.learningAppearance.')
         && !key.startsWith('video.readingAnnotation.')

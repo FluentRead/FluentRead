@@ -601,4 +601,14 @@ describe('已提交网页译文显示切换', () => {
         expect(restoreTranslation(owner)).toBe(true);
         expect(owner.innerHTML).toBe(html);
     });
+
+    it('顶部翻译条主动覆盖时可原位切换显式模式工件', () => {
+        const {owner, state} = committed('single');
+        state.bilingualReplay!.displayModeOverridden = true;
+        expect(syncTranslationDisplayMode(owner, state, 1)).toBe(false);
+        expect(syncTranslationDisplayMode(owner, state, 1, false, undefined, true)).toBe(true);
+        expect(state.mode).toBe('bilingual');
+        syncPageTranslationDisplayMode(0, undefined, false, true);
+        expect(state.mode).toBe('single');
+    });
 });

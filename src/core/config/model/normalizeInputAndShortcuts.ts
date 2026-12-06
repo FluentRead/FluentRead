@@ -57,6 +57,14 @@ import {
     normalizeCustomCommandPaletteHotkey,
     resolveCommandPaletteHotkey,
 } from '../commandPalette';
+import {
+    DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY,
+    normalizeCustomWholePageTranslateHotkey,
+    normalizeWholePageTranslateBarVisibility,
+    normalizeWholePageTranslateEnabled,
+    normalizeWholePageTranslateHotkey,
+    resolveWholePageTranslateHotkey,
+} from '../wholePageTranslate';
 import {resolveReservedVideoSubtitleModeHotkey} from '../videoSubtitleShortcut';
 import {resolveWritingHotkey} from '../writing';
 import {normalizeContextMenuEntryPreferences} from '@/src/core/context-menu/domain';
@@ -240,6 +248,13 @@ function normalizeToolsAndQuickProfiles(normalized: Config, source: Partial<Conf
     if (normalized.commandPaletteHotkey === 'custom' && !normalized.customCommandPaletteHotkey) {
         normalized.commandPaletteHotkey = DEFAULT_COMMAND_PALETTE_HOTKEY;
     }
+    normalized.wholePageTranslateEnabled = normalizeWholePageTranslateEnabled(source.wholePageTranslateEnabled);
+    normalized.customWholePageTranslateHotkey = normalizeCustomWholePageTranslateHotkey(source.customWholePageTranslateHotkey);
+    normalized.wholePageTranslateHotkey = normalizeWholePageTranslateHotkey(source.wholePageTranslateHotkey);
+    if (normalized.wholePageTranslateHotkey === 'custom' && !normalized.customWholePageTranslateHotkey) {
+        normalized.wholePageTranslateHotkey = DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY;
+    }
+    normalized.wholePageTranslateBarVisibility = normalizeWholePageTranslateBarVisibility(source.wholePageTranslateBarVisibility);
     if (typeof normalized.contextMenuEnabled !== 'boolean') {
         normalized.contextMenuEnabled = true;
     }
@@ -276,6 +291,9 @@ function normalizeToolsAndQuickProfiles(normalized: Config, source: Partial<Conf
                     : []),
                 ...(normalized.commandPaletteEnabled
                     ? [resolveCommandPaletteHotkey(normalized.commandPaletteHotkey, normalized.customCommandPaletteHotkey)]
+                    : []),
+                ...(normalized.wholePageTranslateEnabled
+                    ? [resolveWholePageTranslateHotkey(normalized.wholePageTranslateHotkey, normalized.customWholePageTranslateHotkey)]
                     : []),
                 inputBoxTranslationTriggerHotkey(
                     normalized.inputBoxTranslationTrigger,

@@ -46,7 +46,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
-import {freePublicProvidersMessages} from './freePublicProviders';
+import {freePublicProvidersMessages} from './freePublicProviders'; import {wholePageTranslateMessages} from './wholePageTranslate';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
@@ -65,7 +65,7 @@ export const koKRMessages = {
     ...documentLandingMessages['ko-KR'],
     ...pdfFigureTranslationMessages['ko-KR'],
     ...popupSponsorMessages['ko-KR'],
-    ...freePublicProvidersMessages['ko-KR'],
+    ...freePublicProvidersMessages['ko-KR'], ...wholePageTranslateMessages['ko-KR'],
     ...safariPermissionsMessages['ko-KR'],
     ...cloudSyncHubMessages['ko-KR'],
     ...interfaceSkinRandomMessages['ko-KR'],

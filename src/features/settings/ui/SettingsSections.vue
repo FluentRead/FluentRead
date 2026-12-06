@@ -300,6 +300,7 @@
               @update:profiles="config.quickTranslationProfiles = $event" />
           </details>
         </SettingsGroup>
+        <WholePageTranslateSettings v-if="WholePageTranslateSettings" :config="config" :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'page')" />
       </SettingsPanel>
 
       <SettingsPanel name="hover" id="hover-translation-settings" :active="props.activePanel">
@@ -610,6 +611,7 @@ import {getCompositeTranslationProvider, isCompositeTranslationProviderId, withC
 import {resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
 import {resolveReservedClickSelectionHotkey} from '@/src/core/config/clickSelection';
 import {resolveCommandPaletteHotkey} from '@/src/core/config/commandPalette';
+import {resolveWholePageTranslateHotkey} from '@/src/core/config/wholePageTranslate';
 import {resolveParagraphCopyHotkey} from '@/src/core/config/paragraphCopy';
 import {findEnabledQuickTranslationHotkeyConflict, inputBoxTranslationTriggerHotkey, quickTranslationActionKey} from '@/src/core/config/quickTranslation';
 import {resolveSectionTranslationHotkey} from '@/src/core/config/sectionTranslation';
@@ -708,6 +710,7 @@ const VideoLocalModelSettings = import.meta.env.BROWSER === 'userscript' ? null 
 const LocalMediaTranscriptionPanel = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/video-subtitle/local-media/public').then(module => module.LocalMediaTranscriptionPanel));
 const ScenarioPresetsSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./ScenarioPresetsSettings.vue'));
 const CommandPaletteSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./CommandPaletteSettings.vue'));
+const WholePageTranslateSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./WholePageTranslateSettings.vue'));
 const VideoSubtitleShortcutSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoSubtitleShortcutSettings.vue'));
 const LocalTtsSettings = defineAsyncComponent(() => import('./LocalTtsSettings.vue'));
 const VideoSubtitleAppearanceSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoSubtitleAppearanceSettings.vue'));
@@ -1200,6 +1203,7 @@ function findVideoSubtitleConflictFeature(c: Config): string {
     [c.paragraphCopyEnabled ? resolveParagraphCopyHotkey(c.paragraphCopyHotkey, c.customParagraphCopyHotkey) : '', t('paragraphCopy.settings.title')],
     [c.sectionTranslationHotkeyEnabled ? resolveSectionTranslationHotkey(c.sectionTranslationHotkey, c.customSectionTranslationHotkey) : '', t('sectionTranslation.settings.title')],
     [c.commandPaletteEnabled ? resolveCommandPaletteHotkey(c.commandPaletteHotkey, c.customCommandPaletteHotkey) : '', t('commandPalette.title')],
+    [c.wholePageTranslateEnabled ? resolveWholePageTranslateHotkey(c.wholePageTranslateHotkey, c.customWholePageTranslateHotkey) : '', t('wholePageTranslate.conflicts.owner')],
     [c.informationHighlight?.hotkeyEnabled === true ? c.informationHighlight.hotkey ?? '' : '', t('informationHighlight.title')],
     [inputBoxTranslationTriggerHotkey(c.inputBoxTranslationTrigger, c.customInputBoxTranslationHotkey), translateLegacy('输入框翻译')], [resolveWritingHotkey(c.writing), translateLegacy('写作助手')],
   ];

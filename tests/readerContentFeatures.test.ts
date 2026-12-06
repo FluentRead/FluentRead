@@ -11,12 +11,14 @@ const mocks = vi.hoisted(() => ({
     isImageTranslatorNeeded: vi.fn(),
     isMangaReaderPage: vi.fn(),
     isTranslationProgressPanelMounted: vi.fn(),
+    isWholePageTranslateBarMounted: vi.fn(),
     mountAreaTranslator: vi.fn(),
     mountFloatingBall: vi.fn(),
     mountImageTranslator: vi.fn(),
     mountMangaEntry: vi.fn(),
     mountSelectionTranslator: vi.fn(),
     mountTranslationProgressPanel: vi.fn(),
+    mountWholePageTranslateBar: vi.fn(),
     setMangaPeekOriginal: vi.fn(),
     startAreaTranslationFromContextMenu: vi.fn(),
     subscribeFullPageTranslationProgress: vi.fn(),
@@ -27,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     unmountMangaEntry: vi.fn(),
     unmountSelectionTranslator: vi.fn(),
     unmountTranslationProgressPanel: vi.fn(),
+    unmountWholePageTranslateBar: vi.fn(),
 }));
 vi.mock('@/src/app/content/features', () => mocks);
 afterEach(() => {vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetAllMocks();});
@@ -47,6 +50,7 @@ describe('reading UI registry bindings', () => {
             ['floating-ball', undefined], ['selection-translator', undefined],
             ['selection-area-translator', 'areaTranslation'], ['image-translator', 'imageTranslation'],
             ['manga-entry', 'imageTranslation'], ['translation-progress-panel', undefined],
+            ['whole-page-translate-bar', undefined],
         ]);
         const runtime = {ctx, signal: new AbortController().signal, isCurrent: () => true};
         features.forEach(feature => {feature.mount(runtime); feature.unmount?.();});
@@ -56,8 +60,9 @@ describe('reading UI registry bindings', () => {
         expect(mocks.mountImageTranslator).toHaveBeenCalledWith();
         expect(mocks.mountMangaEntry).toHaveBeenCalledWith(ctx, {startAreaTranslation: mocks.startAreaTranslationFromContextMenu, onPeekOriginal: mocks.setMangaPeekOriginal});
         expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledWith(ctx);
+        expect(mocks.mountWholePageTranslateBar).toHaveBeenCalledWith(ctx);
         for (const unmount of [mocks.unmountFloatingBall, mocks.unmountSelectionTranslator, mocks.unmountAreaTranslator,
-            mocks.unmountImageTranslator, mocks.unmountMangaEntry, mocks.unmountTranslationProgressPanel]) {
+            mocks.unmountImageTranslator, mocks.unmountMangaEntry, mocks.unmountTranslationProgressPanel, mocks.unmountWholePageTranslateBar]) {
             expect(unmount).toHaveBeenCalledOnce();
         }
         const getElementById = vi.fn(() => ({}));
@@ -65,7 +70,8 @@ describe('reading UI registry bindings', () => {
         mocks.isAreaTranslatorMounted.mockReturnValue(true);
         mocks.isImageTranslatorMounted.mockReturnValue(true);
         mocks.isTranslationProgressPanelMounted.mockReturnValue(true);
-        expect(features.map(feature => feature.isMounted?.())).toEqual([true, true, true, true, undefined, true]);
+        mocks.isWholePageTranslateBarMounted.mockReturnValue(true);
+        expect(features.map(feature => feature.isMounted?.())).toEqual([true, true, true, true, undefined, true, true]);
         expect(getElementById.mock.calls).toEqual([
             ['fluent-read-floating-ball-container'], ['fluent-read-selection-translator-container'],
         ]);
@@ -78,22 +84,23 @@ describe('reading UI registry bindings', () => {
         mocks.isFloatingBallAllowedOnPage.mockReturnValue(true);
         mocks.isMangaReaderPage.mockReturnValue(true);
         mocks.isImageTranslatorNeeded.mockReturnValue(true);
-        expect(enabled()).toEqual([true, true, true, true, true, true]);
+        expect(enabled()).toEqual([true, true, true, true, true, true, true]);
         config.on = false;
-        expect(enabled()).toEqual([false, false, false, true, false, false]);
+        expect(enabled()).toEqual([false, false, false, true, false, false, false]);
         Object.assign(config, {
             on: true, disableFloatingBall: true, disableSelectionTranslator: true,
             selectionAreaEnabled: false, imageTranslationMangaEnabled: false, translationProgressPanelEnabled: false,
+            wholePageTranslateBarVisibility: 'off',
         });
         mocks.isImageTranslatorNeeded.mockReturnValue(false);
-        expect(enabled()).toEqual([false, false, false, false, false, false]);
+        expect(enabled()).toEqual([false, false, false, false, false, false, false]);
         Object.assign(config, {
             disableFloatingBall: false, disableSelectionTranslator: false,
             selectionTranslatorMode: 'disabled', imageTranslationMangaEnabled: true,
         });
         mocks.isFloatingBallAllowedOnPage.mockReturnValue(false);
         mocks.isMangaReaderPage.mockReturnValue(false);
-        expect(enabled()).toEqual([false, false, false, false, false, false]);
+        expect(enabled()).toEqual([false, false, false, false, false, false, false]);
     });
 
     it('lazy-mounts selection-translator and translation-progress-panel in userscript until first demand', async () => {

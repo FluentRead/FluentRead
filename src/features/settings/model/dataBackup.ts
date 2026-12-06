@@ -5,6 +5,7 @@
  * 模块边界：该模块只处理可序列化数据形状，不读取 IndexedDB、不保存配置、不下载文件；各领域仓库继续拥有自己的校验与合并语义。
  */
 
+import {isPlainRecord} from '@/src/shared/function/guards';
 import {
     isConfigImportValid,
     type ConfigImportCredentialMode,
@@ -47,12 +48,6 @@ export interface LocalDataImportSummary {
     vocabularyEntries: number;
     vocabularyReviewLogs: number;
     modelUsageEvents: number;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
 }
 
 function isStringMapping(value: unknown): boolean {

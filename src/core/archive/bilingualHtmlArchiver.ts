@@ -6,6 +6,7 @@
  */
 
 import {hasDistinctTranslation} from '@/src/core/translation/result';
+import {escapeHtml} from '@/src/shared/text/htmlEscape';
 import {
     BILINGUAL_ARCHIVE_MANIFEST_ID,
     BILINGUAL_ARCHIVE_MANIFEST_MIME,
@@ -72,15 +73,6 @@ export interface ParsedBilingualArchive {
 }
 
 const ARCHIVE_CSP = "default-src 'none'; script-src 'none'; object-src 'none'; img-src data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none';";
-
-function escapeHtml(value: string): string {
-    return value
-        .replace(/&/gu, '&amp;')
-        .replace(/</gu, '&lt;')
-        .replace(/>/gu, '&gt;')
-        .replace(/"/gu, '&quot;')
-        .replace(/'/gu, '&#39;');
-}
 
 function escapeMultilineHtml(value: string): string {
     return escapeHtml(value).replace(/\r\n?|\n/gu, '<br>');

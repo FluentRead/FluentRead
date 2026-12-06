@@ -384,14 +384,7 @@ export function xmlDecode(value: string): string {
     });
 }
 
-export function xmlEscape(value: string): string {
-    return value
-        .replace(/&/gu, '&amp;')
-        .replace(/</gu, '&lt;')
-        .replace(/>/gu, '&gt;')
-        .replace(/"/gu, '&quot;')
-        .replace(/'/gu, '&apos;');
-}
+export {escapeXml as xmlEscape} from '@/src/shared/text/htmlEscape';
 
 export function parseXmlAttributes(source: string): Record<string, string> {
     const attributes: Record<string, string> = {};

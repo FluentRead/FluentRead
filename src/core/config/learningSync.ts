@@ -4,6 +4,8 @@
  * 主要内容：覆盖单词本、个人校订与阅读材料元数据三类可选同步范围，执行防原型污染与体积校验、按身份和时间戳无损合并复习进度与笔记，并计算每类新增和更新数量供确认预览。
  * 模块边界：只处理纯数据结构与确定性算法，不依赖 IndexedDB、浏览器存储、网络请求或上层业务特性模块。
  */
+import {isRecord as isPlainRecord} from '@/src/shared/function/guards';
+
 export const LEARNING_SYNC_FORMAT = 'fluentread-learning-sync' as const;
 export const LEARNING_SYNC_VERSION = 1 as const;
 export const LEARNING_SYNC_MAX_BYTES = 12 * 1024 * 1024;
@@ -199,10 +201,6 @@ export interface LearningSyncPreviewSummary {
     personalCorrections: LearningCategoryDiffSummary;
     readingMaterials: LearningCategoryDiffSummary;
     hasAnyChanges: boolean;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function assertSafeTree(value: unknown, depth = 0, budget = {nodes: 0}): void {

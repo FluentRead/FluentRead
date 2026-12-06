@@ -38,7 +38,6 @@ import {lookupWord} from '@/src/features/selection-translation/services/wordDict
 import {createInputBoxTranslationHandler} from '@/src/features/input-translation/background';
 import {
     dispatchContentNotification,
-    setPlatformMessageHandler,
     UNHANDLED_RUNTIME_MESSAGE,
     type UserscriptRuntimePort,
 } from './browser';

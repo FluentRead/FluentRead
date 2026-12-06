@@ -4,6 +4,7 @@
  * 主要内容：包含 inputBoxTranslation 消息常量、请求/响应与依赖接口、非空字符串、可选请求标识和有界超时解析，按发送者注册可取消请求，在配置水合和共享翻译 broker 调用期间响应取消，冻结本地服务配置与超时快照（准确支持含 AI 成员的组合服务提示词与 AI 超时预算），并原样保留用户换行且保证同语言早退检测与请求原文一致。
  * 模块边界：此文件不监听键盘、不修改输入框也不绑定具体 provider；content feature 负责触发和提交，翻译实现与请求注册表由 composition root 注入，统一路由负责错误响应。网页消息只能携带纯文本、目标语言、取消标识和不超出配置的请求预算，服务、模型、提示词与凭据均从后台配置读取。
  */
+import {createAbortError as createNamedAbortError} from '@/src/shared/function/abort';
 import {servicesType, resolveConfiguredModel} from '@/src/core/config/catalog';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
 import {Config} from '@/src/core/config/model';
@@ -95,11 +96,7 @@ function parseRequestTimeoutMs(value: unknown): number | undefined {
     return Math.floor(value);
 }
 
-function createAbortError(): Error {
-    const error = new Error('输入框翻译已取消');
-    error.name = 'AbortError';
-    return error;
-}
+const createAbortError = (): Error => createNamedAbortError('输入框翻译已取消');
 
 function throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) throw createAbortError();

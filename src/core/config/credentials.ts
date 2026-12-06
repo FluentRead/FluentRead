@@ -7,6 +7,7 @@
  * 模块边界：本文件属于 core 领域层，只定义规则、类型与纯转换；不直接读写浏览器存储、不发起网络请求、不挂载 Vue/WXT 入口，持久化、协议调用和界面编排分别由 services、providers 与 features 承担。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
 import type { Config } from './model';
 import {normalizePrivacyTerms} from '../privacy/policy';
 import {normalizeNativeAsrBaseUrl} from './nativeAsr';
@@ -58,10 +59,6 @@ export interface ConfigCredentials {
     tencentSecretId: string;
     tencentSecretKey: string;
     extra: Record<string, unknown>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function cloneValue(value: unknown, stripSensitive = false): unknown {

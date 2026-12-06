@@ -5,6 +5,7 @@
  * 模块边界：纯内存数据结构转换与 WebCrypto 摘要计算，不发起网络请求、不读写持久存储、不修改调用方传入的原始规则包对象。
  */
 
+import {isPlainRecord} from '@/src/shared/function/guards';
 import {isSha256Hex} from './manifest';
 import {parseSiteRulePack, SITE_RULE_LIMITS} from './schema';
 import type {SiteRecipe, SiteRule, SiteRulePack} from './types';
@@ -37,12 +38,6 @@ export type DeltaPatchApplyResult =
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/u;
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
-}
 
 function readAllowedRecord(value: unknown, allowedKeys: readonly string[]): Record<string, unknown> | null {
     if (!isPlainRecord(value) || Object.getOwnPropertySymbols(value).length > 0) return null;

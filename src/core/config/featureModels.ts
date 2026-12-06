@@ -12,6 +12,7 @@ import {
     MAX_CUSTOM_OPENAI_MODEL_LENGTH,
     type CustomOpenAIProvider,
 } from './customOpenAI';
+import {isRecord} from '@/src/shared/function/guards';
 import {isCompositeTranslationProviderId} from './compositeTranslation';
 
 export const FEATURE_MODEL_MAP_IDS = ['hover', 'selection', 'video', 'document', 'image', 'area'] as const;
@@ -53,10 +54,6 @@ const EXCLUDED_MODEL_TYPES = new Set([
 const EXCLUDED_MODEL_ID_PATTERN = /(?:^|[-_/:.])(?:text-)?embedding(?:s)?(?:$|[-_/:.\d])|(?:^|[-_/:.])(?:embed|imagen|veo|lyria|dall-e|sora|whisper|tts|transcribe|transcription|moderation|omni-moderation|rerank|aqa|babbage|davinci|flux|sdxl|stable-diffusion|cogview|wanx|kling|speech|realtime|native-audio|gpt-image)(?:$|[-_/:.\d])|(?:^|[-_/:.])audio(?:[-_/:.]preview)?$|(?:^|[-_/:.])image(?:[-_/:.](?:preview|generation))?$/i;
 
 const SECONDARY_MODEL_ID_PATTERN = /(?:^|[-_/:.])(?:robotics|computer-use|deep-research|codex|learnlm|live|search|edit|instruct-only)(?:$|[-_/:.\d])/i;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 export function normalizeModelIdentifierValue(value: unknown): string {
     if (typeof value !== 'string') return '';

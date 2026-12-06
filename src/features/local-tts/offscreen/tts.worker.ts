@@ -5,6 +5,7 @@
  * 模块边界：只运行本地模型，入站消息先经 feature 公共协议校验；不访问配置、网页、标签页或直接播放 Audio。
  */
 
+import {getErrorMessage as errorMessage} from '@/src/shared/function/guards';
 import type {SpeechCue} from '@/src/core/tts/speechProgress';
 import {isModelCacheSource} from '@/src/platform/http/modelDownloads';
 import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
@@ -33,10 +34,6 @@ let fetchPatched = false;
 let gpuUnavailable = false;
 let cpuLocked = false;
 let gpuProbePromise: Promise<boolean> | null = null;
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
 
 function isLocalCacheError(error: unknown): boolean {
     if (errorMessage(error).includes('本地 TTS 缓存')) return true;

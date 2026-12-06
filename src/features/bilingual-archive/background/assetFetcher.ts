@@ -12,6 +12,7 @@ import {
     type BilingualArchiveBudget,
 } from '@/src/core/archive/manifest';
 import {isPublicMirrorHostname} from '@/src/core/edge-ai/mirrorPolicy';
+import {bytesToBase64} from '@/src/shared/function/base64';
 import {
     cancelResponseReader,
     cancelUnreadResponseBody,
@@ -60,14 +61,6 @@ export function validateArchiveAssetUrl(rawUrl: string): ArchiveAssetUrlValidati
         return {ok: false, reason: 'ssrf-blocked'};
     }
     return {ok: true, url: parsed.toString()};
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    }
-    return btoa(binary);
 }
 
 async function readBoundedResponseBytes(response: Response, maxBytes: number): Promise<Uint8Array | null> {

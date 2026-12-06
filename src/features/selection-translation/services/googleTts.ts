@@ -11,7 +11,9 @@ import {
     createRuntimeAbortContext,
     runtimeFetch,
 } from '@/src/platform/http/runtime';
+import {createAbortError as createNamedAbortError, createTimeoutError} from '@/src/shared/function/abort';
 import {concatEdgeTtsAudio, splitTtsTextByChars} from './edgeTtsPolicy';
+import {isAcceptableAudioContentType, looksLikeHtmlOrJsonPayload} from './ttsResponseValidation';
 
 export interface GoogleTtsAudio {
     audio: ArrayBuffer;
@@ -46,33 +48,7 @@ const REGIONAL_GOOGLE_TTS_LOCALE: Readonly<Record<string, string>> = {
     'fr-ca': 'fr-CA',
 };
 
-function createAbortError(): Error {
-    const error = new Error('语音合成已取消');
-    error.name = 'AbortError';
-    return error;
-}
-
-function createTimeoutError(message: string): Error {
-    const error = new Error(message);
-    error.name = 'TimeoutError';
-    return error;
-}
-
-function isAcceptableAudioContentType(contentType: string): boolean {
-    const normalized = contentType.split(';')[0]!.trim().toLowerCase();
-    return !normalized
-        || normalized.startsWith('audio/')
-        || normalized === 'application/octet-stream';
-}
-
-function looksLikeHtmlOrJsonPayload(buffer: ArrayBuffer): boolean {
-    const head = new TextDecoder().decode(new Uint8Array(buffer.slice(0, 32))).trimStart().toLowerCase();
-    return head.startsWith('<!doctype')
-        || head.startsWith('<html')
-        || head.startsWith('<?xml')
-        || head.startsWith('{')
-        || head.startsWith('[');
-}
+const createAbortError = (): Error => createNamedAbortError('语音合成已取消');
 
 /** 将应用语言码规范化为 Google translate_tts 可接受的 tl 参数。 */
 export function normalizeGoogleTtsLanguage(language: string): string {

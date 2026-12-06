@@ -4,6 +4,7 @@
  * 主要内容：提供文本控制字符清理、安全时间戳/计数/UUID 工具、视频与网页上下文去重合并、掌握等级与复习间隔计算、词条深拷贝及 upsert 参数预处理。
  * 模块边界：纯数据校验与领域计算模块，不接触 Dexie 数据库事务、扩展消息或前端界面状态。
  */
+import {isPlainRecord} from '@/src/shared/function/guards';
 import {sanitizeVocabularyDocumentSource, sanitizeVocabularyVideoSource, sanitizeVocabularyVideoUrl} from './source';
 import {
   VOCABULARY_ENTRY_MAX_CONTEXTS,
@@ -67,11 +68,7 @@ export class VocabularyBookError extends Error {
   }
 }
 
-export function isPlainRecord(value: unknown): value is PlainRecord {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
+export {isPlainRecord};
 
 export function sanitizeText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';

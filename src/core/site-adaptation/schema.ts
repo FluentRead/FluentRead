@@ -5,6 +5,7 @@
  * 模块边界：只处理输入数据；DOM 选择器校验必须显式传入 document，不读取页面全局变量。
  */
 
+import {isPlainRecord as isRecord} from '@/src/shared/function/guards';
 import type {
     SiteAdaptationSettings,
     SiteContentRule,
@@ -24,12 +25,6 @@ const dangerousKeys = new Set(['__proto__', 'prototype', 'constructor']);
 const recipeKeys = ['mode', 'content', 'protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'];
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/u;
 const emptyPack = (): SiteRulePack => ({version: 1, rules: []});
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    if (!value || typeof value !== 'object') return false;
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
-}
 
 /** 一次解析只返回新建的已知字段对象，未知字段不进入运行时或导出。 */
 export function parseSiteRulePack(value: unknown): SiteRulePackParseResult {

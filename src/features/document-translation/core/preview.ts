@@ -5,6 +5,7 @@
  * 模块边界：本模块只生成展示字符串，不操作真实 DOM、不执行脚本也不修改文档模型；源文件解析由 document.ts 完成，原位增量同步由 ui/richPreviewSync.ts 负责，二进制分页预览由 pdfPreview.ts 负责。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
+import {escapeHtml} from '@/src/shared/text/htmlEscape';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 import {
     inspectMarkdownLine,
@@ -137,15 +138,6 @@ function buildAppearanceCss(options: DocumentPreviewOptions | undefined, isHtmlD
     if (isHtmlDocument && options.bilingualLayout === 'split') rules.push(HTML_SPLIT_BILINGUAL_CSS);
     if (isHtmlDocument && options.bilingualLayout === 'stacked') rules.push(HTML_STACKED_BILINGUAL_CSS);
     return rules.join('\n');
-}
-
-function escapeHtml(value: string): string {
-    return value
-        .replace(/&/gu, '&amp;')
-        .replace(/</gu, '&lt;')
-        .replace(/>/gu, '&gt;')
-        .replace(/"/gu, '&quot;')
-        .replace(/'/gu, '&#39;');
 }
 
 function stripActiveHtml(value: string): string {

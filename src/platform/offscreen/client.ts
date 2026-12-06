@@ -6,6 +6,9 @@
  * 模块边界：只封装文档生命周期与消息可靠性；默认连接 Chrome Offscreen，Firefox 注入文档容器与查询端口，不复制任务调度或业务逻辑。
  */
 
+import {createAbortError as createNamedAbortError, isAbortError} from '@/src/shared/function/abort';
+import {getErrorMessage as errorMessage} from '@/src/shared/function/guards';
+
 export interface OffscreenMessage {
     readonly type: string;
     readonly target?: string;
@@ -79,10 +82,6 @@ const DEFAULT_READY_RETRY_MAX_MS = 400;
 // 大模型下载可以显式申请十分钟加三十秒收尾；默认准备及其他请求的较短预算保持独立。
 const MAX_OFFSCREEN_TIMEOUT_MS = 630_000;
 
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-
 type RecoverableOffscreenError = Error & {unresponsiveExistingDocument?: true};
 
 function isUnresponsiveExistingDocumentError(error: unknown): boolean {
@@ -101,15 +100,7 @@ function normalizeTimeoutMs(value: number | undefined, fallback: number): number
     return Math.min(MAX_OFFSCREEN_TIMEOUT_MS, Math.max(1, Math.floor(value)));
 }
 
-function createAbortError(): Error {
-    const error = new Error('Offscreen 请求已取消');
-    error.name = 'AbortError';
-    return error;
-}
-
-function isAbortError(error: unknown): boolean {
-    return error instanceof Error && error.name === 'AbortError';
-}
+const createAbortError = (): Error => createNamedAbortError('Offscreen 请求已取消');
 
 function throwIfAborted(signal: AbortSignal): void {
     if (signal.aborted) throw createAbortError();

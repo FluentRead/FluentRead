@@ -4,6 +4,7 @@
  * 主要内容：捕获并冻结服务、模型、AI 提示词与自定义请求体摘要、显示模式、术语版本与排除语种快照；提供可取消的等待包装、有界请求缓存淘汰、重挂载宽限计时与失败请求归档清理。
  * 模块边界：仅管理配置快照与请求缓存状态，不执行底层翻译批处理调度、行内代码试探或 DOM 渲染操作。
  */
+import {isAbortError} from '@/src/shared/function/abort';
 import {discourseRequestIdentity} from '@/src/services/translation/context/discourse';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {getCompositeTranslationConfigFingerprint, hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
@@ -191,9 +192,7 @@ export function throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) throw createAbortError();
 }
 
-export function isAbortError(error: unknown): boolean {
-    return error instanceof Error && error.name === 'AbortError';
-}
+export {isAbortError};
 
 function getSlotCacheKeyPrefix(snapshot: FullPageTranslationConfigSnapshot): string {
     const cached = slotCacheKeyPrefixCache.get(snapshot);

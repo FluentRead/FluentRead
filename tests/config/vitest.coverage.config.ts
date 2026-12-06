@@ -1417,6 +1417,11 @@ export default defineConfig({
                 'src/features/document-translation/ui/readAlongHighlight.ts',
                 'src/features/information-highlight/domain/corpus.ts',
                 'src/features/information-highlight/services/legacyModelCleanup.ts',
+                'src/features/selection-translation/services/ttsResponseValidation.ts',
+                'src/shared/function/abort.ts',
+                'src/shared/function/base64.ts',
+                'src/shared/function/guards.ts',
+                'src/shared/text/htmlEscape.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

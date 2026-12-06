@@ -692,7 +692,8 @@
       "tests/bilingualArchive.test.ts",
       "tests/epubCfi.test.ts",
       "tests/readAlongStreaming.test.ts",
-      "tests/readAlongUi.test.ts"
+      "tests/readAlongUi.test.ts",
+      "tests/sharedCanonicalHelpers.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

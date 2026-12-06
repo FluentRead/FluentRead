@@ -12,6 +12,8 @@
  * 避免把 Blob 音频交给宿主网页的 CSP。
  */
 
+import {createTimeoutError} from '@/src/shared/function/abort';
+import {base64ToBytes, bytesToBase64} from '@/src/shared/function/base64';
 import {
     classifyTtsError,
     computeTtsBackoffMs,
@@ -94,27 +96,8 @@ function createAbortError(): Error {
     }
 }
 
-function createTimeoutError(message: string): Error {
-    const error = new Error(message);
-    error.name = 'TimeoutError';
-    return error;
-}
-
 function throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) throw createAbortError();
-}
-
-function base64ToBytes(base64: string): Uint8Array {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-    return bytes;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
 }
 
 function randomId(): string {

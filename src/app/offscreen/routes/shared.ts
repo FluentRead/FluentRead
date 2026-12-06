@@ -6,6 +6,7 @@
  * 模块边界：仅服务于 src/app/offscreen/messageRouter.ts 及同目录 routes/* 子路由器，不直接创建 Audio/Worker 或调用 browser.offscreen API。
  */
 
+import {getErrorMessage as errorMessage, isRecord} from '@/src/shared/function/guards';
 import type {OffscreenRequestMap, VideoTranscriptionResult, VideoPreparationResult, LocalTtsPreparation, LocalTtsStatus, LocalTranslationStatus} from '@/src/core/messaging/offscreen';
 import type {Validator} from '@/src/core/messaging/validation';
 import type {ImageViewport} from '@/src/shared/image/types';
@@ -111,9 +112,7 @@ export interface OffscreenMessageDependencies {
 const SUPPORTED_OCR_LANGUAGES = new Set(IMAGE_OCR_LANGUAGE_PACKS.map((pack) => pack.code));
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+export {errorMessage, isRecord};
 
 export function requiredString(value: unknown, field: string): string {
     if (typeof value !== 'string' || !value.trim()) throw new TypeError(`Offscreen ${field} 必须是非空字符串`);
@@ -191,10 +190,6 @@ export function validatedResult<T>(value: unknown, validator: Validator<T>, oper
 export function resultRecord(value: unknown, operation: string): Record<string, unknown> {
     if (!isRecord(value)) throw new Error(`${operation}结果无效`);
     return value;
-}
-
-export function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
 }
 
 export function respondWith<T>(

@@ -5,6 +5,7 @@
  * 模块边界：纯协议解析与加密验签逻辑，不直接发起网络请求、不读写持久存储、不操作 DOM，也不包含任何脚本执行能力。
  */
 
+import {isPlainRecord} from '@/src/shared/function/guards';
 import {normalizeCustomMirrorUrl} from '@/src/core/edge-ai/mirrorPolicy';
 import {parseSiteRulePack, SITE_RULE_LIMITS} from './schema';
 import type {SiteRulePack} from './types';
@@ -82,12 +83,6 @@ const VERSION_PATTERN = /^\d{1,5}(?:\.\d{1,5}){1,3}$/u;
 const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 const MAX_MANIFEST_DIFFS = 64;
 const MAX_REVOKED_REVISIONS = 128;
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
-}
 
 function readAllowedRecord(value: unknown, allowedKeys: readonly string[]): Record<string, unknown> | null {
     if (!isPlainRecord(value) || Object.getOwnPropertySymbols(value).length > 0) return null;

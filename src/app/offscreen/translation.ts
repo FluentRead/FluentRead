@@ -7,6 +7,8 @@
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {detectChineseScript, MIN_CHROME_LANGUAGE_CONFIDENCE} from '@/src/core/language/detect';
 import {hasBrowserTranslationApi} from '@/src/platform/browser/capabilities';
+import {createAbortError as createNamedAbortError, isAbortError} from '@/src/shared/function/abort';
+import {isRecord} from '@/src/shared/function/guards';
 import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 
 // 保留既有导出，同时让设置页与 offscreen 共用单一阈值。
@@ -87,9 +89,6 @@ const CHROME_MODEL_AVAILABILITIES = new Set<ChromeModelAvailability>([
     'downloading',
     'available',
 ]);
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * 解析跨进程翻译请求。协议错误在进入浏览器实验 API 前即失败，避免把
@@ -506,15 +505,7 @@ async function runCachedChromeOperation<T extends ChromeResource, R>(
     return awaitWithAbort(job, signal);
 }
 
-function createAbortError(): Error {
-    const error = new Error('Chrome 翻译请求已取消');
-    error.name = 'AbortError';
-    return error;
-}
-
-function isAbortError(error: unknown): error is Error {
-    return error instanceof Error && error.name === 'AbortError';
-}
+const createAbortError = (): Error => createNamedAbortError('Chrome 翻译请求已取消');
 
 const PRESERVED_CHROME_API_ERROR_NAMES = new Set([
     'ChromeModelUnavailableError',

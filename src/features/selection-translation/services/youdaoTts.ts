@@ -10,7 +10,9 @@ import {
     createRuntimeAbortContext,
     runtimeFetch,
 } from '@/src/platform/http/runtime';
+import {createAbortError as createNamedAbortError, createTimeoutError} from '@/src/shared/function/abort';
 import {concatEdgeTtsAudio, splitTtsTextByChars} from './edgeTtsPolicy';
+import {isAcceptableAudioContentType, looksLikeHtmlOrJsonPayload} from './ttsResponseValidation';
 
 export interface YoudaoTtsAudio {
     audio: ArrayBuffer;
@@ -40,17 +42,7 @@ export const youdaoTtsLimits = Object.freeze({
 
 const YOUDAO_TTS_BASE_URL = 'https://dict.youdao.com/dictvoice';
 
-function createAbortError(): Error {
-    const error = new Error('语音合成已取消');
-    error.name = 'AbortError';
-    return error;
-}
-
-function createTimeoutError(message: string): Error {
-    const error = new Error(message);
-    error.name = 'TimeoutError';
-    return error;
-}
+const createAbortError = (): Error => createNamedAbortError('语音合成已取消');
 
 function createUnsupportedError(message: string): Error {
     return Object.assign(new Error(message), {code: 'tts-language-unsupported'});
@@ -58,22 +50,6 @@ function createUnsupportedError(message: string): Error {
 
 function createTooLongYoudaoError(): Error {
     return createUnsupportedError('有道发音暂不支持超长文本');
-}
-
-function isAcceptableAudioContentType(contentType: string): boolean {
-    const normalized = contentType.split(';')[0]!.trim().toLowerCase();
-    return !normalized
-        || normalized.startsWith('audio/')
-        || normalized === 'application/octet-stream';
-}
-
-function looksLikeHtmlOrJsonPayload(buffer: ArrayBuffer): boolean {
-    const head = new TextDecoder().decode(new Uint8Array(buffer.slice(0, 32))).trimStart().toLowerCase();
-    return head.startsWith('<!doctype')
-        || head.startsWith('<html')
-        || head.startsWith('<?xml')
-        || head.startsWith('{')
-        || head.startsWith('[');
 }
 
 /** 将语言码映射为有道 dictvoice 查询参数；不支持的语种返回 null。 */

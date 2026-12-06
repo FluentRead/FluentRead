@@ -754,4 +754,12 @@ describe('ReadAlongBar.vue real SFC UI & 8-language i18n', () => {
             }
         }
     });
+
+    it('resolves async ReadAlongBar export from document-translation/public', async () => {
+        const publicMod = await import('@/src/features/document-translation/public');
+        const loader = (publicMod.ReadAlongBar as unknown as {__asyncLoader?: () => Promise<unknown>}).__asyncLoader;
+        expect(typeof loader).toBe('function');
+        const resolved = await loader!();
+        expect(resolved).toBeTruthy();
+    });
 });

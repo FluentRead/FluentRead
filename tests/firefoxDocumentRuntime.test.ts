@@ -285,7 +285,8 @@ describe('shared offscreen composition through actual message routing', () => {
             getLocalTranslationModelStatus: vi.fn(async () => ({...translationSnapshot('ready'), models: []})), removeLocalTranslationModel: vi.fn(async () => {}), translateLocalText: vi.fn(async () => '本地译文')};
         const speech = {disposeLocalTtsWorker: vi.fn(), getLocalTtsModelStatus: vi.fn(async () => ({models: []})),
             prepareLocalTtsModel: vi.fn(async (_warm: boolean, report: (value: any) => void) => {report({loaded: 5, total: 10}); return ttsPreparation();}),
-            removeLocalTtsModel: vi.fn(async () => {}), synthesizeLocalTts: vi.fn(async () => ({audio: new Uint8Array([1, 2]).buffer, contentType: 'audio/wav', voice: 'fixture'}))};
+            removeLocalTtsModel: vi.fn(async () => {}), synthesizeLocalTts: vi.fn(async () => ({audio: new Uint8Array([1, 2]).buffer, contentType: 'audio/wav', voice: 'fixture'})),
+            synthesizeLocalTtsStream: vi.fn(async () => ({voice: 'fixture', backend: 'wasm', chunks: 1}))};
         const video = {cancelLocalVideoTranscription: vi.fn(async () => {}), removeLocalVideoTranscriptionModel: vi.fn(async () => {}),
             transcribeLocalVideoAudio: vi.fn(async () => ({text: 'Video speech', model: 'tiny'})),
             prepareLocalVideoTranscriptionModel: vi.fn(async (model: string, options: any) => {options.onProgress?.({loaded: 7, total: 10}); return {model};})};

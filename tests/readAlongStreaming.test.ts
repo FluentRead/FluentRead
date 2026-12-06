@@ -48,6 +48,7 @@ const workerMocks = vi.hoisted(() => ({
     probeWebGpu: vi.fn(async () => ({available: false})),
     fromPretrained: vi.fn(),
     isCached: vi.fn(async () => true),
+    removeFiles: vi.fn(async () => undefined),
 }));
 
 vi.mock('@uzen/kokoro-js', () => ({
@@ -78,6 +79,7 @@ vi.mock('@/src/shared/onnx/wasmBinary', async () => {
 vi.mock('@/src/features/local-tts/offscreen/modelCache', async original => ({
     ...await original<typeof import('@/src/features/local-tts/offscreen/modelCache')>(),
     isLocalTtsModelCached: workerMocks.isCached,
+    removeLocalTtsModelFiles: workerMocks.removeFiles,
 }));
 
 afterEach(() => {
@@ -346,6 +348,84 @@ describe('Kokoro worker synthesize-stream zero-copy Transferable Float32Array', 
                         this.onmessage?.({data: {requestId: msg.requestId, success: true, kind: 'chunk'}} as MessageEvent);
                         return;
                     }
+                    if (msg.utteranceId === 'minimal-chunk') {
+                        this.onmessage?.({
+                            data: {
+                                requestId: msg.requestId,
+                                success: true,
+                                kind: 'chunk',
+                                chunkIndex: 0,
+                                pcm: new Float32Array([0.1, -0.1]),
+                                samplingRate: 24_000,
+                                cue: {startChar: 0, endChar: 2, startTime: 0, endTime: 0.1},
+                            },
+                        } as MessageEvent);
+                        this.onmessage?.({
+                            data: {requestId: msg.requestId, success: true, kind: 'done'},
+                        } as MessageEvent);
+                        return;
+                    }
+                    if (msg.utteranceId === 'retry-gpu-then-cpu') {
+                        if (createdWorkers.length === 1) {
+                            this.onmessage?.({
+                                data: {requestId: msg.requestId, success: false, retryWithCpu: true, error: 'gpu failed'},
+                            } as MessageEvent);
+                            return;
+                        }
+                        this.onmessage?.({
+                            data: {
+                                requestId: msg.requestId,
+                                success: true,
+                                kind: 'chunk',
+                                generation: msg.generation ?? 1,
+                                utteranceId: msg.utteranceId,
+                                chunkIndex: 0,
+                                isFinalChunk: true,
+                                pcm: new Float32Array([0.2, -0.2]),
+                                samplingRate: 24_000,
+                                cue: {startChar: 0, endChar: 3, startTime: 0, endTime: 0.1},
+                                backend: 'wasm',
+                            },
+                        } as MessageEvent);
+                        this.onmessage?.({
+                            data: {requestId: msg.requestId, success: true, kind: 'done', backend: 'wasm'},
+                        } as MessageEvent);
+                        return;
+                    }
+                    if (msg.utteranceId === 'cancel-mid-stream') {
+                        this.onmessage?.({
+                            data: {
+                                requestId: msg.requestId,
+                                success: true,
+                                kind: 'chunk',
+                                generation: msg.generation ?? 1,
+                                utteranceId: msg.utteranceId,
+                                chunkIndex: 0,
+                                pcm: new Float32Array([0.2, -0.2]),
+                                samplingRate: 24_000,
+                                cue: {startChar: 0, endChar: 3, startTime: 0, endTime: 0.1},
+                            },
+                        } as MessageEvent);
+                        setTimeout(() => {
+                            this.onmessage?.({
+                                data: {
+                                    requestId: msg.requestId,
+                                    success: true,
+                                    kind: 'chunk',
+                                    generation: msg.generation ?? 1,
+                                    utteranceId: msg.utteranceId,
+                                    chunkIndex: 1,
+                                    pcm: new Float32Array([0.2, -0.2]),
+                                    samplingRate: 24_000,
+                                    cue: {startChar: 3, endChar: 6, startTime: 0.1, endTime: 0.2},
+                                },
+                            } as MessageEvent);
+                            this.onmessage?.({
+                                data: {requestId: msg.requestId, success: true, kind: 'done', backend: 'wasm'},
+                            } as MessageEvent);
+                        }, 15);
+                        return;
+                    }
                     if (msg.utteranceId === 'empty-stream') {
                         this.onmessage?.({data: {requestId: msg.requestId, success: true, kind: 'done', backend: 'wasm'}} as MessageEvent);
                         return;
@@ -425,6 +505,84 @@ describe('Kokoro worker synthesize-stream zero-copy Transferable Float32Array', 
             {text: 'Hi', language: 'en-US', generation: 1, utteranceId: 'u'},
             () => undefined,
         )).rejects.toThrow('尚未下载');
+
+        // 缺少可选字段（generation / utteranceId / phonemes / backend）时使用默认值。
+        const minimalReceived: LocalTtsStreamChunkPacket[] = [];
+        const minimalRes = await ttsMod.synthesizeLocalTtsStream(
+            {text: 'Min', language: 'en-US', generation: 1, utteranceId: 'minimal-chunk'},
+            (packet) => minimalReceived.push(packet),
+        );
+        expect(minimalRes.chunks).toBe(1);
+        expect(minimalReceived[0]?.generation).toBe(1);
+        expect(minimalReceived[0]?.utteranceId).toBe(String(minimalReceived[0]?.requestId));
+
+        // 缓存检查返回后中途取消（异步微任务后静默置位 aborted，覆盖 awaitCancellable 返回后的 line 437 守卫）。
+        const silentLateSignal = {aborted: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};
+        workerMocks.isCached.mockImplementationOnce(async () => {
+            await Promise.resolve();
+            silentLateSignal.aborted = true;
+            return true;
+        });
+        await expect(ttsMod.synthesizeLocalTtsStream(
+            {text: 'Late', language: 'en-US', generation: 1, utteranceId: 'u'},
+            () => undefined,
+            silentLateSignal as unknown as AbortSignal,
+        )).rejects.toThrow('取消');
+
+        // 流式返回首片后静默置位 aborted（覆盖 onChunk 内 line 453 丢弃后续分片与 runSerial 后 line 460 抛中止错误）。
+        const silentMidSignal = {aborted: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};
+        const silentMidChunks: LocalTtsStreamChunkPacket[] = [];
+        await expect(ttsMod.synthesizeLocalTtsStream(
+            {text: 'SilentMid', language: 'en-US', speed: 1.2, generation: 1, utteranceId: 'cancel-mid-stream'},
+            (packet) => {
+                silentMidChunks.push(packet);
+                silentMidSignal.aborted = true;
+            },
+            silentMidSignal as unknown as AbortSignal,
+        )).rejects.toThrow('取消');
+        expect(silentMidChunks).toHaveLength(1);
+
+        // 缓存检查返回后中途 disposeLocalTtsWorker（覆盖 generation !== cancellationGeneration）。
+        workerMocks.isCached.mockImplementationOnce(async () => {
+            ttsMod.disposeLocalTtsWorker();
+            return true;
+        });
+        await expect(ttsMod.synthesizeLocalTtsStream(
+            {text: 'Gen', language: 'en-US', generation: 1, utteranceId: 'u'},
+            () => undefined,
+        )).rejects.toThrow('取消');
+
+        // 流式返回首片后中途 disposeLocalTtsWorker（覆盖 onChunk 内 generation !== cancellationGeneration）。
+        const disposedChunks: LocalTtsStreamChunkPacket[] = [];
+        await expect(ttsMod.synthesizeLocalTtsStream(
+            {text: 'Disp', language: 'en-US', generation: 1, utteranceId: 'cancel-mid-stream'},
+            (packet) => {
+                disposedChunks.push(packet);
+                ttsMod.disposeLocalTtsWorker();
+            },
+        )).rejects.toThrow('取消');
+        expect(disposedChunks).toHaveLength(1);
+
+        // 首片前触发 GPU->CPU 自动回退（覆盖 canRetry: () => receivedChunks === 0）。
+        ttsMod.disposeLocalTtsWorker();
+        createdWorkers.length = 0;
+        const retryRes = await ttsMod.synthesizeLocalTtsStream(
+            {text: 'Retry', language: 'en-US', generation: 1, utteranceId: 'retry-gpu-then-cpu'},
+            () => undefined,
+        );
+        expect(retryRes).toEqual({voice: 'af_maple', backend: 'wasm', chunks: 1});
+        expect(createdWorkers.length).toBeGreaterThanOrEqual(2);
+
+        // 正在清除模型时拒绝流式合成。
+        let finishRemove!: () => void;
+        workerMocks.removeFiles.mockImplementationOnce(() => new Promise<void>(resolve => { finishRemove = resolve; }));
+        const removing = ttsMod.removeLocalTtsModel();
+        await expect(ttsMod.synthesizeLocalTtsStream(
+            {text: 'Busy', language: 'en-US', generation: 1, utteranceId: 'u'},
+            () => undefined,
+        )).rejects.toThrow('正在清除');
+        finishRemove();
+        await removing;
 
         ttsMod.disposeLocalTtsWorker();
     });
@@ -1005,5 +1163,33 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
         connectCb!(activePort);
         runtimeMsgCb!({type: 'READ_ALONG_STATE', sessionId: 's3', generation: 1, phase: 'idle'});
         portMsgCb!({type: 'READ_ALONG_CONTROL', sessionId: 's3', action: 'stop'});
+    });
+
+    it('registers read-along port relay inside createSelectionTtsRuntimeHandlers when extension playback & runtime events exist', async () => {
+        vi.resetModules();
+        const addConnect = vi.fn();
+        const removeConnect = vi.fn();
+        const addMsg = vi.fn();
+        const removeMsg = vi.fn();
+        vi.doMock('webextension-polyfill', () => ({
+            default: {
+                runtime: {
+                    id: 'test-ext',
+                    getURL: (p: string) => `chrome-extension://test-ext/${p}`,
+                    onConnect: {addListener: addConnect, removeListener: removeConnect},
+                    onMessage: {addListener: addMsg, removeListener: removeMsg},
+                },
+            },
+        }));
+        const {createSelectionTtsRuntimeHandlers} = await import('@/src/app/background/selectionTtsRuntime');
+        const handlers = createSelectionTtsRuntimeHandlers({
+            browser: 'chrome',
+            manifestVersion: 3,
+            selectionTtsExtensionPlayback: true,
+        } as unknown as Parameters<typeof createSelectionTtsRuntimeHandlers>[0]);
+        expect(handlers.length).toBeGreaterThan(0);
+        expect(addConnect).toHaveBeenCalledTimes(1);
+        expect(addMsg).toHaveBeenCalledTimes(1);
+        vi.doUnmock('webextension-polyfill');
     });
 });

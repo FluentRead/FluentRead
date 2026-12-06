@@ -48,7 +48,7 @@ const workerMocks = vi.hoisted(() => ({
     probeWebGpu: vi.fn(async () => ({available: false})),
     fromPretrained: vi.fn(),
     isCached: vi.fn(async () => true),
-    removeFiles: vi.fn(async () => undefined),
+    removeFiles: vi.fn(async (): Promise<void> => undefined),
 }));
 
 vi.mock('@uzen/kokoro-js', () => ({

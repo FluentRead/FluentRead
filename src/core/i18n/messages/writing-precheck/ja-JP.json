@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "ローカル文章プリチェック",
-  "writingPrecheck.description": "入力欄で英語のスペル、重複語、冠詞、句読点、和欧混植スペースをミリ秒単位でローカル検証し、ワンクリックで AI 推敲へ引き継ぎます。",
   "writingPrecheck.badgeLocal": "ローカル検証",
   "writingPrecheck.severity.error": "修正候補",
   "writingPrecheck.severity.style": "スタイル提案",

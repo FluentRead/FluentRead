@@ -64,7 +64,7 @@
     </SettingsGroup>
     <div v-if="selectedTextServiceUnavailableMessage" class="disabled-section" role="status">
       <strong>{{ defaultTextServiceLabel }}</strong>
-      <p>{{ selectedTextServiceUnavailableMessage }}请在上方选择可用服务。</p>
+      <p><span>{{ selectedTextServiceUnavailableMessage }}</span><template v-if="language !== 'zh-CN' && language !== 'zh-TW' && language !== 'ja-JP'"> </template><span data-i18n-ignore>{{ t('settings.services.library.chooseAvailableAbove') }}</span></p>
     </div>
     <SettingsGroup :title="t('settings.general.preferences')" data-settings-anchor="preferences" :data-settings-anchor-label="t('settings.general.preferences')">
       <SettingsItem data-testid="ui-language-setting" :label="t('settings.general.language')">

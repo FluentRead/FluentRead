@@ -26,7 +26,6 @@ export const onboardingChineseMessages = {
     'language.onboardingTitle': '选择界面语言',
     'language.onboardingLabel': '语言',
     'language.onboardingConfirm': '确认',
-    'language.onboardingSuccessEyebrow': '准备好了',
     'common.loading': '加载中…',
     'common.retry': '重试',
 } as const;
@@ -41,7 +40,6 @@ export const onboardingEnglishMessages: Readonly<Record<OnboardingMessageKey, st
     'language.onboardingTitle': 'Choose interface language',
     'language.onboardingLabel': 'Language',
     'language.onboardingConfirm': 'Confirm',
-    'language.onboardingSuccessEyebrow': 'You’re all set',
     'common.loading': 'Loading…',
     'common.retry': 'Retry',
 };

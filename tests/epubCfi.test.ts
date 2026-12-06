@@ -99,6 +99,12 @@ describe('EPUB CFI 1.1 pure engine', () => {
 
         expect(isValidEpubCfi('epubcfi(/6/2!/4/2)')).toBe(true);
         expect(isValidEpubCfi(123)).toBe(false);
+
+        // Spine ID assertions containing literal or escaped '!' must not split inside brackets or hang readBracketGroup.
+        const bangInId = parseEpubCfi('epubcfi(/6/2[ch!1]!/4/2)');
+        expect(bangInId?.start).toEqual({spineIndex: 0, spineIdRef: 'ch!1', steps: [{index: 4}, {index: 2}]});
+        const escapedBangInId = parseEpubCfi('epubcfi(/6/2[ch^!1]!/4/2)');
+        expect(escapedBangInId?.start).toEqual({spineIndex: 0, spineIdRef: 'ch!1', steps: [{index: 4}, {index: 2}]});
     });
 
     it('rejects malformed, out-of-bounds, and unescaped invalid CFIs cleanly', () => {
@@ -138,6 +144,7 @@ describe('EPUB CFI 1.1 pure engine', () => {
             'epubcfi(/6/2!/4/2[a]/1:2[a^])', // dangling caret inside terminus
             'epubcfi(/6/2:1!/4)', // spine with terminus
             'epubcfi(/6/2/4!/4)', // spine with 3 steps
+            'epubcfi(/6/2[ch!1]/4)', // bang only inside bracketed id assertion, no top-level !
         ];
         for (const raw of invalidInputs) {
             expect(parseEpubCfi(raw), raw).toBeNull();

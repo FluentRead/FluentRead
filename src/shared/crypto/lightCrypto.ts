@@ -7,6 +7,7 @@
 import {hmac} from '@noble/hashes/hmac';
 import {sha256} from '@noble/hashes/sha2';
 import {bytesToHex} from '@noble/hashes/utils';
+import {base64ToBytes, bytesToBase64} from '../function/base64';
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder('utf-8', {fatal: true});
@@ -44,23 +45,6 @@ const AES_INV_SBOX = new Uint8Array(256);
     } while (p !== 1);
     AES_SBOX[0] = 0x63;
     AES_INV_SBOX[0x63] = 0;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-    let binary = '';
-    for (let index = 0; index < bytes.length; index += 1) {
-        binary += String.fromCharCode(bytes[index]!);
-    }
-    return btoa(binary);
-}
-
-function base64ToBytes(base64: string): Uint8Array {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-        bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes;
 }
 
 function xtime(value: number): number {

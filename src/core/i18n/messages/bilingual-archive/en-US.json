@@ -1,10 +1,7 @@
 {
   "bilingualArchive.exportButton": "Export bilingual offline snapshot (HTML)",
   "bilingualArchive.exportHint": "Generates a script-free single HTML file with offline Original / Bilingual / Translation toggles that can be re-imported anytime.",
-  "bilingualArchive.exporting": "Packaging bilingual offline snapshot…",
   "bilingualArchive.exportSuccess": "Saved bilingual offline snapshot: {fileName}",
-  "bilingualArchive.exportSuccessWithSkipped": "Saved bilingual offline snapshot: {fileName} ({skipped} restricted or oversized external assets skipped)",
-  "bilingualArchive.exportTruncated": "Size budget reached; remaining assets kept as external links.",
   "bilingualArchive.exportError": "Failed to export offline snapshot: {reason}",
   "bilingualArchive.importButton": "Import bilingual snapshot",
   "bilingualArchive.importHint": "Drop or pick a FluentRead bilingual HTML snapshot to restore source text, translations, and notes.",

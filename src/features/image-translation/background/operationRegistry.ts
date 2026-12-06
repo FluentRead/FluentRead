@@ -175,6 +175,4 @@ export function parseObjectResult(value: unknown, operation: string): Record<str
     return value as Record<string, unknown>;
 }
 
-export function getErrorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
+export {getErrorMessage} from '@/src/shared/function/guards';

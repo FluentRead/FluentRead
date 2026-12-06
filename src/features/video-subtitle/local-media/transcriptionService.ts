@@ -4,6 +4,7 @@
  * 主要内容：复用后台 Whisper 与本机 Qwen3 ASR 协议逐窗推理并实时推送字幕，支持可取消并发翻译、失败重试与防迟到回写，最终复用既有导出器生成多格式双语字幕文件。
  * 模块边界：不直接操作 DOM 或持有 Object URL，后台消息、解码与翻译能力均通过端口注入，销毁或取消时主动通知后台释放推理流。
  */
+import {isAbortError} from '@/src/shared/function/abort';
 import type {VideoTranscriptionProvider} from '@/src/core/config/model';
 import {NATIVE_QWEN_ASR_MODEL} from '@/src/core/messaging/video';
 import {normalizeVideoLocalTranscriptionModel, type VideoLocalTranscriptionModel} from '../transcription';
@@ -62,10 +63,6 @@ export interface LocalMediaTranscriptionPorts {
 }
 
 const TRANSLATION_CONCURRENCY = 3;
-
-function isAbortError(error: unknown): boolean {
-    return error instanceof Error && error.name === 'AbortError';
-}
 
 function finalizeTranscriptCues(rawCues: readonly VideoAiStabilizedCue[], includePartial: boolean): VideoSubtitleCue[] {
     const filtered = includePartial

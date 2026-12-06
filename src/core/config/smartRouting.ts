@@ -5,6 +5,7 @@
  * 模块边界：本文件属于 core 纯配置层，仅依赖同层 compositeTranslation 与 modelThinking 规则，不访问浏览器存储、不发起网络请求也不依赖 UI 层。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
 import {isCompositeTranslationProviderId} from './compositeTranslation';
 import {
     isModelThinkingPreference,
@@ -57,10 +58,6 @@ export const DEFAULT_SMART_ROUTING_PREFERENCES: Readonly<SmartRoutingPreferences
 
 export interface NormalizeSmartRoutingOptions {
     readonly isSupportedService?: (service: string) => boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function normalizeSmartRoutingMode(value: unknown): SmartRoutingMode {

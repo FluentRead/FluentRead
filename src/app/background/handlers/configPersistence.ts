@@ -5,6 +5,7 @@
  * 模块边界：这里只处理跨上下文消息和保存编排，不定义 Config 字段、不直接操作 browser.storage，也不负责历史裁剪；校验、凭据拆分和存储事务由注入的配置服务承担。
  * 容量：按客户端的序号基线只保留最近若干个，且不淘汰仍有在途保存的客户端。
  */
+import {isPlainRecord as isBatchPlainRecord, isRecord as isPlainRecord} from '@/src/shared/function/guards';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 
 export const CONFIG_PERSIST_MESSAGE_TYPE = 'persistConfig' as const;
@@ -89,16 +90,6 @@ interface ParsedConfigPersistenceRequest {
     sequence: number;
     baseRevision?: number;
     allowCredentialUpdates: boolean;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isBatchPlainRecord(value: unknown): value is Record<string, unknown> {
-    if (!isPlainRecord(value)) return false;
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
 }
 
 function hasExactKeys(record: Record<string, unknown>, expectedKeys: readonly string[]): boolean {

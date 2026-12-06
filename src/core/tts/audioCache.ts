@@ -5,6 +5,7 @@
  * 模块边界：本文件属于 core 纯领域层，不访问 IndexedDB/CacheStorage/网络，也不持有全局实例；由后台 TTS 合成服务组装与管理。
  */
 
+import {createAbortError as createNamedAbortError} from '@/src/shared/function/abort';
 import type {SpeechCue} from './speechProgress';
 import type {TtsSourceId} from './backoff';
 
@@ -61,11 +62,7 @@ export const DEFAULT_TTS_AUDIO_CACHE_LIMITS = Object.freeze({
     ttlMs: 30 * 60 * 1000,
 });
 
-function createAbortError(): Error {
-    const error = new Error('语音合成已取消');
-    error.name = 'AbortError';
-    return error;
-}
+const createAbortError = (): Error => createNamedAbortError('语音合成已取消');
 
 /** 构造包含模式、来源范围、语言、音色偏好、语速与规范文本的确定性缓存键。 */
 export function buildTtsAudioCacheKey(input: TtsAudioCacheKeyInput): string {

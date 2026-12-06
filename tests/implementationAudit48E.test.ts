@@ -68,9 +68,10 @@ describe('mount runtime ownership public entry', () => {
         const newUi = {remove: vi.fn(), mounted: {instance: {id: 'new'}}};
         ports.shadow.mockReset().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
         const oldRequest = mountSelectionTranslator({} as never);
+        await vi.waitFor(() => expect(ports.shadow).toHaveBeenCalledOnce());
         unmountSelectionTranslator();
         const newRequest = mountSelectionTranslator({} as never);
-        expect(ports.shadow).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(ports.shadow).toHaveBeenCalledTimes(2));
         first.resolve(oldUi); expect(await oldRequest).toBeNull();
         expect(oldUi.remove).toHaveBeenCalledOnce();
         expect(mountSelectionTranslator()).toBe(newRequest);

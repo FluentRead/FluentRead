@@ -334,12 +334,14 @@ const panelActions = computed(() => {
 .default-assignment .assignment-heading strong { font-weight: 650; }
 .assignment-details { display: grid; grid-template-columns: auto minmax(0, auto); align-items: center; justify-content: end; justify-items: end; gap: 1px 3px; min-width: 0; }
 /* 服务值不再套方框：图标加名称单行右对齐；空间不足时“跟随默认”折到名称上方，长名称在自己的行内换行。 */
-.assignment-value { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 1px 3px; max-width: 100%; min-width: 0; font-size: 10px; line-height: 1.4; }
+.assignment-value { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 3px 5px; max-width: 100%; min-width: 0; font-size: 10px; line-height: 1.4; }
 .assignment-service { display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
 .assignment-service :deep(.service-brand-icon) { width: 16px; height: 16px; border-radius: 5px; }
 .assignment-service > span:last-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.assignment-follow { flex: none; color: var(--muted); font-size: 10px; white-space: nowrap; }
-.assignment-follow::after { content: "·"; margin-left: 3px; }
+.assignment-follow {
+  flex: none; padding: 1px 5px; border-radius: 4px; background: var(--surface-soft);
+  color: var(--muted); font-size: 9.5px; line-height: 1.35; white-space: nowrap;
+}
 .assignment-inherited .assignment-service { color: var(--muted); }
 .assignment-details > small { grid-column: 2; max-width: 100%; overflow: hidden; color: var(--muted); font-size: 9px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .assignment-warning { grid-column: 1; grid-row: 1; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-strong); font-size: 10px; font-weight: 600; }

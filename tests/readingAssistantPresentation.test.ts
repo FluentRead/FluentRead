@@ -256,7 +256,8 @@ describe('grounded part-of-speech annotations', () => {
 });
 
 
-import {sentenceAnalysis, sentenceSource} from '@/src/core/config/selectionPreview';
+const sentenceSource = 'Every language offers a new way to see the world.';
+const sentenceAnalysis = '| Text | POS | Role | Meaning |\n| --- | --- | --- | --- |\n| Every language | noun phrase | 主语 | 每一种语言 |\n| offers | verb | 谓语 | 带来 |\n| a new way | noun phrase | 宾语 | 一种新方式 |\n| to see the world | infinitive phrase | 后置定语 | 看世界的 |';
 it('renders the offline settings example with the same grounded grammar parser', () => {
     const block = readingAnswerBlocks(sentenceAnalysis)[0];
     expect(anchorSentenceAnalysis(block, sentenceSource)?.map(item => item.part.id))

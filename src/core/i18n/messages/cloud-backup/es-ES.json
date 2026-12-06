@@ -163,7 +163,6 @@
     "settings.cloud.e2ee.switchToLegacyNotice": "Se borrará la clave local. Si la copia en la nube usa una clave personal, desbloquéala o elimínala primero.",
     "settings.cloud.e2ee.switchToLegacyAction": "Volver a clave predeterminada",
     "settings.cloud.e2ee.switchTitle": "Configurar clave de cifrado",
-    "settings.cloud.e2ee.switchDescription": "Cifrado local con tu clave personal; irrecuperable si se olvida",
     "settings.cloud.e2ee.setupAcknowledge": "He guardado mi clave y entiendo que no se puede recuperar si la olvido",
     "settings.cloud.e2ee.badgeLegacy": "Clave predeterminada",
     "settings.cloud.e2ee.badgeLocked": "Bloqueada",

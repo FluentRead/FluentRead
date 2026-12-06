@@ -1,10 +1,7 @@
 {
   "bilingualArchive.exportButton": "Экспортировать двуязычный офлайн-снимок (HTML)",
   "bilingualArchive.exportHint": "Создаёт автономный HTML-файл без скриптов с переключением Оригинал / Двуязычно / Перевод и возможностью повторного импорта.",
-  "bilingualArchive.exporting": "Сборка двуязычного офлайн-снимка…",
   "bilingualArchive.exportSuccess": "Двуязычный офлайн-снимок сохранён: {fileName}",
-  "bilingualArchive.exportSuccessWithSkipped": "Двуязычный офлайн-снимок сохранён: {fileName} (пропущено {skipped} ограниченных или слишком больших внешних ресурсов)",
-  "bilingualArchive.exportTruncated": "Достигнут лимит размера; часть ресурсов оставлена внешними ссылками.",
   "bilingualArchive.exportError": "Не удалось экспортировать офлайн-снимок: {reason}",
   "bilingualArchive.importButton": "Импортировать двуязычный снимок",
   "bilingualArchive.importHint": "Выберите или перетащите двуязычный HTML-снимок FluentRead, чтобы восстановить текст, переводы и заметки.",

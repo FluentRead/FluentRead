@@ -89,7 +89,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 .landing-preset-dot.is-paused { background: var(--muted); }
 .landing-preset-service { overflow: hidden; max-width: 210px; font-weight: 600; text-overflow: ellipsis; }
 .landing-preset-sep { flex: none; color: var(--fr-color-line-strong, var(--line)); }
-.landing-preset-langs { overflow: hidden; max-width: 168px; color: var(--muted); text-overflow: ellipsis; }
+.landing-preset-langs { overflow: hidden; max-width: 240px; color: var(--muted); text-overflow: ellipsis; }
 .landing-preset-action {
   flex: none; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line);
   color: var(--brand-strong); font-weight: 600;

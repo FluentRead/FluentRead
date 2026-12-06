@@ -163,7 +163,6 @@
     "settings.cloud.e2ee.switchToLegacyNotice": "将清除本机密钥；若云端已使用个人密钥加密，需先解锁或删除备份。",
     "settings.cloud.e2ee.switchToLegacyAction": "切换回默认密钥",
     "settings.cloud.e2ee.switchTitle": "设置加密密钥",
-    "settings.cloud.e2ee.switchDescription": "使用个人密钥本地加密，遗忘无法找回",
     "settings.cloud.e2ee.setupAcknowledge": "我已妥善保管密钥，了解遗忘后无法找回",
     "settings.cloud.e2ee.badgeLegacy": "默认密钥",
     "settings.cloud.e2ee.badgeLocked": "未解锁",

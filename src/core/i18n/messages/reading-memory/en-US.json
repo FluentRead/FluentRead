@@ -7,7 +7,6 @@
   "readingMemory.saveMemoryFailed": "Failed to save to Reading Memory",
   "readingMemory.memoryScopeDocument": "This document",
   "readingMemory.memoryScopeVideo": "This video",
-  "readingMemory.memoryScopeProject": "Project: {name}",
   "readingMemory.reencounterDue": "Due",
   "readingMemory.reencounterMastery": "Mastery {level}/5",
   "readingMemory.reencounterAgain": "Again",

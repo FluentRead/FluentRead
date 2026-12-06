@@ -38,7 +38,6 @@ import {lookupWord} from '@/src/features/selection-translation/services/wordDict
 import {createInputBoxTranslationHandler} from '@/src/features/input-translation/background';
 import {
     dispatchContentNotification,
-    setPlatformMessageHandler,
     UNHANDLED_RUNTIME_MESSAGE,
     type UserscriptRuntimePort,
 } from './browser';
@@ -389,11 +388,4 @@ export function createPlatformMessageHandler(target: UserscriptPlatformTarget): 
             if (failed) throw firstError;
         },
     });
-}
-
-/** 创建并立即注册统一的 userscript 平台消息处理器。 */
-export function installUserscriptPlatform(handlers: UserscriptPlatformHandlers) {
-    const handler = createPlatformMessageHandler(handlers);
-    setPlatformMessageHandler(handler);
-    return handler;
 }

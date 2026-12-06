@@ -34,12 +34,6 @@ export interface ReadingRequest {
     anchorTurnId?: string;
 }
 
-export interface ReadingCancelRequest {
-    type: 'fluentReadHarness';
-    action: 'cancel';
-    requestId: string;
-}
-
 export type ReadingResponse =
     | {success: true; text: string; service: string; model: string; sessionId?: string; turnId?: string; persistenceWarning?: string; memoryCount?: number}
     | {success: false; error: string; cancelled?: boolean};

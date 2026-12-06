@@ -8,7 +8,6 @@
   "paperIndex.meta.explicit": "显式定义",
   "paperIndex.meta.heuristic": "上下文推断",
   "paperIndex.meta.occurrences": "全文 {count} 处",
-  "paperIndex.meta.truncated": "索引已达上限",
   "paperIndex.section.reference": "参考文献",
   "paperIndex.section.expansion": "全称展开",
   "paperIndex.section.definition": "首次定义",

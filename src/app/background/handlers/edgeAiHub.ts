@@ -39,6 +39,8 @@ import {
     VIDEO_LOCAL_TRANSCRIPTION_MODELS,
     VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY,
     getVideoLocalTranscriptionDownloadBytes,
+    normalizeVideoLocalTranscriptionModel,
+    normalizeVideoLocalTranscriptionModels,
 } from '@/src/features/video-subtitle/transcription';
 import {readCachedVideoAiModelState} from '@/src/features/video-subtitle/offscreen/modelCache';
 import {probeEdgeMirrors} from '@/src/platform/http/mirrorProbe';
@@ -149,6 +151,23 @@ function buildMangaAssetItem(options: {
     };
 }
 
+function createVideoModelReceiptMutator(storage: EdgeAiHubStoragePort) {
+    let writeQueue: Promise<void> = Promise.resolve();
+    return (
+        update: (
+            current: ReturnType<typeof normalizeVideoLocalTranscriptionModels>,
+        ) => ReturnType<typeof normalizeVideoLocalTranscriptionModels>,
+    ): Promise<void> => {
+        const next = writeQueue.then(async () => {
+            const stored = await storage.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
+            const current = normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]);
+            await storage.set({[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]: update(current)});
+        });
+        writeQueue = next.then(() => undefined, () => undefined);
+        return next;
+    };
+}
+
 /** 构造面向 Offscreen 离屏文档和本地存储的四大端侧引擎适配器集合。 */
 export function createEdgeAiHubOffscreenAdapters(
     ports: EdgeAiHubOffscreenAdapterPorts,
@@ -156,6 +175,7 @@ export function createEdgeAiHubOffscreenAdapters(
     const now = ports.now ?? Date.now;
     const readVideoCache = ports.readVideoCacheState ?? readCachedVideoAiModelState;
     const runProbeMirrors = ports.probeMirrors ?? probeEdgeMirrors;
+    const mutateVideoReceipts = createVideoModelReceiptMutator(ports.storage);
     let ttsPreparing = false;
     const asrPreparing = new Set<string>();
 
@@ -406,8 +426,10 @@ export function createEdgeAiHubOffscreenAdapters(
                             keepWarm: false,
                             preference: options.preference,
                             ...(options.customMirrorUrl ? {customMirrorUrl: options.customMirrorUrl} : {}),
-                        }, {timeoutMs: 600_000});
+                        }, {timeoutMs: 630_000});
                         assertOffscreenSuccess(response, '本地语音识别模型下载失败');
+                        const normalized = normalizeVideoLocalTranscriptionModel(modelId);
+                        await mutateVideoReceipts(current => normalizeVideoLocalTranscriptionModels([...current, normalized]));
                     } finally {
                         asrPreparing.delete(modelId);
                     }
@@ -424,6 +446,8 @@ export function createEdgeAiHubOffscreenAdapters(
                         model: modelId,
                     }, {timeoutMs: 30_000});
                     assertOffscreenSuccess(response, '本地语音识别模型移除失败');
+                    const normalized = normalizeVideoLocalTranscriptionModel(modelId);
+                    await mutateVideoReceipts(current => current.filter(item => item !== normalized));
                 },
             },
         },

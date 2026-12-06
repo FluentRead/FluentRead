@@ -163,7 +163,6 @@
     "settings.cloud.e2ee.switchToLegacyNotice": "This clears the saved key on this device. If the cloud backup uses a personal key, unlock or delete it first.",
     "settings.cloud.e2ee.switchToLegacyAction": "Switch to default key",
     "settings.cloud.e2ee.switchTitle": "Set encryption key",
-    "settings.cloud.e2ee.switchDescription": "Encrypt locally with your personal key; cannot be recovered if forgotten",
     "settings.cloud.e2ee.setupAcknowledge": "I have saved my key and understand it cannot be recovered if forgotten",
     "settings.cloud.e2ee.badgeLegacy": "Default key",
     "settings.cloud.e2ee.badgeLocked": "Locked",

@@ -163,7 +163,6 @@
     "settings.cloud.e2ee.switchToLegacyNotice": "La clé locale sera effacée. Si le cloud utilise une clé personnelle, déverrouillez-la ou supprimez la sauvegarde d'abord.",
     "settings.cloud.e2ee.switchToLegacyAction": "Revenir à la clé par défaut",
     "settings.cloud.e2ee.switchTitle": "Définir une clé de chiffrement",
-    "settings.cloud.e2ee.switchDescription": "Chiffrement local avec votre clé personnelle ; irrécupérable en cas d'oubli",
     "settings.cloud.e2ee.setupAcknowledge": "J'ai conservé ma clé en lieu sûr et je sais qu'elle ne peut pas être récupérée en cas d'oubli",
     "settings.cloud.e2ee.badgeLegacy": "Clé par défaut",
     "settings.cloud.e2ee.badgeLocked": "Verrouillée",

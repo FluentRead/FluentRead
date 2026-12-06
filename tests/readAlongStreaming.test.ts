@@ -931,6 +931,71 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
         })).accepted).toBe(false);
     });
 
+    it('stops progress timer when scheduled queue drains mid-synthesis and emits deferred ended without hanging or crashing', async () => {
+        vi.useFakeTimers();
+        const ctx = createFakeAudioContext();
+        const events: ReadAlongPortEvent[] = [];
+        let releaseU1!: () => void;
+        let releaseU2!: () => void;
+        let failU2 = false;
+        const player = createReadAlongStreamPlayer({
+            createAudioContext: () => ctx,
+            synthesizeStream: async (req, onChunk) => {
+                if (req.utteranceId === 'u1') {
+                    onChunk({
+                        requestId: 1,
+                        generation: req.generation,
+                        utteranceId: 'u1',
+                        chunkIndex: 0,
+                        isFinalChunk: true,
+                        pcm: new Float32Array(2_400),
+                        samplingRate: 24_000,
+                        cue: {startChar: 0, endChar: 5, startTime: 0, endTime: 0.1},
+                        backend: 'wasm',
+                    });
+                    await new Promise<void>(resolve => { releaseU1 = resolve; });
+                    return {voice: 'af_maple', backend: 'wasm', chunks: 1};
+                }
+                await new Promise<void>(resolve => { releaseU2 = resolve; });
+                if (failU2) throw new Error('synthesis failed');
+                return {voice: 'af_maple', backend: 'wasm', chunks: 0};
+            },
+            emitEvent: (event) => events.push(event),
+            progressIntervalMs: 50,
+        });
+
+        // Case 1: u1 audio finishes BEFORE u1 synthesizeStream resolves -> timer stops (no TypeError), then deferred ended fires in finally.
+        const p1 = player.enqueue({type: 'READ_ALONG_ENQUEUE', sessionId: 'defer', generation: 1, utteranceId: 'u1', text: 'Hello', language: 'en-US'});
+        expect(ctx.sources).toHaveLength(1);
+        ctx.sources[0]!.onended?.();
+        // Advancing timers while queue is empty and synthesis still pending must NOT throw TypeError in publishProgress.
+        expect(() => vi.advanceTimersByTime(250)).not.toThrow();
+        expect(events.filter(e => e.type === 'READ_ALONG_STATE' && e.phase === 'ended')).toHaveLength(0);
+        releaseU1();
+        await p1;
+        expect(events.filter(e => e.type === 'READ_ALONG_STATE' && e.phase === 'ended')).toEqual([
+            expect.objectContaining({phase: 'ended', activeUtteranceId: 'u1', generation: 1}),
+        ]);
+
+        // Case 2: u1 audio finishes while u2 is synthesizing and u2 subsequently errors -> error is NOT overwritten by stale ended.
+        events.length = 0;
+        failU2 = true;
+        const p1b = player.enqueue({type: 'READ_ALONG_ENQUEUE', sessionId: 'defer', generation: 2, utteranceId: 'u1', text: 'Hello', language: 'en-US'});
+        const p2b = player.enqueue({type: 'READ_ALONG_ENQUEUE', sessionId: 'defer', generation: 2, utteranceId: 'u2', text: 'World', language: 'en-US'});
+        releaseU1();
+        await p1b;
+        ctx.sources.at(-1)!.onended?.();
+        expect(() => vi.advanceTimersByTime(150)).not.toThrow();
+        releaseU2();
+        await p2b;
+        const phases = events.filter((e): e is Extract<ReadAlongPortEvent, {type: 'READ_ALONG_STATE'}> => e.type === 'READ_ALONG_STATE').map(e => e.phase);
+        expect(phases).toContain('error');
+        expect(phases).not.toContain('ended');
+
+        player.dispose();
+        vi.useRealTimers();
+    });
+
     it('covers SelectionTtsPlayer pause, resume (including interrupted play), and setRate controls', async () => {
         vi.useFakeTimers();
         let resolveResumePlay: (() => void) | undefined;

@@ -428,23 +428,42 @@ describe('architecture module boundaries', () => {
         expect(violations).toEqual([]);
     });
 
-    it('core 与 shared 保持低层，不依赖 app、feature、service、provider、platform 或 UI', () => {
-        const forbidden = /^@\/src\/(?:app|features|services|providers|platform|ui)(?:\/|$)/;
+    it('core 与 shared 保持低层，不依赖 app、feature、service、provider、platform 或 UI（且 shared 不依赖 core）', () => {
+        const forbiddenForCore = /^src\/(?:app|features|services|providers|platform|ui)(?:\/|$)/;
+        const forbiddenForShared = /^src\/(?:core|app|features|services|providers|platform|ui)(?:\/|$)/;
         const violations: string[] = [];
 
         for (const directory of ['src/core', 'src/shared']) {
-            const absolute = projectPath(directory);
-            try {
-                for (const file of listSourceFiles(directory)) {
-                    for (const specifier of fileImportSpecifiers(file)) {
-                        if (specifier.startsWith('@/entrypoints/') || forbidden.test(specifier)) {
-                            violations.push(`${relativePath(file)} -> ${specifier}`);
-                        }
+            const forbidden = directory === 'src/shared' ? forbiddenForShared : forbiddenForCore;
+            for (const file of listSourceFiles(directory)) {
+                for (const specifier of fileImportSpecifiers(file)) {
+                    if (specifier.startsWith('@/entrypoints/')) {
+                        violations.push(`${relativePath(file)} -> ${specifier}`);
+                        continue;
+                    }
+                    const target = resolveProjectImport(file, specifier);
+                    const targetPath = target ? relativePath(target) : '';
+                    if (targetPath && (targetPath.startsWith('entrypoints/') || forbidden.test(targetPath))) {
+                        violations.push(`${relativePath(file)} -> ${specifier}`);
                     }
                 }
-            } catch {
-                // 迁移早期目录可以尚未创建；一旦出现源码就自动纳入约束。
-                expect(absolute).toBeTruthy();
+            }
+        }
+
+        expect(violations).toEqual([]);
+    });
+
+    it('platform/storage 不存在对 services、features、ui 或 app 的运行时反向依赖', () => {
+        const forbidden = /^src\/(?:services|features|ui|app)(?:\/|$)/;
+        const violations: string[] = [];
+
+        for (const file of listSourceFiles('src/platform/storage')) {
+            for (const specifier of fileStaticRuntimeImports(file)) {
+                const target = resolveProjectImport(file, specifier);
+                const targetPath = target ? relativePath(target) : '';
+                if (targetPath && forbidden.test(targetPath)) {
+                    violations.push(`${relativePath(file)} -> ${specifier}`);
+                }
             }
         }
 

@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs'
+import {existsSync, readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {createHash, webcrypto} from 'node:crypto'
 import {afterEach, describe, expect, it, vi} from 'vitest'
@@ -138,14 +138,11 @@ describe('按需字体资源契约', () => {
     }
   })
 
-  it('预览字库改为按需校验加载，CSS 不再静态打入 WOFF2，400/700 摘要与完整字体缓存分离', async () => {
-    const css = readFileSync(resolve(__dirname, '../src/features/settings/ui/interface-font-previews.css'), 'utf8')
+  it('预览字库改为按需校验加载，不再保留静态 CSS 或打入 WOFF2，400/700 摘要与完整字体缓存分离', async () => {
+    expect(existsSync(resolve(__dirname, '../src/features/settings/ui/interface-font-previews.css'))).toBe(false)
     expect(previewManifest.fonts).toHaveLength((interfaceFontOptions.length - 1) * 2)
     expect(INTERFACE_FONT_PREVIEW_ASSETS).toHaveLength(previewManifest.fonts.length)
     expect(previewManifest.totalFontBytes).toBeLessThan(256 * 1024)
-    expect(css).not.toMatch(/https?:/u)
-    expect(css).not.toContain('@font-face')
-    expect(css).not.toContain('.woff2')
     const byAsset = new Map(INTERFACE_FONT_PREVIEW_ASSETS.map(item => [item.asset, item]))
     for (const font of previewManifest.fonts) {
       const data = readFileSync(resolve(__dirname, '../assets/interface-font-previews', font.asset))

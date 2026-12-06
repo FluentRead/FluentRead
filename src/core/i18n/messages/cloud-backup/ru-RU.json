@@ -163,7 +163,6 @@
     "settings.cloud.e2ee.switchToLegacyNotice": "Локальный ключ будет очищен. Если копия в облаке защищена личным ключом, сначала разблокируйте или удалите её.",
     "settings.cloud.e2ee.switchToLegacyAction": "Вернуться к ключу по умолчанию",
     "settings.cloud.e2ee.switchTitle": "Настроить ключ шифрования",
-    "settings.cloud.e2ee.switchDescription": "Локальное шифрование личным ключом; при утере восстановление невозможно",
     "settings.cloud.e2ee.setupAcknowledge": "Я надёжно сохранил ключ и понимаю, что при утере его нельзя восстановить",
     "settings.cloud.e2ee.badgeLegacy": "Ключ по умолчанию",
     "settings.cloud.e2ee.badgeLocked": "Заблокирована",

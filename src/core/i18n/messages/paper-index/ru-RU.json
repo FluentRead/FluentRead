@@ -8,7 +8,6 @@
   "paperIndex.meta.explicit": "Явное определение",
   "paperIndex.meta.heuristic": "Из контекста",
   "paperIndex.meta.occurrences": "Вхождений: {count}",
-  "paperIndex.meta.truncated": "Достигнут предел индекса",
   "paperIndex.section.reference": "Библиографическая запись",
   "paperIndex.section.expansion": "Расшифровка",
   "paperIndex.section.definition": "Первое определение",

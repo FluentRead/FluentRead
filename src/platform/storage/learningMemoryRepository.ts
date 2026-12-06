@@ -5,7 +5,7 @@
  * 模块边界：只存白名单字段，不读模型密钥、网页或配置；不自动总结、合并或过期删除用户记忆。
  */
 import Dexie, {type Table} from 'dexie';
-import {LEARNING_MEMORY_LIMIT, LearningMemoryError, validateLearningMemoryId, validateLearningMemoryInput, type LearningMemory, type LearningMemoryInput, type LearningMemoryStore} from '@/src/services/harness/learningMemory';
+import {LEARNING_MEMORY_LIMIT, LearningMemoryError, validateLearningMemoryId, validateLearningMemoryInput, type LearningMemory, type LearningMemoryInput, type LearningMemoryStore} from '@/src/core/harness/learningMemory';
 
 export const LEARNING_MEMORY_DATABASE_NAME = 'FluentReadLearningMemories';
 interface MemoryMetadata {key: 'generation'; value: number}

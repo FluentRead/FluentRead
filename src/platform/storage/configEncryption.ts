@@ -6,6 +6,8 @@
  * 模块边界：本文件只处理配置值的可逆加解密与密文格式，不访问 IndexedDB、浏览器 storage、runtime 消息或配置领域模型；持久化和迁移由 configRepository 负责。
  */
 
+import {base64ToBytes, bytesToBase64} from '@/src/shared/function/base64';
+
 export const FLUENTREAD_CONFIG_ENCRYPTION_KEY = 'FluentReadEncryption' as const;
 export const CONFIG_ENCRYPTION_FORMAT = 'fluentread-config' as const;
 export const CONFIG_ENCRYPTION_VERSION = 1 as const;
@@ -23,23 +25,6 @@ export interface ConfigCryptoRuntime {
     readonly crypto: Crypto;
     readonly encoder: TextEncoder;
     readonly decoder: TextDecoder;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += 32_768) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
-    }
-    return btoa(binary);
-}
-
-function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
-    const binary = atob(value);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-        bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes;
 }
 
 export function isEncryptedConfigPayload(value: unknown): value is EncryptedConfigPayload {

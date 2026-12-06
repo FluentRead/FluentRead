@@ -908,4 +908,51 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await hub.runAction({engine: 'local-asr', modelId: 'tiny', action: 'remove'});
         expect(dispatchedTypes.some(type => type.includes('INFORMATION_HIGHLIGHT'))).toBe(false);
     });
+
+    it('persists and clears VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY receipts when preparing/removing localAsr models', async () => {
+        const storageData: Record<string, unknown> = {};
+        const offscreenSend = vi.fn(async () => ({success: true}));
+        let failNextStorageWrite = false;
+        const adapters = createEdgeAiHubOffscreenAdapters({
+            offscreen: {send: offscreenSend as never},
+            storage: {
+                get: async (keys) => Array.isArray(keys)
+                    ? Object.fromEntries(keys.map(key => [key, storageData[key]]))
+                    : {[keys]: storageData[keys]},
+                set: async (value) => {
+                    if (failNextStorageWrite) {
+                        failNextStorageWrite = false;
+                        throw new Error('transient storage write failure');
+                    }
+                    Object.assign(storageData, value);
+                },
+            },
+            probeMirrors: async () => [],
+            readVideoCacheState: async (receipts) => {
+                const models = Array.isArray(receipts) ? receipts.filter((item): item is 'tiny' | 'base' | 'small' => typeof item === 'string') : [];
+                return {models, localModels: models, sharedModels: []};
+            },
+            now: () => 7000,
+        });
+
+        const before = await adapters.engines.localAsr.list();
+        expect(before.find(item => item.modelId === 'tiny')?.downloaded).toBe(false);
+
+        // Transient storage write error rejects cleanly without poisoning subsequent serialized receipt writes.
+        failNextStorageWrite = true;
+        await expect(adapters.engines.localAsr.prepare('tiny', {preference: 'auto', customMirrorUrl: ''}))
+            .rejects.toThrow('transient storage write failure');
+
+        await adapters.engines.localAsr.prepare('tiny', {preference: 'auto', customMirrorUrl: ''});
+        expect(offscreenSend).toHaveBeenCalledWith(
+            expect.objectContaining({type: 'VIDEO_AI_PREPARE', model: 'tiny', keepWarm: false}),
+            {timeoutMs: 630_000},
+        );
+        const afterPrepare = await adapters.engines.localAsr.list();
+        expect(afterPrepare.find(item => item.modelId === 'tiny')).toMatchObject({downloaded: true, phase: 'ready'});
+
+        await adapters.engines.localAsr.remove('tiny');
+        const afterRemove = await adapters.engines.localAsr.list();
+        expect(afterRemove.find(item => item.modelId === 'tiny')).toMatchObject({downloaded: false, phase: 'idle'});
+    });
 });

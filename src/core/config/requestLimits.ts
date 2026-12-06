@@ -6,6 +6,7 @@
  * 模块边界：本文件属于 core 配置领域层，只处理配置数据，不读取存储、不访问浏览器 API、不启动调度器；持久化与请求执行分别由 services 和 translation 层负责。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
 import {
     normalizeMaxConcurrentTranslations,
     normalizeTranslationRequestsPerMinute,
@@ -25,10 +26,6 @@ export interface RequestLimitPreference {
 
 export type ServiceRequestLimits = Record<string, RequestLimitPreference>;
 export type ModelRequestLimits = Record<string, Record<string, RequestLimitPreference>>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function own(value: object, key: string): boolean {
     return Object.prototype.hasOwnProperty.call(value, key);

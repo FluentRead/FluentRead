@@ -62,10 +62,6 @@ export interface SelectionTtsSynthesisDependencies {
     readonly now?: () => number;
 }
 
-export interface SelectionTtsSynthesisError extends Error {
-    readonly code?: string;
-}
-
 /** 模型未下载或语言不支持表示本地来源不可用，而不是一次真正的合成失败。 */
 function isLocalTtsUnavailable(error: unknown): boolean {
     const code = localTtsErrorCode(error);

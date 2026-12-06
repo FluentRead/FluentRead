@@ -28,7 +28,6 @@ const dom = await vi.hoisted(async () => {
 
 import * as Vue from 'vue';
 import {Config} from '@/src/core/config/model';
-import * as preview from '@/src/core/config/selectionPreview';
 import * as clickSelection from '@/src/core/config/clickSelection';
 import * as localTts from '@/src/core/config/localTts';
 import * as selectionDictionary from '@/src/core/config/selectionDictionary';
@@ -71,7 +70,6 @@ function loadClient(relative: string, components = new Map<string, Vue.Component
         '@/src/ui/components/UiSelect.vue': {__esModule: true, default: SelectPort},
         './components/SettingsItem.vue': {__esModule: true, default: SettingsItemPort},
         './DictionaryWorkspaceSettings.vue': {__esModule: true, default: Vue.defineComponent({setup: () => () => Vue.h('div', {'data-dictionary-workspace-port': ''})})},
-        '@/src/core/config/selectionPreview': preview,
         '@/src/features/reading-assistant/ui/answer/public': {ReadingAnswer: ReadingAnswerPort},
         './HarnessSettings.vue': {__esModule: true, default: HarnessSettingsPort},
         './settings-card-heading.css': {},

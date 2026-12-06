@@ -84,7 +84,6 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
         targets.set(normalizePath(resolve(root, 'src/core/harness/promptDefaults.ts')), {names: ['GRAMMAR_CARD_FORMAT']});
         targets.set(normalizePath(resolve(root, 'src/services/diagnostics/index.ts')), {names: ['diagnosticUiKeys']});
         targets.set(normalizePath(resolve(root, 'src/core/language/codes.ts')), {names: ['LANGUAGE_ALIASES', 'DEFAULT_SCRIPTS']});
-        targets.set(normalizePath(resolve(root, 'src/core/config/selectionPreview.ts')), {names: ['learningPreviewAnswers']});
         targets.set(normalizePath(resolve(root, 'src/ui/translationLoadingIndicator.ts')), {names: ['HOST_IMPORTANT_STYLES']});
         targets.set(normalizePath(resolve(root, 'src/core/config/localTts.ts')), {names: ['LOCAL_TTS_MODE_OPTIONS', 'LOCAL_TTS_VOICE_OPTIONS']});
     }

@@ -6,6 +6,7 @@
  */
 
 import {hasDistinctTranslation} from '@/src/core/translation/result';
+import {escapeHtml} from '@/src/shared/text/htmlEscape';
 import {
     BILINGUAL_ARCHIVE_MANIFEST_ID,
     BILINGUAL_ARCHIVE_MANIFEST_MIME,
@@ -73,15 +74,47 @@ export interface ParsedBilingualArchive {
 
 const ARCHIVE_CSP = "default-src 'none'; script-src 'none'; object-src 'none'; img-src data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none';";
 
-function escapeHtml(value: string): string {
-    return value
-        .replace(/&/gu, '&amp;')
-        .replace(/</gu, '&lt;')
-        .replace(/>/gu, '&gt;')
-        .replace(/"/gu, '&quot;')
-        .replace(/'/gu, '&#39;');
-}
+const sharedUtf8Encoder = new TextEncoder();
+const ARCHIVE_SUFFIX_HTML = '</script>\n</body>\n</html>';
+const ARCHIVE_SUFFIX_BYTES = sharedUtf8Encoder.encode(ARCHIVE_SUFFIX_HTML);
 
+/** 仅按 1 遍原生 UTF-8 编码拼接归档字节与回填总字节数，避免大归档二次渲染与二次整文编码。 */
+function assembleArchiveOutput(
+    prefixHtml: string,
+    draftManifestJson: string,
+): {readonly html: string; readonly bytes: Uint8Array} {
+    const prefixBytes = sharedUtf8Encoder.encode(prefixHtml);
+    const draftManifestBytes = sharedUtf8Encoder.encode(draftManifestJson);
+    const draftBytes = prefixBytes.byteLength + draftManifestBytes.byteLength + ARCHIVE_SUFFIX_BYTES.byteLength;
+    const totalBytesToken = '"totalBytes":0';
+    const tokenIndex = draftManifestJson.lastIndexOf(totalBytesToken);
+    const tokenPrefixLen = '"totalBytes":'.length;
+    const draftBytesText = String(draftBytes);
+    const finalManifestJson = `${draftManifestJson.slice(0, tokenIndex + tokenPrefixLen)}${draftBytesText}${draftManifestJson.slice(tokenIndex + totalBytesToken.length)}`;
+    const html = `${prefixHtml}${finalManifestJson}${ARCHIVE_SUFFIX_HTML}`;
+
+    // stats 尾部（"totalBytes":0,"truncated":bool}}）全为 7-bit ASCII，字节偏移与字符偏移严格一致。
+    const tailLength = draftManifestJson.length - tokenIndex;
+    const tokenByteOffset = draftManifestBytes.byteLength - tailLength;
+    const manifestHead = draftManifestBytes.subarray(0, tokenByteOffset + tokenPrefixLen);
+    const manifestTail = draftManifestBytes.subarray(tokenByteOffset + totalBytesToken.length);
+    const draftBytesAscii = sharedUtf8Encoder.encode(draftBytesText);
+
+    const bytes = new Uint8Array(
+        prefixBytes.byteLength + manifestHead.byteLength + draftBytesAscii.byteLength + manifestTail.byteLength + ARCHIVE_SUFFIX_BYTES.byteLength,
+    );
+    let offset = 0;
+    bytes.set(prefixBytes, offset);
+    offset += prefixBytes.byteLength;
+    bytes.set(manifestHead, offset);
+    offset += manifestHead.byteLength;
+    bytes.set(draftBytesAscii, offset);
+    offset += draftBytesAscii.byteLength;
+    bytes.set(manifestTail, offset);
+    offset += manifestTail.byteLength;
+    bytes.set(ARCHIVE_SUFFIX_BYTES, offset);
+    return {html, bytes};
+}
 function escapeMultilineHtml(value: string): string {
     return escapeHtml(value).replace(/\r\n?|\n/gu, '<br>');
 }
@@ -232,6 +265,55 @@ function renderAppendixHtml(highlights: readonly ArchiveHighlightItem[], appendi
     return `<section class="fr-appendix" aria-label="${escapeHtml(appendixTitle)}"><h2>${escapeHtml(appendixTitle)}</h2><ul class="fr-appendix-list">${cards}</ul></section>`;
 }
 
+function renderArchivePrefixHtml(options: {
+    readonly targetLanguage: string;
+    readonly title: string;
+    readonly css: string;
+    readonly defaultView: ArchiveViewMode;
+    readonly labels: BilingualArchiveLabels;
+    readonly capturedAt: string;
+    readonly safeSourceUrl?: string;
+    readonly bodyContent: string;
+    readonly appendixHtml: string;
+}): string {
+    const {targetLanguage, title, css, defaultView, labels, capturedAt, safeSourceUrl, bodyContent, appendixHtml} = options;
+    const sourceLinkHtml = safeSourceUrl
+        ? `<a href="${escapeHtml(safeSourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(labels.sourceLink)}</a>`
+        : '';
+    return [
+        '<!doctype html>',
+        `<html lang="${escapeHtml(targetLanguage || 'zh-CN')}">`,
+        '<head>',
+        '<meta charset="utf-8">',
+        `<meta http-equiv="Content-Security-Policy" content="${ARCHIVE_CSP}">`,
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        `<title>${escapeHtml(title)}</title>`,
+        `<style>${css}</style>`,
+        '</head>',
+        '<body>',
+        `<input class="fr-view-radio" type="radio" name="fr-archive-view" id="fr-mode-bilingual"${defaultView === 'bilingual' ? ' checked' : ''}>`,
+        `<input class="fr-view-radio" type="radio" name="fr-archive-view" id="fr-mode-source"${defaultView === 'source' ? ' checked' : ''}>`,
+        `<input class="fr-view-radio" type="radio" name="fr-archive-view" id="fr-mode-translated"${defaultView === 'translated' ? ' checked' : ''}>`,
+        '<header class="fr-toolbar">',
+        `<div class="fr-brand"><strong>FluentRead</strong><span title="${escapeHtml(title)}">${escapeHtml(title)}</span></div>`,
+        '<div class="fr-mode-switch" role="radiogroup">',
+        `<label class="fr-mode-label" for="fr-mode-bilingual">${escapeHtml(labels.bilingual)}</label>`,
+        `<label class="fr-mode-label" for="fr-mode-source">${escapeHtml(labels.source)}</label>`,
+        `<label class="fr-mode-label" for="fr-mode-translated">${escapeHtml(labels.translated)}</label>`,
+        '</div>',
+        '</header>',
+        '<main class="fr-archive-shell">',
+        '<div class="fr-archive-header">',
+        `<h1>${escapeHtml(title)}</h1>`,
+        `<div class="fr-archive-meta"><span>${escapeHtml(capturedAt)}</span>${sourceLinkHtml}</div>`,
+        '</div>',
+        `<article class="fr-archive-body">${bodyContent}</article>`,
+        appendixHtml,
+        '</main>',
+        `<script type="${BILINGUAL_ARCHIVE_MANIFEST_MIME}" id="${BILINGUAL_ARCHIVE_MANIFEST_ID}">`,
+    ].join('\n');
+}
+
 /**
  * 构建自包含、零脚本、纯 CSS 三态切换的双语单文件 HTML 归档快照，
  * 并内嵌经严格 `<`/`>`/`\u2028`/`\u2029` 转义的 `application/vnd.fluentread.archive+json` 清单。
@@ -275,67 +357,28 @@ export function buildBilingualArchiveHtml(input: BuildBilingualArchiveInput): Bu
         },
     };
 
-    const renderWithManifest = (manifest: BilingualArchiveManifestV1): string => {
-        const safeManifestJson = serializeArchiveManifestJson(manifest);
-        const sourceLinkHtml = safeSourceUrl
-            ? `<a href="${escapeHtml(safeSourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(labels.sourceLink)}</a>`
-            : '';
-        return [
-            '<!doctype html>',
-            `<html lang="${escapeHtml(input.targetLanguage || 'zh-CN')}">`,
-            '<head>',
-            '<meta charset="utf-8">',
-            `<meta http-equiv="Content-Security-Policy" content="${ARCHIVE_CSP}">`,
-            '<meta name="viewport" content="width=device-width, initial-scale=1">',
-            `<title>${escapeHtml(title)}</title>`,
-            `<style>${css}</style>`,
-            '</head>',
-            '<body>',
-            `<input class="fr-view-radio" type="radio" name="fr-archive-view" id="fr-mode-bilingual"${defaultView === 'bilingual' ? ' checked' : ''}>`,
-            `<input class="fr-view-radio" type="radio" name="fr-archive-view" id="fr-mode-source"${defaultView === 'source' ? ' checked' : ''}>`,
-            `<input class="fr-view-radio" type="radio" name="fr-archive-view" id="fr-mode-translated"${defaultView === 'translated' ? ' checked' : ''}>`,
-            '<header class="fr-toolbar">',
-            `<div class="fr-brand"><strong>FluentRead</strong><span title="${escapeHtml(title)}">${escapeHtml(title)}</span></div>`,
-            '<div class="fr-mode-switch" role="radiogroup">',
-            `<label class="fr-mode-label" for="fr-mode-bilingual">${escapeHtml(labels.bilingual)}</label>`,
-            `<label class="fr-mode-label" for="fr-mode-source">${escapeHtml(labels.source)}</label>`,
-            `<label class="fr-mode-label" for="fr-mode-translated">${escapeHtml(labels.translated)}</label>`,
-            '</div>',
-            '</header>',
-            '<main class="fr-archive-shell">',
-            '<div class="fr-archive-header">',
-            `<h1>${escapeHtml(title)}</h1>`,
-            `<div class="fr-archive-meta"><span>${escapeHtml(capturedAt)}</span>${sourceLinkHtml}</div>`,
-            '</div>',
-            `<article class="fr-archive-body">${bodyContent}</article>`,
-            appendixHtml,
-            '</main>',
-            `<script type="${BILINGUAL_ARCHIVE_MANIFEST_MIME}" id="${BILINGUAL_ARCHIVE_MANIFEST_ID}">${safeManifestJson}</script>`,
-            '</body>',
-            '</html>',
-        ].join('\n');
-    };
-
-    const encoder = new TextEncoder();
-    const draftHtml = renderWithManifest(baseManifest);
-    const draftBytes = encoder.encode(draftHtml).byteLength;
-    const finalManifest: BilingualArchiveManifestV1 = {
-        ...baseManifest,
-        stats: {
-            ...baseManifest.stats,
-            totalBytes: draftBytes,
-        },
-    };
-    const html = renderWithManifest(finalManifest);
-    const bytes = encoder.encode(html);
+    const prefixHtml = renderArchivePrefixHtml({
+        targetLanguage: input.targetLanguage,
+        title,
+        css,
+        defaultView,
+        labels,
+        capturedAt,
+        safeSourceUrl,
+        bodyContent,
+        appendixHtml,
+    });
+    // 单遍序列化清单与单遍原生 UTF-8 编码，避免大归档二次渲染与编码。
+    const draftManifestJson = serializeArchiveManifestJson(baseManifest);
+    const {html, bytes} = assembleArchiveOutput(prefixHtml, draftManifestJson);
 
     return {
         html,
         bytes,
         manifest: {
-            ...finalManifest,
+            ...baseManifest,
             stats: {
-                ...finalManifest.stats,
+                ...baseManifest.stats,
                 totalBytes: bytes.byteLength,
             },
         },

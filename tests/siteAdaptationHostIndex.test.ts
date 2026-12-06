@@ -195,4 +195,21 @@ describe('HostnameSuffixIndex & lazy site-adaptation compiler', () => {
         expect(session.matchAdapters(new URL('https://docs.example.test/api/v1')).map((a) => a.id)).toEqual(['docs']);
         expect(session.matchAdapters(new URL('https://docs.example.test/home'))).toEqual([]);
     });
+
+    it('reuses cached prebuilt trie for default frozen builtin pack while keeping per-index compiled caches isolated', () => {
+        const defaults = normalizeSiteAdaptationSettings(undefined);
+        const first = createComposedSiteRuleIndex(builtinSiteRulePack, defaults);
+        const second = createComposedSiteRuleIndex(builtinSiteRulePack, defaults);
+        expect(first.size).toBe(builtinSiteRulePack.rules.length);
+        expect(second.size).toBe(builtinSiteRulePack.rules.length);
+        expect(first.hostBucketCount).toBe(second.hostBucketCount);
+        const targetUrl = new URL('https://x.com/home');
+        expect(first.matchAdapters(targetUrl).length).toBeGreaterThan(0);
+        expect(first.getCompiledCount()).toBeGreaterThan(0);
+        expect(second.getCompiledCount()).toBe(0);
+        first.clearCompiledCache();
+        expect(first.getCompiledCount()).toBe(0);
+        expect(second.matchAdapters(targetUrl).length).toBeGreaterThan(0);
+        expect(second.getCompiledCount()).toBeGreaterThan(0);
+    });
 });

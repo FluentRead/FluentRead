@@ -1,10 +1,7 @@
 {
   "bilingualArchive.exportButton": "导出双语离线快照（HTML）",
   "bilingualArchive.exportHint": "生成零脚本单文件 HTML，离线支持原文、双语与译文三态切换，可再次导入继续阅读。",
-  "bilingualArchive.exporting": "正在打包双语离线快照…",
   "bilingualArchive.exportSuccess": "已保存双语离线快照：{fileName}",
-  "bilingualArchive.exportSuccessWithSkipped": "已保存双语离线快照：{fileName}（跳过 {skipped} 项受限或超限外链资源）",
-  "bilingualArchive.exportTruncated": "已达到体积预算上限，部分资源保留外链引用。",
   "bilingualArchive.exportError": "离线快照导出失败：{reason}",
   "bilingualArchive.importButton": "导入双语快照",
   "bilingualArchive.importHint": "选择或拖入 FluentRead 双语 HTML 快照，自动恢复原文、译文与批注继续阅读。",

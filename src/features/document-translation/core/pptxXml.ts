@@ -6,6 +6,7 @@
  */
 import {SaxesParser} from 'saxes';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
+import {escapeXml as xmlEscape} from '@/src/shared/text/htmlEscape';
 import {isTranslatablePptxText} from './officeTextFilter';
 
 export {isTranslatablePptxText};
@@ -48,15 +49,6 @@ interface AnalyzedPptxParagraph {
 
 function stripInvalidXmlChars(value: string): string {
     return value.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '');
-}
-
-function xmlEscape(value: string): string {
-    return value
-        .replace(/&/gu, '&amp;')
-        .replace(/</gu, '&lt;')
-        .replace(/>/gu, '&gt;')
-        .replace(/"/gu, '&quot;')
-        .replace(/'/gu, '&apos;');
 }
 
 /** 规范化 OPC 关系目标路径，兼容以 `/` 开头的包根路径与相对路径。 */

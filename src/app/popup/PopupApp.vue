@@ -114,7 +114,7 @@
           <h2 id="donation-title">{{ t('popup.donationTitle') }}</h2>
           <p class="donation-description">{{ t('popup.donationDescription') }}</p>
           <section class="donation-method donation-wechat">
-            <div class="donation-method-heading"><h3>{{ t('popup.donationWechat') }}</h3><span>WeChat Support</span></div>
+            <div class="donation-method-heading"><h3>{{ t('popup.donationWechat') }}</h3><span v-if="t('popup.donationWechat') !== 'WeChat Support'">WeChat Support</span></div>
             <button
               class="donation-qr-frame"
               :class="{ 'is-enlarged': donationQrEnlarged }"

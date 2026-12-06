@@ -6,6 +6,8 @@
  * 模块边界：本文件属于 core 领域层，只处理不含凭据的公开 profile 数据；API Key 继续由 Config.token[serviceId] 和专用凭据存储持有，本文件只使用运行时随机源生成身份，不读写存储、不访问扩展 API，也不发起网络请求。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
+
 export const MAX_CUSTOM_OPENAI_MODELS_PER_PROVIDER = 50 as const;
 export const MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH = 80 as const;
 export const MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH = 2_048 as const;
@@ -30,10 +32,6 @@ export interface CustomOpenAIServiceOption {
     label: string;
     description?: string;
     disabled?: boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function boundedString(value: unknown, maximumLength: number): string {

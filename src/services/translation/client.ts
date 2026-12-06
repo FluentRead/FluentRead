@@ -12,6 +12,7 @@
  */
 
 import browser from 'webextension-polyfill';
+import {isAbortError} from '@/src/shared/function/abort';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {getFeatureModelById} from '@/src/core/config/featureServices';
@@ -143,10 +144,6 @@ const videoCountPersistence = createConfigCountPersistenceQueue({
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw createAbortError();
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
 }
 
 function shouldRetryTranslationRequest(

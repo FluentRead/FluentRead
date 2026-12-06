@@ -136,8 +136,26 @@ describe('document glossary candidates', () => {
         expect(result).toEqual(['old', 'manually corrected', 'New same phrase', '']);
     });
 
-    it('provides localised document-only copy', () => {
-        expect(getDocumentGlossaryCopy('zh-CN').extract).toBe('提取术语候选');
-        expect(getDocumentGlossaryCopy('en-US').extract).toBe('Find glossary candidates');
+    it('provides localised document-only copy across all 8 UI languages', () => {
+        const expectedExtract = {
+            'zh-CN': '提取术语候选',
+            'zh-TW': '擷取術語候選',
+            'en-US': 'Find glossary candidates',
+            'ja-JP': '用語候補を抽出',
+            'ko-KR': '용어 후보 추출',
+            'fr-FR': 'Extraire des candidats',
+            'es-ES': 'Buscar candidatos de glosario',
+            'ru-RU': 'Найти кандидатов в глоссарий',
+        } as const;
+        const baseKeys = Object.keys(getDocumentGlossaryCopy('zh-CN')).sort();
+        for (const [locale, extract] of Object.entries(expectedExtract)) {
+            const copy = getDocumentGlossaryCopy(locale);
+            expect(Object.keys(copy).sort(), locale).toEqual(baseKeys);
+            expect(copy.extract, locale).toBe(extract);
+            for (const [key, value] of Object.entries(copy)) {
+                expect(value.trim(), `${locale}.${key}`).not.toBe('');
+            }
+        }
+        expect(getDocumentGlossaryCopy('unknown-locale').extract).toBe('提取术语候选');
     });
 });

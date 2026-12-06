@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "本地写作预检",
-  "writingPrecheck.description": "在输入框中以毫秒级本地规则实时检查英语拼写、重复词、冠词、标点与中英混排间距，零网络消耗，并支持一键升级 AI 深度润色。",
   "writingPrecheck.badgeLocal": "本地预检",
   "writingPrecheck.severity.error": "待修正",
   "writingPrecheck.severity.style": "排版建议",

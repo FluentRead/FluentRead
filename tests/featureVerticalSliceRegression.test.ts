@@ -13,13 +13,16 @@ describe('划词、圈选和图片翻译纵向切片回归', () => {
         const content = source('entrypoints/content.ts');
         const runtime = source('src/app/content/runtime.ts');
         const appFeatures = source('src/app/content/features.ts');
+        const lazyImage = source('src/app/content/lazyImageTranslation.ts');
 
         expect(content).toContain("from '@/src/app/content/runtime'");
         expect(content).not.toContain('@/src/features/');
         expect(runtime).toContain("from './features'");
         expect(appFeatures).toContain("from '@/src/features/selection-translation/public'");
         expect(appFeatures).toContain("from '@/src/features/area-translation/public'");
-        expect(appFeatures).toContain("from '@/src/features/image-translation/public'");
+        expect(appFeatures).toContain("from './lazyImageTranslation'");
+        expect(lazyImage).toContain("from '@/src/features/image-translation/bridge/public'");
+        expect(lazyImage).toContain("import('@/src/features/image-translation/public')");
     });
 
     it('旧工具实现不再形成第二份运行时真源', () => {

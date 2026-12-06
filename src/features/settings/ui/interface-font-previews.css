@@ -1,6 +1,0 @@
-/**
- * @file src/features/settings/ui/interface-font-previews.css
- * 文件职责：为设置页字体卡片声明预览字体占位样式边界，避免将 18 份 WOFF2 预览子集静态打入扩展发布包。
- * 主要内容：预览字体的 400/700 字形子集改由 `interfaceFontPreviews.ts` 通过 `verifiedAssetCache` 按需下载校验并以 `FontFace` API 注册，离线时自然回退系统字体。
- * 模块边界：不包含任何静态字库声明或远程资源引用，不参与完整界面字体缓存，也不改变宿主网页字体。
- */

@@ -1,8 +1,3 @@
 {
-  "bergamotTranslation.title": "Быстрый лёгкий офлайн-перевод (Bergamot)",
-  "bergamotTranslation.description": "Компактный офлайн-перевод с лексическим отсечением и выравниванием встроенных HTML-тегов на уровне слов (17–52 МБ на направление).",
-  "bergamotTranslation.badge": "Быстрый и лёгкий",
-  "bergamotTranslation.inlineMarkupSupported": "Выравнивание встроенных HTML-тегов",
-  "bergamotTranslation.fallbackNotice": "Проверка встроенной разметки не пройдена; выполнен переход на обычный текст.",
-  "bergamotTranslation.runtimeNotReady": "Лёгкий офлайн-движок не подключён; используется активный сервис перевода."
+  "bergamotTranslation.title": "Быстрый лёгкий офлайн-перевод (Bergamot)"
 }

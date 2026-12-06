@@ -6,6 +6,8 @@
  * 模块边界：本文件只处理公开配置数据，不判断供应商协议、不构造网络请求也不读写存储；协议字段映射与模型能力判定由翻译模板层负责。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
+
 export const MODEL_THINKING_EFFORTS = [
     'minimal',
     'low',
@@ -30,10 +32,6 @@ export type ModelThinkingMapping = Record<string, Record<string, ModelThinkingPr
 
 const EFFORT_SET: ReadonlySet<string> = new Set(MODEL_THINKING_EFFORTS);
 const MODE_SET: ReadonlySet<string> = new Set(MODEL_THINKING_MODES);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 export function isModelThinkingEffort(value: unknown): value is ModelThinkingEffort {
     return typeof value === 'string' && EFFORT_SET.has(value);

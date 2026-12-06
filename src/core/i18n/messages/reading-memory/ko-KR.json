@@ -7,7 +7,6 @@
   "readingMemory.saveMemoryFailed": "읽기 메모리 저장에 실패했습니다",
   "readingMemory.memoryScopeDocument": "현재 문서만",
   "readingMemory.memoryScopeVideo": "현재 동영상만",
-  "readingMemory.memoryScopeProject": "프로젝트: {name}",
   "readingMemory.reencounterDue": "복습 필요",
   "readingMemory.reencounterMastery": "숙련도 {level}/5",
   "readingMemory.reencounterAgain": "다시",

@@ -11,11 +11,7 @@ export const STATS_MAX_TIMESTAMP = 8_640_000_000_000_000 as const;
 let generatedEventSequence = 0;
 
 /** 仅接受普通对象（拒绝 null、数组和自定义原型对象）。 */
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
-}
+export {isPlainRecord} from '@/src/shared/function/guards';
 
 /** 按白名单清洗标识文本：移除控制字符、折叠空白并截断到安全长度。 */
 export function normalizeIdentifier(value: unknown, label: string, allowEmpty = false): string {

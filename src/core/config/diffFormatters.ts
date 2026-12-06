@@ -6,6 +6,7 @@
  * 模块边界：仅服务于 src/core/config/diff.ts，依赖 diffLabels 与 credentials 的敏感键判定，不直接构建分组差异或接触浏览器存储。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
 import {isSensitiveConfigKey} from './credentials';
 import {
     LANGUAGE_LABELS,
@@ -27,9 +28,7 @@ const MAX_PREVIEW_DEPTH = 32;
 export const DEPTH_LIMITED_PREVIEW = Symbol('depth-limited-preview');
 export const DEPTH_LIMITED_SUMMARY = '已配置（内容已摘要）';
 
-export function isRecord(value: unknown): value is ConfigRecord {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+export {isRecord};
 
 export function configRecord(value: unknown): ConfigRecord {
     return isRecord(value) ? value : {};

@@ -6,11 +6,9 @@
  * 模块边界：本文件只处理配置值转换，不读写浏览器存储、不发起网络请求，也不负责 provider/UI 编排。
  */
 
-export type ApiKeys = Record<string, string[]>;
+import {isRecord} from '@/src/shared/function/guards';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+export type ApiKeys = Record<string, string[]>;
 
 function normalizeKeyRows(value: readonly unknown[]): string[] {
     const rows: string[] = [];

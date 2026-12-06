@@ -6,6 +6,7 @@
  * 模块边界：本文件只解释 provider 已解析 JSON 中的 usage 子对象和单个模型名，不读取配置、发送网络请求、估算缺失 token，也不接触原始响应正文或统计仓库。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
 import type {TranslationModelUsageObservation} from '@/src/services/translation/types';
 
 type UnknownRecord = Record<string, unknown>;
@@ -17,10 +18,6 @@ type TokenValue =
 
 const MISSING_TOKEN: TokenValue = {kind: 'missing'};
 const MALFORMED_TOKEN: TokenValue = {kind: 'malformed'};
-
-function isRecord(value: unknown): value is UnknownRecord {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function readUsageRecord(value: unknown): UnknownRecord | 'unreported' | 'malformed' {
     if (value === undefined || value === null) return 'unreported';

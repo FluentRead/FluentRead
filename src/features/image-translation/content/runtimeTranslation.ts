@@ -1,0 +1,536 @@
+/**
+ * @file src/features/image-translation/content/runtimeTranslation.ts
+ * 文件职责：实现网页单图与漫画图片的翻译执行流水、状态切换、漫画原图对照、配置变更监听及状态广播。
+ * 主要内容：导出 publishMangaStatus、setMangaPeekOriginal、setButtonState、showTranslatedImage、restoreImageTranslation、restoreMangaImage、translateMangaImage、requestImageTranslation、reuseMangaImage、translateImage 与 watchTranslationConfiguration。
+ * 模块边界：协调 runtimeState/runtimeImageData/runtimeOverlay/runtimeCache 与后台 translateImageInExtension；状态创建和销毁通过 runtimeStore.hooks 回调执行。
+ */
+import {imageLocalFailureMessage, imageTranslationFailureCode} from '../failure';
+import {
+    IMAGE_LOADING_MESSAGE,
+    IMAGE_PREPARING_MESSAGE,
+    IMAGE_PREPARING_REVEAL_DELAY_MS,
+    IMAGE_QUEUED_MESSAGE,
+    imageLoadingProgress,
+    normalizeImageProgress,
+    type ImageTranslationStage,
+} from '../progress';
+import {config, subscribeConfig} from '@/src/services/config/store';
+import {watch} from 'vue';
+import {translateImageInExtension} from '@/src/features/image-translation/services/client';
+import {presentationMatchesSource} from './presentation';
+import type {ImageControlPhase} from './controls';
+import type {MangaTranslationStatus} from './mangaSession';
+import {compressMangaPage} from '../mangaPatchResult';
+import {composeMangaPage} from './mangaCompositor';
+import {
+    clearHoverTimer,
+    configurationIdentity,
+    IMAGE_READ_TIMEOUT_MS,
+    IMAGE_TRANSLATION_TIMEOUT_MS,
+    imageTranslationAllowed,
+    invalidateTranslationTask,
+    mangaSourceLanguage,
+    notifyMangaListener,
+    probeOptionalSegmentationReady,
+    readTranslationConfigurationFingerprint,
+    restoreOriginalImage,
+    runtimeStore,
+    setImageReaderLines,
+    sourceIdentity,
+    translatedImageMessage,
+    withTimeout,
+    type ImageTranslationState,
+} from './runtimeState';
+import {getImageData, loadImage, waitForImageReady} from './runtimeImageData';
+import {updateOverlayPosition} from './runtimeOverlay';
+import {
+    cacheResult,
+    clearMangaCache,
+    clearWarmTasks,
+    deleteCachedResult,
+    lightResult,
+    releaseSurface,
+    saveLightResult,
+    trimFastCache,
+    warmMangaPage,
+} from './runtimeCache';
+
+/** 按住对照原图时无损临时隐藏全部四种漫画载体的译层，不暂停会话、不取消任务、不驱逐缓存。 */
+export function setMangaPeekOriginal(peeking: boolean): void {
+    const next = runtimeStore.mounted && peeking && runtimeStore.mangaStatus.active && imageTranslationAllowed(true);
+    if (runtimeStore.mangaPeekingOriginal === next) return;
+    runtimeStore.mangaPeekingOriginal = next;
+    runtimeStore.mangaCanvas?.setPeekOriginal(next);
+    runtimeStore.mangaBackground?.setPeekOriginal(next);
+    runtimeStore.mangaSegments?.setPeekOriginal(next);
+    for (const state of runtimeStore.activeStates) {
+        if (state.manga && state.phase === 'translated') updateOverlayPosition(state);
+    }
+}
+
+export function publishMangaStatus(status: MangaTranslationStatus): void {
+    if (!status.active || !status.available) {
+        clearWarmTasks();
+        if (runtimeStore.mangaPeekingOriginal) setMangaPeekOriginal(false);
+    }
+    const modeChanged = Boolean(runtimeStore.mangaStatus.prefetching) !== Boolean(status.prefetching);
+    runtimeStore.mangaStatus = {
+        ...status,
+        message: status.pending ? ('message' in status ? status.message : modeChanged ? undefined : runtimeStore.mangaStatus.message) : undefined,
+        progress: status.pending ? ('progress' in status ? status.progress : modeChanged ? undefined : runtimeStore.mangaStatus.progress) : undefined,
+        stage: status.pending ? ('stage' in status ? status.stage : modeChanged ? undefined : runtimeStore.mangaStatus.stage) : undefined,
+    };
+    const snapshot = runtimeStore.mangaStatus;
+    for (const listener of Array.from(runtimeStore.mangaListeners)) {
+        if (runtimeStore.mangaListeners.has(listener)) notifyMangaListener(listener, snapshot);
+    }
+}
+
+function hasVisibleMangaImageLoading(): boolean {
+    for (const candidate of runtimeStore.activeStates) {
+        if (candidate.manga && candidate.phase === 'loading' && candidate.overlay.style.display !== 'none') return true;
+    }
+    return false;
+}
+
+export function setButtonState(
+    state: ImageTranslationState,
+    phase: ImageControlPhase,
+    message: string,
+    progress?: number,
+    stage?: ImageTranslationStage,
+    showPercent?: boolean,
+): void {
+    const phaseChanged = state.phase !== phase;
+    state.phase = phase;
+    const mangaActions = state.manga === true && phase === 'translated' && Boolean(state.translatedImage);
+    const nonMangaWarning = state.manga !== true && (state.lines.some((line) => line.renderSkipped)
+        || (!state.translatedImage && state.lines.length > 0));
+    state.controls.update(phase, message, {
+        prepare: false, animations: config.animations, progress, showPercent, quiet: state.manga === true,
+        mangaActions,
+        mangaOriginalShown: mangaActions && state.mangaOriginalShown === true,
+        retranslate: state.manga !== true && phase === 'translated' && Boolean(state.translatedImage || state.imageUnchanged),
+        peekable: state.manga !== true && phase === 'translated' && Boolean(state.translatedImage),
+        warning: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
+        warningAction: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
+        queued: phase === 'loading' && Boolean(state.queuedTranslation),
+        retainedReading: state.manga !== true && state.retryWhenSegmentationReady === true,
+        modelSettings: phase === 'error' && Boolean(state.localFailure),
+        serviceSettings: phase === 'error', errorDetails: state.errorDetails,
+    });
+    // 状态改变本身未必触发下一帧布局；仅阶段切换时布置边角/居中提示，进度百分比不重复测量图片。
+    if (phaseChanged && (phase === 'loading' || phase === 'error')) updateOverlayPosition(state);
+    if (state.manga && phase === 'loading') {
+        const visible = state.overlay.style.display !== 'none';
+        if (visible || (runtimeStore.mangaStatus.prefetching === true && !hasVisibleMangaImageLoading())) {
+            publishMangaStatus({...runtimeStore.mangaStatus, message, progress, stage});
+        }
+    }
+}
+
+export function showTranslatedImage(state: ImageTranslationState): void {
+    const image = state.translatedImage;
+    if (image) {
+        image.className = 'fluent-read-image-translation-bitmap';
+        image.dataset.animations = String(config.animations !== false);
+        if (image.tagName === 'IMG') (image as HTMLImageElement).alt = '';
+        image.setAttribute('aria-hidden', 'true');
+        if (!state.localBitmapHost) state.overlay.prepend(image);
+    }
+    setImageReaderLines(state);
+    setButtonState(state, 'translated', translatedImageMessage(state));
+    updateOverlayPosition(state);
+}
+
+export function restoreImageTranslation(state: ImageTranslationState): void {
+    state.resultIdentity = null;
+    state.imageUnchanged = false;
+    state.mangaOriginalShown = false;
+    state.mangaQueuedRetry = false;
+    state.peekingOriginal = false;
+    state.retryWhenSegmentationReady = undefined;
+    runtimeStore.warming.get(state.image)?.controller.abort();
+    state.abortController?.abort();
+    invalidateTranslationTask(state);
+    state.abortController = null;
+    state.waitingForImage = false;
+    restoreOriginalImage(state);
+    releaseSurface(state);
+    state.lines = [];
+    state.controls.setLines([]);
+    setButtonState(state, 'idle', runtimeStore.resultCache.has(state.image) ? '查看译图' : '翻译图片');
+    updateOverlayPosition(state);
+    runtimeStore.hooks.scheduleIdleStateRemoval(state);
+}
+
+/** 原文对照保留当前可见页的已解码结果；离屏和卸载仍由有界缓存/状态释放负责。 */
+export function restoreMangaImage(image: HTMLImageElement): void {
+    const state = runtimeStore.states.get(image);
+    if (!state) return;
+    state.mangaOriginalShown = false;
+    if (state.phase === 'loading' || state.resultIdentity === null) {restoreImageTranslation(state); return;}
+    restoreOriginalImage(state);
+    state.translatedImage?.remove();
+    state.controls.hideReader();
+    setButtonState(state, 'idle', '查看译图');
+    updateOverlayPosition(state);
+}
+
+function requestIsCurrent(state: ImageTranslationState, controller: AbortController): boolean {
+    if (controller.signal.aborted || state.abortController !== controller || runtimeStore.states.get(state.image) !== state) return false;
+    // 普通图片与漫画共用挂载；关闭其中一个模式时，迟到结果不能重显或重启该模式。
+    if (!imageTranslationAllowed(state.manga === true)) {restoreImageTranslation(state); return false;}
+    if (!state.image.isConnected) {runtimeStore.hooks.removeState(state); return false;}
+    if (sourceIdentity(state.image) !== state.sourceIdentity || !presentationMatchesSource(state.image, state.presentation)) {
+        runtimeStore.hooks.invalidateSource(state);
+        return false;
+    }
+    return true;
+}
+
+function applySyncReuseCandidate(
+    state: ImageTranslationState,
+    identity: string,
+    currentReusable: unknown,
+    cachedReusable: boolean | undefined,
+    cached: ReturnType<typeof runtimeStore.resultCache.get>,
+): boolean {
+    if (currentReusable) {showTranslatedImage(state); return true;}
+    if (cachedReusable && cached) {
+        runtimeStore.resultCache.delete(state.image);
+        runtimeStore.resultCache.set(state.image, cached);
+        // 状态探测让出期间此项可能已被其他图片淘汰，重新纳入时仍遵守数量/像素预算。
+        trimFastCache();
+        state.resultIdentity = identity;
+        state.translatedImage = cached.translatedImage;
+        state.imageUnchanged = cached.imageUnchanged;
+        state.retryWhenSegmentationReady = cached.retryWhenSegmentationReady;
+        state.lines = cached.lines;
+        showTranslatedImage(state);
+        return true;
+    }
+    return false;
+}
+
+async function probeRetainedSegmentation(
+    state: ImageTranslationState,
+    retained: {lines: ImageTranslationState['lines']; translatedImage: ImageTranslationState['translatedImage']},
+    identity: string,
+): Promise<'abort' | 'reuse' | 'retry'> {
+    // 恢复原图已清空活动文字，探测失败或等待时仍保留缓存中的完整阅读译文。
+    state.lines = retained.lines;
+    state.retryWhenSegmentationReady = true;
+    setImageReaderLines(state);
+    const controller = new AbortController();
+    state.abortController = controller;
+    setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress(), undefined, false);
+    try {
+        const retryWithResource = await probeOptionalSegmentationReady(controller.signal).catch((error) => {
+            // 临时译图可用时，状态读取异常仍可复用它。原图保留分支继续显示可重试的错误。
+            if (retained.translatedImage) return false;
+            throw error;
+        });
+        if (!requestIsCurrent(state, controller)) return 'abort';
+        if (configurationIdentity(state.manga) !== identity) throw new Error('翻译设置已更改，请重试');
+        return retryWithResource ? 'retry' : 'reuse';
+    } catch (error) {
+        if (!requestIsCurrent(state, controller)) return 'abort';
+        setButtonState(state, 'error', `图片翻译失败：${error instanceof Error ? error.message : String(error)}`);
+        return 'abort';
+    } finally {
+        if (state.abortController === controller) state.abortController = null;
+    }
+}
+
+function createTranslationProgressTracker(state: ImageTranslationState, controller: AbortController) {
+    let loadingProgress = imageLoadingProgress();
+    let preparingRevealed = false;
+    let preparingProgress: number | undefined;
+    let preparingTimer: number | null = null;
+    const clearPreparingReveal = () => {
+        if (preparingTimer !== null) {
+            window.clearTimeout(preparingTimer);
+            preparingTimer = null;
+        }
+        preparingRevealed = false;
+        preparingProgress = undefined;
+    };
+    const onProgress = (stage: ImageTranslationStage, progress?: number) => {
+        if (!requestIsCurrent(state, controller)) return;
+        if (stage === 'preparing') {
+            preparingProgress = normalizeImageProgress(progress);
+            if (preparingRevealed) {
+                setButtonState(state, 'loading', IMAGE_PREPARING_MESSAGE, preparingProgress, stage, true);
+                return;
+            }
+            if (preparingTimer === null) {
+                preparingTimer = window.setTimeout(() => {
+                    preparingTimer = null;
+                    if (!requestIsCurrent(state, controller)) return;
+                    preparingRevealed = true;
+                    setButtonState(state, 'loading', IMAGE_PREPARING_MESSAGE, preparingProgress, 'preparing', true);
+                }, IMAGE_PREPARING_REVEAL_DELAY_MS);
+            }
+            loadingProgress = imageLoadingProgress(stage, progress, loadingProgress);
+            setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, stage, false);
+            return;
+        }
+        clearPreparingReveal();
+        loadingProgress = imageLoadingProgress(stage, progress, loadingProgress);
+        setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, stage, false);
+    };
+    const advanceToRendering = () => {
+        loadingProgress = imageLoadingProgress('rendering', undefined, loadingProgress);
+        setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, 'rendering', false);
+    };
+    return {initialProgress: loadingProgress, clearPreparingReveal, onProgress, advanceToRendering};
+}
+
+function applyEmptyMangaTranslationResult(state: ImageTranslationState, identity: string): void {
+    restoreOriginalImage(state);
+    releaseSurface(state);
+    state.imageUnchanged = false;
+    state.resultIdentity = identity;
+    state.lines = [];
+    if (config.useCache) saveLightResult(state, {width: 1, height: 1, patches: [], lines: []}, identity);
+    cacheResult(state, identity);
+    showTranslatedImage(state);
+}
+
+function finalizeTranslatedImageState(
+    state: ImageTranslationState,
+    result: Awaited<ReturnType<typeof translateImageInExtension>>,
+    identity: string,
+    controller: AbortController,
+    page: ReturnType<typeof compressMangaPage> | undefined,
+    translatedImage: ImageTranslationState['translatedImage'],
+): void {
+    if (!requestIsCurrent(state, controller)) {
+        if (translatedImage?.tagName === 'CANVAS') {(translatedImage as HTMLCanvasElement).width = 0; (translatedImage as HTMLCanvasElement).height = 0;}
+        return;
+    }
+    // 设置在途中变化时不能将旧请求当成新配置的结果；保留原图并让用户直接重试。
+    if (configurationIdentity(state.manga) !== identity) {
+        if (translatedImage?.tagName === 'CANVAS') {(translatedImage as HTMLCanvasElement).width = 0; (translatedImage as HTMLCanvasElement).height = 0;}
+        throw new Error('翻译设置已更改，请重试');
+    }
+    state.resultIdentity = identity;
+    state.translatedImage = translatedImage;
+    state.imageUnchanged = result.imageUnchanged === true;
+    state.retryWhenSegmentationReady = result.retryWhenSegmentationReady;
+    state.lines = result.lines;
+    if (page && config.useCache) saveLightResult(state, page, identity);
+    cacheResult(state, identity);
+    showTranslatedImage(state);
+}
+
+function handleTranslationError(state: ImageTranslationState, controller: AbortController, error: unknown): void {
+    if (!requestIsCurrent(state, controller)) return;
+    controller.abort();
+    const message = error instanceof Error ? error.message : String(error);
+    state.localFailure = imageTranslationFailureCode(error);
+    state.errorDetails = state.localFailure ? message : undefined;
+    setButtonState(state, 'error', state.localFailure ? imageLocalFailureMessage(state.localFailure) : `图片翻译失败：${message}`);
+    runtimeStore.hooks.scheduleIdleStateRemoval(state);
+}
+
+async function performImageTranslation(state: ImageTranslationState): Promise<void> {
+    if (state.phase === 'loading' || !state.image.isConnected || !imageTranslationAllowed(state.manga === true)) return;
+    state.hoverEntry = false;
+    if (sourceIdentity(state.image) !== state.sourceIdentity || !presentationMatchesSource(state.image, state.presentation)) {
+        runtimeStore.hooks.invalidateSource(state);
+    }
+    clearHoverTimer(state);
+    const identity = configurationIdentity(state.manga);
+    const currentReusable = state.resultIdentity === identity && (state.translatedImage || state.manga || state.imageUnchanged);
+    const cached = runtimeStore.resultCache.get(state.image);
+    const cachedReusable = config.useCache && cached?.sourceIdentity === state.sourceIdentity && cached.configurationIdentity === identity;
+    const retained = currentReusable ? state : cachedReusable ? cached : undefined;
+    let retryWithResource = false;
+    if (!state.manga && retained?.retryWhenSegmentationReady) {
+        const probe = await probeRetainedSegmentation(state, retained, identity);
+        if (probe === 'abort') return;
+        retryWithResource = probe === 'retry';
+    }
+    if (!retryWithResource && applySyncReuseCandidate(state, identity, currentReusable, cachedReusable, cached)) return;
+    if (state.manga && lightResult(state.image)) {
+        setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress('rendering'), 'rendering', false);
+        await warmMangaPage(state.image);
+        return;
+    }
+    deleteCachedResult(state.image);
+    state.imageUnchanged = false; state.retryWhenSegmentationReady = undefined;
+    const sourceLanguage = state.manga ? mangaSourceLanguage() : config.from;
+    state.localFailure = undefined; state.errorDetails = undefined;
+    const controller = new AbortController();
+    state.abortController = controller;
+    const tracker = createTranslationProgressTracker(state, controller);
+    controller.signal.addEventListener('abort', tracker.clearPreparingReveal, {once: true});
+    setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, tracker.initialProgress, undefined, false);
+    try {
+        state.waitingForImage = !state.image.complete;
+        await withTimeout(waitForImageReady(state.image, controller.signal), IMAGE_READ_TIMEOUT_MS, '图片加载超时', controller.signal);
+        state.waitingForImage = false;
+        if (!requestIsCurrent(state, controller)) return;
+        const imageData = await withTimeout(
+            getImageData(state.image, {signal: controller.signal, timeoutMs: IMAGE_READ_TIMEOUT_MS, preferOpaqueJpeg: state.manga === true}),
+            IMAGE_READ_TIMEOUT_MS, '图片读取超时', controller.signal,
+        );
+        if (!requestIsCurrent(state, controller)) return;
+        const result = await translateImageInExtension(imageData, sourceLanguage, document.title, {
+            ...(state.manga ? {manga: true} : {}),
+            signal: controller.signal,
+            timeoutMs: state.manga ? 300_000 : IMAGE_TRANSLATION_TIMEOUT_MS,
+            onProgress: tracker.onProgress,
+        });
+        tracker.clearPreparingReveal();
+        if (!requestIsCurrent(state, controller)) return;
+        if (state.manga && result.lines.length === 0 && configurationIdentity(state.manga) === identity) {
+            applyEmptyMangaTranslationResult(state, identity);
+            return;
+        }
+        tracker.advanceToRendering();
+        const page = state.manga && result.mangaPatches ? compressMangaPage(result.mangaPatches, result.lines) : undefined;
+        const translatedImage = page
+            ? (page.patches.length ? await composeMangaPage(state.image, page, controller.signal) : null)
+            : result.imageUnchanged ? null : await withTimeout(loadImage(result.image, controller.signal), IMAGE_READ_TIMEOUT_MS, '译图加载超时', controller.signal);
+        finalizeTranslatedImageState(state, result, identity, controller, page, translatedImage);
+    } catch (error) {
+        handleTranslationError(state, controller, error);
+    } finally {
+        tracker.clearPreparingReveal();
+        controller.signal.removeEventListener('abort', tracker.clearPreparingReveal);
+        if (state.abortController === controller) {state.waitingForImage = false; state.abortController = null;}
+    }
+}
+
+export function translateImage(state: ImageTranslationState): Promise<void> {
+    if (state.queuedTranslation) return state.queuedTranslation.promise;
+    const manga = state.manga === true, source = sourceIdentity(state.image), identity = configurationIdentity(manga);
+    const previous = state.translationTask;
+    if (previous) {
+        if (state.phase === 'loading' && !previous.invalidated && previous.manga === manga && previous.source === source && previous.identity === identity
+            && presentationMatchesSource(state.image, state.presentation)) return previous.promise;
+        // 漫画交接在 translateMangaImage 中等待；普通单图沿用取消后可立即重试的行为。
+        if (!previous.invalidated) restoreImageTranslation(state);
+        if (manga) {
+            const generation = state.translationGeneration;
+            const queued = {promise: Promise.resolve()};
+            const start = () => {
+                if (state.queuedTranslation !== queued || runtimeStore.states.get(state.image) !== state || state.translationGeneration !== generation || !state.image.isConnected
+                    || state.manga !== true || sourceIdentity(state.image) !== source || configurationIdentity(true) !== identity
+                    || runtimeStore.mangaReader?.status().active) {
+                    // 来源或状态可能在布局通知前变化，不能留下无人持有的等待提示。
+                    if (state.queuedTranslation === queued && runtimeStore.states.get(state.image) === state) restoreImageTranslation(state);
+                    return;
+                }
+                state.queuedTranslation = undefined;
+                setButtonState(state, 'idle', '翻译图片');
+                return translateImage(state);
+            };
+            queued.promise = previous.promise.then(start, start);
+            state.queuedTranslation = queued;
+            setButtonState(state, 'loading', IMAGE_QUEUED_MESSAGE);
+            return queued.promise;
+        }
+    }
+    if (sourceIdentity(state.image) !== state.sourceIdentity || !presentationMatchesSource(state.image, state.presentation)) {
+        runtimeStore.hooks.invalidateSource(state);
+    }
+    let resolve!: () => void, reject!: (reason: unknown) => void;
+    const promise = new Promise<void>((yes, no) => {resolve = yes; reject = no;});
+    const task = {promise, invalidated: false, manga, source: sourceIdentity(state.image), identity: configurationIdentity(manga)};
+    state.translationTask = task;
+    runtimeStore.imageInFlight.set(state.image, task);
+    void performImageTranslation(state).finally(() => {
+        if (state.translationTask === task) state.translationTask = undefined;
+        if (runtimeStore.imageInFlight.get(state.image) === task) runtimeStore.imageInFlight.delete(state.image);
+    }).then(resolve, reject);
+    return promise;
+}
+
+export async function translateMangaImage(image: HTMLImageElement): Promise<void | 'deferred'> {
+    const state = runtimeStore.states.get(image) || runtimeStore.hooks.createState(image);
+    // 不兼容的旧请求（含节点重连或换源前尚未结算的同图任务）须先取消并等待；普通单图的取消回调仍能看到原来的模式。
+    const previous = state.translationTask ?? runtimeStore.imageInFlight.get(image);
+    if (previous && (previous.invalidated || !previous.manga || previous.source !== sourceIdentity(image)
+        || previous.identity !== configurationIdentity(true) || !presentationMatchesSource(image, state.presentation))) {
+        if (state.translationTask === previous && !previous.invalidated) restoreImageTranslation(state);
+        const reader = runtimeStore.mangaReader;
+        await previous.promise.catch(() => undefined);
+        // 仅同图同源同配置的漫画暂停重开在旧请求结束后可立即重排队；其余场景先同步关闸并重新发现。
+        const sameMangaResume = previous.manga && runtimeStore.states.get(image) === state && image.isConnected
+            && runtimeStore.mangaStatus.active && !document.hidden && sourceIdentity(image) === previous.source
+            && configurationIdentity(true) === previous.identity && presentationMatchesSource(image, state.presentation);
+        if (!sameMangaResume && runtimeStore.mangaReader === reader) reader?.deferForRefresh();
+        return 'deferred';
+    }
+    if (!state.manga && state.translatedImage) restoreImageTranslation(state);
+    state.manga = true;
+    state.mangaOriginalShown = false;
+    if (state.mangaQueuedRetry && !state.abortController) {state.mangaQueuedRetry = false; state.phase = 'idle';}
+    runtimeStore.hooks.setStateHovered(state, runtimeStore.pointerImage === image);
+    await translateImage(state);
+}
+
+/** 漫画中的显式单页操作也由会话排队，重试进度、错误和暂停保持同一所有权。 */
+export function requestImageTranslation(state: ImageTranslationState): void {
+    if (state.manga && runtimeStore.mangaReader?.status().active) {
+        if (document.hidden || runtimeStore.mangaReader.retry(state.image)) return;
+    }
+    if (state.mangaQueuedRetry && !state.abortController) {state.mangaQueuedRetry = false; state.phase = 'idle';}
+    void translateImage(state);
+}
+
+/** 同步交接已完成的漫画结果；不能因其他页在推理而让用户等待或重新识别。 */
+export function reuseMangaImage(image: HTMLImageElement): boolean {
+    const state = runtimeStore.states.get(image);
+    if (state?.phase === 'loading' || !image.isConnected || !imageTranslationAllowed(true)) return false;
+    if (state && (sourceIdentity(image) !== state.sourceIdentity || !presentationMatchesSource(image, state.presentation))) return false;
+    const identity = configurationIdentity(true);
+    if (state && sourceIdentity(image) === state.sourceIdentity && presentationMatchesSource(image, state.presentation) && state.resultIdentity === identity) {
+        state.mangaOriginalShown = false;
+        runtimeStore.hooks.setStateHovered(state, runtimeStore.pointerImage === image);
+        showTranslatedImage(state);
+        return true;
+    }
+    const cached = runtimeStore.resultCache.get(image);
+    if (!config.useCache || !cached || cached.sourceIdentity !== sourceIdentity(image) || cached.configurationIdentity !== identity) return false;
+    const current = state || runtimeStore.hooks.createState(image);
+    current.manga = true; current.mangaOriginalShown = false;
+    runtimeStore.hooks.setStateHovered(current, runtimeStore.pointerImage === image);
+    current.resultIdentity = identity; current.translatedImage = cached.translatedImage;
+    current.imageUnchanged = cached.imageUnchanged; current.lines = cached.lines;
+    runtimeStore.resultCache.delete(image); runtimeStore.resultCache.set(image, cached);
+    showTranslatedImage(current);
+    return true;
+}
+
+export function watchTranslationConfiguration(): () => void {
+    // 生产环境 config 是普通对象（需 subscribeConfig），测试夹具可能使用 Vue reactive 代理（需 watch）；
+    // 两者共用指纹去重回调，确保任一路径变更都能立即失效缓存与在途任务且不重复触发。
+    let lastFingerprint = readTranslationConfigurationFingerprint(config);
+    const handleChange = (source = config) => {
+        const nextFingerprint = readTranslationConfigurationFingerprint(source);
+        if (nextFingerprint === lastFingerprint) return;
+        lastFingerprint = nextFingerprint;
+        runtimeStore.configurationRevision += 1;
+        clearMangaCache();
+        for (const state of runtimeStore.activeStates) {
+            if (!state.abortController && !(state.phase === 'loading' && state.translationTask)) continue;
+            state.abortController?.abort();
+            invalidateTranslationTask(state);
+            state.abortController = null;
+            state.waitingForImage = false;
+            setButtonState(state, 'error', '翻译设置已更改，请重试');
+        }
+        runtimeStore.mangaReader?.schedule();
+    };
+    const stopSubscription = subscribeConfig(handleChange);
+    const stopReactiveWatch = watch(() => readTranslationConfigurationFingerprint(config), () => handleChange(config), {flush: 'sync'});
+    return () => {
+        stopSubscription();
+        stopReactiveWatch();
+    };
+}

@@ -1,5 +1,4 @@
 {
-  "userscript.menu.openSettings": "FluentRead: Открыть настройки",
   "userscript.menu.togglePage": "FluentRead: Перевести / Восстановить страницу",
   "userscript.menu.translatePage": "FluentRead: Перевести эту страницу",
   "userscript.menu.restorePage": "FluentRead: Вернуть оригинал страницы",
@@ -41,7 +40,6 @@
   "userscript.quickPanel.nonSitePage": "Текущая страница",
   "userscript.quickPanel.inputTranslation": "Перевод в полях ввода",
   "userscript.quickPanel.clearCache": "Очистить кэш",
-  "userscript.quickPanel.clearingCache": "Очистка…",
   "userscript.quickPanel.cacheCleared": "Очищено",
   "userscript.quickPanel.pause": "Пауза",
   "userscript.quickPanel.resume": "Возобновить",

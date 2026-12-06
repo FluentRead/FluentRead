@@ -823,6 +823,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/readingAnnotation.ts',
             'src/core/personal-corrections/matching.ts',
             'src/core/personal-corrections/model.ts',
+            'src/core/personal-corrections/store.ts',
             // Core & service translation pure modules
             'src/core/translation/documentLiterals.ts',
             'src/core/translation/text.ts',
@@ -1100,7 +1101,7 @@ function buildClassicContentScriptLoader(name: string, esmEntryPath: string, isP
     if (SHADOW_UI_CONTENT_SCRIPT_NAMES.has(name)) {
         const cssLiteral = JSON.stringify(`/content-scripts/${name}.css`);
         const warnFn = isProduction ? '()=>{}' : 'console.warn.bind(console)';
-        const loadCssFn = `(()=>{let p;return()=>p||(p=(async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);return await res.text();}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a&&typeof r?.sendMessage==="function"){try{const bg=await r.sendMessage({type:"loadContentUiCss",path:${cssLiteral}});if(bg?.success&&typeof bg.css==="string"&&bg.css)return bg.css;}catch{}}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}})().finally(()=>{p=undefined;}));})()`;
+        const loadCssFn = `(()=>{let p,c;return()=>{try{if(!r?.id)return Promise.resolve("");}catch{return Promise.resolve("");}return c?Promise.resolve(c):p||(p=(async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);const t=await res.text();if(t)c=t;return t;}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a&&typeof r?.sendMessage==="function"){try{const bg=await r.sendMessage({type:"loadContentUiCss",path:${cssLiteral}});if(bg?.success&&typeof bg.css==="string"&&bg.css){c=bg.css;return bg.css;}}catch{}}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}})().finally(()=>{p=undefined;}));};})()`;
         return `(()=>{${guardRuntime}const w=${warnFn};(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={})[${JSON.stringify(name)}]={reset:"/* WXT Shadow Root Reset */ :host{all:initial !important;}",loadCss:${loadCssFn}};${loadEsm}})();\n`;
     }
     return `(()=>{${guardRuntime}${loadEsm}})();\n`;
@@ -1129,6 +1130,89 @@ function collectReachableChunkCss(
     };
     visit(entryFileName);
     return collected;
+}
+
+const WXT_SHADOW_ROOT_ENTRY_CSS_BLOCK = [
+    '\tif (ctx.options?.cssInjectionMode === "ui") {',
+    '\t\tconst entryCss = await loadCss();',
+    '\t\tcss.push(entryCss.replaceAll(":root", ":host"));',
+    '\t}',
+    '\tconst { shadowCss, documentCss } = splitShadowRootCss(css.join("\\n").trim());',
+    '\tconst { isolatedElement: uiContainer, parentElement: shadowHost, shadow } = await createIsolatedElement({',
+    '\t\tname: options.name,',
+    '\t\tcss: { textContent: shadowCss },',
+    '\t\tmode: options.mode ?? "open",',
+    '\t\tisolateEvents: options.isolateEvents',
+    '\t});',
+].join('\n');
+
+const WXT_SHADOW_ROOT_POOLED_ENTRY_CSS_BLOCK = [
+    '\tlet __frPooledSheet = null;',
+    '\tlet __frPooledShadowCss = "";',
+    '\tlet __frEntryDocumentCss = "";',
+    '\tif (ctx.options?.cssInjectionMode === "ui") {',
+    '\t\tconst entryCss = await (__frEntryUi ? __frEntryUi.loadCss() : loadCss(ctx?.contentScriptName));',
+    '\t\tif (entryCss) {',
+    '\t\t\tconst __frCanAdopt = typeof CSSStyleSheet === "function" && "replaceSync" in CSSStyleSheet.prototype;',
+    '\t\t\tif (__frCanAdopt) {',
+    '\t\t\t\tconst __frCache = globalThis.__FLUENTREAD_SHARED_ENTRY_CSS__ ??= new Map();',
+    '\t\t\t\tconst __frKey = ctx?.contentScriptName ?? "";',
+    '\t\t\t\tlet __frParsed = __frCache.get(__frKey);',
+    '\t\t\t\tif (!__frParsed || __frParsed.raw !== entryCss || __frParsed.ctor !== CSSStyleSheet) {',
+    '\t\t\t\t\tconst __frSplit = splitShadowRootCss(entryCss.replaceAll(":root", ":host"));',
+    '\t\t\t\t\tlet __frSheet = null;',
+    '\t\t\t\t\ttry {',
+    '\t\t\t\t\t\t__frSheet = new CSSStyleSheet();',
+    '\t\t\t\t\t\t__frSheet.replaceSync(__frSplit.shadowCss);',
+    '\t\t\t\t\t} catch { __frSheet = null; }',
+    '\t\t\t\t\t__frParsed = { raw: entryCss, ctor: CSSStyleSheet, sheet: __frSheet, shadowCss: __frSplit.shadowCss, documentCss: __frSplit.documentCss };',
+    '\t\t\t\t\t__frCache.set(__frKey, __frParsed);',
+    '\t\t\t\t}',
+    '\t\t\t\tif (__frParsed.sheet) {',
+    '\t\t\t\t\t__frPooledSheet = __frParsed.sheet;',
+    '\t\t\t\t\t__frPooledShadowCss = __frParsed.shadowCss;',
+    '\t\t\t\t\t__frEntryDocumentCss = __frParsed.documentCss;',
+    '\t\t\t\t} else { css.push(__frParsed.shadowCss); __frEntryDocumentCss = __frParsed.documentCss; }',
+    '\t\t\t} else { css.push(entryCss.replaceAll(":root", ":host")); }',
+    '\t\t}',
+    '\t}',
+    '\tconst { shadowCss, documentCss: __frLocalDocCss } = splitShadowRootCss(css.join("\\n").trim());',
+    '\tconst documentCss = [__frLocalDocCss, __frEntryDocumentCss].filter(Boolean).join("\\n");',
+    '\tconst { isolatedElement: uiContainer, parentElement: shadowHost, shadow } = await createIsolatedElement({',
+    '\t\tname: options.name,',
+    '\t\tcss: { textContent: shadowCss },',
+    '\t\tmode: options.mode ?? "open",',
+    '\t\tisolateEvents: options.isolateEvents',
+    '\t});',
+    '\tif (__frPooledSheet) {',
+    '\t\ttry { shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, __frPooledSheet]; }',
+    '\t\tcatch { if (__frPooledShadowCss) { const __frFallback = document.createElement("style"); __frFallback.textContent = __frPooledShadowCss; shadow.append(__frFallback); } }',
+    '\t}',
+].join('\n');
+
+function transformWxtShadowRootEntryCss(
+    code: string,
+    resetLine: string,
+    loadCallLine: string,
+    loadDeclPattern: RegExp,
+): string {
+    let transformed = code.replace(
+        resetLine,
+        'const __frEntryUi = globalThis.__FLUENTREAD_CONTENT_UI_CSS__?.[ctx?.contentScriptName];\n\t'
+        + 'if (!options.inheritStyles) css.push(__frEntryUi?.reset ?? `/* WXT Shadow Root Reset */ :host{all:initial !important;}`);',
+    );
+    if (transformed.includes(WXT_SHADOW_ROOT_ENTRY_CSS_BLOCK)) {
+        transformed = transformed.replace(WXT_SHADOW_ROOT_ENTRY_CSS_BLOCK, WXT_SHADOW_ROOT_POOLED_ENTRY_CSS_BLOCK);
+    } else {
+        transformed = transformed.replace(
+            loadCallLine,
+            'const entryCss = await (__frEntryUi ? __frEntryUi.loadCss() : loadCss(ctx?.contentScriptName));',
+        );
+    }
+    return transformed.replace(
+        loadDeclPattern,
+        'async function loadCss(entryName = import.meta.env.ENTRYPOINT) {\n\tconst url = browser.runtime.getURL(`/content-scripts/${entryName}.css`);',
+    );
 }
 
 /**
@@ -1257,21 +1341,10 @@ export function sharedContentScriptBuildPlugin(
                 if (!code.includes(resetLine) || !code.includes(loadCallLine) || !loadDeclPattern.test(code)) {
                     throw new Error('WXT shadow-root.mjs 结构已变化，无法安全适配共享内容脚本样式加载器');
                 }
-                const transformed = code
-                    .replace(
-                        resetLine,
-                        'const __frEntryUi = globalThis.__FLUENTREAD_CONTENT_UI_CSS__?.[ctx?.contentScriptName];\n\t'
-                        + 'if (!options.inheritStyles) css.push(__frEntryUi?.reset ?? `/* WXT Shadow Root Reset */ :host{all:initial !important;}`);',
-                    )
-                    .replace(
-                        loadCallLine,
-                        'const entryCss = await (__frEntryUi ? __frEntryUi.loadCss() : loadCss(ctx?.contentScriptName));',
-                    )
-                    .replace(
-                        loadDeclPattern,
-                        'async function loadCss(entryName = import.meta.env.ENTRYPOINT) {\n\tconst url = browser.runtime.getURL(`/content-scripts/${entryName}.css`);',
-                    );
-                return {code: transformed, map: null};
+                return {
+                    code: transformWxtShadowRootEntryCss(code, resetLine, loadCallLine, loadDeclPattern),
+                    map: null,
+                };
             },
         },
         generateBundle: {
@@ -1399,7 +1472,7 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
                 {name: 'domain-parser', priority: 30, test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
                 {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!pdfWorkspace(?:\.[jt]s)?$)|fluentread-compact-zh-cn)/u},
                 {name: 'pdf-export', priority: 30, test: /[\\/]node_modules[\\/](?:pdf-lib|@pdf-lib[\\/][^\\/]+)[\\/]/u},
-                {name: 'pdf-reader', priority: 30, test: /[\\/]node_modules[\\/]pdfjs-dist[\\/]/u},
+                {name: 'pdf-reader', priority: 30, test: /[\\/]node_modules[\\/]pdfjs-dist[\\/](?!.*\?url$)(?!build[\\/]pdf\.worker\.min\.mjs$)/u},
                 {name: 'vendor-ai', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@huggingface[\\/][^\\/]+|onnxruntime-web|onnxruntime-common)[\\/]|fluentread-(?:shared-onnx|kokoro-|transformers-v3-slim))/u},
                 {name: 'vendor-utils', priority: 30, test: /[\\/]node_modules[\\/](?:@ctrl[\\/]tinycolor|lodash-es)[\\/]/u},
             ],

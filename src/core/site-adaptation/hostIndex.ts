@@ -59,27 +59,70 @@ function matchesRulePaths(pathname: string, rule: SiteRule): boolean {
     return true;
 }
 
+export interface PrebuiltHostnameSuffixTrie {
+    readonly root: HostLabelTrieNode;
+    readonly entries: readonly IndexedSiteRuleEntry[];
+    readonly bucketCount: number;
+}
+
+function insertTrieEntry(root: HostLabelTrieNode, entry: IndexedSiteRuleEntry): number {
+    let addedBuckets = 0;
+    for (const rawHost of entry.rule.match.hosts) {
+        const trimmed = rawHost.trim().toLowerCase();
+        const isWildcard = trimmed.startsWith('*.');
+        const domain = normalizeRuleHost(isWildcard ? trimmed.slice(2) : trimmed);
+        if (!domain || domain === '*') continue;
+        const labels = domain.split('.');
+        let node = root;
+        for (let index = labels.length - 1; index >= 0; index -= 1) {
+            const label = labels[index]!;
+            let child = node.children.get(label);
+            if (!child) {
+                child = createTrieNode();
+                node.children.set(label, child);
+            }
+            node = child;
+        }
+        const bucket = isWildcard ? node.wildcard : node.exact;
+        if (bucket.length === 0) addedBuckets += 1;
+        bucket.push(entry);
+    }
+    return addedBuckets;
+}
+
+/** 预构建不可变的主机名后缀倒排前缀树，供只读规则包跨页面会话 O(1) 复用。 */
+export function buildHostnameSuffixTrie(entries: readonly IndexedSiteRuleEntry[]): PrebuiltHostnameSuffixTrie {
+    const root = createTrieNode();
+    let bucketCount = 0;
+    for (const entry of entries) {
+        bucketCount += insertTrieEntry(root, entry);
+    }
+    return {root, entries, bucketCount};
+}
+
 /**
  * 基于逆序域名标签的站点规则倒排索引。
  * 建表复杂度 O(total hosts * labels)，查询复杂度 O(url hostname labels)，
  * 并按 rule.id 惰性编译和缓存命中的适配器，避免冷启动编译未访问站点的规则。
  */
 export class HostnameSuffixIndex {
-    private readonly root: HostLabelTrieNode = createTrieNode();
+    private readonly root: HostLabelTrieNode;
     private readonly entries: readonly IndexedSiteRuleEntry[];
     private readonly compileEntry: (entry: IndexedSiteRuleEntry) => TranslationSiteAdapter;
     private readonly compiledCache = new Map<string, TranslationSiteAdapter>();
-    private bucketCount = 0;
+    private readonly bucketCount: number;
 
     constructor(
-        entries: readonly IndexedSiteRuleEntry[],
+        entriesOrTrie: readonly IndexedSiteRuleEntry[] | PrebuiltHostnameSuffixTrie,
         compileEntry: (entry: IndexedSiteRuleEntry) => TranslationSiteAdapter,
     ) {
-        this.entries = entries;
+        const trie = Array.isArray(entriesOrTrie)
+            ? buildHostnameSuffixTrie(entriesOrTrie)
+            : entriesOrTrie as PrebuiltHostnameSuffixTrie;
+        this.root = trie.root;
+        this.entries = trie.entries;
+        this.bucketCount = trie.bucketCount;
         this.compileEntry = compileEntry;
-        for (const entry of entries) {
-            this.insertEntry(entry);
-        }
     }
 
     /** 已纳入索引的有效规则总数。 */
@@ -157,28 +200,5 @@ export class HostnameSuffixIndex {
             this.compiledCache.set(entry.rule.id, adapter);
         }
         return adapter;
-    }
-
-    private insertEntry(entry: IndexedSiteRuleEntry): void {
-        for (const rawHost of entry.rule.match.hosts) {
-            const trimmed = rawHost.trim().toLowerCase();
-            const isWildcard = trimmed.startsWith('*.');
-            const domain = normalizeRuleHost(isWildcard ? trimmed.slice(2) : trimmed);
-            if (!domain || domain === '*') continue;
-            const labels = domain.split('.');
-            let node = this.root;
-            for (let index = labels.length - 1; index >= 0; index -= 1) {
-                const label = labels[index]!;
-                let child = node.children.get(label);
-                if (!child) {
-                    child = createTrieNode();
-                    node.children.set(label, child);
-                }
-                node = child;
-            }
-            const bucket = isWildcard ? node.wildcard : node.exact;
-            if (bucket.length === 0) this.bucketCount += 1;
-            bucket.push(entry);
-        }
     }
 }

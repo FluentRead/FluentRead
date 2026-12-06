@@ -6,6 +6,7 @@
  * 模块边界：本文件位于 provider 适配层，只把统一翻译请求转换为外部或浏览器服务协议；不管理页面 DOM、UI 生命周期或配置持久化，缓存、去重和超时总预算由 translation broker 统一协调。
  */
 
+import {getErrorMessage} from '@/src/shared/function/guards';
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {services} from "@/src/core/config/catalog";
 import {DEFAULT_DEEPLX_ENDPOINT, getDeepLXEndpoints, parseDeepLXEndpoints} from "@/src/core/config/deeplx";
@@ -38,10 +39,6 @@ function normalizeLanguage(language: string): string {
     }
     if (normalized === 'fil') return 'TL';
     return normalized.toUpperCase();
-}
-
-function getErrorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
 }
 
 /** 统一归类直连失败，保留取消原因和合法 HTTP 状态，不透传 core 的响应正文。 */

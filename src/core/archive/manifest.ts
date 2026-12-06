@@ -5,6 +5,8 @@
  * 模块边界：本文件属于 core 纯算法层，不访问 DOM、浏览器扩展 API、持久存储或网络，所有编码与校验均为无副作用纯函数。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
+
 export const BILINGUAL_ARCHIVE_MANIFEST_VERSION = 1 as const;
 export const BILINGUAL_ARCHIVE_MANIFEST_MIME = 'application/vnd.fluentread.archive+json' as const;
 export const BILINGUAL_ARCHIVE_MANIFEST_ID = 'fluentread-archive-manifest' as const;
@@ -164,10 +166,6 @@ const VALID_SKIP_REASONS = new Set<ArchiveSkipReason>([
     'timeout',
     'network-error',
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function parseSegmentRecord(value: unknown): ArchiveSegmentRecord | null {
     if (!isRecord(value)) return null;

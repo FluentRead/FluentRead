@@ -51,12 +51,11 @@ export function installBackgroundContextMenus(
         mutationQueue = mutationQueue.catch(() => undefined).then(work);
         return mutationQueue;
     };
+    const isSafari = browserCapabilities.browser === 'safari';
     const update = createContextMenuUpdater({
-        isSupported, getSettings: () => settings, getPlan: () => plan, mutate, readTabTranslationState, appliedPresentations,
+        isSupported, supportsVisible: !isSafari, getSettings: () => settings, getPlan: () => plan, mutate, readTabTranslationState, appliedPresentations,
         captureState: createContextMenuStateCapture(tabTranslationStates),
     });
-
-    const isSafari = browserCapabilities.browser === 'safari';
     const refreshActiveTab = (requested?: ContextMenuSettingsSnapshot): void => {
         void browser.tabs.query({active: true, lastFocusedWindow: true}).then(async (tabs: ContextMenuClickTab[]) => {
             if (requested && requested !== settings) return;

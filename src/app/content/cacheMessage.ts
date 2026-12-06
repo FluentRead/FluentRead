@@ -4,13 +4,11 @@
  * 主要内容：定义旧响应结构，调用 clearTranslationCache 后台消息，验证 success 确认；对同步发送失效、非预期响应和 Promise rejection 分别生成可传输错误并调用原 sendResponse。
  * 模块边界：这里只承担协议桥接，不直接清理页面或扩展缓存、不吞掉后台错误，也不注册 runtime listener；新协议实现位于 background/handlers/translationCache。
  */
+import {getErrorMessage as errorMessage} from '@/src/shared/function/guards';
+
 export interface LegacyCacheClearResponse {
     success: boolean;
     error?: string;
-}
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
 }
 
 /** 把旧 content `clearCache` 消息转发给类型化后台 handler，并保留真实失败。 */

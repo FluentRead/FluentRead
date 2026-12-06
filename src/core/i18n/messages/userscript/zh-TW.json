@@ -1,5 +1,4 @@
 {
-  "userscript.menu.openSettings": "流暢閱讀：開啟設定",
   "userscript.menu.togglePage": "流暢閱讀：翻譯 / 還原目前網頁",
   "userscript.menu.translatePage": "流暢閱讀：翻譯目前網頁",
   "userscript.menu.restorePage": "流暢閱讀：還原目前網頁原文",
@@ -41,7 +40,6 @@
   "userscript.quickPanel.nonSitePage": "目前頁面",
   "userscript.quickPanel.inputTranslation": "輸入框翻譯",
   "userscript.quickPanel.clearCache": "清空快取",
-  "userscript.quickPanel.clearingCache": "清空中…",
   "userscript.quickPanel.cacheCleared": "已清空",
   "userscript.quickPanel.pause": "暫停",
   "userscript.quickPanel.resume": "恢復",

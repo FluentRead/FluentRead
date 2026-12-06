@@ -538,4 +538,182 @@ describe('offscreen 本地模型进度通知边界', () => {
         expect(await latePending).toMatchObject({success: false});
         expect(disposeLate).toHaveBeenCalledOnce();
     });
+
+    it('does not attach a duplicate READ_ALONG_PORT_NAME onConnect listener in offscreen runtime', async () => {
+        vi.resetModules();
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => ({
+            configureLocalTranslationDownloadNotifications: vi.fn(),
+            disposeLocalTranslationWorker: vi.fn(),
+            prepareLocalTranslationModel: vi.fn(),
+            pauseLocalTranslationModelDownload: vi.fn(),
+            getLocalTranslationModelStatus: vi.fn(),
+            removeLocalTranslationModel: vi.fn(),
+            translateLocalText: vi.fn(),
+        }));
+        const page = new EventTarget();
+        vi.stubGlobal('window', page);
+        vi.stubGlobal('self', page);
+        const addConnect = vi.fn();
+        const removeConnect = vi.fn();
+        const sentEvents: unknown[] = [];
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {runtime: {
+            id: 'read-along-single-path',
+            getURL: (p: string) => `chrome-extension://id/${p}`,
+            onConnect: {addListener: addConnect, removeListener: removeConnect},
+            onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+            sendMessage: (msg: unknown, cb?: () => void) => { sentEvents.push(msg); cb?.(); },
+            lastError: undefined,
+        }});
+        vi.doMock('@/src/platform/browser/edgeHardwareProbe', () => ({
+            probeEdgeHardwareCapabilities: vi.fn(async () => ({
+                webgpu: false, webgpuF16: false, wasmSimd: true, wasmJspi: false, wasmMemory64: false,
+                sharedArrayBuffer: false, hardwareConcurrency: 4, deviceMemoryGb: null, recommendedThreads: 1,
+                browserTranslationApi: false, probedAt: 1,
+            })),
+        }));
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        expect(addConnect).not.toHaveBeenCalled();
+
+        // Offscreen route handles READ_ALONG_ENQUEUE via background relay and emits state once through runtime.sendMessage.
+        const fakeAudioCtx = {
+            currentTime: 0,
+            state: 'running' as const,
+            destination: {},
+            createBuffer: () => ({duration: 0.1, length: 10, sampleRate: 24_000, copyToChannel: vi.fn()}),
+            createBufferSource: () => ({buffer: null, playbackRate: {value: 1}, onended: null, connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn()}),
+            suspend: vi.fn(async () => undefined),
+            resume: vi.fn(async () => undefined),
+            close: vi.fn(async () => undefined),
+        };
+        vi.stubGlobal('AudioContext', vi.fn(function FakeAudioContext() { return fakeAudioCtx; }));
+        const cancelLocalTtsModelPrepare = vi.fn(() => true);
+        const prepareLocalTtsModel = vi.fn(async () => ttsPreparation());
+        const cancelVideoAiModelPrepare = vi.fn(() => true);
+        const getActiveVideoAiModelDownloads = vi.fn(() => [{model: 'tiny'}]);
+        const prepareLocalVideoTranscriptionModel = vi.fn(async () => ({model: 'tiny'}));
+        const removeMangaModelAsset = vi.fn(async () => undefined);
+        vi.doMock('@/src/features/local-tts/offscreen/tts', () => ({
+            disposeLocalTtsWorker: vi.fn(),
+            cancelLocalTtsModelPrepare,
+            prepareLocalTtsModel,
+            synthesizeLocalTtsStream: vi.fn(async (req: any, onChunk: (pkt: any) => void) => {
+                onChunk({
+                    requestId: 1,
+                    generation: req.generation,
+                    utteranceId: req.utteranceId,
+                    chunkIndex: 0,
+                    isFinalChunk: true,
+                    pcm: new Float32Array(10),
+                    samplingRate: 24_000,
+                    cue: {startChar: 0, endChar: 5, startTime: 0, endTime: 0.1},
+                    backend: 'wasm',
+                });
+                return {voice: 'af_maple', chunks: 1};
+            }),
+        }));
+        vi.doMock('@/src/features/video-subtitle/offscreen/transcription', () => ({
+            transcribeLocalVideoAudio: vi.fn(async () => ({text: 'ok', model: 'tiny'})),
+            prepareLocalVideoTranscriptionModel,
+            cancelLocalVideoTranscription: vi.fn(async () => undefined),
+            removeLocalVideoTranscriptionModel: vi.fn(async () => undefined),
+            cancelVideoAiModelPrepare,
+            getActiveVideoAiModelDownloads,
+            disposeLocalVideoTranscriber: vi.fn(),
+        }));
+        vi.doMock('@/src/app/offscreen/imageTranslation', () => ({
+            configureImageOffscreenBackgroundRuntime: vi.fn(),
+            disposeImageOcrWorker: vi.fn(),
+            disposeMangaModels: vi.fn(),
+            removeMangaModelAsset,
+        }));
+
+        const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
+            expect(listener({target: 'offscreen', type, ...data}, {id: 'read-along-single-path'}, resolve)).toBe(true);
+        });
+
+        // Unloaded lazy loaders fall back safely for edgeAi cancel/active queries.
+        expect(await send('LOCAL_TTS_CANCEL_PREPARE')).toEqual({success: true, cancelled: false});
+        expect(await send('VIDEO_AI_CANCEL_PREPARE', {model: 'tiny'})).toEqual({success: true, cancelled: false});
+        expect(await send('VIDEO_AI_ACTIVE_DOWNLOADS')).toEqual({success: true, downloads: []});
+
+        // Read-along enqueue triggers AudioContext creation and emits state via runtime.sendMessage only (no duplicate port).
+        const response = await send('READ_ALONG_ENQUEUE', {
+            sessionId: 'sess-1',
+            generation: 1,
+            utteranceId: 'u-1',
+            text: 'Hello',
+            language: 'en-US',
+        });
+        expect(response.success).toBe(true);
+        expect(sentEvents.filter(e => (e as {type?: string}).type === 'READ_ALONG_STATE' && (e as {phase?: string}).phase === 'playing')).toHaveLength(1);
+
+        // Loaded lazy loaders wire edgeAi, localTts prepare options, videoAi customMirrorUrl, and storage estimation branches.
+        expect(await send('LOCAL_TTS_PREPARE', {preference: 'mirror', customMirrorUrl: 'https://mirror.example'})).toMatchObject({success: true});
+        expect(await send('LOCAL_TTS_PREPARE', {preference: 'mirror'})).toMatchObject({success: true});
+        expect(await send('LOCAL_TTS_PREPARE', {customMirrorUrl: 'https://mirror.example'})).toMatchObject({success: true});
+        expect(await send('VIDEO_AI_PREPARE', {model: 'tiny', keepWarm: false, customMirrorUrl: 'https://mirror.example'})).toMatchObject({success: true});
+        expect(await send('LOCAL_TTS_CANCEL_PREPARE')).toEqual({success: true, cancelled: true});
+        expect(await send('VIDEO_AI_CANCEL_PREPARE', {model: 'tiny'})).toEqual({success: true, cancelled: true});
+        expect(await send('VIDEO_AI_ACTIVE_DOWNLOADS')).toEqual({success: true, downloads: [{model: 'tiny'}]});
+        expect(await send('MANGA_REMOVE_MODEL_ASSET', {kind: 'ocr'})).toEqual({success: true});
+        expect(await send('EDGE_AI_PROBE_HARDWARE', {forceRefresh: true})).toMatchObject({success: true});
+
+        const storageEstimate = vi.fn<() => Promise<{quota: number; usage: number}>>()
+            .mockResolvedValueOnce({quota: 1000, usage: 200})
+            .mockRejectedValueOnce(new Error('denied'));
+        vi.stubGlobal('navigator', {storage: {estimate: storageEstimate}});
+        expect(await send('EDGE_AI_ESTIMATE_STORAGE')).toEqual({success: true, estimate: {quota: 1000, usage: 200}});
+        expect(await send('EDGE_AI_ESTIMATE_STORAGE')).toEqual({success: true, estimate: null});
+
+        expect(await send('EDGE_AI_SYNC_MIRROR_STATE', {
+            preference: 'auto',
+            customMirrorUrl: '',
+            probes: [],
+        })).toEqual({success: true});
+        expect(await send('EDGE_AI_SYNC_MIRROR_STATE', {
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example',
+            probes: [
+                {id: 'hf-mirror', origin: 'https://hf-mirror.com', reachable: true, latencyMs: 50, probedAt: 10},
+                {id: 'modelscope', origin: 'https://modelscope.cn', reachable: true, latencyMs: 120, probedAt: 10},
+                {id: 'huggingface', origin: 'https://huggingface.co', reachable: false, latencyMs: null, probedAt: 10, error: 'timeout'},
+                {id: 'custom', origin: 'https://mirror.example', reachable: false, latencyMs: null, probedAt: 10, error: 'aborted'},
+            ],
+        })).toEqual({success: true});
+
+        page.dispatchEvent(new Event('pagehide'));
+        expect(removeConnect).not.toHaveBeenCalled();
+
+        // Cover Safari standalone offscreen window (window.parent === window).
+        vi.resetModules();
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'safari', manifestVersion: 2}}));
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => ({
+            configureLocalTranslationDownloadNotifications: vi.fn(),
+            disposeLocalTranslationWorker: vi.fn(),
+            prepareLocalTranslationModel: vi.fn(),
+            pauseLocalTranslationModelDownload: vi.fn(),
+            getLocalTranslationModelStatus: vi.fn(),
+            removeLocalTranslationModel: vi.fn(),
+            translateLocalText: vi.fn(),
+        }));
+        const safariPage = new EventTarget() as EventTarget & {parent?: unknown; location?: {href: string}; postMessage?: () => void};
+        safariPage.parent = safariPage;
+        safariPage.location = {href: 'safari-web-extension://standalone/offscreen.html'};
+        safariPage.postMessage = vi.fn();
+        vi.stubGlobal('window', safariPage);
+        vi.stubGlobal('self', safariPage);
+        let safariListener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {runtime: {
+            id: 'safari-standalone',
+            getURL: (p: string) => `safari-web-extension://standalone/${p}`,
+            onMessage: {addListener: (fn: typeof safariListener) => { safariListener = fn; }},
+            sendMessage: (_m: unknown, cb?: () => void) => cb?.(),
+            lastError: undefined,
+        }});
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        expect(safariListener).toBeTypeOf('function');
+        safariPage.dispatchEvent(new Event('pagehide'));
+    });
 });

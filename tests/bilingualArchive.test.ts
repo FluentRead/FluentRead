@@ -249,6 +249,37 @@ describe('clean-room zero-script bilingual HTML archiver', () => {
         expect(parseBilingualArchiveHtml(`<html><script type="${BILINGUAL_ARCHIVE_MANIFEST_MIME}">{broken</script></html>`)).toBeNull();
         expect(parseBilingualArchiveHtml(`${BILINGUAL_ARCHIVE_MANIFEST_MIME} without tag`)).toBeNull();
     });
+
+    it('encodes bilingual HTML archives in a single UTF-8 pass across 1/2/3/4-byte and lone-surrogate sequences', () => {
+        const encodeLengths: number[] = [];
+        const originalEncode = TextEncoder.prototype.encode;
+        const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation(function (this: TextEncoder, input?: string) {
+            encodeLengths.push((input ?? '').length);
+            return originalEncode.call(this, input);
+        });
+        try {
+            const built = buildBilingualArchiveHtml({
+                title: 'Café 🚀 中文 & <test> "q" \'s\'',
+                sourceKind: 'web-page',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-CN',
+                generatorVersion: '0.0.44',
+                segments: [
+                    {id: 0, source: 'Café résumé 🚀 \ud800x', translation: '咖啡摘要 🚀 \ud800y'},
+                ],
+            });
+            const totalEncodedChars = encodeLengths.reduce((sum, n) => sum + n, 0);
+            // 总计只编码约 1 份文档长度（远小于旧实现的 2 份整文编码）。
+            expect(totalEncodedChars).toBeLessThan(Math.ceil(built.html.length * 1.1));
+            expect(built.bytes.byteLength).toBe(built.manifest.stats.totalBytes);
+            expect(Array.from(built.bytes)).toEqual(Array.from(originalEncode.call(new TextEncoder(), built.html)));
+            const parsed = parseBilingualArchiveHtml(built.html);
+            expect(parsed).not.toBeNull();
+            expect(parsed!.manifest.stats.totalBytes).toBeGreaterThan(0);
+        } finally {
+            encodeSpy.mockRestore();
+        }
+    });
 });
 
 describe('SSRF-safe background archive assetFetcher', () => {

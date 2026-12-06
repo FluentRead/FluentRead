@@ -1,5 +1,4 @@
 {
-  "userscript.menu.openSettings": "FluentRead: 설정 열기",
   "userscript.menu.togglePage": "FluentRead: 현재 페이지 번역 / 원문 복원",
   "userscript.menu.translatePage": "FluentRead: 현재 페이지 번역",
   "userscript.menu.restorePage": "FluentRead: 원문으로 복원",
@@ -41,7 +40,6 @@
   "userscript.quickPanel.nonSitePage": "현재 페이지",
   "userscript.quickPanel.inputTranslation": "입력창 번역",
   "userscript.quickPanel.clearCache": "캐시 비우기",
-  "userscript.quickPanel.clearingCache": "비우는 중…",
   "userscript.quickPanel.cacheCleared": "비워짐",
   "userscript.quickPanel.pause": "일시 중지",
   "userscript.quickPanel.resume": "재개",

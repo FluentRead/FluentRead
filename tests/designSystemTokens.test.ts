@@ -412,4 +412,45 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(selectionCss).toContain('.fr-text-copy-btn:focus-visible { outline: 2px solid var(--fr-card-focus); outline-offset: -2px; }')
     expect(selectionCss).toContain('.fr-text-audio-btn:focus-visible { outline: 2px solid var(--fr-card-focus); outline-offset: -2px; }')
   })
+
+  it('keeps popup drawers, craft skin dots, dark primary buttons, tooltips, and previews aligned', () => {
+    const popupCss = read('src/app/popup/popup.css')
+    const popupApp = read('src/app/popup/PopupApp.vue')
+    const popupServices = read('src/app/popup/PopupServices.vue')
+    const skinBaseCss = read('src/ui/styles/interface-skins/popup-skins-base.css')
+    const skinPreview = read('src/features/settings/ui/components/InterfaceSkinPreview.vue')
+    const layoutPreview = read('src/features/settings/ui/components/PopupLayoutPreview.vue')
+    const settingsPageCss = read('src/features/settings/ui/settings-page.css')
+    const edgeHub = read('src/features/settings/ui/EdgeAiResourceHub.vue')
+    const serviceCfgCss = read('src/features/settings/ui/services/service-configuration.css')
+    const docCss = read('src/app/document-translation/document-page.css')
+
+    // Popup drawers match widened localized popup width (incl. Japanese)
+    expect(popupCss).toContain('width: min(100vw, var(--fluentread-localized-popup-width, var(--interface-popup-width, 320px))) !important;')
+    expect(popupCss).toContain(':root[data-interface-skin]:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja))')
+    expect(popupCss).toContain(':root.dark :is(.interaction-preview, .area-translation-preview) kbd')
+    expect(popupCss).toContain(':root.dark :is(.popup-brand-tooltip, .translation-tool-tooltip).el-popper')
+    expect(popupApp).toContain("v-if=\"t('popup.donationWechat') !== 'WeChat Support'\"")
+    expect(popupServices).not.toContain('.assignment-follow::after { content: "·";')
+
+    // Craft skins distinguish inactive status dots from bright accent borders
+    expect(skinBaseCss).toContain('.feature-card > i:not(.active)')
+    expect(skinBaseCss).toContain('.site-rule-button:not(.enabled) > i:not(.site-rule-saving)')
+
+    // Skin Studio and Menu Layout previews widen default skin cleanly for widened locales
+    expect(skinPreview).not.toContain(':not([data-preview-kind="default"])')
+    expect(layoutPreview).not.toContain(':not([data-preview-kind="default"])')
+    expect(skinPreview).toContain(':lang(ja)')
+
+    // Options filled Element Plus primary buttons use brand-action contrast token and dark poppers elevate
+    expect(settingsPageCss).toContain('.settings-app .settings-card .el-button--primary:not(.is-plain, .is-text, .is-link)')
+    expect(settingsPageCss).toContain('var(--fr-color-brand-action, var(--brand-strong))')
+    expect(settingsPageCss).toContain(':root.dark .el-popper.is-light')
+
+    // Edge AI Resource Hub puts Refresh inside SettingsGroup heading-extra, Service label keeps help icon inline, Document preset widens
+    expect(edgeHub).toContain('<template #heading-extra>')
+    expect(edgeHub).not.toContain('edge-hub-toolbar')
+    expect(serviceCfgCss).toContain('.connection-field-label:has(> small)')
+    expect(docCss).toContain('.landing-preset-langs { overflow: hidden; max-width: 240px;')
+  })
 })

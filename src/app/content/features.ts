@@ -72,7 +72,7 @@ export {
     isImageTranslatorNeeded, isImageTranslatorMounted, isMangaReaderPage, mountMangaEntry, unmountMangaEntry,
     mountImageTranslator,
     unmountImageTranslator,
-} from '@/src/features/image-translation/public';
+} from './lazyImageTranslation';
 export {
     readSelectionText,
     shouldIgnoreSelection,

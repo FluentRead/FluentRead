@@ -354,6 +354,7 @@ export class ReadAlongStreamPlayer {
     private behind: CompletedReadAlongChunk[] = [];
     private pendingUtterances = 0;
     private bufferedBytes = 0;
+    private lastEndedUtteranceId: string | null = null;
     private progressTimer: ReturnType<typeof setInterval> | undefined;
 
     constructor(private readonly dependencies: ReadAlongStreamPlayerDependencies) {}
@@ -425,6 +426,7 @@ export class ReadAlongStreamPlayer {
         this.bufferedBytes = 0;
         this.scheduledEndTime = 0;
         this.pendingUtterances = 0;
+        this.lastEndedUtteranceId = null;
     }
 
     private resetSession(nextSessionId: string | null, nextGeneration: number): void {
@@ -485,6 +487,7 @@ export class ReadAlongStreamPlayer {
             bytes: chunkBytes,
         };
         const wasIdle = this.scheduled.length === 0;
+        this.lastEndedUtteranceId = null;
         this.scheduled.push(entry);
 
         source.onended = () => {
@@ -495,15 +498,21 @@ export class ReadAlongStreamPlayer {
             source.buffer = null;
             this.behind.push({utteranceId: entry.utteranceId, bytes: entry.bytes});
             this.pruneBehind();
-            if (this.scheduled.length === 0 && this.pendingUtterances === 0) {
+            if (this.scheduled.length === 0) {
+                // 音频队列排空后立即停表，避免下一句仍在合成期间 publishProgress 读取空队列抛错。
                 this.stopProgressTimer();
-                this.dependencies.emitEvent({
-                    type: 'READ_ALONG_STATE',
-                    sessionId,
-                    generation,
-                    phase: 'ended',
-                    activeUtteranceId: entry.utteranceId,
-                });
+                if (this.pendingUtterances === 0) {
+                    this.lastEndedUtteranceId = null;
+                    this.dependencies.emitEvent({
+                        type: 'READ_ALONG_STATE',
+                        sessionId,
+                        generation,
+                        phase: 'ended',
+                        activeUtteranceId: entry.utteranceId,
+                    });
+                } else {
+                    this.lastEndedUtteranceId = entry.utteranceId;
+                }
             }
         };
 
@@ -569,6 +578,7 @@ export class ReadAlongStreamPlayer {
             return {accepted: result.chunks > 0, bufferedBytes: this.bufferedBytes};
         } catch (error) {
             if (!abort.signal.aborted && !this.disposed && this.sessionId === sessionId && this.generation === generation) {
+                this.lastEndedUtteranceId = null;
                 this.dependencies.emitEvent({
                     type: 'READ_ALONG_STATE',
                     sessionId,
@@ -585,6 +595,17 @@ export class ReadAlongStreamPlayer {
                 this.pendingUtterances = Math.max(0, this.pendingUtterances - 1);
                 if (this.scheduled.length === 0 && this.pendingUtterances === 0 && !abort.signal.aborted && !this.disposed) {
                     this.stopProgressTimer();
+                    if (this.lastEndedUtteranceId !== null) {
+                        const endedUtteranceId = this.lastEndedUtteranceId;
+                        this.lastEndedUtteranceId = null;
+                        this.dependencies.emitEvent({
+                            type: 'READ_ALONG_STATE',
+                            sessionId,
+                            generation,
+                            phase: 'ended',
+                            activeUtteranceId: endedUtteranceId,
+                        });
+                    }
                 }
             }
         }

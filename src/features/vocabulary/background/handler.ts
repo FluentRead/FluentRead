@@ -4,6 +4,7 @@
  * 主要内容：定义仓库和广播依赖，构造词书变更协议及兼容共享网页接收者端口的广播适配器，创建变更 ACK、主业务 handler 和组合 handlers，成功写操作后通知接收者。
  * 模块边界：本文件不直接操作 Dexie 表或 Vue UI；持久化由 repository contract 注入，消息形状来自 protocol，browser.tabs 广播通过适配器隔离，失败不会泄露内部数据。
  */
+import {isRecord as isPlainRecord} from '@/src/shared/function/guards';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {reencounterSnapshot, reencounterTerm} from '../domain/reencounter';
 import type {VocabularyEntry} from '../learningModel';
@@ -89,10 +90,6 @@ class VocabularyBookHandlerError extends Error {
         super(message);
         this.name = 'VocabularyBookHandlerError';
     }
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function requiredText(value: unknown, message: string): string {

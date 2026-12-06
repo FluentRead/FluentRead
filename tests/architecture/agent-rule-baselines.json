@@ -16,7 +16,6 @@
     "src/features/settings/ui/interface-settings.css"
   ],
   "legacyInterFontFiles": [
-    "src/features/settings/ui/interface-font-previews.css",
     "src/features/settings/ui/services/PromptTemplateEditor.vue"
   ],
   "legacySub11pxMaxByFile": {

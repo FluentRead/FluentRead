@@ -323,14 +323,13 @@ import {createPdfReaderRenderPort, PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES, PDF_RE
 import {updatePdfOcrTextLayer} from './pdfOcrTextLayer';
 import {installInformationHighlight, type InformationHighlightController} from '@/src/features/information-highlight/public';
 import {DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, type InformationHighlightPreferences} from '@/src/core/config/informationHighlight';
-import type {InformationHighlightModelId} from '@/src/core/config/informationHighlightModel';
 import {matchesConfiguredHotkey} from '@/src/core/hotkey';
-import type {InformationHighlightResult, InformationHighlightState} from '@/src/features/information-highlight/protocol';
+import type {InformationHighlightState} from '@/src/features/information-highlight/protocol';
 import {installDocumentZoomGestures, type DocumentZoomPoint} from './documentZoom';
 import {captureVisiblePdfMaterialLocation, createPdfMaterialNavigation, resolvePdfMaterialSelection, waitPdfMaterialFrame, type PdfMaterialLocation} from './pdfMaterialNavigation';
 
 const annotationControls = ref<{markSelection(range: Range, kind: 'highlight' | 'underline'): boolean}>();
-const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; scoreLocal(text: string, signal: AbortSignal, modelId?: InformationHighlightModelId): Promise<InformationHighlightResult>; available: boolean}; figureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>; figurePendingKeys?: ReadonlySet<string>; figureErrors?: Readonly<Record<string, string>>; canTranslateFigures?: boolean}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: '', figureImages: () => ({}), figurePendingKeys: () => new Set<string>(), figureErrors: () => ({}), canTranslateFigures: false});
+const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; available: boolean}; figureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>; figurePendingKeys?: ReadonlySet<string>; figureErrors?: Readonly<Record<string, string>>; canTranslateFigures?: boolean}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: '', figureImages: () => ({}), figurePendingKeys: () => new Set<string>(), figureErrors: () => ({}), canTranslateFigures: false});
 const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'material-position-change': []; 'source-edit': [segmentIndex?: number]; 'translate-figure': [target: PdfFigureImageTarget]; 'translate-all-figures': [] }>();
 const resolvedLoadingStyle = ref<ConcreteTranslationLoadingStyle>(resolveTranslationLoadingStyle(props.loadingStyle));
 watch(() => [props.loadingStyle, props.translating] as const, ([style, translating], [, wasTranslating]) => {
@@ -476,12 +475,20 @@ function handleInformationHotkey(event: KeyboardEvent): void {
   event.preventDefault(); event.stopPropagation();
   informationController.setEnabled(!informationState.value.enabled);
 }
+function* seedInformationTexts(): Generator<string> {
+  if (props.mode !== 'translated') {
+    for (const segment of props.document.segments) yield segment.source;
+  }
+  if (props.mode !== 'source') {
+    for (const text of props.translations) yield text;
+  }
+}
 function syncInformationHighlight(): void {
   const settings = props.informationHighlight;
   if (!settings || !viewport.value) {informationController?.dispose(); informationController = undefined; informationWanted = false; return;}
   informationController ??= installInformationHighlight(viewport.value.ownerDocument, settings.preferences, {
     scope: viewport.value, isCurrent: () => !closed && Boolean(props.informationHighlight?.available),
-    scoreLocal: (text, signal, modelId) => props.informationHighlight!.scoreLocal(text, signal, modelId), changed: state => {informationState.value = state;},
+    seedTexts: seedInformationTexts, changed: state => {informationState.value = state;},
   });
   informationController.updatePreferences(settings.preferences);
   // 设置中的开关决定文档打开时的初始状态；工具栏按钮只临时切换当前文档。
@@ -490,7 +497,7 @@ function syncInformationHighlight(): void {
   else if (wanted !== informationWanted) informationController.setEnabled(wanted);
   informationWanted = wanted;
 }
-watch(() => [props.informationHighlight?.available, props.informationHighlight?.preferences.enabled, props.informationHighlight?.preferences.mode, props.informationHighlight?.preferences.model, props.informationHighlight?.preferences.density, props.informationHighlight?.preferences.color, props.informationHighlight?.preferences.style, props.informationHighlight?.preferences.intensity], syncInformationHighlight, {flush: 'post'});
+watch(() => [props.informationHighlight?.available, props.informationHighlight?.preferences.enabled, props.informationHighlight?.preferences.density, props.informationHighlight?.preferences.color, props.informationHighlight?.preferences.style, props.informationHighlight?.preferences.intensity], syncInformationHighlight, {flush: 'post'});
 const zoom = ref('fit');
 /** 工具栏菜单同一时间只展开一个；点击别处或按 Esc 收起。 */
 const openMenu = ref<'zoom' | 'presentation' | 'search' | 'style' | 'annotations' | null>(null);
@@ -2132,6 +2139,7 @@ watch(() => props.document, (document, previous) => {
 }, {flush: 'post'});
 // 原版缩放保留文字节点与 Range；重排阅读或切换视图时再重新扫描正文。
 watch([() => readable.value ? zoom.value : undefined, presentation, () => props.mode], () => informationController?.refresh(), {flush: 'pre'});
+watch([readingTheme, textColor], () => informationController?.refreshTheme(), {flush: 'post'});
 watch([presentation, () => props.mode, outlineOpen], () => {highlight.value = undefined; if (mounted) scheduleViewport();}, {flush: 'post'});
 watch([residentLayouts, states], () => {
   if (!mounted || closed || !paperWorkbench) return;

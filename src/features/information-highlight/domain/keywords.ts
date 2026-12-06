@@ -1,23 +1,42 @@
 /**
  * @file src/features/information-highlight/domain/keywords.ts
- * 文件职责：以可解释的本地词项规则生成信息高亮候选，不依赖语言模型、词典下载或网络服务。
- * 主要内容：保留 UTF-16 原文坐标，以标准词分段及有界后备分词排除常见虚词，结合词长、数字、专名与缩写形态以及段内首次出现排序；中日文词长几乎相同，另按由开源词频数据生成的常用字表估计用字的常见程度，英文另按同一来源的常用词表区分等长的常见词与少见词，让常见词浅、少见词深，繁体字先折算为简体再查表；密度选择只决定绘制覆盖，不把规则分数解释为理解收益或事实可信度。
+ * 文件职责：以可解释的纯本地跨段 TF-IDF 与词项形态规则生成信息高亮候选，不依赖语言模型、词典下载或网络服务。
+ * 主要内容：缓存标准词分段器并提供有界后备分词，单遍提取段落词项统计，结合跨段平滑收缩 TF-IDF、常用字/英文词频稀缺度（含拉丁重音折算）、数字/缩写/驼峰技术词/引号与括号强调、句中专名、段首句倾向与段内重复降权生成评分；提供多段协同评分 scoreInformationDocument 与预对齐快速选区路径。
  * 模块边界：纯文本算法，不读取 DOM、不写配置、不导入浏览器平台；调用方负责文本规模、页面所有权和原生 Range 绘制。
  */
 import type {InformationHighlightDensity} from '@/src/core/config/informationHighlight';
 import type {InformationHighlightResult, InformationHighlightSpan} from '../protocol';
+import {createInformationDocumentCorpus, type InformationCorpusStats} from './corpus';
 import {COMMON_ENGLISH_WORDS, COMMON_HAN_CHARACTERS, TRADITIONAL_SIMPLIFIED_PAIRS} from './frequencyData';
 import {informationGraphemeBoundaries} from './textBoundaries';
 
 const stopWords = new Set(('a an and are as at be been but by can could did do does for from had has have he her here him his how i if in into is it its me more most my no nor not of on one or our out she so some than that the their them then there these they this those to too up us was we were what when where which who will with would you your ' +
     'about after all also any because before being between both down each even just like many may much must only other over same should such through under very well while without ' +
     '的 地 得 了 着 过 是 在 和 与 及 或 而 但 为 于 对 从 到 把 被 让 给 有 无 不 也 都 就 很 更 最 一 个 这 那 这些 那些 我 我们 你 你们 他 她 它 他们 什么 怎么 因为 所以 可以 可能 ' +
-    '一个 一种 一样 没有 这个 那个 这样 那样 这种 时候 已经 还是 就是 但是 而且 以及 或者 如果 通过 进行 其它 其他 自己 非常 比较 应该 需要 对于 关于 并且 然后 现在 之间 之后 之前 以后 以前 其中 由于 因此 甚至 特别 几乎 越').split(/\s+/u));
+    '一个 一种 一样 没有 这个 那个 这样 那样 这种 时候 已经 还是 就是 但是 而且 以及 或者 如果 通过 进行 其它 其他 自己 非常 比较 应该 需要 对于 关于 并且 然后 现在 之间 之后 之前 以后 以前 其中 由于 因此 甚至 特别 几乎 越 ' +
+    'こと もの ため よう これ それ あれ から まで について による として ている した する ある いる なる できる ない ます です ' +
+    '있는 하는 되는 그리고 하지만 때문에 통해 대한 위한 에서 으로 입니다 습니다').split(/\s+/u));
+
+const ENCLOSING_PAIRS: Readonly<Record<string, string>> = {
+    '“': '”',
+    '「': '」',
+    '『': '』',
+    '《': '》',
+    '"': '"',
+    '(': ')',
+    '（': '）',
+};
+
+const IDEOGRAPHIC = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const HANGUL = /^\p{Script=Hangul}/u;
+const LATIN_WORD = /^\p{Script=Latin}+$/u;
+
 // 常用字表只用来估计“这个词是否由常见字组成”，不是词典，也不表示词义的重要性；查表和查虚词表前先把繁体折算为简体。
 const hanRank = new Map<string, number>(), simplified = new Map<string, string>();
 [...COMMON_HAN_CHARACTERS].forEach((character, index) => hanRank.set(character, index));
 for (let index = 0; index < TRADITIONAL_SIMPLIFIED_PAIRS.length; index += 2) simplified.set(TRADITIONAL_SIMPLIFIED_PAIRS[index], TRADITIONAL_SIMPLIFIED_PAIRS[index + 1]);
 const fold = (key: string) => [...key].map(character => simplified.get(character) ?? character).join('');
+
 /** 用字越少见数值越高（0–1.1）：常用字按字表位次开方，平假名多为虚词和词尾，片假名多为外来语，字表以外的汉字最少见。 */
 function characterRarity(key: string): number {
     let sum = 0, count = 0;
@@ -28,22 +47,44 @@ function characterRarity(key: string): number {
     }
     return sum / count;
 }
+
 // 英语常用词表只用来区分长度相近的常见词与少见词，不是词典。
 const englishRank = new Map(COMMON_ENGLISH_WORDS.split(' ').map((word, index) => [word, index]));
-/** 英文词越少见数值越高（0–1）：先查原形，再去掉常见词尾查一次；词表以外的词最少见。 */
+
+/** 英文/拉丁词越少见数值越高（0–1）：先剥离重音组合符再查原形及常见词尾；词表以外的词最少见。 */
 function englishRarity(key: string): number {
-    const rank = englishRank.get(key) ?? englishRank.get(key.replace(/(?:ies|ied)$/u, 'y')) ?? englishRank.get(key.replace(/(?:ing|ed|es|ly|s|d)$/u, ''))
-        ?? englishRank.get(key.replace(/(?:ing|ed)$/u, 'e'));
+    const ascii = key.normalize('NFD').replace(/\p{M}/gu, '');
+    const rank = englishRank.get(ascii) ?? englishRank.get(ascii.replace(/(?:ies|ied)$/u, 'y')) ?? englishRank.get(ascii.replace(/(?:ing|ed|es|ly|s|d)$/u, ''))
+        ?? englishRank.get(ascii.replace(/(?:ing|ed)$/u, 'e'));
     return rank === undefined ? 1 : Math.sqrt(rank / englishRank.size) * 0.8;
 }
+
+let cachedWordSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedWordSegmenter: Intl.Segmenter | undefined;
+
+function getWordSegmenter(): Intl.Segmenter | undefined {
+    const Segmenter = Intl.Segmenter;
+    if (typeof Segmenter !== 'function') return undefined;
+    if (cachedWordSegmenterCtor !== Segmenter) {
+        cachedWordSegmenterCtor = Segmenter;
+        cachedWordSegmenter = new Segmenter(undefined, {granularity: 'word'});
+    }
+    return cachedWordSegmenter;
+}
+
 export interface InformationWordSpan {start: number; end: number; key: string}
+
+export interface ExtractedInformationParagraph {
+    readonly candidates: readonly InformationWordSpan[];
+    readonly counts: ReadonlyMap<string, number>;
+    readonly uniqueTerms: ReadonlySet<string>;
+}
 
 /** 返回原文的标准词项坐标，供规则评分、热力绘制和设置预览共同分词。 */
 export function informationWordSpans(text: string): InformationWordSpan[] {
     const candidates: InformationWordSpan[] = [];
-    const Segmenter = Intl.Segmenter;
-    if (Segmenter) {
-        const segmenter = new Segmenter(undefined, {granularity: 'word'});
+    const segmenter = getWordSegmenter();
+    if (segmenter) {
         for (const part of segmenter.segment(text)) {
             if (part.isWordLike) candidates.push({start: part.index, end: part.index + part.segment.length, key: part.segment.toLocaleLowerCase()});
         }
@@ -64,41 +105,106 @@ export function informationWordSpans(text: string): InformationWordSpan[] {
     return candidates;
 }
 
-/**
- * 轻量规则评分是候选排序，不是概率、模型意外度或语义重要性的标定值。
- * 词越长、越少见的形态（数字、专名、缩写）分数越高；同一词在段内再次出现时更容易预料，分数降低。
- * 中日文按用字的常见程度加分，单个少见汉字也可成为候选；英文按常用词表加分。
- */
-export function scoreInformationKeywords(text: string): InformationHighlightResult {
-    const ideographic = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-    const candidates = informationWordSpans(text).map(word => ({...word, key: ideographic.test(word.key) ? fold(word.key) : word.key}))
-        .filter(word => !stopWords.has(word.key) && ([...word.key].length >= 2 || (/^\p{Script=Han}$/u.test(word.key) && characterRarity(word.key) >= 0.6)));
-    const counts = new Map<string, number>(), seen = new Set<string>();
-    for (const word of candidates) counts.set(word.key, (counts.get(word.key) ?? 0) + 1);
-    return {engine: 'local-keyword-rules-v5', spans: candidates.map(word => {
-        const original = text.slice(word.start, word.end), length = [...word.key].length, repeated = seen.has(word.key);
-        seen.add(word.key);
-        // 表意文字的单字信息量高于字母：韩文按约 2.5 个字母折算；中日文的词长差别很小且长词多为常用短语，
-        // 只按 1.5 个字母折算，主要由下面的用字常见程度拉开层次。
-        const weight = ideographic.test(word.key) ? length * 1.5 : /^\p{Script=Hangul}/u.test(word.key) ? length * 2.5 : length;
-        let score = Math.log2(2 + Math.min(weight, 12)) + (repeated ? -0.6 : Math.log2(counts.get(word.key)!) * 0.35);
-        if (ideographic.test(word.key)) score += characterRarity(word.key) * 2.4;
-        else if (/^[a-z]+$/u.test(word.key)) score += englishRarity(word.key) * 1.2;
-        if (/\p{N}/u.test(word.key)) score += 1.4;
-        if (/^\p{Lu}[\p{Lu}\p{N}]+$/u.test(original)) score += 0.7;
-        // 句中首字母大写多为专名；句首大写不提供信息。
-        else if (/^\p{Lu}/u.test(original) && /[^\s.!?。！？:：\n]\s+$/u.test(text.slice(Math.max(0, word.start - 3), word.start))) score += 0.5;
-        return {start: word.start, end: word.end, score};
-    })};
+/** 单遍分词并提取规范化候选词、段内词频及去重词集，供语料 DF 统计与跨段评分复用。 */
+export function extractParagraphTerms(text: string): ExtractedInformationParagraph {
+    const candidates: InformationWordSpan[] = [];
+    const counts = new Map<string, number>();
+    const uniqueTerms = new Set<string>();
+    for (const raw of informationWordSpans(text)) {
+        const key = IDEOGRAPHIC.test(raw.key) ? fold(raw.key) : raw.key;
+        if (stopWords.has(key)) continue;
+        if ([...key].length < 2 && !(/^\p{Script=Han}$/u.test(key) && characterRarity(key) >= 0.6)) continue;
+        candidates.push({start: raw.start, end: raw.end, key});
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        uniqueTerms.add(key);
+    }
+    return {candidates, counts, uniqueTerms};
 }
 
-/** 过滤不可信分数及坐标，把模型分词贡献聚合到原文完整词项；不改写原始评分。 */
+/** 基于已提取的段落词项和可选跨段语料统计计算纯本地 TF-IDF + 词形/位置评分。 */
+export function scoreExtractedInformationKeywords(
+    text: string,
+    extracted: ExtractedInformationParagraph,
+    corpus?: InformationCorpusStats,
+): InformationHighlightResult {
+    const hasCorpus = Boolean(corpus && corpus.documentCount >= 2);
+    const docCount = hasCorpus ? corpus!.documentCount : 1;
+    const alpha = hasCorpus ? Math.min(1, Math.log(docCount) / Math.log(12)) : 0;
+    const leadBreak = text.length >= 80 ? text.search(/[.!?。！？\n]/u) : -1;
+    const leadEnd = text.length >= 80 ? Math.min(leadBreak === -1 ? text.length : leadBreak, Math.floor(text.length * 0.3)) : 0;
+    const seen = new Set<string>();
+
+    return {
+        engine: 'local-tfidf-v6',
+        spans: extracted.candidates.map(word => {
+            const original = text.slice(word.start, word.end);
+            const length = [...word.key].length;
+            const repeated = seen.has(word.key);
+            seen.add(word.key);
+            const tf = extracted.counts.get(word.key)!;
+            const df = hasCorpus ? Math.min(docCount, corpus!.documentFrequency.get(word.key) ?? 1) : 1;
+            const idfNorm = hasCorpus ? Math.log((docCount + 1) / (df + 0.5)) / Math.log(docCount + 1) : 0;
+            const idfSignal = alpha * (2.2 * idfNorm - 0.9);
+            const tfLog = Math.log2(tf);
+
+            // 表意文字的单字信息量高于字母：韩文按约 2.5 个字母折算；中日文按 1.5 折算，主要由用字常见程度和跨段 IDF 拉开层次。
+            const isIdeographic = IDEOGRAPHIC.test(word.key);
+            const weight = isIdeographic ? length * 1.5 : HANGUL.test(word.key) ? length * 2.5 : length;
+            let score = Math.log2(2 + Math.min(weight, 12)) + (repeated
+                ? idfSignal - 0.65
+                : idfSignal + Math.max(0, idfSignal) * 0.25 * tfLog + tfLog * 0.25);
+
+            if (isIdeographic) score += characterRarity(word.key) * 2.2;
+            else if (LATIN_WORD.test(word.key)) score += englishRarity(word.key) * 1.35;
+
+            if (/\p{N}/u.test(word.key)) score += 1.35;
+            if (/^\p{Lu}[\p{Lu}\p{N}]+$/u.test(original)) score += 0.75;
+            else if (/\p{Ll}\p{Lu}|\p{Lu}{2,}\p{Ll}/u.test(original)) score += 0.55;
+            // 句中首字母大写多为专名；句首大写不提供信息。
+            else if (/^\p{Lu}/u.test(original) && /[^\s.!?。！？:：\n]\s+$/u.test(text.slice(Math.max(0, word.start - 3), word.start))) score += 0.5;
+
+            const closing = word.start > 0 ? ENCLOSING_PAIRS[text[word.start - 1]] : undefined;
+            if (closing !== undefined && closing === text[word.end]) score += 0.4;
+            if (word.start < leadEnd) score += 0.18;
+
+            return {start: word.start, end: word.end, score};
+        }),
+    };
+}
+
+/**
+ * 轻量纯本地 TF-IDF + 词形评分：词越稀缺（跨段低 DF + 少见字/词）、结构线索越明显（数字、缩写、驼峰、引号/括号、专名），分数越高；
+ * 同一词在段内再次出现时降权，避免整段视觉过载。
+ */
+export function scoreInformationKeywords(text: string, corpus?: InformationCorpusStats): InformationHighlightResult {
+    return scoreExtractedInformationKeywords(text, extractParagraphTerms(text), corpus);
+}
+
+/** 联合分析多段正文，自动建立跨段 DF 语料并计算稳健高分参考上限，供预览与批量文档共用。 */
+export function scoreInformationDocument(texts: readonly string[]): {results: InformationHighlightResult[]; referenceCeiling?: number} {
+    const corpus = createInformationDocumentCorpus();
+    const extracted = texts.map(text => extractParagraphTerms(text));
+    for (let index = 0; index < texts.length; index++) {
+        corpus.ingest(texts[index], extracted[index].uniqueTerms);
+    }
+    const stats = corpus.snapshot();
+    const results = texts.map((text, index) => {
+        const result = scoreExtractedInformationKeywords(text, extracted[index], stats);
+        let peak = 0;
+        for (const span of result.spans) if (span.score > peak) peak = span.score;
+        corpus.recordParagraphPeak(text, peak);
+        return result;
+    });
+    const {referenceCeiling} = corpus.snapshot();
+    return referenceCeiling !== undefined ? {results, referenceCeiling} : {results};
+}
+
+/** 过滤不可信分数及坐标，把任意片段贡献聚合到原文完整词项；不改写原始评分。 */
 export function alignInformationWordSpans(text: string, spans: readonly InformationHighlightSpan[]): InformationHighlightSpan[] {
     const boundaries = informationGraphemeBoundaries(text);
     const validPieces = spans.filter(span => Number.isSafeInteger(span.start) && Number.isSafeInteger(span.end)
         && span.start >= 0 && span.end <= text.length && span.end > span.start && Number.isFinite(span.score)
         && boundaries.has(span.start) && boundaries.has(span.end));
-    // 模型 subword/byte pieces 在原文词段上聚合，密度绘制不会切开英文词或标准中文词项。
     validPieces.sort((a, b) => a.start - b.start);
     let cursor = 0;
     const valid: InformationHighlightSpan[] = [];
@@ -114,15 +220,19 @@ export function alignInformationWordSpans(text: string, spans: readonly Informat
     return valid;
 }
 
-/** 按字符预算挑选高分候选，并合并相邻重叠坐标；保留原有底色和细线的选择语义。 */
-export function selectInformationSpans(text: string, spans: readonly InformationHighlightSpan[], density: InformationHighlightDensity): InformationHighlightSpan[] {
-    const valid = alignInformationWordSpans(text, spans);
+/** 按字符预算挑选高分候选，并合并相邻重叠坐标；本地已对齐词项可走 prealigned 快速路径跳过重复分词。 */
+export function selectInformationSpans(
+    text: string,
+    spans: readonly InformationHighlightSpan[],
+    density: InformationHighlightDensity,
+    prealigned = false,
+): InformationHighlightSpan[] {
+    const valid = prealigned ? spans : alignInformationWordSpans(text, spans);
     const budget = Math.max(1, Math.ceil(text.replace(/\s/gu, '').length * ({low: 0.12, medium: 0.22, high: 0.35}[density])));
     const selected: InformationHighlightSpan[] = [];
     let used = 0;
     for (const span of [...valid].sort((a, b) => b.score - a.score || a.start - b.start)) {
         if (selected.length >= 48 || (selected.length > 0 && used + span.end - span.start > budget)) continue;
-        // 聚合后的词段已经构成互不重叠的原文分区。
         selected.push({...span}); used += span.end - span.start;
     }
     selected.sort((a, b) => a.start - b.start);

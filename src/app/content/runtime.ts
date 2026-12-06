@@ -23,7 +23,7 @@ import {createContentHotkeyRuntime} from './hotkeyRuntime';
 import {createContentRuntimeMessageHandler, type ContentRuntimeMessageHandler} from './messageRuntime';
 import {
     autoTranslateEnglishPage, cancelPendingHoverTranslation, createInputTranslationContentFeature, handleTranslation,
-    inputBoxTranslationConfigKey, isFullPageTranslationActive, noteBilingualHostGesture,
+    inputBoxTranslationConfigKey, isFullPageTranslationActive, mountSelectionTranslator, noteBilingualHostGesture,
     mountHoverTranslationContentFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
     translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, createPageTranslationDisplayModeSync,
 } from './features';
@@ -90,9 +90,16 @@ export async function startContentApp(ctx: ContentScriptContext,
     let inputBoxConfigGeneration = 0;
     let previousInputBoxConfigKey = inputBoxTranslationConfigKey(config);
     const pageTranslationFont = import.meta.env.BROWSER === 'userscript' ? undefined : createPageTranslationFontRuntime({document, onChange: () => document.dispatchEvent(new Event('fluentread-page-translation-font-changed'))});
+    const translateHighlightedRange = (range: Range): void => {
+        if (translateSelectionFromRange(range)) return;
+        if (config.disableSelectionTranslator === true || config.selectionTranslatorMode === 'disabled') return;
+        void Promise.resolve(mountSelectionTranslator(ctx)).then(() => {
+            if (isPageRuntimeEnabled() && range.startContainer.isConnected) translateSelectionFromRange(range);
+        });
+    };
     const informationHighlight = import.meta.env.BROWSER === 'userscript' ? undefined : createPageInformationHighlightRuntime({
-        document, config, send: message => browser.runtime.sendMessage(message),
-        canToggle: () => !currentPageSiteDisabled && !pageLifecycle.isSuspended(), translateRange: translateSelectionFromRange,
+        document, config,
+        canToggle: () => !currentPageSiteDisabled && !pageLifecycle.isSuspended(), translateRange: translateHighlightedRange,
     });
     const hotkeys = createContentHotkeyRuntime(() => currentPageSiteDisabled);
     const inputTranslationFeature = createInputTranslationContentFeature({

@@ -1,15 +1,11 @@
 /**
  * @file src/app/offscreen/routes/mediaAndHighlightRoutes.ts
  *
- * 文件职责：路由 Offscreen 视频语音转写模型、视频读音标注与智能信息高亮模型管理及推理评分消息。
- * 主要内容：导出 createMediaAndHighlightRoutes 与 createInformationHighlightHandler，严格校验后台发送方身份，处理读音标注与高亮评分的先取消后启动队列与结果校验。
- * 模块边界：仅协调消息准入、模型枚举检查与取消表状态，不实现 ASR 转写、分词注音或信息高亮打分算法。
+ * 文件职责：路由 Offscreen 视频语音转写模型与视频读音标注消息。
+ * 主要内容：导出 createMediaAndHighlightRoutes，严格校验后台发送方身份，处理读音标注的先取消后启动队列与结果校验，以及视频 AI 准备/转写/取消/模型管理消息。
+ * 模块边界：仅协调消息准入与取消表状态，不实现 ASR 转写或分词注音算法。
  */
 
-import {
-    DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID,
-    getInformationHighlightModel,
-} from '@/src/core/config/informationHighlightModel';
 import {
     isVideoPreparationResult,
     isVideoTranscriptionResult,
@@ -21,7 +17,6 @@ import {
     createCancellableRequestTracker,
     errorMessage,
     isRecord,
-    requiredRequestId,
     respondWith,
     runCancellableRequest,
     validatedResult,
@@ -29,73 +24,6 @@ import {
     type OffscreenRouteHandler,
     type OffscreenRouteMap,
 } from './shared';
-
-export function createInformationHighlightHandler(
-    dependencies: OffscreenMessageDependencies,
-): OffscreenRouteHandler {
-    const highlightRequests = createCancellableRequestTracker(512);
-    const activeInformationHighlights = highlightRequests.active;
-
-    return (message, sender, sendResponse) => {
-        const source = sender as {id?: string; tab?: unknown};
-        if (source?.id !== dependencies.runtimeId || source.tab || !dependencies.informationHighlight) {
-            sendResponse({success: false, error: 'INFORMATION_HIGHLIGHT_UNTRUSTED_SENDER'});
-            return true;
-        }
-        const feature = dependencies.informationHighlight;
-        const modelId = message.modelId === undefined
-            ? DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID
-            : getInformationHighlightModel(message.modelId).id;
-        if (message.modelId !== undefined && modelId !== message.modelId) {
-            sendResponse({success: false, error: 'INFORMATION_HIGHLIGHT_INVALID_MODEL'});
-            return true;
-        }
-        const commands: Record<string, () => Promise<unknown>> = {
-            INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN: () => feature.status(modelId),
-            INFORMATION_HIGHLIGHT_PREPARE_OFFSCREEN: () => feature.prepare(modelId),
-            INFORMATION_HIGHLIGHT_PAUSE_OFFSCREEN: () => feature.pause(modelId),
-            INFORMATION_HIGHLIGHT_REMOVE_OFFSCREEN: () => feature.remove(modelId),
-        };
-        const type = message.type as string;
-        if (commands[type]) {
-            respondWith(commands[type], sendResponse, status => ({success: true, status}));
-            return true;
-        }
-        let requestId: string;
-        try {
-            requestId = requiredRequestId(message.requestId);
-        } catch (error) {
-            sendResponse({success: false, error: errorMessage(error)});
-            return true;
-        }
-        if (type === 'INFORMATION_HIGHLIGHT_CANCEL_OFFSCREEN') {
-            cancelRequest(activeInformationHighlights, message, sendResponse, highlightRequests.rememberCancellation);
-            return true;
-        }
-        if (type !== 'INFORMATION_HIGHLIGHT_SCORE_OFFSCREEN'
-            || typeof message.text !== 'string'
-            || !message.text
-            || message.text.length > 12_000
-            || activeInformationHighlights.has(requestId)) {
-            sendResponse({success: false, error: 'INFORMATION_HIGHLIGHT_INVALID_REQUEST'});
-            return true;
-        }
-        if (highlightRequests.consumeCancellation(requestId)) {
-            sendResponse({success: false, error: '信息高亮已取消'});
-            return true;
-        }
-        runCancellableRequest(
-            activeInformationHighlights,
-            requestId,
-            sendResponse,
-            '信息高亮已取消',
-            signal => feature.score(message.text as string, signal, modelId),
-            result => ({success: true, result}),
-            error => ({success: false, error: errorMessage(error)}),
-        );
-        return true;
-    };
-}
 
 export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     const readingRequests = createCancellableRequestTracker(256);

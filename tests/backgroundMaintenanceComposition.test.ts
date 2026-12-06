@@ -9,7 +9,12 @@ vi.mock('@/src/services/config/autoBackupStore', () => ({
     captureConfigAutoBackup: ports.capture,
 }));
 vi.mock('@/src/app/translation/runtime', () => ({cleanupTranslationCache: ports.cleanup}));
-import {installBackgroundMaintenance} from '@/src/app/background/maintenanceRuntime';
+import {
+    installBackgroundMaintenance,
+    LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY,
+    LEGACY_MAINTENANCE_DONE_KEY,
+} from '@/src/app/background/maintenanceRuntime';
+import {LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES} from '@/src/features/information-highlight/services/legacyModelCleanup';
 import {CONFIG_AUTO_BACKUP_ALARM} from '@/src/app/background/configAutoBackupRuntime';
 import {TRANSLATION_CACHE_CLEANUP_ALARM} from '@/src/app/background/cacheCleanup';
 import {RETIRED_DYNAMIC_CONTENT_SCRIPT_IDS} from '@/src/app/background/retiredContentScripts';
@@ -116,7 +121,7 @@ describe('background maintenance composition', () => {
         expect(ports.cleanup).not.toHaveBeenCalled();
     });
 
-    it('persists one-time legacy cleanup completion flag in storage.local and skips repeat scans on subsequent wakeups', async () => {
+    it('persists one-time legacy cleanup completion flags in storage.local and skips repeat scans on subsequent wakeups', async () => {
         const stored: Record<string, unknown> = {};
         const local = {
             get: vi.fn(async (key: string) => ({[key]: stored[key]})),
@@ -126,21 +131,72 @@ describe('background maintenance composition', () => {
             getRegisteredContentScripts: vi.fn(async () => []),
             unregisterContentScripts: vi.fn(async () => undefined),
         };
+        const cacheDelete = vi.fn(async (_name: string) => true);
+        vi.stubGlobal('caches', {delete: cacheDelete});
         vi.stubGlobal('browser', {scripting, storage: {local}});
 
         installBackgroundMaintenance();
         await vi.waitFor(() => expect(local.set).toHaveBeenCalledOnce());
+        expect(local.set).toHaveBeenCalledWith({
+            [LEGACY_MAINTENANCE_DONE_KEY]: true,
+            [LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY]: true,
+        });
         expect(scripting.getRegisteredContentScripts).toHaveBeenCalledOnce();
+        expect(cacheDelete).toHaveBeenCalledTimes(2);
 
-        // Subsequent cold start hits cached completion marker and skips scripting scan
+        // Subsequent cold start hits cached completion markers and skips scripting & legacy highlight cache scans
         installBackgroundMaintenance();
-        await vi.waitFor(() => expect(local.get).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(local.get).toHaveBeenCalledTimes(4));
         expect(scripting.getRegisteredContentScripts).toHaveBeenCalledOnce();
+        expect(cacheDelete).toHaveBeenCalledTimes(2);
+
+        // When only highlight marker is already set, base cleanup runs without repeating cache deletion
+        delete stored[LEGACY_MAINTENANCE_DONE_KEY];
+        installBackgroundMaintenance();
+        await vi.waitFor(() => expect(scripting.getRegisteredContentScripts).toHaveBeenCalledTimes(2));
+        expect(cacheDelete).toHaveBeenCalledTimes(2);
 
         // Storage get/set failure degrades gracefully without throwing
         local.get.mockRejectedValueOnce(new Error('storage get failed'));
         local.set.mockRejectedValueOnce(new Error('storage set failed'));
         installBackgroundMaintenance();
-        await vi.waitFor(() => expect(scripting.getRegisteredContentScripts).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(scripting.getRegisteredContentScripts).toHaveBeenCalledTimes(3));
+    });
+
+    it('upgrades existing users who already have legacyMaintenanceDone:v1 by cleaning retired highlight caches once and retrying on failure', async () => {
+        const stored: Record<string, unknown> = {
+            [LEGACY_MAINTENANCE_DONE_KEY]: true,
+        };
+        const local = {
+            get: vi.fn(async (key: string) => ({[key]: stored[key]})),
+            set: vi.fn(async (items: Record<string, unknown>) => { Object.assign(stored, items); }),
+        };
+        const scripting = {
+            getRegisteredContentScripts: vi.fn(async () => []),
+            unregisterContentScripts: vi.fn(async () => undefined),
+        };
+        const cacheDelete = vi.fn(async (_name: string) => true);
+        vi.stubGlobal('browser', {scripting, storage: {local}});
+        vi.stubGlobal('caches', {delete: cacheDelete});
+
+        installBackgroundMaintenance();
+        await vi.waitFor(() => expect(local.set).toHaveBeenCalledOnce());
+        expect(scripting.getRegisteredContentScripts).not.toHaveBeenCalled();
+        expect(cacheDelete.mock.calls.map(args => args[0])).toEqual([...LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES]);
+        expect(local.set).toHaveBeenCalledWith({[LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY]: true});
+
+        // Subsequent wakeup skips both base and highlight cleanup
+        installBackgroundMaintenance();
+        await vi.waitFor(() => expect(local.get).toHaveBeenCalledTimes(4));
+        expect(cacheDelete).toHaveBeenCalledTimes(LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES.length);
+
+        // Failure in caches.delete leaves highlight flag unset so next wakeup retries
+        delete stored[LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY];
+        cacheDelete.mockRejectedValueOnce(new Error('cache busy'));
+        installBackgroundMaintenance();
+        await vi.waitFor(() => expect(cacheDelete).toHaveBeenCalledTimes(LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES.length + 1));
+        await Promise.resolve();
+        expect(local.set).toHaveBeenCalledOnce();
+        expect(stored[LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY]).toBeUndefined();
     });
 });

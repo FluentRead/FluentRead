@@ -1,8 +1,8 @@
 <!--
 @file src/features/settings/ui/InformationHighlightPreferences.vue
 文件职责：提供智能高亮的开关与阅读偏好控件，让用户直接比较密度、渐变配色和绘制效果。
-主要内容：首行设置当前页面的开关快捷键，其下开关决定是否自动高亮；分析方式后提供两张模型资源卡的插槽，模型选择由父级处理；以密度、色阶卡、浓度和绘制方式控制外观，所有写入绑定活跃配置归属。
-模块边界：只修改已有 Config.informationHighlight，不分析正文、不下载模型；设置持久化由父级现有配置服务负责。
+主要内容：首行设置当前页面的开关快捷键，其下开关决定是否自动高亮及点击高亮词查词；当划词翻译关闭时在点击翻译项下给出柔和提示；以密度、色阶卡、浓度和绘制方式控制外观，所有写入绑定活跃配置归属。
+模块边界：只修改已有 Config.informationHighlight，不分析正文；设置持久化由父级现有配置服务负责。
 -->
 <template>
   <div class="information-highlight-preferences" :class="{'is-compact': compact}" data-testid="information-highlight-preferences">
@@ -16,18 +16,10 @@
       <ElSwitch :model-value="config.informationHighlight.enabled" :disabled="!context.active.value" :aria-label="t('informationHighlight.enabled')" :onUpdate:modelValue="actions.enabled" data-information-highlight-enabled />
     </div>
     <div v-if="!compact" class="highlight-enable">
-      <span class="highlight-enable-copy"><strong>{{ t('informationHighlight.clickToTranslate') }}</strong><small>{{ t('informationHighlight.clickToTranslate.description') }}</small></span>
+      <span class="highlight-enable-copy"><strong>{{ t('informationHighlight.clickToTranslate') }}</strong><small>{{ t('informationHighlight.clickToTranslate.description') }}</small><small v-if="selectionTranslationDisabled" class="highlight-inline-hint" data-information-highlight-selection-disabled-hint>{{ t('informationHighlight.clickToTranslate.selectionDisabledHint') }}</small></span>
       <ElSwitch :model-value="config.informationHighlight.clickToTranslate === true" :disabled="!context.active.value"
         :aria-label="t('informationHighlight.clickToTranslate')" :onUpdate:modelValue="actions.clickToTranslate" data-information-highlight-click-to-translate />
     </div>
-    <label v-if="showMode" class="highlight-field">
-      <span>{{ t('informationHighlight.mode') }}</span>
-      <UiSelect :model-value="config.informationHighlight.mode" :disabled="!context.active.value" :aria-label="t('informationHighlight.mode')" :onUpdate:modelValue="actions.mode" data-information-highlight-mode-select>
-        <ElOption v-for="mode in modes" :key="mode" :value="mode" :label="t(`informationHighlight.mode.${mode}`)" :data-information-highlight-mode="mode" />
-      </UiSelect>
-      <small v-if="config.informationHighlight.mode === 'keywords'">{{ t('informationHighlight.mode.keywords.description') }}</small>
-    </label>
-    <slot name="after-mode" />
     <div v-if="showDensity" class="highlight-field">
       <span id="information-highlight-density-label">{{ t('informationHighlight.density') }}</span>
       <div class="highlight-segments" role="group" :aria-label="t('informationHighlight.density')">
@@ -63,10 +55,9 @@
 </template>
 <script setup lang="ts">
 import {computed, defineAsyncComponent, ref, watch} from 'vue'
-import {ElMessage, ElOption, ElSwitch} from 'element-plus'
-import UiSelect from '@/src/ui/components/UiSelect.vue'
+import {ElMessage, ElSwitch} from 'element-plus'
 import type {Config} from '@/src/core/config/model'
-import type {InformationHighlightMode, InformationHighlightDensity, InformationHighlightColor, InformationHighlightIntensity, InformationHighlightStyle} from '@/src/core/config/informationHighlight'
+import type {InformationHighlightDensity, InformationHighlightColor, InformationHighlightIntensity, InformationHighlightStyle} from '@/src/core/config/informationHighlight'
 import {INFORMATION_HIGHLIGHT_COLORS, INFORMATION_HIGHLIGHT_PALETTES, informationHighlightOpacity} from '@/src/features/information-highlight/domain/public'
 import {useSettingsActionContext} from '../model/useSettingsActionContext'
 import {useUiI18n} from '@/src/ui/i18n'
@@ -80,10 +71,10 @@ import {resolveReservedVideoSubtitleModeHotkey} from '@/src/core/config/videoSub
 import {resolveWritingHotkey} from '@/src/core/config/writing'
 import {findEnabledQuickTranslationHotkeyConflict, inputBoxTranslationTriggerHotkey} from '@/src/core/config/quickTranslation'
 const CustomHotkeyInput = defineAsyncComponent(() => import('@/src/ui/components/CustomHotkeyInput.vue'))
-const props = withDefaults(defineProps<{config: Config; active?: boolean; compact?: boolean; showMode?: boolean; showDensity?: boolean; showAppearance?: boolean}>(), {active: true, compact: false, showMode: true, showDensity: true, showAppearance: true})
+const props = withDefaults(defineProps<{config: Config; active?: boolean; compact?: boolean; showDensity?: boolean; showAppearance?: boolean}>(), {active: true, compact: false, showDensity: true, showAppearance: true})
 const {t} = useUiI18n()
 const context = useSettingsActionContext(() => props.active, () => [props.config, props.config.informationHighlight])
-const modes: InformationHighlightMode[] = ['keywords', 'surprisal-local']
+const selectionTranslationDisabled = computed(() => props.config.disableSelectionTranslator === true || props.config.selectionTranslatorMode === 'disabled')
 const densities: InformationHighlightDensity[] = ['low', 'medium', 'high']
 const colors: readonly InformationHighlightColor[] = INFORMATION_HIGHLIGHT_COLORS
 const styles: InformationHighlightStyle[] = ['heatmap', 'background', 'underline']
@@ -125,8 +116,6 @@ const actions = computed(() => {
     if (!current()) return
     const {clickToTranslate: _previous, ...rest} = props.config.informationHighlight
     props.config.informationHighlight = value === true ? {...rest, clickToTranslate: true} : rest
-  }, mode: (value: unknown) => {
-    if (current() && modes.includes(value as InformationHighlightMode)) props.config.informationHighlight = {...props.config.informationHighlight, mode: value as InformationHighlightMode}
   }}
 })
 const densityChoices = computed(() => {const current = context.capture(); return densities.map(value => ({value, choose: () => {
@@ -153,9 +142,9 @@ const styleChoices = computed(() => {const current = context.capture(); return s
 .highlight-enable-copy { display: grid; gap: 4px; min-width: 0; }
 .highlight-enable-copy strong { font-size: 14px; font-weight: 600; }
 .highlight-enable-copy small { color: var(--muted, #637184); font-size: 12px; line-height: 1.6; }
+.highlight-enable-copy .highlight-inline-hint { color: var(--warning, rgb(180 83 9)); }
 .highlight-field { display: grid; gap: 9px; min-width: 0; color: var(--ink, #25354b); font-size: 12px; font-weight: 600; }
 .highlight-field small { color: var(--muted, #637184); font-weight: 400; line-height: 1.6; }
-.highlight-field :deep(.el-select) { width: 100%; }
 .highlight-segments, .highlight-styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }
 .highlight-colors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .highlight-segments button, .highlight-colors button, .highlight-styles button { min-width: 0; border: 1px solid var(--line, #dce3eb); border-radius: 10px; padding: 10px 8px; color: var(--muted, #637184); background: var(--surface, #fff); font: inherit; font-weight: 500; cursor: pointer; overflow-wrap: anywhere; transition: border-color .15s ease, background-color .15s ease; }

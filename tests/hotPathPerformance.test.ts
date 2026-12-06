@@ -59,6 +59,7 @@ import type {MaterialRecord} from '@/src/features/vocabulary/materialProtocol';
 import {createEdgeAiResourceHub, type EdgeResourceHubAdapters} from '@/src/services/edge-ai/resourceHub';
 import {createEdgeAiHubOffscreenAdapters} from '@/src/app/background/handlers/edgeAiHub';
 import type {EdgeHardwareCapabilities, EdgeModelInventoryItem} from '@/src/core/edge-ai/types';
+import {presentInformationHeatmap, scoreInformationDocument} from '@/src/features/information-highlight/domain/public';
 
 function makeUuid(index: number): string {
     return `10000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
@@ -763,7 +764,7 @@ describe('hot path runtime performance & parity regressions', () => {
                 if (activeRemovals.has('local-tts') || activeRemovals.has('local-asr')) {
                     sharedConcurrentViolation = true;
                 }
-            } else if (activeRemovals.has('local-translation') || activeRemovals.has('local-ocr') || activeRemovals.has('information-highlight')) {
+            } else if (activeRemovals.has('local-translation') || activeRemovals.has('local-ocr')) {
                 independentOverlapObserved = true;
             }
             activeRemovals.add(engine);
@@ -805,12 +806,6 @@ describe('hot path runtime performance & parity regressions', () => {
                     cancel: vi.fn(async () => undefined),
                     remove: createDelayedRemove('local-asr', 15),
                 },
-                informationHighlight: {
-                    list: vi.fn(async () => [makeItem('information-highlight', 'hl')]),
-                    prepare: vi.fn(async () => undefined),
-                    pause: vi.fn(async () => undefined),
-                    remove: createDelayedRemove('information-highlight', 15),
-                },
             },
         };
 
@@ -836,7 +831,6 @@ describe('hot path runtime performance & parity regressions', () => {
         expect(adapters.engines.localOcr.list).not.toHaveBeenCalled();
         expect(adapters.engines.localTts.list).not.toHaveBeenCalled();
         expect(adapters.engines.localAsr.list).not.toHaveBeenCalled();
-        expect(adapters.engines.informationHighlight.list).not.toHaveBeenCalled();
 
         // Warm runAction refreshes ONLY target engine + estimateStorage (2 IPCs total!)
         vi.mocked(adapters.engines.localOcr.list).mockResolvedValueOnce([makeItem('local-ocr', 'ocr', 0)]);
@@ -848,15 +842,14 @@ describe('hot path runtime performance & parity regressions', () => {
         expect(adapters.engines.localTranslation.list).not.toHaveBeenCalled();
         expect(adapters.engines.localTts.list).not.toHaveBeenCalled();
         expect(adapters.engines.localAsr.list).not.toHaveBeenCalled();
-        expect(adapters.engines.informationHighlight.list).not.toHaveBeenCalled();
         expect(afterAction.storage.quotaBytes).toBeNull();
         expect(afterAction.items.map(i => i.engine)).toEqual([
-            'local-translation', 'local-translation', 'local-ocr', 'local-tts', 'local-asr', 'information-highlight',
+            'local-translation', 'local-translation', 'local-ocr', 'local-tts', 'local-asr',
         ]);
 
         // clearIdleModels runs independent-cache engines concurrently while keeping shared transformers-cache engines strictly serialized
         const clearResult = await hub.clearIdleModels();
-        expect(clearResult.removed).toHaveLength(6);
+        expect(clearResult.removed).toHaveLength(5);
         expect(independentOverlapObserved).toBe(true);
         expect(sharedConcurrentViolation).toBe(false);
 
@@ -864,7 +857,7 @@ describe('hot path runtime performance & parity regressions', () => {
         vi.mocked(adapters.engines.localTts.list).mockResolvedValueOnce([]);
         vi.mocked(adapters.engines.localAsr.list).mockResolvedValueOnce([]);
         const independentOnlyClear = await hub.clearIdleModels();
-        expect(independentOnlyClear.removed).toHaveLength(4);
+        expect(independentOnlyClear.removed).toHaveLength(3);
 
         // edgeAiHub localAsr.list() batches storage reads into a single storage.get(keys[]) call
         const storageGet = vi.fn(async (_keys: string | string[]) => ({}));
@@ -876,5 +869,46 @@ describe('hot path runtime performance & parity regressions', () => {
         await offscreenAdapters.engines.localAsr.list();
         expect(storageGet).toHaveBeenCalledTimes(1);
         expect(Array.isArray(storageGet.mock.calls[0]![0])).toBe(true);
+    });
+
+    it('information-highlight 100-paragraph cross-paragraph TF-IDF scoring and prealigned heatmap complete in <50ms with single Intl.Segmenter reuse', () => {
+        const RealSegmenter = Intl.Segmenter;
+        let wordCtorCalls = 0;
+        let graphemeCtorCalls = 0;
+        const TrackedSegmenter = class extends RealSegmenter {
+            constructor(locale?: string | string[], options?: Intl.SegmenterOptions) {
+                super(locale, options);
+                if (options?.granularity === 'word') wordCtorCalls += 1;
+                if (options?.granularity === 'grapheme') graphemeCtorCalls += 1;
+            }
+        };
+        vi.stubGlobal('Intl', {...Intl, Segmenter: TrackedSegmenter});
+
+        const paragraphs = Array.from({length: 100}, (_, index) =>
+            `Section overview discusses platform workflow details and introduces WebGPU concept${index}x with metric ${2026 + index} alongside 中文核心概念${index}。`,
+        );
+
+        // Warm up JIT once on a tiny 2-paragraph slice so timing reflects steady-state hot path
+        scoreInformationDocument(paragraphs.slice(0, 2));
+
+        const started = performance.now();
+        const {results, referenceCeiling} = scoreInformationDocument(paragraphs);
+        const calibration = referenceCeiling !== undefined ? {referenceCeiling} : undefined;
+        const heatmaps = results.map((result, index) =>
+            presentInformationHeatmap(paragraphs[index]!, result.spans, 'high', calibration, true),
+        );
+        const elapsedMs = performance.now() - started;
+
+        expect(results).toHaveLength(100);
+        expect(heatmaps).toHaveLength(100);
+        expect(referenceCeiling).toBeGreaterThan(0);
+        expect(wordCtorCalls).toBe(1);
+        expect(graphemeCtorCalls).toBe(0);
+        expect(elapsedMs).toBeLessThan(50);
+
+        // Verify TF-IDF semantic parity: paragraph-unique concept outscores ubiquitous boilerplate
+        const firstMap = new Map(results[0]!.spans.map(span => [paragraphs[0]!.slice(span.start, span.end), span.score]));
+        expect(firstMap.get('concept0x')!).toBeGreaterThan(firstMap.get('platform')!);
+        expect(heatmaps[0]!.length).toBeGreaterThan(0);
     });
 });

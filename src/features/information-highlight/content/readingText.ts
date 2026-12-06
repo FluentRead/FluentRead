@@ -1,7 +1,7 @@
 /**
  * @file src/features/information-highlight/content/readingText.ts
  * 文件职责：以只读、有界工作迭代器收集页面可见正文和独立译文，并保存原生 Text 到 UTF-16 段落坐标的映射。
- * 主要内容：保留内联链接与强调文字，排除交互界面、编辑器、代码和公式，以及过短的片段和由多个链接组成的标签或导航列表；按块及翻译边界流式分段，PDF 原文定位层与按行排好的 PDF 译文把各行并回同一段，行间只在分析字符串里补空格（中日韩文字之间不补），限制单段字符与映射节点，不截去长段剩余正文；块按自身位置裁剪到阅读区域，超高的块（整篇文章只用换行分段的页面）再按文字片段的位置裁剪，检查原节点身份与快照后才生成 Range，绘制片段保留完整词语的分析坐标。
+ * 主要内容：使用标签 Set 与直接属性快路径排除交互界面、编辑器、代码和公式，沿遍历栈传播 PDF 定位层标记避免重复 closest()，保留内联链接与强调文字，排除过短片段和多链接导航列表；按块及翻译边界流式分段，PDF 原文定位层与按行排好的 PDF 译文把各行并回同一段（中日韩文字间不补空格），限制单段字符与映射节点；块按自身位置裁剪到阅读区域，超高块按文字片段裁剪，检查原节点身份与快照后才生成 Range。
  * 模块边界：不监听页面、不改写宿主属性或原文、不调用模型；闭合译文根由调用方通过只读端口提供，评分与生命周期由 content runtime 管理。
  */
 import type {InformationHighlightSpan} from '../protocol';
@@ -11,12 +11,28 @@ export interface InformationParagraph {text: string; runs: InformationTextRun[];
 export interface InformationReadingScan {roots: Array<Document | ShadowRoot>}
 export const INFORMATION_PARAGRAPH_CHARACTERS = 2400;
 const nonReadingSubtrees = 'textarea,input,select,button,form,pre,code,kbd,samp,[role="button"],[role="textbox"],[role="menu"],[role="navigation"],[contenteditable]:not([contenteditable="false"])';
-const excluded = 'script,style,noscript,template,' + nonReadingSubtrees + ',nav,header,footer,svg,math,mjx-container,.katex,.MathJax,.mwe-math-element,[hidden],[inert],[aria-hidden="true"],[data-fluent-read-ui],[data-fluentread-pdf-decoration],[id^="fluent-read-"]';
+const EXCLUDED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'FORM', 'PRE', 'CODE', 'KBD', 'SAMP', 'NAV', 'HEADER', 'FOOTER', 'SVG', 'MATH', 'MJX-CONTAINER']);
+const EXCLUDED_ROLES = new Set(['button', 'textbox', 'menu', 'navigation']);
+const BLOCK_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BODY', 'DD', 'DETAILS', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'LI', 'MAIN', 'OL', 'P', 'SECTION', 'TABLE', 'TD', 'TH', 'TR', 'UL']);
+const INLINE_DISPLAYS = new Set(['inline', 'contents', 'inline-block', 'inline-flex', 'inline-grid']);
 /** PDF.js 的原文定位层与阅读器按行排好的译文：每行一个元素，同属一个段落。 */
 const pdfLines = '[data-fluentread-pdf-text],[data-fluentread-pdf-lines]';
 const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。、；：！？（）《》“”‘’]/u;
-const blocks = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BODY|DD|DETAILS|DIV|DL|DT|FIGCAPTION|FIGURE|H[1-6]|HR|LI|MAIN|OL|P|SECTION|TABLE|TD|TH|TR|UL)$/u;
-interface Frame {next: Node | null; endGroup: boolean; assigned?: Node[]; index: number; translation: boolean; shortTranslation: boolean; tall: boolean}
+interface Frame {next: Node | null; endGroup: boolean; assigned?: Node[]; index: number; translation: boolean; shortTranslation: boolean; tall: boolean; inPdfLines: boolean}
+
+function isExcludedElement(element: HTMLElement): boolean {
+    if (EXCLUDED_TAGS.has(element.tagName.toUpperCase())) return true;
+    if (element.hasAttribute('hidden') || element.hasAttribute('inert')
+        || element.getAttribute('aria-hidden') === 'true'
+        || element.hasAttribute('data-fluent-read-ui')
+        || element.hasAttribute('data-fluentread-pdf-decoration')
+        || element.id.startsWith('fluent-read-')) return true;
+    const role = element.getAttribute('role');
+    if (role && EXCLUDED_ROLES.has(role)) return true;
+    const editable = element.getAttribute('contenteditable');
+    if (editable !== null && editable !== 'false') return true;
+    return element.classList.contains('katex') || element.classList.contains('MathJax') || element.classList.contains('mwe-math-element');
+}
 
 /** 控件与编辑器内部更新不改变正文；资格属性变化仍须重扫，translate=no 不在此排除受控译文。 */
 export function isInformationMutationExcluded(record: MutationRecord): boolean {
@@ -30,7 +46,7 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
     const pending: InformationParagraph[] = [], roots: Array<Document | ShadowRoot> = [document];
     const view = document.defaultView!;
     let current: InformationParagraph | undefined, distance = 0;
-    const stack: Frame[] = scope ? [{next: scope, endGroup: false, index: 0, translation: false, shortTranslation: false, tall: false}] : [];
+    const stack: Frame[] = scope ? [{next: scope, endGroup: false, index: 0, translation: false, shortTranslation: false, tall: false, inPdfLines: Boolean(scope.closest?.(pdfLines))}] : [];
     const height = view.innerHeight, away = (top: number, bottom: number) => top > height ? top - height : bottom < 0 ? -bottom : 0;
     // 至少 16 个字符才算正文。短于 40 个字符的片段里，带数字且不足四个词的是日期、计数这类元信息，
     // 只有一个词的是单个标签或用户名（中日韩文字不靠空格分词，不按词数判断），都不上色。
@@ -65,7 +81,7 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
                 }
                 // PDF.js 的定位 span 常省略词间空格：空格只存在于分析字符串，永不生成 Text 或写入 DOM。
                 // 按行排好的 PDF 译文同理，但中日韩文字换行处本来就没有空格，补了反而把一个词拆开。
-                if (offset === 0 && current.runs.length && text.parentElement?.closest(pdfLines)
+                if (offset === 0 && current.runs.length && frame.inPdfLines
                     && !/\s/u.test(current.text.at(-1)!) && !/\s/u.test(data[0]) && !(unspaced.test(current.text.at(-1)!) && unspaced.test(data[0]))) current.text += ' ';
                 const length = informationSliceEnd(data, offset, INFORMATION_PARAGRAPH_CHARACTERS - current.text.length) - offset;
                 if (current.text.length && current.text.length + length > INFORMATION_PARAGRAPH_CHARACTERS) {
@@ -87,11 +103,13 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
         }
         if (node.nodeType !== 1) continue;
         const element = node as HTMLElement;
-        if (element.matches(excluded)) {end(); continue;}
+        if (isExcludedElement(element)) {end(); continue;}
         const translationRoot = readTranslationRoot?.(element);
-        const translated = element.matches('.fluent-read-bilingual-content[data-fr-translation-owned="true"]');
-        if (!translationRoot && !translated && !frame.translation && element.matches('[translate="no"],[data-fr-translation-owned="true"]')) {end(); continue;}
-        const blockTag = blocks.test(element.tagName);
+        const owned = element.getAttribute('data-fr-translation-owned') === 'true';
+        const translated = owned && element.classList.contains('fluent-read-bilingual-content');
+        if (!translationRoot && !translated && !frame.translation && (owned || element.getAttribute('translate') === 'no')) {end(); continue;}
+        const inPdfLines = frame.inPdfLines || element.hasAttribute('data-fluentread-pdf-text') || element.hasAttribute('data-fluentread-pdf-lines');
+        const blockTag = BLOCK_TAGS.has(element.tagName);
         let tall = frame.tall;
         if (blockTag) {
             const rect = element.getBoundingClientRect();
@@ -103,8 +121,7 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
         }
         const style = view.getComputedStyle(element);
         if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {end(); continue;}
-        const block = blockTag || Boolean(translated) || element.tagName === 'BR' || (!element.closest(pdfLines) &&
-            (Boolean(style.display) && !['inline', 'contents', 'inline-block', 'inline-flex', 'inline-grid'].includes(style.display)));
+        const block = blockTag || translated || element.tagName === 'BR' || (!inPdfLines && Boolean(style.display) && !INLINE_DISPLAYS.has(style.display));
         if (block) end();
         const shadow = translationRoot ?? element.shadowRoot;
         let next: Node | null = element.firstChild, assigned: Node[] | undefined;
@@ -113,7 +130,7 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
             const projected = (element as HTMLSlotElement).assignedNodes({flatten: true});
             if (projected.length) {assigned = projected; next = assigned[0];}
         }
-        stack.push({next, assigned, index: 0, tall, endGroup: block || Boolean(shadow), translation: frame.translation || translated || Boolean(translationRoot), shortTranslation: frame.shortTranslation || Boolean(translationRoot)});
+        stack.push({next, assigned, index: 0, tall, inPdfLines, endGroup: block || Boolean(shadow), translation: frame.translation || translated || Boolean(translationRoot), shortTranslation: frame.shortTranslation || Boolean(translationRoot)});
     }
     end(); while (pending.length) yield pending.shift()!;
     return {roots};

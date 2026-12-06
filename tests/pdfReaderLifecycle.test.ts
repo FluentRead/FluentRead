@@ -8,7 +8,6 @@ import type {ParsedDocument, PdfDocumentPage} from '@/src/features/document-tran
 import {createPdfReaderRenderPort, PDF_READER_MAX_CANVAS_EDGE, PDF_READER_MAX_PAGE_PIXELS, PDF_READER_MAX_RESIDENT_PAGES, pdfReaderCanvasSize, pdfReaderDisplayRect, pdfReaderPageKey, pdfReaderPageWindow, PdfReaderScheduler, type PdfReaderPageState, type PdfReaderRenderedPage, type PdfReaderSettings} from '@/src/features/document-translation/ui/pdfReader';
 import {acquirePdfDocument, releasePdfDocument, rasterizePdfReadingPages, sampledBackgroundRgb, sampledForegroundColor, sampledPdfBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import {DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, normalizeInformationHighlightPreferences} from '@/src/core/config/informationHighlight';
-import {scoreInformationKeywords} from '@/src/features/information-highlight/domain/keywords';
 import {INFORMATION_HIGHLIGHT_NAME} from '@/src/features/information-highlight/public';
 
 const ports = vi.hoisted(() => ({getDocument: vi.fn(), textLayers: [] as any[], textPending: undefined as any, hypothesisClient: vi.fn()}));
@@ -691,7 +690,7 @@ describe('PDF reader actual PDF.js resource adapter', () => {
     });
 });
 
-function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; scoreLocal: (text: string, signal: AbortSignal) => Promise<any>; available: boolean}; figureImages?: Record<string, any>; canTranslateFigures?: boolean} = {}) {
+function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; available: boolean}; figureImages?: Record<string, any>; canTranslateFigures?: boolean} = {}) {
     const currentDocument = ref(value); const currentMode = ref(mode); const currentTranslations = ref(translations);
     // 不传 presentation 时使用组件默认的原版排版。
     const currentPresentation = ref<'readable' | 'layout' | undefined>(options.presentation); const presentations: string[] = [];
@@ -1054,7 +1053,7 @@ function nativeInformationPaint() {
         if (key === 'CSS') return {highlights: registry}; if (key === 'Highlight') return Set;
         if (key === 'requestAnimationFrame' || key === 'cancelAnimationFrame') return (win as any)[key];
         if (key === 'innerHeight') return 720;
-        if (key === 'getComputedStyle') return (element: HTMLElement) => ({display: element.style.display || 'inline', visibility: 'visible'});
+        if (key === 'getComputedStyle') return (element: HTMLElement) => ({display: element.style.display || 'inline', visibility: 'visible', color: element.getAttribute('data-pdf-theme') === 'dark' ? 'rgb(235, 238, 242)' : 'rgb(20, 20, 20)'});
         return Reflect.get(target, key);
     }})});
     document.createRange = () => {let text: Text, start = 0, end = 0; return {setStart(node: Text, value: number) {text = node; start = value;}, setEnd(_node: Text, value: number) {end = value;}, toString() {return text.data.slice(start, end);}} as unknown as Range;};
@@ -1063,53 +1062,61 @@ function nativeInformationPaint() {
 function clickInformation(root: HTMLElement): void {const event = document.createEvent('Event'); event.initEvent('click', true, true); root.querySelector('.pdf-information-highlight')!.dispatchEvent(event);}
 
 describe('PDF reader information highlight composition', () => {
-    it('retries failed local information scoring through the visible recovery control', async () => {
-        nativeInformationPaint();
-        const score = vi.fn().mockRejectedValueOnce(new Error('model failed')).mockImplementation(async text => scoreInformationKeywords(text));
-        const reader = mountReader(model(), 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, mode: 'surprisal-local', enabled: true}, scoreLocal: score, available: true}});
-        await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('error');});
-        const retry = reader.root.querySelector('.pdf-information-status button'); expect(retry).toBeTruthy(); click(retry);
-        await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('active');});
-        expect(score).toHaveBeenCalledTimes(2); expect(reader.root.querySelector('.pdf-information-status')).toBeNull();
-    });
-    it('switches an active PDF from keywords to migrated Base preferences without requesting the retired chat model', async () => {
-        nativeInformationPaint();
-        const score = vi.fn(async (text: string, _signal: AbortSignal, _modelId?: string) => scoreInformationKeywords(text));
-        const reader = mountReader(model(2), 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: true, mode: 'keywords'}, scoreLocal: score, available: true}});
+    it('seeds full-document TF-IDF corpus from PDF segments and updates dark contrast via refreshTheme on theme switch', async () => {
+        const registry = nativeInformationPaint();
+        const doc = model(4);
+        doc.segments = [
+            {id: 0, source: 'Original PDF words with quokkaterm and boilerplatephrase', role: 'paragraph', pageNumber: 1} as never,
+            {id: 1, source: 'boilerplatephrase repeats on page two with details', role: 'paragraph', pageNumber: 2} as never,
+            {id: 2, source: 'boilerplatephrase repeats on page three with context', role: 'paragraph', pageNumber: 3} as never,
+            {id: 3, source: 'boilerplatephrase repeats on page four with summary', role: 'paragraph', pageNumber: 4} as never,
+        ];
+        const reader = mountReader(doc, 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: true, style: 'heatmap'}, available: true}});
         await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('active');}, {timeout: 3000});
-        expect(score).not.toHaveBeenCalled();
-        reader.currentInformation.value = {...reader.currentInformation.value!, preferences: normalizeInformationHighlightPreferences({...reader.currentInformation.value!.preferences, mode: 'surprisal-local', model: 'qwen3-0.6b'})};
-        await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(score.mock.calls.length).toBeGreaterThan(0); expect(reader.state.informationState.phase).toBe('active');}, {timeout: 3000});
-        expect(score.mock.calls.every(([, , modelId]) => modelId === 'qwen2.5-0.5b')).toBe(true);
+        const styleEl = document.querySelector('[data-fr-information-highlight-style]')!;
+        const lightCss = styleEl.textContent!;
+        reader.state.readingTheme = 'dark';
+        await componentFlush();
+        expect(styleEl.textContent).not.toBe(lightCss);
+        await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('active');}, {timeout: 3000});
+        expect([...registry].some(([name, paint]) => name.startsWith(INFORMATION_HIGHLIGHT_NAME) && paint.size > 0)).toBe(true);
+        mountedApp.unmount(); mountedApp = undefined; await componentFlush();
+    });
+    it('normalizes legacy surprisal-local / qwen3 preferences cleanly and highlights PDF locally', async () => {
+        nativeInformationPaint();
+        const migrated = normalizeInformationHighlightPreferences({...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: true, mode: 'surprisal-local', model: 'qwen3-0.6b'});
+        expect(migrated.mode).toBe('keywords');
+        const reader = mountReader(model(2), 'source', [], {information: {preferences: migrated, available: true}});
+        await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('active');}, {timeout: 3000});
         expect(reader.state.informationState.enabled).toBe(true);
+        mountedApp.unmount(); mountedApp = undefined; await componentFlush();
     });
     it('scores selectable original and translated text, keeps the paint through original-layout zoom and clears it on document replacement', async () => {
-        const registry = nativeInformationPaint(), score = vi.fn(async (text: string) => scoreInformationKeywords(text));
-        const reader = mountReader(model(8), 'bilingual', Array(8).fill('Translated paragraphs preserve readable scientific vocabulary.'), {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, mode: 'surprisal-local', style: 'background'}, scoreLocal: score, available: true}});
+        const registry = nativeInformationPaint();
+        const reader = mountReader(model(8), 'bilingual', Array(8).fill('Translated paragraphs preserve readable scientific vocabulary.'), {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, style: 'background'}, available: true}});
         await waitForSourceTextLayers(reader.root, 5);
-        expect(score).not.toHaveBeenCalled(); expect(reader.root.querySelector('.pdf-information-highlight')!.getAttribute('aria-pressed')).toBe('false');
+        expect(reader.root.querySelector('.pdf-information-highlight')!.getAttribute('aria-pressed')).toBe('false');
         const before = reader.viewport.innerHTML;
         clickInformation(reader.root);
         await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('active');}, {timeout: 3000});
-        expect(score.mock.calls.some(([text]) => text === 'Original PDF words')).toBe(true);
-        expect(score.mock.calls.some(([text]) => text.includes('Translated paragraphs'))).toBe(true);
+        const paintedText = [...registry.get(INFORMATION_HIGHLIGHT_NAME)!].map(r => r.toString());
+        expect(paintedText.some(word => 'Original PDF words'.includes(word))).toBe(true);
+        expect(paintedText.some(word => 'Translated paragraphs preserve readable scientific vocabulary.'.includes(word))).toBe(true);
         expect(registry.get(INFORMATION_HIGHLIGHT_NAME)!.size).toBeGreaterThan(0); expect(reader.viewport.innerHTML).toBe(before);
-        const painted = [...registry.get(INFORMATION_HIGHLIGHT_NAME)!], scores = score.mock.calls.length;
+        const painted = [...registry.get(INFORMATION_HIGHLIGHT_NAME)!];
         reader.state.zoom = '1.5'; await componentFlush();
         expect([...registry.get(INFORMATION_HIGHLIGHT_NAME)!]).toEqual(painted);
-        expect(score).toHaveBeenCalledTimes(scores);
         reader.currentInformation.value = {...reader.currentInformation.value!, available: false}; await componentFlush(); expect(reader.state.informationState.enabled).toBe(false); expect(registry.has(INFORMATION_HIGHLIGHT_NAME)).toBe(false);
         reader.currentInformation.value = {...reader.currentInformation.value!, available: true}; await componentFlush(); clickInformation(reader.root); await componentFlush();
         reader.currentDocument.value = model(2); await componentFlush(); expect(reader.state.informationState.enabled).toBe(false); expect(registry.has(INFORMATION_HIGHLIGHT_NAME)).toBe(false);
         mountedApp.unmount(); mountedApp = undefined; await componentFlush(); expect(document.querySelector('[data-fr-information-highlight-style]')).toBeNull();
     });
     it('follows the saved switch on open and on document replacement while the toolbar still toggles the current document', async () => {
-        const registry = nativeInformationPaint(), score = vi.fn(async (text: string) => scoreInformationKeywords(text));
+        const registry = nativeInformationPaint();
         const painted = () => [...registry].filter(([name]) => name.startsWith(INFORMATION_HIGHLIGHT_NAME)).reduce((total, [, paint]) => total + paint.size, 0);
-        const reader = mountReader(model(2), 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: true}, scoreLocal: score, available: true}});
+        const reader = mountReader(model(2), 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: true}, available: true}});
         await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('active');}, {timeout: 3000});
         expect(reader.root.querySelector('.pdf-information-highlight')!.getAttribute('aria-pressed')).toBe('true'); expect(painted()).toBeGreaterThan(0);
-        expect(score).not.toHaveBeenCalled();
         clickInformation(reader.root); await componentFlush(); expect(reader.state.informationState.enabled).toBe(false); expect(painted()).toBe(0);
         reader.currentInformation.value = {...reader.currentInformation.value!, preferences: {...reader.currentInformation.value!.preferences, color: 'mint'}}; await componentFlush();
         expect(reader.state.informationState.enabled).toBe(false);
@@ -1120,15 +1127,15 @@ describe('PDF reader information highlight composition', () => {
         mountedApp.unmount(); mountedApp = undefined; await componentFlush();
     });
     it('toggles the current document with the configured shortcut and ignores it when disabled, repeated, untrusted or unavailable', async () => {
-        nativeInformationPaint(); const score = vi.fn(async (text: string) => scoreInformationKeywords(text));
-        const reader = mountReader(model(2), 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES}, scoreLocal: score, available: true}});
+        nativeInformationPaint();
+        const reader = mountReader(model(2), 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES}, available: true}});
         await componentFlush(); flushFrames(); await componentFlush();
         const press = (init: Record<string, unknown> = {}, trusted = true) => {
             const event = document.createEvent('Event'); event.initEvent('keydown', true, true);
             Object.assign(event, {key: 'h', code: 'KeyH', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false, repeat: false, ...init});
             Object.defineProperty(event, 'isTrusted', {value: trusted}); document.dispatchEvent(event); return event;
         };
-        expect(press().defaultPrevented).toBe(false); await componentFlush(); expect(reader.state.informationState.enabled).toBe(false); expect(score).not.toHaveBeenCalled();
+        expect(press().defaultPrevented).toBe(false); await componentFlush(); expect(reader.state.informationState.enabled).toBe(false);
         reader.currentInformation.value = {...reader.currentInformation.value!, preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, hotkeyEnabled: true}}; await componentFlush();
         expect(press().defaultPrevented).toBe(true); await componentFlush(); expect(reader.state.informationState.enabled).toBe(true);
         for (const ignored of [press({}, false), press({repeat: true}), press({key: 'j', code: 'KeyJ'})]) expect(ignored.defaultPrevented).toBe(false);
@@ -1138,18 +1145,8 @@ describe('PDF reader information highlight composition', () => {
         expect(press().defaultPrevented).toBe(false); expect(reader.state.informationState.enabled).toBe(false);
         reader.currentInformation.value = {...reader.currentInformation.value!, preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, hotkeyEnabled: true}, available: false}; await componentFlush();
         expect(press().defaultPrevented).toBe(false);
-        mountedApp.unmount(); mountedApp = undefined; await componentFlush(); expect(press().defaultPrevented).toBe(false);
-    });
-    it('aborts pending model scoring on document change and rejects stale text-layer results', async () => {
-        const registry = nativeInformationPaint(), pending = deferred<any>(), signals: AbortSignal[] = [];
-        const score = vi.fn((_text: string, signal: AbortSignal) => {signals.push(signal); return pending.promise;});
-        const reader = mountReader(model(), 'source', [], {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, mode: 'surprisal-local', style: 'background'}, scoreLocal: score, available: true}});
-        await componentFlush(); flushFrames(); await componentFlush(); clickInformation(reader.root);
-        await vi.waitFor(() => {flushFrames(); expect(score).toHaveBeenCalledOnce();});
-        reader.currentDocument.value = model(); await componentFlush(); expect(signals[0].aborted).toBe(true);
-        pending.resolve(scoreInformationKeywords('Original PDF words')); await componentFlush(); flushFrames(); await componentFlush();
-        expect(registry.has(INFORMATION_HIGHLIGHT_NAME)).toBe(false); expect(reader.state.informationState.enabled).toBe(false);
         reader.currentInformation.value = undefined; await componentFlush(); expect(reader.root.querySelector('.pdf-information-highlight')).toBeNull();
+        mountedApp.unmount(); mountedApp = undefined; await componentFlush(); expect(press().defaultPrevented).toBe(false);
     });
 });
 

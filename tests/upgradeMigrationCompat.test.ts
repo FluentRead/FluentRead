@@ -37,6 +37,10 @@ import {
     LEGACY_TESSERACT_MODEL_LANGUAGES,
 } from '@/src/features/image-translation/services/legacyOcrCleanup';
 import {listCachedOcrModelFiles, writeOcrModelFile} from '@/src/features/image-translation/services/ocrModelCache';
+import {
+    cleanupLegacyInformationHighlightModels,
+    LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES,
+} from '@/src/features/information-highlight/services/legacyModelCleanup';
 
 function sha256HexBytes(bytes: Uint8Array): Promise<ArrayBuffer> {
     return webcrypto.subtle.digest('SHA-256', bytes as BufferSource);
@@ -602,5 +606,32 @@ describe('P1-4 & P2-1: authority 深克隆隔离、normalizeConfig 数组防护�
         const tooDeep = {n: maxAllowed};
         expect(isNestedMessageCatalog(tooDeep)).toBe(false);
         expect(() => flattenMessageCatalog(tooDeep as never)).toThrow(RangeError);
+    });
+});
+
+describe('退役智能高亮 Qwen 模型 Cache API 幂等升级清理', () => {
+    it('删除全部退役智能高亮 Cache API 缓存，并在 Cache API 不可用或抛错时返回 false 以便重试', async () => {
+        expect(LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES).toEqual([
+            'fluent-read-information-highlight-model-v1',
+            'fluent-read-information-highlight-model-qwen3-0.6b-v1',
+        ]);
+
+        // Missing Cache API returns false cleanly without throwing
+        vi.stubGlobal('caches', undefined);
+        await expect(cleanupLegacyInformationHighlightModels()).resolves.toBe(false);
+
+        // Available Cache API deletes every retired cache name and returns true
+        const deleted: string[] = [];
+        const deleteMock = vi.fn(async (name: string) => {
+            deleted.push(name);
+            return true;
+        });
+        vi.stubGlobal('caches', {delete: deleteMock});
+        await expect(cleanupLegacyInformationHighlightModels()).resolves.toBe(true);
+        expect(deleted).toEqual([...LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES]);
+
+        // Cache API rejection returns false so caller keeps retry eligibility
+        deleteMock.mockRejectedValueOnce(new Error('cache busy'));
+        await expect(cleanupLegacyInformationHighlightModels()).resolves.toBe(false);
     });
 });

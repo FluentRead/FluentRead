@@ -45,7 +45,6 @@ export function summarizeEdgeStorage(
         'local-ocr': 0,
         'local-tts': 0,
         'local-asr': 0,
-        'information-highlight': 0,
     };
 
     let edgeUsedBytes = 0;

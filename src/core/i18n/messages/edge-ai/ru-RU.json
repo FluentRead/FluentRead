@@ -37,7 +37,6 @@
   "edgeAi.engine.local-ocr": "Распознавание изображений (PaddleOCR / LaMa)",
   "edgeAi.engine.local-tts": "Локальный синтез речи (Kokoro TTS)",
   "edgeAi.engine.local-asr": "Локальное распознавание речи (Whisper ASR)",
-  "edgeAi.engine.information-highlight": "Умное выделение",
   "edgeAi.phase.idle": "Не загружена",
   "edgeAi.phase.queued": "В очереди",
   "edgeAi.phase.downloading": "Загрузка",

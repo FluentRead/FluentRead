@@ -1275,7 +1275,6 @@ import {
   type PdfSourceEditResult,
   type RichOutlineItem,
   type PdfExportProgress,
-  scoreDocumentInformation,
   hasDistinctTranslation,
   TranslationRequestError,
   serializeTranslationError,
@@ -1721,7 +1720,6 @@ const jsonTreeVisibleLimit = ref(200);
 const subtitleViewMode = ref<'table' | 'stacked'>('table');
 const pdfInformationHighlight = computed(() => ({
   preferences: config.informationHighlight,
-  scoreLocal: scoreDocumentInformation,
   available: config.on && hydrated.value && readerTab.value === 'read',
 }));
 const readingContent = ref<HTMLElement | null>(null);

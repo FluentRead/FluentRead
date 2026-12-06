@@ -34,7 +34,7 @@ For a closer look, [watch the full official introduction (4+ minutes, in Chinese
 
 | Feature | Description |
 | --- | --- |
-| Webpage translation & Smart Highlighting | Full-page bilingual or translation-only reading, hover/selection/section translation, original-text restoration, per-site rules, and surprisal-based smart highlighting. |
+| Webpage translation & Smart Highlighting | Full-page bilingual or translation-only reading, hover/selection/section translation, original-text restoration, per-site rules, and zero-download pure-local cross-paragraph TF-IDF smart highlighting. |
 | Global Command Palette & Scenario Onboarding | Press `Alt+K` (customizable) from any page to search and run actions with Chinese/English/Pinyin matching, or jump-start with 5 scenario presets (Academic, Developer, Language Learning, Media & Manga, Cross-border Work). |
 | Local offline AI & translation engines | Free engines, DeepL, OpenAI/Claude/Gemini/DeepSeek, local Ollama / LM Studio, and on-device browser translation, with glossaries, custom prompts, translation styles, and 8 UI languages (`简体中文`, `繁體中文`, English, 日本語, 한국어, Français, Русский, Español). |
 | Manga, image & area translation | PaddleOCR text detection and LaMa background inpainting for seamless continuous manga reading, webpage image translation, and area screenshot translation. |
@@ -103,7 +103,7 @@ FluentRead grows alongside a vibrant open-source community. We are grateful to t
 - [Read Frog](https://github.com/mengxi-ream/read-frog)
 - [KISS Translator](https://github.com/fishjar/kiss-translator)
 - [Duo Translator](https://github.com/linuxscreen/duo-translator)
-- [InfoLens](https://github.com/dqy08/InfoLens) — Smart Highlighting is inspired by its surprisal heatmap idea (Apache-2.0)
+- [InfoLens](https://github.com/dqy08/InfoLens) — Smart Highlighting is inspired by its heatmap reading-cue idea (Apache-2.0)
 
 <!-- contributors:start -->
 <a href="https://github.com/FluentRead/FluentRead/graphs/contributors">

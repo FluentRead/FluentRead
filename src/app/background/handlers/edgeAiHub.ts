@@ -1,11 +1,10 @@
 /**
  * @file src/app/background/handlers/edgeAiHub.ts
- * 文件职责：为统一端侧 AI 资源中心提供受信任扩展页面专用的后台消息处理器，并适配五大本地引擎与离屏硬件/存储查询端口。
- * 主要内容：导出 createEdgeAiHubBackgroundHandlers、createEdgeAiHubOffscreenAdapters 与 createBrowserEdgeAiHubHandlers，严格校验设置页/弹窗扩展来源后处理快照查询、镜像测速、模型下载/暂停/取消/移除及一键空闲清理（localAsr 合并单次批量存储读取、informationHighlight 并发查询状态），绝不盲目清空共享 transformers-cache。
+ * 文件职责：为统一端侧 AI 资源中心提供受信任扩展页面专用的后台消息处理器，并适配四大本地引擎与离屏硬件/存储查询端口。
+ * 主要内容：导出 createEdgeAiHubBackgroundHandlers、createEdgeAiHubOffscreenAdapters 与 createBrowserEdgeAiHubHandlers，严格校验设置页/弹窗扩展来源后处理快照查询、镜像测速、模型下载/暂停/取消/移除及一键空闲清理（localAsr 合并单次批量存储读取），绝不盲目清空共享 transformers-cache。
  * 模块边界：本文件位于 app/background 组合层，负责消息准入与跨引擎端口适配；镜像排序与存储配额规则归 core/edge-ai，应用编排归 services/edge-ai/resourceHub，具体推理与缓存实现归各 feature/offscreen。
  */
 
-import {INFORMATION_HIGHLIGHT_MODELS} from '@/src/core/config/informationHighlightModel';
 import {LOCAL_TRANSLATION_MODELS, type LocalTranslationModelId} from '@/src/core/config/localTranslation';
 import {LOCAL_TTS_MODEL, LOCAL_TTS_MODEL_ID} from '@/src/core/config/localTts';
 import {
@@ -118,14 +117,6 @@ function fallbackHardware(now: () => number): EdgeHardwareCapabilities {
     };
 }
 
-function mapInformationHighlightPhase(phase: unknown, downloaded: boolean): EdgeModelPhase {
-    if (phase === 'queued' || phase === 'downloading' || phase === 'verifying' || phase === 'paused'
-        || phase === 'ready' || phase === 'error' || phase === 'removing') {
-        return phase;
-    }
-    return downloaded ? 'ready' : 'idle';
-}
-
 function assertOffscreenSuccess(
     response: {success?: boolean; error?: string} | undefined,
     fallbackMessage: string,
@@ -158,7 +149,7 @@ function buildMangaAssetItem(options: {
     };
 }
 
-/** 构造面向 Offscreen 离屏文档和本地存储的五大端侧引擎适配器集合。 */
+/** 构造面向 Offscreen 离屏文档和本地存储的四大端侧引擎适配器集合。 */
 export function createEdgeAiHubOffscreenAdapters(
     ports: EdgeAiHubOffscreenAdapterPorts,
 ): EdgeResourceHubAdapters {
@@ -433,62 +424,6 @@ export function createEdgeAiHubOffscreenAdapters(
                         model: modelId,
                     }, {timeoutMs: 30_000});
                     assertOffscreenSuccess(response, '本地语音识别模型移除失败');
-                },
-            },
-            informationHighlight: {
-                async list() {
-                    return Promise.all(INFORMATION_HIGHLIGHT_MODELS.map(async (model): Promise<EdgeModelInventoryItem> => {
-                        const response = await ports.offscreen.send<{
-                            success?: boolean;
-                            status?: {
-                                phase?: string;
-                                downloaded?: boolean;
-                                downloadedBytes?: number;
-                                totalBytes?: number;
-                                errorCode?: string;
-                            };
-                        }>({
-                            type: 'INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN',
-                            modelId: model.id,
-                        }, {timeoutMs: 20_000});
-                        const status = response?.success ? response.status : undefined;
-                        const downloaded = Boolean(status?.downloaded);
-                        return {
-                            id: `information-highlight:${model.id}`,
-                            engine: 'information-highlight',
-                            modelId: model.id,
-                            label: model.name,
-                            phase: mapInformationHighlightPhase(status?.phase, downloaded),
-                            downloaded,
-                            downloadedBytes: status?.downloadedBytes ?? (downloaded ? model.bytes : 0),
-                            totalBytes: status?.totalBytes ?? model.bytes,
-                            canPause: true,
-                            canCancel: false,
-                            canRemove: true,
-                            ...(status?.errorCode ? {error: status.errorCode} : {}),
-                        };
-                    }));
-                },
-                async prepare(modelId) {
-                    const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
-                        type: 'INFORMATION_HIGHLIGHT_PREPARE_OFFSCREEN',
-                        modelId,
-                    }, {timeoutMs: 30_000});
-                    assertOffscreenSuccess(response, '智能高亮模型下载失败');
-                },
-                async pause(modelId) {
-                    const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
-                        type: 'INFORMATION_HIGHLIGHT_PAUSE_OFFSCREEN',
-                        modelId,
-                    }, {timeoutMs: 20_000});
-                    assertOffscreenSuccess(response, '智能高亮模型暂停失败');
-                },
-                async remove(modelId) {
-                    const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
-                        type: 'INFORMATION_HIGHLIGHT_REMOVE_OFFSCREEN',
-                        modelId,
-                    }, {timeoutMs: 30_000});
-                    assertOffscreenSuccess(response, '智能高亮模型移除失败');
                 },
             },
         },

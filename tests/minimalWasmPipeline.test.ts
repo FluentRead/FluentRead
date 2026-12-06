@@ -115,22 +115,27 @@ describe('parseOrtOpsConfig and scripts/wasm/ort-minimal-ops.config', () => {
         for (const op of ['LSTM', 'STFT', 'DFT', 'GroupNormalization', 'CumSum', 'Einsum', 'RandomNormalLike', 'Loop']) {
             expect(standardOps.has(op), `missing Kokoro op ${op}`).toBe(true);
         }
-        // 6: Whisper Tiny/Base/Small q4/q8 & Qwen2.5-0.5B q4f16 CausalLM
+        // 6: Whisper Tiny/Base/Small q4/q8
         for (const op of ['LayerNormalization', 'Gelu', 'CastLike', 'ScatterND']) {
             expect(standardOps.has(op), `missing transformer op ${op}`).toBe(true);
         }
+        expect(standardOps.has('SimplifiedLayerNormalization')).toBe(false);
         for (const op of [
             'MatMulNBits',
-            'GroupQueryAttention',
             'MultiHeadAttention',
-            'RotaryEmbedding',
-            'SimplifiedLayerNormalization',
-            'SkipSimplifiedLayerNormalization',
             'FastGelu',
             'DynamicQuantizeMatMul',
             'MatMulIntegerToFloat',
         ]) {
             expect(contribOps.has(op), `missing com.microsoft op ${op}`).toBe(true);
+        }
+        for (const prunedOp of [
+            'GroupQueryAttention',
+            'RotaryEmbedding',
+            'SimplifiedLayerNormalization',
+            'SkipSimplifiedLayerNormalization',
+        ]) {
+            expect(contribOps.has(prunedOp), `retired Qwen2.5 op ${prunedOp} should be pruned`).toBe(false);
         }
     });
 
@@ -419,13 +424,13 @@ describe('CLI verifier, shell build scripts, and GitHub Actions workflow', () =>
     });
 });
 
-describe('staged minimal ORT WASM real fusion & 6-family E2E inference', () => {
+describe('staged minimal ORT WASM real fusion & 5-family E2E inference', () => {
     const STAGED_ORT_DIR = path.join(PROJECT_ROOT, '.wxt/minimal-wasm/ort');
     const STAGED_ORT_WASM = path.join(STAGED_ORT_DIR, MINIMAL_WASM_TARGETS.onnxRuntime.variants.jspi.wasmFile);
     const STAGED_ORT_MJS = path.join(STAGED_ORT_DIR, MINIMAL_WASM_TARGETS.onnxRuntime.variants.jspi.mjsFile);
 
     it.skipIf(!fs.existsSync(STAGED_ORT_WASM) || !fs.existsSync(STAGED_ORT_MJS))(
-        'executes opset-11 LayerNormFusion, opset-13 SimplifiedLayerNormFusion, vision, q8, INT64/Bool, and Float16 models on staged ort-cpu.wasm',
+        'executes opset-11 LayerNormFusion, vision, q8, INT64/Bool, and Float16 models on staged ort-cpu.wasm',
         async () => {
             const {distDir} = resolveRealOrtDist();
             const ortMod = (await import(pathToFileURL(path.join(distDir, 'ort.webgpu.min.mjs')).href)) as {
@@ -555,30 +560,7 @@ describe('staged minimal ORT WASM real fusion & 6-family E2E inference', () => {
             expect(Number(rLN11.y.data[0])).toBeCloseTo(-1.6833, 3);
             expect(Number(rLN11.y.data[3])).toBeCloseTo(3.6833, 3);
 
-            // 2. Opset-13 Qwen2.5 SimplifiedLayerNormFusion (RMSNorm) -> triggers kOnnxDomain SimplifiedLayerNormalization(1)!
-            const mRMS13 = buildModel(
-                [
-                    makeNode('Pow', ['x', 'two'], ['sq']),
-                    makeNode('ReduceMean', ['sq'], ['var'], [makeAttrInts('axes', [-1]), makeAttrInt('keepdims', 1)]),
-                    makeNode('Add', ['var', 'eps'], ['var_eps']),
-                    makeNode('Sqrt', ['var_eps'], ['rms']),
-                    makeNode('Div', ['x', 'rms'], ['norm']),
-                    makeNode('Mul', ['norm', 'scale'], ['y']),
-                ],
-                [makeValueInfo('x', 1, [1, 2])],
-                [makeValueInfo('y', 1, [1, 2])],
-                [makeTensorF32('two', [], [2.0]), makeTensorF32('eps', [], [1e-6]), makeTensorF32('scale', [2], [1, 1])],
-                13,
-            );
-            const sRMS13 = await ort.InferenceSession!.create(mRMS13, {
-                executionProviders: ['wasm'],
-                graphOptimizationLevel: 'all',
-            });
-            const rRMS13 = await sRMS13.run({x: new ort.Tensor!('float32', new Float32Array([3, 4]), [1, 2])});
-            expect(Number(rRMS13.y.data[0])).toBeCloseTo(0.8485, 3);
-            expect(Number(rRMS13.y.data[1])).toBeCloseTo(1.1314, 3);
-
-            // 3. Opset-13 Vision + Activations (Pad + Conv + Resize + Tanh + PRelu + Floor + Ceil + Reciprocal)
+            // 2. Opset-13 Vision + Activations (Pad + Conv + Resize + Tanh + PRelu + Floor + Ceil + Reciprocal)
             const mVision = buildModel(
                 [
                     makeNode('Pad', ['x', 'pads'], ['xp'], [makeAttrStr('mode', 'constant')]),

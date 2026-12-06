@@ -35,7 +35,6 @@ export const MINIMAL_WASM_TARGETS = {
             'opus-mt-q8',
             'kokoro-v1.1-tts',
             'whisper-asr',
-            'qwen2.5-0.5b-causallm',
         ] as const,
         variants: {
             jspi: {

@@ -1,7 +1,7 @@
 /**
  * @file src/services/edge-ai/resourceHub.ts
- * 文件职责：作为端侧 AI 资源中心的应用编排服务，聚合本地翻译、OCR/修补、Kokoro TTS、Whisper ASR 与智能高亮五大端侧引擎的硬件状态、镜像测速、存储配额与生命周期操作。
- * 主要内容：提供 createEdgeAiResourceHub 工厂与 normalizeEdgeMirrorPreferenceRecord，通过纯依赖注入适配器并发读取五大引擎清单并隔离单引擎故障，缓存最近快照以在镜像测速时零离屏 IPC 原地更新并在单引擎操作后仅刷新目标引擎与配额；支持测速并优选镜像、按引擎分派 prepare/pause/cancel/remove，以及在清理空闲模型时并发清理独立缓存引擎（local-translation/local-ocr/information-highlight）同时安全串行清理共享 transformers-cache 引擎（local-tts/local-asr）。
+ * 文件职责：作为端侧 AI 资源中心的应用编排服务，聚合本地翻译、OCR/修补、Kokoro TTS 与 Whisper ASR 四大端侧引擎的硬件状态、镜像测速、存储配额与生命周期操作。
+ * 主要内容：提供 createEdgeAiResourceHub 工厂与 normalizeEdgeMirrorPreferenceRecord，通过纯依赖注入适配器并发读取四大引擎清单并隔离单引擎故障，缓存最近快照以在镜像测速时零离屏 IPC 原地更新并在单引擎操作后仅刷新目标引擎与配额；支持测速并优选镜像、按引擎分派 prepare/pause/cancel/remove，以及在清理空闲模型时并发清理独立缓存引擎（local-translation/local-ocr）同时安全串行清理共享 transformers-cache 引擎（local-tts/local-asr）。
  * 模块边界：本文件位于 services 应用编排层，仅依赖 core/edge-ai 与 platform/http 共享偏好，不直接访问 browser.runtime、CacheStorage、IndexedDB 或任何 feature 内部实现。
  */
 
@@ -55,12 +55,6 @@ export interface EdgeResourceHubEngineAdapters {
         cancel(modelId: string): Promise<void>;
         remove(modelId: string): Promise<void>;
     };
-    readonly informationHighlight: {
-        list(): Promise<readonly EdgeModelInventoryItem[]>;
-        prepare(modelId: string): Promise<void>;
-        pause(modelId: string): Promise<void>;
-        remove(modelId: string): Promise<void>;
-    };
 }
 
 export interface EdgeResourceHubAdapters {
@@ -99,7 +93,6 @@ const ENGINE_ORDER: Readonly<Record<EdgeEngineId, number>> = {
     'local-ocr': 1,
     'local-tts': 2,
     'local-asr': 3,
-    'information-highlight': 4,
 };
 
 function spliceEngineItems(
@@ -187,7 +180,6 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
             safeList(adapters.engines.localOcr.list),
             safeList(adapters.engines.localTts.list),
             safeList(adapters.engines.localAsr.list),
-            safeList(adapters.engines.informationHighlight.list),
         ]);
         return lists.flat();
     }
@@ -202,8 +194,6 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
                 return safeList(adapters.engines.localTts.list);
             case 'local-asr':
                 return safeList(adapters.engines.localAsr.list);
-            case 'information-highlight':
-                return safeList(adapters.engines.informationHighlight.list);
         }
     }
 
@@ -244,9 +234,6 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
                 return;
             case 'local-asr':
                 await adapters.engines.localAsr.remove(item.modelId);
-                return;
-            case 'information-highlight':
-                await adapters.engines.informationHighlight.remove(item.modelId);
                 return;
         }
     }
@@ -302,14 +289,10 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
                 if (payload.action === 'prepare') await adapters.engines.localTts.prepare(payload.modelId, preferenceState);
                 else if (payload.action === 'cancel' || payload.action === 'pause') await adapters.engines.localTts.cancel(payload.modelId);
                 else await adapters.engines.localTts.remove(payload.modelId);
-            } else if (payload.engine === 'local-asr') {
+            } else {
                 if (payload.action === 'prepare') await adapters.engines.localAsr.prepare(payload.modelId, preferenceState);
                 else if (payload.action === 'cancel' || payload.action === 'pause') await adapters.engines.localAsr.cancel(payload.modelId);
                 else await adapters.engines.localAsr.remove(payload.modelId);
-            } else {
-                if (payload.action === 'prepare') await adapters.engines.informationHighlight.prepare(payload.modelId);
-                else if (payload.action === 'pause' || payload.action === 'cancel') await adapters.engines.informationHighlight.pause(payload.modelId);
-                else await adapters.engines.informationHighlight.remove(payload.modelId);
             }
 
             if (lastSnapshot) {

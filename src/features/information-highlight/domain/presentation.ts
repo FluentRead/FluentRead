@@ -1,8 +1,8 @@
 /**
  * @file src/features/information-highlight/domain/presentation.ts
  * 文件职责：定义智能高亮的共享色板、柔和强度与词项热力呈现，让真实阅读和设置预览使用相同绘制规则。
- * 主要内容：提供六套配色和八档透明度，深色页面整体加浓，以段内分数秩次抵抗极端值，并让深色集中在少数高分词上；三档密度按完整词项单调增加覆盖：少只留深色词，适中加上中间层，多为全部词项并把最浅的几档抬到看得见。
- * 模块边界：纯呈现算法，不计算语言模型概率、不修改原文、不解释事实重要性或保证提速，不访问网页、网络、配置存储及浏览器绘制接口。
+ * 主要内容：提供六套配色和八档透明度，深色模式采用 1.32 倍提亮配合 0.62 软压缩上限（浅色上限 0.74），在强浓度下仍保留 5/6/7 档分层和文字可读性；支持跨段参考上限校准，在保留段内秩次抗离群特性的同时让低信息过渡段自动收敛。
+ * 模块边界：纯呈现算法，不修改原文、不访问网页、网络、配置存储及浏览器绘制接口。
  */
 import type {InformationHighlightColor, InformationHighlightDensity, InformationHighlightIntensity, InformationHighlightStyle} from '@/src/core/config/informationHighlight';
 import type {InformationHighlightSpan} from '../protocol';
@@ -21,33 +21,48 @@ const heatmapOpacity = Object.freeze([0.04, 0.07, 0.11, 0.16, 0.22, 0.30, 0.39, 
 export const INFORMATION_HIGHLIGHT_LEVELS = heatmapOpacity.length;
 const intensityScale: Readonly<Record<InformationHighlightIntensity, number>> = Object.freeze({soft: 0.6, standard: 1, strong: 1.6});
 export interface InformationHeatmapSpan extends InformationHighlightSpan {level: number}
+export interface InformationHeatmapCalibration {readonly referenceCeiling?: number}
 
-/** 原生高亮与示意预览共用；越界强度收敛到色阶，非法值回到中间柔和强度。 */
+/** 原生高亮与示意预览共用；越界强度收敛到色阶，深色底色在 0.42 以上软压向 0.62 上限以保住高档层次与可读性。 */
 export function informationHighlightOpacity(style: InformationHighlightStyle, level = INFORMATION_HIGHLIGHT_LEVELS - 1, intensity: InformationHighlightIntensity = 'standard', dark = false): number {
     const bounded = Number.isFinite(level) ? Math.max(0, Math.min(INFORMATION_HIGHLIGHT_LEVELS - 1, Math.round(level))) : 3;
     const base = style === 'background' ? 0.28 : style === 'underline' ? 0.8 : heatmapOpacity[bounded];
-    // 用户选择的浓度整体缩放透明度；上限保证文字在深色档仍清晰可读。
-    // 深色页面上同样的透明度显得更暗、浅档几乎看不见，底色整体加浓以保住层次；细线本身已足够醒目。
-    return Math.round(Math.min(style === 'underline' ? 1 : 0.8, base * intensityScale[intensity] * (dark && style !== 'underline' ? 1.7 : 1)) * 1000) / 1000;
+    if (style === 'underline') return Math.round(Math.min(1, base * intensityScale[intensity]) * 1000) / 1000;
+    const scaled = base * intensityScale[intensity] * (dark ? 1.32 : 1);
+    const effective = dark
+        ? (scaled <= 0.42 ? scaled : 0.42 + 0.2 * ((scaled - 0.42) / (scaled - 0.22)))
+        : Math.min(0.74, scaled);
+    return Math.round(effective * 1000) / 1000;
 }
 
 /**
  * 将评分表现为柔和词项热力；同分词项使用同一平均秩次，不因超大离群分数让整段失去层次。
- * 秩次经 1.5 次幂映射到色阶：多数词保持浅色，只有靠前的少数词进入深色，视线才有落点。
- * 每个词的层次不随密度变化；密度决定画到第几层：少只画分数最高的两成，适中画靠前的四成半，多画全部并把最浅的词抬到第 3 档，
- * 这样每升一档都多出一批肉眼看得见的词，而不是只多出几乎透明的底色。
- * 只绘制评分器返回的词项，不为未评分文字补出强度。
+ * 秩次经 1.5 次幂映射到色阶；传入跨段 referenceCeiling 时，低信息段落的最高档按 [0.65, 1] 柔和收敛。
+ * 每个词的层次不随密度变化；密度决定画到第几层，多档把最浅词抬到第 3 档。
  */
-export function presentInformationHeatmap(text: string, spans: readonly InformationHighlightSpan[], density: InformationHighlightDensity): InformationHeatmapSpan[] {
-    const words = alignInformationWordSpans(text, spans);
+export function presentInformationHeatmap(
+    text: string,
+    spans: readonly InformationHighlightSpan[],
+    density: InformationHighlightDensity,
+    calibration?: InformationHeatmapCalibration,
+    prealigned = false,
+): InformationHeatmapSpan[] {
+    const words = prealigned ? spans : alignInformationWordSpans(text, spans);
     if (!words.length) return [];
     const ranked = [...words].sort((a, b) => a.score - b.score || a.start - b.start);
+    const ceiling = calibration?.referenceCeiling;
+    const peak = ranked[ranked.length - 1].score;
+    const ceilingScale = ceiling !== undefined && Number.isFinite(ceiling) && ceiling > 0 && Number.isFinite(peak) && peak > 0
+        ? Math.max(0.65, Math.min(1, peak / ceiling))
+        : 1;
     const levels = new Map<number, number>();
     for (let start = 0; start < ranked.length;) {
         let end = start + 1;
         while (end < ranked.length && ranked[end].score === ranked[start].score) end++;
         const rank = (start + end - 1) / 2;
-        const level = ranked[0].score === ranked[ranked.length - 1].score ? 3 : Math.round((rank / (ranked.length - 1)) ** 1.5 * (INFORMATION_HIGHLIGHT_LEVELS - 1));
+        const level = ranked[0].score === ranked[ranked.length - 1].score
+            ? 3
+            : Math.round((rank / (ranked.length - 1)) ** 1.5 * (INFORMATION_HIGHLIGHT_LEVELS - 1) * ceilingScale);
         levels.set(ranked[start].score, level);
         start = end;
     }

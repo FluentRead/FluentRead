@@ -758,13 +758,13 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     createTab.mockClear();close.mockClear();const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});getSourceTab.mockRejectedValue(new Error('source removed'));tabEvent('onRemoved',7);await drain();expect(state.currentTabId).toBeNull();expect(state.currentSiteDomain).toBe('')
     await eventOf(document.querySelector('[data-feature="document-translation"]')!)();expect(createTab).not.toHaveBeenCalled();expect(close).not.toHaveBeenCalled();expect(getTab).not.toHaveBeenCalled();warn.mockRestore()
   })
-  it.each(['keywords','surprisal-local'] as const)('信息高亮 %s 偏好与旧入口配置不进入 Popup，也不启动页面或模型消息',async mode=>{
-    config.informationHighlight.mode=mode;Object.assign(config.popupQuickFeatureVisibility,{highlight:true});(config.popupQuickFeatureOrder as string[]).push('highlight')
+  it('信息高亮偏好与旧入口配置不进入 Popup，也不启动页面高亮消息',async()=>{
+    config.informationHighlight.mode='keywords';config.informationHighlight.enabled=true;Object.assign(config.popupQuickFeatureVisibility,{highlight:true});(config.popupQuickFeatureOrder as string[]).push('highlight')
     vi.useFakeTimers({toFake:['setInterval','clearInterval']});await mount()
     expect(document.querySelector('[data-popup-quick-feature="highlight"]')).toBeNull()
     expect(document.querySelector('[data-information-highlight-drawer]')).toBeNull()
     expect(state.visiblePopupQuickFeatureIds).not.toContain('highlight')
-    await openFeature('hover');state.config.informationHighlight.mode=mode==='keywords'?'surprisal-local':'keywords';state.config.on=false;state.config.on=true
+    await openFeature('hover');state.config.informationHighlight.enabled=false;state.config.on=false;state.config.on=true
     getTab.mockResolvedValue([{id:8,windowId:3,url:'https://example.net/b'}]);tabEvent('onUpdated',7,{status:'loading'},{id:7,windowId:3,active:true});await drain()
     vi.advanceTimersByTime(10000);await drain()
     const messages=[...send.mock.calls.map(call=>call[1]),...runtimeSend.mock.calls.map(call=>call[0])]

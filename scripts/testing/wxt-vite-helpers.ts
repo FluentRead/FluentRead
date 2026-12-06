@@ -575,7 +575,6 @@ const MODULE_WORKER_NAMES: ReadonlySet<string> = new Set([
     'localTtsWorker',
     'videoTranscriptionWorker',
     'mangaInferenceWorker',
-    'informationHighlightWorker',
     'readingAnnotationWorker',
     'dictionaryImportWorker',
 ]);
@@ -785,7 +784,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/customBody.ts',
             'src/core/config/modelThinking.ts',
             'src/core/config/apiKeys.ts',
-            'src/core/config/informationHighlightModel.ts',
             'src/core/config/requestHeaders.ts',
             'src/core/config/aiMultiSegment.ts',
             'src/core/config/translationCache.ts',
@@ -901,7 +899,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/document-translation/core/materialLocator.ts',
             'src/features/hypothesis/selection.ts',
             'src/features/share-card/export.ts',
-            'src/app/content/informationHighlightScorePort.ts',
             'src/platform/http/errors.ts',
             'src/platform/http/runtime.ts',
             'src/platform/dom/visualViewport.ts',

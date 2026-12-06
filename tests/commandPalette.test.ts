@@ -40,8 +40,11 @@ const {
     autoTranslateMock,
     restoreOriginalMock,
     isFullPageActiveMock,
+    getWholePageTranslateBarStateMock,
+    triggerWholePageReplaceMock,
     startSectionMock,
     startAreaMock,
+    openWritingAssistantMock,
     showPageNoticeMock,
 } = vi.hoisted(() => ({
     elMessageMock: vi.fn(),
@@ -52,8 +55,11 @@ const {
     autoTranslateMock: vi.fn(),
     restoreOriginalMock: vi.fn(),
     isFullPageActiveMock: vi.fn(() => false),
+    getWholePageTranslateBarStateMock: vi.fn(() => ({modeActive: false, fullPageActive: false})),
+    triggerWholePageReplaceMock: vi.fn(),
     startSectionMock: vi.fn(() => true),
     startAreaMock: vi.fn(async () => true),
+    openWritingAssistantMock: vi.fn(async () => true),
     showPageNoticeMock: vi.fn(),
 }));
 
@@ -111,6 +117,14 @@ vi.mock('@/src/services/config/store', async (importOriginal) => {
     };
 });
 
+vi.mock('@/src/app/content/learningFeatures', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/src/app/content/learningFeatures')>();
+    return {
+        ...actual,
+        openLazyWritingAssistantForActiveEditor: openWritingAssistantMock,
+    };
+});
+
 vi.mock('@/src/app/content/features', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/src/app/content/features')>();
     return {
@@ -118,6 +132,8 @@ vi.mock('@/src/app/content/features', async (importOriginal) => {
         autoTranslateEnglishPage: autoTranslateMock,
         restoreOriginalContent: restoreOriginalMock,
         isFullPageTranslationActive: isFullPageActiveMock,
+        getWholePageTranslateBarState: getWholePageTranslateBarStateMock,
+        triggerWholePageReplaceTranslation: triggerWholePageReplaceMock,
         startSectionTranslationPicker: startSectionMock,
         startAreaTranslationFromContextMenu: startAreaMock,
     };
@@ -195,7 +211,8 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     });
 
     it('构建默认目录并准确反映全文状态、双语模式、开关状态和能力可用性', () => {
-        expect(sampleCatalog).toHaveLength(12);
+        expect(sampleCatalog).toHaveLength(13);
+        expect(sampleCatalog.find((c) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
         expect(sampleCatalog.find((c) => c.id === 'switch-video-subtitle-mode')?.available).toBe(false);
         expect(sampleCatalog.find((c) => c.id === 'toggle-full-page')?.title).toBe('翻译当前网页');
         expect(sampleCatalog.find((c) => c.id === 'toggle-full-page')?.badge).toBeUndefined();
@@ -262,7 +279,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     it('按最近使用与分类稳定分组，并在搜索时按分值、最近记录与原序排序', () => {
         const emptyNoRecent = filterAndGroupCommands(sampleCatalog, '');
         expect(emptyNoRecent.groups.map((g) => g.category)).toEqual(['translate', 'workspace', 'toggle']);
-        expect(emptyNoRecent.flatItems).toHaveLength(11);
+        expect(emptyNoRecent.flatItems).toHaveLength(12);
 
         const withRecent = filterAndGroupCommands(sampleCatalog, '', ['open-settings', 'toggle-full-page']);
         expect(withRecent.groups[0]).toEqual({
@@ -272,7 +289,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
                 sampleCatalog.find((i) => i.id === 'toggle-full-page'),
             ],
         });
-        expect(withRecent.flatItems).toHaveLength(11);
+        expect(withRecent.flatItems).toHaveLength(12);
 
         // 当某分类全部进入 recent 或不可用时该分类不输出空组
         const onlyTranslate = sampleCatalog
@@ -786,6 +803,11 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         ports.openSettings.mockClear();
         showPageNoticeMock.mockClear();
 
+        // 未提供 toggleWholePageReplace / openWritingAssistant 时命令不可用且执行为空操作
+        expect(lastPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.available).toBe(false);
+        await lastPayload.onExecute('toggle-whole-page-replace');
+        await lastPayload.onExecute('open-writing-assistant');
+
         // 执行全部 12 项命令动作
         const allIds: CommandPaletteActionId[] = [
             'toggle-full-page',
@@ -838,6 +860,24 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         // closeCommandPalette 显式关闭
         runtime.closeCommandPalette();
         expect(isOpenState).toBe(false);
+
+        // 卸载后测试提供 toggleWholePageReplace / openWritingAssistant 但省略 can* 回调时默认可用并正常调用
+        runtime.unmountCommandPalette();
+        const toggleWholePageReplaceSpy = vi.fn();
+        const openWritingSpy = vi.fn();
+        runtime.mountCommandPalette(validCtx, {
+            ...ports,
+            isWholePageReplaceActive: () => true,
+            toggleWholePageReplace: toggleWholePageReplaceSpy,
+            openWritingAssistant: openWritingSpy,
+        });
+        await runtime.openCommandPalette();
+        expect(lastPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
+        await lastPayload.onExecute('toggle-whole-page-replace');
+        expect(toggleWholePageReplaceSpy).toHaveBeenCalledOnce();
+        await lastPayload.onExecute('open-writing-assistant');
+        expect(openWritingSpy).toHaveBeenCalledOnce();
+        runtime.closeCommandPalette();
 
         // 快速连按两次 Alt+K（在 createVueShadowUi 完成前）：第二次取消打开，不闪现面板
         runtime.unmountCommandPalette();
@@ -997,12 +1037,26 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(openedPayload.commands.find((c: any) => c.id === 'switch-video-subtitle-mode')?.available).toBe(false);
         unregisterVideoController();
 
-        // 全文翻译 & 恢复
+        // 全文翻译 & 恢复 + 极简整页翻译状态与触发
         isFullPageActiveMock.mockReturnValueOnce(false).mockReturnValueOnce(true);
         await openedPayload.onExecute('toggle-full-page');
         expect(autoTranslateMock).toHaveBeenCalledOnce();
         await openedPayload.onExecute('toggle-full-page');
         expect(restoreOriginalMock).toHaveBeenCalledOnce();
+
+        triggerWholePageReplaceMock.mockClear();
+        getWholePageTranslateBarStateMock.mockReturnValueOnce({modeActive: true, fullPageActive: true});
+        config.wholePageTranslateEnabled = true;
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.shortcut).toMatch(/T/u);
+        await openedPayload.onExecute('toggle-whole-page-replace');
+        expect(triggerWholePageReplaceMock).toHaveBeenCalledOnce();
+
+        getWholePageTranslateBarStateMock.mockReturnValueOnce({modeActive: true, fullPageActive: false});
+        config.wholePageTranslateEnabled = false;
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.shortcut).toBeUndefined();
+        config.wholePageTranslateEnabled = true;
 
         // 双语 <-> 仅译文切换（不预改 config，经 requestConfigPatch + sendMessage 提交）
         let displayBeforePatch: number | undefined;
@@ -1057,6 +1111,12 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         config.writing = {...config.writing, enabled: false};
         await openedPayload.onExecute('toggle-writing-assistant');
         expect(config.writing.enabled).toBe(true);
+        openWritingAssistantMock.mockClear();
+        await openedPayload.onExecute('open-writing-assistant');
+        expect(openWritingAssistantMock).toHaveBeenCalledOnce();
+        config.writing = {...config.writing, enabled: true, writingHotkey: ''};
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-writing-assistant')?.shortcut).toBeUndefined();
         await openedPayload.onExecute('toggle-writing-assistant');
         expect(config.writing.enabled).toBe(false);
 
@@ -1494,9 +1554,22 @@ describe('CommandPaletteSettings 真实 Vue 组件行为与快捷键冲突校验
             commandPaletteEnabled: false,
             commandPaletteHotkey: 'custom',
             customCommandPaletteHotkey: '',
+            wholePageTranslateEnabled: false,
+            wholePageTranslateHotkey: 'custom',
+            customWholePageTranslateHotkey: '',
         });
         expect(fallback.commandPaletteEnabled).toBe(false);
         expect(fallback.commandPaletteHotkey).toBe('Alt+K');
+        expect(fallback.wholePageTranslateEnabled).toBe(false);
+        expect(fallback.wholePageTranslateHotkey).toBe('Alt+Shift+T');
+
+        const customWholePage = normalizeConfig({
+            wholePageTranslateEnabled: true,
+            wholePageTranslateHotkey: 'custom',
+            customWholePageTranslateHotkey: 'Ctrl+Shift+Y',
+        });
+        expect(customWholePage.wholePageTranslateHotkey).toBe('custom');
+        expect(customWholePage.customWholePageTranslateHotkey).toBe('Ctrl+Shift+Y');
 
         const base = normalizeConfig({commandPaletteHotkey: 'Alt+K', customCommandPaletteHotkey: ''});
         const custom = normalizeConfig({commandPaletteHotkey: 'custom', customCommandPaletteHotkey: 'Alt+Shift+K'});

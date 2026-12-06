@@ -666,6 +666,7 @@ describe('P1-2: Content script lazy video-subtitle loading', () => {
             createInputTranslationContentFeature: () => ({mount: vi.fn(), invalidate: vi.fn()}),
             handleTranslation: vi.fn(),
             inputBoxTranslationConfigKey: () => 'k',
+            installWholePageTranslateHotkey: vi.fn(),
             isFullPageTranslationActive: () => false,
             noteBilingualHostGesture: vi.fn(),
             mountHoverTranslationContentFeature: () => vi.fn(),
@@ -674,6 +675,7 @@ describe('P1-2: Content script lazy video-subtitle loading', () => {
             translateSelectionFromRange: vi.fn(),
             restoreOriginalContent: vi.fn(),
             resetFullPageTranslationRouteState: vi.fn(),
+            resetWholePageBarState: vi.fn(),
             createPageTranslationDisplayModeSync: (_initial: unknown, apply: (next: unknown) => void) => apply,
         }));
         vi.doMock('@/src/app/content/learningFeatures', () => ({

@@ -11,6 +11,7 @@ const FLUENT_READ_SHADOW_HOST_IDS = new Set([
     'fluent-read-floating-ball-container',
     'fluent-read-share-card-container',
     'fluent-read-translation-status-container',
+    'fluent-read-whole-page-bar-container',
 ]);
 const MAX_SHADOW_SCAN_ELEMENTS = 4000;
 const MAX_SHADOW_SCAN_ROOTS = 256;

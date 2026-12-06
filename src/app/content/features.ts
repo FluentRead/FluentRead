@@ -23,6 +23,15 @@ export {
     unmountTranslationProgressPanel,
 } from '@/src/features/full-page-translation/ui/public';
 export {
+    installWholePageTranslateHotkey,
+    isWholePageTranslateBarMounted,
+    mountWholePageTranslateBar,
+    getWholePageTranslateBarState,
+    resetWholePageBarState,
+    triggerWholePageReplaceTranslation,
+    unmountWholePageTranslateBar,
+} from '@/src/features/full-page-translation/ui/wholePageBarPublic';
+export {
     getFloatingBallAnchorElement,
     isFloatingBallAllowedOnPage,
     isFloatingBallHiddenForPage,

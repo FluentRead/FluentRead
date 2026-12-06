@@ -17,13 +17,13 @@ import {getTranslationStateProtectionBoundary, getTranslationTextProtectionOptio
     isTranslationArtifactCurrent, statefulSourceAndTextSlotsAreCurrent} from './translationStability';
 import {withFullPageViewportAnchor} from './viewportStability';
 
-/** 请求与显示解耦：显式模式覆盖始终沿用本次请求。 */
+/** 请求与显示解耦：显式模式覆盖默认沿用本次请求，顶部翻译条主动切换时允许原位覆盖。 */
 export function syncTranslationDisplayMode(node: HTMLElement, state: TranslationState, display: number, refresh = false,
-    translationBeforeOriginal?: boolean): boolean {
+    translationBeforeOriginal?: boolean, forceOverride = false): boolean {
     const replay = state.bilingualReplay;
     const requestedMode = display === 0 ? 'single' : 'bilingual';
-    // 显式快捷方案只约束显示模式；全局上下顺序与字体对齐仍应能应用于其现有结果。
-    const mode = replay?.displayModeOverridden ? state.mode : requestedMode;
+    // 显式快捷方案只约束显示模式；全局上下顺序与字体对齐仍应能应用于其现有结果，顶部条主动切换时放行。
+    const mode = replay?.displayModeOverridden && !forceOverride ? state.mode : requestedMode;
     const orderChanged = translationBeforeOriginal !== undefined && Boolean(replay?.translationBeforeOriginal) !== translationBeforeOriginal;
     if (!node.isConnected || state.kind !== 'content' || state.phase !== 'translated' || !replay ||
         (!refresh && state.mode === mode && !orderChanged)) return false;
@@ -112,14 +112,14 @@ export function refreshTranslationDisplayMode(node: HTMLElement, state: Translat
 }
 
 /** 只遍历现有活动所有者，包含开放 ShadowRoot；失败态与未完成请求交给各自原生命周期。 */
-export function syncPageTranslationDisplayMode(display: number, translationBeforeOriginal?: boolean, refresh = false): void {
+export function syncPageTranslationDisplayMode(display: number, translationBeforeOriginal?: boolean, refresh = false, forceOverride = false): void {
     const owners = getTranslationOwnersWithin(document);
     if (owners.length === 0) return;
     // 整页切换共用单次视口锚点与单批截断/隔离复核，避免每段交替重排。
     withFullPageViewportAnchor(() => withBilingualRenderCommitBatch(() => {
         for (const owner of owners) {
             // 活动索引在同步枚举时只返回仍有状态的 owner，中间不跨越异步或宿主回调。
-            syncTranslationDisplayMode(owner, getTranslationState(owner)!, display, refresh, translationBeforeOriginal);
+            syncTranslationDisplayMode(owner, getTranslationState(owner)!, display, refresh, translationBeforeOriginal, forceOverride);
         }
     }), owners);
 }

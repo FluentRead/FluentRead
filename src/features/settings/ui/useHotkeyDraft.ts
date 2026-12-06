@@ -13,7 +13,8 @@ type TopLevelHotkeyFields =
     | {mode: 'sectionTranslationHotkey'; custom: 'customSectionTranslationHotkey'}
     | {mode: 'selectionAreaHotkey'; custom: 'customSelectionAreaHotkey'}
     | {mode: 'videoSubtitleModeHotkey'; custom: 'customVideoSubtitleModeHotkey'}
-    | {mode: 'commandPaletteHotkey'; custom: 'customCommandPaletteHotkey'};
+    | {mode: 'commandPaletteHotkey'; custom: 'customCommandPaletteHotkey'}
+    | {mode: 'wholePageTranslateHotkey'; custom: 'customWholePageTranslateHotkey'};
 
 type NestedHotkeyFields = {nested: 'writing'; custom: 'writingHotkey'};
 type HotkeyFields = TopLevelHotkeyFields | NestedHotkeyFields;

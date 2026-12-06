@@ -16,6 +16,12 @@ import type {MiniMaxBillingPlan, MiniMaxRegion, MiMoBillingPlan, MiMoRegion} fro
 import {services} from '../catalog/services';
 import {DEFAULT_CLICK_SELECTION_HOTKEY} from '../clickSelection';
 import {DEFAULT_COMMAND_PALETTE_ENABLED, DEFAULT_COMMAND_PALETTE_HOTKEY} from '../commandPalette';
+import {
+    DEFAULT_WHOLE_PAGE_TRANSLATE_BAR_VISIBILITY,
+    DEFAULT_WHOLE_PAGE_TRANSLATE_ENABLED,
+    DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY,
+    type WholePageTranslateBarVisibility,
+} from '../wholePageTranslate';
 import type {CompositeTranslationProvider} from '../compositeTranslation';
 import {LEGACY_CUSTOM_OPENAI_PROVIDER_ID, type CustomOpenAIProvider} from '../customOpenAI';
 import {DEFAULT_DEEPL_API_PLAN, type DeepLApiPlan} from '../deepl';
@@ -218,6 +224,10 @@ export class Config {
     commandPaletteEnabled: boolean; // 是否启用全局命令面板快捷键
     commandPaletteHotkey: string; // 全局命令面板快捷键；默认 Alt+K，'custom' 表示使用自定义组合键
     customCommandPaletteHotkey: string; // 自定义全局命令面板快捷键
+    wholePageTranslateEnabled: boolean; // 是否启用 Google Translate 风格极简整页翻译快捷键
+    wholePageTranslateHotkey: string; // 极简整页翻译快捷键；默认 Alt+Shift+T，'custom' 表示使用自定义组合键
+    customWholePageTranslateHotkey: string; // 自定义极简整页翻译快捷键
+    wholePageTranslateBarVisibility: WholePageTranslateBarVisibility; // 顶部轻量翻译条的显示时机
     videoSubtitleFontSize: number; // 视频字幕字号百分比
     videoSubtitleOffsetMs: number; // 字幕时间偏移，正数延后、负数提前
     videoSubtitleAppearance: VideoSubtitleAppearance; // 视频字幕皮肤与布局参数
@@ -465,6 +475,10 @@ export class Config {
         this.commandPaletteEnabled = DEFAULT_COMMAND_PALETTE_ENABLED; // 默认开启全局命令面板
         this.commandPaletteHotkey = DEFAULT_COMMAND_PALETTE_HOTKEY; // 默认 Alt+K，避免占用站点 Cmd/Ctrl+K
         this.customCommandPaletteHotkey = '';
+        this.wholePageTranslateEnabled = DEFAULT_WHOLE_PAGE_TRANSLATE_ENABLED; // 默认开启极简整页替换快捷键
+        this.wholePageTranslateHotkey = DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY; // 默认 Alt+Shift+T，与 Alt+T 成对
+        this.customWholePageTranslateHotkey = '';
+        this.wholePageTranslateBarVisibility = DEFAULT_WHOLE_PAGE_TRANSLATE_BAR_VISIBILITY; // 默认仅极简整页模式显示顶部条
         this.videoSubtitleFontSize = DEFAULT_VIDEO_SUBTITLE_FONT_SIZE; // 默认字幕字号
         this.videoSubtitleOffsetMs = 0;
         this.videoSubtitleAppearance = normalizeVideoSubtitleAppearance(DEFAULT_VIDEO_SUBTITLE_APPEARANCE);

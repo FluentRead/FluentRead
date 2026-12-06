@@ -46,7 +46,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {popupSponsorMessages} from './popupSponsor';
-import {freePublicProvidersMessages} from './freePublicProviders';
+import {freePublicProvidersMessages} from './freePublicProviders'; import {wholePageTranslateMessages} from './wholePageTranslate';
 import {userscriptMessages} from './userscript';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -76,7 +76,7 @@ export const zhTWMessages = {
     ...pdfFigureTranslationMessages['zh-TW'],
     ...interfaceSkinRandomMessages['zh-TW'],
     ...popupSponsorMessages['zh-TW'],
-    ...freePublicProvidersMessages['zh-TW'],
+    ...freePublicProvidersMessages['zh-TW'], ...wholePageTranslateMessages['zh-TW'],
     ...userscriptMessages['zh-TW'],
     ...safariPermissionsMessages['zh-TW'],
     ...cloudSyncHubMessages['zh-TW'],

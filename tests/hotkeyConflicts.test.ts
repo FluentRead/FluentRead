@@ -83,6 +83,7 @@ describe('hotkeyConflicts 全功能快捷键冲突统一解析', () => {
             ['videoSubtitleMode', 'Alt+M'],
             ['writing', 'Alt+Shift+W'],
             ['commandPalette', 'Alt+K'],
+            ['wholePageTranslate', 'Alt+Shift+T'],
             ['quickProfile', 'Alt+1'],
             ['quickProfile', 'Alt+2'],
             ['quickProfile', 'Alt+3'],
@@ -126,6 +127,7 @@ describe('hotkeyConflicts 全功能快捷键冲突统一解析', () => {
         config.videoSubtitleModeHotkeyEnabled = false;
         config.writing = {...config.writing, enabled: false};
         config.commandPaletteEnabled = false;
+        config.wholePageTranslateEnabled = false;
         config.quickTranslationProfiles = undefined as unknown as Config['quickTranslationProfiles'];
 
         expect(collectReservedHotkeyOwners(config)).toEqual([]);

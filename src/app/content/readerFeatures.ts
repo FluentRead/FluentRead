@@ -15,12 +15,14 @@ import {
     isImageTranslatorNeeded,
     isMangaReaderPage,
     isTranslationProgressPanelMounted,
+    isWholePageTranslateBarMounted,
     mountAreaTranslator,
     mountFloatingBall,
     mountImageTranslator,
     mountMangaEntry,
     mountSelectionTranslator,
     mountTranslationProgressPanel,
+    mountWholePageTranslateBar,
     setMangaPeekOriginal,
     startAreaTranslationFromContextMenu,
     subscribeFullPageTranslationProgress,
@@ -31,6 +33,7 @@ import {
     unmountMangaEntry,
     unmountSelectionTranslator,
     unmountTranslationProgressPanel,
+    unmountWholePageTranslateBar,
 } from './features';
 
 function captureSelectionRange(): Range | null {
@@ -125,5 +128,12 @@ export function createReaderContentFeatures(ctx: ContentScriptContext, config: C
             },
             isMounted: () => Boolean(progressTriggerCleanup || isTranslationProgressPanelMounted()),
         },
+        ...(import.meta.env.BROWSER === 'userscript' ? [] : [{
+            id: 'whole-page-translate-bar',
+            isEnabled: () => config.on && config.wholePageTranslateBarVisibility !== 'off',
+            mount: () => mountWholePageTranslateBar(ctx),
+            unmount: unmountWholePageTranslateBar,
+            isMounted: isWholePageTranslateBarMounted,
+        }]),
     ];
 }

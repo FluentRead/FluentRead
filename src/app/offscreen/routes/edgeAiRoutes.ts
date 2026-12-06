@@ -92,6 +92,14 @@ export function createEdgeAiRoutes(dependencies: OffscreenMessageDependencies): 
             );
             return true;
         }),
+        VIDEO_AI_ACTIVE_DOWNLOADS: guarded((_message, _sender, sendResponse) => {
+            respondWith(
+                async () => dependencies.edgeAi!.getActiveVideoAiDownloads?.() ?? [],
+                sendResponse,
+                (downloads) => ({success: true, downloads}),
+            );
+            return true;
+        }),
         MANGA_REMOVE_MODEL_ASSET: guarded((message, _sender, sendResponse) => {
             const kind = typeof message.kind === 'string' ? message.kind : '';
             if (!MANGA_ASSET_KINDS.has(kind)) {

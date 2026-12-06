@@ -166,44 +166,89 @@ export function createDownloadCompletionSummary(
 }
 
 export interface DownloadProgressPublisher {
-    report(id: string, progress: DownloadProgress): void;
+    report(id: string, progress: DownloadProgress, options?: {force?: boolean}): void;
     finish(id: string): void;
     /** 运行一次下载并保证无论成功、失败还是取消都会发出结束通知。 */
-    track<T>(id: string, run: (report: (progress: DownloadProgress) => void) => Promise<T>): Promise<T>;
+    track<T>(id: string, run: (report: (progress: DownloadProgress, options?: {force?: boolean}) => void) => Promise<T>): Promise<T>;
 }
 
 /**
  * 网络分块远比界面需要的更新密；同一下载在间隔内只发布一次，
- * 首次进度和结束通知不受限频影响，避免界面停在旧状态。
+ * 首次进度、强制回放和结束通知不受限频影响，避免界面停在旧状态。
+ * 可选 heartbeatIntervalMs 在长连接或磁盘落盘停顿期间定期重发最新快照，维持 MV3 后台保活并刷新时间戳。
  */
 export function createDownloadProgressPublisher(
     send: (message: DownloadProgressMessage) => void,
-    options: {now?: () => number; intervalMs?: number} = {},
+    options: {now?: () => number; intervalMs?: number; heartbeatIntervalMs?: number} = {},
 ): DownloadProgressPublisher {
     const now = options.now ?? Date.now;
     const intervalMs = options.intervalMs ?? 300;
+    const heartbeatIntervalMs = typeof options.heartbeatIntervalMs === 'number' && Number.isFinite(options.heartbeatIntervalMs) && options.heartbeatIntervalMs > 0
+        ? Math.floor(options.heartbeatIntervalMs)
+        : undefined;
     const publishedAt = new Map<string, number>();
     const transfers = new Map<string, string | undefined>();
+    const latestProgress = new Map<string, DownloadProgress>();
+    const activeTrackCounts = new Map<string, number>();
+    const heartbeats = new Map<string, ReturnType<typeof setInterval>>();
+
+    const stopHeartbeat = (id: string) => {
+        const timer = heartbeats.get(id);
+        if (timer !== undefined) {
+            clearInterval(timer);
+            heartbeats.delete(id);
+        }
+    };
+
+    const startHeartbeat = (id: string) => {
+        if (!heartbeatIntervalMs || heartbeats.has(id)) return;
+        const timer = setInterval(() => {
+            const latest = latestProgress.get(id);
+            const lastAt = publishedAt.get(id);
+            if (!latest) return;
+            if (lastAt !== undefined && now() - lastAt < heartbeatIntervalMs) return;
+            publisher.report(id, latest, {force: true});
+        }, heartbeatIntervalMs);
+        heartbeats.set(id, timer);
+    };
+
     const publisher: DownloadProgressPublisher = {
-        report(id, progress) {
+        report(id, progress, reportOptions) {
             const at = now();
             const previous = publishedAt.get(id);
             const transfer = JSON.stringify(progress.transfer);
-            if (previous !== undefined && at - previous < intervalMs && transfers.get(id) === transfer) return;
+            const snapshot: DownloadProgress = {
+                loaded: progress.loaded,
+                total: progress.total,
+                ...(progress.transfer ? {transfer: progress.transfer} : {}),
+            };
+            latestProgress.set(id, snapshot);
+            if (!reportOptions?.force && previous !== undefined && at - previous < intervalMs && transfers.get(id) === transfer) return;
             publishedAt.set(id, at);
             transfers.set(id, transfer);
-            send({type: DOWNLOAD_PROGRESS_MESSAGE, id, progress: {loaded: progress.loaded, total: progress.total, ...(progress.transfer ? {transfer: progress.transfer} : {})}});
+            send({type: DOWNLOAD_PROGRESS_MESSAGE, id, progress: snapshot});
         },
         finish(id) {
+            stopHeartbeat(id);
             publishedAt.delete(id);
             transfers.delete(id);
+            latestProgress.delete(id);
             send({type: DOWNLOAD_PROGRESS_MESSAGE, id});
         },
         async track(id, run) {
+            const count = (activeTrackCounts.get(id) ?? 0) + 1;
+            activeTrackCounts.set(id, count);
+            startHeartbeat(id);
             try {
-                return await run(progress => publisher.report(id, progress));
+                return await run((progress, reportOptions) => publisher.report(id, progress, reportOptions));
             } finally {
-                publisher.finish(id);
+                const remaining = (activeTrackCounts.get(id) ?? 1) - 1;
+                if (remaining <= 0) {
+                    activeTrackCounts.delete(id);
+                    publisher.finish(id);
+                } else {
+                    activeTrackCounts.set(id, remaining);
+                }
             }
         },
     };

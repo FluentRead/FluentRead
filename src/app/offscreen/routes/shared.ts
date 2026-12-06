@@ -105,6 +105,7 @@ export interface OffscreenMessageDependencies {
         estimateStorage(): Promise<{quota?: number; usage?: number} | null>;
         cancelLocalTtsPrepare(): boolean;
         cancelVideoAiPrepare(model?: string): boolean;
+        getActiveVideoAiDownloads?(): Array<{model: string; progress?: import('@/src/core/download/progress').DownloadProgress}>;
         removeMangaModelAsset(kind: 'ocr' | 'inpainting' | 'segmentation' | 'all'): Promise<void>;
         syncMirrorState?(state: {
             preference: import('@/src/core/edge-ai/types').EdgeMirrorSourcePreference;

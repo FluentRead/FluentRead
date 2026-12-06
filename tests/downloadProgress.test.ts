@@ -233,6 +233,43 @@ describe('download progress publisher', () => {
             vi.useRealTimers();
         }
     });
+
+    it('supports forced replay inside throttle window, periodic keep-alive heartbeat, and ref-counted concurrent tracks', async () => {
+        vi.useFakeTimers();
+        try {
+            let now = 1000;
+            const send = vi.fn();
+            const publisher = createDownloadProgressPublisher(send, {now: () => now, intervalMs: 300, heartbeatIntervalMs: 15_000});
+            let finishFirst!: () => void;
+            let finishSecond!: () => void;
+            const first = publisher.track('video-model:small', async (report) => {
+                report({loaded: 10, total: 100});
+                // 300ms 窗口内强制回放不会被限频吞掉。
+                report({loaded: 10, total: 100}, {force: true});
+                await new Promise<void>(resolve => { finishFirst = resolve; });
+            });
+            const second = publisher.track('video-model:small', async () => {
+                await new Promise<void>(resolve => { finishSecond = resolve; });
+            });
+            expect(send).toHaveBeenCalledTimes(2);
+            // 停顿超过 15 秒时自动重发最新快照，维持 MV3 后台活跃。
+            now += 15_000;
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(send).toHaveBeenCalledTimes(3);
+            expect(send.mock.calls[2][0]).toEqual({type: DOWNLOAD_PROGRESS_MESSAGE, id: 'video-model:small', progress: {loaded: 10, total: 100}});
+            // 先结束一个并发 track 不提前发 finish。
+            finishFirst();
+            await first;
+            expect(send).toHaveBeenCalledTimes(3);
+            finishSecond();
+            await second;
+            expect(send).toHaveBeenCalledTimes(4);
+            expect(send.mock.calls[3][0]).toEqual({type: DOWNLOAD_PROGRESS_MESSAGE, id: 'video-model:small'});
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 

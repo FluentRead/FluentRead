@@ -18,6 +18,7 @@ import {
   VIDEO_LOCAL_TRANSCRIPTION_MODELS,
   normalizeVideoAiRecognitionMetadata,
   resampleToWhisperAudio,
+  type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/transcription';
 import { cacheVideoAiQ4ModelFiles, removeVideoAiModelFiles } from './modelCache';
 import type {DownloadProgress} from '@/src/core/download/progress';
@@ -60,7 +61,7 @@ interface PendingPrepareJob {
   model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>;
   keepWarm: boolean;
   streamId: string;
-  progressListeners: Set<(progress: DownloadProgress) => void>;
+  progressListeners: Set<(progress: DownloadProgress, options?: {force?: boolean}) => void>;
   lastProgress?: DownloadProgress;
   preference: ModelSourcePreference;
   customMirrorUrl?: string;
@@ -501,7 +502,7 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
   keepWarm?: boolean;
   streamId?: unknown;
   /** 仅预下载（keepWarm 为 false）时回报模型文件的真实字节进度；并发的相同请求共用首个调用者的回调。 */
-  onProgress?: (progress: DownloadProgress) => void;
+  onProgress?: (progress: DownloadProgress, reportOptions?: {force?: boolean}) => void;
   /** 只影响这次预下载；任意外部值回退到自动选择。 */
   preference?: unknown;
   /** 可选自定义公网 HTTPS 镜像地址，由上游归一化后透传。 */
@@ -518,11 +519,11 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
   const requestKey = `${normalizedModel}:${keepWarm ? 'warm' : 'cache'}:${streamId}`;
   const existing = pendingPrepareEntries.get(requestKey);
   if (existing) {
-    // 合并并发预下载时保留新调用方的进度订阅，并立即回放最近一次真实字节进度。
+    // 合并并发预下载时保留新调用方的进度订阅，并强制回放最近一次真实字节进度以刷新存储时间戳。
     if (!keepWarm && options?.onProgress) {
       existing.job.progressListeners.add(options.onProgress);
       if (existing.job.lastProgress) {
-        try { options.onProgress(existing.job.lastProgress); } catch { /* ignore */ }
+        try { options.onProgress(existing.job.lastProgress, {force: true}); } catch { /* ignore */ }
       }
     }
     return existing.promise;
@@ -530,7 +531,7 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
 
   let createdJob!: PendingPrepareJob;
   const request = new Promise<LocalVideoTranscriptionPreparation>((resolve, reject) => {
-    const progressListeners = new Set<(progress: DownloadProgress) => void>();
+    const progressListeners = new Set<(progress: DownloadProgress, reportOptions?: {force?: boolean}) => void>();
     if (options?.onProgress) progressListeners.add(options.onProgress);
     createdJob = {
       model: normalizedModel,
@@ -630,6 +631,23 @@ export async function cancelLocalVideoTranscription(
   await closeDecodeAudioContext();
   clearIdleDisposal();
   drainQueue();
+}
+
+/** 返回当前 Offscreen 中进行中或排队中的 Whisper 预下载任务及其最新真实进度。 */
+export function getActiveVideoAiModelDownloads(): Array<{model: VideoLocalTranscriptionModel; progress?: DownloadProgress}> {
+  const seen = new Set<VideoLocalTranscriptionModel>();
+  const active: Array<{model: VideoLocalTranscriptionModel; progress?: DownloadProgress}> = [];
+  const collect = (job: PendingPrepareJob | null) => {
+    if (!job || job.keepWarm || seen.has(job.model)) return;
+    seen.add(job.model);
+    active.push({
+      model: job.model,
+      ...(job.lastProgress ? {progress: job.lastProgress} : {}),
+    });
+  };
+  collect(activePrepareJob);
+  for (const job of pendingPrepare) collect(job);
+  return active;
 }
 
 /** 取消指定或全部排队中与进行中的 Whisper 预下载任务，不影响实时字幕转写流。 */

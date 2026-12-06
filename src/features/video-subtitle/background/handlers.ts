@@ -284,6 +284,24 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             });
         },
     };
+    const activeDownloads: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadGetActiveLocalVideoModelDownloads',
+        async handle() {
+            try {
+                const response = await offscreen.sendIfPresent<{
+                    success?: boolean;
+                    downloads?: Array<{model?: unknown; progress?: unknown}>;
+                }>({type: 'VIDEO_AI_ACTIVE_DOWNLOADS'}, {timeoutMs: 3_000});
+                if (!response?.success || !Array.isArray(response.downloads)) {
+                    return {success: true, downloads: []};
+                }
+                return {success: true, downloads: response.downloads};
+            } catch (error) {
+                if (isMissingOffscreenReceiverError(error)) return {success: true, downloads: []};
+                throw error;
+            }
+        },
+    };
     const cancelPrepare: BackgroundMessageHandler<Context> = {
         type: 'fluentReadCancelLocalVideoModelPrepare',
         async handle(input: unknown) {
@@ -346,7 +364,7 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             finally { activeModelRequests -= 1; }
         },
     });
-    return [guardModelRequest(transcribe), guardModelRequest(prepare), cancel, cancelPrepare, modelState, removeModel, moveModelToShared];
+    return [guardModelRequest(transcribe), guardModelRequest(prepare), cancel, cancelPrepare, activeDownloads, modelState, removeModel, moveModelToShared];
 }
 
 export function releaseVideoSubtitleOwnerForTab(tabId: number): void {

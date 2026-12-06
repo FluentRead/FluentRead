@@ -251,6 +251,20 @@ describe('video subtitle background ownership', () => {
         const result = await find(handlers, 'fluentReadGetLocalVideoModelState').handle({type: 'fluentReadGetLocalVideoModelState'}, context(1));
         expect(result).toEqual({success: true, models: [], localModels: [], sharedModels: [], available: {tiny: false, base: false, small: false}});
     });
+    it('queries active offscreen downloads via sendIfPresent without creating offscreen', async () => {
+        const {handlers, offscreen} = setup();
+        offscreen.sendIfPresent.mockResolvedValueOnce(undefined);
+        await expect(find(handlers, 'fluentReadGetActiveLocalVideoModelDownloads').handle({}, context(1)))
+            .resolves.toEqual({success: true, downloads: []});
+        expect(offscreen.send).not.toHaveBeenCalled();
+        expect(offscreen.ensureDocument).not.toHaveBeenCalled();
+        offscreen.sendIfPresent.mockResolvedValueOnce({
+            success: true,
+            downloads: [{model: 'small', progress: {loaded: 120_000_000, total: 590_000_000}}],
+        });
+        await expect(find(handlers, 'fluentReadGetActiveLocalVideoModelDownloads').handle({}, context(1)))
+            .resolves.toEqual({success: true, downloads: [{model: 'small', progress: {loaded: 120_000_000, total: 590_000_000}}]});
+    });
     it('filters a missing model file from availability while keeping its receipt and avoiding Offscreen or network', async () => {
         const {urls} = installModelKeys(['tiny', 'base', 'small']);
         urls.delete(getVideoAiModelFileUrl('tiny', 'tokenizer.json'));

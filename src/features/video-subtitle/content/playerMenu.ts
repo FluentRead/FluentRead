@@ -910,6 +910,7 @@ export function renderVideoAiMenu(menu: HTMLElement, state: VideoAiMenuState, la
     if (button.disabled !== nextDisabled) button.disabled = !state.available || state.checking || downloading;
     setAttrIfChanged(button, 'aria-checked', String(state.active));
     setDataIfChanged(button, 'processing', String(processing || state.checking || downloading));
+    setDataIfChanged(button, 'downloading', String(downloading));
     setDataIfChanged(button, 'error', String(Boolean(state.error) && !downloading));
     setDataIfChanged(button, 'ready', String(ready));
     // 确定进度显示为进度条；读取音频、尚未收到下载进度等无法给出比例的阶段使用循环动画。

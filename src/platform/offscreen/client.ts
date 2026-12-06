@@ -17,10 +17,6 @@ export const OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE = 'CANCEL_LOCAL_TRA
 export const OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE = 'CANCEL_LOCAL_TTS_OFFSCREEN' as const;
 export const OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE = 'CANCEL_IMAGE_OPERATION_OFFSCREEN' as const;
 
-export type OffscreenMessageEnvelope<TMessage extends OffscreenMessage> = TMessage & {
-    readonly target: 'offscreen';
-};
-
 export interface OffscreenRuntimeApi {
     readonly lastError?: {readonly message?: string};
     getContexts?(filter: {contextTypes: ['OFFSCREEN_DOCUMENT']}): Promise<unknown[]>;

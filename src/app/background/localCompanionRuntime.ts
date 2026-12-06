@@ -29,8 +29,6 @@ import type {BackgroundMessageHandler} from '@/src/services/messaging/background
 import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import type {ConfigPersistenceContext} from './handlers/configPersistence';
 
-export type LocalCompanionAction = 'status' | 'test' | 'pair' | 'unpair' | 'updatePrefs';
-
 export interface LocalCompanionRuntimeMessage {
     readonly type: typeof LOCAL_COMPANION_MESSAGE_TYPE;
     readonly action?: unknown;

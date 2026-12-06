@@ -187,7 +187,6 @@ export const X_SUBTITLE_RESOURCE_MESSAGE = 'fluent-read-x-video-subtitle-resourc
 export const VIDEO_CAPTION_STABILITY_MS = 80;
 export const VIDEO_CAPTION_MAX_WAIT_MS = 240;
 export const VIDEO_CAPTION_FALLBACK_SEGMENT_SELECTOR = '.captions-text';
-export const VIDEO_SUBTITLE_DOWNLOAD_CONCURRENCY = 3;
 
 
 export function normalizeVideoSubtitleDisplayMode(value: unknown): VideoSubtitleDisplayMode {

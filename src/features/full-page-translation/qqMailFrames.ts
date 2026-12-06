@@ -29,12 +29,6 @@ export interface QQMailFrameChangedMessage {
     type: typeof QQ_MAIL_FRAME_CHANGED_MESSAGE_TYPE;
 }
 
-export interface QQMailFrameRefreshMessage {
-    type: typeof QQ_MAIL_FRAME_REFRESH_MESSAGE_TYPE;
-}
-
-export type QQMailFrameRequestOrChangedMessage = QQMailFrameRequestMessage | QQMailFrameChangedMessage;
-
 const LEGACY_TOP_PATH = '/cgi-bin/frame_html';
 const LEGACY_READ_PATH = '/cgi-bin/readmail';
 const invocationKeys = new Set(['service', 'model', 'targetLanguage', 'displayMode', 'profileId', 'fullPageMode', 'glossaryIds', 'scope']);

@@ -27,7 +27,6 @@ const tables = [
     ['src/services/diagnostics/index.ts', 'diagnosticUiKeys'],
     ['src/core/language/codes.ts', 'LANGUAGE_ALIASES'],
     ['src/core/language/codes.ts', 'DEFAULT_SCRIPTS'],
-    ['src/core/config/selectionPreview.ts', 'learningPreviewAnswers'],
     ['src/ui/translationLoadingIndicator.ts', 'HOST_IMPORTANT_STYLES'],
 ] as const;
 

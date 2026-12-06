@@ -53,13 +53,6 @@ export interface SiteRuleManifestPayload {
     revokedRevisions?: number[];
 }
 
-export interface SignedSiteRuleManifestEnvelope {
-    format: typeof SITE_RULE_MANIFEST_FORMAT;
-    payload: string;
-    signature: string;
-    keyId: string;
-}
-
 export interface VerifiedSiteRuleManifest {
     keyId: string;
     payload: SiteRuleManifestPayload;

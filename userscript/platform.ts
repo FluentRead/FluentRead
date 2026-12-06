@@ -390,10 +390,3 @@ export function createPlatformMessageHandler(target: UserscriptPlatformTarget): 
         },
     });
 }
-
-/** 创建并立即注册统一的 userscript 平台消息处理器。 */
-export function installUserscriptPlatform(handlers: UserscriptPlatformHandlers) {
-    const handler = createPlatformMessageHandler(handlers);
-    setPlatformMessageHandler(handler);
-    return handler;
-}

@@ -2815,7 +2815,7 @@ describe('userscript 2-tier CSS split and compression', () => {
         expect(classifyUserscriptCssTier(resolve(root, 'src/ui/styles/tokens.css'))).toBe('page');
         expect(classifyUserscriptCssTier(resolve(root, 'node_modules/element-plus/es/components/select/style/css.css'))).toBe('options');
         expect(classifyUserscriptCssTier(resolve(root, 'src/features/settings/ui/settings-page.css'))).toBe('options');
-        expect(classifyUserscriptCssTier(resolve(root, 'src/features/settings/ui/interface-font-previews.css'))).toBe('options');
+        expect(classifyUserscriptCssTier(resolve(root, 'src/features/settings/ui/interface-settings.css'))).toBe('options');
         expect(classifyUserscriptCssTier(resolve(root, 'src/app/options/OptionsApp.vue?vue&type=style&index=0&lang.css'))).toBe('options');
         expect(classifyUserscriptCssTier(resolve(root, 'src/ui/styles/interface-skins/popup-skins-themes.css'))).toBe('options');
     });

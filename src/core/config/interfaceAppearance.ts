@@ -31,10 +31,6 @@ export const interfaceSkinGroups = [
 export type InterfaceSkinGroup = (typeof interfaceSkinGroups)[number]['value']
 export type InterfaceSkinGroupId = InterfaceSkinGroup
 
-export type InterfaceSkinToneMode = 'adaptive' | 'dark'
-
-export type InterfaceSkinKind = 'default' | 'craft'
-
 export type InterfaceSkinIconShape = 'rounded' | 'circle' | 'square'
 
 export type InterfaceSkinCardStyle =
@@ -69,18 +65,6 @@ export interface InterfaceSkinPreviewPalette {
   readonly iconBg: string
   readonly iconFg: string
   readonly swatches: readonly [string, string, string]
-}
-
-export interface InterfaceSkinPreviewSpec {
-  readonly cardStyle: InterfaceSkinCardStyle
-  readonly panelRadius: number
-  readonly controlRadius: number
-  readonly borderWidth: number
-  readonly iconShape: InterfaceSkinIconShape
-  readonly framelessHero: boolean
-  readonly dense: boolean
-  readonly light: InterfaceSkinPreviewPalette
-  readonly dark: InterfaceSkinPreviewPalette
 }
 
 export const interfaceSkinOptions = [

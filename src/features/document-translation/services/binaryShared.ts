@@ -25,7 +25,6 @@ export type PdfExportQualityPreset = 'compact' | 'balanced' | 'high-fidelity';
 const BINARY_DOCUMENT_FORMATS = new Set<string>(['pdf', 'epub', 'docx', 'pptx', 'xlsx', 'doc', 'ppt', 'xls']);
 export const ARCHIVE_ENTRY_LIMIT = 12_000;
 export const ARCHIVE_TEXT_ENTRY_BYTES_LIMIT = 64 * 1024 * 1024;
-export const ARCHIVE_ENTRY_BYTES_LIMIT = ARCHIVE_TEXT_ENTRY_BYTES_LIMIT;
 export const ARCHIVE_MEDIA_ENTRY_BYTES_LIMIT = 250 * 1024 * 1024;
 export const ARCHIVE_TOTAL_BYTES_LIMIT = 640 * 1024 * 1024;
 export const ARCHIVE_RATIO_CHECK_MIN_BYTES = 64 * 1024 * 1024;
@@ -208,8 +207,6 @@ export interface CreateDocumentDownloadOptions {
     onPdfProgress?: (progress: PdfExportProgress) => void;
     onArchiveProgress?: (percent: number) => void;
 }
-
-export type DocumentExportOptions = CreateDocumentDownloadOptions;
 
 /** 停止等待；File/JSZip 底层读取仍可能完成，PDF 迟到页由调用方释放。 */
 export function awaitDocumentRead<T>(promise: Promise<T>, signal?: AbortSignal, releaseLateValue?: (value: T) => void): Promise<T> {

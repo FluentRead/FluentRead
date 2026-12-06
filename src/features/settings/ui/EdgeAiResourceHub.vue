@@ -11,18 +11,18 @@
     :title="t('edgeAi.title')"
     :description="t('edgeAi.description')"
   >
+    <template #heading-extra>
+      <el-button
+        size="small"
+        data-testid="edge-hub-refresh"
+        :disabled="busy"
+        :loading="loading"
+        @click="loadSnapshot(false)"
+      >
+        {{ t('edgeAi.refresh') }}
+      </el-button>
+    </template>
     <div class="edge-hub">
-      <div class="edge-hub-toolbar">
-        <el-button
-          size="small"
-          data-testid="edge-hub-refresh"
-          :disabled="busy"
-          :loading="loading"
-          @click="loadSnapshot(false)"
-        >
-          {{ t('edgeAi.refresh') }}
-        </el-button>
-      </div>
 
       <div v-if="errorKey" class="edge-hub-feedback is-error" role="alert" data-testid="edge-hub-error">
         <span>{{ t(errorKey) }}</span>
@@ -735,10 +735,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--fr-space-4);
   padding: var(--fr-space-4) var(--fr-card-padding-inline, var(--fr-space-5));
-}
-.edge-hub-toolbar {
-  display: flex;
-  justify-content: flex-end;
 }
 .edge-skeleton {
   display: flex;

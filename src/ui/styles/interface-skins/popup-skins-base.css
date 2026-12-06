@@ -446,6 +446,13 @@
   background: var(--skin-icon-bg, var(--skin-brand-soft));
 }
 
+:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .feature-card > i:not(.active),
+:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .site-rule-button:not(.enabled) > i:not(.site-rule-saving),
+.popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-feature-status:not(.active) {
+  background: var(--skin-status-inactive, color-mix(in srgb, var(--skin-muted) 38%, transparent));
+  box-shadow: none;
+}
+
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .feature-card > i.active,
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-feature-status.active {
   background: var(--skin-status-active, var(--fr-success-indicator));

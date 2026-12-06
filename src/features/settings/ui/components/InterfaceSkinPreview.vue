@@ -89,7 +89,7 @@
     <footer class="skin-stage-meta">
       <p class="skin-stage-description">{{ skinDescription }}</p>
       <div class="skin-stage-chips">
-        <span class="skin-stage-chip is-mono">{{ skin.popupWidth }}px</span>
+        <span class="skin-stage-chip is-mono">{{ displayPopupWidth }}px</span>
         <span class="skin-stage-chip">
           {{ isDarkOnly ? t('settings.interface.skinStudio.darkOnly') : t('settings.interface.skinStudio.adaptiveTheme') }}
         </span>
@@ -125,7 +125,9 @@ const emit = defineEmits<{
   'update:themeMode': [mode: SkinPreviewThemeMode]
 }>()
 
-const {t, translateLegacy} = useUiI18n()
+const {language, t, translateLegacy} = useUiI18n()
+const widenedPopupLanguages = new Set(['en-US', 'fr-FR', 'ru-RU', 'es-ES', 'ja-JP'])
+const displayPopupWidth = computed(() => (widenedPopupLanguages.has(language?.value ?? '') ? Math.max(props.skin.popupWidth, 380) : props.skin.popupWidth))
 const isDarkOnly = computed(() => props.skin.toneMode === 'dark')
 const effectiveTheme = computed<'light' | 'dark'>(() => {
   if (isDarkOnly.value) return 'dark'
@@ -397,7 +399,7 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   box-shadow: 0 0 0 var(--skin-border-width, 1px) var(--line), 0 18px 42px -14px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .interface-skin-live-preview:not([data-preview-kind="default"]) {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .interface-skin-live-preview {
   --preview-popup-width: max(var(--interface-popup-width, 320px), 380px);
 }
 

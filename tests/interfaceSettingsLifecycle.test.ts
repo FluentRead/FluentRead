@@ -19,10 +19,11 @@ let document: Document, win: any, host: HTMLElement
 let app: import('vue').App, state: Record<string, any>
 let props: {config: Record<string, any>; active: boolean; activePanel?: string}, visible: import('vue').Ref<boolean>
 let cache: import('vue').Ref<string[]>, status: import('vue').Ref<{font: string; status: string}>
+let uiLanguageRef: import('vue').Ref<string> | undefined
 let capabilities: {browser: string}
 const feedback = vi.fn(), clear = vi.fn(), refresh = vi.fn(), retry = vi.fn()
 vi.mock('element-plus', () => ({ElMessage: (...args: unknown[]) => feedback(...args)}))
-vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string) => key, translateLegacy: (text: string) => text})}))
+vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({get language() {return uiLanguageRef}, t: (key: string) => key, translateLegacy: (text: string) => text})}))
 vi.mock('@/src/platform/browser/capabilities', () => ({get browserCapabilities() {return capabilities}}))
 vi.mock('@/src/ui/interfaceAppearance', () => ({
   get availableInterfaceFonts() {return cache},get cachedInterfaceFonts() {return cache},get interfaceFontLoadState() {return status},
@@ -669,6 +670,19 @@ it('InterfaceSkinPreview 在非悬停时优先显示自定义随机状态标签�
   await settle()
   try {
     expect(previewRoot.querySelector('.skin-stage-status')?.textContent).toContain('今日随机')
+    expect(previewRoot.querySelector('.skin-stage-chip.is-mono')?.textContent).toBe('320px')
+    uiLanguageRef = runtime.ref('en-US')
+    const widenedRoot = mountPoint()
+    const widenedApp = createTestRenderer().createApp({render: () => runtime.h(ActualPreview, previewProps)})
+    widenedApp.config.warnHandler = () => {}
+    widenedApp.mount(widenedRoot)
+    await settle()
+    expect(widenedRoot.querySelector('.skin-stage-chip.is-mono')?.textContent).toBe('380px')
+    uiLanguageRef.value = 'zh-CN'
+    await settle()
+    expect(widenedRoot.querySelector('.skin-stage-chip.is-mono')?.textContent).toBe('320px')
+    widenedApp.unmount()
+    uiLanguageRef = undefined
     previewProps.previewing = true
     await settle()
     expect(previewRoot.querySelector('.skin-stage-status')?.textContent).toContain('settings.interface.skinStudio.previewing')

@@ -155,13 +155,16 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: 1.35; le
 .switch.compact { width: 40px; height: 24px; }
 .switch.compact i { width: 18px; height: 18px; }
 .switch.compact[aria-checked="true"] i { transform: translateX(16px); }
-.language-pair { display: grid; grid-template-columns: 1fr 20px 1fr; align-items: end; gap: 6px; margin-top: 8px; }
+.language-pair { display: grid; grid-template-columns: 1fr 20px 1fr; align-items: stretch; gap: 6px; margin-top: 8px; }
+.language-pair > label { display: flex; flex-direction: column; min-width: 0; }
+.language-pair > label > .fluentread-select { flex: 1; display: flex; }
+.language-pair > label > .fluentread-select .el-select__wrapper { flex: 1; height: 100%; }
 .language-pair label > span, .choice-block > label { display: block; margin: 0 0 4px 2px; color: var(--muted); font-size: var(--fr-text-xs, 11px); font-weight: 500; }
 .language-pair select {
   width: 100%; height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px);
   color: var(--ink); background: var(--surface-soft); font-size: var(--fr-text-sm, 12px); font-weight: 500; cursor: pointer;
 }
-.arrow { display: grid; place-items: center; height: 34px; color: var(--muted); font-size: 12px; }
+.arrow { display: grid; place-items: center; align-self: end; height: 34px; color: var(--muted); font-size: 12px; }
 
 .service-picker { position: relative; margin-top: 8px; }
 .service-field {
@@ -451,13 +454,13 @@ footer > button { justify-self: end; }
   left: var(--fluent-read-drawer-left) !important;
   right: calc(100% - var(--fluent-read-drawer-left) - var(--fluent-read-drawer-width)) !important;
   bottom: max(0px, calc(100% - var(--fluent-read-drawer-top) - var(--fluent-read-drawer-height))) !important;
-  width: min(var(--fluent-read-drawer-width), var(--interface-popup-width, 320px)) !important;
+  width: min(var(--fluent-read-drawer-width), var(--fluentread-localized-popup-width, var(--interface-popup-width, 320px))) !important;
   min-height: 0 !important; max-height: calc(var(--fluent-read-drawer-height) - 8px);
   /* 只保留进出场位移；键盘改变视口后立即应用尺寸，焦点恢复才能读取实际可用高度。 */
   transition-property: transform;
 }
 .popup-drawer {
-  width: min(100vw, var(--interface-popup-width, 320px)) !important; min-height: 260px !important; max-height: 88vh;
+  width: min(100vw, var(--fluentread-localized-popup-width, var(--interface-popup-width, 320px))) !important; min-height: 260px !important; max-height: 88vh;
   margin: 0 auto !important; padding: 8px 20px 18px; overflow: hidden;
   border-radius: 16px 16px 0 0 !important; background: var(--surface) !important;
   box-shadow: var(--fr-shadow-lg);
@@ -604,6 +607,15 @@ footer > button { justify-self: end; }
 .popup-quick-drawer .interaction-preview kbd, .hover-keycap { max-width: 100%; padding: 7px 10px; border: 0; border-radius: var(--fr-control-radius, 8px); color: #fff; background: #252832; box-shadow: none; font: var(--fr-text-xs, 11px) var(--fr-font-mono); overflow-wrap: anywhere; }
 .hover-keycap { cursor: pointer; }
 .hover-keycap:hover { background: #363b46; }
+:root.dark :is(.interaction-preview, .area-translation-preview) kbd,
+:root.dark .popup-quick-drawer .interaction-preview kbd,
+:root.dark .hover-keycap {
+  border: 1px solid var(--fr-color-line-strong, #434b5c);
+  color: var(--ink);
+  background: #2f3545;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, .35);
+}
+:root.dark .hover-keycap:hover { background: #3a4154; }
 .hover-translation-preview.preview-disabled { opacity: .65; }
 .popup-quick-drawer .setting-row { gap: 12px; min-height: 56px; margin-top: 10px; padding: 10px 12px; border-radius: var(--fr-radius-md, 10px); }
 .popup-quick-drawer .drawer-content > :first-child { margin-top: 0; }
@@ -678,44 +690,44 @@ footer button { font-weight: 500; color: var(--muted); }
 /* 不显示域名后，两个规则按钮占用整行；覆盖简洁皮肤原先为域名预留的宽度。 */
 :root .popup-shell[data-interface-skin] .site-rule-actions { max-width: 100%; }
 
-/* 拉丁及西里尔界面文案在各皮肤（含默认皮肤）下拓宽至 380px，避免英文等标签被 320px 压成省略号；中文继续保留 320px。 */
-:root[data-interface-skin]:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) {
+/* 拉丁、西里尔与日文界面文案在各皮肤（含默认皮肤）下拓宽至 380px，避免英文/日文等标签被 320px 压成省略号；中文继续保留 320px。 */
+:root[data-interface-skin]:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) {
   --fluentread-localized-popup-width: max(var(--interface-popup-width, 320px), 380px);
   width: var(--fluentread-localized-popup-width);
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin { --popup-secondary-action-width: 60px; }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .brand strong { white-space: nowrap; }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .provider-summary-copy {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin { --popup-secondary-action-width: 60px; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin .brand strong { white-space: nowrap; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin .provider-summary-copy {
   grid-template-columns: min(114px, 42%) minmax(0, 1fr);
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin footer {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin footer {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 8px;
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .opensource-link { padding-inline: 8px; }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .popup-translation-count { white-space: nowrap; }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .popup-header {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin .opensource-link { padding-inline: 8px; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin .popup-translation-count { white-space: nowrap; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) .popup-header {
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) { --popup-secondary-action-width: 64px; }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .brand strong { white-space: nowrap; }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .header-actions { margin-inline-start: auto; }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .header-actions > button {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) { --popup-secondary-action-width: 64px; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) .brand strong { white-space: nowrap; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) .header-actions { margin-inline-start: auto; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) .header-actions > button {
   height: auto;
   min-height: 34px;
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .header-actions > button > span {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) .header-actions > button > span {
   overflow: visible;
   white-space: normal;
   text-overflow: clip;
   line-height: 1.4;
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .translate-button {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) .translate-button {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin)[data-interface-skin] .translate-button .translate-label {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin)[data-interface-skin] .translate-button .translate-label {
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
@@ -727,11 +739,11 @@ footer button { font-weight: 500; color: var(--muted); }
   text-overflow: clip;
   line-height: 1.4;
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) footer {
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) footer {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 8px;
 }
-:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .popup-translation-count { white-space: nowrap; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell:not(.default-skin) .popup-translation-count { white-space: nowrap; }
 
 :root:not(:lang(zh)) .popup-shell:not(.default-skin)[data-interface-skin] .translate-button .translate-label {
   overflow: visible; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4;
@@ -846,6 +858,11 @@ footer button { font-weight: 500; color: var(--muted); }
 .page-font-retry:hover { background: var(--surface); }
 .page-font-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .translation-tool-tooltip.el-popper { max-width: min(240px, calc(100vw - 24px)); padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); box-shadow: 0 3px 10px rgba(23, 32, 51, .1); overflow-wrap: anywhere; }
+:root.dark :is(.popup-brand-tooltip, .translation-tool-tooltip).el-popper {
+  border-color: var(--fr-color-line-strong, #434b5c);
+  background: var(--fr-surface-elevated, #232833);
+  box-shadow: var(--fr-shadow-md);
+}
 .translate-action.is-plugin-disabled { cursor: not-allowed; }
 .translate-action.is-plugin-disabled:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; border-radius: var(--fr-control-radius, 8px); }
 .translate-action.is-plugin-disabled > :is(.translate-button, .section-translate-button):disabled { pointer-events: none; }
@@ -945,6 +962,17 @@ footer button { font-weight: 500; color: var(--muted); }
   .section-translate-button > span, .site-rule-button > span, .feature-copy > *,
   .popup-translation-count, .opensource-link > span:not(.external-mark), footer > button
 ) { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin .site-rule-button {
+  min-height: 26px;
+  padding-block: 3px;
+  line-height: 1.3;
+}
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin :is(.site-rule-button > span, .feature-card strong) {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
 
 /* any-pointer 同时覆盖触屏与连接鼠标的 iPad；46px 为原生 sheet 缩放留余量，并非任意缩放下 44px 的保证。 */
 @media (any-pointer: coarse) {
@@ -1043,6 +1071,7 @@ footer button { font-weight: 500; color: var(--muted); }
   :root[data-fluentread-android-popup] .popup-shell .brand-icon-link { min-width: 44px; min-height: 44px; }
   :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.donation-button, .settings-button) { min-width: 46px; padding-inline: 5px; gap: 3px; }
   :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .sidebar-translation-entry { min-width: 46px; width: 46px; }
+  :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button { font-size: 11px; padding-inline: 5px; }
 }
 :root[data-fluentread-android-popup] .popup-services-drawer .service-picker-search input { min-height: 46px; font-size: 16px; }
 :root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker { container: fluentread-popup-services / inline-size; }

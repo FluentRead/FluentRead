@@ -61,6 +61,7 @@ describe('popup startup recovery feedback', () => {
 
   it.each([
     {locale: 'zh-CN', waiting: '正在读取设置…', failed: '暂时无法打开流畅阅读', detail: '已保存的偏好会保留', button: '重新打开'},
+    {locale: 'zh-TW', waiting: '正在讀取設定…', failed: '暫時無法開啟流暢閱讀', detail: '已儲存的偏好會保留', button: '重新開啟'},
     {locale: 'en-US', waiting: 'Still loading your settings…', failed: 'Could not open FluentRead', detail: 'Saved preferences are preserved', button: 'Reopen'},
     {locale: 'ja-JP', waiting: '設定を読み込んでいます…', failed: 'FluentReadを開けませんでした', detail: '保存した設定は保持されています', button: '開き直す'},
     {locale: 'ko-KR', waiting: '설정을 불러오는 중…', failed: 'FluentRead를 열 수 없습니다', detail: '저장한 설정은 유지됩니다', button: '다시 열기'},
@@ -81,10 +82,17 @@ describe('popup startup recovery feedback', () => {
     expect(document.querySelector('button')!.textContent).toBe(label);expect(navigator.language).toBe(language);
   });
 
-  it('supports Chinese browser locale variants without persisting or changing any language preference', () => {
-    vi.stubGlobal('navigator', {language: 'zh-TW'});feedback = createPopupStartupFeedback('#app');feedback.fail();
-    expect(document.querySelector('button')!.textContent).toBe('重新打开');
-    expect(navigator.language).toBe('zh-TW');
+  it.each([
+    ['zh-TW', '重新開啟'],
+    ['zh-HK', '重新開啟'],
+    ['zh-MO', '重新開啟'],
+    ['zh-Hant', '重新開啟'],
+    ['zh-Hans-TW', '重新打开'],
+    ['zh-SG', '重新打开'],
+  ])('supports Chinese browser locale variant %s without persisting or changing any language preference', (language, button) => {
+    vi.stubGlobal('navigator', {language});feedback = createPopupStartupFeedback('#app');feedback.fail();
+    expect(document.querySelector('button')!.textContent).toBe(button);
+    expect(navigator.language).toBe(language);
   });
 
   it.each(['dispose', 'pagehide'] as const)('%s prevents late failures, timer writes and old recovery buttons from acting', cause => {

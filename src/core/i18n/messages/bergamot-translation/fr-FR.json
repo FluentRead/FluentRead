@@ -1,8 +1,3 @@
 {
-  "bergamotTranslation.title": "Traduction hors ligne légère et rapide (Bergamot)",
-  "bergamotTranslation.description": "Traduction neuronale hors ligne compacte avec liste lexicale courte et alignement des balises HTML en ligne (17–52 Mo par sens).",
-  "bergamotTranslation.badge": "Rapide et léger",
-  "bergamotTranslation.inlineMarkupSupported": "Alignement des balises HTML en ligne",
-  "bergamotTranslation.fallbackNotice": "La vérification des balises en ligne a échoué ; retour au texte brut.",
-  "bergamotTranslation.runtimeNotReady": "Le moteur hors ligne léger n'est pas monté ; retour au service de traduction actif."
+  "bergamotTranslation.title": "Traduction hors ligne légère et rapide (Bergamot)"
 }

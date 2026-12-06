@@ -8,7 +8,6 @@
   "paperIndex.meta.explicit": "Définition explicite",
   "paperIndex.meta.heuristic": "Déduit du contexte",
   "paperIndex.meta.occurrences": "{count} occurrences",
-  "paperIndex.meta.truncated": "Limite d’index atteinte",
   "paperIndex.section.reference": "Référence bibliographique",
   "paperIndex.section.expansion": "Forme développée",
   "paperIndex.section.definition": "Première définition",

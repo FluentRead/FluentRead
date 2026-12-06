@@ -52,7 +52,6 @@
   "edgeAi.error.loadFailed": "Could not load Edge AI Resource Hub status. Please try again.",
   "edgeAi.error.actionFailed": "Model action failed. Please try again.",
   "edgeAi.error.probeFailed": "Mirror benchmark failed. Check your network connection.",
-  "edgeAi.userscriptUnavailable": "Edge AI Resource Hub is unavailable in userscript mode.",
   "edgeAi.status.cancelled": "Model download cancelled.",
   "edgeAi.retry": "Retry"
 }

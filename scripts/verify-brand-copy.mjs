@@ -41,4 +41,4 @@ for (const [file, language, counterpart] of [
     assert.ok(intro.includes(taglines[language]), `${file}: localized opening`);
     assert.ok(intro.includes(`](${counterpart})`), `${file}: language switch in opening`);
 }
-console.log('Brand copy verified: 7 languages, localized README openings and language links, functional package and store descriptions, community copy.');
+console.log('Brand copy verified: 8 languages, localized README openings and language links, functional package and store descriptions, community copy.');

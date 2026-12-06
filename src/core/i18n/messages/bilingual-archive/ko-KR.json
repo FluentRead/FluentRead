@@ -1,10 +1,7 @@
 {
   "bilingualArchive.exportButton": "이중 언어 오프라인 스냅샷 내보내기 (HTML)",
   "bilingualArchive.exportHint": "스크립트 없는 단일 HTML 파일을 생성하여 오프라인에서 원문/대조/번역 전환과 재가져오기를 지원합니다.",
-  "bilingualArchive.exporting": "이중 언어 오프라인 스냅샷 패키징 중…",
   "bilingualArchive.exportSuccess": "이중 언어 오프라인 스냅샷을 저장했습니다: {fileName}",
-  "bilingualArchive.exportSuccessWithSkipped": "이중 언어 오프라인 스냅샷을 저장했습니다: {fileName} (제한되거나 용량을 초과한 외부 리소스 {skipped}개 건너뜀)",
-  "bilingualArchive.exportTruncated": "크기 예산에 도달하여 일부 리소스는 외부 링크로 유지됩니다.",
   "bilingualArchive.exportError": "오프라인 스냅샷 내보내기 실패: {reason}",
   "bilingualArchive.importButton": "이중 언어 스냅샷 가져오기",
   "bilingualArchive.importHint": "FluentRead 이중 언어 HTML 스냅샷을 선택하거나 끌어다 놓아 원문, 번역 및 메모를 복원합니다.",

@@ -7,7 +7,6 @@
   "readingMemory.saveMemoryFailed": "Échec de l’enregistrement",
   "readingMemory.memoryScopeDocument": "Ce document",
   "readingMemory.memoryScopeVideo": "Cette vidéo",
-  "readingMemory.memoryScopeProject": "Projet : {name}",
   "readingMemory.reencounterDue": "À réviser",
   "readingMemory.reencounterMastery": "Maîtrise {level}/5",
   "readingMemory.reencounterAgain": "À revoir",

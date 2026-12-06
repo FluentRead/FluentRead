@@ -105,7 +105,7 @@
       </header>
 
       <div v-if="showSetupCard" class="writing-setup">
-        <p class="writing-setup-msg">{{ readiness.message || error }}</p>
+        <p class="writing-setup-msg">{{ translateLegacy(readiness.message || error) }}</p>
         <div class="writing-setup-actions">
           <button ref="setupPrimaryBtn" type="button" class="writing-btn primary" @click="openSettings">
             <Setting class="writing-btn-icon" />
@@ -380,11 +380,11 @@
         </form>
 
         <p v-if="!readiness.ready" class="writing-error" role="status">
-          <span>{{ readiness.message }}</span>
+          <span>{{ translateLegacy(readiness.message) }}</span>
           <button type="button" class="writing-link-btn" @click="openSettings">{{ t('inputWriting.writing.openSettings') }}</button>
         </p>
         <p v-else-if="error || externalError" class="writing-error" role="alert">
-          <span>{{ error || externalError }}</span>
+          <span>{{ translateLegacy(error || externalError || '') }}</span>
           <button v-if="applyFailed && result.trim()" type="button" class="writing-link-btn" @click="copy(lastFailedBilingual)">{{ t('inputWriting.writing.copy') }}</button>
           <button v-else-if="isSettingsError" type="button" class="writing-link-btn" @click="openSettings">{{ t('inputWriting.writing.openSettings') }}</button>
           <button v-else-if="error && lastAttempt" type="button" class="writing-link-btn" :disabled="busy" @click="retry">{{ t('inputWriting.input.tooltipRetry') }}</button>
@@ -576,9 +576,12 @@ const showSetupCard = computed(() => (!readiness.value.ready || errorCode.value 
 
 const showingPending = computed(() => busy.value && Boolean(pending.value || !result.value));
 const displayService = computed(() => showingPending.value ? requestedService.value || service.value : resultService.value || service.value);
-const serviceLabel = computed(() => options.services.find(item => item.value === displayService.value)?.label
-  || config.value.customOpenAIProviders.find(item => item.id === displayService.value)?.name
-  || displayService.value);
+const serviceLabel = computed(() => {
+  const builtin = options.services.find(item => item.value === displayService.value);
+  if (builtin) return translateLegacy(builtin.label);
+  return config.value.customOpenAIProviders.find(item => item.id === displayService.value)?.name
+    || displayService.value;
+});
 const displayModel = computed(() => showingPending.value ? actualModel.value || configuredModel.value : resultModel.value || configuredModel.value);
 
 const languageLabel = (value: string) => translateLegacy((WRITING_LANGUAGES.find(item => item.value === value)?.label || value).split(' / ')[0]);

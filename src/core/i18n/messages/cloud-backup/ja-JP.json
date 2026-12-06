@@ -163,7 +163,6 @@
     "settings.cloud.e2ee.switchToLegacyNotice": "この端末のキーを消去します。クラウドが個人キーで暗号化されている場合は先にロック解除または削除してください。",
     "settings.cloud.e2ee.switchToLegacyAction": "標準キーに戻す",
     "settings.cloud.e2ee.switchTitle": "暗号化キーを設定",
-    "settings.cloud.e2ee.switchDescription": "個人キーで端末内暗号化（忘れると復元不可）",
     "settings.cloud.e2ee.setupAcknowledge": "キーを安全に保管し、忘れると復元できないことを理解しました",
     "settings.cloud.e2ee.badgeLegacy": "標準キー",
     "settings.cloud.e2ee.badgeLocked": "未解除",

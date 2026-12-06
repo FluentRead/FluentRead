@@ -7,7 +7,6 @@
   "readingMemory.saveMemoryFailed": "儲存閱讀記憶失敗",
   "readingMemory.memoryScopeDocument": "僅目前文件",
   "readingMemory.memoryScopeVideo": "僅目前影片",
-  "readingMemory.memoryScopeProject": "專案：{name}",
   "readingMemory.reencounterDue": "待複習",
   "readingMemory.reencounterMastery": "掌握度 {level}/5",
   "readingMemory.reencounterAgain": "忘了",

@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "Revisión local de escritura",
-  "writingPrecheck.description": "Comprueba localmente en milisegundos ortografía inglesa, palabras repetidas, artículos, puntuación y espacios CJK-latín sin red, con acceso directo al pulido profundo con IA.",
   "writingPrecheck.badgeLocal": "Revisión local",
   "writingPrecheck.severity.error": "Corregir",
   "writingPrecheck.severity.style": "Estilo",

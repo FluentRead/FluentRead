@@ -1,10 +1,7 @@
 {
   "bilingualArchive.exportButton": "バイリンガルオフラインスナップショットを書き出す（HTML）",
   "bilingualArchive.exportHint": "スクリプト不要の単一 HTML を生成し、オフラインで原文・対訳・訳文を切り替えられ、再インポートにも対応します。",
-  "bilingualArchive.exporting": "バイリンガルオフラインスナップショットを作成中…",
   "bilingualArchive.exportSuccess": "バイリンガルオフラインスナップショットを保存しました：{fileName}",
-  "bilingualArchive.exportSuccessWithSkipped": "バイリンガルオフラインスナップショットを保存しました：{fileName}（制限またはサイズ超過の外部リソース {skipped} 件をスキップ）",
-  "bilingualArchive.exportTruncated": "容量上限に達したため、一部の外部リソースはリンクのまま保持されました。",
   "bilingualArchive.exportError": "オフラインスナップショットの書き出しに失敗しました：{reason}",
   "bilingualArchive.importButton": "バイリンガルスナップショットを読み込む",
   "bilingualArchive.importHint": "FluentRead のバイリンガル HTML スナップショットを選択またはドロップして原文・訳文・注釈を復元します。",

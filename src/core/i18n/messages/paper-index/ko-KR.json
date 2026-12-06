@@ -8,7 +8,6 @@
   "paperIndex.meta.explicit": "명시적 정의",
   "paperIndex.meta.heuristic": "문맥 추정",
   "paperIndex.meta.occurrences": "전체 {count}회",
-  "paperIndex.meta.truncated": "색인 한도 도달",
   "paperIndex.section.reference": "참고문헌",
   "paperIndex.section.expansion": "전체 표기",
   "paperIndex.section.definition": "최초 정의",

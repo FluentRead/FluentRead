@@ -1,5 +1,4 @@
 {
-  "userscript.menu.openSettings": "FluentRead：設定を開く",
   "userscript.menu.togglePage": "FluentRead：このページを翻訳 / 元に戻す",
   "userscript.menu.translatePage": "FluentRead：このページを翻訳",
   "userscript.menu.restorePage": "FluentRead：ページを原文に戻す",
@@ -41,7 +40,6 @@
   "userscript.quickPanel.nonSitePage": "現在のページ",
   "userscript.quickPanel.inputTranslation": "入力欄翻訳",
   "userscript.quickPanel.clearCache": "キャッシュ削除",
-  "userscript.quickPanel.clearingCache": "削除中…",
   "userscript.quickPanel.cacheCleared": "削除完了",
   "userscript.quickPanel.pause": "一時停止",
   "userscript.quickPanel.resume": "再開",

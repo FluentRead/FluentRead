@@ -1,8 +1,3 @@
 {
-  "bergamotTranslation.title": "高速軽量オフライン翻訳（Bergamot）",
-  "bergamotTranslation.description": "語彙ショートリストと単語レベルのインライン HTML タグ整列を備えた軽量オフライン翻訳（片方向 17–52 MB）。",
-  "bergamotTranslation.badge": "高速軽量",
-  "bergamotTranslation.inlineMarkupSupported": "インライン HTML タグ整列対応",
-  "bergamotTranslation.fallbackNotice": "インラインタグの整合性検証に失敗したため、プレーンテキストにフォールバックしました。",
-  "bergamotTranslation.runtimeNotReady": "軽量オフライン翻訳ランタイムが未接続のため、既定の翻訳エンジンにフォールバックしました。"
+  "bergamotTranslation.title": "高速軽量オフライン翻訳（Bergamot）"
 }

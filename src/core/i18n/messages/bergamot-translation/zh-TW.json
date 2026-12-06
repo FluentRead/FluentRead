@@ -1,8 +1,3 @@
 {
-  "bergamotTranslation.title": "極速輕量離線翻譯（Bergamot）",
-  "bergamotTranslation.description": "基於詞法短表剪枝與行內標籤詞級對齊的輕量離線翻譯通道，單向模型僅需 17–52 MB。",
-  "bergamotTranslation.badge": "極速輕量",
-  "bergamotTranslation.inlineMarkupSupported": "支援行內 HTML 標籤對齊",
-  "bergamotTranslation.fallbackNotice": "行內標記校驗未通過，已自動回退為純文字顯示。",
-  "bergamotTranslation.runtimeNotReady": "輕量離線推理引擎尚未掛載，已回退現有本地或雲端服務。"
+  "bergamotTranslation.title": "極速輕量離線翻譯（Bergamot）"
 }

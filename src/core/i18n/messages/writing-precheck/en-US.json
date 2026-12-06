@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "Local Writing Precheck",
-  "writingPrecheck.description": "Checks English spelling, repeated words, articles, punctuation, and CJK-Latin spacing locally in milliseconds with zero network usage, and escalates seamlessly to AI deep polish.",
   "writingPrecheck.badgeLocal": "Local Precheck",
   "writingPrecheck.severity.error": "Issue",
   "writingPrecheck.severity.style": "Style",

@@ -1,5 +1,4 @@
 {
-  "userscript.menu.openSettings": "FluentRead : Ouvrir les paramètres",
   "userscript.menu.togglePage": "FluentRead : Traduire / Restaurer la page",
   "userscript.menu.translatePage": "FluentRead : Traduire cette page",
   "userscript.menu.restorePage": "FluentRead : Restaurer le texte original",
@@ -41,7 +40,6 @@
   "userscript.quickPanel.nonSitePage": "Page actuelle",
   "userscript.quickPanel.inputTranslation": "Traduction de saisie",
   "userscript.quickPanel.clearCache": "Vider le cache",
-  "userscript.quickPanel.clearingCache": "Vidage…",
   "userscript.quickPanel.cacheCleared": "Vidé",
   "userscript.quickPanel.pause": "Mettre en pause",
   "userscript.quickPanel.resume": "Reprendre",

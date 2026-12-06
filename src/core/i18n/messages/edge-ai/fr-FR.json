@@ -52,7 +52,6 @@
   "edgeAi.error.loadFailed": "Impossible de charger le centre de ressources IA locale.",
   "edgeAi.error.actionFailed": "L'opération sur le modèle a échoué. Veuillez réessayer.",
   "edgeAi.error.probeFailed": "Le test des miroirs a échoué. Vérifiez votre connexion.",
-  "edgeAi.userscriptUnavailable": "Le centre de ressources IA locale n'est pas disponible en mode script utilisateur.",
   "edgeAi.status.cancelled": "Téléchargement du modèle annulé.",
   "edgeAi.retry": "Réessayer"
 }

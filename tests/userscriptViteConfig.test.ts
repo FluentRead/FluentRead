@@ -866,7 +866,7 @@ describe('userscript browser shim injection', () => {
         expect(browserPreparationKeys).toContain('settings.services.chromePreparation.action');
         const localTranslationKeys = Object.keys(extension).filter(key => key.startsWith('settings.localTranslation.'));
         expect(localTranslationKeys).toContain('settings.localTranslation.hunyuan3');
-        const sidepanelKeys = ['title', 'openCenter', 'keyboardHint', 'openError', 'settingsError', 'startupError',
+        const sidepanelKeys = ['title', 'openCenter', 'keyboardHint', 'settingsError', 'startupError',
             'scope.label', 'scope.tab', 'scope.window', 'scope.description'].map(name => `sidepanel.${name}`);
         const toolbarKeys = ['click.label', 'click.description', 'click.popup', 'click.translate', 'openPopup', 'title.default', 'title.translate'].map(name => `toolbar.${name}`);
         expect(Object.keys(extension).filter(key => key.startsWith('toolbar.')).sort()).toEqual([...toolbarKeys].sort());
@@ -876,7 +876,7 @@ describe('userscript browser shim injection', () => {
             || key.startsWith('popup.quickSettings.') || key.startsWith('popup.quickTranslation.'));
         const pageFontKeys = Object.keys(extension).filter(key => key.startsWith('popup.pageFont.'));
         const expectedPageFontKeys = ['title', 'original', 'browserDefault', 'hostAction', 'browserAction', 'changing', 'retryAction',
-            'hint', 'loading', 'unavailable', 'readError', 'changeError', 'retry'].map(name => `popup.pageFont.${name}`);
+            'hint', 'loading', 'changeError', 'retry'].map(name => `popup.pageFont.${name}`);
         expect([...pageFontKeys].sort()).toEqual([...expectedPageFontKeys].sort());
         expect(Object.keys(projected).filter(key => key.startsWith('popup.pageFont.'))).toEqual([]);
         for (const key of [...diagnosticKeys, ...readerDialogKeys, ...safariPermissionKeys, ...browserPreparationKeys, ...localTranslationKeys,
@@ -898,10 +898,9 @@ describe('userscript browser shim injection', () => {
         }
         const extensionOnlyUndoKeys = ['learning.collection.undoExtensionNotice'];
         for (const key of extensionOnlyUndoKeys) expect(Object.hasOwn(projected,key)).toBe(false);
-        const cloudUpgradeKeys = Object.keys(extension).filter(key => key.startsWith('settings.cloud.e2ee.')
-            || key.startsWith('settings.cloud.learning.')
-            || key.startsWith('settings.cloud.autoSync.')
-            || key.startsWith('settings.cloud.privacy')
+        const cloudUpgradeKeys = Object.keys(extension).filter(key => key.startsWith('settings.cloud.')
+            || key.startsWith('settings.drive.')
+            || key.startsWith('settings.webdav.')
             || key.startsWith('settings.cloudHub.')
             || key.startsWith('settings.onedrive.error.')
             || key.startsWith('settings.dropbox.error.')
@@ -910,7 +909,15 @@ describe('userscript browser shim injection', () => {
             || key.startsWith('video.localMedia.')
             || key.startsWith('writing.')
             || key.startsWith('inputWriting.writing.')
-            || key.startsWith('document.xlsx.'));
+            || key.startsWith('document.xlsx.')
+            || key.startsWith('paperIndex.')
+            || key.startsWith('readAlong.')
+            || key.startsWith('bilingualArchive.')
+            || key.startsWith('localCompanion.')
+            || key.startsWith('writingPrecheck.')
+            || key.startsWith('siteDiagnostic.')
+            || key.startsWith('bergamotTranslation.')
+            || key.startsWith('ocr.packs.'));
         expect(cloudUpgradeKeys.length).toBeGreaterThan(0);
         for (const key of cloudUpgradeKeys) {
             expect(extension[key]).toBeTruthy();

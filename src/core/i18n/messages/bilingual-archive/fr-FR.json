@@ -1,10 +1,7 @@
 {
   "bilingualArchive.exportButton": "Exporter l’instantané bilingue hors ligne (HTML)",
   "bilingualArchive.exportHint": "Génère un fichier HTML autonome sans script avec bascule hors ligne Original / Bilingue / Traduction, réimportable à tout moment.",
-  "bilingualArchive.exporting": "Création de l’instantané bilingue hors ligne…",
   "bilingualArchive.exportSuccess": "Instantané bilingue hors ligne enregistré : {fileName}",
-  "bilingualArchive.exportSuccessWithSkipped": "Instantané bilingue hors ligne enregistré : {fileName} ({skipped} ressources externes restreintes ou trop volumineuses ignorées)",
-  "bilingualArchive.exportTruncated": "Budget de taille atteint ; certaines ressources restent en liens externes.",
   "bilingualArchive.exportError": "Échec de l’exportation de l’instantané hors ligne : {reason}",
   "bilingualArchive.importButton": "Importer un instantané bilingue",
   "bilingualArchive.importHint": "Sélectionnez ou déposez un instantané HTML bilingue FluentRead pour restaurer le texte, les traductions et les notes.",

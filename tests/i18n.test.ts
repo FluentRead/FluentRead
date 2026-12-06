@@ -1455,3 +1455,68 @@ describe('legacy compound whitespace boundaries', () => {
     } finally {registerAllUiLanguageBundles();}
   });
 });
+
+describe('写作就绪、配置差异、归档与繁中/韩语质量契约', () => {
+  it('写作就绪提示、配置差异标签与运行期反馈覆盖全部七种非简中界面语言', () => {
+    const sources = [
+      '请在「通用设置 → 按功能选择翻译服务」中为写作助手选择 AI 服务',
+      '请先选择写作模型',
+      '请先在翻译服务中配置这个服务的 API Key',
+      '所选翻译服务已关闭。请在翻译服务设置的「自定义服务」中恢复，或选择其他服务。',
+      'HTML 双语归档',
+      '文档翻译请求及重试已超时，请重试或更换服务',
+      '漫画阅读编码超时',
+      '收藏或恢复记录空间已满，请先处理已有记录',
+      '收藏操作未确认，请检查收藏后重试',
+      '无痕窗口不能管理撤销记录',
+      '操作进行中，请稍后重试',
+      '仅自动调节思考档位',
+      '按复杂度分级切换服务',
+      '混合（分级服务 + 思考档位）',
+      '智能分级路由开关',
+      '智能路由模式',
+      '快速档服务',
+      '深度档服务',
+      '分级思考档位',
+      '失败回退主服务',
+      '简单文本字符上限',
+      '复杂文本字符下限',
+      '开启',
+      '关闭',
+      '听力练习（关 → 原文 → 双语）',
+      '显示 ↔ 关闭',
+      '双语 → 译文 → 原文 → 关闭',
+    ];
+    for (const locale of ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
+      for (const source of sources) {
+        const translated = translateLegacyText(source, locale);
+        expect(translated, `${locale}: ${source}`).not.toBe(source);
+        if (locale !== 'zh-TW' && locale !== 'ja-JP') {
+          expect(translated, `${locale}: ${source}`).not.toMatch(/[\u4e00-\u9fff]/u);
+        }
+      }
+      expect(translate('settings.services.library.chooseAvailableAbove', locale))
+        .not.toBe('settings.services.library.chooseAvailableAbove');
+    }
+    expect(translate('settings.floatingBall.hoverDelayHelp', 'zh-TW')).not.toContain('錶示');
+    expect(translate('settings.cloud.legacySensitive', 'zh-TW')).toContain('雲端備份裡');
+    expect(translate('settings.webdav.error.failure', 'ko-KR')).not.toContain('。');
+    expect(translate('shareCard.error.canvas', 'ko-KR')).not.toContain('。');
+    const diffSummary = 'enabled：关闭；mode：mask；categories：5 项：email、phone、id_card、bank_card 等';
+    expect(translateLegacyText(diffSummary, 'en-US')).toBe('enabled: Off; mode: mask; categories: 5 items: email, phone, id_card, bank_card, etc.');
+    const visibilityDiff = '当前网站栏目开启、快捷功能栏关闭、底部信息栏开启';
+    expect(translateLegacyText(visibilityDiff, 'en-US')).toBe('Current website: On, Quick features: Off, Footer: On');
+    const quickFeatureDiff = '鼠标悬停翻译：显示、划词翻译：显示、译文显示：隐藏、图片翻译：显示、文档翻译：显示';
+    expect(translateLegacyText(quickFeatureDiff, 'en-US')).not.toMatch(/[\u4e00-\u9fff、：]/u);
+    for (const locale of ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
+      for (const sample of [diffSummary, visibilityDiff, quickFeatureDiff]) {
+        const translated = translateLegacyText(sample, locale);
+        expect(translated, `${locale}: ${sample}`).not.toBe(sample);
+        if (locale !== 'zh-TW' && locale !== 'ja-JP') {
+          expect(translated, `${locale}: ${sample}`).not.toMatch(/[\u4e00-\u9fff]/u);
+          expect(translated, `${locale}: ${sample}`).not.toContain('、');
+        }
+      }
+    }
+  });
+});

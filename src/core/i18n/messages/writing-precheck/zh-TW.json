@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "本地寫作預檢",
-  "writingPrecheck.description": "在輸入框中以毫秒級本地規則即時檢查英語拼寫、重複詞、冠詞、標點與中英混排間距，零網路消耗，並支援一鍵升級 AI 深度潤飾。",
   "writingPrecheck.badgeLocal": "本地預檢",
   "writingPrecheck.severity.error": "待修正",
   "writingPrecheck.severity.style": "排版建議",

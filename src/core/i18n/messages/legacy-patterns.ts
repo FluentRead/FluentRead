@@ -8,6 +8,7 @@
 import type {LegacyPatternEntry, LegacyPatternSet, LocalizedLegacyPattern, RegisteredUiLanguage} from '../types';
 import {runtimeFeedbackPatterns} from './runtime-feedback-patterns';
 import {learningMaterialPatterns} from './learningMaterials';
+import configDiffPatterns from './config-diff-patterns.json';
 
 export const localizedLegacyPatterns: readonly LocalizedLegacyPattern[] = [
     ...learningMaterialPatterns,
@@ -1388,7 +1389,6 @@ const fallbackLegacyPatterns: Readonly<Record<RegisteredUiLanguage, readonly Leg
         ["^(.+) 需要 API Key（访问令牌），当前尚未配置；请先在设置中填写，再开始翻译。$", "{1} には API キー（アクセストークン）が必要ですが、まだ設定されていません。翻訳前に設定してください。", [1]],
         ["^(.+) 需要 App Key 和 App Secret，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} には App Key と App Secret が必要ですが、まだ完全には設定されていません。翻訳前に設定してください。", [1]],
         ["^(.+) 需要 SecretId 和 SecretKey，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} には SecretId と SecretKey が必要ですが、まだ完全には設定されていません。翻訳前に設定してください。", [1]],
-        // 云服务厂商的凭据名称由目录提供，用通用模板兜底；具体模板在前面先匹配。
         ["^(.+) 需要 (.+) 和 (.+)，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} には {2} と {3} が必要ですが、まだ完全には設定されていません。翻訳前に設定してください。", [1, 2, 3]],
         ["^(.+) 需要 (.+)，当前尚未配置；请先在设置中填写，再开始翻译。$", "{1} には {2} が必要ですが、まだ設定されていません。翻訳前に設定してください。", [1, 2]],
         ["^输入 (.+)；留空表示尚未配置$", "{1} を入力してください。未設定の場合は空のままにします", [1]],
@@ -1418,7 +1418,6 @@ const fallbackLegacyPatterns: Readonly<Record<RegisteredUiLanguage, readonly Leg
         ["^(.+) 需要 API Key（访问令牌），当前尚未配置；请先在设置中填写，再开始翻译。$", "{1}에는 API 키(액세스 토큰)가 필요하지만 아직 설정되지 않았습니다. 번역 전에 설정에서 입력하세요.", [1]],
         ["^(.+) 需要 App Key 和 App Secret，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1}에는 App Key와 App Secret이 필요하지만 아직 모두 설정되지 않았습니다. 번역 전에 설정에서 입력하세요.", [1]],
         ["^(.+) 需要 SecretId 和 SecretKey，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1}에는 SecretId와 SecretKey가 필요하지만 아직 모두 설정되지 않았습니다. 번역 전에 설정에서 입력하세요.", [1]],
-        // 云服务厂商的凭据名称由目录提供，用通用模板兜底；具体模板在前面先匹配。
         ["^(.+) 需要 (.+) 和 (.+)，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1}에는 {2}과(와) {3}이(가) 필요하지만 아직 모두 설정되지 않았습니다. 번역 전에 설정에서 입력하세요.", [1, 2, 3]],
         ["^(.+) 需要 (.+)，当前尚未配置；请先在设置中填写，再开始翻译。$", "{1}에는 {2}이(가) 필요하지만 아직 설정되지 않았습니다. 번역 전에 설정에서 입력하세요.", [1, 2]],
         ["^输入 (.+)；留空表示尚未配置$", "{1} 입력; 아직 설정하지 않았다면 비워 두세요", [1]],
@@ -1448,7 +1447,6 @@ const fallbackLegacyPatterns: Readonly<Record<RegisteredUiLanguage, readonly Leg
         ["^(.+) 需要 API Key（访问令牌），当前尚未配置；请先在设置中填写，再开始翻译。$", "{1} nécessite une clé API (jeton d’accès), qui n’est pas configurée. Ajoutez-la dans les réglages avant de traduire.", [1]],
         ["^(.+) 需要 App Key 和 App Secret，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} nécessite une App Key et un App Secret, qui ne sont pas entièrement configurés. Ajoutez-les dans les réglages avant de traduire.", [1]],
         ["^(.+) 需要 SecretId 和 SecretKey，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} nécessite un SecretId et une SecretKey, qui ne sont pas entièrement configurés. Ajoutez-les dans les réglages avant de traduire.", [1]],
-        // 云服务厂商的凭据名称由目录提供，用通用模板兜底；具体模板在前面先匹配。
         ["^(.+) 需要 (.+) 和 (.+)，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} nécessite {2} et {3}, qui ne sont pas entièrement configurés. Ajoutez-les dans les réglages avant de traduire.", [1, 2, 3]],
         ["^(.+) 需要 (.+)，当前尚未配置；请先在设置中填写，再开始翻译。$", "{1} nécessite {2}, qui n’est pas configuré. Ajoutez-le dans les réglages avant de traduire.", [1, 2]],
         ["^输入 (.+)；留空表示尚未配置$", "Saisissez {1} ; laissez vide si ce n’est pas encore configuré", [1]],
@@ -1478,7 +1476,6 @@ const fallbackLegacyPatterns: Readonly<Record<RegisteredUiLanguage, readonly Leg
         ["^(.+) 需要 API Key（访问令牌），当前尚未配置；请先在设置中填写，再开始翻译。$", "Для {1} требуется API-ключ (токен доступа), но он не настроен. Укажите его в настройках перед переводом.", [1]],
         ["^(.+) 需要 App Key 和 App Secret，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "Для {1} требуются App Key и App Secret, но они настроены не полностью. Укажите их в настройках перед переводом.", [1]],
         ["^(.+) 需要 SecretId 和 SecretKey，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "Для {1} требуются SecretId и SecretKey, но они настроены не полностью. Укажите их в настройках перед переводом.", [1]],
-        // 云服务厂商的凭据名称由目录提供，用通用模板兜底；具体模板在前面先匹配。
         ["^(.+) 需要 (.+) 和 (.+)，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "Для {1} требуются {2} и {3}, но они настроены не полностью. Укажите их в настройках перед переводом.", [1, 2, 3]],
         ["^(.+) 需要 (.+)，当前尚未配置；请先在设置中填写，再开始翻译。$", "Для {1} требуется {2}, но это не настроено. Укажите значение в настройках перед переводом.", [1, 2]],
         ["^输入 (.+)；留空表示尚未配置$", "Введите {1}; оставьте пустым, если ещё не настроено", [1]],
@@ -1510,7 +1507,6 @@ const fallbackLegacyPatterns: Readonly<Record<RegisteredUiLanguage, readonly Leg
         ["^(.+) 需要 API Key（访问令牌），当前尚未配置；请先在设置中填写，再开始翻译。$", "{1} requiere una clave API (token de acceso), que no está configurada. Añádela en los ajustes antes de traducir.", [1]],
         ["^(.+) 需要 App Key 和 App Secret，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} requiere App Key y App Secret, que no están configurados por completo. Añádelos en los ajustes antes de traducir.", [1]],
         ["^(.+) 需要 SecretId 和 SecretKey，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} requiere SecretId y SecretKey, que no están configurados por completo. Añádelos en los ajustes antes de traducir.", [1]],
-        // 云服务厂商的凭据名称由目录提供，用通用模板兜底；具体模板在前面先匹配。
         ["^(.+) 需要 (.+) 和 (.+)，当前尚未完整配置；请先在设置中填写，再开始翻译。$", "{1} requiere {2} y {3}, que no están configurados por completo. Añádelos en los ajustes antes de traducir.", [1, 2, 3]],
         ["^(.+) 需要 (.+)，当前尚未配置；请先在设置中填写，再开始翻译。$", "{1} requiere {2}, que no está configurado. Añádelo en los ajustes antes de traducir.", [1, 2]],
         ["^输入 (.+)；留空表示尚未配置$", "Introduce {1}; deja vacío si aún no está configurado", [1]],
@@ -1541,10 +1537,9 @@ function localizedEntries(patterns: readonly LocalizedLegacyPattern[], language:
  * 整行会降级为 English，形成例如「オフ · Show icon」的混合界面。
  */
 export function createLegacyPatternSet(language: RegisteredUiLanguage): LegacyPatternSet {
+    const lateOf = (lang: RegisteredUiLanguage): readonly LegacyPatternEntry[] => [...fallbackLegacyPatterns[lang], ...(configDiffPatterns.late[lang] as unknown as readonly LegacyPatternEntry[])];
     return {
-        early: localizedEntries([...runtimeFeedbackPatterns, ...localizedLegacyPatterns], language),
-        late: language === 'en-US'
-            ? fallbackLegacyPatterns['en-US']
-            : [...fallbackLegacyPatterns[language], ...fallbackLegacyPatterns['en-US']],
+        early: localizedEntries([...runtimeFeedbackPatterns, ...(configDiffPatterns.early as readonly LocalizedLegacyPattern[]), ...localizedLegacyPatterns], language),
+        late: language === 'en-US' ? lateOf('en-US') : [...lateOf(language), ...lateOf('en-US')],
     };
 }

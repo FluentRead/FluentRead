@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "로컬 글쓰기 사전 점검",
-  "writingPrecheck.description": "입력창에서 영어 철자, 중복 단어, 관사, 문장부호 및 한영 띄어쓰기를 밀리초 단위로 오프라인 점검하고 AI 심층 다듬기로 바로 연결합니다.",
   "writingPrecheck.badgeLocal": "로컬 점검",
   "writingPrecheck.severity.error": "수정 필요",
   "writingPrecheck.severity.style": "스타일 제안",

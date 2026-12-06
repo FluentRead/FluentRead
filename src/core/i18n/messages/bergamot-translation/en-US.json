@@ -1,8 +1,3 @@
 {
-  "bergamotTranslation.title": "Fast Lightweight Offline NMT (Bergamot)",
-  "bergamotTranslation.description": "Compact offline neural translation with lexical shortlisting and word-level inline HTML tag alignment (17–52 MB per direction).",
-  "bergamotTranslation.badge": "Fast Light",
-  "bergamotTranslation.inlineMarkupSupported": "Inline HTML tag alignment",
-  "bergamotTranslation.fallbackNotice": "Inline markup alignment check failed; fell back to plain text.",
-  "bergamotTranslation.runtimeNotReady": "Lightweight offline NMT runtime is not attached; falling back to the active translation engine."
+  "bergamotTranslation.title": "Fast Lightweight Offline NMT (Bergamot)"
 }

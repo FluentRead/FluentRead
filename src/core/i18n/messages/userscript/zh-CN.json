@@ -1,5 +1,4 @@
 {
-  "userscript.menu.openSettings": "流畅阅读：打开设置",
   "userscript.menu.togglePage": "流畅阅读：翻译 / 恢复当前网页",
   "userscript.menu.translatePage": "流畅阅读：翻译当前网页",
   "userscript.menu.restorePage": "流畅阅读：恢复当前网页原文",
@@ -41,7 +40,6 @@
   "userscript.quickPanel.nonSitePage": "当前页面",
   "userscript.quickPanel.inputTranslation": "输入框翻译",
   "userscript.quickPanel.clearCache": "清空缓存",
-  "userscript.quickPanel.clearingCache": "清空中…",
   "userscript.quickPanel.cacheCleared": "已清空",
   "userscript.quickPanel.pause": "暂停",
   "userscript.quickPanel.resume": "恢复",

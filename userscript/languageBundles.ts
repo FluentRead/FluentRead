@@ -51,10 +51,9 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('popup.compact.') && !key.startsWith('popup.displayMode.') && !key.startsWith('popup.pageFont.') && !key.startsWith('document.config.')
         && !key.startsWith('document.translationRecovery.')
         && !key.startsWith('document.retainedRevisions.') && !key.startsWith('document.translationProgress.')
-        && !key.startsWith('settings.cloud.e2ee.')
-        && !key.startsWith('settings.cloud.learning.')
-        && !key.startsWith('settings.cloud.autoSync.')
-        && !key.startsWith('settings.cloud.privacy')
+        && !key.startsWith('settings.cloud.')
+        && !key.startsWith('settings.drive.')
+        && !key.startsWith('settings.webdav.')
         && !key.startsWith('settings.cloudHub.')
         && !key.startsWith('settings.onedrive.error.')
         && !key.startsWith('settings.dropbox.error.')
@@ -64,6 +63,14 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('readingMemory.')
         && !key.startsWith('privacy.log.')
         && !key.startsWith('featureModels.')
+        && !key.startsWith('paperIndex.')
+        && !key.startsWith('readAlong.')
+        && !key.startsWith('bilingualArchive.')
+        && !key.startsWith('localCompanion.')
+        && !key.startsWith('writingPrecheck.')
+        && !key.startsWith('siteDiagnostic.')
+        && !key.startsWith('bergamotTranslation.')
+        && !key.startsWith('ocr.packs.')
         && !key.startsWith('settings.translationStyle.matchSourceFont')
         && !key.startsWith('settings.translationStyle.pageFont'))) as T;
 }
@@ -113,6 +120,10 @@ const nativeOnlyLegacySources = new Set([
     '该文件不是 PDF、ePub、DOCX、PPTX 或 XLSX 二进制文档',
     'PPTX 文档状态无效，请重新打开文件',
     'XLSX 文档状态无效，请重新打开文件',
+    '请在「通用设置 → 按功能选择翻译服务」中为写作助手选择 AI 服务',
+    'HTML 双语归档',
+    '文档翻译请求及重试已超时，请重试或更换服务',
+    '漫画阅读编码超时',
 ]);
 
 // Userscript does not mount settings-video or its native ASR runtime. Keep config-diff

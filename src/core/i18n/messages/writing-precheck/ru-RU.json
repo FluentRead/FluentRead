@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "Локальная предпроверка письма",
-  "writingPrecheck.description": "Локально за миллисекунды проверяет английскую орфографию, повторы слов, артикли, пунктуацию и пробелы CJK-латиница без сети и передаёт фразу ИИ для глубокой правки.",
   "writingPrecheck.badgeLocal": "Локально",
   "writingPrecheck.severity.error": "Ошибка",
   "writingPrecheck.severity.style": "Стиль",

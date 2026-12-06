@@ -7,7 +7,6 @@
   "readingMemory.saveMemoryFailed": "Не удалось сохранить в память чтения",
   "readingMemory.memoryScopeDocument": "Этот документ",
   "readingMemory.memoryScopeVideo": "Это видео",
-  "readingMemory.memoryScopeProject": "Проект: {name}",
   "readingMemory.reencounterDue": "К повторению",
   "readingMemory.reencounterMastery": "Освоение {level}/5",
   "readingMemory.reencounterAgain": "Снова",

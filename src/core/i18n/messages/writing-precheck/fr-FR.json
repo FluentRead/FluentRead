@@ -1,6 +1,5 @@
 {
   "writingPrecheck.title": "Pré-vérification locale d'écriture",
-  "writingPrecheck.description": "Vérifie localement en quelques millisecondes l'orthographe anglaise, les répétitions, les articles, la ponctuation et les espaces CJK-latin, puis passe en douceur au polissage IA.",
   "writingPrecheck.badgeLocal": "Vérif. locale",
   "writingPrecheck.severity.error": "À corriger",
   "writingPrecheck.severity.style": "Conseil de style",

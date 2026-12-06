@@ -13,6 +13,8 @@ describe('local model language routes and bounded generation', () => {
     const result = prepareWllamaExtensionModule(code);
     expect(result.code).not.toContain('createWorker(completeCode)');
     expect(result.code).toContain("new URL('fluent-read-ai/wllama.worker.js', self.location.href)");
+    expect(result.code).not.toContain('var Module=typeof Module');
+    expect(code.length - result.code.length).toBeGreaterThan(140_000);
     expect(result.source).toContain("self.addEventListener('message', function bootstrap");
     expect(result.source).toContain('function wModuleInit()');
     expect(() => prepareWllamaExtensionModule('const incompatible = true;')).toThrow('Unsupported wllama build');

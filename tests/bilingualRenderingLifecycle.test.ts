@@ -13,6 +13,8 @@ import {
 } from '@/src/core/translation/public';
 import {
     appendBilingualTranslation,
+    appendBilingualTranslationsBatch,
+    appendSingleTranslationSlots,
     refreshBilingualTranslation,
 } from '@/src/features/full-page-translation/content/renderer';
 import {
@@ -862,6 +864,44 @@ describe('inside 列表前置译文的真实渲染接线', () => {
                 expect(fixture.source.parentNode).toBe(fixture.owner);
                 expect(isTranslationArtifactCurrent(fixture.owner, fixture.state)).toBe(true);
             } finally { fixture.restore(); }
+        });
+    });
+
+    it('批量提交双语译文支持纯文本快速路径、空文本及 HTML 净化路径', async () => {
+        await withDocumentRealm(document => {
+            const hostA = document.createElement('p');
+            const hostB = document.createElement('p');
+            const hostC = document.createElement('p');
+            hostA.textContent = 'Source A';
+            hostB.textContent = 'Source B';
+            hostC.textContent = 'Source C';
+            document.body.append(hostA, hostB, hostC);
+            const contents = appendBilingualTranslationsBatch([
+                {node: hostA, text: '纯文本快速路径译文'},
+                {node: hostB, text: ''},
+                {node: hostC, text: '<b>加粗</b> &amp; 文本'},
+            ]);
+            expect(contents).toHaveLength(3);
+            expect(contents[0]!.textContent).toBe('纯文本快速路径译文');
+            expect(contents[1]!.childNodes.length).toBe(0);
+            expect(contents[2]!.querySelector('b')?.textContent).toBe('加粗');
+            expect(contents[2]!.textContent).toBe('加粗 & 文本');
+        });
+    });
+
+    it('单语译文槽在文本父节点非 Element（如 DocumentFragment）时回退使用 owner 判定字体', async () => {
+        await withDocumentRealm(document => {
+            const owner = document.createElement('p');
+            document.body.appendChild(owner);
+            const fragment = document.createDocumentFragment();
+            const textNode = document.createTextNode('Fragment source');
+            fragment.appendChild(textNode);
+            const originalContains = owner.contains.bind(owner);
+            owner.contains = (node: Node | null) => node === textNode || originalContains(node);
+            const hosts = appendSingleTranslationSlots(owner, [{node: textNode, text: '片段译文'}]);
+            expect(hosts).toHaveLength(1);
+            expect(hosts[0]!.getAttribute('aria-label')).toBe('片段译文');
+            expect(hosts[0]!.firstChild).toBe(textNode);
         });
     });
 });

@@ -90,13 +90,13 @@ describe('sentence entry ownership', () => {
         expect(ports.mountMaterial).not.toHaveBeenCalled();
     });
 
-    it('材料挂载前可安全卸载，公开挂载接收 document/signal 与实时配置回调并释放其 disposer', () => {
+    it('材料挂载前可安全卸载，公开挂载接收 document/signal 与实时配置回调并释放其 disposer', async () => {
         const document = {nodeType: 9}; vi.stubGlobal('document', document);
         const ctx = {} as ContentScriptContext, config = new Config(), controller = new AbortController();
         const feature = createLearningContentFeatures(ctx, config,
             resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3})).find(item => item.id === 'material-resume')!;
         expect(() => feature.unmount!()).not.toThrow(); expect(ports.disposeMaterial).not.toHaveBeenCalled();
-        feature.mount({ctx, signal: controller.signal, isCurrent: () => true});
+        await feature.mount({ctx, signal: controller.signal, isCurrent: () => true});
         expect(ports.mountMaterial).toHaveBeenCalledOnce();
         expect(ports.mountMaterial).toHaveBeenCalledWith(document, controller.signal, expect.any(Function));
         const enabled = ports.mountMaterial.mock.calls[0][2] as () => boolean;
@@ -125,6 +125,7 @@ describe('sentence entry ownership', () => {
         const config = new Config(), controller = new AbortController();
         const features = createLearningContentFeatures(ctx, config, resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3}));
         const reencounter = features.find(feature => feature.id === 'vocabulary-reencounter')!;
+        const corrections = features.find(feature => feature.id === 'personal-corrections')!;
         const share = features.find(feature => feature.id === 'share-card')!;
         const runtime = {ctx: activeCtx, signal: controller.signal, isCurrent: () => true};
         // 未首次加载重遇模块前卸载应安全无操作
@@ -144,10 +145,42 @@ describe('sentence entry ownership', () => {
         await reencounter.mount(runtime);
         expect(ports.mountReencounter).toHaveBeenCalledWith(activeCtx, controller.signal);
         reencounter.unmount!(); expect(ports.unmountReencounter).toHaveBeenCalledOnce();
+        await corrections.mount(runtime);
+        corrections.unmount!();
         expect(share.isEnabled()).toBe(true); config.on = false; expect(share.isEnabled()).toBe(false);
         config.on = true; expect(share.isEnabled()).toBe(true);
         expect(share.isMounted!()).toBe(false); ports.shareCardMounted = true; expect(share.isMounted!()).toBe(true);
         share.mount(runtime); expect(ports.mountShareCard).toHaveBeenCalledWith(ctx);
         share.unmount!(); expect(ports.unmountShareCard).toHaveBeenCalledOnce();
+    });
+
+    it('按需动态导入遵守油猴门控，并在导入途中卸载或取消时丢弃迟到挂载', async () => {
+        const {mountLazyWritingAssistant, openLazyWritingAssistantForActiveEditor, unmountLazyWritingAssistant} = await import('@/src/app/content/learningFeatures');
+        vi.stubEnv('BROWSER', 'userscript');
+        const ctx = {isInvalid: false} as ContentScriptContext;
+        const userscriptFeatures = createLearningContentFeatures(ctx, new Config(), resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3}));
+        const reencounterInUserscript = userscriptFeatures.find(item => item.id === 'vocabulary-reencounter')!;
+        await reencounterInUserscript.mount({ctx, signal: new AbortController().signal, isCurrent: () => true});
+        await mountLazyWritingAssistant(ctx);
+        expect(await openLazyWritingAssistantForActiveEditor(ctx)).toBe(false);
+        expect(ports.mountReencounter).not.toHaveBeenCalled();
+        unmountLazyWritingAssistant();
+
+        vi.unstubAllEnvs();
+        const {isLazyWritingAssistantMounted} = await import('@/src/app/content/learningFeatures');
+        expect(isLazyWritingAssistantMounted()).toBe(false);
+        await mountLazyWritingAssistant({isInvalid: true} as ContentScriptContext);
+        vi.stubGlobal('document', {nodeType: 9});
+        const features = createLearningContentFeatures(ctx, new Config(), resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3}));
+        const aborted = new AbortController();
+        aborted.abort();
+        const runtime = {ctx, signal: aborted.signal, isCurrent: () => false};
+        for (const id of ['vocabulary-reencounter', 'material-resume', 'personal-corrections'] as const) {
+            const feature = features.find(item => item.id === id)!;
+            await feature.mount(runtime);
+            feature.unmount!();
+        }
+        expect(ports.mountReencounter).not.toHaveBeenCalled();
+        expect(ports.mountMaterial).not.toHaveBeenCalled();
     });
 });

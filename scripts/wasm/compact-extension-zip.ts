@@ -28,10 +28,10 @@ function resolveTargetWasmFiles(entries: readonly {name: string}[]): readonly st
     return [presentOnnx[0]!, ...FIXED_WASM_FILES];
 }
 const COMPRESSOR_VERSION = '1.0.15';
-const CACHE_FORMAT = `sha256-zopfli-${COMPRESSOR_VERSION}-deflate-iterations-1`;
-/** 除两个固定 WASM 外，所有原始体积不少于 100 KiB 的 DEFLATE 条目也纳入无损 Zopfli 重压。 */
-export const MIN_COMPACT_ENTRY_BYTES = 100 * 1024;
-const DEFAULT_COMPACT_CONCURRENCY = 4;
+const CACHE_FORMAT = `sha256-zopfli-${COMPRESSOR_VERSION}-deflate-tiered-i5-i1`;
+/** 除两个固定 WASM 外，所有原始体积不少于 1 KiB 的 DEFLATE 条目也纳入无损 Zopfli 重压。 */
+export const MIN_COMPACT_ENTRY_BYTES = 1024;
+const DEFAULT_COMPACT_CONCURRENCY = 6;
 
 function resolveCompactTargetFiles(entries: readonly StandardZipEntry[], requiredWasmFiles: readonly string[]): readonly string[] {
     const requiredSet = new Set(requiredWasmFiles);

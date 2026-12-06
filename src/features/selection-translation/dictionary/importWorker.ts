@@ -6,14 +6,24 @@
  */
 import {parseDictionaryFiles, DICTIONARY_IMPORT_BYTES} from './imports';
 import {DictionaryRepository} from '@/src/platform/storage/dictionaryRepository';
-const scope = self as unknown as {onmessage: ((event: MessageEvent<{id: string; files: File[]}>) => void) | null; postMessage(value: unknown): void};
-scope.onmessage = event => {
-    void (async () => {
-        const {id, files} = event.data;
-        if (!Array.isArray(files) || files.reduce((sum, file) => sum + file.size, 0) > DICTIONARY_IMPORT_BYTES) throw new Error('Select dictionary files up to 128 MiB');
-        const dictionary = await parseDictionaryFiles(await Promise.all(files.map(async file => ({name: file.name, bytes: new Uint8Array(await file.arrayBuffer())}))));
-        const database = new DictionaryRepository();
-        try {scope.postMessage({success: true, data: await database.install(id, dictionary)});}
-        finally {database.close();}
-    })().catch(error => scope.postMessage({success: false, error: error instanceof Error ? error.message : String(error)}));
-};
+
+export interface DictionaryImportWorkerScope {
+    onmessage: ((event: MessageEvent<{id: string; files: File[]}>) => void) | null;
+    postMessage(value: unknown): void;
+}
+
+/** 安装离线词典导入 Worker 消息监听，供独立 WXT unlisted script 与单测共用。 */
+export function startDictionaryImportWorker(
+    scope: DictionaryImportWorkerScope = self as unknown as DictionaryImportWorkerScope,
+): void {
+    scope.onmessage = event => {
+        void (async () => {
+            const {id, files} = event.data;
+            if (!Array.isArray(files) || files.reduce((sum, file) => sum + file.size, 0) > DICTIONARY_IMPORT_BYTES) throw new Error('Select dictionary files up to 128 MiB');
+            const dictionary = await parseDictionaryFiles(await Promise.all(files.map(async file => ({name: file.name, bytes: new Uint8Array(await file.arrayBuffer())}))));
+            const database = new DictionaryRepository();
+            try {scope.postMessage({success: true, data: await database.install(id, dictionary)});}
+            finally {database.close();}
+        })().catch(error => scope.postMessage({success: false, error: error instanceof Error ? error.message : String(error)}));
+    };
+}

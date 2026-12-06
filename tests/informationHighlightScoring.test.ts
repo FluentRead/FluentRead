@@ -23,7 +23,18 @@ describe('input-token surprisal and original UTF-16 alignment', () => {
     });
     it('decodes float16 bit patterns rather than treating Uint16 values as logits', () => {
         const values = floatLogits('float16', new Uint16Array([0, 0x8000, 0x3c00, 0xc000, 1, 0x7c00, 0xfc00, 0x7c01]));
+        expect(values[2]).toBe(1);
+        expect(values.length).toBe(8);
+        expect((values as unknown as Record<string, unknown>)['']).toBeUndefined();
+        expect((values as unknown as Record<string, unknown>)[' ']).toBeUndefined();
+        expect((values as unknown as Record<string, unknown>)['01']).toBeUndefined();
+        expect(values[99]).toBeUndefined();
         expect(Array.from(values)).toEqual([0, -0, 1, -2, 2 ** -24, Infinity, -Infinity, NaN]);
+        expect(Array.from(floatLogits('float16', new Uint16Array([0x3c00, 0x4000])))).toEqual([1, 2]);
+        // 直接对零拷贝 float16 视图计算意外度：覆盖正常区间快速路径、极大值溢出回退与非有限值拒绝。
+        expect(surprisalBits(floatLogits('float16', new Uint16Array([0x3c00, 0x3c00])), 0, 2, 0)).toBeCloseTo(1, 6);
+        expect(surprisalBits(floatLogits('float16', new Uint16Array([0x6400, 0x3c00])), 0, 2, 1)).toBeCloseTo(1023 / Math.LN2, 3);
+        expect(() => surprisalBits(floatLogits('float16', new Uint16Array([0x3c00, 0x7c00])), 0, 2, 0)).toThrow('BAD_LOGITS');
         const native = [1.5]; expect(floatLogits('float16', native)).toBe(native);
         expect(floatLogits('float32', native)).toBe(native); expect(floatLogits('float64', native)).toBe(native);
         expect(() => floatLogits('int32', native)).toThrow('BAD_LOGITS');

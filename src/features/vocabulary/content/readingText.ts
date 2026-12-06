@@ -8,7 +8,7 @@ import {iterateExpressionMatches, reencounterSentence, type ExpressionIndex, typ
 
 interface TextRun {node: Text; start: number; end: number}
 interface TextGroup {text: string; runs: TextRun[]; root: Document | ShadowRoot}
-interface ReadingFrame {next: Node | null; assigned?: Node[]; offset: number; endGroup: boolean}
+interface ReadingFrame {next: Node | null; assigned?: Node[]; offset: number; endGroup: boolean; root: Document | ShadowRoot}
 export interface ReencounterOccurrence {entry: ReencounterEntry; sentence: string; ranges: Range[]; root: Document | ShadowRoot}
 export interface ReadingScan {occurrences: ReencounterOccurrence[]; roots: Array<Document | ShadowRoot>}
 const excluded = 'script,style,noscript,template,textarea,input,select,button,a,[role="button"],[role="link"],[role="textbox"],pre,code,kbd,svg,math,mjx-container,.katex,[hidden],[inert],[aria-hidden="true"],[translate="no"],[contenteditable]:not([contenteditable="false"]),[data-fr-translation-owned="true"],[data-fluent-read-ui],[id^="fluent-read-"]';
@@ -25,7 +25,7 @@ function* collectReadingGroupsWork(document: Document, onRoot?: (root: ShadowRoo
   const rootElement = scopeRoot ?? document.body;
   let current: TextGroup | undefined;
   // 每层只保留下一个兄弟游标，不复制整层 childNodes，也不使用 JS 调用栈。
-  const stack: ReadingFrame[] = rootElement ? [{next: rootElement, offset: 0, endGroup: false}] : [];
+  const stack: ReadingFrame[] = rootElement ? [{next: rootElement, offset: 0, endGroup: false, root: initialRoot}] : [];
   while (stack.length) {
     yield undefined;
     const frame = stack[stack.length - 1];
@@ -39,7 +39,7 @@ function* collectReadingGroupsWork(document: Document, onRoot?: (root: ShadowRoo
     if (node.nodeType === 3) {
       const text = (node as Text).data;
       if (!text) continue;
-      const root = node.getRootNode() as Document | ShadowRoot;
+      const root = frame.assigned ? (node.getRootNode() as Document | ShadowRoot) : frame.root;
       if (current?.root !== root) current = undefined;
       if (!current) { current = {text: '', runs: [], root}; groups.push(current); }
       const start = current.text.length;
@@ -62,6 +62,7 @@ function* collectReadingGroupsWork(document: Document, onRoot?: (root: ShadowRoo
     const shadow = element.shadowRoot;
     let next: Node | null = element.firstChild;
     let assigned: Node[] | undefined;
+    const childRoot = shadow ?? (frame.assigned ? (element.getRootNode() as Document | ShadowRoot) : frame.root);
     if (shadow) {
       current = undefined; roots.push(shadow); next = shadow.firstChild;
       onRoot?.(shadow);
@@ -69,7 +70,7 @@ function* collectReadingGroupsWork(document: Document, onRoot?: (root: ShadowRoo
       const projected = (element as HTMLSlotElement).assignedNodes({flatten: true});
       if (projected.length) {assigned = projected; next = assigned[0];}
     }
-    stack.push({next, assigned, offset: 0, endGroup: block || Boolean(shadow)});
+    stack.push({next, assigned, offset: 0, endGroup: block || Boolean(shadow), root: childRoot});
   }
   return {groups, roots};
 }

@@ -98,6 +98,25 @@ describe('Whisper 3.8.1 单窗编码适配', () => {
     expect(f.tensor.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['3.8.1', '4.2.0'] as const)('已验证版本 %s 均支持单窗编码、特征与停止条件复用', async version => {
+    const f = fixture();
+    const lease = (await prepareWhisperEncoderReuse(f.model, f.processed, version))!;
+    expect(lease).not.toBeNull();
+    lease.dispose();
+
+    const processor = vi.fn(async (_audio: Float32Array) => ({})) as WhisperAudioProcessor;
+    processor.feature_extractor = {config: {sampling_rate: 16_000, chunk_length: 30, hop_length: 160}};
+    const feature = {dims: [1, 80, 3000], dispose: vi.fn()};
+    const procLease = prepareWhisperProcessorReuse({model: {config: {model_type: 'whisper'}}, processor}, Float32Array.from([0.1]), {input_features: feature}, version);
+    expect(procLease).not.toBeNull();
+
+    const stopModel: WhisperEncoderReuseModel = {
+      config: {model_type: 'whisper'},
+      _get_stopping_criteria: () => ({criteria: [] as unknown[], push(item: unknown) {this.criteria.push(item);}}),
+    };
+    await expect(withWhisperStoppingCriteria(stopModel, {}, version, async () => 'ok')).resolves.toBe('ok');
+  });
+
   it('编码计算错误交给现有后端恢复，不能吞掉错误再次推理', async () => {
     const f = fixture();
     f.model._prepare_encoder_decoder_kwargs_for_generation = vi.fn(async () => {throw new Error('encoder failed');});

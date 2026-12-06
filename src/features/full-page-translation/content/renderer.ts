@@ -1,20 +1,26 @@
 /**
  * @file src/features/full-page-translation/content/renderer.ts
  * 文件职责：把翻译返回的受限 HTML 或纯文本安全插入原页面，构造 FluentRead 双语与仅译文节点，为学习标记保留逐行文字片段，同时保护链接属性并触发布局截断修复。
- * 主要内容：渲染前通知组合根为开放 ShadowRoot 安装公共翻译样式，并登记文档、开放根与自有闭合仅译文根供当前页字体覆盖；包含复验来源连续顺序的安全候选物化、纯文本 flex/grid 的共同原译文行容器与显式原文行容器、URL 协议白名单、仅从本地骨架保留的链接颜色、保留强调与删除线语义的内联标签和可复制属性集合、显式迭代节点净化、本地公式可视骨架的无递归受限克隆与辅助副本排除、DocumentFragment 创建、不改写宿主 class 的双语 wrapper、跨 CJK 书写体系时前置目标字体族、man7 译文的原文缩进对齐与自然换行、inside 列表前置译文与原生标记同排、可选的译文前置与长段落按句换行、长页新译文的保守屏外渲染隔离，以及通过 Shadow DOM 保留宿主原文的仅译文文本槽。
+ * 主要内容：渲染前通知组合根为开放 ShadowRoot 安装公共翻译样式，并登记文档、开放根与自有闭合仅译文根供当前页字体覆盖；包含复验来源连续顺序的安全候选物化、纯文本 flex/grid 的共同原译文行容器与显式原文行容器、URL 协议白名单、仅从本地骨架保留的链接颜色、保留强调与删除线语义的内联标签和可复制属性集合、显式迭代节点净化、本地公式可视骨架的无递归受限克隆与辅助副本排除、纯文本快速路径 DocumentFragment 创建、不改写宿主 class 的双语 wrapper 与批量读写分离提交、跨 CJK 书写体系时前置目标字体族、man7 译文的原文缩进对齐与自然换行、inside 列表前置译文与原生标记同排、可选的译文前置与长段落按句换行、长页新译文的保守屏外渲染隔离，以及通过 Shadow DOM 保留宿主原文的仅译文文本槽。
  * 模块边界：本文件只负责安全渲染，不发起翻译或管理请求状态；服务调用归 runtime，节点所有权归 state，配置仅用于展示选项，任意脚本、事件属性和危险链接都不得穿过净化边界。
  */
 import type {TranslationCandidate} from "@/src/core/translation/types";
 import {getElementDisplay} from "@/src/core/translation/layout";
 import { options } from "@/src/core/config/catalog";
 import { config } from "@/src/services/config/store";
-import {ensureTranslationTruncationLayout} from "@/src/features/full-page-translation/content/layout";
+import {
+    createTranslationTruncationLayoutBatch,
+    ensureTranslationTruncationLayout,
+} from "@/src/features/full-page-translation/content/layout";
 import {applyLongParagraphLineBreaks} from "@/src/core/translation/lineBreak";
 import {resolveTranslationFontFamily} from "@/src/core/translation/font";
 import {prepareTranslationStyleRoot} from './styleRoots';
 import {prepareTranslationFontStyleRoot} from './fontStyleRoots';
 import {registerVisibleTranslationRoot} from './visibleTranslation';
-import {enableBilingualRenderingContainment} from './renderingContainment';
+import {
+    enableBilingualRenderingContainment,
+    enableBilingualRenderingContainmentBatch,
+} from './renderingContainment';
 import {prepareManpageTranslation, alignManpageTranslation} from './manpageLayout';
 import {prepareBilingualFlowLayout} from './bilingualFlowLayout';
 import {prepareInsideListTranslation} from './insideListLayout';
@@ -175,11 +181,15 @@ function sanitizeChildren(sourceRoot: Node, targetRoot: Node, sourceSkeleton = f
 
 /**
  * 将服务响应解析为安全的 DocumentFragment。
- * DOMParser 使用独立文档解析，随后只迁移白名单节点和安全属性。
+ * 不含 HTML 标签/实体字符与回车的纯文本直接创建 Text 节点，其余内容由 DOMParser 解析并按白名单迁移。
  */
 function createSafeTranslationFragment(text: string): DocumentFragment {
-    const parsed = new DOMParser().parseFromString(text || "", "text/html");
     const fragment = document.createDocumentFragment();
+    if (text && !text.includes('<') && !text.includes('&') && !text.includes('\r')) {
+        fragment.appendChild(document.createTextNode(text));
+        return fragment;
+    }
+    const parsed = new DOMParser().parseFromString(text || "", "text/html");
     sanitizeChildren(parsed.body, fragment);
     return fragment;
 }
@@ -351,18 +361,22 @@ function createBilingualTranslationContent(
     return content;
 }
 
-export function appendBilingualTranslation(
+function insertBilingualTranslationContent(
     node: HTMLElement,
     text: string,
     renderOptions: BilingualTranslationRenderOptions = {},
 ): HTMLElement {
     const content = createBilingualTranslationContent(node, text, renderOptions);
     // clone/remount 可能复制轻 DOM wrapper 却丢失 WeakMap；只替换直属工件。
-    Array.from(node.children)
-        .filter((child) => child.matches(
-            '.fluent-read-bilingual-content[data-fr-translation-owned="true"]',
-        ))
-        .forEach((child) => child.remove());
+    let child = node.firstElementChild;
+    while (child) {
+        const next = child.nextElementSibling;
+        if (child.classList.contains('fluent-read-bilingual-content') &&
+            child.getAttribute('data-fr-translation-owned') === 'true') {
+            child.remove();
+        }
+        child = next;
+    }
     // 译文在先只改变插入位置；节点所有权、恢复和重挂载仍按同一个 wrapper 处理。
     if (renderOptions.translationBeforeOriginal ?? config.translationBeforeOriginal) {
         node.insertBefore(content, node.firstChild);
@@ -370,6 +384,33 @@ export function appendBilingualTranslation(
         node.appendChild(content);
     }
     alignManpageTranslation(node, content);
+    return content;
+}
+
+export interface BilingualTranslationBatchEntry {
+    node: HTMLElement;
+    text: string;
+    renderOptions?: BilingualTranslationRenderOptions;
+}
+
+/** 批量提交双语译文：先集中插入 DOM，再统一执行截断布局复核与屏外渲染隔离，避免逐段交替读写重排。 */
+export function appendBilingualTranslationsBatch(
+    entries: readonly BilingualTranslationBatchEntry[],
+): HTMLElement[] {
+    const contents = entries.map((entry) =>
+        insertBilingualTranslationContent(entry.node, entry.text, entry.renderOptions));
+    const ensureTruncation = createTranslationTruncationLayoutBatch();
+    for (const entry of entries) ensureTruncation(entry.node);
+    enableBilingualRenderingContainmentBatch(contents);
+    return contents;
+}
+
+export function appendBilingualTranslation(
+    node: HTMLElement,
+    text: string,
+    renderOptions: BilingualTranslationRenderOptions = {},
+): HTMLElement {
+    const content = insertBilingualTranslationContent(node, text, renderOptions);
     // 先插入再测量：译文与解除 line-clamp 都可能使固定高度祖先发生新的纵向溢出。
     ensureTranslationTruncationLayout(node);
     // 首次普通布局得到准确占位高度后才隔离自有译文；原文、公式和控件不参与。

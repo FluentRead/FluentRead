@@ -17,7 +17,7 @@ import {
 import {translateServiceLabel} from '@/src/core/i18n/serviceLabels';
 import type {UiI18nContext} from './types';
 
-export const UI_I18N_KEY: InjectionKey<UiI18nContext> = Symbol('fluentread-ui-i18n');
+export const UI_I18N_KEY: InjectionKey<UiI18nContext> = Symbol.for('fluentread-ui-i18n');
 
 let fallbackContextFactory: (() => UiI18nContext) | null = null;
 let fallbackContext: UiI18nContext | null = null;

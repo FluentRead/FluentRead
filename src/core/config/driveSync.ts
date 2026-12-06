@@ -5,14 +5,14 @@
  * 地址、请求头、密钥和未知字段统一隐藏，普通设置包含经严格结构白名单校验的网站规则、不带统计或凭据的公开组合配置和按服务保存的原生翻译合批偏好；旧备份缺失的网站规则保留本机值，数组整体合并。
  * 模块边界：只处理纯数据；不拥有口令、加密、存储、浏览器消息或 Google API。
  */
-import {options, servicesType} from './catalog';
+import {servicesType} from './catalog/serviceTypes';
 import {CONFIG_CREDENTIAL_FIELDS, isSensitiveConfigKey} from './credentials';
 import {Config} from './model';
 import {isConfiguredCustomOpenAIProvider, isCustomOpenAIProviderId, normalizeCustomOpenAIProviders} from './customOpenAI';
 import {isCompositeTranslationProviderId, isConfiguredCompositeTranslationProvider, normalizeCompositeTranslationProviders} from './compositeTranslation';
 import {isConfigImportValid, prepareConfigForExport} from './transfer';
-import {configDiffFieldLabel} from './diff';
 import {hasLearningBundleContent, validateLearningSyncBundle, type LearningSyncBundle} from './learningSync';
+import {translationLanguageOptions} from '../language/catalog';
 import {parseSiteRulePack} from '@/src/core/site-adaptation/schema';
 export class DriveConfigError extends Error {}
 
@@ -286,6 +286,40 @@ const VISIBLE_FIELDS: Record<string, string> = {
     contextMenuShowTargetLanguage: '右键菜单显示目标语言', contextMenuShowShortcut: '右键菜单显示快捷键',
     hoverShortcutBeforeDisable: '已保存的悬浮快捷键', selectionTranslatorModeBeforeDisable: '已保存的划词模式',
     videoLocalModel: '本地语音识别模型', videoTranscriptionProvider: '语音识别方式', videoNativeAsrBaseUrl: '本机语音识别地址', requestHeaderRules: '移除来源请求头',
+    toolbarClickAction: '工具栏图标点击行为', floatingBallToolsDisplay: '悬浮球按钮显示方式', floatingBallClickAction: '悬浮球点击行为',
+    favoriteServices: '常用翻译服务', disabledTranslationServices: '已关闭翻译服务', customOpenAIProviders: '自定义 OpenAI 服务',
+    compositeTranslationProviders: '组合翻译服务', apiKeyRotationEnabled: '自动轮换', model: '服务模型', customModel: '自定义模型',
+    customModels: '自定义模型列表', modelThinking: '模型 Thinking', requireApiKey: 'API Key 校验',
+    minimaxBillingPlan: 'MiniMax 计费方案', minimaxRegion: 'MiniMax API 区域', mimoBillingPlan: 'MiMo 计费方案', mimoRegion: 'MiMo API 区域',
+    customBody: '自定义请求体', proxy: '代理地址', custom: '自定义服务地址', deeplApiPlan: 'DeepL API 套餐', deeplx: 'DeepLX 服务地址',
+    newApiUrl: 'New API 地址', azureOpenaiEndpoint: 'Azure 端点', deepseekApiType: 'DeepSeek API 格式', deepseekThinkingMode: 'DeepSeek 思考模式',
+    hoverTranslationService: '悬浮翻译服务', selectionTranslationService: '划词翻译服务', imageTranslationService: '图片翻译服务',
+    hotkey: '鼠标悬浮快捷键', customHotkey: '自定义悬浮快捷键', paragraphCopyHotkey: '段落复制快捷键', customParagraphCopyHotkey: '自定义段落复制快捷键',
+    paragraphCopyContent: '段落复制内容', sectionTranslationHotkey: '局部翻译快捷键组合', customSectionTranslationHotkey: '自定义局部翻译快捷键',
+    selectionTranslatorPresentation: '划词呈现方式', selectionTranslatorMode: '划词显示模式', selectionTranslatorTrigger: '划词触发方式',
+    selectionTranslatorHotkey: '划词快捷键', customSelectionTranslatorHotkey: '自定义划词快捷键', selectionTtsVoices: '划词朗读音色',
+    selectionTtsMode: '朗读合成策略', selectionTtsLocalVoice: '本地朗读音色', selectionTtsRate: '朗读语速',
+    selectionTtsOnlineSources: '在线朗读来源顺序', selectionTtsOpenAiModel: 'OpenAI 朗读模型', selectionTtsOpenAiVoice: 'OpenAI 朗读音色',
+    inputBoxTranslationTrigger: '输入框翻译触发方式', customInputBoxTranslationHotkey: '自定义输入框翻译快捷键',
+    inputBoxTranslationTarget: '输入框翻译目标语言', inputBoxTranslationOutputMode: '输入框翻译输出方式',
+    inputBoxTranslationService: '输入框翻译服务', inputBoxTranslationModel: '输入框翻译模型',
+    inputBoxTranslationPrompt: '输入框翻译提示词', inputBoxTranslationSystemPrompt: '输入框翻译系统提示词',
+    fullPageTranslationMode: '全文翻译范围', floatingBallPosition: '悬浮球位置', floatingBallVerticalPosition: '悬浮球高度',
+    floatingBallHotkey: '全文翻译快捷键', customFloatingBallHotkey: '自定义全文快捷键', quickTranslationProfiles: '快捷翻译方案',
+    floatingBallDisabledDomains: '禁用悬浮球网站', imageTranslationOcrEngine: '图片识别方式',
+    selectionAreaHotkey: '圈选快捷键', customSelectionAreaHotkey: '自定义圈选快捷键',
+    areaTranslationMode: '圈选翻译方式', areaTranslationService: '圈选翻译服务', areaRecognitionMode: '圈选识别方式',
+    areaVisionPrompt: '模型识图提示词', modelVision: '模型识图能力覆盖',
+    videoCourseAutoStart: '课程网站自动翻译', videoService: '视频翻译服务', videoSourceLanguage: '视频原语言',
+    videoGlossaryIds: '字幕术语库', videoSubtitleDisplayMode: '视频字幕显示模式',
+    privacyProtection: '翻译隐私防护', aiRequestTimeoutMs: 'AI 翻译请求超时',
+    serviceRequestLimits: '服务请求限制', modelRequestLimits: '模型请求限制',
+    freeTranslationOrder: '免费翻译顺序', freeTranslationMode: '免费翻译分配方式', myMemoryEmail: 'MyMemory 邮箱',
+    translationScope: '识别全部节点', translationLoadingStyle: '段落加载样式',
+    documentService: '文档翻译服务', documentGlossaryIds: '文档术语库', documentModel: '文档翻译模型', documentCustomModel: '文档自定义模型',
+    translationCenterServices: '翻译中心服务', translationCenterSourceLanguage: '翻译中心源语言',
+    translationCenterTargetLanguage: '翻译中心目标语言', translationCenterLayout: '翻译中心结果布局',
+    personalCorrectionsEnabled: '个人校订',
 };
 // 端点、路由模型与凭据一起选择，防止自动合并把某端的密钥绑定到另一端的新地址。
 const CONNECTION_FIELDS = new Set<string>([
@@ -348,7 +382,12 @@ export function restoreDriveSyncSettings(local: DriveSyncConfig, settings: Drive
     return {...structuredClone(settings), ...structuredClone(preserved)};
 }
 
-const fieldLabel = (field: string) => Object.hasOwn(VISIBLE_FIELDS, field) ? VISIBLE_FIELDS[field] : configDiffFieldLabel(field);
+const DRIVE_THEME_LABELS: Readonly<Record<string, string>> = {
+    auto: '跟随操作系统',
+    light: '亮色主题',
+    dark: '暗色主题',
+};
+const fieldLabel = (field: string): string | undefined => Object.hasOwn(VISIBLE_FIELDS, field) ? VISIBLE_FIELDS[field] : undefined;
 const CONNECTION_SUMMARIES: [string, readonly string[]][] = [
     ['settings.cloud.changed.credentials', CONFIG_CREDENTIAL_FIELDS],
     ['settings.cloud.changed.requests', ['proxy', 'custom', 'deeplx', 'customBody', 'newApiUrl', 'azureOpenaiEndpoint', 'videoNativeAsrBaseUrl']],
@@ -387,9 +426,12 @@ function previewValue(value: unknown, sensitive: boolean, field: string): string
         if (field === 'floatingBallCollapsedOpacity' || field === 'videoSubtitleFontSize') return `${value}%`;
         if (field === 'floatingBallDefaultMargin' || field === 'floatingBallPopoutMargin') return `${value} px`;
     }
-    const choices = field === 'theme' ? options.theme : field === 'from' ? options.from : field === 'to' ? options.to : field === 'style' ? options.styles : [];
-    const option = choices.find(option => option.value === value);
-    if (option) return option.label;
+    if (field === 'theme' && typeof value === 'string' && Object.hasOwn(DRIVE_THEME_LABELS, value)) return DRIVE_THEME_LABELS[value]!;
+    if (field === 'from' && value === 'auto') return '自动检测';
+    if (field === 'from' || field === 'to') {
+        const option = translationLanguageOptions.find(item => item.value === value);
+        if (option) return option.label;
+    }
     return (typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 160);
 }
 

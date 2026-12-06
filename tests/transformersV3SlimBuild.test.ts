@@ -14,6 +14,24 @@ import zlib from 'node:zlib';
 import {afterEach, describe, expect, it} from 'vitest';
 import {build as viteBuild, type Plugin} from 'vite';
 import {kokoroTransformersBuildPlugin} from '../scripts/wasm/kokoro-transformers-build';
+import * as realEntities from 'entities';
+import {
+    consolidateThirdPartyNotices,
+    filterMinimalCpuOrtNotices,
+    ORT_THIRD_PARTY_NOTICES_FILENAME,
+} from '../scripts/wasm/consolidate-notices-build';
+import {
+    compactPdfWorkerLookupTables,
+    pdfWorkerTablesSlimBuildPlugin,
+} from '../scripts/wasm/pdf-worker-tables-slim-build';
+import {
+    buildCompactHtmlEntitiesTable,
+    entitiesSlimBuildPlugin,
+    EXPECTED_ENTITIES_VERSION,
+    EXPECTED_HTML5_ENTITY_COUNT,
+    parseEntitiesHtmlDecodeTree,
+    resolveEntitiesPackagePaths,
+} from '../scripts/wasm/entities-slim-build';
 import {
     EXPECTED_TRANSFORMERS_V3_VERSION,
     patchTransformersV3OnnxBackendSource,
@@ -347,9 +365,19 @@ describe('transformers v3 slim build plugin', () => {
             InterruptableStoppingCriteria: new () => {interrupted: boolean; interrupt: () => void; reset: () => void};
             pipeline: (task: string) => Promise<unknown>;
         };
+        const prevReleaseDesc = Object.getOwnPropertyDescriptor(process, 'release');
+        const prevSelf = g.self;
+        Object.defineProperty(process, 'release', {
+            configurable: true,
+            value: {...process.release, name: 'browser'},
+        });
+        g.self = {constructor: {name: 'DedicatedWorkerGlobalScope'}};
         try {
             mod = await import(/* @vite-ignore */ modUrl) as typeof mod;
         } finally {
+            if (prevReleaseDesc) Object.defineProperty(process, 'release', prevReleaseDesc);
+            if (prevSelf === undefined) delete g.self;
+            else g.self = prevSelf;
             if (prevOrt === undefined) delete g[ortSymbol];
             else g[ortSymbol] = prevOrt;
         }
@@ -408,4 +436,257 @@ describe('transformers v3 slim build plugin', () => {
         // Verify directory resolution helper doesn't drift
         expect(dirname(resolveTransformersV3Src().realSrcDir)).toContain('@huggingface');
     }, 30_000);
+});
+
+describe('entities slim build plugin', () => {
+    it('校验版本锁定、前缀树解析失败与实体数量契约', () => {
+        const fakeWrongVer = makeTempDir('fr-ent-ver-');
+        fs.writeFileSync(resolve(fakeWrongVer, 'package.json'), JSON.stringify({name: 'tmp'}));
+        const pkgDir = resolve(fakeWrongVer, 'node_modules/entities');
+        fs.mkdirSync(resolve(pkgDir, 'lib'), {recursive: true});
+        fs.writeFileSync(resolve(pkgDir, 'lib/index.js'), 'module.exports = {};');
+        fs.writeFileSync(resolve(pkgDir, 'package.json'), JSON.stringify({name: 'entities', version: '4.6.0', main: './lib/index.js'}));
+        expect(() => resolveEntitiesPackagePaths(fakeWrongVer)).toThrow(/Unsupported entities version 4\.6\.0 \(expected 4\.5\.0\)/u);
+
+        const fakeMissingData = makeTempDir('fr-ent-missing-');
+        fs.writeFileSync(resolve(fakeMissingData, 'package.json'), JSON.stringify({name: 'tmp'}));
+        const pkgDir2 = resolve(fakeMissingData, 'node_modules/entities');
+        fs.mkdirSync(resolve(pkgDir2, 'lib'), {recursive: true});
+        fs.writeFileSync(resolve(pkgDir2, 'lib/index.js'), 'module.exports = {};');
+        fs.writeFileSync(resolve(pkgDir2, 'package.json'), JSON.stringify({name: 'entities', version: EXPECTED_ENTITIES_VERSION, main: './lib/index.js'}));
+        expect(() => resolveEntitiesPackagePaths(fakeMissingData)).toThrow(/Missing required entities@4\.5\.0 file/u);
+
+        expect(() => parseEntitiesHtmlDecodeTree('export default [];')).toThrow(/Missing or invalid entities@4\.5\.0 decode-data-html\.js/u);
+        expect(() => buildCompactHtmlEntitiesTable(Uint16Array.from([0]))).toThrow(/Unexpected HTML5 entity count 0 \(expected 2231\)/u);
+    });
+
+    it('在真实 Vite/Rolldown 构建中大幅压缩 entities 且与上游 2,231 条 HTML5 实体 100% 逐字符等价', async () => {
+        const virtualEntry = '\0test-entities-slim-entry';
+        const entryCode = [
+            'export {',
+            '    decodeHTML,',
+            '    decodeHTMLStrict,',
+            '    decodeHTMLAttribute,',
+            '    decodeXML,',
+            '    escapeUTF8,',
+            '    encodeXML,',
+            '    escape,',
+            '    escapeAttribute,',
+            '    escapeText,',
+            '    decode,',
+            '    DecodingMode,',
+            '} from "entities";',
+        ].join('\n');
+
+        const plugin = entitiesSlimBuildPlugin();
+        expect(plugin.name).toBe('fluentread-entities-slim');
+        const resolveId = plugin.resolveId as (source: string) => string | null;
+        const load = plugin.load as (id: string) => string | null;
+        const virtId = resolveId('entities')!;
+        expect(resolveId('entities/lib/decode.js')).toBe(virtId);
+        expect(resolveId('unrelated')).toBeNull();
+        expect(load(virtId)).toBe(load(virtId));
+        expect(load('\0unrelated')).toBeNull();
+
+        const bundleWith = async (extraPlugins: Plugin[]): Promise<string> => {
+            const result = await viteBuild({
+                configFile: false,
+                logLevel: 'error',
+                plugins: [
+                    {
+                        name: 'test-entities-entry',
+                        resolveId(id) { return id === virtualEntry ? id : null; },
+                        load(id) { return id === virtualEntry ? entryCode : null; },
+                    },
+                    ...extraPlugins,
+                ],
+                build: {
+                    write: false,
+                    target: 'chrome137',
+                    minify: true,
+                    rolldownOptions: {
+                        input: virtualEntry,
+                        preserveEntrySignatures: 'strict',
+                        output: {format: 'es', codeSplitting: false},
+                    },
+                },
+            });
+            const first = Array.isArray(result) ? result[0]! : result;
+            if (!('output' in first)) throw new Error('Expected RollupOutput');
+            const chunk = first.output.find((item): item is Extract<typeof item, {type: 'chunk'}> => item.type === 'chunk');
+            if (!chunk) throw new Error('Missing chunk');
+            return chunk.code;
+        };
+
+        const baselineCode = await bundleWith([]);
+        const slimCode = await bundleWith([entitiesSlimBuildPlugin()]);
+
+        const baselineDef = zlib.deflateRawSync(Buffer.from(baselineCode, 'utf8'), {level: 9}).length;
+        const slimDef = zlib.deflateRawSync(Buffer.from(slimCode, 'utf8'), {level: 9}).length;
+        expect(baselineDef - slimDef).toBeGreaterThan(10_500);
+
+        const slimMod = await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(slimCode, 'utf8').toString('base64')}`) as typeof realEntities;
+
+        const {decodeDataHtmlPath} = resolveEntitiesPackagePaths();
+        const tree = parseEntitiesHtmlDecodeTree(fs.readFileSync(decodeDataHtmlPath, 'utf8'));
+        const table = buildCompactHtmlEntitiesTable(tree);
+        expect(table.totalEntities).toBe(EXPECTED_HTML5_ENTITY_COUNT);
+
+        const cases: string[] = [
+            '', 'plain text', '&', '&&', '&;', '&#;', '&#x;', '&#X;',
+            '&notit', '&notit;', '&notin;', '&not;it', '&AElig', '&AElig;', '&AEligx',
+            '&amp=1', '&copy=2', '&copy2', '&am\0p;',
+            '&#0;', '&#x0;', '&#128;', '&#129;', '&#130;', '&#141;', '&#159;', '&#160;',
+            '&#xD800;', '&#xDFFF;', '&#x10FFFF;', '&#x110000;', '&#99999999999999;',
+            '&#x1F600;', '&#65', '&#x41', '&#0000065;', '&lt;&gt;&quot;&apos;&amp;',
+            '&toString;&constructor;&__proto__;&valueOf;&hasOwnProperty;',
+            'Hello &nbsp; &mdash; &CounterClockwiseContourIntegral; &ThickSpace; 😀',
+        ];
+        for (const group of table.nameStream.split('|')) {
+            for (const tok of group.split(',')) {
+                const name = (tok.endsWith('!') || tok.endsWith('~')) ? tok.slice(0, -1) : tok;
+                cases.push(`&${name};`, `&${name}`, `a&${name}=1`);
+            }
+        }
+        for (const input of cases) {
+            expect(slimMod.decodeHTML(input), `decodeHTML(${input})`).toBe(realEntities.decodeHTML(input));
+            expect(slimMod.decodeHTMLStrict(input), `decodeHTMLStrict(${input})`).toBe(realEntities.decodeHTMLStrict(input));
+            expect(slimMod.decodeHTMLAttribute(input), `decodeHTMLAttribute(${input})`).toBe(realEntities.decodeHTMLAttribute(input));
+            expect(slimMod.decodeXML(input), `decodeXML(${input})`).toBe(realEntities.decodeXML(input));
+            expect(slimMod.escapeUTF8(input), `escapeUTF8(${input})`).toBe(realEntities.escapeUTF8(input));
+            expect(slimMod.encodeXML(input), `encodeXML(${input})`).toBe(realEntities.encodeXML(input));
+            expect(slimMod.escapeAttribute(input), `escapeAttribute(${input})`).toBe(realEntities.escapeAttribute(input));
+            expect(slimMod.escapeText(input), `escapeText(${input})`).toBe(realEntities.escapeText(input));
+        }
+    }, 30_000);
+});
+
+describe('minimal CPU ORT notices filter & pdf.worker lossless table compaction', () => {
+    it('精确过滤未编译 ORT 后端声明与未随包字体声明并完整保留 CPU WASM 组件授权', () => {
+        const repoNoticesDir = resolve(process.cwd(), 'public/third-party-notices');
+        const ortRaw = fs.readFileSync(resolve(repoNoticesDir, ORT_THIRD_PARTY_NOTICES_FILENAME), 'utf8');
+        const filtered = filterMinimalCpuOrtNotices(ortRaw);
+        expect(filtered.length).toBeLessThan(ortRaw.length / 4);
+        for (const required of ['protocolbuffers/protobuf', 'abseil-cpp', 'Eigen', 'google/flatbuffers', 'Microsoft GSL', 'dcleblanc/SafeInt', 'emsdk', 'nlohmann/json', 'onnx']) {
+            expect(filtered).toContain(required);
+        }
+        for (const uncompiled of ['Intel Math Kernel Library', 'onnx/onnx-tensorrt', 'nvidia/cutlass', 'composable_kernel', 'coremltools', 'google/XNNPACK', 'The Android Open Source Project', 'dlfcn-win32']) {
+            expect(filtered).not.toContain(uncompiled);
+        }
+        // Fallback safety on unexpected format
+        expect(filterMinimalCpuOrtNotices('short notice')).toBe('short notice');
+
+        // Run consolidateThirdPartyNotices on a temp copy of repo notices and measure exact savings
+        const tmpOut = makeTempDir('fr-notices-5b-');
+        const tmpNotices = resolve(tmpOut, 'third-party-notices');
+        fs.mkdirSync(tmpNotices, {recursive: true});
+        for (const f of fs.readdirSync(repoNoticesDir)) {
+            fs.copyFileSync(resolve(repoNoticesDir, f), resolve(tmpNotices, f));
+        }
+        const unfilteredTmp = makeTempDir('fr-notices-5b-raw-');
+        const unfilteredNotices = resolve(unfilteredTmp, 'third-party-notices');
+        fs.mkdirSync(unfilteredNotices, {recursive: true});
+        for (const f of fs.readdirSync(repoNoticesDir)) {
+            fs.copyFileSync(resolve(repoNoticesDir, f), resolve(unfilteredNotices, f));
+        }
+
+        const before = consolidateThirdPartyNotices(unfilteredTmp, {
+            omitUnshippedNotices: ['ai-sdk-adapters-Apache-2.0.txt', 'pdfjs-cmaps-Apache-2.0.txt', 'pdfjs-foxit-BSD.txt', 'pdfjs-liberation-OFL.txt'],
+        });
+        const after = consolidateThirdPartyNotices(tmpOut, {filterOrtNotices: true});
+        const beforeDef = zlib.deflateRawSync(fs.readFileSync(before.outputPath), {level: 9}).length;
+        const afterDef = zlib.deflateRawSync(fs.readFileSync(after.outputPath), {level: 9}).length;
+        expect(beforeDef - afterDef).toBeGreaterThan(20_000);
+        expect(after.omittedCount).toBe(5);
+        // 默认 filterOrtNotices: false，完整保留原版 WebGPU ORT 的 Dawn/WebGPU 声明
+        expect(fs.readFileSync(before.outputPath, 'utf8')).toContain('google/XNNPACK');
+    });
+
+    it('对真实 pdf.worker.min.mjs 静态查找表执行 100% 无损离线紧凑编码并逐键验证等价', () => {
+        const workerPath = resolve(process.cwd(), 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs');
+        const original = fs.readFileSync(workerPath, 'utf8');
+        const compacted = compactPdfWorkerLookupTables(original);
+
+        const origRaw = Buffer.byteLength(original, 'utf8');
+        const compRaw = Buffer.byteLength(compacted, 'utf8');
+        const origDef = zlib.deflateRawSync(Buffer.from(original, 'utf8'), {level: 9}).length;
+        const compDef = zlib.deflateRawSync(Buffer.from(compacted, 'utf8'), {level: 9}).length;
+        expect(origRaw - compRaw).toBeGreaterThan(45_000);
+        expect(origDef - compDef).toBeGreaterThan(8_500);
+
+        // Verify 100% key-for-key & value-for-value equality on GlyphsUnicode + all 8 Latin StandardFontMetrics tables
+        const evalTable = (expr: string): Record<string, number> => {
+            const getLookupTableFactory = (initializer: (t: Record<string, number>) => void) => () => {
+                const table: Record<string, number> = Object.create(null);
+                initializer(table);
+                return table;
+            };
+            const factory = new Function('getLookupTableFactory', `return (${expr});`)(getLookupTableFactory) as () => Record<string, number>;
+            return factory();
+        };
+
+        const extractExprAt = (src: string, idx: number): string => {
+            let depth = 0;
+            let inStr: string | null = null;
+            for (let i = idx; i < src.length; i += 1) {
+                const ch = src[i]!;
+                if (inStr) {
+                    if (ch === '\\') i += 1;
+                    else if (ch === inStr) inStr = null;
+                    continue;
+                }
+                if (ch === '"' || ch === "'" || ch === '`') inStr = ch;
+                else if (ch === '(') depth += 1;
+                else if (ch === ')') {
+                    depth -= 1;
+                    if (depth === 0) return src.slice(idx, i + 1);
+                }
+            }
+            throw new Error('Unclosed expression');
+        };
+
+        const origGlyphExpr = extractExprAt(original, original.indexOf('getLookupTableFactory(function(e){e.A=65;e.AE=198;'));
+        const compGlyphExpr = extractExprAt(compacted, compacted.indexOf('getLookupTableFactory(function(e){const n='));
+        const origGlyphs = evalTable(origGlyphExpr);
+        const compGlyphs = evalTable(compGlyphExpr);
+        expect(Object.keys(compGlyphs).length).toBe(Object.keys(origGlyphs).length);
+        expect(compGlyphs).toEqual(origGlyphs);
+
+        // Evaluate all 8 Latin metrics from original & compacted
+        const origMetricsRegex = /getLookupTableFactory\(function\(e\)\{e\.space=\d+;e\.exclam=\d+;e\.quotedbl=\d+;/gu;
+        const origMetrics: Record<string, number>[] = [];
+        let m = origMetricsRegex.exec(original);
+        while (m) {
+            origMetrics.push(evalTable(extractExprAt(original, m.index)));
+            m = origMetricsRegex.exec(original);
+        }
+        expect(origMetrics).toHaveLength(8);
+
+        const firstCompIdx = compacted.indexOf('(()=>{const K="space,exclam');
+        const firstCompEnd = compacted.indexOf('})()', firstCompIdx) + 4;
+        const compMetrics: Record<string, number>[] = [evalTable(compacted.slice(firstCompIdx, firstCompEnd))];
+        const restRegex = /globalThis\.__frPdfLatinMetrics\("[^"]+"\)/gu;
+        let rm = restRegex.exec(compacted);
+        while (rm) {
+            compMetrics.push(evalTable(rm[0]));
+            rm = restRegex.exec(compacted);
+        }
+        expect(compMetrics).toHaveLength(8);
+        for (let i = 0; i < 8; i += 1) {
+            expect(compMetrics[i], `Latin StandardFontMetrics[${i}]`).toEqual(origMetrics[i]);
+        }
+
+        // Verify plugin generateBundle hook
+        const plugin = pdfWorkerTablesSlimBuildPlugin();
+        expect(plugin.name).toBe('fluentread-pdf-worker-tables-slim');
+        const bundle: Record<string, {type: string; source: string | Uint8Array}> = {
+            'assets/pdf.worker.min.mjs': {type: 'asset', source: Buffer.from(original, 'utf8')},
+            'assets/other.js': {type: 'asset', source: 'unchanged'},
+        };
+        (plugin.generateBundle as (opts: unknown, b: typeof bundle) => void)({}, bundle);
+        expect(bundle['assets/pdf.worker.min.mjs']!.source).toBe(compacted);
+        expect(bundle['assets/other.js']!.source).toBe('unchanged');
+
+        expect(() => compactPdfWorkerLookupTables('export const x = 1;')).toThrow(/GlyphsUnicode/u);
+    });
 });

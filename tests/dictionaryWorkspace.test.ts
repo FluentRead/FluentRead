@@ -99,8 +99,12 @@ describe('dictionary workspace configuration and cards', () => {
         for (const word of ['好奇', 'ありがとう', 'Café', "wonder's", 'red fox']) expect(normalizeDictionaryWord(word)).toBeTruthy();
         for (const word of ['', 'a'.repeat(129), 'hello\nworld', '<b>x</b>', 'hi\u200b']) expect(normalizeDictionaryWord(word)).toBeNull();
         expect(dictionaryPlainText('<script>evil()</script><b>Fish &amp; chips</b>')).toBe('Fish & chips');
+        expect(dictionaryPlainText('Caf&#233; &#x2014; &ldquo;ok&rdquo; &unknown; &#0; &#xD800;')).toBe('Café — “ok” &unknown; \uFFFD \uFFFD');
+        expect(dictionaryPlainText('&#128; &#146; &#151; &#x99; &#129;')).toBe('€ ’ — ™ \u0081');
+        expect(dictionaryPlainText('&eacute; &uuml; &ntilde; &aelig; &OElig; &szlig; &theta; &eng; &rarr; &hArr; &frac12; &frac34; x&sup2; y&sup3;')).toBe('é ü ñ æ Œ ß θ ŋ → ⇔ ½ ¾ x² y³');
         const entry = mapDictionaryResponse([{meaning: '<b>hello</b>', audio: 'https://audio.test/a.mp3'}], recipe({fields: {...EMPTY_DICTIONARY_FIELDS, definition: '[0].meaning', audio: '[0].audio'}}), 'word');
         expect(entry.definition).toBe('hello'); expect(entry.audio).toBe('https://audio.test/a.mp3');
+        expect(mapDictionaryResponse([{meaning: 'plain'}], recipe({fields: {...EMPTY_DICTIONARY_FIELDS, definition: '[0].meaning', audio: '[0].audio'}}), 'word').audio).toBe('');
         const card = dictionaryCard(entry, 'A sentence.', 'AI answer', {...defaultDictionaryWorkspace(), front: '{{word}} <b>{{unknown}}</b>', back: '{{definition}} / {{context_sentence}} / {{ai_explanation}}'});
         expect(card).toEqual({front: 'word <b></b>', back: 'hello / A sentence. / AI answer'});
         expect(cardTemplate('{{word}}', {...entry, ai_explanation: '', context_sentence: '', source_url: ''})).toBe('word');

@@ -60,7 +60,7 @@ async function fixture(options: {store?: boolean; first?: Buffer; extra?: boolea
         unixPermissions: 0o100640, compression: options.store ? 'STORE' : 'DEFLATE',
     }));
     for (const name of ['a.txt', 'b.txt', ...(options.extra ? ['extra.txt'] : [])]) {
-        zip.file(name, `License and unchanged content: ${name}`.repeat(100), {date, comment: 'metadata', createFolders: false, compression: 'DEFLATE'});
+        zip.file(name, `License and unchanged content: ${name}`.repeat(10), {date, comment: 'metadata', createFolders: false, compression: 'DEFLATE'});
     }
     const bytes = await zip.generateAsync({type: 'nodebuffer', platform: 'UNIX', compression: 'DEFLATE',
         compressionOptions: {level: options.level ?? 1}, comment: options.zipComment ?? 'Preserve the archive comment', streamFiles: options.streaming});
@@ -94,7 +94,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         await fixture(); const packageDirectory = resolve(directory, 'node_modules/@gfx/zopfli');
         await fs.mkdir(packageDirectory, {recursive: true}); await fs.writeFile(resolve(packageDirectory, 'package.json'), JSON.stringify({version: '1.0.15'}));
         await expect(compactExtensionZip(zipPath, directory)).resolves.toMatchObject({savedBytes: expect.any(Number)});
-        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-iterations-1'))).toHaveLength(2);
+        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-tiered-i5-i1'))).toHaveLength(2);
         released();
     });
     it('仅重压固定 WASM，所有文件、元数据和非目标本地记录不变，并复用校验缓存', async () => {
@@ -228,6 +228,10 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         runInNewContext(script, {require: (name: string) => name === 'node:worker_threads'
             ? {parentPort: {postMessage}, workerData: Uint8Array.from([7])} : {deflateAsync}}, {filename: resolve(root, 'scripts/wasm/zip-deflate-worker.cjs')});
         await Promise.resolve(); expect(deflateAsync).toHaveBeenCalledWith(Uint8Array.from([7]), {numiterations: 1}); expect(postMessage).toHaveBeenCalledWith(bytes);
+        const largeBytes = new Uint8Array(64 * 1024);
+        runInNewContext(script, {require: (name: string) => name === 'node:worker_threads'
+            ? {parentPort: {postMessage}, workerData: largeBytes} : {deflateAsync}}, {filename: resolve(root, 'scripts/wasm/zip-deflate-worker.cjs')});
+        await Promise.resolve(); expect(deflateAsync).toHaveBeenCalledWith(largeBytes, {numiterations: 5});
     });
     it('支持 Firefox/Safari 的 asyncify ONNX WASM 并拒绝同时包含两个 ONNX 变体的包', async () => {
         const asyncifyZip = new JSZip();
@@ -247,7 +251,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         await fs.writeFile(zipPath, await asyncifyZip.generateAsync({type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: {level: 1}}));
         await expect(compact()).rejects.toThrow('同时包含多个 ONNX WASM 条目');
     });
-    it('扩展重压覆盖所有 >= 100 KiB 的 DEFLATE 条目，跳过小条目与 STORE 条目，并按摘要去重与限流并发', async () => {
+    it('扩展重压覆盖所有 >= 1 KiB 的 DEFLATE 条目，跳过小条目与 STORE 条目，并按摘要去重与限流并发', async () => {
         const zip = new JSZip();
         names.forEach((name, index) => zip.file(name, source(index), {date, createFolders: false, compression: 'DEFLATE'}));
         const largeScript = Buffer.from(('export const payload = "fluentread-large-script-chunk";\n').repeat(2200));

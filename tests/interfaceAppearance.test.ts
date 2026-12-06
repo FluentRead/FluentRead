@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_INTERFACE_FONT,
@@ -26,6 +28,10 @@ import {
   withInterfaceVisibility,
   withPopupQuickFeatureVisibility,
 } from '@/src/core/config/interfaceAppearance'
+import {
+  normalizeVideoSubtitleAppearance,
+  VIDEO_SUBTITLE_SKINS,
+} from '@/src/core/config/videoSubtitleAppearance'
 import { Config, normalizeConfig } from '@/src/core/config/model'
 import { popupQuickFeatureIconPaths, popupQuickFeatureIconTones } from '@/src/ui/popupQuickFeatureIcons'
 
@@ -284,6 +290,7 @@ describe('Popup 皮肤与栏目配置', () => {
     expect(normalizeInterfaceFont(null)).toBe(DEFAULT_INTERFACE_FONT)
     expect(getInterfaceFontOption('noto-sans-sc').fontFamily).toContain('Noto Sans SC')
     expect(getInterfaceFontOption('unknown').value).toBe(DEFAULT_INTERFACE_FONT)
+    expect(getInterfaceFontOption(null).value).toBe(DEFAULT_INTERFACE_FONT)
     expect(interfaceSkinUsesContentHeight('default')).toBe(true)
     expect(interfaceSkinUsesContentHeight('liquid-glass')).toBe(true)
     expect(interfaceSkinUsesContentHeight('cyber')).toBe(true)
@@ -357,5 +364,42 @@ describe('Popup 皮肤与栏目配置', () => {
       popupQuickFeatureOrder: DEFAULT_POPUP_QUICK_FEATURE_ORDER,
       popupQuickFeatureVisibility: DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY,
     })
+  })
+
+  it('树摇精简 ID 集合与默认值表和界面皮肤、字体及视频字幕皮肤注册表严格一致', () => {
+    const interfaceSource = readFileSync(resolve(process.cwd(), 'src/core/config/interfaceAppearance.ts'), 'utf8')
+    const extractSetIds = (constName: string): string[] => {
+      const match = interfaceSource.match(new RegExp(`const ${constName} = /\\* @__PURE__ \\*/ new Set<string>\\(\\[([\\s\\S]*?)\\]\\)`, 'u'))
+      expect(match, `${constName} definition`).not.toBeNull()
+      return [...match![1]!.matchAll(/'([^']+)'/gu)].map(item => item[1]!)
+    }
+
+    const declaredSkinIds = extractSetIds('INTERFACE_SKIN_IDS')
+    const declaredFontIds = extractSetIds('INTERFACE_FONT_IDS')
+    expect(declaredSkinIds).toEqual(interfaceSkinOptions.map(item => item.value))
+    expect(declaredFontIds).toEqual(interfaceFontOptions.map(item => item.value))
+    for (const skin of interfaceSkinOptions) {
+      expect(normalizeInterfaceSkin(skin.value)).toBe(skin.value)
+    }
+    for (const font of interfaceFontOptions) {
+      expect(normalizeInterfaceFont(font.value)).toBe(font.value)
+    }
+
+    const subtitleSource = readFileSync(resolve(process.cwd(), 'src/core/config/videoSubtitleAppearance.ts'), 'utf8')
+    const defaultsBlock = subtitleSource.match(/const VIDEO_SUBTITLE_SKIN_DEFAULTS[\s\S]*?= \{([\s\S]*?)\n\};/u)
+    expect(defaultsBlock, 'VIDEO_SUBTITLE_SKIN_DEFAULTS definition').not.toBeNull()
+    const declaredSubtitleIds = [...defaultsBlock![1]!.matchAll(/^\s*([a-z-]+):\s*\{/gmu)].map(item => item[1]!)
+    expect(declaredSubtitleIds).toEqual(VIDEO_SUBTITLE_SKINS.map(item => item.id))
+    for (const skin of VIDEO_SUBTITLE_SKINS) {
+      const normalized = normalizeVideoSubtitleAppearance({skin: skin.id})
+      expect(normalized).toMatchObject({
+        skin: skin.id,
+        textColor: skin.textColor,
+        translationColor: skin.translationColor,
+        backgroundOpacity: skin.backgroundOpacity,
+        outlineColor: skin.outlineColor,
+        outlineWidth: skin.outlineWidth,
+      })
+    }
   })
 })

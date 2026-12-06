@@ -1,7 +1,7 @@
 /**
  * @file userscript/characterDataPlugin.ts
  * 文件职责：在 userscript 构建期无损压缩语言识别的静态字符串数据，保留共享 core 的原始导出契约。
- * 主要内容：仅接受两份明确数据表中的导出 const 字符串；Unicode 字表沿用相邻码点差值，功能词列表直接 gzip，以 ASCII85 或独立版 Base91 编码完整压缩字节，生成同步还原的普通模块。
+ * 主要内容：仅接受两份明确数据表中的导出 const 字符串；Unicode 紧凑编码字表与功能词列表直接 gzip，以 ASCII85 或独立版 Base91 编码完整压缩字节，生成同步还原的普通模块。
  * 模块边界：不压缩可执行源码，不修改生成文件；扩展目标不使用本插件。
  */
 import {createHash} from 'node:crypto';
@@ -13,20 +13,19 @@ import {normalizePath, type Plugin} from 'vite';
 
 /** 只处理两份权威纯数据表；数据文件出现逻辑时拒绝构建，避免把代码当成压缩资源。 */
 export function createUserscriptCharacterDataCompressionPlugin(root: string, enabled = true, standalone = false): Plugin {
-    const sourceModes = new Map([
-        [normalizePath(resolve(root, 'src/core/language/chineseVariants.ts')), 'delta'],
-        [normalizePath(resolve(root, 'src/core/language/functionWordData.ts')), 'strings'],
+    const sourcePaths = new Set([
+        normalizePath(resolve(root, 'src/core/language/chineseVariants.ts')),
+        normalizePath(resolve(root, 'src/core/language/functionWordData.ts')),
     ]);
     return {
         name: 'compress-userscript-character-data',
         enforce: 'pre',
         transform(code, id) {
             const sourcePath = normalizePath(id.split('?')[0]);
-            const mode = sourceModes.get(sourcePath);
-            if (!enabled || !mode) return null;
+            if (!enabled || !sourcePaths.has(sourcePath)) return null;
             const source = ts.createSourceFile(sourcePath, code, ts.ScriptTarget.Latest, true);
             const names: string[] = [];
-            const tables: Array<number[] | string> = [];
+            const tables: string[] = [];
             const unsupported = () => new Error('Userscript language data must contain only exported const strings');
             for (const statement of source.statements) {
                 if (!ts.isVariableStatement(statement)
@@ -37,17 +36,7 @@ export function createUserscriptCharacterDataCompressionPlugin(root: string, ena
                         || !(ts.isStringLiteral(declaration.initializer) || ts.isNoSubstitutionTemplateLiteral(declaration.initializer))
                         || names.includes(declaration.name.text)) throw unsupported();
                     names.push(declaration.name.text);
-                    if (mode === 'strings') {
-                        tables.push(declaration.initializer.text);
-                        continue;
-                    }
-                    let previous = 0;
-                    tables.push(Array.from(declaration.initializer.text, (character) => {
-                        const point = character.codePointAt(0)!;
-                        const delta = point - previous;
-                        previous = point;
-                        return delta;
-                    }));
+                    tables.push(declaration.initializer.text);
                 }
             }
             if (!names.length) throw unsupported();
@@ -63,18 +52,7 @@ export function createUserscriptCharacterDataCompressionPlugin(root: string, ena
                         "import {inflateWithPako} from '@/userscript/pakoRuntime';",
                         "import {decodeUserscriptData} from '@/userscript/dataEncoding';",
                         'const bytes = decodeUserscriptData(' + JSON.stringify(compressed) + ');',
-                        ...(mode === 'strings' ? ['const characterTables = JSON.parse(inflateWithPako(bytes));'] : [
-                            'const characterTables = JSON.parse(inflateWithPako(bytes)).map((deltas) => {',
-                            '    let point = 0;',
-                            '    return deltas.map((delta) => {',
-                            '        point += delta;',
-                            // fromCharCode 避免给旧内核新增 String.fromCodePoint 依赖；完整保留补充平面字符。
-                            '        return point > 0xFFFF',
-                            '            ? String.fromCharCode(0xD800 + ((point - 0x10000) >> 10), 0xDC00 + ((point - 0x10000) & 0x3FF))',
-                            '            : String.fromCharCode(point);',
-                            "    }).join('');",
-                            '});',
-                        ]),
+                        'const characterTables = JSON.parse(inflateWithPako(bytes));',
                         ...names.map((name, index) => 'export const ' + name + ' = characterTables[' + index + '];'),
                     ].join('\n'),
                     map: null,

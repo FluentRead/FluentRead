@@ -64,11 +64,12 @@ export function verifyEdgeManifest(manifest, expectedVersion) {
   return manifest;
 }
 
-export function verifyEdgeBackground(source) {
+export function verifyEdgeBackground(source, {module = false} = {}) {
   assert(source.includes(marker), 'Edge 后台缺少 edge/MV3 runtime capability 构建标记');
   assert(!/__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:(?!edge:mv3__)/u.test(source), 'Edge 后台混入其他浏览器的构建标记');
-  assert(!source.includes('import.meta') && !/\bprocess\.env\.(?:VUE_APP_VERSION|NODE_ENV|WXT_[A-Z_]+)/u.test(source),
-    'Edge classic 后台残留未替换的构建环境变量');
+  const hasForbiddenImportMeta = module ? /\bimport\.meta\.env\b/u.test(source) : source.includes('import.meta');
+  assert(!hasForbiddenImportMeta && !/\bprocess\.env\.(?:VUE_APP_VERSION|NODE_ENV|WXT_[A-Z_]+)/u.test(source),
+    module ? 'Edge ESM 后台残留未替换的构建环境变量' : 'Edge classic 后台残留未替换的构建环境变量');
 }
 
 export async function verifyEdgeArchive(zipBytes, directory, expectedManifest) {
@@ -97,6 +98,32 @@ export async function verifyEdgeArchive(zipBytes, directory, expectedManifest) {
   return {files: files.length};
 }
 
+async function readEdgeBackgroundBundle(directory, manifest) {
+  const entry = manifest.background?.service_worker;
+  assert(typeof entry === 'string' && entry.length > 0, 'Edge MV3 缺少后台 service_worker');
+  if (manifest.background?.type === 'module') {
+    const visited = new Set();
+    const sources = [];
+    const visit = async (relativeFile) => {
+      const normalized = relativeFile.replace(/^\/+/u, '');
+      if (visited.has(normalized)) return;
+      visited.add(normalized);
+      const code = await readFile(path.join(directory, normalized), 'utf8');
+      sources.push(code);
+      for (const match of code.matchAll(/\b(?:import|export)\s*(?:[^;"']*?\bfrom\s*)?["']([^"']+\.js)["']/gu)) {
+        const target = match[1];
+        const resolved = target.startsWith('/')
+          ? target.slice(1)
+          : path.posix.normalize(path.posix.join(path.posix.dirname(normalized), target));
+        await visit(resolved);
+      }
+    };
+    await visit(entry);
+    return sources.join('\n');
+  }
+  return readFile(path.join(directory, entry), 'utf8');
+}
+
 export async function verifyEdgeBuild({directory = path.join(root, '.output/edge-mv3'), archivePath} = {}) {
   const {version} = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const archive = archivePath ?? path.join(root, `.output/fluent-read-${version}-edge.zip`);
@@ -104,7 +131,7 @@ export async function verifyEdgeBuild({directory = path.join(root, '.output/edge
   assert(files.includes('manifest.json') && files.includes('offscreen.html'), 'Edge 产物缺少清单或 offscreen 页面');
   const manifest = verifyEdgeManifest(JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')), version);
   assert(files.includes(manifest.background.service_worker), 'Edge 产物缺少清单声明的后台脚本');
-  verifyEdgeBackground(await readFile(path.join(directory, manifest.background.service_worker), 'utf8'));
+  verifyEdgeBackground(await readEdgeBackgroundBundle(directory, manifest), {module: manifest.background?.type === 'module'});
   const locales = await verifyLocalizedExtensionMetadata(directory, manifest);
   const scripts = Object.fromEntries(await Promise.all(files.filter(file => file.startsWith('content-scripts/') && file.endsWith('.js'))
     .map(async file => [file, await readFile(path.join(directory, file), 'utf8')])));

@@ -58,6 +58,7 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
     delete state.mutating; delete state.actionNotice; delete state.actionError;
   }
   function ensureUi(): void {
+    if (import.meta.env.BROWSER === 'userscript') return;
     if (ui && !ui.shadowHost.isConnected) {ui.remove(); ui = undefined; uiFailures += 1;}
     if (ui || uiPending || !current() || uiFailures >= 2) return;
     const panelPromise = loadedReencounterPanel

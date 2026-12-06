@@ -1685,7 +1685,17 @@ describe('extension manifest capability contract', () => {
         const output = config.build!.rolldownOptions!.output!;
         expect(Array.isArray(output)).toBe(false);
         const groups = (output as {codeSplitting: {groups: {name: string; test: RegExp}[]}}).codeSplitting.groups;
-        expect(groups.map(group => group.name)).toEqual(['vue-runtime', 'domain-parser', 'zh-cn-catalog']);
+        expect(groups.map(group => group.name)).toEqual([
+            'vite-preload',
+            'vendor-storage',
+            'vue-runtime',
+            'domain-parser',
+            'zh-cn-catalog',
+            'pdf-export',
+            'pdf-reader',
+            'vendor-ai',
+            'vendor-utils',
+        ]);
         const choose = (id: string) => groups.find(group => group.test.test(id))?.name;
         expect(choose('/app/node_modules/vue/dist/vue.runtime.esm-bundler.js')).toBe('vue-runtime');
         expect(choose('/app/node_modules/.pnpm/@vue+shared@3.5.45/node_modules/@vue/shared/dist/shared.esm-bundler.js')).toBe('vue-runtime');
@@ -1837,5 +1847,53 @@ describe('extension manifest capability contract', () => {
         expect(wrappedDefuddle.transform.filter.id.test('/node_modules/defuddle/dist/index.js')).toBe(true);
         expect(wrappedDefuddle.transform.filter.id.test('/src/app/content/runtime.ts')).toBe(false);
         expect(config.plugins![2]).toBe(untouched);
+    });
+
+    it('verifyDedicatedWorkersIsolation 递归审计全部模块 Worker 的静态 ESM 图，拦截传递引入 webextension-polyfill 或缺失 chunk', async () => {
+        const {verifyDedicatedWorkersIsolation} = await import(/* @vite-ignore */ pathToFileURL(resolve(PROJECT_ROOT, 'scripts/testing/verify-extension-manifests.mjs')).href);
+        const dir = mkdtempSync(resolve(tmpdir(), 'fluentread-worker-isolation-'));
+        try {
+            mkdirSync(resolve(dir, 'chunks'), {recursive: true});
+            writeFileSync(resolve(dir, 'chunks/pure.js'), 'export const ok = 1;\n');
+            writeFileSync(resolve(dir, 'okWorker.js'), 'import {ok} from "./chunks/pure.js"; console.log(ok);\n');
+            await expect(verifyDedicatedWorkersIsolation(dir, 'Chrome', ['okWorker.js'])).resolves.toBe(1);
+
+            writeFileSync(resolve(dir, 'chunks/bad-polyfill.js'), 'throw new Error("This script should only be loaded in a browser extension.");\n');
+            writeFileSync(resolve(dir, 'chunks/mid.js'), 'import "./bad-polyfill.js"; export const mid = 2;\n');
+            writeFileSync(resolve(dir, 'badWorker.js'), 'import {mid} from "./chunks/mid.js"; console.log(mid);\n');
+            await expect(verifyDedicatedWorkersIsolation(dir, 'Chrome', ['badWorker.js'])).rejects.toThrow(/webextension-polyfill/u);
+
+            writeFileSync(resolve(dir, 'missingWorker.js'), 'import "./chunks/nonexistent.js";\n');
+            await expect(verifyDedicatedWorkersIsolation(dir, 'Chrome', ['missingWorker.js'])).rejects.toThrow(/缺少依赖模块/u);
+        } finally {
+            rmSync(dir, {recursive: true, force: true});
+        }
+    });
+
+    it('verifyServiceWorkerNoDynamicImport 递归审计 MV3 Service Worker 静态 ESM 图，拦截运行时动态 import() 且不误报字符串字面量', async () => {
+        const {verifyServiceWorkerNoDynamicImport} = await import(/* @vite-ignore */ pathToFileURL(resolve(PROJECT_ROOT, 'scripts/testing/verify-extension-manifests.mjs')).href);
+        const dir = mkdtempSync(resolve(tmpdir(), 'fluentread-sw-no-dyn-import-'));
+        try {
+            mkdirSync(resolve(dir, 'chunks'), {recursive: true});
+            const manifest = {manifest_version: 3, background: {service_worker: 'background.js', type: 'module'}};
+            writeFileSync(resolve(dir, 'chunks/static-helper.js'), 'export const msg = "error: import() is disallowed";\n');
+            writeFileSync(resolve(dir, 'background.js'), 'import {msg} from "./chunks/static-helper.js"; console.log(msg);\n');
+            await expect(verifyServiceWorkerNoDynamicImport(dir, manifest, 'Chrome')).resolves.toBe(2);
+
+            // 直接在 background.js 中调用动态 import() 必须被拒绝
+            writeFileSync(resolve(dir, 'background.js'), 'export async function load() { return import("./chunks/static-helper.js"); }\n');
+            await expect(verifyServiceWorkerNoDynamicImport(dir, manifest, 'Chrome')).rejects.toThrow(/禁止的运行时动态 import\(\)/u);
+
+            // 正则字面量中含双引号（/"/g）后紧跟真实动态 import() 也必须精确拦截
+            writeFileSync(resolve(dir, 'background.js'), 'const r = /"/g; export async function load() { return import("./chunks/static-helper.js"); }\n');
+            await expect(verifyServiceWorkerNoDynamicImport(dir, manifest, 'Chrome')).rejects.toThrow(/禁止的运行时动态 import\(\)/u);
+
+            // 传递依赖 chunk 中包含动态 import() 同样必须被拒绝
+            writeFileSync(resolve(dir, 'chunks/bad-lazy.js'), 'export const load = () => import("./static-helper.js");\n');
+            writeFileSync(resolve(dir, 'background.js'), 'import {load} from "./chunks/bad-lazy.js"; load();\n');
+            await expect(verifyServiceWorkerNoDynamicImport(dir, manifest, 'Chrome')).rejects.toThrow(/禁止的运行时动态 import\(\)/u);
+        } finally {
+            rmSync(dir, {recursive: true, force: true});
+        }
     });
 });

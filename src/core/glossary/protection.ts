@@ -90,15 +90,45 @@ export function protectGlossaryText(
     onMatch?: (match: GlossaryProtectedMatch) => void,
     literalRanges: readonly {start: number; end: number}[] = [],
 ) {
+    if (!entries.length && !literalRanges.length) {
+        return {
+            text: original,
+            tokens: [] as string[],
+            restore(translated: unknown): string {
+                if (typeof translated !== 'string') throw new GlossaryPlaceholderError();
+                return translated;
+            },
+        };
+    }
     const text = original;
     let prefix = `__FRTERM_${sha256Hex(namespace + '\0' + text).slice(0, 12)}_`;
     while (text.includes(prefix)) prefix += 'x';
     const values = new Map<string, string>();
     const tokenPieces = new Map<string, number>();
-    // 用户译法优先，但只能覆盖完整图形字素；半个肤色/ZWJ 序列保持原样，避免留下孤立修饰符。
-    const emojiRanges = entries.length ? findEmojiLiteralRanges(original) : [];
-    const emojiInteriors = emojiRanges.length ? new Uint8Array(original.length + 1) : undefined;
-    for (const range of emojiRanges) emojiInteriors!.fill(1, range.start + 1, range.end);
+    // 延迟扫描 emoji 字素：只有当用户词条实际命中时才计算字素内部禁止截断位。
+    let emojiInteriors: Uint8Array | null | undefined;
+    const getEmojiInteriors = (): Uint8Array | null => {
+        if (emojiInteriors !== undefined) return emojiInteriors;
+        const emojiRanges = findEmojiLiteralRanges(original);
+        if (!emojiRanges.length) {
+            emojiInteriors = null;
+            return null;
+        }
+        const mask = new Uint8Array(original.length + 1);
+        for (const range of emojiRanges) mask.fill(1, range.start + 1, range.end);
+        emojiInteriors = mask;
+        return mask;
+    };
+    const sortedExcluded = excludedRanges.length > 1
+        ? [...excludedRanges].sort((a, b) => a.start - b.start)
+        : excludedRanges;
+    let excludedCursor = 0;
+    const overlapsExcluded = (absStart: number, absEnd: number): boolean => {
+        while (excludedCursor < sortedExcluded.length && sortedExcluded[excludedCursor]!.end <= absStart) {
+            excludedCursor += 1;
+        }
+        return excludedCursor < sortedExcluded.length && sortedExcluded[excludedCursor]!.start < absEnd;
+    };
     // 槽标记两侧的下划线不属于正文；拆开后短语仍可命中槽的首尾。
     const pieces = text.split(/(___FLUENTREAD_[a-z0-9_-]+?_\d+_(?:BEGIN|END)___)/giu);
     let offset = 0;
@@ -108,11 +138,13 @@ export function protectGlossaryText(
         offset += piece.length;
         if (index % 2) {protectedOffset += piece.length; return piece;}
         const normalized = normalizeMatchText(piece);
-        const occupied = findGlossaryMatches(normalized.text, entries).flatMap(range => {
+        const rawMatches = entries.length ? findGlossaryMatches(normalized.text, entries) : [];
+        const interiors = rawMatches.length ? getEmojiInteriors() : null;
+        const occupied = rawMatches.flatMap(range => {
             const start = normalized.offsets ? normalized.offsets[range.start] : range.start;
             const end = normalized.offsets ? normalized.offsets[range.end] : range.end;
             if (start === undefined || end === undefined) return [];
-            if (emojiInteriors?.[pieceOffset + start] || emojiInteriors?.[pieceOffset + end]) return [];
+            if (interiors?.[pieceOffset + start] || interiors?.[pieceOffset + end]) return [];
             return [{...range, start, end}];
         });
         let blockedIndex = 0, literalEnd = -1;
@@ -130,7 +162,7 @@ export function protectGlossaryText(
         let output = '';
         for (const range of matches) {
             const {start, end} = range;
-            if (excludedRanges.some(range => pieceOffset + start < range.end && range.start < pieceOffset + end)) continue;
+            if (sortedExcluded.length && overlapsExcluded(pieceOffset + start, pieceOffset + end)) continue;
             const token = `${prefix}${values.size}__`;
             const value = range.entry.target || piece.slice(start, end);
             values.set(token, value);

@@ -6,6 +6,10 @@
  */
 import {startBackgroundApp} from '@/src/app/background/runtime';
 export default defineBackground({
+    type: {
+        chrome: 'module',
+        edge: 'module',
+    },
     persistent: {
         safari: false,
     },

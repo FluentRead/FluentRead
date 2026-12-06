@@ -6,7 +6,8 @@
  * 模块边界：本文件属于 core 领域层，只定义规则、类型与纯转换；不直接读写浏览器存储、不发起网络请求、不挂载 Vue/WXT 入口，持久化、协议调用和界面编排分别由 services、providers 与 features 承担。
  */
 
-import { customModelString, getCloudCredentialLabels, options, services, servicesType } from './catalog';
+import { customModelString, getCloudCredentialLabels, services, servicesType } from './catalog';
+import { serviceOptions } from './catalog/options';
 import {
     getCustomOpenAIProviderLabel,
     isCustomOpenAIProviderId,
@@ -33,7 +34,7 @@ function getServiceLabel(service: string, config: CredentialConfig): string {
     if (isCustomOpenAIProviderId(service)) {
         return getCustomOpenAIProviderLabel(config.customOpenAIProviders, service);
     }
-    return options.services.find((item) => item.value === service)?.label
+    return serviceOptions.find((item) => item.value === service)?.label
         || service;
 }
 

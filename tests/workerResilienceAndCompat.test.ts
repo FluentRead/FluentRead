@@ -2,7 +2,7 @@
  * @file tests/workerResilienceAndCompat.test.ts
  * 文件职责：集中验证 Worker 预加载构建插件、圈选与扫描 PDF 的推理后端转发、OCR 侧车裁剪、mangaOcr 纯树摇与 AMO 文档链接完整性。
  * 主要内容：
- * - 验证 `scripts/wasm/worker-preload-build.ts` 的 `resolveId`/`load` 钩子及真实 Vite/Rolldown 动态导入产物不含 `window`/`document` 引用，并实现四维 100% 覆盖；
+ * - 验证 `scripts/wasm/worker-preload-build.ts` 的 `resolveId`/`load` 钩子、Worker 零 `window` 透传模式与扩展页面 DOM 异步 CSS 去重注入模式，并实现四维 100% 覆盖；
  * - 验证 `createImageRoutes` 对 `FLUENT_READ_AREA_TRANSLATE_OFFSCREEN` 的 `inferenceBackend` 校验与转发，以及 `translateAreaInOffscreen`、`createPdfPageRecognizer` 正确同步 `mangaInferenceClient.setBackend`；
  * - 验证 `mangaOcr.ts` 标注 `@__PURE__` 后，仅导入 `createBrowserMangaOcr` 不会将 `createWorkerMangaOcr` 或 SVG 编码逻辑打包进 Worker；
  * - 验证 `scripts/amo/README.md` 不再引用已删除的 Tesseract.js 与失效 NOTICE 路径，且目标许可证文件真实存在。
@@ -44,10 +44,10 @@ describe('worker-preload-build plugin', () => {
         expect(load('vite/preload-helper.js')).toBe(WORKER_SAFE_PRELOAD_HELPER_CODE);
         expect(load('./other.js')).toBeNull();
         expect(WORKER_SAFE_PRELOAD_HELPER_CODE).not.toContain('window');
-        expect(WORKER_SAFE_PRELOAD_HELPER_CODE).not.toContain('document');
+        expect(WORKER_SAFE_PRELOAD_HELPER_CODE).toContain('typeof document === "undefined"');
     });
 
-    it('真实 Vite/Rolldown 构建模块 Worker 动态导入时彻底消除 window.dispatchEvent 与 document 引用', async () => {
+    it('真实 Vite/Rolldown 构建模块 Worker 与扩展页面双安全预加载：无 DOM 直接透传，有 DOM 去重注入异步 CSS', async () => {
         const virtualEntry = '\0test-worker-preload-entry.js';
         const virtualLazyOk = '\0test-worker-preload-lazy-ok.js';
         const virtualLazyFail = '\0test-worker-preload-lazy-fail.js';
@@ -99,17 +99,60 @@ describe('worker-preload-build plugin', () => {
 
         const workerSafeBundle = await runBuild([harness, workerPreloadBuildPlugin()]);
         expect(workerSafeBundle).not.toContain('window.');
-        expect(workerSafeBundle).not.toContain('document.');
         expect(workerSafeBundle).not.toContain('vite:preloadError');
+        expect(workerSafeBundle).toContain('typeof document === "undefined"');
 
-        // 验证注入的 __vitePreload 在无 window/document 的环境中透传成功和失败。
+        // 1. Worker 模式（无 document）：直接透传成功和失败，即使传入 CSS deps 也不访问 DOM。
         const helperModule = await import(
             /* @vite-ignore */
             `data:text/javascript;base64,${Buffer.from(WORKER_SAFE_PRELOAD_HELPER_CODE, 'utf8').toString('base64')}`
-        ) as {__vitePreload: <T>(baseModule: () => Promise<T>) => Promise<T>};
-        await expect(helperModule.__vitePreload(async () => ({value: 42}))).resolves.toEqual({value: 42});
-        await expect(helperModule.__vitePreload(async () => { throw new Error('worker import failed'); }))
+        ) as {__vitePreload: <T>(baseModule: () => Promise<T>, deps?: string[]) => Promise<T>};
+        vi.stubGlobal('document', undefined);
+        await expect(helperModule.__vitePreload(async () => ({value: 42}), ['assets/PopupApp.css'])).resolves.toEqual({value: 42});
+        await expect(helperModule.__vitePreload(async () => { throw new Error('worker import failed'); }, ['assets/PopupApp.css']))
             .rejects.toThrow('worker import failed');
+
+        // 2. 扩展页面 DOM 模式：对 .css 依赖归一化路径、去重（含 head 已有链接与重复调用），并容忍样式加载失败。
+        const existingLink = {getAttribute: (name: string) => (name === 'href' ? '/assets/ui-primitives.css' : null)};
+        const appended: Array<{rel: string; crossOrigin: string; href: string; listeners: Map<string, () => void>}> = [];
+        const fakeHead = {
+            querySelectorAll: () => [existingLink, ...appended.map((item) => ({getAttribute: (n: string) => (n === 'href' ? item.href : null)}))],
+            appendChild(link: {rel: string; crossOrigin: string; href: string; listeners: Map<string, () => void>}) {
+                appended.push(link);
+                const event = link.href.includes('broken') ? 'error' : 'load';
+                queueMicrotask(() => link.listeners.get(event)?.());
+                return link;
+            },
+        };
+        vi.stubGlobal('document', {
+            head: fakeHead,
+            createElement() {
+                const listeners = new Map<string, () => void>();
+                return {
+                    rel: '',
+                    crossOrigin: '',
+                    href: '',
+                    listeners,
+                    addEventListener(type: string, cb: () => void) {
+                        listeners.set(type, cb);
+                    },
+                };
+            },
+        });
+        await expect(helperModule.__vitePreload(
+            async () => ({page: 'popup'}),
+            ['assets/ui-primitives.css', 'assets/PopupApp.css', '/assets/PopupApp.css', 'chunks/PopupApp.js', 'assets/broken.css'],
+        )).resolves.toEqual({page: 'popup'});
+        expect(appended.map((link) => ({rel: link.rel, href: link.href}))).toEqual([
+            {rel: 'stylesheet', href: '/assets/PopupApp.css'},
+            {rel: 'stylesheet', href: '/assets/broken.css'},
+        ]);
+        // 再次调用同一 CSS 依赖不重复注入 <link>
+        await expect(helperModule.__vitePreload(async () => ({again: true}), ['assets/PopupApp.css'])).resolves.toEqual({again: true});
+        expect(appended).toHaveLength(2);
+        // 瞬时加载失败的样式从 seen 移除，允许后续重试（且不给同源链接附加多余 crossOrigin）
+        expect(WORKER_SAFE_PRELOAD_HELPER_CODE).not.toContain('crossOrigin');
+        expect(WORKER_SAFE_PRELOAD_HELPER_CODE).toContain('seen.delete(href)');
     }, 20_000);
 });
 
@@ -165,7 +208,6 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
         const setBackend = vi.fn();
         const recognizeImage = vi.fn(async () => [{text: 'Hello', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}]);
         const cropImage = vi.fn(async () => 'data:image/png,cropped');
-        const cropImageWithDimensions = vi.fn(async () => ({image: 'data:image/png,cropped', width: 20, height: 20}));
 
         vi.doMock('@/src/features/image-translation/services/mangaInferenceClient', () => ({
             mangaInferenceClient: {setBackend},
@@ -177,7 +219,7 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
             checkImageCancellation: vi.fn(async () => undefined),
             cropAreaInOffscreen: vi.fn(),
             cropImage,
-            cropImageWithDimensions,
+            cropImageWithDimensions: vi.fn(async () => ({image: 'data:image/png,cropped', width: 20, height: 20})),
             loadImage: vi.fn(),
             reportProgress: vi.fn(),
             throwIfImageOperationAborted: vi.fn(),

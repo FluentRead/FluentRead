@@ -8,7 +8,36 @@ import {MAX_PRIVACY_MATCHES, MAX_PRIVACY_TEXT_LENGTH, normalizePrivacyTerms, Pri
     type PrivacyCategory, type PrivacyProtectionPolicy} from './policy';
 
 export interface PrivacySpan {start: number; end: number; category: PrivacyCategory | 'custom'}
-interface Rule {category: PrivacyCategory; pattern: RegExp; validate?: (value: string) => boolean}
+interface Rule {
+    category: PrivacyCategory;
+    pattern: RegExp;
+    need: number;
+    minDigits: number;
+    minDots: number;
+    anyOf?: readonly string[];
+    validate?: (value: string) => boolean;
+}
+
+const NEED_AT = 1;
+const NEED_PLUS = 2;
+const NEED_DASH = 4;
+const NEED_DOT = 8;
+const NEED_DELIM = 16;
+const NEED_DASH_OR_UNDER = 32;
+const NEED_BE = 64;
+
+// 所有带标签规则（phone/identity/payment/secret/mnemonic）英文标签末尾字母的 ASCII 集合。
+const LABEL_END_ASCII = new Uint8Array(128);
+for (const ch of 'cdelnoprtyCDELNOPRTY') LABEL_END_ASCII[ch.charCodeAt(0)] = 1;
+
+const CATEGORY_BIT: Record<PrivacyCategory, number> = {
+    email: 1,
+    phone: 2,
+    identity: 4,
+    payment: 8,
+    secret: 16,
+    network: 32,
+};
 
 function luhn(value: string): boolean {
     const digits = value.replace(/\D/gu, '');
@@ -44,36 +73,65 @@ function iban(value: string): boolean {
 
 // 固定、预编译且带长度界限的表达式；每次扫描重置 lastIndex，同步运行不会跨请求共享游标。
 const rules: readonly Rule[] = [
-    {category: 'email', pattern: /(?<![\p{L}\p{N}._%+\-])(?<value>[\p{L}\p{N}._%+\-]{1,64}@[\p{L}\p{N}\-]{1,63}(?:\.[\p{L}\p{N}\-]{1,63}){1,8})(?![\p{L}\p{N}_\-])/gu},
-    {category: 'phone', pattern: /(?<!\d)(?<value>(?:\+?86[ -]?)?1[3-9]\d{9})(?!\d)/gu},
-    {category: 'phone', pattern: /(?<![\w+])(?<value>\+\d(?:[ ()-]?\d){7,14})(?!\d)/gu},
-    {category: 'phone', pattern: /(?<!\d)(?<value>\(?[2-9]\d{2}\)?[- .][2-9]\d{2}[- .]\d{4})(?!\d)/gu},
-    {category: 'phone', pattern: /(?:电话|手机|phone|tel)\s*[:：=]\s*(?<value>\+?\d[\d ()-]{5,24}\d)/giu},
-    {category: 'identity', pattern: /(?<!\d)(?<value>[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9Xx])(?!\d)/gu, validate: chineseIdentity},
-    {category: 'identity', pattern: /(?<!\d)(?<value>(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})(?!\d)/gu},
-    {category: 'identity', pattern: /(?:身份证(?:号)?|护照(?:号)?|passport|national[ _-]?id)\s*[:：=]\s*(?<value>[A-Z0-9]{5,20})/giu},
-    {category: 'payment', pattern: /(?<!\d)(?<value>\d(?:[ -]?\d){12,18})(?![ -]?\d)/gu, validate: luhn},
-    {category: 'payment', pattern: /\b(?<value>[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30})\b/gu, validate: iban},
-    {category: 'payment', pattern: /(?:银行卡(?:号)?|银行账号|bank[ _-]?account|card[ _-]?(?:number|no))\s*[:：=]\s*(?<value>\d[\d -]{6,28}\d)/giu},
-    {category: 'secret', pattern: /(?:password|passwd|pwd|api[ _-]?key|(?:access[ _-]?|refresh[ _-]?auth[ _-]?)token|secret|密码|口令|密钥|令牌|验证码|verification[ _-]?code|otp)["']?\s*[:：=]\s*(?:"(?<quoted>[^"\r\n]{1,1024})"|'(?<single>[^'\r\n]{1,1024})'|(?<value>[^\s"',;，；<>]{1,1024}))/giu},
-    {category: 'secret', pattern: /\b(?<value>(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_\-]{16,256})\b/gu},
-    {category: 'secret', pattern: /\b(?<value>(?:AKIA|ASIA)[A-Z0-9]{16})\b/gu},
-    {category: 'secret', pattern: /\bBearer\s+(?<value>[A-Za-z0-9._~+\/-]{8,2048}=*)/giu},
-    {category: 'secret', pattern: /\b(?<value>eyJ[A-Za-z0-9_\-]{4,2048}\.[A-Za-z0-9_\-]{4,4096}\.[A-Za-z0-9_\-]{4,1024})\b/gu},
-    {category: 'secret', pattern: /(?:助记词|seed[ _-]?phrase|mnemonic)\s*[:：=]\s*(?<value>[a-z]{2,16}(?: [a-z]{2,16}){11,23})\b/giu},
-    {category: 'network', pattern: /(?<![\d.])(?<value>\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)/gu, validate: value => value.split('.').every(part => Number(part) <= 255)},
+    {category: 'email', need: NEED_AT | NEED_DOT, minDigits: 0, minDots: 1, pattern: /(?<![\p{L}\p{N}._%+\-])(?<value>[\p{L}\p{N}._%+\-]{1,64}@[\p{L}\p{N}\-]{1,63}(?:\.[\p{L}\p{N}\-]{1,63}){1,8})(?![\p{L}\p{N}_\-])/gu},
+    {category: 'phone', need: 0, minDigits: 11, minDots: 0, pattern: /(?<!\d)(?<value>(?:\+?86[ -]?)?1[3-9]\d{9})(?!\d)/gu},
+    {category: 'phone', need: NEED_PLUS, minDigits: 8, minDots: 0, pattern: /(?<![\w+])(?<value>\+\d(?:[ ()-]?\d){7,14})(?!\d)/gu},
+    {category: 'phone', need: 0, minDigits: 10, minDots: 0, pattern: /(?<!\d)(?<value>\(?[2-9]\d{2}\)?[- .][2-9]\d{2}[- .]\d{4})(?!\d)/gu},
+    {category: 'phone', need: NEED_DELIM, minDigits: 2, minDots: 0, pattern: /(?:电话|手机|phone|tel)\s*[:：=]\s*(?<value>\+?\d[\d ()-]{5,24}\d)/giu},
+    {category: 'identity', need: 0, minDigits: 17, minDots: 0, pattern: /(?<!\d)(?<value>[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9Xx])(?!\d)/gu, validate: chineseIdentity},
+    {category: 'identity', need: NEED_DASH, minDigits: 9, minDots: 0, pattern: /(?<!\d)(?<value>(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})(?!\d)/gu},
+    {category: 'identity', need: NEED_DELIM, minDigits: 0, minDots: 0, pattern: /(?:身份证(?:号)?|护照(?:号)?|passport|national[ _-]?id)\s*[:：=]\s*(?<value>[A-Z0-9]{5,20})/giu},
+    {category: 'payment', need: 0, minDigits: 13, minDots: 0, pattern: /(?<!\d)(?<value>\d(?:[ -]?\d){12,18})(?![ -]?\d)/gu, validate: luhn},
+    {category: 'payment', need: 0, minDigits: 2, minDots: 0, pattern: /\b(?<value>[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30})\b/gu, validate: iban},
+    {category: 'payment', need: NEED_DELIM, minDigits: 2, minDots: 0, pattern: /(?:银行卡(?:号)?|银行账号|bank[ _-]?account|card[ _-]?(?:number|no))\s*[:：=]\s*(?<value>\d[\d -]{6,28}\d)/giu},
+    {category: 'secret', need: NEED_DELIM, minDigits: 0, minDots: 0, pattern: /(?:password|passwd|pwd|api[ _-]?key|(?:access[ _-]?|refresh[ _-]?auth[ _-]?)token|secret|密码|口令|密钥|令牌|验证码|verification[ _-]?code|otp)["']?\s*[:：=]\s*(?:"(?<quoted>[^"\r\n]{1,1024})"|'(?<single>[^'\r\n]{1,1024})'|(?<value>[^\s"',;，；<>]{1,1024}))/giu},
+    {category: 'secret', need: NEED_DASH_OR_UNDER, minDigits: 0, minDots: 0, pattern: /\b(?<value>(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_\-]{16,256})\b/gu},
+    {category: 'secret', need: 0, minDigits: 0, minDots: 0, anyOf: ['AKIA', 'ASIA'], pattern: /\b(?<value>(?:AKIA|ASIA)[A-Z0-9]{16})\b/gu},
+    {category: 'secret', need: NEED_BE, minDigits: 0, minDots: 0, pattern: /\bBearer\s+(?<value>[A-Za-z0-9._~+\/-]{8,2048}=*)/giu},
+    {category: 'secret', need: NEED_DOT, minDigits: 0, minDots: 2, anyOf: ['eyJ'], pattern: /\b(?<value>eyJ[A-Za-z0-9_\-]{4,2048}\.[A-Za-z0-9_\-]{4,4096}\.[A-Za-z0-9_\-]{4,1024})\b/gu},
+    {category: 'secret', need: NEED_DELIM, minDigits: 0, minDots: 0, pattern: /(?:助记词|seed[ _-]?phrase|mnemonic)\s*[:：=]\s*(?<value>[a-z]{2,16}(?: [a-z]{2,16}){11,23})\b/giu},
+    {category: 'network', need: NEED_DOT, minDigits: 4, minDots: 3, pattern: /(?<![\d.])(?<value>\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)/gu, validate: value => value.split('.').every(part => Number(part) <= 255)},
 ];
 
-interface TrieNode {next: Map<string, number>; fail: number; longest: number}
-function compileTerms(terms: readonly string[]) {
+const pemBeginPattern = /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/gu;
+const selectedRulesByMask = new Map<number, readonly Rule[]>();
+
+function getSelectedRules(categories: readonly PrivacyCategory[]): {selectedRules: readonly Rule[]; hasSecret: boolean} {
+    let mask = 0;
+    for (let index = 0; index < categories.length; index++) {
+        mask |= CATEGORY_BIT[categories[index]];
+    }
+    let selectedRules = selectedRulesByMask.get(mask);
+    if (!selectedRules) {
+        selectedRules = rules.filter(rule => (mask & CATEGORY_BIT[rule.category]) !== 0);
+        selectedRulesByMask.set(mask, selectedRules);
+    }
+    return {selectedRules, hasSecret: (mask & CATEGORY_BIT.secret) !== 0};
+}
+
+interface TrieNode {next: Map<number, number>; fail: number; longest: number}
+interface CompiledTrie {nodes: TrieNode[]; rootAscii: Int32Array}
+interface CachedTrieEntry {frozen: boolean; snapshot: readonly string[]; trie: CompiledTrie | undefined}
+
+const compiledTrieByInput = new WeakMap<readonly string[], CachedTrieEntry>();
+
+function sameStringList(left: readonly string[], right: readonly string[]): boolean {
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) {
+        if (left[index] !== right[index]) return false;
+    }
+    return true;
+}
+
+function compileTerms(terms: readonly string[]): CompiledTrie {
     const nodes: TrieNode[] = [{next: new Map(), fail: 0, longest: 0}];
     for (const term of terms) {
         let state = 0;
         // 与 JS 字符串偏移一致，按 UTF-16 单元建立自动机，保留 emoji 的完整词条长度。
         for (let index = 0; index < term.length; index++) {
-            const char = term[index];
-            let next = nodes[state].next.get(char);
-            if (next === undefined) {next = nodes.length; nodes[state].next.set(char, next); nodes.push({next: new Map(), fail: 0, longest: 0});}
+            const code = term.charCodeAt(index);
+            let next = nodes[state].next.get(code);
+            if (next === undefined) {next = nodes.length; nodes[state].next.set(code, next); nodes.push({next: new Map(), fail: 0, longest: 0});}
             state = next;
         }
         nodes[state].longest = term.length;
@@ -81,27 +139,75 @@ function compileTerms(terms: readonly string[]) {
     const queue = [...nodes[0].next.values()];
     for (let head = 0; head < queue.length; head++) {
         const state = queue[head];
-        for (const [char, child] of nodes[state].next) {
+        for (const [code, child] of nodes[state].next) {
             let failure = nodes[state].fail;
-            while (failure && !nodes[failure].next.has(char)) failure = nodes[failure].fail;
-            nodes[child].fail = nodes[failure].next.get(char) ?? 0;
+            while (failure && !nodes[failure].next.has(code)) failure = nodes[failure].fail;
+            nodes[child].fail = nodes[failure].next.get(code) ?? 0;
             nodes[child].longest = Math.max(nodes[child].longest, nodes[nodes[child].fail].longest);
             queue.push(child);
         }
     }
-    return nodes;
+    const rootAscii = new Int32Array(128);
+    for (const [code, child] of nodes[0].next) {
+        if (code < 128) rootAscii[code] = child;
+    }
+    return {nodes, rootAscii};
+}
+
+function getCompiledTrie(customTerms: readonly string[]): CompiledTrie | undefined {
+    if (customTerms.length === 0) return undefined;
+    const cached = compiledTrieByInput.get(customTerms);
+    if (cached && (cached.frozen || sameStringList(customTerms, cached.snapshot))) return cached.trie;
+    const terms = normalizePrivacyTerms(customTerms);
+    const trie = terms.length ? compileTerms(terms) : undefined;
+    const frozen = Object.isFrozen(customTerms);
+    compiledTrieByInput.set(customTerms, {frozen, snapshot: frozen ? customTerms : [...customTerms], trie});
+    return trie;
+}
+
+function analyzeScanned(scanned: string): {features: number; digits: number; dots: number} {
+    let features = 0;
+    let digits = 0;
+    let dots = 0;
+    const len = scanned.length;
+    for (let index = 0; index < len; index++) {
+        const code = scanned.charCodeAt(index);
+        if (code >= 48 && code <= 57) digits += 1;
+        else if (code === 46) {dots += 1; features |= NEED_DOT;}
+        else if (code === 64) features |= NEED_AT;
+        else if (code === 43) features |= NEED_PLUS;
+        else if (code === 45) features |= NEED_DASH | NEED_DASH_OR_UNDER;
+        else if (code === 95) features |= NEED_DASH_OR_UNDER;
+        else if ((code | 32) === 98 && (scanned.charCodeAt(index + 1) | 32) === 101) features |= NEED_BE;
+        else if (code === 58 || code === 61) {
+            for (let p = index - 1; p >= 0; p--) {
+                const prev = scanned.charCodeAt(p);
+                if (prev <= 32 || prev === 34 || prev === 39) continue;
+                if (prev > 127 || LABEL_END_ASCII[prev]) features |= NEED_DELIM;
+                break;
+            }
+        }
+    }
+    return {features, digits, dots};
 }
 
 export function createPrivacyDetector(policy: PrivacyProtectionPolicy, customTerms: readonly string[] = []) {
-    const selectedRules = rules.filter(rule => policy.categories.includes(rule.category));
-    const terms = normalizePrivacyTerms(customTerms);
-    const trie = terms.length ? compileTerms(terms) : undefined;
+    const {selectedRules, hasSecret} = getSelectedRules(policy.categories);
+    const trie = getCompiledTrie(customTerms);
     return (text: string): PrivacySpan[] => {
         if (text.length > MAX_PRIVACY_TEXT_LENGTH) throw new PrivacyProtectionError('PRIVACY_CAPACITY_EXCEEDED');
         let scanned = text;
         let offsets: number[] | undefined;
         // 全角形式与常见零宽分隔符不能绕过结构化规则。自定义词仍在原文精确匹配。
-        if (/[\uFF01-\uFF5E\u3000\u200B-\u200D\uFEFF]/u.test(text)) {
+        let needsNormalization = false;
+        for (let index = 0; index < text.length; index++) {
+            const code = text.charCodeAt(index);
+            if (code >= 0x200B && (code <= 0x200D || code === 0x3000 || (code >= 0xFF01 && code <= 0xFF5E) || code === 0xFEFF)) {
+                needsNormalization = true;
+                break;
+            }
+        }
+        if (needsNormalization) {
             offsets = [];
             const characters: string[] = [];
             for (let index = 0; index < text.length; index++) {
@@ -112,6 +218,7 @@ export function createPrivacyDetector(policy: PrivacyProtectionPolicy, customTer
             }
             scanned = characters.join('');
         }
+        const {features, digits, dots} = analyzeScanned(scanned);
         const spans: PrivacySpan[] = [];
         const add = (start: number, end: number, category: PrivacySpan['category']) => {
             if (spans.length >= MAX_PRIVACY_MATCHES) throw new PrivacyProtectionError('PRIVACY_CAPACITY_EXCEEDED');
@@ -120,34 +227,48 @@ export function createPrivacyDetector(policy: PrivacyProtectionPolicy, customTer
         const addScanned = (start: number, end: number, category: PrivacySpan['category']) =>
             add(offsets ? offsets[start] : start, offsets ? offsets[end - 1] + 1 : end, category);
         for (const rule of selectedRules) {
+            if ((rule.need & features) !== rule.need) continue;
+            if (digits < rule.minDigits || dots < rule.minDots) continue;
+            if (rule.anyOf && !rule.anyOf.some(token => scanned.includes(token))) continue;
             rule.pattern.lastIndex = 0;
-            for (const match of scanned.matchAll(rule.pattern)) {
+            for (let match = rule.pattern.exec(scanned); match; match = rule.pattern.exec(scanned)) {
                 const value = match.groups!.value ?? match.groups!.quoted ?? match.groups!.single;
                 if (rule.validate && !rule.validate(value)) continue;
                 const start = match.index + match[0].lastIndexOf(value);
                 addScanned(start, start + value.length, rule.category);
             }
         }
-        if (policy.categories.includes('secret')) {
-            const begin = /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/gu;
-            for (let match = begin.exec(scanned); match; match = begin.exec(scanned)) {
+        if (hasSecret && scanned.includes('-----BEGIN ')) {
+            pemBeginPattern.lastIndex = 0;
+            for (let match = pemBeginPattern.exec(scanned); match; match = pemBeginPattern.exec(scanned)) {
                 const ending = match[0].replace('BEGIN', 'END');
-                const end = scanned.indexOf(ending, begin.lastIndex);
+                const end = scanned.indexOf(ending, pemBeginPattern.lastIndex);
                 const stop = end < 0 ? scanned.length : end + ending.length;
                 addScanned(match.index, stop, 'secret');
-                begin.lastIndex = stop;
+                pemBeginPattern.lastIndex = stop;
             }
         }
         if (trie) {
+            const {nodes, rootAscii} = trie;
+            const rootNext = nodes[0].next;
             let state = 0;
             for (let index = 0; index < text.length; index++) {
-                const char = text[index];
-                while (state && !trie[state].next.has(char)) state = trie[state].fail;
-                state = trie[state].next.get(char) ?? 0;
-                const length = trie[state].longest;
+                const code = text.charCodeAt(index);
+                if (state === 0) {
+                    state = code < 128 ? rootAscii[code] : (rootNext.get(code) ?? 0);
+                } else {
+                    let next = nodes[state].next.get(code);
+                    while (next === undefined && state !== 0) {
+                        state = nodes[state].fail;
+                        next = nodes[state].next.get(code);
+                    }
+                    state = next ?? 0;
+                }
+                const length = nodes[state].longest;
                 if (length) add(index + 1 - length, index + 1, 'custom');
             }
         }
+        if (spans.length <= 1) return spans;
         spans.sort((a, b) => a.start - b.start || b.end - a.end);
         const merged: PrivacySpan[] = [];
         for (const span of spans) {

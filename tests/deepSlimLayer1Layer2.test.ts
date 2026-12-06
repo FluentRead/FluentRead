@@ -52,7 +52,13 @@ import {createUiLanguageBaseHandler} from '@/src/app/background/handlers/uiLangu
 import {hasUiLanguageBundle, translate, translateLegacyText, type UiLanguageBundle} from '@/src/core/i18n';
 import * as fullDomain from '@/src/core/site-rules/domain';
 import * as subframeDomain from '@/src/core/site-rules/subframeDomain';
-import {scopedChineseCatalogBuildPlugin, selectReachableChineseMessages} from '@/scripts/i18n/scopedChineseCatalogPlugin';
+import {
+    compactChineseCatalogBuildPlugin,
+    encodeCompactChineseCatalog,
+    scopedChineseCatalogBuildPlugin,
+    selectReachableChineseMessages,
+} from '@/scripts/i18n/scopedChineseCatalogPlugin';
+import {zhCNMessages} from '@/src/core/i18n/messages/zh-CN';
 import {
     extendScopedChineseCatalogBuildConfig,
     extendSubframeSiteCatalogBuildConfig,
@@ -381,15 +387,54 @@ describe('subframe site rules and scoped Chinese catalog plugins', () => {
                 'test.js': {
                     type: 'chunk',
                     fileName: 'test.js',
-                    code: `const catalog = JSON.parse(${quote}__FLUENTREAD_SCOPED_ZH_CN_CATALOG__${quote}); const k = "popup.compact.translate";`,
+                    code: `const catalog = JSON.parse(${quote}__FLUENTREAD_SCOPED_ZH_CN_CATALOG__${quote}); const indices = JSON.parse(${quote}__FLUENTREAD_SCOPED_ZH_CN_INDICES__${quote}); const k = "popup.compact.translate";`,
                 },
             };
             generateBundle({}, bundle);
             expect(bundle['test.js'].code).not.toContain('__FLUENTREAD_SCOPED_ZH_CN_CATALOG__');
-            const parsed = new Function(`${bundle['test.js'].code}; return catalog;`)() as Record<string, string>;
-            expect(parsed['popup.compact.translate']).toBe('翻译');
-            expect(parsed['settings.headers.title']).toBeUndefined();
+            expect(bundle['test.js'].code).not.toContain('__FLUENTREAD_SCOPED_ZH_CN_INDICES__');
+            const parsed = new Function(`${bundle['test.js'].code}; return {catalog, indices};`)() as {catalog: Record<string, string>; indices: number[]};
+            expect(parsed.catalog['popup.compact.translate']).toBe('翻译');
+            expect(parsed.catalog['settings.headers.title']).toBeUndefined();
+            const fullZhKeys = Object.keys(zhCNMessages);
+            expect(parsed.indices).toEqual(Object.keys(parsed.catalog).map(key => fullZhKeys.indexOf(key)));
         }
+
+        // Verify compactChineseCatalogBuildPlugin reconstructs full zhCNMessages with 100% identical values and exact key order.
+        const compactPlugin = compactChineseCatalogBuildPlugin();
+        const resolveCompact = compactPlugin.resolveId as (source: string, importer?: string) => string | null;
+        const loadCompact = compactPlugin.load as (id: string) => string | null;
+        const resolvedId = resolveCompact('./messages/zh-CN', '/repo/src/core/i18n/index.ts');
+        expect(resolvedId).toBe('\0fluentread-compact-zh-cn');
+        expect(resolveCompact('./other', '/repo/src/core/i18n/index.ts')).toBeNull();
+        expect(loadCompact('other')).toBeNull();
+        const compactModuleCode = loadCompact(resolvedId!)!;
+        const reconstructedZh = new Function(compactModuleCode.replace('export const zhCNMessages = _m;', 'return _m;'))() as Record<string, string>;
+        expect(Object.keys(reconstructedZh)).toEqual(Object.keys(zhCNMessages));
+        expect(reconstructedZh).toEqual(zhCNMessages);
+        expect(compactModuleCode).toContain('if (_kl[0])');
+
+        const longPrefix = 'a'.repeat(95);
+        const edgeCatalog = {
+            [`${longPrefix}.one`]: 'line1\nline2\r\\end',
+            [`${longPrefix}.two`]: 'plain',
+        };
+        const {keysBlob, valuesBlob} = encodeCompactChineseCatalog(edgeCatalog);
+        const edgeDecoded = new Function(
+            `const _kl = ${JSON.stringify(keysBlob)}.split("\\n");\n`
+            + `const _vl = ${JSON.stringify(valuesBlob)}.split("\\n");\n`
+            + 'const _u = (s) => (s.includes("\\\\") ? s.replace(/\\\\([\\\\nr])/gu, (_, c) => (c === "n" ? "\\n" : c === "r" ? "\\r" : "\\\\")) : s);\n'
+            + 'const _m = {}; let _p = ""; if (_kl[0]) { for (let i = 0; i < _kl.length; i += 1) { const l = _kl[i]; _p = _p.slice(0, l.charCodeAt(0) - 32) + l.slice(1); _m[_p] = _u(_vl[i]); } } return _m;',
+        )();
+        expect(edgeDecoded).toEqual(edgeCatalog);
+        const emptyEncoded = encodeCompactChineseCatalog({});
+        const emptyDecoded = new Function(
+            `const _kl = ${JSON.stringify(emptyEncoded.keysBlob)}.split("\\n");\n`
+            + `const _vl = ${JSON.stringify(emptyEncoded.valuesBlob)}.split("\\n");\n`
+            + 'const _u = (s) => (s.includes("\\\\") ? s.replace(/\\\\([\\\\nr])/gu, (_, c) => (c === "n" ? "\\n" : c === "r" ? "\\r" : "\\\\")) : s);\n'
+            + 'const _m = {}; let _p = ""; if (_kl[0]) { for (let i = 0; i < _kl.length; i += 1) { const l = _kl[i]; _p = _p.slice(0, l.charCodeAt(0) - 32) + l.slice(1); _m[_p] = _u(_vl[i]); } } return _m;',
+        )();
+        expect(emptyDecoded).toEqual({});
     });
 });
 

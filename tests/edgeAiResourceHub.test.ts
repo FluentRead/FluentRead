@@ -11,6 +11,7 @@ import {
     createEdgeAiHubBackgroundHandlers,
     createEdgeAiHubOffscreenAdapters,
 } from '@/src/app/background/handlers/edgeAiHub';
+import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
 import {createEdgeAiRoutes} from '@/src/app/offscreen/routes/edgeAiRoutes';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {
@@ -322,7 +323,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                             error: 'network',
                         }],
                     };
-                case 'MANGA_MODEL_STATUS':
+                case 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN':
                     return {
                         success: true,
                         ready: false,
@@ -454,7 +455,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                     if (msg.type === 'INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN') {
                         return {success: true, status: {downloaded: true}};
                     }
-                    if (msg.type === 'MANGA_MODEL_STATUS') {
+                    if (msg.type === 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN') {
                         mangaStatusToggle += 1;
                         return mangaStatusToggle === 1
                             ? {success: true, ready: true, inpaintingReady: false, download: {file: 'lama-manga-dynamic.onnx'}}
@@ -847,5 +848,111 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(deletedUrls).toEqual([MANGA_TEXT_SEGMENTATION_ASSET.url]);
         await removeManagedMangaModelAsset('all');
         expect(deleteCache).toHaveBeenCalledWith(MANGA_OCR_CACHE);
+    });
+
+    it('routes every Edge AI Resource Hub offscreen RPC through real createOffscreenMessageListener without unhandled message types', async () => {
+        const runtimeId = 'edge-ai-hub-test-ext';
+        const listener = createOffscreenMessageListener({
+            runtimeId,
+            translate: vi.fn(async () => ''),
+            ttsPlayer: {play: vi.fn(async () => undefined), stop: vi.fn(() => false), seek: vi.fn(() => false)},
+            fetchImage: vi.fn(async () => ''),
+            translateImage: vi.fn(async () => ({})),
+            translateArea: vi.fn(async () => ({})),
+            downloadOcrLanguages: vi.fn(async () => undefined),
+            mangaModelStatus: vi.fn(async () => ({
+                ready: false,
+                bytes: 0,
+                inpaintingReady: true,
+                segmentationReady: false,
+                source: 'auto',
+            })),
+            localTranslation: {
+                translate: vi.fn(async () => ''),
+                prepare: vi.fn(async () => ({version: 2 as const, tasks: []})),
+                pause: vi.fn(async () => ({version: 2 as const, tasks: []})),
+                status: vi.fn(async () => ({models: [{model: 'fluentread/opus-zh-en', downloaded: false}], version: 2 as const, tasks: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+            localTts: {
+                synthesize: vi.fn(async () => ({audio: new ArrayBuffer(0), contentType: 'audio/wav' as const, voice: 'zf_001'})),
+                prepare: vi.fn(async () => ({warm: false, models: []})),
+                status: vi.fn(async () => ({models: [{model: 'kokoro-v1.1-zh', downloaded: false, downloadSizeMb: 343}]})),
+                removeModel: vi.fn(async () => undefined),
+            },
+            videoAi: {
+                transcribe: vi.fn(async () => ({text: '', segments: [], language: 'en'})),
+                prepare: vi.fn(async () => ({model: 'tiny' as const, backend: 'wasm' as const, warm: false})),
+                cancel: vi.fn(async () => undefined),
+                removeModel: vi.fn(async () => undefined),
+            },
+            informationHighlight: {
+                status: vi.fn(async () => ({phase: 'idle', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
+                prepare: vi.fn(async () => ({phase: 'downloading', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
+                pause: vi.fn(async () => ({phase: 'paused', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
+                remove: vi.fn(async () => ({phase: 'idle', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
+                score: vi.fn(async () => ({})),
+            },
+            edgeAi: {
+                probeHardware: vi.fn(async () => SAMPLE_HW),
+                estimateStorage: vi.fn(async () => ({quota: 10_000_000_000, usage: 500_000})),
+                cancelLocalTtsPrepare: vi.fn(() => true),
+                cancelVideoAiPrepare: vi.fn(() => true),
+                removeMangaModelAsset: vi.fn(async () => undefined),
+                syncMirrorState: vi.fn(),
+            },
+        });
+
+        const dispatchedTypes: string[] = [];
+        const offscreenSend = async <TResponse,>(message: Record<string, unknown>): Promise<TResponse> => {
+            dispatchedTypes.push(String(message.type));
+            return new Promise<TResponse>((resolve, reject) => {
+                const handled = listener(
+                    {...message, target: 'offscreen'},
+                    {id: runtimeId},
+                    (response) => resolve(response as TResponse),
+                );
+                if (!handled) {
+                    reject(new Error(`Unhandled offscreen message type: ${String(message.type)}`));
+                }
+            });
+        };
+
+        const storageData: Record<string, unknown> = {};
+        const hub = createEdgeAiResourceHub(createEdgeAiHubOffscreenAdapters({
+            offscreen: {send: offscreenSend as never},
+            storage: {
+                get: async (keys) => Array.isArray(keys)
+                    ? Object.fromEntries(keys.map(key => [key, storageData[key]]))
+                    : {[keys]: storageData[keys]},
+                set: async (value) => { Object.assign(storageData, value); },
+            },
+            probeMirrors: async () => [],
+            readVideoCacheState: async () => ({models: [], localModels: [], sharedModels: []}),
+            now: () => 5000,
+        }));
+
+        const snapshot = await hub.getSnapshot({forceHardwareRefresh: false});
+        expect(snapshot.hardware).toEqual(SAMPLE_HW);
+        expect(snapshot.storage.quotaBytes).toBe(10_000_000_000);
+        expect(snapshot.items.some(item => item.id === 'local-ocr:ocr')).toBe(true);
+        expect(snapshot.items.some(item => item.id === 'local-ocr:inpainting' && item.downloaded)).toBe(true);
+        expect(dispatchedTypes).toContain('FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN');
+        expect(dispatchedTypes).not.toContain('MANGA_MODEL_STATUS');
+
+        await hub.probeMirrors({preference: 'auto'});
+        await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'prepare'});
+        await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'pause'});
+        await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'remove'});
+        await hub.runAction({engine: 'local-ocr', modelId: 'ocr', action: 'remove'});
+        await hub.runAction({engine: 'local-tts', modelId: 'kokoro-v1.1-zh', action: 'prepare'});
+        await hub.runAction({engine: 'local-tts', modelId: 'kokoro-v1.1-zh', action: 'cancel'});
+        await hub.runAction({engine: 'local-tts', modelId: 'kokoro-v1.1-zh', action: 'remove'});
+        await hub.runAction({engine: 'local-asr', modelId: 'tiny', action: 'prepare'});
+        await hub.runAction({engine: 'local-asr', modelId: 'tiny', action: 'cancel'});
+        await hub.runAction({engine: 'local-asr', modelId: 'tiny', action: 'remove'});
+        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'prepare'});
+        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'pause'});
+        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'remove'});
     });
 });

@@ -533,7 +533,7 @@ describe('document bilingual archive export/restore & 8-language i18n', () => {
     });
 
     it('ships complete, placeholder-consistent 8-language i18n bundles for bilingualArchive', () => {
-        const baseKeys = Object.keys(bilingualArchiveChineseMessages).sort();
+        const baseKeys = Object.keys(bilingualArchiveChineseMessages).sort() as (keyof typeof bilingualArchiveChineseMessages)[];
         expect(baseKeys.length).toBeGreaterThanOrEqual(10);
         for (const {value: locale} of UI_LANGUAGE_OPTIONS) {
             const bundle = bilingualArchiveMessages[locale];
@@ -541,8 +541,8 @@ describe('document bilingual archive export/restore & 8-language i18n', () => {
             for (const key of baseKeys) {
                 expect(bundle[key]?.trim(), `${locale}:${key}`).not.toBe('');
                 expect(bundle[key], `${locale}:${key}`).not.toMatch(/^\[[a-z]{2}-[A-Z]{2}\]/u);
-                const expectedParams = [...bilingualArchiveChineseMessages[key as keyof typeof bilingualArchiveChineseMessages].matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
-                const actualParams = [...bundle[key]!.matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
+                const expectedParams = [...bilingualArchiveChineseMessages[key].matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
+                const actualParams = [...bundle[key].matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
                 expect(actualParams, `${locale}:${key}`).toEqual(expectedParams);
             }
         }

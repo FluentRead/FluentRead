@@ -740,7 +740,7 @@ describe('ReadAlongBar.vue real SFC UI & 8-language i18n', () => {
     });
 
     it('ships complete, placeholder-consistent 8-language i18n bundles for readAlong', () => {
-        const baseKeys = Object.keys(readAlongChineseMessages).sort();
+        const baseKeys = Object.keys(readAlongChineseMessages).sort() as (keyof typeof readAlongChineseMessages)[];
         expect(baseKeys.length).toBeGreaterThanOrEqual(20);
         for (const {value: locale} of UI_LANGUAGE_OPTIONS) {
             const bundle = readAlongMessages[locale];
@@ -748,8 +748,8 @@ describe('ReadAlongBar.vue real SFC UI & 8-language i18n', () => {
             for (const key of baseKeys) {
                 expect(bundle[key]?.trim(), `${locale}:${key}`).not.toBe('');
                 expect(bundle[key], `${locale}:${key}`).not.toMatch(/^\[[a-z]{2}-[A-Z]{2}\]/u);
-                const expectedParams = [...readAlongChineseMessages[key as keyof typeof readAlongChineseMessages].matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
-                const actualParams = [...bundle[key]!.matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
+                const expectedParams = [...readAlongChineseMessages[key].matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
+                const actualParams = [...bundle[key].matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
                 expect(actualParams, `${locale}:${key}`).toEqual(expectedParams);
             }
         }

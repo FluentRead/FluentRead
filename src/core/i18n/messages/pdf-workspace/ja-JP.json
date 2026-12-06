@@ -1,13 +1,4 @@
 {
-  "pdf.scanProfile.native": "テキスト PDF（{pages} ページ）",
-  "pdf.scanProfile.scanned": "スキャン PDF（{scanned}/{total} ページ要 OCR · {engine} · {language}）",
-  "pdf.scanProfile.hybrid": "ハイブリッド PDF（テキスト {native} + スキャン {scanned} · {engine} · {language}）",
-  "pdf.scanProfile.garbled": "文字コード異常を検出（{count} ページ OCR 推奨 · {engine}）",
-  "pdf.scanProfile.blank": "空白または画像のみの PDF（{pages} ページ）",
-  "pdf.scanProfile.ocrCurrentPage": "現在のページを OCR",
-  "pdf.scanProfile.engineAuto": "ローカル OCR",
-  "pdf.scanProfile.engineCpu": "ローカル OCR (CPU)",
-  "pdf.scanProfile.ocrPartialNotice": "{count} ページは文字を認識できませんでした。認識済みページの翻訳を続行します。",
   "pdf.scope.label": "翻訳範囲",
   "pdf.scope.all": "すべてのページ",
   "pdf.scope.current": "現在のページのみ（{page} ページ）",

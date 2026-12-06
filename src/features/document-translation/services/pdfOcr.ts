@@ -32,15 +32,36 @@ export type RecognizePdfOptions = Pick<
 /** 需要整页文字识别的页：扫描页或损坏 ToUnicode 乱码页；文字 PDF 里的扫描页和旋转扫描页同样在内，空白页不在内。 */
 export function pdfPagesNeedingOcr(document: ParsedDocument | null | undefined): number[] {
     if (document?.binary?.kind !== 'pdf') return [];
-    return document.binary.pages.flatMap((page, index) =>
-        page.scanned || page.classification === 'garbled-text' ? [index] : []);
+    const indexes: number[] = [];
+    const pages = document.binary.pages;
+    for (let index = 0; index < pages.length; index += 1) {
+        const page = pages[index];
+        if (page.scanned || page.classification === 'garbled-text') indexes.push(index);
+    }
+    return indexes;
+}
+
+/** O(1) 短路判断 PDF 是否仍存在待整页 OCR 的扫描/乱码页，避免状态与队列渲染重复分配页码数组。 */
+export function hasPdfPagesNeedingOcr(document: ParsedDocument | null | undefined): boolean {
+    if (document?.binary?.kind !== 'pdf') return false;
+    const pages = document.binary.pages;
+    for (let index = 0; index < pages.length; index += 1) {
+        const page = pages[index];
+        if (page.scanned || page.classification === 'garbled-text') return true;
+    }
+    return false;
 }
 
 /** 含有待补识内嵌大图区域的混合页下标列表，供按需区域 OCR 消费。 */
 export function pdfPagesWithOcrRegions(document: ParsedDocument | null | undefined): number[] {
     if (document?.binary?.kind !== 'pdf') return [];
-    return document.binary.pages.flatMap((page, index) =>
-        !page.scanned && page.classification === 'hybrid' && page.ocrRegions?.length ? [index] : []);
+    const indexes: number[] = [];
+    const pages = document.binary.pages;
+    for (let index = 0; index < pages.length; index += 1) {
+        const page = pages[index];
+        if (!page.scanned && page.classification === 'hybrid' && page.ocrRegions?.length) indexes.push(index);
+    }
+    return indexes;
 }
 
 /** OCR 只重建扫描页；已有文字页的块顺序与几何保持不变，重复原文也按所在页和块区分。 */

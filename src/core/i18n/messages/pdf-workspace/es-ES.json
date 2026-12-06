@@ -1,13 +1,4 @@
 {
-  "pdf.scanProfile.native": "PDF con texto nativo ({pages} páginas)",
-  "pdf.scanProfile.scanned": "PDF escaneado ({scanned}/{total} págs. con OCR · {engine} · {language})",
-  "pdf.scanProfile.hybrid": "PDF híbrido ({native} de texto + {scanned} escaneadas · {engine} · {language})",
-  "pdf.scanProfile.garbled": "Codificación de texto dañada ({count} págs. requieren OCR · {engine})",
-  "pdf.scanProfile.blank": "PDF vacío o solo imágenes ({pages} páginas)",
-  "pdf.scanProfile.ocrCurrentPage": "OCR página actual",
-  "pdf.scanProfile.engineAuto": "OCR local",
-  "pdf.scanProfile.engineCpu": "OCR local (CPU)",
-  "pdf.scanProfile.ocrPartialNotice": "{count} página(s) sin texto OCR; la traducción continúa para el resto.",
   "pdf.scope.label": "Alcance de traducción",
   "pdf.scope.all": "Todas las páginas",
   "pdf.scope.current": "Solo página actual (pág. {page})",

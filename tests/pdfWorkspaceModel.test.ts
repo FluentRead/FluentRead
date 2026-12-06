@@ -18,6 +18,7 @@ import {
     deriveDownloadSplitMenuState,
     deriveTranslateSplitMenuState,
     DOCUMENT_READER_REGISTRY,
+    isPdfPageOcrEligible,
     parsePdfPageRange,
     PDF_EXPORT_PRESETS,
     resolveDocumentReaderDescriptor,
@@ -318,6 +319,38 @@ describe('工具栏拆分按钮菜单状态推导 (Split Action Menu State)', ()
             translationComplete: false, runState: 'paused', isPdf: true, pdfPageCount: 1,
             needsOcr: false, scanProfileKind: 'native', currentPageOcrRecognized: true,
         })).toMatchObject({showResume: true, showRerecognizePage: true});
+
+        // 传入 currentPageOcrEligible 时以当前页为准，纯原生页不误展示 OCR 重识入口
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: true, hasTranslation: false,
+            translationComplete: false, runState: 'ready', isPdf: true, pdfPageCount: 5,
+            needsOcr: true, scanProfileKind: 'hybrid', currentPageOcrEligible: false,
+        }).showRerecognizePage).toBe(false);
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: true, hasTranslation: false,
+            translationComplete: false, runState: 'ready', isPdf: true, pdfPageCount: 5,
+            needsOcr: false, scanProfileKind: 'native', currentPageOcrEligible: true,
+        }).showRerecognizePage).toBe(true);
+    });
+
+    it('精确判断单页 PDF 是否适合触发 OCR（isPdfPageOcrEligible）', () => {
+        const doc = makePdfDoc([
+            {scanned: false},
+            {scanned: true},
+            {scanned: false, classification: 'garbled-text'},
+            {scanned: false, classification: 'hybrid', ocrRegions: [{id: 'r1', x: 0, y: 0, width: 50, height: 50, reason: 'embedded-image'}]},
+            {scanned: false, classification: 'hybrid', ocrRegions: []},
+            {scanned: false, ocrRecognized: true},
+        ]);
+        const pages = (doc.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages;
+        expect(isPdfPageOcrEligible(null)).toBe(false);
+        expect(isPdfPageOcrEligible(undefined)).toBe(false);
+        expect(isPdfPageOcrEligible(pages[0])).toBe(false);
+        expect(isPdfPageOcrEligible(pages[1])).toBe(true);
+        expect(isPdfPageOcrEligible(pages[2])).toBe(true);
+        expect(isPdfPageOcrEligible(pages[3])).toBe(true);
+        expect(isPdfPageOcrEligible(pages[4])).toBe(false);
+        expect(isPdfPageOcrEligible(pages[5])).toBe(true);
     });
 
     it('推导下载拆分按钮主按钮直达导出与菜单开启资格', () => {

@@ -62,6 +62,7 @@ export {
     classifyPdfImportError,
     deriveDownloadSplitMenuState,
     deriveTranslateSplitMenuState,
+    isPdfPageOcrEligible,
     parsePdfPageRange,
     PDF_EXPORT_PRESETS,
     resolveDocumentReaderDescriptor,

@@ -13,7 +13,7 @@ import {
     type PdfOcrEngine,
     type PdfPageRecognizedEvent,
 } from '@/src/features/document-translation/services/pdfOcrPipeline';
-import {pdfPagesNeedingOcr, pdfPagesWithOcrRegions} from '@/src/features/document-translation/services/pdfOcr';
+import {hasPdfPagesNeedingOcr, pdfPagesNeedingOcr, pdfPagesWithOcrRegions} from '@/src/features/document-translation/services/pdfOcr';
 
 const scannedPage = (pageNumber: number, extra: Partial<PdfDocumentPage> = {}): PdfDocumentPage => ({
     pageNumber,
@@ -128,6 +128,9 @@ describe('pdfOcrPipeline', () => {
         });
         const doc = makePdf([hybridPage, garbledPage], ['Native introduction paragraph.']);
 
+        expect(hasPdfPagesNeedingOcr(doc)).toBe(true);
+        expect(hasPdfPagesNeedingOcr(makePdf([hybridPage], ['Native introduction paragraph.']))).toBe(false);
+        expect(hasPdfPagesNeedingOcr(null)).toBe(false);
         expect(pdfPagesNeedingOcr(doc)).toEqual([1]);
         expect(pdfPagesWithOcrRegions(doc)).toEqual([0]);
         expect(pdfPagesWithOcrRegions(null)).toEqual([]);

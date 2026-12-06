@@ -3,7 +3,7 @@
  协作入口：向已绑定标签页的弹窗公开 PDF 协作开关，回到阅读视图后复验文件身份，拒绝旧文件与卸载后的请求。
  PDF 批注：原文重排与标准 PDF 注释由阅读器呈现；本组合根把批注变更归入当前文件修订，沿用历史保存、冲突检测和隐私窗口边界，不另建存储。
  服务启用：关闭的服务不进入候选，保留独立选择并提示重新启用，翻译动作沿现有可用性检查阻止发送。
- 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、工具栏统一的「下载 | ▾」与「翻译/继续翻译 | ▾」拆分按钮（左侧直达主动作：一键双语下载或开始/继续/暂停翻译；右侧下拉菜单提供仅译文/原文导出、PDF 排版与画质快捷切换、重新翻译全文、重试失败段落、PDF 翻译范围与当前页重识 OCR 及更多选项弹窗）、扫描/混合/乱码 PDF 画像横幅与一键识别当前页、多页 PDF 页码范围翻译、可插拔阅读器描述符、下载画质预设与页码/批注导出选项、结构化 PDF 解析错误提示、BFCache 友好的 pagehide 保活、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
+ 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、工具栏统一的「下载 | ▾」与「翻译/继续翻译 | ▾」拆分按钮（左侧直达主动作：一键双语下载或开始/继续/暂停翻译；右侧下拉菜单提供仅译文/原文导出、PDF 排版与画质快捷切换、重新翻译全文、重试失败段落、PDF 翻译范围与当前页重识 OCR 及更多选项弹窗）、多页 PDF 页码范围翻译、可插拔阅读器描述符、下载画质预设与页码/批注导出选项、结构化 PDF 解析错误提示、BFCache 友好的 pagehide 保活、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
  主要内容：相同译文保留原文且不重复展示；文档打开后以紧凑工具栏承载返回首页、文件名、状态、阅读方式、页码缩放、翻译服务与目标语言、翻译与下载，窄窗口用翻译设置弹窗，移动端侧栏采用抽屉覆盖层保留正文高度；富文本（HTML/Markdown/纯文本/ePub）提供共享阅读外观栏（双栏/上下对照、五套阅读配色、字体切换）与基于 data-segment-id 的原位增量补丁、滚动目录高亮追踪，ePub 惰性加载嵌套目录、章节内嵌图片与净化样式表并提供上下章导航与内部链接跳转；CSV/TSV 提供二维电子表格网格（固定表头/行号、列翻译开关、数值对齐与按行分页）与单元格列表双视图；DOCX 渲染行内粗斜下划线/删除线/代码/超链接、H1-H6 标题层级、列表缩进、不拆表分页与暗色页面；JSON 提供命名空间侧栏目录、占位符高亮分组表格与可折叠语法树；字幕修复 LRC 单时间戳显示、支持 LRC 歌曲元信息、时长与说话人/样式徽章、安全富文本行内样式、叠排/表格双视图与长字幕时间轴目录；阅读与校订器支持双向段落跳转；批量提交译文与懒刷新本地历史减少重排与 IndexedDB 开销；导入、OCR、导出与 PDF 资源均具独立取消所有权与卸载清理。
  OCR 续译：逐页保存识别检查点，暂停或失败后只补剩余扫描页；空结果保留重试入口且不计为全文完成。混合 PDF 按原页和块身份迁移已有译文与人工确认；新增段落继续翻译，明确确认重译后才清空校订。PDF 提取文字含异常控制字符时只提示核对原文，不改写原文或译文；扫描页数字脚标未确认时提供定位原页的核对入口，切换文件后不执行迟到定位。
  原文校订：扫描段落对照原图逐行修改，只使改变的译文失效，旧原文和译文进入既有修订列表；显式重新识别当前页跳过 OCR 缓存，保留唯一同框人工校订与未改页，取消或切换任务拒绝迟到提交。
@@ -613,7 +613,6 @@
           <p v-if="openingFile || downloadingPdf" class="document-import-progress" role="status">{{ importProgress }} <button class="ghost-button" type="button" @click="cancelImport">{{ t('document.pdfReading.cancelImport') }}</button></p>
           <p v-if="pdfSourceCharacterWarning" class="notice warning task-notice" role="status" data-testid="document-pdf-source-warning">{{ t('document.pdfReading.sourceCharacterWarning') }}</p>
           <p v-if="pdfOcrReviewPages.length" class="notice warning task-notice" role="status" data-testid="document-pdf-ocr-review">{{ t('document.pdfReading.ocrReview', {count: pdfOcrReviewPages.length}) }} <button type="button" class="ghost-button" @click="reviewPdfOcrSource">{{ t('document.pdfReading.reviewOriginal') }}</button></p>
-          <p v-if="isPdfDocument && pdfScanProfileMessage" class="notice task-notice pdf-scan-profile-banner" role="status" data-testid="pdf-scan-profile-banner"><span>{{ pdfScanProfileMessage }}</span><button type="button" class="ghost-button" data-testid="pdf-scan-ocr-current" :disabled="queueBusy || !hydrated || !config.on" @click="rerecognizePdfPage">{{ wsText('pdf.scanProfile.ocrCurrentPage') }}</button></p>
           <p v-if="configSaveError || credentialWarning" class="notice error task-notice" role="alert">{{ configSaveError || credentialWarning }} <button type="button" @click="documentSettingsDialog?.showModal()">调整设置</button></p>
           <div v-else-if="translationFailureVisible" class="translation-recovery" role="alert" data-testid="document-translation-recovery">
             <span class="recovery-message">{{ documentFailureSummary(errorMessage) }}</span>
@@ -649,7 +648,7 @@
               <p v-if="requestEvidence.omittedGlossaryTerms" class="document-request-empty">{{ t('document.requestEvidence.moreGlossaryTerms', {count: requestEvidence.omittedGlossaryTerms}) }}</p>
             </div>
           </details>
-          <p v-if="downloadNotice" class="taskbar-toast" role="status">{{ downloadNotice }}</p>
+          <p v-if="downloadNotice" class="taskbar-toast" role="status"><span class="taskbar-toast-text">{{ downloadNotice }}</span><button type="button" class="taskbar-toast-dismiss" :aria-label="downloadCopy.close" data-testid="taskbar-toast-dismiss" @click="clearTaskbarToast"><UiIcon name="close" :size="12" /></button></p>
           <p v-if="!downloadOpen && !preparingDownload && downloadError" class="notice error task-notice" role="alert" data-testid="direct-download-error"><strong>{{ downloadCopy.failedTitle }}</strong>{{ getDocumentDownloadErrorCopy(language, downloadError) }} <button type="button" class="ghost-button" @click="openDownload(true)">{{ downloadCopy.retry }}</button></p>
           </div>
         </section>
@@ -1231,6 +1230,7 @@ import {
   normalizeWebArticleUrl,
   WEB_ARTICLE_PARAMETER,
   installDocumentZoomGestures,
+  hasPdfPagesNeedingOcr,
   pdfPagesNeedingOcr,
   recognizePdfDocument,
   remapPdfTranslationState,
@@ -1284,11 +1284,11 @@ import {
   createDocumentImportWorkflow,
   createDocumentRecognitionWorkflow,
   createDocumentExportWorkflow,
-  analyzePdfScanProfile,
   buildPdfExportExtraOptions,
   classifyPdfImportError,
   deriveDownloadSplitMenuState,
   deriveTranslateSplitMenuState,
+  isPdfPageOcrEligible,
   PDF_EXPORT_PRESETS,
   resolveDocumentReaderDescriptor,
   resolvePdfTranslationScope,
@@ -1464,7 +1464,7 @@ function updateDelimitedColumns(values: unknown): void {
   item.revision += 1;
   readerPage.value = 1;
   requestEvidence.value = null;
-  downloadNotice.value = '';
+  clearTaskbarToast();
   scheduleHistorySave();
 }
 const outputMode = ref<DocumentRenderMode>('bilingual');
@@ -1701,6 +1701,27 @@ let pendingRemoval: DocumentQueueItem | null = null;
 const partialExportAcknowledged = ref(false);
 const downloadError = ref('');
 const downloadNotice = ref('');
+let taskbarToastTimer: ReturnType<typeof setTimeout> | undefined;
+function clearTaskbarToast(): void {
+  if (taskbarToastTimer !== undefined) {
+    clearTimeout(taskbarToastTimer);
+    taskbarToastTimer = undefined;
+  }
+  downloadNotice.value = '';
+}
+function showTaskbarToast(message: string, autoHideMs = 6000): void {
+  if (taskbarToastTimer !== undefined) {
+    clearTimeout(taskbarToastTimer);
+    taskbarToastTimer = undefined;
+  }
+  downloadNotice.value = message;
+  if (autoHideMs > 0) {
+    taskbarToastTimer = setTimeout(() => {
+      taskbarToastTimer = undefined;
+      if (!disposed && downloadNotice.value === message) downloadNotice.value = '';
+    }, autoHideMs);
+  }
+}
 const originalDownloadError = ref('');
 const readingModes = [{value: 'source', label: '原文'}, {value: 'bilingual', label: '双语'}, {value: 'translated', label: '译文'}] as const;
 const isDragging = ref(false);
@@ -1756,7 +1777,7 @@ const queueBusy = computed(() => translating.value || batchRunning.value || open
 const completeItem = (item: DocumentQueueItem) => {
   const segments = taskSegments(item);
   return Boolean(segments.length
-    && !pdfPagesNeedingOcr(item.document).length
+    && !hasPdfPagesNeedingOcr(item.document)
     && !(item.id === activeDocumentId.value && translating.value)
     && countCompletedTranslations(item.translations, segments) === segments.length);
 };
@@ -1787,7 +1808,7 @@ function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void 
   requestEvidence.value = null;
   if (!holdOnLanding) rememberOpenDocument(item.historyReadUnavailable || item.historyConflict || item.historyPayloadSkipped ? null : item.historyId);
   settledTranslations.value = [...toRaw(item.translations)];
-  downloadNotice.value = '';
+  clearTaskbarToast();
   originalDownloadError.value = '';
   readerPage.value = 1;
   readerTab.value = 'read';
@@ -1804,7 +1825,7 @@ function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void 
 function queueProgress(item: DocumentQueueItem): number {
   if (item.id === activeDocumentId.value) return progress.value;
   const segments = taskSegments(item);
-  return segments.length ? Math.min(pdfPagesNeedingOcr(item.document).length ? 99 : 100, Math.floor(countCompletedTranslations(item.translations, segments) / segments.length * 100)) : 0;
+  return segments.length ? Math.min(hasPdfPagesNeedingOcr(item.document) ? 99 : 100, Math.floor(countCompletedTranslations(item.translations, segments) / segments.length * 100)) : 0;
 }
 
 // 最近翻译：只在浏览器提供 IndexedDB 时启用；记录留在本机，重新打开同一份文件会接着上次的译文继续。
@@ -2211,7 +2232,7 @@ const exportWorkflow = createDocumentExportWorkflow({
       if (!canceled) downloadError.value = error instanceof Error ? error.message : String(error);
     }
   },
-  onNoticeExpired: () => {downloadNotice.value = '';},
+  onNoticeExpired: () => {clearTaskbarToast();},
 });
 
 function queueStatus(item: DocumentQueueItem): string {
@@ -2654,36 +2675,18 @@ const hasUnsavedWork = computed(() => translating.value || batchRunning.value ||
 const isPdfDocument = computed(() => parsedDocument.value?.binary?.kind === 'pdf');
 const readerDescriptor = computed(() => resolveDocumentReaderDescriptor(parsedDocument.value));
 const pdfPageCount = computed(() => parsedDocument.value?.binary?.kind === 'pdf' ? parsedDocument.value.binary.pages.length : 0);
-const pdfScanProfile = computed(() => analyzePdfScanProfile(parsedDocument.value));
-const pdfOcrEngineLabel = computed(() => wsText(config.imageTranslationInferenceBackend === 'cpu' ? 'pdf.scanProfile.engineCpu' : 'pdf.scanProfile.engineAuto'));
-const pdfScanProfileMessage = computed(() => {
-  const profile = pdfScanProfile.value;
-  if (!profile || profile.kind === 'native' || profile.kind === 'blank') return '';
-  const sourceLabel = options.from.find(item => item.value === config.from)?.label || config.from;
-  if (profile.kind === 'garbled') {
-    return wsText('pdf.scanProfile.garbled', {count: profile.garbledPages, engine: pdfOcrEngineLabel.value});
-  }
-  if (profile.kind === 'scanned') {
-    return wsText('pdf.scanProfile.scanned', {
-      scanned: profile.pendingOcrPages || profile.scannedPages,
-      total: profile.totalPages,
-      engine: pdfOcrEngineLabel.value,
-      language: translateLegacy(sourceLabel),
-    });
-  }
-  return wsText('pdf.scanProfile.hybrid', {
-    native: profile.nativePages,
-    scanned: profile.pendingOcrPages || (profile.scannedPages + profile.hybridPages + profile.garbledPages),
-    engine: pdfOcrEngineLabel.value,
-    language: translateLegacy(sourceLabel),
-  });
-});
 const pdfScopeOptions = computed(() => [
   {value: 'all', label: wsText('pdf.scope.all')},
   {value: 'current', label: wsText('pdf.scope.current', {page: pdfPage.value})},
   {value: 'range', label: wsText('pdf.scope.range')},
 ]);
-const pdfTranslationScope = computed(() => resolvePdfTranslationScope(parsedDocument.value, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value));
+// 仅在对应范围模式启用时读取页码或输入，避免默认“全部页面”下滚动翻页触发无用重算与大数组分配。
+const pdfTranslationScope = computed(() => resolvePdfTranslationScope(
+  parsedDocument.value,
+  pdfScopeMode.value,
+  pdfScopeMode.value === 'current' ? pdfPage.value : 1,
+  pdfScopeMode.value === 'range' ? pdfScopeRangeInput.value : '',
+));
 const downloadPdfPresetOptions = computed(() => PDF_EXPORT_PRESETS.map(preset => ({
   value: preset.id,
   label: wsText(preset.labelKey),
@@ -2702,10 +2705,9 @@ const downloadPdfExportOptions = computed(() => buildPdfExportExtraOptions({
 const effectiveDownloadPdfPresentation = computed<PdfReadingPresentation>(() =>
   downloadOpen.value ? downloadPdfPresentation.value : (downloadPdfPresentationOverride.value ?? pdfPresentation.value),
 );
-const currentPdfPageOcrRecognized = computed(() => {
+const currentPdfPageOcrEligible = computed(() => {
   if (parsedDocument.value?.binary?.kind !== 'pdf') return false;
-  const page = parsedDocument.value.binary.pages[pdfPage.value - 1];
-  return Boolean(page?.ocrRecognized);
+  return isPdfPageOcrEligible(parsedDocument.value.binary.pages[pdfPage.value - 1]);
 });
 const translateSplitMenu = computed(() => deriveTranslateSplitMenuState({
   translating: translating.value,
@@ -2716,8 +2718,7 @@ const translateSplitMenu = computed(() => deriveTranslateSplitMenuState({
   isPdf: isPdfDocument.value,
   pdfPageCount: pdfPageCount.value,
   needsOcr: needsOcr.value,
-  scanProfileKind: pdfScanProfile.value?.kind,
-  currentPageOcrRecognized: currentPdfPageOcrRecognized.value,
+  currentPageOcrEligible: currentPdfPageOcrEligible.value,
 }));
 const downloadSplitMenu = computed(() => deriveDownloadSplitMenuState({
   hasTranslation: hasTranslation.value,
@@ -3171,7 +3172,7 @@ async function jumpOutline(item: RichOutlineItem): Promise<void> {
   window.document.querySelector?.(`.docx-paragraph[data-segment="${item.index}"]`)?.scrollIntoView({block: 'start', behavior: 'smooth'});
 }
 /** PDF 里还有没识别的扫描页（整份扫描件，或文字 PDF 里夹着的扫描页）：开始翻译时先识别文字。空白页不触发识别。 */
-const needsOcr = computed(() => pdfPagesNeedingOcr(parsedDocument.value).length > 0);
+const needsOcr = computed(() => hasPdfPagesNeedingOcr(parsedDocument.value));
 // 原文模型只在导入、恢复或识别后更换；译文和阅读控件更新不重新扫描，也不推断缺失字符的含义。
 const pdfSourceCharacterWarning = computed(() => {
   const document = parsedDocument.value;
@@ -3842,7 +3843,7 @@ function resetDocument(): void {
   abortController = null;
   translating.value = false;
   settledTranslations.value = [];
-  downloadNotice.value = '';
+  clearTaskbarToast();
   originalDownloadError.value = '';
   openingFile.value = false;
   preparingDownload.value = false;
@@ -4306,7 +4307,7 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
   liveCompletedSegments.value = completedSegments.value;
   translating.value = true;
   errorMessage.value = '';
-  downloadNotice.value = '';
+  clearTaskbarToast();
   retryWaiting.value = 0;
   const controller = new AbortController();
   const requestId = ++translationRequestId;
@@ -4592,7 +4593,7 @@ function changePdfSource(blockIndex: number, lines?: string[]): void {
   if (!result) return;
   commitPdfSourceResult(result);
   sourceEditTarget.value = null;
-  downloadNotice.value = t(lines === undefined ? 'document.sourceEdit.restored' : 'document.sourceEdit.saved');
+  showTaskbarToast(t(lines === undefined ? 'document.sourceEdit.restored' : 'document.sourceEdit.saved'));
 }
 function applySourceEdit(blockIndex: number, lines: string[]): void {changePdfSource(blockIndex, lines);}
 function restoreSourceEdit(blockIndex: number): void {changePdfSource(blockIndex);}
@@ -4602,21 +4603,38 @@ async function rerecognizePdfPage(): Promise<void> {
   if (queueBusy.value || !config.on || !hydrated.value || !task || document?.binary?.kind !== 'pdf') return;
   const index = document.binary.pages.findIndex(page => page.pageNumber === pdfPage.value);
   if (index < 0) return;
-  const pageNumber = document.binary.pages[index].pageNumber;
+  const targetPage = document.binary.pages[index];
+  const pageNumber = targetPage.pageNumber;
+  // 尚未做过局部补识的混合页仅对内嵌图区域跑 OCR，保留原生矢量文字与已有译文并显著降低耗时。
+  const useHybridRegionOcr = !targetPage.scanned
+    && !targetPage.ocrRecognized
+    && targetPage.classification === 'hybrid'
+    && Boolean(targetPage.ocrRegions?.length);
   documentSettingsDialog.value?.close();
   sourceEditTarget.value = null;
-  translating.value = true; runState.value = 'ready'; errorMessage.value = ''; downloadNotice.value = '';
+  translating.value = true; runState.value = 'ready'; errorMessage.value = ''; clearTaskbarToast();
   const controller = new AbortController(), requestId = ++translationRequestId;
   abortController = controller;
   const current = () => !disposed && requestId === translationRequestId && activeTask.value === task && parsedDocument.value === document;
   try {
-    const recognized = await recognitionWorkflow.recognize(document, {sourceLanguage: config.from, startPage: index, pageIndexes: [index], signal: controller.signal, isCurrent: current});
+    const recognized = useHybridRegionOcr
+      ? await recognizeHybridPdfRegions(document, config.from, {
+        startPage: index,
+        pageIndexes: [index],
+        signal: controller.signal,
+        onProgress: progress => {
+          if (current() && !controller.signal.aborted) {
+            recognitionProgress.value = t('document.pdfReading.recognizing', progress);
+          }
+        },
+      })
+      : await recognitionWorkflow.recognize(document, {sourceLanguage: config.from, startPage: index, pageIndexes: [index], signal: controller.signal, isCurrent: current});
     if (!recognized || !current()) return;
     if (recognized === document) {showError(t('document.pdfReading.ocrEmpty')); return;}
     const result = reconcilePdfRecognition(document, recognized, pageNumber, {translations: translatedSegments.value, confirmedTranslationIds: confirmedTranslationIds.value, retainedRevisions: task.retainedRevisions});
     if (!result) {showError(t('document.sourceEdit.applyFailed')); return;}
     commitPdfSourceResult(result);
-    downloadNotice.value = t('document.sourceEdit.recognized');
+    showTaskbarToast(t('document.sourceEdit.recognized'));
   } catch (error) {
     if (current() && !controller.signal.aborted) {runState.value = 'failed'; showError(error instanceof Error ? error.message : String(error));}
   } finally {
@@ -4641,7 +4659,7 @@ function editSegment(index: number, value: string): void {
     const {[index]: _cleared, ...rest} = segmentMemoryFeedback.value;
     segmentMemoryFeedback.value = rest;
   }
-  downloadNotice.value = '';
+  clearTaskbarToast();
   scheduleHistorySave();
 }
 
@@ -4719,13 +4737,13 @@ async function saveSegmentToReadingMemory(index: number): Promise<void> {
     if (!disposed && parsedDocument.value === doc) {
       const message = t('readingMemory.savedToMemory');
       setSegmentMemoryFeedback(index, 'success', message);
-      downloadNotice.value = message;
+      showTaskbarToast(message);
     }
   } catch (error) {
     if (!disposed && parsedDocument.value === doc) {
       const message = error instanceof Error ? error.message : t('readingMemory.saveMemoryFailed');
       setSegmentMemoryFeedback(index, 'error', message);
-      downloadNotice.value = message;
+      showTaskbarToast(message);
     }
   } finally {
     if (!disposed && parsedDocument.value === doc) setSegmentMemoryBusy(index, false);
@@ -4756,18 +4774,18 @@ async function promoteSegmentToGlossary(index: number): Promise<void> {
       if (plan.ok) {
         const message = t(plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary');
         setSegmentMemoryFeedback(index, 'success', message);
-        downloadNotice.value = message;
+        showTaskbarToast(message);
       } else {
         const message = t(plan.reason === 'limit-exceeded' ? 'readingMemory.promoteLimitExceeded' : 'readingMemory.promoteFailed');
         setSegmentMemoryFeedback(index, 'error', message);
-        downloadNotice.value = message;
+        showTaskbarToast(message);
       }
     }
   } catch (error) {
     if (!disposed && parsedDocument.value === doc) {
       const message = error instanceof Error ? error.message : t('readingMemory.promoteFailed');
       setSegmentMemoryFeedback(index, 'error', message);
-      downloadNotice.value = message;
+      showTaskbarToast(message);
     }
   } finally {
     if (!disposed && parsedDocument.value === doc) setSegmentMemoryBusy(index, false);
@@ -4979,6 +4997,7 @@ onUnmounted(() => {
   documentReencounter?.dispose();
   documentReencounter = undefined;
   clearGlossaryReview();
+  clearTaskbarToast();
   materialEpoch++; clearTimeout(materialPositionTimer);
   configEditor.dispose();
   importWorkflow.dispose();

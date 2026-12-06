@@ -885,7 +885,21 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   flex: none; margin: 0; padding: 2px 0; min-width: 0;
   font-size: var(--fr-text-sm, 12px); line-height: 1.4; white-space: normal; overflow-wrap: anywhere;
 }
-.document-taskbar .taskbar-notices > .taskbar-toast { color: var(--muted); }
+.document-taskbar .taskbar-notices > .taskbar-toast {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 8px 4px 10px; border-radius: var(--fr-radius-xs, 6px);
+  background: color-mix(in srgb, var(--line) 42%, transparent);
+  color: var(--ink-soft, var(--muted));
+}
+.document-taskbar .taskbar-toast-text { min-width: 0; }
+.document-taskbar .taskbar-toast-dismiss {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--fr-radius-xs, 6px);
+  background: transparent; color: var(--muted); cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.document-taskbar .taskbar-toast-dismiss:hover { background: color-mix(in srgb, var(--line) 72%, transparent); color: var(--ink); }
+.document-taskbar .taskbar-toast-dismiss:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .document-taskbar .taskbar-notices > .notice {
   padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--fr-radius-xs, 6px);
   font-size: var(--fr-text-sm, 12px); line-height: 1.45;
@@ -1759,7 +1773,6 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   .format-bar-hint { margin-left: 0; }
 }
 
-.pdf-scan-profile-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .pdf-scope-control { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .pdf-scope-label, .download-pdf-extra-label { font-size: 12px; font-weight: 600; color: var(--doc-muted); }
 .pdf-scope-range-input, .download-pdf-range-field input {

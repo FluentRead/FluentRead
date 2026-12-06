@@ -18,7 +18,7 @@ import {getDocumentDownloadCopy, getDocumentDownloadErrorCopy} from '@/src/app/d
 import PdfSourceEditor from '@/src/app/document-translation/PdfSourceEditor.vue';
 import DocumentSegmentEditor from '@/src/app/document-translation/DocumentSegmentEditor.vue';
 
-const ports = vi.hoisted(() => ({privateContext: false, tasks: [] as any[], zoomBindings: [] as any[], renderPending: undefined as any, pagePending: undefined as any, pageProvider: undefined as undefined | ((pageNumber: number, page: any) => Promise<any>), pageCount: 1, fetchPdf: vi.fn(), sourcePreview: vi.fn(), i18n: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), batch: vi.fn(), recognize: vi.fn(), createRecognizer: vi.fn(), actualRecognize: undefined as any, actualCreateRecognizer: undefined as any, unsubscribe: vi.fn(), observer: undefined as any, config: undefined as any}));
+const ports = vi.hoisted(() => ({privateContext: false, tasks: [] as any[], zoomBindings: [] as any[], renderPending: undefined as any, pagePending: undefined as any, pageProvider: undefined as undefined | ((pageNumber: number, page: any) => Promise<any>), pageCount: 1, fetchPdf: vi.fn(), sourcePreview: vi.fn(), i18n: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), batch: vi.fn(), recognize: vi.fn(), recognizeHybrid: vi.fn(), createRecognizer: vi.fn(), actualRecognize: undefined as any, actualRecognizeHybrid: undefined as any, actualCreateRecognizer: undefined as any, unsubscribe: vi.fn(), observer: undefined as any, config: undefined as any}));
 vi.mock('@/src/features/document-translation/services/pdfOcr', async () => {
     const actual = await vi.importActual<typeof import('@/src/features/document-translation/services/pdfOcr')>('@/src/features/document-translation/services/pdfOcr');
     ports.actualRecognize = actual.recognizePdfDocument;
@@ -27,7 +27,9 @@ vi.mock('@/src/features/document-translation/services/pdfOcr', async () => {
 vi.mock('@/src/app/document-translation/runtime', async () => {
     const actual = await vi.importActual<typeof import('@/src/app/document-translation/runtime')>('@/src/app/document-translation/runtime');
     ports.actualCreateRecognizer = actual.createPdfPageRecognizer;
-    return {...actual, createPdfPageRecognizer: ports.createRecognizer};
+    ports.actualRecognizeHybrid = actual.recognizeHybridPdfRegions;
+    ports.recognizeHybrid.mockImplementation((...args: Parameters<typeof actual.recognizeHybridPdfRegions>) => actual.recognizeHybridPdfRegions(...args));
+    return {...actual, createPdfPageRecognizer: ports.createRecognizer, recognizeHybridPdfRegions: ports.recognizeHybrid};
 });
 vi.mock('@/src/features/document-translation/ui/pdfSourcePreview', () => ({createPdfSourcePreview: ports.sourcePreview}));
 vi.mock('@/src/features/document-translation/ui/documentZoom', () => ({installDocumentZoomGestures: (target: HTMLElement, options: unknown) => {
@@ -115,6 +117,7 @@ async function loadMixedPdfWithCorrection(): Promise<ParsedDocument> {
 
 beforeEach(async () => {
     ports.sourcePreview.mockReset().mockResolvedValue(new Uint8Array([1, 2]));
+    ports.recognizeHybrid.mockReset().mockImplementation((...args: any[]) => ports.actualRecognizeHybrid(...args));
     ports.privateContext = false;
     ports.tasks = []; ports.zoomBindings = []; ports.renderPending = undefined; ports.pagePending = undefined; ports.pageProvider = undefined; ports.pageCount = 1;
     ports.fetchPdf.mockReset().mockResolvedValue(file('online.pdf')); ports.i18n.mockClear();
@@ -3357,7 +3360,7 @@ it('supports direct #pdf workspace entry, scan profile banner, page-range transl
     expect(state.inWorkspace).toBe(true);
     win.location.hash = '';
 
-    // 2. 扫描/混合/乱码画像横幅及一键识别当前页 + 页码范围翻译
+    // 2. 移除常驻扫描画像横幅，工具栏下拉菜单按当前页精准显示 OCR 入口，混合页局部补识不破坏原生文本 + 页码范围翻译
     const basePdf = state.parsedDocument;
     const multiPagePdf = markRaw({
         ...basePdf,
@@ -3378,7 +3381,13 @@ it('supports direct #pdf workspace entry, scan profile banner, page-range transl
     state.parsedDocument = multiPagePdf;
     state.documentQueue[0].document = multiPagePdf;
     await flush();
-    expect(walkHost(root).some(entry => entry.props['data-testid'] === 'pdf-scan-profile-banner')).toBe(true);
+    expect(walkHost(root).some(entry => entry.props['data-testid'] === 'pdf-scan-profile-banner')).toBe(false);
+    expect(state.translateSplitMenu.showRerecognizePage).toBe(false);
+    state.pdfPage = 2;
+    await flush();
+    expect(state.translateSplitMenu.showRerecognizePage).toBe(true);
+    state.pdfPage = 1;
+    await flush();
     expect(state.readerDescriptor.kind).toBe('pdf');
 
     // 非法页码范围阻止翻译并显示明确提示
@@ -3427,6 +3436,76 @@ it('supports direct #pdf workspace entry, scan profile banner, page-range transl
     await state.loadFiles([file('encrypted.pdf')]); await flush();
     expect(parseSpy).toHaveBeenCalledOnce();
     expect(state.documentQueue.at(-1).error).toContain('密码保护');
+});
+
+it('uses localized hybrid region OCR on hybrid PDF pages and supports dismissing or auto-hiding the taskbar toast', async () => {
+    vi.useFakeTimers();
+    try {
+        await state.loadFiles([file('hybrid-page.pdf')]); await flush();
+        const basePdf = state.parsedDocument;
+        const hybridPdf = markRaw({
+            ...basePdf,
+            segments: [
+                {id: 0, source: 'Page 1 native'},
+                {id: 1, source: 'Page 2 native'},
+            ],
+            binary: {
+                ...basePdf.binary,
+                pages: [
+                    {...basePdf.binary.pages[0], pageNumber: 1, scanned: false, blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 0}], segmentIndexes: [0]},
+                    {...basePdf.binary.pages[0], pageNumber: 2, scanned: false, classification: 'hybrid', ocrRegions: [{id: 'r1', x: 5, y: 5, width: 40, height: 40, reason: 'embedded-image'}], blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 1}], segmentIndexes: [1]},
+                ],
+            },
+        });
+        state.parsedDocument = hybridPdf;
+        state.documentQueue[0].document = hybridPdf;
+        state.pdfPage = 2;
+        await flush();
+
+        const hybridRecognized = markRaw({
+            ...hybridPdf,
+            segments: [...hybridPdf.segments, {id: 2, source: 'Embedded diagram label'}],
+            binary: {
+                ...hybridPdf.binary,
+                pages: hybridPdf.binary.pages.map((page: any, idx: number) => idx !== 1 ? page : {
+                    ...page,
+                    ocrRecognized: true,
+                    blocks: [...page.blocks, {...page.blocks[0], y: 60, segmentIndex: 2}],
+                    segmentIndexes: [1, 2],
+                }),
+            },
+        });
+        ports.recognize.mockClear();
+        ports.recognizeHybrid.mockResolvedValueOnce(hybridRecognized);
+        await state.rerecognizePdfPage();
+        await flush();
+
+        expect(ports.recognizeHybrid).toHaveBeenCalledWith(hybridPdf, state.config.from, expect.objectContaining({startPage: 1, pageIndexes: [1]}));
+        expect(ports.recognize).not.toHaveBeenCalled();
+        expect(state.parsedDocument.segments.map((s: any) => s.source)).toEqual(['Page 1 native', 'Page 2 native', 'Embedded diagram label']);
+        expect(state.downloadNotice).toBe('document.sourceEdit.recognized');
+
+        // 手动关闭按钮可立即清除 toast
+        const toastDismiss = walkHost(root).find(entry => entry.props['data-testid'] === 'taskbar-toast-dismiss');
+        expect(toastDismiss).toBeDefined();
+        toastDismiss!.props.onClick();
+        await flush();
+        expect(state.downloadNotice).toBe('');
+
+        // 自动收起：6 秒后 toast 自动消失
+        state.parsedDocument = hybridPdf;
+        state.documentQueue[0].document = hybridPdf;
+        await flush();
+        ports.recognizeHybrid.mockResolvedValueOnce(hybridRecognized);
+        await state.rerecognizePdfPage();
+        await flush();
+        expect(state.downloadNotice).toBe('document.sourceEdit.recognized');
+        await vi.advanceTimersByTimeAsync(6000);
+        await flush();
+        expect(state.downloadNotice).toBe('');
+    } finally {
+        vi.useRealTimers();
+    }
 });
 
 it('streams newly OCR-recognized pages into translation while later scanned pages are still recognizing', async () => {

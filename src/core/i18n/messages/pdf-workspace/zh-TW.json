@@ -1,13 +1,4 @@
 {
-  "pdf.scanProfile.native": "原生文字 PDF（{pages} 頁）",
-  "pdf.scanProfile.scanned": "掃描版 PDF（{scanned}/{total} 頁需辨識 · {engine} · {language}）",
-  "pdf.scanProfile.hybrid": "混合 PDF（{native} 頁文字 + {scanned} 頁需辨識 · {engine} · {language}）",
-  "pdf.scanProfile.garbled": "偵測到文字編碼異常（{count} 頁建議辨識 · {engine}）",
-  "pdf.scanProfile.blank": "空白或僅圖片 PDF（{pages} 頁）",
-  "pdf.scanProfile.ocrCurrentPage": "辨識目前頁",
-  "pdf.scanProfile.engineAuto": "本機 OCR",
-  "pdf.scanProfile.engineCpu": "本機 OCR (CPU)",
-  "pdf.scanProfile.ocrPartialNotice": "有 {count} 頁未辨識出文字，其餘已辨識頁面將繼續翻譯。",
   "pdf.scope.label": "翻譯範圍",
   "pdf.scope.all": "全部頁面",
   "pdf.scope.current": "僅目前頁（第 {page} 頁）",

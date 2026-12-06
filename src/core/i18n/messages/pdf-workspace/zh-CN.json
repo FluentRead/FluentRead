@@ -1,13 +1,4 @@
 {
-  "pdf.scanProfile.native": "原生文字 PDF（{pages} 页）",
-  "pdf.scanProfile.scanned": "扫描版 PDF（{scanned}/{total} 页需识别 · {engine} · {language}）",
-  "pdf.scanProfile.hybrid": "混合 PDF（{native} 页文字 + {scanned} 页需识别 · {engine} · {language}）",
-  "pdf.scanProfile.garbled": "检测到文字编码异常（{count} 页建议识别 · {engine}）",
-  "pdf.scanProfile.blank": "空白或仅图片 PDF（{pages} 页）",
-  "pdf.scanProfile.ocrCurrentPage": "识别当前页",
-  "pdf.scanProfile.engineAuto": "本地 OCR",
-  "pdf.scanProfile.engineCpu": "本地 OCR (CPU)",
-  "pdf.scanProfile.ocrPartialNotice": "有 {count} 页未识别出文字，其余已识别页面将继续翻译。",
   "pdf.scope.label": "翻译范围",
   "pdf.scope.all": "全部页面",
   "pdf.scope.current": "仅当前页（第 {page} 页）",

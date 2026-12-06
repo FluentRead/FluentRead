@@ -1,13 +1,4 @@
 {
-  "pdf.scanProfile.native": "Текстовый PDF ({pages} стр.)",
-  "pdf.scanProfile.scanned": "Скан-PDF ({scanned}/{total} стр. для OCR · {engine} · {language})",
-  "pdf.scanProfile.hybrid": "Гибридный PDF ({native} текст + {scanned} скан · {engine} · {language})",
-  "pdf.scanProfile.garbled": "Повреждённая кодировка текста ({count} стр. требуют OCR · {engine})",
-  "pdf.scanProfile.blank": "Пустой или графический PDF ({pages} стр.)",
-  "pdf.scanProfile.ocrCurrentPage": "OCR текущей стр.",
-  "pdf.scanProfile.engineAuto": "Локальный OCR",
-  "pdf.scanProfile.engineCpu": "Локальный OCR (CPU)",
-  "pdf.scanProfile.ocrPartialNotice": "На {count} стр. текст не распознан; перевод остальных страниц продолжается.",
   "pdf.scope.label": "Диапазон перевода",
   "pdf.scope.all": "Все страницы",
   "pdf.scope.current": "Только текущая (стр. {page})",

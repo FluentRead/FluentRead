@@ -36,7 +36,20 @@ export interface PdfScanProfile {
     readonly pendingOcrPages: number;
 }
 
-/** 根据页面分类与遗留 scanned 标记综合推导 PDF 扫描画像，为工作区横幅与一键 OCR 提供结构依据。 */
+/** 判断单个 PDF 页是否适合/需要触发 OCR（扫描、乱码、已 OCR 校订或含内嵌图待补识的混合页）。 */
+export function isPdfPageOcrEligible(page: PdfDocumentPage | null | undefined): boolean {
+    if (!page) return false;
+    const classified = page as ClassifiedPdfPage;
+    return Boolean(
+        page.scanned
+        || page.ocrRecognized
+        || classified.classification === 'scanned'
+        || classified.classification === 'garbled-text'
+        || (classified.classification === 'hybrid' && classified.ocrRegions?.length),
+    );
+}
+
+/** 根据页面分类与遗留 scanned 标记综合推导 PDF 扫描画像，为工作区模型与策略判定提供结构依据。 */
 export function analyzePdfScanProfile(document: ParsedDocument | null | undefined): PdfScanProfile | null {
     if (document?.binary?.kind !== 'pdf') return null;
     const pages = document.binary.pages as readonly ClassifiedPdfPage[];
@@ -145,12 +158,20 @@ export function resolvePdfTranslationScope(
     }
     const pages = document.binary.pages;
     if (mode === 'all') {
-        const pendingOcrPageIndexes = pages.flatMap((page, index) => page.scanned ? [index] : []);
+        const pageNumbers: number[] = [];
+        const pageIndexes: number[] = [];
+        const pendingOcrPageIndexes: number[] = [];
+        for (let index = 0; index < pages.length; index += 1) {
+            const page = pages[index];
+            pageNumbers.push(page.pageNumber);
+            pageIndexes.push(index);
+            if (page.scanned) pendingOcrPageIndexes.push(index);
+        }
         return {
             valid: true,
             restricted: false,
-            pageNumbers: pages.map(page => page.pageNumber),
-            pageIndexes: pages.map((_, index) => index),
+            pageNumbers,
+            pageIndexes,
             pendingOcrPageIndexes,
         };
     }
@@ -316,6 +337,8 @@ export interface TranslateSplitMenuInput {
     readonly needsOcr: boolean;
     readonly scanProfileKind?: PdfScanProfile['kind'];
     readonly currentPageOcrRecognized?: boolean;
+    /** 若提供，则以当前页本身是否适合 OCR 为准，避免纯原生文字页误展示整页 OCR 重识入口。 */
+    readonly currentPageOcrEligible?: boolean;
 }
 
 export interface TranslateSplitMenuState {
@@ -340,11 +363,15 @@ export function deriveTranslateSplitMenuState(input: TranslateSplitMenuInput): T
         };
     }
     const showRerecognizePage = input.isPdf && (
-        input.needsOcr
-        || input.scanProfileKind === 'scanned'
-        || input.scanProfileKind === 'hybrid'
-        || input.scanProfileKind === 'garbled'
-        || Boolean(input.currentPageOcrRecognized)
+        typeof input.currentPageOcrEligible === 'boolean'
+            ? input.currentPageOcrEligible
+            : (
+                input.needsOcr
+                || input.scanProfileKind === 'scanned'
+                || input.scanProfileKind === 'hybrid'
+                || input.scanProfileKind === 'garbled'
+                || Boolean(input.currentPageOcrRecognized)
+            )
     );
     return {
         showCaret: true,

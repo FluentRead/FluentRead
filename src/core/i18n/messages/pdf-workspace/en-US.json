@@ -1,13 +1,4 @@
 {
-  "pdf.scanProfile.native": "Native text PDF ({pages} pages)",
-  "pdf.scanProfile.scanned": "Scanned PDF ({scanned}/{total} pages need OCR · {engine} · {language})",
-  "pdf.scanProfile.hybrid": "Hybrid PDF ({native} text + {scanned} scanned pages · {engine} · {language})",
-  "pdf.scanProfile.garbled": "Broken text encoding detected ({count} pages need OCR · {engine})",
-  "pdf.scanProfile.blank": "Blank or image-only PDF ({pages} pages)",
-  "pdf.scanProfile.ocrCurrentPage": "OCR current page",
-  "pdf.scanProfile.engineAuto": "Local OCR",
-  "pdf.scanProfile.engineCpu": "Local OCR (CPU)",
-  "pdf.scanProfile.ocrPartialNotice": "{count} page(s) yielded no OCR text; continuing translation for recognized pages.",
   "pdf.scope.label": "Translation scope",
   "pdf.scope.all": "All pages",
   "pdf.scope.current": "Current page (Page {page})",

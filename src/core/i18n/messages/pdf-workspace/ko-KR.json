@@ -1,13 +1,4 @@
 {
-  "pdf.scanProfile.native": "텍스트 PDF ({pages}페이지)",
-  "pdf.scanProfile.scanned": "스캔 PDF ({scanned}/{total}페이지 OCR 필요 · {engine} · {language})",
-  "pdf.scanProfile.hybrid": "혼합 PDF (텍스트 {native} + 스캔 {scanned}페이지 · {engine} · {language})",
-  "pdf.scanProfile.garbled": "텍스트 인코딩 오류 감지 ({count}페이지 OCR 권장 · {engine})",
-  "pdf.scanProfile.blank": "빈 페이지 또는 이미지만 있는 PDF ({pages}페이지)",
-  "pdf.scanProfile.ocrCurrentPage": "현재 페이지 OCR",
-  "pdf.scanProfile.engineAuto": "로컬 OCR",
-  "pdf.scanProfile.engineCpu": "로컬 OCR (CPU)",
-  "pdf.scanProfile.ocrPartialNotice": "{count}페이지에서 텍스트를 인식하지 못했습니다. 나머지 인식된 페이지를 계속 번역합니다.",
   "pdf.scope.label": "번역 범위",
   "pdf.scope.all": "전체 페이지",
   "pdf.scope.current": "현재 페이지만 ({page}페이지)",

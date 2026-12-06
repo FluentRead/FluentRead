@@ -1440,6 +1440,13 @@ export default defineConfig({
                 'src/features/section-translation/content/pickerDrag.ts',
                 'src/features/section-translation/content/pickerTypes.ts',
                 'src/features/section-translation/content/pickerRender.ts',
+                'src/services/config/authorityPersistence.ts',
+                'src/services/config/authorityState.ts',
+                'src/services/config/authoritySync.ts',
+                'src/services/config/mutationClientExecution.ts',
+                'src/services/config/mutationClientState.ts',
+                'src/services/config/remoteConfigSyncOperations.ts',
+                'src/services/config/remoteConfigSyncTypes.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

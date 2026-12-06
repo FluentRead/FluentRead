@@ -1,0 +1,233 @@
+/**
+ * @file src/services/config/authorityState.ts
+ * 文件职责：定义配置权威实例的共享状态结构、规范克隆、计数操作日志和提交影子辅助函数。
+ * 主要内容：封装 ConfigAuthorityDependencies 与 ConfigAuthorityState，提供计数操作日志解析/截断、存储记录构造、订阅者隔离通知、已提交快照记忆与写入守卫。
+ * 模块边界：仅操作传入的 ConfigAuthorityState 与纯配置模型；不启动浏览器存储 I/O 或注册监听器。
+ */
+import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
+import type {ConfigMutationClient} from './mutationClient';
+import type {ConfigHistoryRuntime} from './historyRuntime';
+import {Config, normalizeConfig} from '@/src/core/config/model';
+import {cloneConfigValue} from '@/src/core/config/model/clone';
+import {extractConfigCredentials, mergeConfigCredentials, type ConfigCredentials} from '@/src/core/config/credentials';
+import {toPublicConfig} from './history';
+import {CONFIG_REVISION_FIELD, getStoredConfigRevision, parseStoredConfig} from './schema';
+import {parseConfigCountIncrement, parseConfigCountOperationId} from './count';
+
+export interface ConfigAuthorityDependencies {
+    storage: ConfigStoragePort;
+    trustedContext: boolean;
+    client(): ConfigMutationClient;
+    history(): ConfigHistoryRuntime;
+}
+
+export type ConfigListener = (nextConfig: Config) => void;
+
+export interface PersistedCountOperation {
+    id: string;
+    delta: number;
+    count: number;
+}
+
+export interface PendingSelfCountEcho {
+    revision: number;
+    count: number;
+    serialized: string;
+}
+
+export const CONFIG_COUNT_OPERATION_CACHE_LIMIT = 1_024;
+export const CONFIG_COUNT_OPERATIONS_FIELD = '__fluentCountOperations' as const;
+
+export interface ConfigAuthorityState {
+    readonly dependencies: ConfigAuthorityDependencies;
+    readonly storage: ConfigStoragePort;
+    readonly trustedCredentialStorageContext: boolean;
+    readonly configStorageWriteOwner: boolean;
+    readonly config: Config;
+    readonly knownFields: Set<string>;
+    readonly listeners: Set<ConfigListener>;
+    readonly completedCountOperations: Map<string, {delta: number; count: number}>;
+    readonly activeCountOperations: Map<string, {delta: number; promise: Promise<number>}>;
+    readonly configReady: Promise<void>;
+    resolveReady: () => void;
+    rejectReady: (error: unknown) => void;
+    started: boolean;
+    storageRevision: number;
+    initializationStoredConfig: Record<string, unknown> | null;
+    initialized: boolean;
+    lastPersistedSerialized: string;
+    writeRevision: number;
+    writeQueue: Promise<void>;
+    persistedConfigRevision: number;
+    lastKnownCommittedCredentials: ConfigCredentials | null;
+    lastKnownCommittedConfig: Config | null;
+    lastKnownCommittedConfigRevision: number;
+    credentialWatchSequence: number;
+    credentialWatchRegistered: boolean;
+    configStorageWritesBlocked: boolean;
+    pendingSelfCountEcho: PendingSelfCountEcho | null;
+}
+
+export function cloneNormalizedConfig(source: Config): Config {
+    const cloned = Object.create(Config.prototype) as Config;
+    const raw = cloneConfigValue(source) as Record<string, unknown>;
+    for (const key of Object.keys(raw)) {
+        Object.defineProperty(cloned, key, Object.getOwnPropertyDescriptor(raw, key)!);
+    }
+    return cloned;
+}
+
+export function createConfigAuthorityState(dependencies: ConfigAuthorityDependencies): ConfigAuthorityState {
+    let resolveReady!: () => void;
+    let rejectReady!: (error: unknown) => void;
+    const configReady = new Promise<void>((resolve, reject) => {
+        resolveReady = resolve;
+        rejectReady = reject;
+    });
+    const config = new Config();
+    // 在观察和水合之前冻结规范字段；复用唯一公开实例，避免额外默认对象或 watch 扩权。
+    const knownFields = new Set(Object.keys(config));
+    return {
+        dependencies,
+        storage: dependencies.storage,
+        trustedCredentialStorageContext: dependencies.trustedContext,
+        configStorageWriteOwner: dependencies.storage.writeOwner !== false,
+        config,
+        knownFields,
+        listeners: new Set<ConfigListener>(),
+        completedCountOperations: new Map(),
+        activeCountOperations: new Map(),
+        configReady,
+        resolveReady,
+        rejectReady,
+        started: false,
+        storageRevision: 0,
+        initializationStoredConfig: null,
+        initialized: false,
+        lastPersistedSerialized: '',
+        writeRevision: 0,
+        writeQueue: Promise.resolve(),
+        persistedConfigRevision: 0,
+        lastKnownCommittedCredentials: null,
+        lastKnownCommittedConfig: null,
+        lastKnownCommittedConfigRevision: 0,
+        credentialWatchSequence: 0,
+        credentialWatchRegistered: false,
+        configStorageWritesBlocked: false,
+        pendingSelfCountEcho: null,
+    };
+}
+
+export function parsePersistedCountOperations(value: unknown): PersistedCountOperation[] | null {
+    const record = parseStoredConfig(value);
+    const rawOperations = record?.[CONFIG_COUNT_OPERATIONS_FIELD];
+    if (!Array.isArray(rawOperations)) return null;
+
+    const operations: PersistedCountOperation[] = [];
+    for (const entry of rawOperations.slice(-CONFIG_COUNT_OPERATION_CACHE_LIMIT)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const candidate = entry as Partial<PersistedCountOperation>;
+        const id = parseConfigCountOperationId(candidate.id);
+        const delta = parseConfigCountIncrement(candidate.delta);
+        if (!id || delta === null || !Number.isSafeInteger(candidate.count) || Number(candidate.count) < delta) continue;
+        operations.push({id, delta, count: Number(candidate.count)});
+    }
+    return operations;
+}
+
+export function replaceCompletedCountOperations(
+    state: ConfigAuthorityState,
+    operations: PersistedCountOperation[],
+    maximumCount: number,
+): void {
+    state.completedCountOperations.clear();
+    for (const operation of operations) {
+        if (operation.count <= maximumCount) {
+            state.completedCountOperations.set(operation.id, {delta: operation.delta, count: operation.count});
+        }
+    }
+}
+
+export function getPersistedCountOperations(
+    state: ConfigAuthorityState,
+    nextOperation?: PersistedCountOperation,
+): PersistedCountOperation[] {
+    const operations = [...state.completedCountOperations].map(([id, value]) => ({id, ...value}));
+    if (nextOperation) {
+        // 唯一调用方已在水合前后检查完成日志；进入此处的新操作 ID 尚未提交。
+        operations.push(nextOperation);
+    }
+    return operations.slice(-CONFIG_COUNT_OPERATION_CACHE_LIMIT);
+}
+
+export function createStoredConfigRecord(
+    state: ConfigAuthorityState,
+    nextConfig: Config,
+    revision: number,
+    countOperations = getPersistedCountOperations(state),
+): Record<string, unknown> {
+    return {
+        ...toPublicConfig(nextConfig),
+        [CONFIG_REVISION_FIELD]: revision,
+        ...(state.trustedCredentialStorageContext && countOperations.length > 0
+            ? {[CONFIG_COUNT_OPERATIONS_FIELD]: countOperations}
+            : {}),
+    };
+}
+
+export function notifyListener(listener: ConfigListener, snapshot: Config): void {
+    try {
+        listener(snapshot);
+    } catch {
+        console.warn('[FluentRead] 配置订阅通知失败');
+    }
+}
+
+export function notifyListeners(state: ConfigAuthorityState, nextConfig: Config): void {
+    if (state.listeners.size === 0) return;
+    const snapshot = cloneNormalizedConfig(nextConfig);
+    // UI/副作用订阅失败不能被 initializeConfig 误判为迁移失败，也不能阻止落盘。
+    state.listeners.forEach((listener) => notifyListener(listener, snapshot));
+}
+
+export function applyConfig(state: ConfigAuthorityState, nextConfig: Config): void {
+    Object.assign(state.config, nextConfig);
+    notifyListeners(state, state.config);
+}
+
+export function rememberCommittedConfig(
+    state: ConfigAuthorityState,
+    value: unknown,
+    revision = state.persistedConfigRevision,
+): Config {
+    const normalized = value instanceof Config ? cloneNormalizedConfig(value) : normalizeConfig(value);
+    // revision 来自已校验的存储/响应；本地递增在写入前另行检查溢出。
+    if (!state.lastKnownCommittedConfig || revision >= state.lastKnownCommittedConfigRevision) {
+        state.lastKnownCommittedConfig = normalized;
+        state.lastKnownCommittedConfigRevision = revision;
+    }
+    return state.lastKnownCommittedConfig;
+}
+
+export function committedConfigFromStoredValue(
+    state: ConfigAuthorityState,
+    value: unknown,
+    credentials: ConfigCredentials | null = state.lastKnownCommittedCredentials,
+): Config | null {
+    const parsed = parseStoredConfig(value);
+    if (!parsed) return null;
+    return rememberCommittedConfig(
+        state,
+        mergeConfigCredentials(parsed, credentials || extractConfigCredentials(state.config)),
+        getStoredConfigRevision(parsed),
+    );
+}
+
+export function assertConfigStorageWritesAllowed(state: ConfigAuthorityState): void {
+    if (!state.configStorageWriteOwner) {
+        throw new Error('当前上下文必须通过后台配置协议保存');
+    }
+    if (state.configStorageWritesBlocked) {
+        throw new Error('配置安全迁移未完成，暂不写入存储；请重新加载扩展后重试');
+    }
+}

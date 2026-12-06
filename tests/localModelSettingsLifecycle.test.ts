@@ -136,7 +136,7 @@ function backend() {
     const videoOffscreen = {send: vi.fn((message: {model: VideoPreparationResult['model']}) => start(videoModelDownloadId(message.model), {success: true, model: message.model}).then(response => {
         if (response?.success === true) addVideoKeys(message.model);
         return response;
-    })), sendIfPresent: vi.fn(async () => ({success: true}))};
+    })), sendIfPresent: vi.fn(async (): Promise<Record<string, unknown>> => ({success: true}))};
     const listener = createBackgroundRuntimeMessageListener(createBackgroundMessageRouter<any>([
         ...createLocalTtsBackgroundHandlers({storage, offscreen: ttsOffscreen}),
         ...createVideoSubtitleBackgroundHandlers({storage, offscreen: videoOffscreen as any}),
@@ -656,5 +656,30 @@ describe('automatic video model download through the mounted public UI', () => {
         await h.backend.finish(id, {success: false, error: '模型存储空间不足'});
         expect(h.host.querySelector('[role="alert"]')!.textContent).toContain('模型存储空间不足');
         expectSourcesHidden(h.host);
+    });
+    it('hydrates an externally started active download on mount while ignoring stale progress keys when offscreen is idle', async () => {
+        const key = downloadProgressKey(videoModelDownloadId('small'));
+        const h = await mount('video');
+        // Offscreen 未报告活动下载时，残留存储键不会让卡片误卡在“下载中”。
+        h.backend.values[key] = {loaded: 210_000_000, total: 590_000_000, updatedAt: Date.now()};
+        h.backend.videoOffscreen.sendIfPresent.mockResolvedValueOnce({success: true, downloads: []});
+        dom.window.dispatchEvent(new dom.window.Event('focus'));
+        await settle();
+        expect(h.host.querySelector('[data-video-model-progress="small"]')).toBeNull();
+        expect(h.host.querySelector('[data-video-model-cancel="small"]')).toBeNull();
+
+        // Offscreen 确认 small 正在下载（如从播放器菜单发起）时，切回设置页即显示真实进度与取消按钮。
+        h.backend.videoOffscreen.sendIfPresent.mockResolvedValueOnce({
+            success: true,
+            downloads: [{model: 'small', progress: {loaded: 210_000_000, total: 590_000_000}}],
+        });
+        dom.window.dispatchEvent(new dom.window.Event('focus'));
+        await settle();
+        const bar = h.host.querySelector('[data-video-model-progress="small"]');
+        expect(bar).not.toBeNull();
+        expect(bar!.getAttribute('data-state')).toBe('determinate');
+        expect(bar!.textContent).toContain('35%');
+        expect(h.host.querySelector('[data-video-model-cancel="small"]')).not.toBeNull();
+        h.stop();
     });
 });

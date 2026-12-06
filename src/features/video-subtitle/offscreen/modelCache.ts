@@ -5,7 +5,7 @@
  * 模块边界：只处理模型文件缓存，不创建 Worker、不初始化 ONNX session，也不参与后台 owner 生命周期。
  */
 import {hasSufficientStorage} from '@/src/core/edge-ai/storageBudget';
-import {withModelDownload, type ModelSourcePreference} from '@/src/platform/http/modelDownloads';
+import {createModelDownloadSessionMemory, withModelDownload, type ModelSourcePreference} from '@/src/platform/http/modelDownloads';
 import {createDownloadProgressTracker, type DownloadProgress} from '@/src/core/download/progress';
 import {
   getVideoLocalTranscriptionDownloadBytes,
@@ -201,9 +201,10 @@ export async function cacheVideoAiModelFiles(
   // 界面体积按各模型的默认清单统计；q8 回退没有预计总量，各文件报出大小后才给百分比。
   const tracker = createDownloadProgressTracker(
     files.length,
-    dtype === 'q4' ? getVideoLocalTranscriptionDownloadBytes(model) : 0,
+    dtype === 'q4' ? getVideoLocalTranscriptionDownloadBytes(normalizedModel) : 0,
     progress => onProgress?.(progress),
   );
+  const sessionMemory = createModelDownloadSessionMemory();
   // 所有模型允许慢速持续接收，但全部来源与文件共用十分钟总准备预算。
   const controller = new AbortController();
   let externallyAborted = false;
@@ -243,7 +244,9 @@ export async function cacheVideoAiModelFiles(
           '检查本地模型缓存超时',
         ).catch(() => undefined);
         if (cached) {
-          progress.cached(Number(cached.headers.get('Content-Length')));
+          const cachedBytes = Number(cached.headers.get('Content-Length'));
+          void cached.body?.cancel?.().catch(() => undefined);
+          progress.cached(cachedBytes);
           continue;
         }
       }
@@ -272,6 +275,7 @@ export async function cacheVideoAiModelFiles(
         onSourceStatus: tracker.transfer,
         preference: options.preference,
         customMirrorUrl: options.customMirrorUrl,
+        sessionMemory,
       });
       progress.complete();
     }

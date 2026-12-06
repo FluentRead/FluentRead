@@ -736,6 +736,9 @@ text-align: center !important;
 }
 #${translationMenuId} .fluent-read-video-menu-ai-group { container: fluent-read-video-ai / inline-size !important; }
 @container fluent-read-video-ai (max-width: 190px) {
+#${translationMenuId} .fluent-read-video-menu-ai:not([data-error="true"]):not([data-progress="determinate"]):not([data-downloading="true"]) .fluent-read-video-menu-value { display: none !important; }
+}
+@container fluent-read-video-ai (max-width: 120px) {
 #${translationMenuId} .fluent-read-video-menu-ai:not([data-error="true"]) .fluent-read-video-menu-value { display: none !important; }
 }
 #${translationMenuId} .fluent-read-video-menu-ai {
@@ -779,6 +782,8 @@ font-variant-numeric: tabular-nums !important;
 text-overflow: ellipsis !important;
 }
 #${translationMenuId} .fluent-read-video-menu-ai .fluent-read-video-menu-value:empty { display: none !important; }
+#${translationMenuId} .fluent-read-video-menu-ai[data-downloading="true"] .fluent-read-video-menu-value,
+#${translationMenuId} .fluent-read-video-menu-ai[data-progress="determinate"] .fluent-read-video-menu-value { flex: 0 0 auto !important; color: var(--fr-video-menu-brand-text) !important; font-weight: 600 !important; }
 #${translationMenuId} .fluent-read-video-menu-ai[data-ready="true"] .fluent-read-video-menu-value { color: #8ce0c4 !important; }
 #${translationMenuId} .fluent-read-video-menu-ai[data-error="true"] {
 flex-wrap: wrap !important;

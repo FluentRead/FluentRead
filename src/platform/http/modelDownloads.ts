@@ -113,6 +113,32 @@ export function isModelCacheSource(canonicalUrl: string, source: unknown): boole
         || canonicalUrl.startsWith(`${OFFICIAL}/`) && source === `https://hf-mirror.net${canonicalUrl.slice(OFFICIAL.length)}`;
 }
 
+/** 单次多文件下载任务内的镜像记忆：某源失败后后续文件自动后置该源，成功源优先尝试，不污染全局偏好。 */
+export interface ModelDownloadSessionMemory {
+    preferredOrigin?: string;
+    demotedOrigins: Set<string>;
+}
+
+export function createModelDownloadSessionMemory(): ModelDownloadSessionMemory {
+    return {demotedOrigins: new Set()};
+}
+
+function orderSourcesWithSessionMemory(sources: readonly string[], memory?: ModelDownloadSessionMemory): string[] {
+    if (!memory || sources.length <= 1 || (!memory.preferredOrigin && memory.demotedOrigins.size === 0)) {
+        return [...sources];
+    }
+    const rank = (source: string): number => {
+        const origin = new URL(source).origin;
+        if (memory.preferredOrigin === origin) return 0;
+        if (memory.demotedOrigins.has(origin)) return 2;
+        return 1;
+    };
+    return sources
+        .map((source, index) => ({source, index, priority: rank(source)}))
+        .sort((left, right) => left.priority - right.priority || left.index - right.index)
+        .map(item => item.source);
+}
+
 /** consume 必须在响应体完全接收并校验/写入后完成，才能将一次来源尝试视为成功。 */
 export async function withModelDownload<T>(
     url: string,
@@ -120,6 +146,8 @@ export async function withModelDownload<T>(
     options: {
         signal?: AbortSignal; timeoutMs?: number; connectTimeoutMs?: number; idleTimeoutMs?: number; preference?: ModelSourcePreference;
         customMirrorUrl?: string;
+        /** 多文件任务共用时记住本次任务内可用/失效的镜像源，避免后续文件反复等待失效源超时。 */
+        sessionMemory?: ModelDownloadSessionMemory;
         /** 单文件解码后字节上限；即使没有响应长度也按实际接收字节拦截。 */
         maxBytes?: number;
         /** 每个来源从 0 开始回报已接收字节；total 仅在响应给出未经压缩编码的 Content-Length 时提供。 */
@@ -131,7 +159,10 @@ export async function withModelDownload<T>(
     if (options.maxBytes !== undefined && (!Number.isSafeInteger(options.maxBytes) || options.maxBytes <= 0)) throw new Error('模型文件大小上限无效');
     const active = () => {if (options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');};
     let failure: unknown;
-    const sources = modelDownloadSources(url, options.preference, options.customMirrorUrl);
+    const sources = orderSourcesWithSessionMemory(
+        modelDownloadSources(url, options.preference, options.customMirrorUrl),
+        options.sessionMemory,
+    );
     for (const [index, source] of sources.entries()) {
         active();
         const controller = new AbortController();
@@ -216,14 +247,34 @@ export async function withModelDownload<T>(
                 },
                 cancel: reason => reader!.cancel(reason),
             });
-            const consuming = consume(new Response(stream, {status: response.status, statusText: response.statusText, headers: response.headers}), source);
+            const wrappedHeaders = new Headers(response.headers);
+            // fetch() 已自动解压响应体，继续携带 Content-Encoding 会导致 CacheStorage 读回损坏内容；
+            // 同时移除 Vary: * 与 Set-Cookie，避免 Cache.put 抛错或污染扩展缓存。
+            if (wrappedHeaders.has('Content-Encoding')) {
+                wrappedHeaders.delete('Content-Encoding');
+                wrappedHeaders.delete('Content-Length');
+            }
+            wrappedHeaders.delete('Transfer-Encoding');
+            wrappedHeaders.delete('Set-Cookie');
+            if ((wrappedHeaders.get('Vary') ?? '').includes('*')) {
+                wrappedHeaders.delete('Vary');
+            }
+            const consuming = consume(new Response(stream, {status: response.status, statusText: response.statusText, headers: wrappedHeaders}), source);
             const result = await Promise.race([consuming, interrupted]);
             active();
             if (controller.signal.aborted) throw new DOMException('模型下载超时', 'TimeoutError');
+            if (options.sessionMemory && sources.length > 1) {
+                options.sessionMemory.preferredOrigin = origin;
+                options.sessionMemory.demotedOrigins.delete(origin);
+            }
             return result;
         } catch (error) {
             active();
             if (error instanceof Error && error.name === 'QuotaExceededError') throw error;
+            if (options.sessionMemory && sources.length > 1) {
+                if (options.sessionMemory.preferredOrigin === origin) options.sessionMemory.preferredOrigin = undefined;
+                options.sessionMemory.demotedOrigins.add(origin);
+            }
             failure = controller.signal.aborted ? new Error('模型文件下载超过等待时限', {cause: error}) : error;
         } finally {
             clearTimeout(idle); clearTimeout(total); clearTimeout(connecting); controller.abort();

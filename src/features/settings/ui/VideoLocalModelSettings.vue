@@ -118,7 +118,12 @@ import {
   type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/domain/public';
 import type {Config} from '@/src/core/config/model';
-import {videoModelDownloadId, type DownloadProgress as DownloadProgressValue} from '@/src/core/download/progress';
+import {
+  downloadProgressKey,
+  normalizeDownloadProgress,
+  videoModelDownloadId,
+  type DownloadProgress as DownloadProgressValue,
+} from '@/src/core/download/progress';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {watchDownloadProgress} from '@/src/platform/storage/downloadProgress';
 import DownloadProgress from '@/src/ui/components/DownloadProgress.vue';
@@ -376,6 +381,48 @@ async function refresh(force = false): Promise<void> {
   }
 }
 
+let activeDownloadsGeneration = 0;
+
+/** 仅当本地存储存在进度键时才向后台复核离屏活动下载，避免把上次崩溃残留的旧键误判为下载中。 */
+async function syncActiveDownloads(): Promise<void> {
+  const current = capture();
+  if (!current() || props.config.videoTranscriptionProvider === 'native-qwen' || !browserCapabilities.extensionDom) return;
+  const getLocal = (browser.storage?.local as {get?: (keys: string[]) => Promise<Record<string, unknown>>} | undefined)?.get;
+  if (typeof getLocal !== 'function') return;
+  const request = ++activeDownloadsGeneration;
+  try {
+    const keys = modelOptions.map(item => downloadProgressKey(videoModelDownloadId(item.value)));
+    const stored = await getLocal.call(browser.storage.local, keys);
+    if (!current() || request !== activeDownloadsGeneration) return;
+    const hasProgressKey = keys.some(key => stored && stored[key] !== undefined);
+    if (!hasProgressKey) return;
+    const response = await sendWithTimeout<{
+      success?: boolean;
+      downloads?: Array<{model?: unknown; progress?: unknown}>;
+    } | undefined>(
+      {type: 'fluentReadGetActiveLocalVideoModelDownloads'},
+      3_000,
+      'active-download-sync-timeout',
+    );
+    if (!current() || request !== activeDownloadsGeneration) return;
+    if (response?.success !== true || !Array.isArray(response.downloads)) return;
+    const nextObserved = new Set(observedDownloads.value);
+    const nextProgress = {...progress.value};
+    for (const entry of response.downloads) {
+      const model = modelOptions.find(item => item.value === entry?.model)?.value;
+      if (!model || downloaded.value.includes(model)) continue;
+      nextObserved.add(model);
+      const parsed = normalizeDownloadProgress(entry.progress)
+        ?? normalizeDownloadProgress(stored[downloadProgressKey(videoModelDownloadId(model))]);
+      if (parsed) nextProgress[model] = parsed;
+    }
+    observedDownloads.value = [...nextObserved];
+    progress.value = nextProgress;
+  } catch {
+    // 复核失败不影响后续实时 storage.onChanged 事件与手动下载。
+  }
+}
+
 async function cancelDownload(model: VideoLocalTranscriptionModel, current = capture()): Promise<void> {
   if (!current() || !isDownloading(model) || isMigrating(model) || cancelling.value.includes(model)) return;
   cancelling.value = [...cancelling.value, model];
@@ -548,6 +595,7 @@ watch(() => [mounted.value, revision.value], () => {
   modelGeneration++;
   cacheGeneration++;
   directoryGeneration++;
+  activeDownloadsGeneration++;
   sharedDirectoryBusy.value = false;
   downloading.value = [];
   cancelling.value = [];
@@ -579,6 +627,7 @@ watch(() => [mounted.value, revision.value], () => {
     lastVisibleRefreshAt = now;
     lastVisibleRefreshType = type;
     void refresh();
+    void syncActiveDownloads();
     void refreshSharedDirectory();
     void refreshCacheStats();
   };
@@ -595,6 +644,7 @@ watch(() => [mounted.value, revision.value], () => {
     window.removeEventListener('focus', refreshVisibleCacheStats);
   };
   void refresh(true);
+  void syncActiveDownloads();
   void refreshSharedDirectory();
   void refreshCacheStats();
 }, {flush: 'sync'});

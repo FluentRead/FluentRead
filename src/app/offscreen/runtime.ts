@@ -95,9 +95,10 @@ export function startOffscreenApp(): void {
     }));
     configureLocalTranslationDownloadNotifications(downloadNotifications.notify);
     // 离屏页面不能直接写扩展存储；进度交给后台转存，设置页与网页内界面再从存储变化事件读取。
+    // 15 秒心跳在连接等待或磁盘落盘停顿期维持 MV3 Service Worker 活跃并刷新存储时间戳。
     const downloads = createDownloadProgressPublisher((message) => {
         runtime.sendMessage(message, () => void runtime.lastError);
-    });
+    }, {heartbeatIntervalMs: 15_000});
 
     const imageTranslation = createLazyLoader<ImageTranslationModule>(
         async () => {
@@ -269,6 +270,7 @@ export function startOffscreenApp(): void {
             },
             cancelLocalTtsPrepare: () => localTts.getLoaded()?.cancelLocalTtsModelPrepare() ?? false,
             cancelVideoAiPrepare: (model) => videoTranscription.getLoaded()?.cancelVideoAiModelPrepare(model) ?? false,
+            getActiveVideoAiDownloads: () => videoTranscription.getLoaded()?.getActiveVideoAiModelDownloads() ?? [],
             removeMangaModelAsset: async (kind) => (await imageTranslation.load()).removeMangaModelAsset(kind),
             syncMirrorState: ({preference, customMirrorUrl, probes}) => {
                 setSharedModelMirrorPreferences({preference, customMirrorUrl});

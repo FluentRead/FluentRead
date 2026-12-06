@@ -4,12 +4,13 @@
  * 主要内容：根据指针或焦点选中已翻译原译文对，用快捷键或独立浮层入口打开编辑器；封闭 Shadow UI 懒挂载，失效时归还节点与观察器所有权，保证同节点重译后可再次观察，失效代次与 AbortSignal 清理监听和迟到挂载。
  * 模块边界：只读宿主译文发现，不把按钮插入翻译容器；原译文读取和刷新通过全文翻译公开端口注入，存储由 services 公共接口负责。
  */
+import type {Component} from 'vue';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {createVueShadowUi} from '@/src/platform/shadow-ui';
 import {createPersonalCorrectionController} from '../controller';
 import type {PersonalCorrectionUiPorts} from '../types';
-import PersonalCorrectionPanel from '../ui/PersonalCorrectionPanel.vue';
 
+let loadedPersonalCorrectionPanel: Component | null = null;
 let owner: {dispose(): void} | undefined;
 export function unmountPersonalCorrections(): void {owner?.dispose();}
 
@@ -21,11 +22,18 @@ export function mountPersonalCorrections(ctx: ContentScriptContext, signal: Abor
   const current = () => active && !signal.aborted && !ctx.isInvalid;
   const controller = createPersonalCorrectionController(ports, current);
   function ensureUi(): void {
+    if (import.meta.env.BROWSER === 'userscript') return;
     if (ui && !ui.shadowHost.isConnected) {try {ui.remove();} catch { /* 已失效宿主不妨碍释放归属。 */ } ui = undefined; failures += 1;}
     if (!current() || ui || mounting || failures >= 2) return;
-    mounting = createVueShadowUi(ctx, {name: 'fluent-read-personal-corrections', hostId: 'fluent-read-personal-corrections',
-      mode: 'closed', component: PersonalCorrectionPanel, props: {controller}})
-      .then(mounted => {if (current()) ui = mounted; else mounted.remove();})
+    const createUi = (component: Component) => createVueShadowUi(ctx, {name: 'fluent-read-personal-corrections', hostId: 'fluent-read-personal-corrections',
+      mode: 'closed', component, props: {controller}})
+      .then(mounted => {if (current()) ui = mounted; else mounted.remove();});
+    mounting = (loadedPersonalCorrectionPanel
+      ? createUi(loadedPersonalCorrectionPanel)
+      : import('../ui/PersonalCorrectionPanel.vue').then(mod => {
+        loadedPersonalCorrectionPanel = mod.default;
+        return current() ? createUi(loadedPersonalCorrectionPanel) : undefined;
+      }))
       .catch(() => {failures += 1; controller.close();})
       .finally(() => {mounting = undefined;});
   }

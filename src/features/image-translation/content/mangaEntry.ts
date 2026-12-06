@@ -4,18 +4,18 @@
  * 主要内容：用地址识别阅读页，在已有 Shadow UI 中持有唯一按需文字面板并同步独立悬浮坞左右/垂直停靠位置；主入口和悬浮球共享打开状态与可信触发目标，不自动读取；暴露可选 onPeekOriginal 端口并在暂停、禁用或卸载时安全复位对照态，并桥接一键重试失败页端口 retryFailed；注册实际宿主并按实例释放，订阅会话和配置，卸载即时退订，挂载所有权防止迟到实例影响新入口。
  * 模块边界：仅编排 feature 内部 UI 与公共配置、浏览器消息端口，不下载模型、不实现翻译，宿主脚本不能通过合成 DOM 事件发起动作。
  */
-import {reactive} from 'vue';
+import {reactive, type Component} from 'vue';
 import browser from 'webextension-polyfill';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {createVueShadowUi, type VueShadowMount} from '@/src/platform/shadow-ui';
-import mangaEntryStyles from '../ui/manga-entry.css?inline';
 import type {ShadowRootContentScriptUi} from 'wxt/utils/content-script-ui/shadow-root';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
 import {resolveMangaSite, resolveMangaSourceLanguage} from '@/src/core/config/manga';
-import MangaEntry from '../ui/MangaEntry.vue';
 import {subscribeMangaTranslation, toggleMangaTranslation, retryFailedMangaTranslation, getMangaReadingCandidates, readMangaReadingCandidate, observeMangaReadingCandidate, registerMangaReadingOverlayHost, registerMangaReadingOpener} from './runtime';
 import type {MangaTranslationStatus} from './mangaSession';
+
+let loadedMangaEntryUi: {component: Component; css: string} | null = null;
 
 export interface MangaEntryPorts {
     startAreaTranslation?: () => boolean | Promise<boolean>;
@@ -88,7 +88,7 @@ export function mountMangaEntry(ctx: ContentScriptContext, ports: MangaEntryPort
     const onPeekOriginal = ports.onPeekOriginal
         ? (next: boolean) => {if (request === owner && !removed && (!next || allowed())) setPeeking(next);}
         : undefined;
-    pending = createVueShadowUi(ctx, {name: 'fluent-read-manga-entry', hostId: 'fluent-read-manga-entry-container', component: MangaEntry, mode: 'closed', css:mangaEntryStyles,
+    const createUi = ({component, css: mangaEntryStyles}: {component: Component; css: string}) => createVueShadowUi(ctx, {name: 'fluent-read-manga-entry', hostId: 'fluent-read-manga-entry-container', component, mode: 'closed', css:mangaEntryStyles,
         props: {status, settings, dockPosition, page,reading,readingState,readManga:openMangaReading,onPeekOriginal,
             readingChanged:(open:boolean)=>{if(request===owner && !removed){readingState.open=open;publishReading(open);}},
             startAreaTranslation: async () => config.on && config.imageTranslationMangaEnabled && status.available && status.areaFallback === true
@@ -103,12 +103,23 @@ export function mountMangaEntry(ctx: ContentScriptContext, ports: MangaEntryPort
             persist: (patch: Record<string, unknown>) => requestConfigPatch(patch, message => browser.runtime.sendMessage(message)),
             openSettings: () => {void browser.runtime.sendMessage({type: 'openOptionsPage', section: 'settings-image-translation'}).catch(() => undefined);},
         },
-    }).then(value => {if (request !== owner || !config.on || !config.imageTranslationMangaEnabled || !isMangaReaderPage()) {value.remove();remove();return;}
+    });
+    const isStillActive = () => request === owner && config.on && config.imageTranslationMangaEnabled && isMangaReaderPage();
+    pending = (loadedMangaEntryUi
+        ? createUi(loadedMangaEntryUi)
+        : (import.meta.env.BROWSER === 'userscript'
+            ? Promise.resolve(null)
+            : Promise.all([import('../ui/MangaEntry.vue'), import('../ui/manga-entry.css?inline')]).then(([comp, styles]) => {
+                loadedMangaEntryUi = {component: comp.default, css: styles.default};
+                return request === owner ? createUi(loadedMangaEntryUi) : null;
+            }))
+    ).then(value => {
+        if (!value || !isStillActive()) {value?.remove();remove();return;}
         // 与译图使用同一根层级，避免被 Pixiv 的 body 堆叠上下文压到译图下方。
         try {if (value.shadowHost) {document.documentElement.appendChild(value.shadowHost);releaseOverlay=registerMangaReadingOverlayHost(value.shadowHost);}}
         catch (error) {value.remove();throw error;}
-        ui = value;})
-        .catch(error => {remove();throw error;}).finally(() => {if (request === owner) pending = null;});
+        ui = value;
+    }).catch(error => {remove();throw error;}).finally(() => {if (request === owner) pending = null;});
     return pending;
 }
 export function openMangaEntry(): boolean {

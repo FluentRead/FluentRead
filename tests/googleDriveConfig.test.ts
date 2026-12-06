@@ -178,7 +178,7 @@ describe('Google Drive 完整快照和安全合并', () => {
         expect(diff.changes.find(change => change.label === '翻译缓存条数上限')).toMatchObject({local: '10000', remote: '2000'});
         const selected = resolveDriveSyncDiff(diff, Object.fromEntries(diff.changes.map(change => [change.id, 'remote'])));
         expect(selected.translationAppearance).toEqual({color: 'other-secret', weight: 400});
-        for (const patch of [{from: 'en'}, {to: 'fr'}, {style: 1}, {inputBoxTranslationInterval: 100}, {videoSubtitleFontSize: 100}, {theme: 'unknown'}, {translationCacheMaxBytes: Infinity}]) {
+        for (const patch of [{from: 'auto'}, {from: 'en'}, {from: 'unknown-lang'}, {to: 'fr'}, {style: 1}, {inputBoxTranslationInterval: 100}, {videoSubtitleFontSize: 100}, {theme: 'unknown'}, {translationCacheMaxBytes: Infinity}]) {
             expect(buildDriveSyncDiff(null, {}, patch).changes).toHaveLength(1);
         }
     });
@@ -251,6 +251,11 @@ describe('普通云备份范围与 v1 兼容', () => {
         const old = {...payload, config: {...payload.config, freeTranslationOrder: order}};
         expect(parseDriveSyncSnapshot(old)).toEqual({config: old.config, includesSensitive: false});
         expect(toDriveSyncConfig(parseDriveSyncPayload(old)).freeTranslationOrder).toEqual(['microsoft', 'google']);
+        const legacyOcr = {...payload, config: {...payload.config, imageTranslationOcrEngine: 'tesseract'}};
+        expect(parseDriveSyncSnapshot(legacyOcr)).toEqual({
+            config: {...payload.config, imageTranslationOcrEngine: 'paddle'},
+            includesSensitive: false,
+        });
         for (const injected of [{opaque: 'fixture-hidden-field'}, {token: 'fixture-secret'}, ['nested']]) {
             expect(() => parseDriveSyncPayload({...old, config: {...old.config, freeTranslationOrder: [...order, injected]}})).toThrow('不属于此范围');
         }

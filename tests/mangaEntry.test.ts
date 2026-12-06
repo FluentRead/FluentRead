@@ -39,6 +39,7 @@ describe('独立漫画入口所有权和配置端口', () => {
     it('releases a successor activation after cleanup synchronously remounts a pending entry',async()=>{
         const first=deferred(),second=deferred();mocks.create.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
         const old=mountMangaEntry({} as never);let successor:Promise<void>|undefined;
+        await vi.waitFor(()=>expect(mocks.create).toHaveBeenCalledOnce());
         mocks.stopOpener.mockImplementationOnce(()=>{unmountMangaEntry();successor=mountMangaEntry({} as never);});
         unmountMangaEntry();first.resolve({remove:vi.fn()});second.resolve({remove:vi.fn(),mounted:{instance:{open:vi.fn()}}});await old;await successor;
         unmountMangaEntry();expect(mocks.stopOpener).toHaveBeenCalledTimes(2);expect(mocks.stopConfig).toHaveBeenCalledTimes(2);expect(mocks.stopStatus).toHaveBeenCalledTimes(2);
@@ -334,5 +335,17 @@ describe('独立漫画入口所有权和配置端口', () => {
         Object.assign(mocks.config, {floatingBallPosition: 'left', floatingBallVerticalPosition: 0.72});
         mocks.subscribe.mock.calls[0][0]();
         expect(props().dockPosition).toEqual({side: 'left', verticalPosition: 0.72});
+    });
+    it('油猴构建不加载漫画入口组件，且首次动态导入途中卸载不创建迟到宿主', async () => {
+        vi.resetModules();
+        const fresh = await import('@/src/features/image-translation/content/mangaEntry');
+        vi.stubEnv('BROWSER', 'userscript');
+        await fresh.mountMangaEntry({} as never);
+        expect(mocks.create).not.toHaveBeenCalled();
+        vi.unstubAllEnvs();
+        const pending = fresh.mountMangaEntry({} as never);
+        fresh.unmountMangaEntry();
+        await pending;
+        expect(mocks.create).not.toHaveBeenCalled();
     });
 });

@@ -7,6 +7,8 @@
  */
 
 import {
+    getActiveDomReadCache,
+    getCachedComputedStyle,
     getComposedParent,
     getElementTagName,
     getTranslatableControlValueAttribute,
@@ -73,15 +75,11 @@ export function isSemanticHeadingElement(element: Element): boolean {
 }
 
 export function getElementDisplay(element: Element): string {
-    try {
-        const view = element.ownerDocument?.defaultView;
-        return view?.getComputedStyle(element).display.trim().toLowerCase() ?? '';
-    } catch {
-        return '';
-    }
+    const style = getCachedComputedStyle(element);
+    return style?.display ? style.display.trim().toLowerCase() : '';
 }
 
-export function isBlockBoundary(element: Element): boolean {
+function computeBlockBoundary(element: Element): boolean {
     const tag = getElementTagName(element);
     if (isPreparedManpageParagraph(element)) return true;
     if (isPlainTextDocumentPre(element)) return true;
@@ -99,9 +97,21 @@ export function isBlockBoundary(element: Element): boolean {
     return semanticBlockTags.has(tag);
 }
 
+export function isBlockBoundary(element: Element): boolean {
+    const cache = getActiveDomReadCache();
+    if (cache) {
+        const cached = cache.blockBoundaries.get(element);
+        if (cached !== undefined) return cached;
+    }
+    const result = computeBlockBoundary(element);
+    cache?.blockBoundaries.set(element, result);
+    return result;
+}
+
 function hasComposedAncestor(
     element: Element,
     predicate: (ancestor: Element) => boolean,
+    stop?: (ancestor: Element) => boolean,
 ): boolean {
     let current: Element | null = getComposedParent(element);
     let depth = 0;
@@ -109,6 +119,7 @@ function hasComposedAncestor(
         depth += 1;
         // 祖先过深而无法安全分类时，不授予内容上下文例外；发现流程使用相同的硬深度上限。
         if (depth > maxComposedAncestorDepth) return false;
+        if (stop?.(current)) return false;
         if (predicate(current)) return true;
         current = getComposedParent(current);
     }
@@ -152,11 +163,12 @@ export function isIncludedSidebarRegion(
     element: Element,
     regionOptions?: StructuralRegionOptions,
 ): boolean {
-    return regionOptions?.includeSidebarRegions === true &&
-        ['aside', 'nav'].includes(getElementTagName(element));
+    if (regionOptions?.includeSidebarRegions !== true) return false;
+    const tag = getElementTagName(element);
+    return tag === 'aside' || tag === 'nav';
 }
 
-export function isStructuralContainer(
+function computeStructuralContainer(
     element: Element,
     regionOptions?: StructuralRegionOptions,
 ): boolean {
@@ -172,6 +184,23 @@ export function isStructuralContainer(
     // 经常混合可读 H1、元数据和编辑工具，H1 例外会单独分类。
     if (tag === 'aside' && isEmbeddedContentAside(element)) return false;
     return true;
+}
+
+export function isStructuralContainer(
+    element: Element,
+    regionOptions?: StructuralRegionOptions,
+): boolean {
+    const cache = getActiveDomReadCache();
+    const bucket = cache
+        ? (regionOptions?.includeSidebarRegions ? cache.sidebarStructuralContainers : cache.structuralContainers)
+        : undefined;
+    if (bucket) {
+        const cached = bucket.get(element);
+        if (cached !== undefined) return cached;
+    }
+    const result = computeStructuralContainer(element, regionOptions);
+    bucket?.set(element, result);
+    return result;
 }
 
 export function hasStructuralAncestor(
@@ -280,8 +309,7 @@ function isControlLabelSurface(
     return text.length > 0 && text.length <= maxControlLabelLength && !sentenceEndingPattern.test(text);
 }
 
-/** 全部节点仍把完整段落/标题交给正文渲染；导航列表和应用标签使用原位文本槽。 */
-export function getAllScopeCandidateKind(element: Element): TranslationCandidateKind {
+function computeAllScopeCandidateKind(element: Element): TranslationCandidateKind {
     if (isPreparedManpageParagraph(element)) return 'content';
     if (isSemanticHeadingElement(element)) return 'content';
     if (isStructuralContainer(element) ||
@@ -297,6 +325,21 @@ export function getAllScopeCandidateKind(element: Element): TranslationCandidate
         : 'content';
 }
 
+/** 全部节点仍把完整段落/标题交给正文渲染；导航列表和应用标签使用原位文本槽。 */
+export function getAllScopeCandidateKind(element: Element): TranslationCandidateKind {
+    const cache = getActiveDomReadCache();
+    if (cache) {
+        const cached = cache.allScopeKinds.get(element);
+        if (cached !== undefined) return cached;
+    }
+    const result = computeAllScopeCandidateKind(element);
+    cache?.allScopeKinds.set(element, result);
+    return result;
+}
+
+const allScopeSemanticOwnerCaches = new WeakMap<TranslationTextProtectionCache, WeakMap<Element, boolean>>();
+const readableBlockChildCaches = new WeakMap<TranslationTextProtectionCache, WeakMap<Element, boolean>>();
+
 /**
  * 内联强调和链接沿用最近正文/控件的文本所有权，避免扩大范围后把现有段落细分成嵌套
  * 译文。普通应用 div/span 不形成该语义边界，因此独立标签仍可作为原位控件发现。
@@ -307,16 +350,30 @@ function hasAllScopeSemanticOwner(
     protectionCache?: TranslationTextProtectionCache,
     protectionOptions?: TranslationTextProtectionOptions,
 ): boolean {
-    let crossedUIBoundary = false;
-    return hasComposedAncestor(element, (ancestor) => {
-        crossedUIBoundary = crossedUIBoundary || isStructuralContainer(ancestor) ||
-            allScopeUIRoles.has(ancestor.getAttribute('role')?.trim().toLowerCase() ?? '');
-        return !crossedUIBoundary && (
+    const parent = getComposedParent(element);
+    let cache: WeakMap<Element, boolean> | undefined;
+    if (protectionCache && parent) {
+        cache = allScopeSemanticOwnerCaches.get(protectionCache);
+        if (!cache) {
+            cache = new WeakMap();
+            allScopeSemanticOwnerCaches.set(protectionCache, cache);
+        }
+        const cached = cache.get(parent);
+        if (cached !== undefined) return cached;
+    }
+    const isUIBoundary = (ancestor: Element): boolean =>
+        isStructuralContainer(ancestor) ||
+        allScopeUIRoles.has(ancestor.getAttribute('role')?.trim().toLowerCase() ?? '');
+    const result = hasComposedAncestor(
+        element,
+        (ancestor) =>
             isAllScopeControl(ancestor) ||
             getAllScopeCandidateKind(ancestor) === 'content' ||
-            collectDoubleBrParagraphBarriers(ancestor, shouldStayOriginal, protectionCache, protectionOptions) !== null
-        );
-    });
+            collectDoubleBrParagraphBarriers(ancestor, shouldStayOriginal, protectionCache, protectionOptions) !== null,
+        isUIBoundary,
+    );
+    cache?.set(parent!, result);
+    return result;
 }
 
 /**
@@ -324,23 +381,39 @@ function hasAllScopeSemanticOwner(
  * 使用 composed 祖先也能覆盖开放 Shadow DOM 中的标签；保持与核心硬守卫相同的深度上限。
  */
 export function findTranslationControlOwner(element: Element): Element | null {
+    const cache = getActiveDomReadCache();
+    if (cache && cache.controlOwners.has(element)) return cache.controlOwners.get(element)!;
+    const chain: Element[] = [];
     let current: Element | null = element;
     let depth = 0;
+    let owner: Element | null = null;
     while (current && !isDocumentSurface(current)) {
         if (depth > maxComposedAncestorDepth) return null;
-        if (isTranslationTooltip(current)) return null;
-        if (isTranslationControlElement(current)) return current;
+        if (cache && cache.controlOwners.has(current)) {
+            owner = cache.controlOwners.get(current)!;
+            break;
+        }
+        if (isTranslationTooltip(current)) break;
+        if (isTranslationControlElement(current)) {
+            owner = current;
+            break;
+        }
+        chain.push(current);
         current = getComposedParent(current);
         depth += 1;
     }
-    return null;
+    if (cache) {
+        for (const item of chain) cache.controlOwners.set(item, owner);
+        if (current && !isDocumentSurface(current)) cache.controlOwners.set(current, owner);
+    }
+    return owner;
 }
 
 /**
  * 可点击卡片或菜单项可能包含独立操作按钮；这些边界不能被外层控件整块吞并。
  * 扫描超限时同样选择拆分标签，避免对异常宽深控件执行无界探测。
  */
-function hasNestedTranslationControl(element: Element): boolean {
+function computeHasNestedTranslationControl(element: Element): boolean {
     const pending: Element[] = [element];
     let visited = 0;
     while (pending.length > 0) {
@@ -350,9 +423,23 @@ function hasNestedTranslationControl(element: Element): boolean {
         const children = current.children;
         const shadowChildren = current.shadowRoot?.children;
         if (visited + pending.length + children.length + (shadowChildren?.length ?? 0) > maxDirectRunNodes) return true;
-        pending.push(...Array.from(children), ...Array.from(shadowChildren ?? []));
+        for (let index = 0; index < children.length; index += 1) pending.push(children[index]!);
+        if (shadowChildren) {
+            for (let index = 0; index < shadowChildren.length; index += 1) pending.push(shadowChildren[index]!);
+        }
     }
     return false;
+}
+
+function hasNestedTranslationControl(element: Element): boolean {
+    const cache = getActiveDomReadCache();
+    if (cache) {
+        const cached = cache.nestedControls.get(element);
+        if (cached !== undefined) return cached;
+    }
+    const result = computeHasNestedTranslationControl(element);
+    cache?.nestedControls.set(element, result);
+    return result;
 }
 
 export function hasDirectReadableText(
@@ -361,9 +448,16 @@ export function hasDirectReadableText(
     protectionCache?: TranslationTextProtectionCache,
     protectionOptions?: TranslationTextProtectionOptions,
 ): boolean {
-    if (element.childNodes.length > maxDirectRunNodes) return false;
-    const inlineNodes = Array.from(element.childNodes).filter((child) =>
-        child.nodeType === 3 || (child.nodeType === 1 && !isBlockBoundary(child as Element)));
+    const inlineNodes: ChildNode[] = [];
+    let count = 0;
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+        count += 1;
+        if (count > maxDirectRunNodes) return false;
+        if (child.nodeType === 3 || (child.nodeType === 1 && !isBlockBoundary(child as Element))) {
+            inlineNodes.push(child);
+        }
+    }
+    if (inlineNodes.length === 0) return false;
     return hasMeaningfulTranslationTextInNodes(
         inlineNodes,
         shouldStayOriginal,
@@ -378,19 +472,40 @@ export function hasReadableBlockChild(
     protectionCache?: TranslationTextProtectionCache,
     protectionOptions?: TranslationTextProtectionOptions,
 ): boolean {
-    if (element.children.length > maxBlockChildrenToProbe) return true;
-    return Array.from(element.children).some((child) => {
+    let cache: WeakMap<Element, boolean> | undefined;
+    if (protectionCache) {
+        cache = readableBlockChildCaches.get(protectionCache);
+        if (!cache) {
+            cache = new WeakMap();
+            readableBlockChildCaches.set(protectionCache, cache);
+        }
+        const cached = cache.get(element);
+        if (cached !== undefined) return cached;
+    }
+    let result = false;
+    let count = 0;
+    for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+        count += 1;
+        if (count > maxBlockChildrenToProbe) {
+            result = true;
+            break;
+        }
         // flex/grid 会把自有原文槽 blockify；已验证的槽是渲染包装，不是独立正文块。
         // 只信任调用方完成来源与节点身份校验后提供的集合，不按 class 放行。
-        if (protectionOptions?.sourceTextSlotHosts?.has(child)) return false;
-        if (!isBlockBoundary(child)) return false;
-        return hasMeaningfulTranslationTextInNodes(
+        if (protectionOptions?.sourceTextSlotHosts?.has(child)) continue;
+        if (!isBlockBoundary(child)) continue;
+        if (hasMeaningfulTranslationTextInNodes(
             [child],
             shouldStayOriginal,
             protectionCache,
             protectionOptions,
-        );
-    });
+        )) {
+            result = true;
+            break;
+        }
+    }
+    cache?.set(element, result);
+    return result;
 }
 
 const doubleBrBarrierCaches = new WeakMap<TranslationTextProtectionCache, WeakMap<Element, ReadonlySet<Element> | null>>();

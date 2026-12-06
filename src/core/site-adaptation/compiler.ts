@@ -1,7 +1,7 @@
 /**
  * @file src/core/site-adaptation/compiler.ts
  * 文件职责：将网站适配 JSON 编译为既有候选引擎使用的适配器，并组合内置与用户规则。
- * 主要内容：编译精确元素禁译覆盖及其动态属性依赖，展开单层模板、预编译域名与路径索引并缓存冻结规则包的编译结果，执行自定义整条覆盖；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签以及跨正文与全节点范围的侧边栏/用户名/@handle/时间戳/浏览量；用户覆盖与停用会撤销内置能力。
+ * 主要内容：编译精确元素禁译覆盖及其动态属性依赖，展开单层模板、预编译域名与路径索引、按规则惰性延迟编译声明式选择器，支持按当前 URL 仅编译匹配规则（composeSiteAdaptersForUrl）并缓存冻结规则包的编译结果，执行自定义整条覆盖；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签；用户覆盖与停用会撤销内置能力。
  * 模块边界：仅匹配 URL 与声明内容边界，不注入脚本或样式，不监听页面生命周期。
  */
 
@@ -161,9 +161,11 @@ interface HostPreviewRuleEntry {
 interface SiteRuleHostIndex {
     exact: Map<string, HostPreviewRuleEntry[]>;
     wildcard: Map<string, HostPreviewRuleEntry[]>;
+    orderById: Map<string, number>;
 }
 
 const frozenHostIndexCache = new WeakMap<SiteRulePack, SiteRuleHostIndex>();
+const deeplyFrozenPacks = new WeakSet<SiteRulePack>();
 
 function normalizeMatchHost(host: string): string {
     return host.toLowerCase().replace(/\.$/u, '');
@@ -172,12 +174,14 @@ function normalizeMatchHost(host: string): string {
 function buildSiteRuleHostIndex(pack: SiteRulePack): SiteRuleHostIndex {
     const exact = new Map<string, HostPreviewRuleEntry[]>();
     const wildcard = new Map<string, HostPreviewRuleEntry[]>();
+    const orderById = new Map<string, number>();
     const add = (bucket: Map<string, HostPreviewRuleEntry[]>, key: string, entry: HostPreviewRuleEntry) => {
         const list = bucket.get(key);
         if (list) list.push(entry);
         else bucket.set(key, [entry]);
     };
     pack.rules.forEach((rule, index) => {
+        orderById.set(rule.id, index);
         const entry: HostPreviewRuleEntry = {
             index,
             rule,
@@ -190,7 +194,7 @@ function buildSiteRuleHostIndex(pack: SiteRulePack): SiteRuleHostIndex {
             else if (normalized) add(exact, normalized, entry);
         }
     });
-    return {exact, wildcard};
+    return {exact, wildcard, orderById};
 }
 
 function isDeeplyFrozen(value: unknown): boolean {
@@ -200,7 +204,10 @@ function isDeeplyFrozen(value: unknown): boolean {
 }
 
 function isCacheableRulePack(pack: SiteRulePack): boolean {
-    return pack === builtinSiteRulePack || isDeeplyFrozen(pack);
+    if (pack === builtinSiteRulePack || deeplyFrozenPacks.has(pack)) return true;
+    if (!isDeeplyFrozen(pack)) return false;
+    deeplyFrozenPacks.add(pack);
+    return true;
 }
 
 function getSiteRuleHostIndex(pack: SiteRulePack): SiteRuleHostIndex {
@@ -213,12 +220,10 @@ function getSiteRuleHostIndex(pack: SiteRulePack): SiteRuleHostIndex {
     return cached;
 }
 
-/** 按主机名哈希索引与预编译路径片段快速查找命中 URL 的规则，避免为预览全量编译 200+ 适配器。 */
-export function matchSiteRulesForUrl(pack: SiteRulePack, url: URL): SiteRule[] {
+function matchIndexedRulesForUrl(index: SiteRuleHostIndex, url: URL): HostPreviewRuleEntry[] {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return [];
     const hostname = normalizeMatchHost(url.hostname);
     if (!hostname) return [];
-    const index = getSiteRuleHostIndex(pack);
     const matched = new Map<number, HostPreviewRuleEntry>();
     const collect = (entries: readonly HostPreviewRuleEntry[] | undefined) => {
         if (!entries) return;
@@ -233,58 +238,101 @@ export function matchSiteRulesForUrl(pack: SiteRulePack, url: URL): SiteRule[] {
     }
     return [...matched.values()]
         .sort((left, right) => left.index - right.index)
-        .filter((entry) => matchesRulePaths(url.pathname, entry.includePaths, entry.excludePaths))
-        .map((entry) => entry.rule);
+        .filter((entry) => matchesRulePaths(url.pathname, entry.includePaths, entry.excludePaths));
 }
 
-/** 编译单条站点适配规则；供全量编译与 HostnameSuffixIndex 按需惰性编译共用。 */
+/** 按主机名哈希索引与预编译路径片段快速查找命中 URL 的规则，避免为预览全量编译 200+ 适配器。 */
+export function matchSiteRulesForUrl(pack: SiteRulePack, url: URL): SiteRule[] {
+    return matchIndexedRulesForUrl(getSiteRuleHostIndex(pack), url).map((entry) => entry.rule);
+}
+
+interface CompiledMatchHost {
+    readonly hostname: string;
+    readonly includeSubdomains: boolean;
+    readonly suffix: string;
+}
+
+function compileMatchHost(raw: string): CompiledMatchHost {
+    const includeSubdomains = raw.startsWith('*.');
+    const hostname = normalizeMatchHost(includeSubdomains ? raw.slice(2) : raw);
+    return {hostname, includeSubdomains, suffix: `.${hostname}`};
+}
+
+function matchesCompiledHostList(hostname: string, hosts: readonly CompiledMatchHost[]): boolean {
+    for (const host of hosts) {
+        if (hostname === host.hostname || (host.includeSubdomains && hostname.endsWith(host.suffix))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** 编译单条站点适配规则；供全量编译与 HostnameSuffixIndex 按需惰性编译共用，并将声明式选择器展开延迟到首次真正命中页面时。 */
 export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter {
-    const recipe = resolveRecipe(pack, rule);
+    const compiledHosts = rule.match.hosts.map(compileMatchHost).filter((host) => host.hostname !== '');
     const includePaths = compilePathPatterns(rule.match.paths);
     const excludePaths = compilePathPatterns(rule.match.excludePaths);
-    const adapter = createDeclarativeAdapter({
-        id: rule.id,
-        priority: rule.priority,
-        hosts: rule.match.hosts.map((host) => host.startsWith('*.')
-            ? {hostname: host.slice(2), includeSubdomains: true} : host),
-        genericCandidatePolicy: recipe.mode === 'focus' ? 'targets-only' : 'allow',
-        targets: recipe.content!.map((content) => ({
-            selector: content.css, match: content.resolve, atomic: content.atomic, splitOnBr: content.splitOnBr,
-            reason: content.key ?? `${rule.id}:content`,
-        })),
-        prune: [{selector: [...new Set([...recipe.exclude!, ...recipe.omit!])], reason: `${rule.id}:exclude`}],
-        // 排除区域也必须进入文本保护，避免祖先候选的快照包含被裁剪子树。
-        keepOriginal: [{selector: [...new Set([...recipe.protect!, ...recipe.exclude!, ...recipe.omit!])], reason: `${rule.id}:protect`}],
-        omitFromTranslation: [{selector: recipe.omit!, reason: `${rule.id}:omit`}],
-        mutationExclude: [{selector: recipe.watchIgnore!, reason: `${rule.id}:watch-ignore`}],
-    });
-    // 选择器扫描延迟到首次读取，并缓存 null 这一“无法穷举属性”的合法结果。
+    const mode = rule.mode ?? (rule.profile ? pack.profiles?.[rule.profile]?.mode : undefined) ?? 'augment';
+    // 仅保留轻量 URL 匹配信息，把模板展开与声明式选择器构建推迟到规则真正命中页面并被读取时。
+    let compiled: {recipe: SiteRecipe; adapter: TranslationSiteAdapter} | undefined;
+    const ensureCompiled = () => {
+        if (!compiled) {
+            const recipe = resolveRecipe(pack, rule);
+            const adapter = createDeclarativeAdapter({
+                id: rule.id,
+                priority: rule.priority,
+                hosts: rule.match.hosts.map((host) => host.startsWith('*.')
+                    ? {hostname: host.slice(2), includeSubdomains: true} : host),
+                genericCandidatePolicy: recipe.mode === 'focus' ? 'targets-only' : 'allow',
+                targets: recipe.content!.map((content) => ({
+                    selector: content.css, match: content.resolve, atomic: content.atomic, splitOnBr: content.splitOnBr,
+                    reason: content.key ?? `${rule.id}:content`,
+                })),
+                prune: [{selector: [...new Set([...recipe.exclude!, ...recipe.omit!])], reason: `${rule.id}:exclude`}],
+                // 排除区域也必须进入文本保护，避免祖先候选的快照包含被裁剪子树。
+                keepOriginal: [{selector: [...new Set([...recipe.protect!, ...recipe.exclude!, ...recipe.omit!])], reason: `${rule.id}:protect`}],
+                omitFromTranslation: [{selector: recipe.omit!, reason: `${rule.id}:omit`}],
+                mutationExclude: [{selector: recipe.watchIgnore!, reason: `${rule.id}:watch-ignore`}],
+            });
+            compiled = {recipe, adapter};
+        }
+        return compiled;
+    };
     let observedAttributes: string[] | null | undefined;
     return {
-        ...adapter,
+        id: rule.id,
+        priority: rule.priority,
+        genericCandidatePolicy: mode === 'focus' ? 'targets-only' : 'allow',
         allScopes: rule.allScopes,
-        forceTranslate: recipe.forceTranslate,
+        get forceTranslate(): readonly string[] | undefined {
+            return ensureCompiled().recipe.forceTranslate;
+        },
         get observedAttributes(): string[] | null {
-            if (observedAttributes === undefined) observedAttributes = getSiteRuleObservedAttributes(recipe);
+            if (observedAttributes === undefined) observedAttributes = getSiteRuleObservedAttributes(ensureCompiled().recipe);
             return observedAttributes;
         },
         decide(element, context) {
+            const {recipe, adapter} = ensureCompiled();
             return isLiteralLabel(element, recipe.literalLabels!)
                 ? {kind: 'prune-subtree', reason: `${rule.id}:literal-label`}
                 : adapter.decide(element, context);
         },
         shouldStayOriginal(element, context) {
+            const {recipe, adapter} = ensureCompiled();
             return isLiteralLabel(element, recipe.literalLabels!) || isLiteralToken(element, recipe.literalTokens!)
                 || adapter.shouldStayOriginal!(element, context);
         },
         shouldOmitFromTranslation(element, context) {
+            const {recipe, adapter} = ensureCompiled();
             return isLiteralLabel(element, recipe.literalLabels!) || adapter.shouldOmitFromTranslation!(element, context);
         },
         shouldIgnoreMutation(element, context) {
+            const {recipe, adapter} = ensureCompiled();
             return isLiteralLabel(element, recipe.literalLabels!) || adapter.shouldIgnoreMutation!(element, context);
         },
         matches(url: URL): boolean {
-            return (url.protocol === 'https:' || url.protocol === 'http:') && adapter.matches(url)
+            return (url.protocol === 'https:' || url.protocol === 'http:')
+                && matchesCompiledHostList(normalizeMatchHost(url.hostname), compiledHosts)
                 && matchesRulePaths(url.pathname, includePaths, excludePaths);
         },
     };
@@ -318,6 +366,8 @@ function* discoverMastodonApplicationShellTargets(root: Node, {url}: AdapterCont
     }
 }
 
+const frozenBuiltinRuleCache = new WeakMap<SiteRulePack, Map<string, TranslationSiteAdapter>>();
+
 function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSiteAdapter {
     if (adapter.id === 'mastodon') {
         adapter.discoverApplicationShellTargets = discoverMastodonApplicationShellTargets;
@@ -337,9 +387,24 @@ function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSit
     return adapter;
 }
 
+function compileBuiltinRule(builtinPack: SiteRulePack, rule: SiteRule, cacheable: boolean): TranslationSiteAdapter {
+    if (!cacheable) return decorateBuiltinAdapter(compileSiteRule(builtinPack, rule));
+    let cache = frozenBuiltinRuleCache.get(builtinPack);
+    if (!cache) {
+        cache = new Map();
+        frozenBuiltinRuleCache.set(builtinPack, cache);
+    }
+    let adapter = cache.get(rule.id);
+    if (!adapter) {
+        adapter = decorateBuiltinAdapter(compileSiteRule(builtinPack, rule));
+        cache.set(rule.id, adapter);
+    }
+    return adapter;
+}
+
 function compileIndexedEntry(entry: IndexedSiteRuleEntry): TranslationSiteAdapter {
-    const adapter = compileSiteRule(entry.pack, entry.rule);
-    return entry.isBuiltin ? decorateBuiltinAdapter(adapter) : adapter;
+    if (entry.isBuiltin) return compileBuiltinRule(entry.pack, entry.rule, isCacheableRulePack(entry.pack));
+    return compileSiteRule(entry.pack, entry.rule);
 }
 
 /** 构造按主机名后缀倒排的惰性编译索引；同名用户规则整条替换并自动撤销内置专站能力。 */
@@ -366,6 +431,44 @@ export function createComposedSiteRuleIndex(
         order += 1;
     }
     return new HostnameSuffixIndex(entries, compileIndexedEntry);
+}
+
+/** 仅按当前 URL 命中的规则编译适配器，保持与全量组合一致的覆盖优先级与声明顺序。 */
+export function composeSiteAdaptersForUrl(
+    builtinPack: SiteRulePack,
+    settings: SiteAdaptationSettings,
+    url: URL,
+): TranslationSiteAdapter[] {
+    if (!settings.enabled) return [];
+    const disabled = new Set(settings.disabledRuleIds);
+    const cacheable = isCacheableRulePack(builtinPack);
+    const builtinIndex = getSiteRuleHostIndex(builtinPack);
+    const matchedBuiltin = matchIndexedRulesForUrl(builtinIndex, url);
+    if (settings.custom.rules.length === 0) {
+        const result: TranslationSiteAdapter[] = [];
+        for (const entry of matchedBuiltin) {
+            if (!disabled.has(entry.rule.id)) result.push(compileBuiltinRule(builtinPack, entry.rule, cacheable));
+        }
+        return result;
+    }
+    const customIds = new Set(settings.custom.rules.map((rule) => rule.id));
+    const ordered = new Map<string, {order: number; adapter: TranslationSiteAdapter}>();
+    for (const entry of matchedBuiltin) {
+        const id = entry.rule.id;
+        if (disabled.has(id) || customIds.has(id)) continue;
+        ordered.set(id, {order: entry.index, adapter: compileBuiltinRule(builtinPack, entry.rule, cacheable)});
+    }
+    const customIndex = getSiteRuleHostIndex(settings.custom);
+    for (const entry of matchIndexedRulesForUrl(customIndex, url)) {
+        const id = entry.rule.id;
+        if (disabled.has(id)) continue;
+        const builtinOrder = builtinIndex.orderById.get(id);
+        ordered.set(id, {
+            order: builtinOrder ?? builtinPack.rules.length + entry.index,
+            adapter: compileSiteRule(settings.custom, entry.rule),
+        });
+    }
+    return [...ordered.values()].sort((left, right) => left.order - right.order).map((item) => item.adapter);
 }
 
 /** 用户同名规则整条替换，保留内置位置；新增规则按声明顺序追加。 */

@@ -7,7 +7,11 @@
  */
 
 import type {ChineseScript} from './chinese';
-import {simplifiedOnlyCharacters, traditionalOnlyCharacters, simplifiedChineseEvidenceCharacters} from './chineseVariants';
+import {
+    simplifiedOnlyCharactersEncoded,
+    traditionalOnlyCharactersEncoded,
+    simplifiedChineseEvidenceBitsetEncoded,
+} from './chineseVariants';
 
 const BMP_HAN_START = 0x3400;
 const BMP_HAN_END = 0x9FFF;
@@ -78,13 +82,64 @@ interface HanTables {
 
 let cachedHanTables: HanTables | undefined;
 
-function markCharacters(tables: HanTables, characters: string, bit: number): void {
-    for (let offset = 0; offset < characters.length;) {
-        const cp = characters.codePointAt(offset)!;
-        if (cp <= BMP_HAN_END) tables.bmp[cp - BMP_HAN_START]! |= bit;
-        // 未命中时 get 返回 undefined，按位或自动按 0 合并，不丢弃既有补充平面标志。
-        else tables.astral.set(cp, tables.astral.get(cp)! | bit);
-        offset += cp > 0xFFFF ? 2 : 1;
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64Bytes(input: string): Uint8Array {
+    const out = new Uint8Array((input.length * 3) >> 2);
+    let bits = 0;
+    let bitCount = 0;
+    let outPos = 0;
+    for (let i = 0; i < input.length; i += 1) {
+        bits = (bits << 6) | BASE64_ALPHABET.indexOf(input[i]!);
+        bitCount += 6;
+        if (bitCount >= 8) {
+            bitCount -= 8;
+            out[outPos] = (bits >> bitCount) & 0xff;
+            outPos += 1;
+        }
+    }
+    return out;
+}
+
+function markCodePoint(tables: HanTables, cp: number, bit: number): void {
+    if (cp <= BMP_HAN_END) tables.bmp[cp - BMP_HAN_START]! |= bit;
+    // 未命中时 get 返回 undefined，按位或自动按 0 合并，不丢弃既有补充平面标志。
+    else tables.astral.set(cp, tables.astral.get(cp)! | bit);
+}
+
+function markEncodedRanges(tables: HanTables, encoded: string, bit: number, evidenceBitset?: Uint8Array): void {
+    const bytes = decodeBase64Bytes(encoded);
+    let pos = 0;
+    let prev = 0;
+    let index = 0;
+    const readVarint = (): number => {
+        let value = 0;
+        let shift = 0;
+        for (;;) {
+            const byte = bytes[pos++]!;
+            value |= (byte & 0x7f) << shift;
+            if ((byte & 0x80) === 0) return value;
+            shift += 7;
+        }
+    };
+    while (pos < bytes.length) {
+        const header = readVarint();
+        const start = prev + (header >>> 1);
+        const len = (header & 1) ? readVarint() + 2 : 1;
+        for (let k = 0; k < len; k += 1) {
+            const flags = evidenceBitset && (((evidenceBitset[index >> 3] as number) >> (index & 7)) & 1)
+                ? bit | BIT_HANS_CN
+                : bit;
+            markCodePoint(tables, start + k, flags);
+            index += 1;
+        }
+        prev = start + len;
+    }
+}
+
+function markBmpCharacters(tables: HanTables, characters: string, bit: number): void {
+    for (let i = 0; i < characters.length; i += 1) {
+        tables.bmp[characters.charCodeAt(i) - BMP_HAN_START]! |= bit;
     }
 }
 
@@ -98,14 +153,14 @@ function getHanTables(): HanTables {
         tables.bmp[pair.charCodeAt(0) - BMP_HAN_START]! |= BIT_HANS;
         tables.bmp[pair.charCodeAt(1) - BMP_HAN_START]! |= BIT_HANT;
     }
-    markCharacters(tables, simplifiedOnlyCharacters, BIT_HANS | BIT_VARIANT);
-    markCharacters(tables, traditionalOnlyCharacters, BIT_HANT | BIT_VARIANT);
-    markCharacters(tables, traditionalAlternativeCharacters, BIT_HANT);
-    markCharacters(tables, simplifiedChineseOnlyCharacters, BIT_HANS_CN);
-    markCharacters(tables, simplifiedChineseEvidenceCharacters, BIT_HANS_CN);
-    markCharacters(tables, traditionalPureEvidenceCharacters, BIT_HANT_PURE);
-    markCharacters(tables, traditionalVetoEvidenceCharacters, BIT_HANT_VETO);
-    markCharacters(tables, cantoneseMarkerCharacters, BIT_CANTONESE);
+    const evidenceBitset = decodeBase64Bytes(simplifiedChineseEvidenceBitsetEncoded);
+    markEncodedRanges(tables, simplifiedOnlyCharactersEncoded, BIT_HANS | BIT_VARIANT, evidenceBitset);
+    markEncodedRanges(tables, traditionalOnlyCharactersEncoded, BIT_HANT | BIT_VARIANT);
+    markBmpCharacters(tables, traditionalAlternativeCharacters, BIT_HANT);
+    markBmpCharacters(tables, simplifiedChineseOnlyCharacters, BIT_HANS_CN);
+    markBmpCharacters(tables, traditionalPureEvidenceCharacters, BIT_HANT_PURE);
+    markBmpCharacters(tables, traditionalVetoEvidenceCharacters, BIT_HANT_VETO);
+    markBmpCharacters(tables, cantoneseMarkerCharacters, BIT_CANTONESE);
     cachedHanTables = tables;
     return tables;
 }

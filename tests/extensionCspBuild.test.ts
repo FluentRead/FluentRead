@@ -1,3 +1,4 @@
+import {transformSync} from 'esbuild';
 import {describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,7 @@ const sources: Record<ExtensionVendorSource, string> = {
     'jszip': require.resolve('jszip/dist/jszip.min.js'),
     'pdfjs-main': require.resolve('pdfjs-dist/legacy/build/pdf.mjs'),
     'pdfjs-worker': require.resolve('pdfjs-dist/legacy/build/pdf.worker.min.mjs'),
+    'pdfjs-modern-worker': require.resolve('pdfjs-dist/build/pdf.worker.min.mjs'),
     'fontkit': path.join(path.dirname(require.resolve('@pdf-lib/fontkit')), 'fontkit.es.js'),
     'lodash-root': createRequire(require.resolve('element-plus')).resolve('lodash-es/_root.js'),
     'onnx-asyncify': path.join(path.dirname(transformersRequire.resolve('onnxruntime-web/webgpu')), 'ort-wasm-simd-threaded.asyncify.mjs'),
@@ -60,6 +62,9 @@ describe('extension dependency CSP packaging', () => {
         expect(result).not.toBe(source);
         expect(fs.readFileSync(sources[kind], 'utf8')).toBe(source);
         expect(result).not.toMatch(/\b(?:new\s+)?Function\s*\(/);
+        if (kind === 'pdfjs-modern-worker') {
+            expect(() => transformSync(result, {loader: 'js', target: 'es2022'})).not.toThrow();
+        }
         expect(() => patchExtensionVendorSource(kind, `${source}\n`)).toThrow(/Unsupported/);
         expect(() => patchExtensionVendorSource(kind, result)).toThrow(/Unsupported/);
     });
@@ -102,6 +107,12 @@ describe('extension dependency CSP packaging', () => {
         expect(worker).toContain(':PSStackBasedInterpreter.build(r,t,n)}(s,a,r,!0),i,o)');
         expect(worker).toContain('openjpeg.wasm');
         expect(worker).toContain('jbig2.wasm');
+        const modernWorker = patched('pdfjs-modern-worker');
+        expect(modernWorker).not.toContain('Failed to compile PostScript function to wasm');
+        expect(modernWorker).toContain(':PSStackBasedInterpreter.build(s,t,a)}(r,n,s,!0),i,o)');
+        expect(modernWorker).toContain('function calculateMD5(');
+        expect(modernWorker).toContain('openjpeg.wasm');
+        expect(modernWorker).toContain('jbig2.wasm');
     });
 
     it('lodash 保留现代浏览器全局且无需编译字符串', () => {

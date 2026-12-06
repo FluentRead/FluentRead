@@ -23,10 +23,9 @@ import {
 import {
     getSiteRulesWorkspaceMessage,
     siteRulesWorkspaceChineseMessages,
-    siteRulesWorkspaceMessages,
     type SiteRulesWorkspaceMessageKey,
 } from '@/src/core/i18n/messages/siteRulesWorkspace';
-import {composeSiteAdapters, matchSiteRulesForUrl, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
+import {composeSiteAdapters, composeSiteAdaptersForUrl, matchSiteRulesForUrl, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
 // 扩展运行时按需加载界面语言；本文件验证全部语言的文案契约，因此一次注册全部资源包。
@@ -162,7 +161,7 @@ describe('site adaptation settings persistence and editor behavior', () => {
         expect(workspaceKeys.length).toBeGreaterThan(30);
         for (const locale of ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
             for (const key of workspaceKeys) {
-                const value = siteRulesWorkspaceMessages[locale][key];
+                const value = getSiteRulesWorkspaceMessage(locale, key);
                 expect(value?.trim(), `${locale}.${key}`).toBeTruthy();
                 if (locale !== 'zh-TW') expect(value, `${locale}.${key}`).not.toBe(siteRulesWorkspaceChineseMessages[key]);
             }
@@ -413,6 +412,26 @@ describe('site adaptation settings persistence and editor behavior', () => {
             .toEqual(['initial-rule']);
         expect(composeSiteAdapters(shallowFrozenPack, settings()).map((item) => item.id))
             .toEqual(['initial-rule', 'added-later']);
+
+        // composeSiteAdaptersForUrl 只编译命中 URL 的规则，并保留覆盖位置、停用和缓存语义。
+        const url = new URL('https://docs.example.com/guide/start');
+        const matchedOnce = composeSiteAdaptersForUrl(frozenPack, settings(), url);
+        const matchedTwice = composeSiteAdaptersForUrl(frozenPack, settings(), url);
+        expect(matchedOnce.map((item) => item.id)).toEqual(['exact-one', 'exact-two', 'wildcard-one', 'wildcard-two']);
+        expect(matchedTwice).toEqual(matchedOnce);
+        expect(composeSiteAdaptersForUrl(frozenPack, settings({disabledRuleIds: ['exact-two']}), url).map((item) => item.id))
+            .toEqual(['exact-one', 'wildcard-one', 'wildcard-two']);
+        expect(composeSiteAdaptersForUrl(frozenPack, settings({enabled: false}), url)).toEqual([]);
+        const customOverride = pack(
+            rule('exact-two', {match: {hosts: ['docs.example.com']}}),
+            rule('custom-disabled', {match: {hosts: ['docs.example.com']}}),
+            rule('custom-extra', {match: {hosts: ['docs.example.com']}}),
+        );
+        expect(composeSiteAdaptersForUrl(
+            frozenPack,
+            settings({custom: customOverride, disabledRuleIds: ['wildcard-one', 'custom-disabled']}),
+            url,
+        ).map((item) => item.id)).toEqual(['exact-one', 'exact-two', 'wildcard-two', 'custom-extra']);
     });
 
     it('summarizes, cross-searches, paginates, and formats website rules workspace models', () => {

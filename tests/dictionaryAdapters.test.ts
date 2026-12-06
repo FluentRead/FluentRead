@@ -24,7 +24,7 @@ describe('dictionary composition and build adapters',()=>{
         const assets=dictionaryScriptAssets(process.cwd());expect(assets).toHaveLength(4);expect(assets[0].relativeDest).toBe('dictionary/quickjs.wasm');
     });
     it('runs the actual import Worker protocol and persists only a successfully parsed dictionary',async()=>{
-        const replies:unknown[]=[];const scope={importScripts() {},onmessage:null as ((event:MessageEvent)=>void)|null,postMessage:(value:unknown)=>replies.push(value)};vi.stubGlobal('self',scope);await import('@/src/features/selection-translation/dictionary/importWorker');
+        const replies:unknown[]=[];const scope={importScripts() {},onmessage:null as ((event:MessageEvent)=>void)|null,postMessage:(value:unknown)=>replies.push(value)};vi.stubGlobal('self',scope);const {startDictionaryImportWorker}=await import('@/src/features/selection-translation/dictionary/importWorker');startDictionaryImportWorker();
         const id=`worker-${crypto.randomUUID()}`,bytes=new TextEncoder().encode('word\n\tmeaning');scope.onmessage!({data:{id,files:[{name:'test.dsl',size:bytes.length,arrayBuffer:async()=>bytes.buffer}]}} as MessageEvent);
         await vi.waitFor(()=>expect(replies).toHaveLength(1));expect(replies[0]).toMatchObject({success:true,data:{id,count:1}});
         scope.onmessage!({data:{id,files:[{size:129*1024*1024}]}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(2));expect(replies[1]).toMatchObject({success:false,error:expect.stringContaining('128')});

@@ -1,5 +1,6 @@
 import * as hashModule from '@/src/shared/function/sha256';
-import {findGlossaryRanges} from '@/src/core/glossary/match';
+import {findGlossaryMatches, findGlossaryRanges} from '@/src/core/glossary/match';
+import {matchCommonWebTerms} from '@/src/core/glossary/commonWebTerms';
 import {createHash} from 'node:crypto';
 import {describe, expect, it, vi} from 'vitest';
 import {
@@ -680,5 +681,103 @@ describe('术语库高频匹配缓存与 Unicode 快速预筛边界', () => {
             ]);
         }
         expect(performance.now() - started).toBeLessThan(2000);
+    });
+
+    it('covers multi-matcher findGlossaryMatches caching, mutation, empty entries, pattern eviction, conflict-only paragraphs, and common web term fallbacks', () => {
+        expect(findGlossaryMatches('Read API docs', [])).toEqual([]);
+
+        const many = [
+            {source: '', target: '', caseSensitive: false},
+            {source: 'Alpha', target: '甲', caseSensitive: true},
+            {source: 'Alpha Beta', target: '甲乙', caseSensitive: true},
+            {source: 'Gamma', target: '丙', caseSensitive: false},
+            {source: 'Delta', target: '丁', caseSensitive: false},
+            {source: 'Epsilon', target: '戊', caseSensitive: false},
+            {source: 'Zeta', target: '己', caseSensitive: false},
+            {source: 'Eta', target: '庚', caseSensitive: false},
+        ];
+        expect(findGlossaryMatches('No matching words here.', many)).toEqual([]);
+        expect(findGlossaryMatches('Use Alpha Beta and gamma.', many).map(m => m.entry.target)).toEqual(['甲乙', '丙']);
+        // 再次调用命中 WeakMap 缓存
+        expect(findGlossaryMatches('Use Alpha Beta and gamma.', many).map(m => m.entry.target)).toEqual(['甲乙', '丙']);
+        // 原地修改后重建自动机
+        many[3] = {source: 'Theta', target: '辛', caseSensitive: false};
+        expect(findGlossaryMatches('Use theta now.', many).map(m => m.entry.target)).toEqual(['辛']);
+        // 覆盖非 ASCII 自动机根节点位掩码跳过与同余 64 碰撞回退（\u4e00 与 \u4e40 同余 64）
+        const cjkMany = [
+            ...Array.from({length: 7}, (_, i) => ({source: `词条${i}`, target: `t${i}`, caseSensitive: true})),
+            {source: '\u4e00号', target: 'one', caseSensitive: true},
+        ];
+        expect(findGlossaryMatches('普通文本\u4e40\u4e00号', cjkMany).map(m => m.entry.target)).toEqual(['one']);
+
+        // 8+ 词条走 regexFallbackIds 与 Unicode 折叠回退（İ/ſ/K）时保留重叠候选，长词占走前段后仍能命中后段
+        const overlapFallbackEntries = [
+            {source: '「é—', target: '前长', caseSensitive: false},
+            {source: 'é—é', target: '重音重', caseSensitive: false},
+            {source: '「k—', target: '开长', caseSensitive: false},
+            {source: 'k—k', target: '开重', caseSensitive: false},
+            {source: '「s—', target: '长s', caseSensitive: false},
+            {source: 's—s', target: '重s', caseSensitive: false},
+            {source: 'filler1', target: 'f1', caseSensitive: false},
+            {source: 'filler2', target: 'f2', caseSensitive: false},
+        ];
+        expect(findGlossaryMatches('「é—é—é」', overlapFallbackEntries).map(m => [m.start, m.end, m.entry.target]))
+            .toEqual([[0, 3, '前长'], [3, 6, '重音重']]);
+        expect(findGlossaryMatches('「\u212a—k—k」与「\u017f—s—s」\u0130', overlapFallbackEntries).map(m => m.entry.target))
+            .toEqual(['开长', '开重', '长s', '重s']);
+
+        // scopeMatchers 缓存上限（64）淘汰验证：7 个词库的 66 种非空子集生成 66 个独立 scopeKey
+        const multiScopeLibs = Array.from({length: 7}, (_, i) =>
+            library({id: `sc-${i}`, entries: [entry(`scTerm${i}`, `译${i}`, true)]}));
+        for (let mask = 1; mask <= 66; mask += 1) {
+            const ids = Array.from({length: 7}, (_, i) => i).filter(i => (mask & (1 << i)) !== 0);
+            expect(resolveGlossary(multiScopeLibs, context({
+                text: `scTerm${ids[0]}`,
+                glossaryIds: ids.map(i => `sc-${i}`),
+            })).terms).toEqual([{source: `scTerm${ids[0]}`, target: `译${ids[0]}`}]);
+        }
+
+        // 超过 512 条正则编译缓存触发有界淘汰
+        for (let i = 0; i < 520; i += 1) {
+            expect(findGlossaryRanges(`token_${i}`, `token_${i}`, true)).toHaveLength(1);
+        }
+
+        // 单段落仅命中被冲突剔除的大小写不敏感词条时，跳过该段并保留其他有效词条
+        const conflictLibs = [
+            library({id: 'c1', entries: [entry('Agent', '代理', true), entry('Router', '路由器')]}),
+            library({id: 'c2', entries: [entry('agent', '智能体', false)]}),
+        ];
+        const resolved = resolveGlossary(conflictLibs, context({text: ['Agent first.', 'agent only paragraph.', 'Router paragraph.']}));
+        expect(resolved.conflicts).toHaveLength(1);
+        expect(resolved.terms).toEqual([{source: 'Router', target: '路由器'}, {source: 'Agent', target: '代理'}]);
+
+        // 常用技术词无命中早退与前缀回退（HTTPS/HTTP、APIs/API、SDKs/SDK、URLs/URL）
+        expect(matchCommonWebTerms(null as unknown as string)).toEqual([]);
+        expect(matchCommonWebTerms('Plain prose without technical abbreviations.')).toEqual([]);
+        const webMatched = matchCommonWebTerms('Use HTTPS with APIs, SDKs, URLs and HTTP.');
+        expect(webMatched.map(item => item.source)).toEqual(expect.arrayContaining(['HTTPS', 'HTTP', 'APIs', 'SDKs', 'URLs']));
+
+        // 畸形词库结构也能安全经过镜像缓存而不报错
+        const malformedLibs = [{...library({id: 'bad'}), domains: null as never, entries: null as never}];
+        expect(resolveGlossary(malformedLibs, context({text: 'API'})).terms).toEqual([]);
+        expect(resolveGlossary(malformedLibs, context({text: 'API'})).terms).toEqual([]);
+
+        // 原地修改词库长度、域名和条目数后，匹配缓存立即失效
+        const mutableLibs = [library({id: 'm1', domains: ['docs.example.com'], entries: [entry('API', '接口')]})];
+        const ctx = context({text: 'API guide', pageUrl: 'https://docs.example.com/a'});
+        expect(resolveGlossary(mutableLibs, ctx).terms).toEqual([{source: 'API', target: '接口'}]);
+        mutableLibs[0]!.domains[0] = 'other.example.com';
+        expect(resolveGlossary(mutableLibs, ctx).terms).toEqual([]);
+        mutableLibs[0]!.domains[0] = 'docs.example.com';
+        expect(resolveGlossary(mutableLibs, ctx).terms).toEqual([{source: 'API', target: '接口'}]);
+        mutableLibs[0]!.enabled = false;
+        expect(resolveGlossary(mutableLibs, ctx).terms).toEqual([]);
+        mutableLibs[0]!.enabled = true;
+        expect(resolveGlossary(mutableLibs, ctx).terms).toEqual([{source: 'API', target: '接口'}]);
+        mutableLibs[0]!.entries.push(entry('guide', '指南'));
+        expect(resolveGlossary(mutableLibs, ctx).terms).toEqual([{source: 'guide', target: '指南'}, {source: 'API', target: '接口'}]);
+        mutableLibs.push(library({id: 'm2', domains: ['docs.example.com'], entries: [entry('extra', '额外')]}));
+        expect(resolveGlossary(mutableLibs, context({text: 'extra', pageUrl: 'https://docs.example.com/a'})).terms)
+            .toEqual([{source: 'extra', target: '额外'}]);
     });
 });

@@ -9,42 +9,64 @@ import {findGlossaryMatches} from '@/src/core/glossary';
 // 整词分支已限定字母/数字/组合标记；Letterlike Symbols 再要求 Math 属性，不把温度/电话符号当变量。
 const mathGlyph = /[\u{1D400}-\u{1D7FF}]|(?=\p{Math})[\u2100-\u214F]/u;
 const mathIdentifier = /^(?:[A-Za-z0-9_\p{Script=Greek}\p{M}\u{1D400}-\u{1D7FF}]|(?!\p{Script=Greek})(?=\p{Math})[\u2100-\u214F])+$/u;
+const nonAsciiPattern = /[^\x00-\x7F]/;
+const trailingPunctuationPattern = /[.,;!?，。；！？]+$/u;
+const internalTagPattern = /^<\/?g[1-9]\d*\/?\s*>$/u;
+const intervalEndpointPattern = /^(?:\d+(?:\.\d+)?|∞|[A-Za-z_\p{Script=Greek}])$/u;
+const endpointSignPattern = /^[+-]/u;
+// 标签分支的三种字符互斥；引号中的 > 不结束标签，也不把标签内部的名称/地址单独保护。
+const unicodePattern = /<\/?[A-Za-z][\w:-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|√[A-Za-z][A-Za-z0-9_]*|(?<![\p{L}\p{N}_])\p{Script=Greek}[A-Za-z][A-Za-z0-9_]*(?![\p{L}\p{N}_])|https?:\/\/[^\s<>"'`，。、；：！？（）【】《》「」“”‘’]+|(?<![\p{L}\p{N}_])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,10}[A-Za-z]{2,63}(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![\p{L}\p{N}_])|(?![\x00-\x7F])\p{Sm}\p{Variation_Selector}?|(?<script>(?<![\p{L}\p{N}_])(?:\d{1,32}(?:\.\d{1,16})?|[A-Za-z\p{Script=Greek}])[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12}(?![\p{L}\p{N}_])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12})|(?<word>(?:(?!https?:\/\/|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋])[\p{L}\p{N}\p{M}_])+)/gu;
+const asciiFullPattern = /<\/?[A-Za-z][\w:-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|https?:\/\/[^\s<>"'`]+|(?<![A-Za-z0-9_])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,10}[A-Za-z]{2,63}(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![A-Za-z0-9_])/g;
+const asciiCodeNamePattern = /(?<![A-Za-z0-9_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![A-Za-z0-9_])/g;
+const asciiCamelOnlyPattern = /(?<![A-Za-z0-9_])[A-Z][a-z]+[A-Z][A-Za-z0-9]*(?![A-Za-z0-9_])/g;
+const intervalsPattern = /(?<interval>[\[(][ \t]*[-+]?[\p{L}\p{N}\p{M}_.∞]{1,32}[ \t]*,[ \t]*[-+]?[\p{L}\p{N}\p{M}_.∞]{1,32}[ \t]*[\])])/gu;
 
 export function findDocumentLiteralTerms(origin: string | readonly string[], userEntries: readonly {source: string; target: string; caseSensitive: boolean}[] = []): Array<{source: string; target: string; caseSensitive: true}> {
     const texts = typeof origin === 'string' ? [origin] : origin;
     const values = new Map<string, {source: string; target: string; caseSensitive: true}>();
-    const entries = userEntries.map(entry => ({...entry, source: entry.source.normalize('NFC')}));
-    // 标签分支的三种字符互斥；引号中的 > 不结束标签，也不把标签内部的名称/地址单独保护。
-    const pattern = /<\/?[A-Za-z][\w:-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|√[A-Za-z][A-Za-z0-9_]*|(?<![\p{L}\p{N}_])\p{Script=Greek}[A-Za-z][A-Za-z0-9_]*(?![\p{L}\p{N}_])|https?:\/\/[^\s<>"'`，。、；：！？（）【】《》「」“”‘’]+|(?<![\p{L}\p{N}_])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,10}[A-Za-z]{2,63}(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![\p{L}\p{N}_])|(?![\x00-\x7F])\p{Sm}\p{Variation_Selector}?|(?<script>(?<![\p{L}\p{N}_])(?:\d{1,32}(?:\.\d{1,16})?|[A-Za-z\p{Script=Greek}])[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12}(?![\p{L}\p{N}_])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12})|(?<word>(?:(?!https?:\/\/|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋])[\p{L}\p{N}\p{M}_])+)/gu;
-    const intervals = /(?<interval>[\[(][ \t]*[-+]?[\p{L}\p{N}\p{M}_.∞]{1,32}[ \t]*,[ \t]*[-+]?[\p{L}\p{N}\p{M}_.∞]{1,32}[ \t]*[\])])/gu;
+    const entries = userEntries.length ? userEntries.map(entry => ({...entry, source: entry.source.normalize('NFC')})) : [];
     for (const text of texts) {
-        const normalized = text.normalize('NFC');
+        const isAscii = !nonAsciiPattern.test(text);
+        const normalized = isAscii ? text : text.normalize('NFC');
         const occupied = entries.length ? findGlossaryMatches(normalized, entries) : [];
-        const conflicts = new Map<string, boolean>();
-        // 单独扫描区间：不符合数学端点的词对仍走原扫描；用户覆盖其中一个变量时，其余变量仍能自动保护。
-        for (const match of [...text.matchAll(intervals), ...text.matchAll(pattern)]) {
-            const source = match[0].replace(/[.,;!?，。；！？]+$/u, '');
-            const word = match.groups!.word;
-            const interval = match.groups!.interval;
+        const conflicts = occupied.length ? new Map<string, boolean>() : undefined;
+        const acceptMatch = (raw: string, index: number, word: string | undefined, interval: string | undefined) => {
+            const source = raw.replace(trailingPunctuationPattern, '');
             if (interval && !source.slice(1, -1).split(',').every(part => {
-                const endpoint = part.trim().replace(/^[+-]/u, '');
-                return /^(?:\d+(?:\.\d+)?|∞|[A-Za-z_\p{Script=Greek}])$/u.test(endpoint)
+                const endpoint = part.trim().replace(endpointSignPattern, '');
+                return intervalEndpointPattern.test(endpoint)
                     || (mathGlyph.test(endpoint) && mathIdentifier.test(endpoint));
-            })) continue;
+            })) return;
             // 整词分支一次消费候选，但在 URL scheme 前停下保留旧扫描契约；不保护因此切开的半个数学标识。
             if (word && (!mathGlyph.test(source) || !mathIdentifier.test(source)
-                || text.startsWith('http', match.index + match[0].length))) continue;
-            if (/^<\/?g[1-9]\d*\/?\s*>$/u.test(source)) continue;
-            if (occupied.length && !source.startsWith('<')) {
-                const key = source.normalize('NFC');
+                || text.startsWith('http', index + raw.length))) return;
+            if (source.charCodeAt(0) === 60 && internalTagPattern.test(source)) return;
+            if (conflicts && source.charCodeAt(0) !== 60) {
+                const key = isAscii ? source : source.normalize('NFC');
                 if (!conflicts.has(key)) conflicts.set(key, findGlossaryMatches(normalized, [{source: key, target: source, caseSensitive: true}])
                     .some(range => occupied.some(user => range.start < user.end && user.start < range.end)));
                 // 自动长标识不能占走用户指定的短词；比较用 NFC，实际 URL/名称的拼写原样保留。
-                if (conflicts.get(key)) continue;
+                if (conflicts.get(key)) return;
             }
             // 数学标识的 NFC 只用于匹配；空译法让保护链回填每次原文，NFD/NFC 并存也不改码点。
-            const key = word || interval ? source.normalize('NFC') : source;
+            const key = word || interval ? (isAscii ? source : source.normalize('NFC')) : source;
             values.set(key, {source: key, target: word || interval ? '' : source, caseSensitive: true});
+        };
+        // 单独扫描区间：不符合数学端点的词对仍走原扫描；用户覆盖其中一个变量时，其余变量仍能自动保护。
+        if (text.includes(',') && (text.includes('[') || text.includes('('))) {
+            intervalsPattern.lastIndex = 0;
+            for (let match = intervalsPattern.exec(text); match; match = intervalsPattern.exec(text)) {
+                acceptMatch(match[0], match.index, undefined, match.groups!.interval);
+            }
+        }
+        const scanPattern = isAscii
+            ? (text.includes('<') || text.includes('://') || text.includes('@')
+                ? asciiFullPattern
+                : text.includes('+') ? asciiCodeNamePattern : asciiCamelOnlyPattern)
+            : unicodePattern;
+        scanPattern.lastIndex = 0;
+        for (let match = scanPattern.exec(text); match; match = scanPattern.exec(text)) {
+            acceptMatch(match[0], match.index, match.groups?.word, undefined);
         }
     }
     return [...values.values()];

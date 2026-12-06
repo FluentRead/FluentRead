@@ -11,6 +11,10 @@ import {unwrapWrappedParagraphs} from './wrappedParagraphs';
 import type {TranslationTextProtectionCache} from './text';
 import type {TranslationLayoutMeasurements, TranslationLayoutStyle} from './layoutMeasurements';
 import {
+    createSynchronousDomReadCache,
+    getActiveDomReadCache,
+    getCachedComputedStyle,
+    getElementTagName,
     hasContentEditableMarker,
     isForeignTranslationBoundary,
     isHardPruneTag,
@@ -18,20 +22,44 @@ import {
     isIconFontElement,
     isTextInNestedTranslationTooltip,
     isTranslationTooltip,
+    withSynchronousDomReadCache,
 } from './dom';
 import type {TranslationTextProtectionOptions} from './dom';
 import {cloneTranslationElementInert} from './inertClone';
 
-const translationArtifactSelector = [
-    '.fluent-read-bilingual-content',
-    '.fluent-read-loading',
-    '.fluent-read-retry-wrapper',
-    '[data-fr-translation-owned="true"]',
-].join(',');
+const translationArtifactClasses = [
+    'fluent-read-bilingual-content',
+    'fluent-read-loading',
+    'fluent-read-retry-wrapper',
+] as const;
 
 // 与 renderer 的本地公式白名单保持一致；内部 aria-hidden 常指可视排版副本，
 // 交给公式净化器去掉辅助 MathML/TeX，不能按普通隐藏正文逐节点丢弃。
-const sourceFormulaSelector = 'math, mjx-container, .MathJax, .MathJax_Display, .MathJax_SVG, .MathJax_CHTML, .katex, .mwe-math-element, .ltx_Math';
+const sourceFormulaClasses = [
+    'MathJax', 'MathJax_Display', 'MathJax_SVG', 'MathJax_CHTML',
+    'katex', 'mwe-math-element', 'ltx_Math',
+] as const;
+
+function isTranslationArtifactElement(element: Element): boolean {
+    if (element.getAttribute('data-fr-translation-owned') === 'true') return true;
+    const classList = element.classList;
+    if (classList.length === 0) return false;
+    for (const className of translationArtifactClasses) {
+        if (classList.contains(className)) return true;
+    }
+    return false;
+}
+
+function isSourceFormulaElement(element: Element): boolean {
+    const tag = getElementTagName(element);
+    if (tag === 'math' || tag === 'mjx-container') return true;
+    const classList = element.classList;
+    if (classList.length === 0) return false;
+    for (const className of sourceFormulaClasses) {
+        if (classList.contains(className)) return true;
+    }
+    return false;
+}
 
 export interface TranslationTextSlot {
     node: Text;
@@ -169,6 +197,10 @@ function collectSlots(
     protectionOptions?: TranslationTextProtectionOptions,
     protectionCache = createTranslationTextProtectionCache(),
 ): TranslationTextSlot[] {
+    if (!getActiveDomReadCache()) {
+        return withSynchronousDomReadCache(createSynchronousDomReadCache(), () =>
+            collectSlots(root, shouldStayOriginal, ignoredExtensionElement, protectionOptions, protectionCache));
+    }
     const slots: TranslationTextSlot[] = [];
     const document = root.ownerDocument;
     if (!document?.createTreeWalker) return slots;
@@ -233,61 +265,61 @@ export function createTranslationSourceSnapshot(
     protectionOptions?: TranslationTextProtectionOptions,
     shouldOmitFromTranslation?: (element: Element) => boolean,
 ): TranslationSourceSnapshot {
-    const clone = cloneTranslationElementInert(node);
-    // 外部译文属于展示产物，不是需要保留的 code/notranslate 原文。连同其已接管
-    // 的最小来源单元一起省略，防止 sanitizer 去掉标记后再次展示一份旧译文。
-    if (isForeignTranslationBoundary(node)) {
-        clone.replaceChildren();
-        return {clone, slots: []};
-    }
-    // 每个槽都依据实时 composed tree 判断。脱离文档的克隆已失去站点选择器、继承
-    // contenteditable 和 CSS 可见性规则所需的外部祖先，只能作为映射后的输出骨架。
-    const slots = collectSnapshotSlots(
-        node,
-        clone,
-        shouldStayOriginal,
-        ignoredExtensionElement,
-        protectionOptions,
-    );
-    // 先完成文本槽映射，再依据实时状态裁剪展示副本。仅从 provider 槽排除还不够：
-    // sanitizer 会去掉宿主 class/hidden/style，并展开 textarea 等非内联标签，
-    // 原本隐藏的辅助文字和编辑内容因此会意外出现在双语译文中。
-    const liveElements = node.querySelectorAll('*');
-    const clonedElements = clone.querySelectorAll('*');
-    const omittedElements = new WeakSet<Element>();
-    const formulaElements = new WeakSet<Element>();
-    liveElements.forEach((element, index) => {
-        const parent = element.parentElement;
-        if (parent && omittedElements.has(parent)) {
-            omittedElements.add(element);
-            return;
+    return withSynchronousDomReadCache(getActiveDomReadCache() ?? createSynchronousDomReadCache(), () => {
+        const clone = cloneTranslationElementInert(node);
+        // 外部译文属于展示产物，不是需要保留的 code/notranslate 原文。连同其已接管
+        // 的最小来源单元一起省略，防止 sanitizer 去掉标记后再次展示一份旧译文。
+        if (isForeignTranslationBoundary(node)) {
+            clone.replaceChildren();
+            return {clone, slots: []};
         }
-        if (parent && formulaElements.has(parent)) {
-            formulaElements.add(element);
-            return;
-        }
-        const formula = element.matches(sourceFormulaSelector);
-        if (isTranslationTooltip(element) || isForeignTranslationBoundary(element) ||
-            isHiddenTranslationElement(element) || hasContentEditableMarker(element) ||
-            isIconFontElement(element) || shouldOmitFromTranslation?.(element) ||
-            (!formula && isHardPruneTag(element))) {
-            clonedElements[index]!.remove();
-            omittedElements.add(element);
-        } else if (formula) {
-            formulaElements.add(element);
-        } else if (element.localName === 'a') {
-            // 克隆脱离页面后会失去 class、祖先选择器与继承的颜色；在本地骨架上
-            // 固化原链接的实际颜色，renderer 只放行这一项，不复制宿主的整段样式。
-            try {
-                const color = element.ownerDocument.defaultView?.getComputedStyle(element).color;
-                if (color) (clonedElements[index] as HTMLElement).style.color = color;
-            } catch {
-                // 已卸载或受限文档无法读样式时，克隆仍保留来源的内联颜色。
+        // 每个槽都依据实时 composed tree 判断。脱离文档的克隆已失去站点选择器、继承
+        // contenteditable 和 CSS 可见性规则所需的外部祖先，只能作为映射后的输出骨架。
+        const slots = collectSnapshotSlots(
+            node,
+            clone,
+            shouldStayOriginal,
+            ignoredExtensionElement,
+            protectionOptions,
+        );
+        // 先完成文本槽映射，再依据实时状态裁剪展示副本。仅从 provider 槽排除还不够：
+        // sanitizer 会去掉宿主 class/hidden/style，并展开 textarea 等非内联标签，
+        // 原本隐藏的辅助文字和编辑内容因此会意外出现在双语译文中。
+        // 同步并行深度优先遍历 live/clone 子树，直接跳过已移除和公式子树，避免全子树 querySelectorAll('*')。
+        const stack: Array<{live: Element | null; cloned: Element | null}> = [
+            {live: node.firstElementChild, cloned: clone.firstElementChild},
+        ];
+        while (stack.length > 0) {
+            const frame = stack[stack.length - 1]!;
+            const element = frame.live;
+            const clonedElement = frame.cloned;
+            if (!element || !clonedElement) {
+                stack.pop();
+                continue;
+            }
+            frame.live = element.nextElementSibling;
+            frame.cloned = clonedElement.nextElementSibling;
+            const formula = isSourceFormulaElement(element);
+            if (isTranslationArtifactElement(element) || isTranslationTooltip(element) ||
+                isForeignTranslationBoundary(element) || isHiddenTranslationElement(element) ||
+                hasContentEditableMarker(element) || isIconFontElement(element) ||
+                shouldOmitFromTranslation?.(element) || (!formula && isHardPruneTag(element))) {
+                clonedElement.remove();
+                continue;
+            }
+            if (formula) continue;
+            if (element.localName === 'a') {
+                // 克隆脱离页面后会失去 class、祖先选择器与继承的颜色；在本地骨架上
+                // 固化原链接的实际颜色，renderer 只放行这一项，不复制宿主的整段样式。
+                const color = getCachedComputedStyle(element)?.color;
+                if (color) (clonedElement as HTMLElement).style.color = color;
+            }
+            if (element.firstElementChild) {
+                stack.push({live: element.firstElementChild, cloned: clonedElement.firstElementChild});
             }
         }
+        return {clone, slots};
     });
-    clone.querySelectorAll(translationArtifactSelector).forEach((child) => child.remove());
-    return {clone, slots};
 }
 
 /** 传入缓存只可在判定参数相同的同步只读阶段复用；写 DOM 后必须换新。 */
@@ -359,7 +391,7 @@ export function buildWholeBlockTranslationSource(
                 continue;
             }
             if (options.preserveInteractiveAndBreaks && tag === 'a') return null;
-            if (!wholeBlockInlineTags.has(tag) || element.matches(sourceFormulaSelector)) return null;
+            if (!wholeBlockInlineTags.has(tag) || isSourceFormulaElement(element)) return null;
             if ((tag === 'sup' || tag === 'sub') &&
                 !wholeBlockFootnoteMarker.test(normalizeTranslationText(element.textContent ?? ''))) return null;
             continue;

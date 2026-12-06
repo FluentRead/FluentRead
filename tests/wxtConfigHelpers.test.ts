@@ -343,12 +343,108 @@ describe('wxt.config extracted helpers', () => {
         const uiChunkConfig: {build?: {rolldownOptions?: {output?: {codeSplitting?: {groups: {name: string; test: RegExp}[]}}}}} = {};
         viteHelpers.configureExtensionUiChunks([{type: 'popup'}, {type: 'options'}], uiChunkConfig);
         const groups = uiChunkConfig.build!.rolldownOptions!.output!.codeSplitting!.groups;
-        expect(groups.map(group => group.name)).toEqual(['vue-runtime', 'domain-parser', 'zh-cn-catalog']);
+        expect(groups.map(group => group.name)).toEqual([
+            'vite-preload',
+            'vendor-storage',
+            'vue-runtime',
+            'domain-parser',
+            'zh-cn-catalog',
+            'pdf-export',
+            'pdf-reader',
+            'vendor-ai',
+            'vendor-utils',
+        ]);
         const choose = (id: string) => groups.find(group => group.test.test(id))?.name;
+        expect(choose('\0vite/preload-helper.js')).toBe('vite-preload');
         expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
         expect(choose(String.raw`C:\app\src\core\i18n\messages\settings-copy\zh-CN.json`)).toBe('zh-cn-catalog');
         expect(choose('/app/src/core/i18n/messages/pdfWorkspace.ts')).toBeUndefined();
         expect(choose('/app/src/core/i18n/index.ts')).toBeUndefined();
+        expect(choose('/app/node_modules/@pdf-lib/fontkit/dist/fontkit.es.js')).toBe('pdf-export');
+        expect(choose('\0fluentread-kokoro-stub:empty')).toBe('vendor-ai');
+        expect(choose('/app/node_modules/@ctrl/tinycolor/dist/module/index.js')).toBe('vendor-utils');
+        expect(choose('/app/src/features/settings/ui/InterfaceSettings.vue')).toBeUndefined();
+        expect(choose('/app/src/features/image-translation/services/client.ts')).toBeUndefined();
+        expect(choose('/app/src/app/offscreen/imageTranslation.ts')).toBeUndefined();
+        expect(choose('/app/src/features/local-tts/offscreen/tts.worker.ts')).toBeUndefined();
+
+        const modernPdf = viteHelpers.pdfjsModernBuildPlugin('/repo');
+        const modernPdfFacadeId = modernPdf.resolveId('pdfjs-dist/legacy/build/pdf.mjs');
+        expect(modernPdfFacadeId).toBe('\0fluentread-pdfjs-modern-facade');
+        expect(modernPdf.load(modernPdfFacadeId!)).toContain('GlobalWorkerOptions, OPS, PDFDataRangeTransport, TextLayer, getDocument');
+        expect(modernPdf.load(modernPdfFacadeId!)).toContain('/repo/node_modules/pdfjs-dist/build/pdf.mjs');
+        const strippedPdf = modernPdf.transform.handler(
+            'const X = 1;\n{\n  globalThis._pdfjsTestingUtils = {HighlightOutliner};\n}\nglobalThis.pdfjsLib = {X};\nexport {X};',
+            '/repo/node_modules/pdfjs-dist/build/pdf.mjs',
+        );
+        expect(strippedPdf?.code).not.toContain('pdfjsLib');
+        expect(strippedPdf?.code).toContain('export {X};');
+        expect(modernPdf.resolveId('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).toBe('/repo/node_modules/pdfjs-dist/build/pdf.worker.min.mjs?url');
+        expect(modernPdf.resolveId('pdfjs-dist/build/pdf.mjs')).toBeNull();
+
+        const stdFontSlim = viteHelpers.pdfLibStandardFontsSlimBuildPlugin();
+        const stdFontId = stdFontSlim.resolveId('./Font', '/repo/node_modules/@pdf-lib/standard-fonts/es/index.js');
+        expect(stdFontId).toBe('\0fluentread-pdflib-standard-fonts-slim');
+        expect(stdFontSlim.resolveId('./Encoding', '/repo/node_modules/@pdf-lib/standard-fonts/es/index.js')).toBeNull();
+        expect(stdFontSlim.load(stdFontId!)).toContain('FontNames["Helvetica"] = "Helvetica"');
+
+        const sharedBridge = viteHelpers.extensionSharedContentBridgePlugin('/repo');
+        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(4);
+        expect(sharedBridge.resolveId('vue')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('defuddle')).toEqual({id: '/content-scripts/chunks/shared-defuddle.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('franc-min')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/config/validation')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('entities')).toEqual({id: '/content-scripts/chunks/shared-markdown.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/services/translation/context/markdown')).toEqual({id: '/content-scripts/chunks/shared-markdown.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/shared/text/htmlEntities')).toEqual({id: '/content-scripts/chunks/shared-markdown.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('/repo/src/shared/text/htmlEntities.ts')).toEqual({id: '/content-scripts/chunks/shared-markdown.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/site-adaptation/catalog')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('/repo/src/core/site-adaptation/catalog')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/translation/engine')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/features/video-subtitle/transcription')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/language/technicalTokens')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/features/document-translation/core/materialLocator')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/features/selection-translation/ui/SelectionTranslator.vue')).toBeNull();
+        expect(sharedBridge.resolveId('@/src/ui/i18n/legacyDom')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/services/config/application')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/i18n/remoteLanguagePacks')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/config/model')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/config/sensitiveKeys')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@ctrl/tinycolor')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        // 含 WXT browser / webextension-polyfill 依赖的模块严禁进入纯 Worker 可共享的 shared-core 桥接。
+        expect(sharedBridge.resolveId('@/src/platform/storage/downloadProgress')).toBeNull();
+        expect(sharedBridge.resolveId('@/src/services/site-adaptation/officialClient')).toBeNull();
+        expect(sharedBridge.resolveId('@/src/features/image-translation/services/client')).toBeNull();
+        expect(sharedBridge.resolveId('other-pkg')).toBeNull();
+
+        const pakoDedup = viteHelpers.pdfLibPakoDedupBuildPlugin('/repo');
+        expect(pakoDedup.resolveId('pako', '/repo/node_modules/pdf-lib/es/core/PDFContext.js')).toBe('/repo/node_modules/pako/dist/pako.esm.mjs');
+        expect(pakoDedup.resolveId('pako', '/repo/node_modules/@pdf-lib/fontkit/dist/fontkit.es.js')).toBe('/repo/node_modules/pako/dist/pako.esm.mjs');
+        expect(pakoDedup.resolveId('pako', '/repo/node_modules/@pdf-lib/upng/UPNG.js')).toBe('/repo/node_modules/pako/dist/pako.esm.mjs');
+        expect(pakoDedup.resolveId('pako', '/repo/src/other.ts')).toBe('/repo/node_modules/pako/dist/pako.esm.mjs');
+        expect(pakoDedup.resolveId('pako', '/repo/node_modules/pako/dist/pako.esm.mjs')).toBeNull();
+        expect(pakoDedup.resolveId('jszip', '/repo/src/other.ts')).toBe('/repo/node_modules/jszip/lib/index.js');
+        expect(pakoDedup.load(pakoDedup.resolveId('lie', '/repo/node_modules/jszip/lib/external.js')!)).toBe('export default Promise;\n');
+        expect(pakoDedup.load(pakoDedup.resolveId('readable-stream', '/repo/node_modules/jszip/lib/support.js')!)).toBe('export default {};\n');
+        const patchedJszipUtils = pakoDedup.transform.handler(
+            'require("setimmediate");\nexports.delay = function(cb) { setImmediate(function () { cb(); }); };',
+            '/repo/node_modules/jszip/lib/utils.js',
+        );
+        expect(patchedJszipUtils?.code).not.toContain('setImmediate');
+        expect(patchedJszipUtils?.code).toContain('Promise.resolve().then(function () {');
+        const patchedJszipNode = pakoDedup.transform.handler(
+            'module.exports = { isNode : typeof Buffer !== "undefined" };',
+            '/repo/node_modules/jszip/lib/nodejsUtils.js',
+        );
+        expect(patchedJszipNode?.code).toContain('isNode : false');
+        const strippedUpng = pakoDedup.transform.handler(
+            "import pako from 'pako';\nUPNG.decode = function(){};\nUPNG.encode = function(bufs, w, h, ps, dels, tabs, forbidPlte) { return pako.deflate(bufs); };\nexport default UPNG;",
+            '/repo/node_modules/@pdf-lib/upng/UPNG.js',
+        );
+        expect(strippedUpng?.code).not.toContain("import pako from 'pako'");
+        expect(strippedUpng?.code).not.toContain('UPNG.encode');
+        expect(strippedUpng?.code).toContain('UPNG.decode');
+        expect(strippedUpng?.code).toContain('export default UPNG;');
 
         const tldtsPlugin = viteHelpers.tldtsLabelTextNoInlineBuildPlugin();
         expect(tldtsPlugin.name).toBe('fluentread-tldts-no-inline');
@@ -594,6 +690,7 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/content.js']).toContain('imap|mailbox|imap-message|mailbox-message|news|snews|nntp');
         expect(emittedByName['content-scripts/content.js']).toContain('location?.protocol');
         expect(emittedByName['content-scripts/neteaseMailFrame.js']).toContain('/content-scripts/neteaseMailFrame.css');
+        expect(emittedByName['content-scripts/neteaseMailFrame.js']).not.toContain('@fluentread-shared-css');
         expect(emittedByName['content-scripts/supportedFrame.js']).not.toContain('__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__');
         expect(emittedByName['content-scripts/supportedFrame.js']).not.toContain('WXT Shadow Root Reset');
         expect(emittedByName['content-scripts/supportedFrame.js']).toContain('content-scripts/chunks/supportedFrame.esm.js');
@@ -658,4 +755,16 @@ describe('wxt.config extracted helpers', () => {
         expect(bundledJs).not.toContain('vite:preloadError');
         expect(bundledJs).not.toContain('document.head.appendChild');
     }, 20_000);
+
+    it('resolveMinimalOnnxWasmPair 与 resolveMinimalWllamaWasmPath 绝不自动发现 .wxt/minimal-wasm/，默认打包原版 WebGPU ORT 与 Wllama', () => {
+        const fakeRoot = createTempDir('fluentread-no-autodiscover-');
+        mkdirSync(join(fakeRoot, '.wxt/minimal-wasm/ort'), {recursive: true});
+        mkdirSync(join(fakeRoot, '.wxt/minimal-wasm/wllama'), {recursive: true});
+        writeFileSync(join(fakeRoot, '.wxt/minimal-wasm/ort/ort-wasm-simd-threaded.jspi.mjs'), 'export default () => {};');
+        writeFileSync(join(fakeRoot, '.wxt/minimal-wasm/ort/ort-wasm-simd-threaded.jspi.wasm'), new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+        writeFileSync(join(fakeRoot, '.wxt/minimal-wasm/wllama/wllama.wasm'), new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+
+        expect(assetHelpers.resolveMinimalOnnxWasmPair(fakeRoot, 'jspi', {})).toBeNull();
+        expect(assetHelpers.resolveMinimalWllamaWasmPath(fakeRoot, {})).toBeNull();
+    });
 });

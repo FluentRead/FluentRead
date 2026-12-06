@@ -579,4 +579,38 @@ describe('reading work stops and yields before blocking the page', () => {
     await vi.advanceTimersByTimeAsync(180); f.finish(); expect(f.changed.mock.calls.at(-1)![0]).toEqual([]);
     f.scanner.dispose(); f.scanner.refresh(); await vi.runAllTimersAsync(); expect(f.frames.size).toBe(0);
   });
+  it('ignores non-reading inner scroll events and empty-book scrolls while preserving slotted direct text roots', async () => {
+    const f = sliced('<div id="host">art</div><textarea id="editor"></textarea><div id="panel" data-fluent-read-ui="true"></div><div id="scroller"></div>');
+    const host = f.document.getElementById('host')!;
+    const directText = host.firstChild as Text;
+    const shadow = host.attachShadow({mode: 'open'});
+    shadow.innerHTML = '<slot></slot>';
+    const slot = shadow.querySelector('slot') as HTMLSlotElement;
+    Object.defineProperty(slot, 'assignedNodes', {value: () => [directText]});
+    // 空词书时滚动不触发无效扫描。
+    f.document.dispatchEvent(new f.window.Event('scroll'));
+    await vi.advanceTimersByTimeAsync(180);
+    expect(f.frames.size).toBe(0);
+    f.scanner.setEntries([saved('art')]);
+    await vi.advanceTimersByTimeAsync(180);
+    f.finish();
+    expect(f.changed.mock.calls.at(-1)![0][0].root).toBe(f.document);
+    // 扩展自身面板与输入框/代码容器内的滚动不打断当前高亮。
+    const callsBefore = f.changed.mock.calls.length;
+    const editor = f.document.getElementById('editor')!;
+    const panel = f.document.getElementById('panel')!;
+    const scroller = f.document.getElementById('scroller')!;
+    editor.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+    panel.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+    await vi.advanceTimersByTimeAsync(180);
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore);
+    // 文档根、body 与普通正文容器的滚动仍正常触发重扫。
+    f.document.documentElement.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+    f.document.body.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+    scroller.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+    await vi.advanceTimersByTimeAsync(180);
+    f.finish();
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 1);
+    f.scanner.dispose();
+  });
 });

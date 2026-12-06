@@ -9,14 +9,17 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createNativePdfSelectionAdapter, mountNativePdfSelectionApp, parseNativePdfSelectionPayload, readNativePdfSelectionToken, readNativePdfSidepanelTabId, subscribeNativePdfSelectionUpdates,
     NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS, type NativePdfSelectionPageDependencies, type NativePdfSelectionUpdate} from '@/src/app/selection/page';
 import {observeNativePdfSelectionCard} from '@/src/app/selection/cardVisibility';
+import {registerUiLanguageBundle} from '@/src/core/i18n';
+import {UI_LANGUAGE_BUNDLES} from '@/src/core/i18n/bundles';
 import {createNativePdfSelectionBridge, NATIVE_PDF_SELECTION_TTL_MS} from '@/src/features/selection-translation/background/nativePdfSelection';
 
 const ports = vi.hoisted(() => ({createApp: vi.fn(), plugin: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), subscribeConfig: vi.fn(),
-    addListener: vi.fn(), removeListener: vi.fn(),
+    addListener: vi.fn(), removeListener: vi.fn(), ensureLanguage: vi.fn(async () => true),
     config: {on: true, disableSelectionTranslator: false, selectionTranslatorMode: 'bilingual', disabledExtensionDomains: [] as string[]}}));
 vi.mock('vue', async original => ({...await original<object>(), createApp: ports.createApp}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(), subscribeConfig: ports.subscribeConfig}));
 vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: ports.plugin}));
+vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureLanguage}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {id: 'test-ext', getURL: (p: string) => `chrome-extension://test-ext${p}`, sendMessage: ports.sendMessage, onMessage: {addListener: ports.addListener, removeListener: ports.removeListener}}}}));
 vi.mock('@/src/features/selection-translation/ui/SelectionTranslator.vue', () => ({default: {name: 'ExistingSelectionTranslator'}}));
 vi.mock('@/src/features/selection-translation/content/contextMenuBridge', () => ({translateSelectionFromContextMenu: ports.translate}));
@@ -25,7 +28,7 @@ const token = 'f48feab4-089c-4b92-9bfb-516531f6fa37';
 const payload = {text: 'Selected PDF words', sourceUrl: 'https://papers.test/paper.pdf?signature=private#page=2', title: 'A paper'};
 const cleanups: Array<() => void> = [];
 beforeEach(() => {ports.createApp.mockReset(); ports.plugin.mockReset(); ports.sendMessage.mockReset(); ports.translate.mockReset();
-    ports.addListener.mockReset(); ports.removeListener.mockReset();
+    ports.addListener.mockReset(); ports.removeListener.mockReset(); ports.ensureLanguage.mockReset(); ports.ensureLanguage.mockResolvedValue(true);
     ports.subscribeConfig.mockReset(); ports.subscribeConfig.mockReturnValue(() => {});
     Object.assign(ports.config, {on: true, disableSelectionTranslator: false, selectionTranslatorMode: 'bilingual', disabledExtensionDomains: []});});
 afterEach(() => {cleanups.splice(0).forEach(cleanup => cleanup()); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers();});
@@ -512,11 +515,16 @@ describe('原生 PDF 侧边栏模式与原地更新', () => {
         page.dispose();
         expect(ports.removeListener).toHaveBeenCalledOnce();
     });
+
     it('支持多语言提示、本地 file:// PDF 引导以及“在双语 PDF 阅读器中打开”按钮', async () => {
         // 1. 英文界面与在 PDF 阅读器中打开按钮（不被 keepSourcePassive 拦截）
         const f = fixture();
         const openInReader = vi.fn();
         f.dependencies.language = () => 'en-US';
+        f.dependencies.ensureLanguage = async (lang) => {
+            if (lang === 'en-US') registerUiLanguageBundle('en-US', UI_LANGUAGE_BUNDLES['en-US']);
+            return true;
+        };
         f.dependencies.openInReader = openInReader;
         const page = f.start();
         await page.ready;
@@ -541,6 +549,30 @@ describe('原生 PDF 侧边栏模式与原地更新', () => {
         fLocal.document.querySelector<HTMLButtonElement>('.native-pdf-selection-open-reader')!.click();
         expect(openDoc).toHaveBeenCalledExactlyOnceWith(undefined);
         vi.useRealTimers();
+
+        const pendingReady = deferred<void>();
+        const fDisposedNoToken = fixture('#error=local-pdf');
+        fDisposedNoToken.dependencies.ready = pendingReady.promise;
+        const disposedNoTokenPage = fDisposedNoToken.start();
+        disposedNoTokenPage.dispose();
+        pendingReady.resolve();
+        await disposedNoTokenPage.ready;
+        expect(fDisposedNoToken.document.querySelector('[role="status"]')).toBeNull();
+
+        // !token 分支在 ready / ensureLanguage 拒绝时安全显示通用错误文案而不产生未捕获拒绝；已销毁时静默退出
+        const fRejectNoToken = fixture('#error=local-pdf');
+        fRejectNoToken.dependencies.ready = Promise.reject(new Error('config failed'));
+        await fRejectNoToken.start().ready;
+        expect(fRejectNoToken.document.querySelector('[role="status"]')!.textContent).toContain('无法打开划词翻译');
+
+        const fDisposedRejectNoToken = fixture('#error=too-long');
+        const pendingRejectReady = deferred<void>();
+        fDisposedRejectNoToken.dependencies.ready = pendingRejectReady.promise;
+        const disposedRejectPage = fDisposedRejectNoToken.start();
+        disposedRejectPage.dispose();
+        pendingRejectReady.reject(new Error('late reject'));
+        await disposedRejectPage.ready;
+        expect(fDisposedRejectNoToken.document.querySelector('[role="status"]')).toBeNull();
 
         const fSidepanelLocal = fixture('', true, '?surface=sidepanel&tab=8');
         const openDocSidepanel = vi.fn();

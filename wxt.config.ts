@@ -1,18 +1,21 @@
 import fs from 'fs';
 import {resolve} from 'path';
+import {transformSync} from 'esbuild';
 import vue from '@vitejs/plugin-vue';
 import type {PluginOption} from 'vite';
 import {defineConfig, type ConfigEnv, type UserManifest} from 'wxt';
 import {resolveBrowserCapabilities} from './src/platform/browser/capabilities';
 import {sharedOnnxBuildPlugin, sharedOnnxDist} from './scripts/wasm/manga-onnx-build';
+import {entitiesSlimBuildPlugin} from './scripts/wasm/entities-slim-build';
 import {kokoroPhonemizerBuildPlugin} from './scripts/wasm/kokoro-phonemizer-build';
 import {kokoroTransformersBuildPlugin} from './scripts/wasm/kokoro-transformers-build';
-import {resolveOverrideOnnxWasmPair} from './scripts/wasm/minimal-wasm-manifest';
 import {transformersV3SlimBuildPlugin} from './scripts/wasm/transformers-v3-slim-build';
+import {compactChineseCatalogBuildPlugin} from './scripts/i18n/scopedChineseCatalogPlugin';
 import {workerPreloadBuildPlugin} from './scripts/wasm/worker-preload-build';
 import {prepareStrippedWasmFile} from './scripts/wasm/wasm-section-strip';
 import {packageOverrideOnnxDiagnostics, packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
 import {compactExtensionZip} from './scripts/wasm/compact-extension-zip';
+import {consolidateThirdPartyNotices} from './scripts/wasm/consolidate-notices-build';
 import {createDeepLXRuntimeBuildPlugin} from './scripts/testing/deeplx-runtime-build';
 import {defuddleEntityBuildPlugin} from './scripts/testing/defuddle-entity-build';
 import {dictionaryScriptBuildPlugin} from './scripts/testing/dictionary-script-build';
@@ -46,6 +49,7 @@ import {
     configureContentScriptVuePlugin,
     configureExtensionUiChunks,
     configureSharedContentScriptBuild,
+    extendExtensionSharedContentBridgeConfig,
     extendRemoteConfigBuildConfig,
     extendScopedChineseCatalogBuildConfig,
     extendSubframePageContextBuildConfig,
@@ -53,12 +57,18 @@ import {
     extendSubframeSiteRulesBuildConfig,
     groupContentScriptRuntimes,
     groupModuleWorkers,
+    hasExtensionUiPages,
+    mergeModuleWorkersIntoExtensionPages,
+    pdfjsModernBuildPlugin,
+    pdfLibPakoDedupBuildPlugin,
+    pdfLibStandardFontsSlimBuildPlugin,
     pruneEntrypointVitePlugins,
     remoteConfigStorageBuildPlugin,
     sharedContentScriptBuildPlugin,
     subframePageContextBuildPlugin,
     subframeSiteCatalogBuildPlugin,
     subframeSiteRulesBuildPlugin,
+    tldtsLabelTextNoInlineBuildPlugin,
 } from './scripts/testing/wxt-vite-helpers';
 import {
     assertNoSafariDisallowedOutputAssets,
@@ -68,6 +78,7 @@ import {
     isFastZipEnabled,
     pruneSafariDisallowedPublicAssets,
     resolveExtensionBuildBudget,
+    resolveMinimalOnnxWasmPair,
     safariAboutImagesStubBuildPlugin,
 } from './scripts/testing/wxt-asset-helpers';
 
@@ -157,6 +168,11 @@ function getBuildStaticSetup() {
                 dictionaryScriptBuildPlugin(),
                 createDeepLXRuntimeBuildPlugin(__dirname),
                 createPdfReaderBidiBuildPlugin(__dirname),
+                pdfjsModernBuildPlugin(__dirname),
+                pdfLibStandardFontsSlimBuildPlugin(),
+                pdfLibPakoDedupBuildPlugin(__dirname),
+                entitiesSlimBuildPlugin(__dirname),
+                tldtsLabelTextNoInlineBuildPlugin(),
                 extensionCspBuildPlugin(),
                 fontkitSlimBuildPlugin(),
                 defuddleEntityBuildPlugin(),
@@ -235,6 +251,11 @@ export default defineConfig({
                 '__FLUENTREAD_GOOGLE_WEB_CLIENT_ID__': JSON.stringify(resolveGoogleDriveWebClientId()),
                 '__FLUENTREAD_ONEDRIVE_CLIENT_ID__': JSON.stringify(resolveOneDriveClientId()),
                 '__FLUENTREAD_DROPBOX_APP_KEY__': JSON.stringify(resolveDropboxAppKey()),
+                ...(isProductionBuild ? {
+                    '__VUE_OPTIONS_API__': 'false',
+                    '__VUE_PROD_DEVTOOLS__': 'false',
+                    '__VUE_PROD_HYDRATION_MISMATCH_DETAILS__': 'false',
+                } : {}),
             },
         };
     },
@@ -284,39 +305,57 @@ export default defineConfig({
             // 可选词典按需下载，不再为离线读音放宽安装包体积预算。
             if (fs.existsSync(resolve(wxt.config.outDir, 'reading-annotation'))) throw new Error('读音离线数据不得随扩展打包');
             assertNoSafariDisallowedOutputAssets(wxt.config.browser, wxt.config.outDir);
+            consolidateThirdPartyNotices(wxt.config.outDir, {filterOrtNotices: false});
             const maxBytes = resolveExtensionBuildBudget(wxt.config.browser, wxt.config.command === 'serve');
             await checkExtensionSize(wxt.config.outDir, maxBytes);
         },
         'entrypoints:grouped': (_wxt, groups) => {
             groupModuleWorkers(groups);
+            mergeModuleWorkersIntoExtensionPages(groups);
             groupContentScriptRuntimes(groups);
         },
         'vite:build:extendConfig': (entrypoints, viteConfig) => {
             extendRemoteConfigBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
+            extendExtensionSharedContentBridgeConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendSubframePageContextBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendSubframeSiteCatalogBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendSubframeSiteRulesBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendScopedChineseCatalogBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
+            if (hasExtensionUiPages(entrypoints)) {
+                viteConfig.plugins = [...(viteConfig.plugins ?? []), compactChineseCatalogBuildPlugin()];
+            }
             pruneEntrypointVitePlugins(entrypoints, viteConfig as {plugins?: unknown[]});
             configureContentScriptVuePlugin(entrypoints, viteConfig as {plugins?: unknown[]});
             attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});
             configureSharedContentScriptBuild(entrypoints, viteConfig);
             configureExtensionUiChunks(entrypoints, viteConfig);
-            // Vite 的动态导入预加载帮助器访问 document/window；模块 Worker 只能使用原生 import 并禁用 preload-helper。
-            if (entrypoints.every(entrypoint => entrypoint.type === 'unlisted-script')) {
+            // Vite 默认的动态导入预加载帮助器访问 window.dispatchEvent；合并了模块 Worker 与扩展 UI 页面的构建组改为双环境安全预加载器（Worker 零 DOM 透传、UI 页面按需去重注入异步 CSS）。
+            if (entrypoints.some(entrypoint =>
+                (entrypoint.type === 'unlisted-script' && entrypoint.name !== 'videoPcmWorklet')
+                || (entrypoint.type === 'background' && (entrypoint.options as {type?: unknown} | undefined)?.type === 'module'))) {
                 viteConfig.build = {...viteConfig.build, modulePreload: false};
                 viteConfig.plugins = [workerPreloadBuildPlugin(), ...(viteConfig.plugins ?? [])];
             }
         },
         'build:publicAssets': (wxt, files) => {
             pruneSafariDisallowedPublicAssets(wxt.config.browser, files);
+            const popupStartupIndex = files.findIndex((item) => item.relativeDest === 'popup-startup.js');
+            const minifiedPopupStartup = transformSync(
+                fs.readFileSync(resolve(__dirname, 'public/popup-startup.js'), 'utf8'),
+                {loader: 'js', minify: true, target: 'chrome137', legalComments: 'none'},
+            ).code;
+            if (popupStartupIndex >= 0) {
+                files[popupStartupIndex] = {relativeDest: 'popup-startup.js', contents: minifiedPopupStartup};
+            } else {
+                files.push({relativeDest: 'popup-startup.js', contents: minifiedPopupStartup});
+            }
             files.push(...createSafariBackgroundPage(wxt.config));
             files.push(...collectStaticExtensionPublicAssets(__dirname));
             // JS 和 WASM 来自同一锁定版本（或通过 FLUENTREAD_MINIMAL_ORT_WASM_DIR 指定的同 ABI 最小化构建）；模型数据继续按需下载，执行代码只用包内资源。
             const onnxVariant = resolveOnnxWasmVariant(wxt.config.browser);
             const onnxMjs = `ort-wasm-simd-threaded.${onnxVariant}.mjs`;
             const onnxWasm = `ort-wasm-simd-threaded.${onnxVariant}.wasm`;
-            const onnxOverride = resolveOverrideOnnxWasmPair(onnxVariant);
+            const onnxOverride = resolveMinimalOnnxWasmPair(__dirname, onnxVariant);
             if (onnxOverride) {
                 files.push({absoluteSrc: packageOverrideOnnxDiagnostics(__dirname, onnxOverride.mjsPath, onnxMjs), relativeDest: `fluent-read-ai/${onnxMjs}`});
                 files.push({absoluteSrc: prepareStrippedWasmFile(__dirname, onnxOverride.wasmPath, onnxWasm), relativeDest: `fluent-read-ai/${onnxWasm}`});

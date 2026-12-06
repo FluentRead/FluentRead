@@ -3,6 +3,7 @@ import {parseHTML} from 'linkedom';
 import {
     disableBilingualRenderingContainment,
     enableBilingualRenderingContainment,
+    enableBilingualRenderingContainmentBatch,
 } from '@/src/features/full-page-translation/content/renderingContainment';
 
 function fixture() {
@@ -264,5 +265,93 @@ describe('长页双语译文屏外渲染', () => {
         content.setAttribute('data-fr-rendering-contained', 'true');
         expect(disableBilingualRenderingContainment(content)).toBe(true);
         expect(content.hasAttribute('data-fr-rendering-contained')).toBe(false);
+    });
+
+    it('批量启用屏外隔离只测量一次文档高度，统一写入后批量复核并仅回滚异常项', () => {
+        const {document, content: first, rect: firstRect} = fixture();
+        const second = first.cloneNode(true) as HTMLElement;
+        document.body.querySelector('p')!.appendChild(second);
+        Object.defineProperties(second, {
+            clientWidth: {configurable: true, value: 640},
+            clientHeight: {configurable: true, value: 120},
+            scrollWidth: {configurable: true, value: 640},
+            scrollHeight: {configurable: true, value: 120},
+        });
+        vi.spyOn(second, 'getBoundingClientRect')
+            .mockReturnValueOnce({x: 0, y: 8200, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 8210, width: 640, height: 120} as DOMRect);
+        const scrollHeightSpy = vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(8000);
+        const results = enableBilingualRenderingContainmentBatch([first, second]);
+        expect(results).toEqual([true, false]);
+        expect(scrollHeightSpy).toHaveBeenCalledTimes(1);
+        expect(firstRect).toHaveBeenCalledTimes(2);
+        expect(first.getAttribute('data-fr-rendering-contained')).toBe('true');
+        expect(second.hasAttribute('data-fr-rendering-contained')).toBe(false);
+    });
+
+    it('首项高度变化引发后续项纵向位移时，回滚首项后保留后续项隔离', () => {
+        const {document, content: first} = fixture();
+        const second = first.cloneNode(true) as HTMLElement;
+        const third = first.cloneNode(true) as HTMLElement;
+        document.body.querySelector('p')!.append(second, third);
+        for (const item of [second, third]) {
+            Object.defineProperties(item, {
+                clientWidth: {configurable: true, value: 640},
+                clientHeight: {configurable: true, value: 120},
+                scrollWidth: {configurable: true, value: 640},
+                scrollHeight: {configurable: true, value: 120},
+            });
+        }
+        const firstHeightShift = () => first.getAttribute('data-fr-rendering-contained') === 'true' ? 10 : 0;
+        Object.defineProperty(first, 'getBoundingClientRect', {
+            configurable: true,
+            value: vi.fn(() => ({x: 0, y: 8000, width: 640, height: 121 + firstHeightShift()})),
+        });
+        Object.defineProperty(second, 'getBoundingClientRect', {
+            configurable: true,
+            value: vi.fn(() => ({x: 0, y: 8200 + firstHeightShift(), width: 640, height: 120})),
+        });
+        Object.defineProperty(third, 'getBoundingClientRect', {
+            configurable: true,
+            value: vi.fn(() => ({x: 0, y: 8400 + firstHeightShift(), width: 640, height: 120})),
+        });
+
+        expect(enableBilingualRenderingContainmentBatch([first, second, third])).toEqual([false, true, true]);
+        expect(first.hasAttribute('data-fr-rendering-contained')).toBe(false);
+        expect(second.getAttribute('data-fr-rendering-contained')).toBe('true');
+        expect(third.getAttribute('data-fr-rendering-contained')).toBe('true');
+    });
+
+    it('仅发生纵向位移的连锁批次优先撤销最上方项并复核其余项', () => {
+        const {document, content: first} = fixture();
+        const second = first.cloneNode(true) as HTMLElement;
+        const third = first.cloneNode(true) as HTMLElement;
+        document.body.querySelector('p')!.append(second, third);
+        for (const item of [second, third]) {
+            Object.defineProperties(item, {
+                clientWidth: {configurable: true, value: 640},
+                clientHeight: {configurable: true, value: 120},
+                scrollWidth: {configurable: true, value: 640},
+                scrollHeight: {configurable: true, value: 120},
+            });
+        }
+        const marginShift = () => first.getAttribute('data-fr-rendering-contained') === 'true' ? 12 : 0;
+        Object.defineProperty(first, 'getBoundingClientRect', {
+            configurable: true,
+            value: vi.fn(() => ({x: 0, y: 8000 + marginShift(), width: 640, height: 121})),
+        });
+        Object.defineProperty(second, 'getBoundingClientRect', {
+            configurable: true,
+            value: vi.fn(() => ({x: 0, y: 8200 + marginShift(), width: 640, height: 120})),
+        });
+        Object.defineProperty(third, 'getBoundingClientRect', {
+            configurable: true,
+            value: vi.fn(() => ({x: 0, y: 8400 + marginShift(), width: 640, height: 120})),
+        });
+
+        expect(enableBilingualRenderingContainmentBatch([third, second, first])).toEqual([true, true, false]);
+        expect(first.hasAttribute('data-fr-rendering-contained')).toBe(false);
+        expect(second.getAttribute('data-fr-rendering-contained')).toBe('true');
+        expect(third.getAttribute('data-fr-rendering-contained')).toBe('true');
     });
 });

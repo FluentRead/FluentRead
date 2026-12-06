@@ -1,10 +1,10 @@
 /**
  * @file src/features/area-translation/content/runtime.ts
- * 文件职责：为圈选翻译安装无 DOM 的可信入口，并仅在首次有效手势后挂载 Vue 覆盖层。
- * 主要内容：管理快捷键与右键入口、ContentScriptContext、异步挂载代次、closed Shadow Root 和关闭时的资源释放。
+ * 文件职责：为圈选翻译安装无 DOM 的可信入口，并仅在首次有效手势后按需动态导入并挂载 Vue 覆盖层。
+ * 主要内容：管理快捷键与右键入口、ContentScriptContext、异步动态导入与挂载代次、closed Shadow Root 和关闭时的资源释放；油猴构建通过环境变量门控完全排除圈选 UI 动态导入。
  * 模块边界：本文件只协调入口与组件生命周期，不实现拖拽选区、截图或 OCR；手势资格归 areaHotkey，交互状态归 AreaTranslator.vue，平台隔离归 shadow-ui。
  */
-import AreaTranslator from '@/src/features/area-translation/ui/AreaTranslator.vue';
+import type {Component} from 'vue';
 import { config } from '@/src/services/config/store';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import type { ShadowRootContentScriptUi } from 'wxt/utils/content-script-ui/shadow-root';
@@ -16,6 +16,7 @@ interface AreaTranslatorExposed {beginSelection(): boolean}
 let areaTranslatorInstance: AreaTranslatorExposed | null = null;
 let areaTranslatorUi: ShadowRootContentScriptUi<VueShadowMount> | null = null;
 let mountingPromise: Promise<AreaTranslatorExposed | null> | null = null;
+let loadedAreaTranslator: Component | null = null;
 let mountRequestId = 0;
 let contentScriptContext: ContentScriptContext | null = null;
 let launcherController: AbortController | null = null;
@@ -44,35 +45,45 @@ export function mountAreaTranslator(ctx?: ContentScriptContext): void {
 }
 
 async function activateAreaTranslator(): Promise<boolean> {
+  if (import.meta.env.BROWSER === 'userscript') return false;
   if (!isAreaTranslatorMounted()) return false;
   if (areaTranslatorInstance) return areaTranslatorInstance.beginSelection();
 
   if (!mountingPromise) {
     const requestId = ++mountRequestId;
+    const isValid = () => requestId === mountRequestId && isAreaTranslatorMounted()
+      && config.on !== false && config.selectionAreaEnabled === true;
+    const mountWithComponent = (component: Component): Promise<AreaTranslatorExposed | null> => (
+      createVueShadowUi(contentScriptContext!, {
+        name: 'fluent-read-area-translator-ui',
+        hostId: 'fluent-read-area-translator-container',
+        component,
+        zIndex: 2_147_483_647,
+        // 译图可能包含跨源 frame 的截图像素，必须与宿主页脚本可见的 Shadow Tree 隔离。
+        mode: 'closed',
+      }).then((ui) => {
+        if (!isValid()) {
+          ui.remove();
+          return null;
+        }
+        const instance = ui.mounted?.instance as AreaTranslatorExposed | null | undefined;
+        if (typeof instance?.beginSelection !== 'function') {
+          ui.remove();
+          return null;
+        }
+        areaTranslatorUi = ui;
+        areaTranslatorInstance = instance;
+        return instance;
+      })
+    );
     let pending!: Promise<AreaTranslatorExposed | null>;
-    // launcher 只在 mountAreaTranslator 保存上下文后安装。
-    pending = createVueShadowUi(contentScriptContext!, {
-      name: 'fluent-read-area-translator-ui',
-      hostId: 'fluent-read-area-translator-container',
-      component: AreaTranslator,
-      zIndex: 2_147_483_647,
-      // 译图可能包含跨源 frame 的截图像素，必须与宿主页脚本可见的 Shadow Tree 隔离。
-      mode: 'closed',
-    }).then((ui) => {
-      if (requestId !== mountRequestId || !isAreaTranslatorMounted()
-        || config.on === false || config.selectionAreaEnabled !== true) {
-        ui.remove();
-        return null;
-      }
-      const instance = ui.mounted?.instance as AreaTranslatorExposed | null | undefined;
-      if (typeof instance?.beginSelection !== 'function') {
-        ui.remove();
-        return null;
-      }
-      areaTranslatorUi = ui;
-      areaTranslatorInstance = instance;
-      return instance;
-    }).finally(() => {
+    pending = (loadedAreaTranslator
+      ? mountWithComponent(loadedAreaTranslator)
+      : import('@/src/features/area-translation/ui/AreaTranslator.vue').then((mod) => {
+        loadedAreaTranslator = mod.default;
+        return isValid() ? mountWithComponent(loadedAreaTranslator) : null;
+      })
+    ).finally(() => {
       if (mountingPromise === pending) mountingPromise = null;
     });
     mountingPromise = pending;

@@ -166,7 +166,6 @@ describe('reencounter content ownership and selective reads', () => {
     task.callbacks().changed([hit()]); await flush(); task.callbacks().changed([hit()]); await flush();
     expect(mocks.shadow).toHaveBeenCalledTimes(2); expect(mocks.ui.remove).toHaveBeenCalledTimes(2);
   });
-
   it('supports explicit inline SRS review and new-sentence saving with strict incognito and generation guards', async () => {
     (mocks.config as {to?: string}).to = 'zh-Hans';
     vi.stubGlobal('document', {title: 'Reading Essay'});
@@ -305,5 +304,22 @@ describe('reencounter content ownership and selective reads', () => {
     await props.review('good');
     await props.saveSentence();
     expect(mocks.send).toHaveBeenCalledTimes(callsBeforeIncognito);
+  });
+
+  it('skips lazy panel import on userscript and cancels shadow UI creation if unmounted during initial import', async () => {
+    vi.stubEnv('BROWSER', 'userscript');
+    const u = mount(); await flush(); u.callbacks().changed([hit()]); await flush();
+    expect(mocks.shadow).not.toHaveBeenCalled();
+    u.controller.abort();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    const fresh = await import('@/src/features/vocabulary/content/reencounter');
+    const controller = new AbortController();
+    fresh.mountVocabularyReencounter({isInvalid: false} as ContentScriptContext, controller.signal);
+    const callbacks = mocks.install.mock.calls.at(-1)![1];
+    callbacks.changed([hit()]);
+    fresh.unmountVocabularyReencounter();
+    await flush();
+    expect(mocks.shadow).not.toHaveBeenCalled();
   });
 });

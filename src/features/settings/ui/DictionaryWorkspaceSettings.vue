@@ -129,7 +129,11 @@ function importOffline(event: Event): void {
   busy.value = true; notice.value = '';
   try {
     const id = crypto.randomUUID();
-    const active = new Worker(new URL('../../selection-translation/dictionary/importWorker.ts', import.meta.url), {type: 'module'});
+    const runtime = (typeof browser !== 'undefined' && browser.runtime) || (typeof chrome !== 'undefined' && chrome.runtime);
+    const workerUrl = runtime && typeof runtime.getURL === 'function'
+      ? runtime.getURL('dictionaryImportWorker.js')
+      : '/dictionaryImportWorker.js';
+    const active = new Worker(workerUrl, {type: 'module'});
     worker = active;
     active.onmessage = event => {
       if (worker !== active || disposed) return;

@@ -403,7 +403,7 @@
 </template>
 
 <script lang="ts" setup>
-import './interface-font-previews.css'
+import {ensureInterfaceFontPreviewsLoaded} from './interfaceFontPreviews'
 import '@/src/ui/styles/interface-skins.css'
 import SettingsPanel from './components/SettingsPanel.vue'
 import {computed, defineAsyncComponent, inject, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue'
@@ -797,7 +797,12 @@ watch(() => [fontEditorActive.value, props.config, props.config.interfaceFont], 
   clearVersion++;closeFontClearDialog()
 }, {flush: 'sync'})
 watch(fontClearDialogOpen, open => {if (!open) pendingClear.value = null}, {flush: 'sync'})
-watch(fontEditorActive, active => {if (active) void refreshInterfaceFontAvailability()}, {immediate: true})
+watch(fontEditorActive, active => {
+  if (active) {
+    void refreshInterfaceFontAvailability()
+    void ensureInterfaceFontPreviewsLoaded()
+  }
+}, {immediate: true})
 function detachScrollSuppression(): void {
   scrollContainer?.removeEventListener('scroll', markSkinGalleryScrolling)
   scrollContainer = null

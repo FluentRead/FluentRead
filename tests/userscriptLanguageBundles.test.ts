@@ -638,6 +638,25 @@ describe('userscript remote UI language data', () => {
         } finally {register.mockRestore();}
     });
 
+    it('preserves baseline legacy patterns when a message-only local increment omits patternOrder', async () => {
+        const baseline = {
+            messages: {sample: 'old'},
+            legacyText: {旧文案: 'old'},
+            legacyPatterns: {early: [['^a (.+)$', 'early {1}', [1]]], late: [['^b (.+)$', 'late {1}', [1]]]},
+        } as const;
+        const update = {messages: {sample: 'new'}, legacyText: {}, legacyPatterns: {early: [], late: []}};
+        globalThis.GM = {async getValue() {return baseline;}, xmlHttpRequest() {throw new Error('unexpected request');}};
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__', {});
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__', {'fr-FR': fileName});
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_UPDATES__', gzipUserscriptBuildData(Buffer.from(JSON.stringify({'fr-FR': update}))).toString('base64'));
+        const core = await import('@/src/core/i18n'), register = vi.spyOn(core, 'registerUiLanguageBundle');
+        try {
+            const loader = await import('@/userscript/uiLanguageBundles');
+            await expect(loader.ensureUiLanguageBundle('fr-FR')).resolves.toBe(true);
+            expect(register).toHaveBeenCalledWith('fr-FR', {...baseline, messages: {sample: 'new'}});
+        } finally {register.mockRestore();}
+    });
+
     it.each([
         {messages: null},
         {patternOrder: {early: 'invalid'}},

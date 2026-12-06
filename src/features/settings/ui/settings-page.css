@@ -591,16 +591,16 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 .settings-app .settings-card .el-button > span { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
 /* 主操作按钮统一消费高对比度 brand-action 令牌（与弹窗/确认框保持一致，修复暗色 #f46590 上白字仅 2.95:1 的对比度问题）。 */
 .settings-app .settings-card .el-button--primary:not(.is-plain, .is-text, .is-link) {
-  --el-button-text-color: var(--fr-on-brand, #ffffff);
-  --el-button-hover-text-color: var(--fr-on-brand, #ffffff);
-  --el-button-active-text-color: var(--fr-on-brand, #ffffff);
+  --el-button-text-color: var(--fr-on-brand);
+  --el-button-hover-text-color: var(--fr-on-brand);
+  --el-button-active-text-color: var(--fr-on-brand);
   --el-button-bg-color: var(--fr-color-brand-action, var(--brand-strong));
   --el-button-border-color: var(--fr-color-brand-action, var(--brand-strong));
   --el-button-hover-bg-color: var(--fr-color-brand-action-hover, var(--brand-strong));
   --el-button-hover-border-color: var(--fr-color-brand-action-hover, var(--brand-strong));
   --el-button-active-bg-color: var(--fr-color-brand-action-hover, var(--brand-strong));
   --el-button-active-border-color: var(--fr-color-brand-action-hover, var(--brand-strong));
-  color: var(--fr-on-brand, #ffffff);
+  color: var(--fr-on-brand);
   background-color: var(--fr-color-brand-action, var(--brand-strong));
   background-image: var(--fr-color-brand-action-gradient, none);
   border-color: var(--fr-color-brand-action, var(--brand-strong));
@@ -611,13 +611,13 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   border-color: var(--fr-color-brand-action-hover, var(--brand-strong));
 }
 :root.dark .el-popper.is-light {
-  background: var(--fr-surface-elevated, #232833);
-  border-color: var(--fr-color-line-strong, #434b5c);
+  background: var(--fr-surface-elevated, var(--surface));
+  border-color: var(--fr-color-line-strong, var(--line));
   box-shadow: var(--fr-shadow-md);
 }
 :root.dark .el-popper.is-light > .el-popper__arrow::before {
-  background: var(--fr-surface-elevated, #232833);
-  border-color: var(--fr-color-line-strong, #434b5c);
+  background: var(--fr-surface-elevated, var(--surface));
+  border-color: var(--fr-color-line-strong, var(--line));
 }
 .settings-app .settings-card .el-collapse-item__header { height: auto; min-height: 56px; padding-block: 12px; line-height: 1.5; }
 /* 仅调整触屏设置页的实际编辑输入；保留标签字号和浏览器的用户缩放能力。 */

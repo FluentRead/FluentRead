@@ -60,7 +60,8 @@ describe('host-page trust boundary', () => {
       + source('src/features/input-translation/content/tooltipUi.ts'),
     ).toContain("mode: 'closed'");
     expect(source('src/features/area-translation/content/runtime.ts')).toContain("mode: 'closed'");
-    expect(source('src/features/image-translation/content/runtime.ts')).toContain("attachShadow({ mode: 'closed' })");
+    expect(source('src/features/image-translation/content/runtime.ts')).toMatch(/attachShadow\(\{\s*mode:\s*'closed'\s*\}\)/);
+    expect(source('src/features/image-translation/content/runtimeOverlay.ts')).toMatch(/attachShadow\(\{\s*mode:\s*'closed'\s*\}\)/);
   });
 
   it('keeps the section picker behind trusted input and a closed shadow root', () => {

@@ -402,7 +402,7 @@ async function syncActiveDownloads(): Promise<void> {
     } | undefined>(
       {type: 'fluentReadGetActiveLocalVideoModelDownloads'},
       3_000,
-      '读取活动下载状态超时',
+      'active-download-sync-timeout',
     );
     if (!current() || request !== activeDownloadsGeneration) return;
     if (response?.success !== true || !Array.isArray(response.downloads)) return;

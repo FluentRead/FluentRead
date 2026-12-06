@@ -2458,4 +2458,17 @@ console.log('result:' + JSON.stringify({results, unchanged:before===JSON.stringi
             expect(endpointReads).toBeLessThan(verticalCount * 20);
         }
     });
+
+    it('merges bridging formula bounds into the earliest formula region by insertion order regardless of grid cell order', () => {
+        const result = analyze([
+            atom('f(x) = a + b', 260, 120, 80),
+            atom('g(x) = c + d', 140, 144, 80),
+            atom('k(x) = e + f', 380, 146, 80),
+            {...atom('h(x) = f(x) + g(x) + k(x)', 142, 174, 258), y: 115, height: 62},
+        ], [{kind: 'image', x: 80, y: 112, width: 65, height: 40}]);
+        const formulas = result.preservedRegions.filter(region => region.kind === 'formula');
+        expect(formulas.map(region => region.id)).toEqual(['formula-1', 'formula-2', 'formula-3']);
+        expect(formulas[0]?.x).toBe(142);
+        expect(formulas[0]!.x + formulas[0]!.width).toBe(400);
+    });
 });

@@ -1,13 +1,68 @@
 /**
  * @file src/core/personal-corrections/matching.ts
  * 文件职责：按明确范围、语言和语境查找个人校订，并生成网页、文档与视频通用的规范材料摘要标识，不让相似句自动替换。
- * 主要内容：提供网页地址、文档内容指纹与视频规范身份的 SHA-256 材料标识构造（统一匹配 /^material-[a-f0-9]{64}$/ 以兼容云同步），从可信页面 URL 推导视频规范身份，执行单条与有界批量精确匹配（批量路径按空库快路径、材料-项目映射、复合桶索引、批内惰性分词缓存及精确 Dice 长度比预过滤实现线性扩展）及可审阅近似候选排序。
+ * 主要内容：提供网页地址、文档内容指纹与视频规范身份的 SHA-256 材料标识构造（统一匹配 /^material-[a-f0-9]{64}$/ 以兼容云同步），从可信页面 URL 推导视频规范身份；按状态惰性建立 WeakMap 作用域与倒排词元索引，执行单条与有界批量精确匹配（精确查询 O(1) 命中、冲突译法要求审阅，近似匹配保留严格 0.68 Dice 阈值与原序稳定排序）。
  * 模块边界：纯算法只消费传入状态与字符串，不读浏览器、不接触持久存储、也不写入公共翻译缓存。
  */
 import {sha256Hex} from '@/src/shared/function/sha256';
-import {PersonalCorrectionError, validateCorrectionQuery, type PersonalCorrectionLookup, type PersonalCorrectionRecord, type PersonalCorrectionState, type CorrectionQuery} from './model';
+import {
+    PersonalCorrectionError,
+    validateCorrectionQuery,
+    type CorrectionQuery,
+    type PersonalCorrectionLookup,
+    type PersonalCorrectionRecord,
+    type PersonalCorrectionState,
+} from './model';
 
 export const PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT = 64;
+
+interface IndexedCorrectionEntry {
+    readonly entry: PersonalCorrectionRecord;
+    readonly order: number;
+    readonly tokenIds: Uint32Array;
+    readonly tokenStrings: readonly string[];
+}
+
+interface ScopeBucket {
+    readonly exactBySource: Map<string, IndexedCorrectionEntry[]>;
+    readonly indexed: IndexedCorrectionEntry[];
+    readonly tokenToId: Map<string, number>;
+    readonly postingsById: number[][];
+    minSize: number;
+    seen: Uint8Array;
+    inQuery: Uint8Array;
+}
+
+interface ScoredCandidate {
+    readonly entry: PersonalCorrectionRecord;
+    readonly score: number;
+    readonly order: number;
+}
+
+interface EntrySnapshot {
+    readonly ref: PersonalCorrectionRecord;
+    readonly source: string;
+    readonly translation: string;
+    readonly sourceLanguage: string;
+    readonly targetLanguage: string;
+    readonly context: string;
+    readonly revision: number;
+    readonly scopeKind: string;
+    readonly scopeId: string;
+}
+
+interface StateIndex {
+    readonly frozen: boolean;
+    readonly revision: number;
+    readonly entries: readonly EntrySnapshot[];
+    readonly memberships: readonly {readonly materialId: string; readonly projectId: string}[];
+    readonly materialToProject: Map<string, string>;
+    readonly buckets: Map<string, ScopeBucket>;
+}
+
+const SIMILARITY_THRESHOLD = 0.68;
+const MAX_SUGGESTIONS = 5;
+const stateIndexCache = new WeakMap<PersonalCorrectionState, StateIndex>();
 
 export function createMaterialId(address: string): string {
     let url: URL;
@@ -67,90 +122,246 @@ export function canonicalVideoIdentityFromUrl(address: string): string | null {
     return url.href;
 }
 
-const SUGGESTION_DICE_THRESHOLD = 0.68;
+const nonAsciiPattern = /[^\x00-\x7F]/;
+const asciiTokenPattern = /[a-z0-9]+/g;
+const unicodeTokenPattern = /[\p{L}\p{N}]+/gu;
 
-function tokens(value: string): Set<string> {return new Set(value.slice(0, 2000).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);}
-
-function diceSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
-    const aSize = a.size;
-    const bSize = b.size;
-    if (!aSize || !bSize) return 0;
-    const minSize = aSize < bSize ? aSize : bSize;
-    // 数学精确上界：overlap <= min(|a|, |b|)，故 2*min/(|a|+|b|) < 0.68 时必然低于阈值。
-    if (2 * minSize / (aSize + bSize) < SUGGESTION_DICE_THRESHOLD) return 0;
-    const smaller = aSize <= bSize ? a : b;
-    const larger = aSize <= bSize ? b : a;
-    let overlap = 0;
-    for (const token of smaller) if (larger.has(token)) overlap++;
-    return 2 * overlap / (aSize + bSize);
+function tokens(value: string): Set<string> {
+    const lower = value.slice(0, 2000).toLowerCase();
+    const pattern = nonAsciiPattern.test(lower) ? unicodeTokenPattern : asciiTokenPattern;
+    return new Set(lower.match(pattern) || []);
 }
 
-function resolveEligibleLookup(
-    eligible: readonly PersonalCorrectionRecord[],
-    query: CorrectionQuery,
-    getTokens: (source: string) => ReadonlySet<string>,
-): PersonalCorrectionLookup {
-    const exact: PersonalCorrectionRecord[] = [];
-    const nonExact: PersonalCorrectionRecord[] = [];
-    for (let index = 0; index < eligible.length; index += 1) {
-        const entry = eligible[index]!;
-        if (entry.source === query.source) exact.push(entry);
-        else nonExact.push(entry);
+function bucketKey(sourceLanguage: string, targetLanguage: string, scopeKind: string, scopeId: string, context: string): string {
+    return `${sourceLanguage}\0${targetLanguage}\0${scopeKind}\0${scopeId}\0${context}`;
+}
+
+function requiredOverlap(threshold: number, querySize: number, minSize: number): number {
+    const byMinSize = Math.ceil((threshold * (minSize + querySize)) / 2 - 1e-12);
+    const bySelfSize = Math.ceil((threshold * querySize) / (2 - threshold) - 1e-12);
+    return Math.max(byMinSize, bySelfSize);
+}
+
+function isBetterCandidate(left: ScoredCandidate, right: ScoredCandidate): boolean {
+    if (left.score !== right.score) return left.score > right.score;
+    if (left.entry.revision !== right.entry.revision) return left.entry.revision > right.entry.revision;
+    return left.order < right.order;
+}
+
+function insertTopSuggestion(top: ScoredCandidate[], candidate: ScoredCandidate): void {
+    let pos = top.length;
+    if (pos === MAX_SUGGESTIONS && !isBetterCandidate(candidate, top[MAX_SUGGESTIONS - 1]!)) return;
+    if (pos < MAX_SUGGESTIONS) top.push(candidate);
+    else {
+        pos = MAX_SUGGESTIONS - 1;
+        top[pos] = candidate;
     }
-    const conflicts = exact.length > 1 && new Set(exact.map(entry => entry.translation)).size > 1 ? exact : [];
-    const suggestions: PersonalCorrectionRecord[] = [];
-    if (nonExact.length > 0) {
-        const queryTokens = getTokens(query.source);
-        if (queryTokens.size > 0) {
-            const scored: Array<{entry: PersonalCorrectionRecord; score: number}> = [];
-            for (let index = 0; index < nonExact.length; index += 1) {
-                const entry = nonExact[index]!;
-                const score = diceSimilarity(getTokens(entry.source), queryTokens);
-                if (score >= SUGGESTION_DICE_THRESHOLD) scored.push({entry, score});
+    while (pos > 0 && isBetterCandidate(candidate, top[pos - 1]!)) {
+        top[pos] = top[pos - 1]!;
+        top[pos - 1] = candidate;
+        pos -= 1;
+    }
+}
+
+function buildStateIndex(state: PersonalCorrectionState): StateIndex {
+    const materialToProject = new Map<string, string>();
+    for (let i = state.memberships.length - 1; i >= 0; i -= 1) {
+        const membership = state.memberships[i]!;
+        materialToProject.set(membership.materialId, membership.projectId);
+    }
+    const buckets = new Map<string, ScopeBucket>();
+    for (let order = 0; order < state.entries.length; order += 1) {
+        const entry = state.entries[order]!;
+        const key = bucketKey(entry.sourceLanguage, entry.targetLanguage, entry.scope.kind, entry.scope.id, entry.context);
+        let bucket = buckets.get(key);
+        if (!bucket) {
+            bucket = {
+                exactBySource: new Map(),
+                indexed: [],
+                tokenToId: new Map(),
+                postingsById: [],
+                minSize: Infinity,
+                seen: new Uint8Array(0),
+                inQuery: new Uint8Array(0),
+            };
+            buckets.set(key, bucket);
+        }
+        const entryTokens = tokens(entry.source);
+        const tokenStrings = [...entryTokens];
+        const tokenIds = new Uint32Array(tokenStrings.length);
+        const slot = bucket.indexed.length;
+        for (let idx = 0; idx < tokenStrings.length; idx += 1) {
+            const token = tokenStrings[idx]!;
+            let tokenId = bucket.tokenToId.get(token);
+            if (tokenId === undefined) {
+                tokenId = bucket.postingsById.length;
+                bucket.tokenToId.set(token, tokenId);
+                bucket.postingsById.push([slot]);
+            } else {
+                bucket.postingsById[tokenId]!.push(slot);
             }
-            if (scored.length > 0) {
-                scored.sort((a, b) => b.score - a.score || b.entry.revision - a.entry.revision);
-                const limit = Math.min(5, scored.length);
-                for (let index = 0; index < limit; index += 1) suggestions.push(scored[index]!.entry);
+            tokenIds[idx] = tokenId;
+        }
+        const item: IndexedCorrectionEntry = {entry, order, tokenIds, tokenStrings};
+        bucket.indexed.push(item);
+        const exactList = bucket.exactBySource.get(entry.source);
+        if (exactList) exactList.push(item);
+        else bucket.exactBySource.set(entry.source, [item]);
+        if (tokenIds.length > 0 && tokenIds.length < bucket.minSize) bucket.minSize = tokenIds.length;
+    }
+    for (const bucket of buckets.values()) {
+        bucket.seen = new Uint8Array(bucket.indexed.length);
+        bucket.inQuery = new Uint8Array(bucket.postingsById.length);
+    }
+    const frozen = Object.isFrozen(state)
+        && Object.isFrozen(state.entries)
+        && Object.isFrozen(state.memberships)
+        && state.entries.every(entry => Object.isFrozen(entry) && Object.isFrozen(entry.scope))
+        && state.memberships.every(membership => Object.isFrozen(membership));
+    return {
+        frozen,
+        revision: state.revision,
+        entries: frozen ? [] : state.entries.map(entry => ({
+            ref: entry,
+            source: entry.source,
+            translation: entry.translation,
+            sourceLanguage: entry.sourceLanguage,
+            targetLanguage: entry.targetLanguage,
+            context: entry.context,
+            revision: entry.revision,
+            scopeKind: entry.scope.kind,
+            scopeId: entry.scope.id,
+        })),
+        memberships: frozen ? state.memberships : state.memberships.map(m => ({materialId: m.materialId, projectId: m.projectId})),
+        materialToProject,
+        buckets,
+    };
+}
+
+function isStateIndexCurrent(cached: StateIndex, state: PersonalCorrectionState): boolean {
+    if (cached.frozen) return true;
+    if (
+        cached.revision !== state.revision
+        || cached.entries.length !== state.entries.length
+        || cached.memberships.length !== state.memberships.length
+    ) {
+        return false;
+    }
+    for (let i = 0; i < state.memberships.length; i += 1) {
+        const current = state.memberships[i]!;
+        const snapshot = cached.memberships[i]!;
+        if (current.materialId !== snapshot.materialId || current.projectId !== snapshot.projectId) return false;
+    }
+    for (let i = 0; i < state.entries.length; i += 1) {
+        const current = state.entries[i]!;
+        const snapshot = cached.entries[i]!;
+        if (
+            current !== snapshot.ref
+            || current.source !== snapshot.source
+            || current.translation !== snapshot.translation
+            || current.sourceLanguage !== snapshot.sourceLanguage
+            || current.targetLanguage !== snapshot.targetLanguage
+            || current.context !== snapshot.context
+            || current.revision !== snapshot.revision
+            || current.scope.kind !== snapshot.scopeKind
+            || current.scope.id !== snapshot.scopeId
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function getStateIndex(state: PersonalCorrectionState): StateIndex {
+    const cached = stateIndexCache.get(state);
+    if (cached && isStateIndexCurrent(cached, state)) return cached;
+    const built = buildStateIndex(state);
+    stateIndexCache.set(state, built);
+    return built;
+}
+
+function lookupWithIndex(index: StateIndex, query: CorrectionQuery): PersonalCorrectionLookup {
+    const projectId = index.materialToProject.get(query.materialId);
+    const buckets: ScopeBucket[] = [];
+    const materialBucket = index.buckets.get(bucketKey(query.sourceLanguage, query.targetLanguage, 'material', query.materialId, query.context));
+    if (materialBucket) buckets.push(materialBucket);
+    if (projectId) {
+        const projectBucket = index.buckets.get(bucketKey(query.sourceLanguage, query.targetLanguage, 'project', projectId, query.context));
+        if (projectBucket) buckets.push(projectBucket);
+    }
+    if (!buckets.length) return {exact: undefined, suggestions: [], conflicts: []};
+
+    const exactItems: IndexedCorrectionEntry[] = [];
+    for (const bucket of buckets) {
+        const found = bucket.exactBySource.get(query.source);
+        if (found) exactItems.push(...found);
+    }
+    if (exactItems.length > 1) exactItems.sort((a, b) => a.order - b.order);
+    const exact = exactItems.map(item => item.entry);
+    const conflicts = new Set(exact.map(entry => entry.translation)).size > 1 ? exact : [];
+    const selected = conflicts.length ? undefined : exact.find(entry => entry.scope.kind === 'material') || exact[0];
+
+    const queryTokenList = exactItems.length ? exactItems[0]!.tokenStrings : [...tokens(query.source)];
+    const querySize = queryTokenList.length;
+    const top: ScoredCandidate[] = [];
+    if (querySize > 0) {
+        let threshold = SIMILARITY_THRESHOLD;
+        const touched: number[] = [];
+        const queryIds: number[] = [];
+        for (const bucket of buckets) {
+            const {seen, inQuery, tokenToId, postingsById, indexed, minSize} = bucket;
+            const postings: number[][] = [];
+            for (let i = 0; i < querySize; i += 1) {
+                const tokenId = tokenToId.get(queryTokenList[i]!);
+                if (tokenId !== undefined) {
+                    inQuery[tokenId] = 1;
+                    queryIds.push(tokenId);
+                    postings.push(postingsById[tokenId]!);
+                }
+            }
+            if (postings.length) {
+                postings.sort((a, b) => a.length - b.length);
+                let req = requiredOverlap(threshold, querySize, minSize);
+                for (let k = 0; k < postings.length; k += 1) {
+                    const rem = postings.length - k;
+                    if (rem < req) break;
+                    const posting = postings[k]!;
+                    for (let i = 0; i < posting.length; i += 1) {
+                        const slot = posting[i]!;
+                        if (seen[slot]) continue;
+                        seen[slot] = 1;
+                        touched.push(slot);
+                        const item = indexed[slot]!;
+                        if (item.entry.source === query.source) continue;
+                        const ids = item.tokenIds;
+                        const itemSize = ids.length;
+                        if ((2 * Math.min(rem, itemSize)) / (itemSize + querySize) < threshold - 1e-12) continue;
+                        let overlap = 0;
+                        for (let j = 0; j < itemSize; j += 1) overlap += inQuery[ids[j]!]!;
+                        const score = (2 * overlap) / (itemSize + querySize);
+                        if (score >= SIMILARITY_THRESHOLD) {
+                            insertTopSuggestion(top, {entry: item.entry, score, order: item.order});
+                            if (top.length === MAX_SUGGESTIONS && top[MAX_SUGGESTIONS - 1]!.score > threshold) {
+                                threshold = top[MAX_SUGGESTIONS - 1]!.score;
+                                req = requiredOverlap(threshold, querySize, minSize);
+                            }
+                        }
+                    }
+                }
+                for (let i = 0; i < touched.length; i += 1) seen[touched[i]!] = 0;
+                touched.length = 0;
+                for (let i = 0; i < queryIds.length; i += 1) inQuery[queryIds[i]!] = 0;
+                queryIds.length = 0;
             }
         }
     }
-    const selected = conflicts.length ? undefined : exact.find(entry => entry.scope.kind === 'material') || exact[0];
-    return {exact: selected, suggestions, conflicts};
+    return {exact: selected, suggestions: top.map(candidate => candidate.entry), conflicts};
 }
 
 export function lookupPersonalCorrection(state: PersonalCorrectionState, value: CorrectionQuery): PersonalCorrectionLookup {
     const query = validateCorrectionQuery(value);
-    const projectId = state.memberships.find(membership => membership.materialId === query.materialId)?.projectId;
-    const eligible = state.entries.filter(entry => entry.sourceLanguage === query.sourceLanguage && entry.targetLanguage === query.targetLanguage
-        && entry.context === query.context && (entry.scope.kind === 'material' ? entry.scope.id === query.materialId : entry.scope.id === projectId));
-    return resolveEligibleLookup(eligible, query, tokens);
-}
-
-interface IndexedCorrectionEntry {
-    readonly entry: PersonalCorrectionRecord;
-    readonly order: number;
-}
-
-function mergeOrderedBuckets(
-    left: readonly IndexedCorrectionEntry[],
-    right: readonly IndexedCorrectionEntry[],
-): PersonalCorrectionRecord[] {
-    const merged: PersonalCorrectionRecord[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < left.length && j < right.length) {
-        if (left[i]!.order < right[j]!.order) {
-            merged.push(left[i]!.entry);
-            i += 1;
-        } else {
-            merged.push(right[j]!.entry);
-            j += 1;
-        }
-    }
-    while (i < left.length) {merged.push(left[i]!.entry); i += 1;}
-    while (j < right.length) {merged.push(right[j]!.entry); j += 1;}
-    return merged;
+    if (state.entries.length === 0) return {exact: undefined, suggestions: [], conflicts: []};
+    return lookupWithIndex(getStateIndex(state), query);
 }
 
 /** 有界批量查询个人校订；每条查询保持与单条 lookup 完全一致的精确匹配、冲突隔离和近似建议语义。 */
@@ -162,44 +373,6 @@ export function lookupPersonalCorrectionBatch(state: PersonalCorrectionState, qu
     if (state.entries.length === 0) {
         return validated.map(() => ({exact: undefined, suggestions: [], conflicts: []}));
     }
-    const projectByMaterial = new Map<string, string>();
-    for (let index = 0; index < state.memberships.length; index += 1) {
-        const membership = state.memberships[index]!;
-        if (!projectByMaterial.has(membership.materialId)) {
-            projectByMaterial.set(membership.materialId, membership.projectId);
-        }
-    }
-    const bucketMap = new Map<string, IndexedCorrectionEntry[]>();
-    for (let index = 0; index < state.entries.length; index += 1) {
-        const entry = state.entries[index]!;
-        const key = `${entry.sourceLanguage}\u0000${entry.targetLanguage}\u0000${entry.context}\u0000${entry.scope.kind}\u0000${entry.scope.id}`;
-        let bucket = bucketMap.get(key);
-        if (!bucket) {
-            bucket = [];
-            bucketMap.set(key, bucket);
-        }
-        bucket.push({entry, order: index});
-    }
-    const tokenCache = new Map<string, ReadonlySet<string>>();
-    const getTokens = (source: string): ReadonlySet<string> => {
-        let cached = tokenCache.get(source);
-        if (!cached) {
-            cached = tokens(source);
-            tokenCache.set(source, cached);
-        }
-        return cached;
-    };
-    return validated.map(query => {
-        const prefix = `${query.sourceLanguage}\u0000${query.targetLanguage}\u0000${query.context}\u0000`;
-        const materialHits = bucketMap.get(`${prefix}material\u0000${query.materialId}`);
-        const projectId = projectByMaterial.get(query.materialId);
-        const projectHits = projectId ? bucketMap.get(`${prefix}project\u0000${projectId}`) : undefined;
-        if (!materialHits && !projectHits) {
-            return {exact: undefined, suggestions: [], conflicts: []};
-        }
-        const eligible = materialHits && projectHits
-            ? mergeOrderedBuckets(materialHits, projectHits)
-            : (materialHits ?? projectHits)!.map(item => item.entry);
-        return resolveEligibleLookup(eligible, query, getTokens);
-    });
+    const index = getStateIndex(state);
+    return validated.map(query => lookupWithIndex(index, query));
 }

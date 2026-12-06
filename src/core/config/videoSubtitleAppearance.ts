@@ -4,7 +4,7 @@
  * 主要内容：提供可扩展字幕皮肤、字体轮廓和背景显隐、字号/位置/行距/宽度等有界参数、双语上下顺序与默认关闭的逐字高亮、读音标注开关，并把配置转换为隔离 UI 可消费的 CSS 变量。
  * 模块边界：只处理纯配置数据，不读取播放器、DOM 或浏览器存储；持久化由 Config/store 负责，实际挂载由 content UI 负责。
  */
-import {TinyColor} from '@ctrl/tinycolor';
+import {inputToRGB, rgbaToHex, rgbToHex} from '@ctrl/tinycolor';
 
 export const VIDEO_SUBTITLE_SKINS = [
     {id: 'classic', label: '经典', description: '保留当前黑色半透明字幕外观', background: '12, 15, 22', shadow: '0 2px 6px rgba(0,0,0,.24), 0 0 0 1px rgba(0,0,0,.08)', fontFamily: 'Arial, sans-serif', backdropFilter: 'blur(2px)', border: 'rgba(255,255,255,.1)', textColor: '#ffffff', translationColor: '#ffe45c', backgroundOpacity: 56, textShadow: '0 1px 2px rgba(0,0,0,.72)', textStroke: '1px #000', outlineColor: '#000000', outlineWidth: 1},
@@ -87,19 +87,39 @@ function normalizeColor(value: unknown, fallback: string): string {
         : fallback;
 }
 
+const VIDEO_SUBTITLE_SKIN_DEFAULTS: Readonly<Record<VideoSubtitleSkinId, {
+    readonly textColor: string;
+    readonly translationColor: string;
+    readonly backgroundOpacity: number;
+    readonly outlineColor: string;
+    readonly outlineWidth: number;
+}>> = {
+    classic: {textColor: '#ffffff', translationColor: '#ffe45c', backgroundOpacity: 56, outlineColor: '#000000', outlineWidth: 1},
+    clean: {textColor: '#1f2937', translationColor: '#0f766e', backgroundOpacity: 88, outlineColor: '#000000', outlineWidth: 1},
+    glass: {textColor: '#ffffff', translationColor: '#b9f6e8', backgroundOpacity: 62, outlineColor: '#00000066', outlineWidth: 1},
+    contrast: {textColor: '#ffffff', translationColor: '#ffffff', backgroundOpacity: 92, outlineColor: '#000000', outlineWidth: 2},
+    paper: {textColor: '#fff7ed', translationColor: '#fed7aa', backgroundOpacity: 82, outlineColor: '#23140a99', outlineWidth: 1},
+    terminal: {textColor: '#d1fae5', translationColor: '#5eead4', backgroundOpacity: 88, outlineColor: '#000000', outlineWidth: 1},
+    neon: {textColor: '#f5f3ff', translationColor: '#f0abfc', backgroundOpacity: 72, outlineColor: '#000000', outlineWidth: 1},
+    minimal: {textColor: '#ffffff', translationColor: '#ffffff', backgroundOpacity: 0, outlineColor: '#000000', outlineWidth: 1},
+};
+
 function normalizeOutlineColor(value: unknown, fallback: string): string {
     if (typeof value !== 'string') return fallback;
     // 与已有外观设置和颜色控件复用同一纯颜色库；只输出十六进制，不保留任意 CSS。
-    const color = new TinyColor(value.trim());
-    return color.isValid ? color.a === 1 ? color.toHexString() : color.toHex8String() : fallback;
+    const color = inputToRGB(value.trim());
+    if (!color.ok) return fallback;
+    return color.a === 1
+        ? `#${rgbToHex(color.r, color.g, color.b, false)}`
+        : `#${rgbaToHex(color.r, color.g, color.b, color.a, false)}`;
 }
 
 export function normalizeVideoSubtitleAppearance(value: unknown): VideoSubtitleAppearance {
     const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-    const skin = VIDEO_SUBTITLE_SKINS.some((item) => item.id === source.skin)
+    const skin = typeof source.skin === 'string' && Object.hasOwn(VIDEO_SUBTITLE_SKIN_DEFAULTS, source.skin)
         ? source.skin as VideoSubtitleSkinId
         : DEFAULT_VIDEO_SUBTITLE_APPEARANCE.skin;
-    const skinPreset = VIDEO_SUBTITLE_SKINS.find((item) => item.id === skin)!;
+    const skinPreset = VIDEO_SUBTITLE_SKIN_DEFAULTS[skin];
     const outlineStyle = source.outlineStyle as VideoSubtitleOutlineStyle;
     const position: VideoSubtitlePosition = source.position === 'top' || source.position === 'center'
         ? source.position

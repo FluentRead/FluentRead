@@ -308,4 +308,20 @@ describe('界面语言资源按需加载', () => {
         expect(render).toHaveBeenCalledTimes(5);
         expect(ensure).toHaveBeenCalledTimes(2);
     });
+
+    it('bounds legacy text memoization by length and capacity while preserving untranslated compounds', async () => {
+        const i18n = await import('@/src/core/i18n');
+        i18n.registerUiLanguageBundle('en-US', {
+            messages: {},
+            legacyText: {'已启用': 'Enabled'},
+            legacyPatterns: {early: [['^opt(?: (\\d+))?$', 'Opt:{1}']], late: []},
+        });
+        expect(i18n.translateLegacyText('opt', 'en-US')).toBe('Opt:');
+        expect(i18n.translateLegacyText('Alpha · Beta', 'en-US')).toBe('Alpha · Beta');
+        const longText = `Prefix ${'x'.repeat(600)}`;
+        expect(i18n.translateLegacyText(longText, 'en-US')).toBe(longText);
+        for (let i = 0; i < 2055; i += 1) {
+            expect(i18n.translateLegacyText(`item-${i}`, 'en-US')).toBe(`item-${i}`);
+        }
+    });
 });

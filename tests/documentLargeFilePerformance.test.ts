@@ -245,28 +245,34 @@ describe('binaryShared tiered safety, zero-copy helpers, utf8ByteLength and time
         expect(copiedFromView.buffer).not.toBe(buffer);
     });
 
-    it('yields only when the time budget expires, preferring scheduler.yield and falling back to setTimeout', async () => {
+    it('yields only when the time budget expires, preferring scheduler.yield (preserving Scheduler this-receiver) and falling back to setTimeout', async () => {
         let now = 100;
         vi.spyOn(performance, 'now').mockImplementation(() => now);
-        const schedulerYield = vi.fn(async () => undefined);
+        const schedulerObj: {yield: ReturnType<typeof vi.fn>} = {
+            yield: vi.fn(async function (this: unknown) {
+                if (this !== schedulerObj) {
+                    throw new TypeError("Failed to execute 'yield' on 'Scheduler': Illegal invocation");
+                }
+            }),
+        };
         const originalScheduler = (globalThis as {scheduler?: unknown}).scheduler;
         try {
-            (globalThis as {scheduler?: unknown}).scheduler = {yield: schedulerYield};
+            (globalThis as {scheduler?: unknown}).scheduler = schedulerObj;
             const slicer = createTimeSlicer(16);
             now = 110;
             await slicer();
-            expect(schedulerYield).not.toHaveBeenCalled();
+            expect(schedulerObj.yield).not.toHaveBeenCalled();
 
             now = 120;
             await slicer();
-            expect(schedulerYield).toHaveBeenCalledTimes(1);
+            expect(schedulerObj.yield).toHaveBeenCalledTimes(1);
 
             // Fallback path when scheduler.yield is unavailable.
             (globalThis as {scheduler?: unknown}).scheduler = undefined;
             const fallbackSlicer = createTimeSlicer(16);
             now = 150;
             await fallbackSlicer();
-            expect(schedulerYield).toHaveBeenCalledTimes(1);
+            expect(schedulerObj.yield).toHaveBeenCalledTimes(1);
         } finally {
             (globalThis as {scheduler?: unknown}).scheduler = originalScheduler;
         }

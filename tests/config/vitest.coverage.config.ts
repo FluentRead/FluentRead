@@ -1416,6 +1416,7 @@ export default defineConfig({
                 'src/platform/local-companion/client.ts',
                 'src/services/local-companion/router.ts',
                 'src/app/background/localCompanionRuntime.ts',
+                'src/features/settings/ui/interfaceFontPreviews.ts',
                 'src/app/background/readAlongPortRelay.ts',
                 'src/core/archive/bilingualHtmlArchiver.ts',
                 'src/core/archive/manifest.ts',

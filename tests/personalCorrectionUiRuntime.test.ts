@@ -14,7 +14,7 @@ vi.mock('@/src/platform/shadow-ui',()=>({createVueShadowUi:mocks.shadow}));
 vi.mock('@/src/features/personal-corrections/ui/PersonalCorrectionPanel.vue',()=>({default:{}}));
 vi.mock('@/src/services/personal-corrections/public',()=>({personalCorrections:{}}));
 let document:Document,window:ReturnType<typeof parseHTML>['window'];
-const flush=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
+const flush=async()=>{await new Promise(resolve=>setTimeout(resolve,0));for(let i=0;i<10;i++)await Promise.resolve();};
 function deferred<T>() {let resolve!: (value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
 function fixture() {
   let current=true;const abort=new AbortController(),ctx={isInvalid:false} as ContentScriptContext;
@@ -114,5 +114,17 @@ describe('personal correction content lifecycle',()=>{
     Object.assign(f.ctx,{isInvalid:true});f.event();f.event('keydown','#other',{code:'KeyE',altKey:true,shiftKey:true});expect(mocks.shadow).not.toHaveBeenCalled();Object.assign(f.ctx,{isInvalid:false});
     const text=document.querySelector('#other')!.firstChild!;const e=new window.Event('pointerover',{bubbles:true});text.dispatchEvent(e);expect(mocks.shadow).not.toHaveBeenCalled();
     f.setCurrent(true);f.event();await flush();Object.assign(f.ctx,{isInvalid:true});document.querySelector('.nested')!.textContent='mutate';await flush();expect(f.props().controller.state.candidate).toBe(f.pair);
+  });
+  it('skips lazy panel import on userscript and cancels shadow UI creation if disposed during initial import',async()=>{
+    vi.stubEnv('BROWSER','userscript');
+    const u=fixture();u.event();await flush();expect(mocks.shadow).not.toHaveBeenCalled();u.dispose();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    const fresh=await import('@/src/features/personal-corrections/public');
+    const abort=new AbortController(),ctx={isInvalid:false} as ContentScriptContext;
+    const pair={source:'Original.',translation:'译文。',sourceLanguage:'en',targetLanguage:'zh-CN',context:'chapter',materialId:'material-'+'a'.repeat(64),apply:vi.fn(()=>true),isCurrent:()=>true};
+    fresh.mountPersonalCorrections(ctx,abort.signal,{readPair:vi.fn(()=>pair),listVisiblePairs:vi.fn(()=>[pair]),refreshVisible:vi.fn()} as any);
+    document.querySelector('.nested')!.dispatchEvent(new window.Event('pointerover',{bubbles:true,cancelable:true}));
+    abort.abort();await flush();expect(mocks.shadow).not.toHaveBeenCalled();
   });
 });

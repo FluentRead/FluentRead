@@ -21,6 +21,7 @@ import {
 } from './pdfLayoutGeometry';
 import {pdfLayoutLines} from './pdfLineGrouping';
 import {detectRuleTableRegions} from './pdfTableStructure';
+import {PdfSpatialGrid} from './pdfLayoutPipeline';
 
 export interface TextPanel {
     box: PdfGraphicsShape;
@@ -29,26 +30,47 @@ export interface TextPanel {
     centered: boolean;
 }
 
+function removeSwapPop<T>(list: T[], index: number): void {
+    const last = list.pop()!;
+    if (index < list.length) list[index] = last;
+}
+
+/** 沿左边界扫描线归并传递重叠的插图包围盒，保持与逐项迭代合并一致的结果和输出顺序。 */
 export function mergedFigures(shapes: readonly PdfGraphicsShape[], container: (box: Rectangle) => boolean): Rectangle[] {
-    const figures: Rectangle[] = [];
-    for (const shape of shapes) {
-        // 后续图注切分会裁剪此框；不能修改调用方保留的原始图形。
-        let merged: Rectangle = {...shape};
-        let changed = true;
-        while (changed) {
-            changed = false;
-            for (let index = figures.length - 1; index >= 0; index -= 1) {
-                if (overlaps(merged, figures[index], 2)) {
-                    merged = union(merged, figures[index]);
-                    figures.splice(index, 1);
-                    changed = true;
+    if (shapes.length === 0) return [];
+    let current: Array<{box: Rectangle; order: number}> = shapes.map((shape, index) => ({box: {...shape}, order: index}));
+    while (current.length > 1) {
+        current.sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y);
+        const active: Array<{box: Rectangle; order: number}> = [];
+        const finished: Array<{box: Rectangle; order: number}> = [];
+        let merged = false;
+        for (const item of current) {
+            let group = item;
+            for (let i = 0; i < active.length;) {
+                const candidate = active[i];
+                if (right(candidate.box) + 2 < group.box.x) {
+                    finished.push(candidate);
+                    removeSwapPop(active, i);
+                    continue;
                 }
+                if (!overlaps(group.box, candidate.box, 2)) {
+                    i += 1;
+                    continue;
+                }
+                group.box = union(group.box, candidate.box);
+                if (candidate.order > group.order) group.order = candidate.order;
+                removeSwapPop(active, i);
+                merged = true;
+                i = 0;
             }
+            active.push(group);
         }
-        figures.push(merged);
+        current = finished.concat(active);
+        if (!merged) break;
     }
+    current.sort((a, b) => a.order - b.order);
     // 许多小底框首尾相接也会并成一个圈住整页文字的大区域，合并之后再检查一次。
-    return figures.filter(figure => !container(figure));
+    return current.map(item => item.box).filter(figure => !container(figure));
 }
 
 export function tableRegions(shapes: readonly PdfGraphicsShape[], width: number, figures: readonly Rectangle[]): Rectangle[] {
@@ -224,15 +246,24 @@ export function isolatedMathLabels(
     const nodes = local.filter(line => symbolic(line.text) && /\p{L}/u.test(line.text));
     const strokes = graphics.filter(stroke => stroke.kind === 'path' && Math.min(stroke.width, stroke.height) <= 1
         && Math.max(stroke.width, stroke.height) >= font * 2 && Math.max(stroke.width, stroke.height) <= font * 12);
+    const cellSize = Math.max(16, font * 4);
+    const nodeGrid = new PdfSpatialGrid<LayoutLine>(cellSize);
+    for (const node of nodes) nodeGrid.insert(node);
+    const nameGrid = new PdfSpatialGrid<LayoutLine>(cellSize);
+    for (const name of names) nameGrid.insert(name);
     // 图中的箭头也会接到另一条数学边的内部；这条边必须直接邻接两个不同数学节点，不能递归借用其它边。
-    const nearNode = (x: number, y: number, except?: LayoutLine) => nodes.find(node => node !== except
+    const nearNode = (x: number, y: number, except?: LayoutLine) => nodeGrid.query({x, y, width: 0, height: 0}, font * 1.5).find(node => node !== except
         && Math.max(node.x - x, x - right(node), 0) <= font * 1.5 && Math.max(node.y - y, y - bottom(node), 0) <= font * 1.5);
-    const edges: Array<{shape: PdfGraphicsShape; nodes: [LayoutLine, LayoutLine]}> = [];
+    interface IndexedMathEdge extends Rectangle {
+        shape: PdfGraphicsShape;
+        nodes: [LayoutLine, LayoutLine];
+    }
+    const edgeGrid = new PdfSpatialGrid<IndexedMathEdge>(cellSize);
     for (const shape of strokes) {
         const horizontal = shape.width > shape.height;
         const start = nearNode(shape.x, shape.y);
         const end = start && nearNode(horizontal ? right(shape) : shape.x, horizontal ? shape.y : bottom(shape), start);
-        if (start && end) edges.push({shape, nodes: [start, end]});
+        if (start && end) edgeGrid.insert({x: shape.x, y: shape.y, width: shape.width, height: shape.height, shape, nodes: [start, end]});
     }
     for (const stroke of strokes) {
         const horizontal = stroke.width > stroke.height;
@@ -240,10 +271,11 @@ export function isolatedMathLabels(
         const endX = horizontal ? right(stroke) : stroke.x;
         const endY = horizontal ? stroke.y : bottom(stroke);
         const endpoint = (x: number, y: number, except: readonly LayoutLine[] = []): readonly LayoutLine[] | undefined => {
-            const node = nodes.find(node => !except.includes(node) && Math.abs(node.x + node.width / 2 - x) <= font * 1.5
+            const node = nodeGrid.query({x, y, width: 0, height: 0}, font * 1.5).find(node => !except.includes(node)
+                && Math.abs(node.x + node.width / 2 - x) <= font * 1.5
                 && Math.abs(node.y + node.height / 2 - y) <= font * 1.5);
             if (node) return [node];
-            return edges.find(edge => {
+            return edgeGrid.query({x, y, width: 0, height: 0}, font).find(edge => {
                 const crossing = edge.shape.width > edge.shape.height;
                 if (crossing === horizontal || edge.nodes.some(node => except.includes(node))) return false;
                 const along = crossing ? x - edge.shape.x : y - edge.shape.y;
@@ -253,7 +285,7 @@ export function isolatedMathLabels(
         };
         const start = endpoint(stroke.x, stroke.y);
         if (!start || !endpoint(endX, endY, start)) continue;
-        for (const name of names) {
+        for (const name of nameGrid.query(stroke, font)) {
             const along = horizontal ? name.x + name.width / 2 - stroke.x : name.y + name.height / 2 - stroke.y;
             const gap = horizontal ? Math.max(stroke.y - bottom(name), name.y - bottom(stroke), 0)
                 : Math.max(stroke.x - right(name), name.x - right(stroke), 0);
@@ -262,16 +294,20 @@ export function isolatedMathLabels(
     }
     const returnNames = names.filter(name => typedNames.has(name.text));
     if (!returnNames.length) return labels;
+    const returnNameGrid = new PdfSpatialGrid<LayoutLine>(cellSize);
+    for (const name of returnNames) returnNameGrid.insert(name);
+    const verticalLegGrid = new PdfSpatialGrid<PdfGraphicsShape>(cellSize);
+    for (const stroke of strokes) if (stroke.height > stroke.width) verticalLegGrid.insert(stroke);
     // 只为同页纯类型签名已经确认的函数识别有限 U 形返回箭头；不把长线一般化为数学边，也不沿图递归。
     for (const base of graphics) {
         if (base.kind !== 'path' || base.height > 1 || base.width < font * 2 || base.width > Math.min(width * 0.5, font * 24)) continue;
-        const nearby = returnNames.filter(name => {
+        const nearby = returnNameGrid.query({x: base.x, y: base.y - font, width: base.width, height: font}, 1).filter(name => {
             const along = name.x + name.width / 2 - base.x;
             const gap = base.y - bottom(name);
             return along >= font && along <= base.width - font && gap >= 0 && gap <= font;
         });
         if (!nearby.length) continue;
-        const legs = strokes.filter(stroke => stroke.height > stroke.width && Math.abs(bottom(stroke) - base.y) <= font * 0.5);
+        const legs = verticalLegGrid.query(base, font * 0.5).filter(stroke => Math.abs(bottom(stroke) - base.y) <= font * 0.5);
         const left = legs.find(leg => Math.abs(leg.x - base.x) <= font * 0.5);
         const rightLeg = legs.find(leg => leg !== left && Math.abs(leg.x - right(base)) <= font * 0.5);
         if (!left || !rightLeg) continue;

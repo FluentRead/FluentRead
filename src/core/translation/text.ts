@@ -7,12 +7,16 @@
  */
 
 import {
+    createSynchronousDomReadCache,
+    getActiveDomReadCache,
+    getCachedComputedStyle,
     getTranslatableControlValueAttribute,
     isTextInNestedTranslationTooltip,
     getComposedParent,
     getElementTagName,
     isProtectedDescendantElement,
     maxComposedAncestorDepth,
+    withSynchronousDomReadCache,
 } from './dom';
 import type {TranslationTextProtectionOptions} from './dom';
 import {isUnpreparedManpageText} from './manpage';
@@ -99,12 +103,7 @@ const languageContextBlockTags = /^(?:address|article|aside|blockquote|dd|div|dl
 const languageContextInlineDisplay = /^(?:none$|contents$|inline|ruby)/u;
 
 function readComputedStyle(element: Element): CSSStyleDeclaration | undefined {
-    try {
-        return element.ownerDocument.defaultView?.getComputedStyle(element);
-    } catch {
-        // 无布局能力的文档仍沿语义标签寻找边界。
-        return undefined;
-    }
+    return getCachedComputedStyle(element) ?? undefined;
 }
 
 /** 只供识别副本区分相邻行内文字和不同语义块；优先遵守真实 CSS display，不反向依赖候选 layout 模块。 */
@@ -171,6 +170,11 @@ function collectReadableText(
     protectionOptions?: TranslationTextProtectionOptions,
     protectionCache = createTranslationTextProtectionCache(),
 ): string {
+    const activeCache = getActiveDomReadCache();
+    if (!activeCache) {
+        return withSynchronousDomReadCache(createSynchronousDomReadCache(), () =>
+            collectReadableText(roots, shouldStayOriginal, ignoredExtensionElement, protectionOptions, protectionCache));
+    }
     const parts: string[] = [];
     const languageContext = protectionOptions?.includeInlineCodeForLanguage === true;
     const blockOwners = new WeakMap<Element, Element | null>();
@@ -325,9 +329,18 @@ const liveDataInlineTags = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite'
 
 /** 有界读取同行内展示值；跳过禁译后代，不跨段落把数值和普通单位拼成时长。 */
 function isLiveDataDisplay(element: Element, isProtected: (element: Element) => boolean): boolean {
-    const stack: Node[] = [element];
+    const first = element.firstChild;
+    if (!first) return false;
+    if (!first.nextSibling && first.nodeType === 3) {
+        const value = first.nodeValue ?? '';
+        return value.length <= 128 && isNonTranslatableLiveData(value);
+    }
+    const rootChildren = element.childNodes;
+    if (rootChildren.length > 31) return false;
+    const stack: Node[] = [];
+    for (let index = rootChildren.length - 1; index >= 0; index -= 1) stack.push(rootChildren[index]!);
     let text = '';
-    let visited = 0;
+    let visited = 1;
     while (stack.length) {
         const node = stack.pop()!;
         visited += 1;
@@ -336,7 +349,7 @@ function isLiveDataDisplay(element: Element, isProtected: (element: Element) => 
             if (text.length + value.length > 128) return false;
             text += value;
         } else {
-            if (node !== element && node.nodeType === 1) {
+            if (node.nodeType === 1) {
                 const descendant = node as Element;
                 if (isProtected(descendant)) continue;
                 if (!liveDataInlineTags.has(getElementTagName(descendant))) return false;
@@ -414,7 +427,7 @@ export function hasMeaningfulTranslationTextInNodes(
     protectionCache = createTranslationTextProtectionCache(),
     protectionOptions?: TranslationTextProtectionOptions,
 ): boolean {
-    const stack: Array<{node: Node; nextChildIndex: number; entered: boolean}> = [];
+    const stack: Array<{node: Node; nextChild: ChildNode | null; entered: boolean}> = [];
     const parts: string[] = [];
     let textNodes = 0;
     let characters = 0;
@@ -434,7 +447,7 @@ export function hasMeaningfulTranslationTextInNodes(
             if (rootIndex >= roots.length) break;
             const root = roots[rootIndex];
             rootIndex += 1;
-            if (root) stack.push({node: root, nextChildIndex: 0, entered: false});
+            if (root) stack.push({node: root, nextChild: root.firstChild, entered: false});
             continue;
         }
 
@@ -471,10 +484,10 @@ export function hasMeaningfulTranslationTextInNodes(
             stack.pop();
             continue;
         }
-        const child = current.childNodes[frame.nextChildIndex];
-        frame.nextChildIndex += 1;
+        const child = frame.nextChild;
         if (child) {
-            stack.push({node: child, nextChildIndex: 0, entered: false});
+            frame.nextChild = child.nextSibling;
+            stack.push({node: child, nextChild: child.firstChild, entered: false});
         } else {
             stack.pop();
         }

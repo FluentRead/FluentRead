@@ -12,7 +12,10 @@ import {zhCNMessages} from '../../src/core/i18n/messages/zh-CN';
 const ZH_CN_MODULE_PATTERN = /[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]zh-CN(?:\.ts)?$/u;
 const ZH_CN_RELATIVE_IMPORTER = /[\\/]src[\\/]core[\\/]i18n[\\/]index\.ts$/u;
 const VIRTUAL_SCOPED_ZH_CN_ID = '\0fluentread-scoped-zh-cn';
+const VIRTUAL_COMPACT_ZH_CN_ID = '\0fluentread-compact-zh-cn';
 const SENTINEL = '__FLUENTREAD_SCOPED_ZH_CN_CATALOG__';
+const INDICES_SENTINEL = '__FLUENTREAD_SCOPED_ZH_CN_INDICES__';
+const FULL_ZH_KEY_INDEX = new Map(Object.keys(zhCNMessages).map((key, index) => [key, index]));
 
 interface IndexedChineseEntry {
     readonly key: string;
@@ -497,10 +500,73 @@ export function selectReachableChineseMessages(bundleCode: string): Record<strin
     return result;
 }
 
-function serializeCatalogLiteral(catalog: Record<string, string>): string {
-    return JSON.stringify(JSON.stringify(catalog))
+function serializeJsString(value: string): string {
+    return JSON.stringify(value)
         .replace(/\u2028/gu, '\\u2028')
         .replace(/\u2029/gu, '\\u2029');
+}
+
+function serializeCatalogLiteral(catalog: Record<string, string>): string {
+    return serializeJsString(JSON.stringify(catalog));
+}
+
+function isZhCnCatalogRequest(source: string, importer?: string): boolean {
+    if (ZH_CN_MODULE_PATTERN.test(source)) return true;
+    return (source === './messages/zh-CN' || source === './messages/zh-CN.ts')
+        && Boolean(importer && ZH_CN_RELATIVE_IMPORTER.test(importer));
+}
+
+/** 将完整 zhCNMessages 编码为严格保持键顺序的前缀压缩键列与独立中文值列，显著提升扩展 UI 共享块的 DEFLATE 压缩率。 */
+export function encodeCompactChineseCatalog(catalog: Readonly<Record<string, string>>): {
+    readonly keysBlob: string;
+    readonly valuesBlob: string;
+} {
+    const keyLines: string[] = [];
+    const valueLines: string[] = [];
+    let previousKey = '';
+    for (const [key, value] of Object.entries(catalog)) {
+        let lcp = 0;
+        const maxPrefix = Math.min(previousKey.length, key.length, 90);
+        while (lcp < maxPrefix && previousKey.charCodeAt(lcp) === key.charCodeAt(lcp)) lcp += 1;
+        keyLines.push(`${String.fromCharCode(32 + lcp)}${key.slice(lcp)}`);
+        valueLines.push(value.replace(/\\/gu, '\\\\').replace(/\n/gu, '\\n').replace(/\r/gu, '\\r'));
+        previousKey = key;
+    }
+    return {
+        keysBlob: keyLines.join('\n'),
+        valuesBlob: valueLines.join('\n'),
+    };
+}
+
+/** 在扩展 UI 页面构建时，用保序前缀键列 + 独立中文值列替代 52 个零散子对象拼装，降低 zh-cn-catalog 体积与解析开销。 */
+export function compactChineseCatalogBuildPlugin(): Plugin {
+    return {
+        name: 'fluentread-compact-chinese-catalog',
+        enforce: 'pre',
+        resolveId(source: string, importer?: string) {
+            return isZhCnCatalogRequest(source, importer) ? VIRTUAL_COMPACT_ZH_CN_ID : null;
+        },
+        load(id: string) {
+            if (id !== VIRTUAL_COMPACT_ZH_CN_ID) return null;
+            const {keysBlob, valuesBlob} = encodeCompactChineseCatalog(zhCNMessages);
+            return [
+                `const _kl = ${serializeJsString(keysBlob)}.split("\\n");`,
+                `const _vl = ${serializeJsString(valuesBlob)}.split("\\n");`,
+                'const _u = (s) => (s.includes("\\\\") ? s.replace(/\\\\([\\\\nr])/gu, (_, c) => (c === "n" ? "\\n" : c === "r" ? "\\r" : "\\\\")) : s);',
+                'const _m = {};',
+                'let _p = "";',
+                'if (_kl[0]) {',
+                '  for (let i = 0; i < _kl.length; i += 1) {',
+                '    const l = _kl[i];',
+                '    _p = _p.slice(0, l.charCodeAt(0) - 32) + l.slice(1);',
+                '    _m[_p] = _u(_vl[i]);',
+                '  }',
+                '}',
+                'export const zhCNMessages = _m;',
+                '',
+            ].join('\n');
+        },
+    };
 }
 
 export function scopedChineseCatalogBuildPlugin(): Plugin {
@@ -508,16 +574,11 @@ export function scopedChineseCatalogBuildPlugin(): Plugin {
         name: 'fluentread-scoped-chinese-catalog',
         enforce: 'pre',
         resolveId(source: string, importer?: string) {
-            if (ZH_CN_MODULE_PATTERN.test(source)) return VIRTUAL_SCOPED_ZH_CN_ID;
-            if ((source === './messages/zh-CN' || source === './messages/zh-CN.ts')
-                && importer && ZH_CN_RELATIVE_IMPORTER.test(importer)) {
-                return VIRTUAL_SCOPED_ZH_CN_ID;
-            }
-            return null;
+            return isZhCnCatalogRequest(source, importer) ? VIRTUAL_SCOPED_ZH_CN_ID : null;
         },
         load(id: string) {
             if (id !== VIRTUAL_SCOPED_ZH_CN_ID) return null;
-            return `export const zhCNMessages = JSON.parse("${SENTINEL}");\n`;
+            return `export const zhCNMessages = JSON.parse("${SENTINEL}");\nObject.defineProperty(zhCNMessages, "__zhKeyIndices", {value: JSON.parse("${INDICES_SENTINEL}")});\n`;
         },
         generateBundle(_options, bundle) {
             const chunks = Object.values(bundle).filter(
@@ -527,15 +588,19 @@ export function scopedChineseCatalogBuildPlugin(): Plugin {
             if (targetChunks.length === 0) return;
 
             const combinedCode = chunks
-                .map(chunk => chunk.code.replaceAll(SENTINEL, ''))
+                .map(chunk => chunk.code.replaceAll(SENTINEL, '').replaceAll(INDICES_SENTINEL, ''))
                 .join('\n');
             const pruned = selectReachableChineseMessages(combinedCode);
             const replacement = serializeCatalogLiteral(pruned);
+            const indicesReplacement = JSON.stringify(JSON.stringify(Object.keys(pruned).map(key => FULL_ZH_KEY_INDEX.get(key)!)));
             const quotedSentinelPattern = new RegExp(`(["'\`])${SENTINEL}\\1`, 'gu');
+            const quotedIndicesPattern = new RegExp(`(["'\`])${INDICES_SENTINEL}\\1`, 'gu');
 
             for (const chunk of targetChunks) {
-                chunk.code = chunk.code.replace(quotedSentinelPattern, () => replacement);
-                if (chunk.code.includes(SENTINEL)) {
+                chunk.code = chunk.code
+                    .replace(quotedSentinelPattern, () => replacement)
+                    .replace(quotedIndicesPattern, () => indicesReplacement);
+                if (chunk.code.includes(SENTINEL) || chunk.code.includes(INDICES_SENTINEL)) {
                     throw new Error(`Failed to inject scoped zh-CN catalog into ${chunk.fileName}`);
                 }
             }

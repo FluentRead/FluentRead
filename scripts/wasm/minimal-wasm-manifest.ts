@@ -63,7 +63,7 @@ export const MINIMAL_WASM_TARGETS = {
         packageName: '@wllama/wllama',
         lockedVersion: '3.6.1',
         upstreamRepo: 'https://github.com/ngxson/wllama.git',
-        upstreamTag: 'v3.6.1',
+        upstreamTag: '3.6.1',
         abiVersion: '3.6.1',
         emsdkVersion: '4.0.20',
         dawnTag: 'v20260317.182325',

@@ -6,7 +6,7 @@
  */
 import {isHarnessService} from './harness';
 import type {CustomOpenAIProvider} from './customOpenAI';
-import {options} from './catalog';
+import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {canonicalizeHotkey, matchesHotkey, parseHotkey} from '../hotkey';
 import {normalizeChineseLanguageCode} from '../language/chinese';
 import type {UiLanguage} from '../i18n/types';
@@ -36,7 +36,7 @@ export type WritingIntent = typeof WRITING_ACTIONS[number]['id'];
 
 export const WRITING_LANGUAGES = [
     {value: 'target', label: '跟随目标语言'},
-    ...options.to,
+    ...translationLanguageOptions,
 ] as const;
 
 export const WRITING_LENGTHS = [

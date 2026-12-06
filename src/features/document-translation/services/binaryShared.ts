@@ -237,8 +237,8 @@ export function assertDocumentSize(size: number, fileName: string): void {
 export const yieldDocumentTask = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 function yieldCooperativeTask(): Promise<void> {
-    const schedulerYield = (globalThis as {scheduler?: {yield?: () => Promise<void>}}).scheduler?.yield;
-    return typeof schedulerYield === 'function' ? schedulerYield() : yieldDocumentTask();
+    const scheduler = (globalThis as {scheduler?: {yield?: () => Promise<void>}}).scheduler;
+    return typeof scheduler?.yield === 'function' ? scheduler.yield() : yieldDocumentTask();
 }
 
 /** 按时间片协作让出主线程：达到预算才让出，兼顾进度/取消响应与避免嵌套 setTimeout(0) 的 4ms 钳位空转。 */

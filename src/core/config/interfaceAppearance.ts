@@ -961,9 +961,24 @@ export type InterfaceFontOption = typeof interfaceFontOptions[number]
 
 export const DEFAULT_INTERFACE_FONT: InterfaceFont = 'system'
 
-const interfaceFontByValue = new Map<string, InterfaceFontOption>(
-  interfaceFontOptions.map((item) => [item.value, item]),
-)
+const INTERFACE_FONT_IDS = /* @__PURE__ */ new Set<string>([
+  'system', 'inter', 'noto-sans-sc', 'roboto', 'source-sans-3',
+  'ibm-plex-sans', 'manrope', 'nunito-sans', 'lxgw-wenkai', 'noto-serif-sc',
+])
+
+const INTERFACE_SKIN_IDS = /* @__PURE__ */ new Set<string>([
+  'default', 'liquid-glass', 'aurora', 'tactile',
+  'brutalist', 'cyber', 'retro-os', 'terminal',
+  'editorial', 'sakura', 'matcha', 'midnight-gold',
+  'swiss-minimal', 'golden-hour', 'blueprint', 'starlight',
+])
+
+let interfaceFontByValueCache: Map<string, InterfaceFontOption> | undefined
+function getInterfaceFontByValue(): Map<string, InterfaceFontOption> {
+  return (interfaceFontByValueCache ??= new Map<string, InterfaceFontOption>(
+    interfaceFontOptions.map((item) => [item.value, item]),
+  ))
+}
 
 export type InterfaceSkin = typeof interfaceSkinOptions[number]['value']
 export type InterfaceSkinOption = typeof interfaceSkinOptions[number]
@@ -972,9 +987,12 @@ export const INTERFACE_SKIN_MODES = ['fixed', 'random-daily', 'random-each'] as 
 export type InterfaceSkinMode = typeof INTERFACE_SKIN_MODES[number]
 export const DEFAULT_INTERFACE_SKIN_MODE: InterfaceSkinMode = 'fixed'
 
-const interfaceSkinByValue = new Map<string, InterfaceSkinOption>(
-  interfaceSkinOptions.map((item) => [item.value, item]),
-)
+let interfaceSkinByValueCache: Map<string, InterfaceSkinOption> | undefined
+function getInterfaceSkinByValue(): Map<string, InterfaceSkinOption> {
+  return (interfaceSkinByValueCache ??= new Map<string, InterfaceSkinOption>(
+    interfaceSkinOptions.map((item) => [item.value, item]),
+  ))
+}
 
 export const POPUP_MODULE_IDS = [
   'translation',
@@ -1097,19 +1115,19 @@ export const popupQuickFeatureOptions: readonly PopupQuickFeatureOption[] = [
   },
 ] as const
 
-export const interfaceVisibilityOptions = INTERFACE_VISIBILITY_KEYS.map((key) => {
+export const interfaceVisibilityOptions = /* @__PURE__ */ (() => INTERFACE_VISIBILITY_KEYS.map((key) => {
   const module = popupModuleOptions.find((item) => item.visibilityKey === key) as PopupModuleOption
   return {key, label: module.label, description: module.description}
-})
+}))()
 
 export const DEFAULT_POPUP_MODULE_ORDER: PopupModuleId[] = [...POPUP_MODULE_IDS]
 export const DEFAULT_POPUP_QUICK_FEATURE_ORDER: PopupQuickFeatureId[] = [...POPUP_QUICK_FEATURE_IDS]
 
-export const DEFAULT_INTERFACE_VISIBILITY = Object.fromEntries(
+export const DEFAULT_INTERFACE_VISIBILITY = /* @__PURE__ */ Object.fromEntries(
   INTERFACE_VISIBILITY_KEYS.map((key) => [key, true]),
 ) as InterfaceVisibility
 
-export const DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY = Object.fromEntries(
+export const DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY = /* @__PURE__ */ Object.fromEntries(
   POPUP_QUICK_FEATURE_IDS.map((id) => [id, id !== 'appearance']),
 ) as PopupQuickFeatureVisibility
 
@@ -1119,7 +1137,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 规范化界面皮肤值；所有旧版已退役皮肤与未知值统一安全兜底回退到默认皮肤 `'default'`。 */
 export function normalizeInterfaceSkin(value: unknown): InterfaceSkin {
-  return getInterfaceSkinOption(value).value
+  return typeof value === 'string' && INTERFACE_SKIN_IDS.has(value) ? value as InterfaceSkin : 'default'
 }
 
 /** 规范化界面皮肤切换方式；未知值稳定兜底回退到固定皮肤 `'fixed'`。 */
@@ -1129,20 +1147,21 @@ export function normalizeInterfaceSkinMode(value: unknown): InterfaceSkinMode {
 
 /** 只接受内置字体栈，未知值稳定回到默认系统字体。 */
 export function normalizeInterfaceFont(value: unknown): InterfaceFont {
-  return getInterfaceFontOption(value).value
+  return typeof value === 'string' && INTERFACE_FONT_IDS.has(value) ? value as InterfaceFont : DEFAULT_INTERFACE_FONT
 }
 
 /** 返回字体栈元数据，让页面应用层不需要识别具体字体方案。 */
 export function getInterfaceFontOption(value: unknown): InterfaceFontOption {
+  const map = getInterfaceFontByValue()
   return typeof value === 'string'
-    ? interfaceFontByValue.get(value) ?? interfaceFontByValue.get(DEFAULT_INTERFACE_FONT)!
-    : interfaceFontByValue.get(DEFAULT_INTERFACE_FONT)!
+    ? map.get(value) ?? map.get(DEFAULT_INTERFACE_FONT)!
+    : map.get(DEFAULT_INTERFACE_FONT)!
 }
 
 /** 返回完整皮肤元数据，所有已退役或未知皮肤 ID 稳定兜底回退到默认皮肤 `'default'`。 */
 export function getInterfaceSkinOption(value: unknown): InterfaceSkinOption {
   if (typeof value !== 'string') return interfaceSkinOptions[0]
-  return interfaceSkinByValue.get(value) ?? interfaceSkinOptions[0]
+  return getInterfaceSkinByValue().get(value) ?? interfaceSkinOptions[0]
 }
 
 /** Popup 根据注册元数据决定是否使用内容高度，新增皮肤不需要修改 Popup 组件。 */
@@ -1154,7 +1173,7 @@ export function interfaceSkinUsesContentHeight(value: unknown): boolean {
 export function normalizeInterfaceVisibility(value: unknown): InterfaceVisibility {
   const source = isRecord(value) ? value : {}
   return Object.fromEntries(
-    interfaceVisibilityOptions.map(({key}) => [
+    INTERFACE_VISIBILITY_KEYS.map((key) => [
       key,
       typeof source[key] === 'boolean' ? source[key] : DEFAULT_INTERFACE_VISIBILITY[key],
     ]),

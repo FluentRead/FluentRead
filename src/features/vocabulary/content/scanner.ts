@@ -144,8 +144,17 @@ export function installReencounterScanner(document: Document, callbacks: {
     }));
     if (hit) {try {callbacks.open(hit);} catch { /* 保留宿主点击交付。 */ }}
   }
+  function onScroll(event: Event): void {
+    if (!entries.length) return;
+    const target = event.target;
+    if (target instanceof view.Element && target !== document.documentElement && target !== document.body &&
+      (owned(target) || target.matches('textarea,input,select,pre,code,[contenteditable]:not([contenteditable="false"])'))) {
+      return;
+    }
+    schedule();
+  }
   document.addEventListener('click', click);
-  document.addEventListener('scroll', schedule, {capture: true, passive: true});
+  document.addEventListener('scroll', onScroll, {capture: true, passive: true});
   document.addEventListener('fluentread-route-change', schedule);
   document.addEventListener('fluentread-open-shadow-root', schedule, true);
   view.addEventListener('resize', schedule, {passive: true});
@@ -179,7 +188,7 @@ export function installReencounterScanner(document: Document, callbacks: {
       styles.clear();
       if (paint && registry?.get(REENCOUNTER_HIGHLIGHT) === paint) registry.delete(REENCOUNTER_HIGHLIGHT);
       document.removeEventListener('click', click);
-      document.removeEventListener('scroll', schedule, true);
+      document.removeEventListener('scroll', onScroll, true);
       document.removeEventListener('fluentread-route-change', schedule);
       document.removeEventListener('fluentread-open-shadow-root', schedule, true);
       view.removeEventListener('resize', schedule);

@@ -647,4 +647,84 @@ describe('personal correction client and scoped runtime', () => {
         mocked.browser.extension.inIncognitoContext = true;
         expect(await handlers[0].handle({type: PERSONAL_CORRECTIONS_MESSAGE, action: 'list'} as PersonalCorrectionMessage, {sender})).toMatchObject({success: false});
     });
+
+    it('handles non-ASCII tokenization, top-5 tie-breaking/pruning, and in-place membership mutation', () => {
+        const projectA = uuid(501);
+        const projectB = uuid(502);
+        const baseTokens = 'alpha beta gamma delta epsilon zeta';
+        const state: PersonalCorrectionState = {
+            version: 1,
+            revision: 10,
+            projects: [{id: projectA, label: 'A'}, {id: projectB, label: 'B'}],
+            memberships: [{materialId, projectId: projectA}],
+            entries: [
+                // 非 ASCII 中文词元索引与匹配
+                record(1, {source: '深度 学习 模型 架构 优化 方案', translation: '中译1', sourceLanguage: 'zh-CN', targetLanguage: 'en'}),
+                // 超过 5 条近似候选，含同分同版本按原序排序、低分被淘汰以及尺寸上界裁剪
+                record(2, {source: `${baseTokens} one`, translation: '译2', revision: 5}),
+                record(3, {source: `${baseTokens} two`, translation: '译3', revision: 5}),
+                record(4, {source: `${baseTokens} three`, translation: '译4', revision: 5}),
+                record(5, {source: `${baseTokens} four`, translation: '译5', revision: 5}),
+                record(6, {source: `${baseTokens} five`, translation: '译6', revision: 5}),
+                record(7, {source: `${baseTokens} six`, translation: '译7', revision: 5}),
+                record(8, {source: `${baseTokens} seven extra1 extra2 extra3 extra4`, translation: '译8', revision: 5}),
+                record(9, {source: 'raretoken unrelated1 unrelated2 unrelated3 unrelated4 unrelated5', translation: '译9', revision: 5}),
+                record(10, {
+                    scope: {kind: 'project', id: projectB, label: 'B'},
+                    source: 'project B only sentence',
+                    translation: '项目B译文',
+                    revision: 6,
+                }),
+            ],
+        };
+        const zhLookup = lookupPersonalCorrection(state, {...query(), sourceLanguage: 'zh-CN', targetLanguage: 'en', source: '深度 学习 模型 架构 优化 策略'});
+        expect(zhLookup.suggestions.map(item => item.id)).toEqual([uuid(1)]);
+
+        const lowScoreLookup = lookupPersonalCorrection(state, query('raretoken alpha beta gamma delta epsilon'));
+        expect(lowScoreLookup.suggestions.map(item => item.id)).not.toContain(uuid(9));
+
+        const topLookup = lookupPersonalCorrection(state, query(`${baseTokens} query`));
+        expect(topLookup.suggestions).toHaveLength(5);
+        expect(topLookup.suggestions.map(item => item.id)).toEqual([uuid(2), uuid(3), uuid(4), uuid(5), uuid(6)]);
+
+        // 原地修改 memberships[0].projectId 后必须立即失效索引缓存
+        expect(lookupPersonalCorrection(state, query('project B only sentence')).exact).toBeUndefined();
+        state.memberships[0]!.projectId = projectB;
+        expect(lookupPersonalCorrection(state, query('project B only sentence')).exact?.translation).toBe('项目B译文');
+
+        // 原地修改 entry 的所有标量字段与 scope 字段后必须立即失效索引缓存（含浅冻结场景）
+        const shallowFrozen = Object.freeze({
+            ...state,
+            entries: Object.freeze([...state.entries]),
+            memberships: Object.freeze([...state.memberships]),
+        }) as unknown as PersonalCorrectionState;
+        const mutableEntry = shallowFrozen.entries[1]!;
+        expect(lookupPersonalCorrection(shallowFrozen, query(`${baseTokens} one`)).exact?.translation).toBe('译2');
+        mutableEntry.translation = '译2-改';
+        expect(lookupPersonalCorrection(shallowFrozen, query(`${baseTokens} one`)).exact?.translation).toBe('译2-改');
+        mutableEntry.source = `${baseTokens} one-mut`;
+        expect(lookupPersonalCorrection(shallowFrozen, query(`${baseTokens} one-mut`)).exact?.id).toBe(uuid(2));
+        mutableEntry.revision = 99;
+        expect(lookupPersonalCorrection(shallowFrozen, query(`${baseTokens} one-mut`)).exact?.revision).toBe(99);
+        mutableEntry.context = 'subtitle';
+        expect(lookupPersonalCorrection(shallowFrozen, {...query(`${baseTokens} one-mut`), context: 'subtitle'}).exact?.id).toBe(uuid(2));
+        mutableEntry.sourceLanguage = 'fr';
+        expect(lookupPersonalCorrection(shallowFrozen, {...query(`${baseTokens} one-mut`), sourceLanguage: 'fr', context: 'subtitle'}).exact?.id).toBe(uuid(2));
+        mutableEntry.targetLanguage = 'ja';
+        expect(lookupPersonalCorrection(shallowFrozen, {...query(`${baseTokens} one-mut`), sourceLanguage: 'fr', targetLanguage: 'ja', context: 'subtitle'}).exact?.id).toBe(uuid(2));
+        mutableEntry.scope.kind = 'project';
+        mutableEntry.scope.id = projectB;
+        expect(lookupPersonalCorrection(shallowFrozen, {...query(`${baseTokens} one-mut`), sourceLanguage: 'fr', targetLanguage: 'ja', context: 'subtitle'}).exact?.id).toBe(uuid(2));
+        mutableEntry.scope.id = projectA;
+        expect(lookupPersonalCorrection(shallowFrozen, {...query(`${baseTokens} one-mut`), sourceLanguage: 'fr', targetLanguage: 'ja', context: 'subtitle'}).exact).toBeUndefined();
+
+        // 深度冻结状态走零重扫快路径并复用精确命中的词元
+        const deepFrozenState = Object.freeze({
+            ...state,
+            entries: Object.freeze(state.entries.map(item => Object.freeze({...item, scope: Object.freeze({...item.scope})}))),
+            memberships: Object.freeze(state.memberships.map(m => Object.freeze({...m}))),
+        }) as unknown as PersonalCorrectionState;
+        expect(lookupPersonalCorrection(deepFrozenState, query(`${baseTokens} two`)).exact?.id).toBe(uuid(3));
+        expect(lookupPersonalCorrection(deepFrozenState, query(`${baseTokens} two`)).exact?.id).toBe(uuid(3));
+    });
 });

@@ -1449,7 +1449,7 @@ describe('userscript lossless Unicode character data', () => {
             const source = 'export const sample = "AÁ";';
             const result = await plugin.transform(source, dataPath);
             const [bytes] = encodedDataBytes(result.code);
-            expect(Buffer.from(bytes)).toEqual(gzipUserscriptBuildData(Buffer.from(JSON.stringify([[65, 128]])), undefined, true));
+            expect(Buffer.from(bytes)).toEqual(gzipUserscriptBuildData(Buffer.from(JSON.stringify(['AÁ'])), undefined, true));
             expect(worker).toHaveBeenCalledWith(expect.any(Uint8Array), process.cwd(), 0);
             worker.mockRejectedValueOnce(new Error('controlled character worker failure'));
             await expect(plugin.transform(source, dataPath)).rejects.toThrow('controlled character worker failure');
@@ -1469,8 +1469,9 @@ describe('userscript lossless Unicode character data', () => {
                 expect(typeof value).toBe('string');
                 expect(value.length).toBeGreaterThan(0);
             }
-            expect(Array.from(restored.simplifiedOnlyCharacters as string).some((character) => character.codePointAt(0)! > 0xFFFF)).toBe(true);
-            expect(Array.from(restored.traditionalOnlyCharacters as string).some((character) => character.codePointAt(0)! > 0xFFFF)).toBe(true);
+            expect(restored.simplifiedOnlyCharactersEncoded).toBe(chineseCharacterData.simplifiedOnlyCharactersEncoded);
+            expect(restored.traditionalOnlyCharactersEncoded).toBe(chineseCharacterData.traditionalOnlyCharactersEncoded);
+            expect(restored.simplifiedChineseEvidenceBitsetEncoded).toBe(chineseCharacterData.simplifiedChineseEvidenceBitsetEncoded);
         } finally {
             vi.unstubAllGlobals();
         }
@@ -1495,7 +1496,7 @@ describe('userscript lossless Unicode character data', () => {
         }
     });
 
-    it.each([[dataPath, [[65, 128]], 'AÁ'], [wordDataPath, ['AÁ'], 'AÁ']] as const)(
+    it.each([[dataPath, ['AÁ'], 'AÁ'], [wordDataPath, ['AÁ'], 'AÁ']] as const)(
         'changes only the byte representation of the original gzip payload in %s', (path, tables, value) => {
             const source = 'export const sample = ' + JSON.stringify(value) + ';';
             const [bytes] = encodedDataBytes(createPlugin().transform(source, path)!.code);

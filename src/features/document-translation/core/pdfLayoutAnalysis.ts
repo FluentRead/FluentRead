@@ -95,6 +95,25 @@ interface DraftBlock {
 
 const CAPTION_START = /^(?:(?:[Ff]igure|FIGURE|[Tt]able|TABLE|[Ff]ig\.|FIG\.|[Ll]isting|LISTING|[Aa]lgorithm|ALGORITHM|[Cc]hart|CHART|[Pp]late|PLATE|[Ss]cheme|SCHEME|[Dd]iagram|DIAGRAM|Abb\.|Tab\.|Tableau|Рис\.|Табл\.)\s+\d+[.:]?|TABLE\s+[IVXLC]+$|[图表圖図]\s*\d+(?:[-.．]\d+)*[\s:：.．]|(?:그림|표)\s*\d+(?:[-.．]\d+)*[\s:：.．])/u;
 
+function lowerBoundBaseline(sorted: readonly LayoutLine[], minBaseline: number): number {
+    let low = 0;
+    let high = sorted.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (sorted[mid].baseline < minBaseline) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
+function baselineWindow(sorted: readonly LayoutLine[], minBaseline: number, maxBaseline: number): LayoutLine[] {
+    const result: LayoutLine[] = [];
+    for (let i = lowerBoundBaseline(sorted, minBaseline); i < sorted.length && sorted[i].baseline <= maxBaseline; i += 1) {
+        result.push(sorted[i]);
+    }
+    return result;
+}
+
 function resolveCellDividers(input: PageLayoutInput, tableDividers: readonly Rectangle[]): {
     verticalDividers: Rectangle[];
     horizontalCellDividers: Rectangle[];
@@ -246,10 +265,22 @@ function detectRegionsAndMath(
     mathLabels: Set<LayoutLine>;
     sentenceLine: (line: LayoutLine) => boolean;
     attachedFigureLabels: Set<LayoutLine>;
+    regionGrid: PdfSpatialGrid<PdfPreservedRegion>;
+    regionOrder: Map<PdfPreservedRegion, number>;
 } {
     // 空间索引加速图形容器与图内行查询，避免大图元页面退化为 O(G*L)。
     const lineGrid = new PdfSpatialGrid<LayoutLine>(Math.max(24, font * 4));
-    for (const line of lines) lineGrid.insert(line);
+    const lineOrder = new Map<LayoutLine, number>();
+    let maxLineFont = font;
+    let maxLineHeight = font;
+    for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        lineGrid.insert(line);
+        lineOrder.set(line, i);
+        if (line.fontSize > maxLineFont) maxLineFont = line.fontSize;
+        if (line.height > maxLineHeight) maxLineHeight = line.height;
+    }
+    const linesByBaseline = [...lines].sort((a, b) => a.baseline - b.baseline);
     // 幻灯片的内容框、笔记的段落底色和标题色带都是“装文字的容器”而不是插图：成句的文字占去框内三成以上面积，
     // 或者框占页面三分之一以上且框内多半是成句的行、或字号明显大于图内标注时，框内文字按正文处理。
     const container = (box: Rectangle) => {
@@ -288,13 +319,16 @@ function detectRegionsAndMath(
     const attachedFigureLabels = new Set<LayoutLine>();
     for (let index = 0; index < figures.length; index += 1) {
         const figure = figures[index];
-        const start = lines.find(line => CAPTION_START.test(line.text) && line.y > figure.y + 12 && bottom(line) <= bottom(figure) + 2
+        const inside = lineGrid.query(figure, 2).sort((a, b) => lineOrder.get(a)! - lineOrder.get(b)!);
+        const start = inside.find(line => CAPTION_START.test(line.text) && line.y > figure.y + 12 && bottom(line) <= bottom(figure) + 2
             && line.x >= figure.x - 2 && right(line) <= right(figure) + 2 && line.width >= figure.width * 0.4);
         if (!start) continue;
         let end = bottom(start);
         let baseline = start.baseline;
-        for (const line of lines) {
-            if (line.baseline <= baseline || line.baseline - baseline > start.fontSize * 1.5 || Math.abs(line.fontSize - start.fontSize) > 0.6 || line.x < start.x - 2 || right(line) > right(start) + start.fontSize * 2) continue;
+        for (let i = lowerBoundBaseline(linesByBaseline, baseline); i < linesByBaseline.length; i += 1) {
+            const line = linesByBaseline[i];
+            if (line.baseline - baseline > start.fontSize * 1.5) break;
+            if (line.baseline <= baseline || Math.abs(line.fontSize - start.fontSize) > 0.6 || line.x < start.x - 2 || right(line) > right(start) + start.fontSize * 2) continue;
             baseline = line.baseline;
             end = bottom(line);
         }
@@ -304,9 +338,16 @@ function detectRegionsAndMath(
         if (below >= 24) figures.splice(index + 1, 0, {x: figure.x, y: end + 2, width: figure.width, height: below});
     }
     // 插图上方的短居中标签属于图形本身；保留它们能让左右子图在裁剪后仍有完整标题，但作者署名、机构与邮箱绝不并入插图。
+    const labelSearchTop = maxLineFont * 2.5 + maxLineHeight;
     for (let index = 0; index < figures.length; index += 1) {
         const figure = figures[index];
-        const labels = lines.filter(line => bottom(line) <= figure.y && figure.y - line.baseline <= Math.max(font, line.fontSize) * 2.5
+        const nearby = lineGrid.query({
+            x: figure.x - font * 2,
+            y: figure.y - labelSearchTop,
+            width: figure.width + font * 4,
+            height: labelSearchTop,
+        }, 2);
+        const labels = nearby.filter(line => bottom(line) <= figure.y && figure.y - line.baseline <= Math.max(font, line.fontSize) * 2.5
             && (Math.abs(line.x + line.width / 2 - figure.x - figure.width / 2) <= font * 2 || Math.abs(line.x - figure.x) <= font * 0.25)
             && line.height <= Math.max(font, line.fontSize) * 1.7 && line.width < input.width * .45 && line.text.length <= 80
             && !/^(?:\d+(?:\.\d+)*\.?|[IVXLC]+\.|[A-Z]\.)\s+(?:[|｜]\s*)?\p{Lu}/u.test(line.text)
@@ -332,66 +373,165 @@ function detectRegionsAndMath(
         ...tables.map((box, index) => ({...box, id: `table-${index + 1}`, kind: 'table' as const})),
     ];
     // 图形包围盒可能跨栏并圈入下方的正文：图内只有小字短标签属于图形，题注、成句的行、紧随成句行的续行以及幻灯片这类大字号页面上 12 磅以上的图内文字（流程图里的文字）仍是正文；论文页眉图里的期刊名等大字仍属于图。
-    const directFigureLines = new Set(wrappers.length ? lines.filter(line => attachedFigureLabels.has(line)
-        || figureShapes.some(shape => coversLine(shape, line))) : []);
+    const directFigureLines = new Set<LayoutLine>();
+    if (wrappers.length) {
+        const figureShapeGrid = new PdfSpatialGrid<PdfGraphicsShape>(Math.max(24, font * 4));
+        for (const shape of figureShapes) figureShapeGrid.insert(shape);
+        for (const line of lines) {
+            if (attachedFigureLabels.has(line) || figureShapeGrid.query(line, 2).some(shape => coversLine(shape, line))) {
+                directFigureLines.add(line);
+            }
+        }
+    }
     const sentenceLine = (line: LayoutLine) => textUnits(line.text) >= 7
         && (!directFigureLines.has(line) || /[,.!?;:，。！？；：]/u.test(line.text));
+    const sentenceSet = new Set<LayoutLine>();
+    for (const line of lines) if (sentenceLine(line)) sentenceSet.add(line);
     const prose = new Set<LayoutLine>(panelLines.keys());
-    for (const line of lines) {
-        if (CAPTION_START.test(line.text) || sentenceLine(line)) prose.add(line);
-        else if (lines.some(near => near.baseline < line.baseline && line.baseline - near.baseline <= near.fontSize * 1.5 && Math.abs(near.fontSize - line.fontSize) <= 0.6 && line.x >= near.x - 1 && line.x - near.x <= font * 2.2 && right(line) <= right(near) + 2 && sentenceLine(near))) prose.add(line);
+    for (let i = 0; i < linesByBaseline.length; i += 1) {
+        const line = linesByBaseline[i];
+        if (CAPTION_START.test(line.text) || sentenceSet.has(line)) {
+            prose.add(line);
+            continue;
+        }
+        const maxGap = (line.fontSize + 0.6) * 1.5;
+        for (let j = i - 1; j >= 0; j -= 1) {
+            const near = linesByBaseline[j];
+            if (line.baseline - near.baseline > maxGap) break;
+            if (near.baseline < line.baseline && line.baseline - near.baseline <= near.fontSize * 1.5
+                && Math.abs(near.fontSize - line.fontSize) <= 0.6 && line.x >= near.x - 1
+                && line.x - near.x <= font * 2.2 && right(line) <= right(near) + 2 && sentenceSet.has(near)) {
+                prose.add(line);
+                break;
+            }
+        }
     }
     const inRegion = (region: PdfPreservedRegion, line: LayoutLine) => coversLine(region, line)
         && !(region.kind === 'figure' && (prose.has(line) || wrappers.length > 0 && !directFigureLines.has(line)
             || (font >= 14 && line.fontSize >= 12 && readable(line.text))));
-    const ordinary = lines.filter(line => !regions.some(region => inRegion(region, line)));
+    const regionGrid = new PdfSpatialGrid<PdfPreservedRegion>(Math.max(24, font * 4));
+    const regionOrder = new Map<PdfPreservedRegion, number>();
+    for (let i = 0; i < regions.length; i += 1) {
+        regionGrid.insert(regions[i]);
+        regionOrder.set(regions[i], i);
+    }
+    const ordinary = lines.filter(line => !regionGrid.query(line, 2).some(region => inRegion(region, line)));
+    const ordinarySet = new Set(ordinary);
+    const ordinaryByBaseline = linesByBaseline.filter(line => ordinarySet.has(line));
     const mathLabels = isolatedMathLabels(ordinary, input.graphics, font, input.width, input.height);
     // 行内分式的分子/分母可能是可读单位或多字母变量；真实横分数线、上下两侧字形及紧邻数学符号共同确认它们。
     const fractionFragments = new Set<LayoutLine>();
-    const fractionAtoms = ordinary.flatMap(line => line.runs);
+    interface IndexedFractionAtom extends Rectangle {
+        run: PdfLayoutAtom;
+        line: LayoutLine;
+    }
+    const fractionAtomGrid = new PdfSpatialGrid<IndexedFractionAtom>(Math.max(16, font * 3));
+    const thinHorizontalRules: PdfGraphicsShape[] = [];
+    for (const shape of input.graphics) {
+        if (shape.kind === 'path' && shape.height <= 1 && shape.width >= font * .5) thinHorizontalRules.push(shape);
+    }
+    if (thinHorizontalRules.length > 0) {
+        for (const line of ordinary) {
+            for (const run of line.runs) {
+                fractionAtomGrid.insert({x: run.x, y: run.baseline, width: run.width, height: 0, run, line});
+            }
+        }
+    }
     const fractionRuns = new Set<PdfLayoutAtom>();
-    for (const rule of input.graphics) {
-        if (rule.kind !== 'path' || rule.height > 1 || rule.width < font * .5 || rule.width > font * 12) continue;
-        const local = fractionAtoms.filter(run => run.x + run.width / 2 >= rule.x - 1 && run.x + run.width / 2 <= right(rule) + 1
-            && Math.abs(run.baseline - rule.y) <= font * 1.4);
-        if (!local.some(run => run.baseline < rule.y - .5) || !local.some(run => run.baseline > rule.y + .5)) continue;
-        const math = local.some(run => /[\d\p{Script=Greek}\p{Sm}·]|\p{Ll}\p{Lu}/u.test(run.text))
-            || fractionAtoms.some(run => /[=∑∫√]/u.test(run.text) && Math.abs(run.baseline - rule.y) <= font
-                && Math.max(run.x - right(rule), rule.x - right(run)) <= font * 2);
+    for (const rule of thinHorizontalRules) {
+        if (rule.width > font * 12) continue;
+        const local = fractionAtomGrid.query({
+            x: rule.x - 1,
+            y: rule.y - font * 1.4,
+            width: rule.width + 2,
+            height: font * 2.8,
+        }, 1).filter(entry => entry.run.x + entry.run.width / 2 >= rule.x - 1 && entry.run.x + entry.run.width / 2 <= right(rule) + 1
+            && Math.abs(entry.run.baseline - rule.y) <= font * 1.4);
+        if (!local.some(entry => entry.run.baseline < rule.y - .5) || !local.some(entry => entry.run.baseline > rule.y + .5)) continue;
+        const math = local.some(entry => /[\d\p{Script=Greek}\p{Sm}·]|\p{Ll}\p{Lu}/u.test(entry.run.text))
+            || fractionAtomGrid.query({
+                x: rule.x - font * 2,
+                y: rule.y - font,
+                width: rule.width + font * 4,
+                height: font * 2,
+            }, 1).some(entry => /[=∑∫√]/u.test(entry.run.text) && Math.abs(entry.run.baseline - rule.y) <= font
+                && Math.max(entry.run.x - right(rule), rule.x - right(entry.run)) <= font * 2);
         if (!math) continue;
-        local.forEach(run => fractionRuns.add(run));
-        for (const line of ordinary) if (line.text.length <= 45 && textUnits(line.text) <= 5
-            && line.x >= rule.x - font && right(line) <= right(rule) + font
-            && line.runs.some(run => local.includes(run))) fractionFragments.add(line);
+        const localLines = new Set<LayoutLine>();
+        for (const entry of local) {
+            fractionRuns.add(entry.run);
+            localLines.add(entry.line);
+        }
+        for (const line of localLines) {
+            if (line.text.length <= 45 && textUnits(line.text) <= 5
+                && line.x >= rule.x - font && right(line) <= right(rule) + font) {
+                fractionFragments.add(line);
+            }
+        }
     }
     // 相邻的多个分母可能共用一条提取行；括号组件留在分式周围，不能把它们当成新的可读段落。
-    for (const line of ordinary) if (line.text.length <= 45 && textUnits(line.text) <= 5 && line.runs.some(run => fractionRuns.has(run))
-        && line.runs.every(run => fractionRuns.has(run) || /^[()[\]{}⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎫⎬⎭\s]+$/u.test(run.text))) fractionFragments.add(line);
-    const formulas = ordinary.filter(line => fractionFragments.has(line) || formulaLine(line, input.width, ordinary, font));
-    for (const line of formulas) {
-        let bounds: Rectangle = piecewiseFormulaBounds(line, ordinary, font) ?? line;
-        const fractionRules = input.graphics.filter(rule => rule.kind === 'path' && rule.height <= 1 && rule.width >= font * 0.5
-            && rule.x <= right(line) + font && right(rule) >= line.x - font && Math.abs(rule.y - line.baseline) <= font);
-        // 独立公式的小上下标、分式和式号与公式一起保留；不能把下一行正文并入遮盖区域。
-        for (const near of ordinary) {
-            if (near === line || near.text.length > 45 || near.width > input.width * 0.5) continue;
-            // 教材的短提问紧接着上一题的答案公式；独立列表条目和成句文字不是该公式的上下标。
-            if (bulleted.has(near) || readable(near.text) && textUnits(near.text) >= 4
-                && !/(?:(?:^|\s)(?:if|when|for)\b.*\p{Sm}|^otherwise\b)/iu.test(near.text)
-                // 单位换算分式常包含多个可读词；只有横分数线两侧有对齐字形，才允许按公式保留。
-                && !fractionRules.some(rule => Math.abs(near.baseline - rule.y) <= font * 1.2
-                    && near.runs.some(run => run.x + run.width / 2 >= rule.x && run.x + run.width / 2 <= right(rule))
-                    && ordinary.some(peer => (peer.baseline - rule.y) * (near.baseline - rule.y) < 0 && Math.abs(peer.baseline - rule.y) <= font * 1.2
-                        && peer.runs.some(run => run.x + run.width / 2 >= rule.x && run.x + run.width / 2 <= right(rule))))) continue;
-            if (Math.abs(near.baseline - line.baseline) <= font * 1.65 && (overlaps({...line, x: line.x - font, width: line.width + font * 2, y: line.y - font, height: line.height + font * 2}, near) || /^\(\d+\)$/u.test(near.text))) bounds = union(bounds, near);
+    if (fractionRuns.size > 0) {
+        for (const line of ordinary) if (line.text.length <= 45 && textUnits(line.text) <= 5 && line.runs.some(run => fractionRuns.has(run))
+            && line.runs.every(run => fractionRuns.has(run) || /^[()[\]{}⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎫⎬⎭\s]+$/u.test(run.text))) fractionFragments.add(line);
+    }
+    const formulas = ordinary.filter(line => fractionFragments.has(line)
+        || formulaLine(line, input.width, baselineWindow(ordinaryByBaseline, line.baseline - font * 1.6, line.baseline + font * 1.6), font));
+    if (formulas.length > 0) {
+        const fractionRuleGrid = new PdfSpatialGrid<PdfGraphicsShape>(Math.max(16, font * 3));
+        for (const rule of thinHorizontalRules) fractionRuleGrid.insert(rule);
+        let formulaCount = 0;
+        for (const line of formulas) {
+            const piecewiseCandidates = baselineWindow(ordinaryByBaseline, line.baseline - font * 3, line.baseline + font * 3);
+            let bounds: Rectangle = piecewiseFormulaBounds(line, piecewiseCandidates, font) ?? line;
+            const fractionRules = fractionRuleGrid.query({
+                x: line.x - font,
+                y: line.baseline - font,
+                width: line.width + font * 2,
+                height: font * 2,
+            }, 1).filter(rule => rule.x <= right(line) + font && right(rule) >= line.x - font && Math.abs(rule.y - line.baseline) <= font);
+            // 独立公式的小上下标、分式和式号与公式一起保留；不能把下一行正文并入遮盖区域。
+            const nearbyOrdinary = baselineWindow(ordinaryByBaseline, line.baseline - font * 1.65, line.baseline + font * 1.65);
+            for (const near of nearbyOrdinary) {
+                if (near === line || near.text.length > 45 || near.width > input.width * 0.5) continue;
+                // 教材的短提问紧接着上一题的答案公式；独立列表条目和成句文字不是该公式的上下标。
+                if (bulleted.has(near) || readable(near.text) && textUnits(near.text) >= 4
+                    && !/(?:(?:^|\s)(?:if|when|for)\b.*\p{Sm}|^otherwise\b)/iu.test(near.text)
+                    // 单位换算分式常包含多个可读词；只有横分数线两侧有对齐字形，才允许按公式保留。
+                    && !fractionRules.some(rule => Math.abs(near.baseline - rule.y) <= font * 1.2
+                        && near.runs.some(run => run.x + run.width / 2 >= rule.x && run.x + run.width / 2 <= right(rule))
+                        && baselineWindow(ordinaryByBaseline, rule.y - font * 1.2, rule.y + font * 1.2).some(peer =>
+                            (peer.baseline - rule.y) * (near.baseline - rule.y) < 0 && Math.abs(peer.baseline - rule.y) <= font * 1.2
+                            && peer.runs.some(run => run.x + run.width / 2 >= rule.x && run.x + run.width / 2 <= right(rule))))) continue;
+                if (overlaps({...line, x: line.x - font, width: line.width + font * 2, y: line.y - font, height: line.height + font * 2}, near) || /^\(\d+\)$/u.test(near.text)) bounds = union(bounds, near);
+            }
+            let existing: PdfPreservedRegion | undefined;
+            let bestFormulaOrder = Infinity;
+            for (const region of regionGrid.query(bounds, 0)) {
+                if (region.kind !== 'formula') continue;
+                const order = regionOrder.get(region)!;
+                if (order < bestFormulaOrder && overlaps(region, bounds)) {
+                    existing = region;
+                    bestFormulaOrder = order;
+                }
+            }
+            if (existing) {
+                Object.assign(existing, union(existing, bounds));
+                regionGrid.insert(existing);
+            } else {
+                const created: PdfPreservedRegion = {...bounds, id: `formula-${++formulaCount}`, kind: 'formula'};
+                regionOrder.set(created, regions.length);
+                regions.push(created);
+                regionGrid.insert(created);
+            }
         }
-        const existing = regions.find(region => region.kind === 'formula' && overlaps(region, bounds));
-        if (existing) Object.assign(existing, union(existing, bounds));
-        else regions.push({...bounds, id: `formula-${regions.filter(region => region.kind === 'formula').length + 1}`, kind: 'formula'});
     }
     // 记录原区域字形，阅读排版仍使用原页像素，不根据扁平字符串重建公式或表格。
-    regions.forEach(region => {region.source = lines.filter(line => inRegion(region, line)).map(line => line.text).join(' ');});
-    return {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels};
+    regions.forEach(region => {
+        const matched = lineGrid.query(region, 2).filter(line => inRegion(region, line));
+        matched.sort((a, b) => lineOrder.get(a)! - lineOrder.get(b)!);
+        region.source = matched.map(line => line.text).join(' ');
+    });
+    return {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels, regionGrid, regionOrder};
 }
 
 function orderReadingBlocksAndRegions(
@@ -430,6 +570,7 @@ function orderReadingBlocksAndRegions(
     const ordered: PdfLayoutBlock[] = [];
     const useVerticalRtl = verticalRtlReadingOrder.supports({blocks: readingBlocks, pageWidth, bodyFont: font});
     const useHorizontalRtl = !useVerticalRtl && multiColumnRtlReadingOrder.supports({blocks: readingBlocks, pageWidth, bodyFont: font});
+    const rtlDirectional = useVerticalRtl || useHorizontalRtl;
     if (useVerticalRtl) {
         ordered.push(...verticalRtlReadingOrder.order({blocks: readingBlocks, pageWidth, bodyFont: font}));
     } else if (useHorizontalRtl) {
@@ -479,9 +620,9 @@ function orderReadingBlocksAndRegions(
         const sorted = cells.sort((a, b) => {
             const bandDiff = rowOf.get(a)! - rowOf.get(b)!;
             if (bandDiff !== 0) return bandDiff;
-            // 无显式竖线的三线表体共享同一 cellBounds.y；按视觉行优先、再按列从左到右保持行主序阅读。
+            // 无显式竖线的三线表体共享同一 cellBounds.y；按视觉行优先、再按列保持行主序阅读。
             if (rowMajor && Math.abs(a.y - b.y) > Math.max(2, Math.min(a.fontSize, b.fontSize) * 0.5)) return a.y - b.y;
-            return a.cellBounds!.x - b.cellBounds!.x || a.y - b.y;
+            return (rtlDirectional ? b.cellBounds!.x - a.cellBounds!.x : a.cellBounds!.x - b.cellBounds!.x) || a.y - b.y;
         }).map(cell => {cell.column = block.column; return cell;});
         const title = tableCaptions.get(block);
         return title ? [title, ...sorted] : sorted;
@@ -555,9 +696,10 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
     const borderlessCaptions = new Set(lines.filter(line => borderlessTables.some(table => line.text === table.caption.text
         && Math.abs(line.x - table.caption.x) <= 1 && Math.abs(line.y - table.caption.y) <= 1)));
 
-    const {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels} = detectRegionsAndMath(
+    const {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels, regionGrid, regionOrder} = detectRegionsAndMath(
         input, lines, font, wrappers, panelBackgrounds, panelLines, bulleted, captionedTables,
     );
+    const linesByBaseline = [...lines].sort((a, b) => a.baseline - b.baseline);
     const vectorFigures = new Set(regions.filter(region => region.kind === 'figure' && isVectorFigureRegion(region, input.graphics)));
     // 拆分矢量图表内部粘连在一起的相邻刻度、图例与流程图节点，避免图内文字相互折叠。
     const refinedLines = vectorFigures.size
@@ -584,16 +726,20 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
     const authorEnd = authorGrid.reduce((end, line) => Math.max(end, bottom(line)), -Infinity) + font * 4.5;
 
     const footnotes = new Set<LayoutLine>();
+    const footnoteList: LayoutLine[] = [];
     const separators = input.graphics.filter(shape => shape.kind === 'path' && shape.y >= input.height * .55
         && shape.width >= font * 2.4 && shape.width <= input.width * .5 && shape.height <= 2);
     for (const line of lines) {
         if (line.fontSize > font * .9 || !readable(line.text)) continue;
         const afterRule = separators.some(rule => line.y >= bottom(rule) - 1 && line.y - bottom(rule) <= font * 2.5
             && Math.abs(line.x - rule.x) <= font * 2 && right(line) >= right(rule) - font);
-        const continuation = [...footnotes].some(previous => line.baseline > previous.baseline && line.baseline - previous.baseline <= line.fontSize * 1.8
+        const continuation = !afterRule && footnoteList.some(previous => line.baseline > previous.baseline && line.baseline - previous.baseline <= line.fontSize * 1.8
             && Math.abs(line.fontSize - previous.fontSize) <= .6 && Math.abs(line.x - previous.x) <= font * 2
             && Math.min(right(line), right(previous)) > Math.max(line.x, previous.x));
-        if (afterRule || continuation) footnotes.add(line);
+        if (afterRule || continuation) {
+            footnotes.add(line);
+            footnoteList.push(line);
+        }
     }
     const authorDetails = new Set<LayoutLine>();
     for (const [index, line] of ordinary.entries()) {
@@ -626,10 +772,12 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
                 && near.x <= line.x + line.width / 2 && right(near) >= line.x + line.width / 2 && readable(near.text) && textUnits(near.text) >= 5)) return 'heading';
         if (mathLabels.has(line) || !readable(line.text)) return 'formula';
         const numbered = line.fontSize >= font * 0.95 && line.text.length < 120;
-        const listItem = () => lines.some(near => near.baseline > line.baseline && near.baseline - line.baseline <= line.fontSize * 1.45 * loose
-            && (near.x > line.x + 2 ? near.x - line.x <= font * 4 : Math.abs(near.x - line.x) <= 1 && near.width >= line.width * 0.9));
-        const midParagraph = () => lines.some(near => near.baseline < line.baseline && line.baseline - near.baseline <= line.fontSize * 1.45 * loose
-            && Math.abs(near.fontSize - line.fontSize) <= 0.6 && near.x <= line.x + 1 && right(near) >= right(line) - 2 && near.width >= line.width * 0.9 && !/[.!?:。！？：]$/u.test(near.text));
+        const listItem = () => baselineWindow(linesByBaseline, line.baseline, line.baseline + line.fontSize * 1.45 * loose)
+            .some(near => near.baseline > line.baseline
+                && (near.x > line.x + 2 ? near.x - line.x <= font * 4 : Math.abs(near.x - line.x) <= 1 && near.width >= line.width * 0.9));
+        const midParagraph = () => baselineWindow(linesByBaseline, line.baseline - line.fontSize * 1.45 * loose, line.baseline)
+            .some(near => near.baseline < line.baseline
+                && Math.abs(near.fontSize - line.fontSize) <= 0.6 && near.x <= line.x + 1 && right(near) >= right(line) - 2 && near.width >= line.width * 0.9 && !/[.!?:。！？：]$/u.test(near.text));
         if ((numbered && !/[-‐‑]$/u.test(line.text) && !midParagraph() && ((/^\d{1,2}(?:\.\d{1,2})*\s+[A-Z]/u.test(line.text) && !(line.text.split(/\s+/u).length > 6 && listItem())) || (/^\d{1,2}(?:\.\d{1,2})*\.\s+[A-Z]/u.test(line.text) && line.text.split(/\s+/u).length <= 9 && !/[.,;:]$/u.test(line.text) && !listItem())))
             || (line.text.length < 80 && sectionTitle.test(line.text))
             || (numbered && /^(?:[IVXLC]+|[A-Z])\.\s+[A-Z]/u.test(line.text) && line.text.split(/\s+/u).length <= 10 && !/[.,;:]$/u.test(line.text) && !/\s[A-Z]\.\s/u.test(line.text) && !midParagraph() && !listItem()) || (line.fontSize >= font * 1.32 && line.text.length < 100)) return 'heading';
@@ -762,7 +910,15 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
             const last = draft.lines.at(-1)!;
             return line.baseline - last.baseline <= Math.max(Math.max(font, last.fontSize) * 1.7 * loose, unfinished(draft) ? last.fontSize * 2.4 : 0);
         });
-        const region = regions.find(item => inRegion(item, line));
+        let region: PdfPreservedRegion | undefined;
+        let bestRegionOrder = Infinity;
+        for (const item of regionGrid.query(line, 2)) {
+            const order = regionOrder.get(item)!;
+            if (order < bestRegionOrder && inRegion(item, line)) {
+                region = item;
+                bestRegionOrder = order;
+            }
+        }
         const panel = panelLines.get(line);
         if (panel && !region) {
             const draft = panelDrafts.get(panel);

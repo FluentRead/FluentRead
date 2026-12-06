@@ -38,32 +38,92 @@ export interface TranslationCacheRecord {
   byteSize: number;
 }
 
+interface SortedKeyShape {
+  rawKeys: readonly string[];
+  keys: readonly string[];
+  prefixes: readonly string[];
+}
+
+const MAX_SORTED_KEY_SHAPES = 256;
+const MAX_CACHE_KEY_MEMO = 512;
+const MAX_CACHE_KEY_MEMO_PAYLOAD_LENGTH = 2048;
+const sortedKeyShapes = new Map<string, SortedKeyShape>();
+const cacheKeyMemo = new Map<string, string>();
+let lastKeyShape: SortedKeyShape | undefined;
+
+function sameKeyOrder(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function getSortedKeyShape(rawKeys: readonly string[]): SortedKeyShape {
+  if (lastKeyShape && sameKeyOrder(rawKeys, lastKeyShape.rawKeys)) return lastKeyShape;
+  let signature = '';
+  for (let index = 0; index < rawKeys.length; index += 1) {
+    const key = rawKeys[index]!;
+    signature += `${key.length}:${key},`;
+  }
+  const cached = sortedKeyShapes.get(signature);
+  if (cached) {
+    lastKeyShape = cached;
+    return cached;
+  }
+  const keys = rawKeys.slice().sort((left, right) => left.localeCompare(right));
+  const prefixes = keys.map((key) => `${JSON.stringify(key)}:`);
+  const shape: SortedKeyShape = {rawKeys, keys, prefixes};
+  if (sortedKeyShapes.size >= MAX_SORTED_KEY_SHAPES) sortedKeyShapes.clear();
+  sortedKeyShapes.set(signature, shape);
+  lastKeyShape = shape;
+  return shape;
+}
+
+const JSON_ESCAPE_NEEDED = /["\\\u0000-\u001f\ud800-\udfff]/;
+
+function stringifySimpleString(value: string): string {
+  return JSON_ESCAPE_NEEDED.test(value) ? JSON.stringify(value) : `"${value}"`;
+}
+
 /**
  * 对结构化缓存身份做确定性序列化。
  * 对象字段顺序不能改变 key，用户文本也不能直接拼接成带分隔符的 key。
  */
 export function canonicalize(value: unknown): string {
-  if (value === null) return 'null';
-  if (typeof value === 'string') return JSON.stringify(value);
-  if (typeof value === 'number' || typeof value === 'boolean') return JSON.stringify(value);
-  if (typeof value === 'bigint') return JSON.stringify(value.toString());
-  if (typeof value === 'undefined') return 'null';
+  if (value === null || typeof value === 'undefined') return 'null';
+  if (typeof value === 'string') return stringifySimpleString(value);
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'null';
+  if (typeof value === 'bigint') return `"${value.toString()}"`;
 
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalize(item)).join(',')}]`;
+    let output = '[';
+    for (let index = 0; index < value.length; index += 1) {
+      if (index > 0) output += ',';
+      output += canonicalize(value[index]);
+    }
+    return `${output}]`;
   }
 
   if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, item]) => typeof item !== 'undefined')
-      .sort(([left], [right]) => left.localeCompare(right));
-
-    return `{${entries
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalize(item)}`)
-      .join(',')}}`;
+    const record = value as Record<string, unknown>;
+    const rawKeys = Object.keys(record);
+    if (rawKeys.length === 0) return '{}';
+    const shape = getSortedKeyShape(rawKeys);
+    let output = '{';
+    let written = false;
+    for (let index = 0; index < shape.keys.length; index += 1) {
+      const item = record[shape.keys[index]!];
+      if (typeof item === 'undefined') continue;
+      if (written) output += ',';
+      output += shape.prefixes[index]! + canonicalize(item);
+      written = true;
+    }
+    return `${output}}`;
   }
 
-  return JSON.stringify(String(value));
+  return stringifySimpleString(String(value));
 }
 
 /**
@@ -75,8 +135,17 @@ export function buildTranslationCacheKey(identity: TranslationCacheIdentity): st
     version: TRANSLATION_CACHE_VERSION,
     ...identity,
   });
-  const digest = sha256Hex(payload);
-  return `v${TRANSLATION_CACHE_VERSION}:${digest}`;
+  if (payload.length > MAX_CACHE_KEY_MEMO_PAYLOAD_LENGTH) {
+    return `v${TRANSLATION_CACHE_VERSION}:${sha256Hex(payload)}`;
+  }
+  const cached = cacheKeyMemo.get(payload);
+  if (cached !== undefined) return cached;
+  const key = `v${TRANSLATION_CACHE_VERSION}:${sha256Hex(payload)}`;
+  if (cacheKeyMemo.size >= MAX_CACHE_KEY_MEMO) {
+    cacheKeyMemo.delete(cacheKeyMemo.keys().next().value!);
+  }
+  cacheKeyMemo.set(payload, key);
+  return key;
 }
 
 // 每次写缓存都要量两个字符串。可用性仍按调用时检查（无痕/精简环境可能没有
@@ -147,6 +216,7 @@ class TranslationCache {
   /** 待写回的访问时间：按 key 保留最新时间与记录创建时间，写回时拒绝被替换的新记录。 */
   private readonly pendingTouches = new Map<string, {createdAt: number; lastAccessedAt: number}>();
   private touchFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  private inFlightTouchFlush: Promise<void> | undefined;
   private limits = normalizeTranslationCacheLimits(undefined);
   private clearEpoch = 0;
   private contentRevision = 0;
@@ -249,6 +319,7 @@ class TranslationCache {
 
   /** 写入、淘汰和统计都依赖库内 LRU 顺序；进入这些事务前先落盘尚未写回的访问时间。 */
   private async flushPendingTouches(): Promise<void> {
+    if (this.inFlightTouchFlush) await this.inFlightTouchFlush;
     if (this.touchFlushTimer === undefined) return;
     clearTimeout(this.touchFlushTimer);
     await this.flushTouches();
@@ -260,20 +331,26 @@ class TranslationCache {
     const epoch = this.clearEpoch;
     const touches = [...this.pendingTouches];
     this.pendingTouches.clear();
-    try {
-      await translationCacheDb.transaction('rw', translationCacheDb.entries, async () => {
-        const records = await translationCacheDb.entries.bulkGet(touches.map(([key]) => key));
-        const updated = records.flatMap((current, index) => {
-          const touch = touches[index]![1];
-          if (!current || epoch !== this.clearEpoch || current.createdAt !== touch.createdAt
-            || current.lastAccessedAt >= touch.lastAccessedAt) return [];
-          return [{...current, lastAccessedAt: touch.lastAccessedAt}];
+    const task = (async () => {
+      try {
+        await translationCacheDb.transaction('rw', translationCacheDb.entries, async () => {
+          const records = await translationCacheDb.entries.bulkGet(touches.map(([key]) => key));
+          const updated = records.flatMap((current, index) => {
+            const touch = touches[index]![1];
+            if (!current || epoch !== this.clearEpoch || current.createdAt !== touch.createdAt
+              || current.lastAccessedAt >= touch.lastAccessedAt) return [];
+            return [{...current, lastAccessedAt: touch.lastAccessedAt}];
+          });
+          if (updated.length > 0) await translationCacheDb.entries.bulkPut(updated);
         });
-        if (updated.length > 0) await translationCacheDb.entries.bulkPut(updated);
-      });
-    } catch (error) {
-      console.warn('[FluentRead] translation cache read failed:', error);
-    }
+      } catch (error) {
+        console.warn('[FluentRead] translation cache read failed:', error);
+      } finally {
+        this.inFlightTouchFlush = undefined;
+      }
+    })();
+    this.inFlightTouchFlush = task;
+    await task;
   }
 
   private async removeExpired(key: string, now: number, epoch: number): Promise<void> {
@@ -543,6 +620,7 @@ class TranslationCache {
     this.lastMaintainedEpoch = -1;
     this.keyRevisions.clear();
     this.memory.clear();
+    cacheKeyMemo.clear();
     this.pendingTouches.clear();
     clearTimeout(this.touchFlushTimer);
     this.touchFlushTimer = undefined;

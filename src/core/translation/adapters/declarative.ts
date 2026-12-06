@@ -53,44 +53,65 @@ function selectors(value: SelectorList): readonly string[] {
     return typeof value === 'string' ? [value] : value;
 }
 
+interface CompiledSelector {
+    readonly key: SelectorList;
+    readonly items: readonly string[];
+    readonly cacheKey: string;
+    readonly byDocument: WeakMap<Document, string | null>;
+}
+
 const combinedSelectorsByDocument = new WeakMap<Document, Map<string, string | null>>();
 
-function combinedSelector(element: Element, value: SelectorList): string | null {
+function compileSelector(value: SelectorList): CompiledSelector | null {
+    const items = [...new Set(selectors(value))];
+    if (items.length === 0) return null;
+    return {
+        key: value,
+        items,
+        cacheKey: items.join('\u0000'),
+        byDocument: new WeakMap(),
+    };
+}
+
+function combinedSelector(element: Element, compiled: CompiledSelector): string | null {
     const document = element.ownerDocument;
     if (!document) return null;
-    const items = [...new Set(selectors(value))];
-    const cacheKey = items.join('\u0000');
+    if (compiled.byDocument.has(document)) return compiled.byDocument.get(document)!;
     let documentCache = combinedSelectorsByDocument.get(document);
     if (!documentCache) {
         documentCache = new Map();
         combinedSelectorsByDocument.set(document, documentCache);
     }
-    if (documentCache.has(cacheKey)) return documentCache.get(cacheKey) ?? null;
-
-    const probe = document.createElement('div');
-    const valid = items.filter((item) => {
-        try {
-            probe.matches(item);
-            return true;
-        } catch {
-            return false;
-        }
-    });
-    const combined = valid.length > 0 ? valid.join(',') : null;
-    documentCache.set(cacheKey, combined);
+    let combined: string | null;
+    if (documentCache.has(compiled.cacheKey)) {
+        combined = documentCache.get(compiled.cacheKey)!;
+    } else {
+        const probe = document.createElement('div');
+        const valid = compiled.items.filter((item) => {
+            try {
+                probe.matches(item);
+                return true;
+            } catch {
+                return false;
+            }
+        });
+        combined = valid.length > 0 ? valid.join(',') : null;
+        documentCache.set(compiled.cacheKey, combined);
+    }
+    compiled.byDocument.set(document, combined);
     return combined;
 }
 
-function matchesSelector(element: Element, selector: SelectorList): boolean {
+function matchesSelector(element: Element, selector: CompiledSelector): boolean {
     const combined = combinedSelector(element, selector);
     return combined ? safeMatches(element, combined) : false;
 }
 
 function closestSelector(
-    element: Element, selector: SelectorList, context: AdapterContext,
+    element: Element, selector: CompiledSelector, context: AdapterContext,
 ): Element | null {
     const misses = context.closestSelectorMisses;
-    if (misses?.get(element)?.has(selector)) return null;
+    if (misses?.get(element)?.has(selector.key)) return null;
     const combined = combinedSelector(element, selector);
     if (!combined) return null;
     let closest: Element | null = null;
@@ -99,7 +120,7 @@ function closestSelector(
     if (misses) {
         let current: Element | null = element;
         for (let depth = 0; current && depth < maxComposedAncestorDepth; depth += 1) {
-            if (misses.get(current)?.has(selector)) {
+            if (misses.get(current)?.has(selector.key)) {
                 cachedAncestor = true;
                 break;
             }
@@ -133,7 +154,7 @@ function closestSelector(
             selectors = new Set();
             misses.set(current, selectors);
         }
-        selectors.add(selector);
+        selectors.add(selector.key);
     }
     return null;
 }
@@ -171,6 +192,18 @@ function matchesPathname(pathname: string, patterns: readonly RegExp[] | undefin
     });
 }
 
+function compileRules<T extends DeclarativeSelectorRule>(
+    rules: readonly T[] | undefined,
+): Array<Omit<T, 'selector'> & {readonly selector: CompiledSelector}> {
+    if (!rules?.length) return [];
+    const compiled: Array<Omit<T, 'selector'> & {readonly selector: CompiledSelector}> = [];
+    for (const rule of rules) {
+        const selector = compileSelector(rule.selector);
+        if (selector) compiled.push({...rule, selector});
+    }
+    return compiled;
+}
+
 /**
  * 由无副作用的选择器数据构建站点适配器。所有选择器操作均按失败即拒绝处理，
  * 过期或不受支持的站点选择器不能中断候选发现。
@@ -179,11 +212,11 @@ export function createDeclarativeAdapter(
     definition: DeclarativeSiteAdapterDefinition,
 ): TranslationSiteAdapter {
     const compiledHosts = definition.hosts.map(compileHostRule);
-    const pruneRules = definition.prune ?? [];
-    const targetRules = definition.targets ?? [];
-    const originalRules = definition.keepOriginal ?? [];
-    const omitRules = definition.omitFromTranslation ?? [];
-    const mutationRules = definition.mutationExclude ?? [];
+    const pruneRules = compileRules(definition.prune);
+    const targetRules = compileRules(definition.targets);
+    const originalRules = compileRules(definition.keepOriginal);
+    const omitRules = compileRules(definition.omitFromTranslation);
+    const mutationRules = compileRules(definition.mutationExclude);
 
     return {
         id: definition.id,

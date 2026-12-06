@@ -977,6 +977,7 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         expect(cfg.wholePageTranslateHotkey).toBe('Alt+G');
 
         app.change('[data-testid="whole-page-translate-hotkey"]', 'custom');
+        await vi.waitFor(() => expect(customHotkeyDialogProps.latest).toBeTruthy());
         await settle();
         expect(customHotkeyDialogProps.latest?.validate?.('')).toBe('');
         expect(customHotkeyDialogProps.latest?.validate?.('Alt+K')).toContain('冲突');
@@ -1003,12 +1004,14 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         app.change('[data-testid="whole-page-translate-hotkey"]', 'custom');
         await settle();
         expect(cfg.wholePageTranslateHotkey).toBe('custom');
-        // 点击编辑自定义快捷键按钮与 v-model 更新
+        // 点击编辑自定义快捷键按钮、取消回调与 v-model 更新
+        app.click('[aria-label="编辑极简整页翻译快捷键"]');
+        await settle();
+        customHotkeyDialogProps.latest?.onCancel?.();
+        await settle();
         app.click('[aria-label="编辑极简整页翻译快捷键"]');
         await settle();
         customHotkeyDialogProps.latest?.onUpdateModelValue?.(false);
-        await settle();
-        customHotkeyDialogProps.latest?.onCancel?.();
         await settle();
 
         // 切换顶部条显示时机 SegmentedControl

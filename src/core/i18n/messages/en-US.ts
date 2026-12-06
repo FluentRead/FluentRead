@@ -47,8 +47,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
-import {freePublicProvidersMessages} from './freePublicProviders';
-import {wholePageTranslateMessages} from './wholePageTranslate';
+import {freePublicProvidersMessages} from './freePublicProviders'; import {wholePageTranslateMessages} from './wholePageTranslate';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
@@ -67,8 +66,7 @@ export const enUSMessages = {
     ...documentLandingMessages['en-US'],
     ...pdfFigureTranslationMessages['en-US'],
     ...popupSponsorMessages['en-US'],
-    ...freePublicProvidersMessages['en-US'],
-    ...wholePageTranslateMessages['en-US'],
+    ...freePublicProvidersMessages['en-US'], ...wholePageTranslateMessages['en-US'],
     ...safariPermissionsMessages['en-US'],
     ...cloudSyncHubMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],

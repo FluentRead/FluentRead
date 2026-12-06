@@ -1879,15 +1879,9 @@ export function isFullPageTranslationActive(): boolean {
 }
 /** 在活跃全文会话内原位切换单语/双语呈现，并同步会话快照让后续视口滚动延续所选模式。 */
 export function switchActiveFullPageDisplayMode(mode: 'single' | 'bilingual'): boolean {
-    const session = fullPageSession?.active ? fullPageSession : null;
-    if (!session) return false;
-    session.translationConfig = {
-        ...session.translationConfig,
-        displayMode: mode,
-        displayModeOverridden: true,
-    };
-    syncPageTranslationDisplayMode(mode === 'single' ? 0 : 1, config.translationBeforeOriginal, false, true);
-    return true;
+    const session = fullPageSession?.active ? fullPageSession : null; if (!session) return false;
+    session.translationConfig = {...session.translationConfig, displayMode: mode, displayModeOverridden: true};
+    syncPageTranslationDisplayMode(mode === 'single' ? 0 : 1, config.translationBeforeOriginal, false, true); return true;
 }
 /** 局部恢复单个译文所有者；全文会话仍在时记为用户取消，避免滚动或 DOM 变化后被自动重译。 */
 export function restoreTranslationOwner(owner: HTMLElement): boolean { hoverRemountDispatch.cancelOwner(owner);

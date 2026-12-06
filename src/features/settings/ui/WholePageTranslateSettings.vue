@@ -73,6 +73,7 @@
   </SettingsGroup>
 
   <CustomHotkeyInput
+    v-if="showCustomHotkeyDialog"
     v-model="showCustomHotkeyDialog"
     :current-value="props.config.customWholePageTranslateHotkey"
     :validate="validateHotkeyConflict"

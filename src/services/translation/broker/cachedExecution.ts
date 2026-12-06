@@ -197,6 +197,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
         message: TranslationSingleRequestMessage,
         context: string,
         pageContext: string,
+        cachePageContext: string,
         useCache: boolean,
         requestGeneration: number,
         requestDeadline: number,
@@ -207,7 +208,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             execution,
             message.origin,
             context,
-            pageContext,
+            cachePageContext,
             message.validateInlineCodeTranslation === true ? 'inline-code-v1'
                 : message.validateTranslationSlots === true ? 'slot-protocol' : 'single',
             message.modelOverride,
@@ -228,7 +229,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                 if (!recoverSharedDeadline || !(error instanceof TranslationProviderDeadlineError) || now() >= requestDeadline) throw error;
                 // 恢复轮按原绝对截止时间去重；相同等待者共享一次重发，仍最多恢复一轮。
                 execution.trace.shared = false;
-                return translateSingleWithCache(execution, message, context, pageContext, useCache,
+                return translateSingleWithCache(execution, message, context, pageContext, cachePageContext, useCache,
                     requestGeneration, requestDeadline, pendingBudgetMs, false);
             }
         }
@@ -282,6 +283,8 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
         message: TranslationBatchRequestMessage,
         context: string,
         pageContext: string,
+        cachePageContext: string,
+        resolveSingleCachePageContext: (origin: string) => string,
         useCache: boolean,
         requestGeneration: number,
         requestDeadline: number,
@@ -297,7 +300,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             execution,
             message.origin,
             context,
-            pageContext,
+            cachePageContext,
             cacheMode,
             message.modelOverride,
             undefined,
@@ -317,8 +320,8 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                 if (!recoverSharedDeadline || !(error instanceof TranslationProviderDeadlineError) || now() >= requestDeadline) throw error;
                 // 恢复轮按原绝对截止时间去重；相同等待者共享一次重发，仍最多恢复一轮。
                 execution.trace.shared = false;
-                return translateBatchWithCache(execution, message, context, pageContext, useCache,
-                    requestGeneration, requestDeadline, pendingBudgetMs, false);
+                return translateBatchWithCache(execution, message, context, pageContext, cachePageContext,
+                    resolveSingleCachePageContext, useCache, requestGeneration, requestDeadline, pendingBudgetMs, false);
             }
         }
 
@@ -330,7 +333,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                     if (existingKey !== undefined) return existingKey;
                 }
                 const built = cacheStore.buildBatchItemCacheKey(
-                    execution, origin, index, batchFingerprint, context, pageContext, cacheMode, message.modelOverride,
+                    execution, origin, index, batchFingerprint, context, cachePageContext, cacheMode, message.modelOverride,
                     message.subtitleContext,
                 );
                 keyByOrigin?.set(origin, built);
@@ -380,12 +383,36 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                     requestDeadline,
                 );
                 const entriesToWrite: Array<{key: string; value: string}> = [];
+                // AI 多段写入时同步为批内无歧义的独立段落补充 single 缓存，供单段悬浮复用而不破坏多段邻段隔离。
+                const singleMirrors = cacheMode === 'ai-multi-segment' ? new Map<string, string | null>() : undefined;
                 translated.forEach((value, index) => {
                     const origin = message.origin[index];
                     if (isCacheableResult(origin, value, execution)) {
                         entriesToWrite.push({key: itemKeys[index]!, value});
+                        if (singleMirrors) {
+                            const existing = singleMirrors.get(origin);
+                            singleMirrors.set(origin, existing === undefined || existing === value ? value : null);
+                        }
                     }
                 });
+                if (singleMirrors) {
+                    for (const [origin, value] of singleMirrors) {
+                        if (value === null) continue;
+                        entriesToWrite.push({
+                            key: buildCacheKey(
+                                execution,
+                                origin,
+                                context,
+                                resolveSingleCachePageContext(origin),
+                                'single',
+                                message.modelOverride,
+                                undefined,
+                                message.subtitleContext,
+                            ),
+                            value,
+                        });
+                    }
+                }
                 await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
                 return translated;
             }

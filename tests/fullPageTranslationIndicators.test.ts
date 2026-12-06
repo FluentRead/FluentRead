@@ -22,7 +22,11 @@ import {
   insertFailedTip,
   insertLoadingSpinner,
 } from '@/src/features/full-page-translation/ui/translationIndicators';
-import {scheduleTranslationLoadingIndicator} from '@/src/features/full-page-translation/content/loadingIndicator';
+import {
+  FULL_PAGE_LOADING_DELAY_MS,
+  HOVER_LOADING_DELAY_MS,
+  scheduleTranslationLoadingIndicator,
+} from '@/src/features/full-page-translation/content/loadingIndicator';
 import {beginTranslation, getTranslationState, restoreTranslation, markTranslationComplete} from '@/src/features/full-page-translation/content/state';
 
 const originalDocument = globalThis.document;
@@ -62,6 +66,27 @@ describe('延迟全文 loading', () => {
     restoreTranslation(node);
     scheduleTranslationLoadingIndicator(node, state, true)();
     expect(node.innerHTML).toBe('Source');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('悬浮延迟模式在快速缓存命中时不插入 loading，慢请求到期后正常展示', () => {
+    expect(FULL_PAGE_LOADING_DELAY_MS).toBe(180);
+    expect(HOVER_LOADING_DELAY_MS).toBe(120);
+    const fast = start();
+    const cancelFast = scheduleTranslationLoadingIndicator(fast.node, fast.state, HOVER_LOADING_DELAY_MS);
+    vi.advanceTimersByTime(HOVER_LOADING_DELAY_MS - 1);
+    expect(fast.node.querySelector('.fluent-read-loading')).toBeNull();
+    cancelFast();
+    vi.advanceTimersByTime(500);
+    expect(fast.node.querySelector('.fluent-read-loading')).toBeNull();
+    restoreTranslation(fast.node);
+
+    const slow = start();
+    const cancelSlow = scheduleTranslationLoadingIndicator(slow.node, slow.state, HOVER_LOADING_DELAY_MS);
+    vi.advanceTimersByTime(HOVER_LOADING_DELAY_MS);
+    expect(slow.state.spinner?.isConnected).toBe(true);
+    cancelSlow();
+    restoreTranslation(slow.node);
     expect(vi.getTimerCount()).toBe(0);
   });
 

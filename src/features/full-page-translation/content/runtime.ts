@@ -15,7 +15,11 @@ import {diagnoseFailure} from '@/src/services/diagnostics';
 import type {FrameTranslationState} from './frameSession';
 import { checkConfig } from "@/src/features/full-page-translation/content/configCheck";
 import {insertFailedTip, showTranslationRetryWait} from '@/src/features/full-page-translation/ui/translationIndicators';
-import {scheduleTranslationLoadingIndicator} from './loadingIndicator';
+import {
+    FULL_PAGE_LOADING_DELAY_MS,
+    HOVER_LOADING_DELAY_MS,
+    scheduleTranslationLoadingIndicator,
+} from './loadingIndicator';
 import {syncModalTranslationHint} from '../ui/modalProgressHint';
 import { styles } from "@/src/core/config/constants";
 import {
@@ -792,7 +796,11 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
     }
     const {attempt, releaseRequestSession, request} = preparedRequest;
     if (synthetic) node.setAttribute('data-fr-translation-segment', 'true');
-    const cancelLoading = scheduleTranslationLoadingIndicator(node, attempt.state, Boolean(owner));
+    const cancelLoading = scheduleTranslationLoadingIndicator(
+        node,
+        attempt.state,
+        owner ? FULL_PAGE_LOADING_DELAY_MS : HOVER_LOADING_DELAY_MS,
+    );
     registerSessionStatefulTarget(statefulSession, candidate.element, node);
     const outcome = await renderTranslation(
         node,

@@ -304,25 +304,19 @@
       ],
       "scenario": "真实阅读提示编辑与上下文切换"
     },
-    "src/features/settings/ui/InformationHighlightModelCard.vue": {
+    "src/features/settings/ui/InformationHighlightPreview.vue": {
       "kind": "behavior",
       "tests": [
         "tests/informationHighlightUiLifecycle.test.ts"
       ],
-      "scenario": "实际模型选择、资源准备与页面归属"
-    },
-    "src/features/settings/ui/InformationHighlightPreview.vue": {
-      "kind": "frozen-debt",
-      "sourceSha256": "aa880ae11e4e48e37dc075caed28505bc39ead5828a5570bc8050ea861caf7f0",
-      "reason": "在自然段落中即时预览智能高亮的密度、六套配色和绘制方式，并可切换到未高亮的原文对比。 当前尚未登记可确认的自动组件行为消费者；不把父组件mock或源码契约算作该组件行为证明。",
-      "exitCriteria": "修改此文件前，以真实SFC执行对应事件/异步/取消场景并登记消费者，或纳入正式逐文件严格覆盖；不得刷新冻结hash延续豁免。"
+      "scenario": "跨段 TF-IDF 多段实时预览、浅/深色表面切换、原文对比切换与实时高亮计数"
     },
     "src/features/settings/ui/InformationHighlightSettings.vue": {
       "kind": "behavior",
       "tests": [
         "tests/informationHighlightSettingsLifecycle.test.ts"
       ],
-      "scenario": "实际模型和样式控件、取消与旧事件"
+      "scenario": "纯本地智能高亮折叠摘要、预览联动、偏好写入、快捷键冲突校验与失活归属"
     },
     "src/features/settings/ui/InputTranslationSettings.vue": {
       "kind": "behavior",

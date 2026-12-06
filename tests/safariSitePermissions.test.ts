@@ -294,7 +294,7 @@ describe('Safari UI cleanup: EdgeAiResourceHub and ServiceConfiguration', () => 
                 usageBytes: 100_000_000,
                 availableBytes: 900_000_000,
                 edgeUsedBytes: 0,
-                byEngine: {'local-translation': 0, 'local-ocr': 0, 'local-tts': 0, 'local-asr': 0, 'information-highlight': 0},
+                byEngine: {'local-translation': 0, 'local-ocr': 0, 'local-tts': 0, 'local-asr': 0},
                 ratio: 0.1,
             },
             preference: 'auto',

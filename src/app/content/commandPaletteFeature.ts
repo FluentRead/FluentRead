@@ -16,6 +16,7 @@ import {
 } from '@/src/core/config/videoSubtitleShortcut';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {writingHotkeyDisplayName} from '@/src/core/config/writing';
+import {showPageNotice} from '@/src/features/page-notice/public';
 import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {requestConfigPatch} from '@/src/services/config/store';
 import {openLazyWritingAssistantForActiveEditor} from './learningFeatures';
@@ -88,7 +89,13 @@ export function createCommandPaletteContentFeature(
             },
             toggleSmartHighlight: () => {
                 if (!informationHighlight) return false;
-                informationHighlight.setEnabled(!informationHighlight.getState().enabled);
+                const enable = !informationHighlight.getState().enabled;
+                informationHighlight.setEnabled(enable);
+                showPageNotice(
+                    translate(enable ? 'informationHighlight.notice.on' : 'informationHighlight.notice.off', normalizeUiLanguage(config.uiLanguage)),
+                    'success',
+                    {key: 'information-highlight'},
+                );
                 return true;
             },
             isSmartHighlightActive: () => informationHighlight?.getState().enabled === true,

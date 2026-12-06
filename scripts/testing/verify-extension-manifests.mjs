@@ -20,7 +20,6 @@ const DEDICATED_WORKER_ENTRY_FILES = [
     'localTranslationWorker.js',
     'localTtsWorker.js',
     'videoTranscriptionWorker.js',
-    'informationHighlightWorker.js',
     'readingAnnotationWorker.js',
     'dictionaryImportWorker.js',
 ];
@@ -241,7 +240,7 @@ export async function verifyServiceWorkerNoDynamicImport(directory, manifest, la
     return visited.size;
 }
 
-/** 校验全部 7 个 Dedicated Web Worker 的完整静态 ESM 导入图：零缺失块，且绝不传递引入 webextension-polyfill（否则 MV3 Worker 启动必崩）。 */
+/** 校验全部 6 个 Dedicated Web Worker 的完整静态 ESM 导入图：零缺失块，且绝不传递引入 webextension-polyfill（否则 MV3 Worker 启动必崩）。 */
 export async function verifyDedicatedWorkersIsolation(directory, label, workerEntries = DEDICATED_WORKER_ENTRY_FILES) {
     const violations = [];
     for (const workerFile of workerEntries) {

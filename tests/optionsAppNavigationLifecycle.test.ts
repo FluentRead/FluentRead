@@ -321,7 +321,7 @@ describe('OptionsApp language recovery search with actual UI messages', () => {
     expect(state.filteredResults.map(result => result.id)).toEqual(['settings-general', ...userscriptEnglishLanguageSuffix]);
     for (const language of ['en-US', 'zh-CN'] as const) {
       i18n!.language.value = language;
-      for (const query of ['智能高亮', 'Smart Highlighting', '意外度', 'surprisal', '关键词']) {
+      for (const query of ['智能高亮', 'Smart Highlighting', '重点高亮', '词频', '关键词']) {
         state.query = query;
         expect(state.filteredResults).toEqual([]);
       }
@@ -390,7 +390,7 @@ describe('OptionsApp mounted hash navigation', () => {
       }]),
     });
     state.settingsContentElement = container;
-    for (const keyword of ['智能高亮', 'Smart Highlighting', '意外度', 'surprisal', '关键词']) {
+    for (const keyword of ['智能高亮', 'Smart Highlighting', '重点高亮', '词频', '关键词']) {
       state.query = keyword;
       expect(state.filteredResults.length).toBeGreaterThan(0);
       expect(state.filteredResults.every(result => result.targetId === 'information-highlight-settings')).toBe(true);
@@ -414,7 +414,7 @@ describe('OptionsApp mounted hash navigation', () => {
     expect(state.activePanels).toEqual([]);
     expect(state.sectionPanels.map(panel => panel.id)).toContain('reading');
     expect(state.sectionPanels.map(panel => panel.id)).not.toContain('information-highlight');
-    for (const keyword of ['智能高亮', 'Smart Highlighting', '意外度', 'surprisal', '关键词']) {
+    for (const keyword of ['智能高亮', 'Smart Highlighting', '重点高亮', '词频', '关键词']) {
       state.query = keyword;
       expect(state.filteredResults).toEqual([]);
     }

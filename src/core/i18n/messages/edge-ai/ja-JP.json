@@ -37,7 +37,6 @@
   "edgeAi.engine.local-ocr": "画像 OCR（PaddleOCR / LaMa）",
   "edgeAi.engine.local-tts": "ローカル音声合成（Kokoro TTS）",
   "edgeAi.engine.local-asr": "ローカル音声認識（Whisper ASR）",
-  "edgeAi.engine.information-highlight": "スマートハイライト",
   "edgeAi.phase.idle": "未ダウンロード",
   "edgeAi.phase.queued": "待機中",
   "edgeAi.phase.downloading": "ダウンロード中",

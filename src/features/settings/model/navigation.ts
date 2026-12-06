@@ -44,7 +44,7 @@ export const settingsSearchTargets: readonly SettingsSearchTarget[] = [
   },
   {
     id: 'information-highlight', sectionId: 'settings-translation', targetId: 'information-highlight-settings',
-    label: '智能高亮', description: '网页翻译', searchTerms: '文本智能高亮、信息高亮、重点高亮、意外度、surprisal、关键词、密度、本地模型、隐私',
+    label: '智能高亮', description: '网页翻译', searchTerms: '文本智能高亮、信息高亮、重点高亮、关键词、词频、阅读辅助、密度、隐私',
   },
   {
     id: 'feature-services', sectionId: 'settings-general', targetId: 'feature-services',

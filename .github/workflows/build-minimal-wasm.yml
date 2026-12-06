@@ -128,8 +128,6 @@ jobs:
             "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/encoder_model_quantized.onnx"
           curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q8.onnx" \
             "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/decoder_model_merged_quantized.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/qwen2.5-0.5b-q4f16.onnx" \
-            "https://huggingface.co/onnx-community/Qwen2.5-0.5B/resolve/bae5ceaee026f0d0592858b2bd27645a06f19c42/onnx/model_q4f16.onnx"
 
       - name: Build minimal ONNX Runtime WASM (${{ matrix.variant }})
         if: steps.guard.outputs.run == 'true'

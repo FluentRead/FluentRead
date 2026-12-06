@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/EdgeAiResourceHub.vue
- * 文件职责：在高级设置中提供统一端侧 AI 资源中心界面，集中呈现硬件推理就绪度、镜像源测速优选、本地模型存储配额与五大端侧引擎的生命周期控制。
- * 主要内容：通过受信任后台消息读写 EdgeResourceHubSnapshot，提供初始加载骨架与失败内联重试、传输中静默轮询与脏草稿保护、面板切换 3 秒防抖缓存；展示 WebGPU/SIMD/JSPI/Memory64/线程/内存与浏览器内置翻译状态，提供自动/镜像/官方切换、自定义 HTTPS 镜像无障碍校验与一键测速徽章，渲染按引擎分段的堆叠存储配额条及带 Escape 与 8 秒自动复位的两步确认空闲模型清理，并按引擎展示本地翻译、OCR/修补、Kokoro TTS、Whisper ASR 与智能高亮模型的进度条和下载/暂停/取消/移除操作（主动取消时抑制误报错误横幅）。
+ * 文件职责：在高级设置中提供统一端侧 AI 资源中心界面，集中呈现硬件推理就绪度、镜像源测速优选、本地模型存储配额与四大端侧引擎的生命周期控制。
+ * 主要内容：通过受信任后台消息读写 EdgeResourceHubSnapshot，提供初始加载骨架与失败内联重试、传输中静默轮询与脏草稿保护、面板切换 3 秒防抖缓存；展示 WebGPU/SIMD/JSPI/Memory64/线程/内存与浏览器内置翻译状态，提供自动/镜像/官方切换、自定义 HTTPS 镜像无障碍校验与一键测速徽章，渲染按引擎分段的堆叠存储配额条及带 Escape 与 8 秒自动复位的两步确认空闲模型清理，并按引擎展示本地翻译、OCR/修补、Kokoro TTS 与 Whisper ASR 的进度条和下载/暂停/取消/移除操作（主动取消时抑制误报错误横幅）。
  * 模块边界：本组件属于设置 UI 展示与交互层，仅消费 tokens.css 语义变量与 edgeAi 模块化多语言文案，通过 browser.runtime.sendMessage 与后台 handler 通信，不直接访问 CacheStorage、IndexedDB、Worker 或离屏文档；在 userscript 构建中被完全排除。
  -->
 <template>
@@ -919,10 +919,6 @@ onBeforeUnmount(() => {
 .edge-quota-segment[data-engine-segment="local-asr"],
 .edge-legend-dot[data-engine-dot="local-asr"] {
   background: var(--fr-warning);
-}
-.edge-quota-segment[data-engine-segment="information-highlight"],
-.edge-legend-dot[data-engine-dot="information-highlight"] {
-  background: var(--fr-color-brand-strong);
 }
 .edge-quota-legend {
   display: flex;

@@ -245,12 +245,12 @@ describe('Popup 皮肤与栏目配置', () => {
   })
 
   it('清理历史信息高亮快捷入口的排序和显隐，保留独立阅读偏好', () => {
-    const informationHighlight = {mode: 'surprisal-local', density: 'high', color: 'mint', style: 'underline'}
+    const informationHighlight = {mode: 'surprisal-local', model: 'qwen2.5-0.5b', density: 'high', color: 'mint', style: 'underline'}
     const migrated = normalizeConfig({popupQuickFeatureOrder: ['highlight', 'image'], popupQuickFeatureVisibility: {highlight: true, image: false}, informationHighlight})
     expect(migrated.popupQuickFeatureOrder).toEqual(['image', 'hover', 'selection', 'appearance', 'document'])
     expect(migrated.popupQuickFeatureVisibility).not.toHaveProperty('highlight')
     expect(migrated.popupQuickFeatureVisibility.image).toBe(false)
-    expect(migrated.informationHighlight).toEqual({enabled: false, hotkey: 'Alt+H', hotkeyEnabled: false, ...informationHighlight, model: 'qwen2.5-0.5b', intensity: 'standard'})
+    expect(migrated.informationHighlight).toEqual({enabled: false, hotkey: 'Alt+H', hotkeyEnabled: false, mode: 'keywords', density: 'high', color: 'mint', style: 'underline', intensity: 'standard'})
     expect(normalizeConfig(migrated)).toEqual(migrated)
   })
 

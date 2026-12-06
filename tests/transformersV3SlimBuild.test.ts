@@ -113,7 +113,8 @@ describe('transformers v3 slim build plugin', () => {
         const entryIdNoImporter = resolveId('@huggingface/transformers', undefined);
         expect(entryId).toBeTruthy();
         expect(entryIdNoImporter).toBe(entryId);
-        expect(load(entryId!)).toContain('AutoModelForCausalLM');
+        expect(load(entryId!)).toContain('AutoModelForSeq2SeqLM');
+        expect(load(entryId!)).not.toContain('AutoModelForCausalLM');
 
         // Unrelated importers / specifiers return null
         expect(resolveId('node:fs', '/repo/src/unrelated.ts')).toBeNull();
@@ -158,7 +159,7 @@ describe('transformers v3 slim build plugin', () => {
         expect(models1).toContain('WhisperForConditionalGeneration');
         expect(models1).toContain('MarianMTModel');
         expect(models1).toContain('M2M100ForConditionalGeneration');
-        expect(models1).toContain('Qwen2ForCausalLM');
+        expect(models1).not.toContain('Qwen2ForCausalLM');
         expect(models1).not.toContain('CLIPModel');
 
         const pipelines1 = load(resolve(realSrcDir, 'pipelines.js'));
@@ -177,7 +178,8 @@ describe('transformers v3 slim build plugin', () => {
         expect(tokenizers1).toContain('MarianTokenizer');
         expect(tokenizers1).toContain('NllbTokenizer');
         expect(tokenizers1).toContain('M2M100Tokenizer');
-        expect(tokenizers1).toContain('Qwen2Tokenizer');
+        expect(tokenizers1).not.toContain('Qwen2Tokenizer');
+        expect(tokenizers1).not.toContain('class LlamaTokenizer');
         expect(tokenizers1).not.toContain('class BertTokenizer');
 
         const onnxBackend1 = load(resolve(realSrcDir, 'backends/onnx.js'));
@@ -239,7 +241,7 @@ describe('transformers v3 slim build plugin', () => {
         await expect(nodeRun(healthySession, 'direct')).resolves.toEqual({ok: 'direct'});
     });
 
-    it('在真实 Vite/Rolldown 构建中大幅瘦身共享 transformers chunk 并保留全部 3 个 Worker 所需导出与运行时契约', async () => {
+    it('在真实 Vite/Rolldown 构建中大幅瘦身共享 transformers chunk 并保留本地翻译/语音 Worker 所需导出与运行时契约', async () => {
         const virtualEntry = '\0test-transformers-v3-workers-entry';
         const virtualOrt = '\0test-transformers-v3-ort';
         const virtualOrtCommon = '\0test-transformers-v3-ort-common';
@@ -249,7 +251,6 @@ describe('transformers v3 slim build plugin', () => {
             '    env,',
             '    Tensor,',
             '    AutoConfig,',
-            '    AutoModelForCausalLM,',
             '    AutoModelForSeq2SeqLM,',
             '    AutoModelForSpeechSeq2Seq,',
             '    AutoTokenizer,',
@@ -323,8 +324,11 @@ describe('transformers v3 slim build plugin', () => {
         expect(baselineRaw - slimRaw).toBeGreaterThan(200_000);
         expect(baselineDeflate - slimDeflate).toBeGreaterThan(55_000);
 
-        // Unused vision / multimodal architectures and pipelines are absent
+        // Unused vision / multimodal / CausalLM architectures and pipelines are absent
         for (const forbidden of [
+            'AutoModelForCausalLM',
+            'Qwen2ForCausalLM',
+            'LlamaForCausalLM',
             'CLIPModel',
             'DetrForObjectDetection',
             'SamModel',
@@ -355,7 +359,6 @@ describe('transformers v3 slim build plugin', () => {
             env: {version: string; backends: {onnx: {wasm?: unknown}}};
             Tensor: new (type: string, data: ArrayBufferView, dims: number[]) => {dims: number[]; type: string};
             AutoConfig: {from_pretrained: unknown};
-            AutoModelForCausalLM: {MODEL_CLASS_MAPPINGS: Map<string, [string, unknown]>[]; from_pretrained: unknown};
             AutoModelForSeq2SeqLM: {MODEL_CLASS_MAPPINGS: Map<string, [string, unknown]>[]; from_pretrained: unknown};
             AutoModelForSpeechSeq2Seq: {MODEL_CLASS_MAPPINGS: Map<string, [string, unknown]>[]; from_pretrained: unknown};
             AutoTokenizer: {TOKENIZER_CLASS_MAPPING: Record<string, unknown>; from_pretrained: unknown};
@@ -384,7 +387,6 @@ describe('transformers v3 slim build plugin', () => {
 
         expect(mod.env.version).toBe('3.8.1');
         expect(typeof mod.AutoConfig.from_pretrained).toBe('function');
-        expect(typeof mod.AutoModelForCausalLM.from_pretrained).toBe('function');
         expect(typeof mod.AutoModelForSeq2SeqLM.from_pretrained).toBe('function');
         expect(typeof mod.AutoModelForSpeechSeq2Seq.from_pretrained).toBe('function');
         expect(typeof mod.AutoTokenizer.from_pretrained).toBe('function');
@@ -404,11 +406,6 @@ describe('transformers v3 slim build plugin', () => {
         expect(tensor.dims).toEqual([1, 2]);
 
         // Verify all required architectures are registered in their AutoModel mappings
-        const causalMap = mod.AutoModelForCausalLM.MODEL_CLASS_MAPPINGS[0]!;
-        for (const arch of ['qwen2', 'qwen3', 'llama', 'gemma', 'gemma2', 'gemma3_text', 'smollm3']) {
-            expect(causalMap.has(arch), `CausalLM mapping must include ${arch}`).toBe(true);
-        }
-
         const seq2seqMap = mod.AutoModelForSeq2SeqLM.MODEL_CLASS_MAPPINGS[0]!;
         expect(seq2seqMap.has('marian')).toBe(true);
         expect(seq2seqMap.has('m2m_100')).toBe(true);
@@ -416,18 +413,18 @@ describe('transformers v3 slim build plugin', () => {
         const speechMap = mod.AutoModelForSpeechSeq2Seq.MODEL_CLASS_MAPPINGS[0]!;
         expect(speechMap.has('whisper')).toBe(true);
 
-        // Verify all required tokenizers are registered in AutoTokenizer
+        // Verify all required tokenizers are registered in AutoTokenizer, while retired CausalLM tokenizers are pruned
         for (const tokName of [
             'WhisperTokenizer',
             'MarianTokenizer',
             'NllbTokenizer',
             'M2M100Tokenizer',
-            'Qwen2Tokenizer',
-            'LlamaTokenizer',
-            'GemmaTokenizer',
             'PreTrainedTokenizer',
         ]) {
             expect(mod.AutoTokenizer.TOKENIZER_CLASS_MAPPING[tokName], `AutoTokenizer must include ${tokName}`).toBeTruthy();
+        }
+        for (const prunedTok of ['Qwen2Tokenizer', 'LlamaTokenizer', 'GemmaTokenizer']) {
+            expect(mod.AutoTokenizer.TOKENIZER_CLASS_MAPPING[prunedTok], `AutoTokenizer must omit ${prunedTok}`).toBeUndefined();
         }
 
         // Unsupported pipeline fails loudly

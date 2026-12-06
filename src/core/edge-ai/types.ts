@@ -9,15 +9,13 @@ export type EdgeEngineId =
     | 'local-translation'
     | 'local-ocr'
     | 'local-tts'
-    | 'local-asr'
-    | 'information-highlight';
+    | 'local-asr';
 
 export const EDGE_ENGINE_IDS: readonly EdgeEngineId[] = [
     'local-translation',
     'local-ocr',
     'local-tts',
     'local-asr',
-    'information-highlight',
 ] as const;
 
 export type EdgeMirrorId = 'huggingface' | 'hf-mirror' | 'modelscope' | 'custom';

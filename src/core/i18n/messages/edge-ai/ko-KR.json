@@ -37,7 +37,6 @@
   "edgeAi.engine.local-ocr": "이미지 OCR(PaddleOCR / LaMa)",
   "edgeAi.engine.local-tts": "로컬 음성 합성(Kokoro TTS)",
   "edgeAi.engine.local-asr": "로컬 음성 인식(Whisper ASR)",
-  "edgeAi.engine.information-highlight": "스마트 하이라이트",
   "edgeAi.phase.idle": "미다운로드",
   "edgeAi.phase.queued": "대기 중",
   "edgeAi.phase.downloading": "다운로드 중",

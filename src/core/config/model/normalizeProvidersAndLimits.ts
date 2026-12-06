@@ -9,7 +9,7 @@
 import {normalizeAiRequestTimeoutMs} from '../aiRequestTimeout';
 import {apiKeysToToken, normalizeApiKeys} from '../apiKeys';
 import {currentModelIds, defaultModels} from '../catalog/models';
-import {options} from '../catalog/options';
+import {serviceOptions} from '../catalog/options';
 import {defaultOption} from '../catalog/prompts';
 import {services} from '../catalog/services';
 import {normalizeCompositeTranslationProviders} from '../compositeTranslation';
@@ -193,7 +193,7 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
     }
     const disabledServices = new Set(normalized.disabledTranslationServices);
     if (disabledServices.has(normalized.service)) {
-        const fallback = options.services.find(item => item.value !== 'machine' && item.value !== 'ai' && !item.disabled && !disabledServices.has(item.value))?.value
+        const fallback = serviceOptions.find(item => item.value !== 'machine' && item.value !== 'ai' && !item.disabled && !disabledServices.has(item.value))?.value
             || normalized.customOpenAIProviders.find(provider => !disabledServices.has(provider.id))?.id
             || normalized.compositeTranslationProviders.find(provider => !disabledServices.has(provider.id))?.id;
         if (fallback) normalized.service = fallback;

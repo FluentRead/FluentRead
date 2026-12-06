@@ -1,13 +1,15 @@
 /**
  * @file src/features/selection-translation/dictionary/service.ts
  * 文件职责：按用户主动选定的词典配方查询 API、本地词库或网页来源，并转换为现有词卡数据。
- * 主要内容：有界 HTTP 读取、按配方隔离的短期缓存和在途合并，按需加载本地索引及脚本引擎；媒体只从用户导入的资源读取。
+ * 主要内容：有界 HTTP 读取、按配方隔离的短期缓存和在途合并，静态导入本地索引及脚本引擎（兼容 Chrome/Edge MV3 Service Worker 禁止动态 `import()`）；媒体只从用户导入的资源读取。
  * 模块边界：后台查询服务不渲染 HTML、不改变选区和配置；来源能力由经过校验的配方提供。
  */
 import {dictionaryUrl, validateDictionaryRecipe, EMPTY_DICTIONARY_FIELDS, type DictionaryRecipe} from '@/src/core/config/dictionaryWorkspace';
 import {createRuntimeAbortContext, runtimeFetch, cancelUnreadResponseBody, cancelResponseReader} from '@/src/platform/http/runtime';
+import {DictionaryRepository} from '@/src/platform/storage/dictionaryRepository';
 import type {WordCardData} from '../services/wordDictionary';
 import {dictionaryPlainText, mapDictionaryResponse, normalizeDictionaryWord, type DictionaryEntry} from './model';
+import {runDictionaryScript} from './script';
 
 const cache = new Map<string, {until: number; card: WordCardData | null}>();
 const pending = new Map<string, Promise<WordCardData | null>>();
@@ -40,7 +42,6 @@ function toCard(entry: DictionaryEntry, recipe: DictionaryRecipe): WordCardData 
 }
 const mediaTypes: Record<string, string> = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', woff: 'font/woff', woff2: 'font/woff2'};
 async function localEntry(recipe: DictionaryRecipe, word: string): Promise<DictionaryEntry | null> {
-    const {DictionaryRepository} = await import('@/src/platform/storage/dictionaryRepository');
     const database = new DictionaryRepository();
     try {
         let {metadata, entries} = await database.lookup(recipe.localId, word);
@@ -87,7 +88,6 @@ async function query(recipe: DictionaryRecipe, word: string): Promise<WordCardDa
         const response = await runtimeFetch(url, {headers: recipe.headers, signal: abort.signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error'});
         let data = await readDictionaryJson(response);
         if (recipe.kind === 'script') {
-            const {runDictionaryScript} = await import('./script');
             data = await runDictionaryScript(recipe.script, word, data);
         }
         const entry = mapDictionaryResponse(data, recipe, word);

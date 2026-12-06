@@ -7,6 +7,13 @@ import {getClearableInterfaceFontAssets, getInterfaceFontAssets, getInterfaceFon
 import {createInterfaceFontLoader, getCachedInterfaceFonts, verifyInterfaceFont, type InterfaceFontLoadState} from '@/src/services/interfaceFonts'
 import {UI_LANGUAGE_BUNDLES} from '@/src/core/i18n/bundles'
 import {zhCNMessages} from '@/src/core/i18n/messages/zh-CN'
+import {
+  createInterfaceFontPreviewSpec,
+  ensureInterfaceFontPreviewsLoaded,
+  INTERFACE_FONT_PREVIEW_ASSETS,
+  INTERFACE_FONT_PREVIEW_REVISION,
+  resetInterfaceFontPreviewLoaderForTests,
+} from '@/src/features/settings/ui/interfaceFontPreviews'
 import previewManifest from '../assets/interface-font-previews/manifest.json'
 
 const digest = (data: ArrayBuffer) => webcrypto.subtle.digest('SHA-256', data)
@@ -131,21 +138,83 @@ describe('按需字体资源契约', () => {
     }
   })
 
-  it('预览只分发独立命名的小型字库，400/700 文件与完整字体缓存分离', () => {
+  it('预览字库改为按需校验加载，CSS 不再静态打入 WOFF2，400/700 摘要与完整字体缓存分离', async () => {
     const css = readFileSync(resolve(__dirname, '../src/features/settings/ui/interface-font-previews.css'), 'utf8')
     expect(previewManifest.fonts).toHaveLength((interfaceFontOptions.length - 1) * 2)
+    expect(INTERFACE_FONT_PREVIEW_ASSETS).toHaveLength(previewManifest.fonts.length)
     expect(previewManifest.totalFontBytes).toBeLessThan(256 * 1024)
     expect(css).not.toMatch(/https?:/u)
+    expect(css).not.toContain('@font-face')
+    expect(css).not.toContain('.woff2')
+    const byAsset = new Map(INTERFACE_FONT_PREVIEW_ASSETS.map(item => [item.asset, item]))
     for (const font of previewManifest.fonts) {
       const data = readFileSync(resolve(__dirname, '../assets/interface-font-previews', font.asset))
       expect(data.subarray(0, 4).toString()).toBe('wOF2')
       expect(data.byteLength).toBe(font.bytes)
       expect(createHash('sha256').update(data).digest('hex')).toBe(font.sha256)
       expect(font.family).toMatch(/^FluentRead Preview /u)
-      expect(css).toContain(font.asset)
+      const pinned = byAsset.get(font.asset)
+      expect(pinned).toEqual({
+        asset: font.asset,
+        family: font.cssFamily,
+        weight: String(font.weight),
+        bytes: font.bytes,
+        sha256: font.sha256,
+      })
+      const spec = createInterfaceFontPreviewSpec(pinned!, 'zh-CN')
+      expect(spec.urls).toHaveLength(4)
+      expect(spec.urls.every(url => url.includes(INTERFACE_FONT_PREVIEW_REVISION))).toBe(true)
       const fullAssets = getInterfaceFontAssets(font.option as typeof interfaceFontOptions[number]['value'])
       expect(fullAssets.every(asset => asset.sha256 !== font.sha256 && asset.family !== font.cssFamily)).toBe(true)
       expect(fullAssets.find(asset => asset.file === font.sourceAsset)?.sha256).toBe(font.sourceAssetSha256)
+    }
+
+    // 验证按需预览加载器：无 FontFace 环境静默跳过、并发去重、离线优雅回退与成功注册后跳过重复下载
+    resetInterfaceFontPreviewLoaderForTests()
+    await ensureInterfaceFontPreviewsLoaded()
+
+    const added: unknown[] = []
+    const load = vi.fn(async function (this: unknown) { return this })
+    vi.stubGlobal('FontFace', class {
+      constructor(public family: string, public source: Uint8Array, public desc: Record<string, string>) {}
+      load() { return load.call(this) }
+    })
+    vi.stubGlobal('document', {fonts: {add: (face: unknown) => { added.push(face) }}})
+
+    const previewBytes = new Map(INTERFACE_FONT_PREVIEW_ASSETS.map(entry => [
+      entry.asset,
+      Uint8Array.from(readFileSync(resolve(__dirname, '../assets/interface-font-previews', entry.asset))),
+    ]))
+    const cacheEntries = new Map<string, Response>()
+    const previewCache = {
+      match: vi.fn(async (key: RequestInfo | URL) => cacheEntries.get(String(key))?.clone()),
+      put: vi.fn(async (key: RequestInfo | URL, response: Response) => { cacheEntries.set(String(key), response.clone()) }),
+      delete: vi.fn(async (key: RequestInfo | URL) => cacheEntries.delete(String(key))),
+    }
+    try {
+      // 离线失败：不抛异常，不注册字体
+      const offlineFetch = vi.fn(async () => { throw new Error('offline') })
+      await ensureInterfaceFontPreviewsLoaded({fetch: offlineFetch, openCache: async () => previewCache, digest})
+      expect(added).toHaveLength(0)
+
+      // 恢复在线：并发两次调用共享同一轮加载，18 份全部注册，再次调用不再重复拉取
+      const onlineFetch = vi.fn(async (url: RequestInfo | URL) => {
+        const asset = decodeURIComponent(String(url).split('/').at(-1)!)
+        return new Response(previewBytes.get(asset)!.slice(), {headers: {'Content-Type': 'font/woff2'}})
+      })
+      const deps = {fetch: onlineFetch, openCache: async () => previewCache, digest}
+      const first = ensureInterfaceFontPreviewsLoaded(deps)
+      const second = ensureInterfaceFontPreviewsLoaded(deps)
+      expect(second).toBe(first)
+      await Promise.all([first, second])
+      expect(added).toHaveLength(18)
+      expect(onlineFetch).toHaveBeenCalledTimes(18)
+
+      await ensureInterfaceFontPreviewsLoaded(deps)
+      expect(onlineFetch).toHaveBeenCalledTimes(18)
+    } finally {
+      vi.unstubAllGlobals()
+      resetInterfaceFontPreviewLoaderForTests()
     }
   })
 })

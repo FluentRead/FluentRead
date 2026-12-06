@@ -13,6 +13,7 @@ import {config, configReady, subscribeConfig} from '@/src/services/config/store'
 import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import {createPdfReaderUrl} from '@/src/features/document-translation/core/public';
 import {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
+import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
 import {observeNativePdfSelectionCard} from './cardVisibility';
 import './selection-page.css';
@@ -27,6 +28,7 @@ export interface NativePdfSelectionPageDependencies {
     ready: Promise<unknown>;
     enabled(sourceUrl?: string): boolean;
     language?(): string | undefined;
+    ensureLanguage?(language?: string): Promise<unknown>;
     openInReader?(sourceUrl?: string): void;
     subscribe?(listener: () => void): () => void;
     claim(token: string): Promise<unknown>;
@@ -138,6 +140,7 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
     enabled: sourceUrl => config.on !== false && config.disableSelectionTranslator !== true && config.selectionTranslatorMode !== 'disabled'
         && (!sourceUrl || !isExtensionDisabledOnSite(sourceUrl, config.disabledExtensionDomains)),
     language: () => config.uiLanguage,
+    ensureLanguage: language => ensureUiLanguageBundle(language),
     openInReader: defaultOpenInReader,
     subscribe: listener => subscribeConfig(listener),
     claim: token => browser.runtime.sendMessage({type: 'claimNativePdfSelection', token}),
@@ -220,10 +223,14 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
         if (openReaderButton && target && openReaderButton.contains(target)) return;
         if (card && cardHost && !cardHost.contains(target)) {event.preventDefault(); event.stopImmediatePropagation();}
     };
+    const ensureCurrentLanguage = async () => {
+        await (dependencies.ensureLanguage ?? ensureUiLanguageBundle)(dependencies.language?.() ?? config.uiLanguage);
+    };
     const loadSelection = async (claimPayload: () => Promise<unknown>, isLiveUpdate: boolean) => {
         const currentLoad = ++loadGeneration;
         try {
             await dependencies.ready;
+            await ensureCurrentLanguage();
             if (disposed || currentLoad !== loadGeneration) return;
             if (!dependencies.enabled()) {showMessage(messageText('nativePdfSelection.disabled')); return;}
             const claimed = await claimPayload();
@@ -304,8 +311,15 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
             return;
         }
         if (!token) {
-            if (localPdf) {showMessage(messageText('nativePdfSelection.localPdfHint'), {showOpenDocumentPage: true}); return;}
-            showMessage(messageText(tooLong ? 'nativePdfSelection.tooLong' : 'nativePdfSelection.expired'));
+            try {
+                await dependencies.ready;
+                await ensureCurrentLanguage();
+                if (disposed) return;
+                if (localPdf) {showMessage(messageText('nativePdfSelection.localPdfHint'), {showOpenDocumentPage: true}); return;}
+                showMessage(messageText(tooLong ? 'nativePdfSelection.tooLong' : 'nativePdfSelection.expired'));
+            } catch {
+                if (!disposed) showMessage(messageText('nativePdfSelection.cannotOpenGeneric'));
+            }
             return;
         }
         await loadSelection(() => dependencies.claim(token), false);

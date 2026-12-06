@@ -15,7 +15,12 @@ import {resolve} from 'node:path';
 import {createExtensionMetadataLocaleFiles} from '../../src/core/i18n/bundles';
 import {createExtensionUiLanguageBundleFiles} from '../i18n/extensionLanguageBundles';
 import {parseStandardZip, readStandardZipEntry, type StandardZipLayout} from '../wasm/compact-extension-zip';
-import {resolveOverrideWllamaWasmPath} from '../wasm/minimal-wasm-manifest';
+import {
+    resolveOverrideOnnxWasmPair,
+    resolveOverrideWllamaWasmPath,
+    type OnnxWasmVariant,
+    type ResolvedOnnxWasmOverridePair,
+} from '../wasm/minimal-wasm-manifest';
 import {prepareStrippedWasmFile} from '../wasm/wasm-section-strip';
 import {dictionaryScriptAssets} from './dictionary-script-build';
 import {hypothesisAssets} from './hypothesis-assets';
@@ -256,6 +261,23 @@ const THIRD_PARTY_NOTICES: readonly [string, string][] = [
     ['ppu-paddle-ocr/LICENSE', 'ppu-paddle-ocr-MIT.txt'],
 ];
 
+/** 解析 wllama.wasm 覆盖路径：仅在显式配置环境变量时启用，绝不自动发现 `.wxt/minimal-wasm/`，默认始终打包原版 `@wllama/wllama`。 */
+export function resolveMinimalWllamaWasmPath(
+    _projectRoot: string,
+    env: NodeJS.ProcessEnv = process.env,
+): string | null {
+    return resolveOverrideWllamaWasmPath(env);
+}
+
+/** 解析 ONNX Runtime `.mjs` + `.wasm` 覆盖对：仅在显式配置环境变量时启用，绝不自动发现 `.wxt/minimal-wasm/`，默认始终打包原版 WebGPU `onnxruntime-web`。 */
+export function resolveMinimalOnnxWasmPair(
+    _projectRoot: string,
+    variant: OnnxWasmVariant,
+    env: NodeJS.ProcessEnv = process.env,
+): ResolvedOnnxWasmOverridePair | null {
+    return resolveOverrideOnnxWasmPair(variant, env);
+}
+
 /** 收集除 ONNX 变体与 Safari 后台页外的全部扩展公共静态资源与第三方许可文件。 */
 export function collectStaticExtensionPublicAssets(projectRoot: string): ExtensionPublicAsset[] {
     const files: ExtensionPublicAsset[] = [
@@ -288,7 +310,7 @@ export function collectStaticExtensionPublicAssets(projectRoot: string): Extensi
         {
             absoluteSrc: prepareStrippedWasmFile(
                 projectRoot,
-                resolveOverrideWllamaWasmPath() ?? resolve(projectRoot, 'node_modules/@wllama/wllama/esm/wasm/wllama.wasm'),
+                resolveMinimalWllamaWasmPath(projectRoot) ?? resolve(projectRoot, 'node_modules/@wllama/wllama/esm/wasm/wllama.wasm'),
                 'wllama.wasm',
             ),
             relativeDest: 'fluent-read-ai/wllama.wasm',

@@ -4,6 +4,7 @@ import {
     createApiKeyRequirementKey,
     getApiKeyRequirementKey,
     getMissingCredentialMessage,
+    isApiKeyRequired,
     parseApiKeyRequirementKey,
 } from '@/src/core/config/validation';
 import {customModelString, services} from '@/src/core/config/catalog';
@@ -114,6 +115,16 @@ describe('翻译服务凭据校验', () => {
             ...dynamicConfig,
             requireApiKey: {[dynamicKey]: false},
         })).toBeNull();
+    });
+
+    it('ChatGPT 套餐使用 OAuth 授权且不受残留 API Key 开关影响', () => {
+        const config = {
+            token: {},
+            requireApiKey: {[createApiKeyRequirementKey(services.chatgptPlan, 'gpt-5')]: true},
+            model: {[services.chatgptPlan]: 'gpt-5'},
+        };
+        expect(isApiKeyRequired(services.chatgptPlan, config)).toBe(false);
+        expect(getMissingCredentialMessage(services.chatgptPlan, config)).toBeNull();
     });
 
     it('覆盖有道的专用凭据', () => {

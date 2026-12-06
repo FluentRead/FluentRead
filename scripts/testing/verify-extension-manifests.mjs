@@ -2,6 +2,7 @@
 
 import {readFile, readdir} from 'node:fs/promises';
 import JSZip from 'jszip';
+import ts from 'typescript';
 import path from 'node:path';
 import process from 'node:process';
 import {isDeepStrictEqual} from 'node:util';
@@ -14,6 +15,16 @@ const PROJECT_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url
 const GOOGLE_DRIVE_DEFAULT_CLIENT_ID = '474699705334-7fua4hnkq1nmfu92cof0kdnmqsk5kth8.apps.googleusercontent.com';
 const GOOGLE_DRIVE_EXTENSION_ID = 'djnlaiohfaaifbibleebjggkghlmcpcj';
 const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const DEDICATED_WORKER_ENTRY_FILES = [
+    'mangaInferenceWorker.js',
+    'localTranslationWorker.js',
+    'localTtsWorker.js',
+    'videoTranscriptionWorker.js',
+    'informationHighlightWorker.js',
+    'readingAnnotationWorker.js',
+    'dictionaryImportWorker.js',
+];
+const WEBEXTENSION_POLYFILL_THROW_MARKER = 'This script should only be loaded in a browser extension.';
 
 function optionValue(args, name, fallback) {
     const index = args.indexOf(name);
@@ -34,6 +45,27 @@ async function readBackgroundBundle(directory, manifest) {
         : manifest.background?.scripts;
     assert(Array.isArray(files) && files.length > 0 && files.every((file) => typeof file === 'string'),
         `无法解析 ${directory} 的后台脚本`);
+    if (manifest.manifest_version === 3 && manifest.background?.type === 'module') {
+        const visited = new Set();
+        const sources = [];
+        const visit = async (relativeFile) => {
+            const normalized = relativeFile.replace(/^\/+/, '');
+            if (visited.has(normalized)) return;
+            visited.add(normalized);
+            const fullPath = path.join(directory, normalized);
+            const code = await readFile(fullPath, 'utf8');
+            sources.push(code);
+            for (const match of code.matchAll(/\b(?:import|export)\s*(?:[^;"']*?\bfrom\s*)?["']([^"']+\.js)["']/gu)) {
+                const target = match[1];
+                const resolved = target.startsWith('/')
+                    ? target.slice(1)
+                    : path.posix.normalize(path.posix.join(path.posix.dirname(normalized), target));
+                await visit(resolved);
+            }
+        };
+        for (const file of files) await visit(file);
+        return sources.join('\n');
+    }
     return (await Promise.all(files.map((file) => readFile(path.join(directory, file), 'utf8')))).join('\n');
 }
 
@@ -154,6 +186,93 @@ export async function verifyChromeArchive(zipBytes, localManifest, localDirector
         ]);
         assert(archiveBytes.equals(localBytes), `Chrome ZIP 的文件内容与本地构建不一致：${name}`);
     }
+}
+
+/** 使用 TypeScript AST 精确检测源码中是否包含真实动态 `import()` 调用表达式（不受正则字面量、模板字符串或注释干扰）。 */
+function hasDynamicImportExpression(source, fileName) {
+    const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    let found = false;
+    const visit = (node) => {
+        if (found) return;
+        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            found = true;
+            return;
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return found;
+}
+
+/** 校验 MV3 Service Worker（`background.js` 及其全部静态 ESM 依赖块）绝不包含运行时动态 `import()`，避免 Chromium 抛出 `import() is disallowed on ServiceWorkerGlobalScope`。 */
+export async function verifyServiceWorkerNoDynamicImport(directory, manifest, label = 'Chrome') {
+    if (manifest.manifest_version !== 3 || typeof manifest.background?.service_worker !== 'string') {
+        return 0;
+    }
+    const visited = new Set();
+    const queue = [[manifest.background.service_worker, [manifest.background.service_worker]]];
+    const violations = [];
+    while (queue.length > 0) {
+        const [relativeFile, chain] = queue.shift();
+        const normalized = relativeFile.replace(/^\/+/, '');
+        if (visited.has(normalized)) continue;
+        visited.add(normalized);
+        let code;
+        try {
+            code = await readFile(path.join(directory, normalized), 'utf8');
+        } catch {
+            violations.push(`${label} Service Worker 缺少依赖模块：${chain.join(' -> ')}`);
+            continue;
+        }
+        if (hasDynamicImportExpression(code, normalized)) {
+            violations.push(`${label} Service Worker 包含禁止的运行时动态 import()（Chromium MV3 必崩）：${chain.join(' -> ')}`);
+        }
+        if (manifest.background?.type === 'module') {
+            for (const match of code.matchAll(/\b(?:import|export)\s*(?:[^;"']*?\bfrom\s*)?["']([^"']+\.js)["']/gu)) {
+                const target = match[1];
+                const resolved = target.startsWith('/')
+                    ? target.slice(1)
+                    : path.posix.normalize(path.posix.join(path.posix.dirname(normalized), target));
+                if (!visited.has(resolved)) queue.push([resolved, [...chain, resolved]]);
+            }
+        }
+    }
+    assert(violations.length === 0, violations.join('\n'));
+    return visited.size;
+}
+
+/** 校验全部 7 个 Dedicated Web Worker 的完整静态 ESM 导入图：零缺失块，且绝不传递引入 webextension-polyfill（否则 MV3 Worker 启动必崩）。 */
+export async function verifyDedicatedWorkersIsolation(directory, label, workerEntries = DEDICATED_WORKER_ENTRY_FILES) {
+    const violations = [];
+    for (const workerFile of workerEntries) {
+        const visited = new Set();
+        const queue = [[workerFile, [workerFile]]];
+        while (queue.length > 0) {
+            const [relativeFile, chain] = queue.shift();
+            const normalized = relativeFile.replace(/^\/+/, '');
+            if (visited.has(normalized)) continue;
+            visited.add(normalized);
+            let code;
+            try {
+                code = await readFile(path.join(directory, normalized), 'utf8');
+            } catch {
+                violations.push(`${label} Worker ${workerFile} 缺少依赖模块：${chain.join(' -> ')}`);
+                continue;
+            }
+            if (code.includes(WEBEXTENSION_POLYFILL_THROW_MARKER)) {
+                violations.push(`${label} Worker ${workerFile} 传递引入了 webextension-polyfill（Dedicated Worker 启动崩溃）：${chain.join(' -> ')}`);
+            }
+            for (const match of code.matchAll(/\b(?:import|export)\s*(?:[^;"']*?\bfrom\s*)?["']([^"']+\.js)["']/gu)) {
+                const target = match[1];
+                const resolved = target.startsWith('/')
+                    ? target.slice(1)
+                    : path.posix.normalize(path.posix.join(path.posix.dirname(normalized), target));
+                if (!visited.has(resolved)) queue.push([resolved, [...chain, resolved]]);
+            }
+        }
+    }
+    assert(violations.length === 0, violations.join('\n'));
+    return workerEntries.length;
 }
 
 export function verifyChromeArchiveNames(outputFiles, version) {
@@ -426,10 +545,13 @@ async function main() {
     assert(!firefoxJavaScript.includes(chromeBuildMarker), 'Firefox 产物混入 Chrome runtime capability 构建标记');
     assert(chromeBackground.includes(chromeBuildMarker), 'Chrome 后台脚本缺少 chrome/MV3 runtime capability 构建标记');
     assert(firefoxBackground.includes(firefoxBuildMarker), 'Firefox 后台脚本缺少 firefox/MV2 runtime capability 构建标记');
-    assert(!chromeBackground.includes('import.meta'), 'Chrome classic MV3 background 不得残留 import.meta 语法');
+    assert(chromeManifest.background?.type === 'module', 'Chrome MV3 background 必须声明为 ESM module 以共享依赖块');
+    await verifyServiceWorkerNoDynamicImport(chromeDir, chromeManifest, 'Chrome');
     assert(!firefoxBackground.includes('import.meta'), 'Firefox classic MV2 background 不得残留 import.meta 语法');
     verifyFrameUiStyles(chromeManifest, chromeFiles, chromeFrameScripts, 'Chrome');
     verifyFrameUiStyles(firefoxManifest, firefoxFiles, firefoxFrameScripts, 'Firefox');
+    await verifyDedicatedWorkersIsolation(chromeDir, 'Chrome');
+    await verifyDedicatedWorkersIsolation(firefoxDir, 'Firefox');
 
     let chromeArchive = null;
     if (requireChromeArchive) {

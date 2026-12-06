@@ -1,11 +1,11 @@
 /**
  * @file src/core/glossary/match.ts
  * 文件职责：在翻译请求的文字、语言及网站范围中解析真正命中的术语，并报告可解释的固定译名冲突。
- * 主要内容：共享可解释的语言和网站范围判定、原词重复判断，使用有界正则缓存、ASCII 快速预筛、词边界、大小写选项与长词优先；单次解析提升上下文与深度冻结词库复用，跳过无效及已占用范围后继续检索，局部同源索引保留库与条目优先级。
+ * 主要内容：共享可解释的语言和网站范围判定、原词重复判断，使用有界正则缓存、Aho-Corasick 多模式单遍自动机、词边界、大小写选项与长词优先；缓存规范化词库与按资格集合编译的多模式自动机（对可变词库核验标量镜像确保原地编辑即时失效），单次扫描同时完成命中、冲突与最长不重叠筛选。
  * 模块边界：属于纯匹配算法，不读取配置、不构建提示词、不进行翻译后的字符串替换；输出实际命中的条目与不重叠范围，供本地预览和请求保护共用。
  */
 import {cleanGlossaryText, normalizeGlossaryDomain, normalizeGlossaryIds, normalizeGlossaryLanguage,
-    normalizeGlossaryLibraries, type GlossaryLibrary} from './model';
+    normalizeGlossaryLibraries, type GlossaryEntry, type GlossaryLibrary} from './model';
 
 export interface GlossaryTerm { source: string; target: string }
 export interface GlossaryConflict {
@@ -46,10 +46,65 @@ interface PreparedSearchText {
     lower?: string;
 }
 
-const COMPILED_PATTERN_CACHE_LIMIT = 2048;
+interface AcOutput {
+    readonly id: number;
+    readonly length: number;
+    readonly firstIsWord: boolean;
+    readonly lastIsWord: boolean;
+}
+
+interface AcNode {
+    readonly next: Map<number, number>;
+    fail: number;
+    link: number;
+    readonly outputs: AcOutput[];
+}
+
+interface AcAutomaton {
+    readonly nodes: readonly AcNode[];
+    readonly rootAscii: Int32Array;
+    readonly rootNonAsciiMask: Uint8Array;
+}
+
+interface CompiledMultiMatcher {
+    readonly sensitiveNodes: AcAutomaton | null;
+    readonly insensitiveNodes: AcAutomaton | null;
+    readonly insensitiveIds: readonly number[];
+    readonly regexFallbackIds: readonly number[];
+    readonly sources: readonly string[];
+    readonly caseSensitives: readonly boolean[];
+}
+
+interface IndexedLibraryEntry {
+    readonly libraryId: string;
+    readonly entry: GlossaryEntry;
+}
+
+interface ScopeCompiledMatcher {
+    readonly entries: readonly IndexedLibraryEntry[];
+    readonly matcher: CompiledMultiMatcher;
+}
+
+interface CachedLibraryState {
+    readonly frozen: boolean;
+    readonly mirror: readonly unknown[];
+    readonly normalized: GlossaryLibrary[];
+    readonly scopeMatchers: Map<string, ScopeCompiledMatcher>;
+}
+
+const COMPILED_PATTERN_CACHE_LIMIT = 512;
+const SCOPE_MATCHER_CACHE_LIMIT = 64;
+const MULTI_MATCHER_THRESHOLD = 8;
 const compiledPatternCache = new Map<string, CompiledTermPattern>();
-const frozenNormalizedLibraries = new WeakMap<readonly GlossaryLibrary[], GlossaryLibrary[]>();
+const cachedLibraryStates = new WeakMap<readonly GlossaryLibrary[], CachedLibraryState>();
+const cachedEntryMatchers = new WeakMap<readonly {source: string; caseSensitive: boolean}[], {
+    readonly sources: readonly string[];
+    readonly caseSensitives: readonly boolean[];
+    readonly matcher: CompiledMultiMatcher;
+}>();
 const CANONICAL_DOMAIN_PATTERN = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
+// ASCII 与 CJK 字符的简单小写折叠与 UTF-16 偏移严格一一对应（排除 ſ/K 折叠由 hasAsciiFoldUnicode 守卫）。
+const SIMPLE_FOLD_SAFE_PATTERN = /^[\x00-\x7f\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+$/u;
 
 function parsePageHost(pageUrl: string | undefined): string | null {
     if (!pageUrl) return null;
@@ -182,7 +237,7 @@ function mayContainTerm(prepared: PreparedSearchText, compiled: CompiledTermPatt
 
 type GlossaryRange = {start: number; end: number};
 
-/** 回调可从已占用范围之后继续，避免一次无效命中消耗后续可用的重叠命中；返回 -1 立即中止扫描。 */
+/** 回调可从已占用范围之后继续，避免一次无效命中消耗后续可用的重叠命中。 */
 function scanGlossaryRanges(
     prepared: PreparedSearchText,
     source: string,
@@ -201,20 +256,215 @@ function scanGlossaryRanges(
         const end = start + match[0].length;
         if ((!firstIsWord || !isWordCharacter(codePointBefore(text, start)))
             && (!lastIsWord || !isWordCharacter(codePointAtIndex(text, end)))) {
-            const nextIndex = accept({start, end});
-            if (nextIndex === -1) return;
-            pattern.lastIndex = nextIndex ?? end;
+            pattern.lastIndex = accept({start, end}) ?? end;
         } else pattern.lastIndex = start + codePointAtIndex(text, start).length;
     }
 }
 
-function hasGlossaryRange(prepared: PreparedSearchText, source: string, caseSensitive: boolean): boolean {
-    let found = false;
-    scanGlossaryRanges(prepared, source, caseSensitive, () => {
-        found = true;
-        return -1;
+function buildAcAutomaton(patterns: readonly {id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean}[]): AcAutomaton {
+    const nodes: AcNode[] = [{next: new Map(), fail: 0, link: 0, outputs: []}];
+    for (const item of patterns) {
+        let state = 0;
+        const {pattern} = item;
+        for (let i = 0; i < pattern.length; i += 1) {
+            const code = pattern.charCodeAt(i);
+            let next = nodes[state]!.next.get(code);
+            if (next === undefined) {
+                next = nodes.length;
+                nodes[state]!.next.set(code, next);
+                nodes.push({next: new Map(), fail: 0, link: 0, outputs: []});
+            }
+            state = next;
+        }
+        nodes[state]!.outputs.push({
+            id: item.id,
+            length: pattern.length,
+            firstIsWord: item.firstIsWord,
+            lastIsWord: item.lastIsWord,
+        });
+    }
+    const queue: number[] = [];
+    const rootAscii = new Int32Array(128);
+    const rootNonAsciiMask = new Uint8Array(64);
+    for (const [code, child] of nodes[0]!.next) {
+        queue.push(child);
+        if (code < 128) rootAscii[code] = child;
+        else rootNonAsciiMask[code & 63] = 1;
+    }
+    for (let head = 0; head < queue.length; head += 1) {
+        const state = queue[head]!;
+        const stateNode = nodes[state]!;
+        for (const [code, child] of stateNode.next) {
+            queue.push(child);
+            let fallback = stateNode.fail;
+            while (fallback !== 0 && !nodes[fallback]!.next.has(code)) fallback = nodes[fallback]!.fail;
+            const failState = nodes[fallback]!.next.get(code) ?? 0;
+            const childNode = nodes[child]!;
+            childNode.fail = failState;
+            childNode.link = nodes[failState]!.outputs.length ? failState : nodes[failState]!.link;
+        }
+    }
+    return {nodes, rootAscii, rootNonAsciiMask};
+}
+
+function compileMultiMatcher(entries: readonly {source: string; caseSensitive: boolean}[]): CompiledMultiMatcher {
+    const sensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean}> = [];
+    const insensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean}> = [];
+    const insensitiveIds: number[] = [];
+    const regexFallbackIds: number[] = [];
+    const sources: string[] = [];
+    const caseSensitives: boolean[] = [];
+
+    for (let id = 0; id < entries.length; id += 1) {
+        const {source, caseSensitive} = entries[id]!;
+        sources.push(source);
+        caseSensitives.push(caseSensitive);
+        if (!source) continue;
+        const firstIsWord = isWordCharacter(codePointAtIndex(source, 0));
+        const lastIsWord = isWordCharacter(codePointBefore(source, source.length));
+        if (caseSensitive) {
+            sensitivePatterns.push({id, pattern: source, firstIsWord, lastIsWord});
+        } else if (SIMPLE_FOLD_SAFE_PATTERN.test(source)) {
+            insensitivePatterns.push({id, pattern: source.toLowerCase(), firstIsWord, lastIsWord});
+            insensitiveIds.push(id);
+        } else {
+            regexFallbackIds.push(id);
+        }
+    }
+    return {
+        sensitiveNodes: sensitivePatterns.length ? buildAcAutomaton(sensitivePatterns) : null,
+        insensitiveNodes: insensitivePatterns.length ? buildAcAutomaton(insensitivePatterns) : null,
+        insensitiveIds,
+        regexFallbackIds,
+        sources,
+        caseSensitives,
+    };
+}
+
+function runAcScan(
+    automaton: AcAutomaton,
+    originalText: string,
+    scanText: string,
+    record: (id: number, start: number, end: number) => void,
+): void {
+    const {nodes, rootAscii, rootNonAsciiMask} = automaton;
+    const rootNext = nodes[0]!.next;
+    let state = 0;
+    const length = scanText.length;
+    for (let i = 0; i < length; i += 1) {
+        const code = scanText.charCodeAt(i);
+        if (state === 0) {
+            if (code < 128) state = rootAscii[code]!;
+            else if (rootNonAsciiMask[code & 63]) state = rootNext.get(code) ?? 0;
+        } else {
+            let next = nodes[state]!.next.get(code);
+            while (next === undefined && state !== 0) {
+                state = nodes[state]!.fail;
+                next = nodes[state]!.next.get(code);
+            }
+            state = next ?? 0;
+        }
+        const node = nodes[state]!;
+        let outState = node.outputs.length ? state : node.link;
+        while (outState !== 0) {
+            const outputs = nodes[outState]!.outputs;
+            for (let k = 0; k < outputs.length; k += 1) {
+                const output = outputs[k]!;
+                const start = i + 1 - output.length;
+                const end = i + 1;
+                if ((!output.firstIsWord || !isWordCharacter(codePointBefore(originalText, start)))
+                    && (!output.lastIsWord || !isWordCharacter(codePointAtIndex(originalText, end)))) {
+                    record(output.id, start, end);
+                }
+            }
+            outState = nodes[outState]!.link;
+        }
+    }
+}
+
+function collectMultiMatches(
+    prepared: PreparedSearchText,
+    matcher: CompiledMultiMatcher,
+): Map<number, number[]> {
+    const hits = new Map<number, number[]>();
+    const record = (id: number, start: number, end: number) => {
+        const list = hits.get(id);
+        if (list) list.push(start, end);
+        else hits.set(id, [start, end]);
+    };
+    if (matcher.sensitiveNodes) {
+        runAcScan(matcher.sensitiveNodes, prepared.text, prepared.text, record);
+    }
+    if (matcher.insensitiveNodes) {
+        prepared.lower ??= prepared.text.toLowerCase();
+        if (!prepared.hasAsciiFoldUnicode && prepared.lower.length === prepared.text.length) {
+            runAcScan(matcher.insensitiveNodes, prepared.text, prepared.lower, record);
+        } else {
+            for (const id of matcher.insensitiveIds) {
+                scanGlossaryRanges(prepared, matcher.sources[id]!, false, range => {
+                    record(id, range.start, range.end);
+                    return range.start + codePointAtIndex(prepared.text, range.start).length;
+                });
+            }
+        }
+    }
+    for (const id of matcher.regexFallbackIds) {
+        scanGlossaryRanges(prepared, matcher.sources[id]!, false, range => {
+            record(id, range.start, range.end);
+            return range.start + codePointAtIndex(prepared.text, range.start).length;
+        });
+    }
+    return hits;
+}
+
+function getCachedEntryMatcher(entries: readonly {source: string; caseSensitive: boolean}[]): CompiledMultiMatcher {
+    const cached = cachedEntryMatchers.get(entries);
+    if (cached && cached.sources.length === entries.length) {
+        let same = true;
+        for (let i = 0; i < entries.length; i += 1) {
+            if (entries[i]!.source !== cached.sources[i] || entries[i]!.caseSensitive !== cached.caseSensitives[i]) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return cached.matcher;
+    }
+    const matcher = compileMultiMatcher(entries);
+    cachedEntryMatchers.set(entries, {
+        sources: matcher.sources,
+        caseSensitives: matcher.caseSensitives,
+        matcher,
     });
-    return found;
+    return matcher;
+}
+
+function selectLongestNonOverlappingMatches<T extends {source: string}>(
+    textLength: number,
+    hits: ReadonlyMap<number, readonly number[]>,
+    orderedIds: readonly number[],
+    getEntry: (id: number) => T,
+): Array<{start: number; end: number; entry: T}> {
+    const used = new Uint8Array(textLength);
+    const matches: {start: number; end: number; entry: T}[] = [];
+    for (const id of orderedIds) {
+        const ranges = hits.get(id)!;
+        const entry = getEntry(id);
+        for (let i = 0; i < ranges.length; i += 2) {
+            const start = ranges[i]!;
+            const end = ranges[i + 1]!;
+            let blocked = false;
+            for (let index = end - 1; index >= start; index -= 1) {
+                if (used[index]) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked) continue;
+            used.fill(1, start, end);
+            matches.push({start, end, entry});
+        }
+    }
+    return matches.length > 1 ? matches.sort((a, b) => a.start - b.start) : matches;
 }
 
 /** 返回原文 UTF-16 范围，大小写匹配不会因 Unicode 小写展开改变偏移。 */
@@ -228,6 +478,13 @@ export function findGlossaryRanges(text: string, source: string, caseSensitive: 
 export function findGlossaryMatches<T extends {source: string; target: string; caseSensitive: boolean}>(text: string, entries: readonly T[]) {
     if (!entries.length) return [];
     const prepared = prepareSearchText(text);
+    if (entries.length >= MULTI_MATCHER_THRESHOLD) {
+        const matcher = getCachedEntryMatcher(entries);
+        const hits = collectMultiMatches(prepared, matcher);
+        if (!hits.size) return [];
+        const matchedIds = [...hits.keys()].sort((a, b) => entries[b]!.source.length - entries[a]!.source.length || a - b);
+        return selectLongestNonOverlappingMatches(text.length, hits, matchedIds, id => entries[id]!);
+    }
     const ordered = entries.length > 1 ? [...entries].sort((a, b) => b.source.length - a.source.length) : entries;
     const used = new Uint8Array(text.length);
     const matches: {start: number; end: number; entry: T}[] = [];
@@ -252,12 +509,82 @@ function isDeeplyFrozenLibraries(libraries: readonly GlossaryLibrary[]): boolean
     );
 }
 
-function getNormalizedLibraries(libraries: readonly GlossaryLibrary[]): GlossaryLibrary[] {
-    const cached = frozenNormalizedLibraries.get(libraries);
-    if (cached) return cached;
+function buildLibraryMirror(libraries: readonly GlossaryLibrary[]): unknown[] {
+    const mirror: unknown[] = [libraries.length];
+    for (let i = 0; i < libraries.length; i += 1) {
+        const lib = libraries[i];
+        const domains = Array.isArray(lib?.domains) ? lib.domains : [];
+        const entries = Array.isArray(lib?.entries) ? lib.entries : [];
+        mirror.push(lib?.id, lib?.enabled, lib?.sourceLanguage, lib?.targetLanguage, domains.length);
+        for (let d = 0; d < domains.length; d += 1) mirror.push(domains[d]);
+        mirror.push(entries.length);
+        for (let e = 0; e < entries.length; e += 1) {
+            const entry = entries[e];
+            mirror.push(entry?.id, entry?.source, entry?.target, entry?.caseSensitive);
+        }
+    }
+    return mirror;
+}
+
+function mirrorMatchesLibraries(mirror: readonly unknown[], libraries: readonly GlossaryLibrary[]): boolean {
+    let cursor = 0;
+    if (mirror[cursor++] !== libraries.length) return false;
+    for (let i = 0; i < libraries.length; i += 1) {
+        const lib = libraries[i];
+        const domains = Array.isArray(lib?.domains) ? lib.domains : [];
+        const entries = Array.isArray(lib?.entries) ? lib.entries : [];
+        if (mirror[cursor++] !== lib?.id || mirror[cursor++] !== lib?.enabled
+            || mirror[cursor++] !== lib?.sourceLanguage || mirror[cursor++] !== lib?.targetLanguage
+            || mirror[cursor++] !== domains.length) return false;
+        for (let d = 0; d < domains.length; d += 1) {
+            if (mirror[cursor++] !== domains[d]) return false;
+        }
+        if (mirror[cursor++] !== entries.length) return false;
+        for (let e = 0; e < entries.length; e += 1) {
+            const entry = entries[e];
+            if (mirror[cursor++] !== entry?.id || mirror[cursor++] !== entry?.source
+                || mirror[cursor++] !== entry?.target || mirror[cursor++] !== entry?.caseSensitive) return false;
+        }
+    }
+    return true;
+}
+
+function getCachedLibraryState(libraries: readonly GlossaryLibrary[]): CachedLibraryState {
+    const cached = cachedLibraryStates.get(libraries);
+    if (cached && (cached.frozen || mirrorMatchesLibraries(cached.mirror, libraries))) {
+        return cached;
+    }
     const normalized = normalizeGlossaryLibraries(libraries);
-    if (isDeeplyFrozenLibraries(libraries)) frozenNormalizedLibraries.set(libraries, normalized);
-    return normalized;
+    const frozen = isDeeplyFrozenLibraries(libraries);
+    const mirror = frozen ? [] : buildLibraryMirror(libraries);
+    const state: CachedLibraryState = {frozen, mirror, normalized, scopeMatchers: new Map()};
+    cachedLibraryStates.set(libraries, state);
+    return state;
+}
+
+function getScopeMatcher(
+    state: CachedLibraryState,
+    eligibleLibraries: readonly GlossaryLibrary[],
+    scopeKey: string,
+): ScopeCompiledMatcher {
+    let compiled = state.scopeMatchers.get(scopeKey);
+    if (!compiled) {
+        const entries: IndexedLibraryEntry[] = [];
+        for (const library of eligibleLibraries) {
+            for (const entry of library.entries) {
+                entries.push({libraryId: library.id, entry});
+            }
+        }
+        compiled = {
+            entries,
+            matcher: compileMultiMatcher(entries.map(item => item.entry)),
+        };
+        if (state.scopeMatchers.size >= SCOPE_MATCHER_CACHE_LIMIT) {
+            state.scopeMatchers.delete(state.scopeMatchers.keys().next().value!);
+        }
+        state.scopeMatchers.set(scopeKey, compiled);
+    }
+    return compiled;
 }
 
 export function resolveGlossaryEntries(libraries: readonly GlossaryLibrary[], context: GlossaryContext): {
@@ -267,37 +594,93 @@ export function resolveGlossaryEntries(libraries: readonly GlossaryLibrary[], co
     const preparedTexts = (Array.isArray(context.text) ? context.text : [context.text])
         .map(text => prepareSearchText(typeof text === 'string' ? text.normalize('NFC') : ''));
     const scope = prepareScopeContext(context);
-    const chosen: {term: GlossaryTerm; caseSensitive: boolean}[] = [];
-    // 输入已由领域边界清洗；仅在本次请求内索引，不缓存用户可变词库。
+    const libraryState = getCachedLibraryState(libraries);
+    const eligibleLibraries: GlossaryLibrary[] = [];
+    const eligibleIndices: number[] = [];
+    for (let i = 0; i < libraryState.normalized.length; i += 1) {
+        const library = libraryState.normalized[i]!;
+        if (getScopeReasonPrepared(library, scope) === 'eligible') {
+            eligibleLibraries.push(library);
+            eligibleIndices.push(i);
+        }
+    }
+    if (!eligibleLibraries.length) return {terms: [], conflicts: []};
+
+    const scopeKey = eligibleIndices.join(',');
+    const scopeMatcher = getScopeMatcher(libraryState, eligibleLibraries, scopeKey);
+    const perTextHits = preparedTexts.map(prepared => collectMultiMatches(prepared, scopeMatcher.matcher));
+
+    const matchedIdsSet = new Set<number>();
+    for (const hits of perTextHits) {
+        for (const id of hits.keys()) matchedIdsSet.add(id);
+    }
+    if (!matchedIdsSet.size) return {terms: [], conflicts: []};
+
+    const matchedIds = [...matchedIdsSet].sort((a, b) => a - b);
+    const chosen: Array<{id: number; term: GlossaryTerm; caseSensitive: boolean}> = [];
     const exactSources = new Map<string, number>();
     const foldedSources = new Map<string, number>();
     const insensitiveSources = new Map<string, number>();
     const conflicts: GlossaryConflict[] = [];
-    for (const library of getNormalizedLibraries(libraries)) {
-        if (getScopeReasonPrepared(library, scope) !== 'eligible') continue;
-        for (const entry of library.entries) {
-            if (!preparedTexts.some((prepared) => hasGlossaryRange(prepared, entry.source, entry.caseSensitive))) continue;
-            const term = {source: entry.source, target: entry.target};
-            const folded = entry.source.toLowerCase();
-            const previousIndex = entry.caseSensitive
-                ? exactSources.get(entry.source) ?? insensitiveSources.get(folded)
-                : foldedSources.get(folded);
-            const previous = previousIndex === undefined ? undefined : chosen[previousIndex];
-            if (previous) {
-                if (previous.term.target !== term.target) conflicts.push({source: entry.source,
-                    keptTarget: previous.term.target || previous.term.source, ignoredTarget: term.target || term.source, libraryId: library.id, entryId: entry.id});
-            } else {
-                const index = chosen.length;
-                chosen.push({term, caseSensitive: entry.caseSensitive});
-                exactSources.set(entry.source, index);
-                if (!foldedSources.has(folded)) foldedSources.set(folded, index);
-                if (!entry.caseSensitive) insensitiveSources.set(folded, index);
+
+    for (const id of matchedIds) {
+        const {libraryId, entry} = scopeMatcher.entries[id]!;
+        const term = {source: entry.source, target: entry.target};
+        const folded = entry.source.toLowerCase();
+        const previousIndex = entry.caseSensitive
+            ? exactSources.get(entry.source) ?? insensitiveSources.get(folded)
+            : foldedSources.get(folded);
+        const previous = previousIndex === undefined ? undefined : chosen[previousIndex];
+        if (previous) {
+            if (previous.term.target !== term.target) {
+                conflicts.push({
+                    source: entry.source,
+                    keptTarget: previous.term.target || previous.term.source,
+                    ignoredTarget: term.target || term.source,
+                    libraryId,
+                    entryId: entry.id,
+                });
             }
+        } else {
+            const index = chosen.length;
+            chosen.push({id, term, caseSensitive: entry.caseSensitive});
+            exactSources.set(entry.source, index);
+            if (!foldedSources.has(folded)) foldedSources.set(folded, index);
+            if (!entry.caseSensitive) insensitiveSources.set(folded, index);
         }
     }
-    const candidates = chosen.map(item => ({...item.term, caseSensitive: item.caseSensitive}));
-    const used = new Set(preparedTexts.flatMap(prepared => findGlossaryMatches(prepared.text, candidates).map(match => match.entry)));
-    return {terms: candidates.filter(term => used.has(term)).sort((a, b) => b.source.length - a.source.length), conflicts};
+
+    const candidatesById = new Map<number, {source: string; target: string; caseSensitive: boolean}>();
+    const candidates: Array<{source: string; target: string; caseSensitive: boolean}> = [];
+    for (const item of chosen) {
+        const candidate = {...item.term, caseSensitive: item.caseSensitive};
+        candidatesById.set(item.id, candidate);
+        candidates.push(candidate);
+    }
+
+    const usedCandidates = new Set<{source: string; target: string; caseSensitive: boolean}>();
+    for (let t = 0; t < preparedTexts.length; t += 1) {
+        const hits = perTextHits[t]!;
+        if (!hits.size) continue;
+        const survivingIds: number[] = [];
+        for (const item of chosen) {
+            if (hits.has(item.id)) survivingIds.push(item.id);
+        }
+        if (!survivingIds.length) continue;
+        survivingIds.sort((a, b) => candidatesById.get(b)!.source.length - candidatesById.get(a)!.source.length || a - b);
+        const selected = selectLongestNonOverlappingMatches(
+            preparedTexts[t]!.text.length,
+            hits,
+            survivingIds,
+            id => candidatesById.get(id)!,
+        );
+        for (const match of selected) usedCandidates.add(match.entry);
+    }
+
+    return {
+        terms: candidates.filter(term => usedCandidates.has(term)).sort((a, b) => b.source.length - a.source.length),
+        conflicts,
+    };
 }
 
 export function resolveGlossary(libraries: readonly GlossaryLibrary[], context: GlossaryContext): {

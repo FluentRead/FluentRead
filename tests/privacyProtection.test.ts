@@ -323,4 +323,31 @@ describe('privacy activity masking and snapshot aggregation', () => {
     expect(normalizedEmptyLast.stats.lastOccurredAt).toBe(1234);
     expect(normalizePrivacyActivitySnapshot({stats: {}, records: []}).stats.lastOccurredAt).toBeNull();
   });
+
+  it('reuses compiled custom-term automata for frozen and unchanged mutable lists while invalidating on mutation', () => {
+    const frozenTerms = Object.freeze(['ProjectOrion', 'ProjectVega']);
+    const d1 = createPrivacyDetector(policy, frozenTerms);
+    const d2 = createPrivacyDetector(policy, frozenTerms);
+    expect(d1('Deploy ProjectOrion')).toHaveLength(1);
+    expect(d2('Deploy ProjectVega')).toHaveLength(1);
+
+    const mutableTerms = ['AlphaSecret', 'BetaSecret'];
+    const m1 = createPrivacyDetector(policy, mutableTerms);
+    const m2 = createPrivacyDetector(policy, mutableTerms);
+    expect(m1('Send AlphaSecret')).toHaveLength(1);
+    expect(m2('Send BetaSecret')).toHaveLength(1);
+
+    mutableTerms[1] = 'GammaSecret';
+    const m3 = createPrivacyDetector(policy, mutableTerms);
+    expect(m3('Send BetaSecret')).toHaveLength(0);
+    expect(m3('Send GammaSecret')).toHaveLength(1);
+
+    mutableTerms.push('DeltaSecret');
+    const m4 = createPrivacyDetector(policy, mutableTerms);
+    expect(m4('Send DeltaSecret')).toHaveLength(1);
+
+    const blankOnly = createPrivacyDetector(policy, ['   ']);
+    expect(blankOnly('Ordinary prose')).toEqual([]);
+    expect(blankOnly('Paragraph 1 : ordinary prose without secrets.')).toEqual([]);
+  });
 });

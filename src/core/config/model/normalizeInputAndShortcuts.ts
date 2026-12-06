@@ -12,7 +12,7 @@ import {
     normalizeCustomAreaTranslationHotkey,
     resolveAreaTranslationHotkey,
 } from '../areaTranslation';
-import {options} from '../catalog/options';
+import {hoverKeyOptions} from '../catalog/options';
 import {defaultOption} from '../catalog/prompts';
 import {servicesType} from '../catalog/serviceTypes';
 import {normalizeClickSelectionHotkey} from '../clickSelection';
@@ -101,7 +101,7 @@ function normalizeInputBoxAndFloatingBall(normalized: Config, source: Partial<Co
         normalized.compositeTranslationProviders,
     );
 
-    const enabledHoverChoices = options.keys
+    const enabledHoverChoices = hoverKeyOptions
         .filter(item => !('disabled' in item && item.disabled) && item.value !== 'none')
         .map(item => item.value);
     normalized.hoverShortcutBeforeDisable = enabledHoverChoices.includes(normalized.hotkey)

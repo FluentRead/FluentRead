@@ -404,7 +404,7 @@ describe('圈选翻译按需挂载生命周期', () => {
         const {startAreaTranslationFromContextMenu} = await import('@/src/features/area-translation/content/contextMenuBridge');
         runtime.mountAreaTranslator({} as never);
         const first = startAreaTranslationFromContextMenu(), second = startAreaTranslationFromContextMenu();
-        expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         pending.resolve(mountedUi);
         await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
         expect(beginSelection).toHaveBeenCalledTimes(2);
@@ -509,6 +509,7 @@ describe('圈选翻译按需挂载生命周期', () => {
 
         runtime.mountAreaTranslator({} as never);
         const activation = startAreaTranslationFromContextMenu();
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         runtime.unmountAreaTranslator();
         pending.resolve(staleUi);
         await expect(activation).resolves.toBe(false);
@@ -530,6 +531,7 @@ describe('圈选翻译按需挂载生命周期', () => {
 
         runtime.mountAreaTranslator({} as never);
         const activation = startAreaTranslationFromContextMenu();
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         mocks.config.selectionAreaEnabled = false;
         pending.resolve(mountedUi);
 
@@ -549,6 +551,23 @@ describe('圈选翻译按需挂载生命周期', () => {
         await expect(startAreaTranslationFromContextMenu()).resolves.toBe(false);
         expect(mountedUi.remove).toHaveBeenCalledOnce();
         runtime.unmountAreaTranslator();
+    });
+
+    it('油猴构建跳过动态导入，且导入途中卸载不创建迟到覆盖层', async () => {
+        const runtime = await import('@/src/features/area-translation/public');
+        const {startAreaTranslationFromContextMenu} = await import('@/src/features/area-translation/content/contextMenuBridge');
+        vi.stubEnv('BROWSER', 'userscript');
+        runtime.mountAreaTranslator({} as never);
+        await expect(startAreaTranslationFromContextMenu()).resolves.toBe(false);
+        expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+        runtime.unmountAreaTranslator();
+        vi.unstubAllEnvs();
+
+        runtime.mountAreaTranslator({} as never);
+        const pending = startAreaTranslationFromContextMenu();
+        runtime.unmountAreaTranslator();
+        await expect(pending).resolves.toBe(false);
+        expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
     });
 });
 

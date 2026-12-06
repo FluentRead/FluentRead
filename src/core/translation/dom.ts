@@ -2,7 +2,7 @@
  * @file src/core/translation/dom.ts
  *
  * 文件职责：封装翻译候选发现使用的 composed tree 遍历与不可覆盖安全守卫，识别扩展 DOM、其他翻译器已接管的段落、脚本、表单、图标字体、代码、话题标签及禁止翻译区域；仅为对象身份登记的 man 手册 PRE 放开正文遍历。
- * 主要内容：支持由规则显式覆盖元素自身的禁译标记，并保留其他硬守卫；提供抗表单命名属性遮蔽的标签读取、Shadow DOM 父级与祖先遍历、硬裁剪标签、按钮型 input 的可译标签属性判定、受保护文本元素（含 time 与 timer）、text/plain 顶层 pre、独立 tooltip 边界、隐藏/可编辑/no-translate 判断，并限制祖先深度以避免异常页面结构拖垮扫描；语言预检可单独读取行内 code 上下文，仍遵守其他保护及代码块祖先边界，默认翻译槽继续排除代码。 可核对的公开符号包括 maxComposedAncestorDepth、getComposedParent、isDocumentSurface、isExtensionElementSelf、getTranslatableControlValueAttribute、isHardPruneTag、isProtectedTextElement、isPlainTextDocumentPre、hasNoTranslateMarker、isDocumentSurfaceNoTranslateShell、isTopLevelApplicationShell。
+ * 主要内容：支持由规则显式覆盖元素自身的禁译标记，并保留其他硬守卫；提供抗表单命名属性遮蔽的标签读取、Shadow DOM 父级与祖先遍历、仅限同步只读批次的样式与边界缓存、硬裁剪标签、按钮型 input 的可译标签属性判定、受保护文本元素（含 time 与 timer）、text/plain 顶层 pre、独立 tooltip 边界、隐藏/可编辑/no-translate 判断，并限制祖先深度以避免异常页面结构拖垮扫描；语言预检可单独读取行内 code 上下文，仍遵守其他保护及代码块祖先边界，默认翻译槽继续排除代码。 可核对的公开符号包括 maxComposedAncestorDepth、getComposedParent、isDocumentSurface、isExtensionElementSelf、getTranslatableControlValueAttribute、isHardPruneTag、isProtectedTextElement、isPlainTextDocumentPre、hasNoTranslateMarker、isDocumentSurfaceNoTranslateShell、isTopLevelApplicationShell、createSynchronousDomReadCache、withSynchronousDomReadCache、getCachedComputedStyle。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 import {isPreparedManpagePre} from './manpage';
@@ -21,18 +21,86 @@ export function getElementTagName(element: Element): string {
     return '';
 }
 
-const extensionSelector = [
-    '#fluent-read-floating-ball-container',
-    '#fluent-read-selection-translator-container',
-    '#fluent-read-translation-status-container',
-    '[data-fluent-read-ui]',
-    '.fluent-read-video-ui',
-    '.fluent-read-loading',
-    '.fluent-read-retry-wrapper',
-    '.fluent-read-bilingual-content',
-    '[data-fr-translation-segment="true"]',
-    '[data-fr-translation-owned="true"]',
-].join(',');
+/** 仅在无 DOM 写入的同步只读阶段内复用元素计算样式、展示判定与局部边界结果，不得跨让出或写入保留。 */
+export interface SynchronousDomReadCache {
+    styles: WeakMap<Element, CSSStyleDeclaration | null>;
+    presentations: WeakMap<Element, 'hidden' | 'icon-font' | null>;
+    foreignBoundaries: WeakMap<Element, boolean>;
+    documentHasForeignWrappers: WeakMap<Document, boolean>;
+    blockBoundaries: WeakMap<Element, boolean>;
+    controlOwners: WeakMap<Element, Element | null>;
+    nestedControls: WeakMap<Element, boolean>;
+    structuralContainers: WeakMap<Element, boolean>;
+    sidebarStructuralContainers: WeakMap<Element, boolean>;
+    allScopeKinds: WeakMap<Element, 'content' | 'control'>;
+}
+
+let activeDomReadCache: SynchronousDomReadCache | null = null;
+
+export function createSynchronousDomReadCache(): SynchronousDomReadCache {
+    return {
+        styles: new WeakMap(),
+        presentations: new WeakMap(),
+        foreignBoundaries: new WeakMap(),
+        documentHasForeignWrappers: new WeakMap(),
+        blockBoundaries: new WeakMap(),
+        controlOwners: new WeakMap(),
+        nestedControls: new WeakMap(),
+        structuralContainers: new WeakMap(),
+        sidebarStructuralContainers: new WeakMap(),
+        allScopeKinds: new WeakMap(),
+    };
+}
+
+export function getActiveDomReadCache(): SynchronousDomReadCache | null {
+    return activeDomReadCache;
+}
+
+export function setActiveDomReadCache(cache: SynchronousDomReadCache | null): void {
+    activeDomReadCache = cache;
+}
+
+export function withSynchronousDomReadCache<T>(
+    cache: SynchronousDomReadCache,
+    callback: () => T,
+): T {
+    const previous = activeDomReadCache;
+    activeDomReadCache = cache;
+    try {
+        return callback();
+    } finally {
+        activeDomReadCache = previous;
+    }
+}
+
+/** 在活动同步只读批次内复用单次 getComputedStyle 结果；批次外实时读取。 */
+export function getCachedComputedStyle(element: Element): CSSStyleDeclaration | null {
+    const cache = activeDomReadCache;
+    if (cache) {
+        const cached = cache.styles.get(element);
+        if (cached !== undefined) return cached;
+    }
+    let style: CSSStyleDeclaration | null = null;
+    try {
+        style = element.ownerDocument?.defaultView?.getComputedStyle(element) ?? null;
+    } catch {
+        style = null;
+    }
+    cache?.styles.set(element, style);
+    return style;
+}
+
+const extensionIds = new Set([
+    'fluent-read-floating-ball-container',
+    'fluent-read-selection-translator-container',
+    'fluent-read-translation-status-container',
+]);
+const extensionClasses = [
+    'fluent-read-video-ui',
+    'fluent-read-loading',
+    'fluent-read-retry-wrapper',
+    'fluent-read-bilingual-content',
+] as const;
 
 const foreignTranslationWrapperClass = 'immersive-translate-target-wrapper';
 // 只缓存选择器能力，不缓存 DOM 结论；旧 WebView 每个文档最多触发一次语法异常。
@@ -75,32 +143,65 @@ export function isDocumentSurface(element: Element): boolean {
 }
 
 export function isExtensionElementSelf(element: Element): boolean {
-    return element.matches(extensionSelector);
+    const id = element.getAttribute('id');
+    if (id && extensionIds.has(id)) return true;
+    if (element.hasAttribute('data-fluent-read-ui') ||
+        element.getAttribute('data-fr-translation-segment') === 'true' ||
+        element.getAttribute('data-fr-translation-owned') === 'true') return true;
+    const classList = element.classList;
+    if (classList.length === 0) return false;
+    for (const className of extensionClasses) {
+        if (classList.contains(className)) return true;
+    }
+    return false;
 }
 
 /**
  * 外部译文可能插在原文的直属 font wrapper 中。该父节点才是已被接管的
  * 最小原文单元，不能沿 querySelector 把整篇文章或整个页面都视为已翻译。
  * 不把它标为 FluentRead owned：只停止本插件在这里写入，清理时绝不删除对方 DOM。
- * 原生 :has(> ...) 只匹配直属子节点；不能用 querySelector(':scope > ...') 或文档级
- * class 集合替代：大型 diff 页面上前者仍会搜索子树，后者会因无关 DOM 写入失效。
- * 旧 WebView 回退实时 class 集合再核对直属父级；Shadow DOM 和离线树同样实时生效。
+ * 原生 :has(> ...) 只匹配直属子节点；无元素子节点直接返回 false，同步只读批次内先检查
+ * 文档级是否存在外部译文包装以避免全页 :has() 风暴；旧 WebView 回退实时 class 集合再核对直属父级。
  */
 export function isForeignTranslationBoundary(element: Element): boolean {
     if (element.classList.contains(foreignTranslationWrapperClass)) return true;
-    if (isDocumentSurface(element)) return false;
+    if (isDocumentSurface(element) || !element.firstElementChild) return false;
+    const cache = activeDomReadCache;
+    if (cache) {
+        const cached = cache.foreignBoundaries.get(element);
+        if (cached !== undefined) return cached;
+        const ownerDocument = element.ownerDocument;
+        if (element.isConnected && element.getRootNode() === ownerDocument) {
+            let hasWrappers = cache.documentHasForeignWrappers.get(ownerDocument);
+            if (hasWrappers === undefined) {
+                hasWrappers = ownerDocument.getElementsByClassName(foreignTranslationWrapperClass).length > 0;
+                cache.documentHasForeignWrappers.set(ownerDocument, hasWrappers);
+            }
+            if (!hasWrappers) {
+                cache.foreignBoundaries.set(element, false);
+                return false;
+            }
+        }
+    }
+    let result = false;
     if (directChildHasSupport.get(element.ownerDocument) !== false) {
         try {
-            return element.matches(`:has(> .${foreignTranslationWrapperClass})`);
+            result = element.matches(`:has(> .${foreignTranslationWrapperClass})`);
+            cache?.foreignBoundaries.set(element, result);
+            return result;
         } catch {
             directChildHasSupport.set(element.ownerDocument, false);
         }
     }
     const wrappers = element.getElementsByClassName(foreignTranslationWrapperClass);
     for (let index = 0; index < wrappers.length; index += 1) {
-        if (wrappers[index]!.parentElement === element) return true;
+        if (wrappers[index]!.parentElement === element) {
+            result = true;
+            break;
+        }
     }
-    return false;
+    cache?.foreignBoundaries.set(element, result);
+    return result;
 }
 
 const valueControlInputTypes = new Set(['button', 'reset', 'submit']);
@@ -213,39 +314,46 @@ function isIconFontFamily(fontFamily: string): boolean {
     return lastCheckedIsIconFont;
 }
 
-/** 同一次样式读取同时识别不可见节点和以连字作为字形索引的图标，避免候选热路径重复查询样式。 */
-function getPresentationProtection(element: Element): 'hidden' | 'icon-font' | undefined {
+function computePresentationProtection(element: Element): 'hidden' | 'icon-font' | undefined {
     const htmlElement = element as HTMLElement;
     if (htmlElement.hidden || htmlElement.inert || element.hasAttribute('inert')) return 'hidden';
     if (element.getAttribute('aria-hidden') === 'true') return 'hidden';
     if (element.classList.contains('sr-only') || element.classList.contains('visually-hidden')) return 'hidden';
 
-    try {
-        const style = element.ownerDocument?.defaultView?.getComputedStyle(element);
-        if (!style) return undefined;
-        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return 'hidden';
-        // 无障碍辅助文本常没有固定类名，而是绝对定位到 1px 裁剪盒。单独的 overflow
-        // 或 clip 不能代表隐藏（正文卡片也会截断）；只识别同时满足全部条件的辅助盒。
-        if ((style.position === 'absolute' || style.position === 'fixed') &&
-            (style.overflow === 'hidden' || style.overflow === 'clip' ||
-                (style.overflowX === 'hidden' && style.overflowY === 'hidden'))) {
-            const clip = style.clip?.replace(/[\s,]+/gu, ' ').trim();
-            const collapsedRect = /^rect\((0(?:px)?|1px) \1 \1 \1\)$/u.test(clip ?? '');
-            // width/height 是解析后的几何值，读取会强制布局。先排除没有辅助文本裁剪的
-            // 普通 absolute/fixed 容器，避免每次收集来源槽都重排整张大型页面。
-            if ((collapsedRect || style.clipPath?.replace(/\s+/gu, '') === 'inset(50%)') &&
-                /^(?:0(?:\.\d+)?|1(?:\.0+)?)px$/u.test(style.width) &&
-                /^(?:0(?:\.\d+)?|1(?:\.0+)?)px$/u.test(style.height)) return 'hidden';
-        }
-        // 只检查首选字体；正文把图标字体列为 fallback 时仍需翻译。字体家族而非文本内容
-        // 决定 settings 等词是字形索引，不能按单词或宽泛的 class 名裁剪正文。
-        if (isIconFontFamily(style.fontFamily || '')) {
-            return 'icon-font';
-        }
-        return undefined;
-    } catch {
-        return undefined;
+    const style = getCachedComputedStyle(element);
+    if (!style) return undefined;
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return 'hidden';
+    // 无障碍辅助文本常没有固定类名，而是绝对定位到 1px 裁剪盒。单独的 overflow
+    // 或 clip 不能代表隐藏（正文卡片也会截断）；只识别同时满足全部条件的辅助盒。
+    if ((style.position === 'absolute' || style.position === 'fixed') &&
+        (style.overflow === 'hidden' || style.overflow === 'clip' ||
+            (style.overflowX === 'hidden' && style.overflowY === 'hidden'))) {
+        const clip = style.clip?.replace(/[\s,]+/gu, ' ').trim();
+        const collapsedRect = /^rect\((0(?:px)?|1px) \1 \1 \1\)$/u.test(clip ?? '');
+        // width/height 是解析后的几何值，读取会强制布局。先排除没有辅助文本裁剪的
+        // 普通 absolute/fixed 容器，避免每次收集来源槽都重排整张大型页面。
+        if ((collapsedRect || style.clipPath?.replace(/\s+/gu, '') === 'inset(50%)') &&
+            /^(?:0(?:\.\d+)?|1(?:\.0+)?)px$/u.test(style.width) &&
+            /^(?:0(?:\.\d+)?|1(?:\.0+)?)px$/u.test(style.height)) return 'hidden';
     }
+    // 只检查首选字体；正文把图标字体列为 fallback 时仍需翻译。字体家族而非文本内容
+    // 决定 settings 等词是字形索引，不能按单词或宽泛的 class 名裁剪正文。
+    if (isIconFontFamily(style.fontFamily || '')) {
+        return 'icon-font';
+    }
+    return undefined;
+}
+
+/** 同一次样式读取同时识别不可见节点和以连字作为字形索引的图标，避免候选热路径重复查询样式。 */
+function getPresentationProtection(element: Element): 'hidden' | 'icon-font' | undefined {
+    const cache = activeDomReadCache;
+    if (cache) {
+        const cached = cache.presentations.get(element);
+        if (cached !== undefined) return cached ?? undefined;
+    }
+    const result = computePresentationProtection(element);
+    cache?.presentations.set(element, result ?? null);
+    return result;
 }
 
 /** 图标连字属于宿主展示结构；译文骨架不能在丢失字体样式后将其当作普通文字显示。 */

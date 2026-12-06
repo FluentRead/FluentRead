@@ -6,13 +6,45 @@
  */
 import {createPrivacySession} from '@/src/core/privacy/session';
 import type {PrivacyActivityAction, PrivacyActivityInput} from '@/src/core/privacy/activity';
-import {normalizePrivacyPolicy, PrivacyProtectionError} from '@/src/core/privacy/policy';
+import {normalizePrivacyPolicy, PrivacyProtectionError, type PrivacyProtectionPolicy} from '@/src/core/privacy/policy';
 import {isSensitiveConfigKey} from '@/src/core/config/sensitiveKeys';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {attachTranslationProviderConfig, getTranslationGlossarySourceSlots, getTranslationImageInput, isPrivacyImageInputAllowed} from './requestSnapshot';
 import type {TranslationProviderConfigSnapshot, TranslationRequestMessage} from './types';
 
 export type PrivacyActivityObserver = (event: PrivacyActivityInput) => void;
+
+const normalizedPolicyCache = new WeakMap<PrivacyProtectionPolicy, PrivacyProtectionPolicy>();
+const cleanFrozenTemplatesCache = new WeakMap<TranslationProviderConfigSnapshot, Map<string, {
+    readonly system_role: Readonly<Record<string, string>>;
+    readonly user_role: Readonly<Record<string, string>>;
+    readonly customBody: Readonly<Record<string, string>>;
+}>>();
+
+function isDeeplyFrozenPolicy(policy: PrivacyProtectionPolicy): boolean {
+    return Object.isFrozen(policy)
+        && Array.isArray(policy.categories)
+        && Object.isFrozen(policy.categories);
+}
+
+function getNormalizedPolicy(policy: PrivacyProtectionPolicy): PrivacyProtectionPolicy {
+    if (!isDeeplyFrozenPolicy(policy)) return normalizePrivacyPolicy(policy);
+    let normalized = normalizedPolicyCache.get(policy);
+    if (!normalized) {
+        normalized = normalizePrivacyPolicy(policy);
+        normalizedPolicyCache.set(policy, normalized);
+    }
+    return normalized;
+}
+
+function isFrozenTemplateConfig(current: TranslationProviderConfigSnapshot): boolean {
+    return Object.isFrozen(current)
+        && Boolean(current.privacyProtection && isDeeplyFrozenPolicy(current.privacyProtection))
+        && Object.isFrozen(current.privacyProtectionSecretTerms)
+        && Object.isFrozen(current.system_role)
+        && Object.isFrozen(current.user_role)
+        && Object.isFrozen(current.customBody);
+}
 
 function emitSafely(observer: PrivacyActivityObserver | undefined, event: PrivacyActivityInput): void {
     if (!observer) return;
@@ -34,7 +66,8 @@ export function preparePrivacyRequest<T extends TranslationRequestMessage>(
         emitSafely(onActivity, {action: 'image-blocked', serviceId: service, hitCount: 1});
         throw new PrivacyProtectionError('PRIVACY_IMAGE_BLOCKED');
     }
-    const session = createPrivacySession(normalizePrivacyPolicy(current.privacyProtection), current.privacyProtectionSecretTerms);
+    const policy = getNormalizedPolicy(current.privacyProtection);
+    const session = createPrivacySession(policy, current.privacyProtectionSecretTerms);
     let reported = false;
     function reportSession(action: PrivacyActivityAction): void {
         if (reported) return;
@@ -65,22 +98,41 @@ export function preparePrivacyRequest<T extends TranslationRequestMessage>(
             if (typeof value === 'string') (sanitized as unknown as Record<string, unknown>)[key] = session.mask(value).text;
         }
         // 只处理实际服务的模板。其他服务的私密提示词既不需要扫描，也不能触发本次阻止模式。
-        const maskMap = (mapping: Record<string, string>, transform = (value: string) => session.mask(value).text) =>
-            Object.freeze({[service]: mapping[service] ? transform(mapping[service]) : ''});
-        const maskBody = (value: string) => {
-            let body: unknown;
-            try {body = JSON.parse(value);} catch {return session.mask(value).text;}
-            // JSON 转义必须先解码；对有明确秘密语义的键保护完整值，包括空格与引号。
-            return JSON.stringify(body, (key, field) => {
-                const secret = current.privacyProtection!.categories.includes('secret')
-                    && (isSensitiveConfigKey(key) || /^(?:otp|验证码|密码|密钥)$/u.test(key));
-                return typeof field === 'string' || secret && typeof field === 'number'
-                    ? session.mask(String(field), secret ? 'secret' : undefined).text : field;
-            });
-        };
+        const canReuseCleanTemplates = isFrozenTemplateConfig(current);
+        let templateMaps = canReuseCleanTemplates ? cleanFrozenTemplatesCache.get(current)?.get(service) : undefined;
+        if (!templateMaps) {
+            const hitsBeforeTemplates = session.summary.hitCount;
+            const maskMap = (mapping: Record<string, string>, transform = (value: string) => session.mask(value).text) =>
+                Object.freeze({[service]: mapping[service] ? transform(mapping[service]) : ''});
+            const maskBody = (value: string) => {
+                let body: unknown;
+                try {body = JSON.parse(value);} catch {return session.mask(value).text;}
+                // JSON 转义必须先解码；对有明确秘密语义的键保护完整值，包括空格与引号。
+                return JSON.stringify(body, (key, field) => {
+                    const secret = policy.categories.includes('secret')
+                        && (isSensitiveConfigKey(key) || /^(?:otp|验证码|密码|密钥)$/u.test(key));
+                    return typeof field === 'string' || secret && typeof field === 'number'
+                        ? session.mask(String(field), secret ? 'secret' : undefined).text : field;
+                });
+            };
+            templateMaps = {
+                system_role: maskMap(current.system_role),
+                user_role: maskMap(current.user_role),
+                customBody: maskMap(current.customBody, maskBody),
+            };
+            // 仅当冻结配置的模板零命中时复用已净化映射，含敏感词的模板仍逐请求独立生成随机占位符。
+            if (canReuseCleanTemplates && session.summary.hitCount === hitsBeforeTemplates) {
+                let byService = cleanFrozenTemplatesCache.get(current);
+                if (!byService) {
+                    byService = new Map();
+                    cleanFrozenTemplatesCache.set(current, byService);
+                }
+                byService.set(service, templateMaps);
+            }
+        }
         const config = Object.freeze({...current,
-            system_role: maskMap(current.system_role), user_role: maskMap(current.user_role),
-            customBody: maskMap(current.customBody, maskBody),
+            system_role: templateMaps.system_role, user_role: templateMaps.user_role,
+            customBody: templateMaps.customBody,
             privacyProtectionSecretTerms: Object.freeze([]),
             glossaryProtectedTokens: Object.freeze([...(current.glossaryProtectedTokens ?? []), ...session.tokens]),
         });

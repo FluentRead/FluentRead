@@ -8,7 +8,6 @@
  * 斜向背景：独立窄横排框中的不透明背景经原图四边确认方向后沿斜边修补，整图共享独立工作预算。
  * 近纯色 JPEG 重建：常规精确纯色/渐变/细线/斜向规则未命中时，对不透明非保护簇调用 imageBackgroundRepair 验证单像素外周与二像素外环的近纯色统计，使用内点均值安全填平并对紧邻外周的孤立裁切残墨做有界连通清理；可选收集扩展脏矩形供 Canvas 局部上传。
  * 普通扩散：窄横排框外沿的突变色只在相邻三层底色一致、且突变未向框内连续延伸时用作替换采样候选。仅改变扩散读取的颜色，不写外沿，避免被识别框切到的描边在框内扩散成色带。
- * 压缩去噪：不透明区域依次支持压缩平滑渐变拟合、近纯色去噪羽化，以及复杂不透明簇的浮点四边离群种子去噪与对称 Jacobi 调和平滑，消除 JPEG/WebP 振铃噪点、扩散条纹与中轴接缝；半透明与透明保护路径保持原预乘扩散。
  */
 import type {OcrLine} from '@/src/shared/image/types';
 import type {ImageTextRegion} from '../paragraphs';
@@ -16,13 +15,6 @@ import {ImageAlphaProtectionUnavailableError,type MangaAlphaProtection} from './
 import {IMAGE_RULED_REPAIR_LIMITS,planImageRuledTextRepair} from './ruledTextRepair';
 import {planImageFlatTextRepair} from './flatTextRepair';
 import {IMAGE_DIRECTIONAL_REPAIR_BUDGET,repairDirectionalImageBackground} from './directionalTextRepair';
-import {
-    IMAGE_DENOISING_REPAIR_BUDGET,
-    planNearFlatOpaqueRepair,
-    planNoisyGradientRepair,
-    repairOpaqueClusterDenoised,
-    repairOpaqueRectTransfinite,
-} from './imageDenoisingRepair';
 import {repairNearFlatImageCluster} from './imageBackgroundRepair';
 
 interface MaskRectangle {
@@ -99,29 +91,55 @@ function union(a: MaskRectangle, b: MaskRectangle): MaskRectangle {
 }
 
 function clusters(rectangles: MaskRectangle[]): MaskRectangle[][] {
+    if (rectangles.length <= 1) return rectangles.length === 0 ? [] : [[rectangles[0]]];
     type Member = {rectangle: MaskRectangle; next?: Member};
-    const groups: Array<{bounds: MaskRectangle; head: Member; tail: Member}> = [];
-    for (const rect of rectangles) {
-        let bounds = rect;
-        const head: Member = {rectangle: rect};
-        let tail = head;
-        // 相接区域共享扩散层；中间有已知像素的独立区域可分别处理。
-        for (let i = 0; i < groups.length;) {
-            const group = groups[i], b = group.bounds;
-            if (bounds.left > b.right || bounds.right < b.left || bounds.top > b.bottom || bounds.bottom < b.top) {
-                i++;
-                continue;
+    type ClusterGroup = {bounds: MaskRectangle; head: Member; tail: Member; order: number};
+    // 沿左边界扫描线归并相接/重叠簇，链表挂接成员避免大簇反复复制，并在包围盒扩张时迭代收敛。
+    let current: ClusterGroup[] = rectangles.map((rect, index) => {
+        const node: Member = {rectangle: rect};
+        return {bounds: rect, head: node, tail: node, order: index};
+    });
+    while (current.length > 1) {
+        current.sort((a, b) => a.bounds.left - b.bounds.left || a.bounds.top - b.bounds.top);
+        const active: ClusterGroup[] = [];
+        const finished: ClusterGroup[] = [];
+        let merged = false;
+        for (const item of current) {
+            let group = item;
+            let bounds = group.bounds;
+            for (let i = 0; i < active.length;) {
+                const candidate = active[i];
+                const b = candidate.bounds;
+                if (b.right < bounds.left) {
+                    finished.push(candidate);
+                    const last = active.pop()!;
+                    if (i < active.length) active[i] = last;
+                    continue;
+                }
+                if (bounds.left > b.right || bounds.right < b.left || bounds.top > b.bottom || bounds.bottom < b.top) {
+                    i += 1;
+                    continue;
+                }
+                bounds = union(bounds, b);
+                group.bounds = bounds;
+                group.tail.next = candidate.head;
+                group.tail = candidate.tail;
+                if (candidate.order > group.order) group.order = candidate.order;
+                const last = active.pop()!;
+                if (i < active.length) active[i] = last;
+                merged = true;
+                i = 0;
             }
-            bounds = union(bounds, b);
-            // 保留原成员顺序，只接已有链；密集行不再反复复制整个已合并簇。
-            tail.next = group.head;
-            tail = group.tail;
-            groups.splice(i, 1);
-            i = 0;
+            active.push(group);
         }
-        groups.push({bounds, head, tail});
+        if (!merged) {
+            current = finished.concat(active);
+            break;
+        }
+        current = finished.concat(active);
     }
-    return groups.map(group => {
+    current.sort((a, b) => a.order - b.order);
+    return current.map(group => {
         const members: MaskRectangle[] = [];
         for (let member: Member | undefined = group.head; member; member = member.next) members.push(member.rectangle);
         return members;
@@ -386,34 +404,21 @@ export function inpaintTextRegions(
 
     const ruleBudget={remaining:IMAGE_RULED_REPAIR_LIMITS.pagePixels};
     const directionBudget={remaining:IMAGE_DIRECTIONAL_REPAIR_BUDGET};
-    const denoiseBudget={remaining:IMAGE_DENOISING_REPAIR_BUDGET};
     const boundaryBudget: BoundarySampleBudget = {rectangles, pixels:262_144, comparisons:65_536};
     const nearFlatBudget = {remaining: 2_097_152};
     const collectedDirtyRects: OcrLine['bbox'][] = [];
     const grouped = clusters(rectangles);
-    const groupBoxes = grouped.map(group => {
+    const groupBoxes = grouped.length > 1 ? grouped.map(group => {
         const b = group.reduce(union);
         return {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom};
-    });
+    }) : undefined;
     for (let groupIndex = 0; groupIndex < grouped.length; groupIndex++) {
-        const forbidden = grouped.length > 1 ? groupBoxes.filter((_, idx) => idx !== groupIndex) : undefined;
-        repairCluster(result, width, height, grouped[groupIndex], protection, ruleBudget, directionBudget, denoiseBudget, boundaryBudget, nearFlatBudget, forbidden, collectedDirtyRects);
+        repairCluster(result, width, height, grouped[groupIndex], protection, ruleBudget, directionBudget, boundaryBudget, nearFlatBudget, groupBoxes, groupIndex, collectedDirtyRects);
     }
     if (collectedDirtyRects.length) lastExtraDirtyRects.set(result, collectedDirtyRects);
     return result;
 }
 
-function isClusterOpaque(pixels: Uint8ClampedArray, imageWidth: number, left: number, top: number, width: number, height: number): boolean {
-    const stride = imageWidth * 4;
-    let row = (top * imageWidth + left) * 4 + 3;
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            if (pixels[row + x * 4] !== 255) return false;
-        }
-        row += stride;
-    }
-    return true;
-}
 function intersectClamps(rectangles: readonly MaskRectangle[]): OcrLine['bbox'] | undefined {
     let clamp: OcrLine['bbox'] | undefined;
     for (const rect of rectangles) {
@@ -429,8 +434,8 @@ function intersectClamps(rectangles: readonly MaskRectangle[]): OcrLine['bbox'] 
 }
 
 function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeight: number, rectangles: MaskRectangle[],
-    protection: MangaAlphaProtection|undefined,ruleBudget:{remaining:number},directionBudget:{remaining:number},denoiseBudget:{remaining:number},boundaryBudget:BoundarySampleBudget,
-    nearFlatBudget:{remaining:number},forbiddenBoxes?:readonly OcrLine['bbox'][],extraDirtyRects?:OcrLine['bbox'][]): void {
+    protection: MangaAlphaProtection|undefined,ruleBudget:{remaining:number},directionBudget:{remaining:number},boundaryBudget:BoundarySampleBudget,
+    nearFlatBudget:{remaining:number},allGroupBoxes?:readonly OcrLine['bbox'][],groupIndex?:number,extraDirtyRects?:OcrLine['bbox'][]): void {
     const bounds = rectangles.reduce(union);
     if(!protection&&rectangles.length===1&&bounds.rotatedSource){
         const source=bounds.rotatedSource,mask={x0:bounds.left,y0:bounds.top,x1:bounds.right,y1:bounds.bottom};
@@ -487,10 +492,18 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
         ? uniformKnownBoundary(result, imageWidth, mask, left, top, width, rectangles) : undefined;
     if (uniform !== undefined && !dividesMask) {
         // 只扫描去重后的局部蒙版一次；不扩张、不填行间孔洞，也不为纯色簇分配逐像素队列。
-        for (let index = 0; index < mask.length; index += 1) {
-            if (mask[index] !== 1) continue;
-            const offset = ((Math.floor(index / width) + top) * imageWidth + index % width + left) * 4;
-            for (let channel = 0; channel < 4; channel += 1) result[offset + channel] = uniform[channel];
+        const [r, g, b, a] = uniform;
+        for (let y = 0; y < height; y += 1) {
+            const maskRow = y * width;
+            const pixelRow = ((y + top) * imageWidth + left) * 4;
+            for (let x = 0; x < width; x += 1) {
+                if (mask[maskRow + x] !== 1) continue;
+                const offset = pixelRow + x * 4;
+                result[offset] = r;
+                result[offset + 1] = g;
+                result[offset + 2] = b;
+                result[offset + 3] = a;
+            }
         }
         return;
     }
@@ -503,6 +516,7 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
         if (repair) {repair(result); return;}
     }
 
+    let boundaryRows: BoundarySampleRows | undefined;
     if(!protection){
         const ruled=planImageRuledTextRepair(result,imageWidth,imageHeight,{left,top,width,height,mask},ruleBudget);
         if(ruled){
@@ -515,55 +529,51 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
                 mask[index]=0;maskedCount--;
             }
             if(maskedCount===0)return;
-        } else if (hasFullBorder) {
-            if (!bounds.rotatedSource) {
-                const horizontalRules = planHorizontalRuledLineRepair(result, imageWidth, imageHeight, left, top, width, height);
-                if (horizontalRules) {
-                    horizontalRules(result);
-                    return;
-                }
-                const compactFill = planCompactInteriorFill(result, imageWidth, bounds);
-                if (compactFill) {
-                    for (let y = bounds.top; y < bounds.bottom; y++) {
-                        for (let x = bounds.left; x < bounds.right; x++) {
-                            const offset = (y * imageWidth + x) * 4;
-                            result[offset] = compactFill[0];
-                            result[offset + 1] = compactFill[1];
-                            result[offset + 2] = compactFill[2];
-                            result[offset + 3] = 255;
-                        }
+        } else if (hasFullBorder && !bounds.rotatedSource) {
+            const horizontalRules = planHorizontalRuledLineRepair(result, imageWidth, imageHeight, left, top, width, height);
+            if (horizontalRules) {
+                horizontalRules(result);
+                return;
+            }
+            if (repairDirectionalImageBackground(result,imageWidth,left,top,width,height,directionBudget)) return;
+            const compactFill = planCompactInteriorFill(result, imageWidth, bounds);
+            if (compactFill) {
+                for (let y = bounds.top; y < bounds.bottom; y++) {
+                    for (let x = bounds.left; x < bounds.right; x++) {
+                        const offset = (y * imageWidth + x) * 4;
+                        result[offset] = compactFill[0];
+                        result[offset + 1] = compactFill[1];
+                        result[offset + 2] = compactFill[2];
+                        result[offset + 3] = 255;
                     }
-                    return;
                 }
+                return;
             }
-            const sweptNearFlat = repairNearFlatImageCluster(result, imageWidth, imageHeight, mask, left, top, width, height, rectangles, {
+            const forbiddenBoxes = allGroupBoxes?.filter((_, idx) => idx !== groupIndex);
+            const nearFlat = repairNearFlatImageCluster(result, imageWidth, imageHeight, mask, left, top, width, height, rectangles, {
                 clamp: intersectClamps(rectangles),
                 forbiddenBoxes,
                 budget: nearFlatBudget,
             });
-            if (sweptNearFlat) {
-                extraDirtyRects?.push(sweptNearFlat.dirtyBox);
+            if (nearFlat) {
+                extraDirtyRects?.push(nearFlat.dirtyBox);
                 return;
             }
-            const nearFlat = planNearFlatOpaqueRepair(result, imageWidth, imageHeight,
-                {x0: bounds.left, y0: bounds.top, x1: bounds.right, y1: bounds.bottom}, denoiseBudget);
-            if (nearFlat) { nearFlat(result); return; }
-            if (!bounds.rotatedSource && repairDirectionalImageBackground(result,imageWidth,left,top,width,height,directionBudget)) return;
-            const noisyGradient = planNoisyGradientRepair(result, imageWidth, left, top, width, height, denoiseBudget);
-            if (noisyGradient) { noisyGradient(result); return; }
-            if (isClusterOpaque(result, imageWidth, left, top, width, height)) {
-                const boundaryRows = planBoundarySampleRows(result,imageWidth,imageHeight,bounds,boundaryBudget);
-                repairOpaqueRectTransfinite(result, imageWidth, left, top, width, height, boundaryRows);
+            const noisyGradient = planNoiseTolerantGradientRepair(result, imageWidth, imageHeight, left, top, width, height);
+            if (noisyGradient) {
+                noisyGradient(result);
                 return;
             }
+            boundaryRows = planBoundarySampleRows(result,imageWidth,imageHeight,bounds,boundaryBudget);
         } else {
-            const sweptNearFlat = repairNearFlatImageCluster(result, imageWidth, imageHeight, mask, left, top, width, height, rectangles, {
+            const forbiddenBoxes = allGroupBoxes?.filter((_, idx) => idx !== groupIndex);
+            const nearFlat = repairNearFlatImageCluster(result, imageWidth, imageHeight, mask, left, top, width, height, rectangles, {
                 clamp: intersectClamps(rectangles),
                 forbiddenBoxes,
                 budget: nearFlatBudget,
             });
-            if (sweptNearFlat) {
-                extraDirtyRects?.push(sweptNearFlat.dirtyBox);
+            if (nearFlat) {
+                extraDirtyRects?.push(nearFlat.dirtyBox);
                 return;
             }
         }
@@ -614,11 +624,6 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
         return;
     }
 
-    if (!protection && isClusterOpaque(result, imageWidth, left, top, width, height)) {
-        repairOpaqueClusterDenoised(result, imageWidth, left, top, width, height, mask, queue, tail);
-        return;
-    }
-
     let head = 0;
     while (head < tail) {
         const layerEnd = tail;
@@ -632,16 +637,20 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
             let alpha = 0;
             let weightTotal = 0;
             for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny += 1) {
+                const row = boundaryRows && (ny === 0 ? boundaryRows.top : ny === height - 1 ? boundaryRows.bottom : undefined);
+                const colors = row ?? result;
                 const rowOffset = ((ny + top) * imageWidth + left) * 4;
+                const colorStart = row ? 0 : rowOffset;
                 for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx += 1) {
                     const neighbour = ny * width + nx;
                     if (mask[neighbour] !== 0) continue;
                     const offset = rowOffset + nx * 4;
                     const weight = nx === x || ny === y ? 2 : 1;
                     const alphaWeight = result[offset + 3] * weight;
-                    red += result[offset] * alphaWeight;
-                    green += result[offset + 1] * alphaWeight;
-                    blue += result[offset + 2] * alphaWeight;
+                    const colorOffset = colorStart + nx * 4;
+                    red += colors[colorOffset] * alphaWeight;
+                    green += colors[colorOffset + 1] * alphaWeight;
+                    blue += colors[colorOffset + 2] * alphaWeight;
                     alpha += alphaWeight;
                     weightTotal += weight;
                 }
@@ -703,28 +712,12 @@ export function planImageGradientRepair(pixels: Uint8ClampedArray, imageWidth: n
         if (pixels[offset(x, y) + 3] !== 255) return;
     }
     const length = pixels.length;
-    const [r00, g00, b00] = colors[0], [r10, g10, b10] = colors[1];
-    const [r01, g01, b01] = colors[2], [r11, g11, b11] = colors[3];
-    const invW = 1 / (width - 1), invH = 1 / (height - 1);
-    const stride = imageWidth * 4, baseOrigin = (top * imageWidth + left) * 4;
     return target => {
         if (target.length !== length) throw new RangeError('背景修补缓冲尺寸不一致');
-        for (let y = 1; y < height - 1; y++) {
-            const v = y * invH, mv = 1 - v;
-            const lr = r00 * mv + r01 * v, rr = r10 * mv + r11 * v;
-            const lg = g00 * mv + g01 * v, rg = g10 * mv + g11 * v;
-            const lb = b00 * mv + b01 * v, rb = b10 * mv + b11 * v;
-            const dr = (rr - lr) * invW, dg = (rg - lg) * invW, db = (rb - lb) * invW;
-            let cr = lr + dr, cg = lg + dg, cb = lb + db;
-            const row = baseOrigin + y * stride;
-            for (let x = 1; x < width - 1; x++) {
-                const index = row + x * 4;
-                target[index] = Math.round(cr);
-                target[index + 1] = Math.round(cg);
-                target[index + 2] = Math.round(cb);
-                target[index + 3] = 255;
-                cr += dr; cg += dg; cb += db;
-            }
+        for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+            const index = offset(x, y);
+            for (let channel = 0; channel < 3; channel++) target[index + channel] = Math.round(value(x, y, channel));
+            target[index + 3] = 255;
         }
     };
 }

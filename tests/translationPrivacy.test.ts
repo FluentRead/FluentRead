@@ -346,6 +346,31 @@ describe('translation broker privacy enforcement', () => {
     packet.dispose();
     expect(directEvents.filter(item => item.action === 'masked')).toHaveLength(1);
 
+    // 冻结配置复用零命中模板与策略缓存；未冻结配置正常实时归一化
+    const reuseA = preparePrivacyRequest({origin: 'Hello'}, snapshot);
+    const reuseB = preparePrivacyRequest({origin: 'World'}, snapshot);
+    const reuseOtherService = preparePrivacyRequest({origin: 'World', serviceOverride: 'openai'}, snapshot);
+    expect(reuseA.config.system_role).toBe(reuseB.config.system_role);
+    reuseA.dispose();
+    reuseB.dispose();
+    reuseOtherService.dispose();
+    const unfrozenSnapshot = {...snapshot, privacyProtection: {...snapshot.privacyProtection!}};
+    const unfrozenReq = preparePrivacyRequest({origin: 'Hello'}, unfrozenSnapshot);
+    expect(unfrozenReq.message.origin).toBe('Hello');
+    unfrozenReq.dispose();
+
+    // 浅冻结 policy（categories 数组仍可变）不得复用到缓存策略，原地追加类别立即生效
+    const mutableCategories: Array<'email' | 'phone'> = [];
+    const shallowPolicy = Object.freeze({enabled: true, mode: 'mask' as const, categories: mutableCategories});
+    const shallowSnapshot = Object.freeze({...snapshot, privacyProtection: shallowPolicy});
+    const beforeMut = preparePrivacyRequest({origin: 'Contact demo@example.test'}, shallowSnapshot);
+    expect(beforeMut.message.origin).toBe('Contact demo@example.test');
+    beforeMut.dispose();
+    mutableCategories.push('email');
+    const afterMut = preparePrivacyRequest({origin: 'Contact demo@example.test'}, shallowSnapshot);
+    expect(afterMut.message.origin).not.toContain('demo@example.test');
+    afterMut.dispose();
+
     const throwingObserver = preparePrivacyRequest({origin: 'Contact demo@example.test'}, snapshot, () => {throw new Error('observer boom');});
     expect(throwingObserver.restore(translated(throwingObserver.message.origin as string))).toBe('请联系 demo@example.test');
     throwingObserver.dispose();

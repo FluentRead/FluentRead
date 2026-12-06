@@ -80,26 +80,41 @@ afterEach(() => {
 describe('Firefox and Safari shared DOM runtime', () => {
     it('releases ordinary OCR and cached Chrome models when the shared runtime page exits', async () => {
         const disposeOcr = vi.fn(), disposeChrome = vi.fn();
+        const removeOcr = vi.fn(async () => undefined);
+        const translateChrome = vi.fn(async () => 'ok');
         vi.doMock('@/src/app/offscreen/imageTranslation', async importOriginal => ({
             ...await importOriginal<typeof import('@/src/app/offscreen/imageTranslation')>(),
+            removeImageOcrLanguages: removeOcr,
             disposeImageOcrWorker: disposeOcr,
         }));
         vi.doMock('@/src/app/offscreen/translation', async importOriginal => ({
             ...await importOriginal<typeof import('@/src/app/offscreen/translation')>(),
+            translateWithChromeApi: translateChrome,
             disposeChromeTranslationModels: disposeChrome,
         }));
         const addEventListener = vi.fn();
+        let listener!: (message: unknown, sender: unknown, sendResponse: (res: unknown) => void) => boolean;
         const environment = {};
         vi.stubGlobal('self', environment);
         vi.stubGlobal('window', {addEventListener});
         vi.stubGlobal('chrome', {runtime: {
-            id: 'exit-test', onMessage: {addListener: vi.fn()},
+            id: 'exit-test', onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
             sendMessage: vi.fn(),
         }});
         const {startOffscreenApp} = await import('@/src/app/offscreen/runtime');
+        // 未触发任何懒加载路由时，pagehide 不加载也不释放未初始化模块。
         startOffscreenApp();
         expect(addEventListener).toHaveBeenCalledWith('pagehide', expect.any(Function), {once: true});
         addEventListener.mock.calls[0][1]();
+        expect(disposeOcr).not.toHaveBeenCalled();
+        expect(disposeChrome).not.toHaveBeenCalled();
+
+        // 触发 OCR 与 Chrome 翻译懒加载后，pagehide 精确释放对应资源。
+        startOffscreenApp();
+        const send = (message: Record<string, unknown>) => new Promise(resolve => listener({target: 'offscreen', ...message}, {id: 'exit-test'}, resolve));
+        await send({type: 'FLUENT_READ_IMAGE_OCR_REMOVE_OFFSCREEN', languages: ['eng']});
+        await send({type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'exit-chrome', data: {text: 'hi'}});
+        addEventListener.mock.calls[1][1]();
         expect(disposeOcr).toHaveBeenCalledOnce();
         expect(disposeChrome).toHaveBeenCalledWith(environment);
     });
@@ -396,5 +411,153 @@ describe('offscreen 本地模型进度通知边界', () => {
         const notify = configure.mock.calls[0][0] as (snapshot: unknown) => Promise<void>;
         await expect(notify(translationSnapshot())).resolves.toBeUndefined();
         page.dispatchEvent(new Event('pagehide'));
+    });
+
+    it('懒加载全部离屏路由并在 pagehide 时仅释放已加载资源', async () => {
+        const disposeVideo = vi.fn(), shareModel = vi.fn(async (_m: string, onProgress: (p: any) => void, remove: (m: string) => Promise<void>) => {
+            onProgress({loaded: 1, total: 2}); await remove('tiny');
+        });
+        const imageMocks = {
+            configureImageOffscreenBackgroundRuntime: vi.fn(),
+            translateImageInOffscreen: vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []})),
+            translateAreaInOffscreen: vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []})),
+            cropAreaInOffscreen: vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []})),
+            fetchImageInOffscreen: vi.fn(async () => 'data:image/png;base64,AA=='),
+            downloadImageOcrLanguages: vi.fn(async () => undefined),
+            removeImageOcrLanguages: vi.fn(async () => undefined),
+            disposeImageOcrWorker: vi.fn(),
+            mangaOcrModelStatus: vi.fn(async () => ({ready: true, bytes: 10, inpaintingReady: true})),
+            mangaInferenceClient: {getDownloadState: vi.fn(() => undefined), getDiagnostics: vi.fn(() => ({stage: 'idle'}))},
+            removeMangaModels: vi.fn(async () => undefined),
+            disposeMangaModels: vi.fn(),
+        };
+        const highlight = {status: vi.fn(async () => ({phase: 'ready'})), prepare: vi.fn(async () => ({phase: 'ready'})),
+            pause: vi.fn(async () => ({phase: 'paused'})), remove: vi.fn(async () => ({phase: 'idle'})),
+            score: vi.fn(async () => ({sentences: []})), dispose: vi.fn()};
+        const translation = {
+            configureLocalTranslationDownloadNotifications: vi.fn(), disposeLocalTranslationWorker: vi.fn(),
+            prepareLocalTranslationModel: vi.fn(async () => translationSnapshot()), pauseLocalTranslationModelDownload: vi.fn(async () => translationSnapshot('paused')),
+            getLocalTranslationModelStatus: vi.fn(async () => ({...translationSnapshot('ready'), models: []})), removeLocalTranslationModel: vi.fn(async () => undefined),
+            translateLocalText: vi.fn(async () => 'ok'),
+        };
+        const localTts = {
+            disposeLocalTtsWorker: vi.fn(), getLocalTtsModelStatus: vi.fn(async () => ({models: []})),
+            prepareLocalTtsModel: vi.fn(async () => ttsPreparation()), removeLocalTtsModel: vi.fn(async () => undefined),
+            synthesizeLocalTts: vi.fn(async () => ({audio: new Uint8Array([1]).buffer, contentType: 'audio/wav' as const, voice: 'v'})),
+        };
+        const video = {
+            transcribeLocalVideoAudio: vi.fn(async () => ({text: 'ok', model: 'tiny'})),
+            prepareLocalVideoTranscriptionModel: vi.fn(async () => ({model: 'tiny'})),
+            cancelLocalVideoTranscription: vi.fn(async () => undefined),
+            removeLocalVideoTranscriptionModel: vi.fn(async () => undefined),
+            disposeLocalVideoTranscriber: disposeVideo,
+        };
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
+        vi.doMock('@/src/app/offscreen/imageTranslation', () => imageMocks);
+        vi.doMock('@/src/features/information-highlight/offscreen/runtime', () => ({
+            probeInformationHighlightWebGpu: vi.fn(async () => ({supported: false})),
+            createInformationHighlightModelsRuntime: () => highlight,
+        }));
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => translation);
+        vi.doMock('@/src/features/local-tts/offscreen/tts', () => localTts);
+        vi.doMock('@/src/features/video-subtitle/offscreen/transcription', () => video);
+        vi.doMock('@/src/features/video-subtitle/offscreen/modelCache', () => ({moveVideoAiModelToSharedDirectory: shareModel}));
+        const page = new EventTarget(); vi.stubGlobal('window', page); vi.stubGlobal('self', page);
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {runtime: {id: 'lazy-all', getURL: (p: string) => `chrome-extension://id/${p}`,
+            onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+            sendMessage: (_m: unknown, cb: () => void) => cb(), lastError: undefined}});
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
+            expect(listener({target: 'offscreen', type, ...data}, {id: 'lazy-all'}, resolve)).toBe(true);
+        });
+        const selection = {left: 0, top: 0, width: 10, height: 10, viewportWidth: 100, viewportHeight: 100};
+        expect(await send('FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en'})).toMatchObject({success: true});
+        expect(await send('FLUENT_READ_AREA_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en', selection})).toMatchObject({success: true});
+        expect(await send('FLUENT_READ_AREA_CROP_OFFSCREEN', {image: 'data:image/png;base64,AA==', selection})).toMatchObject({success: true});
+        expect(await send('FLUENT_READ_IMAGE_FETCH_OFFSCREEN', {url: 'https://example.com/a.png'})).toMatchObject({success: true});
+        expect(await send('FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN')).toMatchObject({success: true, ready: true});
+        expect(await send('FLUENT_READ_MANGA_MODEL_REMOVE_OFFSCREEN')).toMatchObject({success: true});
+        expect(await send('VIDEO_AI_SHARE_MODEL', {model: 'tiny'})).toMatchObject({success: true});
+        expect(await send('INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN')).toMatchObject({success: true});
+        expect(await send('INFORMATION_HIGHLIGHT_PAUSE_OFFSCREEN')).toMatchObject({success: true});
+        expect(await send('INFORMATION_HIGHLIGHT_REMOVE_OFFSCREEN')).toMatchObject({success: true});
+        expect(await send('INFORMATION_HIGHLIGHT_SCORE_OFFSCREEN', {requestId: 'ih-1', text: 'hello'})).toMatchObject({success: true});
+        expect(await send('LOCAL_TRANSLATION_PREPARE', {model: LOCAL_TRANSLATION_MODEL_IDS.m2m100, preference: 'mirror', mirrorUrl: 'https://m.test'})).toMatchObject({success: true});
+        expect(await send('LOCAL_TRANSLATION_PREPARE', {model: LOCAL_TRANSLATION_MODEL_IDS.m2m100, preference: 'mirror'})).toMatchObject({success: true});
+        expect(await send('LOCAL_TRANSLATION_PREPARE', {model: LOCAL_TRANSLATION_MODEL_IDS.m2m100, mirrorUrl: 'https://m.test'})).toMatchObject({success: true});
+        expect(await send('LOCAL_TTS_STATUS')).toMatchObject({success: true});
+        page.dispatchEvent(new Event('pagehide'));
+        expect(imageMocks.disposeImageOcrWorker).toHaveBeenCalledOnce();
+        expect(imageMocks.disposeMangaModels).toHaveBeenCalledOnce();
+        expect(disposeVideo).toHaveBeenCalledOnce();
+        expect(localTts.disposeLocalTtsWorker).toHaveBeenCalledOnce();
+        expect(highlight.dispose).toHaveBeenCalledOnce();
+    });
+
+    it('clears failed lazy offscreen loader promise for retry and disposes late-resolving runtimes after pagehide', async () => {
+        vi.resetModules();
+        const disposeLate = vi.fn();
+        let resolveLate!: () => void;
+        const lateGate = new Promise<void>(resolve => { resolveLate = resolve; });
+        let statusAttempts = 0;
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => ({
+            configureLocalTranslationDownloadNotifications: vi.fn(),
+            disposeLocalTranslationWorker: vi.fn(),
+            prepareLocalTranslationModel: vi.fn(),
+            pauseLocalTranslationModelDownload: vi.fn(),
+            getLocalTranslationModelStatus: vi.fn(),
+            removeLocalTranslationModel: vi.fn(),
+            translateLocalText: vi.fn(),
+        }));
+        vi.doMock('@/src/features/information-highlight/offscreen/runtime', () => ({
+            probeInformationHighlightWebGpu: vi.fn(async () => ({supported: false})),
+            createInformationHighlightModelsRuntime: () => {
+                statusAttempts += 1;
+                if (statusAttempts === 1) throw new Error('transient init failure');
+                return {
+                    status: vi.fn(async () => ({phase: 'ready'})),
+                    prepare: vi.fn(),
+                    pause: vi.fn(),
+                    remove: vi.fn(),
+                    score: vi.fn(),
+                    dispose: vi.fn(),
+                };
+            },
+        }));
+        vi.doMock('@/src/features/video-subtitle/offscreen/readingAnnotation', async () => {
+            await lateGate;
+            return {
+                createReadingAnnotationRuntime: () => ({
+                    annotate: vi.fn(async () => null),
+                    dispose: disposeLate,
+                }),
+            };
+        });
+        const page = new EventTarget();
+        vi.stubGlobal('window', page);
+        vi.stubGlobal('self', page);
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {runtime: {
+            id: 'lazy-recovery',
+            getURL: (p: string) => `chrome-extension://id/${p}`,
+            onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+            sendMessage: (_m: unknown, cb: () => void) => cb(),
+            lastError: undefined,
+        }});
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
+            expect(listener({target: 'offscreen', type, ...data}, {id: 'lazy-recovery'}, resolve)).toBe(true);
+        });
+        // First load rejects -> pending is cleared -> second load succeeds
+        expect(await send('INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN')).toMatchObject({success: false});
+        expect(await send('INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN')).toMatchObject({success: true});
+        // In-flight lazy loader resolves after pagehide -> disposed immediately
+        const latePending = send('READING_ANNOTATION', {requestId: 'late-read', text: '猫', language: 'ja'});
+        page.dispatchEvent(new Event('pagehide'));
+        resolveLate();
+        expect(await latePending).toMatchObject({success: false});
+        expect(disposeLate).toHaveBeenCalledOnce();
     });
 });

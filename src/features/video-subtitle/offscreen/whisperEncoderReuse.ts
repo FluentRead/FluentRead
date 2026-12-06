@@ -1,9 +1,14 @@
 /**
  * @file src/features/video-subtitle/offscreen/whisperEncoderReuse.ts
- * 文件职责：适配锁定的 Transformers.js 3.8.1，将一个完整 Whisper 音频窗的特征和编码张量交给语言检测与原有转写流水线共用。
+ * 文件职责：适配锁定的 Transformers.js 3.8.1 与 4.2.0，将一个完整 Whisper 音频窗的特征和编码张量交给语言检测与原有转写流水线共用。
  * 主要内容：核对单窗处理与私有编码契约，临时复用当前 processor 输出并允许生成接收 encoder_outputs，补齐请求停止条件，准确恢复实例属性与张量归属。
  * 模块边界：不修改库原型、不缓存跨窗张量、不复制上游解码或后处理；编码不兼容时执行原有检测，停止契约不兼容时明确拒绝。
  */
+
+const SUPPORTED_WHISPER_REUSE_VERSIONS = new Set(['3.8.1', '4.2.0']);
+function isSupportedWhisperReuseVersion(version: unknown): boolean {
+  return typeof version === 'string' && SUPPORTED_WHISPER_REUSE_VERSIONS.has(version);
+}
 
 interface EncoderTensor {
   readonly dims: readonly number[];
@@ -42,7 +47,7 @@ export function prepareWhisperProcessorReuse(
   const config = original?.feature_extractor?.config;
   const feature = processed.input_features as EncoderTensor | undefined;
   const descriptor = Object.getOwnPropertyDescriptor(transcriber, 'processor');
-  if (libraryVersion !== '3.8.1' || transcriber.model?.config?.model_type !== 'whisper'
+  if (!isSupportedWhisperReuseVersion(libraryVersion) || transcriber.model?.config?.model_type !== 'whisper'
     || typeof original !== 'function' || config?.sampling_rate !== 16_000
     || config.chunk_length !== 30 || config.hop_length !== 160
     || !Array.isArray(feature?.dims) || feature.dims.length !== 3
@@ -115,7 +120,7 @@ export async function withWhisperStoppingCriteria<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   const original = model?._get_stopping_criteria;
-  if (libraryVersion !== '3.8.1' || model?.config?.model_type !== 'whisper'
+  if (!isSupportedWhisperReuseVersion(libraryVersion) || model?.config?.model_type !== 'whisper'
     || typeof original !== 'function') throw new Error('Whisper 请求停止条件契约不兼容');
   if (activeStoppingRequests.has(model)) throw new Error('Whisper 请求停止条件不能并发或跨请求使用');
   const descriptor = Object.getOwnPropertyDescriptor(model, '_get_stopping_criteria');
@@ -163,7 +168,7 @@ export async function prepareWhisperEncoderReuse(
 ): Promise<WhisperEncoderReuse | null> {
   const feature = processed.input_features as {dims?: readonly number[]} | undefined;
   const forwardParams = model.forward_params;
-  if (libraryVersion !== '3.8.1' || model.config?.model_type !== 'whisper'
+  if (!isSupportedWhisperReuseVersion(libraryVersion) || model.config?.model_type !== 'whisper'
     || model.config.is_encoder_decoder !== true || model.main_input_name !== 'input_features'
     || !Array.isArray(forwardParams) || !forwardParams.includes('input_features')
     || typeof model._prepare_encoder_decoder_kwargs_for_generation !== 'function'

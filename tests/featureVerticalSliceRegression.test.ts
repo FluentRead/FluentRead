@@ -55,7 +55,7 @@ describe('划词、圈选和图片翻译纵向切片回归', () => {
         expect(source('src/app/background/areaRuntime.ts')).toContain('prepareAreaVisionRecognition(config, language, title,');
         expect(background).not.toContain("@/src/features/image-translation/background");
         expect(source('entrypoints/offscreen/main.ts')).toContain("@/src/app/offscreen/runtime");
-        expect(source('src/app/offscreen/runtime.ts')).toContain("from './imageTranslation'");
+        expect(source('src/app/offscreen/runtime.ts')).toContain("import('./imageTranslation')");
         expect(existsSync(resolve(projectRoot, 'entrypoints/offscreen/imageTranslation.ts'))).toBe(false);
         expect(source('src/app/offscreen/imageTranslation.ts')).toContain("@/src/features/image-translation/services/ocrRuntime");
         expect(source('src/app/offscreen/imageTranslation.ts')).toContain("@/src/features/image-translation/services/offscreenRuntime");

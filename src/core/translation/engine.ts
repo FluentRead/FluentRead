@@ -8,14 +8,19 @@
 
 import {
     composedAncestors,
+    createSynchronousDomReadCache,
     evaluateElementHardGuard,
     evaluateHardGuard,
+    getActiveDomReadCache,
     getComposedParent,
     isDocumentSurface,
     isTopLevelApplicationShell,
     isTranslationTooltip,
     maxComposedAncestorDepth,
     safeMatches,
+    setActiveDomReadCache,
+    type SynchronousDomReadCache,
+    withSynchronousDomReadCache,
 } from './dom';
 import type {HardGuardResult, TranslationTextProtectionOptions} from './dom';
 import {
@@ -97,10 +102,11 @@ export function selectPreferredTranslationCandidate(
     return existing;
 }
 
-/** 仅在无 DOM 写入的同步只读批次中复用的祖先守卫、文本保护与声明式 miss 缓存。 */
+/** 仅在无 DOM 写入的同步只读批次中复用的祖先守卫、样式与声明式 miss 缓存。 */
 interface SynchronousReadOnlyEpoch {
     adapterContext: AdapterContext;
     defaultInspectionContext: ResolutionEvaluationContext;
+    domReadCache: SynchronousDomReadCache;
 }
 
 /** 候选发现门面；翻译调度与渲染仍留在 runtime 端口。 */
@@ -232,21 +238,27 @@ export class TranslationCandidateCore {
         return !this.adapters.some((adapter) => adapter.genericCandidatePolicy === 'targets-only');
     }
 
-    /** 仅在无 DOM 写入的同步只读阶段复用祖先守卫、文本保护与声明式 miss；写入前须调用 invalidate，退出作用域自动释放。 */
+    /** 仅在无 DOM 写入的同步只读阶段复用祖先守卫、样式、文本保护与声明式 miss；写入前须调用 invalidate，退出作用域自动释放。 */
     withSynchronousReadCache<T>(callback: (invalidate: () => void) => T): T {
         const inherited = this.readOnlyEpoch !== null;
         const previous = this.readOnlyEpoch;
+        const previousDomCache = getActiveDomReadCache();
         const reset = () => {
             const adapterContext: AdapterContext = {url: this.url, closestSelectorMisses: new WeakMap()};
             const defaultInspectionContext = this.newContext();
             defaultInspectionContext.adapterContext = adapterContext;
-            this.readOnlyEpoch = {adapterContext, defaultInspectionContext};
+            const domReadCache = createSynchronousDomReadCache();
+            this.readOnlyEpoch = {adapterContext, defaultInspectionContext, domReadCache};
+            setActiveDomReadCache(domReadCache);
         };
         if (!inherited) reset();
         try {
             return callback(reset);
         } finally {
-            if (!inherited) this.readOnlyEpoch = previous;
+            if (!inherited) {
+                this.readOnlyEpoch = previous;
+                setActiveDomReadCache(previousDomCache);
+            }
         }
     }
 
@@ -644,9 +656,12 @@ export class TranslationCandidateCore {
     /** 仅在同一同步只读阶段复用；写 DOM 或让出任务后必须重新创建。 */
     createSynchronousResolver(): (start: Node | null | undefined) => TranslationCandidate | null {
         const context = this.newContext();
+        const domReadCache = createSynchronousDomReadCache();
         const shellAncestry = new WeakMap<Element, boolean>();
         return start => {
-            if (this.scope === 'all') return this.resolveWithContext(start, context);
+            if (this.scope === 'all') {
+                return withSynchronousDomReadCache(domReadCache, () => this.resolveWithContext(start, context));
+            }
             // 站点适配器可以把命中重定向到另一棵子树，仍使用每次命中的独立权限上下文。
             if (this.adapters.length > 0) return this.resolveWithContext(start);
             let current: Element | null = start?.nodeType === 3
@@ -661,7 +676,9 @@ export class TranslationCandidateCore {
             const isolated = current !== null && (shellAncestry.get(current) ?? true);
             for (const element of chain) shellAncestry.set(element, isolated);
             // 无外壳的通用正文不可能用到 allowTopLevelApplicationShell，故可共享普通保护结果。
-            return this.resolveWithContext(start, isolated ? undefined : context);
+            return isolated
+                ? this.resolveWithContext(start)
+                : withSynchronousDomReadCache(domReadCache, () => this.resolveWithContext(start, context));
         };
     }
 
@@ -669,6 +686,11 @@ export class TranslationCandidateCore {
         start: Node | null | undefined,
         sharedContext?: ResolutionEvaluationContext,
     ): TranslationCandidate | null {
+        const activeCache = getActiveDomReadCache();
+        if (!activeCache) {
+            return withSynchronousDomReadCache(createSynchronousDomReadCache(), () =>
+                this.resolveWithContext(start, sharedContext));
+        }
         if (!start) return null;
         const hit = start;
         let current: Element | null = start.nodeType === 3
@@ -810,103 +832,125 @@ export class TranslationCandidateCore {
         textProtectionCache: TranslationTextProtectionCache,
         initialAdapter: AdapterDecisionResult | undefined,
     ): void {
-        isTranslationTextElementProtected(
-            frame.element,
-            this.shouldStayOriginal,
-            textProtectionCache,
-            this.textOptions(),
-        );
-        const hardGuard = frame.checkAncestors
-            ? evaluateHardGuard(frame.element, this.textOptions())
-            : evaluateElementHardGuard(frame.element, this.textOptions());
-        // 入口探测与第一 enter 之间没有 yield；复用刚读取的自有决策后立即
-        // 释放，后续节点或下一次扫描不会继承这次初始结果。
-        const ownAdapter = initialAdapter ?? this.adapterDecision(frame.element);
-        frame.ownAdapter = ownAdapter;
-        frame.shadowRoot = frame.element.shadowRoot;
-        frame.pruned = hardGuard.prune || ownAdapter.decision.kind === 'prune-subtree';
-        frame.phase = frame.pruned ? 'exit' : 'children';
-
-        if (ownAdapter.decision.kind === 'force-target' && !hardGuard.prune) {
-            // 本段检查在 enter 的 yield 之前完成；不把缓存放入 frame，
-            // 后续节点仍读取让出后可能变化的宿主属性和站点决策。
-            const forceContext = this.readOnlyEpoch?.defaultInspectionContext ?? this.newContext();
-            if (!this.readOnlyEpoch) {
-                forceContext.adapterContext = {...this.context, closestSelectorMisses: new WeakMap()};
-            }
-            forceContext.adapterDecisions.set(frame.element, ownAdapter);
-            frame.forcedCandidate = this.inspectWithTextProtectionCache(
+        const run = () => {
+            isTranslationTextElementProtected(
                 frame.element,
+                this.shouldStayOriginal,
                 textProtectionCache,
-                forceContext,
-            ).candidate ?? undefined;
-            frame.forcedAtomic = ownAdapter.decision.atomic !== false;
-            if (frame.forcedCandidate && ownAdapter.decision.atomic !== false) frame.phase = 'exit';
-        }
+                this.textOptions(),
+            );
+            const hardGuard = frame.checkAncestors
+                ? evaluateHardGuard(frame.element, this.textOptions())
+                : evaluateElementHardGuard(frame.element, this.textOptions());
+            // 入口探测与第一 enter 之间没有 yield；复用刚读取的自有决策后立即
+            // 释放，后续节点或下一次扫描不会继承这次初始结果。
+            const ownAdapter = initialAdapter ?? this.adapterDecision(frame.element);
+            frame.ownAdapter = ownAdapter;
+            frame.shadowRoot = frame.element.shadowRoot;
+            frame.pruned = hardGuard.prune || ownAdapter.decision.kind === 'prune-subtree';
+            frame.phase = frame.pruned ? 'exit' : 'children';
+
+            if (ownAdapter.decision.kind === 'force-target' && !hardGuard.prune) {
+                // 本段检查在 enter 的 yield 之前完成；不把缓存放入 frame，
+                // 后续节点仍读取让出后可能变化的宿主属性和站点决策。
+                const forceContext = this.readOnlyEpoch?.defaultInspectionContext ?? this.newContext();
+                if (!this.readOnlyEpoch) {
+                    forceContext.adapterContext = {...this.context, closestSelectorMisses: new WeakMap()};
+                }
+                forceContext.adapterDecisions.set(frame.element, ownAdapter);
+                frame.forcedCandidate = this.inspectWithTextProtectionCache(
+                    frame.element,
+                    textProtectionCache,
+                    forceContext,
+                ).candidate ?? undefined;
+                frame.forcedAtomic = ownAdapter.decision.atomic !== false;
+                if (frame.forcedCandidate && ownAdapter.decision.atomic !== false) frame.phase = 'exit';
+            }
+        };
+        if (getActiveDomReadCache()) run();
+        else withSynchronousDomReadCache(createSynchronousDomReadCache(), run);
     }
 
     private computeDiscoveryExitCandidates(
         frame: DiscoveryFrame,
         textProtectionCache: TranslationTextProtectionCache,
     ): TranslationCandidate[] {
-        const decision = frame.ownAdapter!.decision;
-        const explicitContainer = decision.kind === 'force-target' && decision.atomic === false &&
-            (decision.target ?? frame.element) === frame.element;
-        if (frame.forcedCandidate) {
-            return frame.forcedAtomic === false && frame.descendantHasCandidate
-                ? this.inlineRunCandidates(
-                    frame.element,
-                    true,
-                    textProtectionCache,
-                    explicitContainer,
-                    frame.candidateChildBarriers,
-                )
-                : this.splitForcedCandidate(frame.forcedCandidate, decision, textProtectionCache);
-        }
-        if (decision.kind === 'skip-self' || decision.kind === 'prune-subtree' || frame.pruned) {
-            return [];
-        }
-        if (frame.descendantHasCandidate) {
-            return frame.insideStructural
-                ? []
-                : this.inlineRunCandidates(
+        const run = (): TranslationCandidate[] => {
+            const decision = frame.ownAdapter!.decision;
+            const explicitContainer = decision.kind === 'force-target' && decision.atomic === false &&
+                (decision.target ?? frame.element) === frame.element;
+            if (frame.forcedCandidate) {
+                return frame.forcedAtomic === false && frame.descendantHasCandidate
+                    ? this.inlineRunCandidates(
+                        frame.element,
+                        true,
+                        textProtectionCache,
+                        explicitContainer,
+                        frame.candidateChildBarriers,
+                    )
+                    : this.splitForcedCandidate(frame.forcedCandidate, decision, textProtectionCache);
+            }
+            if (decision.kind === 'skip-self' || decision.kind === 'prune-subtree' || frame.pruned) {
+                return [];
+            }
+            if (frame.descendantHasCandidate) {
+                return frame.insideStructural
+                    ? []
+                    : this.inlineRunCandidates(
+                        frame.element,
+                        true,
+                        textProtectionCache,
+                        explicitContainer,
+                        frame.candidateChildBarriers,
+                        undefined,
+                        this.genericDoubleBrBarriers(frame.element, textProtectionCache),
+                    );
+            }
+            const doubleBrBarriers = frame.insideStructural
+                ? null
+                : this.genericDoubleBrBarriers(frame.element, textProtectionCache);
+            if (doubleBrBarriers) {
+                return this.inlineRunCandidates(
                     frame.element,
                     true,
                     textProtectionCache,
                     explicitContainer,
                     frame.candidateChildBarriers,
                     undefined,
-                    this.genericDoubleBrBarriers(frame.element, textProtectionCache),
+                    doubleBrBarriers,
                 );
-        }
-        const doubleBrBarriers = frame.insideStructural
-            ? null
-            : this.genericDoubleBrBarriers(frame.element, textProtectionCache);
-        if (doubleBrBarriers) {
-            return this.inlineRunCandidates(
+            }
+            const candidate = this.genericCandidateForDiscovery(
                 frame.element,
-                true,
+                frame.insideStructural,
                 textProtectionCache,
-                explicitContainer,
-                frame.candidateChildBarriers,
-                undefined,
-                doubleBrBarriers,
             );
-        }
-        const candidate = this.genericCandidateForDiscovery(
-            frame.element,
-            frame.insideStructural,
-            textProtectionCache,
-        );
-        return candidate ? [candidate] : this.scope === 'all'
-            ? this.inlineRunCandidates(
-                frame.element, true, textProtectionCache, explicitContainer, frame.candidateChildBarriers,
-            )
-            : [];
+            return candidate ? [candidate] : this.scope === 'all'
+                ? this.inlineRunCandidates(
+                    frame.element, true, textProtectionCache, explicitContainer, frame.candidateChildBarriers,
+                )
+                : [];
+        };
+        return getActiveDomReadCache() ? run() : withSynchronousDomReadCache(createSynchronousDomReadCache(), run);
     }
 
-    private pushNextDiscoveryChild(frame: DiscoveryFrame, stack: DiscoveryFrame[]): boolean {
-        const child = frame.element.children.item(frame.lightIndex);
+    private pushNextDiscoveryChild(
+        frame: DiscoveryFrame,
+        stack: DiscoveryFrame[],
+        lightChildSnapshots?: WeakMap<DiscoveryFrame, HTMLCollection>,
+    ): boolean {
+        let lightChildren: HTMLCollection;
+        if (lightChildSnapshots) {
+            let cached = lightChildSnapshots.get(frame);
+            if (!cached) {
+                cached = frame.element.children;
+                lightChildSnapshots.set(frame, cached);
+            }
+            lightChildren = cached;
+        } else {
+            lightChildren = frame.element.children;
+        }
+        const child = lightChildren.item(frame.lightIndex);
         if (child) {
             frame.lightIndex += 1;
             const insideStructural = this.scope === 'content' &&
@@ -930,11 +974,26 @@ export class TranslationCandidateCore {
 
     private *walkDiscoverySteps(root: Node, promoteExplicitOwner: boolean): Generator<TranslationDiscoveryStep> {
         const visited = new Set<Element>();
-        const textProtectionCache = createTranslationTextProtectionCache();
+        let fallbackTextProtectionCache: TranslationTextProtectionCache | undefined;
+        let cachedEpoch = this.readOnlyEpoch;
+        let lightChildSnapshots = cachedEpoch ? new WeakMap<DiscoveryFrame, HTMLCollection>() : undefined;
+        const syncEpoch = () => {
+            if (this.readOnlyEpoch !== cachedEpoch) {
+                cachedEpoch = this.readOnlyEpoch;
+                lightChildSnapshots = cachedEpoch ? new WeakMap<DiscoveryFrame, HTMLCollection>() : undefined;
+                fallbackTextProtectionCache = undefined;
+            }
+        };
+        const currentTextProtectionCache = (): TranslationTextProtectionCache => {
+            syncEpoch();
+            if (this.readOnlyEpoch) return this.readOnlyEpoch.defaultInspectionContext.textProtectionCache;
+            fallbackTextProtectionCache ??= createTranslationTextProtectionCache();
+            return fallbackTextProtectionCache;
+        };
         const {roots, initialAdapter: resolvedInitialAdapter} = resolveDiscoveryRoots(
             root,
             promoteExplicitOwner,
-            textProtectionCache,
+            currentTextProtectionCache(),
             {
                 scope: this.scope,
                 hasAdapters: this.adapters.length > 0,
@@ -961,19 +1020,20 @@ export class TranslationCandidateCore {
                         continue;
                     }
                     visited.add(frame.element);
-                    this.enterDiscoveryFrame(frame, textProtectionCache, initialAdapter);
+                    this.enterDiscoveryFrame(frame, currentTextProtectionCache(), initialAdapter);
                     initialAdapter = undefined;
                     yield {element: frame.element, phase: 'enter'};
                     continue;
                 }
 
                 if (frame.phase === 'children') {
-                    if (this.pushNextDiscoveryChild(frame, stack)) continue;
+                    syncEpoch();
+                    if (this.pushNextDiscoveryChild(frame, stack, lightChildSnapshots)) continue;
                     frame.phase = 'exit';
                 }
 
                 if (!frame.exitCandidates) {
-                    frame.exitCandidates = this.computeDiscoveryExitCandidates(frame, textProtectionCache);
+                    frame.exitCandidates = this.computeDiscoveryExitCandidates(frame, currentTextProtectionCache());
                     this.discoveredCandidateChildBarriers.set(frame.element, frame.candidateChildBarriers);
                 }
 

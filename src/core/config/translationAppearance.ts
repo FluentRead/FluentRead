@@ -209,6 +209,8 @@ export interface TranslationStyleProfile {
 
 export const MAX_TRANSLATION_STYLE_PROFILES = 12;
 
+const MAX_TRANSLATION_STYLE_VALUE = 70;
+
 export function normalizeTranslationStyleProfiles(value: unknown): TranslationStyleProfile[] {
     if (!Array.isArray(value)) return [];
     const profiles: TranslationStyleProfile[] = [];
@@ -222,8 +224,9 @@ export function normalizeTranslationStyleProfiles(value: unknown): TranslationSt
             ? source.name.replace(/[\u0000-\u001f\u007f]/gu, '').trim().slice(0, 30)
             : '';
         if (!/^[a-zA-Z0-9_-]{1,64}$/u.test(id) || ids.has(id) || !name
-            || !TRANSLATION_STYLE_PRESETS.some((preset) => preset.value === source.style)) continue;
-        profiles.push({id, name, style: source.style as number, appearance: normalizeTranslationAppearance(source.appearance)});
+            || typeof source.style !== 'number' || !Number.isInteger(source.style)
+            || source.style < 0 || source.style > MAX_TRANSLATION_STYLE_VALUE) continue;
+        profiles.push({id, name, style: source.style, appearance: normalizeTranslationAppearance(source.appearance)});
         ids.add(id);
         if (profiles.length === MAX_TRANSLATION_STYLE_PROFILES) break;
     }
@@ -271,7 +274,7 @@ function swatch(id: string, value: string): TranslationColorSwatch {
 }
 
 /** 常用深色与品牌粉在前，最后两种浅色适合深色网页；品牌粉与 --fr-color-brand 源色一致，呼应图标的粉色系。 */
-export const TRANSLATION_TEXT_COLOR_SWATCHES: readonly TranslationColorSwatch[] = [
+export const TRANSLATION_TEXT_COLOR_SWATCHES: readonly TranslationColorSwatch[] = /* @__PURE__ */ (() => [
     swatch('ink', '#1f2937'),
     swatch('slate', '#475569'),
     swatch('navy', '#1d4ed8'),
@@ -283,19 +286,19 @@ export const TRANSLATION_TEXT_COLOR_SWATCHES: readonly TranslationColorSwatch[] 
     swatch('brand', '#ef4776'),
     swatch('snow', '#f1f5f9'),
     swatch('gold', '#fde68a'),
-];
+])();
 
 /** 独立背景色使用浅色为主，避免色板选中后立即遮住默认深色译文。 */
-export const TRANSLATION_BACKGROUND_COLOR_SWATCHES: readonly TranslationColorSwatch[] = [
+export const TRANSLATION_BACKGROUND_COLOR_SWATCHES: readonly TranslationColorSwatch[] = /* @__PURE__ */ (() => [
     swatch('yellow', '#fff8cc'),
     swatch('blue', '#eff6ff'),
     swatch('green', '#ecfdf5'),
     swatch('pink', '#fce7f3'),
     swatch('gray', '#e5e7eb'),
     swatch('slate', '#334155'),
-];
+])();
 
-export const TRANSLATION_LINE_COLOR_SWATCHES: readonly TranslationColorSwatch[] = [
+export const TRANSLATION_LINE_COLOR_SWATCHES: readonly TranslationColorSwatch[] = /* @__PURE__ */ (() => [
     swatch('blue', '#2563eb'),
     swatch('pink', '#ef4776'),
     swatch('orange', '#f97316'),
@@ -304,10 +307,10 @@ export const TRANSLATION_LINE_COLOR_SWATCHES: readonly TranslationColorSwatch[] 
     swatch('cyan', '#0891b2'),
     swatch('purple', '#7c3aed'),
     swatch('gray', '#64748b'),
-];
+])();
 
 /** 底色使用饱和基色，实际按各预设的强弱换算为半透明或与白色混合的浅色。 */
-export const TRANSLATION_FILL_COLOR_SWATCHES: readonly TranslationColorSwatch[] = [
+export const TRANSLATION_FILL_COLOR_SWATCHES: readonly TranslationColorSwatch[] = /* @__PURE__ */ (() => [
     swatch('yellow', '#facc15'),
     swatch('orange', '#fb923c'),
     swatch('pink', '#f472b6'),
@@ -316,7 +319,7 @@ export const TRANSLATION_FILL_COLOR_SWATCHES: readonly TranslationColorSwatch[] 
     swatch('blue', '#60a5fa'),
     swatch('purple', '#a78bfa'),
     swatch('gray', '#9ca3af'),
-];
+])();
 
 /** 预设样式读取的自定义属性；未设置时各预设回退到自己的原有配色。 */
 export const TRANSLATION_APPEARANCE_VARIABLES = {
@@ -428,8 +431,11 @@ function normalizeStep(value: unknown, fallback: number, range: {readonly min: n
     return Math.min(range.max, Math.max(range.min, Math.round(number / range.step) * range.step));
 }
 
-function normalizeChoice<T extends string>(value: unknown, choices: ReadonlyArray<{readonly value: T}>): T {
-    return choices.find((choice) => choice.value === value)?.value ?? choices[0].value;
+const TRANSLATION_FONT_WEIGHT_VALUES: readonly TranslationFontWeight[] = ['default', 'normal', 'semibold', 'bold'];
+const TRANSLATION_FONT_FAMILY_VALUES: readonly TranslationFontFamily[] = ['default', 'sans', 'serif', 'mono'];
+
+function normalizeChoice<T extends string>(value: unknown, choices: readonly T[]): T {
+    return choices.includes(value as T) ? value as T : choices[0]!;
 }
 
 export function normalizeTranslationAppearance(value: unknown): TranslationAppearance {
@@ -440,8 +446,8 @@ export function normalizeTranslationAppearance(value: unknown): TranslationAppea
         lineColor: normalizeTranslationColor(source.lineColor),
         fillColor: normalizeTranslationColor(source.fillColor),
         fontScale: normalizeStep(source.fontScale, DEFAULT_TRANSLATION_APPEARANCE.fontScale, TRANSLATION_FONT_SCALE_RANGE),
-        fontWeight: normalizeChoice(source.fontWeight, TRANSLATION_FONT_WEIGHT_OPTIONS),
-        fontFamily: normalizeChoice(source.fontFamily, TRANSLATION_FONT_FAMILY_OPTIONS),
+        fontWeight: normalizeChoice(source.fontWeight, TRANSLATION_FONT_WEIGHT_VALUES),
+        fontFamily: normalizeChoice(source.fontFamily, TRANSLATION_FONT_FAMILY_VALUES),
         opacity: normalizeStep(source.opacity, DEFAULT_TRANSLATION_APPEARANCE.opacity, TRANSLATION_OPACITY_RANGE),
         customCss: normalizeTranslationCustomCss(source.customCss),
     };

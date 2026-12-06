@@ -827,4 +827,52 @@ describe('translation cache definite oversize rejection', () => {
     await translationCache.cleanup(90_000);
     expect(whereSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('canonicalizes empty objects, reuses key shapes/memoized hashes, and evicts cleanly beyond capacity', () => {
+    expect(canonicalize({})).toBe('{}');
+    expect(canonicalize({a: 1, b: 2})).toBe('{"a":1,"b":2}');
+    expect(canonicalize({a: 3, b: 4})).toBe('{"a":3,"b":4}');
+    expect(canonicalize({c: 5})).toBe('{"c":5}');
+    expect(canonicalize({a: 6, b: 7})).toBe('{"a":6,"b":7}');
+    expect(canonicalize({a: 'line\n"quoted"'})).toBe('{"a":"line\\n\\"quoted\\""}');
+    for (let i = 0; i < 270; i += 1) {
+      expect(canonicalize({[`k_${i}`]: i, a: true})).toBe(`{"a":true,"k_${i}":${i}}`);
+    }
+    const repeated = buildTranslationCacheKey({text: 'same-item', to: 'zh-CN'});
+    expect(buildTranslationCacheKey({text: 'same-item', to: 'zh-CN'})).toBe(repeated);
+    // 超长 payload（> 2048 字符）不进入键备忘录，仍生成精确 SHA-256 键
+    const hugeKey = buildTranslationCacheKey({text: 'x'.repeat(2100), to: 'zh-CN'});
+    expect(hugeKey).toMatch(/^v3:[0-9a-f]{64}$/);
+    expect(buildTranslationCacheKey({text: 'x'.repeat(2100), to: 'zh-CN'})).toBe(hugeKey);
+    for (let i = 0; i < 520; i += 1) {
+      expect(buildTranslationCacheKey({text: `memo-${i}`, to: 'zh-CN'})).toMatch(/^v3:[0-9a-f]{64}$/);
+    }
+  });
+
+  it('awaits an in-flight timer-triggered touch flush before maintenance reads persisted LRU order', async () => {
+    await translationCache.set('in-flight-touch', '译文', 1_000);
+    const actualBulkGet = translationCacheDb.entries.bulkGet.bind(translationCacheDb.entries);
+    let releaseFlush!: () => void;
+    let flushEntered!: () => void;
+    const flushStarted = new Promise<void>((resolve) => {flushEntered = resolve;});
+    const flushGate = new Promise<void>((resolve) => {releaseFlush = resolve;});
+    vi.spyOn(translationCacheDb.entries, 'bulkGet').mockImplementationOnce((async (keys: string[]) => {
+      flushEntered();
+      await flushGate;
+      return actualBulkGet(keys);
+    }) as never);
+
+    await translationCache.get('in-flight-touch', 9_000);
+    await flushStarted;
+    let statsResolved = false;
+    const statsPromise = translationCache.getStats(9_000).then((stats) => {
+      statsResolved = true;
+      return stats;
+    });
+    await Promise.resolve();
+    expect(statsResolved).toBe(false);
+    releaseFlush();
+    await statsPromise;
+    await expect(translationCacheDb.entries.get('in-flight-touch')).resolves.toMatchObject({lastAccessedAt: 9_000});
+  });
 });

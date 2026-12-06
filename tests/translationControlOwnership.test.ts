@@ -13,7 +13,8 @@ import {
     getDirectInlineRuns,
     isTranslationControlElement,
 } from '@/src/core/translation/layout';
-import {maxComposedAncestorDepth} from '@/src/core/translation/dom';
+import {isExtensionElementSelf, maxComposedAncestorDepth} from '@/src/core/translation/dom';
+import {createTranslationTextProtectionCache} from '@/src/core/translation/text';
 import {
     beginTranslation,
     markTranslationComplete,
@@ -298,6 +299,12 @@ describe('交互控件翻译所有权回归', () => {
         expect(classifyGenericCandidate(label)).toBeNull();
         const detached = document.createElement('div');
         expect(findTranslationControlOwner(detached)).toBeNull();
+        const detachedSpan = document.createElement('span');
+        detachedSpan.textContent = 'Detached label';
+        expect(classifyGenericCandidate(detachedSpan, undefined, false, createTranslationTextProtectionCache(), undefined, 'all')).toMatchObject({kind: 'control'});
+        const floatingBall = document.createElement('div');
+        floatingBall.id = 'fluent-read-floating-ball-container';
+        expect(isExtensionElementSelf(floatingBall)).toBe(true);
         let nested = owner;
         for (let index = 0; index <= maxComposedAncestorDepth; index += 1) {
             const child = document.createElement('div');
@@ -305,5 +312,41 @@ describe('交互控件翻译所有权回归', () => {
             nested = child;
         }
         expect(findTranslationControlOwner(nested)).toBeNull();
+    });
+
+    it('discoverSteps 在只读缓存 invalidate 与跨 epoch 步进时刷新文本保护缓存与子节点快照', () => {
+        const {document} = fixture();
+        const section = document.createElement('section');
+        const first = document.createElement('p');
+        first.textContent = 'First readable paragraph before invalidation.';
+        const second = document.createElement('p');
+        second.textContent = 'Second readable paragraph after mutation.';
+        section.append(first, second);
+        document.body.appendChild(section);
+
+        const core = new TranslationCandidateCore();
+        const discovered: Element[] = [];
+        let steps!: Generator<ReturnType<TranslationCandidateCore['discoverSteps']> extends Generator<infer T> ? T : never>;
+        core.withSynchronousReadCache((invalidate) => {
+            steps = core.discoverSteps(section);
+            const firstStep = steps.next();
+            expect(firstStep.done).toBe(false);
+            // 在第一步之后修改 DOM 并 invalidate：禁止沿用旧的 textProtectionCache 与子节点快照。
+            second.setAttribute('translate', 'no');
+            const third = document.createElement('p');
+            third.textContent = 'Third paragraph added after invalidate.';
+            section.appendChild(third);
+            invalidate();
+            const secondStep = steps.next();
+            expect(secondStep.done).toBe(false);
+            if (secondStep.value?.candidate) discovered.push(secondStep.value.candidate.element);
+        });
+        // 退出 withSynchronousReadCache 后继续步进，应切换到非 epoch 路径并看到最新 DOM。
+        for (const step of steps) {
+            if (step.candidate) discovered.push(step.candidate.element);
+        }
+        expect(discovered).toContain(first);
+        expect(discovered).not.toContain(second);
+        expect(discovered.some((element) => element.textContent === 'Third paragraph added after invalidate.')).toBe(true);
     });
 });

@@ -1,8 +1,8 @@
 /**
  * @file src/app/offscreen/runtime.ts
- * 文件职责：作为 Chrome Offscreen 与 Firefox/Safari MV2 后台 iframe 共用 DOM 页面的组合根，创建独占 TTS 播放器并安装一次 runtime 消息监听，把浏览器资源适配给各离屏用例。
- * 主要内容：装配按需创建、空闲释放的字幕读音 Worker；智能高亮消息携带所选模型，模型下载与状态互相独立、推理共用单 Worker 预算；将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 创建/释放和带 frame/page 路由的状态回传，向图片离屏 I/O 注入后台回传通道（Safari 同源页面通道），向播放控制入口注入扩展 ID 校验，组合 Chrome Translation、OCR、图片/区域翻译与语言包下载依赖，把朗读模型、字幕模型和语言包的下载进度发布给后台，注册 message listener 并在 pagehide 时统一释放包括本地视频转写 Worker 在内的离屏资源。
- * 模块边界：本文件只负责 Web API 资源与用例装配，不解析业务消息、不实现 OCR/翻译，也不创建 Offscreen document；两种浏览器容器的文档生命周期均由 platform/offscreen client 和 WXT 入口管理。
+ * 文件职责：作为 Chrome Offscreen 与 Firefox/Safari MV2 后台 iframe 共用 DOM 页面的组合根，创建独占 TTS 播放器并安装一次 runtime 消息监听，把浏览器资源按需懒加载适配给各离屏用例。
+ * 主要内容：在首次收到对应消息时按需动态导入图片 OCR/漫画（并注入 Safari 同源后台回传通道）、Chrome 翻译、字幕读音标注、智能高亮、本地视频转写/模型迁移与本地朗读模块，减少离屏文档冷启动解析开销；保持本地翻译下载通知同步接入，将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 与扩展 ID 校验，并在 pagehide 时仅释放已实际加载创建的离屏资源与 Worker。
+ * 模块边界：本文件只负责 Web API 资源与用例按需装配，不解析业务消息、不实现 OCR/翻译，也不创建 Offscreen document；两种浏览器容器的文档生命周期均由 platform/offscreen client 和 WXT 入口管理。
  */
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
 import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
@@ -11,24 +11,7 @@ import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {probeEdgeHardwareCapabilities} from '@/src/platform/browser/edgeHardwareProbe';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
-import {
-    downloadImageOcrLanguages,
-    removeImageOcrLanguages,
-    disposeImageOcrWorker,
-    configureImageOffscreenBackgroundRuntime,
-    fetchImageInOffscreen,
-    translateAreaInOffscreen,
-    cropAreaInOffscreen,
-    translateImageInOffscreen,
-    mangaOcrModelStatus,
-    mangaInferenceClient,
-    removeMangaModelAsset,
-    removeMangaModels,
-    disposeMangaModels,
-} from './imageTranslation';
 import {createOffscreenMessageListener} from './messageRouter';
-import {createReadingAnnotationRuntime} from '@/src/features/video-subtitle/offscreen/readingAnnotation';
-import {createInformationHighlightModelsRuntime, probeInformationHighlightWebGpu} from '@/src/features/information-highlight/offscreen/runtime';
 import {DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID} from '@/src/core/config/informationHighlightModel';
 import {INFORMATION_HIGHLIGHT_DOWNLOAD_ID} from '@/src/features/information-highlight/protocol';
 import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
@@ -36,17 +19,7 @@ import {parseSelectionTtsRoute} from '@/src/features/selection-translation/proto
 import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
 import {normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
 import {createSelectionTtsPlayer} from './ttsPlayback';
-import {disposeChromeTranslationModels, translateWithChromeApi, type ChromeTranslationEnvironment} from './translation';
-import {moveVideoAiModelToSharedDirectory} from '@/src/features/video-subtitle/offscreen/modelCache';
-import * as localVideoTranscription from '@/src/features/video-subtitle/offscreen/transcription';
-import {
-    cancelLocalTtsModelPrepare,
-    disposeLocalTtsWorker,
-    getLocalTtsModelStatus,
-    prepareLocalTtsModel,
-    removeLocalTtsModel,
-    synthesizeLocalTts,
-} from '@/src/features/local-tts/offscreen/tts';
+import type {ChromeTranslationEnvironment} from './translation';
 import {
     disposeLocalTranslationWorker,
     configureLocalTranslationDownloadNotifications,
@@ -57,6 +30,14 @@ import {
     translateLocalText,
 } from '@/src/features/local-translation/offscreen/translation';
 
+type ImageTranslationModule = typeof import('./imageTranslation');
+type ChromeTranslationModule = typeof import('./translation');
+type ReadingAnnotationRuntime = ReturnType<typeof import('@/src/features/video-subtitle/offscreen/readingAnnotation').createReadingAnnotationRuntime>;
+type InformationHighlightRuntime = ReturnType<typeof import('@/src/features/information-highlight/offscreen/runtime').createInformationHighlightModelsRuntime>;
+type VideoTranscriptionModule = typeof import('@/src/features/video-subtitle/offscreen/transcription');
+type VideoModelCacheModule = typeof import('@/src/features/video-subtitle/offscreen/modelCache');
+type LocalTtsModule = typeof import('@/src/features/local-tts/offscreen/tts');
+
 function decodeAudioBase64(audioBase64: string): Uint8Array {
     const binary = atob(audioBase64);
     const bytes = new Uint8Array(binary.length);
@@ -64,14 +45,46 @@ function decodeAudioBase64(audioBase64: string): Uint8Array {
     return bytes;
 }
 
-/** 组装 Offscreen 的实验 API、Audio/Blob 和图片 OCR 浏览器能力。 */
+function createLazyLoader<T>(
+    load: () => Promise<T>,
+    disposeLoaded?: (value: T) => void,
+): {load(): Promise<T>; getLoaded(): T | null; dispose(): void} {
+    let loaded: T | null = null;
+    let pending: Promise<T> | null = null;
+    let disposed = false;
+    return {
+        load: () => (pending ??= load().then(
+            (value) => {
+                if (disposed) {
+                    pending = null;
+                    disposeLoaded?.(value);
+                    throw new Error('Offscreen runtime disposed');
+                }
+                loaded = value;
+                return value;
+            },
+            (error) => {
+                pending = null;
+                throw error;
+            },
+        )),
+        getLoaded: () => loaded,
+        dispose: () => {
+            disposed = true;
+            if (loaded) {
+                const value = loaded;
+                loaded = null;
+                disposeLoaded?.(value);
+            }
+        },
+    };
+}
+
+/** 组装 Offscreen 的实验 API、Audio/Blob 与按需动态加载的离屏能力。 */
 export function startOffscreenApp(): void {
     const runtime = browserCapabilities.browser === 'safari'
         ? createExtensionPageRuntime(() => chrome.runtime, () => window.parent === window ? undefined : window.parent as unknown as ExtensionPageMessageTarget, () => window.location.href)
         : chrome.runtime;
-    // 图片文字翻译、取消与进度也必须经同一通道；Safari 原生 runtime 不把子 iframe 消息交给后台页。
-    configureImageOffscreenBackgroundRuntime(runtime);
-    const readingAnnotation = createReadingAnnotationRuntime({createWorker: () => new Worker(chrome.runtime.getURL('readingAnnotationWorker.js'), {type: 'module'})});
     const downloadNotifications = createCoalescedDownloadNotifier((snapshot) => new Promise<void>((resolve) => {
         try {
             runtime.sendMessage({type: 'fluentReadLocalTranslationDownloadProgress', snapshot}, () => {
@@ -86,15 +99,58 @@ export function startOffscreenApp(): void {
     const downloads = createDownloadProgressPublisher((message) => {
         runtime.sendMessage(message, () => void runtime.lastError);
     }, {heartbeatIntervalMs: 15_000});
-    const informationHighlight = createInformationHighlightModelsRuntime({
-        createWorker: () => new Worker(chrome.runtime.getURL('informationHighlightWorker.js'), {type: 'module'}),
-        probe: probeInformationHighlightWebGpu,
-        budget: withLocalInferenceBudget,
-        notify: (progress, modelId) => {
-            const id = modelId === DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID ? INFORMATION_HIGHLIGHT_DOWNLOAD_ID : `${INFORMATION_HIGHLIGHT_DOWNLOAD_ID}:${modelId}`;
-            if (progress) downloads.report(id, progress); else downloads.finish(id);
+
+    const imageTranslation = createLazyLoader<ImageTranslationModule>(
+        async () => {
+            const mod = await import('./imageTranslation');
+            // 图片文字翻译、取消与进度也必须经同一通道；Safari 原生 runtime 不把子 iframe 消息交给后台页。
+            mod.configureImageOffscreenBackgroundRuntime(runtime);
+            return mod;
         },
-    });
+        (mod) => {
+            mod.configureImageOffscreenBackgroundRuntime(undefined);
+            mod.disposeImageOcrWorker();
+            mod.disposeMangaModels();
+        },
+    );
+    const chromeTranslation = createLazyLoader<ChromeTranslationModule>(
+        () => import('./translation'),
+        (mod) => mod.disposeChromeTranslationModels(self as ChromeTranslationEnvironment),
+    );
+    const readingAnnotation = createLazyLoader<ReadingAnnotationRuntime>(
+        () => import('@/src/features/video-subtitle/offscreen/readingAnnotation').then((mod) => (
+            mod.createReadingAnnotationRuntime({
+                createWorker: () => new Worker(chrome.runtime.getURL('readingAnnotationWorker.js'), {type: 'module'}),
+            })
+        )),
+        (instance) => instance.dispose(),
+    );
+    const informationHighlight = createLazyLoader<InformationHighlightRuntime>(
+        () => import('@/src/features/information-highlight/offscreen/runtime').then((mod) => (
+            mod.createInformationHighlightModelsRuntime({
+                createWorker: () => new Worker(chrome.runtime.getURL('informationHighlightWorker.js'), {type: 'module'}),
+                probe: mod.probeInformationHighlightWebGpu,
+                budget: withLocalInferenceBudget,
+                notify: (progress, modelId) => {
+                    const id = modelId === DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID ? INFORMATION_HIGHLIGHT_DOWNLOAD_ID : `${INFORMATION_HIGHLIGHT_DOWNLOAD_ID}:${modelId}`;
+                    if (progress) downloads.report(id, progress); else downloads.finish(id);
+                },
+            })
+        )),
+        (instance) => instance.dispose(),
+    );
+    const videoTranscription = createLazyLoader<VideoTranscriptionModule>(
+        () => import('@/src/features/video-subtitle/offscreen/transcription'),
+        (mod) => {
+            if ('disposeLocalVideoTranscriber' in mod) mod.disposeLocalVideoTranscriber();
+        },
+    );
+    const videoModelCache = createLazyLoader<VideoModelCacheModule>(() => import('@/src/features/video-subtitle/offscreen/modelCache'));
+    const localTts = createLazyLoader<LocalTtsModule>(
+        () => import('@/src/features/local-tts/offscreen/tts'),
+        (mod) => mod.disposeLocalTtsWorker(),
+    );
+
     const ttsPlayer = createSelectionTtsPlayer({
         createAudio: () => new Audio(),
         decodeBase64: decodeAudioBase64,
@@ -117,41 +173,55 @@ export function startOffscreenApp(): void {
     });
     const listener = createOffscreenMessageListener({
         runtimeId: chrome.runtime.id,
-        readingAnnotation,
-        informationHighlight,
-        translate: (data, signal) => translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
+        readingAnnotation: {
+            annotate: async (input, signal) => (await readingAnnotation.load()).annotate(input, signal),
+        },
+        informationHighlight: {
+            status: async (modelId) => (await informationHighlight.load()).status(modelId),
+            prepare: async (modelId) => (await informationHighlight.load()).prepare(modelId),
+            pause: async (modelId) => (await informationHighlight.load()).pause(modelId),
+            remove: async (modelId) => (await informationHighlight.load()).remove(modelId),
+            score: async (text, signal, modelId) => (await informationHighlight.load()).score(text, signal, modelId),
+        },
+        translate: async (data, signal) => (await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
         ttsPlayer,
-        translateImage: translateImageInOffscreen,
-        translateArea: translateAreaInOffscreen,
-        cropArea: cropAreaInOffscreen,
-        fetchImage: fetchImageInOffscreen,
+        translateImage: async (...args) => (await imageTranslation.load()).translateImageInOffscreen(...args),
+        translateArea: async (...args) => (await imageTranslation.load()).translateAreaInOffscreen(...args),
+        cropArea: async (image, selection, signal) => (await imageTranslation.load()).cropAreaInOffscreen(image, selection, signal),
+        fetchImage: async (...args) => (await imageTranslation.load()).fetchImageInOffscreen(...args),
         // 后台按语言逐个请求；标识与界面按语言订阅的键一致。
         downloadOcrLanguages: (languages) => downloads.track(
             ocrLanguageDownloadId(languages.join('-')),
-            onProgress => downloadImageOcrLanguages(languages, undefined, onProgress),
+            async onProgress => (await imageTranslation.load()).downloadImageOcrLanguages(languages, undefined, onProgress),
         ),
-        removeOcrLanguages: removeImageOcrLanguages,
-        mangaModelStatus:async () => ({...await mangaOcrModelStatus(mangaInferenceClient.getDownloadState()), inference:mangaInferenceClient.getDiagnostics()}),
-        removeMangaModels,
+        removeOcrLanguages: async (languages) => (await imageTranslation.load()).removeImageOcrLanguages(languages),
+        mangaModelStatus: async () => {
+            const mod = await imageTranslation.load();
+            return {...await mod.mangaOcrModelStatus(mod.mangaInferenceClient.getDownloadState()), inference: mod.mangaInferenceClient.getDiagnostics()};
+        },
+        removeMangaModels: async () => (await imageTranslation.load()).removeMangaModels(),
         videoAi: {
-            transcribe: (request) => localVideoTranscription.transcribeLocalVideoAudio(request),
+            transcribe: async (request) => (await videoTranscription.load()).transcribeLocalVideoAudio(request),
             // 预热只加载已缓存的模型；只有预下载才有网络进度可发布。
             prepare: (request) => request.keepWarm === true
-                ? localVideoTranscription.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId})
+                ? videoTranscription.load().then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId}))
                 : downloads.track(
                     videoModelDownloadId(normalizeVideoLocalTranscriptionModel(request.model)),
-                    onProgress => localVideoTranscription.prepareLocalVideoTranscriptionModel(request.model, {
+                    async onProgress => (await videoTranscription.load()).prepareLocalVideoTranscriptionModel(request.model, {
                         keepWarm: false,
                         onProgress,
                         preference: request.preference,
                         ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
                     }),
                 ),
-            cancel: localVideoTranscription.cancelLocalVideoTranscription,
-            removeModel: request => localVideoTranscription.removeLocalVideoTranscriptionModel(request.model),
+            cancel: async (streamId, reason) => (await videoTranscription.load()).cancelLocalVideoTranscription(streamId, reason),
+            removeModel: async request => (await videoTranscription.load()).removeLocalVideoTranscriptionModel(request.model),
             shareModel: request => downloads.track(
                 videoModelDownloadId(normalizeVideoLocalTranscriptionModel(request.model)),
-                onProgress => moveVideoAiModelToSharedDirectory(request.model, onProgress, localVideoTranscription.removeLocalVideoTranscriptionModel),
+                async onProgress => {
+                    const [cacheMod, transcriptionMod] = await Promise.all([videoModelCache.load(), videoTranscription.load()]);
+                    return cacheMod.moveVideoAiModelToSharedDirectory(request.model, onProgress, transcriptionMod.removeLocalVideoTranscriptionModel);
+                },
             ),
         },
         localTranslation: {
@@ -169,7 +239,7 @@ export function startOffscreenApp(): void {
             dispose: disposeLocalTranslationWorker,
         },
         localTts: {
-            synthesize: (request, signal) => synthesizeLocalTts(
+            synthesize: async (request, signal) => (await localTts.load()).synthesizeLocalTts(
                 request.text,
                 request.language,
                 request.voice,
@@ -178,16 +248,19 @@ export function startOffscreenApp(): void {
             ),
             prepare: (request) => downloads.track(
                 LOCAL_TTS_DOWNLOAD_ID,
-                report => (request.preference || request.customMirrorUrl
-                    ? prepareLocalTtsModel(request.keepWarm === true, report, undefined, {
-                        ...(request.preference ? {preference: request.preference} : {}),
-                        ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
-                    })
-                    : prepareLocalTtsModel(request.keepWarm === true, report)),
+                async report => {
+                    const mod = await localTts.load();
+                    return request.preference || request.customMirrorUrl
+                        ? mod.prepareLocalTtsModel(request.keepWarm === true, report, undefined, {
+                            ...(request.preference ? {preference: request.preference} : {}),
+                            ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
+                        })
+                        : mod.prepareLocalTtsModel(request.keepWarm === true, report);
+                },
             ),
-            status: getLocalTtsModelStatus,
-            removeModel: async () => { await removeLocalTtsModel(); },
-            dispose: disposeLocalTtsWorker,
+            status: async () => (await localTts.load()).getLocalTtsModelStatus(),
+            removeModel: async () => { await (await localTts.load()).removeLocalTtsModel(); },
+            dispose: () => { localTts.getLoaded()?.disposeLocalTtsWorker(); },
         },
         edgeAi: {
             probeHardware: (forceRefresh) => probeEdgeHardwareCapabilities({forceRefresh}),
@@ -195,10 +268,10 @@ export function startOffscreenApp(): void {
                 const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
                 return estimate ? {quota: estimate.quota, usage: estimate.usage} : null;
             },
-            cancelLocalTtsPrepare: () => cancelLocalTtsModelPrepare(),
-            cancelVideoAiPrepare: (model) => localVideoTranscription.cancelVideoAiModelPrepare(model),
-            getActiveVideoAiDownloads: () => localVideoTranscription.getActiveVideoAiModelDownloads(),
-            removeMangaModelAsset: (kind) => removeMangaModelAsset(kind),
+            cancelLocalTtsPrepare: () => localTts.getLoaded()?.cancelLocalTtsModelPrepare() ?? false,
+            cancelVideoAiPrepare: (model) => videoTranscription.getLoaded()?.cancelVideoAiModelPrepare(model) ?? false,
+            getActiveVideoAiDownloads: () => videoTranscription.getLoaded()?.getActiveVideoAiModelDownloads() ?? [],
+            removeMangaModelAsset: async (kind) => (await imageTranslation.load()).removeMangaModelAsset(kind),
             syncMirrorState: ({preference, customMirrorUrl, probes}) => {
                 setSharedModelMirrorPreferences({preference, customMirrorUrl});
                 if (probes.length > 0) {
@@ -221,18 +294,15 @@ export function startOffscreenApp(): void {
         : undefined;
     window.addEventListener('pagehide', () => {
         removePageListener?.();
-        configureImageOffscreenBackgroundRuntime(undefined);
         downloadNotifications.dispose();
         readingAnnotation.dispose();
         ttsPlayer.dispose();
-        disposeChromeTranslationModels(self as ChromeTranslationEnvironment);
-        disposeImageOcrWorker();
+        chromeTranslation.dispose();
+        imageTranslation.dispose();
         disposeLocalTranslationWorker();
-        disposeLocalTtsWorker();
-        if ('disposeLocalVideoTranscriber' in localVideoTranscription) {
-            localVideoTranscription.disposeLocalVideoTranscriber();
-        }
-        disposeMangaModels();
+        localTts.dispose();
+        videoTranscription.dispose();
+        videoModelCache.dispose();
         informationHighlight.dispose();
     }, {once: true});
 }

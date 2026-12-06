@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import type {Plugin} from 'vite';
+import {compactPdfWorkerLookupTables} from '../wasm/pdf-worker-tables-slim-build';
 
 /**
  * 固定版本依赖的扩展 CSP 适配。原始依赖、许可证及 WASM 字节保持不变；只在构建副本中
@@ -11,6 +12,7 @@ const SOURCE_SHA256 = {
     'jszip': 'acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e',
     'pdfjs-main': '2792b7c390ad6d5f4245d326b70deebbc990fa4bcac691412f6df886abb9e867',
     'pdfjs-worker': 'b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31',
+    'pdfjs-modern-worker': '1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa',
     'fontkit': '62ad9c769e6a7a9028b0c711504908f0a231955b39619aaabd56dd4eabe800be',
     'lodash-root': 'df58ff96c454ca91ace20d20e6af49b354c70dfba7e737adc00cd23e8ff77168',
     'onnx-asyncify': '5959c6733039619c9af710d8e1bae8d6e84402787990637be987c2b1bd6c5fa9',
@@ -75,6 +77,13 @@ export function patchExtensionVendorSource(kind: ExtensionVendorSource, original
             // 保留 PostScript 解释执行策略。图片解码仍可使用预编译的本地 WASM。
             source = replaceOnce(source, 'try{if(e.useWasm){const e=buildPostScriptWasmFunction(s,a,r);if(e)return setArity(e,i,o)}}catch{}warn("Failed to compile PostScript function to wasm, falling back to JS");', '');
             return replaceOnce(source, ':PSStackBasedInterpreter.build(r,t,n)}(s,a,r),i,o)', ':PSStackBasedInterpreter.build(r,t,n)}(s,a,r,!0),i,o)');
+        case 'pdfjs-modern-worker': {
+            // 现代 PDF.js 6 Worker 无 Function() 调用；固定 PostScript 走解释执行，图片解码保留预编译本地 WASM；
+            // 不裁剪内部函数/类范围以免破坏 calculateMD5 等跨子系统引用，仅对静态查找表做 100% 无损紧凑编码。
+            source = replaceOnce(source, 'try{if(e.useWasm){const e=buildPostScriptWasmFunction(r,n,s);if(e)return setArity(e,i,o)}}catch{}warn("Failed to compile PostScript function to wasm, falling back to JS");', '');
+            source = replaceOnce(source, ':PSStackBasedInterpreter.build(s,t,a)}(r,n,s),i,o)', ':PSStackBasedInterpreter.build(s,t,a)}(r,n,s,!0),i,o)');
+            return compactPdfWorkerLookupTables(source);
+        }
         case 'fontkit':
             source = replaceOnce(source, "bound = Function('binder', 'return function (' + boundArgs.join(',') + '){ return binder.apply(this,arguments); }')(binder);",
                 "bound = function () { return binder.apply(this, arguments); };\n  Object.defineProperty(bound, 'length', {value: boundLength});");
@@ -129,9 +138,12 @@ export function extensionCspBuildPlugin(): Plugin {
         },
         load(id) {
             const file = id.split('?')[0].replace(/\\/g, '/');
-            if (!/(?:^|\/)pdfjs-dist\/legacy\/build\/pdf\.worker\.min\.mjs$/.test(file)
+            const isLegacyWorker = /(?:^|\/)pdfjs-dist\/legacy\/build\/pdf\.worker\.min\.mjs$/.test(file);
+            const isModernWorker = /(?:^|\/)pdfjs-dist\/build\/pdf\.worker\.min\.mjs$/.test(file);
+            if ((!isLegacyWorker && !isModernWorker)
                 || !new URLSearchParams(id.split('?')[1] ?? '').has('url')) return;
-            const source = patchExtensionVendorSource('pdfjs-worker', fs.readFileSync(file, 'utf8'));
+            const kind: ExtensionVendorSource = isModernWorker ? 'pdfjs-modern-worker' : 'pdfjs-worker';
+            const source = patchExtensionVendorSource(kind, fs.readFileSync(file, 'utf8'));
             const reference = this.emitFile({type: 'asset', fileName: 'assets/pdf.worker.min.mjs', source});
             workerReferences.add(reference);
             return `export default import.meta.ROLLUP_FILE_URL_${reference};`;

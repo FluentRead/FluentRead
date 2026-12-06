@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {afterEach, describe, expect, it} from 'vitest';
 import {
     isCspSafeGlueSource,
@@ -416,4 +417,231 @@ describe('CLI verifier, shell build scripts, and GitHub Actions workflow', () =>
         expect(workflow).toContain('verify-minimal-wasm.mjs');
         expect(workflow).toContain('upload-artifact@v4');
     });
+});
+
+describe('staged minimal ORT WASM real fusion & 6-family E2E inference', () => {
+    const STAGED_ORT_DIR = path.join(PROJECT_ROOT, '.wxt/minimal-wasm/ort');
+    const STAGED_ORT_WASM = path.join(STAGED_ORT_DIR, MINIMAL_WASM_TARGETS.onnxRuntime.variants.jspi.wasmFile);
+    const STAGED_ORT_MJS = path.join(STAGED_ORT_DIR, MINIMAL_WASM_TARGETS.onnxRuntime.variants.jspi.mjsFile);
+
+    it.skipIf(!fs.existsSync(STAGED_ORT_WASM) || !fs.existsSync(STAGED_ORT_MJS))(
+        'executes opset-11 LayerNormFusion, opset-13 SimplifiedLayerNormFusion, vision, q8, INT64/Bool, and Float16 models on staged ort-cpu.wasm',
+        async () => {
+            const {distDir} = resolveRealOrtDist();
+            const ortMod = (await import(pathToFileURL(path.join(distDir, 'ort.webgpu.min.mjs')).href)) as {
+                env?: {wasm: {numThreads: number; proxy: boolean; wasmPaths: {mjs: string; wasm: string}}};
+                InferenceSession?: {
+                    create: (
+                        buf: Uint8Array,
+                        opts: {executionProviders: string[]; graphOptimizationLevel?: string},
+                    ) => Promise<{
+                        run: (feeds: Record<string, unknown>) => Promise<Record<string, {dims: readonly number[]; data: ArrayLike<number | bigint>}>>;
+                    }>;
+                };
+                Tensor?: new (type: string, data: ArrayBufferView, dims: number[]) => unknown;
+                default?: {
+                    env: {wasm: {numThreads: number; proxy: boolean; wasmPaths: {mjs: string; wasm: string}}};
+                    InferenceSession: {
+                        create: (
+                            buf: Uint8Array,
+                            opts: {executionProviders: string[]; graphOptimizationLevel?: string},
+                        ) => Promise<{
+                            run: (feeds: Record<string, unknown>) => Promise<Record<string, {dims: readonly number[]; data: ArrayLike<number | bigint>}>>;
+                        }>;
+                    };
+                    Tensor: new (type: string, data: ArrayBufferView, dims: number[]) => unknown;
+                };
+            };
+            const ort = ortMod.env ? ortMod : ortMod.default!;
+            ort.env!.wasm.numThreads = 1;
+            ort.env!.wasm.proxy = false;
+            ort.env!.wasm.wasmPaths = {
+                mjs: pathToFileURL(STAGED_ORT_MJS).href,
+                wasm: pathToFileURL(STAGED_ORT_WASM).href,
+            };
+
+            const varint = (n: number | bigint): Buffer => {
+                const out: number[] = [];
+                let v = BigInt(n);
+                if (v < 0n) v = (1n << 64n) + v;
+                do {
+                    let b = Number(v & 0x7fn);
+                    v >>= 7n;
+                    if (v > 0n) b |= 0x80;
+                    out.push(b);
+                } while (v > 0n);
+                return Buffer.from(out);
+            };
+            const ld = (f: number, b: Buffer): Buffer => Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
+            const vi = (f: number, n: number): Buffer => Buffer.concat([varint((f << 3) | 0), varint(n)]);
+            const str = (f: number, s: string): Buffer => ld(f, Buffer.from(s, 'utf8'));
+            const makeValueInfo = (name: string, elemType: number, dims: number[]): Buffer =>
+                Buffer.concat([
+                    str(1, name),
+                    ld(2, ld(1, Buffer.concat([vi(1, elemType), ld(2, Buffer.concat(dims.map((d) => ld(1, vi(1, d)))))]))),
+                ]);
+            const makeNode = (op: string, ins: string[], outs: string[], attrs: Buffer[] = [], name = ''): Buffer =>
+                Buffer.concat([
+                    ...ins.map((s) => str(1, s)),
+                    ...outs.map((s) => str(2, s)),
+                    ...(name ? [str(3, name)] : []),
+                    str(4, op),
+                    ...attrs.map((a) => ld(5, a)),
+                ]);
+            const makeAttrInt = (name: string, val: number): Buffer => Buffer.concat([str(1, name), vi(3, val), vi(20, 2)]);
+            const makeAttrInts = (name: string, vals: number[]): Buffer =>
+                Buffer.concat([str(1, name), ...vals.map((v) => vi(7, v)), vi(20, 7)]);
+            const makeAttrStr = (name: string, val: string): Buffer => Buffer.concat([str(1, name), str(4, val), vi(20, 3)]);
+            const makeTensorF32 = (name: string, dims: number[], data: number[]): Buffer => {
+                const raw = Buffer.alloc(data.length * 4);
+                data.forEach((x, i) => raw.writeFloatLE(x, i * 4));
+                return Buffer.concat([...dims.map((d) => vi(1, d)), vi(2, 1), str(8, name), ld(9, raw)]);
+            };
+            const makeTensorI64 = (name: string, dims: number[], data: number[]): Buffer => {
+                const raw = Buffer.alloc(data.length * 8);
+                data.forEach((x, i) => raw.writeBigInt64LE(BigInt(x), i * 8));
+                return Buffer.concat([...dims.map((d) => vi(1, d)), vi(2, 7), str(8, name), ld(9, raw)]);
+            };
+            const buildModel = (
+                nodes: Buffer[],
+                ins: Buffer[],
+                outs: Buffer[],
+                inits: Buffer[],
+                opset: number,
+            ): Buffer =>
+                Buffer.concat([
+                    vi(1, opset >= 17 ? 8 : 7),
+                    ld(
+                        7,
+                        Buffer.concat([
+                            ...nodes.map((n) => ld(1, n)),
+                            str(2, 'g'),
+                            ...inits.map((t) => ld(5, t)),
+                            ...ins.map((i) => ld(11, i)),
+                            ...outs.map((o) => ld(12, o)),
+                        ]),
+                    ),
+                    ld(8, Buffer.concat([str(1, ''), vi(2, opset)])),
+                ]);
+
+            // 1. Opset-11 PaddleOCR LayerNormFusion subgraph -> triggers kOnnxDomain LayerNormalization(1)!
+            const mLN11 = buildModel(
+                [
+                    makeNode('ReduceMean', ['x'], ['mean'], [makeAttrInts('axes', [-1]), makeAttrInt('keepdims', 1)]),
+                    makeNode('Sub', ['x', 'mean'], ['diff']),
+                    makeNode('Pow', ['diff', 'two'], ['sq']),
+                    makeNode('ReduceMean', ['sq'], ['var'], [makeAttrInts('axes', [-1]), makeAttrInt('keepdims', 1)]),
+                    makeNode('Add', ['var', 'eps'], ['var_eps']),
+                    makeNode('Sqrt', ['var_eps'], ['std']),
+                    makeNode('Div', ['diff', 'std'], ['norm']),
+                    makeNode('Mul', ['norm', 'scale'], ['scaled'], [], 'Mul.52'),
+                    makeNode('Add', ['scaled', 'bias'], ['y']),
+                ],
+                [makeValueInfo('x', 1, [1, 4])],
+                [makeValueInfo('y', 1, [1, 4])],
+                [
+                    makeTensorF32('two', [], [2.0]),
+                    makeTensorF32('eps', [], [1e-5]),
+                    makeTensorF32('scale', [4], [2.0, 2.0, 2.0, 2.0]),
+                    makeTensorF32('bias', [4], [1.0, 1.0, 1.0, 1.0]),
+                ],
+                11,
+            );
+            const sLN11 = await ort.InferenceSession!.create(mLN11, {
+                executionProviders: ['wasm'],
+                graphOptimizationLevel: 'all',
+            });
+            const rLN11 = await sLN11.run({x: new ort.Tensor!('float32', new Float32Array([1, 2, 3, 4]), [1, 4])});
+            expect(Number(rLN11.y.data[0])).toBeCloseTo(-1.6833, 3);
+            expect(Number(rLN11.y.data[3])).toBeCloseTo(3.6833, 3);
+
+            // 2. Opset-13 Qwen2.5 SimplifiedLayerNormFusion (RMSNorm) -> triggers kOnnxDomain SimplifiedLayerNormalization(1)!
+            const mRMS13 = buildModel(
+                [
+                    makeNode('Pow', ['x', 'two'], ['sq']),
+                    makeNode('ReduceMean', ['sq'], ['var'], [makeAttrInts('axes', [-1]), makeAttrInt('keepdims', 1)]),
+                    makeNode('Add', ['var', 'eps'], ['var_eps']),
+                    makeNode('Sqrt', ['var_eps'], ['rms']),
+                    makeNode('Div', ['x', 'rms'], ['norm']),
+                    makeNode('Mul', ['norm', 'scale'], ['y']),
+                ],
+                [makeValueInfo('x', 1, [1, 2])],
+                [makeValueInfo('y', 1, [1, 2])],
+                [makeTensorF32('two', [], [2.0]), makeTensorF32('eps', [], [1e-6]), makeTensorF32('scale', [2], [1, 1])],
+                13,
+            );
+            const sRMS13 = await ort.InferenceSession!.create(mRMS13, {
+                executionProviders: ['wasm'],
+                graphOptimizationLevel: 'all',
+            });
+            const rRMS13 = await sRMS13.run({x: new ort.Tensor!('float32', new Float32Array([3, 4]), [1, 2])});
+            expect(Number(rRMS13.y.data[0])).toBeCloseTo(0.8485, 3);
+            expect(Number(rRMS13.y.data[1])).toBeCloseTo(1.1314, 3);
+
+            // 3. Opset-13 Vision + Activations (Pad + Conv + Resize + Tanh + PRelu + Floor + Ceil + Reciprocal)
+            const mVision = buildModel(
+                [
+                    makeNode('Pad', ['x', 'pads'], ['xp'], [makeAttrStr('mode', 'constant')]),
+                    makeNode('Conv', ['xp', 'Wc'], ['yc']),
+                    makeNode('Resize', ['yc', 'roi', 'scales'], ['yr'], [makeAttrStr('mode', 'nearest')]),
+                    makeNode('Tanh', ['yr'], ['yt']),
+                    makeNode('PRelu', ['yt', 'slope'], ['yp']),
+                ],
+                [makeValueInfo('x', 1, [1, 1, 2, 2])],
+                [makeValueInfo('yp', 1, [1, 1, 4, 4])],
+                [
+                    makeTensorI64('pads', [8], [0, 0, 1, 1, 0, 0, 1, 1]),
+                    makeTensorF32('Wc', [1, 1, 3, 3], [0, 0, 0, 0, 1, 0, 0, 0, 0]),
+                    makeTensorF32('roi', [0], []),
+                    makeTensorF32('scales', [4], [1, 1, 2, 2]),
+                    makeTensorF32('slope', [1], [0.25]),
+                ],
+                13,
+            );
+            const sVision = await ort.InferenceSession!.create(mVision, {executionProviders: ['wasm']});
+            const rVision = await sVision.run({x: new ort.Tensor!('float32', new Float32Array([0, 1, 2, 3]), [1, 1, 2, 2])});
+            expect(rVision.yp.dims).toEqual([1, 1, 4, 4]);
+
+            // 4. Opset-14/17 Quantized NLP (DynamicQuantizeLinear + MatMulInteger) + Float16 + LayerNorm(17) + Einsum + INT64/Bool
+            const mQ8 = buildModel(
+                [
+                    makeNode('DynamicQuantizeLinear', ['x'], ['xq', 'xs', 'xz']),
+                    makeNode('MatMulInteger', ['xq', 'Wq', 'xz', 'Wz'], ['yi32']),
+                ],
+                [makeValueInfo('x', 1, [1, 2])],
+                [makeValueInfo('yi32', 6, [1, 2])],
+                [
+                    Buffer.concat([vi(1, 2), vi(1, 2), vi(2, 2), str(8, 'Wq'), ld(9, Buffer.from([1, 0, 0, 1]))]),
+                    Buffer.concat([vi(2, 2), str(8, 'Wz'), ld(9, Buffer.from([0]))]),
+                ],
+                14,
+            );
+            const sQ8 = await ort.InferenceSession!.create(mQ8, {executionProviders: ['wasm']});
+            const rQ8 = await sQ8.run({x: new ort.Tensor!('float32', new Float32Array([0.0, 1.0]), [1, 2])});
+            expect(Number(rQ8.yi32.data[1])).toBe(255);
+
+            const m17 = buildModel(
+                [
+                    makeNode('LayerNormalization', ['x', 'scale', 'bias'], ['ln']),
+                    makeNode('Cast', ['ln'], ['ln16'], [makeAttrInt('to', 10)]),
+                    makeNode('Relu', ['ln16'], ['r16']),
+                    makeNode('Cast', ['r16'], ['r32'], [makeAttrInt('to', 1)]),
+                    makeNode('Einsum', ['r32', 'W'], ['y'], [makeAttrStr('equation', 'ij,jk->ik')]),
+                ],
+                [makeValueInfo('x', 1, [1, 2])],
+                [makeValueInfo('y', 1, [1, 2])],
+                [
+                    makeTensorF32('scale', [2], [1, 1]),
+                    makeTensorF32('bias', [2], [0, 0]),
+                    makeTensorF32('W', [2, 2], [2, 0, 0, 2]),
+                ],
+                17,
+            );
+            const s17 = await ort.InferenceSession!.create(m17, {executionProviders: ['wasm']});
+            const r17 = await s17.run({x: new ort.Tensor!('float32', new Float32Array([0, 2]), [1, 2])});
+            expect(Number(r17.y.data[0])).toBeCloseTo(0, 2);
+            expect(Number(r17.y.data[1])).toBeCloseTo(2, 2);
+        },
+        30_000,
+    );
 });

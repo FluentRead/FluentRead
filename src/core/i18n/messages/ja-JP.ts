@@ -47,6 +47,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {wholePageTranslateMessages} from './wholePageTranslate';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
@@ -66,6 +67,7 @@ export const jaJPMessages = {
     ...pdfFigureTranslationMessages['ja-JP'],
     ...popupSponsorMessages['ja-JP'],
     ...freePublicProvidersMessages['ja-JP'],
+    ...wholePageTranslateMessages['ja-JP'],
     ...safariPermissionsMessages['ja-JP'],
     ...cloudSyncHubMessages['ja-JP'],
     ...interfaceSkinRandomMessages['ja-JP'],

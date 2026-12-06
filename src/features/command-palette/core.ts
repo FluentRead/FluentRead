@@ -9,6 +9,7 @@ export type CommandPaletteCategory = 'recent' | 'translate' | 'workspace' | 'tog
 
 export type CommandPaletteActionId =
     | 'toggle-full-page'
+    | 'toggle-whole-page-replace'
     | 'switch-display-mode'
     | 'switch-video-subtitle-mode'
     | 'start-section-translation'
@@ -52,6 +53,8 @@ export type CommandPaletteKeyAction =
 export interface CommandCatalogContext {
     readonly translate: (key: string) => string;
     readonly fullPageActive: boolean;
+    readonly wholePageReplaceActive?: boolean;
+    readonly canWholePageReplace?: boolean;
     readonly displayMode: number;
     readonly floatingBallEnabled: boolean;
     readonly smartHighlightEnabled: boolean;
@@ -66,6 +69,7 @@ export interface CommandCatalogContext {
     readonly canOpenWritingAssistant?: boolean;
     readonly shortcuts?: Partial<{
         readonly fullPage: string;
+        readonly wholePageReplace: string;
         readonly section: string;
         readonly area: string;
         readonly smartHighlight: string;
@@ -254,6 +258,18 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             keywords: ['全文翻译', '网页翻译', '恢复原文', 'quanwenfanyi', 'fanyi', 'huifu', 'translate', 'restore', 'page', 'full'],
             shortcut: context.shortcuts?.fullPage,
             badge: context.fullPageActive ? t('commandPalette.status.translated') : undefined,
+        },
+        {
+            id: 'toggle-whole-page-replace',
+            category: 'translate',
+            title: context.wholePageReplaceActive
+                ? t('wholePageTranslate.command.restoreTitle')
+                : t('wholePageTranslate.command.title'),
+            description: t('wholePageTranslate.command.description'),
+            keywords: ['极简整页翻译', '单语替换', 'google translate', '谷歌翻译', '整页替换', 'tihuan', 'zhengye', 'replace', 'whole', 'page'],
+            shortcut: context.shortcuts?.wholePageReplace,
+            badge: context.wholePageReplaceActive ? t('commandPalette.status.translated') : undefined,
+            available: context.canWholePageReplace !== false,
         },
         {
             id: 'switch-display-mode',

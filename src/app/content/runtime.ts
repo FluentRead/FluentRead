@@ -23,9 +23,9 @@ import {createContentHotkeyRuntime} from './hotkeyRuntime';
 import {createContentRuntimeMessageHandler, type ContentRuntimeMessageHandler} from './messageRuntime';
 import {
     autoTranslateEnglishPage, cancelPendingHoverTranslation, createInputTranslationContentFeature, handleTranslation,
-    inputBoxTranslationConfigKey, isFullPageTranslationActive, noteBilingualHostGesture,
+    inputBoxTranslationConfigKey, installWholePageTranslateHotkey, isFullPageTranslationActive, noteBilingualHostGesture,
     mountHoverTranslationContentFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
-    translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, createPageTranslationDisplayModeSync,
+    translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, resetWholePageBarState, createPageTranslationDisplayModeSync,
 } from './features';
 import {isYouTubeEmbedPage} from '@/src/features/video-subtitle/content/youtubeEmbedUrl';
 import {getCaptionPlatform} from '@/src/features/video-subtitle/content/platforms';
@@ -159,6 +159,13 @@ export async function startContentApp(ctx: ContentScriptContext,
             ...hotkeys.selectionShortcutPorts,
         }, activationController.signal);
         const resetFullPageKeyboardGesture = hotkeys.installFloatingBallHotkey(activationController.signal);
+        if (import.meta.env.BROWSER !== 'userscript') {
+            installWholePageTranslateHotkey(activationController.signal, {
+                isSiteDisabled: () => currentPageSiteDisabled,
+                shouldReserveSelectionShortcut: hotkeys.selectionShortcutPorts.shouldReserveSelectionShortcut,
+                onTriggered: () => { resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); },
+            });
+        }
         mountConfiguredQuickTranslation(config, hotkeys, () => currentPageSiteDisabled, activationController.signal,
             () => { resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
         if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
@@ -199,7 +206,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     document.addEventListener('fluentread-route-change', routeChangeHandler = createContentRouteChangeHandler({
         getHref: () => window.location.href,
         routeChanged: href => { informationHighlight?.routeChanged(); siteAdaptation.routeChanged(new URL(href)); },
-        resetTranslationRoute: () => { resetPageTranslationContextCache(); resetFullPageTranslationRouteState(); },
+        resetTranslationRoute: () => { resetPageTranslationContextCache(); resetFullPageTranslationRouteState(); if (import.meta.env.BROWSER !== 'userscript') resetWholePageBarState(config.to); },
         siteDisabled: href => siteRules.isExtensionDisabled(href),
         currentSiteDisabled: () => currentPageSiteDisabled,
         applySiteDisabledState, pageAvailability,

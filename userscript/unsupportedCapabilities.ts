@@ -19,6 +19,15 @@ export function unmountVocabularyReencounter(): void {}
 export function mountCommandPalette(): void {}
 export function unmountCommandPalette(): void {}
 export function isCommandPaletteMounted(): boolean { return false; }
+export function installWholePageTranslateHotkey(): void {}
+export function isWholePageTranslateBarMounted(): boolean { return false; }
+export function mountWholePageTranslateBar(): void {}
+export function unmountWholePageTranslateBar(): void {}
+export function triggerWholePageReplaceTranslation(): boolean { return false; }
+export function getWholePageTranslateBarState() {
+    return {visible: false, modeActive: false, modeSessionId: null, viewMode: 'original', targetLanguage: 'zh-Hans', dismissedSessionId: null, fullPageActive: false, activeSessionId: 0};
+}
+export function resetWholePageBarState(): void {}
 
 /** 个人校订需要扩展后台串行写入；复用空适配器以隔离管理面板与内容监听器。 */
 export {

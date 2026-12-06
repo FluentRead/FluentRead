@@ -94,6 +94,7 @@ const extensionIds = new Set([
     'fluent-read-floating-ball-container',
     'fluent-read-selection-translator-container',
     'fluent-read-translation-status-container',
+    'fluent-read-whole-page-bar-container',
 ]);
 const extensionClasses = [
     'fluent-read-video-ui',

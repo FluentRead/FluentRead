@@ -30,7 +30,7 @@ const mocks = vi.hoisted(() => ({
     pageFontEnabled: false, pageFontReset: vi.fn(), pageFontDispose: vi.fn(),
     mountWriting: vi.fn(), unmountWriting: vi.fn(), writingMounted: false,
     floatingBallAllowed: true, shareCardMounted: false, mountShareCard: vi.fn(), mountReencounter: vi.fn(), unmountReencounter: vi.fn(),
-    mountMaterial: vi.fn(), unmountMaterial: vi.fn(), commandPaletteMounted: false,
+    mountMaterial: vi.fn(), unmountMaterial: vi.fn(), commandPaletteMounted: false, wholePageTranslateBarMounted: false,
 }));
 vi.mock('webextension-polyfill', () => ({default: {
     get extension() {return (globalThis as any).browser?.extension;},
@@ -79,6 +79,8 @@ vi.mock('@/src/app/content/features', async () => {
         'mountAreaTranslator', 'startAreaTranslationFromContextMenu', 'mountFloatingBall', 'mountImageTranslator', 'mountSelectionTranslator',
         'isImageTranslatorNeeded', 'isImageTranslatorMounted', 'isMangaReaderPage', 'mountMangaEntry', 'setMangaPeekOriginal', 'unmountMangaEntry',
         'mountTranslationProgressPanel', 'isTranslationProgressPanelMounted', 'mountVideoSubtitleTranslation', 'isSupportedVideoPage',
+        'installWholePageTranslateHotkey', 'isWholePageTranslateBarMounted', 'mountWholePageTranslateBar',
+        'getWholePageTranslateBarState', 'resetWholePageBarState', 'triggerWholePageReplaceTranslation', 'unmountWholePageTranslateBar',
         'mountParagraphCopyContentFeature', 'mountSectionTranslationContentFeature',
         'mountCommandPalette', 'unmountCommandPalette', 'isCommandPaletteMounted',
         'readVisibleTranslationRoot',
@@ -89,6 +91,9 @@ vi.mock('@/src/app/content/features', async () => {
     mountCommandPalette: () => { mocks.commandPaletteMounted = true; },
     unmountCommandPalette: () => { mocks.commandPaletteMounted = false; },
     isCommandPaletteMounted: () => mocks.commandPaletteMounted,
+    mountWholePageTranslateBar: () => { mocks.wholePageTranslateBarMounted = true; },
+    unmountWholePageTranslateBar: () => { mocks.wholePageTranslateBarMounted = false; },
+    isWholePageTranslateBarMounted: () => mocks.wholePageTranslateBarMounted,
     isFloatingBallAllowedOnPage: () => mocks.floatingBallAllowed,
     createPageTranslationDisplayModeSync: (_initial: unknown, apply: (next: any) => void) => apply,
     restoreOriginalContent: mocks.restoreOriginal,

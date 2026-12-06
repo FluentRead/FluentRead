@@ -27,6 +27,9 @@ export type CommandPaletteActionResult = boolean | void | Promise<boolean | void
 export interface CommandPaletteActionPorts {
     readonly isFullPageActive: () => boolean;
     readonly toggleFullPage: () => CommandPaletteActionResult;
+    readonly isWholePageReplaceActive?: () => boolean;
+    readonly toggleWholePageReplace?: () => CommandPaletteActionResult;
+    readonly canWholePageReplace?: () => boolean;
     readonly switchDisplayMode: () => CommandPaletteActionResult;
     readonly switchVideoSubtitleMode?: () => CommandPaletteActionResult;
     readonly startSectionTranslation: () => CommandPaletteActionResult;
@@ -50,6 +53,7 @@ export interface CommandPaletteActionPorts {
     readonly getVideoSubtitleModeLabel?: () => string | undefined;
     readonly shortcuts?: () => Partial<{
         readonly fullPage: string;
+        readonly wholePageReplace: string;
         readonly section: string;
         readonly area: string;
         readonly smartHighlight: string;
@@ -127,6 +131,8 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
     switch (id) {
         case 'toggle-full-page':
             return ports.toggleFullPage();
+        case 'toggle-whole-page-replace':
+            return ports.toggleWholePageReplace?.();
         case 'switch-display-mode':
             return ports.switchDisplayMode();
         case 'switch-video-subtitle-mode':
@@ -191,6 +197,8 @@ export async function openCommandPalette(): Promise<void> {
     const commands = buildDefaultCommandCatalog({
         translate: (key) => translate(key, uiLanguage),
         fullPageActive: ports.isFullPageActive(),
+        wholePageReplaceActive: ports.isWholePageReplaceActive?.() === true,
+        canWholePageReplace: ports.toggleWholePageReplace ? (ports.canWholePageReplace?.() ?? true) : false,
         displayMode: config.display,
         floatingBallEnabled: config.disableFloatingBall !== true,
         smartHighlightEnabled: ports.isSmartHighlightActive(),

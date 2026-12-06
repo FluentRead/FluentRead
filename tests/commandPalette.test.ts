@@ -195,7 +195,8 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     });
 
     it('构建默认目录并准确反映全文状态、双语模式、开关状态和能力可用性', () => {
-        expect(sampleCatalog).toHaveLength(12);
+        expect(sampleCatalog).toHaveLength(13);
+        expect(sampleCatalog.find((c) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
         expect(sampleCatalog.find((c) => c.id === 'switch-video-subtitle-mode')?.available).toBe(false);
         expect(sampleCatalog.find((c) => c.id === 'toggle-full-page')?.title).toBe('翻译当前网页');
         expect(sampleCatalog.find((c) => c.id === 'toggle-full-page')?.badge).toBeUndefined();
@@ -262,7 +263,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     it('按最近使用与分类稳定分组，并在搜索时按分值、最近记录与原序排序', () => {
         const emptyNoRecent = filterAndGroupCommands(sampleCatalog, '');
         expect(emptyNoRecent.groups.map((g) => g.category)).toEqual(['translate', 'workspace', 'toggle']);
-        expect(emptyNoRecent.flatItems).toHaveLength(11);
+        expect(emptyNoRecent.flatItems).toHaveLength(12);
 
         const withRecent = filterAndGroupCommands(sampleCatalog, '', ['open-settings', 'toggle-full-page']);
         expect(withRecent.groups[0]).toEqual({
@@ -272,7 +273,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
                 sampleCatalog.find((i) => i.id === 'toggle-full-page'),
             ],
         });
-        expect(withRecent.flatItems).toHaveLength(11);
+        expect(withRecent.flatItems).toHaveLength(12);
 
         // 当某分类全部进入 recent 或不可用时该分类不输出空组
         const onlyTranslate = sampleCatalog

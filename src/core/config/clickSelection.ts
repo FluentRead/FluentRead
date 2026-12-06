@@ -11,6 +11,7 @@ import {resolveSectionTranslationHotkey} from './sectionTranslation';
 import {resolveReservedVideoSubtitleModeHotkey} from './videoSubtitleShortcut';
 import {resolveWritingHotkey} from './writing';
 import {resolveCommandPaletteHotkey} from './commandPalette';
+import {resolveWholePageTranslateHotkey} from './wholePageTranslate';
 import {findEnabledQuickTranslationHotkeyConflict, inputBoxTranslationTriggerHotkey, type QuickTranslationProfile} from './quickTranslation';
 
 export const DEFAULT_CLICK_SELECTION_HOTKEY = 'Alt+Shift+S';
@@ -43,6 +44,9 @@ interface ClickSelectionConfig {
     commandPaletteEnabled?: boolean;
     commandPaletteHotkey?: string;
     customCommandPaletteHotkey?: string;
+    wholePageTranslateEnabled?: boolean;
+    wholePageTranslateHotkey?: string;
+    customWholePageTranslateHotkey?: string;
     inputBoxTranslationTrigger?: string;
     customInputBoxTranslationHotkey?: string;
     quickTranslationProfiles?: readonly QuickTranslationProfile[];
@@ -82,6 +86,7 @@ export function findClickSelectionHotkeyConflict(config: ClickSelectionConfig, h
         {hotkey: config.sectionTranslationHotkeyEnabled ? resolveSectionTranslationHotkey(config.sectionTranslationHotkey, config.customSectionTranslationHotkey) : '', feature: '局部翻译'},
         {hotkey: resolveReservedVideoSubtitleModeHotkey(config), feature: '视频字幕显示模式切换'},
         {hotkey: config.commandPaletteEnabled ? resolveCommandPaletteHotkey(config.commandPaletteHotkey, config.customCommandPaletteHotkey) : '', feature: '全局命令面板'},
+        {hotkey: config.wholePageTranslateEnabled ? resolveWholePageTranslateHotkey(config.wholePageTranslateHotkey, config.customWholePageTranslateHotkey) : '', feature: '极简整页翻译'},
         {hotkey: inputBoxTranslationTriggerHotkey(config.inputBoxTranslationTrigger, config.customInputBoxTranslationHotkey), feature: '输入框翻译'},
         {hotkey: config.informationHighlight?.hotkeyEnabled === true ? config.informationHighlight.hotkey ?? '' : '', feature: '智能高亮'},
         {hotkey: resolveWritingHotkey(config.writing), feature: '写作助手'},

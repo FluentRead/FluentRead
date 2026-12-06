@@ -8,6 +8,7 @@ import {canonicalizeHotkey, resolveConfiguredHotkey} from '../hotkey';
 import {resolveAreaTranslationHotkey} from './areaTranslation';
 import {resolveReservedClickSelectionHotkey} from './clickSelection';
 import {resolveCommandPaletteHotkey} from './commandPalette';
+import {resolveWholePageTranslateHotkey} from './wholePageTranslate';
 import {resolveParagraphCopyHotkey} from './paragraphCopy';
 import {inputBoxTranslationTriggerHotkey, quickTranslationActionKey, type QuickTranslationAction} from './quickTranslation';
 import {resolveSectionTranslationHotkey} from './sectionTranslation';
@@ -28,6 +29,7 @@ export type HotkeyFeatureId =
     | 'videoSubtitleMode'
     | 'writing'
     | 'commandPalette'
+    | 'wholePageTranslate'
     | 'quickProfile';
 
 export interface ReservedHotkeyOwner {
@@ -97,6 +99,10 @@ export function collectReservedHotkeyOwners(
 
     if (config.commandPaletteEnabled) {
         push('commandPalette', resolveCommandPaletteHotkey(config.commandPaletteHotkey, config.customCommandPaletteHotkey), 'inputWriting.conflicts.commandPalette');
+    }
+
+    if (config.wholePageTranslateEnabled) {
+        push('wholePageTranslate', resolveWholePageTranslateHotkey(config.wholePageTranslateHotkey, config.customWholePageTranslateHotkey), 'wholePageTranslate.conflicts.owner');
     }
 
     for (const profile of config.quickTranslationProfiles ?? []) {

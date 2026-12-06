@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {createDiscourseContext, discourseContextLimits, discourseRequestIdentity, discourseScope, mergeDiscourseContexts, type DiscourseBlock} from '@/src/services/translation/context/discourse';
+import {createDiscourseContext, discourseCacheIdentity, discourseContextLimits, discourseRequestIdentity, discourseScope, mergeDiscourseContexts, type DiscourseBlock} from '@/src/services/translation/context/discourse';
 import article from './fixtures/discourse-context-long-article.json';
 
 const block = (id: string, source: string, section = 'Introduction'): DiscourseBlock => ({id, source, section, position: `paragraph:${id}`});
@@ -400,6 +400,71 @@ describe('discourse request reuse identity', () => {
         expect(discourseRequestIdentity('', [])).toBe('');
         const large = context([evidence], {section: 'x'.repeat(discourseContextLimits.referenceCharacters)});
         expect(discourseRequestIdentity(large, [])).toBe(large);
+    });
+});
+
+describe('persistent discourse cache identity', () => {
+    const definition = {kind: 'definition', blockId: '2', section: '1:Methods', position: 'block 2', source: 'SSP means Session Stitching Protocol.'};
+    const opening = {kind: 'section_opening', blockId: '3', section: '1:Methods', position: 'block 3', source: 'Alice opened the trial.'};
+    const nearby = {kind: 'nearby', blockId: '4', section: '1:Methods', position: 'block 4', source: 'Previous paragraph.'};
+    const previousMachine = {kind: 'previous_machine', blockId: '4', section: '1:Methods', position: 'block 4', source: 'Previous paragraph.', translation: '前一段译文。'};
+    const confirmed = {kind: 'user_confirmed', blockId: '5', section: '1:Methods', position: 'block 5', source: 'SSP', translation: '会话拼接协议'};
+    const context = (evidence: unknown[], overrides: Record<string, unknown> = {}) => JSON.stringify({
+        version: 1,
+        section: '1:Methods',
+        position: 'block 6',
+        precedence: 'user_glossary > user_confirmed > previous_machine',
+        ambiguity: 'Evidence only.',
+        evidence,
+        ...overrides,
+    });
+
+    it('stabilizes volatile block numbers, section prefixes, nearby text, and previous machine translations while preserving definitions, openings, and confirmed terms', () => {
+        const cold = discourseCacheIdentity(context([definition, opening, nearby]));
+        const warm = discourseCacheIdentity(context([
+            {...definition, blockId: '66', section: '65:Methods', position: 'block 66'},
+            {...opening, blockId: '67', section: '65:Methods', position: 'block 67'},
+            {...previousMachine, blockId: '68', section: '65:Methods', position: 'block 68'},
+            {...definition, blockId: '69', section: '65:Methods', position: 'block 69'},
+        ], {section: '65:Methods', position: 'block 70'}));
+        expect(warm).toBe(cold);
+        expect(JSON.parse(warm)).toEqual({
+            version: 1,
+            section: 'Methods',
+            precedence: 'user_glossary > user_confirmed > previous_machine',
+            ambiguity: 'Evidence only.',
+            evidence: [
+                {kind: 'definition', section: 'Methods', source: definition.source},
+                {kind: 'section_opening', section: 'Methods', source: opening.source},
+            ],
+        });
+        expect(discourseCacheIdentity(context([], {section: 'unresolved-section:1'})))
+            .toBe(discourseCacheIdentity(context([], {section: 'unresolved-section:42'})));
+        expect(discourseCacheIdentity(context([], {section: 'outside-budget:3'})))
+            .toBe(discourseCacheIdentity(context([], {section: 'outside-budget:99'})));
+        expect(JSON.parse(discourseCacheIdentity(context([], {section: 'Chapter 1'}))).section).toBe('Chapter 1');
+        expect(discourseCacheIdentity(context([confirmed]))).not.toBe(discourseCacheIdentity(context([])));
+        expect(discourseCacheIdentity(context([confirmed])))
+            .not.toBe(discourseCacheIdentity(context([{...confirmed, translation: '信号采样探针'}])));
+        expect(discourseCacheIdentity(context([definition], {section: '1:Methods'})))
+            .not.toBe(discourseCacheIdentity(context([definition], {section: '1:Evaluation'})));
+    });
+
+    it.each([
+        'not json', 'null', context([], {version: 2}), context([], {section: 42}), context([], {evidence: null}),
+        context([], {precedence: 42}), context([], {ambiguity: 42}), context([null]), context([{}]),
+        context([{...definition, kind: 'invented'}]), context([{...definition, blockId: 42}]),
+        context([{...definition, section: 42}]), context([{...definition, position: 42}]),
+        context([{...definition, source: 42}]), context([{...definition, translation: 42}]),
+    ])('preserves malformed or non-v1 discourse strings verbatim (%s)', invalid => {
+        expect(discourseCacheIdentity(invalid)).toBe(invalid);
+    });
+
+    it('handles missing and oversized discourse references without parsing', () => {
+        expect(discourseCacheIdentity(undefined)).toBe('');
+        expect(discourseCacheIdentity('')).toBe('');
+        const oversized = context([definition], {section: 'x'.repeat(discourseContextLimits.referenceCharacters)});
+        expect(discourseCacheIdentity(oversized)).toBe(oversized);
     });
 });
 

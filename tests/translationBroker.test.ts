@@ -2716,7 +2716,7 @@ describe('translation broker', () => {
             mocks.cacheStore.delete(currentKey);
             mocks.cacheStore.set(oldKey, translatedContextExpansion);
         }
-        expect(oldKeys).toHaveLength(mode === 'single' ? 1 : 2);
+        expect(oldKeys).toHaveLength(mode === 'single' ? 1 : mode === 'multi-segment' ? 4 : 2);
         installBroker();
         mocks.service.mockClear();
         mocks.cacheGet.mockClear();
@@ -3167,6 +3167,127 @@ describe('translation broker', () => {
             aiMultiSegment: true,
         })).resolves.toEqual(['铅', '河流语境', '领先']);
         expect(mocks.service).not.toHaveBeenCalled();
+
+        // 批内无歧义段落同步写入 single 缓存供单段悬浮复用；同批出现不同译法的重复原文不污染 single 缓存。
+        await expect(translateWithCache({origin: 'river clue'})).resolves.toBe('河流语境');
+        expect(mocks.service).not.toHaveBeenCalled();
+        await expect(translateWithCache({origin: 'Lead'})).resolves.toBe('铅');
+        expect(mocks.service).toHaveBeenCalledTimes(1);
+    });
+
+    it('AI 智能上下文持久缓存忽略易变的篇章编号与临时机器译文，但保留定义与用户确认译法', async () => {
+        mocks.config.service = 'ai';
+        mocks.config.enableAIContext = true;
+        mocks.service.mockImplementation((message: {summaryPrompt?: string; origin: string; pageContext?: string}) => {
+            if (message.summaryPrompt) return Promise.resolve('系统架构文章摘要');
+            if (message.pageContext?.includes('会话拼接协议')) return Promise.resolve('会话拼接协议用于恢复连接。');
+            return Promise.resolve('SSP 用于恢复连接。');
+        });
+        const pageContext = summaryContext('Page title: Architecture. Readable page content (Markdown): SSP handles connection recovery across retries.');
+        const withPriorMachine = JSON.stringify({
+            version: 1,
+            section: '2:Methods',
+            position: 'block 5',
+            precedence: 'user_glossary > user_confirmed > previous_machine',
+            ambiguity: 'Evidence only.',
+            evidence: [
+                {kind: 'definition', blockId: '3', section: '2:Methods', position: 'block 3', source: 'SSP means Session Stitching Protocol.'},
+                {kind: 'previous_machine', blockId: '4', section: '2:Methods', position: 'block 4', source: 'Previous paragraph.', translation: '上一段机器译文。'},
+            ],
+        });
+        const afterHoverRestore = JSON.stringify({
+            version: 1,
+            section: '66:Methods',
+            position: 'block 70',
+            precedence: 'user_glossary > user_confirmed > previous_machine',
+            ambiguity: 'Evidence only.',
+            evidence: [
+                {kind: 'definition', blockId: '67', section: '66:Methods', position: 'block 67', source: 'SSP means Session Stitching Protocol.'},
+                {kind: 'nearby', blockId: '68', section: '66:Methods', position: 'block 68', source: 'Previous paragraph.'},
+            ],
+        });
+        const withUserConfirmed = JSON.stringify({
+            version: 1,
+            section: '66:Methods',
+            position: 'block 70',
+            precedence: 'user_glossary > user_confirmed > previous_machine',
+            ambiguity: 'Evidence only.',
+            evidence: [
+                {kind: 'user_confirmed', blockId: '67', section: '66:Methods', position: 'block 67', source: 'SSP', translation: '会话拼接协议'},
+                {kind: 'definition', blockId: '67', section: '66:Methods', position: 'block 67', source: 'SSP means Session Stitching Protocol.'},
+            ],
+        });
+
+        await expect(translateWithCache({
+            origin: 'SSP recovers connections.',
+            pageContext,
+            discourseContext: withPriorMachine,
+        })).resolves.toBe('SSP 用于恢复连接。');
+        const firstBodyCall = mocks.service.mock.calls.find(([message]) => !message.summaryPrompt)?.[0];
+        expect(firstBodyCall?.pageContext).toContain('上一段机器译文。');
+
+        mocks.service.mockClear();
+        await expect(translateWithCache({
+            origin: 'SSP recovers connections.',
+            pageContext,
+            discourseContext: afterHoverRestore,
+        })).resolves.toBe('SSP 用于恢复连接。');
+        expect(mocks.service).not.toHaveBeenCalled();
+
+        await expect(translateWithCache({
+            origin: 'SSP recovers connections.',
+            pageContext,
+            discourseContext: withUserConfirmed,
+        })).resolves.toBe('会话拼接协议用于恢复连接。');
+        expect(mocks.service.mock.calls.filter(([message]) => !message.summaryPrompt)).toHaveLength(1);
+    });
+
+    it('AI 多段翻译在开启页面摘要上下文时也与单段悬浮共享持久缓存，且同批同译重复项可复用', async () => {
+        mocks.config.service = 'ai';
+        mocks.config.enableAIContext = true;
+        mocks.service.mockImplementation((message: {summaryPrompt?: string; origin: string}) => {
+            if (message.summaryPrompt) return Promise.resolve('页面摘要：分布式系统缓存机制。');
+            return Promise.resolve(message.origin
+                .replaceAll('Cache warming reduces latency.', '缓存预热可降低延迟。')
+                .replaceAll('Batch requests share context.', '批量请求共享上下文。'));
+        });
+        const pageContext = summaryContext('Page title: Cache. Readable page content (Markdown): Cache warming reduces latency across workers. Batch requests share context during translation.');
+        const discourseContext = JSON.stringify({
+            version: 1,
+            section: '1:Overview',
+            position: 'block 2',
+            precedence: 'user_glossary > user_confirmed > previous_machine',
+            ambiguity: 'Evidence only.',
+            evidence: [{kind: 'nearby', blockId: '1', section: '1:Overview', position: 'block 1', source: 'Intro.'}],
+        });
+
+        await expect(translateWithCache({
+            origin: ['Cache warming reduces latency.', 'Batch requests share context.', 'Cache warming reduces latency.'],
+            pageContext,
+            discourseContext,
+            aiMultiSegment: true,
+        })).resolves.toEqual(['缓存预热可降低延迟。', '批量请求共享上下文。', '缓存预热可降低延迟。']);
+        await flushMicrotasks();
+
+        mocks.service.mockClear();
+        await expect(translateWithCache({
+            origin: 'Cache warming reduces latency.',
+            pageContext,
+            discourseContext: JSON.stringify({
+                version: 1,
+                section: '9:Overview',
+                position: 'block 12',
+                precedence: 'user_glossary > user_confirmed > previous_machine',
+                ambiguity: 'Evidence only.',
+                evidence: [],
+            }),
+        })).resolves.toBe('缓存预热可降低延迟。');
+        await expect(translateWithCache({
+            origin: 'Batch requests share context.',
+            pageContext,
+            discourseContext,
+        })).resolves.toBe('批量请求共享上下文。');
+        expect(mocks.service).not.toHaveBeenCalled();
     });
 
     it('旧坏缓存与普通 miss 同批时保留完整邻段上下文，只对泄漏段无上下文重译', async () => {
@@ -3431,7 +3552,7 @@ describe('translation broker', () => {
         expect(mocks.service.mock.calls[1][0]).toMatchObject({context: '', pageContext: ''});
         await expect(translateWithCache(request)).resolves.toEqual(expected);
         expect(mocks.service).toHaveBeenCalledTimes(2);
-        expect([...mocks.cacheStore.values()]).toEqual(expected);
+        expect([...mocks.cacheStore.values()]).toEqual([...expected, ...expected]);
     });
 
     it.each(['', '\u200b', 'packet'] as const)('AI 多段修复仍返回 %j 时终止，不写部分缓存或允许前端整批重试', async bad => {
@@ -3582,8 +3703,8 @@ describe('translation broker', () => {
         mocks.service.mockImplementation((message: {origin: string}) => Promise.resolve(message.origin.replace('Alpha', '甲')));
         await expect(translateWithCache({origin: ['Alpha', ''], aiMultiSegment: true})).resolves.toEqual(['甲', '']);
         await flushMicrotasks();
-        expect(mocks.cacheSet).toHaveBeenCalledTimes(1);
-        expect(mocks.cacheSet).toHaveBeenCalledWith(expect.any(String), '甲');
+        expect(mocks.cacheSet).toHaveBeenCalledTimes(2);
+        expect(mocks.cacheSet.mock.calls.every(([, value]) => value === '甲')).toBe(true);
     });
 
     it('空白单条缓存重新走常规上下文恢复', async () => {
@@ -5850,7 +5971,7 @@ describe('translation broker', () => {
         mocks.service.mockImplementation(async message => message.origin);
         await expect(translateWithCache({origin: origins, aiMultiSegment: service === 'ai'})).resolves.toEqual(origins);
         expect(mocks.service).toHaveBeenCalledOnce();
-        expect(mocks.cacheSet).toHaveBeenCalledTimes(2);
+        expect(mocks.cacheSet).toHaveBeenCalledTimes(service === 'ai' ? 4 : 2);
     });
 
     it.each(['', ' \t', '\u200b'])('非空单条返回不可见空译文 %j 时拒绝展示及成功缓存', async output => {

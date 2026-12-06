@@ -6630,6 +6630,8 @@ describe("全文翻译可见性锚点", () => {
 
         handleTranslation(20, 20, {delayMs: 0, continuous: true});
         await waitForRequestCount(1);
+        expect(current.querySelectorAll('.fluent-read-loading')).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(120);
         expect(current.querySelectorAll('.fluent-read-loading')).toHaveLength(1);
 
         const previousOwners: HTMLElement[] = [];
@@ -6650,6 +6652,7 @@ describe("全文翻译可见性锚点", () => {
             await Promise.resolve();
             await Promise.resolve();
             expect(runtime.requests).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(120);
             expect(current.querySelectorAll('.fluent-read-loading')).toHaveLength(1);
         }
 

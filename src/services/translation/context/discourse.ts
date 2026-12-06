@@ -58,12 +58,45 @@ const hasResolvedSection = (section: string): boolean => !/^(?:unresolved-sectio
 const escapeReference = (value: string): string => value.replace(/</gu, '\\u003c').replace(/>/gu, '\\u003e');
 const encode = (value: unknown): string => escapeReference(JSON.stringify(value));
 
+/** 剥离网页篇章采集器生成的运行时节点序号，保留章节语义供跨会话持久缓存复用。 */
+function normalizeDiscourseSection(section: string): string {
+    if (/^(?:unresolved-section|outside-budget):\d+$/u.test(section)) {
+        return section.slice(0, section.indexOf(':'));
+    }
+    const heading = /^\d+:(.+)$/u.exec(section);
+    return heading ? heading[1]! : section;
+}
+
 /** 批处理只按章节合组；非法或未知结构仍用原参考串隔离，避免误合并。 */
 export function discourseScope(context: string | undefined): string {
     if (!context) return '';
     try {
         const parsed = JSON.parse(context);
         return parsed && typeof parsed.section === 'string' ? parsed.section : context;
+    } catch {
+        return context;
+    }
+}
+
+/** 持久缓存键忽略易变的节点编号、段落位置与会话临时机器译文，保留章节、定义、章节开头与用户确认译法。 */
+export function discourseCacheIdentity(context: string | undefined): string {
+    if (!context || context.length > discourseContextLimits.referenceCharacters) return context ?? '';
+    try {
+        const parsed = JSON.parse(context);
+        if (!parsed || parsed.version !== 1 || typeof parsed.section !== 'string' || !Array.isArray(parsed.evidence)
+            || ['precedence', 'ambiguity'].some(field => parsed[field] !== undefined && typeof parsed[field] !== 'string')) return context;
+        const seen = new Set<string>();
+        const evidence: Array<{kind: 'definition' | 'section_opening' | 'user_confirmed'; section: string; source: string; translation?: string}> = [];
+        for (const item of parsed.evidence) {
+            if (!item || !['definition', 'nearby', 'section_opening', 'previous_machine', 'user_confirmed'].includes(item.kind)
+                || !['blockId', 'section', 'position', 'source'].every(field => typeof item[field] === 'string')
+                || (item.translation !== undefined && typeof item.translation !== 'string')) return context;
+            if (item.kind === 'nearby' || item.kind === 'previous_machine') continue;
+            const entry = {kind: item.kind, section: normalizeDiscourseSection(item.section), source: item.source, translation: item.translation};
+            const key = encode(entry);
+            if (!seen.has(key)) { evidence.push(entry); seen.add(key); }
+        }
+        return encode({version: 1, section: normalizeDiscourseSection(parsed.section), precedence: parsed.precedence, ambiguity: parsed.ambiguity, evidence});
     } catch {
         return context;
     }

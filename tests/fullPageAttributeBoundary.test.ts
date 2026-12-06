@@ -269,7 +269,7 @@ describe('full page site attribute boundary lifecycle', () => {
         expect(host.innerHTML).toBe(originalHTML);
     });
 
-    it('HN hover opening keeps immediate loading and restores the exact original mixed comment', async () => {
+    it('HN hover opening defers loading past fast cache hits and restores the exact original mixed comment', async () => {
         document.body.innerHTML = '<div class="commtext" id="comment">The lede is being missed imo.<p>An independent paragraph.</p></div>';
         fixture.core = createTranslationCore({url: new URL('https://news.ycombinator.com/item?id=44800746')});
         const host = document.querySelector<HTMLElement>('#comment')!;
@@ -281,6 +281,8 @@ describe('full page site attribute boundary lifecycle', () => {
         const segment = host.querySelector<HTMLElement>('[data-fr-translation-segment="true"]')!;
         const state = getTranslationState(segment)!;
         expect(state).toMatchObject({phase: 'loading', syntheticSegment: true});
+        expect(state.spinner).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(70);
         expect(state.spinner?.parentNode).toBe(segment);
         pending.resolve(['首段悬浮译文。']);
         await vi.advanceTimersByTimeAsync(1_000);

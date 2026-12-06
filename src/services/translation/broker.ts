@@ -58,6 +58,7 @@ import {preparePrivacyRequest} from './privacyProtection';
 import {escapePageContextDelimiters} from '@/src/core/translation/prompts';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 import {buildPageSummaryReference} from '@/src/core/translation/pageSummaryReference';
+import {discourseCacheIdentity} from './context/discourse';
 import {createGlossaryRevisionMemoizer, resolveGlossaryEntries} from '@/src/core/glossary';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
@@ -582,18 +583,32 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         // 先转义不可信网页上下文、篇章证据与字幕参考中的保留协议标签，再追加受信漫画标记，杜绝伪造和原样泄漏。
         const safePageContext = escapePageContextDelimiters(summarizedPageContext);
         const safeDiscourse = escapePageContextDelimiters(discourse);
+        const safeCacheDiscourse = escapePageContextDelimiters(discourseCacheIdentity(discourse));
         const safeSubtitleContext = escapePageContextDelimiters(subtitleContext);
         const mangaContext = !imageInput && isAIContextEnabled(execution, message.modelOverride) && message.mangaContext === true;
-        const references = [
-            safeDiscourse ? `<discourse_evidence>\n${safeDiscourse}\n</discourse_evidence>` : '',
-            mangaContext ? '<manga_context />' : '',
-            safeSubtitleContext ? `<subtitle_context>\n${safeSubtitleContext}\n</subtitle_context>` : '',
-        ].filter(Boolean).join('\n');
-        const pageContext = !safeSubtitleContext && !mangaContext && safeDiscourse
-            ? `${safePageContext.slice(0, Math.max(0, 4000 - safeDiscourse.length - 48))}\n<discourse_evidence>\n${safeDiscourse}\n</discourse_evidence>`.slice(0, 4000)
-            : references ? [safePageContext.slice(0, Math.max(0, 4000 - references.length - 1)), references]
-                .filter(Boolean).join('\n').slice(0, 4000)
-            : safePageContext;
+        const formatPageContext = (basePageContext: string, discourseValue: string): string => {
+            const references = [
+                discourseValue ? `<discourse_evidence>\n${discourseValue}\n</discourse_evidence>` : '',
+                mangaContext ? '<manga_context />' : '',
+                safeSubtitleContext ? `<subtitle_context>\n${safeSubtitleContext}\n</subtitle_context>` : '',
+            ].filter(Boolean).join('\n');
+            return !safeSubtitleContext && !mangaContext && discourseValue
+                ? `${basePageContext.slice(0, Math.max(0, 4000 - discourseValue.length - 48))}\n<discourse_evidence>\n${discourseValue}\n</discourse_evidence>`.slice(0, 4000)
+                : references ? [basePageContext.slice(0, Math.max(0, 4000 - references.length - 1)), references]
+                    .filter(Boolean).join('\n').slice(0, 4000)
+                : basePageContext;
+        };
+        const pageContext = formatPageContext(safePageContext, safeDiscourse);
+        const cachePageContext = safeCacheDiscourse === safeDiscourse
+            ? pageContext
+            : formatPageContext(safePageContext, safeCacheDiscourse);
+        const resolveSingleCachePageContext = (origin: string): string => {
+            if (!sharedPageSummary.summarized) return cachePageContext;
+            const singleBase = escapePageContextDelimiters(
+                buildPageSummaryReference(sharedPageSummary.context, rawPageContext, [origin]),
+            );
+            return formatPageContext(singleBase, safeCacheDiscourse);
+        };
         const remainingProviderBudget = getRemainingDeadlineMs(providerDeadline, now);
 
         // 步骤 3：检测样本只属于本地翻译 auto；即使其他扩展页面手工构造该字段，
@@ -635,6 +650,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 requestMessage as TranslationBatchRequestMessage,
                 context,
                 pageContext,
+                cachePageContext,
+                resolveSingleCachePageContext,
                 useCache,
                 requestGeneration,
                 providerDeadline,
@@ -650,6 +667,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             requestMessage as TranslationSingleRequestMessage,
             context,
             pageContext,
+            cachePageContext,
             useCache,
             requestGeneration,
             providerDeadline,

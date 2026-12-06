@@ -5,8 +5,14 @@
  * 模块边界：只适配持久化端口，不发送消息、不读取网页、不写供应商结果缓存。
  */
 import type {ConfigStoragePort} from './configStorage';
-import {emptyCorrectionSnapshot, validateCorrectionSnapshot, type PersonalCorrectionSnapshot, type PersonalCorrectionStore} from '@/src/services/personal-corrections/store';
-import {PERSONAL_CORRECTION_BYTES_LIMIT, PersonalCorrectionError} from '@/src/core/personal-corrections/public';
+import {
+    emptyCorrectionSnapshot,
+    PERSONAL_CORRECTION_BYTES_LIMIT,
+    PersonalCorrectionError,
+    validateCorrectionSnapshot,
+    type PersonalCorrectionSnapshot,
+    type PersonalCorrectionStore,
+} from '@/src/core/personal-corrections/public';
 export const PERSONAL_CORRECTION_STORAGE_KEY = 'local:personalCorrections' as const;
 function deepFreeze<T>(value: T): T {
     if (!value || typeof value !== 'object') return value;

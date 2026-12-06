@@ -5,8 +5,8 @@
  * 模块边界：只存储显式白名单字段，不读取配置/API Key/URL，不执行模型请求；会话编排通过 HarnessSessionStore 接口依赖本模块。
  */
 import Dexie, {type Table} from 'dexie';
-import type {HarnessSession, HarnessSessionGenerationToken, HarnessSessionStore, HarnessSessionSummary, HarnessStoredTurn} from '@/src/services/harness/sessionTypes';
-import {isHarnessTurnExpired, normalizeHarnessSession, normalizeHarnessStoredTurn} from '@/src/services/harness/sessions';
+import type {HarnessSession, HarnessSessionGenerationToken, HarnessSessionStore, HarnessSessionSummary, HarnessStoredTurn} from '@/src/core/harness/sessionTypes';
+import {isHarnessTurnExpired, normalizeHarnessSession, normalizeHarnessStoredTurn} from '@/src/core/harness/sessions';
 
 interface StoredHarnessSession extends HarnessSession { oldestTurnAt?: number }
 

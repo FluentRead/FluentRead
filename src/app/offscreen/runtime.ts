@@ -16,7 +16,7 @@ import {parseSelectionTtsRoute} from '@/src/features/selection-translation/proto
 import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
 import {normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
 import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
-import {parseReadAlongPortCommand, READ_ALONG_PORT_NAME, type ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
+import type {ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
 import type {ChromeTranslationEnvironment} from './translation';
 import {
     disposeLocalTranslationWorker,
@@ -147,18 +147,16 @@ export function startOffscreenApp(): void {
                 type: 'selectionTtsPlaybackState',
                 ...parseSelectionTtsRoute(request),
                 state,
-                error: error instanceof Error ? error.message : error ? String(error) : undefined,
+                error: error instanceof Error ? error.message : undefined,
             }, () => {
                 // Firefox 的 chrome 命名空间只提供 callback；两种容器共用此通知路径。
                 void runtime.lastError;
             });
         },
     });
-    const readAlongPorts = new Set<chrome.runtime.Port>();
+    // Read-Along 端口统一由后台 readAlongPortRelay 接管并通过 ttsRoutes / runtime.sendMessage 中继，
+    // 避免离屏文档与后台同时响应同一 READ_ALONG_PORT_NAME 连接导致重复入队和双发进度事件。
     const emitReadAlongEvent = (event: ReadAlongPortEvent) => {
-        for (const port of readAlongPorts) {
-            try { port.postMessage(event); } catch { readAlongPorts.delete(port); }
-        }
         void runtime.sendMessage(event, () => { void runtime.lastError; });
     };
     const readAlongPlayer = createReadAlongStreamPlayer({
@@ -166,26 +164,6 @@ export function startOffscreenApp(): void {
         synthesizeStream: async (request, onChunk, signal) => (await localTts.load()).synthesizeLocalTtsStream(request, onChunk, signal),
         emitEvent: emitReadAlongEvent,
     });
-    const handleReadAlongPortConnect = (port: chrome.runtime.Port) => {
-        if (port.name !== READ_ALONG_PORT_NAME) return;
-        readAlongPorts.add(port);
-        port.onMessage.addListener((raw: unknown) => {
-            try {
-                const command = parseReadAlongPortCommand(raw);
-                if (command.type === 'READ_ALONG_ENQUEUE') {
-                    void readAlongPlayer.enqueue(command);
-                } else {
-                    void readAlongPlayer.control(command);
-                }
-            } catch {
-                // 忽略格式不合法的外部端口消息，避免破坏现有会话。
-            }
-        });
-        port.onDisconnect.addListener(() => {
-            readAlongPorts.delete(port);
-        });
-    };
-    chrome.runtime.onConnect?.addListener(handleReadAlongPortConnect);
     const listener = createOffscreenMessageListener({
         runtimeId: chrome.runtime.id,
         readingAnnotation: {
@@ -269,7 +247,6 @@ export function startOffscreenApp(): void {
             ),
             status: async () => (await localTts.load()).getLocalTtsModelStatus(),
             removeModel: async () => { await (await localTts.load()).removeLocalTtsModel(); },
-            dispose: () => { localTts.getLoaded()?.disposeLocalTtsWorker(); },
         },
         edgeAi: {
             probeHardware: (forceRefresh) => probeEdgeHardwareCapabilities({forceRefresh}),
@@ -307,8 +284,6 @@ export function startOffscreenApp(): void {
         readingAnnotation.dispose();
         ttsPlayer.dispose();
         readAlongPlayer.dispose();
-        readAlongPorts.clear();
-        chrome.runtime.onConnect?.removeListener(handleReadAlongPortConnect);
         chromeTranslation.dispose();
         imageTranslation.dispose();
         disposeLocalTranslationWorker();

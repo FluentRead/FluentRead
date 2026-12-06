@@ -467,6 +467,31 @@ describe('Local Companion loopback client, unified router, and background handle
         });
         expect(unsupported).toEqual({route: 'browser-fallback', result: 'browser-asr', fallbackReason: 'capability-unsupported'});
 
+        // Unsupported capability whose browser fallback throws must propagate once without degrading healthy companion
+        const failingBrowserFallback = vi.fn(async () => { throw new Error('browser-asr-failed'); });
+        await expect(router.routeCompute({
+            capability: 'asr',
+            invokeCompanion: async () => 'native-asr',
+            runBrowserFallback: failingBrowserFallback,
+        })).rejects.toThrow('browser-asr-failed');
+        expect(failingBrowserFallback).toHaveBeenCalledTimes(1);
+        expect((await router.getStatusSnapshot()).state).toBe('ready');
+
+        // Caller abort during companion call propagates without poisoning companion cooldown or invoking browser fallback
+        const abortController = new AbortController();
+        const abortedFallback = vi.fn(async () => 'should-not-run');
+        await expect(router.routeCompute({
+            capability: 'lint',
+            signal: abortController.signal,
+            invokeCompanion: async () => {
+                abortController.abort();
+                throw new DOMException('Aborted', 'AbortError');
+            },
+            runBrowserFallback: abortedFallback,
+        })).rejects.toThrow('Aborted');
+        expect(abortedFallback).not.toHaveBeenCalled();
+        expect((await router.getStatusSnapshot()).state).toBe('ready');
+
         // Companion throws 503 during invoke -> automatic fallback + cooldown + honest fallback-browser state
         const failed = await router.routeCompute({
             capability: 'lint',
@@ -540,6 +565,26 @@ describe('Local Companion loopback client, unified router, and background handle
             prefsStore: makeMemoryPrefsStore({...DEFAULT_LOCAL_COMPANION_PREFERENCES, enabled: true}),
         });
         expect((await rawErrRouter.testConnection()).lastErrorCode).toBe('unreachable');
+
+        // Capability discovery failure during routeCompute degrades gracefully to browser fallback
+        const discoverFailRouter = createLocalCompanionRouter({
+            client: {
+                ...client,
+                discoverCapabilities: async () => { throw new LocalCompanionError('unreachable', 'offline'); },
+            },
+            prefsStore: makeMemoryPrefsStore({...DEFAULT_LOCAL_COMPANION_PREFERENCES, enabled: true}),
+        });
+        const discoverFailOutcome = await discoverFailRouter.routeCompute({
+            capability: 'lint',
+            invokeCompanion: async () => 'native-lint',
+            runBrowserFallback: async () => 'browser-after-discover-fail',
+        });
+        expect(discoverFailOutcome).toEqual({
+            route: 'browser-fallback',
+            result: 'browser-after-discover-fail',
+            fallbackReason: 'companion-error',
+            errorCode: 'unreachable',
+        });
 
         const nonTypedErrOutcome = await router.routeCompute({
             capability: 'lint',

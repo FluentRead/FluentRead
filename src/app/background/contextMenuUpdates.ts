@@ -21,6 +21,7 @@ export interface ContextMenuNativePresentation {
 
 interface ContextMenuUpdateDependencies {
     readonly isSupported: boolean;
+    readonly supportsVisible?: boolean;
     readonly getSettings: () => ContextMenuSettingsSnapshot;
     readonly getPlan: () => readonly ContextMenuPlanItem[];
     readonly mutate: (work: () => Promise<void>) => Promise<void>;
@@ -47,12 +48,12 @@ export function createContextMenuStateCapture(
 }
 
 /** 配置与结构读取器提供当前身份；mutate 与重建共享同一原生写入队列。 */
-export function createContextMenuUpdater({isSupported, getSettings, getPlan, mutate, readTabTranslationState, captureState, appliedPresentations}: ContextMenuUpdateDependencies) {
+export function createContextMenuUpdater({isSupported, supportsVisible = true, getSettings, getPlan, mutate, readTabTranslationState, captureState, appliedPresentations}: ContextMenuUpdateDependencies) {
     let updateRequest = 0;
     let acceptedUpdate = 0;
     const unchanged = (menuItemId: string, properties: ContextMenuNativePresentation): boolean => {
         const previous = appliedPresentations.get(menuItemId);
-        return previous?.title === properties.title && previous.visible === properties.visible;
+        return previous?.title === properties.title && (!supportsVisible || previous.visible === properties.visible);
     };
     return async (tabId: number, known?: TabTranslationState): Promise<void> => {
         if (!isSupported || getPlan().length === 0 || !isBrowserTabId(tabId)) return;
@@ -104,7 +105,8 @@ export function createContextMenuUpdater({isSupported, getSettings, getPlan, mut
                     try {
                         // 发出的写入尚未落地时结果未知；后来的反向更新不能借用旧缓存而被错误跳过。
                         appliedPresentations.delete(item.menuItemId);
-                        await browser.contextMenus.update(item.menuItemId, item.properties);
+                        const nativeProperties = supportsVisible ? item.properties : {title: item.properties.title};
+                        await browser.contextMenus.update(item.menuItemId, nativeProperties);
                         appliedPresentations.set(item.menuItemId, item.properties);
                     } catch (error) {
                         console.error('Failed to update context menu:', error);

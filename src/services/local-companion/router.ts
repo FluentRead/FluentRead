@@ -246,21 +246,8 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
                 };
             }
 
-            try {
-                const manifest = await loadManifest(preferences.baseUrl, false, request.signal);
-                const descriptor = manifest.capabilities[request.capability];
-                if (!descriptor) {
-                    return {
-                        route: 'browser-fallback',
-                        result: await request.runBrowserFallback(),
-                        fallbackReason: 'capability-unsupported',
-                    };
-                }
-                const result = await request.invokeCompanion(descriptor.endpoint);
-                degraded = false;
-                lastErrorCode = undefined;
-                return {route: 'companion', result};
-            } catch (error) {
+            const handleCompanionError = async (error: unknown): Promise<ComputeRouteOutcome<T>> => {
+                if (request.signal?.aborted) throw error;
                 const code = error instanceof LocalCompanionError ? error.code : 'unreachable';
                 lastErrorCode = code;
                 lastCheckedAt = now();
@@ -272,6 +259,31 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
                     fallbackReason: 'companion-error',
                     errorCode: code,
                 };
+            };
+
+            let manifest: CompanionCapabilitiesManifest;
+            try {
+                manifest = await loadManifest(preferences.baseUrl, false, request.signal);
+            } catch (error) {
+                return handleCompanionError(error);
+            }
+
+            const descriptor = manifest.capabilities[request.capability];
+            if (!descriptor) {
+                return {
+                    route: 'browser-fallback',
+                    result: await request.runBrowserFallback(),
+                    fallbackReason: 'capability-unsupported',
+                };
+            }
+
+            try {
+                const result = await request.invokeCompanion(descriptor.endpoint);
+                degraded = false;
+                lastErrorCode = undefined;
+                return {route: 'companion', result};
+            } catch (error) {
+                return handleCompanionError(error);
             }
         },
     };

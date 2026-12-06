@@ -248,8 +248,29 @@ function splitTopLevelCommas(body: string): string[] | null {
     return parts;
 }
 
+function findTopLevelBang(prefix: string): number {
+    let inBracket = false;
+    for (let i = 0; i < prefix.length; i += 1) {
+        const ch = prefix[i]!;
+        if (ch === '^') {
+            i += 1;
+            continue;
+        }
+        if (ch === '[') {
+            inBracket = true;
+            continue;
+        }
+        if (ch === ']') {
+            inBracket = false;
+            continue;
+        }
+        if (ch === '!' && !inBracket) return i;
+    }
+    return -1;
+}
+
 function parseSpinePrefix(prefix: string): {spineIndex: number; spineIdRef?: string; rest: string} | null {
-    const bang = prefix.indexOf('!');
+    const bang = findTopLevelBang(prefix);
     if (bang < 0) return null;
     const spinePart = prefix.slice(0, bang);
     const rest = prefix.slice(bang + 1);

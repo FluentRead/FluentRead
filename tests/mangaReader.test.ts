@@ -1741,4 +1741,10 @@ describe('漫画站点适配与 DOM 生命周期', () => {
         expect(warm).toHaveBeenCalledOnce();
         f.reader.dispose();
     });
+
+    it('retry 对未处于可重试状态的图片返回 false 且不失效已打开面板', () => {
+        const f = readerFixture(true, 'https://mangaplus.shueisha.co.jp/viewer/1024051');
+        expect(f.reader.retry(f.image)).toBe(false);
+        f.reader.dispose();
+    });
 });

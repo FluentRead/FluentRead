@@ -358,6 +358,70 @@ describe('precheck controller, IME protection, CSS.highlights, and two-stage ses
         expect(buildPrecheckTextRange(emptyDiv, 0, 1)).toBeNull();
         emptyDiv.textContent = 'ab';
         expect(buildPrecheckTextRange(emptyDiv, 0, 50)).toBeNull();
+        expect(buildPrecheckTextRange(emptyDiv, 40, 50)).toBeNull();
+
+        // Multi-node cursor resets cleanly even when a custom engine returns unsorted issues
+        const unsortedEditor = document.createElement('div') as unknown as HTMLElement;
+        unsortedEditor.innerHTML = '<span>teh </span><span>x recieve</span>';
+        document.body.appendChild(unsortedEditor as unknown as Node);
+        const unsortedRegistry = new Map<string, unknown>();
+        const unsortedCtrl = createWritingPrecheckController({
+            engine: {
+                getBackendId: () => 'custom-unsorted',
+                setBackend: () => {},
+                check: async () => ({
+                    backendId: 'custom-unsorted',
+                    elapsedMs: 1,
+                    truncated: false,
+                    issues: [
+                        {
+                            id: 'late',
+                            start: 6,
+                            end: 13,
+                            matchedText: 'recieve',
+                            category: 'spelling',
+                            severity: 'error',
+                            ruleId: 'spelling-common-typo',
+                            message: 'late',
+                            suggestions: [{replacement: 'receive', label: 'receive'}],
+                        },
+                        {
+                            id: 'early',
+                            start: 0,
+                            end: 3,
+                            matchedText: 'teh',
+                            category: 'spelling',
+                            severity: 'error',
+                            ruleId: 'spelling-common-typo',
+                            message: 'early',
+                            suggestions: [{replacement: 'the', label: 'the'}],
+                        },
+                        {
+                            id: 'oob',
+                            start: 99,
+                            end: 105,
+                            matchedText: 'ghost',
+                            category: 'spelling',
+                            severity: 'error',
+                            ruleId: 'spelling-common-typo',
+                            message: 'oob',
+                            suggestions: [],
+                        },
+                    ],
+                }),
+            },
+            highlightRegistry: {
+                set: (key, value) => { unsortedRegistry.set(key, value); },
+                delete: key => unsortedRegistry.delete(key),
+            },
+            createHighlight: (...ranges) => ranges,
+        });
+        unsortedCtrl.attach(unsortedEditor);
+        const unsortedState = await unsortedCtrl.runNow();
+        expect(unsortedState.issues).toHaveLength(3);
+        expect((unsortedRegistry.get(PRECHECK_HIGHLIGHT_ERROR_NAME) as unknown[]).length).toBe(2);
+        unsortedCtrl.destroy();
+        unsortedEditor.remove();
 
         // Default global CSS.highlights / Highlight missing vs present + stale async run cancellation
         vi.stubGlobal('CSS', undefined);

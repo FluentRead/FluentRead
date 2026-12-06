@@ -127,19 +127,24 @@ function clampSentence(sentence: string, maxChars: number): string {
     return compact.length <= maxChars ? compact : `${compact.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
 }
 
+const LATEX_COMMAND_TO_UNICODE: Readonly<Record<string, string>> = {
+    ...LATEX_GREEK_TO_UNICODE,
+    ...LATEX_MISC_TO_UNICODE,
+};
+
+const LATEX_COMMAND_PATTERN = new RegExp(
+    `\\\\(?:${Object.keys(LATEX_COMMAND_TO_UNICODE)
+        .map(cmd => cmd.slice(1))
+        .sort((a, b) => b.length - a.length)
+        .join('|')})(?![A-Za-z])`,
+    'gu',
+);
+
+const ASCII_WORD_TOKEN_PATTERN = /^[A-Za-z0-9_]+$/u;
+
 function replaceLatexCommands(input: string): string {
-    let current = input;
-    for (const [cmd, glyph] of Object.entries(LATEX_GREEK_TO_UNICODE)) {
-        if (current.includes(cmd)) {
-            current = current.replace(new RegExp(`${cmd.replace('\\', '\\\\')}(?![A-Za-z])`, 'gu'), glyph);
-        }
-    }
-    for (const [cmd, glyph] of Object.entries(LATEX_MISC_TO_UNICODE)) {
-        if (current.includes(cmd)) {
-            current = current.replace(new RegExp(`${cmd.replace('\\', '\\\\')}(?![A-Za-z])`, 'gu'), glyph);
-        }
-    }
-    return current;
+    if (!input.includes('\\')) return input;
+    return input.replace(LATEX_COMMAND_PATTERN, match => LATEX_COMMAND_TO_UNICODE[match]!);
 }
 
 function mapScriptChars(content: string, table: Readonly<Record<string, string>>, maxLength: number): string | null {
@@ -313,32 +318,66 @@ function escapeRegExp(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
+export type SymbolOccurrenceMatcher = (text: string) => SymbolOccurrenceSpan[];
+
+/**
+ * 预编译已索引符号集合的单遍出现点匹配器，避免按段落重复排序与编译正则。
+ * 按符号键长度优先分配归属，并在同一匹配起点优先匹配更长记号（如 `\theta_t` 优先于 `\theta`）。
+ */
+export function createSymbolOccurrenceMatcher(
+    knownSymbols: ReadonlyMap<string, Pick<PaperSymbolDefinition, 'canonicalKey' | 'displayLatex'>>,
+): SymbolOccurrenceMatcher {
+    const ordered = [...knownSymbols.values()].sort((a, b) => b.canonicalKey.length - a.canonicalKey.length);
+    const tokenToCanonical = new Map<string, string>();
+    const tokens: Array<{token: string; order: number}> = [];
+
+    let order = 0;
+    const registerToken = (token: string, canonicalKey: string): void => {
+        if (!token || tokenToCanonical.has(token)) return;
+        tokenToCanonical.set(token, canonicalKey);
+        tokens.push({token, order: order++});
+    };
+
+    for (const entry of ordered) {
+        registerToken(entry.canonicalKey, entry.canonicalKey);
+        if (entry.displayLatex) registerToken(entry.displayLatex, entry.canonicalKey);
+    }
+
+    if (!tokens.length) return () => [];
+    tokens.sort((left, right) => right.token.length - left.token.length || left.order - right.order);
+    const pattern = new RegExp(
+        tokens.map(({token}) => {
+            const escaped = escapeRegExp(token);
+            return ASCII_WORD_TOKEN_PATTERN.test(token)
+                ? `(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`
+                : escaped;
+        }).join('|'),
+        'gu',
+    );
+
+    return (text: string): SymbolOccurrenceSpan[] => {
+        if (!text) return [];
+        const spans: SymbolOccurrenceSpan[] = [];
+        pattern.lastIndex = 0;
+        let match = pattern.exec(text);
+        while (match !== null) {
+            const matched = match[0];
+            spans.push({
+                canonicalKey: tokenToCanonical.get(matched)!,
+                start: match.index,
+                end: match.index + matched.length,
+            });
+            match = pattern.exec(text);
+        }
+        return spans;
+    };
+}
+
 /** 在给定文本中定位已索引符号的出现区间，用于页内热区与出现计数。 */
 export function findSymbolOccurrences(
     text: string,
     knownSymbols: ReadonlyMap<string, PaperSymbolDefinition>,
 ): SymbolOccurrenceSpan[] {
     if (!knownSymbols.size || !text) return [];
-    const spans: SymbolOccurrenceSpan[] = [];
-    const occupied: Array<{start: number; end: number}> = [];
-    const ordered = [...knownSymbols.values()].sort((a, b) => b.canonicalKey.length - a.canonicalKey.length);
-
-    for (const entry of ordered) {
-        const candidates = new Set<string>([entry.canonicalKey]);
-        if (entry.displayLatex) candidates.add(entry.displayLatex);
-        for (const token of candidates) {
-            const isAsciiWord = /^[A-Za-z0-9_]+$/u.test(token);
-            const pattern = isAsciiWord
-                ? new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(token)}(?![A-Za-z0-9_])`, 'gu')
-                : new RegExp(escapeRegExp(token), 'gu');
-            for (const match of text.matchAll(pattern)) {
-                const start = match.index;
-                const end = start + match[0].length;
-                if (occupied.some(span => start < span.end && end > span.start)) continue;
-                occupied.push({start, end});
-                spans.push({canonicalKey: entry.canonicalKey, start, end});
-            }
-        }
-    }
-    return spans.sort((left, right) => left.start - right.start);
+    return createSymbolOccurrenceMatcher(knownSymbols)(text);
 }

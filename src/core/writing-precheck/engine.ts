@@ -129,7 +129,21 @@ const COMMON_ENGLISH_TYPOS: Readonly<Record<string, string>> = {
 const INTENTIONAL_DUPLICATES = new Set(['had', 'that']);
 const SILENT_H_WORDS = /^(?:hour|honest|honor|honour|heir|herb)/iu;
 const CONSONANT_SOUND_VOWEL_WORDS = /^(?:uni[a-z]+|use[a-z]*|user[a-z]*|euro[a-z]*|one|once|ubiquit[a-z]*|util[a-z]*)$/iu;
+const VOWEL_START_PATTERN = /^[aeiou]/u;
+const UPPERCASE_LETTER_PATTERN = /[A-Z]/u;
 const SKIP_SPAN_PATTERN = /`[^`\n]+`|https?:\/\/[^\s]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu;
+const COMMON_TYPO_PATTERN = new RegExp(`\\b(?:${Object.keys(COMMON_ENGLISH_TYPOS).join('|')})\\b`, 'giu');
+const DUPLICATE_WORD_PATTERN = /\b([A-Za-z]+)[ \t]+(\1)\b/giu;
+const INDEFINITE_ARTICLE_PATTERN = /\b(an?)[ \t]+([A-Za-z]{2,})\b/giu;
+const SPACE_BEFORE_PUNCT_PATTERN = /([A-Za-z0-9])[ \t]+([,.;:!?])/gu;
+const DOUBLE_SPACE_PATTERN = /(\S)([ \t]{2,})(\S)/gu;
+const REPEATED_PUNCT_PATTERN = /([,;])\1+/gu;
+const HAS_CJK_PATTERN = /[\u4e00-\u9fff]/u;
+const CJK_LATIN_SPACING_PATTERN = /([\u4e00-\u9fff])([A-Za-z0-9]+)/gu;
+const LATIN_CJK_SPACING_PATTERN = /([A-Za-z0-9]+)([\u4e00-\u9fff])/gu;
+const SENTENCE_BREAK_PATTERN = /[.!?\n。！？]/u;
+const SENTENCE_END_PUNCT_PATTERN = /[.!?。！？]/u;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/gu;
 
 interface SpanRange {
     readonly start: number;
@@ -138,18 +152,26 @@ interface SpanRange {
 
 function collectSkippedSpans(text: string): SpanRange[] {
     const spans: SpanRange[] = [];
-    for (const match of text.matchAll(SKIP_SPAN_PATTERN)) {
+    SKIP_SPAN_PATTERN.lastIndex = 0;
+    let match = SKIP_SPAN_PATTERN.exec(text);
+    while (match !== null) {
         spans.push({start: match.index, end: match.index + match[0].length});
+        match = SKIP_SPAN_PATTERN.exec(text);
     }
     return spans;
 }
 
-function isInsideSkippedSpan(start: number, end: number, skipped: readonly SpanRange[]): boolean {
-    return skipped.some(span => start < span.end && end > span.start);
+/** 针对升序扫描构建 O(1) 均摊跳过区间游标，等价于全量线性重叠判定。 */
+function createSkippedSpanChecker(skipped: readonly SpanRange[]): (start: number, end: number) => boolean {
+    let cursor = 0;
+    return (start: number, end: number): boolean => {
+        while (cursor < skipped.length && skipped[cursor]!.end <= start) cursor++;
+        return cursor < skipped.length && skipped[cursor]!.start < end;
+    };
 }
 
 function matchCase(source: string, replacement: string): string {
-    if (source === source.toUpperCase() && /[A-Z]/u.test(source)) {
+    if (source === source.toUpperCase() && UPPERCASE_LETTER_PATTERN.test(source)) {
         return replacement.toUpperCase();
     }
     if (source[0] && source[0] === source[0].toUpperCase() && source[0] !== source[0].toLowerCase()) {
@@ -166,7 +188,7 @@ function needsAnArticle(nextWord: string): boolean {
     const lower = nextWord.toLowerCase();
     if (SILENT_H_WORDS.test(lower)) return true;
     if (CONSONANT_SOUND_VOWEL_WORDS.test(lower)) return false;
-    return /^[aeiou]/u.test(lower);
+    return VOWEL_START_PATTERN.test(lower);
 }
 
 /** 创建内置纯 TypeScript 确定性预检后端（无需 WASM，耗时 <5ms）。 */
@@ -179,164 +201,204 @@ export function createBuiltinWritingPrecheckBackend(): WritingPrecheckBackend {
             const skipped = collectSkippedSpans(text);
             const issues: WritingPrecheckIssue[] = [];
 
-            // 1. 常见英语拼写错误
-            for (const match of text.matchAll(/\b([A-Za-z]{3,})\b/gu)) {
-                const word = match[1]!;
+            // 1. 常见英语拼写错误（直接按词表正则匹配，避免逐词 toLowerCase + 对象查表）
+            let isSkipped = createSkippedSpanChecker(skipped);
+            COMMON_TYPO_PATTERN.lastIndex = 0;
+            let match = COMMON_TYPO_PATTERN.exec(text);
+            while (match !== null) {
+                const word = match[0];
                 const start = match.index;
                 const end = start + word.length;
-                if (isInsideSkippedSpan(start, end, skipped)) continue;
-                const lower = word.toLowerCase();
-                if (!Object.hasOwn(COMMON_ENGLISH_TYPOS, lower)) continue;
-                const fixed = matchCase(word, COMMON_ENGLISH_TYPOS[lower]!);
-                issues.push({
-                    id: issueId('spelling-common-typo', start, end, word),
-                    start,
-                    end,
-                    matchedText: word,
-                    category: 'spelling',
-                    severity: 'error',
-                    ruleId: 'spelling-common-typo',
-                    message: `拼写可能有误：“${word}” 建议改为 “${fixed}”`,
-                    suggestions: [{replacement: fixed, label: fixed}],
-                });
+                if (!isSkipped(start, end)) {
+                    const lower = word.toLowerCase();
+                    const fixed = matchCase(word, COMMON_ENGLISH_TYPOS[lower]!);
+                    issues.push({
+                        id: issueId('spelling-common-typo', start, end, word),
+                        start,
+                        end,
+                        matchedText: word,
+                        category: 'spelling',
+                        severity: 'error',
+                        ruleId: 'spelling-common-typo',
+                        message: `拼写可能有误：“${word}” 建议改为 “${fixed}”`,
+                        suggestions: [{replacement: fixed, label: fixed}],
+                    });
+                }
+                match = COMMON_TYPO_PATTERN.exec(text);
             }
 
             // 2. 相邻重复英文单词
-            for (const match of text.matchAll(/\b([A-Za-z]+)[ \t]+(\1)\b/giu)) {
+            isSkipped = createSkippedSpanChecker(skipped);
+            DUPLICATE_WORD_PATTERN.lastIndex = 0;
+            match = DUPLICATE_WORD_PATTERN.exec(text);
+            while (match !== null) {
                 const full = match[0];
                 const first = match[1]!;
                 const start = match.index;
                 const end = start + full.length;
-                if (isInsideSkippedSpan(start, end, skipped)) continue;
-                if (INTENTIONAL_DUPLICATES.has(first.toLowerCase())) continue;
-                issues.push({
-                    id: issueId('repetition-duplicate-word', start, end, full),
-                    start,
-                    end,
-                    matchedText: full,
-                    category: 'repetition',
-                    severity: 'error',
-                    ruleId: 'repetition-duplicate-word',
-                    message: `检测到连续重复词 “${first}”`,
-                    suggestions: [{replacement: first, label: first}],
-                });
+                if (!isSkipped(start, end) && !INTENTIONAL_DUPLICATES.has(first.toLowerCase())) {
+                    issues.push({
+                        id: issueId('repetition-duplicate-word', start, end, full),
+                        start,
+                        end,
+                        matchedText: full,
+                        category: 'repetition',
+                        severity: 'error',
+                        ruleId: 'repetition-duplicate-word',
+                        message: `检测到连续重复词 “${first}”`,
+                        suggestions: [{replacement: first, label: first}],
+                    });
+                }
+                match = DUPLICATE_WORD_PATTERN.exec(text);
             }
 
             // 3. 英语不定冠词 a / an 搭配
-            for (const match of text.matchAll(/\b(an?)[ \t]+([A-Za-z]{2,})\b/giu)) {
+            isSkipped = createSkippedSpanChecker(skipped);
+            INDEFINITE_ARTICLE_PATTERN.lastIndex = 0;
+            match = INDEFINITE_ARTICLE_PATTERN.exec(text);
+            while (match !== null) {
                 const article = match[1]!;
                 const nextWord = match[2]!;
                 const start = match.index;
                 const end = start + match[0].length;
-                if (isInsideSkippedSpan(start, end, skipped)) continue;
-                const expectAn = needsAnArticle(nextWord);
-                const actualAn = article.toLowerCase() === 'an';
-                if (expectAn === actualAn) continue;
-                const fixedArticle = matchCase(article, expectAn ? 'an' : 'a');
-                const replacement = `${fixedArticle} ${nextWord}`;
-                issues.push({
-                    id: issueId('grammar-indefinite-article', start, end, match[0]),
-                    start,
-                    end,
-                    matchedText: match[0],
-                    category: 'grammar',
-                    severity: 'error',
-                    ruleId: 'grammar-indefinite-article',
-                    message: `不定冠词搭配建议改为 “${replacement}”`,
-                    suggestions: [{replacement, label: replacement}],
-                });
+                if (!isSkipped(start, end)) {
+                    const expectAn = needsAnArticle(nextWord);
+                    const actualAn = article.toLowerCase() === 'an';
+                    if (expectAn !== actualAn) {
+                        const fixedArticle = matchCase(article, expectAn ? 'an' : 'a');
+                        const replacement = `${fixedArticle} ${nextWord}`;
+                        issues.push({
+                            id: issueId('grammar-indefinite-article', start, end, match[0]),
+                            start,
+                            end,
+                            matchedText: match[0],
+                            category: 'grammar',
+                            severity: 'error',
+                            ruleId: 'grammar-indefinite-article',
+                            message: `不定冠词搭配建议改为 “${replacement}”`,
+                            suggestions: [{replacement, label: replacement}],
+                        });
+                    }
+                }
+                match = INDEFINITE_ARTICLE_PATTERN.exec(text);
             }
 
             // 4. 标点与多余空格
-            for (const match of text.matchAll(/([A-Za-z0-9])[ \t]+([,.;:!?])/gu)) {
+            isSkipped = createSkippedSpanChecker(skipped);
+            SPACE_BEFORE_PUNCT_PATTERN.lastIndex = 0;
+            match = SPACE_BEFORE_PUNCT_PATTERN.exec(text);
+            while (match !== null) {
                 const start = match.index + 1;
                 const end = match.index + match[0].length;
-                if (isInsideSkippedSpan(start, end, skipped)) continue;
-                const punct = match[2]!;
-                const matched = match[0].slice(1);
-                issues.push({
-                    id: issueId('punctuation-space-before', start, end, matched),
-                    start,
-                    end,
-                    matchedText: matched,
-                    category: 'punctuation',
-                    severity: 'error',
-                    ruleId: 'punctuation-space-before',
-                    message: `标点 “${punct}” 前存在多余空格`,
-                    suggestions: [{replacement: punct, label: punct}],
-                });
-            }
-
-            for (const match of text.matchAll(/(\S)([ \t]{2,})(\S)/gu)) {
-                const start = match.index + 1;
-                const end = start + match[2]!.length;
-                if (isInsideSkippedSpan(start, end, skipped)) continue;
-                issues.push({
-                    id: issueId('punctuation-double-space', start, end, match[2]!),
-                    start,
-                    end,
-                    matchedText: match[2]!,
-                    category: 'punctuation',
-                    severity: 'style',
-                    ruleId: 'punctuation-double-space',
-                    message: '检测到连续多个空格，建议合并为单个空格',
-                    suggestions: [{replacement: ' ', label: '单空格'}],
-                });
-            }
-
-            for (const match of text.matchAll(/([,;])\1+/gu)) {
-                const start = match.index;
-                const end = start + match[0].length;
-                if (isInsideSkippedSpan(start, end, skipped)) continue;
-                const punct = match[1]!;
-                issues.push({
-                    id: issueId('punctuation-repeated', start, end, match[0]),
-                    start,
-                    end,
-                    matchedText: match[0],
-                    category: 'punctuation',
-                    severity: 'error',
-                    ruleId: 'punctuation-repeated',
-                    message: `存在重复标点 “${match[0]}”`,
-                    suggestions: [{replacement: punct, label: punct}],
-                });
-            }
-
-            // 5. 中英混排排版间距（仅作为克制的 style 建议）
-            if (options.checkCjkSpacing !== false) {
-                for (const match of text.matchAll(/([\u4e00-\u9fff])([A-Za-z0-9]+)/gu)) {
-                    const start = match.index;
-                    const end = start + match[0].length;
-                    if (isInsideSkippedSpan(start, end, skipped)) continue;
-                    const replacement = `${match[1]!} ${match[2]!}`;
+                if (!isSkipped(start, end)) {
+                    const punct = match[2]!;
+                    const matched = match[0].slice(1);
                     issues.push({
-                        id: issueId('spacing-cjk-latin', start, end, match[0]),
+                        id: issueId('punctuation-space-before', start, end, matched),
                         start,
                         end,
-                        matchedText: match[0],
-                        category: 'spacing',
-                        severity: 'style',
-                        ruleId: 'spacing-cjk-latin',
-                        message: '中英文之间建议留一格半角空格以提升阅读清晰度',
-                        suggestions: [{replacement, label: replacement}],
+                        matchedText: matched,
+                        category: 'punctuation',
+                        severity: 'error',
+                        ruleId: 'punctuation-space-before',
+                        message: `标点 “${punct}” 前存在多余空格`,
+                        suggestions: [{replacement: punct, label: punct}],
                     });
                 }
-                for (const match of text.matchAll(/([A-Za-z0-9]+)([\u4e00-\u9fff])/gu)) {
-                    const start = match.index;
-                    const end = start + match[0].length;
-                    if (isInsideSkippedSpan(start, end, skipped)) continue;
-                    const replacement = `${match[1]!} ${match[2]!}`;
+                match = SPACE_BEFORE_PUNCT_PATTERN.exec(text);
+            }
+
+            isSkipped = createSkippedSpanChecker(skipped);
+            DOUBLE_SPACE_PATTERN.lastIndex = 0;
+            match = DOUBLE_SPACE_PATTERN.exec(text);
+            while (match !== null) {
+                const start = match.index + 1;
+                const end = start + match[2]!.length;
+                if (!isSkipped(start, end)) {
                     issues.push({
-                        id: issueId('spacing-cjk-latin', start, end, match[0]),
+                        id: issueId('punctuation-double-space', start, end, match[2]!),
+                        start,
+                        end,
+                        matchedText: match[2]!,
+                        category: 'punctuation',
+                        severity: 'style',
+                        ruleId: 'punctuation-double-space',
+                        message: '检测到连续多个空格，建议合并为单个空格',
+                        suggestions: [{replacement: ' ', label: '单空格'}],
+                    });
+                }
+                match = DOUBLE_SPACE_PATTERN.exec(text);
+            }
+
+            isSkipped = createSkippedSpanChecker(skipped);
+            REPEATED_PUNCT_PATTERN.lastIndex = 0;
+            match = REPEATED_PUNCT_PATTERN.exec(text);
+            while (match !== null) {
+                const start = match.index;
+                const end = start + match[0].length;
+                if (!isSkipped(start, end)) {
+                    const punct = match[1]!;
+                    issues.push({
+                        id: issueId('punctuation-repeated', start, end, match[0]),
                         start,
                         end,
                         matchedText: match[0],
-                        category: 'spacing',
-                        severity: 'style',
-                        ruleId: 'spacing-cjk-latin',
-                        message: '英文与中文之间建议留一格半角空格以提升阅读清晰度',
-                        suggestions: [{replacement, label: replacement}],
+                        category: 'punctuation',
+                        severity: 'error',
+                        ruleId: 'punctuation-repeated',
+                        message: `存在重复标点 “${match[0]}”`,
+                        suggestions: [{replacement: punct, label: punct}],
                     });
+                }
+                match = REPEATED_PUNCT_PATTERN.exec(text);
+            }
+
+            // 5. 中英混排排版间距（仅作为克制的 style 建议；纯英文文本跳过双遍扫描）
+            if (options.checkCjkSpacing !== false && HAS_CJK_PATTERN.test(text)) {
+                isSkipped = createSkippedSpanChecker(skipped);
+                CJK_LATIN_SPACING_PATTERN.lastIndex = 0;
+                match = CJK_LATIN_SPACING_PATTERN.exec(text);
+                while (match !== null) {
+                    const start = match.index;
+                    const end = start + match[0].length;
+                    if (!isSkipped(start, end)) {
+                        const replacement = `${match[1]!} ${match[2]!}`;
+                        issues.push({
+                            id: issueId('spacing-cjk-latin', start, end, match[0]),
+                            start,
+                            end,
+                            matchedText: match[0],
+                            category: 'spacing',
+                            severity: 'style',
+                            ruleId: 'spacing-cjk-latin',
+                            message: '中英文之间建议留一格半角空格以提升阅读清晰度',
+                            suggestions: [{replacement, label: replacement}],
+                        });
+                    }
+                    match = CJK_LATIN_SPACING_PATTERN.exec(text);
+                }
+
+                isSkipped = createSkippedSpanChecker(skipped);
+                LATIN_CJK_SPACING_PATTERN.lastIndex = 0;
+                match = LATIN_CJK_SPACING_PATTERN.exec(text);
+                while (match !== null) {
+                    const start = match.index;
+                    const end = start + match[0].length;
+                    if (!isSkipped(start, end)) {
+                        const replacement = `${match[1]!} ${match[2]!}`;
+                        issues.push({
+                            id: issueId('spacing-cjk-latin', start, end, match[0]),
+                            start,
+                            end,
+                            matchedText: match[0],
+                            category: 'spacing',
+                            severity: 'style',
+                            ruleId: 'spacing-cjk-latin',
+                            message: '英文与中文之间建议留一格半角空格以提升阅读清晰度',
+                            suggestions: [{replacement, label: replacement}],
+                        });
+                    }
+                    match = LATIN_CJK_SPACING_PATTERN.exec(text);
                 }
             }
 
@@ -427,14 +489,14 @@ export function extractSentenceContext(text: string, start: number, end: number)
     const clampedEnd = Math.max(clampedStart, Math.min(end, text.length));
 
     let left = clampedStart;
-    while (left > 0 && !/[.!?\n。！？]/u.test(text[left - 1]!)) {
+    while (left > 0 && !SENTENCE_BREAK_PATTERN.test(text[left - 1]!)) {
         left--;
     }
     let right = clampedEnd;
-    while (right < text.length && !/[.!?\n。！？]/u.test(text[right]!)) {
+    while (right < text.length && !SENTENCE_BREAK_PATTERN.test(text[right]!)) {
         right++;
     }
-    if (right < text.length && /[.!?。！？]/u.test(text[right]!)) {
+    if (right < text.length && SENTENCE_END_PUNCT_PATTERN.test(text[right]!)) {
         right++;
     }
     return text.slice(left, right).trim();
@@ -453,7 +515,7 @@ export function formatPrecheckHints(
         const raw = primary
             ? `[${issue.category}] "${issue.matchedText}" -> "${primary}" (${issue.message})`
             : `[${issue.category}] "${issue.matchedText}" (${issue.message})`;
-        const sanitized = raw.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, WRITING_PRECHECK_HINT_MAX_LENGTH);
+        const sanitized = raw.replace(CONTROL_CHAR_PATTERN, ' ').trim().slice(0, WRITING_PRECHECK_HINT_MAX_LENGTH);
         if (sanitized) hints.push(sanitized);
     }
     return hints;

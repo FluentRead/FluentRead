@@ -62,6 +62,7 @@ async function fixture(t) {
 test('release preserves independent component versions and hashes every package plus manifest', async t => {
     const options = await fixture(t);
     const manifest = await finalizeRelease(options);
+    assert.equal(manifest.prerelease, false);
     assert.equal(manifest.assets.length, EXPECTED_TARGETS.length);
     assert.equal(manifest.assets.find(asset => asset.target === 'obsidian').version, '0.0.1');
     const assetsDir = path.join(options.directory, 'assets');
@@ -72,17 +73,52 @@ test('release preserves independent component versions and hashes every package 
         assert.equal(digest, createHash('sha256').update(await readFile(path.join(assetsDir, name))).digest('hex'));
     }
     assert.deepEqual(await finalizeRelease(options), manifest);
-    assert.match(await readFile(path.join(assetsDir, 'release-notes.md'), 'utf8'), /unsigned web-extension/);
+    const notes = await readFile(path.join(assetsDir, 'release-notes.md'), 'utf8');
+    assert.match(notes, /unsigned web-extension/);
+    assert.doesNotMatch(notes, /Preview \/ Pre-release/);
     const prepared = validatePreparedRelease({tag: options.tag, assetsDir,
         env: {GH_TOKEN: 'offline-fixture', GITHUB_REPOSITORY: options.repository, GITHUB_SHA: options.sourceCommit}});
+    assert.equal(prepared.prerelease, false);
     assert.equal(prepared.assets.length, EXPECTED_TARGETS.length + 2);
     assert.equal(prepared.sourceCommit, options.sourceCommit);
 });
 
-test('version changes do not silently publish another tag', async t => {
+test('prerelease tags preserve numeric productVersion, mark prerelease metadata, and add preview notice', async t => {
+    for (const tag of ['v1.2.3-preview.1', 'v1.2.3-alpha.1', 'v1.2.3-beta.2', 'v1.2.3-rc.10']) {
+        const options = {...await fixture(t), tag};
+        const checked = await validateReleaseVersion(options);
+        assert.equal(checked.productVersion, '1.2.3');
+        assert.equal(checked.prerelease, true);
+        const manifest = await finalizeRelease(options);
+        assert.equal(manifest.tag, tag);
+        assert.equal(manifest.productVersion, '1.2.3');
+        assert.equal(manifest.prerelease, true);
+        const assetsDir = path.join(options.directory, 'assets');
+        const notes = await readFile(path.join(assetsDir, 'release-notes.md'), 'utf8');
+        assert.match(notes, /Preview \/ Pre-release/);
+        assert.match(notes, /非正式预览包/);
+        assert.match(notes, new RegExp(tag.replaceAll('.', '\\.')));
+        const prepared = validatePreparedRelease({tag, assetsDir,
+            env: {GH_TOKEN: 'offline-fixture', GITHUB_REPOSITORY: options.repository, GITHUB_SHA: options.sourceCommit}});
+        assert.equal(prepared.prerelease, true);
+        assert.equal(prepared.tag, tag);
+    }
+});
+
+test('version changes and malformed prerelease tags do not silently publish another tag', async t => {
     const options = await fixture(t);
-    await assert.rejects(validateReleaseVersion({...options, tag: 'v1.2.4'}), /must match/);
-    await assert.rejects(validateReleaseVersion({...options, tag: 'v1.2.3\nunsafe=true'}), /must match/);
+    for (const badTag of [
+        'v1.2.4',
+        'v1.2.4-preview.1',
+        'v1.2.3-preview',
+        'v1.2.3-preview.0',
+        'v1.2.3-preview.01',
+        'v1.2.3-canary.1',
+        'v1.2.3\nunsafe=true',
+        'v1.2.3-preview.1\nunsafe=true',
+    ]) {
+        await assert.rejects(validateReleaseVersion({...options, tag: badTag}), /must match/);
+    }
 });
 
 test('missing targets or mixed source builds cannot produce a Release manifest', async t => {

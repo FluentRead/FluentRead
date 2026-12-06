@@ -10,12 +10,12 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const sourceCommit = 'a'.repeat(40);
 const env = {GITHUB_REPOSITORY: 'example/FluentRead', GITHUB_SHA: sourceCommit, GH_TOKEN: 'fixture-only-no-network'};
 
-function fixture() {
+function fixture({tag = 'v1.2.3', productVersion = '1.2.3', prerelease = tag.includes('-')} = {}) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'fluentread-release-'));
-  const packages = [{name: 'FluentRead-1.2.3-chrome.zip', contents: Buffer.from('chrome fixture')},
-    {name: 'FluentRead-1.2.3-firefox.zip', contents: Buffer.from('firefox fixture')}];
-  const manifest = {schemaVersion: 1, repository: env.GITHUB_REPOSITORY, tag: 'v1.2.3', sourceCommit,
-    workflow: 'automatic-release-packages', productVersion: '1.2.3',
+  const packages = [{name: `FluentRead-${productVersion}-chrome.zip`, contents: Buffer.from('chrome fixture')},
+    {name: `FluentRead-${productVersion}-firefox.zip`, contents: Buffer.from('firefox fixture')}];
+  const manifest = {schemaVersion: 1, repository: env.GITHUB_REPOSITORY, tag, sourceCommit,
+    workflow: 'automatic-release-packages', productVersion, prerelease,
     assets: packages.map(({name, contents}) => ({name, bytes: contents.length, sha256: hash(contents)}))};
   for (const asset of packages) writeFileSync(path.join(directory, asset.name), asset.contents);
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
@@ -25,13 +25,14 @@ function fixture() {
     `${hash(manifestBytes)}  release-manifest.json`, '',
   ].join('\n'));
   writeFileSync(path.join(directory, 'release-notes.md'), '# Installation\n\nUse the package for your browser.\n');
-  const options = {tag: 'v1.2.3', assetsDir: directory};
+  const options = {tag, assetsDir: directory};
   return {directory, manifest, options, prepared: validatePreparedRelease({...options, env}), cleanup() {rmSync(directory, {recursive: true, force: true});}};
 }
 
-function fakeGitHub(f, {published = false, existing = false, missingDigests = false} = {}) {
+function fakeGitHub(f, {published = false, existing = false, missingDigests = false, latestTag = 'v1.2.2', existingPrerelease = f.prepared.prerelease} = {}) {
   const calls = [], remote = new Map();
-  let release = existing ? {id: 71, tag_name: f.options.tag, draft: !published, body: f.prepared.notes} : null;
+  let release = existing ? {id: 71, tag_name: f.options.tag, draft: !published, prerelease: existingPrerelease, body: f.prepared.notes} : null;
+  let currentLatestTag = latestTag;
   let nextId = 100, failUpload = null, failRead = null, failCreate = false;
   function add(local) {
     const contents = readFileSync(local.absolute);
@@ -55,6 +56,9 @@ function fakeGitHub(f, {published = false, existing = false, missingDigests = fa
       const endpoint = args.at(-1);
       if (failRead) return typeof failRead === 'number' ? response({message: 'fixture read failure'}, failRead)
         : {status: 1, stdout: '', stderr: 'fixture transport unavailable'};
+      if (endpoint.endsWith('/releases/latest')) {
+        return currentLatestTag ? response({id: 1, tag_name: currentLatestTag, draft: false, prerelease: false}) : response({message: 'not found'}, 404);
+      }
       // REST 的 tag 入口只保证公开发行；恢复草稿须走已认证的 list releases。
       if (endpoint.includes('/tags/')) return response(release, release && !release.draft ? 200 : 404);
       if (/\/releases\?per_page=100&page=1$/u.test(endpoint)) return response(release ? [release] : []);
@@ -67,8 +71,11 @@ function fakeGitHub(f, {published = false, existing = false, missingDigests = fa
       if (failCreate) return {status: 1, stdout: '', stderr: 'fixture create failure'};
       assert.equal(release, null);
       for (const flag of ['--draft', '--verify-tag', '--generate-notes']) assert.ok(args.includes(flag));
+      assert.equal(args.includes('--prerelease'), f.prepared.prerelease);
+      assert.equal(args.includes('--latest=false'), f.prepared.prerelease);
       assert.equal(args[args.indexOf('--target') + 1], sourceCommit);
-      release = {id: 71, tag_name: f.options.tag, draft: true, body: readFileSync(args[args.indexOf('--notes-file') + 1], 'utf8')};
+      release = {id: 71, tag_name: f.options.tag, draft: true, prerelease: args.includes('--prerelease'),
+        body: readFileSync(args[args.indexOf('--notes-file') + 1], 'utf8')};
       return {status: 0, stdout: 'created', stderr: ''};
     }
     if (args[1] === 'upload') {
@@ -82,11 +89,16 @@ function fakeGitHub(f, {published = false, existing = false, missingDigests = fa
     }
     assert.equal(args[1], 'edit');
     assert.ok(args.includes('--draft=false'));
+    assert.equal(args.includes('--prerelease'), f.prepared.prerelease);
+    assert.equal(args.includes('--latest=false'), f.prepared.prerelease);
     assert.equal(remote.size, f.prepared.assets.length, 'all assets must exist before publishing');
     release.draft = false;
+    if (args.includes('--prerelease')) release.prerelease = true;
+    if (!args.includes('--prerelease') && !args.includes('--latest=false')) currentLatestTag = release.tag_name;
     return {status: 0, stdout: '', stderr: ''};
   }
   return {calls, remote, add, runGh, get release() {return release;},
+    get latestTag() {return currentLatestTag;}, set latestTag(tag) {currentLatestTag = tag;},
     set failUpload(name) {failUpload = name;}, set failRead(value) {failRead = value;}, set failCreate(value) {failCreate = value;}};
 }
 
@@ -98,7 +110,7 @@ test('release publisher validates arguments and prepared bytes before any gh cal
     for (const args of [[], ['--tag', 'v1.2.3'], ['--tag', 'v1.2.3', '--tag', 'v1.2.3'], ['--unknown', 'x', '--assets-dir', 'x']]) {
       assert.throws(() => parsePublishArgs(args));
     }
-    for (const changed of [{tag: 'v1.2.3-rc.1'}, {tag: 'v01.2.3'}, {assetsDir: ''}]) {
+    for (const changed of [{tag: 'v1.2.3-preview'}, {tag: 'v1.2.3-preview.0'}, {tag: 'v1.2.3-canary.1'}, {tag: 'v1.2.3-rc.1'}, {tag: 'v01.2.3'}, {assetsDir: ''}]) {
       assert.throws(() => publishRelease({...f.options, ...changed}, {runGh, env}));
     }
     for (const changed of [{GH_TOKEN: ''}, {GITHUB_SHA: 'b'.repeat(40)}, {GITHUB_REPOSITORY: 'other/repository'}, {GITHUB_REPOSITORY: '../repository'}]) {
@@ -128,8 +140,10 @@ test('release publisher rejects unlisted files, symlinks and checksum drift loca
 test('only a confirmed 404 creates a draft, which becomes public after every asset is verified', () => {
   const f = fixture();const github = fakeGitHub(f);
   try {
-    assert.deepEqual(publishRelease(f.options, {runGh: github.runGh, env}), {status: 'published', tag: 'v1.2.3', assets: 4});
+    assert.deepEqual(publishRelease(f.options, {runGh: github.runGh, env}), {status: 'published', tag: 'v1.2.3', prerelease: false, assets: 4});
     assert.equal(github.release.draft, false);
+    assert.equal(github.release.prerelease, false);
+    assert.equal(github.latestTag, 'v1.2.3');
     assert.match(github.release.body, /fluentread-release/);
     assert.match(github.release.body, /# Installation/);
     assert.equal(github.calls.filter(args => args[1] === 'upload').length, 4);
@@ -273,7 +287,7 @@ test('retries bounded read-after-write lag after draft creation and publication 
       sleepMs: ms => sleeps.push(ms),
       consistencyDelaysMs: [10, 20, 30],
     });
-    assert.deepEqual(result, {status: 'published', tag: 'v1.2.3', assets: 4});
+    assert.deepEqual(result, {status: 'published', tag: 'v1.2.3', prerelease: false, assets: 4});
     assert.deepEqual(sleeps, [10, 20, 10]);
   } finally {f.cleanup();}
 
@@ -297,4 +311,63 @@ test('retries bounded read-after-write lag after draft creation and publication 
     }), /does not belong/);
     assert.deepEqual(foreignSleeps, []);
   } finally {f2.cleanup();}
+});
+
+test('prerelease tags create and publish with --prerelease --latest=false and keep Latest untouched', () => {
+  for (const latestTag of ['v1.2.2', null]) {
+    const f = fixture({tag: 'v1.2.3-preview.1'});
+    const github = fakeGitHub(f, {latestTag});
+    try {
+      const result = publishRelease(f.options, {runGh: github.runGh, env});
+      assert.deepEqual(result, {status: 'published', tag: 'v1.2.3-preview.1', prerelease: true, assets: 4});
+      assert.equal(github.release.draft, false);
+      assert.equal(github.release.prerelease, true);
+      assert.equal(github.latestTag, latestTag);
+      const createCall = github.calls.find(args => args[0] === 'release' && args[1] === 'create');
+      const editCall = github.calls.find(args => args[0] === 'release' && args[1] === 'edit');
+      assert.ok(createCall.includes('--prerelease') && createCall.includes('--latest=false'));
+      assert.ok(editCall.includes('--prerelease') && editCall.includes('--latest=false'));
+      assert.ok(github.calls.some(args => args[0] === 'api' && args.at(-1).endsWith('/releases/latest')));
+      // Re-running on an already-published prerelease is read-only and preserves prerelease + Latest checks.
+      const prevReleaseCalls = github.calls.filter(args => args[0] === 'release').length;
+      assert.deepEqual(publishRelease(f.options, {runGh: github.runGh, env}),
+        {status: 'already-published', tag: 'v1.2.3-preview.1', prerelease: true});
+      assert.equal(github.calls.filter(args => args[0] === 'release').length, prevReleaseCalls);
+    } finally {f.cleanup();}
+  }
+});
+
+test('prerelease publisher rejects manifest prerelease mismatch, remote prerelease flag drift, and Latest promotion', () => {
+  // 1. Local manifest missing/mismatched prerelease flag or productVersion fails before any gh call.
+  for (const mutate of [
+    manifest => ({...manifest, prerelease: false}),
+    manifest => {const copy = {...manifest}; delete copy.prerelease; return copy;},
+    manifest => ({...manifest, productVersion: '1.2.2'}),
+  ]) {
+    const f = fixture({tag: 'v1.2.3-preview.1'});
+    let calls = 0;
+    try {
+      const mutatedBytes = Buffer.from(JSON.stringify(mutate(f.manifest), null, 2) + '\n');
+      writeFileSync(path.join(f.directory, 'release-manifest.json'), mutatedBytes);
+      assert.throws(() => publishRelease(f.options, {runGh() {calls++;}, env}), /Prepared manifest does not match/);
+      assert.equal(calls, 0);
+    } finally {f.cleanup();}
+  }
+
+  // 2. Existing draft/release with mismatched prerelease flag is rejected by assertOwned without mutations.
+  for (const [tag, existingPrerelease] of [['v1.2.3-preview.1', false], ['v1.2.3', true]]) {
+    const f = fixture({tag});
+    const github = fakeGitHub(f, {existing: true, existingPrerelease});
+    try {
+      assert.throws(() => publishRelease(f.options, {runGh: github.runGh, env}), /does not belong/);
+      assert.equal(github.calls.some(args => args[0] === 'release'), false);
+    } finally {f.cleanup();}
+  }
+
+  // 3. Post-publish Latest check fails loudly if GitHub reports the prerelease as Latest.
+  const fLatest = fixture({tag: 'v1.2.3-preview.1'});
+  const githubLatest = fakeGitHub(fLatest, {latestTag: 'v1.2.3-preview.1'});
+  try {
+    assert.throws(() => publishRelease(fLatest.options, {runGh: githubLatest.runGh, env}), /must not become the repository Latest release/);
+  } finally {fLatest.cleanup();}
 });

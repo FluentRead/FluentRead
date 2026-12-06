@@ -8,7 +8,7 @@
 
 <GuideVisual kind="zotero-install" />
 
-1. **下载安装**：前往 [GitHub Releases](https://github.com/FluentRead/FluentRead/releases) 下载 `fluent-read-<version>-zotero.xpi`，在 Zotero 打开 **工具 → 插件 → 右上角齿轮 → 从文件安装插件** 选择安装。
+1. **下载安装**：前往 [GitHub Releases 最新版本](https://github.com/FluentRead/FluentRead/releases/latest) 下载 `fluent-read-<version>-zotero.xpi`，在 Zotero 打开 **工具 → 插件 → 右上角齿轮 → 从文件安装插件** 选择安装。
 2. **原生偏好配置**：打开 **Zotero 设置 → 流畅阅读**（macOS：`Zotero → 设置`；Windows：`编辑 → 设置`）。开箱即用**免费免密钥**服务（推荐**智能免费加速池**、**微软翻译**或**B站 35B 大模型**）；也可直接选用 **DeepSeek / OpenAI / Claude / Gemini / 通义千问 / 智谱 GLM / Kimi / DeepL / 本地 Ollama** 等 24 项服务，各服务密钥独立安全存储，点击 **测试连接** 一键验通。
 3. **开始翻译**：安装后，Zotero 主工具栏、PDF 阅读器顶部工具栏、右侧信息栏与文献右键菜单会自动融入流畅阅读入口，随点随用。
 

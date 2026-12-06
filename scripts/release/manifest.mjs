@@ -10,15 +10,30 @@ import {checkEcosystemMatrix} from './check-ecosystem-matrix.mjs';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const EXPECTED_TARGETS = ['chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian', 'userscript', 'safari'];
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-(preview|alpha|beta|rc)\.([1-9]\d*))?$/u;
 const BASENAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function assert(condition, message) {if (!condition) throw new Error(message);}
 const json = async filename => JSON.parse(await readFile(filename, 'utf8'));
 
+export function parseReleaseTag(tag) {
+    if (typeof tag !== 'string') return null;
+    const match = RELEASE_TAG.exec(tag);
+    if (!match) return null;
+    return {
+        tag,
+        productVersion: match[1],
+        prerelease: Boolean(match[2]),
+        prereleaseChannel: match[2] ?? null,
+    };
+}
+
 export async function validateReleaseVersion({root = ROOT, tag, verifyMatrix}) {
     const pkg = await json(path.join(root, 'package.json'));
     assert(VERSION.test(pkg.version), 'Product version must be a numeric X.Y.Z version');
-    assert(tag === `v${pkg.version}`, `Tag ${tag} must match package.json version v${pkg.version}`);
+    const parsedTag = parseReleaseTag(tag);
+    assert(parsedTag && parsedTag.productVersion === pkg.version,
+        `Tag ${tag} must match package.json version v${pkg.version} (or v${pkg.version}-<preview|alpha|beta|rc>.<N>)`);
     assert(VERSION.test(pkg.userscriptVersion), 'Userscript version must be a numeric X.Y.Z version');
     const zotero = await json(path.join(root, 'integrations/zotero/manifest.json'));
     const obsidian = await json(path.join(root, 'integrations/obsidian/manifest.json'));
@@ -35,6 +50,7 @@ export async function validateReleaseVersion({root = ROOT, tag, verifyMatrix}) {
     }
     return {
         productVersion: pkg.version,
+        prerelease: parsedTag.prerelease,
         componentVersions: {userscript: pkg.userscriptVersion, zotero: zotero.version, obsidian: obsidian.version},
         ...(ecosystem ?? {}),
     };
@@ -90,7 +106,13 @@ export async function finalizeRelease({root = ROOT, directory = path.join(root, 
     const checksums = [...assets.map(asset => `${asset.sha256}  ${asset.name}`), `${sha256(manifestBytes)}  release-manifest.json`].sort();
     await writeFile(path.join(assetsDir, 'SHA256SUMS.txt'), `${checksums.join('\n')}\n`);
     const notes = [
-        `FluentRead ${versions.productVersion}`, '',
+        versions.prerelease ? `FluentRead ${versions.productVersion} Preview (${tag})` : `FluentRead ${versions.productVersion}`, '',
+        ...(versions.prerelease ? [
+            `> **Preview / Pre-release (\`${tag}\`)**: This is a non-stable preview build for early testing and verification only. Regular users should continue using the official Latest release; this prerelease does not replace Latest or enter standard download links.`,
+            '>',
+            `> **预览版 / Pre-release（\`${tag}\`）**：此版本为非正式预览包，仅用于提前体验与测试验证。普通用户请继续使用正式版（Latest），本预览版不会替换 Latest 或进入常规下载入口。`,
+            '',
+        ] : []),
         `Source commit: \`${sourceCommit}\``, '',
         '### Downloads / 下载说明', '',
         '- Chrome / Edge: ZIP archives for unpacked installation or preparing an existing store submission.',
@@ -119,12 +141,12 @@ async function main() {
     assert(Boolean(options['--check']) !== Boolean(options['--finalize']), 'Choose --check or --finalize');
     const tag = options['--tag'];
     const versions = await validateReleaseVersion({tag});
-    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `tag=${tag}\nproduct_version=${versions.productVersion}\n`);
+    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `tag=${tag}\nproduct_version=${versions.productVersion}\nprerelease=${versions.prerelease}\n`);
     if (options['--finalize']) {
         const manifest = await finalizeRelease({tag, directory: path.resolve(options['--directory'] || path.join(ROOT, 'reports/release')),
             repository: options['--repository'] || process.env.GITHUB_REPOSITORY, sourceCommit: options['--commit'] || process.env.GITHUB_SHA});
         if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,
-            `## Release ${tag}\n\nSource: ${manifest.sourceCommit}\n\n| Asset | Internal version | Bytes |\n| --- | --- | ---: |\n${manifest.assets.map(asset => `| ${asset.name} | ${asset.version} | ${asset.bytes} |`).join('\n')}\n`);
+            `## Release ${tag}${manifest.prerelease ? ' (Preview / Pre-release)' : ''}\n\nSource: ${manifest.sourceCommit}\n\n| Asset | Internal version | Bytes |\n| --- | --- | ---: |\n${manifest.assets.map(asset => `| ${asset.name} | ${asset.version} | ${asset.bytes} |`).join('\n')}\n`);
         console.log(`Verified ${manifest.assets.length} release assets for ${tag}`);
     } else console.log(JSON.stringify(versions));
 }

@@ -7,7 +7,7 @@
 ## 快速安装
 
 1. 在浏览器中安装并启用兼容的脚本管理器（如 Tampermonkey、Violentmonkey、ScriptCat 或 iOS Safari Userscripts）。
-2. 直接点击固定安装直链 **[一键安装最新油猴脚本 (`fluent-read.user.js`)](https://github.com/FluentRead/FluentRead/releases/latest/download/fluent-read.user.js)**，或前往 [FluentRead GitHub Releases](https://github.com/FluentRead/FluentRead/releases) 下载对应版本的 `fluent-read-*-userscript.user.js`。脚本已内置 `@updateURL`（指向轻量的 `fluent-read.meta.js`）与 `@downloadURL`，后续版本由脚本管理器自动检查并更新。
+2. 直接点击固定安装直链 **[一键安装最新油猴脚本 (`fluent-read.user.js`)](https://github.com/FluentRead/FluentRead/releases/latest/download/fluent-read.user.js)**，或前往 [FluentRead GitHub Releases 最新版本](https://github.com/FluentRead/FluentRead/releases/latest) 下载对应版本的 `fluent-read-*-userscript.user.js`。脚本已内置 `@updateURL`（指向轻量的 `fluent-read.meta.js`）与 `@downloadURL`，后续版本由脚本管理器自动检查并更新。
 3. 确保浏览器中只启用了**一个**流畅阅读脚本副本。刷新普通 HTTP(S) 网页，点击悬浮球即可翻译、打开快捷面板或进入完整设置中心。
 
 ::: tip Chromium 浏览器用户脚本权限

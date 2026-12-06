@@ -1,6 +1,6 @@
 # Smart Highlighting
 
-Highlight keywords or high-information terms on-device to skim long articles faster without layout shift (off by default). Configure under **Settings → Translation & Interaction → Web translation → Reading assistance → Smart Highlighting**, and toggle with <kbd>Alt</kbd> + <kbd>H</kbd> (<kbd>Option</kbd> + <kbd>H</kbd> on Mac) once enabled.
+Highlight key concepts and high-information terms on-device with a pure-local cross-paragraph TF-IDF engine—zero downloads, instant activation, and zero layout shift (off by default). Configure under **Settings → Translation & Interaction → Web translation → Reading assistance → Smart Highlighting**, and toggle with <kbd>Alt</kbd> + <kbd>H</kbd> (<kbd>Option</kbd> + <kbd>H</kbd> on Mac) once enabled.
 
 <LiveDemo kind="highlight-live" en />
 
@@ -10,30 +10,29 @@ Highlight keywords or high-information terms on-device to skim long articles fas
 
 ## Quick start
 
-1. Open **Settings → Translation & Interaction → Web translation → Reading assistance → Smart Highlighting**, pick an analysis mode and style, and compare **Highlighted / Original** in the live preview.
-2. Enable the shortcut, then press <kbd>Alt</kbd> + <kbd>H</kbd> (<kbd>Option</kbd> + <kbd>H</kbd> on Mac) on any article to toggle marks for that page. Shortcut-only marks clear on refresh or navigation.
-3. To highlight articles automatically, turn on **Highlight every page automatically**. The FluentRead PDF reader follows this setting as well (scanned PDFs without a text layer cannot be highlighted).
+1. Open **Settings → Translation & Interaction → Web translation → Reading assistance → Smart Highlighting**, adjust density, palette, intensity, and style, and test both **Light / Dark** surfaces and **Highlighted / Original** views in the live preview.
+2. Enable the shortcut, then press <kbd>Alt</kbd> + <kbd>H</kbd> (<kbd>Option</kbd> + <kbd>H</kbd> on Mac) or use the Command Palette on any article to toggle marks for that page. Shortcut-only marks clear on refresh or navigation.
+3. To highlight articles automatically, turn on **Highlight every page automatically**. The FluentRead PDF reader follows this setting and seeds full-document statistics upfront so page 1 immediately benefits from document-wide IDF (scanned PDFs without a text layer cannot be highlighted).
 
 - **Click to look up**: Turn on **Click highlighted words to translate** (alongside [Selection translation](/en/guide/deepseek-harness)) to open the selection card whenever you click a highlighted word.
 
-## Analysis modes
+## How it works: pure-local cross-paragraph TF-IDF
 
-| Mode | Best for | Model download |
-| --- | --- | --- |
-| Keywords (recommended) | Spotting topic terms, names, and rarer words immediately | None |
-| Surprisal | Surfacing words that are harder to predict in context | Qwen2.5 0.5B Base (~490 MB, confirmation required) |
+Smart Highlighting runs synchronously inside your browser with **0 MB of downloads, 100% offline execution, and zero text uploads**:
 
-Both modes analyze text locally in your browser—webpage text is never uploaded to model hosts or cloud services.
+- **Cross-paragraph IDF**: Tracks document frequency across paragraphs in the active reading band (or across the entire PDF). Generic framing words repeated in every paragraph automatically fade, while paragraph-unique concepts stand out.
+- **Lexical rarity & structural cues**: Combines Han/Kana/Latin word rarity with cues for numbers and metrics, acronyms, camelCase technical terms, quoted or parenthetical terms, and lead-sentence context.
+- **Document-calibrated gradient**: Calibrates heatmap intensity against the document's overall information ceiling so low-information filler paragraphs are not over-emphasized.
 
-::: tip How to read Surprisal scores
-A high surprisal score only means the model found a word harder to predict—it does not establish importance or correctness. Names, rare terms, and typos can all light up, while unmarked negations and conditions still matter.
+::: tip How to read highlight intensity
+Highlight depth reflects how distinctive a term is within the passage to serve as a visual anchor—it does not establish importance or factual correctness. Unmarked negations, qualifiers, and conditions still matter.
 :::
 
-## Styles & local model
+## Appearance & readability
 
-- **Styles & exclusions**: Choose **Gradient (default)**, **Soft background**, or **Underline**, and tune density, color, and intensity. Visible paragraphs process first; code, forms, equations, and navigation are excluded automatically.
-- **Model downloads & fallback**: **Surprisal** downloads only after you click **Download model** and confirm, supports resuming interrupted downloads, and can be deleted anytime. If a device cannot run the local model, the page falls back to **Keywords** and explains why without uploading page text.
-- **Attribution**: Inspired by [InfoLens](https://github.com/dqy08/InfoLens/tree/205c45b8fac0b2ded7f8aac764fcba5f6b0719db), implemented independently inside FluentRead.
+- **Styles & light/dark contrast**: Choose **Gradient (default)**, **Soft background**, or **Underline** across six palettes, with adjustable density and intensity. Opacity automatically adapts on dark web pages and PDF Night/OLED themes to keep all levels distinct and legible.
+- **Non-invasive rendering & exclusions**: Uses the native CSS Custom Highlight API so original DOM nodes and text stay untouched. Visible paragraphs process first; code, forms, equations, and navigation are excluded automatically.
+- **Attribution**: Heatmap visual reading cues were inspired by [InfoLens](https://github.com/dqy08/InfoLens/tree/205c45b8fac0b2ded7f8aac764fcba5f6b0719db), implemented independently inside FluentRead with a pure-local cross-paragraph TF-IDF engine.
 
 <div class="doc-next">
   <p class="doc-next-label">Continue reading</p>

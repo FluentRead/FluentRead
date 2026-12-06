@@ -209,7 +209,7 @@ if [[ -n "${EXTRACT_MODELS_DIR}" ]]; then
 fi
 
 # Apply ONNX Runtime's standard global reduced-type directive (matching all 6 FluentRead local model families:
-# PaddleOCR v6, LaMa, CTD, OPUS-MT q8, Kokoro v1.1 fp32/q4f16, Whisper, Qwen2.5 q4f16).
+# PaddleOCR v6, LaMa, CTD, OPUS-MT q8, Kokoro v1.1 fp32/q4f16, Whisper).
 # Keeps ALL 7 scalar types (bool, int8_t, uint8_t, int32_t, int64_t, float, MLFloat16) across EVERY operator
 # while eliminating unused double/int16/uint16/uint32/uint64/bfloat16 kernel instantiations safely.
 if ! grep -q '^!globally_allowed_types;' "${ACTIVE_OPS_CONFIG}"; then

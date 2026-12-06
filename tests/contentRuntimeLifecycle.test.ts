@@ -88,7 +88,7 @@ vi.mock('@/src/app/content/features', async () => {
         'unmountImageTranslator', 'unmountSelectionTranslator', 'unmountTranslationProgressPanel', 'translateSelectionFromRange',
     ].map(name => [name, vi.fn()])),
     mountParagraphCopyContentFeature: mocks.mountParagraphCopyContentFeature,
-    mountCommandPalette: () => { mocks.commandPaletteMounted = true; },
+    mountCommandPalette: vi.fn((..._args: unknown[]) => { mocks.commandPaletteMounted = true; }),
     unmountCommandPalette: () => { mocks.commandPaletteMounted = false; },
     isCommandPaletteMounted: () => mocks.commandPaletteMounted,
     mountWholePageTranslateBar: () => { mocks.wholePageTranslateBarMounted = true; },
@@ -1039,7 +1039,7 @@ describe('content composition root 的真实页面入口联动', () => {
             imageTranslationMangaEnabled: false, translationProgressPanelEnabled: false, paragraphCopyEnabled: false,
             vocabularyReencounterEnabled: false, inputBoxTranslationTrigger: 'ctrl_enter', inputBoxTranslationTarget: 'zh',
             hotkey: 'Alt', mouseHoverTranslationDelay: 0, animations: false,
-            informationHighlight: {enabled: false, mode: 'surprisal-local', hotkeyEnabled: true, hotkey: 'Alt+H', style: 'background', density: 'high'}});
+            informationHighlight: {enabled: false, mode: 'keywords', hotkeyEnabled: true, hotkey: 'Alt+H', style: 'background', density: 'high', color: 'rose', intensity: 'standard'}});
         mocks.config.writing.enabled = false; mocks.configReady = Promise.resolve(); mocks.shareCardMounted = false;
         mocks.installPageStyles.mockReturnValue(mocks.removeStyles); mocks.subscribeConfig.mockReturnValue(vi.fn());
         mocks.mountMaterial.mockReturnValue(mocks.unmountMaterial);
@@ -1081,13 +1081,14 @@ describe('content composition root 的真实页面入口联动', () => {
         doc.createRange = () => {
             let text: Text, start = 0, end = 0;
             return {setStart(node: Text, offset: number) {text = node; start = offset;}, setEnd(_node: Text, offset: number) {end = offset;},
-                toString: () => text.data.slice(start, end), getBoundingClientRect: () => ({top: 20, bottom: 50})} as unknown as Range;
+                get startContainer() {return text;}, get endContainer() {return text;},
+                get startOffset() {return start;}, get endOffset() {return end;},
+                toString: () => text.data.slice(start, end), getBoundingClientRect: () => ({top: 20, bottom: 50}),
+                getClientRects: () => [{left: start * 10, right: end * 10, top: 20, bottom: 40, width: (end - start) * 10, height: 20}]} as unknown as Range;
         };
         vi.stubGlobal('window', page); vi.stubGlobal('document', doc); vi.stubGlobal('navigator', {platform: 'Linux'});
         vi.stubGlobal('Event', parsed.window.Event); vi.stubGlobal('HTMLElement', parsed.window.HTMLElement); vi.stubGlobal('Element', parsed.window.Element);
-        send = vi.fn(async (payload: any) => payload.type === 'SCORE_INFORMATION_HIGHLIGHT'
-            ? {success: true, result: {spans: [{start: 4, end: 17, score: 1}], engine: 'local'}}
-            : payload.type === 'inputBoxTranslation' ? {success: true, translatedText: '你好世界'} : {success: true});
+        send = vi.fn(async (payload: any) => payload.type === 'inputBoxTranslation' ? {success: true, translatedText: '你好世界'} : {success: true});
         vi.stubGlobal('browser', {extension: {inIncognitoContext: false}, runtime: {id: 'composition-extension', sendMessage: send,
             onMessage: {addListener: mocks.addRuntimeListener, removeListener: mocks.removeRuntimeListener}}});
         mocks.createUi.mockImplementation(async (_ctx, options) => {
@@ -1151,7 +1152,7 @@ describe('content composition root 的真实页面入口联动', () => {
         key(textarea, 'keydown', {key: 'Enter', code: 'Enter', ctrlKey: true}); await settle(); expect(requests()).toHaveLength(2);
     });
 
-    it('真实悬浮与高亮快捷键使用当前页面许可，模型评分经 runtime 发出并在停用后清理', async () => {
+    it('真实悬浮与高亮快捷键使用当前页面许可，纯本地即时高亮无需后台评分消息，停用后完整清理', async () => {
         Object.defineProperty(doc, 'activeElement', {configurable: true, value: doc.body});
         const features = await import('@/src/app/content/features');
         key(doc.body, 'mouseover', {clientX: 30, clientY: 40});
@@ -1160,14 +1161,73 @@ describe('content composition root 的真实页面入口联动', () => {
         expect(features.handleTranslation).toHaveBeenCalledWith(30, 40, {inputSource: 'mouse-shortcut'});
         const event = key(doc.body, 'keydown', {key: 'h', code: 'KeyH', altKey: true}); expect(event.defaultPrevented).toBe(true);
         vi.advanceTimersByTime(180); await settle();
-        expect(send).toHaveBeenCalledWith(expect.objectContaining({type: 'SCORE_INFORMATION_HIGHLIGHT', text: 'The extraordinary algorithm preserves original paragraphs and inline links.'}));
-        expect(await message({type: 'GET_INFORMATION_HIGHLIGHT_STATE'})).toMatchObject({success: true, state: {enabled: true, processedParagraphs: 1, highlightedSpans: 1}});
-        const scores = send.mock.calls.filter(([payload]) => payload.type === 'SCORE_INFORMATION_HIGHLIGHT').length;
+        expect(send.mock.calls.some(([payload]) => payload.type === 'SCORE_INFORMATION_HIGHLIGHT')).toBe(false);
+        const stateReply = await message({type: 'GET_INFORMATION_HIGHLIGHT_STATE'});
+        expect(stateReply).toMatchObject({success: true, state: {enabled: true, processedParagraphs: 1}});
+        expect(stateReply.state.highlightedSpans).toBeGreaterThan(0);
         await message({type: 'updateSiteExtensionDisabled', isDisabled: true}); expect([...paints.values()].flatMap(paint => [...paint])).toHaveLength(0);
         expect(key(doc.body, 'keydown', {key: 'h', code: 'KeyH', altKey: true}).defaultPrevented).toBe(false);
         key(page, 'keydown', {key: 'Alt', code: 'AltLeft', altKey: true}); key(page, 'keyup', {key: 'Alt', code: 'AltLeft'});
         vi.advanceTimersByTime(180); await settle();
-        expect(features.handleTranslation).toHaveBeenCalledOnce(); expect(send.mock.calls.filter(([payload]) => payload.type === 'SCORE_INFORMATION_HIGHLIGHT')).toHaveLength(scores);
+        expect(features.handleTranslation).toHaveBeenCalledOnce();
         expect(await message({type: 'SET_INFORMATION_HIGHLIGHT_ENABLED', enabled: true})).toMatchObject({success: false, error: 'INFORMATION_HIGHLIGHT_PAGE_DISABLED'});
+    });
+
+    it('点击高亮词在划词翻译尚未挂载时按需挂载并翻译，划词禁用时保持静默', async () => {
+        const features = await import('@/src/app/content/features');
+        const translateSpy = vi.mocked(features.translateSelectionFromRange);
+        const mountSpy = vi.mocked(features.mountSelectionTranslator);
+        translateSpy.mockReset(); mountSpy.mockReset();
+        const liveConfig = mocks.config as unknown as Config;
+        liveConfig.informationHighlight = {...liveConfig.informationHighlight, enabled: true, clickToTranslate: true};
+        mocks.subscribeConfig.mock.calls[0][0](mocks.config);
+        vi.advanceTimersByTime(180); await settle();
+
+        const paragraph = doc.querySelector('p')!;
+        const dispatchClick = () => {
+            const event = new (page as unknown as {Event: typeof Event}).Event('click', {bubbles: true, cancelable: true});
+            Object.assign(event, {button: 0, detail: 1, clientX: 50, clientY: 25, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false});
+            Object.defineProperty(event, 'isTrusted', {value: true});
+            Object.defineProperty(event, 'composedPath', {value: () => [paragraph]});
+            doc.dispatchEvent(event);
+        };
+
+        // 1) 划词禁用时不按需挂载
+        translateSpy.mockReturnValue(false);
+        mocks.config.disableSelectionTranslator = true;
+        dispatchClick();
+        await settle();
+        expect(mountSpy).not.toHaveBeenCalled();
+
+        // 2) 划词启用但尚未挂载时：按需 mountSelectionTranslator 后再次触发 translateSelectionFromRange
+        liveConfig.disableSelectionTranslator = false;
+        liveConfig.selectionTranslatorMode = 'bilingual';
+        translateSpy.mockReturnValueOnce(false).mockReturnValueOnce(true);
+        mountSpy.mockResolvedValueOnce(undefined);
+        dispatchClick();
+        await settle();
+        expect(mountSpy).toHaveBeenCalledOnce();
+        expect(translateSpy).toHaveBeenCalledTimes(3);
+
+        // 3) 划词已挂载时直接同步命中，不重复挂载
+        translateSpy.mockReturnValueOnce(true);
+        dispatchClick();
+        expect(mountSpy).toHaveBeenCalledOnce();
+    });
+
+    it('命令面板切换智能高亮时同步发出开启与关闭页面提示', async () => {
+        const {createCommandPaletteContentFeature} = await import('@/src/app/content/commandPaletteFeature');
+        const state = {enabled: false};
+        const infoHighlight = {getState: () => ({...state}), setEnabled: (v: boolean) => {state.enabled = v; return {...state};}};
+        let capturedPorts: any;
+        const features = await import('@/src/app/content/features');
+        const mountPalette = vi.mocked(features.mountCommandPalette);
+        mountPalette.mockImplementationOnce((_ctx, ports) => {capturedPorts = ports;});
+        const feature = createCommandPaletteContentFeature({isInvalid: false} as never, mocks.config as unknown as Config, {browser: 'chrome', areaTranslation: true} as never, infoHighlight as never);
+        feature.mount({} as never);
+        expect(capturedPorts.toggleSmartHighlight()).toBe(true);
+        expect(state.enabled).toBe(true);
+        expect(capturedPorts.toggleSmartHighlight()).toBe(true);
+        expect(state.enabled).toBe(false);
     });
 });

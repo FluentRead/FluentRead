@@ -170,7 +170,7 @@ const server = http.createServer(async (request, response) => {
     const actualOptionsUrl = new URL(optionsControlTab.url);
     assert(actualOptionsUrl.protocol === expectedOptionsUrl.protocol && actualOptionsUrl.hostname === expectedOptionsUrl.hostname && actualOptionsUrl.pathname === expectedOptionsUrl.pathname);
     await step('configure-temporary-profile', () => patchStoredConfig(control, {on: true, uiLanguage: 'zh-CN', uiLanguageSetupCompleted: true, theme: 'light', service: 'microsoft', to: 'zh-Hans', useCache: false, translationProgressPanelEnabled: true, disableFloatingBall: false, floatingBallToolsDisplay: 'hover', floatingBallClickAction: 'translate',
-      informationHighlight: {enabled: false, hotkey: 'Alt+H', hotkeyEnabled: true, mode: 'keywords', model: 'qwen2.5-0.5b', density: 'medium', color: 'amber', style: 'background', intensity: 'standard'}}));
+      informationHighlight: {enabled: false, hotkey: 'Alt+H', hotkeyEnabled: true, mode: 'keywords', density: 'medium', color: 'amber', style: 'background', intensity: 'standard'}}));
     const page = await step('open-owned-reading-page', () => open(fixtureUrl));
     await step('activate-owned-reading-tab', () => helper.activateExtensionTabWithoutForeground(context, page));
     const tabId = await step('owned-tab-id', () => control.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url)?.id, fixtureUrl)); assert(Number.isInteger(tabId));

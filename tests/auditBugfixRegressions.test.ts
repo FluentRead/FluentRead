@@ -289,13 +289,14 @@ describe('全链路审计缺陷回归', () => {
             CSS: {highlights: new Map()},
             getComputedStyle: vi.fn(() => ({color: 'rgb(0, 0, 0)'})),
             MutationObserver: class {observe() {} disconnect() {}},
+            requestAnimationFrame: (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0),
+            cancelAnimationFrame: (id: number) => window.clearTimeout(id),
         });
         Object.defineProperty(document, 'defaultView', {configurable: true, value: window});
         Object.defineProperty(document, 'body', {configurable: true, value: null});
+        Object.defineProperty(document, 'head', {configurable: true, value: null});
         Object.defineProperty(document, 'documentElement', {configurable: true, value: null});
-        const controller = installInformationHighlight(document, {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: true}, {
-            scoreLocal: vi.fn(async () => ({spans: [], engine: 'local'})),
-        });
+        const controller = installInformationHighlight(document, {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: true}, {});
         controller.setEnabled(true);
         vi.advanceTimersByTime(500);
         expect(controller.getState().enabled).toBe(true);

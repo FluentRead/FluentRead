@@ -1,7 +1,7 @@
 /**
  * @file src/app/offscreen/runtime.ts
  * 文件职责：作为 Chrome Offscreen 与 Firefox/Safari MV2 后台 iframe 共用 DOM 页面的组合根，创建独占 TTS 播放器并安装一次 runtime 消息监听，把浏览器资源按需懒加载适配给各离屏用例。
- * 主要内容：在首次收到对应消息时按需动态导入图片 OCR/漫画（并注入 Safari 同源后台回传通道）、Chrome 翻译、字幕读音标注、智能高亮、本地视频转写/模型迁移与本地朗读模块，减少离屏文档冷启动解析开销；保持本地翻译下载通知同步接入，将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 与扩展 ID 校验，并在 pagehide 时仅释放已实际加载创建的离屏资源与 Worker。
+ * 主要内容：在首次收到对应消息时按需动态导入图片 OCR/漫画（并注入 Safari 同源后台回传通道）、Chrome 翻译、字幕读音标注、本地视频转写/模型迁移与本地朗读模块，减少离屏文档冷启动解析开销；保持本地翻译下载通知同步接入，将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 与扩展 ID 校验，并在 pagehide 时仅释放已实际加载创建的离屏资源与 Worker。
  * 模块边界：本文件只负责 Web API 资源与用例按需装配，不解析业务消息、不实现 OCR/翻译，也不创建 Offscreen document；两种浏览器容器的文档生命周期均由 platform/offscreen client 和 WXT 入口管理。
  */
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
@@ -12,9 +12,6 @@ import {probeEdgeHardwareCapabilities} from '@/src/platform/browser/edgeHardware
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {createOffscreenMessageListener} from './messageRouter';
-import {DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID} from '@/src/core/config/informationHighlightModel';
-import {INFORMATION_HIGHLIGHT_DOWNLOAD_ID} from '@/src/features/information-highlight/protocol';
-import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {parseSelectionTtsRoute} from '@/src/features/selection-translation/protocol';
 import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
 import {normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
@@ -34,7 +31,6 @@ import {
 type ImageTranslationModule = typeof import('./imageTranslation');
 type ChromeTranslationModule = typeof import('./translation');
 type ReadingAnnotationRuntime = ReturnType<typeof import('@/src/features/video-subtitle/offscreen/readingAnnotation').createReadingAnnotationRuntime>;
-type InformationHighlightRuntime = ReturnType<typeof import('@/src/features/information-highlight/offscreen/runtime').createInformationHighlightModelsRuntime>;
 type VideoTranscriptionModule = typeof import('@/src/features/video-subtitle/offscreen/transcription');
 type VideoModelCacheModule = typeof import('@/src/features/video-subtitle/offscreen/modelCache');
 type LocalTtsModule = typeof import('@/src/features/local-tts/offscreen/tts');
@@ -126,20 +122,6 @@ export function startOffscreenApp(): void {
         )),
         (instance) => instance.dispose(),
     );
-    const informationHighlight = createLazyLoader<InformationHighlightRuntime>(
-        () => import('@/src/features/information-highlight/offscreen/runtime').then((mod) => (
-            mod.createInformationHighlightModelsRuntime({
-                createWorker: () => new Worker(chrome.runtime.getURL('informationHighlightWorker.js'), {type: 'module'}),
-                probe: mod.probeInformationHighlightWebGpu,
-                budget: withLocalInferenceBudget,
-                notify: (progress, modelId) => {
-                    const id = modelId === DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID ? INFORMATION_HIGHLIGHT_DOWNLOAD_ID : `${INFORMATION_HIGHLIGHT_DOWNLOAD_ID}:${modelId}`;
-                    if (progress) downloads.report(id, progress); else downloads.finish(id);
-                },
-            })
-        )),
-        (instance) => instance.dispose(),
-    );
     const videoTranscription = createLazyLoader<VideoTranscriptionModule>(
         () => import('@/src/features/video-subtitle/offscreen/transcription'),
         (mod) => {
@@ -208,13 +190,6 @@ export function startOffscreenApp(): void {
         runtimeId: chrome.runtime.id,
         readingAnnotation: {
             annotate: async (input, signal) => (await readingAnnotation.load()).annotate(input, signal),
-        },
-        informationHighlight: {
-            status: async (modelId) => (await informationHighlight.load()).status(modelId),
-            prepare: async (modelId) => (await informationHighlight.load()).prepare(modelId),
-            pause: async (modelId) => (await informationHighlight.load()).pause(modelId),
-            remove: async (modelId) => (await informationHighlight.load()).remove(modelId),
-            score: async (text, signal, modelId) => (await informationHighlight.load()).score(text, signal, modelId),
         },
         translate: async (data, signal) => (await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
         ttsPlayer,
@@ -340,6 +315,5 @@ export function startOffscreenApp(): void {
         localTts.dispose();
         videoTranscription.dispose();
         videoModelCache.dispose();
-        informationHighlight.dispose();
     }, {once: true});
 }

@@ -14,7 +14,6 @@ import type {LocalTranslationDownloadSnapshot} from '@/src/core/config/localTran
 import type {LocalTtsAudio} from '@/src/features/local-tts/protocol';
 import type {AreaTranslationSelection} from '@/src/features/area-translation/protocol';
 import {isLocalTranslationModel} from '@/src/core/config/localTranslation';
-import type {InformationHighlightModelId} from '@/src/core/config/informationHighlightModel';
 import {
     IMAGE_OCR_LANGUAGE_PACKS,
     normalizeImageOcrLanguageCodes,
@@ -35,13 +34,6 @@ export type OffscreenRouteMap = Record<string, OffscreenRouteHandler>;
 
 export interface OffscreenMessageDependencies {
     readonly readingAnnotation?: {annotate(input: ReadingAnnotationInput, signal?: AbortSignal): Promise<VideoReadingAnnotation | null>};
-    readonly informationHighlight?: {
-        status(modelId?: InformationHighlightModelId): Promise<unknown>;
-        prepare(modelId?: InformationHighlightModelId): Promise<unknown>;
-        pause(modelId?: InformationHighlightModelId): Promise<unknown>;
-        remove(modelId?: InformationHighlightModelId): Promise<unknown>;
-        score(text: string, signal: AbortSignal, modelId?: InformationHighlightModelId): Promise<unknown>;
-    };
     /** 生产组合根注入自身扩展 ID，TTS 播放控制仅接受同扩展且无 tab 的发送方。 */
     readonly runtimeId?: string;
     readonly translate: (data: unknown, signal: AbortSignal) => Promise<string>;

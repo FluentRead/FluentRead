@@ -46,7 +46,6 @@ export {
 } from '@/src/services/config/store';
 export {createDocumentDownload, createPdfFigureImagePorts, createPdfPageRecognizer, documentRetryBackoff, recognizeHybridPdfRegions, translateDocumentSegments, translatePdfFigureLabels} from './runtime';
 export {mountDocumentReencounter} from './reencounterRuntime';
-export {scoreDocumentInformation} from './informationHighlight';
 export {useUiI18n} from '@/src/ui/i18n';
 export {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
 export {default as GlossaryLibrarySelect} from '@/src/ui/components/GlossaryLibrarySelect.vue';

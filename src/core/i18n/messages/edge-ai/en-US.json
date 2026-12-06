@@ -37,7 +37,6 @@
   "edgeAi.engine.local-ocr": "Image OCR (PaddleOCR / LaMa)",
   "edgeAi.engine.local-tts": "Local Speech (Kokoro TTS)",
   "edgeAi.engine.local-asr": "Speech-to-Text (Whisper ASR)",
-  "edgeAi.engine.information-highlight": "Smart Highlight",
   "edgeAi.phase.idle": "Not downloaded",
   "edgeAi.phase.queued": "Queued",
   "edgeAi.phase.downloading": "Downloading",

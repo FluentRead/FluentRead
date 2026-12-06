@@ -235,10 +235,13 @@ describe('settings control search', () => {
     })
     expect(resolveSettingsPanel('settings-translation', 'personal-corrections-settings')).toBe('reading')
     expect(panels.find(panel => panel.id === 'reading')?.searchTerms).not.toMatch(/智能高亮|信息高亮|意外度|surprisal|关键词|本地模型/u)
-    for (const keyword of ['智能高亮', '意外度', 'surprisal', '关键词']) {
+    for (const keyword of ['智能高亮', '信息高亮', '词频', '关键词']) {
       const matches = filterSettingsSearchTargets(keyword)
       expect(matches).toEqual([expect.objectContaining({id: 'information-highlight', label: '智能高亮'})])
       expect(resolveSettingsPanel(matches[0].sectionId, matches[0].targetId)).toBe('reading')
+    }
+    for (const retired of ['意外度', 'surprisal']) {
+      expect(filterSettingsSearchTargets(retired)).toEqual([])
     }
     expect(resolveSettingsPanel('settings-translation', 'information-highlight')).toBe('reading')
     expect(resolveSettingsPanel('settings-translation', 'translation-sentence-highlight')).toBe('reading')

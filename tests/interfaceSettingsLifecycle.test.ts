@@ -90,7 +90,7 @@ beforeEach(async () => {
     popupModuleOrder: ['translation', 'siteRule', 'quickFeatures', 'footer'],
     popupQuickFeatureOrder: ['hover', 'selection', 'appearance', 'image', 'document', 'highlight'],
     popupQuickFeatureVisibility: {hover: true, selection: true, appearance: false, image: true, document: true, highlight: true},
-    informationHighlight: {mode: 'surprisal-local', density: 'high', color: 'mint', style: 'underline'}}})
+    informationHighlight: {mode: 'keywords', density: 'high', color: 'mint', style: 'underline'}}})
   visible = runtime.ref(true);app = renderer.createApp({setup: () => () => runtime.h(runtime.KeepAlive, null, {default: () => visible.value
     ? runtime.h(component, {...props, ref: (vm: any) => {if (vm) state = vm.$.setupState}}) : runtime.h({render: () => null}, {key: 'other'})})})
   configure(app);host=mountPoint();app.mount(host);await settle()

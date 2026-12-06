@@ -24,42 +24,64 @@ import {
     type RetiredContentScriptsPort,
 } from './retiredContentScripts';
 import {cleanupLegacyTesseractArtifacts} from '@/src/features/image-translation/services/legacyOcrCleanup';
+import {cleanupLegacyInformationHighlightModels} from '@/src/features/information-highlight/services/legacyModelCleanup';
 
-const LEGACY_MAINTENANCE_DONE_KEY = 'fluentread:legacyMaintenanceDone:v1' as const;
+export const LEGACY_MAINTENANCE_DONE_KEY = 'fluentread:legacyMaintenanceDone:v1' as const;
+export const LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY = 'fluentread:legacyHighlightModelCleanupDone:v1' as const;
 
 interface LocalMaintenanceFlagStorage {
     get?(key: string): Promise<Record<string, unknown>>;
     set?(items: Record<string, unknown>): Promise<void>;
 }
 
-/** 一次性升级清理完成后在 storage.local 写入轻量标记，避免每次 MV3 冷启动重复扫描退役脚本与旧 OCR 缓存。 */
+/** 一次性升级清理完成后在 storage.local 写入轻量标记，避免每次 MV3 冷启动重复扫描退役脚本、旧 OCR 与旧智能高亮模型缓存。 */
 async function runOneTimeLegacyCleanup(
     scripting: Partial<RetiredContentScriptsPort> | undefined,
     localStorage: LocalMaintenanceFlagStorage | undefined,
 ): Promise<void> {
     const canPersistFlag = typeof localStorage?.get === 'function' && typeof localStorage?.set === 'function';
+    let baseDone = false;
+    let highlightDone = false;
     if (canPersistFlag) {
         try {
-            const stored = await localStorage.get!(LEGACY_MAINTENANCE_DONE_KEY);
-            if (stored?.[LEGACY_MAINTENANCE_DONE_KEY] === true) return;
+            const [baseStored, highlightStored] = await Promise.all([
+                localStorage.get!(LEGACY_MAINTENANCE_DONE_KEY),
+                localStorage.get!(LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY),
+            ]);
+            baseDone = baseStored?.[LEGACY_MAINTENANCE_DONE_KEY] === true;
+            highlightDone = highlightStored?.[LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY] === true;
+            if (baseDone && highlightDone) return;
         } catch {
             // 读取标记失败时降级执行幂等清理。
         }
     }
-    let retiredOk = true;
-    if (typeof scripting?.getRegisteredContentScripts === 'function'
-        && typeof scripting?.unregisterContentScripts === 'function') {
+    const [baseOk, highlightOk] = await Promise.all([
+        baseDone
+            ? Promise.resolve(false)
+            : (async () => {
+                let retiredOk = true;
+                if (typeof scripting?.getRegisteredContentScripts === 'function'
+                    && typeof scripting?.unregisterContentScripts === 'function') {
+                    try {
+                        await unregisterRetiredContentScripts(scripting as RetiredContentScriptsPort);
+                    } catch (error) {
+                        retiredOk = false;
+                        console.warn('[FluentRead] 清理退役动态内容脚本失败', error);
+                    }
+                }
+                await cleanupLegacyTesseractArtifacts();
+                return retiredOk;
+            })(),
+        highlightDone
+            ? Promise.resolve(false)
+            : cleanupLegacyInformationHighlightModels(),
+    ]);
+    const updates: Record<string, unknown> = {};
+    if (baseOk) updates[LEGACY_MAINTENANCE_DONE_KEY] = true;
+    if (highlightOk) updates[LEGACY_HIGHLIGHT_MODEL_CLEANUP_DONE_KEY] = true;
+    if (canPersistFlag && Object.keys(updates).length > 0) {
         try {
-            await unregisterRetiredContentScripts(scripting as RetiredContentScriptsPort);
-        } catch (error) {
-            retiredOk = false;
-            console.warn('[FluentRead] 清理退役动态内容脚本失败', error);
-        }
-    }
-    await cleanupLegacyTesseractArtifacts();
-    if (canPersistFlag && retiredOk) {
-        try {
-            await localStorage.set!({[LEGACY_MAINTENANCE_DONE_KEY]: true});
+            await localStorage.set!(updates);
         } catch {
             // 标记写入失败不影响功能，下次唤醒仍可安全幂等重试。
         }

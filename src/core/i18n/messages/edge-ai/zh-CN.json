@@ -37,7 +37,6 @@
   "edgeAi.engine.local-ocr": "图像识别（PaddleOCR / LaMa）",
   "edgeAi.engine.local-tts": "本地朗读（Kokoro TTS）",
   "edgeAi.engine.local-asr": "本地语音识别（Whisper ASR）",
-  "edgeAi.engine.information-highlight": "智能高亮",
   "edgeAi.phase.idle": "未下载",
   "edgeAi.phase.queued": "排队中",
   "edgeAi.phase.downloading": "下载中",

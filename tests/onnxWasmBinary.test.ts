@@ -244,7 +244,6 @@ describe('kokoro modular transformers build plugin', () => {
         // 其他 Worker 使用 @huggingface/transformers v3.8.1，绝不能被拦截。
         expect(resolveId('@huggingface/transformers', '/repo/src/features/local-translation/offscreen/translation.worker.ts')).toBeNull();
         expect(resolveId('@huggingface/transformers', '/repo/src/features/video-subtitle/offscreen/transcription.worker.ts')).toBeNull();
-        expect(resolveId('@huggingface/transformers', '/repo/src/features/information-highlight/offscreen/worker.ts')).toBeNull();
 
         const entryCode = load(directId!);
         expect(entryCode).toContain('StyleTextToSpeech2Model');

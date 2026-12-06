@@ -1,10 +1,10 @@
 /**
  * @file scripts/wasm/transformers-v3-slim-build.ts
- * 文件职责：为本地翻译、视频字幕转写与信息高亮三个 Worker 提供按需模块化的 `@huggingface/transformers`（3.8.1）构建插件。
+ * 文件职责：为本地翻译与视频字幕转写两个 Worker 提供按需模块化的 `@huggingface/transformers`（3.8.1）构建插件。
  * 主要内容：
  * - 严格锁定上游 `@huggingface/transformers@3.8.1` 版本与关键源码文件，避免静默漂移；
  * - 仅将非 `@uzen/kokoro-js` 导入的 `@huggingface/transformers` 重定向到精简虚拟入口，保持与 `kokoroTransformersBuildPlugin`（v4.2.0）完全隔离；
- * - 从上游 `src/models.js`、`src/pipelines.js`、`src/tokenizers.js` 按唯一锚点确定性裁剪出 3 个 Worker 实际可达的架构（Marian、M2M100/NLLB、Whisper、Qwen2/Qwen3/Llama/Gemma/Gemma2/Gemma3/SmolLM3）、两条流水线（`translation`、`automatic-speech-recognition`）及对应分词器与处理器，剔除 200+ 个视觉/多模态模型、60+ 个图像/视频/音频处理器、`RawImage` 与 `@huggingface/jinja` 模板引擎；
+ * - 从上游 `src/models.js`、`src/pipelines.js`、`src/tokenizers.js` 按唯一锚点确定性裁剪出 2 个 Worker 实际可达的架构（Marian、M2M100/NLLB、Whisper）、两条流水线（`translation`、`automatic-speech-recognition`）及对应分词器与处理器，剔除全部 CausalLM、200+ 个视觉/多模态模型、60+ 个图像/视频/音频处理器、`RawImage` 与 `@huggingface/jinja` 模板引擎；
  * - 按唯一锚点修复上游 `src/backends/onnx.js` 中 `webInferenceChain` 单次推理失败后永久毒化队列的缺陷。
  * 模块边界：纯构建期 Vite/Rolldown 插件，不修改 `node_modules`，不改变正常推理语义或 `onnxruntime-web` 共享解析。
  */
@@ -118,7 +118,7 @@ export function resolveTransformersV3Src(projectRoot = PROJECT_ROOT): {
     return {realSrcDir, srcPrefixes: [...prefixes]};
 }
 
-/** 裁剪 `src/models.js`，仅保留 `PreTrainedModel` 核心及 3 个 Worker 可达的翻译/语音/因果语言模型架构。 */
+/** 裁剪 `src/models.js`，仅保留 `PreTrainedModel` 核心及 2 个 Worker 可达的翻译/语音模型架构。 */
 export function pruneTransformersV3ModelsSource(rawSource: string): string {
     const source = normalizeNewlines(rawSource);
     const bertAnchor = '// Bert models\nexport class BertPreTrainedModel extends PreTrainedModel { }';
@@ -144,29 +144,6 @@ export function pruneTransformersV3ModelsSource(rawSource: string): string {
     );
 
     const slimTail = [
-        '// Slimmed CausalLM architectures (information-highlight & compact local LLMs)',
-        'export class Qwen2PreTrainedModel extends PreTrainedModel {}',
-        'export class Qwen2Model extends Qwen2PreTrainedModel {}',
-        'export class Qwen2ForCausalLM extends Qwen2PreTrainedModel {}',
-        'export class Qwen3PreTrainedModel extends PreTrainedModel {}',
-        'export class Qwen3Model extends Qwen3PreTrainedModel {}',
-        'export class Qwen3ForCausalLM extends Qwen3PreTrainedModel {}',
-        'export class LlamaPreTrainedModel extends PreTrainedModel {}',
-        'export class LlamaModel extends LlamaPreTrainedModel {}',
-        'export class LlamaForCausalLM extends LlamaPreTrainedModel {}',
-        'export class GemmaPreTrainedModel extends PreTrainedModel {}',
-        'export class GemmaModel extends GemmaPreTrainedModel {}',
-        'export class GemmaForCausalLM extends GemmaPreTrainedModel {}',
-        'export class Gemma2PreTrainedModel extends PreTrainedModel {}',
-        'export class Gemma2Model extends Gemma2PreTrainedModel {}',
-        'export class Gemma2ForCausalLM extends Gemma2PreTrainedModel {}',
-        'export class Gemma3PreTrainedModel extends PreTrainedModel {}',
-        'export class Gemma3Model extends Gemma3PreTrainedModel {}',
-        'export class Gemma3ForCausalLM extends Gemma3PreTrainedModel {}',
-        'export class SmolLM3PreTrainedModel extends PreTrainedModel {}',
-        'export class SmolLM3Model extends SmolLM3PreTrainedModel {}',
-        'export class SmolLM3ForCausalLM extends SmolLM3PreTrainedModel {}',
-        '',
         '// Slimmed Seq2Seq translation architectures (OPUS-MT Marian, M2M100, NLLB-200)',
         'export class MarianPreTrainedModel extends PreTrainedModel {}',
         'export class MarianModel extends MarianPreTrainedModel {}',
@@ -182,15 +159,6 @@ export function pruneTransformersV3ModelsSource(rawSource: string): string {
         "    ['whisper', ['WhisperModel', WhisperModel]],",
         "    ['m2m_100', ['M2M100Model', M2M100Model]],",
         ']);',
-        'const MODEL_MAPPING_NAMES_DECODER_ONLY = new Map([',
-        "    ['llama', ['LlamaModel', LlamaModel]],",
-        "    ['smollm3', ['SmolLM3Model', SmolLM3Model]],",
-        "    ['gemma', ['GemmaModel', GemmaModel]],",
-        "    ['gemma2', ['Gemma2Model', Gemma2Model]],",
-        "    ['gemma3_text', ['Gemma3Model', Gemma3Model]],",
-        "    ['qwen2', ['Qwen2Model', Qwen2Model]],",
-        "    ['qwen3', ['Qwen3Model', Qwen3Model]],",
-        ']);',
         'const MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES = new Map([',
         "    ['whisper', ['WhisperForConditionalGeneration', WhisperForConditionalGeneration]],",
         ']);',
@@ -198,25 +166,14 @@ export function pruneTransformersV3ModelsSource(rawSource: string): string {
         "    ['marian', ['MarianMTModel', MarianMTModel]],",
         "    ['m2m_100', ['M2M100ForConditionalGeneration', M2M100ForConditionalGeneration]],",
         ']);',
-        'const MODEL_FOR_CAUSAL_LM_MAPPING_NAMES = new Map([',
-        "    ['llama', ['LlamaForCausalLM', LlamaForCausalLM]],",
-        "    ['smollm3', ['SmolLM3ForCausalLM', SmolLM3ForCausalLM]],",
-        "    ['gemma', ['GemmaForCausalLM', GemmaForCausalLM]],",
-        "    ['gemma2', ['Gemma2ForCausalLM', Gemma2ForCausalLM]],",
-        "    ['gemma3_text', ['Gemma3ForCausalLM', Gemma3ForCausalLM]],",
-        "    ['qwen2', ['Qwen2ForCausalLM', Qwen2ForCausalLM]],",
-        "    ['qwen3', ['Qwen3ForCausalLM', Qwen3ForCausalLM]],",
-        ']);',
         'const MODEL_FOR_VISION_2_SEQ_MAPPING_NAMES = new Map();',
         'const CUSTOM_ARCHITECTURES = new Map();',
         '',
         'const MODEL_CLASS_TYPE_MAPPING = [',
         '    [MODEL_MAPPING_NAMES_ENCODER_ONLY, MODEL_TYPES.EncoderOnly],',
         '    [MODEL_MAPPING_NAMES_ENCODER_DECODER, MODEL_TYPES.EncoderDecoder],',
-        '    [MODEL_MAPPING_NAMES_DECODER_ONLY, MODEL_TYPES.DecoderOnly],',
         '    [MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING_NAMES, MODEL_TYPES.Seq2Seq],',
         '    [MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES, MODEL_TYPES.Seq2Seq],',
-        '    [MODEL_FOR_CAUSAL_LM_MAPPING_NAMES, MODEL_TYPES.DecoderOnly],',
         '];',
         'for (const [mappings, type] of MODEL_CLASS_TYPE_MAPPING) {',
         '    for (const [name, model] of mappings.values()) {',
@@ -235,9 +192,6 @@ export function pruneTransformersV3ModelsSource(rawSource: string): string {
         '}',
         'export class AutoModelForSpeechSeq2Seq extends PretrainedMixin {',
         '    static MODEL_CLASS_MAPPINGS = [MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES];',
-        '}',
-        'export class AutoModelForCausalLM extends PretrainedMixin {',
-        '    static MODEL_CLASS_MAPPINGS = [MODEL_FOR_CAUSAL_LM_MAPPING_NAMES];',
         '}',
         '',
     ].join('\n');
@@ -322,7 +276,7 @@ export function pruneTransformersV3PipelinesSource(rawSource: string): string {
     ].join('\n');
 }
 
-/** 裁剪 `src/tokenizers.js`，保留 `PreTrainedTokenizer` 核心与 Marian/M2M100/NLLB/Whisper/Qwen2/Llama/Gemma 分词器子类。 */
+/** 裁剪 `src/tokenizers.js`，保留 `PreTrainedTokenizer` 核心与 Marian/M2M100/NLLB/Whisper 分词器子类。 */
 export function pruneTransformersV3TokenizersSource(rawSource: string): string {
     const source = normalizeNewlines(rawSource);
     const coreEnd = findUniqueIndex(
@@ -332,12 +286,6 @@ export function pruneTransformersV3TokenizersSource(rawSource: string): string {
     );
     const core = source.slice(0, coreEnd);
 
-    const llamaSection = sliceBetween(
-        source,
-        'const SPIECE_UNDERLINE = "▁";\n\nexport class LlamaTokenizer extends PreTrainedTokenizer {',
-        'export class CodeLlamaTokenizer extends PreTrainedTokenizer { }',
-        'tokenizers.js LlamaTokenizer',
-    );
     const translationAndWhisperSection = sliceBetween(
         source,
         'function _build_translation_inputs(self, raw_inputs, tokenizer_options, generate_kwargs) {',
@@ -362,10 +310,6 @@ export function pruneTransformersV3TokenizersSource(rawSource: string): string {
 
     return [
         core,
-        llamaSection,
-        'export class Qwen2Tokenizer extends PreTrainedTokenizer {}',
-        'export class GemmaTokenizer extends PreTrainedTokenizer {}',
-        '',
         translationAndWhisperSection,
         marianSection,
         'export class AutoTokenizer {',
@@ -374,9 +318,6 @@ export function pruneTransformersV3TokenizersSource(rawSource: string): string {
         '        MarianTokenizer,',
         '        NllbTokenizer,',
         '        M2M100Tokenizer,',
-        '        Qwen2Tokenizer,',
-        '        LlamaTokenizer,',
-        '        GemmaTokenizer,',
         '        PreTrainedTokenizer,',
         '    };',
         '',
@@ -418,7 +359,6 @@ function buildSlimEntryCode(realSrcDir: string): string {
         `export {`,
         `    PreTrainedModel,`,
         `    AutoModel,`,
-        `    AutoModelForCausalLM,`,
         `    AutoModelForSeq2SeqLM,`,
         `    AutoModelForSpeechSeq2Seq,`,
         `    MarianModel,`,
@@ -427,20 +367,6 @@ function buildSlimEntryCode(realSrcDir: string): string {
         `    M2M100ForConditionalGeneration,`,
         `    WhisperModel,`,
         `    WhisperForConditionalGeneration,`,
-        `    Qwen2Model,`,
-        `    Qwen2ForCausalLM,`,
-        `    Qwen3Model,`,
-        `    Qwen3ForCausalLM,`,
-        `    LlamaModel,`,
-        `    LlamaForCausalLM,`,
-        `    GemmaModel,`,
-        `    GemmaForCausalLM,`,
-        `    Gemma2Model,`,
-        `    Gemma2ForCausalLM,`,
-        `    Gemma3Model,`,
-        `    Gemma3ForCausalLM,`,
-        `    SmolLM3Model,`,
-        `    SmolLM3ForCausalLM,`,
         `} from ${srcImport('models.js')};`,
         `export {`,
         `    AutoTokenizer,`,
@@ -449,9 +375,6 @@ function buildSlimEntryCode(realSrcDir: string): string {
         `    M2M100Tokenizer,`,
         `    NllbTokenizer,`,
         `    WhisperTokenizer,`,
-        `    Qwen2Tokenizer,`,
-        `    LlamaTokenizer,`,
-        `    GemmaTokenizer,`,
         `} from ${srcImport('tokenizers.js')};`,
         `export {`,
         `    Pipeline,`,
@@ -471,8 +394,8 @@ function buildSlimEntryCode(realSrcDir: string): string {
 }
 
 /**
- * 为本地翻译、视频字幕转写与信息高亮 Worker 注入精简版 `@huggingface/transformers`（3.8.1）构建入口，
- * 剔除无关视觉/多模态架构、图像处理器、其余 23 条流水线与 `@huggingface/jinja` 模板引擎。
+ * 为本地翻译与视频字幕转写 Worker 注入精简版 `@huggingface/transformers`（3.8.1）构建入口，
+ * 剔除无关 CausalLM/视觉/多模态架构、图像处理器、其余 23 条流水线与 `@huggingface/jinja` 模板引擎。
  */
 export function transformersV3SlimBuildPlugin(projectRoot = PROJECT_ROOT): Plugin {
     const {realSrcDir, srcPrefixes} = resolveTransformersV3Src(projectRoot);

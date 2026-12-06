@@ -6,11 +6,18 @@
  */
 
 import {afterEach, describe, expect, it, vi} from 'vitest';
+vi.mock('webextension-polyfill', () => ({
+    default: {
+        runtime: {sendMessage: vi.fn()},
+        storage: {local: {get: vi.fn(), set: vi.fn(), remove: vi.fn()}},
+    },
+}));
 import {
     createBrowserEdgeAiHubHandlers,
     createEdgeAiHubBackgroundHandlers,
     createEdgeAiHubOffscreenAdapters,
 } from '@/src/app/background/handlers/edgeAiHub';
+import {createLocalModelMessageHandlers} from '@/src/app/background/localModelMessageRuntime';
 import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
 import {createEdgeAiRoutes} from '@/src/app/offscreen/routes/edgeAiRoutes';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
@@ -132,19 +139,6 @@ function createHubAdapters(overrides: Partial<EdgeResourceHubAdapters> = {}): Ed
             canRemove: true,
             sharedCache: true,
         }],
-        informationHighlight: [{
-            id: 'information-highlight:qwen2.5-0.5b',
-            engine: 'information-highlight',
-            modelId: 'qwen2.5-0.5b',
-            label: 'Qwen2.5 0.5B',
-            phase: 'idle',
-            downloaded: false,
-            downloadedBytes: 0,
-            totalBytes: 490_000_000,
-            canPause: true,
-            canCancel: false,
-            canRemove: true,
-        }],
     };
     return {
         now: () => 5000,
@@ -183,19 +177,13 @@ function createHubAdapters(overrides: Partial<EdgeResourceHubAdapters> = {}): Ed
                 cancel: vi.fn(async () => undefined),
                 remove: vi.fn(async () => { throw new Error('busy'); }),
             },
-            informationHighlight: {
-                list: vi.fn(async () => items.informationHighlight!),
-                prepare: vi.fn(async () => undefined),
-                pause: vi.fn(async () => undefined),
-                remove: vi.fn(async () => { items.informationHighlight = []; }),
-            },
         },
         ...overrides,
     };
 }
 
 describe('edge AI resource hub service, handlers, routes, and engine gaps', () => {
-    it('aggregates 5 engines, probes mirrors, dispatches actions, and safely clears idle models only', async () => {
+    it('aggregates 4 engines, probes mirrors, dispatches actions, and safely clears idle models only', async () => {
         expect(normalizeEdgeMirrorPreferenceRecord(null)).toEqual({preference: 'auto', customMirrorUrl: ''});
         expect(normalizeEdgeMirrorPreferenceRecord(['bad'])).toEqual({preference: 'auto', customMirrorUrl: ''});
         expect(normalizeEdgeMirrorPreferenceRecord({preference: 'mirror', customMirrorUrl: 'https://m.test/'})).toEqual({
@@ -207,7 +195,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         const hub = createEdgeAiResourceHub(adapters);
 
         const snap = await hub.getSnapshot({forceHardwareRefresh: true});
-        expect(snap.items).toHaveLength(5);
+        expect(snap.items).toHaveLength(4);
         expect(snap.storage.edgeUsedBytes).toBe(530_000_000);
         expect(adapters.probeHardware).toHaveBeenCalledWith(true);
 
@@ -221,7 +209,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         const clearedCustom = await hub.probeMirrors({customMirrorUrl: '   '});
         expect(clearedCustom.customMirrorUrl).toBe('');
 
-        // Actions across all 5 engines
+        // Actions across all 4 engines
         await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'prepare', preference: 'official'});
         await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'pause'});
         await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'remove'});
@@ -233,9 +221,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await hub.runAction({engine: 'local-tts', modelId: 'kokoro-v1.1-zh', action: 'remove'});
         await hub.runAction({engine: 'local-asr', modelId: 'small', action: 'prepare'});
         await hub.runAction({engine: 'local-asr', modelId: 'small', action: 'cancel'});
-        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'prepare'});
-        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'pause'});
-        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'remove'});
+        await hub.runAction({engine: 'local-asr', modelId: 'small', action: 'remove'}).catch(() => undefined);
 
         // Safe clearIdleModels skips active downloading items and failed removals without touching global caches
         const freshAdapters = createHubAdapters();
@@ -260,9 +246,9 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(faultSnap.storage.quotaBytes).toBeNull();
         expect(faultSnap.items.some(item => item.engine === 'local-ocr')).toBe(false);
 
-        // Remove branch for TTS & informationHighlight during clearIdleModels
-        const ttsAndHighlightAdapters = createHubAdapters();
-        vi.mocked(ttsAndHighlightAdapters.engines.localTts.list).mockResolvedValue([{
+        // Remove branch for TTS & ASR during clearIdleModels
+        const ttsAndAsrAdapters = createHubAdapters();
+        vi.mocked(ttsAndAsrAdapters.engines.localTts.list).mockResolvedValue([{
             id: 'local-tts:kokoro-v1.1-zh',
             engine: 'local-tts',
             modelId: 'kokoro-v1.1-zh',
@@ -275,23 +261,9 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             canCancel: true,
             canRemove: true,
         }]);
-        vi.mocked(ttsAndHighlightAdapters.engines.informationHighlight.list).mockResolvedValue([{
-            id: 'information-highlight:qwen2.5-0.5b',
-            engine: 'information-highlight',
-            modelId: 'qwen2.5-0.5b',
-            label: 'Qwen2.5',
-            phase: 'ready',
-            downloaded: true,
-            downloadedBytes: 490_000_000,
-            totalBytes: 490_000_000,
-            canPause: true,
-            canCancel: false,
-            canRemove: true,
-        }]);
-        vi.mocked(ttsAndHighlightAdapters.engines.localAsr.remove).mockResolvedValue(undefined);
-        const allCleared = await createEdgeAiResourceHub(ttsAndHighlightAdapters).clearIdleModels();
+        vi.mocked(ttsAndAsrAdapters.engines.localAsr.remove).mockResolvedValue(undefined);
+        const allCleared = await createEdgeAiResourceHub(ttsAndAsrAdapters).clearIdleModels();
         expect(allCleared.removed).toContain('local-tts:kokoro-v1.1-zh');
-        expect(allCleared.removed).toContain('information-highlight:qwen2.5-0.5b');
         expect(allCleared.removed).toContain('local-asr:small');
 
         // Default Date.now fallback when adapters.now is omitted
@@ -333,11 +305,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                     };
                 case 'LOCAL_TTS_STATUS':
                     return {success: true, models: [{model: 'kokoro-v1.1-zh', downloaded: true, downloadSizeMb: 343}]};
-                case 'INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN':
-                    return {
-                        success: true,
-                        status: {phase: 'paused', downloaded: false, downloadedBytes: 1024, totalBytes: 4096, errorCode: 'NETWORK'},
-                    };
                 default:
                     return {success: true};
             }
@@ -396,9 +363,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await callHandler(EDGE_AI_DOWNLOAD_ACTION_MESSAGE, {engine: 'local-asr', modelId: 'small', action: 'prepare'});
         await callHandler(EDGE_AI_DOWNLOAD_ACTION_MESSAGE, {engine: 'local-asr', modelId: 'small', action: 'cancel'});
         await callHandler(EDGE_AI_DOWNLOAD_ACTION_MESSAGE, {engine: 'local-asr', modelId: 'small', action: 'remove'});
-        await callHandler(EDGE_AI_DOWNLOAD_ACTION_MESSAGE, {engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'prepare'});
-        await callHandler(EDGE_AI_DOWNLOAD_ACTION_MESSAGE, {engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'pause'});
-        await callHandler(EDGE_AI_DOWNLOAD_ACTION_MESSAGE, {engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'remove'});
 
         const clearRes = await callHandler(EDGE_AI_CLEAR_ALL_MESSAGE, {type: EDGE_AI_CLEAR_ALL_MESSAGE}) as {success: boolean};
         expect(clearRes.success).toBe(true);
@@ -416,7 +380,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(await failingAdapters.engines.localTranslation.list()).toEqual([]);
         expect(await failingAdapters.engines.localOcr.list()).toEqual([]);
         expect(await failingAdapters.engines.localTts.list()).toEqual([]);
-        expect((await failingAdapters.engines.informationHighlight.list())[0]?.phase).toBe('idle');
         await expect(failingAdapters.engines.localTranslation.prepare('fluentread/opus-zh-en', {preference: 'auto', customMirrorUrl: ''})).rejects.toThrow('boom');
         await expect(failingAdapters.engines.localTranslation.pause('fluentread/opus-zh-en')).rejects.toThrow('boom');
         await expect(failingAdapters.engines.localTranslation.remove('fluentread/opus-zh-en')).rejects.toThrow('boom');
@@ -425,9 +388,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await expect(failingAdapters.engines.localTts.remove('kokoro-v1.1-zh')).rejects.toThrow('boom');
         await expect(failingAdapters.engines.localAsr.prepare('small', {preference: 'auto', customMirrorUrl: ''})).rejects.toThrow('boom');
         await expect(failingAdapters.engines.localAsr.remove('small')).rejects.toThrow('boom');
-        await expect(failingAdapters.engines.informationHighlight.prepare('qwen2.5-0.5b')).rejects.toThrow('boom');
-        await expect(failingAdapters.engines.informationHighlight.pause('qwen2.5-0.5b')).rejects.toThrow('boom');
-        await expect(failingAdapters.engines.informationHighlight.remove('qwen2.5-0.5b')).rejects.toThrow('boom');
 
         // Missing optional fields & fallback error messages & alternate manga/tts/highlight states & active TTS/ASR downloading progress
         vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 200})));
@@ -451,9 +411,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                     }
                     if (msg.type === 'VIDEO_AI_PREPARE') {
                         return new Promise(resolve => { resolveAsrPrepare = resolve; });
-                    }
-                    if (msg.type === 'INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN') {
-                        return {success: true, status: {downloaded: true}};
                     }
                     if (msg.type === 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN') {
                         mangaStatusToggle += 1;
@@ -498,9 +455,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await pendingAsr;
         const ttsIdle = await sparseAdapters.engines.localTts.list();
         expect(ttsIdle[0]?.phase).toBe('idle');
-        const hlReady = await sparseAdapters.engines.informationHighlight.list();
-        expect(hlReady[0]?.phase).toBe('ready');
-        expect(hlReady[0]?.downloadedBytes).toBeGreaterThan(0);
         await expect(sparseAdapters.engines.localOcr.remove('ocr')).rejects.toThrow('漫画模型移除失败');
 
         // Production wiring createBrowserEdgeAiHubHandlers verifies options/popup sender & browser.storage.local
@@ -529,6 +483,14 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             {type: EDGE_AI_PROBE_MIRRORS_MESSAGE, preference: 'mirror'} as never,
             {sender: {id: 'ext-prod', url: 'chrome-extension://ext-prod/popup.html'}},
         )).resolves.toMatchObject({success: true});
+        const localModelHandlers = createLocalModelMessageHandlers();
+        const localModelTypes = localModelHandlers.map(handler => handler.type);
+        expect(localModelTypes).toContain(EDGE_AI_HUB_SNAPSHOT_MESSAGE);
+        expect(localModelTypes).toContain(EDGE_AI_PROBE_MIRRORS_MESSAGE);
+        expect(localModelTypes).toContain(EDGE_AI_DOWNLOAD_ACTION_MESSAGE);
+        expect(localModelTypes).toContain(EDGE_AI_CLEAR_ALL_MESSAGE);
+        expect(localModelTypes).toContain('fluentReadLocalCompanion');
+        expect(localModelTypes.some(type => type.includes('INFORMATION_HIGHLIGHT'))).toBe(false);
         sendSpy.mockRestore();
     });
 
@@ -886,13 +848,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                 cancel: vi.fn(async () => undefined),
                 removeModel: vi.fn(async () => undefined),
             },
-            informationHighlight: {
-                status: vi.fn(async () => ({phase: 'idle', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
-                prepare: vi.fn(async () => ({phase: 'downloading', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
-                pause: vi.fn(async () => ({phase: 'paused', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
-                remove: vi.fn(async () => ({phase: 'idle', downloaded: false, downloadedBytes: 0, totalBytes: 490_043_908})),
-                score: vi.fn(async () => ({})),
-            },
             edgeAi: {
                 probeHardware: vi.fn(async () => SAMPLE_HW),
                 estimateStorage: vi.fn(async () => ({quota: 10_000_000_000, usage: 500_000})),
@@ -951,8 +906,6 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await hub.runAction({engine: 'local-asr', modelId: 'tiny', action: 'prepare'});
         await hub.runAction({engine: 'local-asr', modelId: 'tiny', action: 'cancel'});
         await hub.runAction({engine: 'local-asr', modelId: 'tiny', action: 'remove'});
-        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'prepare'});
-        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'pause'});
-        await hub.runAction({engine: 'information-highlight', modelId: 'qwen2.5-0.5b', action: 'remove'});
+        expect(dispatchedTypes.some(type => type.includes('INFORMATION_HIGHLIGHT'))).toBe(false);
     });
 });

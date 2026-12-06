@@ -144,37 +144,47 @@ function collectEditorTextNodes(root: HTMLElement): Text[] {
     return nodes;
 }
 
-function buildRangeFromTextNodes(
+function createTextNodeRangeBuilder(
     doc: Document | null | undefined,
     textNodes: readonly Text[],
-    start: number,
-    end: number,
-): Range | null {
+): ((start: number, end: number) => Range | null) | null {
     if (typeof doc?.createRange !== 'function' || textNodes.length === 0) return null;
-    const range = doc.createRange();
-    if (typeof range?.setStart !== 'function' || typeof range?.setEnd !== 'function') return null;
-    let offset = 0;
-    let startBound = false;
-    for (const node of textNodes) {
-        const length = node.data.length;
-        if (!startBound && start <= offset + length) {
-            range.setStart(node, Math.max(0, start - offset));
-            startBound = true;
+    const probe = doc.createRange();
+    if (typeof probe?.setStart !== 'function' || typeof probe?.setEnd !== 'function') return null;
+    let nodeIndex = 0;
+    let nodeOffset = 0;
+    let pendingProbe: Range | null = probe;
+    return (start: number, end: number): Range | null => {
+        if (start < nodeOffset) {
+            nodeIndex = 0;
+            nodeOffset = 0;
         }
-        if (end <= offset + length) {
-            range.setEnd(node, Math.max(0, end - offset));
-            return range;
+        while (nodeIndex < textNodes.length && nodeOffset + textNodes[nodeIndex]!.data.length < start) {
+            nodeOffset += textNodes[nodeIndex]!.data.length;
+            nodeIndex += 1;
         }
-        offset += length;
-    }
-    return null;
+        if (nodeIndex >= textNodes.length) return null;
+        let endIndex = nodeIndex;
+        let endOffset = nodeOffset;
+        while (endIndex < textNodes.length && end > endOffset + textNodes[endIndex]!.data.length) {
+            endOffset += textNodes[endIndex]!.data.length;
+            endIndex += 1;
+        }
+        if (endIndex >= textNodes.length) return null;
+        const range = pendingProbe ?? doc.createRange();
+        pendingProbe = null;
+        range.setStart(textNodes[nodeIndex]!, Math.max(0, start - nodeOffset));
+        range.setEnd(textNodes[endIndex]!, Math.max(0, end - endOffset));
+        return range;
+    };
 }
 
 /** 将 UTF-16 字符偏移映射为 contenteditable 内的原生 DOM Range，绝不修改原 DOM 结构。 */
 export function buildPrecheckTextRange(editor: HTMLElement, start: number, end: number): Range | null {
     if (isInputOrTextarea(editor)) return null;
     const textNodes = collectEditorTextNodes(editor);
-    return buildRangeFromTextNodes(editor.ownerDocument, textNodes, start, end);
+    const buildRange = createTextNodeRangeBuilder(editor.ownerDocument, textNodes);
+    return buildRange ? buildRange(start, end) : null;
 }
 
 function resolveDefaultHighlightRegistry(): HighlightRegistryLike | null {
@@ -276,16 +286,19 @@ export function createWritingPrecheckController(
 
         const doc = targetEditor.ownerDocument;
         const textNodes = issues.length > 0 ? collectEditorTextNodes(targetEditor) : [];
+        const buildRange = createTextNodeRangeBuilder(doc, textNodes);
         const errorRanges: Range[] = [];
         const styleRanges: Range[] = [];
-        issueRanges = issues.map(issue => {
-            const range = buildRangeFromTextNodes(doc, textNodes, issue.start, issue.end);
-            if (range) {
-                if (issue.severity === 'error') errorRanges.push(range);
-                else styleRanges.push(range);
-            }
-            return range;
-        });
+        issueRanges = buildRange
+            ? issues.map(issue => {
+                const range = buildRange(issue.start, issue.end);
+                if (range) {
+                    if (issue.severity === 'error') errorRanges.push(range);
+                    else styleRanges.push(range);
+                }
+                return range;
+            })
+            : issues.map(() => null);
 
         if (errorRanges.length > 0 || styleRanges.length > 0) {
             ensureHighlightStyle(doc);

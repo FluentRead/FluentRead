@@ -678,11 +678,22 @@ footer button { font-weight: 500; color: var(--muted); }
 /* 不显示域名后，两个规则按钮占用整行；覆盖简洁皮肤原先为域名预留的宽度。 */
 :root .popup-shell[data-interface-skin] .site-rule-actions { max-width: 100%; }
 
-/* 其他皮肤的拉丁及西里尔文案可换行和拓宽，默认皮肤各语言共用 320px 槽位。 */
-:root[data-interface-skin]:not([data-interface-skin="default"]):is(:lang(en), :lang(fr), :lang(ru), :lang(es)) {
+/* 拉丁及西里尔界面文案在各皮肤（含默认皮肤）下拓宽至 380px，避免英文等标签被 320px 压成省略号；中文继续保留 320px。 */
+:root[data-interface-skin]:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) {
   --fluentread-localized-popup-width: max(var(--interface-popup-width, 320px), 380px);
   width: var(--fluentread-localized-popup-width);
 }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin { --popup-secondary-action-width: 60px; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .brand strong { white-space: nowrap; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .provider-summary-copy {
+  grid-template-columns: min(114px, 42%) minmax(0, 1fr);
+}
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin footer {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+}
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .opensource-link { padding-inline: 8px; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell.default-skin .popup-translation-count { white-space: nowrap; }
 :root:is(:lang(en), :lang(fr), :lang(ru), :lang(es)) .popup-shell:not(.default-skin) .popup-header {
   flex-wrap: wrap;
   gap: 8px 12px;
@@ -744,11 +755,11 @@ footer button { font-weight: 500; color: var(--muted); }
 :root[data-fluentread-embedded-popup] #app { width: min(100vw, var(--fluentread-localized-popup-width, var(--interface-popup-width, 320px))); }
 :root[data-fluentread-embedded-popup] .popup-shell { max-height: min(560px, 100dvh); }
 
-/* 仅公开平台 API 确认的 Firefox Android 使用固定视口宽度；桌面工具栏继续保留固有尺寸。 */
+/* 仅公开平台 API 确认的 Firefox Android 使用固定视口宽度；在 360px+ 屏给予充足宽度防止 46px 触控顶栏挤压品牌标题，极窄 320px 屏仍严控不溢出。 */
 :root[data-fluentread-android-popup],
 :root[data-fluentread-android-popup] body,
 :root[data-fluentread-android-popup] #app {
-  width: min(100vw, var(--fluentread-localized-popup-width, var(--interface-popup-width, 320px)));
+  width: min(100vw, max(var(--fluentread-localized-popup-width, var(--interface-popup-width, 320px)), 360px));
 }
 /* Android 已由浏览器给出固定页面高度，只保留画布内部滚动，避免外层再截住页脚。 */
 :root[data-fluentread-android-popup] .popup-shell { max-height: min(560px, 100dvh); }
@@ -1022,8 +1033,17 @@ footer button { font-weight: 500; color: var(--muted); }
   min-height: 46px;
   height: auto;
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; overflow-wrap: anywhere; }
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; padding-block: 5px; }
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+@media (max-width: 340px) {
+  :root[data-fluentread-android-popup] .popup-shell { padding-inline: 8px; }
+  :root[data-fluentread-android-popup] .popup-shell .popup-header { gap: 4px; }
+  :root[data-fluentread-android-popup] .popup-shell .brand { gap: 4px; }
+  :root[data-fluentread-android-popup] .popup-shell .header-actions { gap: 4px; }
+  :root[data-fluentread-android-popup] .popup-shell .brand-icon-link { min-width: 44px; min-height: 44px; }
+  :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.donation-button, .settings-button) { min-width: 46px; padding-inline: 5px; gap: 3px; }
+  :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .sidebar-translation-entry { min-width: 46px; width: 46px; }
+}
 :root[data-fluentread-android-popup] .popup-services-drawer .service-picker-search input { min-height: 46px; font-size: 16px; }
 :root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker { container: fluentread-popup-services / inline-size; }
 /* 已确认的 Android 容器沿用触屏阅读字号；极矮视口继续使用原有省略规则。 */

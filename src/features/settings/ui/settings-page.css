@@ -476,7 +476,19 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-app .sidebar .brand strong { font-size: 14px; }
   .settings-app .sidebar .sidebar-tagline { display: none; }
   .settings-app .sidebar nav { display: none; }
-  .mobile-settings-navigation { display: block; flex: 1; width: 100%; min-width: 0; box-sizing: border-box; min-height: 46px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; font-size: 16px; }
+  .mobile-settings-navigation {
+    display: block; flex: 1; width: 100%; min-width: 0; box-sizing: border-box;
+    min-height: 46px; padding: 6px 34px 6px 12px;
+    border: 1px solid var(--line); border-radius: 8px;
+    color: var(--ink);
+    background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 12px center / 14px 14px;
+    -webkit-appearance: none; appearance: none;
+    font: inherit; font-size: 16px;
+    text-overflow: ellipsis;
+  }
+  :root.dark .mobile-settings-navigation {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none' stroke='%2394a3b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  }
   .settings-app .workspace { position: relative; padding: 12px 14px; }
   /* 窄屏搜索使用覆盖层，保留设置内容的高度和原有滚动位置。 */
   .settings-app :is(.search-results, .search-empty) {

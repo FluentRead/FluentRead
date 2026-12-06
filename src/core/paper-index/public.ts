@@ -48,12 +48,14 @@ export {
     type ExtractedAcronymDefinition,
 } from './acronyms';
 export {
+    createSymbolOccurrenceMatcher,
     extractSymbolDefinitions,
     findSymbolOccurrences,
     formatPaperSymbolDisplay,
     normalizeSymbolKey,
     type ExtractedSymbolDefinition,
     type NormalizedPaperSymbol,
+    type SymbolOccurrenceMatcher,
     type SymbolOccurrenceSpan,
 } from './symbols';
 export {

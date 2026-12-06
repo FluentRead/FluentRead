@@ -18,11 +18,18 @@ const CHECKSUMS = 'SHA256SUMS.txt';
 const NOTES = 'release-notes.md';
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
-const TAG = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
+const TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-(preview|alpha|beta|rc)\.([1-9]\d*))?$/u;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function parseReleaseTag(tag) {
+  if (typeof tag !== 'string') return null;
+  const match = TAG.exec(tag);
+  if (!match) return null;
+  return {tag, productVersion: match[1], prerelease: Boolean(match[2])};
 }
 
 export function parsePublishArgs(argv) {
@@ -30,15 +37,16 @@ export function parsePublishArgs(argv) {
   for (let index = 0; index < argv.length; index += 2) {
     const name = argv[index], value = argv[index + 1];
     requireValue(['--tag', '--assets-dir'].includes(name) && !values.has(name)
-      && typeof value === 'string' && value.length > 0 && !value.startsWith('--'), 'Expected --tag <vX.Y.Z> --assets-dir <directory>');
+      && typeof value === 'string' && value.length > 0 && !value.startsWith('--'), 'Expected --tag <vX.Y.Z[-preview.N]> --assets-dir <directory>');
     values.set(name, value);
   }
-  requireValue(values.size === 2, 'Expected --tag <vX.Y.Z> --assets-dir <directory>');
+  requireValue(values.size === 2, 'Expected --tag <vX.Y.Z[-preview.N]> --assets-dir <directory>');
   return {tag: values.get('--tag'), assetsDir: values.get('--assets-dir')};
 }
 
 export function validatePreparedRelease({tag, assetsDir, env = process.env}) {
-  requireValue(typeof tag === 'string' && TAG.test(tag), 'Release tag must be vX.Y.Z without a prerelease suffix');
+  const parsedTag = parseReleaseTag(tag);
+  requireValue(Boolean(parsedTag), 'Release tag must be vX.Y.Z or vX.Y.Z-<preview|alpha|beta|rc>.<N>');
   requireValue(typeof assetsDir === 'string' && assetsDir.trim().length > 0, 'An explicit assets directory is required');
   const repository = env.GITHUB_REPOSITORY;
   requireValue(typeof repository === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(repository), 'GITHUB_REPOSITORY must be owner/repository');
@@ -54,6 +62,9 @@ export function validatePreparedRelease({tag, assetsDir, env = process.env}) {
   const manifest = JSON.parse(manifestBytes.toString('utf8'));
   requireValue(manifest.schemaVersion === 1 && manifest.workflow === WORKFLOW
     && manifest.repository === repository && manifest.tag === tag
+    && manifest.productVersion === parsedTag.productVersion
+    && (manifest.prerelease === undefined || typeof manifest.prerelease === 'boolean')
+    && (manifest.prerelease ?? false) === parsedTag.prerelease
     && manifest.sourceCommit === env.GITHUB_SHA, 'Prepared manifest does not match this release, repository, workflow or source commit');
   requireValue(Array.isArray(manifest.assets) && manifest.assets.length > 0, 'Manifest must list the release packages');
   const assets = new Map();
@@ -82,8 +93,8 @@ export function validatePreparedRelease({tag, assetsDir, env = process.env}) {
   const notes = readFileSync(path.join(directory, NOTES), 'utf8');
   requireValue(notes.trim().length > 0 && !notes.includes('\0'), 'release-notes.md must contain installation and version notes');
   const marker = `<!-- fluentread-release ${JSON.stringify({schemaVersion: 1, workflow: WORKFLOW, repository, tag,
-    sourceCommit: manifest.sourceCommit, manifestSha256})} -->`;
-  return {tag, repository, sourceCommit: manifest.sourceCommit, assets: [...assets.values()], marker, notes: `${marker}\n\n${notes}`};
+    prerelease: parsedTag.prerelease, sourceCommit: manifest.sourceCommit, manifestSha256})} -->`;
+  return {tag, prerelease: parsedTag.prerelease, repository, sourceCommit: manifest.sourceCommit, assets: [...assets.values()], marker, notes: `${marker}\n\n${notes}`};
 }
 
 function executeGh(args, {env, maxBuffer = 16 * 1024 * 1024} = {}) {
@@ -121,8 +132,16 @@ export function publishRelease(options, {runGh = executeGh, env = process.env, s
   }
   function assertOwned(release) {
     requireValue(release && Number.isSafeInteger(release.id) && release.id > 0 && release.tag_name === prepared.tag
-      && typeof release.draft === 'boolean' && typeof release.body === 'string' && release.body.includes(prepared.marker),
+      && typeof release.draft === 'boolean' && typeof release.prerelease === 'boolean'
+      && release.prerelease === prepared.prerelease
+      && typeof release.body === 'string' && release.body.includes(prepared.marker),
     'Existing release does not belong to this exact prepared pipeline output');
+  }
+  function verifyLatestUntouched() {
+    if (!prepared.prerelease) return;
+    const latest = api(`${base}/latest`, {allowMissing: true});
+    requireValue(!latest || latest.tag_name !== prepared.tag,
+      `Prerelease ${prepared.tag} must not become the repository Latest release`);
   }
   function findRelease() {
     const published = api(`${base}/tags/${prepared.tag}`, {allowMissing: true});
@@ -193,15 +212,18 @@ export function publishRelease(options, {runGh = executeGh, env = process.env, s
     assertOwned(release);
     if (!release.draft) {
       verifyAssets(release, {complete: true});
-      return {status: 'already-published', tag: prepared.tag};
+      verifyLatestUntouched();
+      return {status: 'already-published', tag: prepared.tag, prerelease: prepared.prerelease};
     }
   } else {
     const temporary = mkdtempSync(path.join(os.tmpdir(), 'fluentread-release-notes-'));
     try {
       const notes = path.join(temporary, NOTES);
       writeFileSync(notes, prepared.notes, {mode: 0o600});
-      mutation(['release', 'create', prepared.tag, '--repo', prepared.repository, '--draft', '--verify-tag', '--generate-notes',
-        '--target', prepared.sourceCommit, '--title', prepared.tag, '--notes-file', notes]);
+      const createArgs = ['release', 'create', prepared.tag, '--repo', prepared.repository, '--draft', '--verify-tag', '--generate-notes',
+        '--target', prepared.sourceCommit, '--title', prepared.tag, '--notes-file', notes];
+      if (prepared.prerelease) createArgs.push('--prerelease', '--latest=false');
+      mutation(createArgs);
     } finally {rmSync(temporary, {recursive: true, force: true});}
     release = waitForRelease(found => Boolean(found));
     assertOwned(release);
@@ -212,12 +234,18 @@ export function publishRelease(options, {runGh = executeGh, env = process.env, s
   release = waitForRelease(found => Boolean(found));
   assertOwned(release);
   verifyAssets(release, {complete: true});
-  if (!release.draft) return {status: 'already-published', tag: prepared.tag};
-  mutation(['release', 'edit', prepared.tag, '--repo', prepared.repository, '--draft=false']);
+  if (!release.draft) {
+    verifyLatestUntouched();
+    return {status: 'already-published', tag: prepared.tag, prerelease: prepared.prerelease};
+  }
+  const editArgs = ['release', 'edit', prepared.tag, '--repo', prepared.repository, '--draft=false'];
+  if (prepared.prerelease) editArgs.push('--prerelease', '--latest=false');
+  mutation(editArgs);
   release = waitForRelease(found => Boolean(found && found.draft === false));
   assertOwned(release);
   requireValue(release.draft === false, 'GitHub has not confirmed the release is published');
-  return {status: 'published', tag: prepared.tag, assets: prepared.assets.length};
+  verifyLatestUntouched();
+  return {status: 'published', tag: prepared.tag, prerelease: prepared.prerelease, assets: prepared.assets.length};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

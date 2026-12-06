@@ -322,9 +322,10 @@ describe('paperSymbolHighlight CSS.highlights controller', () => {
         expect(controller.highlight('   ')).toEqual({supported: true, count: 0, term: ''});
         expect(controller.highlight('NOT_PRESENT')).toEqual({supported: true, count: 0, term: 'NOT_PRESENT'});
 
-        // 无 createTreeWalker 时回退递归遍历（含 DocumentFragment 直属 Text 与空白 Text 节点）
+        // 无 createTreeWalker 时回退递归遍历（含 DocumentFragment 直属 Text、空白 Text 节点与上限提前终止）
         Object.defineProperty(document, 'createTreeWalker', {value: undefined, configurable: true});
         expect(controller.highlight('RAG').count).toBe(1);
+        expect(controller.highlight('θ_t').count).toBe(2);
         const fragment = document.createDocumentFragment();
         fragment.appendChild(document.createTextNode('   '));
         fragment.appendChild(document.createTextNode('RAG direct'));

@@ -799,6 +799,7 @@ describe('userscript browser shim injection', () => {
         const iconBytes = readFileSync(resolve(process.cwd(), 'public/icon/64.png'));
         const encodedIcon = JSON.parse(entry.code.match(/globalThis\.__FLUENTREAD_ICON_DATA__=("[^"]+");/u)![1]) as string;
         const {restoreUserscriptIcon} = await import('@/userscript/iconData');
+        expect(restoreUserscriptIcon('https://example.test/icon.png')).toBe('https://example.test/icon.png');
         const runtimeIcon = restoreUserscriptIcon(encodedIcon);
         expect(Buffer.from(runtimeIcon.split(',')[1], 'base64')).toEqual(iconBytes);
         const metadataIcon = entry.code.match(/^\/\/ @icon\s+(.+)$/mu)![1];

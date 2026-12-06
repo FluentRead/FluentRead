@@ -5,7 +5,7 @@
  * 模块边界：不运行浏览器、不调用网络或真实存储；只替换配置存储与纯槽协议出口，不修改语言识别或展示比较规则。
  */
 import {describe, expect, it, vi} from 'vitest';
-import {isClearlyWrongLanguageResponse, isLikelyUntranslatedResponse, isUnchangedTranslationResponse} from '@/src/core/translation/resultValidation';
+import {isClearlyWrongLanguageResponse, isLikelyCorruptedMojibakeResponse, isLikelyUntranslatedResponse, isUnchangedTranslationResponse} from '@/src/core/translation/resultValidation';
 import {allowUnchangedTranslationResult} from '@/src/services/translation/requestSnapshot';
 import {createTranslationBroker} from '@/src/services/translation/broker';
 import type {TranslationConfigSource, TranslationProvider} from '@/src/services/translation/types';
@@ -555,5 +555,26 @@ describe('技术标识与多段 slug 原样返回不误报 UNTRANSLATED_RESPONSE
         const slugs = ['codex-computer-use', 'open-computer-use', 'open-computer-use-mcp'];
         await expect(broker.translateWithCache({origin: slugs, aiMultiSegment: true})).resolves.toEqual(slugs);
         expect(provider).toHaveBeenCalledOnce();
+    });
+});
+
+describe('编码乱码与污染译文守卫 (mojibake guard)', () => {
+    const frenchSource = "L'usage de ce domaine est réservé à des exemples de documentation, sans autorisation préalable. Il ne s'agit pas d'un service ; son utilisation à des fins de test ou de surveillance est à éviter.";
+    const frenchGbkMojibake = '虏茅驴麓卤戮碌禄路戮鲁拢潞陆毛隆隆(919)244-0755 这不是一项服务;应该避免将其用于测试或监控目的。';
+
+    it('拒绝 UTF-8 误按 GBK 解码乱码、U+FFFD 替换符与 UTF-8 误按 Latin-1 解码乱码，且不误伤正常译文或源文自带串', () => {
+        expect(isLikelyCorruptedMojibakeResponse(frenchSource, '')).toBe(false);
+        expect(isLikelyCorruptedMojibakeResponse(frenchSource, frenchGbkMojibake)).toBe(true);
+        expect(isClearlyWrongLanguageResponse(frenchSource, frenchGbkMojibake, 'zh-Hans')).toBe(true);
+        expect(isClearlyWrongLanguageResponse(frenchSource, frenchGbkMojibake, 'en')).toBe(true);
+        expect(isClearlyWrongLanguageResponse(frenchSource, '该域名仅用于文档示例，无需事先授权。这不是一项服务，应避免将其用于测试或监控目的。', 'zh-Hans')).toBe(false);
+
+        // U+FFFD 替换符与 UTF-8-as-Latin-1 乱码
+        expect(isLikelyCorruptedMojibakeResponse('Hello world', '译文\uFFFD\uFFFD损坏')).toBe(true);
+        expect(isLikelyCorruptedMojibakeResponse('Source \uFFFD text', '译文\uFFFD\uFFFD保留')).toBe(false);
+        expect(isLikelyCorruptedMojibakeResponse('Hello world', 'rÃ©servÃ© Ã\u00a0 des exemples')).toBe(true);
+        expect(isLikelyCorruptedMojibakeResponse('rÃ©servÃ©', 'rÃ©servÃ© Ã\u00a0 des exemples')).toBe(false);
+        // 源文本身包含同串时不误拒
+        expect(isLikelyCorruptedMojibakeResponse(frenchGbkMojibake, frenchGbkMojibake)).toBe(false);
     });
 });

@@ -46,36 +46,66 @@ function buildTermPattern(terms: readonly string[]): RegExp {
 }
 
 const IGNORED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'ANNOTATION', 'ANNOTATION-XML']);
+const IGNORED_ATTRIBUTES = ['data-fluent-read-ui', 'data-fluentread-pdf-decoration', 'data-fr-paper-popover'] as const;
+const EMPTY_ELEMENTS: ReadonlySet<Element> = new Set();
 
-function isIgnoredElement(element: Element | null): boolean {
-    if (!element) return false;
+function isOwnIgnoredElement(element: Element): boolean {
     if (IGNORED_TAGS.has(element.tagName.toUpperCase())) return true;
-    return Boolean(element.closest('[data-fluent-read-ui],[data-fluentread-pdf-decoration],[data-fr-paper-popover]'));
+    for (const attr of IGNORED_ATTRIBUTES) {
+        if (element.hasAttribute(attr)) return true;
+    }
+    return false;
 }
 
-function collectTextNodes(root: ParentNode, doc: Document, view: HighlightRegistryWindow): Text[] {
-    const nodes: Text[] = [];
+function isElementExcluded(
+    element: Element | null,
+    coveredElements: ReadonlySet<Element>,
+    cache: Map<Element, boolean>,
+): boolean {
+    let current = element;
+    const chain: Element[] = [];
+    let excluded = false;
+    while (current) {
+        const cached = cache.get(current);
+        if (cached !== undefined) {
+            excluded = cached;
+            break;
+        }
+        chain.push(current);
+        if (coveredElements.has(current) || isOwnIgnoredElement(current)) {
+            excluded = true;
+            break;
+        }
+        current = current.parentElement;
+    }
+    for (const node of chain) cache.set(node, excluded);
+    return excluded;
+}
+
+function forEachTextNode(
+    root: ParentNode,
+    doc: Document,
+    view: HighlightRegistryWindow,
+    visit: (node: Text) => boolean,
+): void {
     if (typeof doc.createTreeWalker === 'function') {
         const walker = doc.createTreeWalker(root, view.NodeFilter?.SHOW_TEXT ?? 4);
         let current = walker.nextNode();
         while (current) {
-            if (current.nodeType === 3 && current.textContent?.trim() && !isIgnoredElement(current.parentElement)) {
-                nodes.push(current as Text);
-            }
+            if (current.nodeType === 3 && !visit(current as Text)) return;
             current = walker.nextNode();
         }
-        return nodes;
+        return;
     }
-    const visit = (node: Node): void => {
-        if (node.nodeType === 3) {
-            if (node.textContent?.trim() && !isIgnoredElement(node.parentElement)) nodes.push(node as Text);
-            return;
+    const walk = (node: Node): boolean => {
+        if (node.nodeType === 3) return visit(node as Text);
+        if (node.nodeType === 1 && isOwnIgnoredElement(node as Element)) return true;
+        for (let child = node.firstChild; child; child = child.nextSibling) {
+            if (!walk(child)) return false;
         }
-        if (node.nodeType === 1 && isIgnoredElement(node as Element)) return;
-        for (const child of Array.from(node.childNodes)) visit(child);
+        return true;
     };
-    visit(root);
-    return nodes;
+    walk(root);
 }
 
 function highlightStylesheetText(): string {
@@ -158,45 +188,48 @@ export function createPaperSymbolHighlightController(
         const ranges: Range[] = [];
         const coveredElements = new Set<Element>();
         const cap = Math.max(1, maxRanges);
+        const ignoredCache = new Map<Element, boolean>();
 
         for (const element of elements) {
             if (ranges.length >= cap) break;
-            if (!element.isConnected || isIgnoredElement(element)) continue;
-            const innerTexts = collectTextNodes(element, doc, view);
-            if (!innerTexts.length) continue;
-            const firstText = innerTexts[0]!;
-            const lastText = innerTexts[innerTexts.length - 1]!;
+            if (!element.isConnected || isElementExcluded(element, EMPTY_ELEMENTS, ignoredCache)) continue;
+            let firstText: Text | undefined;
+            let lastText: Text | undefined;
+            forEachTextNode(element, doc, view, node => {
+                if (node.data.trim() && !isElementExcluded(node.parentElement, EMPTY_ELEMENTS, ignoredCache)) {
+                    firstText ??= node;
+                    lastText = node;
+                }
+                return true;
+            });
+            if (!firstText) continue;
             const range = doc.createRange();
             range.setStart(firstText, 0);
-            range.setEnd(lastText, lastText.data.length);
+            range.setEnd(lastText!, lastText!.data.length);
             ranges.push(range);
             coveredElements.add(element);
         }
 
-        const nodes = collectTextNodes(scope, doc, view);
-        const isInsideCovered = (node: Text): boolean => {
-            let parent = node.parentElement;
-            while (parent) {
-                if (coveredElements.has(parent)) return true;
-                parent = parent.parentElement;
-            }
-            return false;
-        };
-
-        for (const node of nodes) {
-            if (ranges.length >= cap) break;
-            if (coveredElements.size && isInsideCovered(node)) continue;
-            const text = node.data;
-            pattern.lastIndex = 0;
-            for (const match of text.matchAll(pattern)) {
-                if (ranges.length >= cap) break;
-                const start = match.index;
-                const end = start + match[0].length;
-                const range = doc.createRange();
-                range.setStart(node, start);
-                range.setEnd(node, end);
-                ranges.push(range);
-            }
+        if (ranges.length < cap) {
+            const scopeExcludedCache = new Map<Element, boolean>();
+            forEachTextNode(scope, doc, view, node => {
+                const text = node.data;
+                pattern.lastIndex = 0;
+                let match = pattern.exec(text);
+                if (!match) return true;
+                if (isElementExcluded(node.parentElement, coveredElements, scopeExcludedCache)) return true;
+                while (match) {
+                    const start = match.index;
+                    const end = start + match[0].length;
+                    const range = doc.createRange();
+                    range.setStart(node, start);
+                    range.setEnd(node, end);
+                    ranges.push(range);
+                    if (ranges.length >= cap) return false;
+                    match = pattern.exec(text);
+                }
+                return true;
+            });
         }
 
         if (!ranges.length) {

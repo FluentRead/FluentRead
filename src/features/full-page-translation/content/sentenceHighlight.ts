@@ -124,6 +124,35 @@ function containsPoint(subject: Range | Element, x: number, y: number): boolean 
     return false;
 }
 
+/**
+ * 多行换行的句子在上下行字形盒之间存在 CSS line-height 留白；仅当指针位于同一侧
+ * （原文或译文）两行真实文字盒之间且水平落在某行文字范围内时，归属到垂直距离最近的一行，
+ * 避免跨行移动时闪烁，同时绝不越界高亮行外空白或原译文块之间的间距。
+ */
+function pairInInterLineGap(pairs: readonly Pair[], inTranslation: boolean, x: number, y: number): Pair | undefined {
+    let hasLineAbove = false;
+    let hasLineBelow = false;
+    let nearestPair: Pair | undefined;
+    let nearestDistance = Infinity;
+    for (const pair of pairs) {
+        const ranges = inTranslation ? pair.translation : pair.source;
+        for (const range of ranges) {
+            for (const rect of range.getClientRects()) {
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                if (rect.bottom <= y) hasLineAbove = true;
+                if (rect.top >= y) hasLineBelow = true;
+                if (x < rect.left || x > rect.right) continue;
+                const distance = y < rect.top ? rect.top - y : y - rect.bottom;
+                if (distance <= rect.height && distance < nearestDistance) {
+                    nearestDistance = distance;
+                    nearestPair = pair;
+                }
+            }
+        }
+    }
+    return hasLineAbove && hasLineBelow ? nearestPair : undefined;
+}
+
 /** MathJax/KaTeX 的可视子树和无障碍副本命中同一外层公式。 */
 function formulaForHit(target: Element): Element | null {
     let formula = target.closest(formulaSelector);
@@ -274,7 +303,8 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
         const pair = formula
             ? (containsPoint(formula, clientX, clientY) ? indexedFormulas?.get(formula) : undefined)
             : (indexedRanges && pairAtCaret(indexedRanges, hit, clientX, clientY))
-                ?? pairs.find(({source, translation}) => source.some(hitsPoint) || translation.some(hitsPoint));
+                ?? pairs.find(({source, translation}) => source.some(hitsPoint) || translation.some(hitsPoint))
+                ?? pairInInterLineGap(pairs, ownerWrapper!.contains(hit), clientX, clientY);
         if (pair !== active) {
             unpaint();
             active = pair;

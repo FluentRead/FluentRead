@@ -8,6 +8,7 @@
  * - 不替代 Android / iOS 真机实测；仅作为桌面浏览器下的受控移动端视口与布局门禁。
  */
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -35,6 +36,31 @@ const VIEWPORTS = [
 ];
 const MIN_TOUCH_TARGET_PX = 44;
 const MOBILE_NAV_BREAKPOINT_PX = 700;
+
+function expectedExtensionId(dir) {
+    try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+        if (!manifest.key) return null;
+        const hash = crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32);
+        return [...hash].map(ch => String.fromCharCode(97 + parseInt(ch, 16))).join('');
+    } catch {
+        return null;
+    }
+}
+
+async function waitForExtensionServiceWorker(context, expectedId, timeoutMs = 30_000) {
+    const matches = worker => expectedId
+        ? worker.url().startsWith(`chrome-extension://${expectedId}/`)
+        : worker.url().startsWith('chrome-extension://');
+    let worker = context.serviceWorkers().find(matches);
+    const deadline = Date.now() + timeoutMs;
+    while (!worker) {
+        const remaining = Math.max(100, deadline - Date.now());
+        const next = await context.waitForEvent('serviceworker', {timeout: remaining});
+        if (matches(next)) worker = next;
+    }
+    return worker;
+}
 
 function loadPlaywright() {
     if (playwrightRoot) {
@@ -125,6 +151,7 @@ async function run() {
             browserArgs: [
                 `--disable-extensions-except=${extensionDir}`,
                 `--load-extension=${extensionDir}`,
+                '--disable-component-extensions-with-background-pages',
                 '--no-first-run',
                 '--no-default-browser-check',
             ],
@@ -150,7 +177,7 @@ async function run() {
                 worker.on('pageerror', err => report.workerErrors.push(String(err?.message || err)));
             }
         };
-        const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', {timeout: 30_000});
+        const worker = await waitForExtensionServiceWorker(context, expectedExtensionId(extensionDir), 30_000);
         attachWorkerDiagnostics(worker);
         context.on('serviceworker', attachWorkerDiagnostics);
 
@@ -165,13 +192,15 @@ async function run() {
         try {
             const client = await context.newCDPSession(page);
             await client.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5});
-            await client.send('Emulation.setEmitTouchEventsForMouse', {enabled: true, configuration: 'mobile'});
         } catch {
             // Non-CDP fallback still verifies responsive CSS breakpoints and explicit Android popup marker.
         }
 
         // 1. Popup onboarding & main menu checks with data-fluentread-android-popup
         await page.goto(`${origin}/popup.html`, {waitUntil: 'domcontentloaded'});
+        if (typeof helper.activateExtensionTabWithoutForeground === 'function') {
+            await helper.activateExtensionTabWithoutForeground(context, page, 15_000);
+        }
         await page.waitForSelector('.popup-shell, .language-onboarding', {timeout: 15_000});
 
         const onboardingConfirm = page.locator('.language-onboarding .onboarding-confirm');
@@ -181,10 +210,10 @@ async function run() {
             report.screenshots.push(shot);
             report.cases.push({page: 'popup.html', stage: 'onboarding', viewport: VIEWPORTS[1].name, ...metrics});
             await onboardingConfirm.first().click();
-            await page.waitForSelector('.popup-content, .onboarding-skip', {timeout: 15_000});
-            const onboardingSkip = page.locator('.onboarding-skip');
-            if (await onboardingSkip.count() > 0) {
-                await onboardingSkip.first().click();
+            await page.waitForSelector('.popup-content, [data-testid="onboarding-scenario-apply"], .onboarding-skip', {timeout: 15_000});
+            const scenarioApply = page.locator('[data-testid="onboarding-scenario-apply"], .onboarding-skip');
+            if (await scenarioApply.count() > 0) {
+                await scenarioApply.first().click();
             }
             await page.waitForSelector('.popup-content', {timeout: 15_000});
         } else {
@@ -200,6 +229,9 @@ async function run() {
 
         // 2. Options mobile responsive navigation breakpoint & zero horizontal overflow
         await page.goto(`${origin}/options.html`, {waitUntil: 'domcontentloaded'});
+        if (typeof helper.activateExtensionTabWithoutForeground === 'function') {
+            await helper.activateExtensionTabWithoutForeground(context, page, 15_000);
+        }
         await page.waitForSelector('.settings-app', {timeout: 15_000});
         for (const vp of VIEWPORTS) {
             await page.setViewportSize({width: vp.width, height: vp.height});

@@ -2351,6 +2351,19 @@ describe('中文目标下明确 Latin 错语种结果', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(googleMock).not.toHaveBeenCalled();
     });
+    it('falls back to the next healthy free provider when an upstream returns GBK/UTF-8 mojibake for French text', async () => {
+        const frenchOrigin = "L'usage de ce domaine est réservé à des exemples de documentation, sans autorisation préalable. Il ne s'agit pas d'un service ; son utilisation à des fins de test ou de surveillance est à éviter.";
+        const mojibake = '虏茅驴麓卤戮碌禄路戮鲁拢潞陆毛隆隆(919)244-0755 这不是一项服务;应该避免将其用于测试或监控目的。';
+        const cleanChinese = '此域名保留用于文档示例，无需事先授权。这不是一项服务，应避免将其用于测试或监控目的。';
+        mockConfig.freeTranslationOrder = ['microsoft', 'google'];
+        mockConfig.freeTranslationMode = 'sequential';
+        microsoftMock.mockResolvedValueOnce([mojibake]);
+        googleMock.mockResolvedValueOnce(cleanChinese);
+        const result = await settle(freeTranslation(withProviderSnapshot({origin: frenchOrigin, from: 'auto', to: 'zh-Hans'}, mockConfig)));
+        expect(result).toBe(cleanChinese);
+        expect(microsoftMock).toHaveBeenCalledOnce();
+        expect(googleMock).toHaveBeenCalledOnce();
+    });
 });
 
 describe('free translation config normalization', () => {

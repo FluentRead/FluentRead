@@ -8,7 +8,7 @@ A deeply integrated, open-source academic translation plugin for **Zotero 7 and 
 
 <GuideVisual kind="zotero-install" :en="true" />
 
-1. **Install XPI**: Download `fluent-read-<version>-zotero.xpi` from [FluentRead GitHub Releases](https://github.com/FluentRead/FluentRead/releases), then open **Tools → Plugins → Gear Menu → Install Plugin From File** in Zotero.
+1. **Install XPI**: Download `fluent-read-<version>-zotero.xpi` from the [latest GitHub Releases](https://github.com/FluentRead/FluentRead/releases/latest), then open **Tools → Plugins → Gear Menu → Install Plugin From File** in Zotero.
 2. **Configure in Native Preferences**: Open **Zotero Settings → FluentRead**. Start immediately with keyless services (**Smart Free Pool**, **Microsoft Translate**, **Bilibili 35B**, **Google**, etc.) or pick from **24 services** across 3 groups (**DeepSeek, OpenAI, Claude, Gemini, Qwen, GLM, Kimi, DeepL, DeepLX, local Ollama**, and custom OpenAI-compatible endpoints) with independent per-service key storage and 1-click **Test Connection**.
 3. **Translate Effortlessly**: FluentRead blends natively into Zotero's main toolbar, PDF reader toolbar, right item pane, and item context menu.
 

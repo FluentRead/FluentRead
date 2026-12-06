@@ -1780,8 +1780,8 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 :global(:root.dark .translation-center .translate-primary-button) {
-  color: var(--skin-action-text, #172033);
-  background: var(--brand);
+  color: var(--skin-action-text, #fff);
+  background: var(--fr-color-brand-action, var(--brand-strong));
 }
 @keyframes comparison-pulse {
   from { opacity: .35; transform: scaleY(.55); }

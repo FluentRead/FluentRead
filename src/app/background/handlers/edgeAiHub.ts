@@ -284,7 +284,7 @@ export function createEdgeAiHubOffscreenAdapters(
                         inpaintingReady?: boolean;
                         segmentationReady?: boolean;
                         download?: {phase?: EdgeModelPhase; file?: string; loaded?: number; total?: number};
-                    }>({type: 'MANGA_MODEL_STATUS'}, {timeoutMs: 20_000});
+                    }>({type: 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'}, {timeoutMs: 20_000});
                     if (!response?.success) return [];
                     const ocrDownload = response.download && response.download.file !== 'lama-manga-dynamic.onnx'
                         ? response.download

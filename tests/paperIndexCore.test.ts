@@ -3,6 +3,7 @@ import {
     buildPaperEntityIndex,
     createIncrementalPaperIndexer,
     createReadingPositionStack,
+    createSymbolOccurrenceMatcher,
     DEFAULT_PAPER_INDEX_LIMITS,
     extractAcronymDefinitions,
     extractInlineCitations,
@@ -287,6 +288,19 @@ describe('paper-index acronyms & symbols', () => {
         expect(occs.map(o => o.canonicalKey)).toEqual(['Q_k', 'θ_t', 'θ_t', 'α']);
         expect(findSymbolOccurrences('', symbolMap)).toEqual([]);
         expect(findSymbolOccurrences('θ_t', new Map())).toEqual([]);
+
+        // 预编译符号匹配器：空集合、空记号、空文本与重复调用结果一致，优先长记号并忽略重复登记
+        const emptyMatcher = createSymbolOccurrenceMatcher(new Map());
+        expect(emptyMatcher('θ_t')).toEqual([]);
+        const blankTokenMatcher = createSymbolOccurrenceMatcher(new Map([['', {canonicalKey: '', displayLatex: ''}]])) ;
+        expect(blankTokenMatcher('abc')).toEqual([]);
+        const matcher = createSymbolOccurrenceMatcher(symbolMap);
+        expect(matcher('')).toEqual([]);
+        expect(matcher('Using Q_k, \\theta_t and θ_t with α and alpha_word.')).toEqual(occs);
+        expect(matcher('\\theta_t + θ_t')).toEqual([
+            {canonicalKey: 'θ_t', start: 0, end: 8},
+            {canonicalKey: 'θ_t', start: 11, end: 14},
+        ]);
     });
 });
 

@@ -7,7 +7,7 @@
 
 import {extractAcronymDefinitions, findAcronymOccurrences} from './acronyms';
 import {extractInlineCitations, isReferencesHeading, matchLinkToBibliography, parseBibliographyBlock} from './citations';
-import {extractSymbolDefinitions, findSymbolOccurrences, normalizeSymbolKey} from './symbols';
+import {createSymbolOccurrenceMatcher, extractSymbolDefinitions, normalizeSymbolKey, type SymbolOccurrenceMatcher} from './symbols';
 import type {
     IncrementalPaperIndexer,
     IncrementalPaperIndexerOptions,
@@ -134,6 +134,8 @@ export function createIncrementalPaperIndexer(
     let cancelled = false;
     let pendingFrame: unknown;
     let done = false;
+    let cachedAcronymSet: Set<string> | undefined;
+    let cachedSymbolMatcher: SymbolOccurrenceMatcher | undefined;
 
     const pages = input.pages;
     for (const page of pages) pagesByNumber.set(page.pageNumber, page);
@@ -306,10 +308,8 @@ export function createIncrementalPaperIndexer(
 
     const scanOccurrencesForPage = (page: PaperPageInput): void => {
         const surface = page.surface ?? 'pdf-layout';
-        const knownAcronymSet = new Set(acronymsByCode.keys());
-        const knownSymbolMap = new Map<string, PaperSymbolDefinition>(
-            [...symbolsByKey.entries()].map(([key, item]) => [key, item]),
-        );
+        const knownAcronymSet = cachedAcronymSet ??= new Set(acronymsByCode.keys());
+        const matchSymbols = cachedSymbolMatcher ??= createSymbolOccurrenceMatcher(symbolsByKey);
 
         if (page.links?.length) applyPageLinks(page.pageNumber, page.links);
 
@@ -364,8 +364,8 @@ export function createIncrementalPaperIndexer(
                 }
             }
 
-            if (knownSymbolMap.size) {
-                for (const span of findSymbolOccurrences(text, knownSymbolMap)) {
+            if (symbolsByKey.size) {
+                for (const span of matchSymbols(text)) {
                     const entry = symbolsByKey.get(span.canonicalKey)!;
                     const orderKey = baseOrder + Math.min(999, span.start);
                     addOccurrenceHit(page.pageNumber, entry, entry.displayText, {

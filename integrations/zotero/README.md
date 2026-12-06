@@ -29,7 +29,7 @@
 
 ### 方式一：从 GitHub Releases 安装（推荐）
 
-1. 前往 [FluentRead GitHub Releases](https://github.com/FluentRead/FluentRead/releases) 下载对应版本的 `fluent-read-<version>-zotero.xpi`。
+1. 前往 [FluentRead GitHub Releases 最新版本](https://github.com/FluentRead/FluentRead/releases/latest) 下载对应版本的 `fluent-read-<version>-zotero.xpi`。
 2. 在 Zotero 桌面版中打开 **工具 → 插件**，点击右上角齿轮菜单，选择 **从文件安装插件**，选择下载的 XPI 文件。
 3. 打开 **Zotero 设置 → 流畅阅读** 选择翻译服务（默认微软翻译或智能免费加速池免密钥即开即用），在主工具栏点击图标确认即可开始翻译。
 

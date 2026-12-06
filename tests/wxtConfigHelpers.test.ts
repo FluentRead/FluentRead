@@ -410,6 +410,9 @@ describe('wxt.config extracted helpers', () => {
         expect(sharedBridge.resolveId('@/src/core/i18n/remoteLanguagePacks')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/model')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/sensitiveKeys')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/personal-corrections/store')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/personal-corrections/public')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS.find((t) => t.entryName === 'shared-core')?.localFiles).toContain('src/core/personal-corrections/store.ts');
         expect(sharedBridge.resolveId('@ctrl/tinycolor')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         // 含 WXT browser / webextension-polyfill 依赖的模块严禁进入纯 Worker 可共享的 shared-core 桥接。
         expect(sharedBridge.resolveId('@/src/platform/storage/downloadProgress')).toBeNull();

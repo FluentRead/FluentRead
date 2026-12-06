@@ -823,6 +823,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/readingAnnotation.ts',
             'src/core/personal-corrections/matching.ts',
             'src/core/personal-corrections/model.ts',
+            'src/core/personal-corrections/store.ts',
             // Core & service translation pure modules
             'src/core/translation/documentLiterals.ts',
             'src/core/translation/text.ts',

@@ -52,7 +52,7 @@ import {bindFullPageOutcomeRecovery, registerFullPageOutcomeTarget} from './outc
 import {
     appendBilingualTranslation,
     materializeCandidate,
-    materializeVisualTranslationCandidate,
+    materializeVisualTranslationCandidate, withBilingualRenderCommitBatch,
 } from "@/src/features/full-page-translation/content/renderer";
 import {renderLiveTextResult} from "@/src/features/full-page-translation/content/liveTextRender";
 import {ensureTranslationTruncationLayout} from "@/src/features/full-page-translation/content/layout";
@@ -452,7 +452,7 @@ async function renderTranslation(
         syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
         return {status: "committed"};
         };
-        return owner ? await runInFullPageCommitBatch(node, commit) : commit();
+        return owner ? await runInFullPageCommitBatch(node, commit, withBilingualRenderCommitBatch) : commit();
     } catch (error) {
         if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return staleOutcome(detachedLayoutAttempt());
         if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return staleOutcome();

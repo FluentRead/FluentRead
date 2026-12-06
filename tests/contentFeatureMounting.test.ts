@@ -216,6 +216,7 @@ describe('划词翻译挂载生命周期', () => {
         mocks.createVueShadowUi.mockReturnValue(pending.promise);
         const runtime = await import('@/src/features/selection-translation/content/runtime');
         const request = runtime.mountSelectionTranslator({} as never);
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         const reportRange = mocks.createVueShadowUi.mock.calls[0][1].props.onSelectionRangeChange;
         const range = {startContainer: {nodeType: 3}};
 
@@ -263,6 +264,7 @@ describe('划词翻译挂载生命周期', () => {
         const late = ui();
         mocks.createVueShadowUi.mockReturnValueOnce(pending.promise);
         const request = runtime.mountSelectionTranslator({} as never);
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2));
         mocks.config.harness.enabled = false;
         mocks.config.disableSelectionTranslator = true;
         mocks.config.selectionTranslatorMode = 'disabled';
@@ -346,11 +348,20 @@ describe('划词翻译挂载生命周期', () => {
 
         const request = runtime.mountSelectionTranslator({} as never);
         expect(runtime.mountSelectionTranslator()).toBe(request);
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         runtime.unmountSelectionTranslator();
         pending.resolve(mountedUi);
 
         await expect(request).resolves.toBeNull();
         expect(mountedUi.remove).toHaveBeenCalledOnce();
+    });
+
+    it('动态导入组件期间卸载会直接取消而不创建界面', async () => {
+        const runtime = await import('@/src/features/selection-translation/content/runtime');
+        const request = runtime.mountSelectionTranslator({} as never);
+        runtime.unmountSelectionTranslator();
+        await expect(request).resolves.toBeNull();
+        expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -363,6 +374,7 @@ describe('划词翻译挂载生命周期', () => {
         const runtime = await import('@/src/features/selection-translation/content/runtime');
 
         const request = runtime.mountSelectionTranslator({} as never);
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         mocks.config[key] = value as never;
         pending.resolve(mountedUi);
 
@@ -647,6 +659,7 @@ describe('focused selection dismissal runtime ownership', () => {
         mocks.createVueShadowUi.mockReturnValueOnce(pending.promise);
         const runtime = await import('@/src/features/selection-translation/content/runtime');
         const request = runtime.mountSelectionTranslator({} as never);
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         const props = mocks.createVueShadowUi.mock.calls[0][1].props;
         props.onFocusedCardDismiss();
         expect(mocks.createModalDialogHostController).not.toHaveBeenCalled();
@@ -681,6 +694,7 @@ describe('focused selection dismissal runtime ownership', () => {
         mocks.createVueShadowUi.mockReturnValueOnce(oldPending.promise).mockResolvedValueOnce({...ui(), shadowHost: dom.secondHost});
         const runtime = await import('@/src/features/selection-translation/content/runtime');
         const oldRequest = runtime.mountSelectionTranslator({} as never);
+        await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
         const oldProps = mocks.createVueShadowUi.mock.calls[0][1].props;
         if (oldStage === 'mounted') {
             oldPending.resolve(oldUi);

@@ -55,7 +55,6 @@ export function createContentSiteAdaptationRuntime(
     const session = createSiteAdaptationSession(officialRelease?.pack ?? builtinSiteRulePack, {
         apply: setCurrentTranslationAdapters, invalidate,
     });
-    session.update(initialSettings);
-    session.routeChanged(url);
+    session.update(initialSettings, url);
     return session;
 }

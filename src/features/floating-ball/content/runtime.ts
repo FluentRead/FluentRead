@@ -11,7 +11,7 @@ import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config
 import type {Config} from '@/src/core/config/model';
 import {getSiteBaseDomain, isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
 import {reactive} from 'vue';
-import {subscribeMangaTranslation, openMangaEntry, openMangaReading, subscribeMangaReading, type MangaTranslationStatus} from '@/src/features/image-translation/public';
+import {subscribeMangaTranslation, openMangaEntry, openMangaReading, subscribeMangaReading, type MangaTranslationStatus} from '@/src/features/image-translation/bridge/public';
 import browser from 'webextension-polyfill';
 import {
   autoTranslateEnglishPage,

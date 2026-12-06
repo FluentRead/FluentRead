@@ -238,6 +238,7 @@ export function withFullPageViewportAnchor<T>(callback: () => T, excludedNodes: 
 interface QueuedFullPageCommit {
     readonly node: Node;
     readonly run: () => void;
+    readonly wrapBatch?: <T>(run: () => T) => T;
 }
 
 let queuedFullPageCommits: QueuedFullPageCommit[] = [];
@@ -265,17 +266,27 @@ function scheduleFullPageCommitFlush(): void {
 function flushFullPageCommitBatch(): void {
     commitFlushScheduled = false;
     const batch = queuedFullPageCommits.splice(0, MAX_FULL_PAGE_COMMIT_BATCH_SIZE);
+    const wrapBatch = batch.find((item) => item.wrapBatch)?.wrapBatch;
     withFullPageViewportAnchor(() => {
-        for (const item of batch) item.run();
+        const execute = () => {
+            for (const item of batch) item.run();
+        };
+        if (wrapBatch) wrapBatch(execute);
+        else execute();
     }, batch.map(item => item.node));
     if (queuedFullPageCommits.length > 0) scheduleFullPageCommitFlush();
 }
 
 /** 合并同帧就绪的全文译文提交到单次锚点事务中，减少 Safari WebKit 同步重排，同时按批上限让出渲染帧。 */
-export function runInFullPageCommitBatch<T>(node: Node, run: () => T): Promise<T> {
+export function runInFullPageCommitBatch<T>(
+    node: Node,
+    run: () => T,
+    wrapBatch?: <R>(execute: () => R) => R,
+): Promise<T> {
     return new Promise<T>((resolve, reject) => {
         queuedFullPageCommits.push({
             node,
+            ...(wrapBatch ? {wrapBatch} : {}),
             run: () => {
                 try { resolve(run()); }
                 catch (error) { reject(error); }

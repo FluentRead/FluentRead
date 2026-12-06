@@ -5,13 +5,14 @@
  * 模块边界：运行时只负责编排组件生命周期，不读取 Selection API、不调用翻译或 TTS；这些行为归 Vue 组件与控制器，Shadow DOM 创建由 platform/shadow-ui 提供。
  * 来源复核：祖先节点发生移除（如替换 body）时即使 host 仍连接也复核来源。
  */
-import SelectionTranslator from '@/src/features/selection-translation/ui/SelectionTranslator.vue';
+import type { Component } from 'vue';
 import { config } from '@/src/services/config/store';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import type { ShadowRootContentScriptUi } from 'wxt/utils/content-script-ui/shadow-root';
 import {createVueShadowUi, type VueShadowMount} from '@/src/platform/shadow-ui';
 import {createModalDialogHostController} from './modalDialogHost';
 
+let loadedSelectionTranslator: Component | null = null;
 let selectionTranslatorInstance: any = null;
 let selectionTranslatorUi: ShadowRootContentScriptUi<VueShadowMount> | null = null;
 let mountingPromise: Promise<any> | null = null;
@@ -89,26 +90,38 @@ export function mountSelectionTranslator(ctx?: ContentScriptContext) {
   if (!contentScriptContext) return;
 
   const requestId = ++mountRequestId;
-  mountingPromise = createVueShadowUi(contentScriptContext, {
-    name: 'fluent-read-selection-translator-ui',
-    hostId: 'fluent-read-selection-translator-container',
-    component: SelectionTranslator,
-    zIndex: 2_147_483_646,
-    hostPosition: 'static',
-    // 词卡包含复制、朗读和翻译动作，closed root 防止宿主页通过合成 DOM 事件调用这些能力。
-    mode: 'closed',
-    props: {
-      onSelectionRangeChange: (range: Range | null) => {
-        if (requestId !== mountRequestId) return;
-        modalDialogHost?.placeForRange(range);
-        selectionHostRecovery?.selectionChanged(range);
+  const loadComponent = () => loadedSelectionTranslator
+    ? Promise.resolve(loadedSelectionTranslator)
+    : import('@/src/features/selection-translation/ui/SelectionTranslator.vue').then((mod) => {
+      loadedSelectionTranslator = mod.default;
+      return loadedSelectionTranslator;
+    });
+  mountingPromise = loadComponent().then((component) => {
+    if (requestId !== mountRequestId || (config.disableSelectionTranslator || config.selectionTranslatorMode === 'disabled')) {
+      return null;
+    }
+    return createVueShadowUi(contentScriptContext!, {
+      name: 'fluent-read-selection-translator-ui',
+      hostId: 'fluent-read-selection-translator-container',
+      component,
+      zIndex: 2_147_483_646,
+      hostPosition: 'static',
+      // 词卡包含复制、朗读和翻译动作，closed root 防止宿主页通过合成 DOM 事件调用这些能力。
+      mode: 'closed',
+      props: {
+        onSelectionRangeChange: (range: Range | null) => {
+          if (requestId !== mountRequestId) return;
+          modalDialogHost?.placeForRange(range);
+          selectionHostRecovery?.selectionChanged(range);
+        },
+        onFocusedCardDismiss: () => {
+          if (requestId !== mountRequestId) return;
+          modalDialogHost?.restoreFromFocusedCard();
+        },
       },
-      onFocusedCardDismiss: () => {
-        if (requestId !== mountRequestId) return;
-        modalDialogHost?.restoreFromFocusedCard();
-      },
-    },
+    });
   }).then((ui) => {
+    if (!ui) return null;
     // 异步创建结束后复核代次和开关，旧请求不得覆盖较新的挂载状态。
     if (requestId !== mountRequestId || (config.disableSelectionTranslator || config.selectionTranslatorMode === 'disabled')) {
       ui.remove();

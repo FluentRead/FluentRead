@@ -12,34 +12,32 @@ import type {ShadowRootContentScriptUi} from 'wxt/utils/content-script-ui/shadow
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
 import {resolveMangaSite, resolveMangaSourceLanguage} from '@/src/core/config/manga';
+import {
+    isImageTranslatorNeeded,
+    isMangaReaderPage,
+    publishMangaReadingState,
+    registerMangaEntryOpeners,
+    subscribeMangaReading,
+    type MangaEntryPorts,
+} from '../bridge/public';
 import {subscribeMangaTranslation, toggleMangaTranslation, retryFailedMangaTranslation, getMangaReadingCandidates, readMangaReadingCandidate, observeMangaReadingCandidate, registerMangaReadingOverlayHost, registerMangaReadingOpener} from './runtime';
 import type {MangaTranslationStatus} from './mangaSession';
 
-let loadedMangaEntryUi: {component: Component; css: string} | null = null;
+export {isImageTranslatorNeeded, isMangaReaderPage, subscribeMangaReading, type MangaEntryPorts};
 
-export interface MangaEntryPorts {
-    startAreaTranslation?: () => boolean | Promise<boolean>;
-    onPeekOriginal?: (peeking: boolean) => void;
-}
+let loadedMangaEntryUi: {component: Component; css: string} | null = null;
 
 let ui: ShadowRootContentScriptUi<VueShadowMount> | null = null;
 let pending: Promise<void> | null = null;
 let owner = 0;
 let cleanup: (() => void) | undefined;
 let readingOpen = false;
-const readingListeners = new Set<(open:boolean)=>void>();
 let canRead: (()=>boolean) | undefined;
 function publishReading(open:boolean):void {
     if (readingOpen === open) return;
     readingOpen = open;
-    for (const listener of Array.from(readingListeners)) if (readingListeners.has(listener)) {try {listener(open);} catch {/* 订阅者不影响阅读 */}}
+    publishMangaReadingState(open);
 }
-export function subscribeMangaReading(listener:(open:boolean)=>void):()=>void {
-    readingListeners.add(listener);try {listener(readingOpen);} catch {/* 不影响其他订阅者 */}
-    return () => {readingListeners.delete(listener);};
-}
-export function isMangaReaderPage(href = typeof location === 'undefined' ? '' : location.href): boolean {return !!resolveMangaSite(href, config.imageTranslationMangaSites);}
-export function isImageTranslatorNeeded(): boolean {return config.on && (!config.disableImageTranslator || (config.imageTranslationMangaEnabled && isMangaReaderPage()));}
 
 export function mountMangaEntry(ctx: ContentScriptContext, ports: MangaEntryPorts = {}): Promise<void> {
     if (ui || pending) return pending ?? Promise.resolve();
@@ -144,3 +142,4 @@ export function unmountMangaEntry(): void {
     if (cleanup === release) cleanup = undefined;
     mounted?.remove();
 }
+registerMangaEntryOpeners({openEntry: openMangaEntry, openReading: openMangaReading});

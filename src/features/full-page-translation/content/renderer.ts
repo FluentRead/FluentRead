@@ -5,12 +5,19 @@
  * 模块边界：本文件只负责安全渲染，不发起翻译或管理请求状态；服务调用归 runtime，节点所有权归 state，配置仅用于展示选项，任意脚本、事件属性和危险链接都不得穿过净化边界。
  */
 import type {TranslationCandidate} from "@/src/core/translation/types";
+import {
+    createSynchronousDomReadCache,
+    getActiveDomReadCache,
+    getCachedComputedStyle,
+    withSynchronousDomReadCache,
+} from "@/src/core/translation/dom";
 import {getElementDisplay} from "@/src/core/translation/layout";
 import { options } from "@/src/core/config/catalog";
 import { config } from "@/src/services/config/store";
 import {
     createTranslationTruncationLayoutBatch,
     ensureTranslationTruncationLayout,
+    refreshBilingualContainmentSnapshot,
 } from "@/src/features/full-page-translation/content/layout";
 import {applyLongParagraphLineBreaks} from "@/src/core/translation/lineBreak";
 import {resolveTranslationFontFamily} from "@/src/core/translation/font";
@@ -223,12 +230,7 @@ export interface BilingualTranslationRenderOptions {
  */
 function hostFontFamily(host: Element): string {
     // 分离文档、已卸载节点或受限视图都可能拿不到计算样式；拿不到就退回默认字体栈。
-    try {
-        const view = host.ownerDocument.defaultView;
-        return view ? view.getComputedStyle(host).fontFamily : "";
-    } catch {
-        return "";
-    }
+    return getCachedComputedStyle(host)?.fontFamily ?? "";
 }
 
 function applyTranslationFontFamily(
@@ -266,37 +268,44 @@ export function appendSingleTranslationSlots(
     renderOptions: BilingualTranslationRenderOptions = {},
 ): HTMLElement[] {
     if (slots.some(({node}) => !node.parentNode || !owner.contains(node))) return [];
+    const targetLang = (renderOptions.targetLanguage ?? config.to) || "";
+    const matchSourceFont = renderOptions.matchSourceFont ?? (config.matchSourceFont !== false);
+    // 阶段 1：纯只读提取各槽原父元素字体并构造离线闭合 Shadow 节点，避免插入与 getComputedStyle 交替重排。
+    const prepared = withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => slots.map((slot) => {
+            const parent = slot.node.parentNode!;
+            const host = owner.ownerDocument.createElement("span");
+            host.classList.add("fluent-read-single-slot");
+            host.setAttribute("data-fr-translation-owned", "true");
+            host.setAttribute("translate", "no");
+            host.setAttribute("aria-label", slot.text);
+            host.lang = targetLang;
+            host.dir = "auto";
+            const shadow = host.attachShadow({mode: "closed"});
+            if (import.meta.env.BROWSER !== 'userscript') registerVisibleTranslationRoot(host, shadow);
+            const translated = owner.ownerDocument.createElement("span");
+            if (import.meta.env.BROWSER !== 'userscript') translated.classList.add('fluent-read-single-content');
+            translated.setAttribute("data-fr-translation-owned", "true");
+            translated.setAttribute("translate", "no");
+            translated.lang = targetLang;
+            translated.dir = "auto";
+            translated.textContent = slot.text;
+            // 原文文本节点随后被移入 host 的 light DOM，字体判定优先取其原父元素，缺省退回宿主段落。
+            applyTranslationFontFamily(
+                translated,
+                parent.nodeType === 1 ? (parent as Element) : owner,
+                slot.node.nodeValue || undefined,
+                matchSourceFont,
+            );
+            shadow.appendChild(translated);
+            if (import.meta.env.BROWSER !== 'userscript') prepareTranslationFontStyleRoot(shadow);
+            return {slot, parent, host};
+        }),
+    );
+    // 阶段 2：集中执行 DOM 写入，消除同段内读写交错。
     const hosts: HTMLElement[] = [];
-    for (const slot of slots) {
-        const parent = slot.node.parentNode!;
-
-        const host = owner.ownerDocument.createElement("span");
-        host.classList.add("fluent-read-single-slot");
-        host.setAttribute("data-fr-translation-owned", "true");
-        host.setAttribute("translate", "no");
-        host.setAttribute("aria-label", slot.text);
-        host.lang = (renderOptions.targetLanguage ?? config.to) || "";
-        host.dir = "auto";
-
-        const shadow = host.attachShadow({mode: "closed"});
-        if (import.meta.env.BROWSER !== 'userscript') registerVisibleTranslationRoot(host, shadow);
-        const translated = owner.ownerDocument.createElement("span");
-        if (import.meta.env.BROWSER !== 'userscript') translated.classList.add('fluent-read-single-content');
-        translated.setAttribute("data-fr-translation-owned", "true");
-        translated.setAttribute("translate", "no");
-        translated.lang = host.lang;
-        translated.dir = "auto";
-        translated.textContent = slot.text;
-        // 原文文本节点随后被移入 host 的 light DOM，字体判定优先取其原父元素，缺省退回宿主段落。
-        applyTranslationFontFamily(
-            translated,
-            parent.nodeType === 1 ? (parent as Element) : owner,
-            slot.node.nodeValue || undefined,
-            renderOptions.matchSourceFont ?? (config.matchSourceFont !== false),
-        );
-        shadow.appendChild(translated);
-        if (import.meta.env.BROWSER !== 'userscript') prepareTranslationFontStyleRoot(shadow);
-
+    for (const {slot, parent, host} of prepared) {
         parent.insertBefore(host, slot.node);
         host.appendChild(slot.node);
         hosts.push(host);
@@ -361,12 +370,11 @@ function createBilingualTranslationContent(
     return content;
 }
 
-function insertBilingualTranslationContent(
+function insertPreparedBilingualTranslationContent(
     node: HTMLElement,
-    text: string,
+    content: HTMLElement,
     renderOptions: BilingualTranslationRenderOptions = {},
-): HTMLElement {
-    const content = createBilingualTranslationContent(node, text, renderOptions);
+): void {
     // clone/remount 可能复制轻 DOM wrapper 却丢失 WeakMap；只替换直属工件。
     let child = node.firstElementChild;
     while (child) {
@@ -383,6 +391,15 @@ function insertBilingualTranslationContent(
     } else {
         node.appendChild(content);
     }
+}
+
+function insertBilingualTranslationContent(
+    node: HTMLElement,
+    text: string,
+    renderOptions: BilingualTranslationRenderOptions = {},
+): HTMLElement {
+    const content = createBilingualTranslationContent(node, text, renderOptions);
+    insertPreparedBilingualTranslationContent(node, content, renderOptions);
     alignManpageTranslation(node, content);
     return content;
 }
@@ -393,16 +410,55 @@ export interface BilingualTranslationBatchEntry {
     renderOptions?: BilingualTranslationRenderOptions;
 }
 
-/** 批量提交双语译文：先集中插入 DOM，再统一执行截断布局复核与屏外渲染隔离，避免逐段交替读写重排。 */
+interface DeferredBilingualPostCommit {
+    readonly node: HTMLElement;
+    readonly content: HTMLElement;
+}
+
+let activeBilingualRenderBatch: DeferredBilingualPostCommit[] | null = null;
+
+/** 合并同帧或整页切换中多段双语译文的截断布局复核与屏外渲染隔离，避免逐段同步重排。 */
+export function withBilingualRenderCommitBatch<T>(callback: () => T): T {
+    if (activeBilingualRenderBatch) return callback();
+    const pending: DeferredBilingualPostCommit[] = [];
+    activeBilingualRenderBatch = pending;
+    try {
+        return callback();
+    } finally {
+        activeBilingualRenderBatch = null;
+        if (pending.length > 0) {
+            const connected = pending.filter((entry) => entry.node.isConnected && entry.content.isConnected);
+            if (connected.length > 0) {
+                const ensureTruncation = createTranslationTruncationLayoutBatch();
+                for (const entry of connected) ensureTruncation(entry.node);
+                const contained = enableBilingualRenderingContainmentBatch(connected.map((entry) => entry.content));
+                for (let index = 0; index < connected.length; index += 1) {
+                    if (contained[index]) refreshBilingualContainmentSnapshot(connected[index]!.node, connected[index]!.content);
+                }
+            }
+        }
+    }
+}
+
+/** 批量提交双语译文：先集中只读构建，再集中插入 DOM，最后统一执行截断布局复核与屏外渲染隔离。 */
 export function appendBilingualTranslationsBatch(
     entries: readonly BilingualTranslationBatchEntry[],
 ): HTMLElement[] {
-    const contents = entries.map((entry) =>
-        insertBilingualTranslationContent(entry.node, entry.text, entry.renderOptions));
+    const prepared = withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => entries.map((entry) => createBilingualTranslationContent(entry.node, entry.text, entry.renderOptions)),
+    );
+    for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index]!;
+        insertPreparedBilingualTranslationContent(entry.node, prepared[index]!, entry.renderOptions);
+    }
+    for (let index = 0; index < entries.length; index += 1) {
+        alignManpageTranslation(entries[index]!.node, prepared[index]!);
+    }
     const ensureTruncation = createTranslationTruncationLayoutBatch();
     for (const entry of entries) ensureTruncation(entry.node);
-    enableBilingualRenderingContainmentBatch(contents);
-    return contents;
+    enableBilingualRenderingContainmentBatch(prepared);
+    return prepared;
 }
 
 export function appendBilingualTranslation(
@@ -411,6 +467,10 @@ export function appendBilingualTranslation(
     renderOptions: BilingualTranslationRenderOptions = {},
 ): HTMLElement {
     const content = insertBilingualTranslationContent(node, text, renderOptions);
+    if (activeBilingualRenderBatch) {
+        activeBilingualRenderBatch.push({node, content});
+        return content;
+    }
     // 先插入再测量：译文与解除 line-clamp 都可能使固定高度祖先发生新的纵向溢出。
     ensureTranslationTruncationLayout(node);
     // 首次普通布局得到准确占位高度后才隔离自有译文；原文、公式和控件不参与。

@@ -5,7 +5,7 @@
  * 模块边界：只写入可随译文移除的自有样式，不改动宿主或原文，不保存像素宽度，不创建监听器；append 与 refresh 的渲染工厂共用本入口。
  */
 
-import {getComposedParent} from '@/src/core/translation/dom';
+import {getCachedComputedStyle, getComposedParent} from '@/src/core/translation/dom';
 
 const intrinsicDisplays = new Set(['inline-block', 'inline-flex', 'inline-grid', 'inline-table']);
 const floats = new Set(['left', 'right', 'inline-start', 'inline-end']);
@@ -14,17 +14,18 @@ const ownedSelector = '.fluent-read-bilingual-content[data-fr-translation-owned=
 /** 只隔离行内固有尺寸，块方向仍按真实译文自然增高；窗口变窄时由浏览器重新排版。 */
 export function prepareBilingualFlowLayout(node: HTMLElement, content: HTMLElement): void {
     if (!content.matches(ownedSelector)) return;
-    const view = node.ownerDocument.defaultView;
-    if (!view) return;
+    if (!node.ownerDocument.defaultView) return;
     try {
         let intrinsic = false;
         const visited = new Set<Element>();
         for (let current: Element | null = node, depth = 0; current && depth < 32 && !visited.has(current); current = getComposedParent(current), depth++) {
             visited.add(current);
-            const style = view.getComputedStyle(current);
+            const style = getCachedComputedStyle(current);
+            if (!style) continue;
             const table = style.display === 'table-cell' ? current.closest('table') : null;
+            const tableStyle = table ? getCachedComputedStyle(table) : null;
             if (intrinsicDisplays.has(style.display) || floats.has(style.cssFloat) ||
-                (style.display === 'table-cell' && (!table || view.getComputedStyle(table).tableLayout !== 'fixed'))) {
+                (style.display === 'table-cell' && (!table || tableStyle?.tableLayout !== 'fixed'))) {
                 intrinsic = true;
                 break;
             }

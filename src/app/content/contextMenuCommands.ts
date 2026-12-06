@@ -45,9 +45,19 @@ export function handleContextMenuTranslation(payload: Record<string, unknown>, s
             sendResponse(response);
         };
     if (payload.type === 'contextMenuTranslateImage') {
-        const status = !capabilities.imageTranslation ? 'disabled'
-            : toggleContextMenuImage(payload.srcUrl) ? 'success' : 'failed';
-        respond({status});
+        if (!capabilities.imageTranslation) {
+            respond({status: 'disabled'});
+            return true;
+        }
+        const toggled = toggleContextMenuImage(payload.srcUrl);
+        if (toggled && typeof (toggled as PromiseLike<boolean>).then === 'function') {
+            void Promise.resolve(toggled).then(
+                (ok) => respond({status: ok ? 'success' : 'failed'}),
+                () => respond({status: 'failed'}),
+            );
+            return true;
+        }
+        respond({status: toggled ? 'success' : 'failed'});
         return true;
     }
     if (payload.type === 'contextMenuTranslate') {

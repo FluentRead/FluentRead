@@ -9,7 +9,7 @@ import {applyTranslationsToSnapshot, buildSingleTranslationSlots, collectLiveTra
 import {config} from '@/src/services/config/store';
 import {resolveSiteTranslationDisplay, type SiteTranslationDisplayConfig} from '@/src/core/site-rules/domain';
 import {refreshBilingualTranslationSkeleton} from './bilingualReplay';
-import {appendBilingualTranslation, appendSingleTranslationSlots} from './renderer';
+import {appendBilingualTranslation, appendSingleTranslationSlots, withBilingualRenderCommitBatch} from './renderer';
 import {getTranslationOwnersWithin, getTranslationState, releaseDocumentBilingualRenderingContainment, resetTranslationPresentation,
     setBilingualContent, setLiveTranslationSourceSnapshot, setRenderedStyleAttribute, setSingleTextSlotHosts,
     type TranslationState} from './state';
@@ -113,10 +113,15 @@ export function refreshTranslationDisplayMode(node: HTMLElement, state: Translat
 
 /** 只遍历现有活动所有者，包含开放 ShadowRoot；失败态与未完成请求交给各自原生命周期。 */
 export function syncPageTranslationDisplayMode(display: number, translationBeforeOriginal?: boolean, refresh = false): void {
-    for (const owner of getTranslationOwnersWithin(document)) {
-        // 活动索引在同步枚举时只返回仍有状态的 owner，中间不跨越异步或宿主回调。
-        syncTranslationDisplayMode(owner, getTranslationState(owner)!, display, refresh, translationBeforeOriginal);
-    }
+    const owners = getTranslationOwnersWithin(document);
+    if (owners.length === 0) return;
+    // 整页切换共用单次视口锚点与单批截断/隔离复核，避免每段交替重排。
+    withFullPageViewportAnchor(() => withBilingualRenderCommitBatch(() => {
+        for (const owner of owners) {
+            // 活动索引在同步枚举时只返回仍有状态的 owner，中间不跨越异步或宿主回调。
+            syncTranslationDisplayMode(owner, getTranslationState(owner)!, display, refresh, translationBeforeOriginal);
+        }
+    }), owners);
 }
 
 /** 配置订阅只在显示、顺序或原文字体对齐变化时遍历工件，三个 content 装配入口共用同一去重规则。 */

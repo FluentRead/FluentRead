@@ -69,7 +69,7 @@ vi.mock('@/src/features/full-page-translation/public', () => ({
   restoreOriginalContent: mocks.restoreOriginalContent,
   subscribeFullPageTranslationProgress: mocks.subscribeFullPageTranslationProgress,
 }));
-vi.mock('@/src/features/image-translation/public', () => ({subscribeMangaTranslation: mocks.subscribeMangaTranslation, openMangaEntry: mocks.openMangaEntry,subscribeMangaReading:mocks.subscribeMangaReading,openMangaReading:mocks.openMangaReading}));
+vi.mock('@/src/features/image-translation/bridge/public', () => ({subscribeMangaTranslation: mocks.subscribeMangaTranslation, openMangaEntry: mocks.openMangaEntry,subscribeMangaReading:mocks.subscribeMangaReading,openMangaReading:mocks.openMangaReading}));
 vi.mock('@/src/features/page-notice/public', () => ({showPageNotice:mocks.showPageNotice,dismissPageNotice:mocks.dismissPageNotice}));
 vi.mock('@/src/features/floating-ball/ui/FloatingBall.vue', () => ({default: {name: 'FloatingBall'}}));
 vi.mock('@/src/features/full-page-translation/ui/TranslationProgressPanel.vue', () => ({

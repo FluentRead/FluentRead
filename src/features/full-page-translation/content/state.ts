@@ -814,6 +814,14 @@ export function setBilingualContent(
     }
 }
 
+/** 批量渲染隔离完成后同步更新可信工件快照，保持外层属性与恢复边界一致。 */
+export function refreshBilingualContainmentSnapshot(node: HTMLElement, content: HTMLElement): void {
+    const state = states.get(node);
+    if (!state || state.bilingualContent !== content) return;
+    state.bilingualOuterHTML = content.outerHTML;
+    state.bilingualContentTemplate = content.cloneNode(true) as HTMLElement;
+}
+
 export function setRetryWrapper(node: HTMLElement, wrapper: HTMLElement): void {
     setArtifact(node, "retryWrapper", wrapper);
 }

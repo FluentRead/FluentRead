@@ -693,7 +693,8 @@
       "tests/epubCfi.test.ts",
       "tests/readAlongStreaming.test.ts",
       "tests/readAlongUi.test.ts",
-      "tests/sharedCanonicalHelpers.test.ts"
+      "tests/sharedCanonicalHelpers.test.ts",
+      "tests/perfAuditRegression.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -1422,6 +1422,8 @@ export default defineConfig({
                 'src/core/harness/learningMemory.ts',
                 'src/core/harness/sessions.ts',
                 'src/core/personal-corrections/store.ts',
+                'src/app/content/lazyImageTranslation.ts',
+                'src/features/image-translation/bridge/public.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

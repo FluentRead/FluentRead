@@ -281,27 +281,33 @@ describe('P0-2 & P1-1: Reentrant ESM boot & hardened classic loader', () => {
             importImpl: async () => ({__fluentReadBoot: vi.fn()}),
         });
         const cssHelper = (uiRun.globalObj.__FLUENTREAD_CONTENT_UI_CSS__ as Record<string, {loadCss: () => Promise<string>}>).content!;
-        fetchMock.mockResolvedValueOnce({ok: true, status: 200, text: async () => '.ok{color:green}'});
-        expect(await cssHelper.loadCss()).toBe('.ok{color:green}');
-
+        // 非 2xx 响应不写入缓存，后续仍可恢复；成功响应在扩展存活期间复用缓存
         fetchMock.mockResolvedValueOnce({ok: false, status: 404, text: async () => '<html>404</html>'});
         expect(await cssHelper.loadCss()).toBe('');
         expect(uiRun.warnings.length).toBe(1);
 
+        fetchMock.mockResolvedValueOnce({ok: true, status: 200, text: async () => '.ok{color:green}'});
+        expect(await cssHelper.loadCss()).toBe('.ok{color:green}');
+        expect(await cssHelper.loadCss()).toBe('.ok{color:green}');
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
         // Safari CSP 拦截内容脚本直接 fetch(content.css) 时，通过后台 loadContentUiCss 安全回退恢复样式
-        const sendMessageMock = vi.fn().mockResolvedValueOnce({success: true, css: '.fr-recovered{position:fixed}'});
+        const sendMessageMock = vi.fn()
+            .mockRejectedValueOnce(new Error('background unavailable'))
+            .mockResolvedValueOnce({success: true, css: '.fr-recovered{position:fixed}'});
         const cspRun = runLoader(contentLoader, {
             browser: {runtime: {...cssRuntime, sendMessage: sendMessageMock}},
             fetch: vi.fn().mockRejectedValue(new TypeError('Load failed')),
             importImpl: async () => ({__fluentReadBoot: vi.fn()}),
         });
         const cspCssHelper = (cspRun.globalObj.__FLUENTREAD_CONTENT_UI_CSS__ as Record<string, {loadCss: () => Promise<string>}>).content!;
-        expect(await cspCssHelper.loadCss()).toBe('.fr-recovered{position:fixed}');
-        expect(sendMessageMock).toHaveBeenCalledWith({type: 'loadContentUiCss', path: '/content-scripts/content.css'});
-        expect(cspRun.warnings.length).toBe(0);
-
-        sendMessageMock.mockRejectedValueOnce(new Error('background unavailable'));
         expect(await cspCssHelper.loadCss()).toBe('');
+        expect(cspRun.warnings.length).toBe(1);
+
+        expect(await cspCssHelper.loadCss()).toBe('.fr-recovered{position:fixed}');
+        expect(await cspCssHelper.loadCss()).toBe('.fr-recovered{position:fixed}');
+        expect(sendMessageMock).toHaveBeenCalledTimes(2);
+        expect(sendMessageMock).toHaveBeenCalledWith({type: 'loadContentUiCss', path: '/content-scripts/content.css'});
         expect(cspRun.warnings.length).toBe(1);
 
         cssRuntimeAlive = false;

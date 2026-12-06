@@ -6,7 +6,12 @@
  */
 
 import {builtinSiteRulePack} from './catalog';
-import {HostnameSuffixIndex, type IndexedSiteRuleEntry} from './hostIndex';
+import {
+    buildHostnameSuffixTrie,
+    HostnameSuffixIndex,
+    type IndexedSiteRuleEntry,
+    type PrebuiltHostnameSuffixTrie,
+} from './hostIndex';
 import {isLiteralLabel, isLiteralToken} from './literalLabel';
 import {withBbcCreditCaptionProtection} from './bbcCreditCaption';
 import {withXGifLabelProtection} from './xGifLabel';
@@ -367,6 +372,22 @@ function* discoverMastodonApplicationShellTargets(root: Node, {url}: AdapterCont
 }
 
 const frozenBuiltinRuleCache = new WeakMap<SiteRulePack, Map<string, TranslationSiteAdapter>>();
+const frozenBuiltinTrieCache = new WeakMap<SiteRulePack, PrebuiltHostnameSuffixTrie>();
+
+function getBuiltinSiteRuleTrie(builtinPack: SiteRulePack): PrebuiltHostnameSuffixTrie {
+    let cached = frozenBuiltinTrieCache.get(builtinPack);
+    if (!cached) {
+        const entries: IndexedSiteRuleEntry[] = builtinPack.rules.map((rule, order) => ({
+            order,
+            rule,
+            pack: builtinPack,
+            isBuiltin: true,
+        }));
+        cached = buildHostnameSuffixTrie(entries);
+        frozenBuiltinTrieCache.set(builtinPack, cached);
+    }
+    return cached;
+}
 
 function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSiteAdapter {
     if (adapter.id === 'mastodon') {
@@ -414,6 +435,9 @@ export function createComposedSiteRuleIndex(
 ): HostnameSuffixIndex {
     if (!settings.enabled) {
         return new HostnameSuffixIndex([], compileIndexedEntry);
+    }
+    if (settings.custom.rules.length === 0 && settings.disabledRuleIds.length === 0 && isCacheableRulePack(builtinPack)) {
+        return new HostnameSuffixIndex(getBuiltinSiteRuleTrie(builtinPack), compileIndexedEntry);
     }
     const disabled = new Set(settings.disabledRuleIds);
     const merged = new Map<string, {rule: SiteRule; pack: SiteRulePack; isBuiltin: boolean}>();

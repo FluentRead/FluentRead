@@ -7,4 +7,5 @@
 export {
     ensureTranslationTruncationLayout,
     createTranslationTruncationLayoutBatch,
+    refreshBilingualContainmentSnapshot,
 } from "@/src/features/full-page-translation/content/state";

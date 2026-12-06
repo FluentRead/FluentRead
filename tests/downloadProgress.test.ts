@@ -242,17 +242,27 @@ describe('download progress publisher', () => {
             const publisher = createDownloadProgressPublisher(send, {now: () => now, intervalMs: 300, heartbeatIntervalMs: 15_000});
             let finishFirst!: () => void;
             let finishSecond!: () => void;
+            let emitProgress!: (progress: DownloadProgress, opts?: {force?: boolean}) => void;
             const first = publisher.track('video-model:small', async (report) => {
-                report({loaded: 10, total: 100});
-                // 300ms 窗口内强制回放不会被限频吞掉。
-                report({loaded: 10, total: 100}, {force: true});
+                emitProgress = report;
                 await new Promise<void>(resolve => { finishFirst = resolve; });
             });
             const second = publisher.track('video-model:small', async () => {
                 await new Promise<void>(resolve => { finishSecond = resolve; });
             });
+            // 尚未收到任何进度前，心跳不会发出空快照。
+            now += 15_000;
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(send).toHaveBeenCalledTimes(0);
+            emitProgress({loaded: 10, total: 100});
+            // 300ms 窗口内强制回放不会被限频吞掉。
+            emitProgress({loaded: 10, total: 100}, {force: true});
             expect(send).toHaveBeenCalledTimes(2);
-            // 停顿超过 15 秒时自动重发最新快照，维持 MV3 后台活跃。
+            // 距上次发布未满 15 秒时（时间推进不足），心跳跳过冗余重发。
+            now += 5_000;
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(send).toHaveBeenCalledTimes(2);
+            // 停顿达到 15 秒时自动重发最新快照，维持 MV3 后台活跃。
             now += 15_000;
             await vi.advanceTimersByTimeAsync(15_000);
             expect(send).toHaveBeenCalledTimes(3);

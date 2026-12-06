@@ -128,14 +128,10 @@ function orderSourcesWithSessionMemory(sources: readonly string[], memory?: Mode
         return [...sources];
     }
     const rank = (source: string): number => {
-        try {
-            const origin = new URL(source).origin;
-            if (memory.preferredOrigin === origin) return 0;
-            if (memory.demotedOrigins.has(origin)) return 2;
-            return 1;
-        } catch {
-            return 1;
-        }
+        const origin = new URL(source).origin;
+        if (memory.preferredOrigin === origin) return 0;
+        if (memory.demotedOrigins.has(origin)) return 2;
+        return 1;
     };
     return sources
         .map((source, index) => ({source, index, priority: rank(source)}))

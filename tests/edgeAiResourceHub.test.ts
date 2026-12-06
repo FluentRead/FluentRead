@@ -537,6 +537,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             estimateStorage: vi.fn(async () => ({quota: 500, usage: 100})),
             cancelLocalTtsPrepare: vi.fn(() => true),
             cancelVideoAiPrepare: vi.fn(() => true),
+            getActiveVideoAiDownloads: undefined as (() => Array<{model: string; progress?: {loaded: number; total: number}}>) | undefined,
             removeMangaModelAsset: vi.fn(async () => undefined),
             syncMirrorState: vi.fn(),
         };
@@ -563,6 +564,13 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(await callRoute('LOCAL_TTS_CANCEL_PREPARE', {})).toMatchObject({success: true, cancelled: true});
         expect(await callRoute('VIDEO_AI_CANCEL_PREPARE', {model: 'small'})).toMatchObject({success: true, cancelled: true});
         expect(await callRoute('VIDEO_AI_CANCEL_PREPARE', {})).toMatchObject({success: true, cancelled: true});
+        // 未注入 getActiveVideoAiDownloads 时返回空列表；注入后透传离屏活动下载快照。
+        expect(await callRoute('VIDEO_AI_ACTIVE_DOWNLOADS', {})).toEqual({success: true, downloads: []});
+        edgeAi.getActiveVideoAiDownloads = vi.fn(() => [{model: 'small', progress: {loaded: 50, total: 100}}]);
+        expect(await callRoute('VIDEO_AI_ACTIVE_DOWNLOADS', {})).toEqual({
+            success: true,
+            downloads: [{model: 'small', progress: {loaded: 50, total: 100}}],
+        });
         expect(await callRoute('MANGA_REMOVE_MODEL_ASSET', {kind: 'inpainting'})).toMatchObject({success: true});
         expect(await callRoute('MANGA_REMOVE_MODEL_ASSET', {kind: 'invalid'})).toMatchObject({success: false});
         expect(await callRoute('MANGA_REMOVE_MODEL_ASSET', {kind: 123})).toMatchObject({success: false});

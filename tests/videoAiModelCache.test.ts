@@ -269,12 +269,20 @@ describe('video AI model cache', () => {
         });
     });
     it('keeps q4 and q8 wrapper calls on the same cache implementation', async () => {
-        const cache = {match: vi.fn(async () => new Response('cached')), put: vi.fn()};
+        const rejectingBodyCancel = vi.fn(async () => { throw new Error('already locked'); });
+        const cache = {
+            match: vi.fn(async () => ({
+                headers: new Headers({'Content-Length': '6'}),
+                body: {cancel: rejectingBodyCancel},
+            }) as unknown as Response),
+            put: vi.fn(),
+        };
         vi.stubGlobal('caches', {open: vi.fn(async () => cache)});
         vi.stubGlobal('window', {setTimeout, clearTimeout});
         await cacheVideoAiQ4ModelFiles('tiny');
         await cacheVideoAiQ8ModelFiles('tiny');
         expect(cache.match).toHaveBeenCalledTimes(VIDEO_AI_Q4_MODEL_FILES.length + VIDEO_AI_Q8_MODEL_FILES.length);
+        expect(rejectingBodyCancel).toHaveBeenCalledTimes(VIDEO_AI_Q4_MODEL_FILES.length + VIDEO_AI_Q8_MODEL_FILES.length);
     });
     it('keeps per-source timeout diagnostics as the cause of an actionable download error', async () => {
         vi.useFakeTimers();

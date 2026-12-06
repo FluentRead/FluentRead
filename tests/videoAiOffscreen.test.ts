@@ -787,9 +787,11 @@ describe('模型预热的有界首音频租期', () => {
         installWorker();
         const gate = deferred();
         let emitProgress: ((progress: import('@/src/core/download/progress').DownloadProgress) => void) | undefined;
-        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockImplementationOnce(async (_model, onProgress) => {
-            emitProgress = onProgress;
-            await gate.promise;
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockImplementation(async (model, onProgress) => {
+            if (model === 'small') {
+                emitProgress = onProgress;
+                await gate.promise;
+            }
         });
         try {
             const firstReports: import('@/src/core/download/progress').DownloadProgress[] = [];
@@ -797,6 +799,12 @@ describe('模型预热的有界首音频租期', () => {
             const secondReports: import('@/src/core/download/progress').DownloadProgress[] = [];
             const forcedFlags: Array<boolean | undefined> = [];
             const first = prepareLocalVideoTranscriptionModel('small', {onProgress: p => firstReports.push(p)});
+            // 首次进度尚未上报前，活动列表仅含模型名不含 progress，同时队列中等待的模型也被一并报告。
+            const queued = prepareLocalVideoTranscriptionModel('base', {keepWarm: false});
+            expect(getActiveVideoAiModelDownloads()).toEqual([
+                {model: 'small'},
+                {model: 'base'},
+            ]);
             // 首次进度尚未上报前合并的调用方不会收到空回放，但仍接收后续全部进度。
             const early = prepareLocalVideoTranscriptionModel('small', {onProgress: p => earlyReports.push(p)});
             expect(early).toBe(first);
@@ -805,6 +813,7 @@ describe('模型预热的有界首音频租期', () => {
             emitProgress!({loaded: 0, total: 590_000_000, transfer: {source: 'modelscope', state: 'connecting', attempt: 1, attempts: 3}});
             expect(getActiveVideoAiModelDownloads()).toEqual([
                 {model: 'small', progress: {loaded: 0, total: 590_000_000, transfer: {source: 'modelscope', state: 'connecting', attempt: 1, attempts: 3}}},
+                {model: 'base'},
             ]);
             const second = prepareLocalVideoTranscriptionModel('small', {onProgress: (p, opts) => { secondReports.push(p); forcedFlags.push(opts?.force); }});
             expect(second).toBe(first);
@@ -813,10 +822,11 @@ describe('模型预热的有界首音频租期', () => {
             expect(secondReports[0]).toMatchObject({loaded: 0, total: 590_000_000, transfer: {state: 'connecting'}});
             emitProgress!({loaded: 590_000_000, total: 590_000_000, transfer: {source: 'modelscope', state: 'receiving', attempt: 1, attempts: 3}});
             gate.resolve();
-            await expect(Promise.all([first, early, second])).resolves.toEqual([
+            await expect(Promise.all([first, early, second, queued])).resolves.toEqual([
                 {model: 'small', dtype: 'q4'},
                 {model: 'small', dtype: 'q4'},
                 {model: 'small', dtype: 'q4'},
+                {model: 'base', dtype: 'q4'},
             ]);
             expect(getActiveVideoAiModelDownloads()).toEqual([]);
             expect(firstReports).toHaveLength(2);

@@ -264,6 +264,12 @@ describe('video subtitle background ownership', () => {
         });
         await expect(find(handlers, 'fluentReadGetActiveLocalVideoModelDownloads').handle({}, context(1)))
             .resolves.toEqual({success: true, downloads: [{model: 'small', progress: {loaded: 120_000_000, total: 590_000_000}}]});
+        offscreen.sendIfPresent.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'));
+        await expect(find(handlers, 'fluentReadGetActiveLocalVideoModelDownloads').handle({}, context(1)))
+            .resolves.toEqual({success: true, downloads: []});
+        offscreen.sendIfPresent.mockRejectedValueOnce(new Error('unexpected IPC failure'));
+        await expect(find(handlers, 'fluentReadGetActiveLocalVideoModelDownloads').handle({}, context(1)))
+            .rejects.toThrow('unexpected IPC failure');
     });
     it('filters a missing model file from availability while keeping its receipt and avoiding Offscreen or network', async () => {
         const {urls} = installModelKeys(['tiny', 'base', 'small']);

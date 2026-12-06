@@ -242,7 +242,7 @@ export function createDownloadProgressPublisher(
             try {
                 return await run((progress, reportOptions) => publisher.report(id, progress, reportOptions));
             } finally {
-                const remaining = (activeTrackCounts.get(id) ?? 1) - 1;
+                const remaining = activeTrackCounts.get(id)! - 1;
                 if (remaining <= 0) {
                     activeTrackCounts.delete(id);
                     publisher.finish(id);

@@ -203,6 +203,19 @@ function residueDetectionCopy(value: string): string {
 }
 
 const KANA_CHARACTERS = /[\p{Script=Hiragana}\p{Script=Katakana}ーｰ]/gu;
+// UTF-8 Latin-1/多字节序列（0xC2 A1..BF、0xC3 80..BF）被误按 GBK 解码时固定落入这 95 个罕见汉字集合。
+const GBK_UTF8_MOJIBAKE_RUN = /[隆垄拢陇楼娄搂篓漏陋芦卢颅庐炉掳卤虏鲁麓碌露路赂鹿潞禄录陆戮驴脌脕脗脙脛脜脝脟脠脡脢脣脤脥脦脧脨脩脪脫脭脮脰脳脴脵脷脹脺脻脼脽脿谩芒茫盲氓忙莽猫茅锚毛矛铆卯茂冒帽貌贸么玫枚梅酶霉煤没眉媒镁每]{6,}/u;
+const LATIN1_UTF8_MOJIBAKE_MATCH = /(?:[\u00c2-\u00df][\u0080-\u00bf]|[\u00e0-\u00ef][\u0080-\u00bf]{2})/gu;
+const LATIN1_UTF8_MOJIBAKE_TEST = /(?:[\u00c2-\u00df][\u0080-\u00bf]|[\u00e0-\u00ef][\u0080-\u00bf]{2})/u;
+
+/** 识别翻译上游或污染记忆库返回的编码乱码（U+FFFD、UTF-8 误按 GBK/Latin-1 解码），源文自带同类串时不误拒。 */
+export function isLikelyCorruptedMojibakeResponse(origin: string, result: string): boolean {
+    if (!result) return false;
+    if ((result.match(/\uFFFD/gu)?.length ?? 0) >= 2 && !origin.includes('\uFFFD')) return true;
+    if (GBK_UTF8_MOJIBAKE_RUN.test(result) && !GBK_UTF8_MOJIBAKE_RUN.test(origin)) return true;
+    if ((result.match(LATIN1_UTF8_MOJIBAKE_MATCH)?.length ?? 0) >= 3 && !LATIN1_UTF8_MOJIBAKE_TEST.test(origin)) return true;
+    return false;
+}
 
 /** 原文归属必须可信，且引文之外仍有大量外语正文；比例不能独立作为错语种依据。 */
 function hasDominantForeignResidue(origin: string, result: string, targetLanguage: string): boolean {
@@ -227,9 +240,11 @@ function hasDominantForeignResidue(origin: string, result: string, targetLanguag
         && retained.join('').length >= Math.max(40, latin / 2);
 }
 
-/** 拒绝明确的整段日文、Latin 外语及大量残留的阿拉伯/Latin 正文；名称和有界引文保持保守。 */
+/** 拒绝编码乱码、明确的整段日文、Latin 外语及大量残留的阿拉伯/Latin 正文；名称和有界引文保持保守。 */
 export function isClearlyWrongLanguageResponse(origin: string, result: string, targetLanguage: string): boolean {
-    if (!origin.trim() || !result.trim() || !getChineseScript(targetLanguage)) return false;
+    if (!origin.trim() || !result.trim()) return false;
+    if (isLikelyCorruptedMojibakeResponse(origin, result)) return true;
+    if (!getChineseScript(targetLanguage)) return false;
     if (isClearlyForeignLatinProse(origin, result, targetLanguage)) return true;
     if (hasDominantForeignResidue(origin, result, targetLanguage)) return true;
     if ((result.match(KANA_CHARACTERS)?.length ?? 0) < 16) return false;

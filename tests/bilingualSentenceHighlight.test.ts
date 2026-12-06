@@ -383,6 +383,67 @@ describe('paint-only bilingual hover lifecycle', () => {
         expect(f.registry.has(BILINGUAL_HIGHLIGHT_NAME)).toBe(false);
         f.move(); expect(f.highlighted()).toEqual([]);
     });
+    it('bridges vertical inter-line leading gaps inside wrapped sentences without highlighting margins or outside bounds', () => {
+        const f = fixture();
+        const owner = f.document.querySelector('#owner')!;
+        const wrapper = owner.querySelector('.fluent-read-bilingual-content')!;
+        // 为原文和译文的两句各自提供多行换行矩形（行高 18px，行间距 8px，外加一个 0x0 退化矩形）。
+        f.document.createRange = () => {
+            let node: Text; let start: number; let end: number;
+            return {
+                setStart(n: Text, s: number) {node = n; start = s;},
+                setEnd(_n: Text, e: number) {end = e;},
+                get startContainer() {return node;},
+                get startOffset() {return start;},
+                get endOffset() {return end;},
+                toString: () => node.data.slice(start, end),
+                getClientRects: () => {
+                    const inTranslation = wrapper.contains(node);
+                    const isFirst = start === 0;
+                    if (!inTranslation) {
+                        return isFirst
+                            ? [
+                                {left: 0, right: 0, top: 10, bottom: 10, width: 0, height: 0},
+                                {left: 10, right: 120, top: 10, bottom: 28, width: 110, height: 18},
+                                {left: 10, right: 120, top: 36, bottom: 54, width: 110, height: 18},
+                            ]
+                            : [{left: 10, right: 120, top: 62, bottom: 80, width: 110, height: 18}];
+                    }
+                    return isFirst
+                        ? [
+                            {left: 10, right: 120, top: 120, bottom: 138, width: 110, height: 18},
+                            {left: 10, right: 120, top: 146, bottom: 164, width: 110, height: 18},
+                        ]
+                        : [
+                            {left: 10, right: 120, top: 172, bottom: 190, width: 110, height: 18},
+                            {left: 10, right: 120, top: 240, bottom: 258, width: 110, height: 18},
+                        ];
+                },
+            } as unknown as Range;
+        };
+        const dispose = installBilingualSentenceHighlight(f.document);
+        // 译文第 1-2 行间留白（y=142 在 138..146 之间）命中第一句
+        f.move('.fluent-read-bilingual-content', 40, 142);
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+        // 译文第 2-3 行间留白靠近第 3 行（y=170 在 164..172 之间，距第 3 行仅 2px）命中第二句
+        f.move('.fluent-read-bilingual-content', 40, 170);
+        expect(f.highlighted()).toEqual(['Second.', '二句。']);
+        // 原文第 1-2 行间留白（y=32 在 28..36 之间）命中第一句
+        f.move('#owner', 40, 32);
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+        // 行外右侧留白、首行上方、末行下方、过宽块间距（y=215 距上下行均 > 18px）及原译文之间的间距均不高亮
+        f.move('.fluent-read-bilingual-content', 200, 142);
+        expect(f.highlighted()).toEqual([]);
+        f.move('.fluent-read-bilingual-content', 40, 115);
+        expect(f.highlighted()).toEqual([]);
+        f.move('.fluent-read-bilingual-content', 40, 265);
+        expect(f.highlighted()).toEqual([]);
+        f.move('.fluent-read-bilingual-content', 40, 215);
+        expect(f.highlighted()).toEqual([]);
+        f.move('#owner', 40, 95);
+        expect(f.highlighted()).toEqual([]);
+        dispose();
+    });
     it('highlights paired inline formulas from prose or formula hits without borrowing a neighboring sentence', () => {
         const marker = 'data-fr-bilingual-sentence-formula';
         const f = fixture('<p id="owner" data-row="10"><span id="first">We use </span>' +

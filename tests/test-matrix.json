@@ -54,6 +54,10 @@
       "tests/architecture/siteAdaptationQuickjsBoundary.test.ts"
     ],
     "unit": [
+      "tests/markupAlignment.test.ts",
+      "tests/writingPrecheck.test.ts",
+      "tests/writingPrecheckUi.test.ts",
+      "tests/localCompanion.test.ts",
       "tests/fullPageRuntimeHelpers.test.ts",
       "tests/useServiceCatalogActions.test.ts",
       "tests/videoRuntimeMenuControls.test.ts",

@@ -37,6 +37,8 @@ async function localTranslation(message: TranslationProviderRequest<string>): Pr
             && message.sourceLanguageDetectionText.trim()
             ? {sourceLanguageDetectionText: message.sourceLanguageDetectionText}
             : {}),
+        ...(message.markupMode !== undefined ? {format: message.markupMode} : {}),
+        ...(message.priority !== undefined ? {priority: message.priority} : {}),
     }, {
         signal: message.abortSignal,
         timeoutMs,

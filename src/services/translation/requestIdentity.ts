@@ -18,7 +18,7 @@ import {getDeepLEndpoint} from '@/src/core/config/deepl';
 import {hasEmojiLiterals} from '@/src/core/translation/emojiLiterals';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 
-export type CacheRequestMode = 'single' | 'slot-protocol' | 'inline-code-v1' | 'batch' | 'ai-multi-segment' | 'image-context-v1';
+export type CacheRequestMode = 'single' | 'slot-protocol' | 'inline-code-v1' | 'inline-markup-v1' | 'batch' | 'ai-multi-segment' | 'image-context-v1';
 
 export interface TranslationRequestIdentityContext {
     readonly config: TranslationProviderConfigSnapshot;

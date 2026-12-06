@@ -33,6 +33,8 @@ export interface LocalTranslationRequest {
     readonly sourceLanguage?: unknown;
     readonly targetLanguage?: unknown;
     readonly sourceLanguageDetectionText?: unknown;
+    readonly format?: 'plain' | 'inline-markup';
+    readonly priority?: 'interactive' | 'batch';
 }
 
 const TRANSLATION_TIMEOUT_MS = 120_000;
@@ -245,6 +247,8 @@ export async function translateLocalText(
         try {
             const response = await requestWorker({
                 type: 'translate', model, text: request.text, sourceLanguage, targetLanguage,
+                ...(request.format ? {format: request.format} : {}),
+                ...(request.priority ? {priority: request.priority} : {}),
             }, TRANSLATION_TIMEOUT_MS, signal);
             if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
             return modelResult(response, '本地翻译未返回有效译文');

@@ -36,6 +36,7 @@ describe('information highlight background composition', () => {
             'fluentReadEdgeAiProbeMirrors',
             'fluentReadEdgeAiDownloadAction',
             'fluentReadEdgeAiClearAll',
+            'fluentReadLocalCompanion',
         ]);
         expect(mocks.translation).toHaveBeenCalledOnce(); expect(mocks.tts).toHaveBeenCalledOnce();
     });

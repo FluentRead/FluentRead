@@ -31,7 +31,7 @@ const HARD_TIMEOUT_MS = 120000;
 
 const REQUEST_KEYS = new Set([
     'type', 'action', 'requestId', 'purpose', 'intent', 'instruction', 'draft', 'context',
-    'language', 'tone', 'length', 'customPrompt', 'site',
+    'language', 'tone', 'length', 'customPrompt', 'site', 'precheckHints',
 ]);
 const REQUEST_ID_PATTERN = /^[\w.:-]{1,128}$/u;
 const CONTROL_CHAR_FREE_PATTERN = /^[^\u0000-\u001f\u007f]*$/u;
@@ -56,6 +56,17 @@ export const parseWritingRequest = (value: unknown): WritingRequest | null => {
         customPrompt = value.customPrompt ? normalizeWritingCustomPrompt(value.customPrompt) : undefined;
     }
     if (value.site !== undefined && (typeof value.site !== 'string' || !WRITING_SITES.some(item => item === value.site))) return null;
+    let precheckHints: readonly string[] | undefined;
+    if (value.precheckHints !== undefined) {
+        if (!Array.isArray(value.precheckHints) || value.precheckHints.length > 10) return null;
+        const normalizedHints: string[] = [];
+        for (const item of value.precheckHints) {
+            if (!isBoundedText(item, 120) || !CONTROL_CHAR_FREE_PATTERN.test(item)) return null;
+            const trimmed = item.trim();
+            if (trimmed) normalizedHints.push(trimmed);
+        }
+        if (normalizedHints.length > 0) precheckHints = normalizedHints;
+    }
     return {
         type: 'fluentReadWriting', action: 'run', requestId: value.requestId,
         ...(value.purpose !== undefined ? {purpose: value.purpose} : {}),
@@ -66,6 +77,7 @@ export const parseWritingRequest = (value: unknown): WritingRequest | null => {
         length: normalizeWritingLength(rawLength),
         ...(customPrompt !== undefined ? {customPrompt} : {}),
         ...(value.site !== undefined ? {site: value.site as WritingRequest['site']} : {}),
+        ...(precheckHints !== undefined ? {precheckHints} : {}),
     };
 };
 

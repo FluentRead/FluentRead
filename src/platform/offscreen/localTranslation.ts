@@ -10,7 +10,7 @@ import {
     type LocalTranslationDownloadSnapshot,
     type LocalTranslationModelId,
 } from '@/src/core/config/localTranslation';
-import type {LocalTranslationStatus, InferenceSuccess, InferenceFailure} from '@/src/core/messaging/offscreen';
+import type {LocalTranslationFormat, LocalTranslationPriority, LocalTranslationStatus, InferenceSuccess, InferenceFailure} from '@/src/core/messaging/offscreen';
 import {sendOffscreenRequest} from './requests';
 import {OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, type OffscreenClient} from './client';
 import {extensionDomClient} from './extensionClient';
@@ -21,6 +21,8 @@ export interface LocalTranslationRequest {
     readonly sourceLanguage: string;
     readonly targetLanguage: string;
     readonly sourceLanguageDetectionText?: string;
+    readonly format?: LocalTranslationFormat;
+    readonly priority?: LocalTranslationPriority;
 }
 
 export interface LocalTranslationOffscreenOptions {
@@ -50,6 +52,8 @@ export function createLocalTranslationOffscreenAdapter(client: OffscreenClient =
                 ...(request.sourceLanguageDetectionText !== undefined
                     ? {sourceLanguageDetectionText: request.sourceLanguageDetectionText}
                     : {}),
+                ...(request.format !== undefined ? {format: request.format} : {}),
+                ...(request.priority !== undefined ? {priority: request.priority} : {}),
             }, {
                 signal: options.signal,
                 timeoutMs: options.timeoutMs ?? 120_000,

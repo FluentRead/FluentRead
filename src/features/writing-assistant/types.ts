@@ -32,6 +32,8 @@ export interface WritingRequest {
     length?: WritingLength;
     customPrompt?: string;
     site?: WritingSiteId;
+    /** 本地毫秒级预检检出的问题摘要（最多 10 条、每条 ≤120 字符），供 AI 深度润色参考。 */
+    precheckHints?: readonly string[];
 }
 
 export type WritingResponse =

@@ -1,0 +1,22 @@
+{
+  "writingPrecheck.title": "Local Writing Precheck",
+  "writingPrecheck.description": "Checks English spelling, repeated words, articles, punctuation, and CJK-Latin spacing locally in milliseconds with zero network usage, and escalates seamlessly to AI deep polish.",
+  "writingPrecheck.badgeLocal": "Local Precheck",
+  "writingPrecheck.severity.error": "Issue",
+  "writingPrecheck.severity.style": "Style",
+  "writingPrecheck.category.spelling": "Spelling",
+  "writingPrecheck.category.grammar": "Grammar",
+  "writingPrecheck.category.repetition": "Repetition",
+  "writingPrecheck.category.punctuation": "Punctuation",
+  "writingPrecheck.category.spacing": "Spacing",
+  "writingPrecheck.action.accept": "Accept",
+  "writingPrecheck.action.ignoreOnce": "Ignore once",
+  "writingPrecheck.action.ignoreWord": "Ignore word",
+  "writingPrecheck.action.aiPolish": "AI Deep Polish Sentence",
+  "writingPrecheck.action.previous": "Previous issue",
+  "writingPrecheck.action.next": "Next issue",
+  "writingPrecheck.action.close": "Close precheck card",
+  "writingPrecheck.counter": "{current} / {total}",
+  "writingPrecheck.latency": "Local {ms} ms",
+  "writingPrecheck.noSuggestions": "No direct replacement available; try AI Deep Polish."
+}

@@ -31,6 +31,7 @@ export const REQUIRED_PROTOCOLS = [
     'localTranslationSnapshot',
     'releaseManifest',
     'chatgptPlanBridge',
+    'localCompanion',
 ];
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 
@@ -297,6 +298,16 @@ export async function checkEcosystemMatrix({
             const match = new RegExp(`name:\\s*'${entry.name}',\\s*version:\\s*(\\d+)`, 'u').exec(src);
             assert(match && Number(match[1]) === entry.version,
                 `Protocol chatgptPlanBridge drift: matrix=${entry.name}@${entry.version}, source=${match?.[1]}`);
+        }],
+        ['localCompanion', async (entry) => {
+            const src = await readText(root, entry.source);
+            const nameMatch = /export const LOCAL_COMPANION_PROTOCOL_NAME\s*=\s*'([^']+)'/u.exec(src);
+            const verMatch = /export const LOCAL_COMPANION_SCHEMA_VERSION\s*=\s*(\d+)/u.exec(src);
+            const protoVerMatch = /export const LOCAL_COMPANION_PROTOCOL_VERSION\s*=\s*'([^']+)'/u.exec(src);
+            assert(nameMatch?.[1] === entry.name
+                && Number(verMatch?.[1]) === entry.version
+                && protoVerMatch?.[1] === entry.protocolVersion,
+            `Protocol localCompanion drift: matrix=${entry.name}@${entry.version}/${entry.protocolVersion}, source=${nameMatch?.[1]}@${verMatch?.[1]}/${protoVerMatch?.[1]}`);
         }],
     ];
 

@@ -931,6 +931,20 @@
         "tests/usageDashboardLifecycle.test.ts"
       ],
       "scenario": "按需展开的模型调用记录场景/状态/缓存筛选、Token 胶囊渲染与指定页跳转"
+    },
+    "src/features/writing-assistant/ui/WritingPrecheckCard.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/writingPrecheckUi.test.ts"
+      ],
+      "scenario": "真实预检修正浮卡的一键采纳、忽略此次/忽略此词、AI 深度润色整句、多问题翻页与键盘导航及零硬编码色值验证"
+    },
+    "src/features/settings/ui/LocalCompanionSettings.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/localCompanion.test.ts"
+      ],
+      "scenario": "真实本地算力伴侣卡片的四态诚实状态灯、回环地址校验、192-bit 配对码掩码输入、连接测试、能力发现标签与按能力路由开关"
     }
   }
 }

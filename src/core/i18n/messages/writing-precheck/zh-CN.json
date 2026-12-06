@@ -1,0 +1,22 @@
+{
+  "writingPrecheck.title": "本地写作预检",
+  "writingPrecheck.description": "在输入框中以毫秒级本地规则实时检查英语拼写、重复词、冠词、标点与中英混排间距，零网络消耗，并支持一键升级 AI 深度润色。",
+  "writingPrecheck.badgeLocal": "本地预检",
+  "writingPrecheck.severity.error": "待修正",
+  "writingPrecheck.severity.style": "排版建议",
+  "writingPrecheck.category.spelling": "拼写",
+  "writingPrecheck.category.grammar": "语法",
+  "writingPrecheck.category.repetition": "重复词",
+  "writingPrecheck.category.punctuation": "标点",
+  "writingPrecheck.category.spacing": "中英混排",
+  "writingPrecheck.action.accept": "一键采纳",
+  "writingPrecheck.action.ignoreOnce": "忽略此次",
+  "writingPrecheck.action.ignoreWord": "忽略此词",
+  "writingPrecheck.action.aiPolish": "AI 深度润色整句",
+  "writingPrecheck.action.previous": "上一处",
+  "writingPrecheck.action.next": "下一处",
+  "writingPrecheck.action.close": "关闭预检卡片",
+  "writingPrecheck.counter": "{current} / {total}",
+  "writingPrecheck.latency": "本地 {ms} ms",
+  "writingPrecheck.noSuggestions": "暂无自动替换建议，可尝试 AI 深度润色。"
+}

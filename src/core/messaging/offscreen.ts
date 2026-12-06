@@ -28,7 +28,9 @@ export interface LocalTtsPreparation {model?: string; dtype?: string; revision?:
 export interface LocalTtsStatus {models: ModelState[]}
 export interface LocalTranslationStatus {models: ModelState[]; version?: 2; tasks?: LocalTranslationDownloadSnapshot['tasks']}
 export interface LocalTtsSerializedAudio {audioBase64: string; timings?: SpeechCue[]; contentType?: string; voice?: string; backend?: InferenceBackend}
-export interface LocalTranslationInput {model: LocalTranslationModelId; text: string; sourceLanguage: string; targetLanguage: string; sourceLanguageDetectionText?: string}
+export type LocalTranslationFormat = 'plain' | 'inline-markup';
+export type LocalTranslationPriority = 'interactive' | 'batch';
+export interface LocalTranslationInput {model: LocalTranslationModelId; text: string; sourceLanguage: string; targetLanguage: string; sourceLanguageDetectionText?: string; format?: LocalTranslationFormat; priority?: LocalTranslationPriority}
 export interface OffscreenRequestMap {
     READING_ANNOTATION: ReadingAnnotationRequest;
     READING_ANNOTATION_CANCEL: ReadingAnnotationCancellation;
@@ -113,7 +115,7 @@ const requests: {[K in OffscreenRequestType]: Validator<OffscreenRequestMap[K]>}
     VIDEO_AI_CANCEL: shape<OffscreenRequestMap['VIDEO_AI_CANCEL']>({streamId: isNonEmptyString, reason: optional(oneOf('cancel', 'complete'))}),
     VIDEO_AI_REMOVE_MODEL: shape<OffscreenRequestMap['VIDEO_AI_REMOVE_MODEL']>({model: optional(videoModel)}),
     VIDEO_AI_SHARE_MODEL: shape<OffscreenRequestMap['VIDEO_AI_SHARE_MODEL']>({model: optional(videoModel)}),
-    LOCAL_TRANSLATION_TRANSLATE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE']>({requestId, model: isLocalTranslationModel, text: isNonEmptyString, sourceLanguage: isNonEmptyString, targetLanguage: isNonEmptyString, sourceLanguageDetectionText: optional(isString)}),
+    LOCAL_TRANSLATION_TRANSLATE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE']>({requestId, model: isLocalTranslationModel, text: isNonEmptyString, sourceLanguage: isNonEmptyString, targetLanguage: isNonEmptyString, sourceLanguageDetectionText: optional(isString), format: optional(oneOf('plain', 'inline-markup')), priority: optional(oneOf('interactive', 'batch'))}),
     LOCAL_TRANSLATION_PREPARE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_PREPARE']>({
         model: isLocalTranslationModel,
         keepWarm: optional(isBoolean),

@@ -1,8 +1,8 @@
 <!--
  * @file src/features/full-page-translation/ui/WholePageTranslateBar.vue
- * 文件职责：以 Google Translate 风格的顶部轻量悬浮条呈现当前网页整页翻译状态，并提供译文/双语/原文一键切换、目标语言重译、失败重试、始终翻译当前网站与收起控制。
- * 主要内容：订阅 wholePageTranslateState、全文翻译进度与配置变更，在隔离 Shadow DOM 内按 FluentRead 澄明克制的亮暗双轨视觉系统渲染顶部胶囊条，遵循界面动画与减弱动态效果偏好，并在窄屏下自动换行避免按钮裁切或横向溢出。
- * 模块边界：本组件只负责界面呈现与交互委托，不直接维护 DOM 翻译状态或注册全局热键；状态机归 content/wholePageTranslateState.ts，站点规则写回归 config store 的 requestConfigPatch，Shadow DOM 生命周期归 content/wholePageTranslateBar.ts。
+ * 文件职责：以 Google Translate 风格的顶部轻量悬浮条呈现当前网页整页翻译状态与所用引擎，并提供译文/双语/原文一键切换、目标语言重译、浏览器内置翻译语言包准备与回退操作、Google 网页翻译入口、失败重试、始终翻译当前网站与收起控制。
+ * 主要内容：订阅 wholePageTranslateState、全文翻译进度与配置变更，在隔离 Shadow DOM 内按 FluentRead 澄明克制的亮暗双轨视觉系统渲染顶部胶囊条，展示引擎徽标与语言包下载/不可用提示，遵循界面动画与减弱动态效果偏好，并在窄屏下自动换行避免按钮裁切或横向溢出。
+ * 模块边界：本组件只负责界面呈现与交互委托，不直接维护 DOM 翻译状态或注册全局热键；状态机归 content/wholePageTranslateState.ts，浏览器内置翻译准备归 content/browserBuiltinTranslate.ts，站点规则写回归 config store 的 requestConfigPatch，Shadow DOM 生命周期归 content/wholePageTranslateBar.ts。
  -->
 <template>
   <Transition name="fr-whole-page-bar">
@@ -12,9 +12,10 @@
       :class="{
         'fr-dark': isDark,
         'fr-static': !animationsEnabled,
-        'fr-translating': isTranslating,
-        'fr-failed': hasFailures,
-        'fr-original': barState.viewMode === 'original',
+        'fr-translating': showSpinner,
+        'fr-failed': showWarnDot,
+        'fr-blocked': isBuiltinBlocked,
+        'fr-original': !isBuiltinBlocked && !isDownloading && barState.viewMode === 'original',
       }"
       role="region"
       :aria-label="t('wholePageTranslate.bar.ariaLabel')"
@@ -22,10 +23,18 @@
       :data-view-mode="barState.viewMode"
       :data-target-language="barState.targetLanguage"
       :data-session-id="barState.activeSessionId"
+      :data-active-engine="barState.activeEngine"
+      :data-builtin-status="barState.builtinStatus"
     >
-      <div class="fr-wpb-brand" role="status" aria-live="polite" aria-atomic="true">
-        <span v-if="hasFailures && !isTranslating" class="fr-wpb-dot fr-wpb-dot-warn" aria-hidden="true">!</span>
-        <span v-else-if="isTranslating" class="fr-wpb-spinner" aria-hidden="true">
+      <div
+        class="fr-wpb-brand"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        :title="statusText"
+      >
+        <span v-if="showWarnDot" class="fr-wpb-dot fr-wpb-dot-warn" aria-hidden="true">!</span>
+        <span v-else-if="showSpinner" class="fr-wpb-spinner" aria-hidden="true">
           <i />
           <i />
           <i />
@@ -36,12 +45,26 @@
             <path d="M2.5 6.2 4.8 8.5 9.5 3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </span>
-        <span class="fr-wpb-status-text">{{ statusText }}</span>
+        <span v-if="showStatusText" class="fr-wpb-status-text">{{ statusText }}</span>
+        <span v-else class="fr-wpb-sr-only">{{ statusText }}</span>
+        <span
+          class="fr-wpb-engine-badge"
+          :class="{ 'is-builtin': barState.activeEngine === 'browser-builtin' }"
+          :title="statusText"
+          data-testid="whole-page-bar-engine"
+        >
+          {{ engineLabel }}
+        </span>
       </div>
 
       <div class="fr-wpb-divider" aria-hidden="true" />
 
-      <div class="fr-wpb-segmented" role="group" :aria-label="t('wholePageTranslate.bar.ariaLabel')">
+      <div
+        v-if="!isBuiltinBlocked"
+        class="fr-wpb-segmented"
+        role="group"
+        :aria-label="t('wholePageTranslate.bar.ariaLabel')"
+      >
         <button
           type="button"
           class="fr-wpb-seg-btn"
@@ -74,6 +97,27 @@
         </button>
       </div>
 
+      <template v-else>
+        <button
+          v-if="barState.builtinStatus === 'preparation-failed'"
+          type="button"
+          class="fr-wpb-action fr-wpb-primary-action"
+          data-testid="whole-page-bar-prepare"
+          @click="handlePrepareLanguagePack"
+        >
+          {{ t('wholePageTranslate.bar.prepareLanguagePack') }}
+        </button>
+        <button
+          type="button"
+          class="fr-wpb-action"
+          :class="{ 'fr-wpb-primary-action': barState.builtinStatus !== 'preparation-failed' }"
+          data-testid="whole-page-bar-use-default"
+          @click="handleUseDefaultService"
+        >
+          {{ t('wholePageTranslate.bar.useDefaultService') }}
+        </button>
+      </template>
+
       <label class="fr-wpb-lang-wrap">
         <span class="fr-wpb-sr-only">{{ t('wholePageTranslate.bar.targetLanguageLabel') }}</span>
         <select
@@ -94,7 +138,7 @@
       </label>
 
       <button
-        v-if="canRetry"
+        v-if="canRetry && !isBuiltinBlocked"
         type="button"
         class="fr-wpb-action fr-wpb-retry"
         data-testid="whole-page-bar-retry"
@@ -104,12 +148,31 @@
       </button>
 
       <button
-        v-if="currentSiteDomain"
+        v-if="canOpenGoogleWeb"
         type="button"
-        class="fr-wpb-action fr-wpb-site-btn"
+        class="fr-wpb-action fr-wpb-google-web"
+        :class="{ 'fr-wpb-icon-btn': !isBuiltinBlocked }"
+        :aria-label="t('wholePageTranslate.bar.openGoogleWebTranslate')"
+        :title="t('wholePageTranslate.bar.openGoogleWebTranslate')"
+        data-testid="whole-page-bar-google-web"
+        @click="handleOpenGoogleWebTranslate"
+      >
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.35" />
+          <ellipse cx="8" cy="8" rx="2.65" ry="5.75" stroke="currentColor" stroke-width="1.25" />
+          <path d="M2.6 8h10.8" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+        </svg>
+        <span v-if="isBuiltinBlocked">{{ t('wholePageTranslate.bar.openGoogleWebTranslate') }}</span>
+      </button>
+
+      <button
+        v-if="currentSiteDomain && !isBuiltinBlocked"
+        type="button"
+        class="fr-wpb-action fr-wpb-icon-btn fr-wpb-site-btn"
         :class="{ 'is-active': isAlwaysTranslateSite }"
         :aria-pressed="isAlwaysTranslateSite"
-        :title="isAlwaysTranslateSite ? t('wholePageTranslate.bar.alwaysTranslateSiteActive') : t('wholePageTranslate.bar.alwaysTranslateSite')"
+        :aria-label="alwaysSiteLabel"
+        :title="alwaysSiteLabel"
         data-testid="whole-page-bar-always-site"
         @click="handleToggleAlwaysTranslateSite"
       >
@@ -122,7 +185,6 @@
             stroke-linejoin="round"
           />
         </svg>
-        <span>{{ isAlwaysTranslateSite ? t('wholePageTranslate.bar.alwaysTranslateSiteActive') : t('wholePageTranslate.bar.alwaysTranslateSite') }}</span>
       </button>
 
       <button
@@ -144,6 +206,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue';
 import browser from 'webextension-polyfill';
+import {buildGoogleWebTranslateUrl} from '@/src/core/config/wholePageTranslate';
 import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {getSiteBaseDomain, normalizeAlwaysTranslateDomains} from '@/src/core/site-rules/domain';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
@@ -153,6 +216,7 @@ import {
     runFullPageFailureAction,
     subscribeFullPageTranslationProgress,
 } from '../progress';
+import {prepareBrowserBuiltinTranslation} from '../content/browserBuiltinTranslate';
 import {
     autoTranslateEnglishPage,
     cancelPendingHoverTranslation,
@@ -165,8 +229,11 @@ import {
     changeWholePageBarTargetLanguage,
     dismissWholePageBar,
     getWholePageTranslateBarState,
+    openWholePageGoogleWebTranslate,
+    retryWholePageBuiltinPreparation,
     setWholePageBarViewMode,
     subscribeWholePageTranslateBarState,
+    triggerWholePageFallbackToDefaultService,
     type WholePageBarViewMode,
     type WholePageTranslateActionPorts,
 } from '../content/wholePageTranslateState';
@@ -185,11 +252,23 @@ const darkModeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 const isDark = computed(() => (
     configuredTheme.value === 'dark' || (configuredTheme.value === 'auto' && prefersDark.value)
 ));
+const isDownloading = computed(() => barState.value.builtinStatus === 'downloading');
+const isBuiltinBlocked = computed(() => (
+    barState.value.builtinStatus === 'unsupported-browser'
+    || barState.value.builtinStatus === 'unsupported-language'
+    || barState.value.builtinStatus === 'preparation-failed'
+));
 const isTranslating = computed(() => (
     progress.value.active && (progress.value.running > 0 || progress.value.queued > 0)
 ));
 const failedCount = computed(() => (progress.value.active ? (progress.value.failed ?? 0) : 0));
 const hasFailures = computed(() => failedCount.value > 0);
+const showWarnDot = computed(() => (
+    isBuiltinBlocked.value || (hasFailures.value && !isTranslating.value && !isDownloading.value)
+));
+const showSpinner = computed(() => (
+    isDownloading.value || (!isBuiltinBlocked.value && isTranslating.value)
+));
 const canRetry = computed(() => (
     progress.value.active && hasFailures.value && (progress.value.retryable ?? 0) > 0
 ));
@@ -197,8 +276,40 @@ const currentSiteDomain = computed(() => getSiteBaseDomain(window.location.href)
 const isAlwaysTranslateSite = computed(() => (
     Boolean(currentSiteDomain.value && alwaysTranslateDomains.value.includes(currentSiteDomain.value))
 ));
+const alwaysSiteLabel = computed(() => (
+    isAlwaysTranslateSite.value
+        ? t('wholePageTranslate.bar.alwaysTranslateSiteActive')
+        : t('wholePageTranslate.bar.alwaysTranslateSite')
+));
+const showStatusText = computed(() => (
+    isDownloading.value
+    || isBuiltinBlocked.value
+    || isTranslating.value
+    || hasFailures.value
+    || barState.value.viewMode === 'original'
+));
+const engineLabel = computed(() => (
+    barState.value.activeEngine === 'browser-builtin'
+        ? t('wholePageTranslate.bar.engineBrowserBuiltin')
+        : t('wholePageTranslate.bar.engineDefaultService')
+));
+const canOpenGoogleWeb = computed(() => (
+    Boolean(buildGoogleWebTranslateUrl(window.location.href, barState.value.targetLanguage))
+));
 
 const statusText = computed(() => {
+    if (barState.value.builtinStatus === 'downloading') {
+        return t('wholePageTranslate.bar.statusDownloading', {percent: barState.value.downloadPercent || 0});
+    }
+    if (barState.value.builtinStatus === 'unsupported-browser') {
+        return t('wholePageTranslate.bar.statusUnsupportedBrowser');
+    }
+    if (barState.value.builtinStatus === 'unsupported-language') {
+        return t('wholePageTranslate.bar.statusUnsupportedLanguage');
+    }
+    if (barState.value.builtinStatus === 'preparation-failed') {
+        return t('wholePageTranslate.bar.statusPreparationFailed');
+    }
     if (barState.value.viewMode === 'original') {
         return t('wholePageTranslate.bar.statusOriginal');
     }
@@ -218,10 +329,13 @@ const actionPorts: WholePageTranslateActionPorts = {
     restoreOriginal: restoreOriginalContent,
     switchDisplayMode: switchActiveFullPageDisplayMode,
     cancelPendingHover: cancelPendingHoverTranslation,
+    prepareBrowserBuiltin: prepareBrowserBuiltinTranslation,
     getConfig: () => ({
         on: config.on !== false,
         to: config.to,
         wholePageTranslateBarVisibility: config.wholePageTranslateBarVisibility,
+        wholePageTranslateEngine: config.wholePageTranslateEngine,
+        wholePageTranslateFallback: config.wholePageTranslateFallback,
     }),
 };
 
@@ -231,6 +345,18 @@ function handleViewMode(mode: WholePageBarViewMode): void {
 
 function handleLanguageChange(event: Event): void {
     changeWholePageBarTargetLanguage((event.target as HTMLSelectElement).value, actionPorts);
+}
+
+function handlePrepareLanguagePack(): void {
+    retryWholePageBuiltinPreparation(actionPorts);
+}
+
+function handleUseDefaultService(): void {
+    triggerWholePageFallbackToDefaultService(actionPorts);
+}
+
+function handleOpenGoogleWebTranslate(): void {
+    openWholePageGoogleWebTranslate(actionPorts);
 }
 
 function handleRetry(): void {
@@ -295,10 +421,15 @@ onBeforeUnmount(() => {
   --fr-wpb-ink: #1f1f24;
   --fr-wpb-brand: #ef4776;
   --fr-wpb-brand-strong: #d4235a;
+  --fr-wpb-brand-hover: #dc2d63;
   --fr-wpb-on-brand: #ffffff;
   --fr-wpb-idle: #8c8c96;
   --fr-wpb-warn-bg: #d97706;
   --fr-wpb-warn-ink: #b45309;
+  --fr-wpb-badge-bg: rgba(20, 20, 24, 0.06);
+  --fr-wpb-badge-ink: #4b5568;
+  --fr-wpb-badge-builtin-bg: rgba(239, 71, 118, 0.1);
+  --fr-wpb-badge-builtin-ink: #b81d4e;
   position: fixed;
   top: 12px;
   left: 50%;
@@ -308,10 +439,11 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  width: max-content;
   max-width: calc(100vw - 24px);
-  padding: 6px 10px 6px 12px;
-  border-radius: 999px;
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--fr-radius-full, 9999px);
   border: 1px solid rgba(20, 20, 24, 0.1);
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(14px) saturate(1.25);
@@ -328,7 +460,12 @@ onBeforeUnmount(() => {
 .fr-whole-page-bar.fr-dark {
   --fr-wpb-ink: #f2f2f5;
   --fr-wpb-brand-strong: #ff7ba0;
+  --fr-wpb-brand-hover: #f46590;
   --fr-wpb-warn-ink: #fbbf24;
+  --fr-wpb-badge-bg: rgba(255, 255, 255, 0.1);
+  --fr-wpb-badge-ink: #c8d0de;
+  --fr-wpb-badge-builtin-bg: rgba(244, 101, 144, 0.2);
+  --fr-wpb-badge-builtin-ink: #ffb3cc;
   border-color: rgba(255, 255, 255, 0.14);
   background: rgba(28, 28, 33, 0.94);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.24);
@@ -345,8 +482,26 @@ onBeforeUnmount(() => {
 }
 
 .fr-wpb-status-text {
-  font-size: 12.5px;
+  font-size: 12px;
   color: inherit;
+}
+
+.fr-wpb-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-wpb-badge-bg);
+  color: var(--fr-wpb-badge-ink);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.fr-wpb-engine-badge.is-builtin {
+  background: var(--fr-wpb-badge-builtin-bg);
+  color: var(--fr-wpb-badge-builtin-ink);
 }
 
 .fr-wpb-dot {
@@ -355,7 +510,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   flex-shrink: 0;
   font-size: 11px;
   font-weight: 700;
@@ -393,7 +548,7 @@ onBeforeUnmount(() => {
 .fr-wpb-spinner i {
   width: 4px;
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: var(--fr-wpb-brand);
   animation: fr-wpb-pulse 1s ease-in-out infinite;
 }
@@ -436,7 +591,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: rgba(20, 20, 24, 0.06);
   gap: 2px;
 }
@@ -454,7 +609,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 500;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 0.16s ease, color 0.16s ease;
@@ -491,7 +646,7 @@ onBeforeUnmount(() => {
 .fr-wpb-select {
   max-width: 148px;
   padding: 4px 8px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   border: 1px solid rgba(20, 20, 24, 0.12);
   background: rgba(255, 255, 255, 0.85);
   color: inherit;
@@ -510,9 +665,10 @@ onBeforeUnmount(() => {
   appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   border: 1px solid rgba(20, 20, 24, 0.12);
   background: transparent;
   color: inherit;
@@ -522,6 +678,18 @@ onBeforeUnmount(() => {
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.fr-wpb-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.fr-wpb-icon-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
 .fr-dark .fr-wpb-action {
@@ -553,6 +721,17 @@ onBeforeUnmount(() => {
   background: rgba(239, 71, 118, 0.2);
 }
 
+.fr-wpb-primary-action {
+  border-color: transparent;
+  background: var(--fr-wpb-brand);
+  color: var(--fr-wpb-on-brand);
+}
+
+.fr-wpb-primary-action:hover,
+.fr-dark .fr-wpb-primary-action:hover {
+  background: var(--fr-wpb-brand-hover);
+}
+
 .fr-wpb-retry {
   border-color: rgba(217, 119, 6, 0.45);
   color: var(--fr-wpb-warn-ink);
@@ -567,15 +746,16 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: transparent;
   color: inherit;
   opacity: 0.72;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color 0.16s ease, opacity 0.16s ease;
 }
 
@@ -610,6 +790,12 @@ onBeforeUnmount(() => {
 .fr-whole-page-bar-leave-to {
   opacity: 0;
   transform: translate(-50%, -10px);
+}
+
+@media (max-width: 760px) {
+  .fr-whole-page-bar {
+    border-radius: 18px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

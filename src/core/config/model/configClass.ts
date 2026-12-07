@@ -19,8 +19,12 @@ import {DEFAULT_COMMAND_PALETTE_ENABLED, DEFAULT_COMMAND_PALETTE_HOTKEY} from '.
 import {
     DEFAULT_WHOLE_PAGE_TRANSLATE_BAR_VISIBILITY,
     DEFAULT_WHOLE_PAGE_TRANSLATE_ENABLED,
+    DEFAULT_WHOLE_PAGE_TRANSLATE_ENGINE,
+    DEFAULT_WHOLE_PAGE_TRANSLATE_FALLBACK,
     DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY,
     type WholePageTranslateBarVisibility,
+    type WholePageTranslateEngine,
+    type WholePageTranslateFallback,
 } from '../wholePageTranslate';
 import type {CompositeTranslationProvider} from '../compositeTranslation';
 import {LEGACY_CUSTOM_OPENAI_PROVIDER_ID, type CustomOpenAIProvider} from '../customOpenAI';
@@ -228,6 +232,8 @@ export class Config {
     wholePageTranslateHotkey: string; // 极简整页翻译快捷键；默认 Alt+Shift+T，'custom' 表示使用自定义组合键
     customWholePageTranslateHotkey: string; // 自定义极简整页翻译快捷键
     wholePageTranslateBarVisibility: WholePageTranslateBarVisibility; // 顶部轻量翻译条的显示时机
+    wholePageTranslateEngine: WholePageTranslateEngine; // 极简整页翻译优先使用的引擎（浏览器内置翻译或默认服务）
+    wholePageTranslateFallback: WholePageTranslateFallback; // 浏览器内置翻译不可用时的回退策略
     videoSubtitleFontSize: number; // 视频字幕字号百分比
     videoSubtitleOffsetMs: number; // 字幕时间偏移，正数延后、负数提前
     videoSubtitleAppearance: VideoSubtitleAppearance; // 视频字幕皮肤与布局参数
@@ -479,6 +485,8 @@ export class Config {
         this.wholePageTranslateHotkey = DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY; // 默认 Alt+Shift+T，与 Alt+T 成对
         this.customWholePageTranslateHotkey = '';
         this.wholePageTranslateBarVisibility = DEFAULT_WHOLE_PAGE_TRANSLATE_BAR_VISIBILITY; // 默认仅极简整页模式显示顶部条
+        this.wholePageTranslateEngine = DEFAULT_WHOLE_PAGE_TRANSLATE_ENGINE; // 默认优先使用浏览器内置翻译
+        this.wholePageTranslateFallback = DEFAULT_WHOLE_PAGE_TRANSLATE_FALLBACK; // 浏览器内置不可用时默认仅提示由用户选择
         this.videoSubtitleFontSize = DEFAULT_VIDEO_SUBTITLE_FONT_SIZE; // 默认字幕字号
         this.videoSubtitleOffsetMs = 0;
         this.videoSubtitleAppearance = normalizeVideoSubtitleAppearance(DEFAULT_VIDEO_SUBTITLE_APPEARANCE);

@@ -1181,6 +1181,7 @@ export default defineConfig({
                 'src/core/config/commandPalette.ts',
                 'src/core/config/wholePageTranslate.ts',
                 'src/core/i18n/messages/wholePageTranslate.ts',
+                'src/features/full-page-translation/content/browserBuiltinTranslate.ts',
                 'src/features/full-page-translation/content/wholePageTranslateState.ts',
                 'src/features/full-page-translation/content/wholePageTranslateBar.ts',
                 'src/features/full-page-translation/ui/WholePageTranslateBar.vue',

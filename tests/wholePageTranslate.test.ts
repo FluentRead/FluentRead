@@ -2,17 +2,25 @@ import {parseHTML} from 'linkedom';
 import * as Vue from 'vue';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
+import {services} from '@/src/core/config/catalog/services';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {
     DEFAULT_WHOLE_PAGE_TRANSLATE_BAR_VISIBILITY,
     DEFAULT_WHOLE_PAGE_TRANSLATE_ENABLED,
+    DEFAULT_WHOLE_PAGE_TRANSLATE_ENGINE,
+    DEFAULT_WHOLE_PAGE_TRANSLATE_FALLBACK,
     DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY,
+    WHOLE_PAGE_TRANSLATE_ENGINE_VALUES,
+    WHOLE_PAGE_TRANSLATE_FALLBACK_VALUES,
     WHOLE_PAGE_TRANSLATE_HOTKEY_OPTIONS,
     WHOLE_PAGE_TRANSLATE_PROFILE_ID,
+    buildGoogleWebTranslateUrl,
     matchesWholePageTranslateHotkey,
     normalizeCustomWholePageTranslateHotkey,
     normalizeWholePageTranslateBarVisibility,
     normalizeWholePageTranslateEnabled,
+    normalizeWholePageTranslateEngine,
+    normalizeWholePageTranslateFallback,
     normalizeWholePageTranslateHotkey,
     resolveWholePageTranslateHotkey,
     shouldShowWholePageTranslateBar,
@@ -22,14 +30,22 @@ import {collectReservedHotkeyOwners, findHotkeyConflict} from '@/src/core/config
 import {findClickSelectionHotkeyConflict} from '@/src/core/config/clickSelection';
 import {buildConfigDiff} from '@/src/core/config/diff';
 import {
+    detectPageSourceLanguageForBuiltin,
+    normalizeBrowserTranslationTag,
+    prepareBrowserBuiltinTranslation,
+} from '@/src/features/full-page-translation/content/browserBuiltinTranslate';
+import {
     changeWholePageBarTargetLanguage,
     dismissWholePageBar,
     getWholePageTranslateBarState,
+    openWholePageGoogleWebTranslate,
     resetWholePageBarState,
+    retryWholePageBuiltinPreparation,
     setWholePageBarViewMode,
     subscribeWholePageTranslateBarState,
     syncWholePageBarState,
     toggleWholePageReplaceTranslation,
+    triggerWholePageFallbackToDefaultService,
     type WholePageTranslateActionPorts,
 } from '@/src/features/full-page-translation/content/wholePageTranslateState';
 import {buildDefaultCommandCatalog} from '@/src/features/command-palette/core';
@@ -166,7 +182,17 @@ vi.mock('webextension-polyfill', () => ({
 }));
 vi.mock('element-plus', () => ({
     ElMessage: elMessageMock,
-    ElTooltip: {render: () => null},
+    ElTooltip: Vue.defineComponent({
+        name: 'ElTooltip',
+        props: ['content', 'placement', 'teleported', 'trigger', 'showAfter', 'hideAfter', 'enterable', 'popperClass'],
+        setup(props, {slots}) {
+            return () => Vue.h('span', {
+                class: 'el-tooltip-stub',
+                'data-placement': props.placement,
+                'data-content': props.content,
+            }, [slots.default?.(), slots.content?.()]);
+        },
+    }),
 }));
 vi.mock('@/src/ui/components/CustomHotkeyInput.vue', () => ({
     __esModule: true,
@@ -229,6 +255,7 @@ function createLinkedomEnv(url = 'https://docs.example.com/guide') {
     vi.stubGlobal('Element', win.Element);
     vi.stubGlobal('Node', win.Node);
     vi.stubGlobal('Event', win.Event);
+    vi.stubGlobal('ShadowRoot', (win as unknown as {ShadowRoot?: unknown}).ShadowRoot ?? class ShadowRoot {});
     return {dom, win};
 }
 
@@ -364,6 +391,51 @@ describe('whole-page translate core config and conflict rules', () => {
         expect(normalizeWholePageTranslateBarVisibility('off')).toBe('off');
         expect(normalizeWholePageTranslateBarVisibility('unknown')).toBe('mode-only');
 
+        expect(DEFAULT_WHOLE_PAGE_TRANSLATE_ENGINE).toBe('browser-builtin');
+        expect(WHOLE_PAGE_TRANSLATE_ENGINE_VALUES).toEqual(['browser-builtin', 'default-service']);
+        expect(normalizeWholePageTranslateEngine('browser-builtin')).toBe('browser-builtin');
+        expect(normalizeWholePageTranslateEngine('default-service')).toBe('default-service');
+        expect(normalizeWholePageTranslateEngine('unknown')).toBe('browser-builtin');
+        expect(normalizeWholePageTranslateEngine(null)).toBe('browser-builtin');
+
+        expect(DEFAULT_WHOLE_PAGE_TRANSLATE_FALLBACK).toBe('prompt-only');
+        expect(WHOLE_PAGE_TRANSLATE_FALLBACK_VALUES).toEqual(['prompt-only', 'default-service']);
+        expect(normalizeWholePageTranslateFallback('prompt-only')).toBe('prompt-only');
+        expect(normalizeWholePageTranslateFallback('default-service')).toBe('default-service');
+        expect(normalizeWholePageTranslateFallback('unknown')).toBe('prompt-only');
+        expect(normalizeWholePageTranslateFallback(123)).toBe('prompt-only');
+
+        expect(buildGoogleWebTranslateUrl('https://docs.example.com/guide?a=1#top', 'zh-Hans'))
+            .toBe('https://translate.google.com/translate?sl=auto&tl=zh-CN&u=https%3A%2F%2Fdocs.example.com%2Fguide%3Fa%3D1%23top');
+        expect(buildGoogleWebTranslateUrl('http://example.org/page', 'zh-Hant'))
+            .toBe('https://translate.google.com/translate?sl=auto&tl=zh-TW&u=http%3A%2F%2Fexample.org%2Fpage');
+        expect(buildGoogleWebTranslateUrl('https://example.org', 'nb'))
+            .toBe('https://translate.google.com/translate?sl=auto&tl=no&u=https%3A%2F%2Fexample.org%2F');
+        expect(buildGoogleWebTranslateUrl('https://example.org', 'NB'))
+            .toBe('https://translate.google.com/translate?sl=auto&tl=no&u=https%3A%2F%2Fexample.org%2F');
+        expect(buildGoogleWebTranslateUrl('https://example.org', 'fil'))
+            .toBe('https://translate.google.com/translate?sl=auto&tl=tl&u=https%3A%2F%2Fexample.org%2F');
+        expect(buildGoogleWebTranslateUrl('https://example.org', 'FIL'))
+            .toBe('https://translate.google.com/translate?sl=auto&tl=tl&u=https%3A%2F%2Fexample.org%2F');
+        expect(buildGoogleWebTranslateUrl('https://example.org', 'ja'))
+            .toBe('https://translate.google.com/translate?sl=auto&tl=ja&u=https%3A%2F%2Fexample.org%2F');
+
+        expect(buildGoogleWebTranslateUrl(null as unknown as string, 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://example.org', null as unknown as string)).toBeNull();
+        expect(buildGoogleWebTranslateUrl('   ', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('not-a-valid-url', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('chrome://extensions', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('file:///tmp/index.html', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('javascript:alert(1)', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://translate.google.com/translate?u=a', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://sub.translate.google.com/page', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://translate.goog/', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://example-com.translate.goog/guide', 'zh-Hans')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://example.org', '')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://example.org', '   ')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://example.org', 'auto')).toBeNull();
+        expect(buildGoogleWebTranslateUrl('https://example.org', 'AUTO')).toBeNull();
+
         expect(shouldShowWholePageTranslateBar('off', true, true)).toBe(false);
         expect(shouldShowWholePageTranslateBar('mode-only', true, false)).toBe(true);
         expect(shouldShowWholePageTranslateBar('mode-only', false, true)).toBe(false);
@@ -378,9 +450,13 @@ describe('whole-page translate core config and conflict rules', () => {
             wholePageTranslateHotkey: 'custom',
             customWholePageTranslateHotkey: '',
             wholePageTranslateBarVisibility: 'always',
+            wholePageTranslateEngine: 'default-service',
+            wholePageTranslateFallback: 'default-service',
         });
         expect(normalized.wholePageTranslateHotkey).toBe(DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY);
         expect(normalized.wholePageTranslateBarVisibility).toBe('always');
+        expect(normalized.wholePageTranslateEngine).toBe('default-service');
+        expect(normalized.wholePageTranslateFallback).toBe('default-service');
 
         const owners = collectReservedHotkeyOwners(normalized);
         expect(owners.some((owner) => owner.featureId === 'wholePageTranslate' && owner.hotkey === 'Alt+Shift+T')).toBe(true);
@@ -394,18 +470,37 @@ describe('whole-page translate core config and conflict rules', () => {
         changed.wholePageTranslateHotkey = 'custom';
         changed.customWholePageTranslateHotkey = 'Ctrl+Shift+Y';
         changed.wholePageTranslateBarVisibility = 'off';
+        changed.wholePageTranslateEngine = 'default-service';
+        changed.wholePageTranslateFallback = 'default-service';
         const diffChanges = buildConfigDiff(base, changed).groups.flatMap((group) => group.changes);
         expect(diffChanges.map((item) => item.key)).toEqual(expect.arrayContaining([
             'wholePageTranslateEnabled',
             'wholePageTranslateHotkey',
             'customWholePageTranslateHotkey',
             'wholePageTranslateBarVisibility',
+            'wholePageTranslateEngine',
+            'wholePageTranslateFallback',
         ]));
+        expect(diffChanges.find((item) => item.key === 'wholePageTranslateEngine')).toMatchObject({
+            label: '翻译引擎',
+            before: '浏览器内置',
+            after: '默认服务',
+        });
+        expect(diffChanges.find((item) => item.key === 'wholePageTranslateFallback')).toMatchObject({
+            label: '不可用时',
+            before: '仅提示',
+            after: '回退默认',
+        });
+        expect(diffChanges.find((item) => item.key === 'wholePageTranslateBarVisibility')).toMatchObject({
+            label: '顶部翻译条',
+            before: '整页模式',
+            after: '隐藏',
+        });
 
         const alwaysCfg = new Config();
         alwaysCfg.wholePageTranslateBarVisibility = 'always';
         const alwaysChanges = buildConfigDiff(base, alwaysCfg).groups.flatMap((group) => group.changes);
-        expect(alwaysChanges.some((item) => item.key === 'wholePageTranslateBarVisibility' && item.after === '所有全文翻译都显示')).toBe(true);
+        expect(alwaysChanges.some((item) => item.key === 'wholePageTranslateBarVisibility' && item.after === '全部全文')).toBe(true);
 
         const commands = buildDefaultCommandCatalog({
             translate: (key) => key,
@@ -428,6 +523,322 @@ describe('whole-page translate core config and conflict rules', () => {
     });
 });
 
+describe('browser built-in translation detection and language pack preparation', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('normalizes BCP-47 tags cleanly including Chinese scripts, underscores, and invalid inputs', () => {
+        expect(normalizeBrowserTranslationTag(null as unknown as string)).toBe('');
+        expect(normalizeBrowserTranslationTag('')).toBe('');
+        expect(normalizeBrowserTranslationTag('   ')).toBe('');
+        expect(normalizeBrowserTranslationTag('AUTO')).toBe('auto');
+        expect(normalizeBrowserTranslationTag('zh-Hans')).toBe('zh-CN');
+        expect(normalizeBrowserTranslationTag('zh')).toBe('zh-CN');
+        expect(normalizeBrowserTranslationTag('zh_CN')).toBe('zh-CN');
+        expect(normalizeBrowserTranslationTag('zh-Hant')).toBe('zh-TW');
+        expect(normalizeBrowserTranslationTag('zh_TW')).toBe('zh-TW');
+        expect(normalizeBrowserTranslationTag('---')).toBe('');
+        expect(normalizeBrowserTranslationTag('___')).toBe('');
+        expect(normalizeBrowserTranslationTag('EN_US')).toBe('en-US');
+        expect(normalizeBrowserTranslationTag('JA')).toBe('ja');
+    });
+
+    it('detects page source language via documentElement.lang, LanguageDetector, and safe fallbacks', async () => {
+        // 1. 优先使用与目标语言主语种不同的 documentElement.lang
+        const frDoc = parseHTML('<html lang="fr_FR"><body>Bonjour tout le monde</body></html>').document as unknown as Document;
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', frDoc)).toBe('fr-FR');
+
+        // 2. html lang 与目标语种相同或为 auto/und 时回退检测器或默认语种
+        const sameLangDoc = parseHTML('<html lang="en-US"><body>Hello world</body></html>').document as unknown as Document;
+        expect(await detectPageSourceLanguageForBuiltin('en', sameLangDoc, {})).toBe('zh-CN');
+        const autoLangDoc = parseHTML('<html lang="auto"><body></body></html>').document as unknown as Document;
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', autoLangDoc, {})).toBe('en');
+        const undLangDoc = parseHTML('<html lang="und"><body></body></html>').document as unknown as Document;
+        expect(await detectPageSourceLanguageForBuiltin('', undLangDoc, {})).toBe('en');
+
+        // 3. 缺省 doc 时使用全局 document，且当全局 document 为 undefined 时仍安全回退
+        vi.stubGlobal('document', frDoc);
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans')).toBe('fr-FR');
+        vi.stubGlobal('document', undefined);
+        expect(await detectPageSourceLanguageForBuiltin('en')).toBe('zh-CN');
+
+        // 4. LanguageDetector 路径：从 globalThis 读取、不可用状态、空文本、各种无效检测结果、低置信度、成功与销毁异常
+        const sampleDoc = parseHTML('<html><body><p>こんにちは世界</p></body></html>').document as unknown as Document;
+        const destroyOk = vi.fn();
+        vi.stubGlobal('LanguageDetector', {
+            availability: vi.fn(async () => 'available'),
+            create: vi.fn(async () => ({
+                detect: vi.fn(async () => [{detectedLanguage: 'ja'}]),
+                destroy: destroyOk,
+            })),
+        });
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', sampleDoc)).toBe('ja');
+        expect(destroyOk).toHaveBeenCalledOnce();
+
+        // innerText 存在时优先读取 innerText；destroy 抛错静默忽略
+        const innerTextDoc = {
+            documentElement: {lang: ''},
+            body: {innerText: 'Guten Tag Welt', textContent: ''},
+        } as unknown as Document;
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', innerTextDoc, {
+            availability: async () => 'available',
+            create: async () => ({
+                detect: async () => [{detectedLanguage: 'de', confidence: 0.95}],
+                destroy: () => { throw new Error('destroy boom'); },
+            }),
+        })).toBe('de');
+
+        // availability !== 'available' -> 不调用 create
+        const createNever = vi.fn();
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', sampleDoc, {
+            availability: async () => 'downloadable',
+            create: createNever,
+        })).toBe('en');
+        expect(createNever).not.toHaveBeenCalled();
+
+        // create 返回 undefined 或 detect 返回异常/空/非法/同语种/低置信度结果 -> 安全回退
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', sampleDoc, {
+            availability: async () => 'available',
+            create: async () => undefined as never,
+        })).toBe('en');
+
+        const badDetections: unknown[] = [
+            null,
+            [],
+            [null],
+            [[]],
+            [{}],
+            [{detectedLanguage: '---'}],
+            [{detectedLanguage: 'auto'}],
+            [{detectedLanguage: 'und'}],
+            [{detectedLanguage: 'de', confidence: 'high'}],
+            [{detectedLanguage: 'de', confidence: Number.NaN}],
+            [{detectedLanguage: 'de', confidence: 0.1}],
+            [{detectedLanguage: 'zh-TW', confidence: 0.99}],
+        ];
+        for (const bad of badDetections) {
+            expect(await detectPageSourceLanguageForBuiltin('zh-Hans', sampleDoc, {
+                availability: async () => 'available',
+                create: async () => ({detect: async () => bad}),
+            })).toBe('en');
+        }
+
+        // body 缺失或文本为 null 时不触发 detector，缺少 create 的 detectorApi 亦安全跳过
+        const noBodyDoc = {documentElement: {lang: ''}} as unknown as Document;
+        const availSpy = vi.fn(async () => 'available');
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', noBodyDoc, {
+            availability: availSpy,
+            create: async () => ({detect: async () => [{detectedLanguage: 'ja', confidence: 0.9}]}),
+        })).toBe('en');
+        expect(availSpy).not.toHaveBeenCalled();
+
+        const nullTextDoc = {body: {innerText: undefined, textContent: null}} as unknown as Document;
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', nullTextDoc, {
+            availability: availSpy,
+            create: async () => ({detect: async () => []}),
+        })).toBe('en');
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', sampleDoc, {
+            availability: availSpy,
+        })).toBe('en');
+        expect(availSpy).not.toHaveBeenCalled();
+
+        // detector 抛错时静默回退
+        expect(await detectPageSourceLanguageForBuiltin('en', sampleDoc, {
+            availability: async () => { throw new Error('detector error'); },
+            create: async () => ({detect: async () => []}),
+        })).toBe('zh-CN');
+    });
+
+    it('prepares browser built-in translation across unsupported, offscreen, available, downloadable, and error branches', async () => {
+        const doc = parseHTML('<html lang="en"><body>Hello world</body></html>').document as unknown as Document;
+
+        // 默认无 Translator 且未显式启用离屏透传 -> unsupported-browser
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans')).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: {} as unknown as typeof globalThis,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: null as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: 'not-an-object' as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: [] as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: {Translator: 'not-a-namespace'} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: {Translator: []} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: {Translator: null} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: {Translator: {availability: vi.fn()}} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: {Translator: {create: vi.fn()}} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: false,
+        })).toEqual({status: 'unsupported-browser'});
+
+        // 非法或 auto 目标语言 -> unsupported-language
+        expect(await prepareBrowserBuiltinTranslation('', undefined, {
+            globalObj: {} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: true,
+        })).toEqual({status: 'unsupported-language'});
+        expect(await prepareBrowserBuiltinTranslation('auto', undefined, {
+            globalObj: {} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: true,
+        })).toEqual({status: 'unsupported-language'});
+
+        // 页面未暴露 Translator 但扩展支持离屏内置翻译 -> 直接放行 ready
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            globalObj: {} as unknown as typeof globalThis,
+            supportsOffscreenBrowserTranslation: true,
+        })).toEqual({status: 'ready'});
+
+        // WebIDL 函数/类构造器形态的 Translator 与 LanguageDetector（真实 Chrome 138+ / Edge 148+ 运行时）
+        const webidlAvailability = vi.fn(async () => 'available');
+        class MockWebIdlTranslator {
+            static availability = webidlAvailability;
+            static create = vi.fn();
+        }
+        class MockWebIdlLanguageDetector {
+            static availability = vi.fn(async () => 'available');
+            static create = vi.fn(async () => ({
+                detect: vi.fn(async () => [{detectedLanguage: 'ja', confidence: 0.96}]),
+                destroy: vi.fn(),
+            }));
+        }
+        const noLangDoc = parseHTML('<html><body>こんにちは世界</body></html>').document as unknown as Document;
+        expect(typeof MockWebIdlTranslator).toBe('function');
+        expect(typeof MockWebIdlLanguageDetector).toBe('function');
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            doc: noLangDoc,
+            globalObj: {
+                Translator: MockWebIdlTranslator,
+                LanguageDetector: MockWebIdlLanguageDetector,
+            } as unknown as typeof globalThis,
+        })).toEqual({status: 'ready'});
+        expect(webidlAvailability).toHaveBeenCalledWith({
+            sourceLanguage: 'ja',
+            targetLanguage: 'zh-CN',
+        });
+
+        // available -> ready
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            doc,
+            supportsOffscreenBrowserTranslation: false,
+            globalObj: {
+                Translator: {
+                    availability: vi.fn(async () => 'available'),
+                    create: vi.fn(),
+                },
+            } as unknown as typeof globalThis,
+        })).toEqual({status: 'ready'});
+
+        // unavailable -> unsupported-language
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            doc,
+            supportsOffscreenBrowserTranslation: false,
+            globalObj: {
+                Translator: {
+                    availability: vi.fn(async () => 'unavailable'),
+                    create: vi.fn(),
+                },
+            } as unknown as typeof globalThis,
+        })).toEqual({status: 'unsupported-language'});
+
+        // downloadable -> 上报各种 progress 比例形态并在完成后 destroy()
+        const progressValues: number[] = [];
+        const destroySpy = vi.fn();
+        const downloadableRes = await prepareBrowserBuiltinTranslation(
+            'zh-Hans',
+            (pct) => progressValues.push(pct),
+            {
+                doc,
+                supportsOffscreenBrowserTranslation: false,
+                globalObj: {
+                    Translator: {
+                        availability: vi.fn(async () => 'downloadable'),
+                        create: vi.fn(async (opts: {monitor?: (m: any) => void}) => {
+                            opts.monitor?.({
+                                addEventListener: (_type: string, cb: (ev: any) => void) => {
+                                    cb(undefined);
+                                    cb({loaded: 0.4, total: 1});
+                                    cb({loaded: 65, total: 1});
+                                    cb({loaded: 30, total: 60});
+                                    cb({loaded: 0.8, total: 0});
+                                    cb({loaded: Number.NaN, total: 1});
+                                },
+                            });
+                            return {destroy: destroySpy};
+                        }),
+                    },
+                } as unknown as typeof globalThis,
+            },
+        );
+        expect(downloadableRes).toEqual({status: 'ready'});
+        expect(destroySpy).toHaveBeenCalledOnce();
+        expect(progressValues).toEqual([0, 0, 40, 65, 50, 80, 0, 100]);
+
+        // downloading 态（无 onProgress、monitor 缺 addEventListener、正常触发进度事件且 instance 无 destroy）
+        expect(await prepareBrowserBuiltinTranslation('zh-Hant', undefined, {
+            doc,
+            supportsOffscreenBrowserTranslation: false,
+            globalObj: {
+                Translator: {
+                    availability: vi.fn(async () => 'downloading'),
+                    create: vi.fn(async (opts: {monitor?: (m: any) => void}) => {
+                        opts.monitor?.(undefined);
+                        opts.monitor?.({});
+                        opts.monitor?.({
+                            addEventListener: (_type: string, cb: (ev: any) => void) => {
+                                cb({loaded: 0.5, total: 1});
+                            },
+                        });
+                        return {};
+                    }),
+                },
+            } as unknown as typeof globalThis,
+        })).toEqual({status: 'ready'});
+
+        // 未知 availability 状态 -> preparation-failed
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            doc,
+            supportsOffscreenBrowserTranslation: false,
+            globalObj: {
+                Translator: {
+                    availability: vi.fn(async () => 'unexpected-state'),
+                    create: vi.fn(),
+                },
+            } as unknown as typeof globalThis,
+        })).toEqual({status: 'preparation-failed'});
+
+        // availability / create 抛错 -> preparation-failed
+        expect(await prepareBrowserBuiltinTranslation('zh-Hans', undefined, {
+            doc,
+            supportsOffscreenBrowserTranslation: false,
+            globalObj: {
+                Translator: {
+                    availability: vi.fn(async () => { throw new Error('boom'); }),
+                    create: vi.fn(),
+                },
+            } as unknown as typeof globalThis,
+        })).toEqual({status: 'preparation-failed'});
+    });
+});
+
 describe('whole-page translate state machine', () => {
     beforeEach(() => {
         resetWholePageBarState('zh-Hans');
@@ -436,10 +847,16 @@ describe('whole-page translate state machine', () => {
     function createPorts(overrides: Partial<WholePageTranslateActionPorts> = {}) {
         let active = false;
         let sessionId = 0;
-        let configState = {
+        let configState: {
+            on: boolean;
+            to: string;
+            wholePageTranslateBarVisibility: 'mode-only' | 'always' | 'off';
+            wholePageTranslateEngine?: 'browser-builtin' | 'default-service';
+            wholePageTranslateFallback?: 'prompt-only' | 'default-service';
+        } = {
             on: true,
             to: 'zh-Hans',
-            wholePageTranslateBarVisibility: 'mode-only' as 'mode-only' | 'always' | 'off',
+            wholePageTranslateBarVisibility: 'mode-only',
         };
         const ports: WholePageTranslateActionPorts = {
             isFullPageActive: vi.fn(() => active),
@@ -644,6 +1061,330 @@ describe('whole-page translate state machine', () => {
         dismissWholePageBar();
         expect(getWholePageTranslateBarState()).toMatchObject({visible: false, modeActive: false});
     });
+
+    it('orchestrates browser-builtin preparation, progress, prompt-only vs default-service fallback, race cancellation, retry, and Google Web Translate', async () => {
+        // 1. browser-builtin ready -> 使用 services.chromeTranslator 启动会话
+        let progressCb: ((pct: number) => void) | undefined;
+        let resolvePrepare!: (res: {status: 'ready' | 'unsupported-browser' | 'unsupported-language' | 'preparation-failed'}) => void;
+        const prepareMock = vi.fn((_target: string, onProgress?: (pct: number) => void) => {
+            progressCb = onProgress;
+            return new Promise<{status: 'ready' | 'unsupported-browser' | 'unsupported-language' | 'preparation-failed'}>((resolve) => {
+                resolvePrepare = resolve;
+            });
+        });
+        const harness = createPorts({prepareBrowserBuiltin: prepareMock});
+        harness.setConfig({wholePageTranslateEngine: 'browser-builtin', wholePageTranslateFallback: 'prompt-only'});
+
+        expect(toggleWholePageReplaceTranslation(harness.ports)).toBe(true);
+        expect(harness.ports.startFullPage).not.toHaveBeenCalled();
+
+        // 下载进度上报（含正常值、NaN 归零、超 100 夹紧）以及 syncWholePageBarState 保持显示
+        progressCb?.(42.6);
+        expect(getWholePageTranslateBarState()).toMatchObject({
+            visible: true,
+            modeActive: true,
+            activeEngine: 'browser-builtin',
+            builtinStatus: 'downloading',
+            downloadPercent: 43,
+            fullPageActive: false,
+        });
+        syncWholePageBarState(
+            {active: false, sessionId: 0},
+            {sessionId: null},
+            {on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'off', wholePageTranslateEngine: 'browser-builtin'},
+        );
+        expect(getWholePageTranslateBarState()).toMatchObject({
+            visible: true,
+            modeActive: true,
+            builtinStatus: 'downloading',
+            downloadPercent: 43,
+        });
+        progressCb?.(Number.NaN);
+        expect(getWholePageTranslateBarState().downloadPercent).toBe(0);
+        progressCb?.(180);
+        expect(getWholePageTranslateBarState().downloadPercent).toBe(100);
+
+        // 在 ready 落定前若外部已启动全文翻译，先 restoreOriginal 再用 chromeTranslator 启动
+        harness.setActive(true, 8);
+        resolvePrepare({status: 'ready'});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(harness.ports.restoreOriginal).toHaveBeenCalledTimes(1);
+        expect(harness.ports.startFullPage).toHaveBeenCalledWith({
+            displayMode: 'single',
+            scope: 'all',
+            fullPageMode: 'viewport',
+            targetLanguage: 'zh-Hans',
+            service: services.chromeTranslator,
+            profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID,
+        });
+        expect(getWholePageTranslateBarState()).toMatchObject({
+            visible: true,
+            modeActive: true,
+            activeEngine: 'browser-builtin',
+            builtinStatus: 'ready',
+            downloadPercent: null,
+        });
+
+        // syncWholePageBarState 根据 sessionConfig.service 准确同步引擎与状态
+        syncWholePageBarState(
+            {active: true, sessionId: 9},
+            {sessionId: 9, translationConfig: {profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID, displayMode: 'single', targetLanguage: 'zh-Hans', service: services.chromeTranslator} as never},
+            {on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'mode-only'},
+        );
+        expect(getWholePageTranslateBarState()).toMatchObject({activeEngine: 'browser-builtin', builtinStatus: 'ready'});
+        syncWholePageBarState(
+            {active: true, sessionId: 10},
+            {sessionId: 10, translationConfig: {profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID, displayMode: 'single', targetLanguage: 'zh-Hans', service: 'google'} as never},
+            {on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'mode-only'},
+        );
+        expect(getWholePageTranslateBarState()).toMatchObject({activeEngine: 'default-service', builtinStatus: 'idle'});
+
+        // 2. prompt-only 策略下 unsupported-browser / unsupported-language / preparation-failed 均绝不调用 startFullPage
+        for (const blockedStatus of ['unsupported-browser', 'unsupported-language', 'preparation-failed'] as const) {
+            resetWholePageBarState('zh-Hans');
+            const blockedHarness = createPorts({
+                prepareBrowserBuiltin: vi.fn(async () => ({status: blockedStatus})),
+            });
+            blockedHarness.setConfig({
+                wholePageTranslateBarVisibility: 'off',
+                wholePageTranslateEngine: 'browser-builtin',
+                wholePageTranslateFallback: 'prompt-only',
+            });
+            expect(toggleWholePageReplaceTranslation(blockedHarness.ports)).toBe(true);
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(blockedHarness.ports.startFullPage).not.toHaveBeenCalled();
+            expect(getWholePageTranslateBarState()).toMatchObject({
+                visible: true,
+                modeActive: true,
+                viewMode: 'original',
+                activeEngine: 'browser-builtin',
+                builtinStatus: blockedStatus,
+                downloadPercent: null,
+            });
+        }
+
+        // 3. default-service 回退策略自动启动默认服务（含落定时已有活跃会话需先 restoreOriginal）
+        resetWholePageBarState('zh-Hans');
+        const fallbackHarness = createPorts({
+            prepareBrowserBuiltin: vi.fn(async () => ({status: 'unsupported-browser' as const})),
+        });
+        fallbackHarness.setConfig({
+            wholePageTranslateEngine: 'browser-builtin',
+            wholePageTranslateFallback: 'default-service',
+        });
+        expect(toggleWholePageReplaceTranslation(fallbackHarness.ports)).toBe(true);
+        fallbackHarness.setActive(true, 12);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fallbackHarness.ports.restoreOriginal).toHaveBeenCalledTimes(1);
+        expect(fallbackHarness.ports.startFullPage).toHaveBeenCalledWith({
+            displayMode: 'single',
+            scope: 'all',
+            fullPageMode: 'viewport',
+            targetLanguage: 'zh-Hans',
+            profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID,
+        });
+        expect(getWholePageTranslateBarState()).toMatchObject({
+            activeEngine: 'default-service',
+            builtinStatus: 'idle',
+            fullPageActive: true,
+        });
+
+        // 未处于活跃态时的自动回退分支（无需 restoreOriginal）
+        resetWholePageBarState('zh-Hans');
+        const cleanFallbackHarness = createPorts({
+            prepareBrowserBuiltin: vi.fn(async () => ({status: 'unsupported-language' as const})),
+        });
+        cleanFallbackHarness.setConfig({
+            wholePageTranslateEngine: 'browser-builtin',
+            wholePageTranslateFallback: 'default-service',
+        });
+        toggleWholePageReplaceTranslation(cleanFallbackHarness.ports);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(cleanFallbackHarness.ports.restoreOriginal).not.toHaveBeenCalled();
+        expect(cleanFallbackHarness.ports.startFullPage).toHaveBeenCalledTimes(1);
+
+        // 4. prepareBrowserBuiltin 同步抛错与异步拒绝 -> preparation-failed
+        resetWholePageBarState('zh-Hans');
+        const syncThrowHarness = createPorts({
+            prepareBrowserBuiltin: vi.fn(() => { throw new Error('sync fail'); }),
+        });
+        syncThrowHarness.setConfig({wholePageTranslateEngine: 'browser-builtin', wholePageTranslateFallback: 'prompt-only'});
+        expect(toggleWholePageReplaceTranslation(syncThrowHarness.ports)).toBe(true);
+        expect(getWholePageTranslateBarState().builtinStatus).toBe('preparation-failed');
+
+        resetWholePageBarState('zh-Hans');
+        const asyncRejectHarness = createPorts({
+            prepareBrowserBuiltin: vi.fn(async () => { throw new Error('async fail'); }),
+        });
+        asyncRejectHarness.setConfig({wholePageTranslateEngine: 'browser-builtin', wholePageTranslateFallback: 'prompt-only'});
+        expect(toggleWholePageReplaceTranslation(asyncRejectHarness.ports)).toBe(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(getWholePageTranslateBarState().builtinStatus).toBe('preparation-failed');
+
+        // 5. engine === 'default-service' 跳过 prepareBrowserBuiltin 直接启动默认服务
+        resetWholePageBarState('zh-Hans');
+        const skipPrepare = vi.fn();
+        const defaultEngineHarness = createPorts({prepareBrowserBuiltin: skipPrepare});
+        defaultEngineHarness.setConfig({wholePageTranslateEngine: 'default-service'});
+        expect(toggleWholePageReplaceTranslation(defaultEngineHarness.ports)).toBe(true);
+        expect(skipPrepare).not.toHaveBeenCalled();
+        expect(getWholePageTranslateBarState().activeEngine).toBe('default-service');
+
+        // 6. requestToken 竞态取消：dismiss / original / re-toggle / language-change / config.on=false
+        resetWholePageBarState('zh-Hans');
+        let staleProgress!: (pct: number) => void;
+        let staleResolve!: (res: {status: 'ready'}) => void;
+        const raceHarness = createPorts({
+            prepareBrowserBuiltin: vi.fn((_lang, onProgress) => {
+                staleProgress = onProgress!;
+                return new Promise<{status: 'ready'}>((resolve) => { staleResolve = resolve; });
+            }),
+        });
+        raceHarness.setConfig({wholePageTranslateEngine: 'browser-builtin', wholePageTranslateFallback: 'prompt-only'});
+        toggleWholePageReplaceTranslation(raceHarness.ports);
+        dismissWholePageBar();
+        staleProgress(50);
+        staleResolve({status: 'ready'});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(raceHarness.ports.startFullPage).not.toHaveBeenCalled();
+
+        // config.on 关闭后，在途进度与完成回调均被忽略
+        resetWholePageBarState('zh-Hans');
+        toggleWholePageReplaceTranslation(raceHarness.ports);
+        raceHarness.setConfig({on: false});
+        staleProgress(60);
+        staleResolve({status: 'ready'});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(raceHarness.ports.startFullPage).not.toHaveBeenCalled();
+
+        // 阻塞态下切换目标语言（含相同语言与新语言）都会重新准备，且不额外调 restoreOriginal
+        resetWholePageBarState('zh-Hans');
+        const blockedLangPrepare = vi.fn(async () => ({status: 'unsupported-language' as const}));
+        const blockedLangHarness = createPorts({prepareBrowserBuiltin: blockedLangPrepare});
+        blockedLangHarness.setConfig({wholePageTranslateEngine: 'browser-builtin', wholePageTranslateFallback: 'prompt-only'});
+        toggleWholePageReplaceTranslation(blockedLangHarness.ports);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(changeWholePageBarTargetLanguage('zh-Hans', blockedLangHarness.ports)).toBe(true);
+        expect(changeWholePageBarTargetLanguage('ja', blockedLangHarness.ports)).toBe(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(blockedLangPrepare).toHaveBeenCalledTimes(3);
+        expect(blockedLangHarness.ports.restoreOriginal).not.toHaveBeenCalled();
+
+        // 7. triggerWholePageFallbackToDefaultService & retryWholePageBuiltinPreparation
+        const actionHarness = createPorts({
+            prepareBrowserBuiltin: vi.fn(async () => ({status: 'ready' as const})),
+        });
+        actionHarness.setConfig({on: false});
+        expect(triggerWholePageFallbackToDefaultService(actionHarness.ports)).toBe(false);
+        expect(retryWholePageBuiltinPreparation(actionHarness.ports)).toBe(false);
+
+        actionHarness.setConfig({on: true, to: 'zh-Hans', wholePageTranslateEngine: 'default-service'});
+        expect(triggerWholePageFallbackToDefaultService(actionHarness.ports)).toBe(true);
+        expect(getWholePageTranslateBarState()).toMatchObject({activeEngine: 'default-service', viewMode: 'single', targetLanguage: 'ja'});
+
+        // 活跃双语态 + modeActive=false 分支：fallback 与 retry 均先 restoreOriginal 并沿用 bilingual 与 config.to
+        syncWholePageBarState(
+            {active: true, sessionId: 30},
+            {sessionId: 30, translationConfig: {displayMode: 'bilingual', targetLanguage: 'fr'} as never},
+            {on: true, to: 'ko', wholePageTranslateBarVisibility: 'always'},
+        );
+        actionHarness.setConfig({to: 'ko'});
+        actionHarness.setActive(true, 30);
+        expect(triggerWholePageFallbackToDefaultService(actionHarness.ports)).toBe(true);
+        expect(actionHarness.ports.restoreOriginal).toHaveBeenCalled();
+        expect(actionHarness.ports.startFullPage).toHaveBeenLastCalledWith(expect.objectContaining({
+            displayMode: 'bilingual',
+            targetLanguage: 'ko',
+        }));
+
+        // retryWholePageBuiltinPreparation 在活跃态与非活跃态均可强制使用 browser-builtin
+        syncWholePageBarState(
+            {active: true, sessionId: 35},
+            {sessionId: 35, translationConfig: {displayMode: 'bilingual', targetLanguage: 'de'} as never},
+            {on: true, to: 'es', wholePageTranslateBarVisibility: 'always'},
+        );
+        actionHarness.setConfig({to: 'es'});
+        actionHarness.setActive(true, 35);
+        expect(retryWholePageBuiltinPreparation(actionHarness.ports)).toBe(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(actionHarness.ports.startFullPage).toHaveBeenLastCalledWith(expect.objectContaining({
+            displayMode: 'bilingual',
+            targetLanguage: 'es',
+            service: services.chromeTranslator,
+        }));
+
+        resetWholePageBarState('ja');
+        const retryIdleHarness = createPorts({
+            prepareBrowserBuiltin: vi.fn(async () => ({status: 'ready' as const})),
+        });
+        retryIdleHarness.setConfig({on: true, to: 'ja'});
+        expect(retryWholePageBuiltinPreparation(retryIdleHarness.ports)).toBe(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(retryIdleHarness.ports.restoreOriginal).not.toHaveBeenCalled();
+
+        // 8. openWholePageGoogleWebTranslate 全分支
+        const openExternalUrl = vi.fn();
+        expect(openWholePageGoogleWebTranslate({
+            getConfig: () => ({on: false, to: 'zh-Hans', wholePageTranslateBarVisibility: 'mode-only'}),
+            getCurrentPageUrl: () => 'https://example.com/a',
+            openExternalUrl,
+        })).toBe(false);
+        expect(openWholePageGoogleWebTranslate({
+            getConfig: () => ({on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'mode-only'}),
+            getCurrentPageUrl: () => 'chrome://extensions',
+            openExternalUrl,
+        })).toBe(false);
+        expect(openWholePageGoogleWebTranslate({
+            getConfig: () => ({on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'mode-only'}),
+            getCurrentPageUrl: () => 'https://example.com/a',
+            openExternalUrl,
+        })).toBe(true);
+        expect(openExternalUrl).toHaveBeenCalledWith(
+            'https://translate.google.com/translate?sl=auto&tl=ja&u=https%3A%2F%2Fexample.com%2Fa',
+        );
+
+        // modeActive=false 时使用 config.to，省略 getCurrentPageUrl 与 openExternalUrl 时走 window.location.href 与 window.open
+        resetWholePageBarState();
+        // 活跃态同语言切换返回 false；非活跃但 viewMode 仍为 single 时切换语言会先 restoreOriginal
+        const activeSameLangHarness = createPorts();
+        toggleWholePageReplaceTranslation(activeSameLangHarness.ports);
+        expect(changeWholePageBarTargetLanguage('zh-Hans', activeSameLangHarness.ports)).toBe(false);
+        activeSameLangHarness.setActive(false);
+        expect(changeWholePageBarTargetLanguage('fr', activeSameLangHarness.ports)).toBe(true);
+        expect(activeSameLangHarness.ports.restoreOriginal).toHaveBeenCalledTimes(1);
+
+        resetWholePageBarState('zh-Hans');
+        const winOpenSpy = vi.fn();
+        vi.stubGlobal('window', {location: {href: 'https://example.org/docs'}, open: winOpenSpy});
+        expect(openWholePageGoogleWebTranslate({
+            getConfig: () => ({on: true, to: 'zh-Hant', wholePageTranslateBarVisibility: 'mode-only'}),
+        })).toBe(true);
+        expect(winOpenSpy).toHaveBeenCalledWith(
+            'https://translate.google.com/translate?sl=auto&tl=zh-TW&u=https%3A%2F%2Fexample.org%2Fdocs',
+            '_blank',
+            'noopener,noreferrer',
+        );
+        vi.stubGlobal('window', {location: {href: 'https://example.org/docs'}});
+        expect(openWholePageGoogleWebTranslate({
+            getConfig: () => ({on: true, to: 'zh-Hant', wholePageTranslateBarVisibility: 'mode-only'}),
+        })).toBe(false);
+        vi.stubGlobal('window', undefined);
+        expect(openWholePageGoogleWebTranslate({
+            getConfig: () => ({on: true, to: 'zh-Hant', wholePageTranslateBarVisibility: 'mode-only'}),
+        })).toBe(false);
+        vi.unstubAllGlobals();
+    });
 });
 
 describe('whole-page translate bar lifecycle, hotkey, and Vue components', () => {
@@ -667,6 +1408,7 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
     });
 
     it('mounts Shadow UI lazily only when visible and handles detach, stale mount, errors, and hotkey', async () => {
+        configStoreMocks.config.wholePageTranslateEngine = 'default-service';
         const remove = vi.fn();
         const shadowHost = document.createElement('div');
         document.body.appendChild(shadowHost);
@@ -697,6 +1439,15 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
             hostId: WHOLE_PAGE_BAR_HOST_ID,
         }));
 
+        // browser-builtin 异步准备结果变为可见后也会触发惰性挂载
+        unmountWholePageTranslateBar();
+        configStoreMocks.config.wholePageTranslateEngine = 'browser-builtin';
+        mountWholePageTranslateBar(ctx);
+        expect(triggerWholePageReplaceTranslation()).toBe(true);
+        await settle();
+        expect(shadowUiMock.createVueShadowUi).toHaveBeenCalledTimes(2);
+        configStoreMocks.config.wholePageTranslateEngine = 'default-service';
+
         // barUi 已连接时复用现有实例，不重新创建
         runtimeMocks.getFullPageTranslationFrameState.mockReturnValue({
             revision: 2,
@@ -710,13 +1461,13 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         progressMocks.emit({active: true, sessionId: 1, running: 1});
         mountWholePageTranslateBar();
         await settle();
-        expect(shadowUiMock.createVueShadowUi).toHaveBeenCalledTimes(1);
+        expect(shadowUiMock.createVueShadowUi).toHaveBeenCalledTimes(2);
 
         shadowHost.remove();
         configStoreMocks.emit({theme: 'dark'});
         await settle();
-        expect(remove).toHaveBeenCalledTimes(1);
-        expect(shadowUiMock.createVueShadowUi).toHaveBeenCalledTimes(2);
+        expect(remove).toHaveBeenCalledTimes(2);
+        expect(shadowUiMock.createVueShadowUi).toHaveBeenCalledTimes(3);
 
         // 关闭顶条可见性后再触发不会调用 ensureBarUiMounted
         configStoreMocks.config.wholePageTranslateBarVisibility = 'off';
@@ -793,12 +1544,16 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
             removeEventListener: vi.fn(),
         }));
 
+        const winOpenSpy = vi.fn();
+        (window as unknown as {open: unknown}).open = winOpenSpy;
+        configStoreMocks.config.wholePageTranslateEngine = 'default-service';
+
         runtimeMocks.isFullPageTranslationActive.mockReturnValue(true);
         runtimeMocks.getFullPageTranslationSessionId.mockReturnValue(5);
         progressMocks.emit({active: true, sessionId: 5, running: 2, queued: 1, failed: 0, retryable: 0});
         syncWholePageBarState(
             {active: true, sessionId: 5},
-            {sessionId: 5, translationConfig: {profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID, displayMode: 'single', targetLanguage: 'zh-Hans'} as never},
+            {sessionId: 5, translationConfig: {profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID, displayMode: 'single', targetLanguage: 'zh-Hans', service: services.chromeTranslator} as never},
             {on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'mode-only'},
         );
 
@@ -808,6 +1563,33 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
 
         expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')).not.toBeNull();
         expect(app.host.textContent).toContain('正在翻译网页');
+        const engineBadge = app.host.querySelector('[data-testid="whole-page-bar-engine"]')!;
+        expect(engineBadge.textContent?.trim()).toBe('浏览器内置');
+        expect(engineBadge.className).toContain('is-builtin');
+
+        // 正常模式下 Google 网页翻译按钮为纯图标圆形按钮（保留 aria-label / title），可点击打开代理页
+        const normalGoogleWebBtn = app.host.querySelector('[data-testid="whole-page-bar-google-web"]')!;
+        expect(normalGoogleWebBtn).not.toBeNull();
+        expect(normalGoogleWebBtn.className).toContain('fr-wpb-icon-btn');
+        expect(normalGoogleWebBtn.textContent?.trim()).toBe('');
+        expect(normalGoogleWebBtn.getAttribute('aria-label')).toBe('Google 网页');
+        expect(normalGoogleWebBtn.getAttribute('title')).toBe('Google 网页');
+        app.click('[data-testid="whole-page-bar-google-web"]');
+        expect(winOpenSpy).toHaveBeenCalledWith(
+            'https://translate.google.com/translate?sl=auto&tl=zh-CN&u=https%3A%2F%2Fdocs.example.com%2Fguide',
+            '_blank',
+            'noopener,noreferrer',
+        );
+
+        // 切换到默认服务引擎时引擎徽标切换为「默认服务」且移除 is-builtin
+        syncWholePageBarState(
+            {active: true, sessionId: 5},
+            {sessionId: 5, translationConfig: {profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID, displayMode: 'single', targetLanguage: 'zh-Hans', service: 'google'} as never},
+            {on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'mode-only'},
+        );
+        await settle();
+        expect(app.host.querySelector('[data-testid="whole-page-bar-engine"]')?.textContent?.trim()).toBe('默认服务');
+        expect(app.host.querySelector('[data-testid="whole-page-bar-engine"]')?.className).not.toContain('is-builtin');
 
         // 排队态（running=0, queued=1）与深色主题显式配置
         progressMocks.emit({active: true, sessionId: 5, running: 0, queued: 1, failed: undefined as unknown as number, retryable: undefined as unknown as number});
@@ -820,12 +1602,18 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         configStoreMocks.emit({theme: 'auto', animations: false});
         mediaListeners.forEach((listener) => listener({matches: true} as MediaQueryListEvent));
         await settle();
-        expect(app.host.textContent).toContain('已翻译网页');
+        // 正常已翻译态仅显示勾选点 + 引擎徽标，状态文案通过 sr-only 与 title 暴露
+        expect(app.host.querySelector('.fr-wpb-status-text')).toBeNull();
+        expect(app.host.querySelector('.fr-wpb-brand .fr-wpb-sr-only')?.textContent?.trim()).toBe('已翻译网页');
+        expect(app.host.querySelector('[data-testid="whole-page-bar-engine"]')?.getAttribute('title')).toBe('已翻译网页');
         const barEl = app.host.querySelector('[data-testid="whole-page-translate-bar"]')!;
         expect(barEl.className).toContain('fr-dark');
         expect(barEl.className).toContain('fr-static');
 
-        // 失败态 + 不可重试（retryable 为 undefined 与 0）与可重试分支
+        // 翻译中同时存在失败项时仍优先展示翻译中（不展示警告点），停止翻译后展示失败数与重试按钮
+        progressMocks.emit({active: true, sessionId: 5, running: 1, queued: 0, failed: 2, retryable: 2});
+        await settle();
+        expect(app.host.textContent).toContain('正在翻译网页');
         progressMocks.emit({active: true, sessionId: 5, running: 0, queued: 0, failed: 2, retryable: undefined as unknown as number});
         await settle();
         expect(app.host.querySelector('[data-testid="whole-page-bar-retry"]')).toBeNull();
@@ -857,6 +1645,11 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         await settle();
         expect(getWholePageTranslateBarState().targetLanguage).toBe('ja');
 
+        const alwaysSiteBtn = app.host.querySelector('[data-testid="whole-page-bar-always-site"]')!;
+        expect(alwaysSiteBtn.className).toContain('fr-wpb-icon-btn');
+        expect(alwaysSiteBtn.textContent?.trim()).toBe('');
+        expect(alwaysSiteBtn.getAttribute('aria-label')).toBe('始终翻译此网站');
+        expect(alwaysSiteBtn.getAttribute('title')).toBe('始终翻译此网站');
         app.click('[data-testid="whole-page-bar-always-site"]');
         await settle();
         expect(browserSendMessageMock).toHaveBeenCalled();
@@ -864,6 +1657,8 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
             {alwaysTranslateDomains: ['example.com']},
             expect.any(Function),
         );
+        expect(alwaysSiteBtn.getAttribute('aria-label')).toBe('已记住此网站');
+        expect(alwaysSiteBtn.getAttribute('title')).toBe('已记住此网站');
         // 再次点击移除域名（成功路径）
         configStoreMocks.config.alwaysTranslateDomains = ['example.com'];
         await app.click('[data-testid="whole-page-bar-always-site"]');
@@ -872,6 +1667,7 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
             {alwaysTranslateDomains: []},
             expect.any(Function),
         );
+        expect(alwaysSiteBtn.getAttribute('aria-label')).toBe('始终翻译此网站');
         // 失败时回滚
         configStoreMocks.config.alwaysTranslateDomains = ['example.com'];
         configStoreMocks.requestConfigPatch.mockRejectedValueOnce(new Error('save failed'));
@@ -883,6 +1679,120 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         await settle();
         expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')).toBeNull();
         app.unmount();
+    });
+
+    it('renders WholePageTranslateBar browser-builtin downloading and blocked prompt states with action buttons in light and dark themes', async () => {
+        const winOpenSpy = vi.fn();
+        (window as unknown as {open: unknown}).open = winOpenSpy;
+        (window as unknown as {matchMedia: unknown}).matchMedia = vi.fn(() => ({
+            matches: false,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        }));
+
+        const WholePageTranslateBar = (await import('@/src/features/full-page-translation/ui/WholePageTranslateBar.vue')).default;
+        const app = createMountedTestApp(WholePageTranslateBar);
+        await settle();
+
+        // 1. downloading 状态显示进度与 spinner
+        let resolveDownload!: (res: {status: 'unsupported-browser' | 'unsupported-language' | 'preparation-failed' | 'ready'}) => void;
+        let emitProgress!: (pct: number) => void;
+        const makeStatePorts = (
+            prepareBrowserBuiltin: WholePageTranslateActionPorts['prepareBrowserBuiltin'],
+        ): WholePageTranslateActionPorts => ({
+            isFullPageActive: () => false,
+            getSessionId: () => undefined,
+            startFullPage: () => 1,
+            restoreOriginal: vi.fn(),
+            switchDisplayMode: () => true,
+            getConfig: () => ({
+                on: true,
+                to: 'zh-Hans',
+                wholePageTranslateBarVisibility: 'mode-only',
+                wholePageTranslateEngine: 'browser-builtin',
+                wholePageTranslateFallback: 'prompt-only',
+            }),
+            prepareBrowserBuiltin,
+        });
+
+        toggleWholePageReplaceTranslation(makeStatePorts((_lang, onProgress) => {
+            emitProgress = onProgress!;
+            return new Promise((resolve) => { resolveDownload = resolve; });
+        }));
+        emitProgress(0);
+        await settle();
+        expect(app.host.querySelector('.fr-wpb-status-text')?.textContent?.trim()).toBe('语言包 0%');
+        emitProgress(42);
+        await settle();
+        const barDownloading = app.host.querySelector('[data-testid="whole-page-translate-bar"]')!;
+        expect(barDownloading.getAttribute('data-active-engine')).toBe('browser-builtin');
+        expect(barDownloading.getAttribute('data-builtin-status')).toBe('downloading');
+        expect(barDownloading.className).toContain('fr-translating');
+        expect(app.host.querySelector('.fr-wpb-status-text')?.textContent?.trim()).toBe('语言包 42%');
+        expect(app.host.querySelector('[data-testid="whole-page-bar-mode-single"]')).not.toBeNull();
+
+        // 2. unsupported-browser 态：隐藏三态切换，显示「改用默认服务」主按钮与带简短文字的「Google 网页」按钮
+        resolveDownload({status: 'unsupported-browser'});
+        await settle();
+        const barUnsupported = app.host.querySelector('[data-testid="whole-page-translate-bar"]')!;
+        expect(barUnsupported.getAttribute('data-builtin-status')).toBe('unsupported-browser');
+        expect(barUnsupported.className).toContain('fr-blocked');
+        expect(barUnsupported.className).toContain('fr-failed');
+        expect(app.host.querySelector('.fr-wpb-status-text')?.textContent?.trim()).toBe('不支持内置翻译');
+        expect(app.host.querySelector('[data-testid="whole-page-bar-mode-single"]')).toBeNull();
+        expect(app.host.querySelector('[data-testid="whole-page-bar-prepare"]')).toBeNull();
+        expect(app.host.querySelector('[data-testid="whole-page-bar-always-site"]')).toBeNull();
+        expect(app.host.querySelector('[data-testid="whole-page-bar-use-default"]')?.className).toContain('fr-wpb-primary-action');
+
+        // 阻塞态下 Google 网页翻译按钮展示简短文案而非纯图标模式
+        const blockedGoogleWebBtn = app.host.querySelector('[data-testid="whole-page-bar-google-web"]')!;
+        expect(blockedGoogleWebBtn.className).not.toContain('fr-wpb-icon-btn');
+        expect(blockedGoogleWebBtn.textContent?.trim()).toBe('Google 网页');
+        app.click('[data-testid="whole-page-bar-google-web"]');
+        expect(winOpenSpy).toHaveBeenCalledTimes(1);
+
+        // 3. unsupported-language 态（同时验证深色主题）
+        configStoreMocks.emit({theme: 'dark'});
+        toggleWholePageReplaceTranslation(makeStatePorts(async () => ({status: 'unsupported-language'})));
+        await settle();
+        expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')?.className).toContain('fr-dark');
+        expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')?.getAttribute('data-builtin-status')).toBe('unsupported-language');
+        expect(app.host.querySelector('.fr-wpb-status-text')?.textContent?.trim()).toBe('不支持该语种');
+
+        // 4. preparation-failed 态：展示「准备语言包」主按钮与「改用默认服务」次按钮，并可点击触发准备或回退
+        toggleWholePageReplaceTranslation(makeStatePorts(async () => ({status: 'preparation-failed'})));
+        await settle();
+        expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')?.getAttribute('data-builtin-status')).toBe('preparation-failed');
+        expect(app.host.querySelector('.fr-wpb-status-text')?.textContent?.trim()).toBe('语言包准备失败');
+        expect(app.host.querySelector('[data-testid="whole-page-bar-prepare"]')?.className).toContain('fr-wpb-primary-action');
+        expect(app.host.querySelector('[data-testid="whole-page-bar-use-default"]')?.className).not.toContain('fr-wpb-primary-action');
+
+        // 点击「准备语言包」触发 retryWholePageBuiltinPreparation（经 actionPorts 调用真实 prepareBrowserBuiltinTranslation）
+        app.click('[data-testid="whole-page-bar-prepare"]');
+        await settle();
+        expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')?.getAttribute('data-builtin-status')).toBe('unsupported-browser');
+
+        // 点击「改用默认服务」触发 triggerWholePageFallbackToDefaultService -> 启动默认服务整页翻译
+        runtimeMocks.autoTranslateEnglishPage.mockClear();
+        app.click('[data-testid="whole-page-bar-use-default"]');
+        await settle();
+        expect(runtimeMocks.autoTranslateEnglishPage).toHaveBeenCalledWith(expect.objectContaining({
+            displayMode: 'single',
+            profileId: WHOLE_PAGE_TRANSLATE_PROFILE_ID,
+        }));
+        expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')?.getAttribute('data-active-engine')).toBe('default-service');
+
+        app.unmount();
+
+        // 在 translate.google.com 代理页上隐藏 Google 网页翻译按钮（防止双层代理）
+        Object.defineProperty(window, 'location', {
+            value: new URL('https://translate.google.com/translate?sl=auto&tl=zh-CN&u=https%3A%2F%2Fexample.com'),
+            configurable: true,
+        });
+        const proxyApp = createMountedTestApp(WholePageTranslateBar);
+        await settle();
+        expect(proxyApp.host.querySelector('[data-testid="whole-page-bar-google-web"]')).toBeNull();
+        proxyApp.unmount();
     });
 
     it('manages WholePageTranslateSettings enable toggle, presets, custom hotkey conflicts, and visibility', async () => {
@@ -1014,9 +1924,37 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         customHotkeyDialogProps.latest?.onUpdateModelValue?.(false);
         await settle();
 
-        // 切换顶部条显示时机 SegmentedControl
+        // 切换翻译引擎、按需显隐的回退策略行与顶部条显示时机 SegmentedControl，并检查收进 FieldHelp 的浏览器原生说明
+        const engineButtons = Array.from(app.host.querySelectorAll('[data-testid="whole-page-engine"] button'));
+        const fallbackButtons = Array.from(app.host.querySelectorAll('[data-testid="whole-page-fallback"] button'));
+        expect(engineButtons.map((btn) => btn.textContent?.trim())).toEqual(['浏览器内置', '默认服务']);
+        expect(fallbackButtons.map((btn) => btn.textContent?.trim())).toEqual(['仅提示', '回退默认']);
+        const nativeHint = app.host.querySelector('[data-testid="whole-page-native-hint"]')!;
+        expect(nativeHint).not.toBeNull();
+        expect(nativeHint.tagName.toLowerCase()).toBe('span');
+        expect(nativeHint.getAttribute('data-hint')).toContain('Chrome 138+');
+        expect(nativeHint.querySelector('.field-help')?.getAttribute('aria-label')).toContain('Chrome 138+');
+        expect(nativeHint.querySelector('.el-tooltip-stub')?.getAttribute('data-placement')).toBe('top');
+        expect(app.host.querySelectorAll('.settings-item small').length).toBe(0);
+
+        app.triggerEvent('[data-testid="whole-page-fallback"] button:nth-child(2)', 'onClick');
+        await settle();
+        expect(cfg.wholePageTranslateFallback).toBe('default-service');
+
+        // 切到默认服务时直接隐藏「不可用时」回退行
+        app.triggerEvent('[data-testid="whole-page-engine"] button:nth-child(2)', 'onClick');
+        await settle();
+        expect(cfg.wholePageTranslateEngine).toBe('default-service');
+        expect(app.host.querySelector('[data-testid="whole-page-fallback"]')).toBeNull();
+
+        // 切回浏览器内置时重新显示「不可用时」回退行
+        app.triggerEvent('[data-testid="whole-page-engine"] button:nth-child(1)', 'onClick');
+        await settle();
+        expect(cfg.wholePageTranslateEngine).toBe('browser-builtin');
+        expect(app.host.querySelectorAll('[data-testid="whole-page-fallback"] button').length).toBe(2);
+
         const segButtons = Array.from(app.host.querySelectorAll('[data-testid="whole-page-bar-visibility"] button'));
-        expect(segButtons.length).toBe(3);
+        expect(segButtons.map((btn) => btn.textContent?.trim())).toEqual(['整页模式', '全部全文', '隐藏']);
         app.triggerEvent('[data-testid="whole-page-bar-visibility"] button:nth-child(2)', 'onClick');
         await settle();
         expect(cfg.wholePageTranslateBarVisibility).toBe('always');

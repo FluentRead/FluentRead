@@ -30,6 +30,8 @@ export interface CommandPaletteActionPorts {
     readonly isWholePageReplaceActive?: () => boolean;
     readonly toggleWholePageReplace?: () => CommandPaletteActionResult;
     readonly canWholePageReplace?: () => boolean;
+    readonly openGoogleWebTranslate?: () => CommandPaletteActionResult;
+    readonly canOpenGoogleWebTranslate?: () => boolean;
     readonly switchDisplayMode: () => CommandPaletteActionResult;
     readonly switchVideoSubtitleMode?: () => CommandPaletteActionResult;
     readonly startSectionTranslation: () => CommandPaletteActionResult;
@@ -133,6 +135,8 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.toggleFullPage();
         case 'toggle-whole-page-replace':
             return ports.toggleWholePageReplace?.();
+        case 'open-google-web-translate':
+            return ports.openGoogleWebTranslate?.();
         case 'switch-display-mode':
             return ports.switchDisplayMode();
         case 'switch-video-subtitle-mode':
@@ -199,6 +203,7 @@ export async function openCommandPalette(): Promise<void> {
         fullPageActive: ports.isFullPageActive(),
         wholePageReplaceActive: ports.isWholePageReplaceActive?.() === true,
         canWholePageReplace: ports.toggleWholePageReplace ? (ports.canWholePageReplace?.() ?? true) : false,
+        canOpenGoogleWebTranslate: ports.openGoogleWebTranslate ? (ports.canOpenGoogleWebTranslate?.() ?? true) : false,
         displayMode: config.display,
         floatingBallEnabled: config.disableFloatingBall !== true,
         smartHighlightEnabled: ports.isSmartHighlightActive(),

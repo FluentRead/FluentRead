@@ -10,6 +10,7 @@ export type CommandPaletteCategory = 'recent' | 'translate' | 'workspace' | 'tog
 export type CommandPaletteActionId =
     | 'toggle-full-page'
     | 'toggle-whole-page-replace'
+    | 'open-google-web-translate'
     | 'switch-display-mode'
     | 'switch-video-subtitle-mode'
     | 'start-section-translation'
@@ -55,6 +56,7 @@ export interface CommandCatalogContext {
     readonly fullPageActive: boolean;
     readonly wholePageReplaceActive?: boolean;
     readonly canWholePageReplace?: boolean;
+    readonly canOpenGoogleWebTranslate?: boolean;
     readonly displayMode: number;
     readonly floatingBallEnabled: boolean;
     readonly smartHighlightEnabled: boolean;
@@ -270,6 +272,14 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             shortcut: context.shortcuts?.wholePageReplace,
             badge: context.wholePageReplaceActive ? t('commandPalette.status.translated') : undefined,
             available: context.canWholePageReplace !== false,
+        },
+        {
+            id: 'open-google-web-translate',
+            category: 'translate',
+            title: t('wholePageTranslate.command.openGoogleWebTitle'),
+            description: t('wholePageTranslate.command.openGoogleWebDescription'),
+            keywords: t('wholePageTranslate.command.openGoogleWebKeywords').split(/\s+/u).filter(Boolean),
+            available: context.canOpenGoogleWebTranslate === true,
         },
         {
             id: 'switch-display-mode',

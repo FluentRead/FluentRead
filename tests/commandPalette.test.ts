@@ -42,6 +42,7 @@ const {
     isFullPageActiveMock,
     getWholePageTranslateBarStateMock,
     triggerWholePageReplaceMock,
+    openWholePageGoogleWebTranslateMock,
     startSectionMock,
     startAreaMock,
     openWritingAssistantMock,
@@ -57,6 +58,10 @@ const {
     isFullPageActiveMock: vi.fn(() => false),
     getWholePageTranslateBarStateMock: vi.fn(() => ({modeActive: false, fullPageActive: false})),
     triggerWholePageReplaceMock: vi.fn(),
+    openWholePageGoogleWebTranslateMock: vi.fn((ports?: {getConfig?: () => unknown}) => {
+        ports?.getConfig?.();
+        return true;
+    }),
     startSectionMock: vi.fn(() => true),
     startAreaMock: vi.fn(async () => true),
     openWritingAssistantMock: vi.fn(async () => true),
@@ -134,6 +139,7 @@ vi.mock('@/src/app/content/features', async (importOriginal) => {
         isFullPageTranslationActive: isFullPageActiveMock,
         getWholePageTranslateBarState: getWholePageTranslateBarStateMock,
         triggerWholePageReplaceTranslation: triggerWholePageReplaceMock,
+        openWholePageGoogleWebTranslate: openWholePageGoogleWebTranslateMock,
         startSectionTranslationPicker: startSectionMock,
         startAreaTranslationFromContextMenu: startAreaMock,
     };
@@ -211,8 +217,9 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     });
 
     it('构建默认目录并准确反映全文状态、双语模式、开关状态和能力可用性', () => {
-        expect(sampleCatalog).toHaveLength(13);
+        expect(sampleCatalog).toHaveLength(14);
         expect(sampleCatalog.find((c) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
+        expect(sampleCatalog.find((c) => c.id === 'open-google-web-translate')?.available).toBe(false);
         expect(sampleCatalog.find((c) => c.id === 'switch-video-subtitle-mode')?.available).toBe(false);
         expect(sampleCatalog.find((c) => c.id === 'toggle-full-page')?.title).toBe('翻译当前网页');
         expect(sampleCatalog.find((c) => c.id === 'toggle-full-page')?.badge).toBeUndefined();
@@ -224,6 +231,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
         const flipped = buildDefaultCommandCatalog({
             translate: (key) => task7Messages['en-US'][key as keyof typeof task7Messages['en-US']] ?? key,
             fullPageActive: true,
+            canOpenGoogleWebTranslate: true,
             displayMode: 0,
             floatingBallEnabled: false,
             smartHighlightEnabled: true,
@@ -235,6 +243,10 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
             canSwitchVideoSubtitleMode: true,
             videoSubtitleModeLabel: 'Original',
             shortcuts: {videoSubtitleMode: 'Alt+M'},
+        });
+        expect(flipped.find((c) => c.id === 'open-google-web-translate')).toMatchObject({
+            category: 'translate',
+            available: true,
         });
         expect(flipped.find((c) => c.id === 'switch-video-subtitle-mode')).toMatchObject({
             available: true,
@@ -398,6 +410,10 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         events = new Map();
         const parsed = parseHTML('<html><body><div id="app"></div><button id="host-trigger">Trigger</button><input id="host-input" /></body></html>');
         win = parsed.window;
+        Object.defineProperty(win, 'location', {
+            value: new URL('https://example.com/article'),
+            configurable: true,
+        });
         document = win.document;
         focused = document.getElementById('host-trigger');
         Object.defineProperty(document, 'activeElement', {configurable: true, get: () => focused});
@@ -803,9 +819,11 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         ports.openSettings.mockClear();
         showPageNoticeMock.mockClear();
 
-        // 未提供 toggleWholePageReplace / openWritingAssistant 时命令不可用且执行为空操作
+        // 未提供 toggleWholePageReplace / openGoogleWebTranslate / openWritingAssistant 时命令不可用且执行为空操作
         expect(lastPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.available).toBe(false);
+        expect(lastPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(false);
         await lastPayload.onExecute('toggle-whole-page-replace');
+        await lastPayload.onExecute('open-google-web-translate');
         await lastPayload.onExecute('open-writing-assistant');
 
         // 执行全部 12 项命令动作
@@ -861,20 +879,25 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         runtime.closeCommandPalette();
         expect(isOpenState).toBe(false);
 
-        // 卸载后测试提供 toggleWholePageReplace / openWritingAssistant 但省略 can* 回调时默认可用并正常调用
+        // 卸载后测试提供 toggleWholePageReplace / openGoogleWebTranslate / openWritingAssistant 但省略 can* 回调时默认可用并正常调用
         runtime.unmountCommandPalette();
         const toggleWholePageReplaceSpy = vi.fn();
+        const openGoogleWebSpy = vi.fn();
         const openWritingSpy = vi.fn();
         runtime.mountCommandPalette(validCtx, {
             ...ports,
             isWholePageReplaceActive: () => true,
             toggleWholePageReplace: toggleWholePageReplaceSpy,
+            openGoogleWebTranslate: openGoogleWebSpy,
             openWritingAssistant: openWritingSpy,
         });
         await runtime.openCommandPalette();
         expect(lastPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
+        expect(lastPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(true);
         await lastPayload.onExecute('toggle-whole-page-replace');
         expect(toggleWholePageReplaceSpy).toHaveBeenCalledOnce();
+        await lastPayload.onExecute('open-google-web-translate');
+        expect(openGoogleWebSpy).toHaveBeenCalledOnce();
         await lastPayload.onExecute('open-writing-assistant');
         expect(openWritingSpy).toHaveBeenCalledOnce();
         runtime.closeCommandPalette();
@@ -1045,12 +1068,36 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(restoreOriginalMock).toHaveBeenCalledOnce();
 
         triggerWholePageReplaceMock.mockClear();
+        openWholePageGoogleWebTranslateMock.mockClear();
         getWholePageTranslateBarStateMock.mockReturnValueOnce({modeActive: true, fullPageActive: true});
         config.wholePageTranslateEnabled = true;
         await runtime.openCommandPalette();
         expect(openedPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.shortcut).toMatch(/T/u);
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(true);
         await openedPayload.onExecute('toggle-whole-page-replace');
         expect(triggerWholePageReplaceMock).toHaveBeenCalledOnce();
+        await openedPayload.onExecute('open-google-web-translate');
+        expect(openWholePageGoogleWebTranslateMock).toHaveBeenCalledOnce();
+
+        // 在不支持 Google 网页代理的地址或关闭总开关时，open-google-web-translate 不可用
+        Object.defineProperty(win, 'location', {
+            value: new URL('chrome://extensions'),
+            configurable: true,
+        });
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(false);
+        Object.defineProperty(win, 'location', {
+            value: new URL('https://example.com/article'),
+            configurable: true,
+        });
+        vi.stubGlobal('window', undefined);
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(false);
+        vi.stubGlobal('window', win);
+        config.on = false;
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(false);
+        config.on = true;
 
         getWholePageTranslateBarStateMock.mockReturnValueOnce({modeActive: true, fullPageActive: false});
         config.wholePageTranslateEnabled = false;

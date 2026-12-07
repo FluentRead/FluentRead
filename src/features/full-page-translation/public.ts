@@ -37,3 +37,9 @@ export type {TranslationToolbarStatus} from './toolbarStatus';
 
 export {readPersonalCorrectionPair, listVisiblePersonalCorrectionPairs, refreshVisiblePersonalCorrections, watchPersonalCorrectionContext, disableVisiblePersonalCorrections} from './content/personalCorrections';
 export type {PersonalCorrectionPair} from './content/personalCorrections';
+
+export {openWholePageGoogleWebTranslate} from './content/wholePageTranslateState';
+export {
+    prepareBrowserBuiltinTranslation,
+    type BrowserBuiltinPrepareResult,
+} from './content/browserBuiltinTranslate';

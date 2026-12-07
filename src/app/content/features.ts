@@ -14,6 +14,7 @@ export {
     noteBilingualHostGesture,
     resetFullPageTranslationRouteState,
     createPageTranslationDisplayModeSync,
+    openWholePageGoogleWebTranslate,
     restoreOriginalContent,
     subscribeFullPageTranslationProgress,
 } from '@/src/features/full-page-translation/public';

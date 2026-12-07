@@ -62,6 +62,8 @@ import {
     normalizeCustomWholePageTranslateHotkey,
     normalizeWholePageTranslateBarVisibility,
     normalizeWholePageTranslateEnabled,
+    normalizeWholePageTranslateEngine,
+    normalizeWholePageTranslateFallback,
     normalizeWholePageTranslateHotkey,
     resolveWholePageTranslateHotkey,
 } from '../wholePageTranslate';
@@ -255,6 +257,8 @@ function normalizeToolsAndQuickProfiles(normalized: Config, source: Partial<Conf
         normalized.wholePageTranslateHotkey = DEFAULT_WHOLE_PAGE_TRANSLATE_HOTKEY;
     }
     normalized.wholePageTranslateBarVisibility = normalizeWholePageTranslateBarVisibility(source.wholePageTranslateBarVisibility);
+    normalized.wholePageTranslateEngine = normalizeWholePageTranslateEngine(source.wholePageTranslateEngine);
+    normalized.wholePageTranslateFallback = normalizeWholePageTranslateFallback(source.wholePageTranslateFallback);
     if (typeof normalized.contextMenuEnabled !== 'boolean') {
         normalized.contextMenuEnabled = true;
     }

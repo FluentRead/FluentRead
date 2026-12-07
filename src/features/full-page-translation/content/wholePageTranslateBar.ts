@@ -13,6 +13,7 @@ import {isTypingKeystroke} from '@/src/shared/dom/editingTarget';
 import {cancelPointerSelectionSession} from '@/src/shared/dom/pointerSelectionSession';
 import {getFullPageTranslationProgress, subscribeFullPageTranslationProgress} from '../progress';
 import WholePageTranslateBar from '../ui/WholePageTranslateBar.vue';
+import {prepareBrowserBuiltinTranslation} from './browserBuiltinTranslate';
 import {
     autoTranslateEnglishPage,
     cancelPendingHoverTranslation,
@@ -47,6 +48,8 @@ function readConfigSnapshot() {
         on: config.on !== false,
         to: config.to,
         wholePageTranslateBarVisibility: config.wholePageTranslateBarVisibility,
+        wholePageTranslateEngine: config.wholePageTranslateEngine,
+        wholePageTranslateFallback: config.wholePageTranslateFallback,
     };
 }
 
@@ -59,6 +62,7 @@ function createActionPorts(): WholePageTranslateActionPorts {
         switchDisplayMode: switchActiveFullPageDisplayMode,
         cancelPendingHover: cancelPendingHoverTranslation,
         getConfig: readConfigSnapshot,
+        prepareBrowserBuiltin: prepareBrowserBuiltinTranslation,
     };
 }
 

@@ -10,7 +10,10 @@ import type {Config} from '@/src/core/config/model';
 import {parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {areaTranslationHotkeyDisplayName} from '@/src/core/config/areaTranslation';
 import {sectionTranslationHotkeyDisplayName} from '@/src/core/config/sectionTranslation';
-import {wholePageTranslateHotkeyDisplayName} from '@/src/core/config/wholePageTranslate';
+import {
+    buildGoogleWebTranslateUrl,
+    wholePageTranslateHotkeyDisplayName,
+} from '@/src/core/config/wholePageTranslate';
 import {
     resolveReservedVideoSubtitleModeHotkey,
     videoSubtitleModeHotkeyDisplayName,
@@ -30,6 +33,7 @@ import {
     isCommandPaletteMounted,
     isFullPageTranslationActive,
     mountCommandPalette,
+    openWholePageGoogleWebTranslate,
     restoreOriginalContent,
     startAreaTranslationFromContextMenu,
     startSectionTranslationPicker,
@@ -80,6 +84,16 @@ export function createCommandPaletteContentFeature(
                 triggerWholePageReplaceTranslation();
             },
             canWholePageReplace: () => config.on !== false,
+            openGoogleWebTranslate: () => openWholePageGoogleWebTranslate({
+                getConfig: () => ({
+                    on: config.on !== false,
+                    to: config.to,
+                    wholePageTranslateBarVisibility: config.wholePageTranslateBarVisibility,
+                }),
+            }),
+            canOpenGoogleWebTranslate: () => config.on !== false
+                && typeof window !== 'undefined'
+                && buildGoogleWebTranslateUrl(window.location.href, config.to) !== null,
             switchDisplayMode: async () => {
                 await requestConfigPatch({display: config.display === 1 ? 0 : 1}, sendConfigMessage);
             },

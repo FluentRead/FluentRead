@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/WholePageTranslateSettings.vue
- * 文件职责：在网页全文翻译设置面板中提供「极简整页翻译（Google Translate 风格）」的开关、独立快捷键选择与自定义录制，以及顶部轻量翻译条显示时机配置。
- * 主要内容：绑定 wholePageTranslateEnabled、wholePageTranslateHotkey、customWholePageTranslateHotkey 与 wholePageTranslateBarVisibility；复用 useHotkeyDraft 与 CustomHotkeyInput 管理录制草稿与生命周期，借助 core/config/hotkeyConflicts 统一校验跨功能按键冲突并在冲突时阻止覆盖与弹出提示。
+ * 文件职责：在网页全文翻译设置面板中提供「极简整页翻译（Google Translate 风格）」的开关、独立快捷键选择与自定义录制、翻译引擎与按需展示的不可用回退策略、顶部轻量翻译条显示时机配置，以及收进引擎行提示图标的浏览器原生能力边界说明。
+ * 主要内容：绑定 wholePageTranslateEnabled、wholePageTranslateHotkey、customWholePageTranslateHotkey、wholePageTranslateEngine、wholePageTranslateFallback 与 wholePageTranslateBarVisibility；复用 useHotkeyDraft、CustomHotkeyInput、FieldHelp 与 SegmentedControl 精简设置项版面，在切换为默认服务时隐藏不可用回退行，并借助 core/config/hotkeyConflicts 统一校验跨功能按键冲突。
  * 模块边界：本组件仅修改传入的 config 对象并发出冲突提示，不持久化存储、不注册内容脚本事件，也不直接启动网页翻译；纯配置规则归 core/config/wholePageTranslate，顶部条与热键执行归 full-page-translation feature。
  -->
 <template>
@@ -22,7 +22,6 @@
 
     <SettingsItem
       :label="t('wholePageTranslate.settings.hotkey')"
-      :description="t('wholePageTranslate.settings.hotkeyDescription')"
       :disabled="!props.config.wholePageTranslateEnabled"
     >
       <div class="hotkey-config">
@@ -59,10 +58,44 @@
       </div>
     </SettingsItem>
 
+    <SettingsItem :label="t('wholePageTranslate.settings.engine')">
+      <template #copy>
+        <strong class="settings-item-label">
+          <span>{{ t('wholePageTranslate.settings.engine') }}</span>
+          <span
+            class="whole-page-native-hint"
+            data-testid="whole-page-native-hint"
+            :data-hint="t('wholePageTranslate.settings.browserNativeHint')"
+          >
+            <FieldHelp
+              :content="t('wholePageTranslate.settings.browserNativeHint')"
+              :label="t('wholePageTranslate.settings.browserNativeHint')"
+              placement="top"
+            />
+          </span>
+        </strong>
+      </template>
+      <SegmentedControl
+        v-model="props.config.wholePageTranslateEngine"
+        :options="engineOptions"
+        :label="t('wholePageTranslate.settings.engine')"
+        data-testid="whole-page-engine"
+      />
+    </SettingsItem>
+
     <SettingsItem
-      :label="t('wholePageTranslate.settings.barVisibility')"
-      :description="t('wholePageTranslate.settings.barVisibilityDescription')"
+      v-if="props.config.wholePageTranslateEngine === 'browser-builtin'"
+      :label="t('wholePageTranslate.settings.fallback')"
     >
+      <SegmentedControl
+        v-model="props.config.wholePageTranslateFallback"
+        :options="fallbackOptions"
+        :label="t('wholePageTranslate.settings.fallback')"
+        data-testid="whole-page-fallback"
+      />
+    </SettingsItem>
+
+    <SettingsItem :label="t('wholePageTranslate.settings.barVisibility')">
       <SegmentedControl
         v-model="props.config.wholePageTranslateBarVisibility"
         :options="barVisibilityOptions"
@@ -94,6 +127,8 @@ import {
     resolveWholePageTranslateHotkey,
     wholePageTranslateHotkeyDisplayName,
     type WholePageTranslateBarVisibility,
+    type WholePageTranslateEngine,
+    type WholePageTranslateFallback,
 } from '@/src/core/config/wholePageTranslate';
 import {canonicalizeHotkey} from '@/src/core/hotkey';
 import {useUiI18n} from '@/src/ui/i18n';
@@ -101,6 +136,7 @@ import {useHotkeyDraft} from './useHotkeyDraft';
 import SettingsGroup from './components/SettingsGroup.vue';
 import SettingsItem from './components/SettingsItem.vue';
 import SegmentedControl from './components/SegmentedControl.vue';
+import FieldHelp from './components/FieldHelp.vue';
 
 const CustomHotkeyInput = defineAsyncComponent(() => import('@/src/ui/components/CustomHotkeyInput.vue'));
 
@@ -123,6 +159,16 @@ const hotkeyDisplayName = computed(() => wholePageTranslateHotkeyDisplayName(
     props.config.wholePageTranslateHotkey,
     props.config.customWholePageTranslateHotkey,
 ));
+
+const engineOptions = computed<{value: WholePageTranslateEngine; label: string}[]>(() => [
+    {value: 'browser-builtin', label: t('wholePageTranslate.settings.engineBrowserBuiltin')},
+    {value: 'default-service', label: t('wholePageTranslate.settings.engineDefaultService')},
+]);
+
+const fallbackOptions = computed<{value: WholePageTranslateFallback; label: string}[]>(() => [
+    {value: 'prompt-only', label: t('wholePageTranslate.settings.fallbackPromptOnly')},
+    {value: 'default-service', label: t('wholePageTranslate.settings.fallbackDefaultService')},
+]);
 
 const barVisibilityOptions = computed<{value: WholePageTranslateBarVisibility; label: string}[]>(() => [
     {value: 'mode-only', label: t('wholePageTranslate.settings.barVisibilityModeOnly')},
@@ -201,5 +247,10 @@ function handleCustomHotkeyCancel(): void {
 
 .whole-page-hotkey-placeholder {
   opacity: 0.72;
+}
+
+.whole-page-native-hint {
+  display: inline-flex;
+  align-items: center;
 }
 </style>

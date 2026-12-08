@@ -20,7 +20,7 @@ const uiPorts = vi.hoisted(() => ({
   warnings: vi.fn(),
   previewStory: 'In every section of this reading guide, routine framing text repeats across paragraphs. Paragraph one focuses on WebGPU shaders, ADHD reading anchors, and 128 ms frame budgets in café 👨‍👩‍👧‍👦.\n\nIn every section of this reading guide, routine framing text repeats across paragraphs. Paragraph two highlights WCAG dark contrast, PDF indexing, and 95% coverage with Alt+H.',
 }))
-vi.mock('element-plus', () => ({ElSwitch: {render: () => null}, ElMessage: {warning: uiPorts.warnings}}))
+vi.mock('element-plus', () => ({ElDialog: {render: () => null}, ElSwitch: {render: () => null}, ElMessage: {warning: uiPorts.warnings}}))
 vi.mock('@/src/ui/i18n', () => ({
   useUiI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) =>
@@ -157,12 +157,45 @@ describe('信息高亮真实偏好组件', () => {
     state.actions.hotkey('Alt+H'); await settle(); state.actions.editHotkey(); state.closeHotkey(); expect(state.hotkeyDialog).toBe(false)
     state.actions.editHotkey(); state.actions.hotkeyEnabled(false); await settle(); expect(props.config.informationHighlight).toMatchObject({hotkeyEnabled: false, hotkey: 'Alt+H'}); expect(state.hotkeyDialog).toBe(false)
     state.actions.hotkeyEnabled(true); await settle(); expect(props.config.informationHighlight.hotkeyEnabled).toBe(true)
-    state.actions.enabled(true); await settle(); expect(props.config.informationHighlight.enabled).toBe(true)
-    state.actions.enabled('yes'); await settle(); expect(props.config.informationHighlight.enabled).toBe(false)
+    state.actions.enabled(true); await settle(); expect(props.config.informationHighlight.enabled).toBe(false); expect(state.enabledConfirmation).toBeTruthy()
+    state.enabledConfirmation.confirm(); await settle(); expect(props.config.informationHighlight.enabled).toBe(true); expect(state.enabledConfirmation).toBeNull()
+    state.actions.enabled('yes'); await settle(); expect(props.config.informationHighlight.enabled).toBe(false); expect(state.enabledConfirmation).toBeNull()
     state.densityChoices.find((item: any) => item.value === 'high').choose(); await settle()
     state.colorChoices.find((item: any) => item.value === 'mint').choose(); await settle()
     state.styleChoices.find((item: any) => item.value === 'underline').choose(); await settle()
     expect(props.config.informationHighlight).toEqual({enabled: false, hotkey: 'Alt+H', hotkeyEnabled: true, mode: 'keywords', density: 'high', color: 'mint', style: 'underline', intensity: 'standard'})
+  })
+
+  it('开启所有页面自动高亮必须先二次确认，取消、失活、换配置或隐藏标签页均撤销确认，关闭直接生效', async () => {
+    let visibilityChanged!: () => void
+    const doc = {visibilityState: 'visible', addEventListener: vi.fn((_type, callback) => {visibilityChanged = callback}), removeEventListener: vi.fn()}
+    vi.stubGlobal('document', doc)
+    await mountPreferences()
+    state.actions.enabled(true); await settle()
+    const first = state.enabledConfirmation
+    expect(first).toBeTruthy(); expect(props.config.informationHighlight.enabled).toBe(false)
+    state.actions.enabled(true); expect(state.enabledConfirmation).toBe(first)
+    first.cancel(); await settle(); expect(state.enabledConfirmation).toBeNull()
+    first.confirm(); await settle(); expect(props.config.informationHighlight.enabled).toBe(false)
+    state.actions.enabled(true); await settle()
+    const second = state.enabledConfirmation
+    first.cancel(); expect(state.enabledConfirmation).toBe(second)
+    doc.visibilityState = 'hidden'; visibilityChanged(); await settle()
+    expect(state.enabledConfirmation).toBeNull(); second.confirm(); expect(props.config.informationHighlight.enabled).toBe(false)
+    state.actions.enabled(true); expect(state.enabledConfirmation).toBeNull()
+    doc.visibilityState = 'visible'; visibilityChanged(); await settle()
+    state.actions.enabled(true); await settle()
+    const third = state.enabledConfirmation
+    props.active = false; await settle(); expect(state.enabledConfirmation).toBeNull()
+    props.active = true; await settle(); third.confirm(); expect(props.config.informationHighlight.enabled).toBe(false)
+    state.actions.enabled(true); await settle()
+    const fourth = state.enabledConfirmation
+    fourth.confirm(); fourth.confirm(); await settle()
+    expect(props.config.informationHighlight.enabled).toBe(true); expect(state.enabledConfirmation).toBeNull()
+    state.actions.enabled(true); expect(state.enabledConfirmation).toBeNull()
+    state.actions.enabled(false); await settle()
+    expect(props.config.informationHighlight.enabled).toBe(false); expect(state.enabledConfirmation).toBeNull()
+    app!.unmount(); app = undefined; expect(doc.removeEventListener).toHaveBeenCalledWith('visibilitychange', visibilityChanged)
   })
 
   it('拒绝输入框快捷键冲突，并只保留已启用圈选功能的占用', async () => {

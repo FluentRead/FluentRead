@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/InformationHighlightPreferences.vue
 文件职责：提供智能高亮的开关与阅读偏好控件，让用户直接比较密度、渐变配色和绘制效果。
-主要内容：首行设置当前页面的开关快捷键，其下开关决定是否自动高亮及点击高亮词查词；当划词翻译关闭时在点击翻译项下给出柔和提示；以密度、色阶卡、浓度和绘制方式控制外观，所有写入绑定活跃配置归属。
+主要内容：首行设置当前页面的开关快捷键，其下开关决定是否自动高亮（开启时弹出二次确认框防误触，关闭直接生效）及点击高亮词查词；当划词翻译关闭时在点击翻译项下给出柔和提示；以密度、色阶卡、浓度和绘制方式控制外观，所有写入绑定活跃配置归属。
 模块边界：只修改已有 Config.informationHighlight，不分析正文；设置持久化由父级现有配置服务负责。
 -->
 <template>
@@ -13,7 +13,7 @@
     </div>
     <div class="highlight-enable">
       <span class="highlight-enable-copy"><strong>{{ t('informationHighlight.enabled') }}</strong><small>{{ t('informationHighlight.enabled.description') }}</small></span>
-      <ElSwitch :model-value="config.informationHighlight.enabled" :disabled="!context.active.value" :aria-label="t('informationHighlight.enabled')" :onUpdate:modelValue="actions.enabled" data-information-highlight-enabled />
+      <ElSwitch :model-value="config.informationHighlight.enabled" :disabled="!context.active.value || confirmingEnabled" :aria-label="t('informationHighlight.enabled')" :onUpdate:modelValue="actions.enabled" data-information-highlight-enabled />
     </div>
     <div v-if="!compact" class="highlight-enable">
       <span class="highlight-enable-copy"><strong>{{ t('informationHighlight.clickToTranslate') }}</strong><small>{{ t('informationHighlight.clickToTranslate.description') }}</small><small v-if="selectionTranslationDisabled" class="highlight-inline-hint" data-information-highlight-selection-disabled-hint>{{ t('informationHighlight.clickToTranslate.selectionDisabledHint') }}</small></span>
@@ -51,11 +51,22 @@
       </div>
     </div>
     <CustomHotkeyInput v-if="hotkeyDialog" :model-value="hotkeyDialog" :current-value="config.informationHighlight.hotkey" :validate="hotkeyConflict" :onUpdate:modelValue="closeHotkey" :onConfirm="actions.hotkey" :onCancel="closeHotkey" />
+    <ElDialog v-if="enabledConfirmation" :key="enabledConfirmation.sequence" :model-value="true" class="fluentread-information-highlight-enable-dialog" :title="t('informationHighlight.enabled.confirmTitle')" width="min(380px, calc(100vw - 24px))" align-center append-to-body destroy-on-close :show-close="false" :close-on-click-modal="false" :close-on-press-escape="true" :before-close="enabledConfirmationActions.cancel" :onUpdate:modelValue="enabledConfirmationActions.open" :onClose="enabledConfirmationActions.cancel" :onOpenAutoFocus="focusEnabledConfirmCancel" :onOpened="focusEnabledConfirmCancel" data-information-highlight-enabled-dialog data-information-highlight-enabled-confirmation>
+      <template #header>
+        <div class="highlight-confirm-heading"><h2>{{ t('informationHighlight.enabled.confirmTitle') }}</h2><button type="button" class="highlight-confirm-close" :aria-label="t('common.cancel')" :onClick="enabledConfirmationActions.cancel" data-information-highlight-enabled-close><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg></button></div>
+      </template>
+      <div class="highlight-confirm-body" data-testid="information-highlight-enabled-confirmation">
+        <p>{{ t('informationHighlight.enabled.confirmBody') }}</p>
+      </div>
+      <template #footer>
+        <div class="highlight-confirm-actions"><button ref="enabledConfirmCancel" type="button" class="highlight-confirm-cancel" :onClick="enabledConfirmationActions.cancel" data-information-highlight-enabled-cancel>{{ t('common.cancel') }}</button><button type="button" class="highlight-confirm-primary" :onClick="enabledConfirmationActions.confirm" data-information-highlight-enabled-confirm>{{ t('informationHighlight.enabled.confirmAction') }}</button></div>
+      </template>
+    </ElDialog>
   </div>
 </template>
 <script setup lang="ts">
-import {computed, defineAsyncComponent, ref, watch} from 'vue'
-import {ElMessage, ElSwitch} from 'element-plus'
+import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
+import {ElDialog, ElMessage, ElSwitch} from 'element-plus'
 import type {Config} from '@/src/core/config/model'
 import type {InformationHighlightDensity, InformationHighlightColor, InformationHighlightIntensity, InformationHighlightStyle} from '@/src/core/config/informationHighlight'
 import {INFORMATION_HIGHLIGHT_COLORS, INFORMATION_HIGHLIGHT_PALETTES, informationHighlightOpacity} from '@/src/features/information-highlight/domain/public'
@@ -82,7 +93,46 @@ const intensities: InformationHighlightIntensity[] = ['soft', 'standard', 'stron
 const rampLevels = [0, 2, 3, 5, 7]
 const hotkeyDialog = ref(false)
 const closeHotkey = () => {hotkeyDialog.value = false}
-watch(context.revision, closeHotkey, {flush: 'sync'})
+interface AutoHighlightConfirmation {
+  sequence: number
+  confirm: () => void
+  cancel: () => void
+}
+const enabledConfirmation = ref<AutoHighlightConfirmation | null>(null)
+const confirmingEnabled = computed(() => enabledConfirmation.value !== null)
+const enabledConfirmCancel = ref<HTMLButtonElement>()
+let enabledConfirmationSequence = 0
+const pageDocument = typeof document === 'undefined' ? undefined : document
+function cancelEnabledConfirmation() {
+  enabledConfirmationSequence++
+  enabledConfirmation.value = null
+}
+function requestEnabledConfirmation(current: () => boolean) {
+  if (!current() || pageDocument?.visibilityState === 'hidden' || confirmingEnabled.value || props.config.informationHighlight.enabled) return
+  const sequence = ++enabledConfirmationSequence
+  enabledConfirmation.value = {
+    sequence,
+    confirm: () => {
+      if (!current() || sequence !== enabledConfirmationSequence || enabledConfirmation.value?.sequence !== sequence) return
+      // 消费本次确认后再写入配置；重复点击或旧弹窗回调不能再次开启自动高亮。
+      cancelEnabledConfirmation()
+      props.config.informationHighlight = {...props.config.informationHighlight, enabled: true}
+    },
+    cancel: () => {if (sequence === enabledConfirmationSequence) cancelEnabledConfirmation()},
+  }
+}
+const enabledConfirmationActions = computed(() => {
+  const pending = enabledConfirmation.value
+  return {confirm: () => pending?.confirm(), cancel: () => pending?.cancel(), open: (value: boolean) => {if (!value) pending?.cancel()}}
+})
+function focusEnabledConfirmCancel() {
+  const sequence = enabledConfirmation.value?.sequence
+  void nextTick(() => {if (sequence !== undefined && enabledConfirmation.value?.sequence === sequence) enabledConfirmCancel.value?.focus({preventScroll: true})})
+}
+function visibilityChanged() {if (pageDocument?.visibilityState === 'hidden') cancelEnabledConfirmation()}
+watch(context.revision, () => {closeHotkey(); cancelEnabledConfirmation()}, {flush: 'sync'})
+onMounted(() => {pageDocument?.addEventListener('visibilitychange', visibilityChanged)})
+onUnmounted(() => {cancelEnabledConfirmation(); pageDocument?.removeEventListener('visibilitychange', visibilityChanged)})
 /** 已启用快捷键不能抢占其他动作；停用草稿可编辑，重新启用时重读当前占用。 */
 function hotkeyConflict(hotkey: string, enabled = props.config.informationHighlight.hotkeyEnabled): string {
   if (!enabled) return ''
@@ -111,7 +161,13 @@ const actions = computed(() => {
     if (conflict) {ElMessage.warning(conflict); return}
     closeHotkey(); props.config.informationHighlight = {...props.config.informationHighlight, hotkeyEnabled: value === true}
   }, enabled: (value: unknown) => {
-    if (current()) props.config.informationHighlight = {...props.config.informationHighlight, enabled: value === true}
+    if (!current()) return
+    if (value === true) {
+      if (!props.config.informationHighlight.enabled) requestEnabledConfirmation(current)
+      return
+    }
+    cancelEnabledConfirmation()
+    props.config.informationHighlight = {...props.config.informationHighlight, enabled: false}
   }, clickToTranslate: (value: unknown) => {
     if (!current()) return
     const {clickToTranslate: _previous, ...rest} = props.config.informationHighlight
@@ -162,6 +218,23 @@ const styleChoices = computed(() => {const current = context.capture(); return s
 .highlight-style-sample i { flex: 1; height: 10px; min-width: 0; border-radius: 3px; background: rgb(var(--highlight-palette-rgb) / var(--highlight-sample-opacity)); }
 .sample-underline i { height: 7px; border-radius: 0; border-bottom: 2px solid rgb(var(--highlight-palette-rgb) / var(--highlight-sample-opacity)); background: transparent; }
 .is-compact { gap: 14px; }
+:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog) { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line, #e5e8ef); border-radius: 18px; color: var(--ink, #172033); background: var(--surface, #fff); box-shadow: 0 20px 60px rgba(23, 32, 51, .2); font-family: inherit; --el-dialog-bg-color: var(--surface, #fff); }
+:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__header) { margin: 0; padding: 20px 22px 0; flex: none; }
+:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__body) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 22px 20px; color: var(--ink, #172033); }
+:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__footer) { padding: 0 22px 20px; flex: none; }
+.highlight-confirm-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.highlight-confirm-heading h2 { margin: 0; color: var(--ink); font-size: 17px; font-weight: 600; line-height: 1.45; }
+.highlight-confirm-close { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; flex: none; border: 0; border-radius: 8px; color: var(--muted); background: transparent; cursor: pointer; }
+.highlight-confirm-close:hover { color: var(--ink); background: var(--surface-soft); }
+.highlight-confirm-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.highlight-confirm-body p { margin: 0; color: var(--muted, #637184); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.highlight-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.highlight-confirm-actions button { min-height: 36px; padding: 7px 14px; border: 1px solid var(--line, #dce3eb); border-radius: 9px; color: var(--ink, #25354b); background: var(--surface, #fff); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.highlight-confirm-actions .highlight-confirm-primary { border-color: var(--brand, #3680dd); color: var(--skin-action-text, #fff); background: var(--brand, #3680dd); }
+.highlight-confirm-actions .highlight-confirm-primary:hover { border-color: var(--brand-strong, #2464b8); background: var(--brand-strong, #2464b8); }
+.highlight-confirm-actions .highlight-confirm-cancel:hover { background: var(--surface-soft, #f6f8fb); }
+.highlight-confirm-actions button:focus-visible, .highlight-confirm-close:focus-visible { outline: 2px solid var(--brand, #3680dd); outline-offset: 2px; }
+@media (max-width: 480px) { :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__header) { padding: 16px 16px 0; } :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__body) { padding: 12px 16px 16px; } :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__footer) { padding: 0 16px 16px; } }
 @media (max-width: 370px) { .highlight-colors { grid-template-columns: repeat(2, minmax(0, 1fr)); } .highlight-styles { gap: 5px; } .highlight-styles button { padding: 9px 4px; } }
 @media (prefers-reduced-motion: reduce) { .highlight-segments button, .highlight-colors button, .highlight-styles button { transition: none; } }
 </style>

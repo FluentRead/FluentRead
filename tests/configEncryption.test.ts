@@ -188,4 +188,51 @@ describe('配置 AES-GCM 加密', () => {
             await expect(decryptConfigValue(payload, runtime, `key-${i}`)).resolves.toEqual({index: i});
         }
     });
+
+    it('陈旧失败的密钥派生 Promise 不会误删后来同键的新有效缓存条目', async () => {
+        let rejectSlow!: (error: Error) => void;
+        let slowStarted = false;
+        let raceKeyDigestCalls = 0;
+        const raceRuntime = {
+            crypto: {
+                getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+                subtle: {
+                    digest: async (algo: AlgorithmIdentifier, data: BufferSource) => {
+                        const text = new TextDecoder().decode(data as ArrayBufferView);
+                        if (text === 'race-key') {
+                            raceKeyDigestCalls += 1;
+                            if (!slowStarted) {
+                                slowStarted = true;
+                                return new Promise<ArrayBuffer>((_resolve, reject) => {
+                                    rejectSlow = reject;
+                                });
+                            }
+                        }
+                        return globalThis.crypto.subtle.digest(algo, data);
+                    },
+                    importKey: globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle),
+                    encrypt: globalThis.crypto.subtle.encrypt.bind(globalThis.crypto.subtle),
+                    decrypt: globalThis.crypto.subtle.decrypt.bind(globalThis.crypto.subtle),
+                },
+            },
+            encoder: new TextEncoder(),
+            decoder: new TextDecoder(),
+        } as unknown as Parameters<typeof encryptConfigValue>[1];
+
+        const slowFailure = encryptConfigValue({step: 'stale'}, raceRuntime, 'race-key');
+        // 写入 16 个不同密钥淘汰仍在途的旧条目，使同键新请求建立独立的新缓存项。
+        for (let i = 0; i < 16; i += 1) {
+            await encryptConfigValue({pad: i}, raceRuntime, `pad-key-${i}`);
+        }
+        const freshPayload = await encryptConfigValue({step: 'fresh'}, raceRuntime, 'race-key');
+        expect(raceKeyDigestCalls).toBe(2);
+
+        rejectSlow(new Error('stale digest rejected'));
+        await expect(slowFailure).rejects.toThrow('stale digest rejected');
+
+        // 旧 Promise 拒绝后不得删除 fresh 缓存；再次使用同键应直接命中缓存（digest 次数保持为 2）。
+        await expect(encryptConfigValue({step: 'reuse'}, raceRuntime, 'race-key')).resolves.toBeTruthy();
+        expect(raceKeyDigestCalls).toBe(2);
+        await expect(decryptConfigValue(freshPayload, raceRuntime, 'race-key')).resolves.toEqual({step: 'fresh'});
+    });
 });

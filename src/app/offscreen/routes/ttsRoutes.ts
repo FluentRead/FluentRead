@@ -18,6 +18,7 @@ import {OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE} from '@/src/platform/offscreen/
 import {createSelectionTtsPlaybackAdmission} from '../ttsPlaybackAdmission';
 import {
     cancelRequest,
+    createCancellableRequestTracker,
     errorMessage,
     isRecord,
     requiredRequestId,
@@ -56,7 +57,8 @@ function serializeLocalTtsAudio(value: LocalTtsAudio): LocalTtsSerializedAudio {
 
 export function createTtsRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     const ttsAdmission = createSelectionTtsPlaybackAdmission();
-    const activeLocalTts = new Map<string, AbortController>();
+    const localTtsRequests = createCancellableRequestTracker(256);
+    const activeLocalTts = localTtsRequests.active;
 
     const guardedSelectionControl = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
         (message, sender, sendResponse) => {
@@ -149,6 +151,10 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
             let requestId: string;
             try {
                 requestId = requiredRequestId(message.requestId);
+                if (localTtsRequests.consumeCancellation(requestId)) {
+                    sendResponse({success: false, cancelled: true, requestId, error: '本地 TTS 请求已取消'});
+                    return true;
+                }
                 if (activeLocalTts.has(requestId)) throw new Error('Offscreen 本地 TTS requestId 正在执行');
                 requiredString(message.text, 'text');
                 requiredString(message.language, 'language');
@@ -171,7 +177,7 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
             return true;
         },
         [OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE]: (message, _sender, sendResponse) => {
-            cancelRequest(activeLocalTts, message, sendResponse);
+            cancelRequest(activeLocalTts, message, sendResponse, localTtsRequests.rememberCancellation);
             return true;
         },
         READ_ALONG_ENQUEUE: guardedSelectionControl((message, _sender, sendResponse) => {

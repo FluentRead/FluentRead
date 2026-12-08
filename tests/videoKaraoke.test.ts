@@ -86,6 +86,30 @@ describe('逐字高亮切分与时间换算', () => {
     expect(locateVideoKaraokePosition([], .5)).toEqual({index: 0, fraction: 0});
     expect(locateVideoKaraokePosition([Number.MIN_VALUE], 0.9999)).toEqual({index: 1, fraction: 0});
   });
+
+  it('兼容 ASCII 数字/标点、非 ASCII 字母与代理对表情的权重计算及多段二分定位', () => {
+    const parts = splitVideoKaraokeParts('2026: a? b; café Привет, 😀-ok. wow!');
+    expect(parts.map(part => part.text).join('')).toBe('2026: a? b; café Привет, 😀-ok. wow!');
+    const weighted = parts.filter(part => part.weight > 0);
+    expect(weighted[0].text).toBe('2026:');
+    expect(weighted[0].weight).toBeCloseTo(2.2, 5);
+    expect(weighted[1].text).toBe('a?');
+    expect(weighted[1].weight).toBeCloseTo(1.2, 5);
+    expect(weighted[2].text).toBe('b;');
+    expect(weighted[2].weight).toBeCloseTo(1.2, 5);
+    expect(weighted[3].text).toBe('café');
+    expect(weighted[3].weight).toBeCloseTo(1.6, 5);
+    expect(weighted[4].text).toBe('Привет,');
+    expect(weighted[4].weight).toBeCloseTo(3.0, 5);
+    expect(weighted[5].text).toBe('😀-ok.');
+    expect(weighted[5].weight).toBeCloseTo(1.4, 5);
+    expect(weighted[6].text).toBe('wow!');
+    expect(weighted[6].weight).toBeCloseTo(1.8, 5);
+
+    const ends = Array.from({length: 32}, (_, idx) => (idx + 1) * 2);
+    expect(locateVideoKaraokePosition(ends, 0.5)).toEqual({index: 16, fraction: 0});
+    expect(locateVideoKaraokePosition(ends, 0.01)).toEqual({index: 0, fraction: 0.32});
+  });
 });
 
 describe('字幕行写入与上色', () => {

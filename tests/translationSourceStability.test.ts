@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {isNonTranslatableLiveData} from '@/src/core/translation/liveData';
 import {createTranslationSourceHistory, observeTranslationSource} from '@/src/features/full-page-translation/content/sourceStability';
-import {TranslationCandidateCore, collectLiveTranslationTextSlots, extractTranslationText} from '@/src/core/translation/public';
+import {TranslationCandidateCore, collectLiveTranslationTextSlots, extractTranslationText, isMeaningfulTranslationText, normalizeTranslationText} from '@/src/core/translation/public';
 import {isProtectedDescendantElement} from '@/src/core/translation/dom';
 
 describe('时间、时长和动态来源过滤', () => {
@@ -343,5 +343,14 @@ describe('时间、时长和动态来源过滤', () => {
         expect(observeTranslationSource(history, identity, 'Orders: 4', 10200).kind).toBe('settling');
         expect(observeTranslationSource(history, identity.cloneNode(), 'Visitors: 3', 10300).kind).toBe('ready');
         expect(observeTranslationSource(history, identity, '100', 11000).kind).toBe('settling');
+    });
+
+    it('社交提及剔除后仅剩空白、标识符或实时数值时不视为有意义正文', () => {
+        expect(isMeaningfulTranslationText('@alice @bob')).toBe(false);
+        expect(isMeaningfulTranslationText('@alice 12:34')).toBe(false);
+        expect(isMeaningfulTranslationText('@alice https://example.com')).toBe(false);
+        expect(isMeaningfulTranslationText('@alice Hello world')).toBe(true);
+        expect(normalizeTranslationText('Hello  world')).toBe('Hello world');
+        expect(normalizeTranslationText('Hello\u00A0world')).toBe('Hello world');
     });
 });

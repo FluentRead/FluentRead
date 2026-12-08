@@ -247,17 +247,27 @@ export const NAVIGATION_SECTION_ALIASES: ReadonlyMap<string, string> = new Map([
 
 export const DEFAULT_NAVIGATION_SECTION = navigationItems[0].id
 
+const NAVIGATION_ITEM_BY_ID: ReadonlyMap<string, NavigationItem> = new Map(
+  navigationItems.map((item) => [item.id, item] as const),
+)
+const DEFAULT_NAVIGATION_SEARCH_TEXTS: readonly string[] = navigationItems.map((item) =>
+  `${item.label}${item.description}${item.heading}${item.summary}${item.searchDescription}`.toLocaleLowerCase(),
+)
+const DEFAULT_TARGET_SEARCH_TEXTS: readonly string[] = settingsSearchTargets.map((item) =>
+  `${item.label}${item.description}${item.searchTerms}`.toLocaleLowerCase(),
+)
+
 /** 根据 section id 返回有效导航项，无效值稳定回落到通用设置。 */
 export function resolveNavigationItem(sectionId: string): NavigationItem {
   const resolvedSection = NAVIGATION_SECTION_ALIASES.get(sectionId) ?? sectionId
-  return navigationItems.find((item) => item.id === resolvedSection) ?? navigationItems[0]
+  return NAVIGATION_ITEM_BY_ID.get(resolvedSection) ?? navigationItems[0]
 }
 
 /** 统一解析 URL hash，避免入口组件重复维护导航校验。 */
 export function resolveRequestedSection(hash: string): string {
   const requestedSection = hash.startsWith('#') ? hash.slice(1) : hash
   const resolvedSection = NAVIGATION_SECTION_ALIASES.get(requestedSection) ?? requestedSection
-  return navigationItems.some((item) => item.id === resolvedSection)
+  return NAVIGATION_ITEM_BY_ID.has(resolvedSection)
     ? resolvedSection
     : DEFAULT_NAVIGATION_SECTION
 }
@@ -274,16 +284,37 @@ export function filterNavigationItems(query: string, items: readonly NavigationI
   const keyword = query.trim().toLocaleLowerCase()
   if (!keyword) return []
   const languageSearch = isUiLanguageSearch(query)
-  return items.filter(item => (languageSearch && item.id === 'settings-general') ||
-    `${item.label}${item.description}${item.heading}${item.summary}${item.searchDescription}`.toLocaleLowerCase().includes(keyword))
-    .sort((left, right) => languageSearch ? Number(right.id === 'settings-general') - Number(left.id === 'settings-general') : 0)
+  const useDefaultIndex = items === navigationItems
+  const matched: NavigationItem[] = []
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!
+    const haystack = useDefaultIndex
+      ? DEFAULT_NAVIGATION_SEARCH_TEXTS[i]!
+      : `${item.label}${item.description}${item.heading}${item.summary}${item.searchDescription}`.toLocaleLowerCase()
+    if ((languageSearch && item.id === 'settings-general') || haystack.includes(keyword)) {
+      matched.push(item)
+    }
+  }
+  if (languageSearch && matched.length > 1) {
+    matched.sort((left, right) => Number(right.id === 'settings-general') - Number(left.id === 'settings-general'))
+  }
+  return matched
 }
 
 /** 控件搜索保留完整标签匹配，支持从搜索结果直达表单中的具体位置。 */
 export function filterSettingsSearchTargets(query: string, items: readonly SettingsSearchTarget[] = settingsSearchTargets): SettingsSearchTarget[] {
   const keyword = query.trim().toLocaleLowerCase()
   if (!keyword) return []
-  return items.filter(item => `${item.label}${item.description}${item.searchTerms}`.toLocaleLowerCase().includes(keyword))
+  const useDefaultIndex = items === settingsSearchTargets
+  const matched: SettingsSearchTarget[] = []
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!
+    const haystack = useDefaultIndex
+      ? DEFAULT_TARGET_SEARCH_TEXTS[i]!
+      : `${item.label}${item.description}${item.searchTerms}`.toLocaleLowerCase()
+    if (haystack.includes(keyword)) matched.push(item)
+  }
+  return matched
 }
 
 /** 页内分类只决定展示位置，不写入用户配置；搜索与跨页入口共享此注册表。 */

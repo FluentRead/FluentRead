@@ -357,9 +357,10 @@ function detectRegionsAndMath(
         if (labels.length) {figures[index] = union(figure, labels[0]); attachedFigureLabels.add(labels[0]);}
     }
     const tables = [...tableRegions(input.graphics, input.width, figures), ...shadedTables, ...captionedTables.map(table => table.bounds)];
+    const rasterImages = input.graphics.filter(shape => shape.kind === 'image');
     const regions: PdfPreservedRegion[] = [
         ...figures.map((box, index) => {
-            const rasterShapes = input.graphics.filter(shape => shape.kind === 'image' && overlaps(box, shape, 1));
+            const rasterShapes = rasterImages.filter(shape => overlaps(box, shape, 1));
             const imageRect = rasterShapes.length
                 ? rasterShapes.reduce<Rectangle>((acc, shape) => union(acc, shape), rasterShapes[0])
                 : undefined;
@@ -792,43 +793,107 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         if (!columnEdges.has(key)) columnEdges.set(key, lines.reduce((edge, other) => Math.abs(other.x - line.x) <= font * 3 && Math.abs(other.fontSize - line.fontSize) <= 0.6 ? Math.max(edge, right(other)) : edge, 0));
         return columnEdges.get(key)!;
     };
-    const tableEdges = new Map<PdfPreservedRegion, {xs: number[]; ys: number[]; rules: Rectangle[]}>();
+    interface TableEdgeCache {
+        xs: number[];
+        ys: number[];
+        verticalRules: Rectangle[];
+        horizontalRules: Rectangle[];
+        shortVerticalRules: Rectangle[];
+        regionGraphics: PdfGraphicsShape[];
+        shaded: boolean;
+        baselineSlack: number;
+        numericLines: LayoutLine[];
+        rowEdgesByColumn: Map<string, number[]>;
+    }
+    const tableEdges = new Map<PdfPreservedRegion, TableEdgeCache>();
+    const allPathGraphics = input.graphics.filter(shape => shape.kind === 'path');
+    const isNumericTableLine = (other: LayoutLine): boolean => !readable(other.text)
+        && ((/\d/u.test(other.text)
+            && (!/\p{L}/u.test(other.text.replace(/(\d)[eE]([+\-−]?\d)/gu, '$1$2'))
+                || /^[+\-−]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+\-−]?\d+)?\s*°?\p{L}+\p{N}*(?:[\/·⋅*]°?\p{L}+\p{N}*)*$/u.test(other.text.trim())))
+            || /^[OΩΘo]\s*\(/u.test(other.text.trim()));
+    const getTableEdges = (region: PdfPreservedRegion): TableEdgeCache => {
+        const cached = tableEdges.get(region);
+        if (cached) return cached;
+        const regionGraphics = allPathGraphics.filter(shape => shape.x >= region.x - 2 && right(shape) <= right(region) + 2
+            && shape.y >= region.y - 2 && bottom(shape) <= bottom(region) + 2);
+        const regionDividers = tableDividers.filter(divider => divider.x >= region.x - 2 && right(divider) <= right(region) + 2
+            && divider.y >= region.y - 2 && bottom(divider) <= bottom(region) + 2);
+        const rules: Rectangle[] = [...regionGraphics, ...regionDividers];
+        const verticalRules = rules.filter(shape => shape.width <= 2 && shape.height >= 4);
+        const horizontalRules = rules.filter(shape => shape.height <= 2 && shape.width >= 6);
+        const shortVerticalRules = verticalRules.filter(shape => shape.height <= font * 1.5);
+        const shaded = shadedTables.some(table => Math.abs(table.y - region.y) < 1 && Math.abs(table.x - region.x) < 1);
+        let xs = uniqueEdges([region.x, ...verticalRules.map(shape => shape.x), right(region)]);
+        if (!verticalRules.length && shaded) {
+            const anchors = uniqueEdges(lines.filter(line => coversLine(region, line)).map(line => line.x));
+            const padding = Math.max(2, Math.min(font, anchors[0] - region.x));
+            xs = [region.x, ...anchors.slice(1).map(x => x - padding), right(region)];
+        }
+        const ys = uniqueEdges(rules.flatMap(shape => shape.width >= region.width * 0.7
+            || shape.width <= 2 && shape.height <= font * 1.5 ? [shape.y, bottom(shape)] : []));
+        const baselineSlack = captionedTables.some(table => Math.abs(table.bounds.x - region.x) < 1 && Math.abs(table.bounds.y - region.y) < 1) ? font * .35 : 1;
+        const numericLines = linesByBaseline.filter(other => coversLine(region, other) && isNumericTableLine(other));
+        const entry: TableEdgeCache = {
+            xs,
+            ys: ys.length >= 2 ? ys : [region.y, bottom(region)],
+            verticalRules,
+            horizontalRules,
+            shortVerticalRules,
+            regionGraphics,
+            shaded,
+            baselineSlack,
+            numericLines,
+            rowEdgesByColumn: new Map(),
+        };
+        tableEdges.set(region, entry);
+        return entry;
+    };
+    const findEdgeLe = (edges: readonly number[], target: number, fallback: number): number => {
+        for (let i = edges.length - 1; i >= 0; i -= 1) if (edges[i] <= target) return edges[i];
+        return fallback;
+    };
+    const findEdgeLt = (edges: readonly number[], target: number, fallback: number): number => {
+        for (let i = edges.length - 1; i >= 0; i -= 1) if (edges[i] < target) return edges[i];
+        return fallback;
+    };
+    const findEdgeGt = (edges: readonly number[], target: number, fallback: number): number => {
+        for (let i = 0; i < edges.length; i += 1) if (edges[i] > target) return edges[i];
+        return fallback;
+    };
     const cellBounds = (draft: DraftBlock): Rectangle | undefined => {
         if (draft.region?.kind !== 'table') return;
         const region = draft.region;
-        if (!tableEdges.has(region)) {
-            const rules = [...input.graphics, ...tableDividers.map(divider => ({...divider, kind: 'path'}))].filter(shape => shape.kind === 'path' && shape.x >= region.x - 2 && right(shape) <= right(region) + 2
-                && shape.y >= region.y - 2 && bottom(shape) <= bottom(region) + 2);
-            const vertical = rules.filter(shape => shape.width <= 2 && shape.height >= 4);
-            let xs = uniqueEdges([region.x, ...vertical.map(shape => shape.x), right(region)]);
-            if (!vertical.length && shadedTables.some(table => Math.abs(table.y - region.y) < 1 && Math.abs(table.x - region.x) < 1)) {
-                const anchors = uniqueEdges(lines.filter(line => coversLine(region, line)).map(line => line.x));
-                const padding = Math.max(2, Math.min(font, anchors[0] - region.x));
-                xs = [region.x, ...anchors.slice(1).map(x => x - padding), right(region)];
-            }
-            const ys = uniqueEdges(rules.flatMap(shape => shape.width >= region.width * 0.7
-                || shape.width <= 2 && shape.height <= font * 1.5 ? [shape.y, bottom(shape)] : []));
-            tableEdges.set(region, {xs, ys: ys.length >= 2 ? ys : [region.y, bottom(region)], rules});
-        }
-        const {xs, ys, rules} = tableEdges.get(region)!;
+        const edges = getTableEdges(region);
         const center = draft.bounds.x + draft.bounds.width / 2;
         const first = draft.lines[0];
         const last = draft.lines.at(-1)!;
-        const hasVerticalRules = rules.some(shape => shape.width <= 2 && shape.height >= 4);
-        const activeVertical = rules.filter(shape => shape.width <= 2 && shape.height >= 4
-            && shape.y <= last.baseline + 2 && bottom(shape) >= first.baseline - 2);
+        const hasVerticalRules = edges.verticalRules.length > 0;
         const rowXs = hasVerticalRules
-            ? uniqueEdges([region.x, ...activeVertical.map(shape => shape.x), right(region)])
-            : xs;
-        const x = [...rowXs].reverse().find(edge => edge <= center) ?? region.x;
-        const endX = rowXs.find(edge => edge > center) ?? right(region);
-        const localRows = uniqueEdges(rules.filter(shape => shape.height <= 2 && shape.width >= 6 && shape.x <= x + 2 && right(shape) >= endX - 2)
-            .flatMap(shape => [shape.y, bottom(shape)]));
-        const shortEdges = rules.filter(shape => shape.width <= 2 && shape.height >= 4 && shape.height <= font * 1.5
-            && (Math.abs(shape.x - x) <= 1 || Math.abs(shape.x - endX) <= 1)).flatMap(shape => [shape.y, bottom(shape)]);
-        const rowEdges = localRows.length >= 2 ? uniqueEdges([...localRows, ...shortEdges]) : ys;
-        const y = [...rowEdges].reverse().find(edge => edge < first.baseline) ?? region.y;
-        const endY = rowEdges.find(edge => edge > last.baseline) ?? bottom(region);
+            ? uniqueEdges([
+                region.x,
+                ...edges.verticalRules
+                    .filter(shape => shape.y <= last.baseline + 2 && bottom(shape) >= first.baseline - 2)
+                    .map(shape => shape.x),
+                right(region),
+            ])
+            : edges.xs;
+        const x = findEdgeLe(rowXs, center, region.x);
+        const endX = findEdgeGt(rowXs, center, right(region));
+        const colKey = `${x}:${endX}`;
+        let rowEdges = edges.rowEdgesByColumn.get(colKey);
+        if (!rowEdges) {
+            const localRows = uniqueEdges(edges.horizontalRules
+                .filter(shape => shape.x <= x + 2 && right(shape) >= endX - 2)
+                .flatMap(shape => [shape.y, bottom(shape)]));
+            const shortEdges = edges.shortVerticalRules
+                .filter(shape => Math.abs(shape.x - x) <= 1 || Math.abs(shape.x - endX) <= 1)
+                .flatMap(shape => [shape.y, bottom(shape)]);
+            rowEdges = localRows.length >= 2 ? uniqueEdges([...localRows, ...shortEdges]) : edges.ys;
+            edges.rowEdgesByColumn.set(colKey, rowEdges);
+        }
+        const y = findEdgeLt(rowEdges, first.baseline, region.y);
+        const endY = findEdgeGt(rowEdges, last.baseline, bottom(region));
         return {x, y, width: Math.max(1, endX - x), height: Math.max(1, endY - y)};
     };
     let singleLineCells: Map<PdfPreservedRegion, Map<LayoutLine, Rectangle | undefined>> | undefined;
@@ -842,38 +907,36 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
     const sameGridCell = (last: LayoutLine, line: LayoutLine, region: PdfPreservedRegion) => {
         const first = singleLineCellBounds(last, region);
         const next = singleLineCellBounds(line, region);
-        return !!first && !!next && tableEdges.get(region)!.rules.some(shape => shape.width <= 2 && shape.height >= 4)
+        return !!first && !!next && getTableEdges(region).verticalRules.length > 0
             && first.x === next.x && first.y === next.y && first.width === next.width && first.height === next.height;
     };
     const newTableRow = (last: LayoutLine, line: LayoutLine, region: PdfPreservedRegion) => {
+        const edges = getTableEdges(region);
+        const minY = last.baseline + 1;
+        const maxY = line.baseline - 1;
         // 局部跨列横线（如 LaTeX \cmidrule）分隔多级表头的上下两层，优先级高于相邻列短横线豁免。
-        const hasLocalHorizontalRule = input.graphics.some(shape => shape.kind === 'path'
-            && shape.x >= region.x - 2 && right(shape) <= right(region) + 2
-            && shape.height <= 2 && shape.width >= Math.max(12, Math.min(last.width, line.width) * 0.6)
+        const minRuleWidth = Math.max(12, Math.min(last.width, line.width) * 0.6);
+        const hasLocalHorizontalRule = edges.regionGraphics.some(shape => shape.height <= 2
+            && shape.width >= minRuleWidth
             && shape.x <= right(last) + 2 && right(shape) >= last.x - 2
-            && [shape.y, bottom(shape)].some(y => y > last.baseline + 1 && y < line.baseline - 1));
+            && ((shape.y > minY && shape.y < maxY) || (bottom(shape) > minY && bottom(shape) < maxY)));
         if (hasLocalHorizontalRule) return true;
         if (sameGridCell(last, line, region)) {
             const cell = singleLineCellBounds(last, region)!;
-            if (tableEdges.get(region)!.rules.some(shape => shape.height <= 2 && shape.width >= 6
-                && shape.y > cell.y + 1 && bottom(shape) < bottom(cell) - 1
+            if (edges.horizontalRules.some(shape => shape.y > cell.y + 1 && bottom(shape) < bottom(cell) - 1
                 && (shape.x >= right(cell) - 2 || right(shape) <= cell.x + 2))) return false;
         }
-        const shaded = shadedTables.some(table => Math.abs(table.x - region.x) < 1 && Math.abs(table.y - region.y) < 1);
-        if (input.graphics.some(shape => shape.kind === 'path' && shape.x >= region.x - 2 && right(shape) <= right(region) + 2
-            && (shape.width >= region.width * 0.7 && (shape.height <= 2 || shaded)
-                || shape.width <= 2 && shape.height <= line.fontSize * 1.5)
-            && [shape.y, bottom(shape)].some(y => y > last.baseline + 1 && y < line.baseline - 1))) return true;
-        const baselineSlack = captionedTables.some(table => Math.abs(table.bounds.x - region.x) < 1 && Math.abs(table.bounds.y - region.y) < 1) ? font * .35 : 1;
-        return lines.some(other => coversLine(region, other) && Math.abs(other.baseline - line.baseline) <= baselineSlack
-            && !readable(other.text)
-            && ((/\d/u.test(other.text)
-                && (!/\p{L}/u.test(other.text.replace(/(\d)[eE]([+\-−]?\d)/gu, '$1$2'))
-                    || /^[+\-−]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+\-−]?\d+)?\s*°?\p{L}+\p{N}*(?:[\/·⋅*]°?\p{L}+\p{N}*)*$/u.test(other.text.trim())))
-                || /^[OΩΘo]\s*\(/u.test(other.text.trim())));
+        if (edges.regionGraphics.some(shape => (shape.width >= region.width * 0.7 && (shape.height <= 2 || edges.shaded)
+            || shape.width <= 2 && shape.height <= line.fontSize * 1.5)
+            && ((shape.y > minY && shape.y < maxY) || (bottom(shape) > minY && bottom(shape) < maxY)))) return true;
+        const minBaseline = line.baseline - edges.baselineSlack;
+        const maxBaseline = line.baseline + edges.baselineSlack;
+        const startIdx = lowerBoundBaseline(edges.numericLines, minBaseline);
+        return startIdx < edges.numericLines.length && edges.numericLines[startIdx].baseline <= maxBaseline;
     };
 
     const drafts: DraftBlock[] = [];
+    const lineDraft = new Map<LayoutLine, DraftBlock>();
     const panelDrafts = new Map<TextPanel, DraftBlock>();
     let active: DraftBlock[] = [];
     const lineIndexes = new Map(refinedLines.map((line, index) => [line, index]));
@@ -896,13 +959,23 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         /^(?:\(\d{4}\)|\d+(?:\s*,\s*\d+)*\s*\(\d{4}\)|\d+\s*\(\d+\)\s*:\s*\d+[–\-—]\d+(?:,\s*\d{4})?|\d+[–\-—]\d+|\d+|\[[\d,\s–\-—]+\])\.?$/u.test(text.trim());
     const hasInterveningDraft = (draft: DraftBlock, line: LayoutLine): boolean => {
         const lastBaseline = draft.lines.at(-1)!.baseline;
+        const minPeerBaseline = lastBaseline + 0.5;
+        const maxPeerBaseline = line.baseline - 0.5;
         const span = union(draft.bounds, line);
         const minPeerWidth = Math.min(draft.bounds.width, line.width) * 0.45;
-        return drafts.some(other => other !== draft && other.region === draft.region
-            && other.lines.some(peer => peer.baseline > lastBaseline + 0.5 && peer.baseline < line.baseline - 0.5
-                && Math.abs(peer.fontSize - line.fontSize) <= Math.max(0.6, line.fontSize * 0.2)
+        const fontLimit = Math.max(0.6, line.fontSize * 0.2);
+        for (let idx = lowerBoundBaseline(refinedLines, minPeerBaseline); idx < refinedLines.length; idx += 1) {
+            const peer = refinedLines[idx];
+            if (peer.baseline >= maxPeerBaseline) break;
+            const other = peer.baseline > minPeerBaseline ? lineDraft.get(peer) : undefined;
+            if (!other || other === draft || other.region !== draft.region) continue;
+            if (Math.abs(peer.fontSize - line.fontSize) <= fontLimit
                 && peer.width >= minPeerWidth
-                && Math.min(right(peer), right(span)) - Math.max(peer.x, span.x) > Math.min(peer.width, span.width) * 0.25));
+                && Math.min(right(peer), right(span)) - Math.max(peer.x, span.x) > Math.min(peer.width, span.width) * 0.25) {
+                return true;
+            }
+        }
+        return false;
     };
 
     for (const [lineIndex, line] of refinedLines.entries()) {
@@ -922,11 +995,12 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         const panel = panelLines.get(line);
         if (panel && !region) {
             const draft = panelDrafts.get(panel);
-            if (draft) {draft.lines.push(line); draft.bounds = union(draft.bounds, line);}
+            if (draft) {draft.lines.push(line); draft.bounds = union(draft.bounds, line); lineDraft.set(line, draft);}
             else {
                 const next: DraftBlock = {lines: [line], kind: 'text', bounds: line, panel};
                 panelDrafts.set(panel, next);
                 drafts.push(next);
+                lineDraft.set(line, next);
             }
             continue;
         }
@@ -981,8 +1055,8 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
                 if (!selected || selected.lines.at(-1)!.baseline < last.baseline) selected = draft;
             }
         }
-        if (selected) {selected.lines.push(line); selected.bounds = union(selected.bounds, line);}
-        else {const draft = {lines: [line], kind, region, bounds: line}; drafts.push(draft); active.push(draft);}
+        if (selected) {selected.lines.push(line); selected.bounds = union(selected.bounds, line); lineDraft.set(line, selected);}
+        else {const draft = {lines: [line], kind, region, bounds: line}; drafts.push(draft); active.push(draft); lineDraft.set(line, draft);}
     }
 
     for (let index = drafts.length - 1; index >= 0; index -= 1) {

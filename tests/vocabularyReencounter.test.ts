@@ -43,6 +43,10 @@ describe('saved expressions match real reading text', () => {
     const index=createExpressionIndex([saved('take \t  off','flight')]),text='Please TAKE\nOFF now.';
     expect(matchExpressions(text,index)).toEqual([{entryId:'flight',start:7,end:15}]);
     expect(matchExpressions(text,index,Infinity)).toEqual([{entryId:'flight',start:7,end:15}]);
+    // ASCII fast-path bails cleanly to Unicode stream on non-ASCII char after ASCII word or whitespace, and collapses mixed ASCII+NBSP whitespace.
+    expect(matchExpressions('take \u00a0off now', index)).toEqual([{entryId: 'flight', start: 0, end: 9}]);
+    expect(matchExpressions('arté art', createExpressionIndex([saved('art')]))).toEqual([{entryId: 'art', start: 5, end: 8}]);
+    expect(matchExpressions('art art', createExpressionIndex([saved('art'), saved('art gallery')]), 1)).toEqual([{entryId: 'art', start: 0, end: 3}]);
   });
   it('keeps full single-ASCII matching equivalent to streaming through overlap, boundaries, whitespace and literal punctuation', () => {
     for (const [text, term] of [['aa a a', 'a a'], ['a a a', 'a a'], ['art2 2art artful art', 'art'],

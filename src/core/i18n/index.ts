@@ -65,9 +65,11 @@ function getMessageLegacyCatalog(language: UiLanguage, bundle: UiLanguageBundle)
     return catalog;
 }
 
+const TEMPLATE_PARAM_PATTERN = /\{([a-zA-Z0-9_]+)\}/g;
+
 function formatMessage(template: string, params?: TranslationParams): string {
     if (!params || !template.includes('{')) return template;
-    return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (placeholder, name: string) => {
+    return template.replace(TEMPLATE_PARAM_PATTERN, (placeholder, name: string) => {
         const value = Object.hasOwn(params, name) ? params[name] : undefined;
         return value === undefined || value === null ? placeholder : String(value);
     });
@@ -103,17 +105,171 @@ function preserveWhitespace(value: string, trimmed: string, translated: string):
 }
 
 interface CompiledLegacyPattern {
+    readonly order: number;
     readonly pattern: RegExp;
     readonly template: string;
     readonly localizedCaptures: readonly number[];
     readonly requiresCjk: boolean;
+    readonly firstChar: number | undefined;
+    readonly lastChar: number | undefined;
+    readonly requiredLiteral: string | undefined;
+}
+
+interface CompiledLegacyPatternIndex {
+    readonly byFirstChar: ReadonlyMap<number, readonly CompiledLegacyPattern[]>;
+    readonly byLastChar: ReadonlyMap<number, readonly CompiledLegacyPattern[]>;
+    readonly unindexed: readonly CompiledLegacyPattern[];
 }
 
 interface CompiledLegacyPatternSet {
-    readonly early: readonly CompiledLegacyPattern[];
-    readonly earlyNoCjk: readonly CompiledLegacyPattern[];
-    readonly late: readonly CompiledLegacyPattern[];
-    readonly lateNoCjk: readonly CompiledLegacyPattern[];
+    readonly early: CompiledLegacyPatternIndex;
+    readonly earlyNoCjk: CompiledLegacyPatternIndex;
+    readonly late: CompiledLegacyPatternIndex;
+    readonly lateNoCjk: CompiledLegacyPatternIndex;
+}
+
+const REGEX_META_CHARS = new Set(['^', '$', '\\', '.', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|']);
+
+function isSimpleLiteralChar(ch: string, code: number): boolean {
+    return !REGEX_META_CHARS.has(ch) && (code < 0xd800 || code > 0xdfff);
+}
+
+function isOptionalQuantifierAt(source: string, index: number): boolean {
+    const next = source[index];
+    return next === '?' || next === '*' || (next === '{' && source[index + 1] === '0');
+}
+
+function skipRegexEscape(source: string, backslashIndex: number): number {
+    const next = source[backslashIndex + 1]!;
+    if (next === 'x') return backslashIndex + 3;
+    if (next === 'c') return backslashIndex + 2;
+    if (next === 'u') {
+        return source[backslashIndex + 2] === '{'
+            ? source.indexOf('}', backslashIndex + 3)
+            : backslashIndex + 5;
+    }
+    if (next === 'p' || next === 'P') return source.indexOf('}', backslashIndex + 3);
+    if (next === 'k') return source.indexOf('>', backslashIndex + 3);
+    if (next >= '1' && next <= '9') {
+        let end = backslashIndex + 1;
+        while (end + 1 < source.length && source[end + 1]! >= '0' && source[end + 1]! <= '9') {
+            end += 1;
+        }
+        return end;
+    }
+    return backslashIndex + 1;
+}
+
+function analyzeLegacyPatternSource(source: string): {
+    firstChar: number | undefined;
+    lastChar: number | undefined;
+    requiredLiteral: string | undefined;
+} {
+    let inClass = false;
+    let depth = 0;
+    let bestLiteral = '';
+    let currentLiteral = '';
+    let lastLiteralCode: number | undefined;
+    let endsWithDollar = false;
+    const flushLiteral = (): void => {
+        if (currentLiteral.length > bestLiteral.length) bestLiteral = currentLiteral;
+        currentLiteral = '';
+    };
+    for (let i = 0; i < source.length; i += 1) {
+        const ch = source[i]!;
+        if (ch === '\\') {
+            flushLiteral();
+            lastLiteralCode = undefined;
+            endsWithDollar = false;
+            i = skipRegexEscape(source, i);
+            continue;
+        }
+        if (inClass) {
+            if (ch === ']') inClass = false;
+            continue;
+        }
+        if (ch === '[') {
+            flushLiteral();
+            lastLiteralCode = undefined;
+            endsWithDollar = false;
+            inClass = true;
+            continue;
+        }
+        if (ch === '(') {
+            flushLiteral();
+            lastLiteralCode = undefined;
+            endsWithDollar = false;
+            depth += 1;
+            continue;
+        }
+        if (ch === ')') {
+            flushLiteral();
+            depth -= 1;
+            continue;
+        }
+        if (depth > 0) continue;
+        if (ch === '|') return {firstChar: undefined, lastChar: undefined, requiredLiteral: undefined};
+        if (ch === '{') {
+            flushLiteral();
+            lastLiteralCode = undefined;
+            endsWithDollar = false;
+            i = source.indexOf('}', i + 1);
+            continue;
+        }
+        if (ch === '$') {
+            flushLiteral();
+            endsWithDollar = true;
+            continue;
+        }
+        endsWithDollar = false;
+        const code = source.charCodeAt(i);
+        if (isSimpleLiteralChar(ch, code) && !isOptionalQuantifierAt(source, i + 1)) {
+            currentLiteral += ch;
+            lastLiteralCode = code;
+        } else {
+            flushLiteral();
+            lastLiteralCode = undefined;
+        }
+    }
+    flushLiteral();
+
+    let firstChar: number | undefined;
+    if (source.length >= 2 && source[0] === '^') {
+        const code = source.charCodeAt(1);
+        if (isSimpleLiteralChar(source[1]!, code) && !isOptionalQuantifierAt(source, 2)) firstChar = code;
+    }
+    const lastChar = firstChar === undefined && endsWithDollar ? lastLiteralCode : undefined;
+    const requiredLiteral = firstChar === undefined && lastChar === undefined && bestLiteral.length >= 2
+        ? bestLiteral
+        : undefined;
+    return {firstChar, lastChar, requiredLiteral};
+}
+
+function buildLegacyPatternIndex(patterns: readonly CompiledLegacyPattern[]): CompiledLegacyPatternIndex {
+    const byFirstChar = new Map<number, CompiledLegacyPattern[]>();
+    const byLastChar = new Map<number, CompiledLegacyPattern[]>();
+    const unindexed: CompiledLegacyPattern[] = [];
+    for (let i = 0; i < patterns.length; i += 1) {
+        const entry = patterns[i]!;
+        if (entry.firstChar !== undefined) {
+            let bucket = byFirstChar.get(entry.firstChar);
+            if (!bucket) {
+                bucket = [];
+                byFirstChar.set(entry.firstChar, bucket);
+            }
+            bucket.push(entry);
+        } else if (entry.lastChar !== undefined) {
+            let bucket = byLastChar.get(entry.lastChar);
+            if (!bucket) {
+                bucket = [];
+                byLastChar.set(entry.lastChar, bucket);
+            }
+            bucket.push(entry);
+        } else {
+            unindexed.push(entry);
+        }
+    }
+    return {byFirstChar, byLastChar, unindexed};
 }
 
 const LEGACY_CLAUSE_SEPARATORS: Readonly<Record<UiLanguage, string>> = {
@@ -134,11 +290,17 @@ function compileLegacyPatterns(entries: readonly LegacyPatternEntry[]): Compiled
     const compiled: CompiledLegacyPattern[] = [];
     for (const [source, template, localizedCaptures = []] of entries) {
         try {
+            const pattern = new RegExp(source, 'u');
+            const {firstChar, lastChar, requiredLiteral} = analyzeLegacyPatternSource(source);
             compiled.push({
-                pattern: new RegExp(source, 'u'),
+                order: compiled.length,
+                pattern,
                 template,
                 localizedCaptures,
                 requiresCjk: CJK_OR_FULLWIDTH_PATTERN.test(source),
+                firstChar,
+                lastChar,
+                requiredLiteral,
             });
         } catch {
             // 资源包来自构建产物；单条损坏的模板只让对应文案保持原文，不能中断整个界面。
@@ -153,10 +315,10 @@ function getCompiledLegacyPatterns(language: UiLanguage, bundle: UiLanguageBundl
         const early = compileLegacyPatterns(bundle.legacyPatterns.early);
         const late = compileLegacyPatterns(bundle.legacyPatterns.late);
         compiled = {
-            early,
-            earlyNoCjk: early.filter(item => !item.requiresCjk),
-            late,
-            lateNoCjk: late.filter(item => !item.requiresCjk),
+            early: buildLegacyPatternIndex(early),
+            earlyNoCjk: buildLegacyPatternIndex(early.filter(item => !item.requiresCjk)),
+            late: buildLegacyPatternIndex(late),
+            lateNoCjk: buildLegacyPatternIndex(late.filter(item => !item.requiresCjk)),
         };
         compiledLegacyPatterns.set(language, compiled);
     }
@@ -170,25 +332,43 @@ function getExactLegacyText(value: string, language: UiLanguage): string | undef
 
 const LEGACY_PLACEHOLDER_PATTERN = /\{(\d+)\}/gu;
 
+type LegacyPatternHit = {entry: CompiledLegacyPattern; match: RegExpExecArray};
+
 function matchLegacyPattern(
-    patterns: readonly CompiledLegacyPattern[],
+    index: CompiledLegacyPatternIndex,
     value: string,
-): {entry: CompiledLegacyPattern; match: RegExpExecArray} | undefined {
-    for (let i = 0; i < patterns.length; i += 1) {
-        const entry = patterns[i]!;
-        const match = entry.pattern.exec(value);
-        if (match) return {entry, match};
-    }
-    return undefined;
+): LegacyPatternHit | undefined {
+    let bestHit: LegacyPatternHit | undefined;
+    let bestOrder = Number.MAX_SAFE_INTEGER;
+    const scan = (list: readonly CompiledLegacyPattern[] | undefined): void => {
+        if (!list) return;
+        for (let i = 0; i < list.length; i += 1) {
+            const entry = list[i]!;
+            if (entry.order >= bestOrder) break;
+            if (entry.requiredLiteral !== undefined && !value.includes(entry.requiredLiteral)) continue;
+            const match = entry.pattern.exec(value);
+            if (match) {
+                bestHit = {entry, match};
+                bestOrder = entry.order;
+                break;
+            }
+        }
+    };
+    scan(index.byFirstChar.get(value.charCodeAt(0)));
+    scan(index.byLastChar.get(value.charCodeAt(value.length - 1)));
+    scan(index.unindexed);
+    return bestHit;
 }
 
 function formatSimpleLegacyTemplate(template: string, match: RegExpExecArray): string {
     return template.replace(LEGACY_PLACEHOLDER_PATTERN, (_placeholder, index: string) => match[Number(index)] ?? '');
 }
 
-function* applyLegacyPatterns(patterns: readonly CompiledLegacyPattern[], value: string, language: UiLanguage): Generator<string, string | undefined, string> {
-    const hit = matchLegacyPattern(patterns, value);
-    if (!hit) return undefined;
+function* expandLegacyHit(
+    hit: LegacyPatternHit,
+    value: string,
+    language: UiLanguage,
+): Generator<string, string, string> {
     const {entry: {template, localizedCaptures}, match} = hit;
     if (!localizedCaptures.length) return formatSimpleLegacyTemplate(template, match);
     let translated = '';
@@ -212,6 +392,16 @@ function* applyLegacyPatterns(patterns: readonly CompiledLegacyPattern[], value:
         }
     }
     return translated + template.slice(cursor);
+}
+
+function* applyLegacyPatterns(
+    index: CompiledLegacyPatternIndex,
+    value: string,
+    language: UiLanguage,
+): Generator<string, string | undefined, string> {
+    const hit = matchLegacyPattern(index, value);
+    if (!hit) return undefined;
+    return yield* expandLegacyHit(hit, value, language);
 }
 
 function getLegacyTextCache(language: UiLanguage): Map<string, string> {
@@ -241,20 +431,20 @@ function rememberLegacyText(language: UiLanguage, key: string, value: string): s
  * 并且 UI directive 会跳过 textarea、pre、code 和用户内容，避免误伤网页正文或译文。
  */
 export function translateLegacyText(value: string, language: UiLanguage): string {
-    if (language === 'zh-CN' || !value.trim()) return value;
+    if (language === 'zh-CN') return value;
+    const trimmedRoot = value.trim();
+    if (!trimmedRoot) return value;
     const bundle = registeredBundles.get(language);
     if (!bundle) return value;
     const cached = legacyTextCaches.get(language)?.get(value);
     if (cached !== undefined) return cached;
 
-    const trimmedRoot = value.trim();
     const exactRoot = getExactLegacyText(trimmedRoot, language);
     if (exactRoot) return rememberLegacyText(language, value, preserveWhitespace(value, trimmedRoot, exactRoot));
 
     const patterns = getCompiledLegacyPatterns(language, bundle);
     const rootHasCjk = CJK_OR_FULLWIDTH_PATTERN.test(trimmedRoot);
-    const earlyList = rootHasCjk ? patterns.early : patterns.earlyNoCjk;
-    const earlyHit = matchLegacyPattern(earlyList, trimmedRoot);
+    const earlyHit = matchLegacyPattern(rootHasCjk ? patterns.early : patterns.earlyNoCjk, trimmedRoot);
     if (earlyHit && !earlyHit.entry.localizedCaptures.length) {
         return rememberLegacyText(
             language,
@@ -262,40 +452,53 @@ export function translateLegacyText(value: string, language: UiLanguage): string
             preserveWhitespace(value, trimmedRoot, formatSimpleLegacyTemplate(earlyHit.entry.template, earlyHit.match)),
         );
     }
-    if (!earlyHit && !trimmedRoot.includes(' · ') && !trimmedRoot.includes(' → ')) {
-        const lateList = rootHasCjk ? patterns.late : patterns.lateNoCjk;
-        const lateHit = matchLegacyPattern(lateList, trimmedRoot);
-        if (!lateHit) return rememberLegacyText(language, value, value);
-        if (!lateHit.entry.localizedCaptures.length) {
+    let rootLateHit: LegacyPatternHit | undefined;
+    const isCompoundRoot = !earlyHit && (trimmedRoot.includes(' · ') || trimmedRoot.includes(' → '));
+    if (!earlyHit && !isCompoundRoot) {
+        rootLateHit = matchLegacyPattern(rootHasCjk ? patterns.late : patterns.lateNoCjk, trimmedRoot);
+        if (!rootLateHit) return rememberLegacyText(language, value, value);
+        if (!rootLateHit.entry.localizedCaptures.length) {
             return rememberLegacyText(
                 language,
                 value,
-                preserveWhitespace(value, trimmedRoot, formatSimpleLegacyTemplate(lateHit.entry.template, lateHit.match)),
+                preserveWhitespace(value, trimmedRoot, formatSimpleLegacyTemplate(rootLateHit.entry.template, rootLateHit.match)),
             );
         }
     }
 
-    function* evaluate(text: string): Generator<string, string, string> {
-        if (!text.trim()) return text;
+    function* evaluate(text: string, isRoot = false): Generator<string, string, string> {
         const trimmed = text.trim();
-        const exact = getExactLegacyText(trimmed, language);
-        if (exact) return preserveWhitespace(text, trimmed, exact);
-        const hasCjk = CJK_OR_FULLWIDTH_PATTERN.test(trimmed);
-        const dynamic = yield* applyLegacyPatterns(hasCjk ? patterns.early : patterns.earlyNoCjk, trimmed, language);
-        if (dynamic !== undefined) return preserveWhitespace(text, trimmed, dynamic);
-        for (const separator of [' · ', ' → ']) {
-            const compound = trimmed.split(separator);
-            if (compound.length <= 1) continue;
-            const translatedParts: string[] = [];
-            for (const part of compound) translatedParts.push(yield part);
-            const translatedCompound = translatedParts.join(separator);
-            if (translatedCompound !== trimmed) return preserveWhitespace(text, trimmed, translatedCompound);
+        if (!trimmed) return text;
+        if (!isRoot) {
+            const exact = getExactLegacyText(trimmed, language);
+            if (exact) return preserveWhitespace(text, trimmed, exact);
+        }
+        const hasCjk = isRoot ? rootHasCjk : CJK_OR_FULLWIDTH_PATTERN.test(trimmed);
+        if (isRoot) {
+            if (earlyHit) return preserveWhitespace(text, trimmed, yield* expandLegacyHit(earlyHit, trimmed, language));
+        } else {
+            const dynamic = yield* applyLegacyPatterns(hasCjk ? patterns.early : patterns.earlyNoCjk, trimmed, language);
+            if (dynamic !== undefined) return preserveWhitespace(text, trimmed, dynamic);
+        }
+        if (!isRoot || !rootLateHit) {
+            for (const separator of [' · ', ' → ']) {
+                const compound = trimmed.split(separator);
+                if (compound.length <= 1) continue;
+                const translatedParts: string[] = [];
+                for (const part of compound) translatedParts.push(yield part);
+                const translatedCompound = translatedParts.join(separator);
+                if (translatedCompound !== trimmed) return preserveWhitespace(text, trimmed, translatedCompound);
+            }
         }
         // 复合状态先于 late 兜底；子句逐次交给显式工作栈，保留深嵌套语义而不增长 JS 调用栈。
+        if (isRoot && rootLateHit) {
+            return preserveWhitespace(text, trimmed, yield* expandLegacyHit(rootLateHit, trimmed, language));
+        }
         const fallback = yield* applyLegacyPatterns(hasCjk ? patterns.late : patterns.lateNoCjk, trimmed, language);
         return fallback === undefined ? text : preserveWhitespace(text, trimmed, fallback);
     }
-    const pending = [evaluate(value)];
+
+    const pending: Array<Generator<string, string, string>> = [evaluate(value, true)];
     let result: string | undefined;
     while (pending.length) {
         const step = pending[pending.length - 1]!.next(result ?? '');

@@ -65,6 +65,11 @@ describe('按文字切词', () => {
         expect(summary('Café')).toEqual([['Latin', 'Café', 5]]);
         expect(summary('می‌کند')).toEqual([['Arabic', 'می‌کند', 5]]);
         expect(summary('́ ‍')).toEqual([]);
+        // BMP 其他未列举文字（切罗基文）与非 BMP 组合符号路径
+        expect(summary('Ꭰ a\u{1D167} \u{1D167}')).toEqual([
+            ['Other', 'Ꭰ', 1],
+            ['Latin', 'a\u{1D167}', 2],
+        ]);
     });
 
     it('长音符 ー 与半角长音符归入假名，数字、标点、表情和空白都是分隔符', () => {

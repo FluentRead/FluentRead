@@ -279,6 +279,7 @@ export function startOffscreenApp(): void {
         ? installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener)
         : undefined;
     window.addEventListener('pagehide', () => {
+        chrome.runtime.onMessage.removeListener?.(listener);
         removePageListener?.();
         downloadNotifications.dispose();
         readingAnnotation.dispose();

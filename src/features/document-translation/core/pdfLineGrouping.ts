@@ -147,11 +147,33 @@ export function pdfLayoutLines(
     verticalDividers: readonly Rectangle[] = [],
     horizontalCellDividers: readonly Rectangle[] = [],
 ): LayoutLine[] {
+    // 按 x 排序竖向分隔线并二分定位，避免大表格/多竖线页上每行词距退化为 O(A*V) 全扫描。
+    const sortedVerticals = verticalDividers.length > 1
+        ? [...verticalDividers].sort((a, b) => a.x - b.x)
+        : verticalDividers;
     // 行内根号等细笔画不覆盖整行高度，不能当作单元格分隔线。
-    const divided = (start: number, end: number, baseline: number, font: number) => verticalDividers.some(
-        divider => divider.height >= font && divider.x >= start - 0.5 && right(divider) <= end + 0.5
-            && baseline >= divider.y - 2 && baseline <= bottom(divider) + 2,
-    );
+    const divided = (start: number, end: number, baseline: number, font: number): boolean => {
+        const count = sortedVerticals.length;
+        if (count === 0) return false;
+        const minX = start - 0.5;
+        const maxX = end + 0.5;
+        let low = 0;
+        let high = count;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (sortedVerticals[mid].x < minX) low = mid + 1;
+            else high = mid;
+        }
+        for (let i = low; i < count; i += 1) {
+            const divider = sortedVerticals[i];
+            if (divider.x > maxX) break;
+            if (divider.height >= font && right(divider) <= maxX
+                && baseline >= divider.y - 2 && baseline <= bottom(divider) + 2) {
+                return true;
+            }
+        }
+        return false;
+    };
 
     const rows: Array<{runs: PdfLayoutAtom[]; font: number; baseline: number; samples: number; first: number}> = [];
     const rowMembership = new Map<PdfLayoutAtom, (typeof rows)[number]>();

@@ -83,6 +83,10 @@ interface HanTables {
 let cachedHanTables: HanTables | undefined;
 
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const BASE64_DECODE_TABLE = new Int8Array(128);
+for (let i = 0; i < BASE64_ALPHABET.length; i += 1) {
+    BASE64_DECODE_TABLE[BASE64_ALPHABET.charCodeAt(i)] = i;
+}
 
 function decodeBase64Bytes(input: string): Uint8Array {
     const out = new Uint8Array((input.length * 3) >> 2);
@@ -90,7 +94,7 @@ function decodeBase64Bytes(input: string): Uint8Array {
     let bitCount = 0;
     let outPos = 0;
     for (let i = 0; i < input.length; i += 1) {
-        bits = (bits << 6) | BASE64_ALPHABET.indexOf(input[i]!);
+        bits = (bits << 6) | BASE64_DECODE_TABLE[input.charCodeAt(i)]!;
         bitCount += 6;
         if (bitCount >= 8) {
             bitCount -= 8;
@@ -165,6 +169,12 @@ function getHanTables(): HanTables {
     return tables;
 }
 
+function canBeExtraHanCodePoint(cp: number): boolean {
+    if (cp > 0xFFFF) return cp >= 0x20000 && cp <= 0x3FFFF;
+    if (cp >= 0xF900) return cp <= 0xFAFF;
+    return cp <= 0x2FDF || (cp >= 0x3005 && cp <= 0x303B);
+}
+
 function scanHanBits(value: string): number {
     const {bmp, astral} = getHanTables();
     let bits = 0;
@@ -172,7 +182,7 @@ function scanHanBits(value: string): number {
         const cp = value.codePointAt(offset)!;
         const step = cp > 0xFFFF ? 2 : 1;
         if (cp >= BMP_HAN_START && cp <= BMP_HAN_END) bits |= bmp[cp - BMP_HAN_START]!;
-        else if (cp >= 0x2E80) {
+        else if (cp >= 0x2E80 && canBeExtraHanCodePoint(cp)) {
             const flag = cp > 0xFFFF ? (astral.get(cp) ?? 0) : 0;
             bits |= flag;
             if (!(flag & BIT_VARIANT) && hanPattern.test(value.slice(offset, offset + step))) bits |= BIT_UNKNOWN_HAN;

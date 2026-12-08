@@ -547,4 +547,19 @@ describe('document literal protection', () => {
         const packet = prepareGlossaryRequest({origin}, current);
         expect(packet.restore(packet.message.origin)).toBe(origin);
     });
+
+    it('invalidates cached normalized user entries on in-place array mutations and preserves non-math Unicode parity', () => {
+        const userEntries = [{source: 'GNMT', target: '用户译法', caseSensitive: true}];
+        expect(findDocumentLiteralTerms('Use GNMT+RL and FluentRead.', userEntries))
+            .toEqual([{source: 'FluentRead', target: 'FluentRead', caseSensitive: true}]);
+        expect(findDocumentLiteralTerms('Use GNMT+RL and FluentRead.', userEntries))
+            .toEqual([{source: 'FluentRead', target: 'FluentRead', caseSensitive: true}]);
+        userEntries[0] = {source: 'FluentRead', target: '沉浸翻译', caseSensitive: true};
+        expect(findDocumentLiteralTerms('Use GNMT+RL and FluentRead.', userEntries))
+            .toEqual([{source: 'GNMT+RL', target: 'GNMT+RL', caseSensitive: true}]);
+        userEntries.push({source: 'GNMT', target: '用户译法', caseSensitive: true});
+        expect(findDocumentLiteralTerms('Use GNMT+RL and FluentRead.', userEntries)).toEqual([]);
+        expect(findDocumentLiteralTerms('中文说明使用 FluentRead 与 https://example.com，不含数学符号。').map(term => term.source))
+            .toEqual(['FluentRead', 'https://example.com']);
+    });
 });

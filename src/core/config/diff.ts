@@ -123,6 +123,42 @@ interface FieldDefinition {
 }
 
 const CREDENTIAL_FIELDS = new Set<string>(CONFIG_CREDENTIAL_FIELDS);
+const CONTENT_UPDATED_DIFF_FIELDS = new Set<string>([
+    'glossaryLibraries',
+    'bilingualSentenceHighlightProfiles',
+    'activeSentenceHighlightProfileId',
+]);
+const TOOLBAR_CLICK_ACTION_LABELS = new Map<unknown, string>([
+    ['popup', '打开快捷面板'],
+    ['translate', '翻译/显示原文'],
+]);
+const SENTENCE_HIGHLIGHT_STYLE_LABELS = labelsFor(SENTENCE_HIGHLIGHT_STYLES);
+const SENTENCE_HIGHLIGHT_APPEARANCE_FIELD_LABELS = new Map<string, string>([
+    ['backgroundColor', '高亮底色'],
+    ['backgroundOpacity', '底色不透明度'],
+    ['lineColor', '下划线颜色'],
+    ['lineOpacity', '下划线不透明度'],
+    ['lineStyle', '下划线形态'],
+    ['lineThickness', '线条粗细'],
+    ['customCss', 'CSS'],
+]);
+const SENTENCE_HIGHLIGHT_LINE_STYLE_LABELS = new Map<unknown, string>([
+    ['none', '无下划线'],
+    ['solid', '实线'],
+    ['dotted', '点线'],
+    ['dashed', '虚线'],
+    ['double', '双线'],
+    ['wavy', '波浪线'],
+]);
+const WORD_DICTIONARY_SOURCE_LABELS = labelsFor(WORD_DICTIONARY_SOURCE_OPTIONS);
+const IMAGE_OCR_ENGINE_LABELS = new Map<unknown, string>([
+    ['tesseract', 'Tesseract（轻量模型）'],
+    ['paddle', 'PaddleOCR（标准模型）'],
+]);
+const IMAGE_INFERENCE_BACKEND_LABELS = new Map<unknown, string>([
+    ['auto', '自动'],
+    ['cpu', 'CPU（WASM）'],
+]);
 
 function toSnakeCase(value: string): string {
     return value
@@ -162,7 +198,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     interfaceFont: {group: 'general', label: '界面字体', format: (value) => formatEnum(value, INTERFACE_FONT_LABELS)},
     interfaceVisibility: {group: 'general', label: '界面栏目', format: formatInterfaceVisibility},
     popupModuleOrder: {group: 'general', label: '菜单栏布局顺序', format: formatPopupModuleOrder},
-    toolbarClickAction: {group: 'general', label: '工具栏图标点击行为', format: value => formatEnum(value, new Map([['popup', '打开快捷面板'], ['translate', '翻译/显示原文']]))},
+    toolbarClickAction: {group: 'general', label: '工具栏图标点击行为', format: value => formatEnum(value, TOOLBAR_CLICK_ACTION_LABELS)},
     translationSidepanelScope: {group: 'general', label: '侧边栏显示范围', format: (value) => formatEnum(value, SIDEPANEL_SCOPE_LABELS)},
     popupQuickFeatureVisibility: {group: 'general', label: '快捷功能卡片', format: formatPopupQuickFeatureVisibility},
     popupQuickFeatureOrder: {group: 'general', label: '快捷功能顺序', format: formatPopupQuickFeatureOrder},
@@ -186,15 +222,15 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     floatingBallPopoutMargin: {group: 'general', label: '悬浮球弹出边距', format: (value) => formatNumber(value, ' px')},
     translationProgressPanelEnabled: {group: 'general', label: '翻译进度面板', format: formatBoolean},
     bilingualSentenceHighlightEnabled: {group: 'translation', label: '双语逐句高亮', format: formatBoolean},
-    bilingualSentenceHighlightStyle: {group: 'translation', label: '逐句高亮样式', format: value => formatEnum(value, labelsFor(SENTENCE_HIGHLIGHT_STYLES))},
+    bilingualSentenceHighlightStyle: {group: 'translation', label: '逐句高亮样式', format: value => formatEnum(value, SENTENCE_HIGHLIGHT_STYLE_LABELS)},
     bilingualSentenceHighlightProfiles: {group: 'translation', label: '已保存的逐句高亮样式', format: value => Array.isArray(value) ? formatArray(value.map(profile => isRecord(profile) ? profile.name : profile)) : formatValue(value)},
     activeSentenceHighlightProfileId: {group: 'translation', label: '当前逐句高亮配置', format: value => value ? '已选择保存的配置' : '未选择'},
     bilingualSentenceHighlightAppearance: {group: 'translation', label: '逐句高亮自定义外观', mapping: {
-        itemLabel: key => ({backgroundColor: '高亮底色', backgroundOpacity: '底色不透明度', lineColor: '下划线颜色', lineOpacity: '下划线不透明度', lineStyle: '下划线形态', lineThickness: '线条粗细', customCss: 'CSS'} as Record<string, string>)[key] ?? key,
+        itemLabel: key => SENTENCE_HIGHLIGHT_APPEARANCE_FIELD_LABELS.get(key) ?? key,
         format: formatValue,
         formatItem: (value, key) => {
             if (value === null || value === undefined || value === '' || value === 'default') return '跟随预设';
-            if (key === 'lineStyle') return formatEnum(value, new Map([['none', '无下划线'], ['solid', '实线'], ['dotted', '点线'], ['dashed', '虚线'], ['double', '双线'], ['wavy', '波浪线']]));
+            if (key === 'lineStyle') return formatEnum(value, SENTENCE_HIGHLIGHT_LINE_STYLE_LABELS);
             if (key === 'customCss') return formatString(String(value));
             if (key === 'lineThickness') return formatNumber(value, 'px');
             if (key.endsWith('Opacity')) return formatNumber(value, '%');
@@ -264,7 +300,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     customSelectionTranslatorHotkey: {group: 'translation', label: '自定义划词快捷键'},
     selectionTranslatorDelay: {group: 'translation', label: '划词显示延迟', format: (value) => formatNumber(value, ' ms')},
     selectionTranslatorBidirectional: {group: 'translation', label: '中英双向划词', format: (value) => formatBoolean(value)},
-    selectionDictionarySource: {group: 'translation', label: '词典来源', format: (value) => formatEnum(value, labelsFor(WORD_DICTIONARY_SOURCE_OPTIONS))},
+    selectionDictionarySource: {group: 'translation', label: '词典来源', format: (value) => formatEnum(value, WORD_DICTIONARY_SOURCE_LABELS)},
     selectionDictionaryRecipe: {group: 'translation', label: '自定义词典'},
     selectionDictionaryWorkspace: {group: 'translation', label: '词典与学习卡', format: () => '已更新'},
     selectionTtsVoices: {group: 'translation', label: '划词朗读音色'},
@@ -310,8 +346,8 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     imageTranslationMangaSites: {group: 'imageTranslation', label: '自定义漫画网站'},
     imageTranslationMangaPrefetchPages: {group: 'imageTranslation', label: '提前翻译后续页面'},
     imageTranslationMangaCachePages: {group: 'imageTranslation', label: '快速缓存图片数量'},
-    imageTranslationOcrEngine: {group: 'imageTranslation', label: '图片识别方式', format: value => formatEnum(value, new Map([['tesseract', 'Tesseract（轻量模型）'], ['paddle', 'PaddleOCR（标准模型）']]))},
-    imageTranslationInferenceBackend: {group: 'imageTranslation', label: '本地处理后端', format: value => formatEnum(value, new Map([['auto', '自动'], ['cpu', 'CPU（WASM）']]))},
+    imageTranslationOcrEngine: {group: 'imageTranslation', label: '图片识别方式', format: value => formatEnum(value, IMAGE_OCR_ENGINE_LABELS)},
+    imageTranslationInferenceBackend: {group: 'imageTranslation', label: '本地处理后端', format: value => formatEnum(value, IMAGE_INFERENCE_BACKEND_LABELS)},
     imageTranslationHoverEnabled: {group: 'imageTranslation', label: '图片悬浮按钮', format: formatBoolean},
     imageTranslationContextMenuEnabled: {group: 'imageTranslation', label: '图片右键菜单', format: formatBoolean},
     disableImageTranslator: {group: 'imageTranslation', label: '图片翻译', format: (value) => formatBoolean(value, true)},
@@ -425,6 +461,12 @@ export function configDiffFieldLabel(field: string): string | undefined {
 
 const FIELD_ORDER = new Map(Object.keys(FIELD_DEFINITIONS).map((field, index) => [field, index]));
 
+function compareDiffFields(left: string, right: string): number {
+    const leftOrder = FIELD_ORDER.get(left) ?? Number.MAX_SAFE_INTEGER;
+    const rightOrder = FIELD_ORDER.get(right) ?? Number.MAX_SAFE_INTEGER;
+    return leftOrder - rightOrder || left.localeCompare(right);
+}
+
 function humanizeUnknownKey(key: string): string {
     const words = toSnakeCase(key).split('_').filter(Boolean);
     return words.length > 0 ? words.join(' ') : key;
@@ -432,49 +474,69 @@ function humanizeUnknownKey(key: string): string {
 
 function diffMapping(
     field: string,
-    definition: FieldDefinition,
+    mapping: MappingDefinition,
     before: unknown,
     after: unknown,
 ): ConfigDiffItem[] | null {
-    if (!definition.mapping || (!isRecord(before) && !isRecord(after))) return null;
-    const beforeRecord = isRecord(before) ? before : {};
-    const afterRecord = isRecord(after) ? after : {};
-    const keys = [...new Set([...Object.keys(beforeRecord), ...Object.keys(afterRecord)])]
-        .filter((key) => !isSensitiveConfigKey(key))
-        .sort((left, right) => left.localeCompare(right));
-    const mapping = definition.mapping;
+    const beforeIsRecord = isRecord(before);
+    const afterIsRecord = isRecord(after);
+    if (!beforeIsRecord && !afterIsRecord) return null;
+    const beforeRecord = beforeIsRecord ? before : {};
+    const afterRecord = afterIsRecord ? after : {};
+    const changedKeys: string[] = [];
+
+    if (beforeIsRecord) {
+        const beforeKeys = Object.keys(beforeRecord);
+        for (let i = 0; i < beforeKeys.length; i += 1) {
+            const key = beforeKeys[i];
+            if (isSensitiveConfigKey(key)) continue;
+            const afterValue = afterIsRecord && Object.hasOwn(afterRecord, key) ? afterRecord[key] : undefined;
+            if (!valuesEqual(beforeRecord[key], afterValue)) changedKeys.push(key);
+        }
+    }
+    if (afterIsRecord) {
+        const afterKeys = Object.keys(afterRecord);
+        for (let i = 0; i < afterKeys.length; i += 1) {
+            const key = afterKeys[i];
+            if (beforeIsRecord && Object.hasOwn(beforeRecord, key)) continue;
+            if (isSensitiveConfigKey(key)) continue;
+            if (!valuesEqual(undefined, afterRecord[key])) changedKeys.push(key);
+        }
+    }
+    if (changedKeys.length === 0) return [];
+    if (changedKeys.length > 1) changedKeys.sort((left, right) => left.localeCompare(right));
+
     const format = (value: unknown, key: string) => value === DEPTH_LIMITED_PREVIEW ? DEPTH_LIMITED_SUMMARY
         : mapping.formatItem ? mapping.formatItem(value, key) : mapping.format(value);
 
-    return keys.flatMap((key) => {
-        const beforeValue = Object.hasOwn(beforeRecord, key) ? beforeRecord[key] : undefined;
-        const afterValue = Object.hasOwn(afterRecord, key) ? afterRecord[key] : undefined;
-        if (valuesEqual(beforeValue, afterValue)) return [];
-        const safeBefore = sanitizeSensitiveValue(beforeValue);
-        const safeAfter = sanitizeSensitiveValue(afterValue);
-        return [{
+    const items: ConfigDiffItem[] = new Array(changedKeys.length);
+    for (let i = 0; i < changedKeys.length; i += 1) {
+        const key = changedKeys[i];
+        const beforeValue = beforeIsRecord && Object.hasOwn(beforeRecord, key) ? beforeRecord[key] : undefined;
+        const afterValue = afterIsRecord && Object.hasOwn(afterRecord, key) ? afterRecord[key] : undefined;
+        items[i] = {
             key: `${field}.${key}`,
-            label: definition.mapping!.itemLabel(key),
-            before: format(safeBefore, key),
-            after: format(safeAfter, key),
-        }];
-    });
+            label: mapping.itemLabel(key),
+            before: format(sanitizeSensitiveValue(beforeValue), key),
+            after: format(sanitizeSensitiveValue(afterValue), key),
+        };
+    }
+    return items;
 }
 
-function diffField(field: string, before: unknown, after: unknown): {group: ConfigDiffGroupId; changes: ConfigDiffItem[]} | null {
-    if (EXCLUDED_DIFF_FIELDS.has(field) || CREDENTIAL_FIELDS.has(field)) return null;
-    const definition = Object.hasOwn(FIELD_DEFINITIONS, field) ? FIELD_DEFINITIONS[field] : undefined;
-    if (!definition && isSensitiveConfigKey(field)) return null;
-    if (valuesEqual(before, after)) return null;
-
-    const safeBefore = sanitizeSensitiveValue(before);
-    const safeAfter = sanitizeSensitiveValue(after);
-
+function diffChangedField(
+    field: string,
+    definition: FieldDefinition | undefined,
+    before: unknown,
+    after: unknown,
+): {group: ConfigDiffGroupId; changes: ConfigDiffItem[]} {
     if (definition?.mapping) {
-        const mappingChanges = diffMapping(field, definition, before, after);
+        const mappingChanges = diffMapping(field, definition.mapping, before, after);
         if (mappingChanges) return {group: definition.group, changes: mappingChanges};
     }
 
+    const safeBefore = sanitizeSensitiveValue(before);
+    const safeAfter = sanitizeSensitiveValue(after);
     const format = definition?.format ?? formatValue;
     const formattedBefore = safeBefore === DEPTH_LIMITED_PREVIEW ? DEPTH_LIMITED_SUMMARY : format(safeBefore);
     const formattedAfter = safeAfter === DEPTH_LIMITED_PREVIEW ? DEPTH_LIMITED_SUMMARY : format(safeAfter);
@@ -485,7 +547,7 @@ function diffField(field: string, before: unknown, after: unknown): {group: Conf
             label: definition?.label ?? humanizeUnknownKey(field),
             before: formattedBefore,
             after: safeBefore !== DEPTH_LIMITED_PREVIEW && safeAfter !== DEPTH_LIMITED_PREVIEW
-                && ['glossaryLibraries', 'bilingualSentenceHighlightProfiles', 'activeSentenceHighlightProfileId'].includes(field) && formattedBefore === formattedAfter
+                && CONTENT_UPDATED_DIFF_FIELDS.has(field) && formattedBefore === formattedAfter
                 ? `${formattedAfter}（内容已更新）` : formattedAfter,
         }],
     };
@@ -498,30 +560,53 @@ function diffField(field: string, before: unknown, after: unknown): {group: Conf
 export function buildConfigDiff(current: unknown, target: unknown): ConfigDiffResult {
     const currentConfig = configRecord(current);
     const targetConfig = configRecord(target);
-    const changesByGroup = new Map<ConfigDiffGroupId, ConfigDiffItem[]>(
-        CONFIG_DIFF_GROUPS.map(({id}) => [id, []]),
-    );
-    const fields = [...new Set([...Object.keys(currentConfig), ...Object.keys(targetConfig)])].sort((left, right) => {
-        const leftOrder = FIELD_ORDER.get(left) ?? Number.MAX_SAFE_INTEGER;
-        const rightOrder = FIELD_ORDER.get(right) ?? Number.MAX_SAFE_INTEGER;
-        return leftOrder - rightOrder || left.localeCompare(right);
-    });
+    const changedFields: string[] = [];
 
-    for (const field of fields) {
-        const result = diffField(field,
-            Object.hasOwn(currentConfig, field) ? currentConfig[field] : undefined,
-            Object.hasOwn(targetConfig, field) ? targetConfig[field] : undefined,
-        );
-        if (!result) continue;
-        changesByGroup.get(result.group)!.push(...result.changes);
+    const currentKeys = Object.keys(currentConfig);
+    for (let i = 0; i < currentKeys.length; i += 1) {
+        const field = currentKeys[i];
+        if (EXCLUDED_DIFF_FIELDS.has(field) || CREDENTIAL_FIELDS.has(field)) continue;
+        if (!Object.hasOwn(FIELD_DEFINITIONS, field) && isSensitiveConfigKey(field)) continue;
+        const after = Object.hasOwn(targetConfig, field) ? targetConfig[field] : undefined;
+        if (!valuesEqual(currentConfig[field], after)) changedFields.push(field);
+    }
+    const targetKeys = Object.keys(targetConfig);
+    for (let i = 0; i < targetKeys.length; i += 1) {
+        const field = targetKeys[i];
+        if (Object.hasOwn(currentConfig, field)) continue;
+        if (EXCLUDED_DIFF_FIELDS.has(field) || CREDENTIAL_FIELDS.has(field)) continue;
+        if (!Object.hasOwn(FIELD_DEFINITIONS, field) && isSensitiveConfigKey(field)) continue;
+        if (!valuesEqual(undefined, targetConfig[field])) changedFields.push(field);
     }
 
-    const groups = CONFIG_DIFF_GROUPS.flatMap(({id, label}) => {
-        const changes = changesByGroup.get(id)!;
-        return changes.length > 0 ? [{id, label, changes}] : [];
-    });
-    return {
-        changeCount: groups.reduce((total, group) => total + group.changes.length, 0),
-        groups,
-    };
+    if (changedFields.length === 0) return {changeCount: 0, groups: []};
+    if (changedFields.length > 1) changedFields.sort(compareDiffFields);
+
+    const changesByGroup = new Map<ConfigDiffGroupId, ConfigDiffItem[]>();
+    for (let i = 0; i < changedFields.length; i += 1) {
+        const field = changedFields[i];
+        const definition = Object.hasOwn(FIELD_DEFINITIONS, field) ? FIELD_DEFINITIONS[field] : undefined;
+        const before = Object.hasOwn(currentConfig, field) ? currentConfig[field] : undefined;
+        const after = Object.hasOwn(targetConfig, field) ? targetConfig[field] : undefined;
+        const result = diffChangedField(field, definition, before, after);
+        if (result.changes.length === 0) continue;
+        let bucket = changesByGroup.get(result.group);
+        if (!bucket) {
+            bucket = [];
+            changesByGroup.set(result.group, bucket);
+        }
+        for (let j = 0; j < result.changes.length; j += 1) bucket.push(result.changes[j]);
+    }
+
+    const groups: ConfigDiffGroup[] = [];
+    let changeCount = 0;
+    for (let i = 0; i < CONFIG_DIFF_GROUPS.length; i += 1) {
+        const {id, label} = CONFIG_DIFF_GROUPS[i];
+        const changes = changesByGroup.get(id);
+        if (changes) {
+            groups.push({id, label, changes});
+            changeCount += changes.length;
+        }
+    }
+    return {changeCount, groups};
 }

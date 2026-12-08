@@ -249,5 +249,9 @@ describe('unwrapWrappedParagraphs', () => {
             '  Indented differently',
         ].join('\n');
         expect(unwrapWrappedParagraphs(fenceAndBoundaries)).toBe(fenceAndBoundaries);
+        // 含补充平面字符（emoji 与扩展汉字）及非宽非 ASCII 字符的折行段落正确估算显示宽度并展开。
+        expect(unwrapWrappedParagraphs('This paragraph includes café notes and 😀𠀀 symbols so that it wraps cleanly\nonto the second line of prose.')).toBe(
+            'This paragraph includes café notes and 😀𠀀 symbols so that it wraps cleanly onto the second line of prose.',
+        );
     });
 });

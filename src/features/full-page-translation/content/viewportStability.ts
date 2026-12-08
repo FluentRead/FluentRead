@@ -250,14 +250,16 @@ function scheduleFullPageCommitFlush(): void {
     const useRaf = typeof window.requestAnimationFrame === 'function' && document.visibilityState !== 'hidden';
     if (useRaf) {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const frame = window.requestAnimationFrame(() => {
-            clearTimeout(timer);
+        let flushed = false;
+        const flushOnce = (fromRaf: boolean) => {
+            if (flushed) return;
+            flushed = true;
+            if (fromRaf) clearTimeout(timer);
+            else window.cancelAnimationFrame?.(frame);
             flushFullPageCommitBatch();
-        });
-        timer = setTimeout(() => {
-            window.cancelAnimationFrame?.(frame);
-            flushFullPageCommitBatch();
-        }, FULL_PAGE_COMMIT_RAF_FALLBACK_MS);
+        };
+        const frame = window.requestAnimationFrame(() => flushOnce(true));
+        timer = setTimeout(() => flushOnce(false), FULL_PAGE_COMMIT_RAF_FALLBACK_MS);
     } else {
         setTimeout(flushFullPageCommitBatch, 0);
     }

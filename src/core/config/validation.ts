@@ -30,12 +30,21 @@ export interface CredentialConfig {
     tencentSecretKey?: string;
 }
 
+const SERVICE_LABEL_BY_VALUE: ReadonlyMap<string, string> = new Map(
+    serviceOptions.map((item) => [item.value, item.label]),
+);
+
 function getServiceLabel(service: string, config: CredentialConfig): string {
     if (isCustomOpenAIProviderId(service)) {
         return getCustomOpenAIProviderLabel(config.customOpenAIProviders, service);
     }
-    return serviceOptions.find((item) => item.value === service)?.label
-        || service;
+    return SERVICE_LABEL_BY_VALUE.get(service) || service;
+}
+
+function hasAnyRequirement(record: Record<string, boolean | undefined> | undefined): boolean {
+    if (!record) return false;
+    for (const _ in record) return true;
+    return false;
 }
 
 /** JSON 元组保留 service/model 边界，模型名即使包含冒号也不会与另一个服务碰撞。 */
@@ -78,12 +87,15 @@ export function isApiKeyRequired(service: string, config: CredentialConfig): boo
     // ChatGPT 套餐通过用户 OAuth 授权；残留的 API Key 开关不改变此凭证边界。
     if (service === services.chatgptPlan) return false;
     if (!servicesType.isAI(service)) return true;
-    const requirement = config.requireApiKey?.[getApiKeyRequirementKey(service, config)];
+    const requireApiKey = config.requireApiKey;
+    if (!hasAnyRequirement(requireApiKey)) return true;
+    const actualModel = getActualModel(service, config);
+    const requirement = requireApiKey![createApiKeyRequirementKey(service, actualModel)];
     if (typeof requirement === 'boolean') return requirement;
     // custom:* 是新 schema，旧版本不可能为它写入无分隔键；禁止读取可能与
     // legacy custom + 冒号模型碰撞的旧键。内置服务与 legacy custom 仍兼容读取。
     if (isCustomOpenAIProviderId(service) && service !== LEGACY_CUSTOM_OPENAI_PROVIDER_ID) return true;
-    return config.requireApiKey?.[getLegacyApiKeyRequirementKey(service, getActualModel(service, config))] !== false;
+    return requireApiKey![getLegacyApiKeyRequirementKey(service, actualModel)] !== false;
 }
 
 /** 返回设置页和翻译前校验共用的凭据提示；返回 null 表示当前服务不缺凭据。 */
@@ -92,39 +104,39 @@ export function getMissingCredentialMessage(
     config: CredentialConfig,
     selectedModel?: string,
 ): string | null {
-    // 功能独立模型只覆盖校验身份，不复制整份配置，也不改变用户保存的默认模型。
-    const requirementConfig: CredentialConfig = selectedModel === undefined ? config : {
-        model: {[service]: selectedModel}, customModel: config.customModel, requireApiKey: config.requireApiKey,
-    };
-    const serviceLabel = getServiceLabel(service, config);
-
     // 云服务厂商的两段密钥必须一起检查，否则用户只填一半时会先收到一条
     // 泛化的 “需要 API Key” 提示，再在真实请求里撞上签名失败。
     if (servicesType.isUseSecret(service)) {
-        const labels = getCloudCredentialLabels(service);
         if (!config.token?.[service]?.trim() || !config.secret?.[service]?.trim()) {
-            return `${serviceLabel} 需要 ${labels.token} 和 ${labels.secret}，当前尚未完整配置；请先在设置中填写，再开始翻译。`;
+            const labels = getCloudCredentialLabels(service);
+            return `${getServiceLabel(service, config)} 需要 ${labels.token} 和 ${labels.secret}，当前尚未完整配置；请先在设置中填写，再开始翻译。`;
         }
         return null;
     }
 
-    if (servicesType.isUseToken(service) && service !== services.deeplx && isApiKeyRequired(service, requirementConfig)) {
-        if (!config.token?.[service]?.trim()) {
-            const labels = getCloudCredentialLabels(service);
-            return servicesType.isCloudVendor(service)
-                ? `${serviceLabel} 需要 ${labels.token}，当前尚未配置；请先在设置中填写，再开始翻译。`
-                : `${serviceLabel} 需要 API Key（访问令牌），当前尚未配置；请先在设置中填写，再开始翻译。`;
+    if (servicesType.isUseToken(service) && service !== services.deeplx && !config.token?.[service]?.trim()) {
+        // 功能独立模型只覆盖校验身份，不复制整份配置，也不改变用户保存的默认模型。
+        const requirementConfig: CredentialConfig = selectedModel === undefined ? config : {
+            model: {[service]: selectedModel}, customModel: config.customModel, requireApiKey: config.requireApiKey,
+        };
+        if (isApiKeyRequired(service, requirementConfig)) {
+            const serviceLabel = getServiceLabel(service, config);
+            if (servicesType.isCloudVendor(service)) {
+                const labels = getCloudCredentialLabels(service);
+                return `${serviceLabel} 需要 ${labels.token}，当前尚未配置；请先在设置中填写，再开始翻译。`;
+            }
+            return `${serviceLabel} 需要 API Key（访问令牌），当前尚未配置；请先在设置中填写，再开始翻译。`;
         }
     }
 
     if (service === services.youdao
         && (!config.youdaoAppKey?.trim() || !config.youdaoAppSecret?.trim())) {
-        return `${serviceLabel} 需要 App Key 和 App Secret，当前尚未完整配置；请先在设置中填写，再开始翻译。`;
+        return `${getServiceLabel(service, config)} 需要 App Key 和 App Secret，当前尚未完整配置；请先在设置中填写，再开始翻译。`;
     }
 
     if (servicesType.isTencent(service)
         && (!config.tencentSecretId?.trim() || !config.tencentSecretKey?.trim())) {
-        return `${serviceLabel} 需要 SecretId 和 SecretKey，当前尚未完整配置；请先在设置中填写，再开始翻译。`;
+        return `${getServiceLabel(service, config)} 需要 SecretId 和 SecretKey，当前尚未完整配置；请先在设置中填写，再开始翻译。`;
     }
 
     return null;

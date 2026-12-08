@@ -157,12 +157,22 @@ export function resolveContextMenuEntryToggles(
     return Object.freeze(toggles);
 }
 
-function entriesInBucket(bucket: ContextMenuBucket): readonly ContextMenuEntryDefinition[] {
-    return CONTEXT_MENU_ENTRIES.filter((entry) => entry.buckets.includes(bucket));
-}
+const ENTRIES_BY_BUCKET: Readonly<Record<ContextMenuBucket, readonly ContextMenuEntryDefinition[]>> = Object.freeze({
+    selection: Object.freeze(CONTEXT_MENU_ENTRIES.filter((entry) => entry.buckets.includes('selection'))),
+    page: Object.freeze(CONTEXT_MENU_ENTRIES.filter((entry) => entry.buckets.includes('page'))),
+    image: Object.freeze(CONTEXT_MENU_ENTRIES.filter((entry) => entry.buckets.includes('image'))),
+});
+
+const DEFINITION_BY_ACTION: Readonly<Record<ContextMenuActionId, ContextMenuEntryDefinition>> = Object.freeze(
+    Object.fromEntries(CONTEXT_MENU_ENTRIES.map((entry) => [entry.id, entry])) as Record<ContextMenuActionId, ContextMenuEntryDefinition>,
+);
+
+const BUCKETS_WITH_SITE_TOGGLE: ReadonlySet<ContextMenuBucket> = new Set(
+    BUCKET_ORDER.filter((bucket) => ENTRIES_BY_BUCKET[bucket].some((entry) => entry.id === 'toggleSite')),
+);
 
 function buildBucketPlan(bucket: ContextMenuBucket, toggles: ContextMenuEntryToggles): ContextMenuPlanItem[] {
-    const enabled = entriesInBucket(bucket).filter((entry) => toggles[entry.id]);
+    const enabled = ENTRIES_BY_BUCKET[bucket].filter((entry) => toggles[entry.id]);
     if (enabled.length === 0) return [];
     const contexts = CONTEXT_MENU_BUCKET_CONTEXTS[bucket];
     if (enabled.length === 1) {
@@ -198,14 +208,6 @@ function buildBucketPlan(bucket: ContextMenuBucket, toggles: ContextMenuEntryTog
 /** 依据启用项生成菜单结构；结构在设置变化时重建，页面状态变化只更新标题与可见性。 */
 export function buildContextMenuPlan(toggles: ContextMenuEntryToggles): readonly ContextMenuPlanItem[] {
     return Object.freeze(BUCKET_ORDER.flatMap((bucket) => buildBucketPlan(bucket, toggles)));
-}
-
-function bucketHasSiteToggle(bucket: ContextMenuBucket): boolean {
-    return entriesInBucket(bucket).some((entry) => entry.id === 'toggleSite');
-}
-
-function definitionOf(action: ContextMenuActionId): ContextMenuEntryDefinition {
-    return CONTEXT_MENU_ENTRIES.find((entry) => entry.id === action)!;
 }
 
 function isActionSupportedOnPage(action: ContextMenuActionId, pageKind: ContextMenuPageKind): boolean {
@@ -246,7 +248,7 @@ function resolveActionItem(
     }
     if (state.isSiteDisabled && (pageKind === 'web' || pageKind === 'pdf')) {
         // 网站被关闭时不留死入口：优先复用已有网站开关，否则改写该场景首个入口为恢复使用，其余项隐藏。
-        const canRecover = bucketHasSiteToggle(item.bucket)
+        const canRecover = BUCKETS_WITH_SITE_TOGGLE.has(item.bucket)
             && (item.role === 'standalone' || item.menuItemId === siteRecoveryMenuItemId);
         return Object.freeze<ContextMenuItemPresentation>({
             menuItemId: item.menuItemId,
@@ -255,7 +257,7 @@ function resolveActionItem(
             action: canRecover ? 'toggleSite' : action,
         });
     }
-    const definition = definitionOf(action);
+    const definition = DEFINITION_BY_ACTION[action];
     const titleState = resolveActionTitleState(action, state, pageKind);
     return Object.freeze<ContextMenuItemPresentation>({
         menuItemId: item.menuItemId,
@@ -271,12 +273,6 @@ function resolveActionItem(
     });
 }
 
-function resolveRecoveryChildId(plan: readonly ContextMenuPlanItem[], bucket: ContextMenuBucket): string | null {
-    const children = plan.filter((entry) => entry.bucket === bucket && entry.role === 'child');
-    const explicitToggle = children.find((entry) => entry.action === 'toggleSite');
-    return explicitToggle?.menuItemId ?? children[0]?.menuItemId ?? null;
-}
-
 /** 把页面状态映射为每个菜单项的标题描述与可见性；结构保持不变，只做就地更新。 */
 export function resolveContextMenuPresentation(
     plan: readonly ContextMenuPlanItem[],
@@ -284,27 +280,47 @@ export function resolveContextMenuPresentation(
     options: ContextMenuDisplayOptions,
 ): readonly ContextMenuItemPresentation[] {
     const pageKind: ContextMenuPageKind = state.pageKind ?? 'web';
-    const recoveryByBucket = new Map<ContextMenuBucket, string | null>();
-    for (const bucket of BUCKET_ORDER) {
-        recoveryByBucket.set(bucket, resolveRecoveryChildId(plan, bucket));
+    const recoveryByBucket: Record<ContextMenuBucket, string | null> = {
+        selection: null,
+        page: null,
+        image: null,
+    };
+    const explicitToggleBucket: Record<ContextMenuBucket, boolean> = {
+        selection: false,
+        page: false,
+        image: false,
+    };
+    for (let i = 0; i < plan.length; i += 1) {
+        const entry = plan[i]!;
+        if (entry.role !== 'child') continue;
+        if (entry.action === 'toggleSite') {
+            recoveryByBucket[entry.bucket] = entry.menuItemId;
+            explicitToggleBucket[entry.bucket] = true;
+        } else if (!explicitToggleBucket[entry.bucket] && recoveryByBucket[entry.bucket] === null) {
+            recoveryByBucket[entry.bucket] = entry.menuItemId;
+        }
     }
-    const resolved = new Map<string, ContextMenuItemPresentation>();
-    for (const item of plan) {
-        if (item.role === 'group') continue;
-        resolved.set(
-            item.menuItemId,
-            resolveActionItem(item, state, options, pageKind, recoveryByBucket.get(item.bucket) ?? null),
-        );
+
+    const result = new Array<ContextMenuItemPresentation>(plan.length);
+    const visibleGroups = new Set<string>();
+    const groupIndices: number[] = [];
+    for (let i = 0; i < plan.length; i += 1) {
+        const item = plan[i]!;
+        if (item.role === 'group') {
+            groupIndices.push(i);
+            continue;
+        }
+        const presentation = resolveActionItem(item, state, options, pageKind, recoveryByBucket[item.bucket]);
+        result[i] = presentation;
+        if (presentation.visible && item.parentId) visibleGroups.add(item.parentId);
     }
-    return plan.map((item) => {
-        if (item.role !== 'group') return resolved.get(item.menuItemId)!;
-        const hasVisibleChild = plan.some(
-            (child) => child.parentId === item.menuItemId && resolved.get(child.menuItemId)?.visible === true,
-        );
-        const siteDisabled = state.isSiteDisabled && (pageKind === 'web' || pageKind === 'pdf');
-        return Object.freeze<ContextMenuItemPresentation>({
+    const siteDisabled = state.isSiteDisabled && (pageKind === 'web' || pageKind === 'pdf');
+    for (let g = 0; g < groupIndices.length; g += 1) {
+        const index = groupIndices[g]!;
+        const item = plan[index]!;
+        result[index] = Object.freeze<ContextMenuItemPresentation>({
             menuItemId: item.menuItemId,
-            visible: hasVisibleChild,
+            visible: visibleGroups.has(item.menuItemId),
             title: {
                 role: 'group',
                 state: siteDisabled ? 'siteDisabled' : 'group',
@@ -313,5 +329,6 @@ export function resolveContextMenuPresentation(
             },
             action: null,
         });
-    });
+    }
+    return result;
 }

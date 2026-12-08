@@ -419,5 +419,14 @@ describe('翻译统计紧凑元组编解码与聚合', () => {
         });
         expect(zeroRouteSnap.services[0]?.share).toBe(0);
         expect(zeroRouteSnap.routes[0]).toMatchObject({serviceId: 'a', successRate: null, averageChars: null, share: 0});
+
+        // 显式传入 dimensions 时保留调用方维度副本，不再重扫 rollups 构造维度
+        const explicitDimSnap = buildTranslationStatsSnapshot({
+            now,
+            filter: {range: '7d'},
+            rollups: [{d: d1, s: 'a-svc', m: 'm1', v: t2}, {d: d1, s: 'a-svc', m: 'm2', v: t2}],
+            dimensions: [{serviceId: 'custom', models: ['x']}],
+        });
+        expect(explicitDimSnap.dimensions).toEqual([{serviceId: 'custom', models: ['x']}]);
     });
 });

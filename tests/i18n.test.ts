@@ -1454,6 +1454,103 @@ describe('legacy compound whitespace boundaries', () => {
       expect(translateLegacyText(' \t前\n', 'en-US')).toBe(' \tBefore\n');
     } finally {registerAllUiLanguageBundles();}
   });
+
+  it('legacy pattern dispatch index preserves exact first-match order across first-char, last-char, required-literal, and alternation patterns', () => {
+    registerUiLanguageBundle('en-US', {
+      messages: {},
+      legacyText: {'内部错误': 'Internal error', '前': 'Before', '后': 'After'},
+      legacyPatterns: {
+        early: [
+          ['^(.+) 尾部固定$', 'LastCharFirst: {1}', [1]],
+          ['^前缀 (.+) 尾部固定$', 'FirstCharSecond: {1}'],
+          ['^先首字 (.+)$', 'FirstCharFirst: {1}'],
+          ['^(.+) 后尾字$', 'LastCharSecond: {1}'],
+          ['^([A-Z]+)\\s*中段标记\\s*(.+)$', 'LiteralSkip: {1}={2}'],
+          ['^A|B$', 'TopLevelAlt'],
+          ['^x?optional$', 'OptionalPrefix'],
+          ['^y{0,1}optional$', 'OptionalBrace'],
+          ['^[a-z]class$', 'CharClass'],
+          ['^(.+)\\)$', 'EscapedEnd: {1}'],
+          ['无锚点', 'Unanchored'],
+          ['^\\d{2,5}(.+)$', 'QuantifierEscape: {1}'],
+          ['^\\u4e2d(.+)$', 'Unicode4: {1}'],
+          ['^\\p{Script=Han}prop(.+)$', 'PropLower: {1}'],
+          ['^\\P{ASCII}prop(.+)$', 'PropUpper: {1}'],
+          ['^\\u{1F600}(.+)$', 'UnicodeBrace: {1}'],
+          ['^\\x43(.+)$', 'HexStart: {1}'],
+          ['^(.+)\\x44$', 'HexEnd: {1}'],
+          ['^(.+)\\u0045$', 'Unicode4End: {1}'],
+          ['^(.+)\\cA$', 'CtrlEnd: {1}'],
+          ['^(?<g>q)\\k<g>$', 'NamedBackref'],
+          ['^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\\10$', 'NumericBackref10'],
+          ['^(v)\\1a$', 'BackrefAlpha'],
+          ['(w)\\1', 'EndBackref'],
+        ],
+        late: [
+          ['^延迟：(.+)$', 'LateNested: {1}', [1]],
+          ['^(.+) 兜底$', 'LateFallback: {1}'],
+          ['^(.+) · (.+) 整句$', 'WholeLate: {1}+{2}'],
+        ],
+      },
+    });
+    try {
+      expect(translateLegacyText('   ', 'en-US')).toBe('   ');
+      // order=0 (byLastChar) must beat order=1 (byFirstChar)
+      expect(translateLegacyText('前缀 内部错误 尾部固定', 'en-US')).toBe('LastCharFirst: 前缀 内部错误');
+      // order=2 (byFirstChar) must beat order=3 (byLastChar)
+      expect(translateLegacyText('先首字 后尾字', 'en-US')).toBe('FirstCharFirst: 后尾字');
+      // unindexed requiredLiteral skips non-matching input and matches when literal is present
+      expect(translateLegacyText('ABC 中段标记 123', 'en-US')).toBe('LiteralSkip: ABC=123');
+      expect(translateLegacyText('A', 'en-US')).toBe('TopLevelAlt');
+      expect(translateLegacyText('optional', 'en-US')).toBe('OptionalPrefix');
+      expect(translateLegacyText('yoptional', 'en-US')).toBe('OptionalBrace');
+      expect(translateLegacyText('zclass', 'en-US')).toBe('CharClass');
+      expect(translateLegacyText('ok)', 'en-US')).toBe('EscapedEnd: ok');
+      expect(translateLegacyText('包含无锚点文本', 'en-US')).toBe('Unanchored');
+      // {m,n} quantifiers and multi-char escapes must not forge requiredLiteral or lastChar
+      expect(translateLegacyText('99items', 'en-US')).toBe('QuantifierEscape: items');
+      expect(translateLegacyText('中rest', 'en-US')).toBe('Unicode4: rest');
+      expect(translateLegacyText('汉propRest', 'en-US')).toBe('PropLower: Rest');
+      expect(translateLegacyText('€propEuro', 'en-US')).toBe('PropUpper: Euro');
+      expect(translateLegacyText('😀smile', 'en-US')).toBe('UnicodeBrace: smile');
+      expect(translateLegacyText('Cstart', 'en-US')).toBe('HexStart: start');
+      expect(translateLegacyText('endD', 'en-US')).toBe('HexEnd: end');
+      expect(translateLegacyText('endE', 'en-US')).toBe('Unicode4End: end');
+      expect(translateLegacyText('ctrl\x01', 'en-US')).toBe('CtrlEnd: ctrl');
+      expect(translateLegacyText('qq', 'en-US')).toBe('NamedBackref');
+      expect(translateLegacyText('abcdefghijj', 'en-US')).toBe('NumericBackref10');
+      expect(translateLegacyText('vva', 'en-US')).toBe('BackrefAlpha');
+      expect(translateLegacyText('ww', 'en-US')).toBe('EndBackref');
+      // rootLateHit with localized capture (CJK exact + non-CJK earlyNoCjk pattern)
+      expect(translateLegacyText('延迟：内部错误', 'en-US')).toBe('LateNested: Internal error');
+      expect(translateLegacyText('延迟：Cstart', 'en-US')).toBe('LateNested: HexStart: start');
+      // compound segment where nested capture itself is compound
+      expect(translateLegacyText('前 · 未知 兜底', 'en-US')).toBe('Before · LateFallback: 未知');
+      expect(translateLegacyText('未知A · 未知B 兜底', 'en-US')).toBe('未知A · LateFallback: 未知B');
+      // compound with no translated segment falls through to whole-compound late pattern
+      expect(translateLegacyText('未知A · 未知B 整句', 'en-US')).toBe('WholeLate: 未知A+未知B');
+    } finally {registerAllUiLanguageBundles();}
+  });
+
+  it('紧凑语言包在短语表为空时仍正确执行字符映射与增量补丁', async () => {
+    const {expandCompactUiLanguageBundle} = await import('@/src/core/i18n/remoteLanguagePacks');
+    const expanded = expandCompactUiLanguageBundle({
+      format: 'compact-v1',
+      messages: {'popup.title': '測試'},
+      legacyText: {'固定': 'Fixed'},
+      legacyCodec: {
+        charMap: ['简测', '簡測'],
+        phrases: [],
+        auto: ['简测', 'ASCII'],
+        patch: {'简测前': [0, 0, '前：']},
+      },
+      legacyPatterns: {early: [], late: []},
+    });
+    expect(expanded.legacyText['简测']).toBe('簡測');
+    expect(expanded.legacyText['ASCII']).toBe('ASCII');
+    expect(expanded.legacyText['简测前']).toBe('前：簡測前');
+    expect(expanded.legacyText['固定']).toBe('Fixed');
+  });
 });
 
 describe('写作就绪、配置差异、归档与繁中/韩语质量契约', () => {

@@ -927,6 +927,12 @@ describe('全文翻译视口稳定性', () => {
         const stalledNoCancel = runInFullPageCommitBatch(nodes[0], () => 'fallback-no-cancel');
         await vi.advanceTimersByTimeAsync(32);
         expect(await stalledNoCancel).toBe('fallback-no-cancel');
+        // 兜底定时器已冲刷后，旧的 rAF 回调即使再次执行也不能二次冲刷同一批次。
+        const hitCountBeforeStaleRaf = hitTest.mock.calls.length;
+        const staleRaf = rafQueue.pop();
+        expect(staleRaf).toBeDefined();
+        staleRaf!(64);
+        expect(hitTest).toHaveBeenCalledTimes(hitCountBeforeStaleRaf);
 
         // 后台标签页使用 setTimeout(0) 回退提交
         Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});

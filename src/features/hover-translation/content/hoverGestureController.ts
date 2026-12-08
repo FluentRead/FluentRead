@@ -7,6 +7,7 @@
 import {isEditingInPage} from '@/src/shared/dom/editingTarget';
 import {
     addPressedKey,
+    computePureModifierMask,
     matchesMouseEventModifiers,
     matchesPressedHotkeyParts,
     normalizeHoverHotkeyParts,
@@ -51,7 +52,7 @@ export class HoverGestureController {
     private gestureStartX = 0;
     private gestureStartY = 0;
     private mouseShortcutRaw: string | undefined;
-    private mouseShortcut = {parts: [] as string[], identity: ''};
+    private mouseShortcut = {parts: [] as string[], identity: '', pureModifierMask: 0};
     private selectionShortcutRaw: string | undefined;
     private selectionShortcutParts: string[] = [];
     private routeHref: string;
@@ -74,7 +75,7 @@ export class HoverGestureController {
         if (raw !== this.mouseShortcutRaw) {
             this.mouseShortcutRaw = raw;
             const parts = normalizeHoverHotkeyParts(raw).sort();
-            this.mouseShortcut = {parts, identity: parts.join('+')};
+            this.mouseShortcut = {parts, identity: parts.join('+'), pureModifierMask: computePureModifierMask(parts)};
         }
         return this.mouseShortcut;
     }
@@ -334,7 +335,7 @@ export class HoverGestureController {
         // 完全空闲时仅记录位置与宿主交互；已有手势、待工作或带修饰键的回退候选才检查快捷键与可用性。
         if (!this.hasHoverGestureOrWork() && !canCheckPointerFallback) return;
         const shortcut = this.getConfiguredMouseShortcut();
-        const shouldStartPointerFallback = canCheckPointerFallback && matchesMouseEventModifiers(event, shortcut.parts, this.isMac);
+        const shouldStartPointerFallback = canCheckPointerFallback && matchesMouseEventModifiers(event, shortcut.pureModifierMask, this.isMac);
         if (!this.hasHoverGestureOrWork() && !shouldStartPointerFallback) return;
         if (this.discardUnavailableHoverGesture()) return;
         if (this.longPressTimer !== undefined
@@ -342,7 +343,7 @@ export class HoverGestureController {
             this.cancelLongPress();
         }
         if (this.pointerModifierFallback) {
-            if (!matchesMouseEventModifiers(event, shortcut.parts, this.isMac)) {
+            if (!matchesMouseEventModifiers(event, shortcut.pureModifierMask, this.isMac)) {
                 if (hasModifierKey) this.cancelHoverWork();
                 else this.cancelHoverFrame();
                 this.resetHoverHotkeyState();

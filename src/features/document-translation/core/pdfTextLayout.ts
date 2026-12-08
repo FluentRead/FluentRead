@@ -21,9 +21,33 @@ export interface PdfReadingOutputPage {width: number; height: number; items: Pdf
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const CLOSING = /^[，。！？；：、,.!?;:%）\]】》」』”’]/u;
+const COMPLEX_GRAPHEME_RE = /[\p{Mark}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d]/u;
+const SPACE_CHAR_RE = /\s/u;
+const WHITESPACE_ONLY_RE = /^\s+$/u;
+const CRLF_RE = /\r\n?/gu;
 const MAX_MEASURED_TOKENS = 512;
 // 一张输入页的续页预算；损坏或极端的几何不能令分页无限增长。
 const MAX_READING_PAGES = 4096;
+let cachedGraphemeSegmenter: Intl.Segmenter | undefined;
+
+function isAsciiWhitespace(code: number): boolean {
+    return code === 32 || (code >= 9 && code <= 13);
+}
+
+function isPureAscii(text: string): boolean {
+    for (let i = 0; i < text.length; i += 1) {
+        if (text.charCodeAt(i) >= 0x80) return false;
+    }
+    return true;
+}
+
+function isWhitespaceToken(token: string): boolean {
+    if (token.length === 1) {
+        const code = token.charCodeAt(0);
+        if (code < 0x80) return isAsciiWhitespace(code);
+    }
+    return WHITESPACE_ONLY_RE.test(token);
+}
 
 /** 这两段 Unicode 选择符依附于前一个字符，不单独占据字形或换行位置。 */
 export function isPdfReadingVariationSelector(character: string): boolean {
@@ -53,9 +77,11 @@ export function wrapPdfReadingText(value: string, width: number, font: PdfReadin
         widths.set(text, next);
         return next;
     };
-    const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : undefined;
+    const segmenter = typeof Intl.Segmenter === 'function'
+        ? (cachedGraphemeSegmenter ??= new Intl.Segmenter(undefined, {granularity: 'grapheme'}))
+        : undefined;
     const graphemes = (text: string) => {
-        if (segmenter && /[\p{Mark}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d]/u.test(text)) {
+        if (segmenter && COMPLEX_GRAPHEME_RE.test(text)) {
             return Array.from(segmenter.segment(text), item => item.segment);
         }
         const characters: string[] = [];
@@ -66,7 +92,7 @@ export function wrapPdfReadingText(value: string, width: number, font: PdfReadin
         return characters;
     };
     const lines: string[] = [];
-    const paragraphs = value.replace(/\r\n?/gu, '\n').split('\n');
+    const paragraphs = (value.includes('\r') ? value.replace(CRLF_RE, '\n') : value).split('\n');
     let first = 0, last = paragraphs.length;
     while (first < last && !paragraphs[first].trim()) first += 1;
     while (last > first && !paragraphs[last - 1].trim()) last -= 1;
@@ -74,27 +100,62 @@ export function wrapPdfReadingText(value: string, width: number, font: PdfReadin
         const paragraph = paragraphs[index];
         if (!paragraph.trim()) {lines.push(''); continue;}
         const tokens: string[] = [];
-        let word = '';
-        const flushWord = () => {if (word) {tokens.push(word); word = '';}};
-        for (const character of graphemes(paragraph)) {
-            if (CJK.test(character) || /\s/u.test(character)) {flushWord(); tokens.push(character);}
-            else if (CLOSING.test(character) && !word && tokens.length && !/\s/u.test(tokens.at(-1)!)) tokens[tokens.length - 1] += character;
-            else word += character;
+        const ascii = isPureAscii(paragraph);
+        if (ascii) {
+            let wordStart = -1;
+            for (let i = 0; i < paragraph.length; i += 1) {
+                if (isAsciiWhitespace(paragraph.charCodeAt(i))) {
+                    if (wordStart >= 0) {
+                        tokens.push(paragraph.slice(wordStart, i));
+                        wordStart = -1;
+                    }
+                    tokens.push(paragraph[i]);
+                } else if (wordStart < 0) {
+                    wordStart = i;
+                }
+            }
+            if (wordStart >= 0) tokens.push(paragraph.slice(wordStart));
+        } else {
+            let word = '';
+            const flushWord = () => {if (word) {tokens.push(word); word = '';}};
+            for (const character of graphemes(paragraph)) {
+                const code = character.length === 1 ? character.charCodeAt(0) : 0x80;
+                if (code < 0x80 ? isAsciiWhitespace(code) : CJK.test(character) || SPACE_CHAR_RE.test(character)) {
+                    flushWord(); tokens.push(character);
+                } else if (CLOSING.test(character) && !word && tokens.length && !SPACE_CHAR_RE.test(tokens[tokens.length - 1])) {
+                    tokens[tokens.length - 1] += character;
+                } else {
+                    word += character;
+                }
+            }
+            flushWord();
         }
-        flushWord();
         let line = '', used = 0;
         const flush = () => {lines.push(line.trimEnd()); line = ''; used = 0;};
-        const append = (token: string) => {
-            if (!line && /^\s+$/u.test(token)) return;
-            const tokenWidth = measured(token);
-            if (line && used + tokenWidth > maxWidth) flush();
-            if (!line && /^\s+$/u.test(token)) return;
-            line += token; used += tokenWidth;
+        const append = (token: string, tokenWidth?: number) => {
+            if (!line && isWhitespaceToken(token)) return;
+            const resolvedWidth = tokenWidth ?? measured(token);
+            if (line && used + resolvedWidth > maxWidth) flush();
+            if (!line && isWhitespaceToken(token)) return;
+            line += token; used += resolvedWidth;
         };
         for (const token of tokens) {
-            if (measured(token) > maxWidth && graphemes(token).length > 1) {
-                for (const character of graphemes(token)) append(character);
-            } else append(token);
+            const tokenWidth = measured(token);
+            if (tokenWidth > maxWidth) {
+                if (ascii) {
+                    if (token.length > 1) {
+                        for (let i = 0; i < token.length; i += 1) append(token[i]);
+                        continue;
+                    }
+                } else {
+                    const parts = graphemes(token);
+                    if (parts.length > 1) {
+                        for (const character of parts) append(character);
+                        continue;
+                    }
+                }
+            }
+            append(token, tokenWidth);
         }
         if (line) flush();
     }

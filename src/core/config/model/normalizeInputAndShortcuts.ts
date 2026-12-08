@@ -90,6 +90,11 @@ import {isSupportedTranslationService} from './providerNormalization';
 
 const SELECTION_TRIGGER_VALUES = ['direct', 'icon', 'dot', 'hover', 'contextMenu', 'Control', 'Alt', 'Shift', 'custom'];
 const SELECTION_SHORTCUT_VALUES = ['Control', 'Alt', 'Shift', 'custom'];
+const ENABLED_HOVER_CHOICES: ReadonlySet<string> = new Set(
+    hoverKeyOptions
+        .filter(item => !('disabled' in item && item.disabled) && item.value !== 'none')
+        .map(item => item.value),
+);
 
 function normalizeInputBoxAndFloatingBall(normalized: Config, source: Partial<Config>): void {
     normalized.customInputBoxTranslationHotkey = normalizeCustomInputBoxTranslationHotkey(
@@ -111,12 +116,9 @@ function normalizeInputBoxAndFloatingBall(normalized: Config, source: Partial<Co
         normalized.compositeTranslationProviders,
     );
 
-    const enabledHoverChoices = hoverKeyOptions
-        .filter(item => !('disabled' in item && item.disabled) && item.value !== 'none')
-        .map(item => item.value);
-    normalized.hoverShortcutBeforeDisable = enabledHoverChoices.includes(normalized.hotkey)
+    normalized.hoverShortcutBeforeDisable = ENABLED_HOVER_CHOICES.has(normalized.hotkey)
         ? normalized.hotkey
-        : enabledHoverChoices.includes(source.hoverShortcutBeforeDisable ?? '')
+        : ENABLED_HOVER_CHOICES.has(source.hoverShortcutBeforeDisable ?? '')
             ? source.hoverShortcutBeforeDisable!
             : defaultOption.hotkey;
     normalized.mouseHoverTranslationDelay = normalizeMouseHoverTranslationDelay(source.mouseHoverTranslationDelay);

@@ -171,5 +171,7 @@ describe('bounded free translation chunks', () => {
         translate.mockClear();
         await expect(translateFreeTextChunks('a'.repeat(600) + '__FRTERM_' + 'x'.repeat(500) + '__', 500, translate)).rejects.toMatchObject({freeFailure: 'request'});
         expect(translate).not.toHaveBeenCalled();
+        // 非 emoji 代理对在 utf16 预算为 1 时无法切分，明确抛出 RangeError
+        expect(() => [...splitFreeTextChunks('\u{20000}', 1, false, true)]).toThrow(RangeError);
     });
 });

@@ -18,6 +18,7 @@ import {
 import {isChromePreparationRequiredError} from '../translation';
 import {
     cancelRequest,
+    createCancellableRequestTracker,
     errorMessage,
     requiredLocalTranslationModel,
     requiredRequestId,
@@ -47,14 +48,20 @@ function chromeTranslationErrorResponse(error: unknown): Record<string, unknown>
 }
 
 export function createTranslationRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
-    const activeChromeTranslations = new Map<string, AbortController>();
-    const activeLocalTranslations = new Map<string, AbortController>();
+    const chromeRequests = createCancellableRequestTracker(256);
+    const localRequests = createCancellableRequestTracker(256);
+    const activeChromeTranslations = chromeRequests.active;
+    const activeLocalTranslations = localRequests.active;
 
     return {
         CHROME_TRANSLATE_OFFSCREEN: (message, _sender, sendResponse) => {
             let requestId: string;
             try {
                 requestId = requiredRequestId(message.requestId);
+                if (chromeRequests.consumeCancellation(requestId)) {
+                    sendResponse({success: false, cancelled: true, requestId, error: 'Chrome 翻译请求已取消'});
+                    return true;
+                }
                 if (activeChromeTranslations.has(requestId)) {
                     throw new Error('Offscreen Chrome 翻译 requestId 正在执行');
                 }
@@ -78,7 +85,7 @@ export function createTranslationRoutes(dependencies: OffscreenMessageDependenci
             return true;
         },
         [OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE]: (message, _sender, sendResponse) => {
-            cancelRequest(activeChromeTranslations, message, sendResponse);
+            cancelRequest(activeChromeTranslations, message, sendResponse, chromeRequests.rememberCancellation);
             return true;
         },
         LOCAL_TRANSLATION_PREPARE: (message, _sender, sendResponse) => {
@@ -131,6 +138,10 @@ export function createTranslationRoutes(dependencies: OffscreenMessageDependenci
             let requestId: string;
             try {
                 requestId = requiredRequestId(message.requestId);
+                if (localRequests.consumeCancellation(requestId)) {
+                    sendResponse({success: false, cancelled: true, requestId, error: '本地翻译请求已取消'});
+                    return true;
+                }
                 if (activeLocalTranslations.has(requestId)) throw new Error('Offscreen 本地翻译 requestId 正在执行');
                 requiredLocalTranslationModel(message.model);
                 requiredString(message.text, 'text');
@@ -160,7 +171,7 @@ export function createTranslationRoutes(dependencies: OffscreenMessageDependenci
             return true;
         },
         [OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE]: (message, _sender, sendResponse) => {
-            cancelRequest(activeLocalTranslations, message, sendResponse);
+            cancelRequest(activeLocalTranslations, message, sendResponse, localRequests.rememberCancellation);
             return true;
         },
     };

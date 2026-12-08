@@ -6,7 +6,7 @@
  */
 import type {Config} from '@/src/core/config/model';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
-import {appendConfigHistorySnapshot, cloneConfigHistory, createBaselineConfigHistory, parseConfigHistory, restoreRestorableConfig, resolveConfigHistoryTargetIndex, serializeConfigHistory, toRestorableConfig, type ConfigHistoryAction, type ConfigHistoryState, type RestorableConfig} from './history';
+import {appendConfigHistorySnapshot, cloneNormalizedConfigHistory, createBaselineConfigHistory, parseConfigHistory, restoreRestorableConfig, resolveConfigHistoryTargetIndex, serializeConfigHistory, toRestorableConfig, type ConfigHistoryAction, type ConfigHistoryState, type RestorableConfig} from './history';
 import {serializeConfig} from './schema';
 
 export const CONFIG_HISTORY_STORAGE_KEY = 'local:configHistory' as const;
@@ -43,13 +43,14 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
         catch {console.warn('[FluentRead] 配置历史订阅通知失败');}
     }
     function notifyHistoryListeners(): void {
+        if (historyListeners.size === 0) return;
         // 唯一调用方 setHistoryState 已先安装完整状态，订阅失败不改变已提交游标。
-        const snapshot = cloneConfigHistory(historyState);
+        const snapshot = cloneNormalizedConfigHistory(historyState);
         historyListeners.forEach((listener) => notifyHistoryListener(listener, snapshot));
     }
 
     function setHistoryState(nextHistory: ConfigHistoryState, notify = true): void {
-        historyState = cloneConfigHistory(nextHistory);
+        historyState = cloneNormalizedConfigHistory(nextHistory);
         historyLastSerialized = serializeConfigHistory(historyState);
         if (notify) notifyHistoryListeners();
     }
@@ -68,7 +69,7 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
     }
 
     async function queueHistoryWrite(nextHistory: ConfigHistoryState): Promise<void> {
-        const sanitizedHistory = cloneConfigHistory(nextHistory);
+        const sanitizedHistory = cloneNormalizedConfigHistory(nextHistory);
         const serialized = serializeConfigHistory(sanitizedHistory);
         if (!historyPendingSerialized && serialized === historyLastSerialized) return;
         // 重复游标请求也必须等待同一写入，不能在磁盘失败前提前报告成功。
@@ -196,7 +197,7 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
     }
 
     function getConfigHistorySnapshot(): ConfigHistoryState {
-        return cloneConfigHistory(
+        return cloneNormalizedConfigHistory(
             historyState || createBaselineConfigHistory(ports.getConfig(), ports.getRevision()),
         );
     }
@@ -204,7 +205,7 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
     function subscribeConfigHistory(listener: ConfigHistoryListener): () => void {
         void ensureConfigHistoryReady();
         historyListeners.add(listener);
-        if (historyInitialized && historyState) notifyHistoryListener(listener, cloneConfigHistory(historyState));
+        if (historyInitialized && historyState) notifyHistoryListener(listener, cloneNormalizedConfigHistory(historyState));
         return () => historyListeners.delete(listener);
     }
 

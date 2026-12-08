@@ -833,6 +833,9 @@ describe('translation cache definite oversize rejection', () => {
     expect(canonicalize({a: 1, b: 2})).toBe('{"a":1,"b":2}');
     expect(canonicalize({a: 3, b: 4})).toBe('{"a":3,"b":4}');
     expect(canonicalize({c: 5})).toBe('{"c":5}');
+    expect(canonicalize({d: 6})).toBe('{"d":6}');
+    expect(canonicalize({e: 7})).toBe('{"e":7}');
+    expect(canonicalize({f: 8})).toBe('{"f":8}');
     expect(canonicalize({a: 6, b: 7})).toBe('{"a":6,"b":7}');
     expect(canonicalize({a: 'line\n"quoted"'})).toBe('{"a":"line\\n\\"quoted\\""}');
     for (let i = 0; i < 270; i += 1) {
@@ -864,8 +867,11 @@ describe('translation cache definite oversize rejection', () => {
 
     await translationCache.get('in-flight-touch', 9_000);
     await flushStarted;
+    // 在首次 flush 仍阻塞在 bulkGet 期间再次命中缓存，会产生新的待刷 touch 与 timer；
+    // getStats 必须把两轮 touch 全部刷完后再返回。
+    await translationCache.get('in-flight-touch', 10_500);
     let statsResolved = false;
-    const statsPromise = translationCache.getStats(9_000).then((stats) => {
+    const statsPromise = translationCache.getStats(10_500).then((stats) => {
       statsResolved = true;
       return stats;
     });
@@ -873,6 +879,6 @@ describe('translation cache definite oversize rejection', () => {
     expect(statsResolved).toBe(false);
     releaseFlush();
     await statsPromise;
-    await expect(translationCacheDb.entries.get('in-flight-touch')).resolves.toMatchObject({lastAccessedAt: 9_000});
+    await expect(translationCacheDb.entries.get('in-flight-touch')).resolves.toMatchObject({lastAccessedAt: 10_500});
   });
 });

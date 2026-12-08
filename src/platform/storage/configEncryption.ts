@@ -78,7 +78,7 @@ function deriveEncryptionKey(runtime: ConfigCryptoRuntime, keyMaterial: string):
     if (bucket.size >= DERIVED_KEY_CACHE_LIMIT) bucket.delete(bucket.keys().next().value!);
     bucket.set(keyMaterial, pending);
     void pending.catch(() => {
-        bucket.delete(keyMaterial);
+        if (bucket.get(keyMaterial) === pending) bucket.delete(keyMaterial);
     });
     return pending;
 }

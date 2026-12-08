@@ -248,7 +248,10 @@ export function createUiI18nPlugin(options: UiI18nPluginOptions = {}): Plugin {
                 targetDocument.documentElement.lang = hasUiLanguageBundle(context.language.value)
                     ? context.language.value : DEFAULT_UI_LANGUAGE;
                 if (options.documentTitleKey) {
-                    targetDocument.title = context.t(options.documentTitleKey);
+                    const translated = context.t(options.documentTitleKey);
+                    targetDocument.title = translated === options.documentTitleKey
+                        ? context.translateLegacy(options.documentTitleKey)
+                        : translated;
                 }
             };
             try {

@@ -319,6 +319,18 @@ describe('quick translation content feature', () => {
         windowTarget.emit('keyup', keyboardEvent());
         expect(vi.mocked(deps.runHover).mock.calls[0][0].glossaryIds).toEqual(['terms']);
         expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+
+        // 同长度但元素变化时也应判定为快照失效并取消悬浮
+        const second = mountHarness();
+        second.hoverT.glossaryIds = ['terms'];
+        second.windowTarget.emit('keydown', keyboardEvent());
+        second.documentTarget.emit('mousemove', pointerEvent({clientX: 3, clientY: 4}));
+        second.windowTarget.flushFrame();
+        expect(second.deps.runHover).toHaveBeenCalledOnce();
+        second.hoverT.glossaryIds = ['other'];
+        second.documentTarget.emit('mousemove', pointerEvent({clientX: 5, clientY: 6}));
+        second.windowTarget.flushFrame();
+        expect(second.deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
     });
 
     it('翻译派发中同步卸载后不会登记新的帧工作', () => {

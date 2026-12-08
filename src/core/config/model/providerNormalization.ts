@@ -36,7 +36,7 @@ import {
     getLegacyApiKeyRequirementKey,
     parseApiKeyRequirementKey,
 } from '../validation';
-import {configuredString, hasOwn, isBooleanMapping, isRecord, normalizeStringMapping} from './clone';
+import {configuredString, hasOwn, isBooleanMapping, isRecord, normalizeStringMapping, setOwnProperty} from './clone';
 import type {Config} from './configClass';
 import {migrateModelIdentifier} from './modelMigration';
 import type {IMapping} from './types';
@@ -139,9 +139,13 @@ function withoutOrphanCustomProviderEntries<T>(
     mapping: Record<string, T>,
     configuredIds: ReadonlySet<string>,
 ): Record<string, T> {
-    return Object.fromEntries(Object.entries(mapping).filter(([service]) => (
-        !isCustomOpenAIProviderId(service) || configuredIds.has(service)
-    )));
+    const result: Record<string, T> = {};
+    for (const service of Object.keys(mapping)) {
+        if (!isCustomOpenAIProviderId(service) || configuredIds.has(service)) {
+            setOwnProperty(result, service, mapping[service]);
+        }
+    }
+    return result;
 }
 
 export function normalizeCustomOpenAIProviderState(normalized: Config, source: Partial<Config>): void {
@@ -179,15 +183,21 @@ export function normalizeCustomOpenAIProviderState(normalized: Config, source: P
     normalized.customBody = withoutOrphanCustomProviderEntries(normalized.customBody, configuredIds);
     normalized.customHeaders = withoutOrphanCustomProviderEntries(normalized.customHeaders, configuredIds);
     if (import.meta.env?.BROWSER !== 'userscript') {
-        const dictionaryHeaderIds = new Set(normalizeDictionaryWorkspace(source.selectionDictionaryWorkspace).recipes.map(recipe => `dictionary:${recipe.id}`));
-        normalized.customHeaders = Object.fromEntries(Object.entries(normalized.customHeaders)
-            .filter(([service]) => !service.startsWith('dictionary:') || dictionaryHeaderIds.has(service)));
+        const headerKeys = Object.keys(normalized.customHeaders);
+        if (headerKeys.some(service => service.startsWith('dictionary:'))) {
+            const dictionaryHeaderIds = new Set(normalizeDictionaryWorkspace(source.selectionDictionaryWorkspace).recipes.map(recipe => `dictionary:${recipe.id}`));
+            const filteredHeaders: IMapping = {};
+            for (const service of headerKeys) {
+                if (!service.startsWith('dictionary:') || dictionaryHeaderIds.has(service)) {
+                    setOwnProperty(filteredHeaders, service, normalized.customHeaders[service]);
+                }
+            }
+            normalized.customHeaders = filteredHeaders;
+        }
     }
     normalized.apiKeys = withoutOrphanCustomProviderEntries(normalized.apiKeys, configuredIds);
-    normalized.serviceRequestLimits = Object.fromEntries(Object.entries(normalized.serviceRequestLimits)
-        .filter(([service]) => !isCustomOpenAIProviderId(service) || configuredIds.has(service)));
-    normalized.modelRequestLimits = Object.fromEntries(Object.entries(normalized.modelRequestLimits)
-        .filter(([service]) => !isCustomOpenAIProviderId(service) || configuredIds.has(service)));
+    normalized.serviceRequestLimits = withoutOrphanCustomProviderEntries(normalized.serviceRequestLimits, configuredIds);
+    normalized.modelRequestLimits = withoutOrphanCustomProviderEntries(normalized.modelRequestLimits, configuredIds);
 
     // 每项直接保护自己的模型，避免为 P 个服务重复扫描完整目录（P²）。
     providers = providers.map((provider) => {
@@ -247,10 +257,10 @@ export function normalizeCustomOpenAIProviderState(normalized: Config, source: P
         }
         return !key.startsWith(`${LEGACY_CUSTOM_OPENAI_PROVIDER_ID}:`) || validRequirementKeys.has(key);
     }));
-    normalized.customOpenAIProviders = normalizeCustomOpenAIProviders(providers);
+    normalized.customOpenAIProviders = providers.length > 0 ? normalizeCustomOpenAIProviders(providers) : [];
     normalized.apiKeyRotationEnabled = withoutOrphanCustomProviderEntries(
         normalized.apiKeyRotationEnabled,
-        new Set(providers.map((provider) => provider.id)),
+        configuredIds,
     );
     normalized.token = apiKeysToToken(normalized.apiKeys);
 }
@@ -373,9 +383,26 @@ function resolvedConfiguredModels(normalized: Config, service: string): string[]
     ].map((model) => model.trim()).filter(Boolean);
 }
 
-function modelsForService(service: string): string[] {
-    // catalog contract（由 serviceCatalog.test.ts 覆盖）：每个 useModel 服务都有模型列表。
-    return models.get(service)!.filter((model) => model !== CUSTOM_OPENAI_RESERVED_MODEL_ID);
+const builtInModelsCache = new Map<string, readonly string[]>();
+const builtInModelSetCache = new Map<string, ReadonlySet<string>>();
+
+function modelsForService(service: string): readonly string[] {
+    let list = builtInModelsCache.get(service);
+    if (!list) {
+        // catalog contract（由 serviceCatalog.test.ts 覆盖）：每个 useModel 服务都有模型列表。
+        list = models.get(service)!.filter((model) => model !== CUSTOM_OPENAI_RESERVED_MODEL_ID);
+        builtInModelsCache.set(service, list);
+    }
+    return list;
+}
+
+function modelSetForService(service: string): ReadonlySet<string> {
+    let set = builtInModelSetCache.get(service);
+    if (!set) {
+        set = new Set(modelsForService(service));
+        builtInModelSetCache.set(service, set);
+    }
+    return set;
 }
 
 function isPersistableBuiltInModelService(service: string): boolean {
@@ -454,8 +481,7 @@ export function normalizeCustomModelMapping(value: unknown): Record<string, stri
     const normalized: Record<string, string[]> = {};
     for (const [service, savedModels] of Object.entries(value)) {
         if (!isPersistableBuiltInModelService(service)) continue;
-        const builtInModels = new Set(modelsForService(service));
-        const list = normalizeCustomOpenAIModels(savedModels, builtInModels);
+        const list = normalizeCustomOpenAIModels(savedModels, modelSetForService(service));
         if (list.length > 0) normalized[service] = list;
     }
     return normalized;
@@ -482,7 +508,7 @@ function canonicalizeDirectCustomModel(service: string, selected: IMapping, cust
     const selectedModel = selected[service];
     if (!selectedModel
         || selectedModel === CUSTOM_OPENAI_RESERVED_MODEL_ID
-        || modelsForService(service).includes(selectedModel)) return;
+        || modelSetForService(service).has(selectedModel)) return;
     selected[service] = CUSTOM_OPENAI_RESERVED_MODEL_ID;
     custom[service] = selectedModel;
 }
@@ -493,8 +519,11 @@ function protectSavedCustomModels(
     values: readonly string[],
     discoveredModels: readonly string[] = [],
 ): void {
-    const knownModels = new Set([...modelsForService(service), ...discoveredModels]);
-    const protectedModels = normalizeCustomOpenAIModels(values).filter((model) => !knownModels.has(model));
+    const candidates = normalizeCustomOpenAIModels(values);
+    if (candidates.length === 0) return;
+    const builtInSet = modelSetForService(service);
+    const discoveredSet = discoveredModels.length > 0 ? new Set(discoveredModels) : undefined;
+    const protectedModels = candidates.filter((model) => !builtInSet.has(model) && !discoveredSet?.has(model));
     if (protectedModels.length === 0) return;
     const protectedSet = new Set(protectedModels);
     const savedModels = [...(mapping[service] || [])];
@@ -537,9 +566,11 @@ export function normalizeSavedCustomModelState(normalized: Config, hasSavedSchem
 }
 
 export function withoutRetiredServiceEntries<T>(mapping: Record<string, T>): Record<string, T> {
-    return Object.fromEntries(
-        Object.entries(mapping).filter(([service]) => !retiredServiceIds.has(service)),
-    );
+    const result: Record<string, T> = {};
+    for (const service of Object.keys(mapping)) {
+        if (!retiredServiceIds.has(service)) setOwnProperty(result, service, mapping[service]);
+    }
+    return result;
 }
 
 export function withoutRetiredRequirementEntries(mapping: Record<string, boolean>): Record<string, boolean> {

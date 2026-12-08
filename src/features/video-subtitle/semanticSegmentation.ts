@@ -24,10 +24,19 @@ type PlayableSemanticUnit = SemanticUnit & {playback: NonNullable<SemanticUnit['
 
 const terminal = /[.!?。！？؟۔।॥…⁉⁈‼⁇]$/u;
 const abbreviation = /(?:\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|vs|etc|e\.g|i\.e)|(?<!['’&])\b[A-Za-z])\.$/iu;
+const CLOSING_QUOTES_END = /["'”’»」』）)\]】》〉〕}›]+$/u;
+const WHOLE_CUE_SENTENCE_RE = /^[^.!?。！？؟۔।॥…⁉⁈‼⁇]*[.!?。！？؟۔।॥…⁉⁈‼⁇]["'”’»」』）)\]】》〉〕}›]*\s*$/u;
+const PROTECTED_SPAN_RE = /(?:https?:\/\/|www\.)[^\s]+|[^\s@]+@[^\s@]+\.[^\s@]+|(?:[\p{L}\p{N}_-]+\.)+[\p{L}\p{N}_-]+/gu;
+const SINGLE_TERMINAL_RE = /^[.!?。！？؟۔।॥…⁉⁈‼⁇]$/u;
+const SENTENCE_CANDIDATE_END_RE = /[.!?。！？؟۔।॥…⁉⁈‼⁇"'”’»」』）)\]】》〉〕}›]$/u;
+const WHITESPACE_RE = /\s/u;
+const WORD_CHAR_START_RE = /^[\p{L}\p{N}]/u;
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const TRAILING_WS_OR_QUOTE_RE = /^[\s"'”’»」』）)\]】》〉〕}›]/u;
 
 /** Punctuation evidence for a source boundary, not a guarantee of grammatical completeness. */
 export function hasRuleSentenceEnd(text: string): boolean {
-  const tail = text.slice(-80).trimEnd().replace(/["'”’»」』）)\]】》〉〕}›]+$/u, '');
+  const tail = text.slice(-80).trimEnd().replace(CLOSING_QUOTES_END, '');
   return terminal.test(tail) && !abbreviation.test(tail);
 }
 
@@ -35,7 +44,7 @@ export function hasRuleSentenceEnd(text: string): boolean {
 export function canUseWholeCueSemanticUnit(text: string): boolean {
   // 原始码元数量也限制了候选数。此长度内无长句惩罚，加入任何弱边界只增加代价。
   return segmenters !== undefined && text.length <= MAX_BOUNDARY_PREDECESSORS
-    && /^[^.!?。！？؟۔।॥…⁉⁈‼⁇]*[.!?。！？؟۔।॥…⁉⁈‼⁇]["'”’»」』）)\]】》〉〕}›]*\s*$/u.test(text)
+    && WHOLE_CUE_SENTENCE_RE.test(text)
     && hasRuleSentenceEnd(text);
 }
 
@@ -55,29 +64,48 @@ export function createSemanticDocument(cues: readonly VideoSubtitleCue[]): Seman
     if (text.length > MAX_SEGMENTATION_CHARACTERS) throw new Error('Subtitle window too large');
     spans.push({cueIndex, start, end: text.length, startMs: cue.startMs, endMs: cue.startMs + cue.durationMs});
   }
-  const protectedSpans = [...text.matchAll(/(?:https?:\/\/|www\.)[^\s]+|[^\s@]+@[^\s@]+\.[^\s@]+|(?:[\p{L}\p{N}_-]+\.)+[\p{L}\p{N}_-]+/gu)]
-    .map(match => ({start: match.index, end: match.index + match[0].length}));
-  const wordEnds = new Set([...segmenters.word.segment(text)].filter(part => part.isWordLike).map(part => part.index + part.segment.length));
+  const protectedSpans: Array<{start: number; end: number}> = [];
+  for (const match of text.matchAll(PROTECTED_SPAN_RE)) {
+    protectedSpans.push({start: match.index, end: match.index + match[0].length});
+  }
+  const wordEnds = new Set<number>();
+  for (const part of segmenters.word.segment(text)) {
+    if (part.isWordLike) wordEnds.add(part.index + part.segment.length);
+  }
   let protectedIndex = 0;
   const boundaries: SemanticBoundary[] = [];
-  const graphemes = [...segmenters.grapheme.segment(text)];
-  for (let i = 0; i < graphemes.length; i++) {
-    const part = graphemes[i];
-    const offset = part.index + part.segment.length;
-    const previous = text.slice(Math.max(0, offset - 80), offset).trimEnd();
-    const next = graphemes[i + 1]?.segment || '';
+  let isSimpleAscii = true;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x80 || (code < 0x20 && code !== 0x09 && code !== 0x0a)) { isSimpleAscii = false; break; }
+  }
+  const graphemes = isSimpleAscii ? null : [...segmenters.grapheme.segment(text)];
+  const count = graphemes ? graphemes.length : text.length;
+  let lastNonWsSentenceCandidate = false;
+  for (let i = 0; i < count; i++) {
+    const seg = graphemes ? graphemes[i].segment : text[i];
+    const offset = graphemes ? graphemes[i].index + seg.length : i + 1;
+    const isWs = seg === ' ' || seg === '\n' || seg === '\t' || (!isSimpleAscii && WHITESPACE_RE.test(seg));
+    if (!isWs) {
+      lastNonWsSentenceCandidate = SENTENCE_CANDIDATE_END_RE.test(seg);
+    }
+    const next = graphemes ? (graphemes[i + 1]?.segment || '') : (text[i + 1] || '');
     // Repeated/mixed terminal marks form one punctuation run, not standalone sentences.
-    if (/^[.!?。！？؟۔।॥…⁉⁈‼⁇]$/u.test(part.segment) && /^[.!?。！？؟۔।॥…⁉⁈‼⁇]$/u.test(next)) continue;
+    if (lastNonWsSentenceCandidate && SINGLE_TERMINAL_RE.test(seg) && SINGLE_TERMINAL_RE.test(next)) continue;
     while (protectedIndex < protectedSpans.length && protectedSpans[protectedIndex].end <= offset) protectedIndex++;
     if (protectedIndex < protectedSpans.length && protectedSpans[protectedIndex].start < offset
       && offset < protectedSpans[protectedIndex].end) continue;
     // 词内不产生普通候选；CJK、标点和空白仍可提供句法候选。
-    const strong = hasRuleSentenceEnd(previous)
-      && !(/\.$/u.test(previous) && !/\s/u.test(part.segment) && /^[\p{L}\p{N}]/u.test(next));
-    if (offset === text.length || wordEnds.has(offset) || /\s/u.test(part.segment) || strong
-      || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(part.segment)) {
+    let strong = false;
+    if (lastNonWsSentenceCandidate) {
+      const previous = text.slice(Math.max(0, offset - 80), offset).trimEnd();
+      strong = hasRuleSentenceEnd(previous)
+        && !(previous.endsWith('.') && !isWs && WORD_CHAR_START_RE.test(next));
+    }
+    if (offset === text.length || wordEnds.has(offset) || isWs || strong
+      || (!isSimpleAscii && seg.charCodeAt(0) >= 0x3000 && CJK_SCRIPT_RE.test(seg))) {
       // 标点后有空白时只在空白末尾选边界，避免形成空白独立句。
-      if (/^[\s"'”’»」』）)\]】》〉〕}›]/u.test(next)) continue;
+      if (TRAILING_WS_OR_QUOTE_RE.test(next)) continue;
       boundaries.push({offset, score: strong ? 8 : -4});
       if (boundaries.length > 2048) throw new Error('Too many subtitle boundaries');
     }

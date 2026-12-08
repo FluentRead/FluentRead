@@ -93,19 +93,21 @@ describe('Firefox and Safari shared DOM runtime', () => {
             disposeChromeTranslationModels: disposeChrome,
         }));
         const addEventListener = vi.fn();
+        const removeListener = vi.fn();
         let listener!: (message: unknown, sender: unknown, sendResponse: (res: unknown) => void) => boolean;
         const environment = {};
         vi.stubGlobal('self', environment);
         vi.stubGlobal('window', {addEventListener});
         vi.stubGlobal('chrome', {runtime: {
-            id: 'exit-test', onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+            id: 'exit-test', onMessage: {addListener: (fn: typeof listener) => { listener = fn; }, removeListener},
             sendMessage: vi.fn(),
         }});
         const {startOffscreenApp} = await import('@/src/app/offscreen/runtime');
-        // 未触发任何懒加载路由时，pagehide 不加载也不释放未初始化模块。
+        // 未触发任何懒加载路由时，pagehide 不加载也不释放未初始化模块，并移除 runtime 监听。
         startOffscreenApp();
         expect(addEventListener).toHaveBeenCalledWith('pagehide', expect.any(Function), {once: true});
         addEventListener.mock.calls[0][1]();
+        expect(removeListener).toHaveBeenCalledWith(listener);
         expect(disposeOcr).not.toHaveBeenCalled();
         expect(disposeChrome).not.toHaveBeenCalled();
 

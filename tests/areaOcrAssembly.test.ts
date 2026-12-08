@@ -176,6 +176,26 @@ describe('圈选本地 OCR 文本组装（去重、同行拼接与段落重组�
             line('open', 78, 10, 150, 30),
         ], 'en');
         expect(singleLatinCoincidence).toEqual([line('hello open', 10, 10, 150, 30)]);
+
+        // 首字符匹配但后续字符不匹配（partial seam mismatch），以及垂直轻微重叠（<50% minHeight）与较小已有框均保留不误并
+        const seamMismatchAndVerticalEdge = assembleAreaOcrLines([
+            line('abc abx', 10, 10, 110, 30),
+            line('abz end', 95, 10, 195, 30),
+        ], 'en');
+        expect(seamMismatchAndVerticalEdge).toEqual([line('abc abx abz end', 10, 10, 195, 30)]);
+
+        const slightVerticalOverlap = assembleAreaOcrLines([
+            line('longer text top', 10, 10, 110, 26),
+            line('short bot', 10, 22, 160, 44),
+        ], 'en');
+        expect(slightVerticalOverlap.map(item => item.text)).toEqual(['longer text top', 'short bot']);
+
+        // 字符更长但包围盒面积更小的已有行覆盖 existing.area < candArea 分支
+        const denserSmallerExisting = assembleAreaOcrLines([
+            line('dense longer text', 10, 10, 80, 28),
+            line('dense', 10, 10, 160, 30),
+        ], 'en');
+        expect(denserSmallerExisting.map(item => item.text)).toEqual(['dense longer text']);
     });
 
     it('Stage 2：按视觉行带聚类并合并同行邻近片段，遵守中英文与标点间距且保留多栏分隔', () => {

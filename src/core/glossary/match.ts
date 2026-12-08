@@ -55,6 +55,8 @@ interface AcOutput {
 
 interface AcNode {
     readonly next: Map<number, number>;
+    singleCode: number;
+    singleNext: number;
     fail: number;
     link: number;
     readonly outputs: AcOutput[];
@@ -166,21 +168,44 @@ export function glossarySourcesOverlap(a: {source: string; caseSensitive: boolea
     return left === right || ((!a.caseSensitive || !b.caseSensitive) && left.toLowerCase() === right.toLowerCase());
 }
 
+function isAsciiWordCode(code: number): boolean {
+    return (code >= 0x30 && code <= 0x39)
+        || (code >= 0x41 && code <= 0x5a)
+        || (code >= 0x61 && code <= 0x7a)
+        || code === 0x5f;
+}
+
+function isBmpCjkCode(code: number): boolean {
+    return (code >= 0x3040 && code <= 0x30ff)
+        || (code >= 0x3400 && code <= 0x9fff)
+        || (code >= 0xac00 && code <= 0xd7af);
+}
+
 function isWordCharacter(character: string): boolean {
-    if (!character) return false;
     const code = character.charCodeAt(0);
-    if (code < 0x80) {
-        return (code >= 0x30 && code <= 0x39)
-            || (code >= 0x41 && code <= 0x5a)
-            || (code >= 0x61 && code <= 0x7a)
-            || code === 0x5f;
-    }
+    if (code < 0x80) return isAsciiWordCode(code);
+    if (isBmpCjkCode(code)) return false;
     return /^[\p{L}\p{N}\p{M}_]$/u.test(character)
         && !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u.test(character);
 }
 
+function isWordCharBefore(text: string, index: number): boolean {
+    if (index <= 0) return false;
+    const code = text.charCodeAt(index - 1);
+    if (code < 0x80) return isAsciiWordCode(code);
+    if (isBmpCjkCode(code)) return false;
+    return isWordCharacter(codePointBefore(text, index));
+}
+
+function isWordCharAt(text: string, index: number): boolean {
+    if (index >= text.length) return false;
+    const code = text.charCodeAt(index);
+    if (code < 0x80) return isAsciiWordCode(code);
+    if (isBmpCjkCode(code)) return false;
+    return isWordCharacter(codePointAtIndex(text, index));
+}
+
 function codePointBefore(text: string, index: number): string {
-    if (index <= 0) return '';
     const last = text.charCodeAt(index - 1);
     const start = last >= 0xdc00 && last <= 0xdfff && index > 1
         && text.charCodeAt(index - 2) >= 0xd800 && text.charCodeAt(index - 2) <= 0xdbff
@@ -189,7 +214,7 @@ function codePointBefore(text: string, index: number): string {
 }
 
 function codePointAtIndex(text: string, index: number): string {
-    return index < text.length ? String.fromCodePoint(text.codePointAt(index)!) : '';
+    return String.fromCodePoint(text.codePointAt(index)!);
 }
 
 function isAsciiString(value: string): boolean {
@@ -202,7 +227,11 @@ function isAsciiString(value: string): boolean {
 function getCompiledTermPattern(source: string, caseSensitive: boolean): CompiledTermPattern {
     const key = `${caseSensitive ? '1' : '0'}\0${source}`;
     const cached = compiledPatternCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+        compiledPatternCache.delete(key);
+        compiledPatternCache.set(key, cached);
+        return cached;
+    }
     const needle = source.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     const asciiOnly = isAsciiString(source);
     const compiled: CompiledTermPattern = {
@@ -254,15 +283,15 @@ function scanGlossaryRanges(
     while ((match = pattern.exec(text))) {
         const start = match.index;
         const end = start + match[0].length;
-        if ((!firstIsWord || !isWordCharacter(codePointBefore(text, start)))
-            && (!lastIsWord || !isWordCharacter(codePointAtIndex(text, end)))) {
+        if ((!firstIsWord || !isWordCharBefore(text, start))
+            && (!lastIsWord || !isWordCharAt(text, end))) {
             pattern.lastIndex = accept({start, end}) ?? end;
         } else pattern.lastIndex = start + codePointAtIndex(text, start).length;
     }
 }
 
 function buildAcAutomaton(patterns: readonly {id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean}[]): AcAutomaton {
-    const nodes: AcNode[] = [{next: new Map(), fail: 0, link: 0, outputs: []}];
+    const nodes: AcNode[] = [{next: new Map(), singleCode: -1, singleNext: 0, fail: 0, link: 0, outputs: []}];
     for (const item of patterns) {
         let state = 0;
         const {pattern} = item;
@@ -272,7 +301,7 @@ function buildAcAutomaton(patterns: readonly {id: number; pattern: string; first
             if (next === undefined) {
                 next = nodes.length;
                 nodes[state]!.next.set(code, next);
-                nodes.push({next: new Map(), fail: 0, link: 0, outputs: []});
+                nodes.push({next: new Map(), singleCode: -1, singleNext: 0, fail: 0, link: 0, outputs: []});
             }
             state = next;
         }
@@ -294,6 +323,11 @@ function buildAcAutomaton(patterns: readonly {id: number; pattern: string; first
     for (let head = 0; head < queue.length; head += 1) {
         const state = queue[head]!;
         const stateNode = nodes[state]!;
+        if (stateNode.next.size === 1) {
+            const [singleCode, singleNext] = stateNode.next.entries().next().value!;
+            stateNode.singleCode = singleCode;
+            stateNode.singleNext = singleNext;
+        }
         for (const [code, child] of stateNode.next) {
             queue.push(child);
             let fallback = stateNode.fail;
@@ -357,12 +391,24 @@ function runAcScan(
             if (code < 128) state = rootAscii[code]!;
             else if (rootNonAsciiMask[code & 63]) state = rootNext.get(code) ?? 0;
         } else {
-            let next = nodes[state]!.next.get(code);
-            while (next === undefined && state !== 0) {
-                state = nodes[state]!.fail;
-                next = nodes[state]!.next.get(code);
+            let cur = nodes[state]!;
+            let next = cur.singleCode >= 0
+                ? (code === cur.singleCode ? cur.singleNext : undefined)
+                : cur.next.get(code);
+            while (next === undefined) {
+                state = cur.fail;
+                if (state === 0) {
+                    next = code < 128
+                        ? rootAscii[code]!
+                        : (rootNonAsciiMask[code & 63] ? rootNext.get(code) ?? 0 : 0);
+                    break;
+                }
+                cur = nodes[state]!;
+                next = cur.singleCode >= 0
+                    ? (code === cur.singleCode ? cur.singleNext : undefined)
+                    : cur.next.get(code);
             }
-            state = next ?? 0;
+            state = next;
         }
         const node = nodes[state]!;
         let outState = node.outputs.length ? state : node.link;
@@ -372,8 +418,8 @@ function runAcScan(
                 const output = outputs[k]!;
                 const start = i + 1 - output.length;
                 const end = i + 1;
-                if ((!output.firstIsWord || !isWordCharacter(codePointBefore(originalText, start)))
-                    && (!output.lastIsWord || !isWordCharacter(codePointAtIndex(originalText, end)))) {
+                if ((!output.firstIsWord || !isWordCharBefore(originalText, start))
+                    && (!output.lastIsWord || !isWordCharAt(originalText, end))) {
                     record(output.id, start, end);
                 }
             }
@@ -592,7 +638,7 @@ export function resolveGlossaryEntries(libraries: readonly GlossaryLibrary[], co
 } {
     // 配置词条可以清洗；请求正文只比较规范写法，不能删除中间字符后制造虚假的术语命中。
     const preparedTexts = (Array.isArray(context.text) ? context.text : [context.text])
-        .map(text => prepareSearchText(typeof text === 'string' ? text.normalize('NFC') : ''));
+        .map(text => prepareSearchText(typeof text === 'string' ? (isAsciiString(text) ? text : text.normalize('NFC')) : ''));
     const scope = prepareScopeContext(context);
     const libraryState = getCachedLibraryState(libraries);
     const eligibleLibraries: GlossaryLibrary[] = [];

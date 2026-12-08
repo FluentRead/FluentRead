@@ -15,10 +15,16 @@ export interface IndexedSiteRuleEntry {
     readonly isBuiltin: boolean;
 }
 
+interface CompiledIndexedSiteRuleEntry {
+    readonly entry: IndexedSiteRuleEntry;
+    readonly includePaths: readonly (readonly string[])[];
+    readonly excludePaths: readonly (readonly string[])[];
+}
+
 interface HostLabelTrieNode {
     children: Map<string, HostLabelTrieNode>;
-    exact: IndexedSiteRuleEntry[];
-    wildcard: IndexedSiteRuleEntry[];
+    exact: CompiledIndexedSiteRuleEntry[];
+    wildcard: CompiledIndexedSiteRuleEntry[];
 }
 
 function createTrieNode(): HostLabelTrieNode {
@@ -34,11 +40,9 @@ export function normalizeRuleHost(hostname: string): string {
     return hostname.trim().toLowerCase().replace(/\.+$/u, '');
 }
 
-/** 仅 * 具有通配含义；其余字符按字面匹配，绝不构造用户提供的正则表达式。 */
-export function matchesRulePath(pathname: string, pattern: string): boolean {
-    const parts = pattern.split('*');
+function matchesCompiledPathParts(pathname: string, parts: readonly string[]): boolean {
     if (!pathname.startsWith(parts[0]!)) return false;
-    if (parts.length === 1) return pathname === pattern;
+    if (parts.length === 1) return pathname === parts[0]!;
     let offset = parts[0]!.length;
     for (let index = 1; index < parts.length - 1; index += 1) {
         const position = pathname.indexOf(parts[index]!, offset);
@@ -49,11 +53,17 @@ export function matchesRulePath(pathname: string, pattern: string): boolean {
     return pathname.length - suffix.length >= offset && pathname.endsWith(suffix);
 }
 
-function matchesRulePaths(pathname: string, rule: SiteRule): boolean {
-    if (rule.match.paths?.length && !rule.match.paths.some((pattern) => matchesRulePath(pathname, pattern))) {
+/** 仅 * 具有通配含义；其余字符按字面匹配，绝不构造用户提供的正则表达式。 */
+export function matchesRulePath(pathname: string, pattern: string): boolean {
+    return matchesCompiledPathParts(pathname, pattern.split('*'));
+}
+
+function matchesCompiledRulePaths(pathname: string, compiled: CompiledIndexedSiteRuleEntry): boolean {
+    if (compiled.includePaths.length > 0
+        && !compiled.includePaths.some((parts) => matchesCompiledPathParts(pathname, parts))) {
         return false;
     }
-    if (rule.match.excludePaths?.some((pattern) => matchesRulePath(pathname, pattern))) {
+    if (compiled.excludePaths.some((parts) => matchesCompiledPathParts(pathname, parts))) {
         return false;
     }
     return true;
@@ -67,6 +77,15 @@ export interface PrebuiltHostnameSuffixTrie {
 
 function insertTrieEntry(root: HostLabelTrieNode, entry: IndexedSiteRuleEntry): number {
     let addedBuckets = 0;
+    const compiled: CompiledIndexedSiteRuleEntry = {
+        entry,
+        includePaths: entry.rule.match.paths?.length
+            ? entry.rule.match.paths.map((pattern) => pattern.split('*'))
+            : [],
+        excludePaths: entry.rule.match.excludePaths?.length
+            ? entry.rule.match.excludePaths.map((pattern) => pattern.split('*'))
+            : [],
+    };
     for (const rawHost of entry.rule.match.hosts) {
         const trimmed = rawHost.trim().toLowerCase();
         const isWildcard = trimmed.startsWith('*.');
@@ -85,7 +104,7 @@ function insertTrieEntry(root: HostLabelTrieNode, entry: IndexedSiteRuleEntry): 
         }
         const bucket = isWildcard ? node.wildcard : node.exact;
         if (bucket.length === 0) addedBuckets += 1;
-        bucket.push(entry);
+        bucket.push(compiled);
     }
     return addedBuckets;
 }
@@ -163,15 +182,15 @@ export class HostnameSuffixIndex {
             const label = labels[index]!;
             node = node.children.get(label);
             if (!node) break;
-            for (const entry of node.wildcard) {
-                if (!matchedByOrder.has(entry.order) && matchesRulePaths(url.pathname, entry.rule)) {
-                    matchedByOrder.set(entry.order, entry);
+            for (const compiled of node.wildcard) {
+                if (!matchedByOrder.has(compiled.entry.order) && matchesCompiledRulePaths(url.pathname, compiled)) {
+                    matchedByOrder.set(compiled.entry.order, compiled.entry);
                 }
             }
             if (index === 0) {
-                for (const entry of node.exact) {
-                    if (!matchedByOrder.has(entry.order) && matchesRulePaths(url.pathname, entry.rule)) {
-                        matchedByOrder.set(entry.order, entry);
+                for (const compiled of node.exact) {
+                    if (!matchedByOrder.has(compiled.entry.order) && matchesCompiledRulePaths(url.pathname, compiled)) {
+                        matchedByOrder.set(compiled.entry.order, compiled.entry);
                     }
                 }
             }
@@ -185,11 +204,18 @@ export class HostnameSuffixIndex {
         return this.matchEntries(url).map((entry) => entry.rule.id);
     }
 
+    /** 将已命中的规则条目按优先级降序 + 声明顺序稳定编译为适配器，避免调用方重复查询倒排树。 */
+    compileMatchedEntries(entries: readonly IndexedSiteRuleEntry[]): TranslationSiteAdapter[] {
+        if (entries.length === 0) return [];
+        const sorted = entries.length > 1
+            ? [...entries].sort((left, right) => (right.rule.priority ?? 0) - (left.rule.priority ?? 0) || left.order - right.order)
+            : entries;
+        return sorted.map((entry) => this.getOrCompile(entry));
+    }
+
     /** 查询并按需惰性编译命中当前 URL 的适配器（按优先级降序 + 声明顺序稳定排序）。 */
     matchAdapters(url: URL): TranslationSiteAdapter[] {
-        const matched = this.matchEntries(url);
-        matched.sort((left, right) => (right.rule.priority ?? 0) - (left.rule.priority ?? 0) || left.order - right.order);
-        return matched.map((entry) => this.getOrCompile(entry));
+        return this.compileMatchedEntries(this.matchEntries(url));
     }
 
     /** 按规则标识获取或惰性编译单条规则的适配器。 */

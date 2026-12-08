@@ -1528,4 +1528,27 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         expect(tallCleanPdf.getPageCount()).toBeGreaterThanOrEqual(2);
         expect(countOrphanIndirectObjects(tallCleanPdf)).toBe(0);
     });
+
+    it('handles numeric edge tokens, malformed hex digits, and indexed >= 8 target/preserved rects in pdfContentStrip', () => {
+        const stream = encodeAscii([
+            'q +1 0 0 1 0 0 cm',
+            'BT /F1 12 Tf 1 0 0 1 50 740 Tm <41 42 Z \u00e9 4> Tj',
+            '1 0 0 1 50 500 Tm (Keep) Tj',
+            '12x 1.2.3 - + 12345678901234567890',
+            'ET Q',
+        ].join('\n'));
+        const tokens = tokenizePdfContentStream(stream);
+        expect(tokens).not.toBeNull();
+        const targetRects = Array.from({length: 10}, (_, i) => ({x: 40, y: 40 + i * 35, width: 120, height: 20, blockIndex: i}));
+        const preservedRects = Array.from({length: 10}, (_, i) => ({x: 40, y: 270 + i * 35, width: 120, height: 20}));
+        const result = stripPdfContentText(stream, {
+            mode: 'erase-inside',
+            targetRects,
+            preservedRects,
+            toPageMatrix: [1, 0, 0, -1, 0, 792],
+            fontMetrics: new Map([['F1', {twoByte: false, defaultWidth: 500}]]),
+        });
+        expect(result.ok).toBe(true);
+        expect(result.strippedBlockIndexes.has(0)).toBe(true);
+    });
 });

@@ -299,6 +299,8 @@ export async function prepareLocalTtsModel(
     backend?: LocalTtsWorkerBackend;
 }> {
     if (removingModel) throw new Error('正在清除本地 TTS 模型，请稍后重试');
+    const generation = cancellationGeneration;
+    const lifetime = synthesisLifetime.signal;
     preparingModels += 1;
     try {
         const cacheOptions = {
@@ -317,13 +319,13 @@ export async function prepareLocalTtsModel(
                 warm: false,
             };
         }
+        if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
         clearIdleDispose();
-        const lifetime = synthesisLifetime.signal;
         activeSyntheses += 1;
         try {
             const response = await runSerial(
                 linkedSignal => requestWorkerWithCpuFallback({type: 'prepare'}, SYNTHESIS_TIMEOUT_MS, linkedSignal),
-                undefined,
+                signal,
                 lifetime,
             );
             return {

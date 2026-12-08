@@ -2046,8 +2046,8 @@ describe('统一配置存储', () => {
         const normalize = vi.spyOn(model, 'normalizeConfig');
         try {
             const trusted = configStore.prepareConfigPatchRequest({theme: 'dark'}, {theme: current.theme}, current, true);
-            // current、候选 patch、目的地绑定及最终独立副本各扫描一次，普通 patch 不重复生成 token 候选。
-            expect(normalize).toHaveBeenCalledTimes(4);
+            // current、候选 patch 与最终独立副本各扫描一次；非路由字段补丁直接跳过目的地重算与 token 候选。
+            expect(normalize).toHaveBeenCalledTimes(3);
             normalize.mockClear();
             const untrusted = configStore.prepareConfigPatchRequest({theme: 'dark'}, {theme: current.theme}, current, false);
             expect(normalize).toHaveBeenCalledTimes(3);
@@ -2070,7 +2070,7 @@ describe('统一配置存储', () => {
         }
     });
 
-    it('客户端单字段补丁同步阶段只扫描七次大型术语配置，仍先乐观更新并在失败后回滚', async () => {
+    it('客户端单字段补丁同步阶段只扫描四次大型术语配置，仍先乐观更新并在失败后回滚', async () => {
         const canonical = sanitizeConfigCredentials(normalizeConfig({
             ...storedConfig,
             glossaryLibraries: createMaximumGlossaryLibraries(),
@@ -2082,7 +2082,7 @@ describe('统一配置存储', () => {
         let request!: Promise<void>;
         try {
             request = configStore.requestConfigPatch({theme: 'dark'}, async () => ({success: false, error: 'fixture-patch-rejected'}));
-            expect(normalize).toHaveBeenCalledTimes(6);
+            expect(normalize).toHaveBeenCalledTimes(4);
             expect(configStore.config.theme).toBe('dark');
             expect(configStore.config.glossaryLibraries.reduce((count, library) => count + library.entries.length, 0)).toBe(GLOSSARY_LIMITS.totalEntries);
             (canonical.glossaryLibraries as Config['glossaryLibraries'])[0].entries[0].target = 'edited-storage-input';

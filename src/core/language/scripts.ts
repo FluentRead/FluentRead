@@ -53,18 +53,68 @@ const SCRIPT_PATTERNS: ReadonlyArray<readonly [WritingScript, RegExp]> = [
 const LETTER_PATTERN = /[\p{L}\p{M}]/u;
 const COMBINING_MARK_PATTERN = /\p{M}/u;
 
+const SCRIPT_INDEX_LIST: readonly WritingScript[] = [
+    ...SCRIPT_PATTERNS.map(([script]) => script),
+    'Other',
+];
+const BMP_ENTRY_NONE = 1;
+const BMP_ENTRY_COMBINING_BIT = 0x80;
+const BMP_ENTRY_SCRIPT_MASK = 0x7F;
+const bmpScriptPages: Array<Uint8Array | undefined> = new Array(256);
+
+function lookupBmpEntry(cp: number): number {
+    const pageIndex = cp >>> 8;
+    let page = bmpScriptPages[pageIndex];
+    if (!page) {
+        page = new Uint8Array(256);
+        bmpScriptPages[pageIndex] = page;
+    }
+    const low = cp & 0xFF;
+    let entry = page[low]!;
+    if (entry !== 0) return entry;
+    const character = String.fromCharCode(cp);
+    if (!LETTER_PATTERN.test(character)) {
+        entry = BMP_ENTRY_NONE;
+    } else {
+        const combining = COMBINING_MARK_PATTERN.test(character) ? BMP_ENTRY_COMBINING_BIT : 0;
+        let scriptCode = 0;
+        for (let i = 0; i < SCRIPT_PATTERNS.length; i += 1) {
+            if (SCRIPT_PATTERNS[i]![1].test(character)) {
+                scriptCode = i + 2;
+                break;
+            }
+        }
+        if (scriptCode === 0) {
+            scriptCode = combining ? BMP_ENTRY_NONE : SCRIPT_PATTERNS.length + 2;
+        }
+        entry = scriptCode | combining;
+    }
+    page[low] = entry;
+    return entry;
+}
+
 function scriptOfCodePoint(cp: number, value: string, offset: number): WritingScript | undefined {
     if (cp < 0x80) return (cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A) ? 'Latin' : undefined;
     if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF)) return 'Han';
     if ((cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30A1 && cp <= 0x30FA) || cp === 0x30FC || cp === 0xFF70) return 'Kana';
     if (cp >= 0xAC00 && cp <= 0xD7A3) return 'Hangul';
     if (cp >= 0x0400 && cp <= 0x045F) return 'Cyrillic';
-    const character = value.slice(offset, offset + (cp > 0xFFFF ? 2 : 1));
+    if (cp <= 0xFFFF) {
+        const scriptCode = lookupBmpEntry(cp) & BMP_ENTRY_SCRIPT_MASK;
+        return scriptCode >= 2 ? SCRIPT_INDEX_LIST[scriptCode - 2]! : undefined;
+    }
+    const character = value.slice(offset, offset + 2);
     if (!LETTER_PATTERN.test(character)) return undefined;
     for (const [script, pattern] of SCRIPT_PATTERNS) {
         if (pattern.test(character)) return script;
     }
     return COMBINING_MARK_PATTERN.test(character) ? undefined : 'Other';
+}
+
+function isCombiningMarkCodePoint(cp: number, value: string, offset: number, end: number): boolean {
+    if (cp < 0x0300) return false;
+    if (cp <= 0xFFFF) return (lookupBmpEntry(cp) & BMP_ENTRY_COMBINING_BIT) !== 0;
+    return COMBINING_MARK_PATTERN.test(value.slice(offset, end));
 }
 
 /**
@@ -93,7 +143,7 @@ export function segmentScriptWords(value: string): ScriptWord[] {
                     offset = end;
                     continue;
                 }
-                if (cp >= 0x0300 && COMBINING_MARK_PATTERN.test(value.slice(offset, end))) {
+                if (isCombiningMarkCodePoint(cp, value, offset, end)) {
                     current.end = end;
                     current.letters += 1;
                     offset = end;

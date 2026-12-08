@@ -1,9 +1,10 @@
 import {parseHTML} from 'linkedom';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {TranslationCandidateCore} from '@/src/core/translation/engine';
 import type {TranslationSiteAdapter} from '@/src/core/translation/types';
 import {extractTranslationText, extractTranslationTextFromNodes} from '@/src/core/translation/text';
 import {compileSiteRulePack, composeSiteAdapters, getSiteAdapterAttributeFilter, getSiteRuleObservedAttributes, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
+import {isLiteralLabel, isLiteralToken} from '@/src/core/site-adaptation/literalLabel';
 import {normalizeSiteAdaptationSettings, parseSiteRulePack, SITE_RULE_LIMITS, validateSelectors} from '@/src/core/site-adaptation/schema';
 import type {SiteRule, SiteRulePack} from '@/src/core/site-adaptation/types';
 import {asHTMLElement, createMutationRescanSelector, createTranslationMutationObserverOptions} from '@/src/features/full-page-translation/content/mutationObservation';
@@ -1355,5 +1356,31 @@ describe('application shell policy capability boundaries', () => {
         const manual = core.resolve(post);
         expect(manual).toMatchObject({element: post, allowTopLevelApplicationShell: true});
         expect(manual?.applicationShellPolicyId).toBeUndefined();
+    });
+});
+
+describe('literalLabel zero-clone traversal and Unicode edge cases', () => {
+    it('evaluates literal labels without cloning DOM nodes and skips owned translation wrappers', () => {
+        const {document} = parseHTML(
+            '<html><body>' +
+            '<dt id="flag"><b><span>--verbose</span><!-- meta --></b><span data-fr-translation-owned="true">详细输出</span></dt>' +
+            '<dt id="punct"><b>foo</b> — <i>bar</i></dt>' +
+            '<dt id="emoji"><b>foo</b> 😀 <i>bar</i></dt>' +
+            '<dt id="words"><span>Readable title</span></dt>' +
+            '</body></html>',
+        );
+        const flag = document.getElementById('flag')!;
+        const cloneSpy = vi.spyOn(flag, 'cloneNode');
+        expect(isLiteralLabel(flag, ['dt'])).toBe(true);
+        expect(cloneSpy).not.toHaveBeenCalled();
+        expect(isLiteralLabel(document.getElementById('punct')!, ['dt'])).toBe(true);
+        expect(isLiteralLabel(document.getElementById('emoji')!, ['dt'])).toBe(true);
+        expect(isLiteralLabel(document.getElementById('words')!, ['dt'])).toBe(false);
+
+        const token = document.createElement('span');
+        token.className = 'tok';
+        token.innerHTML = '<b>123</b><span class="fluent-read-bilingual-content" data-fr-translation-owned="true">一百二十三</span>';
+        document.body.appendChild(token);
+        expect(isLiteralToken(token, ['.tok'])).toBe(true);
     });
 });

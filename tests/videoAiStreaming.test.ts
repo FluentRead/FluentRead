@@ -1319,4 +1319,19 @@ describe('本地 AI 字幕时间轴稳定性', () => {
     expect((merged[0] as VideoAiStabilizedCue).spokenEndMs).toBe(18_200);
     expect(normalizeVideoAiSubtitleTimeline(merged)).toHaveLength(1);
   });
+
+  it('getVisibleVideoAiCue 在空数组、有序重叠时间轴与无序数组下结果一致', () => {
+    expect(getVisibleVideoAiCue([], 1_000)).toBeNull();
+    const sorted = [
+      { startMs: 1_000, durationMs: 4_000, spokenEndMs: 5_000, availableAtMs: 1_000, text: 'Long background' },
+      { startMs: 2_000, durationMs: 500, spokenEndMs: 2_500, availableAtMs: 2_000, text: 'Short ended' },
+      { startMs: 3_000, durationMs: 2_000, spokenEndMs: 5_000, availableAtMs: 3_000, text: 'Active older' },
+      { startMs: 3_000, durationMs: 2_000, spokenEndMs: 5_000, availableAtMs: 3_500, text: 'Active newer' },
+      { startMs: 6_000, durationMs: 1_000, spokenEndMs: 7_000, availableAtMs: 6_000, text: 'Future' },
+    ] as VideoAiStabilizedCue[];
+    expect(getVisibleVideoAiCue(sorted, 3_200)?.text).toBe('Active newer');
+    expect(getVisibleVideoAiCue(sorted, 2_700)?.text).toBe('Long background');
+    const unsorted = [sorted[2], sorted[0], sorted[3]];
+    expect(getVisibleVideoAiCue(unsorted, 3_200)?.text).toBe('Active newer');
+  });
 });

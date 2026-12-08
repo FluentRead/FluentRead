@@ -11,10 +11,12 @@ type Kind = 'consonant' | 'conjunct' | 'vowel' | 'modifier' | 'number' | 'symbol
 interface SymbolInfo {kind: Kind; roman: string; matra?: boolean; halant?: boolean}
 interface Unit {text: string; runes: string[]; start: number; kind: Kind; roman: string; matra: boolean; afterHalant: boolean; schwa: 0 | 1 | 2; run?: Run; runIndex: number}
 interface Run {units: Unit[]; deletedAt: number}
-interface Word {original: string; runes: string[]; units: Unit[]}
+interface Word {original: string; runes: string[]; units: Unit[]; firstConsonant: number; lastConsonant: number; lastVowelUnit: number}
 interface TreeNode {leaf?: number; f?: string; v?: string; yes?: TreeNode; no?: TreeNode}
 export interface HindiEngineData {lexiconTsv: string; romanNgramsTsv: string; schwaTreeJson: string}
 
+const UTF8_ENCODER = new TextEncoder();
+const WORD_CACHE_LIMIT = 2048;
 const symbols: Record<string, SymbolInfo> = Object.create(null);
 function add(kind: Kind, values: Record<string, string>, matra = false): void {
   for (const [text, roman] of Object.entries(values)) symbols[text] = {kind, roman, matra};
@@ -29,23 +31,50 @@ add('conjunct', {'ज्ञ':'gy'});
 add('number', Object.fromEntries(Array.from('०१२३४५६७८९', (c, i) => [c, String(i)])));
 for (const [pre, base] of Object.entries({'क़':'क','ख़':'ख','ग़':'ग','ज़':'ज','ड़':'ड','ढ़':'ढ','फ़':'फ','य़':'य'})) symbols[pre] = symbols[base + '़'];
 for (const [pre, base] of Object.entries({'ऩ':'न','ऱ':'र','ऴ':'ळ'})) symbols[base + '़'] = symbols[pre];
-const multi = ['ज्ञ','क़','ख़','ग़','ज़','ड़','ढ़','फ़','य़'];
 const consonants = new Set(Array.from('कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ'));
 const modelMatras = new Set(Array.from('ािीुूृेैोौंःँॉ'));
+const SEMIVOWELS = new Set(['र', 'य', 'व']);
+const V_AFTER_HALANT_PREV = new Set(['s', 'sh', 'd', 'kh']);
+const V_LA_NEXT = new Set(['ल', 'ळ']);
+const V_EXCLUDED_MATRAS = new Set(['ि', 'ी', 'े', 'ै']);
+const NASAL_LABIALS = new Set(['p', 'b', 'bh', 'm', 'ph']);
+const SHORT_A_VOWELS = new Set(['अ', 'ऄ']);
+const WORD_SPLIT_RE = /[^\p{White_Space}\p{P}]+/gu;
+const FORMAT_CHAR_RE = /\p{Cf}/gu;
+const DIGITS_RE = /^[0-9]+$/u;
 const isConsonant = (unit: Unit | undefined): unit is Unit & {kind: 'consonant' | 'conjunct'} => unit?.kind === 'consonant' || unit?.kind === 'conjunct';
 const isText = (unit: Unit | undefined, text: string) => unit?.text === text;
 
 function parse(input: string): Word {
-  const original = input.replace(/\p{Cf}/gu, '');
+  const original = input.replace(FORMAT_CHAR_RE, '');
   const runes = Array.from(original), units: Unit[] = [];
+  let firstConsonant = runes.length;
+  let lastConsonant = -1;
+  for (let i = 0; i < runes.length; i += 1) {
+    if (consonants.has(runes[i])) {
+      if (i < firstConsonant) firstConsonant = i;
+      lastConsonant = i;
+    }
+  }
   let afterHalant = false;
+  let lastVowelUnit = -1;
   for (let pos = 0; pos < runes.length;) {
-    let text = multi.find(candidate => runes.slice(pos, pos + Array.from(candidate).length).join('') === candidate) || runes[pos];
-    if (text === runes[pos] && runes[pos + 1] === '़' && symbols[text + '़']) text += '़';
-    const info = symbols[text], length = Array.from(text).length;
+    let text = runes[pos];
+    let unitRunes: string[];
+    if (text === 'ज' && runes[pos + 1] === '्' && runes[pos + 2] === 'ञ') {
+      text = 'ज्ञ';
+      unitRunes = ['ज', '्', 'ञ'];
+    } else if (runes[pos + 1] === '़' && symbols[text + '़']) {
+      text += '़';
+      unitRunes = [runes[pos], '़'];
+    } else {
+      unitRunes = [text];
+    }
+    const info = symbols[text], length = unitRunes.length;
     if (info?.halant) {afterHalant = true; pos += length; continue;}
     const kind = info?.kind || 'symbol';
-    units.push({text, runes:Array.from(text), start:pos, kind, roman:info?.roman ?? text, matra:info?.matra === true,
+    if (kind === 'vowel') lastVowelUnit = units.length;
+    units.push({text, runes:unitRunes, start:pos, kind, roman:info?.roman ?? text, matra:info?.matra === true,
       afterHalant, schwa:kind === 'consonant' || kind === 'conjunct' ? 0 : 1, runIndex:0});
     afterHalant = false; pos += length;
   }
@@ -55,7 +84,7 @@ function parse(input: string): Word {
       run ??= {units:[], deletedAt:-1}; unit.run = run; unit.runIndex = run.units.length; run.units.push(unit);
     } else run = undefined;
   }
-  return {original, runes, units};
+  return {original, runes, units, firstConsonant, lastConsonant, lastVowelUnit};
 }
 
 function parseTree(source: string): TreeNode {
@@ -78,98 +107,175 @@ function modelDecision(word: Word, unit: Unit, tree: TreeNode): boolean | undefi
   let next = i + 1;
   if (runes[next] === '़') next++;
   if (runes[next] === '्' || modelMatras.has(runes[next])) return undefined;
-  const features: Record<string, string> = {cons:runes[i] + (runes[i + 1] === '़' ? '़' : ''), prev:runes[i - 1] ?? '^',
-    next:runes[i + 1] ?? '$', next2:runes[i + 2] ?? '$', first:runes.slice(0, i).some(r => consonants.has(r)) ? '0' : '1',
-    last:runes.slice(next).some(r => consonants.has(r)) ? '0' : '1'};
+  const cons = runes[i] + (runes[i + 1] === '़' ? '़' : '');
+  const prev = runes[i - 1] ?? '^';
+  const nextRune = runes[i + 1] ?? '$';
+  const next2 = runes[i + 2] ?? '$';
+  const first = word.firstConsonant < i ? '0' : '1';
+  const last = word.lastConsonant >= next ? '0' : '1';
   let node: TreeNode | undefined = tree;
-  while (node && node.leaf === undefined) node = features[node.f!] === node.v ? node.yes : node.no;
+  while (node && node.leaf === undefined) {
+    const f: string = node.f!;
+    const val: string = f === 'cons' ? cons : f === 'prev' ? prev : f === 'next' ? nextRune : f === 'next2' ? next2 : f === 'first' ? first : last;
+    node = val === node.v ? node.yes : node.no;
+  }
   return node?.leaf !== 0;
 }
 
 function applySchwa(word: Word, tree: TreeNode, learned: boolean): void {
   const units = word.units;
+  const lastIndex = units.length - 1;
   const decide = (unit: Unit, deleted: boolean) => {unit.schwa = deleted ? 2 : 1; if (deleted && unit.run) unit.run.deletedAt = unit.runIndex;};
   // The original engine runs each complete rule over the word before the next rule (scope*100 + priority).
-  if (learned) for (const unit of units) if (isConsonant(unit) && unit.schwa === 0) {
-    const deleted = modelDecision(word, unit, tree); if (deleted !== undefined) decide(unit, deleted);
+  if (learned) for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (isConsonant(unit) && unit.schwa === 0) {
+      const deleted = modelDecision(word, unit, tree); if (deleted !== undefined) decide(unit, deleted);
+    }
   }
-  for (const unit of units) if (isConsonant(unit) && unit.schwa === 0 && unit === units.at(-1) && unit.roman === 'gy' && unit !== units[0]) unit.schwa = 1;
-  for (const [i, unit] of units.entries()) if (isConsonant(unit) && unit.schwa === 0 && i === units.length - 1 && unit.roman === 'y' && isText(units[i - 1], 'ी')) unit.schwa = 1;
-  for (const unit of units) if (isConsonant(unit) && unit.schwa === 0 && unit === units.at(-1) && unit.afterHalant && ['र','य','व'].includes(unit.runes[0])) unit.schwa = 1;
-  for (const [i, unit] of units.entries()) {
-    const next = units[i + 1], after = units[i + 2];
-    if (isConsonant(unit) && unit.schwa === 0 && i > 0 && !unit.afterHalant && unit.run && unit.run.deletedAt < 0
+  const lastUnit = units[lastIndex];
+  if (isConsonant(lastUnit) && lastUnit.schwa === 0) {
+    if (lastUnit.roman === 'gy' && lastIndex > 0) lastUnit.schwa = 1;
+    else if (lastUnit.roman === 'y' && isText(units[lastIndex - 1], 'ी')) lastUnit.schwa = 1;
+    else if (lastUnit.afterHalant && SEMIVOWELS.has(lastUnit.runes[0])) lastUnit.schwa = 1;
+  }
+  for (let i = 1; i < units.length; i += 1) {
+    const unit = units[i], next = units[i + 1], after = units[i + 2];
+    if (isConsonant(unit) && unit.schwa === 0 && !unit.afterHalant && unit.run && unit.run.deletedAt < 0
       && isConsonant(next) && after && (after.kind === 'vowel' || after.kind === 'modifier')) decide(unit, true);
   }
-  for (const [i, unit] of units.entries()) {
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
     const initialConjunct = i === 1 && units[0]?.kind === 'consonant' || i === 2 && units[0]?.kind === 'vowel'
       && units[1]?.kind === 'consonant' && units[0].runes.length === 1 && units[0].text >= 'अ' && units[0].text <= 'औ';
     if (isConsonant(unit) && unit.schwa === 0 && !(unit.afterHalant && initialConjunct) && unit.start === 1
       && (!unit.run || unit.run.deletedAt < 0) && isConsonant(units[i + 1]) && isConsonant(units[i + 2])
-      && !units.slice(i + 3).some(u => u.kind === 'vowel')) decide(unit, true);
+      && word.lastVowelUnit < i + 3) decide(unit, true);
   }
-  for (const [i, unit] of units.entries()) if (isConsonant(unit) && unit.schwa === 0 && i > 0 && units[i - 1]?.kind === 'vowel'
-    && !isText(units[i - 1], 'ा') && (!unit.run || unit.run.deletedAt < 0) && isConsonant(units[i + 1])
-    && isConsonant(units[i + 2]) && !units[i + 2].afterHalant && i + 2 === units.length - 1) decide(unit, true);
-  for (const unit of units) if (isConsonant(unit) && unit.schwa === 0) unit.schwa = unit === units.at(-1) ? 2 : 1;
+  for (let i = 1; i < units.length; i += 1) {
+    const unit = units[i];
+    if (isConsonant(unit) && unit.schwa === 0 && units[i - 1]?.kind === 'vowel'
+      && !isText(units[i - 1], 'ा') && (!unit.run || unit.run.deletedAt < 0) && isConsonant(units[i + 1])
+      && isConsonant(units[i + 2]) && !units[i + 2].afterHalant && i + 2 === lastIndex) decide(unit, true);
+  }
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (isConsonant(unit) && unit.schwa === 0) unit.schwa = i === lastIndex ? 2 : 1;
+  }
 }
 
 function applySounds(word: Word): void {
   const units = word.units;
-  for (const [i, unit] of units.entries()) if (unit.roman === 'f' && isText(unit, 'फ') && units[i + 1]?.kind === 'vowel' && isText(units[i + 1], 'ू')) unit.roman = 'ph';
-  for (const [i, unit] of units.entries()) if (unit.roman === 'v' && unit.afterHalant && ['s','sh','d','kh'].includes(units[i - 1]?.roman)) unit.roman = 'w';
-  for (const [i, unit] of units.entries()) if (unit.roman === 'v' && i === 0 && units[1]?.kind === 'vowel' && isText(units[1], 'ा') && isConsonant(units[2]) && ['ल','ळ'].includes(units[2].runes[0])) unit.roman = 'w';
-  for (const [i, unit] of units.entries()) if (unit.roman === 'v' && i > 0 && units[i + 1]?.kind === 'vowel' && units[i + 1].runes.length === 1
-    && !['ि','ी','े','ै'].includes(units[i + 1].text) && !(units[i - 1]?.kind === 'vowel' && units[i - 2]?.runes[0] === 'व')) unit.roman = 'w';
-  for (const [i, unit] of units.entries()) if (unit.kind === 'vowel' && isText(unit, 'ए') && units[i - 1]?.kind === 'vowel' && isText(units[i - 1], 'ि')) unit.roman = 'ye';
-  for (const [i, unit] of units.entries()) if (unit.kind === 'vowel' && isText(unit, 'ा')) {
-    const next = units[i + 1], after = units[i + 2];
-    if (isConsonant(next) && i + 1 === units.length - 1 || next?.kind === 'modifier'
-      && !(isText(next, 'ं') && isConsonant(after) && after.runes[0] === 'व')
-      && (i + 1 === units.length - 1 || isConsonant(after) && i + 2 === units.length - 1)) unit.roman = 'aa';
+  const lastIndex = units.length - 1;
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.roman === 'f' && isText(unit, 'फ') && units[i + 1]?.kind === 'vowel' && isText(units[i + 1], 'ू')) unit.roman = 'ph';
+  }
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.roman === 'v' && unit.afterHalant && V_AFTER_HALANT_PREV.has(units[i - 1]?.roman as string)) unit.roman = 'w';
+  }
+  if (units.length > 2 && units[0].roman === 'v' && units[1]?.kind === 'vowel' && isText(units[1], 'ा') && isConsonant(units[2]) && V_LA_NEXT.has(units[2].runes[0])) {
+    units[0].roman = 'w';
+  }
+  for (let i = 1; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.roman === 'v' && units[i + 1]?.kind === 'vowel' && units[i + 1].runes.length === 1
+      && !V_EXCLUDED_MATRAS.has(units[i + 1].text) && !(units[i - 1]?.kind === 'vowel' && units[i - 2]?.runes[0] === 'व')) unit.roman = 'w';
+  }
+  for (let i = 1; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.kind === 'vowel' && isText(unit, 'ए') && units[i - 1]?.kind === 'vowel' && isText(units[i - 1], 'ि')) unit.roman = 'ye';
+  }
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.kind === 'vowel' && isText(unit, 'ा')) {
+      const next = units[i + 1], after = units[i + 2];
+      if (isConsonant(next) && i + 1 === lastIndex || next?.kind === 'modifier'
+        && !(isText(next, 'ं') && isConsonant(after) && after.runes[0] === 'व')
+        && (i + 1 === lastIndex || isConsonant(after) && i + 2 === lastIndex)) unit.roman = 'aa';
+    }
   }
 }
 
 function applyRender(word: Word): void {
-  const units = word.units, last = units.at(-1), before = units.at(-2);
-  if (last?.kind === 'modifier' && isText(last, 'ं') && before?.kind === 'vowel' && isText(before, 'ा') && units.filter(u => u.kind === 'consonant').length <= 1) last.roman = '';
+  const units = word.units, lastIndex = units.length - 1, last = units[lastIndex], before = units[lastIndex - 1];
+  if (last?.kind === 'modifier' && isText(last, 'ं') && before?.kind === 'vowel' && isText(before, 'ा')) {
+    let consCount = 0;
+    for (let i = 0; i < units.length; i += 1) if (units[i].kind === 'consonant') consCount += 1;
+    if (consCount <= 1) last.roman = '';
+  }
   if (last?.kind === 'modifier' && isText(last, 'ँ') && word.original === 'माँ') last.roman = '';
   if (last?.kind === 'modifier' && isText(last, 'ं') && before?.kind === 'vowel' && isText(before, 'े')) last.roman = 'in';
-  for (const [i, unit] of units.entries()) if (unit.kind === 'modifier' && isText(unit, 'ं') && isConsonant(units[i + 1]) && ['p','b','bh','m','ph'].includes(units[i + 1].roman)) unit.roman = 'm';
-  for (const [i, unit] of units.entries()) if (unit.kind === 'modifier' && isText(unit, 'ं') && units[i - 1]?.kind === 'vowel' && isText(units[i - 1], 'ा')
-    && isConsonant(units[i + 1]) && units[i + 1].runes[0] === 'व' && i + 1 === units.length - 1) {unit.roman = 'on'; units[i + 1].roman = '';}
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.kind === 'modifier' && isText(unit, 'ं') && isConsonant(units[i + 1]) && NASAL_LABIALS.has(units[i + 1].roman)) unit.roman = 'm';
+  }
+  for (let i = 1; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.kind === 'modifier' && isText(unit, 'ं') && units[i - 1]?.kind === 'vowel' && isText(units[i - 1], 'ा')
+      && isConsonant(units[i + 1]) && units[i + 1].runes[0] === 'व' && i + 1 === lastIndex) {unit.roman = 'on'; units[i + 1].roman = '';}
+  }
 }
 
 function candidate(input: string, tree: TreeNode, learned: boolean): string {
   const word = parse(input);
   applySchwa(word, tree, learned); applySounds(word); applyRender(word);
-  return word.units.map((unit, i) => {
-    if (!isConsonant(unit)) return unit.roman;
-    const next = word.units[i + 1];
-    if (next?.kind === 'vowel') return unit.roman + (next.matra || ['अ','ऄ'].includes(next.text) ? '' : 'a');
-    if (next?.afterHalant) return unit.roman;
-    return unit.roman + (unit.schwa === 2 ? '' : 'a');
-  }).join('');
+  let out = '';
+  const {units} = word;
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (!isConsonant(unit)) { out += unit.roman; continue; }
+    const next = units[i + 1];
+    if (next?.kind === 'vowel') out += unit.roman + (next.matra || SHORT_A_VOWELS.has(next.text) ? '' : 'a');
+    else if (next?.afterHalant) out += unit.roman;
+    else out += unit.roman + (unit.schwa === 2 ? '' : 'a');
+  }
+  return out;
 }
 
 function readTsv(source: string): Map<string, string> {
   const output = new Map<string, string>();
-  for (const raw of source.split('\n')) {const line = raw.replace(/\r+$/u, ''), tab = line.indexOf('\t'); if (tab > 0 && tab < line.length - 1) output.set(line.slice(0, tab), line.slice(tab + 1));}
+  let start = 0;
+  const len = source.length;
+  while (start <= len) {
+    let end = source.indexOf('\n', start);
+    if (end < 0) end = len;
+    let lineEnd = end;
+    while (lineEnd > start && source.charCodeAt(lineEnd - 1) === 0x0d) lineEnd -= 1;
+    const tab = source.indexOf('\t', start);
+    if (tab > start && tab < lineEnd - 1) output.set(source.slice(start, tab), source.slice(tab + 1, lineEnd));
+    start = end + 1;
+  }
   return output;
+}
+
+function toUtf8ByteString(text: string): string {
+  let isAscii = true;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) >= 0x80) { isAscii = false; break; }
+  }
+  if (isAscii) return '^' + text.toLowerCase() + '$';
+  // Go strings.ToLower performs simple Unicode casing (not the expanding İ -> i + combining-dot mapping).
+  const lower = Array.from(text, char => char === 'İ' ? 'i' : char.toLowerCase()).join('');
+  const encoded = UTF8_ENCODER.encode('^' + lower + '$');
+  let out = '';
+  for (let i = 0; i < encoded.length; i += 1) out += String.fromCharCode(encoded[i]);
+  return out;
 }
 
 /** 将已通过 SHA-256 验证的纯数据解析为同步转换器；候选排序严格遵守原 Go 的 UTF-8 字节语义及平分保持首项。 */
 export function createHindiEngine(data: HindiEngineData): (text: string) => string {
   const lexicon = readTsv(data.lexiconTsv), counts = new Map<string, number>(), tree = parseTree(data.schwaTreeJson);
   let total = 0;
-  for (const [gram, count] of readTsv(data.romanNgramsTsv)) if (/^[0-9]+$/u.test(count) && Number(count) > 0) {
-    counts.set(gram, Number(count)); if (new TextEncoder().encode(gram).length === 1) total += Number(count);
+  for (const [gram, count] of readTsv(data.romanNgramsTsv)) if (DIGITS_RE.test(count) && Number(count) > 0) {
+    const numericCount = Number(count);
+    counts.set(gram, numericCount);
+    if (gram.length === 1 && gram.charCodeAt(0) < 0x80) total += numericCount;
   }
   if (!lexicon.size || !counts.size || !total) throw new Error('Hindi lexicon data is invalid');
   const score = (text: string) => {
-    // Go strings.ToLower performs simple Unicode casing (not the expanding İ -> i + combining-dot mapping).
-    const lower = Array.from(text, char => char === 'İ' ? 'i' : char.toLowerCase()).join('');
-    const bytes = Array.from(new TextEncoder().encode('^' + lower + '$'), byte => String.fromCharCode(byte)).join('');
+    const bytes = toUtf8ByteString(text);
     let sum = 0;
     for (let i = 1; i < bytes.length; i++) {
       let penalty = 1, found = false;
@@ -184,10 +290,15 @@ export function createHindiEngine(data: HindiEngineData): (text: string) => stri
     }
     return sum / (bytes.length - 1);
   };
+  const wordCache = new Map<string, string>();
   const romanizeWord = (word: string) => {
     const known = lexicon.get(word); if (known !== undefined) return known;
+    const cached = wordCache.get(word); if (cached !== undefined) return cached;
     const first = candidate(word, tree, false), second = candidate(word, tree, true);
-    return second !== first && score(second) > score(first) ? second : first;
+    const chosen = second !== first && score(second) > score(first) ? second : first;
+    if (wordCache.size >= WORD_CACHE_LIMIT) wordCache.delete(wordCache.keys().next().value!);
+    wordCache.set(word, chosen);
+    return chosen;
   };
-  return text => text.replace(/[^\p{White_Space}\p{P}]+/gu, romanizeWord);
+  return text => text.replace(WORD_SPLIT_RE, romanizeWord);
 }

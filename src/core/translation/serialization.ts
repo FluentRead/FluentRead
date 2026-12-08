@@ -166,6 +166,29 @@ export function hasTranslationHeightOverflow(element: HTMLElement, branch: HTMLE
 
 type TranslationTextSlotParts = Omit<TranslationTextSlot, 'node'>;
 
+function isUnicodeWhitespaceCode(code: number): boolean {
+    if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0D);
+    if (code < 0xA0) return false;
+    return code === 0xA0 || code === 0xFEFF || code === 0x3000 || code === 0x1680
+        || (code >= 0x2000 && code <= 0x200A)
+        || code === 0x2028 || code === 0x2029 || code === 0x202F || code === 0x205F;
+}
+
+/** 零正则按 Unicode 空白拆分前后缀与正文，避免每文本节点执行回溯捕获正则。 */
+function splitSlotWhitespace(value: string): TranslationTextSlotParts | null {
+    const length = value.length;
+    let start = 0;
+    while (start < length && isUnicodeWhitespaceCode(value.charCodeAt(start))) start += 1;
+    if (start === length) return null;
+    let end = length;
+    while (end > start && isUnicodeWhitespaceCode(value.charCodeAt(end - 1))) end -= 1;
+    return {
+        prefix: start === 0 ? '' : value.slice(0, start),
+        source: start === 0 && end === length ? value : value.slice(start, end),
+        suffix: end === length ? '' : value.slice(end),
+    };
+}
+
 function translationTextSlotParts(
     node: Text,
     shouldStayOriginal: ((element: Element) => boolean) | undefined,
@@ -173,11 +196,8 @@ function translationTextSlotParts(
     protectionOptions: TranslationTextProtectionOptions | undefined,
     protectionCache: TranslationTextProtectionCache,
 ): TranslationTextSlotParts | null {
-    const value = node.nodeValue ?? '';
-    // 纯空白会让槽位正则反复回溯；短文本沿用原路径，长文本先用同一 Unicode 空白规则快速排除。
-    if (value.length >= 64 && !/\S/u.test(value)) return null;
-    const match = value.match(/^(\s*)([\s\S]*?\S)(\s*)$/u);
-    if (!match || isTranslationTextNodeProtected(
+    const parts = splitSlotWhitespace(node.nodeValue ?? '');
+    if (!parts || isTranslationTextNodeProtected(
         node,
         shouldStayOriginal,
         ignoredExtensionElement,
@@ -186,8 +206,8 @@ function translationTextSlotParts(
     )) return null;
     // 纯网址、域名及其他链接标识符只作为可见骨架保留。把它们逐槽发送给
     // 翻译服务既浪费请求，也会把正常的原样返回误判成翻译失败。
-    if (isIdentifierLikeText(match[2]) && node.parentElement?.closest('a[href]')) return null;
-    return {prefix: match[1], source: match[2], suffix: match[3]};
+    if (isIdentifierLikeText(parts.source) && node.parentElement?.closest('a[href]')) return null;
+    return parts;
 }
 
 function collectSlots(
@@ -370,7 +390,11 @@ export function buildWholeBlockTranslationSource(
 ): string | null {
     const document = snapshot.clone.ownerDocument;
     if (snapshot.slots.length < 2 || !document?.createTreeWalker) return null;
-    const slots = new Map(snapshot.slots.map((slot) => [slot.node, slot] as const));
+    const slots = new Map<Text, TranslationTextSlot>();
+    for (let index = 0; index < snapshot.slots.length; index += 1) {
+        const slot = snapshot.slots[index]!;
+        slots.set(slot.node, slot);
+    }
     // 1 | 4 分别是 SHOW_ELEMENT 与 SHOW_TEXT，避免依赖可能缺失的 NodeFilter 全局。
     const walker = document.createTreeWalker(snapshot.clone, 1 | 4);
     const parts: string[] = [];

@@ -203,6 +203,49 @@ export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitl
   return result.slice(-VIDEO_AI_MAX_CUE_COUNT);
 }
 
+interface SortedAiCueIndex {
+  readonly starts: Float64Array;
+  readonly spokenEnds: Float64Array;
+  readonly maxSpokenEnds: Float64Array;
+  readonly availableAtMs: Float64Array;
+}
+
+const sortedAiCueIndexCache = new WeakMap<readonly VideoSubtitleCue[], {length: number; index: SortedAiCueIndex | null}>();
+
+function getSortedAiCueIndex(cues: readonly VideoSubtitleCue[]): SortedAiCueIndex | null {
+  const length = cues.length;
+  if (length === 0) return null;
+  const cached = sortedAiCueIndexCache.get(cues);
+  if (cached && cached.length === length) return cached.index;
+
+  const starts = new Float64Array(length);
+  const spokenEnds = new Float64Array(length);
+  const maxSpokenEnds = new Float64Array(length);
+  const availableAtMs = new Float64Array(length);
+  let previousStart = -Infinity;
+  let runningMaxEnd = -Infinity;
+
+  for (let i = 0; i < length; i += 1) {
+    const cue = cues[i]!;
+    const startMs = cue.startMs;
+    if (!Number.isFinite(startMs) || startMs < previousStart) {
+      sortedAiCueIndexCache.set(cues, {length, index: null});
+      return null;
+    }
+    previousStart = startMs;
+    starts[i] = startMs;
+    const spokenEnd = getAiCueSpokenEndMs(cue);
+    spokenEnds[i] = spokenEnd;
+    if (spokenEnd > runningMaxEnd) runningMaxEnd = spokenEnd;
+    maxSpokenEnds[i] = runningMaxEnd;
+    availableAtMs[i] = getAiCueAvailableAtMs(cue);
+  }
+
+  const index: SortedAiCueIndex = {starts, spokenEnds, maxSpokenEnds, availableAtMs};
+  sortedAiCueIndexCache.set(cues, {length, index});
+  return index;
+}
+
 /** 找到当前播放头应显示的最新 cue，而不是让重叠 cue 来回抢占字幕层。 */
 export function getVisibleVideoAiCue(
   cues: VideoSubtitleCue[],
@@ -211,6 +254,32 @@ export function getVisibleVideoAiCue(
   lateGraceMs = VIDEO_AI_CUE_LATE_GRACE_MS,
 ): VideoSubtitleCue | null {
   if (!Number.isFinite(currentMs)) return null;
+  const index = getSortedAiCueIndex(cues);
+  if (index) {
+    const limitStart = currentMs + earlyToleranceMs;
+    let low = 0;
+    let high = cues.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (index.starts[mid]! <= limitStart) low = mid + 1;
+      else high = mid;
+    }
+    let visible: VideoSubtitleCue | null = null;
+    let visibleStartMs = -Infinity;
+    let visibleAvailableAtMs = -Infinity;
+    for (let i = low - 1; i >= 0 && index.maxSpokenEnds[i]! + lateGraceMs > currentMs; i -= 1) {
+      const startMs = index.starts[i]!;
+      if (visible && startMs < visibleStartMs) break;
+      if (currentMs >= index.spokenEnds[i]! + lateGraceMs) continue;
+      const available = index.availableAtMs[i]!;
+      if (!visible || available >= visibleAvailableAtMs) {
+        visible = cues[i]!;
+        visibleStartMs = startMs;
+        visibleAvailableAtMs = available;
+      }
+    }
+    return visible;
+  }
   let visible: VideoSubtitleCue | null = null;
   let visibleAvailableAtMs = -Infinity;
   for (const cue of cues) {

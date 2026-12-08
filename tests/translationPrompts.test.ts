@@ -246,6 +246,30 @@ The AI SDK simplifies this through three kinds of prompts: text, message, and sy
 
         expect(isLikelyPageContextLeak(origin, sourceTail, pageContext)).toBe(false);
     });
+
+    it('覆盖超大上下文跳过缓存、LRU 驱逐、补充平面 CJK 与短原文复制检测', () => {
+        // 超过 16,384 字符的 pageContext 不写入缓存但仍正确判别字面标记泄漏
+        const hugeContext = `Readable page content (Markdown):\n${'context '.repeat(2100)}`;
+        expect(hugeContext.length).toBeGreaterThan(16_384);
+        expect(isDefinitePageContextLeak('Hello world.', 'Readable page content (Markdown): Hello world.', hugeContext)).toBe(true);
+
+        // 短原文（长度小于片段窗口 width=24）但译文未触发膨胀分支时进入 containsPredominantContextCopy 的 origin.length < width 分支
+        const copiedBlock = 'Distributed storage clusters replicate logs reliably here.';
+        expect(copiedBlock.length).toBeGreaterThanOrEqual(48);
+        expect(copiedBlock.length).toBeLessThan(80);
+        expect(isLikelyPageContextLeak('Short source heading', copiedBlock, `Page summary: ${copiedBlock} Extra words.`)).toBe(true);
+
+        // 含补充平面 CJK (𠀀) 与非 CJK 非 ASCII (é, 😀) 的译文在 countCjkUtf16Length 中精确统计
+        const extBCjk = '𠀀'.repeat(16) + 'é😀' + '这是一段从页面上下文直接复制出来的完整说明文字内容。';
+        const longOrigin = 'Translate this technical paragraph faithfully into Chinese with exact terms.';
+        expect(isLikelyPageContextLeak(longOrigin, extBCjk, `页面摘要：${extBCjk} 其余背景说明。`)).toBe(true);
+
+        // 连续超过 16 个不同 pageContext 触发 LRU 驱逐且结果稳定
+        for (let i = 0; i < 20; i += 1) {
+            const ctx = `Page summary: Unique context block ${i} explains the runtime protocol in detail.`;
+            expect(isLikelyPageContextLeak('Unrelated sentence.', '普通中文译文。', ctx)).toBe(false);
+        }
+    });
 });
 
 describe('translation slot packet safety', () => {

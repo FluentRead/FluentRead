@@ -115,16 +115,30 @@ function googleLanguage(code: string): string {
     return Object.hasOwn(aliases, normalized) ? aliases[normalized]! : normalized;
 }
 
+const GOOGLE_ESCAPE_TEST_RE = /[&<>"']/;
+const GOOGLE_ESCAPE_REPLACE_RE = /[&<>"']/g;
+const GOOGLE_ESCAPE_MAP: Readonly<Record<string, string>> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+};
+const GOOGLE_HTML_ENTITIES: Readonly<Record<string, string>> = {
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
+};
+const GOOGLE_DECODE_ENTITY_RE = /&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp);/gi;
+
 function escapeGoogleText(text: string): string {
-    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    if (!GOOGLE_ESCAPE_TEST_RE.test(text)) return text;
+    return text.replace(GOOGLE_ESCAPE_REPLACE_RE, (ch) => GOOGLE_ESCAPE_MAP[ch]!);
 }
 
 function decodeGoogleText(text: string): string {
-    const entities: Record<string, string> = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0'};
+    if (!text.includes('&')) return text;
     // 单次解码，避免把原文中的字面量 &lt; 再解释成标签；无需 DOMParser。
-    return text.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, code: string) => {
-        if (!code.startsWith('#')) return entities[code.toLowerCase()]!;
+    return text.replace(GOOGLE_DECODE_ENTITY_RE, (entity, code: string) => {
+        if (!code.startsWith('#')) return GOOGLE_HTML_ENTITIES[code.toLowerCase()]!;
         const value = code[1]?.toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1));
         return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
             ? String.fromCodePoint(value) : entity;
@@ -160,6 +174,26 @@ function getGoogleBatchSegments(payload: unknown): unknown {
     return getArrayItem(firstTranslation, 5);
 }
 
+function extractGoogleRpcRecordText(record: unknown): string | null {
+    if (
+        !Array.isArray(record)
+        || record[0] !== 'wrb.fr'
+        || record[1] !== GOOGLE_TRANSLATE_RPC_ID
+        || typeof record[2] !== 'string'
+    ) {
+        return null;
+    }
+
+    let payload: unknown;
+    try {
+        payload = JSON.parse(record[2]);
+    } catch {
+        return null;
+    }
+
+    return joinTranslationSegments(getGoogleBatchSegments(payload));
+}
+
 export function parseGoogleBatchResponse(responseBody: string): string {
     const lines = responseBody
         .replace(/^\)\]\}'(?:\r?\n)?/, '')
@@ -171,35 +205,15 @@ export function parseGoogleBatchResponse(responseBody: string): string {
             continue;
         }
 
-        let records: unknown;
+        let records: unknown[];
         try {
-            records = JSON.parse(trimmedLine);
+            records = JSON.parse(trimmedLine) as unknown[];
         } catch {
             continue;
         }
 
-        if (!Array.isArray(records)) {
-            continue;
-        }
-
         for (const record of records) {
-            if (
-                !Array.isArray(record)
-                || record[0] !== 'wrb.fr'
-                || record[1] !== GOOGLE_TRANSLATE_RPC_ID
-                || typeof record[2] !== 'string'
-            ) {
-                continue;
-            }
-
-            let payload: unknown;
-            try {
-                payload = JSON.parse(record[2]);
-            } catch {
-                continue;
-            }
-
-            const translatedText = joinTranslationSegments(getGoogleBatchSegments(payload));
+            const translatedText = extractGoogleRpcRecordText(record);
             if (translatedText !== null) {
                 return translatedText;
             }
@@ -320,14 +334,15 @@ async function translateGoogleBatch(
         const seen = new Set<number>();
         for (const line of responseBody.replace(/^\)\]\}'(?:\r?\n)?/, '').split(/\r?\n/)) {
             if (!line.trim().startsWith('[')) continue;
-            let records: unknown;
-            try { records = JSON.parse(line); } catch { continue; }
-            if (!Array.isArray(records)) continue;
+            let records: unknown[];
+            try { records = JSON.parse(line) as unknown[]; } catch { continue; }
             for (const record of records) {
                 if (!Array.isArray(record) || record[0] !== 'wrb.fr' || record[1] !== GOOGLE_TRANSLATE_RPC_ID) continue;
                 const id = typeof record[6] === 'string' && /^(0|[1-9][0-9]*)$/.test(record[6]) ? Number(record[6]) : -1;
                 if (id < 0 || id >= texts.length || seen.has(id)) throw new Error('返回槽位编号异常');
-                translations[id] = parseGoogleBatchResponse(JSON.stringify([record]));
+                const translated = extractGoogleRpcRecordText(record);
+                if (translated === null) throw new Error('返回格式异常');
+                translations[id] = translated;
                 seen.add(id);
             }
         }
@@ -487,12 +502,13 @@ async function executeGoogleTexts(texts: readonly string[], fromLang: string, to
 }
 
 type PendingGoogleText = {
-    text: string; escapedCharacters: number; fromLang: string; toLang: string; signal: AbortSignal; deadlineAt: number;
+    text: string; escapedCharacters: number; fromLang: string; toLang: string; pairKey: string; signal: AbortSignal; deadlineAt: number;
     lease?: TranslationRequestLease;
     settled: boolean; resolve: (text: string) => void; reject: (error: unknown) => void;
     removeAbortListener: () => void; cancelBatch?: () => void;
 };
-let pendingTexts: PendingGoogleText[] = [];
+const pendingTexts = new Set<PendingGoogleText>();
+const pendingPairStats = new Map<string, {count: number; characters: number}>();
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
 function settleGoogleText(task: PendingGoogleText, result: string | Error, failed: boolean): void {
@@ -500,10 +516,12 @@ function settleGoogleText(task: PendingGoogleText, result: string | Error, faile
     task.settled = true;
     task.removeAbortListener();
     // 排队取消立即摘除原文并回收最后一个收集计时器，不等下一次 flush 才释放。
-    const pendingIndex = pendingTexts.indexOf(task);
-    if (pendingIndex >= 0) {
-        pendingTexts.splice(pendingIndex, 1);
-        if (!pendingTexts.length) {
+    if (pendingTexts.delete(task)) {
+        const stat = pendingPairStats.get(task.pairKey)!;
+        stat.count -= 1;
+        stat.characters -= task.escapedCharacters;
+        if (stat.count <= 0) pendingPairStats.delete(task.pairKey);
+        if (pendingTexts.size === 0) {
             clearTimeout(flushTimer);
             flushTimer = undefined;
         }
@@ -529,13 +547,12 @@ function dispatchGoogleBatch(tasks: PendingGoogleText[]): void {
 function flushGoogleTexts(): void {
     clearTimeout(flushTimer);
     flushTimer = undefined;
-    const tasks = pendingTexts;
-    pendingTexts = [];
+    const tasks = [...pendingTexts];
+    pendingTexts.clear();
+    pendingPairStats.clear();
     const groups = new Map<string, {tasks: PendingGoogleText[]; characters: number}>();
     for (const task of tasks) {
-        if (task.settled) continue;
-        const key = JSON.stringify([task.fromLang, task.toLang]);
-        let group = groups.get(key);
+        let group = groups.get(task.pairKey);
         const characters = task.escapedCharacters;
         if (group && (group.tasks.length >= GOOGLE_BATCH_MAX_ITEMS || group.characters + characters > GOOGLE_BATCH_MAX_CHARACTERS)) {
             dispatchGoogleBatch(group.tasks);
@@ -543,7 +560,7 @@ function flushGoogleTexts(): void {
         }
         if (!group) {
             group = {tasks: [], characters: 0};
-            groups.set(key, group);
+            groups.set(task.pairKey, group);
         }
         group.tasks.push(task);
         group.characters += characters;
@@ -558,22 +575,22 @@ function enqueueGoogleText(
     if (signal?.aborted) return Promise.reject(abortErrorFromSignal(signal));
     if (!hasTranslationContent(text)) return Promise.resolve(text);
     const escapedCharacters = escapeGoogleText(text).length + 11;
+    const pairKey = `${fromLang}\u0000${toLang}`;
     return new Promise((resolve, reject) => {
-        const task: PendingGoogleText = {text, escapedCharacters, fromLang, toLang, signal, deadlineAt, lease,
+        const task: PendingGoogleText = {text, escapedCharacters, fromLang, toLang, pairKey, signal, deadlineAt, lease,
             settled: false, resolve, reject, removeAbortListener: subscribeAbort(() => {
                 settleGoogleText(task, abortErrorFromSignal(signal), true);
                 task.cancelBatch?.();
             })};
-        pendingTexts.push(task);
-        let matchingCount = 0;
-        let characters = 0;
-        for (const item of pendingTexts) {
-            if (item.fromLang === fromLang && item.toLang === toLang) {
-                matchingCount += 1;
-                characters += item.escapedCharacters;
-            }
+        pendingTexts.add(task);
+        let stat = pendingPairStats.get(pairKey);
+        if (!stat) {
+            stat = {count: 0, characters: 0};
+            pendingPairStats.set(pairKey, stat);
         }
-        if (matchingCount >= GOOGLE_BATCH_MAX_ITEMS || characters >= GOOGLE_BATCH_MAX_CHARACTERS) flushGoogleTexts();
+        stat.count += 1;
+        stat.characters += escapedCharacters;
+        if (stat.count >= GOOGLE_BATCH_MAX_ITEMS || stat.characters >= GOOGLE_BATCH_MAX_CHARACTERS) flushGoogleTexts();
         else flushTimer ??= setTimeout(flushGoogleTexts, GOOGLE_BATCH_WINDOW_MS);
     });
 }

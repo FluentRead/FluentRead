@@ -81,11 +81,13 @@ export const cloudCredentialLabels = {
 
 export type CloudCredentialLabels = {token: string; secret?: string};
 
+const DEFAULT_CLOUD_CREDENTIAL_LABELS: CloudCredentialLabels = Object.freeze({token: 'API Key'});
+
 /** 未登记的服务返回通用名称，让调用方不必为每个服务单独判空。 */
 export function getCloudCredentialLabels(service: string): CloudCredentialLabels {
     return Object.hasOwn(cloudCredentialLabels, service)
         ? cloudCredentialLabels[service as keyof typeof cloudCredentialLabels]
-        : {token: 'API Key'};
+        : DEFAULT_CLOUD_CREDENTIAL_LABELS;
 }
 
 /** 云服务厂商机器翻译：凭云控制台密钥调用官方接口，与免费网页端点相互独立。 */

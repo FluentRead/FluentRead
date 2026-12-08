@@ -18,8 +18,39 @@ export function hasTranslatableText(text: string): boolean {
 }
 
 function comparable(value: string): string {
+    const length = value.length;
+    if (length === 0) return '';
+    // 纯 ASCII 且无首尾空白、连续空格、控制字符及冒号时，NFKC 与空白归一为恒等变换。
+    if (value.charCodeAt(0) > 0x20 && value.charCodeAt(length - 1) > 0x20) {
+        let prevSpace = false;
+        let clean = true;
+        for (let index = 0; index < length; index += 1) {
+            const code = value.charCodeAt(index);
+            if (code === 0x20) {
+                if (prevSpace) { clean = false; break; }
+                prevSpace = true;
+                continue;
+            }
+            prevSpace = false;
+            if (code < 0x20 || code === 0x3A || code >= 0x80) {
+                clean = false;
+                break;
+            }
+        }
+        if (clean) return value;
+    }
     // 免费服务有时只把英文标题的冒号换成全角并删去后面的空格。
     return value.normalize('NFKC').replace(/\s*:\s*/gu, ':').replace(/\s+/gu, ' ').trim();
+}
+
+function isUnambiguousEchoChar(code: number): boolean {
+    return (code >= 0x41 && code <= 0x5A)
+        || (code >= 0x61 && code <= 0x7A)
+        || (code >= 0x30 && code <= 0x39)
+        || (code >= 0x4E00 && code <= 0x9FFF)
+        || (code >= 0x3041 && code <= 0x3096)
+        || (code >= 0x30A1 && code <= 0x30FA)
+        || (code >= 0xAC00 && code <= 0xD7A3);
 }
 
 /** 标点只作为分词边界，不能把 a-b 与 ab 合并；U+200B 不改变字词内容。
@@ -138,7 +169,16 @@ export function isLikelyUntranslatedResponse(origin: string, result: string, tar
     if (isChineseTarget && isLatinOperatorLabel(source) && /\p{L}/u.test(detectionCopy()) && (
         source.toLowerCase() === translated.toLowerCase() || /^[\p{P}\p{S}\s]+$/u.test(translated)
     )) return true;
-    if (!origin.trim() || (source !== translated && echoComparable(origin) !== echoComparable(result))) return false;
+    if (!origin.trim()) return false;
+    if (source !== translated) {
+        if (source.length > 0 && translated.length > 0
+            && isUnambiguousEchoChar(source.charCodeAt(0))
+            && isUnambiguousEchoChar(translated.charCodeAt(0))
+            && source.charCodeAt(0) !== translated.charCodeAt(0)) {
+            return false;
+        }
+        if (echoComparable(origin) !== echoComparable(result)) return false;
+    }
     const rawCopy = detectionCopy();
     const echoCopy = maskTechnicalSlugs(rawCopy);
     if (!/\p{L}/u.test(echoCopy)) return false;
@@ -217,9 +257,56 @@ export function isLikelyCorruptedMojibakeResponse(origin: string, result: string
     return false;
 }
 
+const KANA_SINGLE_CHAR = /[\p{Script=Hiragana}\p{Script=Katakana}ーｰ]/u;
+const FOREIGN_RESIDUE_SINGLE_CHAR = /[\p{Script=Arabic}\p{Script=Latin}]/u;
+
+function hasAtLeastForeignResidueChars(value: string, minimum: number): boolean {
+    if (value.length < minimum) return false;
+    let count = 0;
+    for (let index = 0; index < value.length;) {
+        const code = value.charCodeAt(index);
+        if ((code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)) {
+            if (++count >= minimum) return true;
+            index += 1;
+            continue;
+        }
+        if (code < 0x80 || (code >= 0x3000 && code <= 0x30FF) || (code >= 0x4E00 && code <= 0x9FFF) || (code >= 0xAC00 && code <= 0xD7A3)) {
+            index += 1;
+            continue;
+        }
+        const cp = value.codePointAt(index)!;
+        const step = cp > 0xFFFF ? 2 : 1;
+        if (FOREIGN_RESIDUE_SINGLE_CHAR.test(value.slice(index, index + step)) && ++count >= minimum) return true;
+        index += step;
+    }
+    return false;
+}
+
+function hasAtLeastKanaChars(value: string, minimum: number): boolean {
+    if (value.length < minimum) return false;
+    let count = 0;
+    for (let index = 0; index < value.length;) {
+        const code = value.charCodeAt(index);
+        if (code < 0x3040 || (code >= 0x4E00 && code <= 0x9FFF) || (code >= 0xAC00 && code <= 0xD7A3)) {
+            index += 1;
+            continue;
+        }
+        if ((code >= 0x3041 && code <= 0x3096) || (code >= 0x30A1 && code <= 0x30FA) || code === 0x30FC || code === 0xFF70) {
+            if (++count >= minimum) return true;
+            index += 1;
+            continue;
+        }
+        const cp = value.codePointAt(index)!;
+        const step = cp > 0xFFFF ? 2 : 1;
+        if (KANA_SINGLE_CHAR.test(value.slice(index, index + step)) && ++count >= minimum) return true;
+        index += step;
+    }
+    return false;
+}
+
 /** 原文归属必须可信，且引文之外仍有大量外语正文；比例不能独立作为错语种依据。 */
 function hasDominantForeignResidue(origin: string, result: string, targetLanguage: string): boolean {
-    if ((result.match(/[\p{Script=Arabic}\p{Script=Latin}]/gu)?.length ?? 0) < 60) return false;
+    if (!hasAtLeastForeignResidueChars(result, 60)) return false;
     const translated = residueDetectionCopy(outsideQuotedText(result));
     const han = (translated.match(/\p{Script=Han}/gu) ?? []).length;
     const arabic = (translated.match(/\p{Script=Arabic}/gu) ?? []).length;
@@ -247,7 +334,7 @@ export function isClearlyWrongLanguageResponse(origin: string, result: string, t
     if (!getChineseScript(targetLanguage)) return false;
     if (isClearlyForeignLatinProse(origin, result, targetLanguage)) return true;
     if (hasDominantForeignResidue(origin, result, targetLanguage)) return true;
-    if ((result.match(KANA_CHARACTERS)?.length ?? 0) < 16) return false;
+    if (!hasAtLeastKanaChars(result, 16)) return false;
     const unquoted = outsideQuotedText(result);
     const kanaCount = (unquoted.match(KANA_CHARACTERS) ?? []).length;
     if (kanaCount < 16) return false;

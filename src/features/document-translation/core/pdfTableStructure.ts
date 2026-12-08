@@ -15,6 +15,7 @@ import {
     type PdfLayoutAtom,
     type Rectangle,
 } from './pdfLayoutGeometry';
+import {PdfSpatialGrid} from './pdfLayoutPipeline';
 
 /**
  * 识别由水平表线构成的表格区域，支持常规宽表以及学术论文常见的并排窄子表（如双子表并置布局）。
@@ -24,51 +25,127 @@ export function detectRuleTableRegions(
     width: number,
     figures: readonly Rectangle[],
 ): Rectangle[] {
-    // Word/LaTeX 可能将同一横边按单元格分段绘制；先连接同基线相接片段，再判断整条表线宽度。
-    const rows: Rectangle[] = [];
-    for (const shape of shapes.filter(shape => shape.kind === 'path' && shape.width >= 6 && shape.height <= 2
-        && !figures.some(figure => overlaps(shape, figure)))) {
+    let figureGrid: PdfSpatialGrid<Rectangle> | undefined;
+    if (figures.length >= 4) {
+        figureGrid = new PdfSpatialGrid<Rectangle>(64);
+        for (const figure of figures) figureGrid.insert(figure);
+    }
+    const overlapsAnyFigure = (shape: Rectangle): boolean => {
+        if (figures.length === 0) return false;
+        if (figureGrid) return figureGrid.query(shape, 0).length > 0;
+        return figures.some(figure => overlaps(shape, figure));
+    };
+
+    // Word/LaTeX 可能将同一横边按单元格分段绘制；按 Y 桶索引连接同基线相接片段，避免大矢量页退化为 O(S²)。
+    const rowBuckets = new Map<number, Set<Rectangle>>();
+    const addRow = (entry: Rectangle) => {
+        const key = Math.floor(entry.y / 2);
+        let bucket = rowBuckets.get(key);
+        if (!bucket) {
+            bucket = new Set();
+            rowBuckets.set(key, bucket);
+        }
+        bucket.add(entry);
+    };
+    const removeRow = (entry: Rectangle) => {
+        rowBuckets.get(Math.floor(entry.y / 2))?.delete(entry);
+    };
+    for (const shape of shapes) {
+        if (shape.kind !== 'path' || shape.width < 6 || shape.height > 2 || overlapsAnyFigure(shape)) continue;
         let row: Rectangle = shape;
-        for (let index = rows.length - 1; index >= 0; index -= 1) {
-            const previous = rows[index];
-            if (Math.abs(previous.y - row.y) <= 1.5 && previous.x <= right(row) + 1.5 && right(previous) + 1.5 >= row.x) {
-                row = union(row, previous);
-                rows.splice(index, 1);
+        let merged = true;
+        while (merged) {
+            merged = false;
+            const center = Math.floor(row.y / 2);
+            for (let bucketKey = center - 1; bucketKey <= center + 1; bucketKey += 1) {
+                const bucket = rowBuckets.get(bucketKey);
+                if (!bucket) continue;
+                for (const previous of bucket) {
+                    if (Math.abs(previous.y - row.y) <= 1.5 && previous.x <= right(row) + 1.5 && right(previous) + 1.5 >= row.x) {
+                        removeRow(previous);
+                        row = union(row, previous);
+                        merged = true;
+                    }
+                }
             }
         }
-        rows.push(row);
+        addRow(row);
     }
 
     const minNarrowWidth = Math.max(48, width * 0.1);
     const wideThreshold = width * 0.2;
-    const candidateRows = rows.filter(row => row.width >= minNarrowWidth).sort((a, b) => a.y - b.y || a.x - b.x);
+    const candidateRows: Rectangle[] = [];
+    for (const bucket of rowBuckets.values()) {
+        for (const row of bucket) {
+            if (row.width >= minNarrowWidth) candidateRows.push(row);
+        }
+    }
+    candidateRows.sort((a, b) => a.y - b.y || a.x - b.x);
     const groups: Rectangle[][] = [];
-    let verticalEdges: readonly PdfGraphicsShape[] | undefined;
+    const activeGroups: Rectangle[][] = [];
+    let verticalEdgeGrid: PdfSpatialGrid<PdfGraphicsShape> | undefined;
+    const getVerticalEdgeGrid = (): PdfSpatialGrid<PdfGraphicsShape> => {
+        if (!verticalEdgeGrid) {
+            verticalEdgeGrid = new PdfSpatialGrid<PdfGraphicsShape>(64);
+            for (const shape of shapes) {
+                if (shape.kind === 'path' && shape.width <= 2 && shape.height >= 4) {
+                    verticalEdgeGrid.insert(shape);
+                }
+            }
+        }
+        return verticalEdgeGrid;
+    };
 
     for (const row of candidateRows) {
-        const group = groups.find(entry => {
-            const last = entry.at(-1)!;
+        let matchedGroup: Rectangle[] | undefined;
+        let write = 0;
+        for (let i = 0; i < activeGroups.length; i += 1) {
+            const entry = activeGroups[i];
+            const last = entry[entry.length - 1];
+            if (row.y - last.y > 150) continue;
+            activeGroups[write++] = entry;
+            if (matchedGroup) continue;
             const maxGap = Math.max(row.width, last.width) < wideThreshold ? 48 : 150;
             if (row.y - last.y > maxGap
                 || Math.min(right(row), right(last)) - Math.max(row.x, last.x) < Math.min(row.width, last.width) * 0.7) {
-                return false;
+                continue;
             }
-            if (Math.min(row.width, last.width) >= Math.max(row.width, last.width) * 0.7) return true;
+            if (Math.min(row.width, last.width) >= Math.max(row.width, last.width) * 0.7) {
+                matchedGroup = entry;
+                continue;
+            }
             // 不等宽的章节分隔线不能仅靠重叠并成表格；真正跨列的表头须有两条竖边连接上下横线。
-            verticalEdges ??= shapes.filter(shape => shape.kind === 'path' && shape.width <= 2 && shape.height >= 4);
+            const overlapLeft = Math.max(row.x, last.x);
+            const overlapRight = Math.min(right(row), right(last));
+            const queryTop = Math.min(bottom(last), row.y);
+            const queryBottom = Math.max(bottom(last), row.y);
+            const nearbyVerticals = getVerticalEdgeGrid().query({
+                x: overlapLeft - 2,
+                y: queryTop,
+                width: overlapRight - overlapLeft + 4,
+                height: queryBottom - queryTop,
+            }, 2);
             let leftEdge = Infinity;
             let farRight = -Infinity;
-            for (const edge of verticalEdges) {
+            for (const edge of nearbyVerticals) {
                 if (edge.y > bottom(last) + 2 || bottom(edge) < row.y - 2
-                    || edge.x < Math.max(row.x, last.x) - 2 || right(edge) > Math.min(right(row), right(last)) + 2) continue;
+                    || edge.x < overlapLeft - 2 || right(edge) > overlapRight + 2) continue;
                 leftEdge = Math.min(leftEdge, edge.x);
                 farRight = Math.max(farRight, edge.x);
-                if (farRight - leftEdge >= 6) return true;
+                if (farRight - leftEdge >= 6) {
+                    matchedGroup = entry;
+                    break;
+                }
             }
-            return false;
-        });
-        if (group) group.push(row);
-        else groups.push([row]);
+        }
+        activeGroups.length = write;
+        if (matchedGroup) {
+            matchedGroup.push(row);
+        } else {
+            const created = [row];
+            groups.push(created);
+            activeGroups.push(created);
+        }
     }
 
     const wideGroups = groups.filter(group => group.length >= 2 && group.some(row => row.width >= wideThreshold));
@@ -85,13 +162,22 @@ export function detectRuleTableRegions(
             && (right(group[0]) + 1.5 <= peer[0].x || right(peer[0]) + 1.5 <= group[0].x));
     });
 
+    if (accepted.length === 0) return [];
+    const vertGrid = getVerticalEdgeGrid();
     return accepted.map(group => {
         const box = group.reduce(union);
         // 有些网格省略最后一行的底横线；两条分列竖边在同一高度结束，仍能确定完整末行。
-        const endings = shapes.filter(shape => shape.kind === 'path' && shape.width <= 2 && shape.height >= 4
-            && shape.x >= box.x - 2 && right(shape) <= right(box) + 2 && shape.y <= group.at(-2)!.y + 2
-            && bottom(shape) > bottom(box) + 2 && bottom(shape) <= bottom(box) + 150);
-        let end = bottom(box);
+        const boxBottom = bottom(box);
+        const queryRect: Rectangle = {
+            x: box.x - 2,
+            y: group.at(-2)!.y,
+            width: box.width + 4,
+            height: boxBottom + 150 - group.at(-2)!.y,
+        };
+        const endings = vertGrid.query(queryRect, 2).filter(shape =>
+            shape.x >= box.x - 2 && right(shape) <= right(box) + 2 && shape.y <= group.at(-2)!.y + 2
+            && bottom(shape) > boxBottom + 2 && bottom(shape) <= boxBottom + 150);
+        let end = boxBottom;
         for (const edge of endings) {
             if (endings.some(other => Math.abs(other.x - edge.x) >= 6 && Math.abs(bottom(other) - bottom(edge)) <= 1.5)) {
                 end = Math.max(end, bottom(edge));

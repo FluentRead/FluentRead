@@ -57,6 +57,21 @@ function isSessionKey(key: string): boolean {
     return key.startsWith('session:');
 }
 
+function sameEncryptedConfigRecord(
+    left: EncryptedConfigRecord | undefined,
+    right: EncryptedConfigRecord | undefined,
+): boolean {
+    if (left === right) return true;
+    if (!left || !right) return false;
+    return left.key === right.key
+        && left.updatedAt === right.updatedAt
+        && left.payload.format === right.payload.format
+        && left.payload.version === right.payload.version
+        && left.payload.algorithm === right.payload.algorithm
+        && left.payload.iv === right.payload.iv
+        && left.payload.ciphertext === right.payload.ciphertext;
+}
+
 export class EncryptedConfigRepository {
     readonly database: FluentReadConfigDatabase;
     private readonly encrypt: ConfigValueEncryptor;
@@ -111,7 +126,7 @@ export class EncryptedConfigRepository {
             // 清理必须在写事务中核对原密文，不能删除同键的后续替换记录。
             await this.database.transaction('rw', this.database.records, async () => {
                 const current = await this.database.records.get(key);
-                if (JSON.stringify(current) === JSON.stringify(record)) {
+                if (sameEncryptedConfigRecord(current, record)) {
                     await this.database.records.delete(key);
                 }
             });
@@ -135,11 +150,11 @@ export class EncryptedConfigRepository {
         const actual = record
             ? await this.decrypt(record.payload, keyMaterial, this.additionalData(key))
             : null;
-        if (JSON.stringify(actual) !== JSON.stringify(expectedValue)) return false;
+        if (actual !== expectedValue && JSON.stringify(actual) !== JSON.stringify(expectedValue)) return false;
         const payload = await this.encrypt(value, keyMaterial, this.additionalData(key));
         return this.database.transaction('rw', this.database.records, async () => {
             const current = await this.database.records.get(key);
-            if (JSON.stringify(current) !== JSON.stringify(record)) return false;
+            if (!sameEncryptedConfigRecord(current, record)) return false;
             await this.database.records.put({key, payload, updatedAt: this.now()});
             return true;
         });

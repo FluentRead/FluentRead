@@ -33,16 +33,40 @@ export function createInformationDocumentCorpus(maxParagraphs = INFORMATION_CORP
     const limit = Math.max(1, Math.floor(maxParagraphs));
     const paragraphs = new Map<string, ReadonlySet<string>>();
     const peaks = new Map<string, number>();
+    const sortedPeaks: number[] = [];
     const documentFrequency = new Map<string, number>();
     let epoch = 0;
     let highestTier = 0;
+
+    function findPeakIndex(value: number): number {
+        let low = 0;
+        let high = sortedPeaks.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (sortedPeaks[mid] < value) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
+    function insertPeak(value: number): void {
+        sortedPeaks.splice(findPeakIndex(value), 0, value);
+    }
+
+    function removePeak(value: number): void {
+        sortedPeaks.splice(findPeakIndex(value), 1);
+    }
 
     function evictOldest(): void {
         while (paragraphs.size > limit) {
             const oldestKey = paragraphs.keys().next().value!;
             const terms = paragraphs.get(oldestKey)!;
             paragraphs.delete(oldestKey);
-            peaks.delete(oldestKey);
+            const evictedPeak = peaks.get(oldestKey);
+            if (evictedPeak !== undefined) {
+                peaks.delete(oldestKey);
+                removePeak(evictedPeak);
+            }
             for (const term of terms) {
                 const next = documentFrequency.get(term)! - 1;
                 if (next <= 0) documentFrequency.delete(term);
@@ -75,14 +99,16 @@ export function createInformationDocumentCorpus(maxParagraphs = INFORMATION_CORP
         },
         recordParagraphPeak(paragraphKey, maxScore) {
             if (!paragraphs.has(paragraphKey) || !Number.isFinite(maxScore) || maxScore <= 0) return;
+            const previous = peaks.get(paragraphKey);
+            if (previous === maxScore) return;
+            if (previous !== undefined) removePeak(previous);
             peaks.set(paragraphKey, maxScore);
+            insertPeak(maxScore);
         },
         snapshot() {
-            let referenceCeiling: number | undefined;
-            if (paragraphs.size >= 3 && peaks.size >= 3) {
-                const sorted = [...peaks.values()].sort((a, b) => a - b);
-                referenceCeiling = sorted[Math.floor((sorted.length - 1) * 0.85)];
-            }
+            const referenceCeiling = paragraphs.size >= 3 && sortedPeaks.length >= 3
+                ? sortedPeaks[Math.floor((sortedPeaks.length - 1) * 0.85)]
+                : undefined;
             return {
                 documentCount: paragraphs.size,
                 documentFrequency,
@@ -93,6 +119,7 @@ export function createInformationDocumentCorpus(maxParagraphs = INFORMATION_CORP
         clear() {
             paragraphs.clear();
             peaks.clear();
+            sortedPeaks.length = 0;
             documentFrequency.clear();
             epoch = 0;
             highestTier = 0;

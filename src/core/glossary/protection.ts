@@ -29,16 +29,39 @@ export class GlossaryPlaceholderError extends Error {
     }
 }
 
+const SLOT_MARKER_TEST_RE = /___FLUENTREAD_/iu;
+const SLOT_MARKER_SPLIT_RE = /(___FLUENTREAD_[a-z0-9_-]+?_\d+_(?:BEGIN|END)___)/giu;
+const FRTERM_TEST_RE = /__FRTERM_/iu;
+const FRTERM_LOOSE_RE = /__FRTERM_[a-z0-9_]+/giu;
+const FRTERM_KNOWN_RE = /__FRTERM_[a-z0-9_]+?__/giu;
+
+function isAsciiString(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        if (value.charCodeAt(index) >= 0x80) return false;
+    }
+    return true;
+}
+
+function countSubstringOccurrences(haystack: string, needle: string): number {
+    let count = 0;
+    let index = haystack.indexOf(needle);
+    while (index !== -1) {
+        count += 1;
+        index = haystack.indexOf(needle, index + needle.length);
+    }
+    return count;
+}
+
 /** 免费池在每条候选线路获胜前验证完整标记；丢失、重复或串入别段标记的结果应换线。 */
 export function validateGlossaryProtectedTokens(origin: string, result: unknown, tokens?: readonly string[]): void {
     if (!tokens?.length) return;
-    if (typeof result !== 'string' || tokens.some(token => origin.split(token).length !== result.split(token).length)) {
+    if (typeof result !== 'string' || tokens.some(token => countSubstringOccurrences(origin, token) !== countSubstringOccurrences(result, token))) {
         throw new GlossaryPlaceholderError();
     }
     // 已知完整标记后的英文属于正文；先按精确身份移除，再检查剩余的未知或损坏标记。
     let remainder = result;
     for (const token of tokens) remainder = remainder.replaceAll(token, '');
-    if ([...remainder.matchAll(/__FRTERM_[a-z0-9_]+/giu)].some(([token]) => !origin.includes(token))) {
+    if (FRTERM_TEST_RE.test(remainder) && [...remainder.matchAll(FRTERM_LOOSE_RE)].some(([token]) => !origin.includes(token))) {
         throw new GlossaryPlaceholderError();
     }
 }
@@ -55,6 +78,7 @@ function composesHangul(cluster: string, character: string): boolean {
 
 /** 只为非 NFC 原文建立边界；不可拆开的组合内部没有映射，不能截断并改写半个原字符。 */
 function normalizeMatchText(original: string): {text: string; offsets?: (number | undefined)[]} {
+    if (isAsciiString(original)) return {text: original};
     const text = original.normalize('NFC');
     if (text === original) return {text};
     const offsets: (number | undefined)[] = [];
@@ -101,8 +125,15 @@ export function protectGlossaryText(
         };
     }
     const text = original;
-    let prefix = `__FRTERM_${sha256Hex(namespace + '\0' + text).slice(0, 12)}_`;
-    while (text.includes(prefix)) prefix += 'x';
+    // 延迟计算 SHA-256 前缀：无术语与字面命中时完全跳过哈希，避免为 0 命中段落付出散列开销。
+    let prefix = '';
+    const ensurePrefix = (): string => {
+        if (!prefix) {
+            prefix = `__FRTERM_${sha256Hex(namespace + '\0' + text).slice(0, 12)}_`;
+            while (text.includes(prefix)) prefix += 'x';
+        }
+        return prefix;
+    };
     const values = new Map<string, string>();
     const tokenPieces = new Map<string, number>();
     // 延迟扫描 emoji 字素：只有当用户词条实际命中时才计算字素内部禁止截断位。
@@ -129,8 +160,8 @@ export function protectGlossaryText(
         }
         return excludedCursor < sortedExcluded.length && sortedExcluded[excludedCursor]!.start < absEnd;
     };
-    // 槽标记两侧的下划线不属于正文；拆开后短语仍可命中槽的首尾。
-    const pieces = text.split(/(___FLUENTREAD_[a-z0-9_-]+?_\d+_(?:BEGIN|END)___)/giu);
+    // 槽标记两侧的下划线不属于正文；拆开后短语仍可命中槽的首尾。无槽标记时直接单段扫描，省去正则切分。
+    const pieces = SLOT_MARKER_TEST_RE.test(text) ? text.split(SLOT_MARKER_SPLIT_RE) : [text];
     let offset = 0;
     let protectedOffset = 0;
     const protectedText = pieces.map((piece, index) => {
@@ -158,12 +189,16 @@ export function protectGlossaryText(
                 return [{start, end, entry: {source: piece.slice(start, end), target: '', caseSensitive: true}}];
             });
         const matches = literals.length ? [...occupied, ...literals].sort((a, b) => a.start - b.start) : occupied;
+        if (!matches.length) {
+            protectedOffset += piece.length;
+            return piece;
+        }
         let cursor = 0;
         let output = '';
         for (const range of matches) {
             const {start, end} = range;
             if (sortedExcluded.length && overlapsExcluded(pieceOffset + start, pieceOffset + end)) continue;
-            const token = `${prefix}${values.size}__`;
+            const token = `${ensurePrefix()}${values.size}__`;
             const value = range.entry.target || piece.slice(start, end);
             values.set(token, value);
             tokenPieces.set(token, index);
@@ -192,7 +227,7 @@ export function protectGlossaryText(
                 throw new GlossaryPlaceholderError();
             }
             if (pieces.length > 1) {
-                const translatedPieces = translated.split(/(___FLUENTREAD_[a-z0-9_-]+?_\d+_(?:BEGIN|END)___)/giu);
+                const translatedPieces = translated.split(SLOT_MARKER_SPLIT_RE);
                 if (pieces.length !== translatedPieces.length
                     || pieces.some((piece, index) => index % 2 && piece !== translatedPieces[index])
                     || [...tokenPieces].some(([token, index]) => !translatedPieces[index].includes(token))) {
@@ -201,9 +236,11 @@ export function protectGlossaryText(
             }
             // 先确认没有损坏的同前缀标记；单次 callback 替换避免 $&、目标中的标记被再次解释。
             let remainder = translated.replace(pattern, '');
-            for (const [known] of original.matchAll(/__FRTERM_[a-z0-9_]+?__/giu)) remainder = remainder.replaceAll(known, '');
-            if (remainder.includes(prefix) || [...remainder.matchAll(/__FRTERM_[a-z0-9_]+/giu)]
-                .some(([token]) => !original.includes(token))) throw new GlossaryPlaceholderError();
+            if (FRTERM_TEST_RE.test(remainder)) {
+                for (const [known] of original.matchAll(FRTERM_KNOWN_RE)) remainder = remainder.replaceAll(known, '');
+                if (remainder.includes(prefix) || [...remainder.matchAll(FRTERM_LOOSE_RE)]
+                    .some(([token]) => !original.includes(token))) throw new GlossaryPlaceholderError();
+            }
             return translated.replace(pattern, token => values.get(token)!);
         },
     };

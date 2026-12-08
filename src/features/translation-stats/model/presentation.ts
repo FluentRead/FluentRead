@@ -56,18 +56,26 @@ export function buildTrendBars(
     points: readonly TranslationStatsTimelinePoint[],
     metric: TranslationStatsTrendMetric,
 ): {maximum: number; bars: TranslationStatsTrendBar[]} {
-    const maximum = Math.max(0, ...points.map((point) => trendValue(point.totals, metric) ?? 0));
-    const bars = points.map((point) => {
-        const value = trendValue(point.totals, metric);
-        const {completed, failed, cancelled, requestCount} = point.totals;
-        const segments: TranslationStatsTrendBar['segments'] = metric === 'requests' && requestCount > 0
-            ? [
-                {key: 'success' as const, share: completed / requestCount},
-                {key: 'failed' as const, share: failed / requestCount},
-                {key: 'cancelled' as const, share: cancelled / requestCount},
-            ].filter((segment) => segment.share > 0)
-            : [];
-        return {
+    let maximum = 0;
+    const values: Array<number | null> = new Array(points.length);
+    for (let i = 0; i < points.length; i += 1) {
+        const value = trendValue(points[i].totals, metric);
+        values[i] = value;
+        if (value !== null && value > maximum) maximum = value;
+    }
+    const bars: TranslationStatsTrendBar[] = new Array(points.length);
+    const includeSegments = metric === 'requests';
+    for (let i = 0; i < points.length; i += 1) {
+        const point = points[i];
+        const value = values[i];
+        const segments: TranslationStatsTrendBar['segments'] = [];
+        if (includeSegments && point.totals.requestCount > 0) {
+            const {completed, failed, cancelled, requestCount} = point.totals;
+            if (completed > 0) segments.push({key: 'success', share: completed / requestCount});
+            if (failed > 0) segments.push({key: 'failed', share: failed / requestCount});
+            if (cancelled > 0) segments.push({key: 'cancelled', share: cancelled / requestCount});
+        }
+        bars[i] = {
             key: point.key,
             label: point.label,
             startedAt: point.startedAt,
@@ -76,16 +84,24 @@ export function buildTrendBars(
             segments,
             totals: point.totals,
         };
-    });
+    }
     return {maximum, bars};
 }
 
 export function buildErrorKindRows(errorKinds: Readonly<Record<TranslationStatsErrorKind, number>>): TranslationStatsErrorKindRow[] {
-    const total = TRANSLATION_STATS_ERROR_KINDS.reduce((sum, kind) => sum + errorKinds[kind], 0);
-    return TRANSLATION_STATS_ERROR_KINDS
-        .map((kind) => ({kind, count: errorKinds[kind], share: total > 0 ? errorKinds[kind] / total : 0}))
-        .filter((row) => row.count > 0)
-        .sort((left, right) => right.count - left.count);
+    let total = 0;
+    for (let i = 0; i < TRANSLATION_STATS_ERROR_KINDS.length; i += 1) {
+        total += errorKinds[TRANSLATION_STATS_ERROR_KINDS[i]];
+    }
+    if (total <= 0) return [];
+    const rows: TranslationStatsErrorKindRow[] = [];
+    for (let i = 0; i < TRANSLATION_STATS_ERROR_KINDS.length; i += 1) {
+        const kind = TRANSLATION_STATS_ERROR_KINDS[i];
+        const count = errorKinds[kind];
+        if (count > 0) rows.push({kind, count, share: count / total});
+    }
+    rows.sort((left, right) => right.count - left.count);
+    return rows;
 }
 
 export function serviceMetric(item: TranslationStatsServiceItem, key: TranslationStatsServiceSortKey): number | null {
@@ -110,8 +126,8 @@ export function sortServices(
         }
         return (leftValue - rightValue) * factor
             || right.requestCount - left.requestCount
-            || left.serviceId.localeCompare(right.serviceId)
-            || left.model.localeCompare(right.model);
+            || (left.serviceId === right.serviceId ? 0 : left.serviceId.localeCompare(right.serviceId))
+            || (left.model === right.model ? 0 : left.model.localeCompare(right.model));
     });
 }
 
@@ -137,7 +153,7 @@ export function sortRoutes(
         }
         return (leftValue - rightValue) * factor
             || right.attemptCount - left.attemptCount
-            || left.route.localeCompare(right.route);
+            || (left.route === right.route ? 0 : left.route.localeCompare(right.route));
     });
 }
 

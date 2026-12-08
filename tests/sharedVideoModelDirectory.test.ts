@@ -290,4 +290,21 @@ describe('user-authorized shared Whisper directory', () => {
             vi.useRealTimers();
         }
     });
+
+    it('delegates to unified FluentRead/whisper namespace and stays compatible with legacy metadata lacking namespace', async () => {
+        const f = sharedDirectoryFixture();
+        f.setStored(f.handle);
+        const cache = (await createSharedVideoAiModelCache())!;
+        await cache.put(url, data());
+        const fileKey = 'FluentRead/whisper/whisper-tiny/master/config.json';
+        const metaKey = `${fileKey}.fluentread.json`;
+        expect(f.files.has(fileKey)).toBe(true);
+        const meta = JSON.parse(new TextDecoder().decode(f.files.get(metaKey)));
+        expect(meta).toMatchObject({schema: 1, namespace: 'whisper', file: 'config.json'});
+
+        // 移除 namespace 字段模拟旧版清单，仍可命中并校验通过
+        const {namespace: _ns, ...legacyMeta} = meta;
+        f.files.set(metaKey, new TextEncoder().encode(JSON.stringify(legacyMeta)));
+        expect(await (await cache.match(url))!.text()).toBe('valid model bytes');
+    });
 });

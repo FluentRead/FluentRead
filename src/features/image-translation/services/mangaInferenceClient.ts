@@ -6,6 +6,7 @@
  * 模块边界：不处理图片像素、不下载模型、不操作宿主页；静态 Worker 只读取同源缓存和包内代码。
  */
 import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
+import {sharedLocalModelResidency, type LocalModelResidencyCoordinator} from '@/src/shared/onnx/modelResidency';
 import {isOnnxJspiUnsupportedError} from '@/src/shared/onnx/wasmBinary';
 import {MangaModelAssetError, withMangaModelAdmission, type MangaDownloadState} from './mangaOcrAssets';
 import type {MangaOcrPage} from './mangaBubbles';
@@ -34,7 +35,15 @@ export function mangaExtensionUrl(path: string): string {
     return typeof chrome === 'undefined' ? new URL(path, self.location.href).href : chrome.runtime.getURL(path);
 }
 
-export function createMangaInferenceClient(createWorker: () => Worker) {
+export interface MangaInferenceClientOptions {
+    readonly engineId?: string;
+    readonly residency?: LocalModelResidencyCoordinator;
+}
+
+export function createMangaInferenceClient(createWorker: () => Worker, options?: MangaInferenceClientOptions) {
+    const residency = options?.residency;
+    const engineId = options?.engineId;
+    const evictResidentWorker = () => { terminate(); cpu = false; };
     let worker: Worker | undefined, cpu = false, sequence = 0;
     let preference: 'auto' | 'cpu' = 'auto';
     let workerPreference: 'auto' | 'cpu' = 'auto';
@@ -56,7 +65,7 @@ export function createMangaInferenceClient(createWorker: () => Worker) {
             return operation();
         });
     }
-    function terminate() { clearWarmIdle();clearSegIdle();ports.clear(); orphanWarm = false; const current = worker; worker = undefined; executionProviders = []; current?.terminate(); }
+    function terminate() { clearWarmIdle();clearSegIdle();ports.clear(); orphanWarm = false; const current = worker; worker = undefined; executionProviders = []; if (residency && engineId) residency.markDisposed(engineId); current?.terminate(); }
     function keepSegWarm(){
         clearSegIdle();const current=worker,epoch=segEpoch;
         if(!current||!ports.has('seg'))return;
@@ -87,6 +96,7 @@ export function createMangaInferenceClient(createWorker: () => Worker) {
         if (ports.has('seg') && !segIdle) keepSegWarm();
         if (!message.type.startsWith('dispose')) stage = message.type.startsWith('prepare') ? 'preparing' : 'initializing';
         return new Promise<T>((resolve, reject) => {
+            const releaseResidency = residency && engineId ? residency.acquire(engineId, evictResidentWorker) : undefined;
             let timeout: ReturnType<typeof setTimeout>;
             let drain: ReturnType<typeof setTimeout> | undefined;
             let canceled = false, settled = false;
@@ -116,6 +126,7 @@ export function createMangaInferenceClient(createWorker: () => Worker) {
                     if(message.type==='prepare-seg'&&result===true||message.type==='segment'){ports.add('seg');keepSegWarm();}
                     keepWarm(current);
                 }
+                releaseResidency?.();
                 if (canceled) error = new DOMException('漫画处理已取消', 'AbortError');
                 if (!message.type.startsWith('dispose')) stage = canceled ? 'canceled' : error ? 'error' : 'completed';
                 error ? reject(error) : resolve(result as T);
@@ -245,4 +256,7 @@ export function createMangaInferenceClient(createWorker: () => Worker) {
     };
 }
 
-export const mangaInferenceClient = /* @__PURE__ */ createMangaInferenceClient(() => new Worker(mangaExtensionUrl('mangaInferenceWorker.js'), {type: 'module'}));
+export const mangaInferenceClient = /* @__PURE__ */ createMangaInferenceClient(
+    () => new Worker(mangaExtensionUrl('mangaInferenceWorker.js'), {type: 'module'}),
+    {engineId: 'manga-inference', residency: sharedLocalModelResidency},
+);

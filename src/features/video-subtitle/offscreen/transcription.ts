@@ -5,7 +5,7 @@
  * 模块边界：只编排 Offscreen/Worker 资源，收到未知载荷先经共享 Worker 协议校验；不解析字幕时间轴，也不管理后台 tab owner。
  */
 import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
-import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
+import {localModelIdleMs, sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 import {
   createWorkerLifecycleError,
   isWorkerLifecycleError,
@@ -103,6 +103,7 @@ function terminateWorker(error = new Error('本地视频 AI 字幕已取消'), r
   const current = transcriptionWorker;
   transcriptionWorker = null;
   transcriptionWorkerModel = '';
+  sharedLocalModelResidency.markDisposed('video-transcription');
   if (releaseStream) activeStreamId = '';
   current?.terminate();
   const pending = [...pendingWorkerRequests.values()];
@@ -169,19 +170,28 @@ function requestWorkerNow(
   }
   const worker = getWorker();
   transcriptionWorkerModel = requestedModel;
-  return new Promise((resolve, reject) => {
+  const releaseResidency = sharedLocalModelResidency.acquire('video-transcription', () => terminateWorker());
+  return new Promise<WorkerResponse>((resolve, reject) => {
+    const settleResolve = (response: WorkerResponse) => {
+      releaseResidency();
+      resolve(response);
+    };
+    const settleReject = (error: unknown) => {
+      releaseResidency();
+      reject(error);
+    };
     const timeout = window.setTimeout(() => {
       const error = createWorkerLifecycleError(`本地视频 AI Worker 超过 ${timeoutMs / 1000} 秒，已终止以保护浏览器性能`);
       terminateWorker(error);
     }, timeoutMs);
-    pendingWorkerRequests.set(requestId, { type: message.type, resolve, reject, timeout });
+    pendingWorkerRequests.set(requestId, { type: message.type, resolve: settleResolve, reject: settleReject, timeout });
     try {
       worker.postMessage({ ...message, requestId }, transfer);
     } catch (error) {
       window.clearTimeout(timeout);
       const workerError = toWorkerError(error, '无法启动本地视频 AI Worker');
       terminateWorker(workerError, true);
-      reject(workerError);
+      settleReject(workerError);
     }
   });
 }

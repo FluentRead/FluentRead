@@ -2,12 +2,17 @@
  * @file src/features/local-translation/offscreen/artifactStore.ts
  *
  * 文件职责：保存本地翻译模型的分块文件并执行可恢复的多源与加速镜像下载。
- * 主要内容：预索引工件查表、流式边下边算 SHA-256 校验与断点续传盘面复验、有界并发分块读写与字节计数、支持自动优选/降权记忆、魔搭社区及自定义 HTTPS 加速镜像的多源回退和离线读取，并在流式接收前拦截 HTML 错误页与长度不符响应；下载内存有明确上限，拒绝响应立即释放未读正文，清理不阻塞镜像回退。
- * 模块边界：只操作专属 Cache Storage，不保存页面状态、不初始化推理引擎，也不向下载源发送翻译文本。
+ * 主要内容：预索引工件查表、可选跨浏览器共享目录（FluentRead/translation）优先复用与最佳努力写回、流式边下边算 SHA-256 校验与断点续传盘面复验、有界并发分块读写与字节计数、支持自动优选/降权记忆、魔搭社区及自定义 HTTPS 加速镜像的多源回退和离线读取，并在流式接收前拦截 HTML 错误页与长度不符响应；下载内存有明确上限，拒绝响应立即释放未读正文，清理不阻塞镜像回退。
+ * 模块边界：只操作专属 Cache Storage 与可选共享模型目录仓，不保存页面状态、不初始化推理引擎，也不向下载源发送翻译文本。
  */
 import {demoteMirrorOrigin, orderMirrorUrls, rememberPreferredMirrorOrigin, resetPreferredMirrorOrigins} from '@/src/core/assets/mirrors';
 import {huggingFaceDownloadOrigins} from '@/src/platform/http/modelDownloads';
 import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {
+    openSharedModelNamespaceCache,
+    type SharedModelEntryIdentity,
+    type SharedModelNamespaceCache,
+} from '@/src/shared/onnx/sharedModelDirectory';
 import {sha256} from '@noble/hashes/sha256';
 import frozenArtifacts from '@/src/core/config/localTranslationArtifacts.json';
 import {
@@ -228,6 +233,111 @@ async function verifyStreamingArtifact(
     await writeVerifiedReceipt(cache, file, signal);
 }
 
+async function writeArtifactFromStream(
+    cache: Cache,
+    file: TranslationArtifact,
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    initialOffset: number,
+    signal: AbortSignal,
+    progress: (bytes: number, verifying: boolean) => void,
+    onReadTick?: (phase: 'before' | 'after') => void,
+): Promise<void> {
+    let offset = initialOffset;
+    const streamingDigest = offset === 0 ? sha256.create() : undefined;
+    let buffer = new Uint8Array(Math.min(MODEL_CHUNK_SIZE, file.size - offset));
+    let filled = 0;
+    let index = offset / MODEL_CHUNK_SIZE;
+    while (true) {
+        abortIfNeeded(signal);
+        onReadTick?.('before');
+        const {done, value} = await reader.read();
+        onReadTick?.('after');
+        if (done) break;
+        if (offset + filled + value.byteLength > file.size) throw new Error('LOCAL_TRANSLATION_INTEGRITY');
+        streamingDigest?.update(value);
+        let cursor = 0;
+        while (cursor < value.byteLength) {
+            const count = Math.min(buffer.byteLength - filled, value.byteLength - cursor);
+            buffer.set(value.subarray(cursor, cursor + count), filled);
+            cursor += count;
+            filled += count;
+            if (filled === buffer.byteLength) {
+                abortIfNeeded(signal);
+                await cache.put(chunkKey(file, index++), new Response(buffer, {
+                    headers: {'Content-Length': String(filled)},
+                }));
+                offset += filled;
+                filled = 0;
+                buffer = new Uint8Array(Math.min(MODEL_CHUNK_SIZE, file.size - offset));
+            }
+        }
+        progress(offset + filled, false);
+    }
+    if (offset !== file.size) throw new Error('LOCAL_TRANSLATION_NETWORK');
+    progress(offset, true);
+    if (streamingDigest) await verifyStreamingArtifact(cache, file, streamingDigest, signal);
+    else await verifyArtifact(file, signal);
+}
+
+function sharedTranslationArtifactIdentity(file: TranslationArtifact): SharedModelEntryIdentity {
+    return {
+        namespace: 'translation',
+        modelId: file.repo,
+        revision: file.revision,
+        file: file.path,
+        folder: file.repo.replaceAll('/', '__'),
+        maxBytes: Math.max(file.size, 512 * 1024 * 1024),
+    };
+}
+
+async function openSharedTranslationCache(file: TranslationArtifact): Promise<SharedModelNamespaceCache | undefined> {
+    const identity = sharedTranslationArtifactIdentity(file);
+    try {
+        return await openSharedModelNamespaceCache({resolveIdentity: () => identity});
+    } catch {
+        return undefined;
+    }
+}
+
+async function hydrateArtifactFromSharedDirectory(
+    sharedCache: SharedModelNamespaceCache,
+    file: TranslationArtifact,
+    signal: AbortSignal,
+    progress: (bytes: number, verifying: boolean) => void,
+): Promise<boolean> {
+    abortIfNeeded(signal);
+    const shared = await sharedCache.match(artifactUrl(file)).catch(() => undefined);
+    if (!shared) return false;
+    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const reader = shared.body!.getReader();
+    try {
+        await writeArtifactFromStream(cache, file, reader, 0, signal, progress);
+        return true;
+    } catch {
+        abortIfNeeded(signal);
+        await removeTranslationArtifact(file);
+        return false;
+    } finally {
+        void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+    }
+}
+
+async function persistArtifactToSharedDirectory(
+    sharedCache: SharedModelNamespaceCache | undefined,
+    file: TranslationArtifact,
+): Promise<void> {
+    if (!sharedCache) return;
+    try {
+        const blob = await translationArtifactBlob(file);
+        await sharedCache.put(artifactUrl(file), new Response(blob, {
+            headers: {'Content-Length': String(file.size)},
+        }));
+    } catch {
+        // 共享目录写权限缺失或磁盘异常不撤销已完成的本机模型下载。
+    }
+}
+
 async function receiveArtifact(
     file: TranslationArtifact,
     sourceUrl: string,
@@ -285,41 +395,11 @@ async function receiveArtifact(
         } else {
             throw new Error('LOCAL_TRANSLATION_NETWORK');
         }
-        const streamingDigest = offset === 0 ? sha256.create() : undefined;
         reader = response.body.getReader();
-        let buffer = new Uint8Array(Math.min(MODEL_CHUNK_SIZE, file.size - offset));
-        let filled = 0;
-        let index = offset / MODEL_CHUNK_SIZE;
-        while (true) {
-            abortIfNeeded(signal);
-            armTimeout(45_000);
-            const {done, value} = await reader.read();
-            clearTimeout(timer);
-            if (done) break;
-            if (offset + filled + value.byteLength > file.size) throw new Error('LOCAL_TRANSLATION_INTEGRITY');
-            streamingDigest?.update(value);
-            let cursor = 0;
-            while (cursor < value.byteLength) {
-                const count = Math.min(buffer.byteLength - filled, value.byteLength - cursor);
-                buffer.set(value.subarray(cursor, cursor + count), filled);
-                cursor += count;
-                filled += count;
-                if (filled === buffer.byteLength) {
-                    abortIfNeeded(signal);
-                    await cache.put(chunkKey(file, index++), new Response(buffer, {
-                        headers: {'Content-Length': String(filled)},
-                    }));
-                    offset += filled;
-                    filled = 0;
-                    buffer = new Uint8Array(Math.min(MODEL_CHUNK_SIZE, file.size - offset));
-                }
-            }
-            progress(offset + filled, false);
-        }
-        if (offset !== file.size) throw new Error('LOCAL_TRANSLATION_NETWORK');
-        progress(offset, true);
-        if (streamingDigest) await verifyStreamingArtifact(cache, file, streamingDigest, signal);
-        else await verifyArtifact(file, signal);
+        await writeArtifactFromStream(cache, file, reader, offset, signal, progress, (phase) => {
+            if (phase === 'before') armTimeout(45_000);
+            else clearTimeout(timer);
+        });
     } finally {
         clearTimeout(timer);
         controller.abort();
@@ -343,6 +423,10 @@ export async function downloadTranslationArtifact(
     // 旧收据可能指向缺块；修复期间不能让其他读取者看到未经重新校验的文件。
     await invalidateTranslationArtifactReceipt(file);
     abortIfNeeded(signal);
+    const sharedCache = await openSharedTranslationCache(file);
+    if (sharedCache && await hydrateArtifactFromSharedDirectory(sharedCache, file, signal, progress)) {
+        return;
+    }
     const sources = translationArtifactDownloadUrls(file, options);
     let lastError: unknown;
     for (const sourceUrl of sources) {
@@ -350,6 +434,7 @@ export async function downloadTranslationArtifact(
         try {
             await receiveArtifact(file, sourceUrl, signal, progress);
             rememberPreferredMirrorOrigin(sourceUrl);
+            await persistArtifactToSharedDirectory(sharedCache, file);
             return;
         } catch (error) {
             abortIfNeeded(signal);

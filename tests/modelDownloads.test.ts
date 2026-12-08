@@ -1,9 +1,25 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {createModelDownloadSessionMemory, huggingFaceDownloadOrigins, isModelCacheSource, modelDownloadSources, withModelDownload} from '@/src/platform/http/modelDownloads';
+import {
+    createModelDownloadSessionMemory,
+    huggingFaceDownloadOrigins,
+    isModelCacheSource,
+    modelDownloadSources,
+    parseContentRangeHeader,
+    withModelDownload,
+    type ModelDownloadChunkMeta,
+    type ModelDownloadProgressDetail,
+} from '@/src/platform/http/modelDownloads';
+import {resetMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
+import {resetPreferredMirrorOrigins} from '@/src/core/assets/mirrors';
 import type {ModelDownloadStatus} from '@/src/core/download/progress';
 
 const url = 'https://huggingface.co/test/model/resolve/pinned/weights.onnx';
-afterEach(() => {vi.unstubAllGlobals(); vi.useRealTimers();});
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    resetMirrorProbeResults();
+    resetPreferredMirrorOrigins();
+});
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
@@ -373,5 +389,212 @@ describe('model download source and stream boundaries', () => {
         ]);
         // 全局排序未受污染。
         expect(modelDownloadSources(whisperFile('config.json'))[0]).toBe(whisperFile('config.json'));
+    });
+
+    it('parses HTTP Content-Range headers strictly and rejects malformed or out-of-range values', () => {
+        expect(parseContentRangeHeader(null)).toBeNull();
+        expect(parseContentRangeHeader(undefined)).toBeNull();
+        expect(parseContentRangeHeader('')).toBeNull();
+        expect(parseContentRangeHeader('items 0-1/2')).toBeNull();
+        expect(parseContentRangeHeader('bytes 0-1/*')).toBeNull();
+        expect(parseContentRangeHeader('bytes 99999999999999999999-99999999999999999999/99999999999999999999')).toBeNull();
+        expect(parseContentRangeHeader('bytes 5-4/10')).toBeNull();
+        expect(parseContentRangeHeader('bytes 0-10/10')).toBeNull();
+        expect(parseContentRangeHeader('  BYTES 4-9/10  ')).toEqual({start: 4, end: 9, total: 10});
+    });
+
+    it('validates resume arguments before fetching and sends Range + If-Range headers cleanly', async () => {
+        const fetched = vi.fn();
+        vi.stubGlobal('fetch', fetched);
+
+        for (const offset of [-1, 1.5, Number.NaN]) {
+            await expect(withModelDownload(url, r => r.text(), {resume: {offset}})).rejects.toThrow('偏移量无效');
+        }
+        for (const expectedTotalBytes of [0, -5, 1.5, 4]) {
+            await expect(withModelDownload(url, r => r.text(), {resume: {offset: 4, expectedTotalBytes}})).rejects.toThrow('预期总长度无效');
+        }
+        await expect(withModelDownload(url, r => r.text(), {maxBytes: 4, resume: {offset: 4}})).rejects.toThrow('超过大小上限');
+        expect(fetched).not.toHaveBeenCalled();
+
+        // 强 ETag 优先作为 If-Range；弱 ETag 回退 Last-Modified；两者都缺失时只发 Range
+        const partial = () => new Response(new Uint8Array([5, 6, 7, 8, 9, 10]), {
+            status: 206,
+            headers: {
+                'Content-Range': 'bytes 4-9/10',
+                'Content-Length': '6',
+                ETag: '"strong-v1"',
+                'Last-Modified': 'Wed, 01 Jan 2025 00:00:00 GMT',
+            },
+        });
+        fetched.mockImplementation(async () => partial());
+
+        const details: ModelDownloadProgressDetail[] = [];
+        const progress: Array<[number, number | undefined]> = [];
+        let capturedMeta: ModelDownloadChunkMeta | undefined;
+        const result = await withModelDownload('https://example.com/model.bin', async (response, _src, meta) => {
+            capturedMeta = meta;
+            return new Uint8Array(await response.arrayBuffer());
+        }, {
+            resume: {offset: 4, expectedTotalBytes: 10, etag: ' "strong-v1" '},
+            onProgress: (loaded, total) => progress.push([loaded, total]),
+            onDetailedProgress: detail => details.push(detail),
+        });
+        expect(result).toEqual(new Uint8Array([5, 6, 7, 8, 9, 10]));
+        expect(fetched.mock.calls[0]?.[1]?.headers).toEqual({Range: 'bytes=4-', 'If-Range': '"strong-v1"'});
+        expect(capturedMeta).toEqual({
+            resumed: true,
+            offset: 4,
+            total: 10,
+            etag: '"strong-v1"',
+            lastModified: 'Wed, 01 Jan 2025 00:00:00 GMT',
+        });
+        expect(progress).toEqual([[4, 10], [10, 10]]);
+        expect(details.at(-1)).toMatchObject({source: 'other', loaded: 10, total: 10, resumed: true, offset: 4, etag: '"strong-v1"'});
+
+        // 弱 ETag 忽略并回退 Last-Modified，且详细进度回调抛错不中断下载
+        await withModelDownload('https://example.com/model.bin', r => r.arrayBuffer(), {
+            resume: {offset: 4, etag: 'W/"weak"', lastModified: 'Wed, 01 Jan 2025 00:00:00 GMT'},
+            onDetailedProgress: () => { throw new Error('telemetry failure'); },
+        });
+        expect(fetched.mock.calls[1]?.[1]?.headers).toEqual({Range: 'bytes=4-', 'If-Range': 'Wed, 01 Jan 2025 00:00:00 GMT'});
+
+        // 无强 ETag 且空白 Last-Modified 时不带 If-Range，响应缺少 ETag/Last-Modified 时 chunkMeta 省略对应字段
+        fetched.mockResolvedValueOnce(new Response(new Uint8Array([5, 6]), {
+            status: 206,
+            headers: {'Content-Range': 'bytes 4-5/6'},
+        }));
+        const bareDetails: ModelDownloadProgressDetail[] = [];
+        const bareMeta = await withModelDownload('https://example.com/model.bin', async (r, _src, meta) => {
+            await r.arrayBuffer();
+            return meta;
+        }, {
+            resume: {offset: 4, etag: '   ', lastModified: '   '},
+            onDetailedProgress: detail => bareDetails.push(detail),
+        });
+        expect(fetched.mock.calls[2]?.[1]?.headers).toEqual({Range: 'bytes=4-'});
+        expect(bareMeta).toEqual({resumed: true, offset: 4, total: 6});
+        expect(bareDetails.at(-1)).not.toHaveProperty('etag');
+    });
+
+    it('rejects invalid 206/416/201 responses and falls back to 200 full download when server ignores Range or changes ETag', async () => {
+        vi.stubGlobal('navigator', {language: 'en-US'});
+        const badResponses: Response[] = [
+            new Response('partial', {status: 206}),
+            new Response('partial', {status: 206, headers: {'Content-Range': 'bytes 2-9/10'}}),
+            new Response('partial', {status: 206, headers: {'Content-Range': 'bytes 4-8/10'}}),
+            new Response('partial', {status: 206, headers: {'Content-Range': 'bytes 4-11/12'}}),
+            new Response('partial', {status: 206, headers: {'Content-Range': 'bytes 4-9/10', ETag: '"v2"'}}),
+            new Response(new Uint8Array(2), {status: 206, headers: {'Content-Range': 'bytes 4-9/10'}}),
+            new Response(new Uint8Array(7), {status: 206, headers: {'Content-Range': 'bytes 4-9/10'}}),
+            new Response('', {status: 416}),
+            new Response('created', {status: 201}),
+            new Response('wrong-total', {status: 200, headers: {'Content-Length': '12'}}),
+        ];
+
+        for (const bad of badResponses) {
+            const fetcher = vi.fn()
+                .mockResolvedValueOnce(bad)
+                .mockResolvedValueOnce(new Response(new Uint8Array(6).fill(1), {
+                    status: 206,
+                    headers: {'Content-Range': 'bytes 4-9/10', ETag: '"v1"'},
+                }));
+            vi.stubGlobal('fetch', fetcher);
+            const data = await withModelDownload(url, r => r.arrayBuffer(), {
+                maxBytes: 15,
+                resume: {offset: 4, expectedTotalBytes: 10, etag: '"v1"'},
+            });
+            expect(data.byteLength).toBe(6);
+            expect(fetcher).toHaveBeenCalledTimes(2);
+        }
+
+        // 206 总长超出 maxBytes 立即拒绝
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(16), {
+            status: 206,
+            headers: {'Content-Range': 'bytes 4-19/20'},
+        })));
+        await expect(withModelDownload('https://example.com/model.bin', r => r.arrayBuffer(), {
+            maxBytes: 15,
+            resume: {offset: 4},
+        })).rejects.toThrow('大小上限');
+
+        // 服务端忽略 Range 返回 200 OK：先触发 onResetToFull(server-ignored-range) 再从 0 接收全量
+        const resets: Array<{source: string; reason: string; total?: number}> = [];
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(10).fill(3), {
+            status: 200,
+            headers: {'Content-Length': '10'},
+        })));
+        const ignoredMeta = await withModelDownload('https://example.com/model.bin', async (r, _s, meta) => {
+            expect((await r.arrayBuffer()).byteLength).toBe(10);
+            return meta;
+        }, {
+            resume: {
+                offset: 4,
+                expectedTotalBytes: 10,
+                onResetToFull: info => { resets.push(info); },
+            },
+        });
+        expect(ignoredMeta).toMatchObject({resumed: false, offset: 0, total: 10});
+        expect(resets).toEqual([{source: 'https://example.com/model.bin', reason: 'server-ignored-range', total: 10}]);
+
+        // 资源 ETag 变更返回 200 OK：触发 onResetToFull(validator-mismatch)
+        resets.length = 0;
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(10).fill(4), {
+            status: 200,
+            headers: {'Content-Length': '10', ETag: '"v2"'},
+        })));
+        await withModelDownload('https://example.com/model.bin', r => r.arrayBuffer(), {
+            resume: {
+                offset: 4,
+                etag: '"v1"',
+                onResetToFull: info => { resets.push(info); },
+            },
+        });
+        expect(resets).toEqual([{source: 'https://example.com/model.bin', reason: 'validator-mismatch', total: 10}]);
+
+        // 未提供 onResetToFull 时 200 OK 全量回退同样安全完成
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(10).fill(5), {status: 200})));
+        await expect(withModelDownload('https://example.com/model.bin', r => r.arrayBuffer(), {
+            resume: {offset: 4},
+        })).resolves.toHaveProperty('byteLength', 10);
+    });
+
+    it('supports explicit ordered candidateUrls deduplication and probeBeforeDownload mirror ranking', async () => {
+        const memory = createModelDownloadSessionMemory();
+        const customFetcher = vi.fn()
+            .mockRejectedValueOnce(new Error('mirror1 down'))
+            .mockResolvedValueOnce(new Response('ok-from-mirror2'));
+        vi.stubGlobal('fetch', customFetcher);
+
+        const text = await withModelDownload(url, r => r.text(), {
+            candidateUrls: [
+                'https://mirror1.example.com/a.onnx',
+                'https://mirror1.example.com/a.onnx',
+                'https://mirror2.example.com/a.onnx',
+            ],
+            sessionMemory: memory,
+        });
+        expect(text).toBe('ok-from-mirror2');
+        expect(customFetcher.mock.calls.map(([target]) => target)).toEqual([
+            'https://mirror1.example.com/a.onnx',
+            'https://mirror2.example.com/a.onnx',
+        ]);
+        expect(memory.preferredOrigin).toBe('https://mirror2.example.com');
+
+        // probeBeforeDownload 先探活各镜像，将可达镜像排在首位
+        vi.stubGlobal('navigator', {language: 'en-US'});
+        const probeAndDownload = vi.fn(async (target: string, init?: RequestInit) => {
+            if (init?.method === 'HEAD') {
+                if (target.startsWith('https://hf-mirror.com/')) return new Response(null, {status: 200});
+                throw new Error('unreachable');
+            }
+            return new Response('probed-ok');
+        });
+        vi.stubGlobal('fetch', probeAndDownload);
+
+        const probed = await withModelDownload(url, (_r, source) => Promise.resolve(source), {
+            probeBeforeDownload: true,
+        });
+        expect(probed).toBe(url.replace('https://huggingface.co', 'https://hf-mirror.com'));
+        expect(probeAndDownload.mock.calls.some(([, init]) => init?.method === 'HEAD')).toBe(true);
     });
 });

@@ -8,7 +8,7 @@
 import {readWorkerRequestId} from '@/src/core/messaging/validation';
 import type {InferenceBackend} from '@/src/core/messaging/inference';
 import {createLocalInferenceBudget, withLocalInferenceBudget} from '@/src/shared/onnx/resources';
-import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
+import {localModelIdleMs, sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 import {
     createWorkerAbortError,
     createWorkerLifecycleError,
@@ -127,6 +127,7 @@ function terminateWorker(error?: Error): void {
     clearIdleDispose();
     const current = worker;
     worker = null;
+    sharedLocalModelResidency.markDisposed('local-tts');
     current?.terminate();
     if (error) rejectPending(error);
 }
@@ -218,8 +219,9 @@ function requestWorkerNow(
     if (signal.aborted) return Promise.reject(createAbortError());
     clearIdleDispose();
     const currentWorker = getWorker();
+    const releaseResidency = sharedLocalModelResidency.acquire('local-tts', () => terminateWorker());
     const requestId = ++workerRequestId;
-    return new Promise((resolve, reject) => {
+    return new Promise<WorkerResponse>((resolve, reject) => {
         const timeout = window.setTimeout(() => {
             terminateWorker(createWorkerLifecycleError(`本地 TTS Worker 超过 ${timeoutMs / 1000} 秒，已终止以保护浏览器性能`));
         }, timeoutMs);
@@ -240,7 +242,7 @@ function requestWorkerNow(
             terminateWorker(workerError);
             reject(workerError);
         }
-    });
+    }).finally(releaseResidency);
 }
 
 async function requestWorkerWithCpuFallback(

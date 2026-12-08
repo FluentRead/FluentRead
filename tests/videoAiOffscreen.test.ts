@@ -5,6 +5,7 @@ vi.mock('@/src/shared/onnx/resources', async original => ({
     withLocalInferenceBudget: budgetMocks.run,
 }));
 import {createLocalInferenceBudget} from '@/src/shared/onnx/resources';
+import {sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 import * as modelCache from '@/src/features/video-subtitle/offscreen/modelCache';
 import {disposeLocalVideoTranscriber, getActiveVideoAiModelDownloads, removeLocalVideoTranscriptionModel, cancelLocalVideoTranscription, prepareLocalVideoTranscriptionModel, transcribeLocalVideoAudio} from '@/src/features/video-subtitle/offscreen/transcription';
 import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
@@ -57,6 +58,7 @@ beforeEach(() => {
 
 afterEach(() => {
     disposeLocalVideoTranscriber();
+    sharedLocalModelResidency.reset();
     vi.unstubAllGlobals();
     vi.clearAllTimers();
     vi.useRealTimers();
@@ -911,5 +913,28 @@ describe('模型预热的有界首音频租期', () => {
         completeWorker(freshWorker, 'base');
         await expect(nextPrepare).resolves.toMatchObject({model: 'base'});
         disposeLocalVideoTranscriber();
+    });
+
+    it('protects active video-transcription worker under LRU residency gate and evicts it once idle', async () => {
+        installWorker();
+        vi.stubGlobal('navigator', {deviceMemory: 4});
+        const pending = transcribeLocalVideoAudio({streamId: 'lru-residency', audioPcm16Base64: audio, model: 'tiny'});
+        await drain();
+        const worker = FakeWorker.instances[0]!;
+
+        // 正在转写时其他重型引擎进入常驻总闸，不得驱逐活跃中的 Whisper Worker
+        const releaseBusy = sharedLocalModelResidency.acquire('local-tts');
+        expect(worker.terminated).toBe(false);
+        releaseBusy();
+
+        completeWorker(worker);
+        await pending;
+        expect(worker.terminated).toBe(false);
+
+        // 转写完成进入空闲后，新重型引擎抢占单槽位时按 LRU 立刻终止空闲 Whisper Worker
+        const releaseOther = sharedLocalModelResidency.acquire('local-translation');
+        expect(worker.terminated).toBe(true);
+        releaseOther();
+        await cancelLocalVideoTranscription('lru-residency');
     });
 });

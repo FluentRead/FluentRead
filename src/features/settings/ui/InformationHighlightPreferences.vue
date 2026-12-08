@@ -108,12 +108,12 @@ function cancelEnabledConfirmation() {
   enabledConfirmation.value = null
 }
 function requestEnabledConfirmation(current: () => boolean) {
-  if (!current() || pageDocument?.visibilityState === 'hidden' || confirmingEnabled.value || props.config.informationHighlight.enabled) return
+  if (pageDocument?.visibilityState === 'hidden' || confirmingEnabled.value) return
   const sequence = ++enabledConfirmationSequence
   enabledConfirmation.value = {
     sequence,
     confirm: () => {
-      if (!current() || sequence !== enabledConfirmationSequence || enabledConfirmation.value?.sequence !== sequence) return
+      if (!current() || sequence !== enabledConfirmationSequence) return
       // 消费本次确认后再写入配置；重复点击或旧弹窗回调不能再次开启自动高亮。
       cancelEnabledConfirmation()
       props.config.informationHighlight = {...props.config.informationHighlight, enabled: true}
@@ -129,7 +129,7 @@ function focusEnabledConfirmCancel() {
   const sequence = enabledConfirmation.value?.sequence
   void nextTick(() => {if (sequence !== undefined && enabledConfirmation.value?.sequence === sequence) enabledConfirmCancel.value?.focus({preventScroll: true})})
 }
-function visibilityChanged() {if (pageDocument?.visibilityState === 'hidden') cancelEnabledConfirmation()}
+function visibilityChanged() {if (pageDocument!.visibilityState === 'hidden') cancelEnabledConfirmation()}
 watch(context.revision, () => {closeHotkey(); cancelEnabledConfirmation()}, {flush: 'sync'})
 onMounted(() => {pageDocument?.addEventListener('visibilitychange', visibilityChanged)})
 onUnmounted(() => {cancelEnabledConfirmation(); pageDocument?.removeEventListener('visibilitychange', visibilityChanged)})

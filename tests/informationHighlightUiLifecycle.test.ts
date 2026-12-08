@@ -20,7 +20,14 @@ const uiPorts = vi.hoisted(() => ({
   warnings: vi.fn(),
   previewStory: 'In every section of this reading guide, routine framing text repeats across paragraphs. Paragraph one focuses on WebGPU shaders, ADHD reading anchors, and 128 ms frame budgets in café 👨‍👩‍👧‍👦.\n\nIn every section of this reading guide, routine framing text repeats across paragraphs. Paragraph two highlights WCAG dark contrast, PDF indexing, and 95% coverage with Alt+H.',
 }))
-vi.mock('element-plus', () => ({ElDialog: {render: () => null}, ElSwitch: {render: () => null}, ElMessage: {warning: uiPorts.warnings}}))
+vi.mock('element-plus', async () => {
+  const {h} = await import('vue')
+  return {
+    ElDialog: {setup(_: unknown, {slots}: any) {return () => h('div', null, [slots.header?.(), slots.default?.(), slots.footer?.()])}},
+    ElSwitch: {render: () => null},
+    ElMessage: {warning: uiPorts.warnings},
+  }
+})
 vi.mock('@/src/ui/i18n', () => ({
   useUiI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) =>
@@ -37,7 +44,7 @@ const warnings = uiPorts.warnings
 async function settle() {for (let i = 0; i < 8; i++) {await Promise.resolve(); await runtime.nextTick()}}
 
 async function mountPreferences() {
-  const renderer = runtime.createRenderer<Record<string, never>, Record<string, unknown>>({patchProp: () => {}, insert: () => {}, remove: () => {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText: () => {}, setElementText: () => {}, parentNode: () => null, nextSibling: () => null, querySelector: () => null, setScopeId: () => {}, cloneNode: () => ({}), insertStaticContent: () => [{}, {}]})
+  const renderer = runtime.createRenderer<Record<string, never>, Record<string, unknown>>({patchProp: () => {}, insert: () => {}, remove: () => {}, createElement: () => ({focus: vi.fn()}), createText: () => ({}), createComment: () => ({}), setText: () => {}, setElementText: () => {}, parentNode: () => null, nextSibling: () => null, querySelector: () => null, setScopeId: () => {}, cloneNode: () => ({}), insertStaticContent: () => [{}, {}]})
   props = runtime.reactive({
     active: true,
     config: {
@@ -171,17 +178,26 @@ describe('信息高亮真实偏好组件', () => {
     const doc = {visibilityState: 'visible', addEventListener: vi.fn((_type, callback) => {visibilityChanged = callback}), removeEventListener: vi.fn()}
     vi.stubGlobal('document', doc)
     await mountPreferences()
+    state.enabledConfirmationActions.confirm(); state.enabledConfirmationActions.cancel(); state.enabledConfirmationActions.open(true); state.enabledConfirmationActions.open(false)
+    state.focusEnabledConfirmCancel(); await settle()
     state.actions.enabled(true); await settle()
     const first = state.enabledConfirmation
     expect(first).toBeTruthy(); expect(props.config.informationHighlight.enabled).toBe(false)
+    state.focusEnabledConfirmCancel(); await settle()
+    expect(state.enabledConfirmCancel?.focus).toHaveBeenCalledWith({preventScroll: true})
+    state.enabledConfirmCancel = undefined; state.focusEnabledConfirmCancel(); await settle()
+    state.enabledConfirmationActions.open(true); expect(state.enabledConfirmation).toBe(first)
     state.actions.enabled(true); expect(state.enabledConfirmation).toBe(first)
-    first.cancel(); await settle(); expect(state.enabledConfirmation).toBeNull()
+    state.focusEnabledConfirmCancel(); state.enabledConfirmationActions.open(false); await settle(); expect(state.enabledConfirmation).toBeNull()
     first.confirm(); await settle(); expect(props.config.informationHighlight.enabled).toBe(false)
     state.actions.enabled(true); await settle()
     const second = state.enabledConfirmation
     first.cancel(); expect(state.enabledConfirmation).toBe(second)
+    state.enabledConfirmationActions.cancel(); await settle(); expect(state.enabledConfirmation).toBeNull()
+    state.actions.enabled(true); await settle()
+    const hiddenPending = state.enabledConfirmation
     doc.visibilityState = 'hidden'; visibilityChanged(); await settle()
-    expect(state.enabledConfirmation).toBeNull(); second.confirm(); expect(props.config.informationHighlight.enabled).toBe(false)
+    expect(state.enabledConfirmation).toBeNull(); hiddenPending.confirm(); expect(props.config.informationHighlight.enabled).toBe(false)
     state.actions.enabled(true); expect(state.enabledConfirmation).toBeNull()
     doc.visibilityState = 'visible'; visibilityChanged(); await settle()
     state.actions.enabled(true); await settle()
@@ -190,7 +206,7 @@ describe('信息高亮真实偏好组件', () => {
     props.active = true; await settle(); third.confirm(); expect(props.config.informationHighlight.enabled).toBe(false)
     state.actions.enabled(true); await settle()
     const fourth = state.enabledConfirmation
-    fourth.confirm(); fourth.confirm(); await settle()
+    state.enabledConfirmationActions.confirm(); fourth.confirm(); await settle()
     expect(props.config.informationHighlight.enabled).toBe(true); expect(state.enabledConfirmation).toBeNull()
     state.actions.enabled(true); expect(state.enabledConfirmation).toBeNull()
     state.actions.enabled(false); await settle()

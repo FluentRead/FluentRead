@@ -218,22 +218,22 @@ const styleChoices = computed(() => {const current = context.capture(); return s
 .highlight-style-sample i { flex: 1; height: 10px; min-width: 0; border-radius: 3px; background: rgb(var(--highlight-palette-rgb) / var(--highlight-sample-opacity)); }
 .sample-underline i { height: 7px; border-radius: 0; border-bottom: 2px solid rgb(var(--highlight-palette-rgb) / var(--highlight-sample-opacity)); background: transparent; }
 .is-compact { gap: 14px; }
-:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog) { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line, #e5e8ef); border-radius: 18px; color: var(--ink, #172033); background: var(--surface, #fff); box-shadow: 0 20px 60px rgba(23, 32, 51, .2); font-family: inherit; --el-dialog-bg-color: var(--surface, #fff); }
+:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog) { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--surface); box-shadow: var(--fr-shadow-lg, var(--fr-menu-shadow)); font-family: inherit; --el-dialog-bg-color: var(--surface); }
 :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__header) { margin: 0; padding: 20px 22px 0; flex: none; }
-:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__body) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 22px 20px; color: var(--ink, #172033); }
+:global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__body) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 22px 20px; color: var(--ink); }
 :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__footer) { padding: 0 22px 20px; flex: none; }
 .highlight-confirm-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .highlight-confirm-heading h2 { margin: 0; color: var(--ink); font-size: 17px; font-weight: 600; line-height: 1.45; }
 .highlight-confirm-close { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; flex: none; border: 0; border-radius: 8px; color: var(--muted); background: transparent; cursor: pointer; }
 .highlight-confirm-close:hover { color: var(--ink); background: var(--surface-soft); }
 .highlight-confirm-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-.highlight-confirm-body p { margin: 0; color: var(--muted, #637184); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.highlight-confirm-body p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 .highlight-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.highlight-confirm-actions button { min-height: 36px; padding: 7px 14px; border: 1px solid var(--line, #dce3eb); border-radius: 9px; color: var(--ink, #25354b); background: var(--surface, #fff); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
-.highlight-confirm-actions .highlight-confirm-primary { border-color: var(--brand, #3680dd); color: var(--skin-action-text, #fff); background: var(--brand, #3680dd); }
-.highlight-confirm-actions .highlight-confirm-primary:hover { border-color: var(--brand-strong, #2464b8); background: var(--brand-strong, #2464b8); }
-.highlight-confirm-actions .highlight-confirm-cancel:hover { background: var(--surface-soft, #f6f8fb); }
-.highlight-confirm-actions button:focus-visible, .highlight-confirm-close:focus-visible { outline: 2px solid var(--brand, #3680dd); outline-offset: 2px; }
+.highlight-confirm-actions button { min-height: 36px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--surface); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.highlight-confirm-actions .highlight-confirm-primary { border-color: var(--brand); color: var(--skin-action-text, var(--surface)); background: var(--brand); }
+.highlight-confirm-actions .highlight-confirm-primary:hover { border-color: var(--brand-strong); background: var(--brand-strong); }
+.highlight-confirm-actions .highlight-confirm-cancel:hover { background: var(--surface-soft); }
+.highlight-confirm-actions button:focus-visible, .highlight-confirm-close:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 @media (max-width: 480px) { :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__header) { padding: 16px 16px 0; } :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__body) { padding: 12px 16px 16px; } :global(.el-overlay .el-dialog.fluentread-information-highlight-enable-dialog .el-dialog__footer) { padding: 0 16px 16px; } }
 @media (max-width: 370px) { .highlight-colors { grid-template-columns: repeat(2, minmax(0, 1fr)); } .highlight-styles { gap: 5px; } .highlight-styles button { padding: 9px 4px; } }
 @media (prefers-reduced-motion: reduce) { .highlight-segments button, .highlight-colors button, .highlight-styles button { transition: none; } }

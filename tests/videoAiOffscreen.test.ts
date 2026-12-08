@@ -839,4 +839,77 @@ describe('模型预热的有界首音频租期', () => {
             cacheSpy.mockRestore();
         }
     });
+
+    it('disposeLocalVideoTranscriber clears queued transcription/prepare jobs, aborts active download, and never respawns a zombie worker', async () => {
+        vi.useFakeTimers();
+        installWorker();
+        const active = transcribeLocalVideoAudio({streamId: 'dispose-active', audioPcm16Base64: audio, model: 'tiny'});
+        await drain();
+        expect(FakeWorker.instances).toHaveLength(1);
+        const queuedTrans = transcribeLocalVideoAudio({streamId: 'dispose-active', audioPcm16Base64: audio, model: 'tiny'});
+        const queuedPrep = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'dispose-active'});
+        const settled = Promise.allSettled([active, queuedTrans, queuedPrep]);
+
+        disposeLocalVideoTranscriber();
+        const outcomes = await settled;
+        await drain();
+        for (const outcome of outcomes) {
+            expect(outcome.status).toBe('rejected');
+            if (outcome.status === 'rejected') {
+                expect(outcome.reason).toBeInstanceOf(Error);
+                expect((outcome.reason as Error).message).toContain('本地视频 AI 字幕已取消');
+            }
+        }
+        expect(FakeWorker.instances).toHaveLength(1);
+        expect(FakeWorker.instances[0].terminated).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+
+        // Also verify active non-warm download prepare abort + queued prepare rejection on dispose.
+        let capturedSignal: AbortSignal | undefined;
+        const gate = deferred();
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockImplementationOnce(async (_model, _onProgress, options) => {
+            capturedSignal = options?.signal;
+            await gate.promise;
+            if (capturedSignal?.aborted) throw new DOMException('aborted', 'AbortError');
+        });
+        try {
+            const activeDownload = prepareLocalVideoTranscriptionModel('tiny');
+            const queuedDownload = prepareLocalVideoTranscriptionModel('base');
+            await drain();
+            expect(capturedSignal?.aborted).toBe(false);
+            disposeLocalVideoTranscriber();
+            expect(capturedSignal?.aborted).toBe(true);
+            gate.resolve();
+            await expect(activeDownload).rejects.toThrow('aborted');
+            await expect(queuedDownload).rejects.toThrow('本地视频 AI 字幕已取消');
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            gate.resolve();
+            cacheSpy.mockRestore();
+        }
+    });
+
+    it('disposeLocalVideoTranscriber racing a GPU lifecycle error never spawns a zombie CPU worker or clobbers preferredDevice', async () => {
+        installWorker();
+        const preparing = prepareLocalVideoTranscriptionModel('base', {keepWarm: true});
+        await drain();
+        expect(FakeWorker.instances).toHaveLength(1);
+        const firstWorker = FakeWorker.instances[0];
+        // 首轮 GPU Worker 上报可重试生命周期失败，但紧接着在同一微任务轮次发生页面卸载 dispose。
+        firstWorker.reply({requestId: firstWorker.messages[0].requestId, success: false, retryWithCpu: true, error: 'WebGPU device lost'});
+        disposeLocalVideoTranscriber();
+        await expect(preparing).rejects.toThrow('本地视频 AI 字幕已取消');
+        await drain();
+        // 绝不能拉起第二个孤儿 CPU fallback Worker。
+        expect(FakeWorker.instances).toHaveLength(1);
+        // 设备偏好仍保持 auto：后续新会话首次请求不强制锁定 device: 'wasm'。
+        const nextPrepare = prepareLocalVideoTranscriptionModel('base', {keepWarm: true});
+        await drain();
+        expect(FakeWorker.instances).toHaveLength(2);
+        const freshWorker = FakeWorker.instances[1];
+        expect(freshWorker.messages[0].device).toBeUndefined();
+        completeWorker(freshWorker, 'base');
+        await expect(nextPrepare).resolves.toMatchObject({model: 'base'});
+        disposeLocalVideoTranscriber();
+    });
 });

@@ -232,4 +232,32 @@ describe('跨段 TF-IDF 语料与词项热力呈现', () => {
         expect(result.every(span => boundaries.has(span.start) && boundaries.has(span.end))).toBe(true);
         expect(presentInformationHeatmap('ab‍cd', [{start: 0, end: 5, score: 1}], 'high')).toEqual([]);
     });
+    it('语料库增量维护有序峰值，支持重复幂等写入、峰值更新与带/无峰值段落 LRU 驱逐', () => {
+        const corpus = createInformationDocumentCorpus(3);
+        corpus.ingest('p1', new Set(['alpha']));
+        corpus.ingest('p2', new Set(['beta']));
+        corpus.ingest('p3', new Set(['gamma']));
+        corpus.recordParagraphPeak('p1', 10);
+        corpus.recordParagraphPeak('p2', 20);
+        corpus.recordParagraphPeak('p3', 30);
+        expect(corpus.snapshot().referenceCeiling).toBe(20);
+        // 相同峰值幂等跳过，不破坏排序表。
+        corpus.recordParagraphPeak('p2', 20);
+        expect(corpus.snapshot().referenceCeiling).toBe(20);
+        // 更新既有峰值应移除旧值并按新值重插。
+        corpus.recordParagraphPeak('p1', 40);
+        expect(corpus.snapshot().referenceCeiling).toBe(30);
+        // 驱逐带峰值的最旧段落 p1，同时加入无峰值新段 p4。
+        corpus.ingest('p4', new Set(['delta']));
+        expect(corpus.snapshot().referenceCeiling).toBeUndefined();
+        corpus.recordParagraphPeak('p4', 50);
+        expect(corpus.snapshot().referenceCeiling).toBe(30);
+        // 驱逐 p2、p3 后再驱逐无峰值的 p5，验证无峰值驱逐分支。
+        corpus.ingest('p5', new Set(['epsilon']));
+        corpus.ingest('p6', new Set(['zeta']));
+        corpus.ingest('p7', new Set(['eta']));
+        corpus.ingest('p8', new Set(['theta']));
+        expect(corpus.snapshot().documentCount).toBe(3);
+        expect(corpus.snapshot().referenceCeiling).toBeUndefined();
+    });
 });

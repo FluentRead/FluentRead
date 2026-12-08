@@ -55,6 +55,22 @@ describe('compact page summary references', () => {
         expect(unicode).toContain('😀');
         expect(unicode).toContain('TLS');
         expect(unicode).not.toMatch(/(?<![\ud800-\udbff])[\udc00-\udfff]/u);
+
+        // 超过两条元数据时只保留前两条；CJK 二元组超过 64 个词项时自动截断；LRU 缓存超过 16 项时安全驱逐。
+        const manyMeta = 'Page title: Title One\nPage description: Desc Two\nPage description: Desc Three\nTLS latency stays low.';
+        const metaBounded = buildPageSummaryReference('Summary.', manyMeta, ['TLS latency']);
+        expect(metaBounded).toContain('Page title: Title One');
+        expect(metaBounded).toContain('Page description: Desc Two');
+        expect(metaBounded).not.toContain('Page description: Desc Three');
+
+        const longCjkOrigin = Array.from({length: 80}, (_, i) => String.fromCharCode(0x4E00 + i)).join('');
+        const cjkCapped = buildPageSummaryReference('摘要。', `正文包含${longCjkOrigin.slice(0, 6)}说明。`, [longCjkOrigin]);
+        expect(cjkCapped).toContain(longCjkOrigin.slice(0, 6));
+
+        for (let i = 0; i < 20; i += 1) {
+            const res = buildPageSummaryReference('Summary.', `Page title: Doc ${i}\nToken_${i} fact line.`, [`Token_${i}`]);
+            expect(res).toContain(`Token_${i} fact line.`);
+        }
     });
 });
 

@@ -196,20 +196,38 @@ function applyLegacyPatch(base: string, patch: LegacyTextPatch): string {
     return out + base.slice(cursor);
 }
 
+function escapeRegexLiteral(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
 function decodeCompactLegacyText(codec: CompactLegacyTextCodec): Record<string, string> {
     const [fromChars, toChars] = codec.charMap;
-    const charTable = new Map<string, string>();
+    const charTable = new Map<number, string>();
     for (let i = 0; i < fromChars.length; i += 1) {
-        charTable.set(fromChars[i]!, toChars[i]!);
+        charTable.set(fromChars.charCodeAt(i), toChars[i]!);
     }
+    // 用单一编译交替正则预筛短语命中；未包含任何短语前缀的字符串直接跳过全部 60+ 轮 includes 扫描。
+    const anyPhrasePattern = codec.phrases.length > 0
+        ? new RegExp(codec.phrases.map(([from]) => escapeRegexLiteral(from)).join('|'), 'u')
+        : null;
     const transform = (source: string): string => {
         let mapped = '';
+        let segmentStart = 0;
         for (let i = 0; i < source.length; i += 1) {
-            const ch = source[i]!;
-            mapped += charTable.get(ch) ?? ch;
+            const replacement = charTable.get(source.charCodeAt(i));
+            if (replacement !== undefined) {
+                if (i > segmentStart) mapped += source.slice(segmentStart, i);
+                mapped += replacement;
+                segmentStart = i + 1;
+            }
         }
-        for (const [from, to] of codec.phrases) {
-            if (mapped.includes(from)) mapped = mapped.split(from).join(to);
+        mapped = segmentStart === 0
+            ? source
+            : (segmentStart < source.length ? mapped + source.slice(segmentStart) : mapped);
+        if (anyPhrasePattern && anyPhrasePattern.test(mapped)) {
+            for (const [from, to] of codec.phrases) {
+                if (mapped.includes(from)) mapped = mapped.split(from).join(to);
+            }
         }
         return mapped;
     };

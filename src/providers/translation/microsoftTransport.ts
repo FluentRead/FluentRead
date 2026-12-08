@@ -19,16 +19,24 @@ export interface MicrosoftTranslationLease {
     holdUntil(settlement: PromiseLike<unknown>): void;
 }
 
+const MS_ESCAPE_TEST_RE = /[&<>"']/;
+const MS_ESCAPE_REPLACE_RE = /[&<>"']/g;
+const MS_ESCAPE_MAP: Readonly<Record<string, string>> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+};
+const LITERAL_ENTITY_RE = /&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);/gu;
+
 function escapeHtmlText(text: string): string {
-    return text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    if (!MS_ESCAPE_TEST_RE.test(text)) return text;
+    return text.replace(MS_ESCAPE_REPLACE_RE, (ch) => MS_ESCAPE_MAP[ch]!);
 }
 
 function decodeHtmlText(text: string): string {
+    if (!text.includes('&')) return text;
     return text
         .replace(/&#(?:0*39);|&#x0*27;/gi, "'")
         .replace(/&quot;/gi, '"')
@@ -39,7 +47,7 @@ function decodeHtmlText(text: string): string {
 
 function literalEntityCounts(text: string): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const match of text.matchAll(/&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);/gu)) {
+    for (const match of text.matchAll(LITERAL_ENTITY_RE)) {
         const entity = match[0];
         counts.set(entity, (counts.get(entity) ?? 0) + 1);
     }
@@ -48,6 +56,7 @@ function literalEntityCounts(text: string): Map<string, number> {
 
 /** Edge 会把实体名当作正文删改；不能靠再次解码恢复已经丢失的字母。 */
 function requireLiteralEntities(source: string, translation: string): void {
+    if (!source.includes('&')) return;
     const expected = literalEntityCounts(source);
     if (expected.size === 0) return;
     const actual = literalEntityCounts(translation);

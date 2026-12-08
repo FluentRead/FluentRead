@@ -27,7 +27,27 @@ const localizedTimestamp = new RegExp(String.raw`^(?:${clockValue}\s*·\s*${soci
 
 /** 仅匹配整个展示值；“The task takes 5 minutes” 等正文继续翻译。 */
 export function isNonTranslatableLiveData(value: string): boolean {
-    const text = value.normalize('NFKC').replace(/[\s\u3000]+/gu, ' ').trim();
+    let ascii = true;
+    let mayHaveDigit = false;
+    let nonSpace = 0;
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code < 0x80) {
+            if (code >= 0x30 && code <= 0x39) mayHaveDigit = true;
+            if (code > 0x20) {
+                nonSpace += 1;
+                if (ascii && nonSpace > 128) return false;
+            }
+            continue;
+        }
+        ascii = false;
+        // BMP 常见汉字、假名、谚文与 CJK 标点经 NFKC 后均不会产生数字；其余非 ASCII 字符回退完整判定。
+        if (code < 0x3000 || (code > 0x30FF && code < 0x4E00) || (code > 0x9FFF && code < 0xAC00) || code > 0xD7AF) {
+            mayHaveDigit = true;
+        }
+    }
+    if (!mayHaveDigit) return false;
+    const text = (ascii ? value : value.normalize('NFKC')).replace(/[\s\u3000]+/gu, ' ').trim();
     return text !== '' && text.length <= 128 && (numeric.test(text) || clock.test(text) || dateTime.test(text) ||
         localizedClock.test(text) || localizedDate.test(text) || localizedTimestamp.test(text) || duration.test(text));
 }

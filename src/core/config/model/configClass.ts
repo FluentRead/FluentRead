@@ -160,18 +160,34 @@ import type {
     VideoTranscriptionProvider,
 } from './types';
 
+const DEFAULT_SYSTEM_ROLES: Readonly<IMapping> = (() => {
+    const roles: IMapping = {};
+    for (const key of Object.keys(services)) roles[key] = defaultOption.system_role;
+    return roles;
+})();
+
+const DEFAULT_USER_ROLES: Readonly<IMapping> = (() => {
+    const roles: IMapping = {};
+    for (const key of Object.keys(services)) roles[key] = defaultOption.user_role;
+    return roles;
+})();
+
+const DEFAULT_MODEL_MAP: Readonly<IMapping> = (() => {
+    const map: IMapping = {};
+    defaultModels.forEach((model, service) => {
+        if (service !== LEGACY_CUSTOM_OPENAI_PROVIDER_ID) map[service] = model;
+    });
+    return map;
+})();
+
 // 构建所有服务的 system_role
 export function systemRoleFactory(): IMapping {
-    const systems_role: IMapping = {};
-    Object.keys(services).forEach(key => systems_role[key] = defaultOption.system_role);
-    return systems_role;
+    return {...DEFAULT_SYSTEM_ROLES};
 }
 
 // 构建所有服务的 user_role
 export function userRoleFactory(): IMapping {
-    const users_role: IMapping = {};
-    Object.keys(services).forEach(key => users_role[key] = defaultOption.user_role);
-    return users_role;
+    return {...DEFAULT_USER_ROLES};
 }
 
 export class Config {
@@ -456,9 +472,7 @@ export class Config {
         this.imageTranslationOcrEngine = 'paddle';
         this.imageTranslationInferenceBackend = 'auto';
         this.documentService = '';
-        this.documentModel = Object.fromEntries(
-            [...defaultModels].filter(([service]) => service !== LEGACY_CUSTOM_OPENAI_PROVIDER_ID),
-        );
+        this.documentModel = {...DEFAULT_MODEL_MAP};
         this.documentCustomModel = {};
         this.featureModels = {};
         this.discoveredModels = {};
@@ -505,9 +519,7 @@ export class Config {
         this.sk = '';
         this.appid = '';
         this.key = '';
-        this.model = Object.fromEntries(
-            [...defaultModels].filter(([service]) => service !== LEGACY_CUSTOM_OPENAI_PROVIDER_ID),
-        );
+        this.model = {...DEFAULT_MODEL_MAP};
         this.customModel = {};
         this.customModels = {};
         this.modelThinking = {};

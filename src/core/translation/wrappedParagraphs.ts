@@ -36,7 +36,18 @@ interface RawLine {
 
 function displayWidth(value: string): number {
     let width = 0;
-    for (const char of value) width += WIDE_CHAR.test(char) ? 2 : 1;
+    for (let index = 0; index < value.length;) {
+        const code = value.charCodeAt(index);
+        if (code < 0x80) {
+            width += 1;
+            index += 1;
+            continue;
+        }
+        const cp = value.codePointAt(index)!;
+        const step = cp > 0xFFFF ? 2 : 1;
+        width += WIDE_CHAR.test(value.slice(index, index + step)) ? 2 : 1;
+        index += step;
+    }
     return width;
 }
 
@@ -105,17 +116,17 @@ function isSetextUnderline(trimmed: string): boolean {
     return /^(?:=+|-+)$/u.test(trimmed);
 }
 
-function hasOpenInlineCodeSpan(text: string): boolean {
-    let openLength = 0;
+function advanceInlineCodeSpan(text: string, openLength: number): number {
+    if (!text.includes('`')) return openLength;
     for (let index = 0; index < text.length; index += 1) {
-        if (text[index] !== '`') continue;
+        if (text.charCodeAt(index) !== 0x60) continue;
         let run = 1;
-        while (text[index + run] === '`') run += 1;
+        while (text.charCodeAt(index + run) === 0x60) run += 1;
         index += run - 1;
         if (openLength === 0) openLength = run;
         else if (openLength === run) openLength = 0;
     }
-    return openLength > 0;
+    return openLength;
 }
 
 function joinProseRun(lines: readonly RawLine[]): string {
@@ -146,15 +157,19 @@ function joinProseRun(lines: readonly RawLine[]): string {
 
     let output = '';
     let current = lines[0]!.raw;
+    let openCodeSpan = advanceInlineCodeSpan(current, 0);
     for (let index = 0; index < lines.length - 1; index += 1) {
         if (joinAfter[index]) {
             const next = lines[index + 1]!;
-            current = hasOpenInlineCodeSpan(current)
-                ? `${current} ${next.raw.trimStart()}`
+            const nextTrimmed = next.raw.trimStart();
+            current = openCodeSpan > 0
+                ? `${current} ${nextTrimmed}`
                 : joinPair(current, next.raw);
+            openCodeSpan = advanceInlineCodeSpan(nextTrimmed, openCodeSpan);
         } else {
             output += current + lines[index]!.ending;
             current = lines[index + 1]!.raw;
+            openCodeSpan = advanceInlineCodeSpan(current, 0);
         }
     }
     return output + current + lines[lines.length - 1]!.ending;

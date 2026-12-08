@@ -4,7 +4,7 @@
  * 主要内容：默认采用 Alt+K 以避免劫持 GitHub、Notion、Slack、Linear 等站点的 Cmd/Ctrl+K，提供五组常用预设与自定义组合键归一化、展示名称生成及事件匹配函数。
  * 模块边界：本文件属于 core 纯配置算法层，只依赖 core/hotkey 的解析与匹配能力，不访问浏览器 API、不读写配置存储、不注册全局监听或挂载界面。
  */
-import {canonicalizeHotkey, matchesHotkey, parseHotkey} from '@/src/core/hotkey';
+import {canonicalizeHotkey, matchesConfiguredHotkey, parseHotkey} from '@/src/core/hotkey';
 
 /** 默认开启全局命令面板，方便通过键盘快速触达核心翻译与学习功能。 */
 export const DEFAULT_COMMAND_PALETTE_ENABLED = true;
@@ -24,7 +24,10 @@ export const COMMAND_PALETTE_HOTKEY_OPTIONS: readonly {value: string; label: str
     {value: 'Shift+Alt+K', label: 'Shift+Alt+K / Shift+Option+K'},
 ];
 
-const PRESET_HOTKEYS: readonly string[] = COMMAND_PALETTE_HOTKEY_OPTIONS.map((option) => option.value);
+const PRESET_HOTKEY_SET: ReadonlySet<string> = new Set(COMMAND_PALETTE_HOTKEY_OPTIONS.map((option) => option.value));
+const PRESET_HOTKEY_BY_LOWER: ReadonlyMap<string, string> = new Map(
+    COMMAND_PALETTE_HOTKEY_OPTIONS.map((option) => [option.value.toLowerCase(), option.value] as const),
+);
 
 /** 开关缺失或非布尔值时默认开启；只有显式 false 才关闭。 */
 export function normalizeCommandPaletteEnabled(value: unknown): boolean {
@@ -35,9 +38,9 @@ export function normalizeCommandPaletteEnabled(value: unknown): boolean {
 export function normalizeCommandPaletteHotkey(value: unknown): string {
     if (value === 'custom') return 'custom';
     if (typeof value !== 'string') return DEFAULT_COMMAND_PALETTE_HOTKEY;
+    if (PRESET_HOTKEY_SET.has(value)) return value;
     const canonical = canonicalizeHotkey(value);
-    const preset = PRESET_HOTKEYS.find((hotkey) => hotkey.toLocaleLowerCase() === canonical.toLocaleLowerCase());
-    return preset ?? DEFAULT_COMMAND_PALETTE_HOTKEY;
+    return PRESET_HOTKEY_BY_LOWER.get(canonical.toLowerCase()) ?? DEFAULT_COMMAND_PALETTE_HOTKEY;
 }
 
 /** 自定义组合键统一保存为平台无关规范格式；无法解析时留空交由预设兜底。 */
@@ -59,5 +62,5 @@ export function commandPaletteHotkeyDisplayName(hotkey: unknown, customHotkey: u
 
 /** 判断键盘事件是否命中已配置的全局命令面板快捷键；修饰键必须完全一致。 */
 export function matchesCommandPaletteHotkey(event: KeyboardEvent, hotkey: unknown, customHotkey: unknown): boolean {
-    return matchesHotkey(event, parseHotkey(resolveCommandPaletteHotkey(hotkey, customHotkey)));
+    return matchesConfiguredHotkey(event, resolveCommandPaletteHotkey(hotkey, customHotkey));
 }

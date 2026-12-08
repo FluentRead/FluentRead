@@ -254,4 +254,16 @@ describe('local document material references', () => {
         expect(afterTxt).not.toBe(afterFormat);
         expect(afterTxt[0]?.scope).toBeUndefined();
     });
+
+    it('reuses cached bySource index across repeated reference lookups and tolerates sparse origins', () => {
+        const doc = text(['Alpha', 'Beta', 'Alpha']);
+        const ref0 = createDocumentMaterialReference(materialId, doc, 0)!;
+        const ref1 = createDocumentMaterialReference(materialId, doc, 1)!;
+        const ref2 = createDocumentMaterialReference(materialId, doc, 2)!;
+        expect(resolveDocumentMaterialReference(ref0, materialId, doc)).toBe(0);
+        expect(resolveDocumentMaterialReference(ref1, materialId, doc)).toBe(1);
+        expect(resolveDocumentMaterialReference(ref2, materialId, doc)).toBe(2);
+        const locators = documentSourceLocators(doc);
+        expect(matchDocumentSourceLocators(locators, locators, [0, undefined, 2])).toEqual([0, 1, 2]);
+    });
 });

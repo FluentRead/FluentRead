@@ -203,22 +203,62 @@ export function isStructuralContainer(
     return result;
 }
 
+const structuralAncestorCaches = new WeakMap<
+    NonNullable<ReturnType<typeof getActiveDomReadCache>>,
+    {default: WeakMap<Element, boolean>; sidebar: WeakMap<Element, boolean>}
+>();
+
+function getStructuralAncestorBucket(regionOptions?: StructuralRegionOptions): WeakMap<Element, boolean> | undefined {
+    const cache = getActiveDomReadCache();
+    if (!cache) return undefined;
+    let pair = structuralAncestorCaches.get(cache);
+    if (!pair) {
+        pair = {default: new WeakMap(), sidebar: new WeakMap()};
+        structuralAncestorCaches.set(cache, pair);
+    }
+    return regionOptions?.includeSidebarRegions ? pair.sidebar : pair.default;
+}
+
 export function hasStructuralAncestor(
     element: Element,
     regionOptions?: StructuralRegionOptions,
 ): boolean {
     if (isIncludedSidebarRegion(element, regionOptions)) return false;
+    const bucket = getStructuralAncestorBucket(regionOptions);
+    if (bucket) {
+        const cached = bucket.get(element);
+        if (cached !== undefined) return cached;
+    }
+    const chain: Element[] = bucket ? [element] : [];
     let current: Element | null = getComposedParent(element);
     let depth = 0;
+    let result = false;
     while (current && !isDocumentSurface(current)) {
         depth += 1;
         // 对恶意超深子树保守按结构区域处理；全文发现也会通过同一硬深度守卫裁剪它。
         if (depth > maxComposedAncestorDepth) return true;
-        if (isIncludedSidebarRegion(current, regionOptions)) return false;
-        if (isStructuralContainer(current, regionOptions)) return true;
+        if (isIncludedSidebarRegion(current, regionOptions)) {
+            result = false;
+            break;
+        }
+        if (isStructuralContainer(current, regionOptions)) {
+            result = true;
+            break;
+        }
+        if (bucket) {
+            const cached = bucket.get(current);
+            if (cached !== undefined) {
+                result = cached;
+                break;
+            }
+            chain.push(current);
+        }
         current = getComposedParent(current);
     }
-    return false;
+    if (bucket) {
+        for (const item of chain) bucket.set(item, result);
+    }
+    return result;
 }
 
 /**
@@ -241,8 +281,15 @@ const nativeControlRoles = new Set([
  */
 const buttonClassTokens = new Set(['btn', 'button']);
 
+const UPPERCASE_ASCII_RE = /[A-Z]/;
+
 function hasButtonClassToken(element: Element): boolean {
-    return hasClassTokenInSet(element.classList, buttonClassTokens);
+    const classList = element.classList;
+    if (classList.length === 0) return false;
+    if (classList.contains('btn') || classList.contains('button')) return true;
+    const raw = element.getAttribute('class');
+    if (raw !== null && !UPPERCASE_ASCII_RE.test(raw)) return false;
+    return hasClassTokenInSet(classList, buttonClassTokens);
 }
 
 export function isTranslationControlElement(element: Element): boolean {
@@ -618,8 +665,15 @@ export function getDirectInlineRuns(
     if (element.childNodes.length > maxDirectRunNodes) return [];
     if (!hasDirectReadableText(element, shouldStayOriginal, protectionCache, protectionOptions)) return [];
     const hasBlockBarrier = hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions);
-    const hasAdditionalBarrier = !hasBlockBarrier && isAdditionalBarrier &&
-        Array.from(element.children).some((child) => isAdditionalBarrier(child));
+    let hasAdditionalBarrier = false;
+    if (!hasBlockBarrier && isAdditionalBarrier) {
+        for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+            if (isAdditionalBarrier(child)) {
+                hasAdditionalBarrier = true;
+                break;
+            }
+        }
+    }
     if (!hasBlockBarrier && !hasAdditionalBarrier &&
         !(scope === 'all' && isDocumentSurface(element))) return [];
 
@@ -638,7 +692,7 @@ export function getDirectInlineRuns(
         current = [];
     };
 
-    for (const child of Array.from(element.childNodes)) {
+    for (let child = element.firstChild; child; child = child.nextSibling) {
         if (child.nodeType === 1 &&
             (isBlockBoundary(child as Element) || isAdditionalBarrier?.(child as Element))) {
             flush();

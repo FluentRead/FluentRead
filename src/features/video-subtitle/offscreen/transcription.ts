@@ -189,11 +189,11 @@ function requestWorkerNow(
 function requestWorkerWithCpuFallback(
   message: Omit<WorkerRequest, 'requestId'> & {type: 'transcribe'},
   retryMessage: (Omit<WorkerRequest, 'requestId'> & {type: 'transcribe'}) | undefined,
-  transfer: Transferable[], retryTransfer: Transferable[], timeoutMs: number, streamId?: string,
+  transfer: Transferable[], retryTransfer: Transferable[], timeoutMs: number,
 ): Promise<WorkerResponse & VideoTranscriptionResult>;
 function requestWorkerWithCpuFallback(
   message: Omit<WorkerRequest, 'requestId'>, retryMessage: Omit<WorkerRequest, 'requestId'> | undefined,
-  transfer: Transferable[], retryTransfer: Transferable[], timeoutMs: number, streamId?: string,
+  transfer: Transferable[], retryTransfer: Transferable[], timeoutMs: number,
 ): Promise<WorkerResponse>;
 async function requestWorkerWithCpuFallback(
   message: Omit<WorkerRequest, 'requestId'>,
@@ -201,9 +201,9 @@ async function requestWorkerWithCpuFallback(
   transfer: Transferable[],
   retryTransfer: Transferable[],
   timeoutMs: number,
-  streamId = '',
 ): Promise<WorkerResponse> {
   const deadlineAt = Date.now() + timeoutMs;
+  const cancellationVersion = transcriptionCancellationVersion;
   const useWasmOnly = preferredDevice === 'wasm';
   const firstMessage = useWasmOnly ? {...message, device: 'wasm' as const} : message;
   // 已锁定 WASM 时直接给出完整超时，不再对半切分；首次自动路径为冷启动
@@ -214,6 +214,8 @@ async function requestWorkerWithCpuFallback(
   try {
     return await requestWorker(firstMessage, transfer, firstAttemptTimeout);
   } catch (error) {
+    // 卸载或取消后即使首轮因生命周期错误失败，也不得污染设备偏好或拉起孤儿 CPU Worker。
+    if (cancellationVersion !== transcriptionCancellationVersion) throw new Error('本地视频 AI 字幕已取消');
     const remainingMs = deadlineAt - Date.now();
     if (!isWorkerLifecycleError(error)) throw error;
     if (!useWasmOnly) preferredDevice = 'wasm';
@@ -221,7 +223,6 @@ async function requestWorkerWithCpuFallback(
       activeStreamId = '';
       throw error;
     }
-    if (streamId && activeStreamId !== streamId) throw new Error('本地视频 AI 字幕已取消');
     try {
       return await requestWorker({...retryMessage!, device: 'wasm'}, retryTransfer, remainingMs);
     } catch (retryError) {
@@ -383,7 +384,7 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     sourceLanguage: request.sourceLanguage,
     languageSessionKey: request.streamId,
     audio: retryAudio,
-  } : undefined, [workerAudio.buffer], retryAudio ? [retryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(request.model), request.streamId);
+  } : undefined, [workerAudio.buffer], retryAudio ? [retryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(request.model));
   if (activeStreamId === request.streamId) firstAudioWarmLease = {streamId: request.streamId!, deadlineAt: 0};
   return {
     text: response.text,
@@ -405,7 +406,6 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
 async function prepareLocalVideoTranscriptionModelNow(
   model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>,
   keepWarm: boolean,
-  streamId = '',
   onProgress?: (progress: DownloadProgress) => void,
   preference: ModelSourcePreference = 'auto',
   signal?: AbortSignal,
@@ -419,7 +419,7 @@ async function prepareLocalVideoTranscriptionModelNow(
     });
     return { model, dtype: 'q4' };
   }
-  const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS, streamId);
+  const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS);
   const result = {
     model,
     backend: response.backend === 'webgpu' || response.backend === 'wasm' ? response.backend : undefined,
@@ -452,6 +452,7 @@ function drainQueue(): void {
   if (transcriptionJob) pendingTranscription = null;
   queueRunning = true;
   currentTranscriptionStreamId = transcriptionJob?.request.streamId || '';
+  const drainCancellationVersion = transcriptionCancellationVersion;
   void (async () => {
     try {
       if (prepareJob) {
@@ -463,7 +464,6 @@ function drainQueue(): void {
         const prepared = await prepareLocalVideoTranscriptionModelNow(
           prepareJob.model,
           prepareJob.keepWarm,
-          prepareJob.streamId,
           prepareJob.keepWarm ? undefined : (progress) => {
             prepareJob.lastProgress = progress;
             for (const listener of prepareJob.progressListeners) {
@@ -491,7 +491,7 @@ function drainQueue(): void {
       if (prepareJob && activePrepareJob === prepareJob) activePrepareJob = null;
       queueRunning = false;
       currentTranscriptionStreamId = '';
-      scheduleIdleDisposal();
+      if (drainCancellationVersion === transcriptionCancellationVersion) scheduleIdleDisposal();
       drainQueue();
     }
   })();
@@ -670,10 +670,23 @@ export function cancelVideoAiModelPrepare(model?: unknown): boolean {
   return cancelled;
 }
 
-/** 离屏页面卸载或显式重置时终止 Worker、关闭解码上下文并恢复初始设备偏好。 */
+/** 离屏页面卸载或显式重置时终止 Worker、清空排队任务、中止进行中预下载、关闭解码上下文并恢复初始设备偏好。 */
 export function disposeLocalVideoTranscriber(): void {
+  const cancelError = new Error('本地视频 AI 字幕已取消');
   preferredDevice = 'auto';
-  terminateWorker(new Error('本地视频 AI 字幕已取消'), true);
+  transcriptionCancellationVersion += 1;
+  activePrepareJob?.abortController.abort();
+  if (pendingTranscription) {
+    const queued = pendingTranscription;
+    pendingTranscription = null;
+    queued.reject(cancelError);
+  }
+  while (pendingPrepare.length > 0) {
+    const job = pendingPrepare.shift()!;
+    job.abortController.abort();
+    job.reject(cancelError);
+  }
+  terminateWorker(cancelError, true);
   void closeDecodeAudioContext();
 }
 

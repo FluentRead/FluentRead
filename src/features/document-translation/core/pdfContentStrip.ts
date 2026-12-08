@@ -124,19 +124,58 @@ export function multiplyPdfMatrix(a: PdfMat6, b: PdfMat6): PdfMat6 {
     ];
 }
 
+const BYTE_CLASS = new Uint8Array(256);
+for (const b of [0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]) BYTE_CLASS[b] = 1;
+for (const b of [0x28, 0x29, 0x3c, 0x3e, 0x5b, 0x5d, 0x7b, 0x7d, 0x2f, 0x25]) BYTE_CLASS[b] = 2;
+
+const HEX_NIBBLE = new Int8Array(128).fill(-1);
+for (let i = 0; i < 10; i += 1) HEX_NIBBLE[0x30 + i] = i;
+for (let i = 0; i < 6; i += 1) {
+    HEX_NIBBLE[0x41 + i] = 10 + i;
+    HEX_NIBBLE[0x61 + i] = 10 + i;
+}
+
+const UTF8_ENCODER = new TextEncoder();
+
 function isWhitespace(byte: number): boolean {
-    return byte === 0x00 || byte === 0x09 || byte === 0x0a || byte === 0x0c || byte === 0x0d || byte === 0x20;
+    return BYTE_CLASS[byte] === 1;
 }
 
 function isDelimiter(byte: number): boolean {
-    return byte === 0x28 || byte === 0x29 || byte === 0x3c || byte === 0x3e || byte === 0x5b || byte === 0x5d
-        || byte === 0x7b || byte === 0x7d || byte === 0x2f || byte === 0x25;
+    return BYTE_CLASS[byte] === 2;
 }
 
 function asciiSlice(bytes: Uint8Array, start: number, end: number): string {
     let out = '';
     for (let index = start; index < end; index += 1) out += String.fromCharCode(bytes[index]);
     return out;
+}
+
+function tryParsePdfNumber(bytes: Uint8Array, start: number, end: number): number | null {
+    let idx = start;
+    let sign = 1;
+    const first = bytes[idx];
+    if (first === 0x2d) { sign = -1; idx += 1; }
+    else if (first === 0x2b) { idx += 1; }
+    let intVal = 0;
+    let digits = 0;
+    let hasDot = false;
+    while (idx < end) {
+        const b = bytes[idx];
+        if (b >= 0x30 && b <= 0x39) {
+            digits += 1;
+            if (!hasDot && digits <= 15) intVal = intVal * 10 + (b - 0x30);
+            idx += 1;
+        } else if (b === 0x2e && !hasDot) {
+            hasDot = true;
+            idx += 1;
+        } else {
+            return null;
+        }
+    }
+    if (digits === 0) return null;
+    if (!hasDot && digits <= 15) return sign * intVal;
+    return Number(asciiSlice(bytes, start, end));
 }
 
 function clamp01(value: number): number {
@@ -231,13 +270,13 @@ export function tokenizePdfContentStream(bytes: Uint8Array): PdfContentStatement
             while (position < length && !isWhitespace(bytes[position]) && !isDelimiter(bytes[position])) position += 1;
             return {kind: 'name', start, end: position, text: asciiSlice(bytes, start + 1, position)};
         }
-        if (isDelimiter(byte)) return null;
-        while (position < length && !isWhitespace(bytes[position]) && !isDelimiter(bytes[position])) position += 1;
-        const text = asciiSlice(bytes, start, position);
-        if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/u.test(text)) {
-            return {kind: 'number', start, end: position, value: Number(text)};
+        if (BYTE_CLASS[byte] === 2) return null;
+        while (position < length && BYTE_CLASS[bytes[position]] === 0) position += 1;
+        if ((byte >= 0x30 && byte <= 0x39) || byte === 0x2d || byte === 0x2b || byte === 0x2e) {
+            const parsed = tryParsePdfNumber(bytes, start, position);
+            if (parsed !== null) return {kind: 'number', start, end: position, value: parsed};
         }
-        return {kind: 'op', start, end: position, text};
+        return {kind: 'op', start, end: position, text: asciiSlice(bytes, start, position)};
     };
 
     /** 仅对长度确定（无压缩）或含明确 EOD 标记（ASCIIHex/ASCII85）的内联图像执行跳过，其余回退以防误切。 */
@@ -433,14 +472,19 @@ function decodePdfLiteralString(text: string): Uint8Array {
 }
 
 function decodePdfHexString(text: string): Uint8Array {
-    const clean = text.replace(/\s+/gu, '');
-    const out = new Uint8Array(Math.ceil(clean.length / 2));
-    for (let index = 0; index < out.length; index += 1) {
-        const high = parseInt(clean[index * 2], 16) || 0;
-        const low = parseInt(clean[index * 2 + 1] ?? '0', 16) || 0;
-        out[index] = (high << 4) | low;
+    const out = new Uint8Array((text.length + 1) >>> 1);
+    let outLen = 0;
+    let high = -1;
+    for (let index = 0; index < text.length; index += 1) {
+        const code = text.charCodeAt(index);
+        if (code <= 0x20 && BYTE_CLASS[code] === 1) continue;
+        const raw = code < 128 ? HEX_NIBBLE[code] : -1;
+        const nibble = raw >= 0 ? raw : 0;
+        if (high < 0) high = nibble;
+        else { out[outLen++] = (high << 4) | nibble; high = -1; }
     }
-    return out;
+    if (high >= 0) out[outLen++] = high << 4;
+    return outLen === out.length ? out : out.subarray(0, outLen);
 }
 
 function decodeStringToken(token: StringToken): Uint8Array {
@@ -525,13 +569,12 @@ function transformBBox(matrix: PdfMat6, bbox: readonly [number, number, number, 
 }
 
 function isTokenChar(byte: number): boolean {
-    return !isWhitespace(byte) && !isDelimiter(byte);
+    return BYTE_CLASS[byte] === 0;
 }
 
 /** 边界安全拼接替换片段，避免紧凑内容流（如 [(Keep)50(Erase)-20]TJ 或 Tm(Erase)'）在原地替换后发生词法粘连。 */
 function applyByteEdits(source: Uint8Array, edits: readonly {start: number; end: number; replacement: string}[]): Uint8Array {
     if (!edits.length) return source;
-    const encoder = new TextEncoder();
     const encoded = edits.map(edit => {
         const prevByte = edit.start > 0 ? source[edit.start - 1] : 0x20;
         const nextByte = edit.end < source.length ? source[edit.end] : 0x20;
@@ -540,7 +583,7 @@ function applyByteEdits(source: Uint8Array, edits: readonly {start: number; end:
             if (isTokenChar(prevByte) && isTokenChar(text.charCodeAt(0))) text = ` ${text}`;
             if (isTokenChar(nextByte) && isTokenChar(text.charCodeAt(text.length - 1))) text = `${text} `;
         }
-        return {...edit, bytes: encoder.encode(text)};
+        return {...edit, bytes: UTF8_ENCODER.encode(text)};
     });
     let total = source.length;
     for (const edit of encoded) total += edit.bytes.length - (edit.end - edit.start);
@@ -579,6 +622,24 @@ function numberOperands(operands: readonly Token[], count: number): number[] | n
     return out;
 }
 
+function buildRectYIndex(rects: readonly PdfStripRect[], pad: number): Map<number, PdfStripRect[]> | null {
+    if (rects.length < 8) return null;
+    const buckets = new Map<number, PdfStripRect[]>();
+    for (const rect of rects) {
+        const minB = Math.floor((rect.y - pad) / 32);
+        const maxB = Math.floor((rect.y + rect.height + pad) / 32);
+        for (let b = minB; b <= maxB; b += 1) {
+            let list = buckets.get(b);
+            if (!list) {
+                list = [];
+                buckets.set(b, list);
+            }
+            list.push(rect);
+        }
+    }
+    return buckets;
+}
+
 export function stripPdfContentText(
     contentBytes: Uint8Array,
     options: StripPdfContentOptions,
@@ -604,6 +665,8 @@ export function stripPdfContentText(
 
     const preservedRects = options.preservedRects ?? [];
     const targetRects = options.targetRects;
+    const preservedIndex = options.mode === 'erase-inside' ? buildRectYIndex(preservedRects, -0.5) : null;
+    const targetIndex = options.mode === 'erase-inside' ? buildRectYIndex(targetRects, 1.5) : null;
     const matchTextSpan = (mx: number, my: number): {strip: boolean; blockIndex?: number} => {
         if (options.mode === 'keep-inside') {
             const keep = targetRects[0];
@@ -612,11 +675,18 @@ export function stripPdfContentText(
             const inside = mx >= keep.x && mx < keep.x + keep.width && my >= keep.y && my < keep.y + keep.height;
             return {strip: !inside};
         }
-        for (const preserved of preservedRects) {
-            if (pointInRect(mx, my, preserved, -0.5)) return {strip: false};
+        const bucket = Math.floor(my / 32);
+        const preservedList = preservedIndex ? preservedIndex.get(bucket) : preservedRects;
+        if (preservedList) {
+            for (const preserved of preservedList) {
+                if (pointInRect(mx, my, preserved, -0.5)) return {strip: false};
+            }
         }
-        for (const target of targetRects) {
-            if (pointInRect(mx, my, target, 1.5)) return {strip: true, blockIndex: target.blockIndex};
+        const targetList = targetIndex ? targetIndex.get(bucket) : targetRects;
+        if (targetList) {
+            for (const target of targetList) {
+                if (pointInRect(mx, my, target, 1.5)) return {strip: true, blockIndex: target.blockIndex};
+            }
         }
         return {strip: false};
     };
@@ -636,6 +706,7 @@ export function stripPdfContentText(
         wordSpace: 0,
         rise: 0,
     };
+    let toPageCtm: PdfMat6 = options.toPageMatrix;
     let tm: PdfMat6 = IDENTITY;
     let tlm: PdfMat6 = IDENTITY;
     let strippedCount = 0;
@@ -664,7 +735,7 @@ export function stripPdfContentText(
         const metrics = options.fontMetrics.get(state.fontName) ?? DEFAULT_FONT;
         const raw = decodeStringToken(token);
         const {dx, tjOffset} = measureStringAdvance(raw, metrics, state);
-        const combined = multiplyPdfMatrix(options.toPageMatrix, multiplyPdfMatrix(state.ctm, tm));
+        const combined = multiplyPdfMatrix(toPageCtm, tm);
         const midYShift = state.rise + 0.35 * state.fontSize;
         const sx = combined[4] + combined[2] * midYShift;
         const sy = combined[5] + combined[3] * midYShift;
@@ -676,7 +747,7 @@ export function stripPdfContentText(
         const endMatch = matchTextSpan(ex, ey);
         const midMatch = matchTextSpan(mx, my);
         // 推进文字矩阵，使同一 TJ 或相邻 Tj 的后续字形起点精确对齐。
-        tm = multiplyPdfMatrix(tm, [1, 0, 0, 1, dx, 0]);
+        tm = [tm[0], tm[1], tm[2], tm[3], tm[0] * dx + tm[4], tm[1] * dx + tm[5]];
 
         const step = metrics.twoByte ? 2 : 1;
         const codeCount = Math.floor(raw.length / step);
@@ -746,10 +817,16 @@ export function stripPdfContentText(
             stack.push({...state});
         } else if (op === 'Q') {
             const restored = stack.pop();
-            if (restored) state = restored;
+            if (restored) {
+                state = restored;
+                toPageCtm = multiplyPdfMatrix(options.toPageMatrix, state.ctm);
+            }
         } else if (op === 'cm') {
             const nums = numberOperands(operands, 6);
-            if (nums) state.ctm = multiplyPdfMatrix(state.ctm, nums as unknown as PdfMat6);
+            if (nums) {
+                state.ctm = multiplyPdfMatrix(state.ctm, nums as unknown as PdfMat6);
+                toPageCtm = multiplyPdfMatrix(options.toPageMatrix, state.ctm);
+            }
         } else if (op === 'g') {
             const nums = numberOperands(operands, 1);
             if (nums) {
@@ -879,7 +956,7 @@ export function stripPdfContentText(
                 for (const item of items) {
                     if (item.kind === 'number') {
                         const dx = (-item.value / 1000) * state.fontSize * state.hScale;
-                        tm = multiplyPdfMatrix(tm, [1, 0, 0, 1, dx, 0]);
+                        tm = [tm[0], tm[1], tm[2], tm[3], tm[0] * dx + tm[4], tm[1] * dx + tm[5]];
                         totalTjOffset += item.value;
                     } else if (item.kind === 'string' || item.kind === 'hex') {
                         stringCount += 1;

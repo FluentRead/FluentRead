@@ -4,7 +4,11 @@ import type {LocalTtsAudio} from '@/src/features/local-tts/protocol';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
-import {OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
+import {
+    OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE,
+    OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE,
+    OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE,
+} from '@/src/platform/offscreen/client';
 import {createChromePreparationRequiredError} from '@/src/app/offscreen/translation';
 import {
     OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE,
@@ -911,5 +915,46 @@ describe('Offscreen 本地模型可取消请求', () => {
         localTranslation.translate.mockRejectedValueOnce('worker gone');
         await expect(dispatch({...request, requestId: 'lt-3'}, handler))
             .resolves.toEqual({handled: true, response: {success: false, error: 'worker gone', requestId: 'lt-3'}});
+    });
+
+    it('先取消后到达的 Chrome/本地翻译与本地 TTS 请求立即取消且不启动推理', async () => {
+        const translate = vi.fn(async () => 'should-not-run');
+        const localTranslate = vi.fn(async () => 'should-not-run');
+        const localSynthesize = vi.fn(async () => ({audio: new ArrayBuffer(4), contentType: 'audio/wav' as const, voice: 'zf_001'}));
+        const handler = createOffscreenMessageListener({
+            ...base,
+            translate,
+            localTranslation: {
+                translate: localTranslate,
+                prepare: vi.fn(async () => translationSnapshot()),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+            localTts: {
+                synthesize: localSynthesize,
+                prepare: vi.fn(async () => ({model: 'kokoro', dtype: 'q8', revision: 'rev', warm: false})),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+        });
+
+        await expect(dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'pre-chrome'}, handler))
+            .resolves.toEqual({handled: true, response: {success: true, cancelled: false, requestId: 'pre-chrome'}});
+        await expect(dispatch({type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'pre-chrome', data: {}}, handler))
+            .resolves.toEqual({handled: true, response: {success: false, cancelled: true, requestId: 'pre-chrome', error: 'Chrome 翻译请求已取消'}});
+
+        await expect(dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'pre-local'}, handler))
+            .resolves.toEqual({handled: true, response: {success: true, cancelled: false, requestId: 'pre-local'}});
+        await expect(dispatch({type: 'LOCAL_TRANSLATION_TRANSLATE', requestId: 'pre-local', model, text: 'hi', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, handler))
+            .resolves.toEqual({handled: true, response: {success: false, cancelled: true, requestId: 'pre-local', error: '本地翻译请求已取消'}});
+
+        await expect(dispatch({type: OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE, requestId: 'pre-tts'}, handler))
+            .resolves.toEqual({handled: true, response: {success: true, cancelled: false, requestId: 'pre-tts'}});
+        await expect(dispatch({type: 'LOCAL_TTS_SYNTHESIZE', requestId: 'pre-tts', text: 'hi', language: 'en-US', voice: 'auto'}, handler))
+            .resolves.toEqual({handled: true, response: {success: false, cancelled: true, requestId: 'pre-tts', error: '本地 TTS 请求已取消'}});
+
+        expect(translate).not.toHaveBeenCalled();
+        expect(localTranslate).not.toHaveBeenCalled();
+        expect(localSynthesize).not.toHaveBeenCalled();
     });
 });

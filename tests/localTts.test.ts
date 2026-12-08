@@ -730,4 +730,43 @@ describe('local TTS offscreen worker owner', () => {
         await owner.removeLocalTtsModel();
         expect(cache).toHaveBeenCalledWith(progress);
     });
+
+    it('propagates caller AbortSignal into keepWarm preparation before and during worker warm-up', async () => {
+        const controllerBefore = new AbortController();
+        const owner = await loadLocalTtsOwner({
+            isLocalTtsModelCached: vi.fn(async () => {
+                controllerBefore.abort();
+                return true;
+            }),
+        });
+        await expect(owner.prepareLocalTtsModel(true, undefined, controllerBefore.signal))
+            .rejects.toMatchObject({name: 'AbortError'});
+        expect(LocalTtsOwnerFakeWorker.instances).toHaveLength(0);
+
+        const controllerDuring = new AbortController();
+        const ownerWarm = await loadLocalTtsOwner();
+        const warming = ownerWarm.prepareLocalTtsModel(true, undefined, controllerDuring.signal);
+        const worker = await ownerWorkerAt(0);
+        expect(worker.lastMessage).toMatchObject({type: 'prepare'});
+        controllerDuring.abort();
+        await expect(warming).rejects.toMatchObject({name: 'AbortError'});
+        expect(worker.terminated).toBe(true);
+
+        const completed = ownerWarm.prepareLocalTtsModel(true);
+        const warmWorker = await ownerWorkerAt(1);
+        warmWorker.reply({requestId: warmWorker.lastMessage.requestId, success: true, backend: 'wasm'});
+        await expect(completed).resolves.toMatchObject({warm: true, backend: 'wasm'});
+    });
+
+    it('rejects keepWarm preparation without spawning a zombie worker when disposed during cache download', async () => {
+        let releaseCache!: () => void;
+        const owner = await loadLocalTtsOwner({
+            cacheLocalTtsModelFiles: vi.fn(() => new Promise<void>(resolve => { releaseCache = resolve; })),
+        });
+        const preparing = owner.prepareLocalTtsModel(true);
+        owner.disposeLocalTtsWorker();
+        releaseCache();
+        await expect(preparing).rejects.toMatchObject({name: 'AbortError'});
+        expect(LocalTtsOwnerFakeWorker.instances).toHaveLength(0);
+    });
 });

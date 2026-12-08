@@ -208,4 +208,20 @@ describe('PDF fixed-font complete-text pagination', () => {
         ]};
         expect(() => paginatePdfReadingPlan(plan, measure)).toThrow('原图分页无法继续');
     });
+    it('handles overflowing single-character ASCII tokens and compacts last page ending on a region', () => {
+        expect(wrapPdfReadingText('A B', 4, body, text => text.length * 10)).toEqual(['A', 'B']);
+        const regionPlan: PdfReadingPlan = {
+            pageNumber: 1,
+            hasTranslation: true,
+            entries: [
+                {kind: 'region', id: 'fig-last', pageNumber: 1, role: 'figure', sourceRect: {x: 0, y: 0, width: 200, height: 100}, segmentIndexes: []},
+            ],
+        };
+        const pages = paginatePdfReadingPlan(regionPlan, measure, {compactLastPage: true});
+        expect(pages).toHaveLength(1);
+        expect(pages[0].height).toBe(42 + 150 + 42);
+        const textPages = paginatePdfReadingPlan(textPlan('short line'), measure, {compactLastPage: true});
+        expect(textPages).toHaveLength(1);
+        expect(textPages[0].height).toBe(Math.ceil(42 + body.lineHeight + 42));
+    });
 });

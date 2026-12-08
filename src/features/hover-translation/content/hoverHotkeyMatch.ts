@@ -65,7 +65,12 @@ export interface HoverTranslationScreenState {
     gestureSharedWithSelection: boolean;
 }
 
-const PURE_MODIFIER_KEYS = new Set(['control', 'alt', 'shift', 'meta']);
+const MODIFIER_MASK_MAP: Readonly<Record<string, number>> = {
+    alt: 1,
+    control: 2,
+    meta: 4,
+    shift: 8,
+};
 
 export function normalizeHoverHotkeyParts(hotkeyString: string | undefined): string[] {
     if (!hotkeyString || hotkeyString === 'none') return [];
@@ -84,8 +89,14 @@ export function normalizeHoverHotkeyParts(hotkeyString: string | undefined): str
         .filter(Boolean);
 }
 
-function isPureModifierHotkey(hotkeyParts: readonly string[]): boolean {
-    return hotkeyParts.length > 0 && hotkeyParts.every(key => PURE_MODIFIER_KEYS.has(key));
+export function computePureModifierMask(hotkeyParts: readonly string[]): number {
+    let mask = 0;
+    for (let i = 0; i < hotkeyParts.length; i += 1) {
+        const bit = MODIFIER_MASK_MAP[hotkeyParts[i]!];
+        if (!bit) return 0;
+        mask |= bit;
+    }
+    return mask;
 }
 
 export function matchesPressedHotkeyParts(
@@ -99,16 +110,15 @@ export function matchesPressedHotkeyParts(
 
 export function matchesMouseEventModifiers(
     event: Pick<MouseEvent, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>,
-    hotkeyParts: readonly string[],
+    pureModifierMask: number,
     isMac: boolean,
 ): boolean {
-    if (!isPureModifierHotkey(hotkeyParts)) return false;
-    const active = new Set<string>();
-    if (event.altKey) active.add('alt');
-    if (event.ctrlKey || (event.metaKey && !isMac)) active.add('control');
-    if (event.metaKey && isMac) active.add('meta');
-    if (event.shiftKey) active.add('shift');
-    return matchesPressedHotkeyParts(hotkeyParts, active);
+    if (pureModifierMask === 0) return false;
+    const activeMask = (event.altKey ? 1 : 0)
+        | (event.ctrlKey || (event.metaKey && !isMac) ? 2 : 0)
+        | (event.metaKey && isMac ? 4 : 0)
+        | (event.shiftKey ? 8 : 0);
+    return activeMask === pureModifierMask;
 }
 
 export function addPressedKey(

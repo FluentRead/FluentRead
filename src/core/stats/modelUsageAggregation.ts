@@ -130,6 +130,17 @@ export function emptyModelUsageSummary(): ModelUsageSummary {
     return tupleToModelUsageSummary(createEmptyUsageTuple());
 }
 
+const LOCALE_COLLATOR = new Intl.Collator();
+
+function finalizeModelUsageDimensions(modelsByService: Map<string, Set<string>>): ModelUsageDimension[] {
+    return [...modelsByService]
+        .map(([serviceId, models]) => ({
+            serviceId,
+            models: [...models].sort(LOCALE_COLLATOR.compare),
+        }))
+        .sort((left, right) => LOCALE_COLLATOR.compare(left.serviceId, right.serviceId));
+}
+
 /** 从服务-模型键列表提取稳定排序后的筛选维度。 */
 export function collectModelUsageDimensions(
     pairs: readonly {serviceId: string; model: string}[],
@@ -137,16 +148,14 @@ export function collectModelUsageDimensions(
     const modelsByService = new Map<string, Set<string>>();
     for (const pair of pairs) {
         if (!pair.serviceId) continue;
-        const models = modelsByService.get(pair.serviceId) ?? new Set<string>();
+        let models = modelsByService.get(pair.serviceId);
+        if (!models) {
+            models = new Set<string>();
+            modelsByService.set(pair.serviceId, models);
+        }
         models.add(pair.model);
-        modelsByService.set(pair.serviceId, models);
     }
-    return [...modelsByService]
-        .map(([serviceId, models]) => ({
-            serviceId,
-            models: [...models].sort((left, right) => left.localeCompare(right)),
-        }))
-        .sort((left, right) => left.serviceId.localeCompare(right.serviceId));
+    return finalizeModelUsageDimensions(modelsByService);
 }
 
 function rollupBucketKey(rollup: AnyPackedModelUsageRollup): number {
@@ -165,13 +174,24 @@ export function buildModelUsageSnapshot(input: ModelUsageSnapshotInput): ModelUs
     const axis = filter.range === 'today'
         ? buildHourlyTimelineAxis(updatedAt)
         : buildDailyTimelineAxis(filter.range, updatedAt);
-    const validBucketKeys = new Set(axis.map((slot) => slot.bucketKey));
+    const validBucketKeys = new Set<number>();
+    for (let i = 0; i < axis.length; i += 1) validBucketKeys.add(axis[i]!.bucketKey);
 
     const overallTuple = createEmptyUsageTuple();
     const timelineBuckets = new Map<number, PackedModelUsageTuple>();
     const modelGroups = new Map<string, {serviceId: string; model: string; tuple: PackedModelUsageTuple}>();
+    const modelsByService = input.dimensions ? null : new Map<string, Set<string>>();
 
-    for (const rollup of input.rollups) {
+    for (let i = 0; i < input.rollups.length; i += 1) {
+        const rollup = input.rollups[i]!;
+        if (modelsByService && rollup.s) {
+            let models = modelsByService.get(rollup.s);
+            if (!models) {
+                models = new Set<string>();
+                modelsByService.set(rollup.s, models);
+            }
+            models.add(rollup.m);
+        }
         if (!matchesDimension(rollup, filter)) continue;
         const bucketKey = rollupBucketKey(rollup);
         if (!validBucketKeys.has(bucketKey)) continue;
@@ -199,45 +219,53 @@ export function buildModelUsageSnapshot(input: ModelUsageSnapshotInput): ModelUs
         };
     });
 
-    const shareDenominator = summary.totalTokens > 0 ? summary.totalTokens : summary.requestCount;
-    const breakdown: ModelUsageBreakdownItem[] = [...modelGroups.values()]
-        .map(({serviceId, model, tuple}) => {
-            const item = tupleToModelUsageSummary(tuple);
-            const shareNumerator = summary.totalTokens > 0 ? item.totalTokens : item.requestCount;
-            return {
-                serviceId,
-                model,
-                requestCount: item.requestCount,
-                completed: item.completed,
-                failed: item.errorCount + item.timeoutCount,
-                cancelled: item.cancelledCount,
-                successRate: item.successRate,
-                totalTokens: item.totalTokens,
-                inputTokens: item.inputTokens,
-                outputTokens: item.outputTokens,
-                cachedInputTokens: item.cachedInputTokens,
-                cacheReportedRequestCount: item.cacheReportedRequestCount,
-                cacheTokenHitRate: item.cacheTokenHitRate,
-                reportedRequestCount: item.reportedRequestCount,
-                averageDurationMs: item.averageDurationMs,
-                outputTokensPerSecond: item.outputTokensPerSecond,
-                share: shareDenominator > 0 ? shareNumerator / shareDenominator : 0,
-            };
-        })
-        .sort((left, right) => (
-            right.totalTokens - left.totalTokens
-            || right.inputTokens - left.inputTokens
-            || right.outputTokens - left.outputTokens
-            || right.requestCount - left.requestCount
-            || left.serviceId.localeCompare(right.serviceId)
-            || left.model.localeCompare(right.model)
-        ));
+    const useTokenShare = summary.totalTokens > 0;
+    const shareDenominator = useTokenShare ? summary.totalTokens : summary.requestCount;
+    const breakdown: ModelUsageBreakdownItem[] = [];
+    for (const {serviceId, model, tuple} of modelGroups.values()) {
+        const requestCount = tuple[USAGE_TUPLE.REQ];
+        const completed = tuple[USAGE_TUPLE.OK];
+        const failed = tuple[USAGE_TUPLE.ERR] + tuple[USAGE_TUPLE.TIMEOUT];
+        const cancelled = tuple[USAGE_TUPLE.CANCEL];
+        const inputTokens = tuple[USAGE_TUPLE.IN_TOK];
+        const outputTokens = tuple[USAGE_TUPLE.OUT_TOK];
+        const totalTokens = tuple[USAGE_TUPLE.TOT_TOK];
+        const cacheEligibleInputTokens = Math.min(inputTokens, tuple[USAGE_TUPLE.CACHE_ELIG_IN]);
+        const cachedInputTokens = Math.min(cacheEligibleInputTokens, tuple[USAGE_TUPLE.CACHE_READ_TOK]);
+        const speedDurMs = tuple[USAGE_TUPLE.SPEED_DUR_MS];
+        const shareNumerator = useTokenShare ? totalTokens : requestCount;
+        breakdown.push({
+            serviceId,
+            model,
+            requestCount,
+            completed,
+            failed,
+            cancelled,
+            successRate: requestCount > 0 ? completed / requestCount : null,
+            totalTokens,
+            inputTokens,
+            outputTokens,
+            cachedInputTokens,
+            cacheReportedRequestCount: tuple[USAGE_TUPLE.CACHE_REP_REQ],
+            cacheTokenHitRate: cacheEligibleInputTokens > 0 ? cachedInputTokens / cacheEligibleInputTokens : null,
+            reportedRequestCount: tuple[USAGE_TUPLE.REPORTED_REQ],
+            averageDurationMs: requestCount > 0 ? tuple[USAGE_TUPLE.DUR_MS] / requestCount : null,
+            outputTokensPerSecond: speedDurMs > 0 ? (tuple[USAGE_TUPLE.SPEED_OUT_TOK] / speedDurMs) * 1_000 : null,
+            share: shareDenominator > 0 ? shareNumerator / shareDenominator : 0,
+        });
+    }
+    breakdown.sort((left, right) => (
+        right.totalTokens - left.totalTokens
+        || right.inputTokens - left.inputTokens
+        || right.outputTokens - left.outputTokens
+        || right.requestCount - left.requestCount
+        || LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
+        || LOCALE_COLLATOR.compare(left.model, right.model)
+    ));
 
-    const dimensions = (
-        input.dimensions ?? collectModelUsageDimensions(
-            input.rollups.map((rollup) => ({serviceId: rollup.s, model: rollup.m})),
-        )
-    ).map((dimension) => ({serviceId: dimension.serviceId, models: [...dimension.models]}));
+    const dimensions = modelsByService
+        ? finalizeModelUsageDimensions(modelsByService)
+        : input.dimensions!.map((dimension) => ({serviceId: dimension.serviceId, models: [...dimension.models]}));
 
     const availableServices = dimensions.map((dimension) => dimension.serviceId);
     const availableModels: Record<string, string[]> = {};

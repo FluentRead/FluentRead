@@ -6196,4 +6196,51 @@ describe('translation broker', () => {
         expect(mocks.service).toHaveBeenCalledTimes(2);
     });
 
+    it('云翻译服务在途凭据摘要按快照复用，覆盖有道/腾讯/阿里云多密钥、区域端点与豆包种子模型', async () => {
+        const providers = mocks.providers as Record<string, typeof mocks.service>;
+        const addedServices = ['youdao', 'tencent', 'aliyunTranslation', 'doubao'] as const;
+        for (const svc of addedServices) {
+            providers[svc] = mocks.service;
+            mocks.machineServices.add(svc);
+        }
+        mocks.aiSdkServices.add('doubao');
+        const cloudConfig = mocks.config as Record<string, unknown>;
+        try {
+            cloudConfig.youdaoAppKey = 'yd-app';
+            cloudConfig.youdaoAppSecret = 'yd-sec';
+            cloudConfig.tencentSecretId = 'tx-id';
+            cloudConfig.tencentSecretKey = 'tx-key';
+            mocks.config.apiKeys.aliyunTranslation = ['ali-k1', 'ali-k2'];
+            cloudConfig.secret = {aliyunTranslation: 'ali-sec'};
+            cloudConfig.serviceRegion = {aliyunTranslation: 'cn-shanghai'};
+            mocks.config.model.doubao = 'doubao-seed-translation-250915';
+            mocks.service.mockImplementation((message: {origin: string | string[]}) => Promise.resolve(
+                Array.isArray(message.origin) ? message.origin.map(item => `译:${item}`) : `译:${message.origin}`,
+            ));
+            installBroker(undefined, Promise.resolve(), true, undefined, createTranslationProviderConfigSnapshot(mocks.config));
+
+            // 同快照内多次请求命中 cloudSuffixCache（有道），再覆盖腾讯、阿里云多密钥/区域端点与豆包种子模型
+            await expect(translateWithCache({origin: 'Cloud A1', serviceOverride: 'youdao'})).resolves.toBe('译:Cloud A1');
+            await expect(translateWithCache({origin: 'Cloud A2', serviceOverride: 'youdao'})).resolves.toBe('译:Cloud A2');
+            await expect(translateWithCache({origin: 'Cloud B1', serviceOverride: 'tencent', useCache: false})).resolves.toBe('译:Cloud B1');
+            await expect(translateWithCache({origin: 'Cloud C1', serviceOverride: 'aliyunTranslation'})).resolves.toBe('译:Cloud C1');
+            await expect(translateWithCache({origin: 'Cloud C2', serviceOverride: 'aliyunTranslation'})).resolves.toBe('译:Cloud C2');
+            await expect(translateWithCache({origin: 'Doubao seed', serviceOverride: 'doubao', useCache: false})).resolves.toBe('译:Doubao seed');
+        } finally {
+            for (const svc of addedServices) {
+                delete providers[svc];
+                mocks.machineServices.delete(svc);
+            }
+            mocks.aiSdkServices.delete('doubao');
+            delete cloudConfig.youdaoAppKey;
+            delete cloudConfig.youdaoAppSecret;
+            delete cloudConfig.tencentSecretId;
+            delete cloudConfig.tencentSecretKey;
+            delete cloudConfig.secret;
+            delete cloudConfig.serviceRegion;
+            delete mocks.config.apiKeys.aliyunTranslation;
+            delete mocks.config.model.doubao;
+        }
+    });
+
 });

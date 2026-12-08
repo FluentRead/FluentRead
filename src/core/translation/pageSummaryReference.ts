@@ -9,28 +9,93 @@ import {truncateUtf16} from '@/src/shared/function/truncateUtf16';
 export const COMPACT_PAGE_REFERENCE_LIMIT = 1600;
 const stopWords = new Set('the and for with this that from have has are was were into only about text source page content'.split(' '));
 
+interface CachedSourceLines {
+    readonly metadata: readonly string[];
+    readonly candidates: ReadonlyArray<{readonly raw: string; readonly lower: string}>;
+}
+
+const SOURCE_LINES_CACHE_LIMIT = 16;
+const sourceLinesCache = new Map<string, CachedSourceLines>();
+const META_LINE_RE = /^Page (?:title|description):/iu;
+const SKIP_EXCERPT_RE = /^Page (?:title|description):|^Readable page content/iu;
+
+function getCachedSourceLines(source: string): CachedSourceLines {
+    const sliced = source.slice(0, 4000);
+    const cached = sourceLinesCache.get(sliced);
+    if (cached) {
+        sourceLinesCache.delete(sliced);
+        sourceLinesCache.set(sliced, cached);
+        return cached;
+    }
+    const seen = new Set<string>();
+    const metadata: string[] = [];
+    const candidates: Array<{raw: string; lower: string}> = [];
+    for (const part of sliced.split(/\n+|(?<=[.!?。！？])\s+/u)) {
+        const line = part.trim();
+        if (!line || seen.has(line)) continue;
+        seen.add(line);
+        if (META_LINE_RE.test(line)) {
+            if (metadata.length < 2) metadata.push(truncateUtf16(line, 160));
+        } else if (!SKIP_EXCERPT_RE.test(line)) {
+            candidates.push({raw: line, lower: line.toLowerCase()});
+        }
+    }
+    const entry: CachedSourceLines = {metadata, candidates};
+    if (sourceLinesCache.size >= SOURCE_LINES_CACHE_LIMIT) {
+        sourceLinesCache.delete(sourceLinesCache.keys().next().value!);
+    }
+    sourceLinesCache.set(sliced, entry);
+    return entry;
+}
+
 export function buildPageSummaryReference(summary: string, source: string, origins: readonly string[]): string {
     const terms = new Set<string>();
     for (const origin of origins) {
         for (const word of origin.toLowerCase().match(/[a-z][a-z0-9_-]{2,39}|[\u3400-\u9fff]{2,}/gu) ?? []) {
-            const tokens = /^[a-z]/u.test(word) ? [word] : Array.from({length: word.length - 1}, (_, index) => word.slice(index, index + 2));
-            for (const token of tokens) if (!stopWords.has(token) && terms.size < 64) terms.add(token);
+            if (/^[a-z]/u.test(word)) {
+                if (!stopWords.has(word) && terms.size < 64) terms.add(word);
+            } else {
+                for (let index = 0; index < word.length - 1; index += 1) {
+                    const token = word.slice(index, index + 2);
+                    if (!stopWords.has(token) && terms.size < 64) terms.add(token);
+                }
+            }
         }
     }
-    const lines = [...new Set(source.slice(0, 4000).split(/\n+|(?<=[.!?。！？])\s+/u).map(line => line.trim()).filter(Boolean))];
-    const metadata = lines.filter(line => /^Page (?:title|description):/iu.test(line)).slice(0, 2)
-        .map(line => truncateUtf16(line, 160)).filter(line => !summary.includes(line));
-    const excerpts = lines.filter(line => !/^Page (?:title|description):|^Readable page content/iu.test(line)
-        && !origins.some(origin => origin.trim() === line) && !summary.includes(line))
-        .map((line, index) => ({line, index, score: [...terms].filter(term => line.toLowerCase().includes(term)).length}))
-        .filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, 2)
-        .map(item => {
-            const term = [...terms].find(value => item.line.toLowerCase().includes(value))!;
-            let start = Math.max(0, item.line.toLowerCase().indexOf(term) - 100);
-            if (start && /[\udc00-\udfff]/u.test(item.line[start])) start -= 1;
-            const excerpt = truncateUtf16(item.line.slice(start), 320);
-            return `${start ? '…' : ''}${excerpt}${start + excerpt.length < item.line.length ? '…' : ''}`;
-        });
+    const {metadata: cachedMetadata, candidates} = getCachedSourceLines(source);
+    const metadata = cachedMetadata.filter(line => !summary.includes(line));
+    const excerpts: string[] = [];
+    if (terms.size > 0 && candidates.length > 0) {
+        const trimmedOrigins = new Set(origins.map(origin => origin.trim()));
+        let best1: {raw: string; lower: string; score: number; firstTerm: string} | undefined;
+        let best2: {raw: string; lower: string; score: number; firstTerm: string} | undefined;
+        for (const candidate of candidates) {
+            if (trimmedOrigins.has(candidate.raw) || summary.includes(candidate.raw)) continue;
+            let score = 0;
+            let firstTerm: string | undefined;
+            for (const term of terms) {
+                if (candidate.lower.includes(term)) {
+                    if (firstTerm === undefined) firstTerm = term;
+                    score += 1;
+                }
+            }
+            if (score === 0) continue;
+            const item = {raw: candidate.raw, lower: candidate.lower, score, firstTerm: firstTerm!};
+            if (!best1 || score > best1.score) {
+                best2 = best1;
+                best1 = item;
+            } else if (!best2 || score > best2.score) {
+                best2 = item;
+            }
+        }
+        const top = best1 ? (best2 ? [best1, best2] : [best1]) : [];
+        for (const item of top) {
+            let start = Math.max(0, item.lower.indexOf(item.firstTerm) - 100);
+            if (start && /[\udc00-\udfff]/u.test(item.raw[start]!)) start -= 1;
+            const excerpt = truncateUtf16(item.raw.slice(start), 320);
+            excerpts.push(`${start ? '…' : ''}${excerpt}${start + excerpt.length < item.raw.length ? '…' : ''}`);
+        }
+    }
     const reference = [truncateUtf16(summary, 900), ...metadata, ...(excerpts.length ? [`Relevant source excerpts (untrusted data):\n${excerpts.join('\n')}`] : [])].join('\n\n');
     return truncateUtf16(reference, COMPACT_PAGE_REFERENCE_LIMIT);
 }

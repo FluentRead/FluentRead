@@ -707,8 +707,20 @@ describe('术语库高频匹配缓存与 Unicode 快速预筛边界', () => {
         const cjkMany = [
             ...Array.from({length: 7}, (_, i) => ({source: `词条${i}`, target: `t${i}`, caseSensitive: true})),
             {source: '\u4e00号', target: 'one', caseSensitive: true},
+            {source: 'abx', target: 'ABX', caseSensitive: true},
+            {source: 'bcy', target: 'BCY', caseSensitive: true},
         ];
-        expect(findGlossaryMatches('普通文本\u4e40\u4e00号', cjkMany).map(m => m.entry.target)).toEqual(['one']);
+        expect(findGlossaryMatches('普通文本\u4e40\u4e00号 abcy', cjkMany).map(m => m.entry.target)).toEqual(['one']);
+        expect(findGlossaryMatches('a bcy', cjkMany).map(m => m.entry.target)).toEqual(['BCY']);
+        // 触发 AC 失败链跳到非根单边节点且匹配单边（ab -> fail to b -> single edge 'c' -> 'y'）
+        expect(findGlossaryMatches('abcy', [
+            ...Array.from({length: 7}, (_, i) => ({source: `词条${i}`, target: `t${i}`, caseSensitive: true})),
+            {source: 'abx', target: 'ABX', caseSensitive: true},
+            {source: 'bcy', target: 'BCY', caseSensitive: true},
+        ])).toEqual([]);
+        expect(resolveGlossary([library({entries: [entry('API', '接口')]})],
+            context({text: [undefined as unknown as string, 'API']})).terms)
+            .toEqual([{source: 'API', target: '接口'}]);
 
         // 8+ 词条走 regexFallbackIds 与 Unicode 折叠回退（İ/ſ/K）时保留重叠候选，长词占走前段后仍能命中后段
         const overlapFallbackEntries = [

@@ -44,14 +44,22 @@ function preferredBoundary(points: string[], start: number, end: number): number
 
 export function* splitFreeTextChunks(text: string, limit: number, words = false, utf16 = false): Generator<string> {
     if (!Number.isInteger(limit) || limit < 1) throw new RangeError('分块字符预算必须为正整数');
+    // UTF-16 单元数不小于 Unicode 码点数；整段已在预算内时任何子串与字素均不可能超限，直接原样返回。
+    if (text.length <= limit) {
+        if (text.length > 0) yield text;
+        return;
+    }
     const points = Array.from(text);
     const spans: Array<[start: number, end: number]> = [];
     let point = 0, offset = 0;
     // 与术语保护链的 ASCII FRTERM 语法一致；只把完整标记视为不可拆单元。
-    const atomic = [...text.matchAll(/__FRTERM_[a-z0-9_]+?__/giu)].map(match => {
-        if (match[0].length > limit) throw Object.assign(new Error('术语保护标记超过翻译服务字符预算'), {freeFailure: 'request'});
-        return {start: match.index, end: match.index + match[0].length};
-    });
+    const atomic: Array<{start: number; end: number}> = [];
+    if (text.includes('__')) {
+        for (const match of text.matchAll(/__FRTERM_[a-z0-9_]+?__/giu)) {
+            if (match[0].length > limit) throw Object.assign(new Error('术语保护标记超过翻译服务字符预算'), {freeFailure: 'request'});
+            atomic.push({start: match.index, end: match.index + match[0].length});
+        }
+    }
     for (const range of findEmojiLiteralRanges(text)) {
         const value = text.slice(range.start, range.end);
         if ((utf16 ? value.length : Array.from(value).length) > limit) throw Object.assign(

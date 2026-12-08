@@ -490,5 +490,30 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
             const bannerOut = inpaintTextRegions(banner, gw, gh, [{text: 'PROMO', bbox: {x0: 24, y0: 20, x1: 96, y1: 40}}]);
             expect(Math.abs(getPixel(bannerOut, gw, 60, 30)[0] - (30 + (60 / 119) * 180))).toBeLessThanOrEqual(4);
         });
+
+        it('贴边蒙版块在 BFS 阶段从边界像素向内部未扩散像素扩张', () => {
+            const w = 10, h = 10;
+            const px = fillSolid(w, h, [210, 210, 210, 255]);
+            const mask = new Uint8Array(w * h);
+            const queue = new Uint32Array(w * h);
+            // 顶部 3x2 贴边区域：左边界 (0,0) 邻接已知像素 (0,2)，向右上方内部 (1,0)/(2,0) 扩张
+            mask[0 * w + 1] = 2; // border seed at y === 0
+            queue[0] = 0 * w + 1;
+            mask[0 * w + 2] = 1; // border mask=1 neighbor expanded from border seed
+            mask[1 * w + 2] = 1;
+            repairOpaqueClusterDenoised(px, w, 0, 0, w, h, mask, queue, 1);
+            expect(getPixel(px, w, 2, 0)).toEqual([210, 210, 210, 255]);
+
+            // 中心单点种子向 8 邻域全方向扩张（覆盖全部 8 个内部邻接分支）
+            const cMask = new Uint8Array(w * h);
+            const cQueue = new Uint32Array(w * h);
+            for (let y = 3; y <= 7; y++) for (let x = 3; x <= 7; x++) cMask[y * w + x] = 1;
+            // (4,4) 与 (6,6) 留作已知背景，(5,5) 向其余 6 个方向扩张，(4,5) 随后向上/左上方扩张补全全部 8 方向
+            cMask[4 * w + 4] = 0;
+            cMask[5 * w + 5] = 2;
+            cQueue[0] = 5 * w + 5;
+            repairOpaqueClusterDenoised(px, w, 0, 0, w, h, cMask, cQueue, 1);
+            expect(getPixel(px, w, 5, 5)).toEqual([210, 210, 210, 255]);
+        });
     });
 });

@@ -19,13 +19,14 @@ export const PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT = 64;
 interface IndexedCorrectionEntry {
     readonly entry: PersonalCorrectionRecord;
     readonly order: number;
-    readonly tokenIds: Uint32Array;
-    readonly tokenStrings: readonly string[];
+    tokenIds?: Uint32Array;
+    tokenStrings?: readonly string[];
 }
 
 interface ScopeBucket {
     readonly exactBySource: Map<string, IndexedCorrectionEntry[]>;
     readonly indexed: IndexedCorrectionEntry[];
+    invertedBuilt: boolean;
     readonly tokenToId: Map<string, number>;
     readonly postingsById: number[][];
     minSize: number;
@@ -88,6 +89,16 @@ export function createVideoMaterialId(canonicalIdentity: string): string {
     return `material-${sha256Hex(`video:${normalized}`)}`;
 }
 
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']);
+const BILIBILI_HOSTS = new Set(['bilibili.com', 'www.bilibili.com', 'm.bilibili.com']);
+const X_HOSTS = new Set(['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
+const YOUTUBE_PATH_ID_RE = /^\/(?:shorts|embed|live)\/([^/]+)\/?$/u;
+const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/u;
+const BILIBILI_VIDEO_RE = /^\/video\/(BV[0-9A-Za-z]{10}|av\d+)\/?$/iu;
+const BILIBILI_PAGE_RE = /^[1-9]\d*$/u;
+const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/((?:ep|ss)\d+)\/?$/iu;
+const X_STATUS_RE = /^\/([a-zA-Z0-9_]{1,15})\/status\/(\d+)(\/video\/[1-9]\d*)?\/?$/u;
+
 /** 从可信页面 URL 推导服务端与客户端一致的规范视频身份，剥离追踪参数、时间戳与登录凭据。 */
 export function canonicalVideoIdentityFromUrl(address: string): string | null {
     let url: URL;
@@ -95,27 +106,27 @@ export function canonicalVideoIdentityFromUrl(address: string): string | null {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
     if (url.username || url.password) {url.username = ''; url.password = '';}
     const host = url.hostname.toLowerCase();
-    if (host === 'youtu.be' || ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(host)) {
+    if (host === 'youtu.be' || YOUTUBE_HOSTS.has(host)) {
         const id = host === 'youtu.be'
             ? url.pathname.slice(1).split('/')[0]
             : url.pathname === '/watch'
                 ? url.searchParams.get('v')
-                : /^\/(?:shorts|embed|live)\/([^/]+)\/?$/u.exec(url.pathname)?.[1] ?? null;
-        return id && /^[a-zA-Z0-9_-]{11}$/u.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
+                : YOUTUBE_PATH_ID_RE.exec(url.pathname)?.[1] ?? null;
+        return id && YOUTUBE_ID_RE.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
     }
-    if (['bilibili.com', 'www.bilibili.com', 'm.bilibili.com'].includes(host)) {
-        const videoMatch = /^\/video\/(BV[0-9A-Za-z]{10}|av\d+)\/?$/iu.exec(url.pathname);
+    if (BILIBILI_HOSTS.has(host)) {
+        const videoMatch = BILIBILI_VIDEO_RE.exec(url.pathname);
         if (videoMatch) {
             const pageParam = url.searchParams.get('p');
-            const part = pageParam && /^[1-9]\d*$/u.test(pageParam) && pageParam !== '1' ? `?p=${pageParam}` : '';
+            const part = pageParam && BILIBILI_PAGE_RE.test(pageParam) && pageParam !== '1' ? `?p=${pageParam}` : '';
             return `https://www.bilibili.com/video/${videoMatch[1]}${part}`;
         }
-        const bangumiMatch = /^\/bangumi\/play\/((?:ep|ss)\d+)\/?$/iu.exec(url.pathname);
+        const bangumiMatch = BILIBILI_BANGUMI_RE.exec(url.pathname);
         if (bangumiMatch) return `https://www.bilibili.com/bangumi/play/${bangumiMatch[1]}`;
         return null;
     }
-    if (['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'].includes(host)) {
-        const status = /^\/([a-zA-Z0-9_]{1,15})\/status\/(\d+)(\/video\/[1-9]\d*)?\/?$/u.exec(url.pathname);
+    if (X_HOSTS.has(host)) {
+        const status = X_STATUS_RE.exec(url.pathname);
         return status ? `https://x.com/${status[1]}/status/${status[2]}${status[3] ?? ''}` : null;
     }
     url.hash = '';
@@ -163,6 +174,35 @@ function insertTopSuggestion(top: ScoredCandidate[], candidate: ScoredCandidate)
     }
 }
 
+function ensureBucketInvertedIndex(bucket: ScopeBucket): void {
+    if (bucket.invertedBuilt) return;
+    bucket.invertedBuilt = true;
+    const {indexed, tokenToId, postingsById} = bucket;
+    for (let slot = 0; slot < indexed.length; slot += 1) {
+        const item = indexed[slot]!;
+        const entryTokens = tokens(item.entry.source);
+        const tokenStrings = [...entryTokens];
+        const tokenIds = new Uint32Array(tokenStrings.length);
+        for (let idx = 0; idx < tokenStrings.length; idx += 1) {
+            const token = tokenStrings[idx]!;
+            let tokenId = tokenToId.get(token);
+            if (tokenId === undefined) {
+                tokenId = postingsById.length;
+                tokenToId.set(token, tokenId);
+                postingsById.push([slot]);
+            } else {
+                postingsById[tokenId]!.push(slot);
+            }
+            tokenIds[idx] = tokenId;
+        }
+        item.tokenIds = tokenIds;
+        item.tokenStrings = tokenStrings;
+        if (tokenIds.length > 0 && tokenIds.length < bucket.minSize) bucket.minSize = tokenIds.length;
+    }
+    bucket.seen = new Uint8Array(indexed.length);
+    bucket.inQuery = new Uint8Array(postingsById.length);
+}
+
 function buildStateIndex(state: PersonalCorrectionState): StateIndex {
     const materialToProject = new Map<string, string>();
     for (let i = state.memberships.length - 1; i >= 0; i -= 1) {
@@ -178,6 +218,7 @@ function buildStateIndex(state: PersonalCorrectionState): StateIndex {
             bucket = {
                 exactBySource: new Map(),
                 indexed: [],
+                invertedBuilt: false,
                 tokenToId: new Map(),
                 postingsById: [],
                 minSize: Infinity,
@@ -186,32 +227,11 @@ function buildStateIndex(state: PersonalCorrectionState): StateIndex {
             };
             buckets.set(key, bucket);
         }
-        const entryTokens = tokens(entry.source);
-        const tokenStrings = [...entryTokens];
-        const tokenIds = new Uint32Array(tokenStrings.length);
-        const slot = bucket.indexed.length;
-        for (let idx = 0; idx < tokenStrings.length; idx += 1) {
-            const token = tokenStrings[idx]!;
-            let tokenId = bucket.tokenToId.get(token);
-            if (tokenId === undefined) {
-                tokenId = bucket.postingsById.length;
-                bucket.tokenToId.set(token, tokenId);
-                bucket.postingsById.push([slot]);
-            } else {
-                bucket.postingsById[tokenId]!.push(slot);
-            }
-            tokenIds[idx] = tokenId;
-        }
-        const item: IndexedCorrectionEntry = {entry, order, tokenIds, tokenStrings};
+        const item: IndexedCorrectionEntry = {entry, order};
         bucket.indexed.push(item);
         const exactList = bucket.exactBySource.get(entry.source);
         if (exactList) exactList.push(item);
         else bucket.exactBySource.set(entry.source, [item]);
-        if (tokenIds.length > 0 && tokenIds.length < bucket.minSize) bucket.minSize = tokenIds.length;
-    }
-    for (const bucket of buckets.values()) {
-        bucket.seen = new Uint8Array(bucket.indexed.length);
-        bucket.inQuery = new Uint8Array(bucket.postingsById.length);
     }
     const frozen = Object.isFrozen(state)
         && Object.isFrozen(state.entries)
@@ -298,10 +318,21 @@ function lookupWithIndex(index: StateIndex, query: CorrectionQuery): PersonalCor
     }
     if (exactItems.length > 1) exactItems.sort((a, b) => a.order - b.order);
     const exact = exactItems.map(item => item.entry);
-    const conflicts = new Set(exact.map(entry => entry.translation)).size > 1 ? exact : [];
+    let hasConflict = false;
+    if (exact.length > 1) {
+        const firstTranslation = exact[0]!.translation;
+        for (let i = 1; i < exact.length; i += 1) {
+            if (exact[i]!.translation !== firstTranslation) {
+                hasConflict = true;
+                break;
+            }
+        }
+    }
+    const conflicts = hasConflict ? exact : [];
     const selected = conflicts.length ? undefined : exact.find(entry => entry.scope.kind === 'material') || exact[0];
 
-    const queryTokenList = exactItems.length ? exactItems[0]!.tokenStrings : [...tokens(query.source)];
+    for (const bucket of buckets) ensureBucketInvertedIndex(bucket);
+    const queryTokenList = exactItems.length ? exactItems[0]!.tokenStrings! : [...tokens(query.source)];
     const querySize = queryTokenList.length;
     const top: ScoredCandidate[] = [];
     if (querySize > 0) {
@@ -333,7 +364,7 @@ function lookupWithIndex(index: StateIndex, query: CorrectionQuery): PersonalCor
                         touched.push(slot);
                         const item = indexed[slot]!;
                         if (item.entry.source === query.source) continue;
-                        const ids = item.tokenIds;
+                        const ids = item.tokenIds!;
                         const itemSize = ids.length;
                         if ((2 * Math.min(rem, itemSize)) / (itemSize + querySize) < threshold - 1e-12) continue;
                         let overlap = 0;

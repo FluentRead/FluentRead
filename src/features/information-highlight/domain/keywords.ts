@@ -30,19 +30,54 @@ const ENCLOSING_PAIRS: Readonly<Record<string, string>> = {
 const IDEOGRAPHIC = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const HANGUL = /^\p{Script=Hangul}/u;
 const LATIN_WORD = /^\p{Script=Latin}+$/u;
+const HIRAGANA_RE = /\p{Script=Hiragana}/u;
+const HAN_RE = /\p{Script=Han}/u;
+const SINGLE_HAN_RE = /^\p{Script=Han}$/u;
+const COMBINING_MARKS_RE = /\p{M}/gu;
+const ENGLISH_IES_IED_RE = /(?:ies|ied)$/u;
+const ENGLISH_SUFFIX_RE = /(?:ing|ed|es|ly|s|d)$/u;
+const ENGLISH_ING_ED_RE = /(?:ing|ed)$/u;
+const LEAD_BREAK_RE = /[.!?。！？\n]/u;
+const DIGIT_RE = /\p{N}/u;
+const UPPER_ACRONYM_RE = /^\p{Lu}[\p{Lu}\p{N}]+$/u;
+const CAMEL_CASE_RE = /\p{Ll}\p{Lu}|\p{Lu}{2,}\p{Ll}/u;
+const UPPER_START_RE = /^\p{Lu}/u;
+const MID_SENTENCE_PREV_RE = /[^\s.!?。！？:：\n]\s+$/u;
 
 // 常用字表只用来估计“这个词是否由常见字组成”，不是词典，也不表示词义的重要性；查表和查虚词表前先把繁体折算为简体。
 const hanRank = new Map<string, number>(), simplified = new Map<string, string>();
 [...COMMON_HAN_CHARACTERS].forEach((character, index) => hanRank.set(character, index));
 for (let index = 0; index < TRADITIONAL_SIMPLIFIED_PAIRS.length; index += 2) simplified.set(TRADITIONAL_SIMPLIFIED_PAIRS[index], TRADITIONAL_SIMPLIFIED_PAIRS[index + 1]);
-const fold = (key: string) => [...key].map(character => simplified.get(character) ?? character).join('');
+
+function isAsciiString(value: string): boolean {
+    for (let i = 0; i < value.length; i += 1) if (value.charCodeAt(i) >= 128) return false;
+    return true;
+}
+
+function codePointLength(value: string): number {
+    if (isAsciiString(value)) return value.length;
+    let count = 0;
+    for (const _ of value) count += 1;
+    return count;
+}
+
+function fold(key: string): string {
+    let changed = false;
+    for (const character of key) {
+        if (simplified.has(character)) { changed = true; break; }
+    }
+    if (!changed) return key;
+    let out = '';
+    for (const character of key) out += simplified.get(character) ?? character;
+    return out;
+}
 
 /** 用字越少见数值越高（0–1.1）：常用字按字表位次开方，平假名多为虚词和词尾，片假名多为外来语，字表以外的汉字最少见。 */
 function characterRarity(key: string): number {
     let sum = 0, count = 0;
     for (const character of key) {
         const rank = hanRank.get(character);
-        sum += rank !== undefined ? Math.sqrt(rank / hanRank.size) : /\p{Script=Hiragana}/u.test(character) ? 0.1 : /\p{Script=Han}/u.test(character) ? 1.1 : 0.8;
+        sum += rank !== undefined ? Math.sqrt(rank / hanRank.size) : HIRAGANA_RE.test(character) ? 0.1 : HAN_RE.test(character) ? 1.1 : 0.8;
         count++;
     }
     return sum / count;
@@ -53,9 +88,11 @@ const englishRank = new Map(COMMON_ENGLISH_WORDS.split(' ').map((word, index) =>
 
 /** 英文/拉丁词越少见数值越高（0–1）：先剥离重音组合符再查原形及常见词尾；词表以外的词最少见。 */
 function englishRarity(key: string): number {
-    const ascii = key.normalize('NFD').replace(/\p{M}/gu, '');
-    const rank = englishRank.get(ascii) ?? englishRank.get(ascii.replace(/(?:ies|ied)$/u, 'y')) ?? englishRank.get(ascii.replace(/(?:ing|ed|es|ly|s|d)$/u, ''))
-        ?? englishRank.get(ascii.replace(/(?:ing|ed)$/u, 'e'));
+    const ascii = isAsciiString(key) ? key : key.normalize('NFD').replace(COMBINING_MARKS_RE, '');
+    const rank = englishRank.get(ascii)
+        ?? (ascii.endsWith('ies') || ascii.endsWith('ied') ? englishRank.get(ascii.replace(ENGLISH_IES_IED_RE, 'y')) : undefined)
+        ?? englishRank.get(ascii.replace(ENGLISH_SUFFIX_RE, ''))
+        ?? (ascii.endsWith('ing') || ascii.endsWith('ed') ? englishRank.get(ascii.replace(ENGLISH_ING_ED_RE, 'e')) : undefined);
     return rank === undefined ? 1 : Math.sqrt(rank / englishRank.size) * 0.8;
 }
 
@@ -111,9 +148,10 @@ export function extractParagraphTerms(text: string): ExtractedInformationParagra
     const counts = new Map<string, number>();
     const uniqueTerms = new Set<string>();
     for (const raw of informationWordSpans(text)) {
-        const key = IDEOGRAPHIC.test(raw.key) ? fold(raw.key) : raw.key;
+        const firstCode = raw.key.charCodeAt(0);
+        const key = firstCode >= 0x3000 && IDEOGRAPHIC.test(raw.key) ? fold(raw.key) : raw.key;
         if (stopWords.has(key)) continue;
-        if ([...key].length < 2 && !(/^\p{Script=Han}$/u.test(key) && characterRarity(key) >= 0.6)) continue;
+        if (codePointLength(key) < 2 && !(firstCode >= 0x3000 && SINGLE_HAN_RE.test(key) && characterRarity(key) >= 0.6)) continue;
         candidates.push({start: raw.start, end: raw.end, key});
         counts.set(key, (counts.get(key) ?? 0) + 1);
         uniqueTerms.add(key);
@@ -130,7 +168,8 @@ export function scoreExtractedInformationKeywords(
     const hasCorpus = Boolean(corpus && corpus.documentCount >= 2);
     const docCount = hasCorpus ? corpus!.documentCount : 1;
     const alpha = hasCorpus ? Math.min(1, Math.log(docCount) / Math.log(12)) : 0;
-    const leadBreak = text.length >= 80 ? text.search(/[.!?。！？\n]/u) : -1;
+    const invLogDocPlus1 = hasCorpus ? 1 / Math.log(docCount + 1) : 0;
+    const leadBreak = text.length >= 80 ? text.search(LEAD_BREAK_RE) : -1;
     const leadEnd = text.length >= 80 ? Math.min(leadBreak === -1 ? text.length : leadBreak, Math.floor(text.length * 0.3)) : 0;
     const seen = new Set<string>();
 
@@ -138,18 +177,19 @@ export function scoreExtractedInformationKeywords(
         engine: 'local-tfidf-v6',
         spans: extracted.candidates.map(word => {
             const original = text.slice(word.start, word.end);
-            const length = [...word.key].length;
+            const asciiKey = isAsciiString(word.key);
+            const length = asciiKey ? word.key.length : codePointLength(word.key);
             const repeated = seen.has(word.key);
             seen.add(word.key);
             const tf = extracted.counts.get(word.key)!;
             const df = hasCorpus ? Math.min(docCount, corpus!.documentFrequency.get(word.key) ?? 1) : 1;
-            const idfNorm = hasCorpus ? Math.log((docCount + 1) / (df + 0.5)) / Math.log(docCount + 1) : 0;
+            const idfNorm = hasCorpus ? Math.log((docCount + 1) / (df + 0.5)) * invLogDocPlus1 : 0;
             const idfSignal = alpha * (2.2 * idfNorm - 0.9);
             const tfLog = Math.log2(tf);
 
             // 表意文字的单字信息量高于字母：韩文按约 2.5 个字母折算；中日文按 1.5 折算，主要由用字常见程度和跨段 IDF 拉开层次。
-            const isIdeographic = IDEOGRAPHIC.test(word.key);
-            const weight = isIdeographic ? length * 1.5 : HANGUL.test(word.key) ? length * 2.5 : length;
+            const isIdeographic = !asciiKey && IDEOGRAPHIC.test(word.key);
+            const weight = isIdeographic ? length * 1.5 : (!asciiKey && HANGUL.test(word.key)) ? length * 2.5 : length;
             let score = Math.log2(2 + Math.min(weight, 12)) + (repeated
                 ? idfSignal - 0.65
                 : idfSignal + Math.max(0, idfSignal) * 0.25 * tfLog + tfLog * 0.25);
@@ -157,11 +197,11 @@ export function scoreExtractedInformationKeywords(
             if (isIdeographic) score += characterRarity(word.key) * 2.2;
             else if (LATIN_WORD.test(word.key)) score += englishRarity(word.key) * 1.35;
 
-            if (/\p{N}/u.test(word.key)) score += 1.35;
-            if (/^\p{Lu}[\p{Lu}\p{N}]+$/u.test(original)) score += 0.75;
-            else if (/\p{Ll}\p{Lu}|\p{Lu}{2,}\p{Ll}/u.test(original)) score += 0.55;
+            if (DIGIT_RE.test(word.key)) score += 1.35;
+            if (UPPER_ACRONYM_RE.test(original)) score += 0.75;
+            else if (CAMEL_CASE_RE.test(original)) score += 0.55;
             // 句中首字母大写多为专名；句首大写不提供信息。
-            else if (/^\p{Lu}/u.test(original) && /[^\s.!?。！？:：\n]\s+$/u.test(text.slice(Math.max(0, word.start - 3), word.start))) score += 0.5;
+            else if (UPPER_START_RE.test(original) && MID_SENTENCE_PREV_RE.test(text.slice(Math.max(0, word.start - 3), word.start))) score += 0.5;
 
             const closing = word.start > 0 ? ENCLOSING_PAIRS[text[word.start - 1]] : undefined;
             if (closing !== undefined && closing === text[word.end]) score += 0.4;

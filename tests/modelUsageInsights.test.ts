@@ -151,8 +151,33 @@ describe('模型用量展示数据', () => {
             {key: 'cancelled', value: 1, share: 0.1},
         ]);
         expect(requestTimeline.points[1].segments).toEqual([]);
-        const inconsistent = buildUsageTimeline([point('1', {requestCount: 0, completed: 2})], 'requests');
-        expect(inconsistent.points[0].segments).toEqual([{key: 'success', value: 2, share: 0}]);
+        const inconsistent = buildUsageTimeline([
+            point('1', {requestCount: 0, completed: 2, errorCount: 1, timeoutCount: 1, cancelledCount: 1}),
+        ], 'requests');
+        expect(inconsistent.points[0].segments).toEqual([
+            {key: 'success', value: 2, share: 0},
+            {key: 'error', value: 1, share: 0},
+            {key: 'timeout', value: 1, share: 0},
+            {key: 'cancelled', value: 1, share: 0},
+        ]);
+        const fullTokenTimeline = buildUsageTimeline([
+            point('1', {
+                requestCount: 1,
+                reportedRequestCount: 1,
+                regularInputTokens: 40,
+                cachedInputTokens: 20,
+                outputTokens: 0,
+                unknownCacheInputTokens: 10,
+                otherTokens: 30,
+                totalTokens: 100,
+            }),
+        ], 'tokens');
+        expect(fullTokenTimeline.points[0].segments).toEqual([
+            {key: 'regular-input', value: 40, share: 0.4},
+            {key: 'cached-input', value: 20, share: 0.2},
+            {key: 'unknown-cache-input', value: 10, share: 0.1},
+            {key: 'other', value: 30, share: 0.3},
+        ]);
         expect(buildUsageTimeline([], 'tokens')).toEqual({metric: 'tokens', maximum: 0, points: []});
     });
 
@@ -177,5 +202,12 @@ describe('模型用量展示数据', () => {
         ]);
         expect(sortModelBreakdown(rows, 'requests', 'desc').map((item) => item.serviceId)).toEqual(['claude', 'openai', 'openai', 'deepseek']);
         expect(sortModelBreakdown(rows, 'requests', 'asc').map((item) => item.serviceId)).toEqual(['deepseek', 'openai', 'openai', 'claude']);
+        const tied = [
+            breakdown('zhipu', 'glm', {totalTokens: 500, cachedInputTokens: 200, requestCount: 10}),
+            breakdown('claude', 'sonnet', {totalTokens: 500, cachedInputTokens: 200, requestCount: 10}),
+            breakdown('claude', 'sonnet', {totalTokens: 500, cachedInputTokens: 200, requestCount: 10}),
+        ];
+        expect(sortModelBreakdown(tied, 'total', 'desc').map((item) => `${item.serviceId}:${item.model}`))
+            .toEqual(['claude:sonnet', 'claude:sonnet', 'zhipu:glm']);
     });
 });

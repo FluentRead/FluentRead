@@ -48,7 +48,9 @@ export type UiLanguageBaseResponse =
     | {readonly success: false; readonly error?: string};
 
 const EXTENSION_ORIGIN_PROTOCOLS = new Set(['chrome-extension:', 'moz-extension:', 'safari-web-extension:']);
+const UTF8_DECODER = new TextDecoder();
 const pinnedBaseMemoryCache = new Map<RemoteDeltaUiLanguage, UiLanguageBundle>();
+const pinnedBasePending = new Map<RemoteDeltaUiLanguage, Promise<UiLanguageBundle>>();
 
 export function isExtensionOriginContext(protocol = globalThis.location?.protocol): boolean {
     return typeof protocol === 'string' && EXTENSION_ORIGIN_PROTOCOLS.has(protocol);
@@ -57,6 +59,7 @@ export function isExtensionOriginContext(protocol = globalThis.location?.protoco
 /** 仅供测试清理后台内存中的远程语言基线缓存。 */
 export function clearPinnedRemoteUiLanguageBaseCache(): void {
     pinnedBaseMemoryCache.clear();
+    pinnedBasePending.clear();
 }
 
 interface BundleResponse {
@@ -78,17 +81,33 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isStringRecord(value: unknown): value is Record<string, string> {
+    if (!isPlainRecord(value)) return false;
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i += 1) {
+        if (typeof value[keys[i]] !== 'string') return false;
+    }
+    return true;
+}
+
 function isLegacyPatternList(value: unknown): boolean {
-    return Array.isArray(value) && value.every((entry) => Array.isArray(entry)
-        && typeof entry[0] === 'string'
-        && typeof entry[1] === 'string'
-        && (entry[2] === undefined || (Array.isArray(entry[2]) && entry[2].every(Number.isSafeInteger))));
+    if (!Array.isArray(value)) return false;
+    for (let i = 0; i < value.length; i += 1) {
+        const entry = value[i];
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string') return false;
+        const groups = entry[2];
+        if (groups !== undefined) {
+            if (!Array.isArray(groups)) return false;
+            for (let j = 0; j < groups.length; j += 1) {
+                if (!Number.isSafeInteger(groups[j])) return false;
+            }
+        }
+    }
+    return true;
 }
 
 export function isUiLanguageBundle(value: unknown): value is UiLanguageBundle {
-    return isPlainRecord(value) && value.format === undefined && isPlainRecord(value.messages) && isPlainRecord(value.legacyText)
-        && Object.values(value.messages).every((message) => typeof message === 'string')
-        && Object.values(value.legacyText).every((message) => typeof message === 'string')
+    return isPlainRecord(value) && value.format === undefined && isStringRecord(value.messages) && isStringRecord(value.legacyText)
         && isPlainRecord(value.legacyPatterns)
         && isLegacyPatternList(value.legacyPatterns.early)
         && isLegacyPatternList(value.legacyPatterns.late);
@@ -112,7 +131,7 @@ function buildRemoteBaseSpec(
 }
 
 function decodeVerifiedRemoteBase(bytes: Uint8Array, language: RemoteDeltaUiLanguage): UiLanguageBundle {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
     if (!isUiLanguageBundle(parsed)) throw new TypeError(`远程语言基线格式无效：${language}`);
     return parsed;
 }
@@ -152,20 +171,27 @@ async function loadVerifiedRemoteBase(
     return decodeVerifiedRemoteBase(bytes, spec.language);
 }
 
-/** 供后台在扩展自有安全源下按固定哈希加载并内存复用远程语言基线，不接受来自内容脚本的外部 URL/哈希参数。 */
-export async function loadPinnedRemoteUiLanguageBase(language: RemoteDeltaUiLanguage): Promise<UiLanguageBundle> {
+/** 供后台在扩展自有安全源下按固定哈希加载并内存复用远程语言基线，并发请求去重，不接受来自内容脚本的外部 URL/哈希参数。 */
+export function loadPinnedRemoteUiLanguageBase(language: RemoteDeltaUiLanguage): Promise<UiLanguageBundle> {
     const cached = pinnedBaseMemoryCache.get(language);
-    if (cached) return cached;
+    if (cached) return Promise.resolve(cached);
+    const inflight = pinnedBasePending.get(language);
+    if (inflight) return inflight;
     const asset = REMOTE_LANGUAGE_BASE_ASSETS[language];
-    const bundle = await loadVerifiedRemoteBase({
+    const request = loadVerifiedRemoteBase({
         language,
         baseRevision: EXTENSION_I18N_BASE_REVISION,
         basePath: asset.path,
         baseBytes: asset.bytes,
         baseSha256: asset.sha256,
+    }).then((bundle) => {
+        if (pinnedBasePending.get(language) === request) pinnedBaseMemoryCache.set(language, bundle);
+        return bundle;
+    }).finally(() => {
+        if (pinnedBasePending.get(language) === request) pinnedBasePending.delete(language);
     });
-    pinnedBaseMemoryCache.set(language, bundle);
-    return bundle;
+    pinnedBasePending.set(language, request);
+    return request;
 }
 
 async function tryHydrateCachedRemoteBase(language: RemoteDeltaUiLanguage): Promise<boolean> {
@@ -209,9 +235,12 @@ async function defaultLoadRemoteBase(delta: DeltaUiLanguageBundle): Promise<UiLa
     // 扩展自有页与后台直接读写扩展唯一 CacheStorage；内容脚本处于宿主网页 Origin，统一经后台拉取，
     // 彻底避免 http:// 非安全上下文缺少 crypto.subtle/caches 失败以及跨站重复下载和宿主 CacheStorage 污染。
     if (isExtensionOriginContext()) {
-        if (delta.baseSha256 === REMOTE_LANGUAGE_BASE_ASSETS[delta.language].sha256) {
-            const cached = pinnedBaseMemoryCache.get(delta.language);
-            if (cached) return cached;
+        const asset = REMOTE_LANGUAGE_BASE_ASSETS[delta.language];
+        if (delta.baseRevision === EXTENSION_I18N_BASE_REVISION
+            && delta.basePath === asset.path
+            && delta.baseBytes === asset.bytes
+            && delta.baseSha256 === asset.sha256) {
+            return loadPinnedRemoteUiLanguageBase(delta.language);
         }
         return loadVerifiedRemoteBase(delta);
     }

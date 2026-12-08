@@ -264,4 +264,77 @@ describe('加密配置 IndexedDB repository', () => {
         await expect(repository.get('local:config')).rejects.toThrow('配置密文格式无效');
         expect(await repository.has('local:config')).toBe(true);
     });
+
+    it('setIfUnchanged 覆盖首次写入、明文校验失败、并发密文变更与一致提交，会话清理不误删新密文', async () => {
+        const repository = createRepository({now: () => 2000});
+
+        // 首次写入：当前不存在记录（null -> value）
+        await expect(repository.setIfUnchanged('local:cas', {v: 1}, {v: 2})).resolves.toBe(false);
+        await expect(repository.setIfUnchanged('local:cas', null, {v: 1})).resolves.toBe(true);
+        await expect(repository.get('local:cas')).resolves.toEqual({v: 1});
+
+        // 明文一致时更新成功；期望值不匹配时拒绝
+        await expect(repository.setIfUnchanged('local:cas', {v: 999}, {v: 3})).resolves.toBe(false);
+        await expect(repository.setIfUnchanged('local:cas', {v: 1}, {v: 2})).resolves.toBe(true);
+        await expect(repository.get('local:cas')).resolves.toEqual({v: 2});
+
+        // 加密期间发生并发覆盖时，事务内核对密文记录发现变化并拒绝提交
+        const racingDb = createDatabase();
+        const racingRepo = new EncryptedConfigRepository({
+            database: racingDb,
+            now: () => 3000,
+            encrypt: async (value, keyMaterial, additionalData) => {
+                if ((value as {v?: number}).v === 10) {
+                    const concurrent = await encryptConfigValue({v: 99}, undefined, keyMaterial, additionalData);
+                    await racingDb.records.put({key: 'local:race', payload: concurrent, updatedAt: 3001});
+                }
+                return encryptConfigValue(value, undefined, keyMaterial, additionalData);
+            },
+        });
+        await racingRepo.set('local:race', {v: 1});
+        await expect(racingRepo.setIfUnchanged('local:race', {v: 1}, {v: 10})).resolves.toBe(false);
+        await expect(racingRepo.get('local:race')).resolves.toEqual({v: 99});
+
+        // 首次插入期间并发写入新记录时，事务内核对发现从空变非空并拒绝覆盖
+        const insertRaceDb = createDatabase();
+        const insertRaceRepo = new EncryptedConfigRepository({
+            database: insertRaceDb,
+            now: () => 3100,
+            encrypt: async (value, keyMaterial, additionalData) => {
+                const concurrent = await encryptConfigValue({v: 77}, undefined, keyMaterial, additionalData);
+                await insertRaceDb.records.put({key: 'local:insert-race', payload: concurrent, updatedAt: 3101});
+                return encryptConfigValue(value, undefined, keyMaterial, additionalData);
+            },
+        });
+        await expect(insertRaceRepo.setIfUnchanged('local:insert-race', null, {v: 1})).resolves.toBe(false);
+        await expect(insertRaceRepo.get('local:insert-race')).resolves.toEqual({v: 77});
+
+        // 会话记录解密失败期间若已被并发写入替换，不得误删新会话记录
+        const sessionDb = createDatabase();
+        const writer = new EncryptedConfigRepository({
+            database: sessionDb,
+            getSessionKeyMaterial: async () => 'session-old',
+            now: () => 4000,
+        });
+        await writer.set('session:credentials', {token: 'old'});
+        const reader = new EncryptedConfigRepository({
+            database: sessionDb,
+            getSessionKeyMaterial: async () => 'session-new',
+            decrypt: async () => {
+                await sessionDb.records.put({
+                    key: 'session:credentials',
+                    payload: await encryptConfigValue(
+                        {token: 'fresh'},
+                        undefined,
+                        undefined,
+                        `${sessionDb.name}\0session:credentials`,
+                    ),
+                    updatedAt: 4001,
+                });
+                throw new Error('stale session');
+            },
+        });
+        await expect(reader.get('session:credentials')).resolves.toBeNull();
+        expect((await sessionDb.records.get('session:credentials'))?.updatedAt).toBe(4001);
+    });
 });

@@ -42,7 +42,7 @@ import {normalizeSmartRoutingPreferences} from '../smartRouting';
 import {normalizeTranslationCacheLimits} from '../translationCache';
 import {normalizeAreaVisionPrompt, normalizeModelVisionOverrides} from '../vision';
 import {normalizeWritingPreferences} from '../writing';
-import {hasOwn, isBooleanMapping, normalizeStringMapping} from './clone';
+import {hasOwn, isBooleanMapping, normalizeStringMapping, setOwnProperty} from './clone';
 import {type Config, systemRoleFactory, userRoleFactory} from './configClass';
 import {DEFAULT_NEW_API_URL} from './interactionDefaults';
 import {migrateModelIdentifiers} from './modelMigration';
@@ -94,7 +94,9 @@ function normalizeLimitsAndFreePool(normalized: Config, source: Partial<Config>)
     normalized.freeTranslationBilibiliDefaultApplied = true;
     normalized.freeTranslationMode = normalizeFreeTranslationMode(source.freeTranslationMode);
     // 权重归后台管理，不接受导入文件或旧配置中的人工权重。
-    delete (normalized as Config & {freeTranslationWeights?: unknown}).freeTranslationWeights;
+    if (hasOwn(normalized, 'freeTranslationWeights')) {
+        delete (normalized as Config & {freeTranslationWeights?: unknown}).freeTranslationWeights;
+    }
     normalized.freeTranslationTimeoutMs = normalizeFreeTranslationTimeoutMs(source.freeTranslationTimeoutMs);
     normalized.freeTranslationCooldownMs = normalizeFreeTranslationCooldownMs(source.freeTranslationCooldownMs);
     normalized.myMemoryEmail = normalizeMyMemoryEmail(source.myMemoryEmail);
@@ -113,23 +115,20 @@ function normalizeCredentialsAndRoles(normalized: Config, source: Partial<Config
     normalized.apiKeys = withoutRetiredServiceEntries(normalizeApiKeys(source.apiKeys));
     const legacyToken = withoutRetiredServiceEntries(normalizeStringMapping(source.token));
     // apiKeys 是新字段的完整数据源；空的旧 token 镜像不能清空已保存的行。
-    for (const [service, token] of Object.entries(legacyToken)) {
-        if (!Object.prototype.hasOwnProperty.call(normalized.apiKeys, service)) {
-            Object.defineProperty(normalized.apiKeys, service, {
-                value: token ? [token] : [], enumerable: true, writable: true, configurable: true,
-            });
+    for (const service of Object.keys(legacyToken)) {
+        if (!hasOwn(normalized.apiKeys, service)) {
+            const token = legacyToken[service];
+            setOwnProperty(normalized.apiKeys, service, token ? [token] : []);
         }
     }
     normalized.apiKeyRotationEnabled = isBooleanMapping(source.apiKeyRotationEnabled)
         ? withoutRetiredServiceEntries({...source.apiKeyRotationEnabled})
         : {};
     // 兼容已有多 Key 配置；新建配置仍默认关闭多 Key 轮询。
-    for (const [service, keys] of Object.entries(normalized.apiKeys)) {
-        if (keys.filter(Boolean).length > 1
-            && !Object.prototype.hasOwnProperty.call(normalized.apiKeyRotationEnabled, service)) {
-            Object.defineProperty(normalized.apiKeyRotationEnabled, service, {
-                value: true, enumerable: true, writable: true, configurable: true,
-            });
+    for (const service of Object.keys(normalized.apiKeys)) {
+        const keys = normalized.apiKeys[service];
+        if (keys.filter(Boolean).length > 1 && !hasOwn(normalized.apiKeyRotationEnabled, service)) {
+            setOwnProperty(normalized.apiKeyRotationEnabled, service, true);
         }
     }
     normalized.token = apiKeysToToken(normalized.apiKeys);

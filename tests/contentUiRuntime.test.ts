@@ -950,6 +950,42 @@ describe('悬浮球 content runtime', () => {
     } finally {runtime.unmountFloatingBall();vi.restoreAllMocks();}
   });
 
+  it('detaches previous hidden visibility listener when throttled mount notice is announced again', async () => {
+    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+    const first = pendingUi(), second = pendingUi(), third = pendingUi();
+    mocks.createVueShadowUi
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    const ctx = {} as never;
+    try {
+      // Two in-flight mounts -> third triggers throttled hidden notice (registers visibilitychange #1)
+      runtime.mountFloatingBall(ctx); runtime.unmountFloatingBall();
+      runtime.mountFloatingBall(ctx); runtime.unmountFloatingBall();
+      runtime.mountFloatingBall(ctx);
+      // Resolve first while still hidden -> retry starts third (unfinishedMounts back to 2), unmount & re-mount triggers second hidden notice
+      const one = ui(); first.resolve(one);
+      await vi.waitFor(() => expect(one.remove).toHaveBeenCalledOnce());
+      runtime.unmountFloatingBall();
+      runtime.mountFloatingBall(ctx);
+      const visibilityAdds = addSpy.mock.calls.filter(([type]) => type === 'visibilitychange').length;
+      const visibilityRemoves = removeSpy.mock.calls.filter(([type]) => type === 'visibilitychange').length;
+      expect(visibilityAdds).toBeGreaterThanOrEqual(2);
+      expect(visibilityRemoves).toBeGreaterThanOrEqual(visibilityAdds - 1);
+      Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(mocks.showPageNotice).toHaveBeenCalledTimes(1);
+    } finally {
+      runtime.unmountFloatingBall();
+      const two = ui(), three = ui(); second.resolve(two); third.resolve(three);
+      await vi.waitFor(() => { expect(two.remove).toHaveBeenCalledOnce(); expect(three.remove).toHaveBeenCalledOnce(); });
+      vi.restoreAllMocks();
+    }
+  });
+
   it('没有 exposed instance 时仍防止重复挂载并可完整清理', async () => {
     const mountedUi = {
       remove: vi.fn(),

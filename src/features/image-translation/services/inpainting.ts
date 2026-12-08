@@ -625,56 +625,140 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
     }
 
     let head = 0;
+    const stride = imageWidth * 4;
+    const baseOffset = (top * imageWidth + left) * 4;
+    const maxX = width - 1;
+    const maxY = height - 1;
     while (head < tail) {
         const layerEnd = tail;
         for (let position = head; position < layerEnd; position += 1) {
             const index = queue[position];
-            const x = index % width;
-            const y = Math.floor(index / width);
+            const y = (index / width) | 0;
+            const x = index - y * width;
+            const centerOffset = baseOffset + y * stride + x * 4;
             let red = 0;
             let green = 0;
             let blue = 0;
             let alpha = 0;
             let weightTotal = 0;
-            for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny += 1) {
-                const row = boundaryRows && (ny === 0 ? boundaryRows.top : ny === height - 1 ? boundaryRows.bottom : undefined);
-                const colors = row ?? result;
-                const rowOffset = ((ny + top) * imageWidth + left) * 4;
-                const colorStart = row ? 0 : rowOffset;
-                for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx += 1) {
-                    const neighbour = ny * width + nx;
-                    if (mask[neighbour] !== 0) continue;
-                    const offset = rowOffset + nx * 4;
-                    const weight = nx === x || ny === y ? 2 : 1;
-                    const alphaWeight = result[offset + 3] * weight;
-                    const colorOffset = colorStart + nx * 4;
-                    red += colors[colorOffset] * alphaWeight;
-                    green += colors[colorOffset + 1] * alphaWeight;
-                    blue += colors[colorOffset + 2] * alphaWeight;
-                    alpha += alphaWeight;
-                    weightTotal += weight;
+            if (x > 0 && x < maxX && y > 0 && y < maxY && (!boundaryRows || (y > 1 && y < maxY - 1))) {
+                let n = index - width - 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset - stride - 4;
+                    const aw = result[o + 3];
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 1;
+                }
+                n += 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset - stride;
+                    const aw = result[o + 3] * 2;
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 2;
+                }
+                n += 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset - stride + 4;
+                    const aw = result[o + 3];
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 1;
+                }
+                n = index - 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset - 4;
+                    const aw = result[o + 3] * 2;
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 2;
+                }
+                n = index + 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset + 4;
+                    const aw = result[o + 3] * 2;
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 2;
+                }
+                n = index + width - 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset + stride - 4;
+                    const aw = result[o + 3];
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 1;
+                }
+                n += 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset + stride;
+                    const aw = result[o + 3] * 2;
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 2;
+                }
+                n += 1;
+                if (mask[n] === 0) {
+                    const o = centerOffset + stride + 4;
+                    const aw = result[o + 3];
+                    red += result[o] * aw; green += result[o + 1] * aw; blue += result[o + 2] * aw; alpha += aw; weightTotal += 1;
+                }
+            } else {
+                const ny0 = y > 0 ? y - 1 : 0;
+                const ny1 = y < maxY ? y + 1 : maxY;
+                const nx0 = x > 0 ? x - 1 : 0;
+                const nx1 = x < maxX ? x + 1 : maxX;
+                for (let ny = ny0; ny <= ny1; ny += 1) {
+                    const row = boundaryRows && (ny === 0 ? boundaryRows.top : ny === maxY ? boundaryRows.bottom : undefined);
+                    const colors = row ?? result;
+                    const rowOffset = baseOffset + ny * stride;
+                    const colorStart = row ? 0 : rowOffset;
+                    const maskRow = ny * width;
+                    const sameY = ny === y;
+                    for (let nx = nx0; nx <= nx1; nx += 1) {
+                        if (mask[maskRow + nx] !== 0) continue;
+                        const offset = rowOffset + nx * 4;
+                        const weight = sameY || nx === x ? 2 : 1;
+                        const alphaWeight = result[offset + 3] * weight;
+                        const colorOffset = colorStart + nx * 4;
+                        red += colors[colorOffset] * alphaWeight;
+                        green += colors[colorOffset + 1] * alphaWeight;
+                        blue += colors[colorOffset + 2] * alphaWeight;
+                        alpha += alphaWeight;
+                        weightTotal += weight;
+                    }
                 }
             }
-            const offset = ((y + top) * imageWidth + x + left) * 4;
             // 队列中的像素一定接壤上一层已知背景；透明边界也能清除原字形的不透明度。
-            result[offset] = alpha ? Math.round(red / alpha) : 0;
-            result[offset + 1] = alpha ? Math.round(green / alpha) : 0;
-            result[offset + 2] = alpha ? Math.round(blue / alpha) : 0;
-            result[offset + 3] = Math.round(alpha / weightTotal);
+            result[centerOffset] = alpha ? Math.round(red / alpha) : 0;
+            result[centerOffset + 1] = alpha ? Math.round(green / alpha) : 0;
+            result[centerOffset + 2] = alpha ? Math.round(blue / alpha) : 0;
+            result[centerOffset + 3] = Math.round(alpha / weightTotal);
         }
 
         // 完成本层后才公开像素，防止从左到右的处理顺序造成颜色偏斜。
         for (let position = head; position < layerEnd; position += 1) mask[queue[position]] = 0;
         for (; head < layerEnd; head += 1) {
             const index = queue[head];
-            const x = index % width;
-            const y = Math.floor(index / width);
-            for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny += 1) {
-                for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx += 1) {
-                    const neighbour = ny * width + nx;
-                    if (mask[neighbour] !== 1) continue;
-                    mask[neighbour] = 2;
-                    queue[tail++] = neighbour;
+            const y = (index / width) | 0;
+            const x = index - y * width;
+            if (x > 0 && x < maxX && y > 0 && y < maxY) {
+                let n = index - width - 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+                n += 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+                n += 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+                n = index - 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+                n = index + 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+                n = index + width - 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+                n += 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+                n += 1;
+                if (mask[n] === 1) { mask[n] = 2; queue[tail++] = n; }
+            } else {
+                const ny0 = y > 0 ? y - 1 : 0;
+                const ny1 = y < maxY ? y + 1 : maxY;
+                const nx0 = x > 0 ? x - 1 : 0;
+                const nx1 = x < maxX ? x + 1 : maxX;
+                for (let ny = ny0; ny <= ny1; ny += 1) {
+                    const maskRow = ny * width;
+                    for (let nx = nx0; nx <= nx1; nx += 1) {
+                        const neighbour = maskRow + nx;
+                        if (mask[neighbour] !== 1) continue;
+                        mask[neighbour] = 2;
+                        queue[tail++] = neighbour;
+                    }
                 }
             }
         }
@@ -687,37 +771,75 @@ export function planImageGradientRepair(pixels: Uint8ClampedArray, imageWidth: n
     left: number, top: number, width: number, height: number, requireGradient = false): ((target: Uint8ClampedArray) => void) | undefined {
     if (![imageWidth,left,top,width,height].every(Number.isSafeInteger) || imageWidth <= 0 || left < 0 || top < 0
         || width < 3 || height < 3 || left + width > imageWidth || top + height > pixels.length / (imageWidth * 4)) return;
-    const offset = (x: number, y: number) => ((top + y) * imageWidth + left + x) * 4;
-    const corners = [offset(0, 0), offset(width - 1, 0), offset(0, height - 1), offset(width - 1, height - 1)];
-    if (corners.some(index => pixels[index + 3] !== 255)) return;
-    const colors = corners.map(index => [pixels[index], pixels[index + 1], pixels[index + 2]]);
+    const stride = imageWidth * 4;
+    const origin = (top * imageWidth + left) * 4;
+    const rightCol = (width - 1) * 4;
+    const bottomRow = origin + (height - 1) * stride;
+    const i00 = origin, i10 = origin + rightCol, i01 = bottomRow, i11 = bottomRow + rightCol;
+    if (pixels[i00 + 3] !== 255 || pixels[i10 + 3] !== 255 || pixels[i01 + 3] !== 255 || pixels[i11 + 3] !== 255) return;
+    const r00 = pixels[i00], g00 = pixels[i00 + 1], b00 = pixels[i00 + 2];
+    const r10 = pixels[i10], g10 = pixels[i10 + 1], b10 = pixels[i10 + 2];
+    const r01 = pixels[i01], g01 = pixels[i01 + 1], b01 = pixels[i01 + 2];
+    const r11 = pixels[i11], g11 = pixels[i11 + 1], b11 = pixels[i11 + 2];
     // 漫画已判为复杂的区域不能只凭一圈同色边界重新降为纯色；这里只补充有实际变化的渐变。
-    if (requireGradient && colors.every(color => color.every((value, channel) => value === colors[0][channel]))) return;
-    const value = (x: number, y: number, channel: number) => {
-        const u = x / (width - 1), v = y / (height - 1);
-        return (colors[0][channel] * (1 - u) + colors[1][channel] * u) * (1 - v)
-            + (colors[2][channel] * (1 - u) + colors[3][channel] * u) * v;
-    };
-    const matches = (x: number, y: number) => {
-        const index = offset(x, y);
-        if (pixels[index + 3] !== 255) return false;
-        for (let channel = 0; channel < 3; channel++) {
-            if (Math.abs(pixels[index + channel] - value(x, y, channel)) > 1) return false;
+    if (requireGradient
+        && r10 === r00 && g10 === g00 && b10 === b00
+        && r01 === r00 && g01 === g00 && b01 === b00
+        && r11 === r00 && g11 === g00 && b11 === b00) return;
+    const invW = 1 / (width - 1), invH = 1 / (height - 1);
+    const drTop = (r10 - r00) * invW, dgTop = (g10 - g00) * invW, dbTop = (b10 - b00) * invW;
+    const drBot = (r11 - r01) * invW, dgBot = (g11 - g01) * invW, dbBot = (b11 - b01) * invW;
+    for (let x = 0; x < width; x++) {
+        const oT = origin + x * 4;
+        if (pixels[oT + 3] !== 255
+            || Math.abs(pixels[oT] - (r00 + drTop * x)) > 1
+            || Math.abs(pixels[oT + 1] - (g00 + dgTop * x)) > 1
+            || Math.abs(pixels[oT + 2] - (b00 + dbTop * x)) > 1) return;
+        const oB = bottomRow + x * 4;
+        if (pixels[oB + 3] !== 255
+            || Math.abs(pixels[oB] - (r01 + drBot * x)) > 1
+            || Math.abs(pixels[oB + 1] - (g01 + dgBot * x)) > 1
+            || Math.abs(pixels[oB + 2] - (b01 + dbBot * x)) > 1) return;
+    }
+    const drLeft = (r01 - r00) * invH, dgLeft = (g01 - g00) * invH, dbLeft = (b01 - b00) * invH;
+    const drRight = (r11 - r10) * invH, dgRight = (g11 - g10) * invH, dbRight = (b11 - b10) * invH;
+    for (let y = 1; y < height - 1; y++) {
+        const oL = origin + y * stride;
+        if (pixels[oL + 3] !== 255
+            || Math.abs(pixels[oL] - (r00 + drLeft * y)) > 1
+            || Math.abs(pixels[oL + 1] - (g00 + dgLeft * y)) > 1
+            || Math.abs(pixels[oL + 2] - (b00 + dbLeft * y)) > 1) return;
+        const oR = oL + rightCol;
+        if (pixels[oR + 3] !== 255
+            || Math.abs(pixels[oR] - (r10 + drRight * y)) > 1
+            || Math.abs(pixels[oR + 1] - (g10 + dgRight * y)) > 1
+            || Math.abs(pixels[oR + 2] - (b10 + dbRight * y)) > 1) return;
+    }
+    for (let y = 1; y < height - 1; y++) {
+        const rowEnd = origin + y * stride + rightCol;
+        for (let o = origin + y * stride + 4; o < rowEnd; o += 4) {
+            if (pixels[o + 3] !== 255) return;
         }
-        return true;
-    };
-    for (let x = 0; x < width; x++) if (!matches(x, 0) || !matches(x, height - 1)) return;
-    for (let y = 1; y < height - 1; y++) if (!matches(0, y) || !matches(width - 1, y)) return;
-    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
-        if (pixels[offset(x, y) + 3] !== 255) return;
     }
     const length = pixels.length;
     return target => {
         if (target.length !== length) throw new RangeError('背景修补缓冲尺寸不一致');
-        for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
-            const index = offset(x, y);
-            for (let channel = 0; channel < 3; channel++) target[index + channel] = Math.round(value(x, y, channel));
-            target[index + 3] = 255;
+        for (let y = 1; y < height - 1; y++) {
+            const v = y * invH, mv = 1 - v;
+            const lr = r00 * mv + r01 * v, rr = r10 * mv + r11 * v;
+            const lg = g00 * mv + g01 * v, rg = g10 * mv + g11 * v;
+            const lb = b00 * mv + b01 * v, rb = b10 * mv + b11 * v;
+            const dr = (rr - lr) * invW, dg = (rg - lg) * invW, db = (rb - lb) * invW;
+            let cr = lr + dr, cg = lg + dg, cb = lb + db;
+            let o = origin + y * stride + 4;
+            const rowEnd = origin + y * stride + rightCol;
+            for (; o < rowEnd; o += 4) {
+                target[o] = Math.round(cr);
+                target[o + 1] = Math.round(cg);
+                target[o + 2] = Math.round(cb);
+                target[o + 3] = 255;
+                cr += dr; cg += dg; cb += db;
+            }
         }
     };
 }
@@ -775,32 +897,30 @@ export function planNoiseTolerantGradientRepair(
     const c11 = sampleCornerMedianRgb(pixels, imageWidth, imageHeight, left + width - 1, top + height - 1);
     if (!c00 || !c10 || !c01 || !c11) return undefined;
 
-    const corners = [c00, c10, c01, c11];
-    let maxSpan = 0;
-    for (let c = 0; c < 3; c++) {
-        const vals = corners.map(corner => corner[c]);
-        maxSpan = Math.max(maxSpan, Math.max(...vals) - Math.min(...vals));
-    }
+    const r00 = c00[0], g00 = c00[1], b00 = c00[2];
+    const r10 = c10[0], g10 = c10[1], b10 = c10[2];
+    const r01 = c01[0], g01 = c01[1], b01 = c01[2];
+    const r11 = c11[0], g11 = c11[1], b11 = c11[2];
+    const maxSpan = Math.max(
+        Math.max(r00, r10, r01, r11) - Math.min(r00, r10, r01, r11),
+        Math.max(g00, g10, g01, g11) - Math.min(g00, g10, g01, g11),
+        Math.max(b00, b10, b01, b11) - Math.min(b00, b10, b01, b11),
+    );
     if (maxSpan < 4) return undefined;
 
-    const predict = (x: number, y: number, c: number) => {
-        const u = x / (width - 1);
-        const v = y / (height - 1);
-        return (c00[c] * (1 - u) + c10[c] * u) * (1 - v)
-            + (c01[c] * (1 - u) + c11[c] * u) * v;
-    };
+    const stride = imageWidth * 4;
+    const origin = (top * imageWidth + left) * 4;
+    const rightCol = (width - 1) * 4;
+    const bottomRow = origin + (height - 1) * stride;
+    const invW = 1 / (width - 1);
+    const invH = 1 / (height - 1);
 
     let perimeterTotal = 0;
     let perimeterInliers = 0;
     let totalError = 0;
-    const checkBorder = (x: number, y: number): boolean => {
-        const offset = ((top + y) * imageWidth + left + x) * 4;
+    const checkBorderPixel = (offset: number, pr: number, pg: number, pb: number): boolean => {
         if (pixels[offset + 3] !== 255) return false;
-        const err = Math.max(
-            Math.abs(pixels[offset] - predict(x, y, 0)),
-            Math.abs(pixels[offset + 1] - predict(x, y, 1)),
-            Math.abs(pixels[offset + 2] - predict(x, y, 2)),
-        );
+        const err = Math.max(Math.abs(pixels[offset] - pr), Math.abs(pixels[offset + 1] - pg), Math.abs(pixels[offset + 2] - pb));
         perimeterTotal++;
         if (err <= 10) {
             perimeterInliers++;
@@ -809,17 +929,29 @@ export function planNoiseTolerantGradientRepair(
         return true;
     };
 
+    const drTop = (r10 - r00) * invW, dgTop = (g10 - g00) * invW, dbTop = (b10 - b00) * invW;
+    const drBot = (r11 - r01) * invW, dgBot = (g11 - g01) * invW, dbBot = (b11 - b01) * invW;
     for (let x = 0; x < width; x++) {
-        if (!checkBorder(x, 0) || !checkBorder(x, height - 1)) return undefined;
+        if (!checkBorderPixel(origin + x * 4, r00 + drTop * x, g00 + dgTop * x, b00 + dbTop * x)
+            || !checkBorderPixel(bottomRow + x * 4, r01 + drBot * x, g01 + dgBot * x, b01 + dbBot * x)) {
+            return undefined;
+        }
     }
+    const drLeft = (r01 - r00) * invH, dgLeft = (g01 - g00) * invH, dbLeft = (b01 - b00) * invH;
+    const drRight = (r11 - r10) * invH, dgRight = (g11 - g10) * invH, dbRight = (b11 - b10) * invH;
     for (let y = 1; y < height - 1; y++) {
-        if (!checkBorder(0, y) || !checkBorder(width - 1, y)) return undefined;
+        const row = origin + y * stride;
+        if (!checkBorderPixel(row, r00 + drLeft * y, g00 + dgLeft * y, b00 + dbLeft * y)
+            || !checkBorderPixel(row + rightCol, r10 + drRight * y, g10 + dgRight * y, b10 + dbRight * y)) {
+            return undefined;
+        }
     }
     if (perimeterInliers < perimeterTotal * 0.85 || totalError / perimeterInliers > 5.0) return undefined;
 
     for (let y = 1; y < height - 1; y++) {
-        for (let x = 1; x < width - 1; x++) {
-            if (pixels[((top + y) * imageWidth + left + x) * 4 + 3] !== 255) return undefined;
+        const rowEnd = origin + y * stride + rightCol;
+        for (let o = origin + y * stride + 4; o < rowEnd; o += 4) {
+            if (pixels[o + 3] !== 255) return undefined;
         }
     }
 
@@ -827,12 +959,20 @@ export function planNoiseTolerantGradientRepair(
     return target => {
         if (target.length !== expectedLength) throw new RangeError('抗噪渐变修补缓冲尺寸不一致');
         for (let y = 1; y < height - 1; y++) {
-            for (let x = 1; x < width - 1; x++) {
-                const offset = ((top + y) * imageWidth + left + x) * 4;
-                for (let c = 0; c < 3; c++) {
-                    target[offset + c] = Math.max(0, Math.min(255, Math.round(predict(x, y, c))));
-                }
-                target[offset + 3] = 255;
+            const v = y * invH, mv = 1 - v;
+            const lr = r00 * mv + r01 * v, rr = r10 * mv + r11 * v;
+            const lg = g00 * mv + g01 * v, rg = g10 * mv + g11 * v;
+            const lb = b00 * mv + b01 * v, rb = b10 * mv + b11 * v;
+            const dr = (rr - lr) * invW, dg = (rg - lg) * invW, db = (rb - lb) * invW;
+            let cr = lr + dr, cg = lg + dg, cb = lb + db;
+            let o = origin + y * stride + 4;
+            const rowEnd = origin + y * stride + rightCol;
+            for (; o < rowEnd; o += 4) {
+                target[o] = Math.round(cr);
+                target[o + 1] = Math.round(cg);
+                target[o + 2] = Math.round(cb);
+                target[o + 3] = 255;
+                cr += dr; cg += dg; cb += db;
             }
         }
     };

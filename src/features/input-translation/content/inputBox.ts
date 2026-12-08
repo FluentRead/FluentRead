@@ -241,6 +241,14 @@ export function findEmailComposeBoundary(element: HTMLElement): Element | null {
     return element.querySelector?.(EMAIL_COMPOSE_BOUNDARY_SELECTOR) ?? null;
 }
 
+function indexOfChildNode(parent: Node, target: Node): number {
+    let index = 0;
+    for (let child = parent.firstChild; child && child !== target; child = child.nextSibling) {
+        index += 1;
+    }
+    return index;
+}
+
 /** 判断折叠光标是否落在邮件编写框的签名/引用回复区内部或其之后，避免在签名区触发正文翻译。 */
 export function isCaretInOrAfterEmailBoundary(
     element: HTMLElement,
@@ -261,28 +269,16 @@ export function isCaretInOrAfterEmailBoundary(
 
     const directChild = childTowardBoundary.get(focusNode);
     if (directChild) {
-        const boundaryIndex = Array.from(focusNode.childNodes).indexOf(directChild as ChildNode);
-        return focusOffset > boundaryIndex;
+        return focusOffset > indexOfChildNode(focusNode, directChild);
     }
 
     let focusBranch: Node = focusNode;
-    while (!childTowardBoundary.has(focusBranch.parentNode!)) {
-        focusBranch = focusBranch.parentNode!;
+    while (focusBranch.parentNode && !childTowardBoundary.has(focusBranch.parentNode)) {
+        focusBranch = focusBranch.parentNode;
     }
-    const lca = focusBranch.parentNode!;
-    const children = Array.from(lca.childNodes);
-    return children.indexOf(focusBranch as ChildNode) > children.indexOf(childTowardBoundary.get(lca)! as ChildNode);
-}
-
-/** 仅保留克隆树中位于边界节点之前的文档内容，移除边界节点自身及其后续兄弟。 */
-function truncateCloneAtBoundary(clone: HTMLElement, boundary: Element): void {
-    let current: Node = boundary;
-    while (current !== clone) {
-        const parent = current.parentNode!;
-        while (current.nextSibling) parent.removeChild(current.nextSibling);
-        if (current === boundary) parent.removeChild(current);
-        current = parent;
-    }
+    const lca = focusBranch.parentNode;
+    if (!lca) return false;
+    return indexOfChildNode(lca, focusBranch) > indexOfChildNode(lca, childTowardBoundary.get(lca)!);
 }
 
 function isHiddenSerializedElement(el: Element): boolean {
@@ -294,13 +290,14 @@ function isHiddenSerializedElement(el: Element): boolean {
     return Boolean(styleAttr && /(?:^|;)\s*display\s*:\s*none\b/i.test(styleAttr));
 }
 
-/**
- * 把已截断或克隆的编辑宿主片段按块级换行口径序列化为纯文本，
- * 避免断连克隆节点上 innerText 退化为 textContent 而丢失段落换行或混入 style/script/隐藏节点文本。
- */
-export function serializeEditableFragmentText(root: Node): string {
+function serializeEditableTree(
+    root: Node,
+    stopBefore: Element | null,
+    skipSlatePlaceholders: boolean,
+): string {
     let out = '';
     let pendingLineBreak = false;
+    let stopped = false;
 
     const flushLineBreak = (): void => {
         out += '\n';
@@ -308,6 +305,10 @@ export function serializeEditableFragmentText(root: Node): string {
     };
 
     const visit = (node: Node, isRoot: boolean): void => {
+        if (node === stopBefore) {
+            stopped = true;
+            return;
+        }
         if (node.nodeType === 3) {
             const text = normalizeEditableText(node.textContent || '');
             if (!text) return;
@@ -318,6 +319,7 @@ export function serializeEditableFragmentText(root: Node): string {
         if (node.nodeType !== 1 && node.nodeType !== 11) return;
         if (!isRoot && node.nodeType === 1) {
             const el = node as Element;
+            if (skipSlatePlaceholders && el.getAttribute('data-slate-placeholder') !== null) return;
             if (isHiddenSerializedElement(el)) return;
             const tag = el.tagName.toLowerCase();
             if (tag === 'br') {
@@ -327,15 +329,23 @@ export function serializeEditableFragmentText(root: Node): string {
             }
             const isBlock = SERIALIZE_BLOCK_TAGS.has(tag);
             if (isBlock && out.length > 0 && !out.endsWith('\n')) flushLineBreak();
-            for (const child of Array.from(el.childNodes)) visit(child, false);
-            if (isBlock && out.length > 0 && !out.endsWith('\n')) pendingLineBreak = true;
+            for (let child = el.firstChild; child && !stopped; child = child.nextSibling) visit(child, false);
+            if (!stopped && isBlock && out.length > 0 && !out.endsWith('\n')) pendingLineBreak = true;
             return;
         }
-        for (const child of Array.from(node.childNodes)) visit(child, false);
+        for (let child = node.firstChild; child && !stopped; child = child.nextSibling) visit(child, false);
     };
 
     visit(root, true);
     return out;
+}
+
+/**
+ * 把已截断或克隆的编辑宿主片段按块级换行口径序列化为纯文本，
+ * 避免断连克隆节点上 innerText 退化为 textContent 而丢失段落换行或混入 style/script/隐藏节点文本。
+ */
+export function serializeEditableFragmentText(root: Node): string {
+    return serializeEditableTree(root, null, false);
 }
 
 /** 统一编辑器内部的零宽占位与不换行空格，避免宿主表示差异进入原文或打断三连判定。 */
@@ -343,24 +353,14 @@ export function normalizeEditableText(text: string): string {
     return text.replace(IGNORED_EDITABLE_CHARACTERS, '').replace(/\u00A0/g, ' ');
 }
 
-/** 获取输入目标中的纯文本；编辑宿主按可见换行读取，裁剪 Gmail/Outlook 签名与引用并剔除空占位提示。 */
+/** 获取输入目标中的纯文本；编辑宿主按可见换行读取，零克隆裁剪 Gmail/Outlook 签名与引用并剔除空占位提示。 */
 export function getInputBoxText(element: HTMLElement): string {
     if (isFormControl(element)) return element.value;
 
     const boundary = findEmailComposeBoundary(element);
     const hasSlatePlaceholder = Boolean(element.querySelector?.(SLATE_PLACEHOLDER_SELECTOR));
     if (boundary || hasSlatePlaceholder) {
-        if (typeof element.cloneNode !== 'function') return '';
-        const clone = element.cloneNode(true) as HTMLElement;
-        if (boundary) {
-            truncateCloneAtBoundary(clone, clone.querySelector(EMAIL_COMPOSE_BOUNDARY_SELECTOR)!);
-        }
-        if (hasSlatePlaceholder) {
-            for (const node of Array.from(clone.querySelectorAll(SLATE_PLACEHOLDER_SELECTOR))) {
-                node.remove();
-            }
-        }
-        const stripped = serializeEditableFragmentText(clone);
+        const stripped = serializeEditableTree(element, boundary, hasSlatePlaceholder);
         return stripped.trim() ? stripped : '';
     }
 

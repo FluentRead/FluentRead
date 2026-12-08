@@ -349,5 +349,20 @@ describe('privacy activity masking and snapshot aggregation', () => {
     const blankOnly = createPrivacyDetector(policy, ['   ']);
     expect(blankOnly('Ordinary prose')).toEqual([]);
     expect(blankOnly('Paragraph 1 : ordinary prose without secrets.')).toEqual([]);
+    expect(blankOnly(': leading colon without label')).toEqual([]);
+    expect(blankOnly('a: single char prefix')).toEqual([]);
+    expect(blankOnly('备注: 普通中文说明')).toEqual([]);
+    expect(blankOnly('\u3000phone: 13800138000')).toEqual([
+      {category: 'phone', start: 8, end: 19},
+    ]);
+
+    const cjkTerm = '秘境';
+    const collidingChar = String.fromCharCode(cjkTerm.charCodeAt(0) + 64);
+    const cjkDetector = createPrivacyDetector(policy, [cjkTerm]);
+    expect(cjkDetector(`${collidingChar}普通文本`)).toEqual([]);
+    expect(cjkDetector(`秘${collidingChar}普通文本`)).toEqual([]);
+    expect(cjkDetector(`探索${cjkTerm}之旅`)).toEqual([
+      {category: 'custom', start: 2, end: 4},
+    ]);
   });
 });

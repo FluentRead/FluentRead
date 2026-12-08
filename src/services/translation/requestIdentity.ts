@@ -38,6 +38,30 @@ type TranslationIdentityPorts = Pick<TranslationBrokerDependencies,
 /** 纯策略的组装只保存端口，不保存请求、配置快照或计算结果。 */
 export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) {
     const endpointMemo = new WeakMap<TranslationProviderConfigSnapshot, Map<string, string>>();
+    const freePolicyMemo = new WeakMap<TranslationProviderConfigSnapshot, {
+        readonly version: 4;
+        readonly order: TranslationProviderConfigSnapshot['freeTranslationOrder'];
+        readonly mode: TranslationProviderConfigSnapshot['freeTranslationMode'];
+        readonly nativeBatch: ReadonlyArray<readonly [string, boolean]>;
+    }>();
+    function getFreeTranslationPolicy(current: TranslationProviderConfigSnapshot) {
+        const cacheOwner = getTranslationSnapshotBase(current);
+        let policy = freePolicyMemo.get(cacheOwner);
+        if (!policy) {
+            policy = {
+                // v4 使用后台动态权重；缓存按用户模式隔离，不随每次性能观测抖动。
+                version: 4,
+                order: current.freeTranslationOrder,
+                mode: current.freeTranslationMode,
+                nativeBatch: [
+                    [services.google, isNativeTranslationBatchEnabled(services.google, current.nativeBatchTranslationEnabled)],
+                    [services.microsoft, isNativeTranslationBatchEnabled(services.microsoft, current.nativeBatchTranslationEnabled)],
+                ],
+            };
+            freePolicyMemo.set(cacheOwner, policy);
+        }
+        return policy;
+    }
     function getSelectedModel(
         current: TranslationProviderConfigSnapshot,
         service: string,
@@ -140,6 +164,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ? glossaryEntries.map(({source, target}) => ({source, target: target || source}))
             : getTranslationGlossaryTerms(current, origin);
 
+        const usesPageContext = isAIContextEnabled(execution, modelOverride) || Boolean(subtitleContext);
+
         return deps.buildTranslationCacheKey({
             requestMode: mode,
             sourceText: origin,
@@ -156,14 +182,7 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ...(subtitleContext ? {subtitleContext: subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
             endpoint: getProviderEndpoint(current, service),
             azureOpenaiEndpoint: service === 'azureOpenai' ? current.azureOpenaiEndpoint : undefined,
-            ...(service === 'freeTranslation' ? {freeTranslationPolicy: {
-                // v4 使用后台动态权重；缓存按用户模式隔离，不随每次性能观测抖动。
-                version: 4,
-                order: current.freeTranslationOrder,
-                mode: current.freeTranslationMode,
-                nativeBatch: [services.google, services.microsoft].map(id =>
-                    [id, isNativeTranslationBatchEnabled(id, current.nativeBatchTranslationEnabled)]),
-            }} : {}),
+            ...(service === 'freeTranslation' ? {freeTranslationPolicy: getFreeTranslationPolicy(current)} : {}),
             // v3 将相邻自动数学字面值合为有界保护组，旧文档缓存不能绕过完整恢复契约。
             // 仅分隔文档请求；网页缓存、已保存译文和人工校订不清空。
             ...(current.glossaryMatchContext?.context === 'document' ? {documentTranslationPolicy: {version: 3}} : {}),
@@ -182,11 +201,11 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
                 : undefined,
             // 步骤 1：DeepL 把标题上下文直接发送给 provider；AI adapter 通过 prompt 注入页面上下文。
             context: service === 'deepL' ? context : undefined,
-            pageContext: isAIContextEnabled(execution, modelOverride) || subtitleContext ? pageContext : undefined,
+            pageContext: usesPageContext ? pageContext : undefined,
             // v2 补齐跨语种短原文异常扩写的软恢复门禁。旧上下文结果未经过此门禁，
             // 仅隔离实际携带 AI 页面上下文的正文缓存，摘要、无上下文与机器翻译身份保持稳定。
             // 新身份中的结果已经复验；缓存读取仍只拒绝确定泄漏，合法长扩写不会每次重试。
-            ...(pageContext.trim() && (isAIContextEnabled(execution, modelOverride) || subtitleContext)
+            ...(usesPageContext && pageContext.trim()
                 ? {pageContextValidationPolicy: {version: 2}}
                 : {}),
             ...((service === 'chromeTranslator' || service === 'localTranslation')

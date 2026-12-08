@@ -7,10 +7,11 @@
  */
 
 import {normalizeConfig, type Config} from '@/src/core/config/model';
+import {cloneConfigValue} from '@/src/core/config/model/clone';
 import {
     extractConfigCredentials,
     mergeConfigCredentials,
-    sanitizeConfigCredentials,
+    stripOwnedNormalizedConfigCredentials,
     type PublicConfig,
 } from '@/src/core/config/credentials';
 import {dropCredentialsForChangedDestinations} from '@/src/core/config/credentialBinding';
@@ -45,7 +46,7 @@ export interface ConfigHistoryState {
 }
 
 export function toPublicConfig(value: unknown): PublicConfig {
-    return sanitizeConfigCredentials(normalizeConfig(value)) as PublicConfig;
+    return stripOwnedNormalizedConfigCredentials(normalizeConfig(value)) as PublicConfig;
 }
 
 /**
@@ -60,7 +61,7 @@ export function toRestorableConfig(value: unknown): RestorableConfig {
     const snapshotSource = isConfigRecord(value)
         ? {...value, videoServiceDefaultMigrated: true}
         : value;
-    const restorable = {...toPublicConfig(snapshotSource)} as Record<string, unknown>;
+    const restorable = toPublicConfig(snapshotSource) as Record<string, unknown>;
     for (const field of CONFIG_NON_RESTORABLE_FIELDS) delete restorable[field];
     return restorable as RestorableConfig;
 }
@@ -84,6 +85,20 @@ export function restoreRestorableConfig(value: unknown, currentValue: unknown): 
 
 export function serializeConfigHistory(value: ConfigHistoryState): string {
     return JSON.stringify(value);
+}
+
+/** 仅限内部已校验历史快照使用：直接深克隆已脱敏的可恢复条目，跳过重复 normalizeConfig。 */
+export function cloneNormalizedConfigHistory(value: ConfigHistoryState): ConfigHistoryState {
+    return {
+        schemaVersion: CONFIG_HISTORY_SCHEMA_VERSION,
+        entries: value.entries.map((entry) => ({
+            version: entry.version,
+            savedAt: entry.savedAt,
+            config: cloneConfigValue(entry.config) as RestorableConfig,
+        })),
+        cursor: value.cursor,
+        nextVersion: value.nextVersion,
+    };
 }
 
 export function cloneConfigHistory(value: ConfigHistoryState): ConfigHistoryState {

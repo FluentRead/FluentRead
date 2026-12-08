@@ -109,33 +109,25 @@ function adoptSharedLoadingStylesheet(shadow: ShadowRoot, document: Document): b
   }
 }
 
-/** 创建固定外部布局、完全隔离内部视觉的加载指示器。 */
-export function createTranslationLoadingIndicator(
-  document: Document,
-  options: TranslationLoadingIndicatorOptions,
-): HTMLElement {
+interface LoadingIndicatorTemplates {
+  readonly host: HTMLElement
+  readonly visual: HTMLElement
+}
+
+const loadingIndicatorTemplates = new WeakMap<Document, LoadingIndicatorTemplates>()
+
+function getLoadingIndicatorTemplates(document: Document): LoadingIndicatorTemplates {
+  const existing = loadingIndicatorTemplates.get(document)
+  if (existing) return existing
+
   const host = document.createElement('span')
-  const normalized = normalizeTranslationLoadingStyle(options.style)
-  const style = resolveTranslationLoadingStyle(normalized, {
-    date: options.date,
-    random: options.random,
-    previousStyle: normalized === 'each-random' ? lastEachRandomStyle : undefined,
-  })
-  if (normalized === 'each-random') lastEachRandomStyle = style
   host.className = 'fluent-read-loading'
   host.setAttribute('aria-hidden', 'true')
   host.setAttribute('translate', 'no')
-  host.setAttribute('data-fr-loading-style', style)
-  host.setAttribute('data-fr-motion', options.animated ? 'animated' : 'static')
-  if (options.paused) host.setAttribute('data-fr-paused', 'true')
-  if (options.cacheHit) host.setAttribute('data-fr-cache', 'true')
   for (const [property, value] of HOST_IMPORTANT_STYLES) {
     host.style.setProperty(property, value, 'important')
   }
 
-  // closed root 也不会被全文扫描当作待翻译页面内容，并阻止宿主页脚本
-  // 直接改写内部样式；外层 host 仍保留状态机需要的可观察标记。
-  const shadow = host.attachShadow({mode: 'closed'})
   const visual = document.createElement('span')
   visual.className = 'fr-loading-visual'
   visual.setAttribute('aria-hidden', 'true')
@@ -144,6 +136,35 @@ export function createTranslationLoadingIndicator(
     document.createElement('i'),
     document.createElement('i'),
   )
+
+  const templates: LoadingIndicatorTemplates = {host, visual}
+  loadingIndicatorTemplates.set(document, templates)
+  return templates
+}
+
+/** 创建固定外部布局、完全隔离内部视觉的加载指示器。 */
+export function createTranslationLoadingIndicator(
+  document: Document,
+  options: TranslationLoadingIndicatorOptions,
+): HTMLElement {
+  const templates = getLoadingIndicatorTemplates(document)
+  const host = templates.host.cloneNode(false) as HTMLElement
+  const normalized = normalizeTranslationLoadingStyle(options.style)
+  const style = resolveTranslationLoadingStyle(normalized, {
+    date: options.date,
+    random: options.random,
+    previousStyle: normalized === 'each-random' ? lastEachRandomStyle : undefined,
+  })
+  if (normalized === 'each-random') lastEachRandomStyle = style
+  host.setAttribute('data-fr-loading-style', style)
+  host.setAttribute('data-fr-motion', options.animated ? 'animated' : 'static')
+  if (options.paused) host.setAttribute('data-fr-paused', 'true')
+  if (options.cacheHit) host.setAttribute('data-fr-cache', 'true')
+
+  // closed root 也不会被全文扫描当作待翻译页面内容，并阻止宿主页脚本
+  // 直接改写内部样式；外层 host 仍保留状态机需要的可观察标记。
+  const shadow = host.attachShadow({mode: 'closed'})
+  const visual = templates.visual.cloneNode(true)
   if (!adoptSharedLoadingStylesheet(shadow, document)) {
     const stylesheet = document.createElement('style')
     stylesheet.textContent = LOADING_INDICATOR_STYLES

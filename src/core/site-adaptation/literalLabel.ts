@@ -4,37 +4,104 @@
  * 主要内容：忽略扩展副本，要求首个非空节点为 b/i 命令式标识符，其余文字只允许出现在平衡括号中。
  * 模块边界：只读取与克隆传入 DOM，不匹配站点或命令关键词，不改变宿主内容或读取配置。
  */
-import {safeClosest} from '../translation/dom';
+import {getElementTagName, safeClosest} from '../translation/dom';
 
 // 命令、参数、路径、逗号列表，以及命令后只接 -/-- 选项的组合（可跨行）。
 // 普通粗体句子的后续单词没有选项前缀，仍然进入翻译；不内置命令词表。
 const literalTokenPattern = /^[\w.+/-]+(?:(?:\s*,\s*[\w.+/-]+)+|(?:\s+--?\w[\w-]*)+)?$/u;
+const letterOrNumberPattern = /[\p{L}\p{N}]/u;
+
+function isOwnedArtifact(node: Node): boolean {
+    return node.nodeType === 1 && (node as Element).getAttribute('data-fr-translation-owned') === 'true';
+}
+
+function isBoldOrItalic(element: Element): boolean {
+    const tag = getElementTagName(element);
+    return tag === 'b' || tag === 'i';
+}
+
+/** 只读提取排除扩展自有节点后的元素文本，不克隆 DOM 以避免触发自定义元素构造器或站点副作用。 */
+function extractUnownedText(root: Element): string {
+    const stack: Node[] = [];
+    for (let index = root.childNodes.length - 1; index >= 0; index -= 1) {
+        stack.push(root.childNodes[index]!);
+    }
+    let text = '';
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (current.nodeType === 3) {
+            text += (current as Text).data;
+        } else if (current.nodeType === 1 && !isOwnedArtifact(current)) {
+            for (let index = current.childNodes.length - 1; index >= 0; index -= 1) {
+                stack.push(current.childNodes[index]!);
+            }
+        }
+    }
+    return text;
+}
 
 function matchesLiteralLabel(label: Element): boolean {
-    const clone = label.cloneNode(true) as Element;
-    clone.querySelectorAll('[data-fr-translation-owned="true"]').forEach((node) => node.remove());
-    const first = [...clone.childNodes].find((node) =>
-        (node.nodeType === 1 || node.nodeType === 3) && Boolean(node.textContent!.trim()));
-    if (!first || first.nodeType !== 1) return false;
-    if (!(first as Element).matches('b, i')) return false;
-    if (!literalTokenPattern.test(first.textContent!.trim())) return false;
-    // 链接中的说明也属于普通文字，不能随链接一起删除后误认成标签。
-    clone.querySelectorAll('b, i').forEach((node) => {
-        if (literalTokenPattern.test(node.textContent!.trim())) node.remove();
-    });
+    let firstElement: Element | null = null;
+    let firstChildIndex = -1;
+    const children = label.childNodes;
+    for (let index = 0; index < children.length; index += 1) {
+        const child = children[index]!;
+        if (child.nodeType === 3) {
+            if ((child as Text).data.trim()) return false;
+            continue;
+        }
+        if (child.nodeType !== 1 || isOwnedArtifact(child)) continue;
+        const element = child as Element;
+        const text = extractUnownedText(element).trim();
+        if (!text) continue;
+        if (!isBoldOrItalic(element) || !literalTokenPattern.test(text)) return false;
+        firstElement = element;
+        firstChildIndex = index;
+        break;
+    }
+    if (!firstElement) return false;
+
     let depth = 0;
-    for (const character of clone.textContent!) {
-        if (character === '(') depth += 1;
-        else if (character === ')') {
-            if (depth === 0) return false;
-            depth -= 1;
-        } else if (depth === 0 && /[\p{L}\p{N}]/u.test(character)) return false;
+    const stack: Node[] = [];
+    for (let index = children.length - 1; index > firstChildIndex; index -= 1) {
+        stack.push(children[index]!);
+    }
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (current.nodeType === 3) {
+            const text = (current as Text).data;
+            for (let index = 0; index < text.length; index += 1) {
+                const code = text.charCodeAt(index);
+                if (code === 40) depth += 1;
+                else if (code === 41) {
+                    if (depth === 0) return false;
+                    depth -= 1;
+                } else if (depth === 0) {
+                    if (code < 0x80) {
+                        if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) return false;
+                    } else {
+                        const cp = text.codePointAt(index)!;
+                        const step = cp > 0xFFFF ? 2 : 1;
+                        if (letterOrNumberPattern.test(text.slice(index, index + step))) return false;
+                        if (step === 2) index += 1;
+                    }
+                }
+            }
+        } else if (current.nodeType === 1 && !isOwnedArtifact(current)) {
+            const element = current as Element;
+            // 链接中的说明也属于普通文字，只跳过字面命令 b/i 子树。
+            if (isBoldOrItalic(element) && literalTokenPattern.test(extractUnownedText(element).trim())) continue;
+            for (let index = element.childNodes.length - 1; index >= 0; index -= 1) {
+                stack.push(element.childNodes[index]!);
+            }
+        }
     }
     return depth === 0;
 }
 
 /** 选择器仅限定检查范围；命中选择器本身不足以把完整说明段判定为标签。 */
 export function isLiteralLabel(element: Element, selectors: readonly string[]): boolean {
+    if (selectors.length === 0) return false;
     return selectors.some((selector) => {
         const label = safeClosest(element, selector);
         return Boolean(label && matchesLiteralLabel(label));
@@ -43,6 +110,7 @@ export function isLiteralLabel(element: Element, selectors: readonly string[]): 
 
 /** 字面标记仍留在译文骨架中；匹配范围内的完整句子不会仅因粗体或斜体而被保护。 */
 export function isLiteralToken(element: Element, selectors: readonly string[]): boolean {
+    if (selectors.length === 0) return false;
     return selectors.some((selector) => {
         const token = safeClosest(element, selector);
         if (!token) return false;

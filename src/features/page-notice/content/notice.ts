@@ -180,32 +180,60 @@ function createNoticeMark(language: Parameters<typeof translate>[1]): HTMLElemen
     return fallback;
 }
 
+const HOST_IMPORTANT_STYLES: ReadonlyArray<readonly [string, string]> = [
+    ['display', 'block'],
+    ['position', 'fixed'],
+    ['top', '0'],
+    ['left', '0'],
+    ['right', 'auto'],
+    ['bottom', 'auto'],
+    ['width', '0'],
+    ['height', '0'],
+    ['margin', '0'],
+    ['padding', '0'],
+    ['border', '0'],
+    ['background', 'transparent'],
+    ['overflow', 'visible'],
+    ['opacity', '1'],
+    ['visibility', 'visible'],
+    ['transform', 'none'],
+    ['pointer-events', 'none'],
+    ['z-index', '2147483647'],
+];
+
+const sharedNoticeStylesheets = new WeakMap<Document, CSSStyleSheet>();
+
+function adoptSharedNoticeStylesheet(shadow: ShadowRoot, ownerDocument: Document): boolean {
+    let sheet = sharedNoticeStylesheets.get(ownerDocument);
+    if (!sheet) {
+        const Ctor = (ownerDocument.defaultView as (Window & {CSSStyleSheet?: typeof CSSStyleSheet}) | null)?.CSSStyleSheet;
+        if (typeof Ctor !== 'function') return false;
+        try {
+            const candidate = new Ctor();
+            if (typeof candidate.replaceSync !== 'function') return false;
+            candidate.replaceSync(noticeStyles);
+            sharedNoticeStylesheets.set(ownerDocument, candidate);
+            sheet = candidate;
+        } catch {
+            return false;
+        }
+    }
+    try {
+        const adopted = shadow.adoptedStyleSheets;
+        if (!Array.isArray(adopted)) return false;
+        shadow.adoptedStyleSheets = [...adopted, sheet];
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function applyHostStyles(host: HTMLElement): void {
     // 宿主页样式不能把通知重新放回文档流，也不能用 transform/overflow
     // 截断它。关键布局使用 inline !important，具体外观留在 Shadow Root。
-    const importantStyles: Record<string, string> = {
-        display: 'block',
-        position: 'fixed',
-        top: '0',
-        left: '0',
-        right: 'auto',
-        bottom: 'auto',
-        width: '0',
-        height: '0',
-        margin: '0',
-        padding: '0',
-        border: '0',
-        background: 'transparent',
-        overflow: 'visible',
-        opacity: '1',
-        visibility: 'visible',
-        transform: 'none',
-        'pointer-events': 'none',
-        'z-index': '2147483647',
-    };
-    Object.entries(importantStyles).forEach(([property, value]) => {
+    for (const [property, value] of HOST_IMPORTANT_STYLES) {
         host.style.setProperty(property, value, 'important');
-    });
+    }
 }
 
 function getNoticeStack(): HTMLElement {
@@ -231,11 +259,15 @@ function getNoticeStack(): HTMLElement {
     applyHostStyles(host);
 
     const shadow = host.attachShadow({mode: 'open'});
-    const style = document.createElement('style');
-    style.textContent = noticeStyles;
     const stack = document.createElement('div');
     stack.className = 'notice-stack';
-    shadow.append(style, stack);
+    if (adoptSharedNoticeStylesheet(shadow, document)) {
+        shadow.append(stack);
+    } else {
+        const style = document.createElement('style');
+        style.textContent = noticeStyles;
+        shadow.append(style, stack);
+    }
 
     noticeHost = host;
     noticeStack = stack;

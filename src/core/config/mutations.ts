@@ -9,6 +9,27 @@ import {dropCredentialsForChangedDestinations} from './credentialBinding';
 import {CONFIG_CREDENTIAL_FIELDS, extractConfigCredentials, mergeConfigCredentials, sanitizeConfigCredentials, type ConfigCredentialField, type ConfigCredentials} from './credentials';
 const CONFIG_PATCH_PROTECTED_FIELDS = new Set<string>(['count', 'videoServiceDefaultMigrated', 'aiPlatformDefaultRemovalMigrated']);
 const CONFIG_CREDENTIAL_FIELD_SET = new Set<string>(CONFIG_CREDENTIAL_FIELDS);
+// 与 credentialBinding.ts 中 tokenCredentialDestination 读取的全部路由字段一致；
+// 补丁不包含任何这些字段时，目标端点不会变化，无需重跑 normalizeConfig 与目的地解绑。
+const DESTINATION_BINDING_FIELDS = new Set<string>([
+    'proxy',
+    'custom',
+    'newApiUrl',
+    'azureOpenaiEndpoint',
+    'deeplx',
+    'deeplApiPlan',
+    'serviceRegion',
+    'minimaxBillingPlan',
+    'minimaxRegion',
+    'mimoBillingPlan',
+    'mimoRegion',
+    'model',
+    'customModel',
+    'documentModel',
+    'documentCustomModel',
+    'featureModels',
+    'customOpenAIProviders',
+]);
 
 export function isConfigObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -113,6 +134,7 @@ export function bindConfigPatchCredentialsToDestinations(
     allowCredentialUpdates: boolean,
 ): Record<string, unknown> {
     if (!allowCredentialUpdates) return patch;
+    if (!Object.keys(patch).some((key) => DESTINATION_BINDING_FIELDS.has(key))) return patch;
     const nextConfig = normalizeConfig({...currentValue, ...patch});
     // 普通 UI 会提交完整 draft，只有真实变化的凭据项才拥有重绑意图。
     const explicitlyBoundTokens = new Set([

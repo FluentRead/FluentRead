@@ -144,8 +144,10 @@ export function createImageTextSegmentationSupport(seg:Uint8Array,width:number,h
             if(work>MAX_PROJECTION_SAMPLES-samples)return;
             samples+=work;
             const bits=new Uint8Array(bytes);
+            const hRow=new Uint8Array(rw);
             const rows=new Map<number,Uint8Array>();
             // 先水平整数重采样、再垂直整数重采样；缩小时同样低通，不先二值化。
+            // 同步按 HALO 半径可分离预膨胀写入 bits，使后续逐像素查询降为 O(1) 单次位测试。
             for(let y=0;y<rh;y++){
                 const kernel=vertical[y],vVals=kernel.values,vLen=vVals.length;
                 for(const key of rows.keys())if(key<kernel.start)rows.delete(key);
@@ -162,19 +164,31 @@ export function createImageTextSegmentationSupport(seg:Uint8Array,width:number,h
                     }
                     rows.set(sourceY,row);activeRows[k]=row;
                 }
+                let rowHasInk=false;
                 for(let x=0;x<rw;x++){
                     let sum=0;
                     for(let k=0;k<vLen;k++)sum+=activeRows[k][x]*vVals[k];
-                    if(rounded(sum)>=128){const index=y*rw+x;bits[index>>>3]|=1<<(index&7);}
+                    if(rounded(sum)>=128){
+                        rowHasInk=true;
+                        const hx0=Math.max(0,x-HALO),hx1=Math.min(rw-1,x+HALO);
+                        for(let hx=hx0;hx<=hx1;hx++)hRow[hx]=1;
+                    }
+                }
+                if(rowHasInk){
+                    const dy0=Math.max(0,y-HALO),dy1=Math.min(rh-1,y+HALO);
+                    for(let dy=dy0;dy<=dy1;dy++){
+                        const rowBase=dy*rw;
+                        for(let x=0;x<rw;x++){
+                            if(hRow[x]){const index=rowBase+x;bits[index>>>3]|=1<<(index&7);}
+                        }
+                    }
+                    hRow.fill(0);
                 }
             }
             return (x:number,y:number):boolean=>{
                 if(!active||!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||x<left||y<top||x>=right||y>=bottom)return false;
-                for(let ny=Math.max(y0,y-HALO);ny<Math.min(y1,y+HALO+1);ny++)for(let nx=Math.max(x0,x-HALO);nx<Math.min(x1,x+HALO+1);nx++){
-                    const index=(ny-y0)*rw+nx-x0;
-                    if((bits[index>>>3]&(1<<(index&7)))!==0)return true;
-                }
-                return false;
+                const index=(y-y0)*rw+x-x0;
+                return (bits[index>>>3]&(1<<(index&7)))!==0;
             };
         },
     });

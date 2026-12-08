@@ -10,6 +10,17 @@ export const VIDEO_AI_SAMPLE_RATE = 16_000;
 const AMBIENT_SILENCE_MAX_RMS = 0.0018;
 const AMBIENT_SILENCE_MAX_PEAK = 0.008;
 const AMBIENT_SILENCE_MAX_ACTIVE_FRAME_RATIO = 0.02;
+const BASE64_CODES = new Uint8Array(64);
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+for (let index = 0; index < 64; index += 1) BASE64_CODES[index] = BASE64_ALPHABET.charCodeAt(index);
+const ASCII_DECODER = new TextDecoder('ascii');
+
+function toPcm16(raw: number): number {
+  if (!Number.isFinite(raw)) return 0;
+  if (raw <= -1) return -0x8000;
+  if (raw >= 1) return 0x7fff;
+  return raw < 0 ? Math.round(raw * 0x8000) : Math.round(raw * 0x7fff);
+}
 
 export interface VideoAiSpeechActivity {
   active: boolean;
@@ -57,6 +68,13 @@ export class VideoAiStreamingResampler {
     let mono: Float32Array;
     if (channels.length === 1) {
       mono = channels[0];
+    } else if (channels.length === 2 && channels[0].length === sourceLength && channels[1].length === sourceLength) {
+      mono = new Float32Array(sourceLength);
+      const left = channels[0];
+      const right = channels[1];
+      for (let index = 0; index < sourceLength; index += 1) {
+        mono[index] = ((left[index] || 0) + (right[index] || 0)) * 0.5;
+      }
     } else {
       mono = new Float32Array(sourceLength);
       for (let index = 0; index < sourceLength; index += 1) {
@@ -82,25 +100,38 @@ export class VideoAiStreamingResampler {
         this.filterHistory = new Float32Array(prevCount);
         this.filterHistoryCount = 0;
       }
+      const history = this.filterHistory;
+      const historyCount = this.filterHistoryCount;
       const smoothed = new Float32Array(sourceLength);
-      for (let index = 0; index < sourceLength; index += 1) {
-        const windowCount = Math.min(taps, this.filterHistoryCount + index + 1);
+      const boundaryEnd = Math.min(sourceLength, prevCount);
+      for (let index = 0; index < boundaryEnd; index += 1) {
+        const windowCount = Math.min(taps, historyCount + index + 1);
         let sum = 0;
         for (let tap = 0; tap < windowCount; tap += 1) {
           const pos = index - tap;
-          sum += pos >= 0 ? mono[pos] : this.filterHistory[this.filterHistoryCount + pos];
+          sum += pos >= 0 ? mono[pos] : history[historyCount + pos];
         }
         smoothed[index] = sum / windowCount;
       }
-      const nextCount = Math.min(prevCount, this.filterHistoryCount + sourceLength);
-      const nextHistory = new Float32Array(prevCount);
-      for (let index = 0; index < nextCount; index += 1) {
-        const fromEnd = nextCount - index;
-        nextHistory[index] = fromEnd <= sourceLength
-          ? mono[sourceLength - fromEnd]
-          : this.filterHistory[this.filterHistoryCount - (fromEnd - sourceLength)];
+      if (taps === 3) {
+        for (let index = boundaryEnd; index < sourceLength; index += 1) {
+          smoothed[index] = (mono[index] + mono[index - 1] + mono[index - 2]) / 3;
+        }
+      } else {
+        for (let index = boundaryEnd; index < sourceLength; index += 1) {
+          let sum = 0;
+          for (let tap = 0; tap < taps; tap += 1) sum += mono[index - tap];
+          smoothed[index] = sum / taps;
+        }
       }
-      this.filterHistory = nextHistory;
+      const nextCount = Math.min(prevCount, historyCount + sourceLength);
+      const keepHistory = nextCount - Math.min(nextCount, sourceLength);
+      if (keepHistory > 0) {
+        history.copyWithin(0, historyCount - keepHistory, historyCount);
+      }
+      for (let index = keepHistory; index < nextCount; index += 1) {
+        history[index] = mono[sourceLength - (nextCount - index)];
+      }
       this.filterHistoryCount = nextCount;
       filtered = smoothed;
     }
@@ -112,23 +143,22 @@ export class VideoAiStreamingResampler {
       : 0;
     const output = new Float32Array(Math.max(0, estimatedLength));
     let outputLength = 0;
+    let position = this.nextOutputSourcePosition;
+    const limit = chunkEnd + 1e-7;
+    const previous = this.previousSample;
 
-    const readSample = (globalIndex: number): number => {
-      if (globalIndex < chunkStart) return this.previousSample;
-      return filtered[Math.min(sourceLength - 1, Math.max(0, globalIndex - chunkStart))];
-    };
-
-    while (this.nextOutputSourcePosition <= chunkEnd + 1e-7 && outputLength < output.length) {
-      const leftIndex = Math.floor(this.nextOutputSourcePosition);
-      const rightIndex = Math.min(leftIndex + 1, chunkEnd);
-      const fraction = this.nextOutputSourcePosition - leftIndex;
-      const left = readSample(leftIndex);
-      const right = readSample(rightIndex);
+    while (position <= limit && outputLength < output.length) {
+      const leftIndex = Math.floor(position);
+      const rightIndex = leftIndex < chunkEnd ? leftIndex + 1 : chunkEnd;
+      const fraction = position - leftIndex;
+      const left = leftIndex < chunkStart ? previous : filtered[leftIndex - chunkStart];
+      const right = filtered[rightIndex - chunkStart];
       output[outputLength] = left + (right - left) * fraction;
       outputLength += 1;
-      this.nextOutputSourcePosition += ratio;
+      position += ratio;
     }
 
+    this.nextOutputSourcePosition = position;
     this.totalInputSamples += sourceLength;
     this.previousSample = filtered[sourceLength - 1];
     return output.subarray(0, outputLength);
@@ -187,19 +217,48 @@ export function isVideoAiAmbientSilence(activity: VideoAiSpeechActivity): boolea
 
 /** 将 Float32 PCM 压成 16-bit little-endian，减少扩展消息约一半体积。 */
 export function encodeVideoAiPcm16Base64(audio: Float32Array): string {
-  if (audio.length === 0) return '';
-  const bytes = new Uint8Array(audio.length * 2);
-  const view = new DataView(bytes.buffer);
-  for (let index = 0; index < audio.length; index += 1) {
-    const sample = Math.max(-1, Math.min(1, Number.isFinite(audio[index]) ? audio[index] : 0));
-    const value = sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
-    view.setInt16(index * 2, value, true);
+  const length = audio.length;
+  if (length === 0) return '';
+  const out = new Uint8Array(Math.ceil((length * 2) / 3) * 4);
+  const fullTriples = length - (length % 3);
+  let outOffset = 0;
+  for (let index = 0; index < fullTriples; index += 3) {
+    const s0 = toPcm16(audio[index]);
+    const s1 = toPcm16(audio[index + 1]);
+    const s2 = toPcm16(audio[index + 2]);
+    const n0 = ((s0 & 0xff) << 16) | (((s0 >>> 8) & 0xff) << 8) | (s1 & 0xff);
+    const n1 = (((s1 >>> 8) & 0xff) << 16) | ((s2 & 0xff) << 8) | ((s2 >>> 8) & 0xff);
+    out[outOffset] = BASE64_CODES[n0 >>> 18];
+    out[outOffset + 1] = BASE64_CODES[(n0 >>> 12) & 63];
+    out[outOffset + 2] = BASE64_CODES[(n0 >>> 6) & 63];
+    out[outOffset + 3] = BASE64_CODES[n0 & 63];
+    out[outOffset + 4] = BASE64_CODES[n1 >>> 18];
+    out[outOffset + 5] = BASE64_CODES[(n1 >>> 12) & 63];
+    out[outOffset + 6] = BASE64_CODES[(n1 >>> 6) & 63];
+    out[outOffset + 7] = BASE64_CODES[n1 & 63];
+    outOffset += 8;
   }
-
-  const parts: string[] = [];
-  const chunkSize = 8_192;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    parts.push(String.fromCharCode(...bytes.subarray(index, index + chunkSize)));
+  const remainder = length - fullTriples;
+  if (remainder === 1) {
+    const s0 = toPcm16(audio[fullTriples]);
+    const n = ((s0 & 0xff) << 16) | (((s0 >>> 8) & 0xff) << 8);
+    out[outOffset] = BASE64_CODES[n >>> 18];
+    out[outOffset + 1] = BASE64_CODES[(n >>> 12) & 63];
+    out[outOffset + 2] = BASE64_CODES[(n >>> 6) & 63];
+    out[outOffset + 3] = 61;
+  } else if (remainder === 2) {
+    const s0 = toPcm16(audio[fullTriples]);
+    const s1 = toPcm16(audio[fullTriples + 1]);
+    const n0 = ((s0 & 0xff) << 16) | (((s0 >>> 8) & 0xff) << 8) | (s1 & 0xff);
+    const b3 = (s1 >>> 8) & 0xff;
+    out[outOffset] = BASE64_CODES[n0 >>> 18];
+    out[outOffset + 1] = BASE64_CODES[(n0 >>> 12) & 63];
+    out[outOffset + 2] = BASE64_CODES[(n0 >>> 6) & 63];
+    out[outOffset + 3] = BASE64_CODES[n0 & 63];
+    out[outOffset + 4] = BASE64_CODES[b3 >>> 2];
+    out[outOffset + 5] = BASE64_CODES[(b3 & 3) << 4];
+    out[outOffset + 6] = 61;
+    out[outOffset + 7] = 61;
   }
-  return btoa(parts.join(''));
+  return ASCII_DECODER.decode(out);
 }

@@ -33,10 +33,6 @@ function boxHeight(box: OcrLine['bbox']): number {
     return box.y1 - box.y0;
 }
 
-function boxArea(box: OcrLine['bbox']): number {
-    return boxWidth(box) * boxHeight(box);
-}
-
 function unionBox(a: OcrLine['bbox'], b: OcrLine['bbox']): OcrLine['bbox'] {
     return {
         x0: Math.min(a.x0, b.x0),
@@ -74,10 +70,21 @@ function joinInlineText(left: string, right: string): string {
 function findTextSeamOverlap(left: string, right: string): number {
     const leftLower = left.toLowerCase();
     const rightLower = right.toLowerCase();
-    const maxLen = Math.min(leftLower.length, rightLower.length);
-    for (let len = maxLen; len >= 1; len -= 1) {
-        if (leftLower.slice(leftLower.length - len) !== rightLower.slice(0, len)) continue;
-        if (len >= 2 || ENDS_EAST_ASIAN.test(left.slice(left.length - 1))) return len;
+    const leftLen = leftLower.length;
+    const maxLen = Math.min(leftLen, rightLower.length);
+    const firstChar = rightLower[0]!;
+    const minStart = leftLen - maxLen;
+    for (let start = leftLower.indexOf(firstChar, minStart); start >= 0; start = leftLower.indexOf(firstChar, start + 1)) {
+        const len = leftLen - start;
+        let match = true;
+        for (let offset = 1; offset < len; offset += 1) {
+            if (leftLower.charCodeAt(start + offset) !== rightLower.charCodeAt(offset)) {
+                match = false;
+                break;
+            }
+        }
+        if (!match) continue;
+        if (len >= 2 || ENDS_EAST_ASIAN.test(left[leftLen - 1]!)) return len;
     }
     return 0;
 }
@@ -93,9 +100,11 @@ function isSameRowVertical(a: OcrLine['bbox'], b: OcrLine['bbox']): boolean {
     return verticalOverlap(a, b) >= 0.5 * Math.min(boxHeight(a), boxHeight(b));
 }
 
-function matchesContainedText(candidateText: string, existingText: string): boolean {
-    const compactCandidate = candidateText.replace(/\s+/gu, '').toLowerCase();
-    const compactExisting = existingText.replace(/\s+/gu, '').toLowerCase();
+function compactLowerText(text: string): string {
+    return text.replace(/\s+/gu, '').toLowerCase();
+}
+
+function matchesCompactContainedText(compactCandidate: string, compactExisting: string): boolean {
     if (compactExisting.includes(compactCandidate)) return true;
     if (compactCandidate.length < 3) return false;
     let matched = 0;
@@ -122,43 +131,77 @@ function findValidSeamOverlap(left: AreaOcrLine, right: AreaOcrLine): number {
     return overlapX >= minOverlapX ? seam : 0;
 }
 
+interface IndexedOcrLine {
+    line: AreaOcrLine;
+    height: number;
+    area: number;
+    compact: string | undefined;
+}
+
+function getCompact(entry: IndexedOcrLine): string {
+    return (entry.compact ??= compactLowerText(entry.line.text));
+}
+
 function deduplicateHorizontalLines(lines: AreaOcrLine[]): AreaOcrLine[] {
-    const byCompleteness = [...lines].sort((a, b) =>
-        b.text.length - a.text.length
-        || boxArea(b.bbox) - boxArea(a.bbox)
-        || (b.confidence ?? -1) - (a.confidence ?? -1));
-    const kept: AreaOcrLine[] = [];
+    const byCompleteness: IndexedOcrLine[] = lines.map(line => {
+        const height = boxHeight(line.bbox);
+        return {line, height, area: boxWidth(line.bbox) * height, compact: undefined};
+    }).sort((a, b) =>
+        b.line.text.length - a.line.text.length
+        || b.area - a.area
+        || (b.line.confidence ?? -1) - (a.line.confidence ?? -1));
+    const kept: IndexedOcrLine[] = [];
     for (const candidate of byCompleteness) {
-        const matchIndex = kept.findIndex(existing => {
-            if (!isSameRowVertical(existing.bbox, candidate.bbox)) return false;
-            const existingHeight = boxHeight(existing.bbox);
-            const candidateHeight = boxHeight(candidate.bbox);
-            if (Math.max(existingHeight, candidateHeight) > Math.min(existingHeight, candidateHeight) * 1.8) return false;
-            const minArea = Math.min(boxArea(existing.bbox), boxArea(candidate.bbox));
-            const intersection = verticalOverlap(existing.bbox, candidate.bbox) * horizontalOverlap(existing.bbox, candidate.bbox);
-            if (intersection < 0.65 * minArea) return false;
-            return intersection >= 0.85 * minArea || matchesContainedText(candidate.text, existing.text);
-        });
+        const candBox = candidate.line.bbox;
+        const candHeight = candidate.height;
+        const candArea = candidate.area;
+        let matchIndex = -1;
+        for (let index = 0; index < kept.length; index += 1) {
+            const existing = kept[index]!;
+            const existBox = existing.line.bbox;
+            const vOverlap = Math.min(existBox.y1, candBox.y1) - Math.max(existBox.y0, candBox.y0);
+            if (vOverlap <= 0) continue;
+            const minHeight = existing.height < candHeight ? existing.height : candHeight;
+            if (vOverlap < 0.5 * minHeight) continue;
+            const maxHeight = existing.height > candHeight ? existing.height : candHeight;
+            if (maxHeight > minHeight * 1.8) continue;
+            const hOverlap = Math.min(existBox.x1, candBox.x1) - Math.max(existBox.x0, candBox.x0);
+            if (hOverlap <= 0) continue;
+            const minArea = existing.area < candArea ? existing.area : candArea;
+            const intersection = vOverlap * hOverlap;
+            if (intersection < 0.65 * minArea) continue;
+            if (intersection >= 0.85 * minArea || matchesCompactContainedText(getCompact(candidate), getCompact(existing))) {
+                matchIndex = index;
+                break;
+            }
+        }
         if (matchIndex < 0) {
             kept.push(candidate);
             continue;
         }
-        const existing = kept[matchIndex]!;
-        const [left, right] = existing.bbox.x0 <= candidate.bbox.x0 ? [existing, candidate] : [candidate, existing];
+        const existingEntry = kept[matchIndex]!;
+        const existing = existingEntry.line;
+        const [left, right] = existing.bbox.x0 <= candBox.x0 ? [existing, candidate.line] : [candidate.line, existing];
         if (right.bbox.x1 > left.bbox.x1) {
             const seam = findTextSeamOverlap(left.text, right.text);
             if (seam > 0 && seam < right.text.length) {
-                kept[matchIndex] = stitchSeamPair(left, right, seam);
+                const stitched = stitchSeamPair(left, right, seam);
+                const height = boxHeight(stitched.bbox);
+                kept[matchIndex] = {line: stitched, height, area: boxWidth(stitched.bbox) * height, compact: undefined};
             }
         }
     }
-    const ordered = kept.sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
+    const ordered = kept.map(entry => entry.line).sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
     const merged: AreaOcrLine[] = [];
+    // ordered 按 y0 升序，y1 在当前行 y0 之前的旧行已无法与后续任何行在垂直方向重叠。
+    let activeStart = 0;
     for (const candidate of ordered) {
+        const candY0 = candidate.bbox.y0;
+        while (activeStart < merged.length && merged[activeStart]!.bbox.y1 <= candY0) activeStart += 1;
         let matchedIndex = -1;
         let matchedSeam = 0;
         let matchedPair: [AreaOcrLine, AreaOcrLine] | undefined;
-        for (let index = 0; index < merged.length; index += 1) {
+        for (let index = activeStart; index < merged.length; index += 1) {
             const existing = merged[index]!;
             if (!isSameRowVertical(existing.bbox, candidate.bbox)) continue;
             const pair: [AreaOcrLine, AreaOcrLine] = existing.bbox.x0 <= candidate.bbox.x0
@@ -195,13 +238,18 @@ function mergeSameRowLines(lines: AreaOcrLine[]): AreaOcrLine[] {
     for (const line of byCenterY) {
         const lineHeight = boxHeight(line.bbox);
         const lineCenterY = (line.bbox.y0 + line.bbox.y1) / 2;
-        const band = bands.find(candidate => {
+        let band: RowBand | undefined;
+        for (let index = 0; index < bands.length; index += 1) {
+            const candidate = bands[index]!;
             const bandHeight = candidate.y1 - candidate.y0;
-            const minHeight = Math.min(bandHeight, lineHeight);
-            const overlap = Math.max(0, Math.min(candidate.y1, line.bbox.y1) - Math.max(candidate.y0, line.bbox.y0));
-            const bandCenterY = (candidate.y0 + candidate.y1) / 2;
-            return overlap >= 0.5 * minHeight || Math.abs(bandCenterY - lineCenterY) < 0.45 * minHeight;
-        });
+            const minHeight = bandHeight < lineHeight ? bandHeight : lineHeight;
+            const overlap = Math.min(candidate.y1, line.bbox.y1) - Math.max(candidate.y0, line.bbox.y0);
+            if (overlap >= 0.5 * minHeight
+                || Math.abs((candidate.y0 + candidate.y1) / 2 - lineCenterY) < 0.45 * minHeight) {
+                band = candidate;
+                break;
+            }
+        }
         if (!band) {
             bands.push({members: [line], y0: line.bbox.y0, y1: line.bbox.y1});
             continue;

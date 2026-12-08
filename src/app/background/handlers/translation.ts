@@ -59,6 +59,8 @@ const STRING_FIELDS = [
     'glossaryRevision',
 ] as const satisfies readonly (keyof TranslationRequestMessageBase)[];
 const CLIENT_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+const GLOSSARY_REVISION_PATTERN = /^glossary-v1:(?:disabled|[a-f0-9]{64})$/u;
+const GLOSSARY_CONTEXTS: ReadonlySet<string> = new Set(['page', 'document', 'video']);
 const REQUEST_HISTORY_LIMIT = 512;
 
 function hasOwn(value: object, key: PropertyKey): boolean {
@@ -69,13 +71,6 @@ function isTranslationRequestCandidate(message: unknown): message is Translation
     if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
     if (!hasOwn(message, 'origin') || hasOwn(message, 'type')) return false;
     return true;
-}
-
-function assertOptionalString(candidate: TranslationRequestCandidate, field: typeof STRING_FIELDS[number]): void {
-    const value = candidate[field];
-    if (value !== undefined && typeof value !== 'string') {
-        throw new TypeError(`翻译请求字段 ${field} 必须是字符串`);
-    }
 }
 
 function parseClientRequestId(value: unknown, optional = false): string | undefined {
@@ -152,99 +147,140 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
     if (typeof candidate.origin === 'string') {
         origin = candidate.origin;
     } else if (Array.isArray(candidate.origin)) {
-        const denseOrigin = Array.from(candidate.origin);
-        if (!denseOrigin.every((item): item is string => typeof item === 'string')) {
-            throw new TypeError('翻译请求 origin 必须是字符串或字符串数组');
+        const rawOrigin = candidate.origin;
+        const denseOrigin = new Array<string>(rawOrigin.length);
+        for (let i = 0; i < rawOrigin.length; i += 1) {
+            const item = rawOrigin[i];
+            if (typeof item !== 'string') {
+                throw new TypeError('翻译请求 origin 必须是字符串或字符串数组');
+            }
+            denseOrigin[i] = item;
         }
         origin = denseOrigin;
     } else {
         throw new TypeError('翻译请求 origin 必须是字符串或字符串数组');
     }
 
-    // 步骤 2：逐个收窄可选协议字段，避免未知 payload 直接流入 provider。
+    // 步骤 2：单趟校验并复制版本化协议允许的字段，避免未知 payload 直接流入 provider。
     parseClientRequestId(candidate.clientRequestId, true);
-    for (const field of STRING_FIELDS) assertOptionalString(candidate, field);
-    if (candidate.useCache !== undefined && typeof candidate.useCache !== 'boolean') {
-        throw new TypeError('翻译请求字段 useCache 必须是布尔值');
+    const base: TranslationRequestMessageBase = {};
+    for (let i = 0; i < STRING_FIELDS.length; i += 1) {
+        const field = STRING_FIELDS[i]!;
+        const value = candidate[field];
+        if (value !== undefined) {
+            if (typeof value !== 'string') {
+                throw new TypeError(`翻译请求字段 ${field} 必须是字符串`);
+            }
+            base[field] = value;
+        }
     }
-    if (candidate.enableAIContext !== undefined && typeof candidate.enableAIContext !== 'boolean') {
-        throw new TypeError('翻译请求字段 enableAIContext 必须是布尔值');
+    if (candidate.useCache !== undefined) {
+        if (typeof candidate.useCache !== 'boolean') {
+            throw new TypeError('翻译请求字段 useCache 必须是布尔值');
+        }
+        base.useCache = candidate.useCache;
     }
-    if (typeof candidate.subtitleContext === 'string' && candidate.subtitleContext.length > SUBTITLE_CONTEXT_LIMIT) {
+    if (candidate.enableAIContext !== undefined) {
+        if (typeof candidate.enableAIContext !== 'boolean') {
+            throw new TypeError('翻译请求字段 enableAIContext 必须是布尔值');
+        }
+        base.enableAIContext = candidate.enableAIContext;
+    }
+    if (base.subtitleContext !== undefined && base.subtitleContext.length > SUBTITLE_CONTEXT_LIMIT) {
         throw new TypeError('翻译请求字段 subtitleContext 必须是不超过 1200 字符的字符串');
     }
-    if (candidate.aiMultiSegment !== undefined && typeof candidate.aiMultiSegment !== 'boolean') {
-        throw new TypeError('翻译请求字段 aiMultiSegment 必须是布尔值');
+    if (candidate.aiMultiSegment !== undefined) {
+        if (typeof candidate.aiMultiSegment !== 'boolean') {
+            throw new TypeError('翻译请求字段 aiMultiSegment 必须是布尔值');
+        }
+        base.aiMultiSegment = candidate.aiMultiSegment;
     }
-    if (import.meta.env.BROWSER !== 'userscript' && candidate.documentBatch !== undefined && typeof candidate.documentBatch !== 'boolean') {
-        throw new TypeError('翻译请求字段 documentBatch 必须是布尔值');
+    if (import.meta.env.BROWSER !== 'userscript' && candidate.documentBatch !== undefined) {
+        if (typeof candidate.documentBatch !== 'boolean') {
+            throw new TypeError('翻译请求字段 documentBatch 必须是布尔值');
+        }
+        if (candidate.documentBatch) base.documentBatch = true;
     }
-    if (candidate.validateTranslationSlots !== undefined && typeof candidate.validateTranslationSlots !== 'boolean') {
-        throw new TypeError('翻译请求字段 validateTranslationSlots 必须是布尔值');
+    if (candidate.validateTranslationSlots !== undefined) {
+        if (typeof candidate.validateTranslationSlots !== 'boolean') {
+            throw new TypeError('翻译请求字段 validateTranslationSlots 必须是布尔值');
+        }
+        base.validateTranslationSlots = candidate.validateTranslationSlots;
     }
-    if (candidate.validateInlineCodeTranslation !== undefined && typeof candidate.validateInlineCodeTranslation !== 'boolean') {
-        throw new TypeError('翻译请求字段 validateInlineCodeTranslation 必须是布尔值');
+    if (candidate.validateInlineCodeTranslation !== undefined) {
+        if (typeof candidate.validateInlineCodeTranslation !== 'boolean') {
+            throw new TypeError('翻译请求字段 validateInlineCodeTranslation 必须是布尔值');
+        }
+        base.validateInlineCodeTranslation = candidate.validateInlineCodeTranslation;
     }
-    if (candidate.validateInlineCodeTranslation === true && (
-        typeof origin !== 'string' || !isValidInlineCodeSource(origin) || candidate.validateTranslationSlots === true ||
-        candidate.aiMultiSegment === true || candidate.documentBatch === true || candidate.enableAIContext !== false ||
-        Boolean(candidate.context) || Boolean(candidate.pageContext) || Boolean(candidate.discourseContext) || Boolean(candidate.subtitleContext) ||
+    if (base.validateInlineCodeTranslation === true && (
+        typeof origin !== 'string' || !isValidInlineCodeSource(origin) || base.validateTranslationSlots === true ||
+        base.aiMultiSegment === true || candidate.documentBatch === true || base.enableAIContext !== false ||
+        Boolean(base.context) || Boolean(base.pageContext) || Boolean(base.discourseContext) || Boolean(base.subtitleContext) ||
         (candidate.glossaryContext !== undefined && candidate.glossaryContext !== 'page')
     )) throw new TypeError('行内代码翻译请求格式无效');
-    if (candidate.markupMode !== undefined && candidate.markupMode !== 'plain' && candidate.markupMode !== 'inline-markup') {
-        throw new TypeError('翻译请求字段 markupMode 必须是 plain 或 inline-markup');
+    if (candidate.markupMode !== undefined) {
+        if (candidate.markupMode !== 'plain' && candidate.markupMode !== 'inline-markup') {
+            throw new TypeError('翻译请求字段 markupMode 必须是 plain 或 inline-markup');
+        }
+        base.markupMode = candidate.markupMode;
     }
-    if (candidate.priority !== undefined && candidate.priority !== 'interactive' && candidate.priority !== 'batch') {
-        throw new TypeError('翻译请求字段 priority 必须是 interactive 或 batch');
+    if (candidate.priority !== undefined) {
+        if (candidate.priority !== 'interactive' && candidate.priority !== 'batch') {
+            throw new TypeError('翻译请求字段 priority 必须是 interactive 或 batch');
+        }
+        base.priority = candidate.priority;
     }
-    if (candidate.enableNativeBatch !== undefined && typeof candidate.enableNativeBatch !== 'boolean') {
-        throw new TypeError('翻译请求字段 enableNativeBatch 必须是布尔值');
+    if (candidate.enableNativeBatch !== undefined) {
+        if (typeof candidate.enableNativeBatch !== 'boolean') {
+            throw new TypeError('翻译请求字段 enableNativeBatch 必须是布尔值');
+        }
+        base.enableNativeBatch = candidate.enableNativeBatch;
     }
-    if (candidate.thinkingOverride !== undefined && !isModelThinkingPreference(candidate.thinkingOverride)) {
-        throw new TypeError('翻译请求字段 thinkingOverride 必须是合法的 Thinking 偏好');
+    if (candidate.thinkingOverride !== undefined) {
+        if (!isModelThinkingPreference(candidate.thinkingOverride)) {
+            throw new TypeError('翻译请求字段 thinkingOverride 必须是合法的 Thinking 偏好');
+        }
+        base.thinkingOverride = candidate.thinkingOverride;
     }
-    if (candidate.allowSmartRouting !== undefined && typeof candidate.allowSmartRouting !== 'boolean') {
-        throw new TypeError('翻译请求字段 allowSmartRouting 必须是布尔值');
+    if (candidate.allowSmartRouting !== undefined) {
+        if (typeof candidate.allowSmartRouting !== 'boolean') {
+            throw new TypeError('翻译请求字段 allowSmartRouting 必须是布尔值');
+        }
+        if (candidate.allowSmartRouting) base.allowSmartRouting = true;
     }
-    if (candidate.glossaryRevision !== undefined
-        && !/^glossary-v1:(?:disabled|[a-f0-9]{64})$/u.test(candidate.glossaryRevision as string)) {
+    if (base.glossaryRevision !== undefined && !GLOSSARY_REVISION_PATTERN.test(base.glossaryRevision)) {
         throw new TypeError('翻译请求 glossaryRevision 格式无效');
     }
-    if (candidate.glossaryContext !== undefined
-        && !['page', 'document', 'video'].includes(candidate.glossaryContext as string)) {
-        throw new TypeError('翻译请求 glossaryContext 无效');
+    if (candidate.glossaryContext !== undefined) {
+        if (typeof candidate.glossaryContext !== 'string' || !GLOSSARY_CONTEXTS.has(candidate.glossaryContext)) {
+            throw new TypeError('翻译请求 glossaryContext 无效');
+        }
+        base.glossaryContext = candidate.glossaryContext as TranslationRequestMessageBase['glossaryContext'];
     }
-    if (candidate.glossaryIds !== undefined && candidate.glossaryIds !== null
-        && (!Array.isArray(candidate.glossaryIds) || candidate.glossaryIds.length > 100
-            || !Array.from(candidate.glossaryIds).every(id => typeof id === 'string' && id.length <= 128))) {
-        throw new TypeError('翻译请求 glossaryIds 必须是有限字符串数组或 null');
+    if (candidate.glossaryIds === null) {
+        base.glossaryIds = null;
+    } else if (candidate.glossaryIds !== undefined) {
+        if (!Array.isArray(candidate.glossaryIds) || candidate.glossaryIds.length > 100) {
+            throw new TypeError('翻译请求 glossaryIds 必须是有限字符串数组或 null');
+        }
+        const rawIds = candidate.glossaryIds;
+        const copiedIds = new Array<string>(rawIds.length);
+        for (let i = 0; i < rawIds.length; i += 1) {
+            const id = rawIds[i];
+            if (typeof id !== 'string' || id.length > 128) {
+                throw new TypeError('翻译请求 glossaryIds 必须是有限字符串数组或 null');
+            }
+            copiedIds[i] = id;
+        }
+        base.glossaryIds = Object.freeze(copiedIds);
     }
-    if (candidate.requestTimeoutMs !== undefined
-        && (typeof candidate.requestTimeoutMs !== 'number' || !Number.isFinite(candidate.requestTimeoutMs))) {
-        throw new TypeError('翻译请求字段 requestTimeoutMs 必须是有限数字');
+    if (candidate.requestTimeoutMs !== undefined) {
+        if (typeof candidate.requestTimeoutMs !== 'number' || !Number.isFinite(candidate.requestTimeoutMs)) {
+            throw new TypeError('翻译请求字段 requestTimeoutMs 必须是有限数字');
+        }
+        base.requestTimeoutMs = candidate.requestTimeoutMs;
     }
-
-    // 步骤 3：只复制版本化协议允许的字段，不把页面注入的任意属性传给 provider。
-    const base: TranslationRequestMessageBase = {};
-    for (const field of STRING_FIELDS) {
-        const value = candidate[field];
-        if (typeof value === 'string') base[field] = value;
-    }
-    if (typeof candidate.enableAIContext === 'boolean') base.enableAIContext = candidate.enableAIContext;
-    if (typeof candidate.enableNativeBatch === 'boolean') base.enableNativeBatch = candidate.enableNativeBatch;
-    if (typeof candidate.useCache === 'boolean') base.useCache = candidate.useCache;
-    if (typeof candidate.aiMultiSegment === 'boolean') base.aiMultiSegment = candidate.aiMultiSegment;
-    if (import.meta.env.BROWSER !== 'userscript' && candidate.documentBatch === true) base.documentBatch = true;
-    if (typeof candidate.validateTranslationSlots === 'boolean') base.validateTranslationSlots = candidate.validateTranslationSlots;
-    if (typeof candidate.validateInlineCodeTranslation === 'boolean') base.validateInlineCodeTranslation = candidate.validateInlineCodeTranslation;
-    if (candidate.markupMode === 'plain' || candidate.markupMode === 'inline-markup') base.markupMode = candidate.markupMode;
-    if (candidate.priority === 'interactive' || candidate.priority === 'batch') base.priority = candidate.priority;
-    if (isModelThinkingPreference(candidate.thinkingOverride)) base.thinkingOverride = candidate.thinkingOverride;
-    if (candidate.allowSmartRouting === true) base.allowSmartRouting = true;
-    if (typeof candidate.requestTimeoutMs === 'number') base.requestTimeoutMs = candidate.requestTimeoutMs;
-    if (candidate.glossaryIds === null) base.glossaryIds = null;
-    else if (Array.isArray(candidate.glossaryIds)) base.glossaryIds = Object.freeze([...candidate.glossaryIds]);
-    if (candidate.glossaryContext !== undefined) base.glossaryContext = candidate.glossaryContext as TranslationRequestMessageBase['glossaryContext'];
     return typeof origin === 'string' ? {...base, origin} : {...base, origin};
 }
 

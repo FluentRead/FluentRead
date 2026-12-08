@@ -656,4 +656,104 @@ describe('page error notice', () => {
             expect(host.parentElement).toBe(document.documentElement);
         }
     });
+
+    it('支持 constructable CSSStyleSheet 时复用同文档共享样式表，能力缺失或抛错时安全回退为 style 节点', async () => {
+        const view = document.defaultView as unknown as {
+            CSSStyleSheet?: new () => {replaceSync?: (css: string) => void};
+        };
+        const origSheet = view.CSSStyleSheet;
+        const origAttachShadow = window.Element.prototype.attachShadow;
+        let constructed = 0;
+        let adoptedMode: 'ok' | 'non-array' | 'throw' = 'ok';
+        const shadows: Array<{adoptedStyleSheets?: unknown; childNodes: NodeListOf<ChildNode>}> = [];
+
+        const installShadowStub = () => {
+            window.Element.prototype.attachShadow = function attachShadow(init: ShadowRootInit) {
+                const shadow = origAttachShadow.call(this, init) as ShadowRoot & {adoptedStyleSheets?: unknown};
+                if (adoptedMode === 'ok') {
+                    Object.defineProperty(shadow, 'adoptedStyleSheets', {value: [], writable: true, configurable: true});
+                } else if (adoptedMode === 'non-array') {
+                    Object.defineProperty(shadow, 'adoptedStyleSheets', {value: null, writable: true, configurable: true});
+                } else {
+                    Object.defineProperty(shadow, 'adoptedStyleSheets', {
+                        get() { throw new Error('readonly adoptedStyleSheets'); },
+                        configurable: true,
+                    });
+                }
+                shadows.push(shadow);
+                return shadow;
+            };
+        };
+
+        try {
+            installShadowStub();
+            // 1. 正常共享 CSSStyleSheet：重建宿主后复用同一实例，不重复构造也不插入 <style>
+            class FakeSheet {
+                css = '';
+                constructor() { constructed += 1; }
+                replaceSync(css: string) { this.css = css; }
+            }
+            Object.defineProperty(view, 'CSSStyleSheet', {value: FakeSheet, configurable: true, writable: true});
+            const n1 = showPageNotice('共享样式 1', 'success');
+            n1.querySelector<HTMLButtonElement>('.notice-close')!.click();
+            await vi.advanceTimersByTimeAsync(180);
+            const n2 = showPageNotice('共享样式 2', 'success');
+            expect(constructed).toBe(1);
+            expect((shadows[0]?.adoptedStyleSheets as unknown[]).length).toBe(1);
+            expect((shadows[1]?.adoptedStyleSheets as unknown[])[0]).toBe((shadows[0]?.adoptedStyleSheets as unknown[])[0]);
+            expect(document.getElementById('fluent-read-page-notice-host')?.shadowRoot?.querySelector('style')).toBeNull();
+            n2.querySelector<HTMLButtonElement>('.notice-close')!.click();
+            await vi.advanceTimersByTimeAsync(180);
+
+            // 2. adoptedStyleSheets 非数组或抛错时降级回 <style>
+            adoptedMode = 'non-array';
+            const n3 = showPageNotice('非数组降级', 'success');
+            expect(document.getElementById('fluent-read-page-notice-host')?.shadowRoot?.querySelector('style')).not.toBeNull();
+            n3.querySelector<HTMLButtonElement>('.notice-close')!.click();
+            await vi.advanceTimersByTimeAsync(180);
+
+            adoptedMode = 'throw';
+            const n4 = showPageNotice('抛错降级', 'success');
+            expect(document.getElementById('fluent-read-page-notice-host')?.shadowRoot?.querySelector('style')).not.toBeNull();
+            n4.querySelector<HTMLButtonElement>('.notice-close')!.click();
+            await vi.advanceTimersByTimeAsync(180);
+
+            // 3. 新文档缺少 replaceSync 或 replaceSync 抛错时降级回 <style>
+            adoptedMode = 'ok';
+            const prevDocument = globalThis.document;
+            const prevWindow = globalThis.window;
+            try {
+                const {document: docNoReplace, window: winNoReplace} = parseHTML('<html><body></body></html>');
+                Object.defineProperty(docNoReplace.defaultView, 'CSSStyleSheet', {
+                    value: class NoReplace {},
+                    configurable: true,
+                });
+                Object.defineProperty(globalThis, 'document', {value: docNoReplace, configurable: true});
+                Object.defineProperty(globalThis, 'window', {value: winNoReplace, configurable: true});
+                const n5 = showPageNotice('无 replaceSync', 'success');
+                expect(docNoReplace.getElementById('fluent-read-page-notice-host')?.shadowRoot?.querySelector('style')).not.toBeNull();
+                n5.querySelector<HTMLButtonElement>('.notice-close')!.click();
+                await vi.advanceTimersByTimeAsync(180);
+
+                const {document: docThrow, window: winThrow} = parseHTML('<html><body></body></html>');
+                Object.defineProperty(docThrow.defaultView, 'CSSStyleSheet', {
+                    value: class ThrowReplace { replaceSync() { throw new Error('csp blocked'); } },
+                    configurable: true,
+                });
+                Object.defineProperty(globalThis, 'document', {value: docThrow, configurable: true});
+                Object.defineProperty(globalThis, 'window', {value: winThrow, configurable: true});
+                const n6 = showPageNotice('replaceSync 抛错', 'success');
+                expect(docThrow.getElementById('fluent-read-page-notice-host')?.shadowRoot?.querySelector('style')).not.toBeNull();
+                n6.querySelector<HTMLButtonElement>('.notice-close')!.click();
+                await vi.advanceTimersByTimeAsync(180);
+            } finally {
+                Object.defineProperty(globalThis, 'document', {value: prevDocument, configurable: true});
+                Object.defineProperty(globalThis, 'window', {value: prevWindow, configurable: true});
+            }
+        } finally {
+            window.Element.prototype.attachShadow = origAttachShadow;
+            if (origSheet) Object.defineProperty(view, 'CSSStyleSheet', {value: origSheet, configurable: true, writable: true});
+            else delete view.CSSStyleSheet;
+        }
+    });
 });

@@ -91,9 +91,12 @@ export function shadedTableRegions(shapes: readonly PdfGraphicsShape[], lines: r
         if (group) group.push(row);
         else groups.push([row]);
     }
-    return groups.flatMap(group => {
-        if (group.length < 3) return [];
-        const cells = group.map(row => lines.filter(line => coversLine(row, line)));
+    const multiRowGroups = groups.filter(group => group.length >= 3);
+    if (!multiRowGroups.length) return [];
+    const lineGrid = new PdfSpatialGrid<LayoutLine>(Math.max(24, font * 4));
+    for (const line of lines) lineGrid.insert(line);
+    return multiRowGroups.flatMap(group => {
+        const cells = group.map(row => lineGrid.query(row, 2).filter(line => coversLine(row, line)));
         const aligned = cells.filter(row => row.length >= 2 && row.filter(cell => cells.some(other => other !== row
             && other.some(candidate => Math.abs(candidate.x - cell.x) <= font * 0.6))).length >= 2);
         return aligned.length >= Math.max(3, group.length * 0.75) ? [group.reduce<Rectangle>(union, group[0])] : [];

@@ -556,6 +556,25 @@ describe('技术标识与多段 slug 原样返回不误报 UNTRANSLATED_RESPONSE
         await expect(broker.translateWithCache({origin: slugs, aiMultiSegment: true})).resolves.toEqual(slugs);
         expect(provider).toHaveBeenCalledOnce();
     });
+
+    it('覆盖 resultValidation 双空格归一、补充平面字符与罕见假名计数边界', () => {
+        // 双空格非空首尾字符串走回退归一路径且与单空格等价
+        expect(isLikelyUntranslatedResponse(
+            'This  is  a  complete  English  sentence  that  was  not  translated.',
+            'This is a complete English sentence that was not translated.',
+            'zh-Hans',
+        )).toBe(true);
+        // 译文含补充平面 emoji 与外语残留字符时，字节步进正确跨过代理对
+        const french = 'Cette documentation explique comment le système traite les paragraphes longs pendant la lecture quotidienne.';
+        expect(isClearlyWrongLanguageResponse(french, `示例 😀 ${french}`, 'zh-Hans')).toBe(true);
+        // 罕见/半角片假名（ｦ、𛀀）同样计入不期望假名计数，不漏检
+        const rareKanaPrefix = `${'ｦ'.repeat(8)}${'𛀀'.repeat(8)}`;
+        expect(isClearlyWrongLanguageResponse(
+            'This English paragraph should be translated into Simplified Chinese cleanly.',
+            `${rareKanaPrefix}これは日本語の文章としてそのまま残っています。`,
+            'zh-Hans',
+        )).toBe(true);
+    });
 });
 
 describe('编码乱码与污染译文守卫 (mojibake guard)', () => {

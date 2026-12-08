@@ -26,7 +26,8 @@ export function createSiteAdaptationSession(pack: SiteRulePack, ports: {
     let urlScoped = false;
     let routeHref: string | null = null;
     let matchedRules: string | null = null;
-    const matchingKey = (url: URL): string => JSON.stringify(ruleIndex ? ruleIndex.matchRuleIds(url) : []);
+    const idsKey = (entries: readonly {readonly rule: {readonly id: string}}[]): string =>
+        JSON.stringify(entries.map((entry) => entry.rule.id));
     return {
         update(value, url) {
             const settings = normalizeSiteAdaptationSettings(value);
@@ -35,8 +36,9 @@ export function createSiteAdaptationSession(pack: SiteRulePack, ports: {
             const nextIndex = createComposedSiteRuleIndex(pack, settings);
             const effectiveHref = url?.href ?? routeHref;
             const effectiveUrl = effectiveHref !== null ? new URL(effectiveHref) : null;
-            const nextAdapters = effectiveUrl
-                ? nextIndex.matchAdapters(effectiveUrl)
+            const matchedEntries = effectiveUrl ? nextIndex.matchEntries(effectiveUrl) : null;
+            const nextAdapters = matchedEntries
+                ? nextIndex.compileMatchedEntries(matchedEntries)
                 : nextIndex.getEntries().map((entry) => nextIndex.getOrCompile(entry));
             if (previous !== null) ports.invalidate();
             ports.apply(nextAdapters);
@@ -45,19 +47,20 @@ export function createSiteAdaptationSession(pack: SiteRulePack, ports: {
             // 配置回调可能先于同一批次的路由事件。一次失效后同步最新 URL，
             // 后续路由事件不得再次恢复，也不能保留旧 URL 的匹配身份。
             routeHref = effectiveHref;
-            if (effectiveUrl !== null) {
-                matchedRules = JSON.stringify(nextIndex.matchRuleIds(effectiveUrl));
+            if (matchedEntries !== null) {
+                matchedRules = idsKey(matchedEntries);
             }
             previous = key;
             return true;
         },
         routeChanged(url) {
-            const nextRules = matchingKey(url);
+            const entries = ruleIndex ? ruleIndex.matchEntries(url) : [];
+            const nextRules = idsKey(entries);
             const changed = matchedRules !== null && matchedRules !== nextRules;
             if (changed) {
                 ports.invalidate();
                 if (urlScoped && ruleIndex) {
-                    ports.apply(ruleIndex.matchAdapters(url));
+                    ports.apply(ruleIndex.compileMatchedEntries(entries));
                 }
             }
             routeHref = url.href;

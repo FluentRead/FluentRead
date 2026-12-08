@@ -82,7 +82,10 @@ export const informationHighlightChineseMessages = {
     "informationHighlight.settings.open": "完整智能高亮设置",
     "informationHighlight.appearance": "高亮外观",
     "informationHighlight.starting": "正在开启…",
-    "informationHighlight.stopping": "正在关闭…"
+    "informationHighlight.stopping": "正在关闭…",
+    "informationHighlight.enabled.confirmTitle": "开启所有页面自动高亮？",
+    "informationHighlight.enabled.confirmBody": "开启后，所有网页和 PDF 文档都将自动高亮。",
+    "informationHighlight.enabled.confirmAction": "确认开启"
 } as const;
 
 export const informationHighlightTraditionalChineseMessages = {
@@ -162,7 +165,10 @@ export const informationHighlightTraditionalChineseMessages = {
     "informationHighlight.settings.open": "完整智慧高亮設定",
     "informationHighlight.appearance": "高亮外觀",
     "informationHighlight.starting": "正在開啟…",
-    "informationHighlight.stopping": "正在關閉…"
+    "informationHighlight.stopping": "正在關閉…",
+    "informationHighlight.enabled.confirmTitle": "開啟所有頁面自動高亮？",
+    "informationHighlight.enabled.confirmBody": "開啟後，所有網頁和 PDF 文件都將自動高亮。",
+    "informationHighlight.enabled.confirmAction": "確認開啟"
 } as const;
 
 export const informationHighlightEnglishMessages = {
@@ -242,7 +248,10 @@ export const informationHighlightEnglishMessages = {
     "informationHighlight.settings.open": "All Smart Highlighting settings",
     "informationHighlight.appearance": "Highlight appearance",
     "informationHighlight.starting": "Turning on…",
-    "informationHighlight.stopping": "Turning off…"
+    "informationHighlight.stopping": "Turning off…",
+    "informationHighlight.enabled.confirmTitle": "Highlight every page automatically?",
+    "informationHighlight.enabled.confirmBody": "All web pages and PDF documents will be highlighted automatically.",
+    "informationHighlight.enabled.confirmAction": "Turn on"
 } as const;
 
 export const informationHighlightJapaneseMessages = {
@@ -322,7 +331,10 @@ export const informationHighlightJapaneseMessages = {
     "informationHighlight.settings.open": "スマートハイライトの全設定",
     "informationHighlight.appearance": "ハイライトの外観",
     "informationHighlight.starting": "有効にしています…",
-    "informationHighlight.stopping": "無効にしています…"
+    "informationHighlight.stopping": "無効にしています…",
+    "informationHighlight.enabled.confirmTitle": "すべてのページを自動ハイライトしますか？",
+    "informationHighlight.enabled.confirmBody": "オンにすると、すべてのウェブページと PDF 文書が自動でハイライトされます。",
+    "informationHighlight.enabled.confirmAction": "オンにする"
 } as const;
 
 export const informationHighlightKoreanMessages = {
@@ -402,7 +414,10 @@ export const informationHighlightKoreanMessages = {
     "informationHighlight.settings.open": "스마트 강조 전체 설정",
     "informationHighlight.appearance": "강조 표시 모양",
     "informationHighlight.starting": "켜는 중…",
-    "informationHighlight.stopping": "끄는 중…"
+    "informationHighlight.stopping": "끄는 중…",
+    "informationHighlight.enabled.confirmTitle": "모든 페이지 자동 강조를 켤까요?",
+    "informationHighlight.enabled.confirmBody": "켜면 모든 웹페이지와 PDF 문서가 자동으로 강조됩니다.",
+    "informationHighlight.enabled.confirmAction": "켜기"
 } as const;
 
 export const informationHighlightFrenchMessages = {
@@ -482,7 +497,10 @@ export const informationHighlightFrenchMessages = {
     "informationHighlight.settings.open": "Tous les réglages du surlignage",
     "informationHighlight.appearance": "Apparence du surlignage",
     "informationHighlight.starting": "Activation…",
-    "informationHighlight.stopping": "Désactivation…"
+    "informationHighlight.stopping": "Désactivation…",
+    "informationHighlight.enabled.confirmTitle": "Surligner toutes les pages automatiquement ?",
+    "informationHighlight.enabled.confirmBody": "Toutes les pages web et les documents PDF seront surlignés automatiquement.",
+    "informationHighlight.enabled.confirmAction": "Activer"
 } as const;
 
 export const informationHighlightRussianMessages = {
@@ -562,7 +580,10 @@ export const informationHighlightRussianMessages = {
     "informationHighlight.settings.open": "Все настройки выделения",
     "informationHighlight.appearance": "Оформление выделения",
     "informationHighlight.starting": "Включение…",
-    "informationHighlight.stopping": "Отключение…"
+    "informationHighlight.stopping": "Отключение…",
+    "informationHighlight.enabled.confirmTitle": "Включить автовыделение на всех страницах?",
+    "informationHighlight.enabled.confirmBody": "Все веб-страницы и PDF-документы будут выделяться автоматически.",
+    "informationHighlight.enabled.confirmAction": "Включить"
 } as const;
 
 export const informationHighlightSpanishMessages = {
@@ -642,7 +663,10 @@ export const informationHighlightSpanishMessages = {
     "informationHighlight.settings.open": "Todos los ajustes de resaltado",
     "informationHighlight.appearance": "Aspecto del resaltado",
     "informationHighlight.starting": "Activando…",
-    "informationHighlight.stopping": "Desactivando…"
+    "informationHighlight.stopping": "Desactivando…",
+    "informationHighlight.enabled.confirmTitle": "¿Resaltar todas las páginas automáticamente?",
+    "informationHighlight.enabled.confirmBody": "Todas las páginas web y los documentos PDF se resaltarán automáticamente.",
+    "informationHighlight.enabled.confirmAction": "Activar"
 } as const;
 
 /** 保持八语汇总契约；默认中文目录直接消费独立中文常量。 */

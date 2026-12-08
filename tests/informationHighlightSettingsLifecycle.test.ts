@@ -30,6 +30,12 @@ const Tooltip = runtime.defineComponent({props: {content: String, trigger: [Arra
   const hide = vi.fn(), onClose = vi.fn(); tooltips.push({props, hide, onClose}); expose({hide, onClose})
   return () => runtime.h('span', {'data-tooltip-port': ''}, [slots.default?.(), runtime.h('span', {'data-tooltip-content-port': '', class: props.popperClass}, slots.content ? slots.content() : props.content)])
 }})
+const Dialog = runtime.defineComponent({inheritAttrs: false, props: {modelValue: Boolean, closeOnPressEscape: {type: Boolean, default: true}, closeOnClickModal: Boolean},
+  emits: ['update:modelValue', 'close'], setup(props, {attrs, slots, emit}) {
+    return () => props.modelValue ? runtime.h('div', {...attrs, 'data-controlled-dialog': '', onKeydown: (event: {key: string}) => {
+      if (event.key === 'Escape' && props.closeOnPressEscape) {emit('update:modelValue', false); emit('close')}
+    }}, [slots.header?.(), slots.default?.(), slots.footer?.()]) : null
+  }})
 const warnings = vi.fn()
 const send = vi.fn()
 
@@ -46,7 +52,7 @@ async function openHotkeyRecorder() {
 beforeEach(async () => {
   send.mockReset(); warnings.mockClear(); events = new Map(); tooltips.length = 0
   document = parseHTML('<html><body><div id="app"></div></body></html>').document as unknown as Document
-  vi.stubGlobal('document', document); vi.stubGlobal('ShadowRoot', class ShadowRoot {}); Object.assign(globalThis, {[key]: {send, Tooltip, previewStory, warnings}})
+  vi.stubGlobal('document', document); vi.stubGlobal('ShadowRoot', class ShadowRoot {}); Object.assign(globalThis, {[key]: {send, Tooltip, Dialog, previewStory, warnings}})
   server = await createServer({appType: 'custom', configFile: false, logLevel: 'silent', root: process.cwd(),
     resolve: {alias: {'@': resolve(process.cwd())}}, ssr: {noExternal: ['webextension-polyfill', 'element-plus']},
     server: {hmr: false, middlewareMode: true, watch: null}, plugins: [{name: 'information-highlight-settings-controlled-ports', enforce: 'pre', resolveId(id) {
@@ -59,7 +65,7 @@ beforeEach(async () => {
     }, load(id) {
       if (id === '\0highlight-settings-browser') return `export default {runtime: {sendMessage: globalThis.${key}.send}}`
       if (id === '\0highlight-settings-i18n') return `export const useUiI18n = () => ({t: (key, params) => key === 'informationHighlight.preview.story' ? globalThis.${key}.previewStory : params ? key + ' ' + JSON.stringify(params) : key});`
-      if (id === '\0highlight-settings-options') return `import {h} from 'vue';export const ElMessage = {warning: globalThis.${key}.warnings}; export const ElSwitch = {inheritAttrs: false, setup(_, {attrs}) {return () => h('button', attrs)}}; export const ElTooltip = globalThis.${key}.Tooltip;`
+      if (id === '\0highlight-settings-options') return `import {h} from 'vue';export const ElMessage = {warning: globalThis.${key}.warnings}; export const ElSwitch = {inheritAttrs: false, setup(_, {attrs}) {return () => h('button', attrs)}}; export const ElTooltip = globalThis.${key}.Tooltip; export const ElDialog = globalThis.${key}.Dialog;`
       if (id === '\0highlight-settings-hotkey') return "import {h} from 'vue'; export default {inheritAttrs: false, setup(_, {attrs}) {return () => h('div', {...attrs, 'data-highlight-hotkey-recorder': ''})}};"
       if (id === '\0highlight-settings-display') return 'export default {render: () => null};'
       return null
@@ -193,24 +199,74 @@ describe('信息高亮设置真实父子模板与生命周期', () => {
     expect(send).not.toHaveBeenCalled(); expect(props.config.on).toBe(false)
   })
 
-  it('开关只写入偏好；停用、缓存或配置替换后旧回调失效', async () => {
+  it('开关开启前需二次确认，确认后写入偏好，关闭直接生效；停用、缓存或配置替换后旧回调失效', async () => {
     await mount(); const control = element('[data-information-highlight-enabled]')
     expect(control.getAttribute('aria-label')).toBe('informationHighlight.enabled')
     const toggle = event('[data-information-highlight-enabled]', 'onUpdate:modelValue')
-    toggle(true); await settle(); expect(props.config.informationHighlight).toEqual({enabled: true, hotkey: 'Alt+H', hotkeyEnabled: true, mode: 'keywords', density: 'high', color: 'blue', style: 'underline', intensity: 'standard'})
+    toggle(true); await settle()
+    expect(props.config.informationHighlight.enabled).toBe(false)
+    const dialog = element('[data-information-highlight-enabled-dialog]')
+    expect(dialog.textContent).toContain('informationHighlight.enabled.confirmTitle')
+    expect(dialog.textContent).toContain('informationHighlight.enabled.confirmBody')
+    expect(element('[data-information-highlight-enabled-confirm]').textContent).toBe('informationHighlight.enabled.confirmAction')
+    expect(element('[data-information-highlight-enabled]').hasAttribute('disabled')).toBe(true)
+    const confirm = event('[data-information-highlight-enabled-confirm]')
+    confirm(); confirm(); await settle()
+    expect(document.querySelector('[data-information-highlight-enabled-dialog]')).toBeNull()
+    expect(props.config.informationHighlight).toEqual({enabled: true, hotkey: 'Alt+H', hotkeyEnabled: true, mode: 'keywords', density: 'high', color: 'blue', style: 'underline', intensity: 'standard'})
     const clickControl = element('[data-information-highlight-click-to-translate]')
     expect(clickControl.getAttribute('aria-label')).toBe('informationHighlight.clickToTranslate')
     event('[data-information-highlight-click-to-translate]', 'onUpdate:modelValue')(true); await settle(); expect(props.config.informationHighlight.clickToTranslate).toBe(true)
     const toggleClick = event('[data-information-highlight-click-to-translate]', 'onUpdate:modelValue')
     toggleClick(false); await settle(); expect(props.config.informationHighlight).not.toHaveProperty('clickToTranslate')
+    const latestToggle = event('[data-information-highlight-enabled]', 'onUpdate:modelValue')
     const latestToggleClick = event('[data-information-highlight-click-to-translate]', 'onUpdate:modelValue')
-    props.active = false; await settle(); toggle(false); latestToggleClick(true); expect(props.config.informationHighlight.enabled).toBe(true); expect(props.config.informationHighlight).not.toHaveProperty('clickToTranslate')
+    props.active = false; await settle(); latestToggle(false); latestToggleClick(true); expect(props.config.informationHighlight.enabled).toBe(true); expect(props.config.informationHighlight).not.toHaveProperty('clickToTranslate')
     props.active = true; await settle()
+    event('[data-information-highlight-enabled]', 'onUpdate:modelValue')(false); await settle()
+    expect(props.config.informationHighlight.enabled).toBe(false); expect(document.querySelector('[data-information-highlight-enabled-dialog]')).toBeNull()
     const beforeCache = event('[data-information-highlight-color="mint"]')
     shown.value = false; await settle(); beforeCache(); expect(props.config.informationHighlight.color).toBe('blue')
     shown.value = true; await settle(); beforeCache(); expect(props.config.informationHighlight.color).toBe('blue')
     event('[data-information-highlight-color="mint"]')(); await settle(); expect(props.config.informationHighlight.color).toBe('mint')
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each(['cancel', 'close', 'escape'] as const)('开启自动高亮二次确认通过 %s 取消时保持关闭，缓存确认按钮失效', async reason => {
+    await mount()
+    event('[data-information-highlight-enabled]', 'onUpdate:modelValue')(true); await settle()
+    const oldConfirm = event('[data-information-highlight-enabled-confirm]')
+    if (reason === 'escape') event('[data-controlled-dialog]', 'onKeydown')({key: 'Escape'})
+    else event(`[data-information-highlight-enabled-${reason}]`)()
+    await settle()
+    expect(document.querySelector('[data-information-highlight-enabled-dialog]')).toBeNull()
+    expect(props.config.informationHighlight.enabled).toBe(false)
+    oldConfirm(); await settle()
+    expect(props.config.informationHighlight.enabled).toBe(false); expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each(['configuration', 'preferences', 'hidden', 'cached', 'unmounted'] as const)('开启自动高亮二次确认在 %s 变更后撤销，旧确认和取消不干扰新弹窗', async reason => {
+    await mount()
+    event('[data-information-highlight-enabled]', 'onUpdate:modelValue')(true); await settle()
+    const oldConfirm = event('[data-information-highlight-enabled-confirm]'), oldCancel = event('[data-information-highlight-enabled-cancel]')
+    if (reason === 'configuration') {const next = new Config(); next.on = false; next.informationHighlight = {...props.config.informationHighlight}; props.config = next}
+    else if (reason === 'preferences') props.config.informationHighlight = {...props.config.informationHighlight, color: 'mint'}
+    else if (reason === 'hidden') props.active = false
+    else if (reason === 'cached') shown.value = false
+    else {app!.unmount(); app = undefined}
+    await settle()
+    expect(document.querySelector('[data-information-highlight-enabled-dialog]')).toBeNull()
+    oldConfirm(); await settle(); expect(props.config.informationHighlight.enabled).toBe(false)
+    if (reason === 'unmounted') return
+    if (reason === 'hidden') props.active = true; else if (reason === 'cached') shown.value = true
+    await settle()
+    event('[data-information-highlight-enabled]', 'onUpdate:modelValue')(true); await settle()
+    oldCancel(); await settle()
+    expect(document.querySelector('[data-information-highlight-enabled-dialog]')).not.toBeNull()
+    oldConfirm(); await settle(); expect(props.config.informationHighlight.enabled).toBe(false)
+    event('[data-information-highlight-enabled-confirm]')(); await settle()
+    expect(props.config.informationHighlight.enabled).toBe(true)
+    expect(document.querySelector('[data-information-highlight-enabled-dialog]')).toBeNull()
   })
 
   it('颜色浓度三档与浅/深背景切换即时改变预览透明度，且背景切换不修改配置', async () => {

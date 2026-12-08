@@ -94,7 +94,7 @@
                   <circle cx="6.2" cy="13.6" r="0.8" fill="currentColor" />
                 </svg>
               </span>
-              <span class="cloud-provider-title">{{ item.label }}</span>
+              <span class="cloud-provider-title">{{ item.shortLabel ?? item.label }}</span>
               <span
                 class="cloud-provider-dot"
                 :class="providerDotClass(item.id)"
@@ -226,6 +226,7 @@ const providers = computed(() => visibleProviderIds.map(id => {
     return {
       id,
       label: tc('provider.name'),
+      shortLabel: tc('provider.shortName'),
       summary: tc('loggedOut.summary'),
       pills: providerPillsMap[id],
     };
@@ -233,6 +234,7 @@ const providers = computed(() => visibleProviderIds.map(id => {
   return {
     id,
     label: id === 'browser-sync' ? t('settings.cloudHub.provider.browser-sync.name') : providerBrandNames[id],
+    shortLabel: undefined,
     summary: t(`settings.cloudHub.provider.${id}.summary`),
     pills: providerPillsMap[id],
   };

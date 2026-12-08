@@ -46,6 +46,7 @@ pnpm storybook
 - 设置卡片复用 `src/features/settings/ui/components/` 中的 `SettingsGroup`、`SettingsItem` 与 `SettingsDisclosure`，颜色与间距统一读取 `src/ui/styles/tokens.css`。
 - 常用设置保持默认展开，次要设置可折叠并在摘要保留待配置或失败状态；折叠时保留草稿，请求与保存由调用方负责。
 - 标题与说明放在同一区域，每个操作区只留一个主按钮，技术细节放入帮助入口。
+- 遵循 `DESIGN.md` 的**极简信息密度与图标优先原则**：删除重复说明与次要副标题，前置态隐藏不可用的下游控件，优先用图标、微动效与悬停提示传达状态和原理，将开发/低频运维项收拢进图标弹层或单行折叠区。
 - 任务弹窗与确认框共用 `src/ui/styles/dialogs.css`：正文内部滚动、底部操作常驻，取消按钮只执行取消。
 - 独立控件使用 `settings-controls.css` 与 `fr-settings-controls` 容器，统一开关尺寸、触控热区与键盘焦点。
 - 提交前务必检查深色主题、窄屏换行、长文案、键盘焦点，以及展开再收起后的草稿保留状态。

@@ -105,7 +105,11 @@ vi.mock('element-plus', () => ({
     },
     ElIcon: {setup: (_: unknown, {slots}: any) => () => Vue.h('i', slots.default?.())},
     ElTooltip: {
-        setup: (_: unknown, {slots}: any) => () => Vue.h('div', {class: 'el-tooltip-stub'}, [slots.default?.(), slots.content?.()]),
+        props: ['content', 'disabled'],
+        setup: (props: any, {slots}: any) => () => Vue.h('div', {
+            class: 'el-tooltip-stub',
+            'data-tooltip-content': props.disabled ? '' : (props.content ?? ''),
+        }, [slots.default?.(), slots.content?.()]),
     },
     ElInput: {
         props: ['modelValue', 'disabled', 'type', 'placeholder'],
@@ -395,25 +399,32 @@ afterEach(async () => {
 });
 
 describe('FluentRead Cloud modular i18n catalog', () => {
-    it('keeps identical key sets across all 8 locales and formats parameters with fallback', () => {
+    it('keeps identical key sets and placeholder parameters across all 8 locales and formats parameters with fallback', () => {
         const baseKeys = Object.keys(fluentReadCloudChineseMessages).sort();
         expect(baseKeys.length).toBeGreaterThan(80);
         for (const [locale, catalog] of Object.entries(fluentReadCloudMessages)) {
             expect(Object.keys(catalog).sort(), locale).toEqual(baseKeys);
             for (const key of baseKeys) {
-                expect(catalog[key as keyof typeof catalog].trim().length, `${locale}:${key}`).toBeGreaterThan(0);
+                const refValue = fluentReadCloudChineseMessages[key as keyof typeof fluentReadCloudChineseMessages];
+                const locValue = catalog[key as keyof typeof catalog];
+                expect(locValue.trim().length, `${locale}:${key}`).toBeGreaterThan(0);
+                const refParams = [...refValue.matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
+                const locParams = [...locValue.matchAll(/\{(\w+)\}/gu)].map(m => m[1]).sort();
+                expect(locParams, `${locale}:${key}`).toEqual(refParams);
             }
         }
         expect(formatFluentReadCloudMessage('provider.name', 'zh-CN')).toBe('FluentRead 云');
+        expect(formatFluentReadCloudMessage('provider.shortName', 'zh-CN')).toBe('官方云');
         expect(formatFluentReadCloudMessage('provider.name', 'en-US')).toBe('FluentRead Cloud');
-        expect(formatFluentReadCloudMessage('otp.resendIn', 'en-US', {seconds: 45})).toBe('Resend in 45s');
-        expect(formatFluentReadCloudMessage('otp.resendIn', 'en-US', {})).toBe('Resend in {seconds}s');
-        expect(formatFluentReadCloudMessage('otp.resendIn', 'unknown' as UiLanguage, {seconds: 12})).toBe('12s 后可重发');
+        expect(formatFluentReadCloudMessage('provider.shortName', 'en-US')).toBe('Cloud');
+        expect(formatFluentReadCloudMessage('otp.resendIn', 'en-US', {seconds: 45})).toBe('45s');
+        expect(formatFluentReadCloudMessage('otp.resendIn', 'en-US', {})).toBe('{seconds}s');
+        expect(formatFluentReadCloudMessage('otp.codeSent', 'unknown' as UiLanguage, {email: 'a@b.c'})).toBe('已发至 a@b.c');
     });
 });
 
 describe('CloudConfigBackup provider switcher integration', () => {
-    it('renders FluentRead Cloud in the Cloud Hub tile grid, persists choice, updates privacy shield, and locks switching when busy', async () => {
+    it('renders concise FluentRead Cloud tile label with full tooltip, persists choice, updates privacy shield, and locks switching when busy', async () => {
         const {host} = mountHost(() => Vue.h(CloudConfigBackup));
         await settle();
 
@@ -421,6 +432,9 @@ describe('CloudConfigBackup provider switcher integration', () => {
         expect(host.querySelector('[data-testid="cloud-method-fluentread-cloud"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="cloud-method-google-drive"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="cloud-method-webdav"]')).not.toBeNull();
+        // Tile displays concise label while hover tooltip preserves full brand name
+        expect(host.querySelector('[data-provider="fluentread-cloud"] .cloud-provider-title')?.textContent).toBe('官方云');
+        expect(host.querySelector('[data-testid="cloud-provider-tooltip-fluentread-cloud"]')?.textContent).toContain('FluentRead 云');
         // Preserves existing default for Google Drive browser tests
         expect(host.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
 
@@ -440,7 +454,7 @@ describe('CloudConfigBackup provider switcher integration', () => {
         await selectProvider('fluentread-cloud');
         expect(host.querySelector('[data-testid="fluentread-cloud-sync"]')).not.toBeNull();
         expect(storage.get('fluentread-cloud-backup-method')).toBe('fluentread-cloud');
-        expect(host.querySelector('[data-testid="cloud-privacy-content"]')?.textContent).toContain('除你之外任何人都无法解密');
+        expect(host.querySelector('[data-testid="cloud-privacy-content"]')?.textContent).toContain('仅你掌握加密密钥');
 
         // Switching back to Google Drive and emitting busy locks provider switch radios
         await selectProvider('google-drive');
@@ -451,14 +465,21 @@ describe('CloudConfigBackup provider switcher integration', () => {
 });
 
 describe('FluentReadCloudSync UI lifecycle', () => {
-    it('renders logged-out view with ZK graphic, quota note, and local dev/test/custom endpoint switcher', async () => {
+    it('renders ultra-clean logged-out view and opens dev/test/custom endpoint dialog only via gear trigger', async () => {
         const bridge = createMockBridge();
         const {host} = mountHost(() => Vue.h(FluentReadCloudSync, {bridge}));
         await settle();
 
         expect(host.querySelector('[data-testid="fr-cloud-logged-out"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="zk-pipeline-graphic"]')).not.toBeNull();
-        expect(host.textContent).toContain('10 MB');
+        expect(host.querySelector('[data-testid="zk-pipeline-graphic"]')?.textContent).toContain('本地加盐');
+        expect(host.querySelector('[data-testid="fr-cloud-quota-chip"]')?.textContent).toContain('10 MB');
+        // No bulky inline endpoint disclosure on the logged-out surface
+        expect(host.querySelector('[data-testid="fr-cloud-env-disclosure"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).toBeNull();
+
+        await click(host, '[data-testid="fluentread-cloud-env-trigger"]');
+        expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).not.toBeNull();
 
         await click(host, '[data-testid="fr-cloud-env-test"]');
         expect(bridge.updatePreferences).toHaveBeenCalledWith({apiBaseUrl: FLUENTREAD_CLOUD_TEST_API_URL});
@@ -477,7 +498,7 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-env-health"]')?.textContent).toContain('development');
     });
 
-    it('completes OTP email login with 6-cell paste auto-submit and first-time E2EE key setup flow', async () => {
+    it('completes OTP login, hides ghost dashboard in needs-setup state, and sets up key without redundant callouts or retention quiz', async () => {
         const bridge = createMockBridge();
         const {host} = mountHost(() => Vue.h(FluentReadCloudSync, {bridge}));
         await settle();
@@ -501,8 +522,20 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await settle();
 
         expect(bridge.verifyOtp).toHaveBeenCalledWith('alice@example.com', '482910', FLUENTREAD_CLOUD_DEV_API_URL);
-        // Automatically opens first-time encryption key setup dialog
-        expect(host.querySelector('[data-testid="fr-cloud-setup-dialog"]')).not.toBeNull();
+        // Product logic fix: needs-setup hides all ghost dashboard rows
+        expect(host.querySelector('[data-testid="fr-cloud-needs-setup-strip"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-auto-sync"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-quota-bar"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-advanced"]')).toBeNull();
+
+        // Automatically opens streamlined first-time encryption key setup dialog
+        const setupDialog = host.querySelector('[data-testid="fr-cloud-setup-dialog"]');
+        expect(setupDialog).not.toBeNull();
+        // No redundant yellow warning callout and no 3-way retention quiz in first-time setup
+        expect(setupDialog!.querySelector('.fr-cloud-callout.is-warning')).toBeNull();
+        expect(setupDialog!.querySelector('[data-testid="fr-cloud-retention-device"]')).toBeNull();
+
         const submitBtn = () => host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-setup-submit"]')!;
         expect(submitBtn().disabled).toBe(true);
 
@@ -526,14 +559,24 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(submitBtn().disabled).toBe(false);
 
         await click(host, '[data-testid="fr-cloud-setup-submit"]');
+        // Silently defaults retention to 'device'
         expect(bridge.setupVault).toHaveBeenCalledWith('StrongPassphrase!2026', 'device');
         expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-user-email"]')?.textContent).toBe('alice@example.com');
+        expect(host.querySelector('[data-testid="fr-cloud-e2ee-shield"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-lock-chip"]')).toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-quota-bar"]')?.getAttribute('data-tone')).toBe('normal');
-        expect(host.querySelector('[data-testid="fr-cloud-quota-percent"]')?.textContent).toBe('6%');
+        // Below 80% quota: no noisy inline warning percentage; snapshot count stays in tooltip
+        expect(host.querySelector('[data-testid="fr-cloud-quota-percent"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-quota-readout"]')?.textContent).toContain('640.0 KB / 10 MB');
+        expect(host.querySelector('[data-testid="fr-cloud-quota-readout"]')?.textContent).not.toContain('快照');
+        // Only a single sync button exists (in Row 1 Hero, no duplicate bottom footer)
+        expect(host.querySelectorAll('[data-testid="fr-cloud-sync-now"]')).toHaveLength(1);
+        // Collapsed More disclosure has zero subtitle
+        expect(host.querySelector('[data-testid="fr-cloud-advanced"] .settings-disclosure-copy small')).toBeNull();
     });
 
-    it('renders synced dashboard controls, dynamic quota warning/danger tones, key rotation, and lock/unlock/wrong-key/conflict/reset states', async () => {
+    it('renders compact unlocked dashboard, hides dashboard on lock, and handles wrong-key, conflict, quota warning/danger, rotation, and reset', async () => {
         const bridge = createMockBridge({
             authState: 'unlocked',
             syncState: 'synced',
@@ -559,9 +602,9 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         const {host} = mountHost(() => Vue.h(FluentReadCloudSync, {bridge}));
         await settle();
 
-        // 86% quota shows amber warning tone
+        // 86% quota shows amber warning tone and inline alert percentage
         expect(host.querySelector('[data-testid="fr-cloud-quota-bar"]')?.getAttribute('data-tone')).toBe('warning');
-        expect(host.querySelector('[data-testid="fr-cloud-quota-percent"]')?.textContent).toBe('86%');
+        expect(host.querySelector('[data-testid="fr-cloud-quota-percent"]')?.textContent).toContain('86%');
 
         // Auto-sync and scope checkboxes
         await click(host, '[data-testid="fr-cloud-auto-sync"]');
@@ -569,30 +612,40 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await setCheckbox(host, '[data-testid="fr-cloud-scope-creds"]', true);
         expect(bridge.updatePreferences).toHaveBeenCalledWith({includeCredentials: true});
 
+        // Retention & endpoint check inside More disclosure
+        await click(host, '[data-testid="fr-cloud-retention-session"]');
+        expect(bridge.updatePreferences).toHaveBeenCalledWith({retentionMode: 'session'});
+        await click(host, '[data-testid="fr-cloud-adv-env-check"]');
+        expect(bridge.checkHealth).toHaveBeenCalled();
+
         // Rotate passphrase modal
         await click(host, '[data-testid="fr-cloud-open-rotate"]');
         await typeInput(host, '[data-testid="fr-cloud-rotate-current"]', 'OldPassphrase!2026');
         await typeInput(host, '[data-testid="fr-cloud-rotate-new"]', 'NewPassphrase!2026');
         await typeInput(host, '[data-testid="fr-cloud-rotate-confirm"]', 'NewPassphrase!2026');
         await click(host, '[data-testid="fr-cloud-rotate-submit"]');
-        expect(bridge.rotatePassphrase).toHaveBeenCalledWith('OldPassphrase!2026', 'NewPassphrase!2026', 'device');
+        expect(bridge.rotatePassphrase).toHaveBeenCalledWith('OldPassphrase!2026', 'NewPassphrase!2026', 'session');
 
-        // Lock device -> unlock strip -> wrong key feedback -> successful unlock
+        // Lock device -> focused unlock card ONLY (hides dimmed dashboard rows below!)
         await click(host, '[data-testid="fr-cloud-lock-now"]');
         expect(bridge.lockDevice).toHaveBeenCalledOnce();
         expect(host.querySelector('[data-testid="fr-cloud-unlock-strip"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-auto-sync"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-quota-bar"]')).toBeNull();
 
         bridge.unlockVault.mockRejectedValueOnce(new FluentReadCloudError('WRONG_PASSPHRASE', 'wrong key'));
         await typeInput(host, '[data-testid="fr-cloud-unlock-passphrase"]', 'WrongPassphrase!999');
         await click(host, '[data-testid="fr-cloud-unlock-submit"]');
-        expect(host.querySelector('[data-testid="fr-cloud-unlock-error"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-unlock-error"]')?.textContent).toBe('密钥不正确，本机数据未受影响。');
         expect(host.querySelector('[data-testid="passphrase-fuse-icon"]')?.getAttribute('data-state')).toBe('error');
 
         await typeInput(host, '[data-testid="fr-cloud-unlock-passphrase"]', 'NewPassphrase!2026');
         await click(host, '[data-testid="fr-cloud-unlock-submit"]');
         expect(host.querySelector('[data-testid="fr-cloud-unlock-strip"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).not.toBeNull();
 
-        // 412 Conflict strip + 507 Quota full + >=95% danger tone
+        // 412 Conflict strip + >=95% danger tone
         bridge.state = makeSnapshot({
             ...bridge.state,
             authState: 'unlocked',
@@ -632,7 +685,7 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await click(host, '[data-testid="fr-cloud-sync-now"]');
         expect(host.querySelector('[data-testid="fr-cloud-quota-full"]')).not.toBeNull();
 
-        // Lost-key reset vault modal requires typed confirmation ("清空" or "RESET")
+        // Lost-key reset vault modal requires typed confirmation ("清空" or "RESET") and returns to focused needs-setup card
         await click(host, '[data-testid="fr-cloud-open-reset"]');
         expect(host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-reset-submit"]')!.disabled).toBe(true);
         await typeInput(host, '[data-testid="fr-cloud-reset-input"]', 'wrong');
@@ -642,6 +695,7 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await click(host, '[data-testid="fr-cloud-reset-submit"]');
         expect(bridge.resetVault).toHaveBeenCalledWith('清空');
         expect(host.querySelector('[data-testid="fr-cloud-needs-setup-strip"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).toBeNull();
     });
 
     it('honors reduced-motion preference, animation toggle, and cleans up timers on unmount', async () => {
@@ -650,10 +704,9 @@ describe('FluentReadCloudSync UI lifecycle', () => {
 
         const reduced = mountHost(() => Vue.h(ZkPipelineGraphic, {
             label: 'pipeline',
-            localLabel: 'Local',
-            keySaltLabel: 'Key + Salt',
-            cipherLabel: 'Cipher',
-            serverLabel: 'Server',
+            localLabel: 'Local Salt',
+            cipherLabel: 'Ciphertext',
+            serverLabel: 'Blind Cloud',
             animated: true,
         }));
         await settle();
@@ -663,10 +716,9 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         mocks.reducedMotion = false;
         const active = mountHost(() => Vue.h(ZkPipelineGraphic, {
             label: 'pipeline',
-            localLabel: 'Local',
-            keySaltLabel: 'Key + Salt',
-            cipherLabel: 'Cipher',
-            serverLabel: 'Server',
+            localLabel: 'Local Salt',
+            cipherLabel: 'Ciphertext',
+            serverLabel: 'Blind Cloud',
             animated: true,
         }));
         await settle();

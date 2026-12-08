@@ -56,6 +56,7 @@ describe('wxt.config extracted helpers', () => {
         expect(wxtConfig.attachRolldownTransformFilters).toBe(viteHelpers.attachRolldownTransformFilters);
         expect(wxtConfig.groupModuleWorkers).toBe(viteHelpers.groupModuleWorkers);
         expect(wxtConfig.groupContentScriptRuntimes).toBe(viteHelpers.groupContentScriptRuntimes);
+        expect(wxtConfig.nonFirefoxThunderbirdStubBuildPlugin).toBe(viteHelpers.nonFirefoxThunderbirdStubBuildPlugin);
         expect(wxtConfig.sharedContentScriptBuildPlugin).toBe(viteHelpers.sharedContentScriptBuildPlugin);
         expect(wxtConfig.configureSharedContentScriptBuild).toBe(viteHelpers.configureSharedContentScriptBuild);
         expect(wxtConfig.configureExtensionUiChunks).toBe(viteHelpers.configureExtensionUiChunks);
@@ -725,6 +726,45 @@ describe('wxt.config extracted helpers', () => {
 
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))
             .toThrow(/ESM 入口缺失/u);
+        expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {
+            'content-scripts/chunks/domain-parser-deadbeef.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/domain-parser-deadbeef.js',
+                code: '',
+            },
+        })).toThrow(/domain-parser/u);
+    });
+
+    it('subframeSiteRulesBuildPlugin 覆盖任意层级相对路径与查询串，nonFirefoxThunderbirdStubBuildPlugin 仅替空非 Firefox Thunderbird 依赖', () => {
+        const siteRules = viteHelpers.subframeSiteRulesBuildPlugin('/repo');
+        expect(siteRules.resolveId('@/src/core/site-rules/domain')).toBe('/repo/src/core/site-rules/subframeDomain.ts');
+        expect(siteRules.resolveId('@/src/core/site-rules/domain.ts?v=1')).toBe('/repo/src/core/site-rules/subframeDomain.ts');
+        expect(siteRules.resolveId('../site-rules/domain', '/repo/src/core/config/writing.ts')).toBe('/repo/src/core/site-rules/subframeDomain.ts');
+        expect(siteRules.resolveId('../../site-rules/domain', '/repo/src/core/config/model/normalizeInputAndShortcuts.ts')).toBe('/repo/src/core/site-rules/subframeDomain.ts');
+        expect(siteRules.resolveId('./domain', '/repo/src/core/site-rules/index.ts')).toBe('/repo/src/core/site-rules/subframeDomain.ts');
+        expect(siteRules.resolveId('./domain', '\0virtual:entry')).toBeNull();
+        expect(siteRules.resolveId('./other', '/repo/src/core/site-rules/index.ts')).toBeNull();
+
+        const tbStub = viteHelpers.nonFirefoxThunderbirdStubBuildPlugin();
+        expect(tbStub.name).toBe('fluentread-non-firefox-thunderbird-stub');
+        const runtimeId = tbStub.resolveId('./thunderbirdMessageRuntime', '/repo/src/app/background/messageRuntime.ts');
+        expect(runtimeId).toBe('\0fluentread-thunderbird-runtime-stub');
+        expect(tbStub.resolveId('@/src/app/background/thunderbirdMessageRuntime')).toBe(runtimeId);
+        expect(tbStub.resolveId('./thunderbirdMessageRuntime', '/repo/src/app/popup/PopupApp.vue')).toBeNull();
+        const runtimeCode = tbStub.load(runtimeId!);
+        expect(runtimeCode).toContain('export function createThunderbirdBackgroundHandlers() { return []; }');
+        expect(runtimeCode).toContain('export function installThunderbirdMessageRuntime()');
+
+        const popupMsgId = tbStub.resolveId('@/src/core/i18n/messages/thunderbirdPopup');
+        expect(popupMsgId).toBe('\0fluentread-thunderbird-popup-messages-stub');
+        expect(tbStub.resolveId('../i18n/messages/thunderbirdPopup.ts?v=1', '/repo/src/core/config/index.ts')).toBe(popupMsgId);
+        const popupMsgCode = tbStub.load(popupMsgId!);
+        expect(popupMsgCode).toContain('export function getThunderbirdPopupMessages() { return EMPTY; }');
+        expect(tbStub.load('\0unrelated')).toBeNull();
+
+        const prunedContent: {plugins?: unknown[]} = {plugins: [tbStub, {name: 'keep'}]};
+        viteHelpers.pruneEntrypointVitePlugins([{type: 'content-script', name: 'content'}], prunedContent);
+        expect(prunedContent.plugins).toEqual([{name: 'keep'}]);
     });
 
     it('共享内容脚本真实动态导入带 CSS 模块时不向宿主文档注入 <link> 预加载助手', async () => {

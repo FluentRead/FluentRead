@@ -244,6 +244,30 @@
   border: 1px solid var(--fr-docs-line, #e7eaf1);
 }
 
+/* Shared animated grid-row collapse inner container, chat send button, and equalizer wave */
+.ld-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ld-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--fr-docs-line-strong, #d2d7e2);
+  background: var(--fr-docs-surface, #ffffff);
+  color: var(--fr-docs-muted, #5d6678);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+@keyframes ld-wave-bar {
+  0%, 100% { transform: scaleY(0.5); }
+  50% { transform: scaleY(1.7); }
+}
+
 @container (max-width: 560px) {
   .ld-chrome-bar {
     padding: 8px 11px;

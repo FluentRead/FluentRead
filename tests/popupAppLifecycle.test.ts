@@ -4,6 +4,8 @@
  * 主要内容：保持真实 Vue/KeepAlive、缓存和诊断模板，受控浏览器、持久化及展示端口覆盖延迟回复、失活、消息来源、诊断动作失败、状态切换、抽屉和弹窗；Safari 授权覆盖焦点复查与首次点击、旧许可重验和迟到读取隔离；真实服务选择子组件以布局端口验证键盘恢复时仅修正所属 scroller 的搜索外框；网站、显示模式和全局译文字体保存执行真实共享 store，验证同 tick 草稿捕获、关闭交接、外部同步与在途确认的字段归属。
  * 模块边界：Linkedom 保留节点/事件树，动画、Element Plus、外部存储和浏览器为受控端口，普通 UI 用例控制保存端口；真实样式与浏览器流程另行验证。
  */
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import * as runtime from 'vue'
 import {parseHTML} from 'linkedom'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
@@ -53,16 +55,18 @@ async function drain(){
     for(let i=0;i<200&&state?.pageDiagnostic&&!document.querySelector('.fluentread-diagnostic');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
   }
 }
+async function waitForAsyncSelector(selector:string){for(let i=0;i<100;i++){await drain();if(document.querySelector(selector))return;await new Promise(resolve=>rawSetTimeout(resolve,2))}throw new Error(`异步组件未挂载：${selector}`)}
 function expectCollapsedDiagnostic(){
   expect(document.querySelector('[data-diagnostic-details-toggle]')?.getAttribute('aria-expanded')).toBe('false')
   const notice=document.querySelector('.fluentread-diagnostic')!;expect(notice.querySelectorAll('button')).toHaveLength(1);expect(notice.querySelector('[data-diagnostic-details-toggle]')!.getAttribute('aria-haspopup')).toBe('dialog')
   for(const selector of ['[data-diagnostic-details]','.diagnostic-actions','.diagnostic-report','[data-diagnostic-primary]','[data-diagnostic-preview]','[data-diagnostic-dismiss]'])expect(notice.querySelector(selector)).toBeNull()
 }
 async function openDiagnosticDetails(){
+  await waitForAsyncSelector('.fluentread-diagnostic')
   expectCollapsedDiagnostic();await eventOf(document.querySelector('[data-diagnostic-details-toggle]')!)();await drain()
   expect(document.querySelector('[data-diagnostic-details-toggle]')!.getAttribute('aria-expanded')).toBe('true');expect(document.querySelector('[data-diagnostic-details]')).not.toBeNull()
 }
-async function openFeature(name:string){eventOf(document.querySelector(`[data-popup-quick-feature="${name}"]`)!)();for(let i=0;i<100;i++){await drain();if(document.querySelector('.drawer-header > button'))return;await new Promise(resolve=>setTimeout(resolve,2))}throw new Error('实际抽屉端口未挂载')}
+async function openFeature(name:string){eventOf(document.querySelector(`[data-popup-quick-feature="${name}"]`)!)();for(let i=0;i<100;i++){await drain();if(document.querySelector('.drawer-header > button')&&document.querySelector('.drawer-content'))return;await new Promise(resolve=>nativeSetTimeout(resolve,2))}throw new Error('实际抽屉端口未挂载')}
 function eventOf(el:Element,name='onClick'){const fn=events.get(el)?.[name];expect(fn,name).toBeTypeOf('function');return fn}
 function button(name:string){return document.querySelector(`[data-testid="${name}"]`)!}
 function commands(){return send.mock.calls.filter(call=>call[1].type==='contextMenuTranslate')}
@@ -795,7 +799,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     runtimeEvent({...failure,documentToken:undefined},sender);await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
     runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'translated',documentToken:'popup-fixture-document'},sender);await drain()
     expect(button('page-translation').getAttribute('aria-pressed')).toBe('true');expect(document.querySelector('.first-use-hint')).toBeNull()
-    runtimeEvent(failure,sender);await drain()
+    runtimeEvent(failure,sender);await waitForAsyncSelector('.fluentread-diagnostic')
     const diagnostic=document.querySelector('.fluentread-diagnostic')!;expect(diagnostic.getAttribute('data-diagnostic-code')).toBe('authentication');expect(diagnostic.textContent).toContain('服务验证失败');expect(diagnostic.textContent).not.toContain('PRIVATE');expectCollapsedDiagnostic()
     shown.value=false;await drain();runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'idle',documentToken:'popup-fixture-document'},sender);expect(state.pageTranslated).toBe(true)
     app.unmount();expect(runtimeEvents.size).toBe(0)
@@ -803,7 +807,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
   it('实际诊断动作遇到设置、刷新和重试失败时保留可见的安全恢复入口',async()=>{
     await mount()
     const sender={id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0}
-    const publish=async(code:string)=>{runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code}},sender);await drain();expectCollapsedDiagnostic();await openDiagnosticDetails()}
+    const publish=async(code:string)=>{runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code}},sender);await waitForAsyncSelector('.fluentread-diagnostic');expectCollapsedDiagnostic();await openDiagnosticDetails()}
     const action=(id:string)=>{const node=document.querySelector(`[data-diagnostic-action="${id}"]`);expect(node).not.toBeNull();return eventOf(node!)}
     await publish('authentication');createTab.mockRejectedValueOnce(Error('PRIVATE service tab error'));action('services')();await drain()
     expect(document.querySelector('.notice')).toBeNull();expect(document.querySelector('[data-diagnostic-code="authentication"]')).not.toBeNull();expect(close).not.toHaveBeenCalled()
@@ -811,7 +815,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(document.querySelector('.notice')).toBeNull();expect(document.querySelector('[data-diagnostic-code="context-invalid"]')).not.toBeNull();expect(reloadTab).not.toHaveBeenCalled()
     reloadTab.mockRejectedValueOnce(Error('PRIVATE reload error'));action('refresh')();await drain()
     expect(document.querySelector('.notice')).toBeNull();expect(close).not.toHaveBeenCalled()
-    await publish('timeout');send.mockRejectedValueOnce(Error('Failed to fetch PRIVATE provider body'));action('retry')();await drain()
+    await publish('timeout');send.mockRejectedValueOnce(Error('Failed to fetch PRIVATE provider body'));action('retry')();await waitForAsyncSelector('[data-diagnostic-code="network"]')
     expect(document.querySelector('[data-diagnostic-code="network"]')).not.toBeNull();expect(document.querySelector('.fluentread-diagnostic')!.textContent).toContain('服务连接失败');expect(document.body.textContent).not.toContain('PRIVATE');expect(button('page-translation').hasAttribute('disabled')).toBe(false)
     expectCollapsedDiagnostic();await openDiagnosticDetails();eventOf(document.querySelector('[data-diagnostic-dismiss]')!)();await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull();expect(focused).toBe(button('page-translation'))
   })
@@ -894,7 +898,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
   })
   it('无正文诊断直达适配目标并携带固定来源，普通网站导航不附加来源且服务参数不丢失',async()=>{
     win.location.search='?sourceTabId=7';getTab.mockResolvedValue([{id:99,url:'https://other.example/'}]);await mount()
-    runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'no-content'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0});await drain()
+    runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'no-content'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0});await waitForAsyncSelector('.fluentread-diagnostic')
     expectCollapsedDiagnostic();await openDiagnosticDetails();const inspect=document.querySelector('[data-diagnostic-primary][data-diagnostic-action="site-settings"]')!;await eventOf(inspect)();await drain()
     let url=new URL(createTab.mock.calls.at(-1)![0].url);expect(url.hash).toBe('#settings-sites');expect(url.searchParams.get('target')).toBe('adaptation');expect(url.searchParams.get('returnTabId')).toBe('7');expect(url.searchParams.has('service')).toBe(false);expect(getTab).not.toHaveBeenCalled()
     createTab.mockClear();await state.openOptions('settings-sites','adaptation');url=new URL(createTab.mock.calls[0][0].url);expect(url.searchParams.get('target')).toBe('adaptation');expect(url.searchParams.has('returnTabId')).toBe(false)
@@ -903,7 +907,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
   it.each(['nested','hidden','independent'] as const)('诊断状态入口在%s网站模块布局下仍唯一归属翻译区，保留既有模块顺序',async layout=>{
     if(layout==='hidden')config.interfaceVisibility.popupSiteRule=false
     if(layout==='independent')config.popupModuleOrder=['siteRule','translation','quickFeatures','footer']
-    await mount();runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0});await drain()
+    await mount();runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0});await waitForAsyncSelector('.fluentread-diagnostic')
     const translation=document.querySelector('[data-popup-module="translation"]')!,meta=translation.querySelector('.translation-meta')!,notice=document.querySelector('.fluentread-diagnostic')!
     const tools=meta.querySelector('.translation-tools')!,mode=button('popup-display-mode'),action=translation.querySelector('.translate-action')!
     expect(document.querySelectorAll('.fluentread-diagnostic')).toHaveLength(1);expect(notice.parentElement).toBe(action);expect(meta.contains(notice)).toBe(false);expect(mode.closest('.translation-tools')).toBe(tools);expect(notice.closest('[data-popup-module="translation"]')).toBe(translation);expectCollapsedDiagnostic()
@@ -963,7 +967,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{status:'success',isTranslated:false,toolbarStatus:'idle',documentToken:'refreshed-document'}:{status:'success',isTranslated:message.action==='fullPage',documentToken:'refreshed-document'})
     tabEvent('onUpdated',7,{status:'complete'},{id:7,windowId:3,active:true});await drain()
     runtimeEvent({...result,documentToken:'popup-fixture-document'},sender);await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
-    runtimeEvent(result,sender);await drain()
+    runtimeEvent(result,sender);await waitForAsyncSelector('[data-diagnostic-code="authentication"]')
     expect(button('page-translation').getAttribute('aria-pressed')).toBe('true');expect(document.querySelector('[data-diagnostic-code="authentication"]')).not.toBeNull();expect(commands()).toHaveLength(0)
     expect(send.mock.calls.filter(call=>call[1].type==='getFullPageTranslationState')).toHaveLength(5)
   })
@@ -1171,7 +1175,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
   })
   it('页面只报告错误状态时展示通用诊断，后续成功清除而不泄漏无效详情',async()=>{
     await mount();const sender={id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0}
-    runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'unknown-private',message:'private-message'}},sender);await drain()
+    runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'unknown-private',message:'private-message'}},sender);await waitForAsyncSelector('.fluentread-diagnostic')
     expect(document.querySelector('.fluentread-diagnostic')).not.toBeNull();expect(document.querySelector('.fluentread-diagnostic')?.textContent).not.toContain('private-message');expect(state.pageDiagnostic).toBeDefined()
     runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'translated',documentToken:'popup-fixture-document'},sender);await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull();expect(button('page-translation').getAttribute('aria-pressed')).toBe('true')
   })
@@ -1222,7 +1226,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
     // 非 page-unavailable 诊断（如扩展更新 context-invalid）只展示诊断入口并清除邮件提示，且刷新只重读状态而不重载标签页。
     send.mockRejectedValueOnce(new Error('Extension context invalidated.'))
     await eventOf(button('page-translation'))()
-    await drain()
+    await waitForAsyncSelector('.fluentread-diagnostic')
     expect(document.querySelector('[data-testid="thunderbird-page-notice"]')).toBeNull()
     expect(document.querySelector('.fluentread-diagnostic')).not.toBeNull()
     await openDiagnosticDetails()
@@ -1251,7 +1255,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
     // 2. Safari known-origin page-unavailable -> shows Safari site-access card with synchronous click-gesture grant.
     send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
     await eventOf(button('page-translation'))()
-    await drain()
+    await waitForAsyncSelector('[data-testid="safari-site-access"]')
     expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
     const siteCard=document.querySelector('[data-testid="safari-site-access"]')!
     expect(siteCard).not.toBeNull()
@@ -1291,7 +1295,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
     await drain()
     send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
     await eventOf(button('page-translation'))()
-    await drain()
+    await waitForAsyncSelector('[data-testid="safari-site-access"]')
     expect(document.querySelector('[data-testid="safari-site-access"]')).not.toBeNull()
     expect(document.querySelector('[data-testid="safari-site-allow"]')).toBeNull()
     expect(document.querySelector('[data-testid="safari-site-access-message"]')?.textContent).toBe(zhCNMessages['safari.permissions.sitePromptRedacted'])
@@ -1436,5 +1440,29 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(fallback?.getAttribute('role')).toBe('alert')
     expect(fallback?.textContent).toBe('diagnostics.authentication.summary')
     expect(errorHandler).not.toHaveBeenCalled()
+  })
+  it('冷路径故障诊断、赞赏浮层、Safari 站点授权与次级抽屉内容通过 defineAsyncComponent 懒加载',async()=>{
+    const source=readFileSync(resolve(process.cwd(),'src/app/popup/PopupApp.vue'),'utf8')
+    expect(source).not.toMatch(/^import\s+DiagnosticNotice\b/mu)
+    expect(source).not.toMatch(/^import\s+PopupDonationOverlay\b/mu)
+    expect(source).not.toMatch(/^import\s+PopupSafariSiteAccessCard\b/mu)
+    expect(source).not.toMatch(/^import\s+PopupSecondaryDrawerContent\b/mu)
+    expect(source).toContain("import('@/src/features/self-help/ui/DiagnosticNotice.vue')")
+    expect(source).toContain("import('./PopupDonationOverlay.vue')")
+    expect(source).toContain("defineAsyncComponent(() => import('./PopupSafariSiteAccessCard.vue'))")
+    expect(source).toContain("defineAsyncComponent(() => import('./PopupSecondaryDrawerContent.vue'))")
+    const [donationOverlay,safariSiteAccessCard,secondaryDrawerContent]=await Promise.all([
+      import('@/src/app/popup/PopupDonationOverlay.vue'),
+      import('@/src/app/popup/PopupSafariSiteAccessCard.vue'),
+      import('@/src/app/popup/PopupSecondaryDrawerContent.vue'),
+    ])
+    expect(donationOverlay.default).toBeDefined()
+    expect(safariSiteAccessCard.default).toBeDefined()
+    expect(secondaryDrawerContent.default).toBeDefined()
+    await mount()
+    expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
+    expect(document.querySelector('.donation-overlay')).toBeNull()
+    expect(document.querySelector('[data-testid="safari-site-access"]')).toBeNull()
+    expect(document.querySelector('.drawer-content')).toBeNull()
   })
 })

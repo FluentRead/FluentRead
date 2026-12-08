@@ -352,6 +352,10 @@ export function verifySharedContentScriptChunks(manifest, files, scripts, browse
             `${browser} 共享内容脚本 ESM 入口缺少 __fluentReadBoot 导出（可能被 preserveEntrySignatures=false 摇树删除）：${esmEntry}`);
     }
     const chunkFiles = files.filter(file => /^content-scripts\/chunks\/[^/]+\.js$/u.test(file));
+    assert(
+        !chunkFiles.some(file => /^content-scripts\/chunks\/domain-parser/u.test(file)),
+        `${browser} 内容脚本禁止生成重复的 domain-parser 分块`,
+    );
     for (const chunkFile of chunkFiles) {
         const source = scripts[chunkFile];
         assert(typeof source === 'string', `${browser} 缺少共享内容脚本 chunk 源码：${chunkFile}`);

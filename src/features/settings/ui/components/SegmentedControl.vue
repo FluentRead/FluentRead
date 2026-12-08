@@ -12,6 +12,7 @@
       type="button"
       role="radio"
       :data-option-index="index"
+      :data-testid="option.testId"
       :aria-checked="modelValue === option.value"
       :tabindex="modelValue === option.value && !disabled && !option.disabled ? 0 : -1"
       :class="{ active: modelValue === option.value }"
@@ -31,6 +32,7 @@ export type SegmentedOption = {
   label: string
   value: string | number
   disabled?: boolean
+  testId?: string
 }
 
 const props = withDefaults(defineProps<{

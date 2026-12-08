@@ -209,9 +209,10 @@
       "kind": "behavior",
       "tests": [
         "tests/safariReadiness.test.ts",
-        "tests/cloudSyncHubUi.test.ts"
+        "tests/cloudSyncHubUi.test.ts",
+        "tests/fluentReadCloudUiLifecycle.test.ts"
       ],
-      "scenario": "真实 SFC 挂载、六大供应商网格切换、动态隐私说明、Safari 默认 WebDAV 与本地选择持久化"
+      "scenario": "真实 SFC 挂载、含 FluentRead 云的七供应商网格切换、动态隐私说明、Safari 默认 WebDAV 与本地选择持久化"
     },
     "src/features/settings/ui/ConfigManagement.vue": {
       "kind": "behavior",
@@ -247,6 +248,13 @@
         "tests/i18nSettingsCopy.test.ts"
       ],
       "scenario": "真实客户端模板七语即时切换、扩展/脚本入口区别、显隐和归一化事件及关闭状态"
+    },
+    "src/features/settings/ui/FluentReadCloudSync.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/fluentReadCloudUiLifecycle.test.ts"
+      ],
+      "scenario": "零知识云备份未登录态、邮箱 OTP 登录、首次密钥初始化、已同步仪表盘与配额条、解锁、冲突、密钥轮换与重置保险库"
     },
     "src/features/settings/ui/GitHubGistSync.vue": {
       "kind": "behavior",
@@ -510,6 +518,27 @@
         "tests/promptEditorLifecycle.test.ts"
       ],
       "scenario": "正交写作偏好（篇幅/语气/默认要求）、快捷键录制与冲突校验、服务就绪跳转、单层高级设置与禁用站点恢复"
+    },
+    "src/features/settings/ui/cloud/PassphraseFuseIcon.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/fluentReadCloudUiLifecycle.test.ts"
+      ],
+      "scenario": "密钥进度点阵、成功锁盾、错误轻抖与减少动态效果静态降级"
+    },
+    "src/features/settings/ui/cloud/SyncStateBadge.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/fluentReadCloudUiLifecycle.test.ts"
+      ],
+      "scenario": "同步中双弧旋转、完成后描边对勾与卸载清理"
+    },
+    "src/features/settings/ui/cloud/ZkPipelineGraphic.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/fluentReadCloudUiLifecycle.test.ts"
+      ],
+      "scenario": "三步零知识加密图示播放、减少动态效果降级与卸载清理"
     },
     "src/features/settings/ui/components/PopupPreview.vue": {
       "kind": "behavior",

@@ -705,7 +705,10 @@
       "tests/tbxGlossary.test.ts",
       "tests/docsDemoSplitting.test.ts",
       "tests/backgroundConfigHandlersTrust.test.ts",
-      "tests/learningSyncMergeCompat.test.ts"
+      "tests/learningSyncMergeCompat.test.ts",
+      "tests/fluentReadCloudClient.test.ts",
+      "tests/fluentReadCloudCrypto.test.ts",
+      "tests/fluentReadCloudSync.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",
@@ -783,6 +786,7 @@
       "tests/cloudLearningSync.test.ts",
       "tests/cloudAutoSync.test.ts",
       "tests/remoteConfigSyncUpgradeUi.test.ts",
+      "tests/fluentReadCloudUiLifecycle.test.ts",
       "tests/harnessConversationPersistence.test.ts",
       "tests/harnessSessionRepository.test.ts",
       "tests/imageAlphaProtection.test.ts",

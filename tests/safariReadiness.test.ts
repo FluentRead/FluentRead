@@ -198,6 +198,9 @@ describe('Safari MV2 运行时发布就绪契约', () => {
         vi.doMock('@element-plus/icons-vue', () => ({
             Lock: defineComponent({name: 'Lock', render: () => h('span')}),
         }));
+        vi.doMock('@/src/features/settings/ui/FluentReadCloudSync.vue', () => ({
+            default: defineComponent({name: 'FluentReadCloudSyncStub', render: () => h('div', {'data-testid': 'stub-fluentread-cloud'})}),
+        }));
         vi.doMock('@/src/features/settings/ui/GoogleDriveSync.vue', () => ({
             default: defineComponent({name: 'GoogleDriveSyncStub', render: () => h('div', {'data-testid': 'stub-google-drive'})}),
         }));
@@ -260,6 +263,7 @@ describe('Safari MV2 运行时发布就绪契约', () => {
         vi.doUnmock('element-plus/es/components/tooltip/style/css');
         vi.doUnmock('element-plus');
         vi.doUnmock('@element-plus/icons-vue');
+        vi.doUnmock('@/src/features/settings/ui/FluentReadCloudSync.vue');
         vi.doUnmock('@/src/features/settings/ui/GoogleDriveSync.vue');
         vi.doUnmock('@/src/features/settings/ui/WebDavBackup.vue');
         vi.doUnmock('@/src/features/settings/ui/OneDriveSync.vue');

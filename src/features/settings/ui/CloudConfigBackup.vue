@@ -1,8 +1,8 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
-文件职责：作为 FluentRead 多供应商云同步（Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 及按构建开启的 OneDrive）的克制统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
-主要内容：展示极简定高的供应商图标瓷砖网格（品牌 SVG 图标、名称、状态圆点与单行克制状态文案），Safari 隐藏依赖浏览器 OAuth 的供应商并默认选中 WebDAV，完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
-模块边界：只持有供应商选择、最近观测状态缓存与忙碌锁状态；各供应商凭据、OAuth 授权与同步事务均由独立包装组件及后台客户端执行。
+文件职责：作为 FluentRead 多供应商云同步（FluentRead 云、Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 及按构建开启的 OneDrive）的克制统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
+主要内容：展示极简定高的供应商图标瓷砖网格（品牌 SVG 图标、名称、状态圆点与单行克制状态文案），将零知识端到端加密的 FluentRead 云与其他多供应商统一呈现；Safari 隐藏依赖浏览器 OAuth 的供应商并默认选中 WebDAV，完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
+模块边界：只持有供应商选择、最近观测状态缓存与忙碌锁状态；各供应商凭据、OAuth 授权、零知识保险库与同步事务均由独立包装组件及后台客户端执行。
 -->
 <template>
   <section class="cloud-backup" aria-labelledby="cloud-backup-title" data-testid="cloud-config-backup">
@@ -15,7 +15,12 @@
         <template #content>
           <div class="cloud-privacy-help" data-testid="cloud-privacy-content">
             <strong>{{ t('settings.drive.privacyTitle') }}</strong>
-            <ul>
+            <ul v-if="selected === 'fluentread-cloud'">
+              <li>{{ tc('privacy.storage') }}</li>
+              <li>{{ tc('privacy.zeroKnowledge') }}</li>
+              <li>{{ t('settings.drive.privacyExcluded') }}</li>
+            </ul>
+            <ul v-else>
               <li>{{ t('settings.cloud.privacyEncryption') }}</li>
               <li>{{ t(privacyStorageKey) }}</li>
               <li>{{ t(privacyAuthKey) }}</li>
@@ -41,7 +46,7 @@
           <template #content>
             <div class="cloud-provider-tooltip" :data-testid="`cloud-provider-tooltip-${item.id}`">
               <strong>{{ item.label }}</strong>
-              <p>{{ t(item.summaryKey) }}</p>
+              <p>{{ item.summary }}</p>
               <span class="cloud-provider-tooltip-tags">{{ item.pills.map(pill => t(pill)).join(' · ') }}</span>
             </div>
           </template>
@@ -60,7 +65,12 @@
             />
             <span class="cloud-provider-head">
               <span class="cloud-provider-icon" aria-hidden="true">
-                <svg v-if="item.id === 'google-drive'" viewBox="0 0 20 20" fill="none">
+                <svg v-if="item.id === 'fluentread-cloud'" viewBox="0 0 20 20" fill="none">
+                  <path d="M6.4 15.2H5.6a3.4 3.4 0 01-.3-6.8A4.8 4.8 0 0114.6 7a3 3 0 011.2 5.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <rect x="8.2" y="12.2" width="5.6" height="4.4" rx="1.1" stroke="currentColor" stroke-width="1.4" />
+                  <path d="M9.6 12.2v-1.3a1.4 1.4 0 012.8 0v1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                </svg>
+                <svg v-else-if="item.id === 'google-drive'" viewBox="0 0 20 20" fill="none">
                   <path d="M6.8 3.2h6.4l4.5 7.8-3.2 5.5H5.5l-3.2-5.5 4.5-7.8z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
                   <path d="M6.8 3.2l6.4 11.1M2.3 11h15.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
                 </svg>
@@ -104,8 +114,16 @@
     <el-alert v-if="!hasExtensionBackground" :title="t('settings.cloud.unavailable')" type="info" :closable="false" show-icon />
     <div v-else class="cloud-workspace" data-testid="cloud-provider-workspace">
       <KeepAlive>
+        <FluentReadCloudSync
+          v-if="selected === 'fluentread-cloud'"
+          key="fluentread-cloud"
+          :animated="props.animated"
+          @busy="busy = $event"
+          @cloud-status-updated="recordCloudStatus"
+        />
         <component
-          :is="activePanel"
+          :is="activeRemotePanel"
+          v-else
           :key="selected"
           :initial-status="observedStatuses[selected]"
           @busy="busy = $event"
@@ -124,10 +142,13 @@ import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/tooltip/style/css';
 import {Lock} from '@element-plus/icons-vue';
 import {CLOUD_SYNC_PROVIDER_IDS, isCloudSyncProviderId, type CloudSyncProviderId} from '@/src/core/config/cloudSync';
+import {formatFluentReadCloudMessage, type FluentReadCloudMessageKey} from '@/src/core/i18n/messages/fluentreadCloud';
 import {ONEDRIVE_CLIENT_ID_PATTERN} from '@/src/platform/onedrive/constants';
+import type {CloudSyncStatusSnapshot} from '@/src/services/config/fluentReadCloudBridge';
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import {useUiI18n} from '@/src/ui/i18n';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
+import FluentReadCloudSync from './FluentReadCloudSync.vue';
 import GoogleDriveSync from './GoogleDriveSync.vue';
 import WebDavBackup from './WebDavBackup.vue';
 import OneDriveSync from './OneDriveSync.vue';
@@ -137,14 +158,26 @@ import BrowserSyncBackup from './BrowserSyncBackup.vue';
 
 declare const __FLUENTREAD_ONEDRIVE_CLIENT_ID__: string | undefined;
 
-const {t} = useUiI18n();
+type CloudHubProviderId = 'fluentread-cloud' | CloudSyncProviderId;
+
+const props = withDefaults(defineProps<{animated?: boolean}>(), {animated: true});
+const i18n = useUiI18n();
+const t = i18n.t;
 const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
 const isSafari = browserCapabilities.browser === 'safari' || import.meta.env.BROWSER === 'safari';
 const oneDriveEnabled = typeof __FLUENTREAD_ONEDRIVE_CLIENT_ID__ === 'string'
   && ONEDRIVE_CLIENT_ID_PATTERN.test(__FLUENTREAD_ONEDRIVE_CLIENT_ID__.trim());
 const safariUnsupportedProviders = new Set<CloudSyncProviderId>(['google-drive', 'onedrive', 'dropbox']);
 
-const panelComponents: Readonly<Record<CloudSyncProviderId, Component>> = {
+function tc(key: FluentReadCloudMessageKey): string {
+  return formatFluentReadCloudMessage(key, i18n.language?.value ?? 'zh-CN');
+}
+
+function isCloudHubProviderId(value: unknown): value is CloudHubProviderId {
+  return value === 'fluentread-cloud' || isCloudSyncProviderId(value);
+}
+
+const remotePanelComponents: Readonly<Record<CloudSyncProviderId, Component>> = {
   'google-drive': GoogleDriveSync,
   onedrive: OneDriveSync,
   dropbox: DropboxSync,
@@ -162,7 +195,8 @@ const providerBrandNames: Readonly<Record<CloudSyncProviderId, string>> = {
   webdav: 'WebDAV',
 };
 
-const providerPillsMap: Readonly<Record<CloudSyncProviderId, readonly string[]>> = {
+const providerPillsMap: Readonly<Record<CloudHubProviderId, readonly string[]>> = {
+  'fluentread-cloud': ['settings.cloudHub.pill.crossBrowser', 'settings.cloudHub.pill.autoSync'],
   'google-drive': ['settings.cloudHub.pill.chromiumDesktop'],
   onedrive: ['settings.cloudHub.pill.crossBrowser'],
   dropbox: ['settings.cloudHub.pill.crossBrowser'],
@@ -180,32 +214,45 @@ const providerStatusMessageTypes: Readonly<Record<CloudSyncProviderId, string>> 
   webdav: 'webDavConfigBackup',
 };
 
-const visibleProviderIds = CLOUD_SYNC_PROVIDER_IDS.filter(id => (
+const visibleRemoteProviderIds = CLOUD_SYNC_PROVIDER_IDS.filter(id => (
   (id !== 'onedrive' || oneDriveEnabled)
   && (!isSafari || !safariUnsupportedProviders.has(id))
 ));
 
-const providers = computed(() => visibleProviderIds.map(id => ({
-  id,
-  label: id === 'browser-sync' ? t('settings.cloudHub.provider.browser-sync.name') : providerBrandNames[id],
-  summaryKey: `settings.cloudHub.provider.${id}.summary`,
-  pills: providerPillsMap[id],
-})));
+const visibleProviderIds: readonly CloudHubProviderId[] = ['fluentread-cloud', ...visibleRemoteProviderIds];
 
-const selected = ref<CloudSyncProviderId>(isSafari ? 'webdav' : 'google-drive');
+const providers = computed(() => visibleProviderIds.map(id => {
+  if (id === 'fluentread-cloud') {
+    return {
+      id,
+      label: tc('provider.name'),
+      summary: tc('loggedOut.summary'),
+      pills: providerPillsMap[id],
+    };
+  }
+  return {
+    id,
+    label: id === 'browser-sync' ? t('settings.cloudHub.provider.browser-sync.name') : providerBrandNames[id],
+    summary: t(`settings.cloudHub.provider.${id}.summary`),
+    pills: providerPillsMap[id],
+  };
+}));
+
+const selected = ref<CloudHubProviderId>(isSafari ? 'webdav' : 'google-drive');
 const busy = ref(false);
 const observedStatuses = reactive<Partial<Record<CloudSyncProviderId, DriveSyncStatus>>>({});
+const observedCloudStatus = ref<CloudSyncStatusSnapshot | null>(null);
 
 try {
   const saved = localStorage.getItem('fluentread-cloud-backup-method');
-  if (isCloudSyncProviderId(saved) && visibleProviderIds.includes(saved)) selected.value = saved;
+  if (isCloudHubProviderId(saved) && visibleProviderIds.includes(saved)) selected.value = saved;
 } catch { /* 存储受限时仍可使用默认选择。 */ }
 
 watch(selected, value => {
   try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }
 });
 
-const activePanel = computed(() => panelComponents[selected.value]);
+const activeRemotePanel = computed(() => remotePanelComponents[selected.value === 'fluentread-cloud' ? 'google-drive' : selected.value]);
 const privacyStorageKey = computed(() => (
   selected.value === 'google-drive'
     ? 'settings.drive.privacyStorage'
@@ -234,6 +281,10 @@ const SETUP_NEEDED_REASONS: Readonly<Partial<Record<CloudSyncProviderId, Readonl
   webdav: new Set(['settings.webdav.error.missing', 'settings.webdav.notConfigured', '请先设置 WebDAV 服务器和应用密码。']),
 };
 
+function recordCloudStatus(nextStatus: CloudSyncStatusSnapshot) {
+  observedCloudStatus.value = nextStatus;
+}
+
 function isSetupNeededReason(providerId: CloudSyncProviderId, reason: string): boolean {
   return Boolean(SETUP_NEEDED_REASONS[providerId]?.has(reason));
 }
@@ -242,7 +293,13 @@ function isBuildUnconfiguredReason(reason: string): boolean {
   return reason === 'settings.onedrive.error.notConfigured' || reason === 'settings.dropbox.error.notConfigured';
 }
 
-function providerDotClass(providerId: CloudSyncProviderId): string {
+function providerDotClass(providerId: CloudHubProviderId): string {
+  if (providerId === 'fluentread-cloud') {
+    const cloud = observedCloudStatus.value;
+    if (!cloud || cloud.authState === 'logged-out') return '';
+    if (cloud.authState === 'unlocked') return 'is-ready';
+    return 'is-setup-needed';
+  }
   const state = observedStatuses[providerId];
   if (!state) return '';
   if (state.available) return 'is-ready';
@@ -250,7 +307,17 @@ function providerDotClass(providerId: CloudSyncProviderId): string {
   return 'is-unavailable';
 }
 
-function providerCaption(providerId: CloudSyncProviderId): {label: string; toneClass: string} {
+function providerCaption(providerId: CloudHubProviderId): {label: string; toneClass: string} {
+  if (providerId === 'fluentread-cloud') {
+    const cloud = observedCloudStatus.value;
+    if (cloud?.authState === 'unlocked') {
+      return {label: t('settings.cloudHub.pill.connected'), toneClass: 'is-connected'};
+    }
+    if (cloud && cloud.authState !== 'logged-out') {
+      return {label: t('settings.cloudHub.pill.setupNeeded'), toneClass: ''};
+    }
+    return {label: t('settings.cloudHub.provider.statusReady'), toneClass: ''};
+  }
   const state = observedStatuses[providerId];
   if (state) {
     if (!state.available) {
@@ -285,17 +352,32 @@ onMounted(() => {
   const sendMessage = browser?.runtime?.sendMessage;
   if (typeof sendMessage !== 'function') return;
   const probeClientId = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : 'cloud-hub-probe';
-  const probeProviderIds = visibleProviderIds.filter(id => id !== selected.value);
-  void Promise.allSettled(probeProviderIds.map(async id => {
-    const response = await sendMessage.call(browser.runtime, {
-      type: providerStatusMessageTypes[id],
-      action: 'status',
-      clientId: probeClientId,
-    }) as {success?: boolean; data?: DriveSyncStatus} | undefined;
-    if (alive && !observedStatuses[id] && response?.success && response.data && typeof response.data.available === 'boolean') {
-      observedStatuses[id] = response.data;
-    }
-  }));
+  const probeRemoteProviderIds = visibleRemoteProviderIds.filter(id => id !== selected.value);
+  const probeTasks: Array<Promise<void>> = [];
+  if (selected.value !== 'fluentread-cloud') {
+    probeTasks.push((async () => {
+      const response = await sendMessage.call(browser.runtime, {
+        type: 'fluentReadCloudSync',
+        action: 'getStatus',
+      }) as {success?: boolean; data?: CloudSyncStatusSnapshot} | undefined;
+      if (alive && !observedCloudStatus.value && response?.success && response.data && typeof response.data.authState === 'string') {
+        observedCloudStatus.value = response.data;
+      }
+    })());
+  }
+  for (const id of probeRemoteProviderIds) {
+    probeTasks.push((async () => {
+      const response = await sendMessage.call(browser.runtime, {
+        type: providerStatusMessageTypes[id],
+        action: 'status',
+        clientId: probeClientId,
+      }) as {success?: boolean; data?: DriveSyncStatus} | undefined;
+      if (alive && !observedStatuses[id] && response?.success && response.data && typeof response.data.available === 'boolean') {
+        observedStatuses[id] = response.data;
+      }
+    })());
+  }
+  void Promise.allSettled(probeTasks);
 });
 onUnmounted(() => {
   alive = false;

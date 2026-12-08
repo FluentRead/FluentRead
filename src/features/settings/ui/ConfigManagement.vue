@@ -7,7 +7,7 @@
 <template>
   <section class="config-management">
     <SettingsPanel name="backup" :active="props.activePanel">
-<CloudConfigBackup v-if="browserCapabilities.browser !== 'userscript' && props.active && (!props.activePanel || props.activePanel === 'backup')" />
+<CloudConfigBackup v-if="browserCapabilities.browser !== 'userscript' && props.active && (!props.activePanel || props.activePanel === 'backup')" :animated="config.animations" />
 <LocalDataManagement :config="config" :active="props.active && (!props.activePanel || props.activePanel === 'backup')" />
 </SettingsPanel>
 

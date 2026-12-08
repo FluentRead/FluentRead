@@ -6,7 +6,7 @@ const ports = vi.hoisted(() => ({
     config: {uiLanguageSetupCompleted: true, marker: 'old'}, revision: 7,
     ready: Promise.resolve(), historyReady: Promise.resolve(), backupReady: Promise.resolve(),
     prepareSave: vi.fn(), preparePatch: vi.fn(), save: vi.fn(), count: vi.fn(), history: vi.fn(), backup: vi.fn(),
-    getItem: vi.fn(), drive: vi.fn(), webdav: vi.fn(), onedrive: vi.fn(), dropbox: vi.fn(), browserSync: vi.fn(), githubGist: vi.fn(), coordinators: [] as unknown[],
+    getItem: vi.fn(), drive: vi.fn(), webdav: vi.fn(), onedrive: vi.fn(), dropbox: vi.fn(), browserSync: vi.fn(), githubGist: vi.fn(), cloud: vi.fn(), coordinators: [] as unknown[],
 }));
 vi.mock('@/src/services/config/store', () => ({
     config: ports.config, get configReady() {return ports.ready;}, get configHistoryReady() {return ports.historyReady;},
@@ -33,6 +33,9 @@ vi.mock('@/src/app/background/browserSyncRuntime', () => ({createBrowserSyncRunt
 vi.mock('@/src/app/background/githubGistSyncRuntime', () => ({createGitHubGistSyncRuntime: (queue: any) => {
     ports.coordinators.push(queue);return {type: 'github-gist-probe', handle: () => queue.run(ports.githubGist)};
 }}));
+vi.mock('@/src/app/background/fluentReadCloudRuntime', () => ({createFluentReadCloudRuntime: (queue: any) => {
+    ports.coordinators.push(queue);return {type: 'cloud-probe', handle: () => queue.run(ports.cloud)};
+}}));
 import {createConfigBackgroundHandlers} from '@/src/app/background/configMessageHandlers';
 
 const extension = {id: 'extension-id', url: 'chrome-extension://extension-id/options.html'};
@@ -47,13 +50,14 @@ beforeEach(() => {
     vi.stubGlobal('browser', {runtime: {getURL: (path: string) => `chrome-extension://extension-id${path}`}});
     ports.ready = Promise.resolve();ports.historyReady = Promise.resolve();ports.backupReady = Promise.resolve();ports.revision = 7;
     ports.config.uiLanguageSetupCompleted = true;ports.config.marker = 'old';ports.coordinators.length = 0;
-    for (const fn of [ports.prepareSave, ports.preparePatch, ports.save, ports.count, ports.history, ports.backup, ports.getItem, ports.drive, ports.webdav, ports.onedrive, ports.dropbox, ports.browserSync, ports.githubGist]) fn.mockReset();
+    for (const fn of [ports.prepareSave, ports.preparePatch, ports.save, ports.count, ports.history, ports.backup, ports.getItem, ports.drive, ports.webdav, ports.onedrive, ports.dropbox, ports.browserSync, ports.githubGist, ports.cloud]) fn.mockReset();
     ports.prepareSave.mockImplementation((incoming: object, _current: object, allow: boolean) => ({...incoming, allowed: allow}));
     ports.preparePatch.mockImplementation((incoming: object, _expected: object, current: object, allow: boolean) => ({...current, ...incoming, allowed: allow}));
     ports.save.mockResolvedValue(undefined);ports.count.mockResolvedValue(12);ports.history.mockResolvedValue({position: 3});ports.backup.mockResolvedValue({restored: 8});
     ports.drive.mockResolvedValue({success: true});ports.webdav.mockResolvedValue({success: true});
     ports.onedrive.mockResolvedValue({success: true});ports.dropbox.mockResolvedValue({success: true});
     ports.browserSync.mockResolvedValue({success: true});ports.githubGist.mockResolvedValue({success: true});
+    ports.cloud.mockResolvedValue({success: true});
     ports.getItem.mockImplementation(async (key: string) => ({key, marker: 'safe', token: {secret: 'local-secret'}, nested: {apiKey: 'hidden', keep: true}}));
 });
 afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals();});
@@ -61,7 +65,7 @@ afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals();});
 describe('background config message composition', () => {
     it('routes public configuration with sanitized credentials, registers receivers, and restricts private records and popup', async () => {
         const register = vi.fn(async () => undefined), h = harness(register);
-        expect(ports.coordinators).toHaveLength(6);
+        expect(ports.coordinators).toHaveLength(7);
         expect(ports.coordinators.every(coordinator => coordinator === ports.coordinators[0])).toBe(true);
         expect(await h.send({type: 'configStorageRead', key: 'local:config'}, web)).toEqual({success: true, value: {marker: 'safe', nested: {keep: true}}});
         expect(register).toHaveBeenCalledWith(web);
@@ -123,6 +127,7 @@ describe('background config message composition', () => {
         ports.dropbox.mockImplementation(async () => {events.push('dropbox');return {success: true};});
         ports.browserSync.mockImplementation(async () => {events.push('browser-sync');return {success: true};});
         ports.githubGist.mockImplementation(async () => {events.push('github-gist');return {success: true};});
+        ports.cloud.mockImplementation(async () => {events.push('cloud');return {success: true};});
         const save = h.send({type: 'persistConfig', config: {marker: 'write'}, clientId: 'a', sequence: 1});
         try {
             await vi.waitFor(() => expect(events).toEqual(['save:start']));
@@ -132,13 +137,15 @@ describe('background config message composition', () => {
             const drive = h.send({type: 'drive-probe'}), webdav = h.send({type: 'webdav-probe'});
             const onedrive = h.send({type: 'onedrive-probe'}), dropbox = h.send({type: 'dropbox-probe'});
             const browserSync = h.send({type: 'browser-sync-probe'}), githubGist = h.send({type: 'github-gist-probe'});
+            const cloud = h.send({type: 'cloud-probe'});
             await Promise.resolve();expect(events).toEqual(['save:start']);gate.resolve();
             expect(await save).toEqual({success: true, revision: 7});expect(await count).toMatchObject({success: false, error: 'count failed'});
             expect(await history).toEqual({success: true, history: {position: 3}});expect(await backup).toEqual({success: true, result: {restored: 8}});
             expect(await drive).toEqual({success: true});expect(await webdav).toEqual({success: true});
             expect(await onedrive).toEqual({success: true});expect(await dropbox).toEqual({success: true});
             expect(await browserSync).toEqual({success: true});expect(await githubGist).toEqual({success: true});
-            expect(events).toEqual(['save:start', 'save:end', 'count:failed', 'history', 'backup', 'drive', 'webdav', 'onedrive', 'dropbox', 'browser-sync', 'github-gist']);
+            expect(await cloud).toEqual({success: true});
+            expect(events).toEqual(['save:start', 'save:end', 'count:failed', 'history', 'backup', 'drive', 'webdav', 'onedrive', 'dropbox', 'browser-sync', 'github-gist', 'cloud']);
         } finally {gate.resolve();}
     });
     it('warns on receiver registration failure yet returns sanitized config; missing receiver is supported', async () => {
@@ -154,7 +161,7 @@ describe('background config message composition', () => {
         const optionsSender = {id: 'extension-id', url: 'safari-web-extension://extension-id/options.html'};
         try {
             const h = harness();
-            expect(ports.coordinators).toHaveLength(5);
+            expect(ports.coordinators).toHaveLength(6);
             expect(h.handlers.some(handler => handler.type === 'drive-probe')).toBe(false);
             expect(await h.send({type: 'googleDriveEncryptedSync', action: 'status'}, web)).toEqual({
                 success: false, error: 'Google Drive 同步仅允许从扩展设置页面操作。',

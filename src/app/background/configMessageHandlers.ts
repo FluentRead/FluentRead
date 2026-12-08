@@ -29,6 +29,7 @@ import {createOneDriveSyncRuntime} from './oneDriveSyncRuntime';
 import {createDropboxSyncRuntime} from './dropboxSyncRuntime';
 import {createBrowserSyncRuntime} from './browserSyncRuntime';
 import {createGitHubGistSyncRuntime} from './githubGistSyncRuntime';
+import {createFluentReadCloudRuntime} from './fluentReadCloudRuntime';
 import {createConfigAutoBackupRestoreHandler} from './handlers/configAutoBackup';
 import {createConfigStorageReadHandler, createPopupStartupHandler} from './handlers/configStorage';
 import {createConfigCountIncrementHandler} from './handlers/configCount';
@@ -92,6 +93,7 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         createDropboxSyncRuntime(mutations),
         createBrowserSyncRuntime(mutations),
         createGitHubGistSyncRuntime(mutations),
+        createFluentReadCloudRuntime(mutations),
         createPopupStartupHandler({
             ready: configReady,
             getSetupCompleted: () => config.uiLanguageSetupCompleted,

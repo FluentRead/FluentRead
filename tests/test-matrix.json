@@ -695,7 +695,14 @@
       "tests/readAlongUi.test.ts",
       "tests/sharedCanonicalHelpers.test.ts",
       "tests/perfAuditRegression.test.ts",
-      "tests/imageTranslationRuntimeSubmodules.test.ts"
+      "tests/imageTranslationRuntimeSubmodules.test.ts",
+      "tests/sandboxQuickjs.test.ts",
+      "tests/siteAdaptationSubscriptions.test.ts",
+      "tests/sharedModelDirectoryUnified.test.ts",
+      "tests/modelResidencyLru.test.ts",
+      "tests/pdfFigureCacheAndCorrection.test.ts",
+      "tests/tbxGlossary.test.ts",
+      "tests/docsDemoSplitting.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",
@@ -1099,7 +1106,8 @@
       "tests/commandPalette.test.ts",
       "tests/wholePageTranslate.test.ts",
       "tests/firefoxAndroidReadiness.test.ts",
-      "tests/safariReadiness.test.ts"
+      "tests/safariReadiness.test.ts",
+      "tests/obsidianWave2.test.ts"
     ],
     "regression": [
       "tests/discordInlineRunRegression.test.ts",

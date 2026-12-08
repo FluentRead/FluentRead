@@ -939,6 +939,34 @@
         "tests/localCompanion.test.ts"
       ],
       "scenario": "真实本地算力伴侣卡片的四态诚实状态灯、回环地址校验、192-bit 配对码掩码输入、连接测试、能力发现标签与按能力路由开关"
+    },
+    "src/app/popup/PopupDonationOverlay.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/popupAppLifecycle.test.ts"
+      ],
+      "scenario": "异步懒加载赞赏弹层的焦点陷阱、关闭与外部焦点归属"
+    },
+    "src/app/popup/PopupSafariSiteAccessCard.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/popupAppLifecycle.test.ts"
+      ],
+      "scenario": "异步懒加载 Safari 站点授权卡的同步手势授权、重试与遮蔽 URL 指引"
+    },
+    "src/app/popup/PopupSecondaryDrawerContent.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/popupAppLifecycle.test.ts"
+      ],
+      "scenario": "异步懒加载 AI 上下文/悬停/划词/图片/外观五组次级抽屉交互与配置保存"
+    },
+    "src/features/document-translation/ui/PdfFigureLabelsPanel.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/pdfFigureCacheAndCorrection.test.ts"
+      ],
+      "scenario": "PDF 插图放大查看器译文标签原地点击校订、原始行索引映射、复制、存个人校订记忆与升入术语库"
     }
   }
 }

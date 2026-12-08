@@ -69,6 +69,15 @@ export interface RenderDocumentFigureResult {
     unchanged?: boolean;
 }
 
+export interface RerenderDocumentFigureInput {
+    image: string;
+    width: number;
+    height: number;
+    targetLanguage: string;
+    lines: readonly DocumentFigureRenderedLine[];
+    signal?: AbortSignal;
+}
+
 function loadBitmap(image: string, signal?: AbortSignal): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
         const element = new Image();
@@ -281,6 +290,140 @@ function expandSourceBoxForInpaint(
     return {x0, y0, x1: Math.max(x0 + 1, x1), y1: Math.max(y0 + 1, y1)};
 }
 
+interface PaintFigureRegionEntry {
+    original: ImageTextRegion;
+    translated: ImageTextRegion;
+}
+
+async function paintDocumentFigureRegions(
+    canvas: HTMLCanvasElement,
+    context: CanvasRenderingContext2D,
+    sourcePixels: ImageData,
+    width: number,
+    height: number,
+    regionsToPaint: readonly PaintFigureRegionEntry[],
+    protectedBoxes: readonly OcrLine['bbox'][],
+    resultLines: DocumentFigureRenderedLine[],
+    signal?: AbortSignal,
+): Promise<RenderDocumentFigureResult> {
+    if (!regionsToPaint.length) {
+        return {bytes: new Uint8Array(), format: 'png', width, height, lines: resultLines, unchanged: true};
+    }
+
+    if (regionsToPaint.some(entry => mightNeedRareImageFont(entry.translated.text))) {
+        await prepareRareImageFont(signal);
+        signal?.throwIfAborted();
+    }
+
+    const expandedBounds = new Map<ImageTextRegion, OcrLine['bbox']>();
+    const inpaintRegions: ImageTextRegion[] = [];
+    for (const entry of regionsToPaint) {
+        const bg = sampleMedianBorderColor(sourcePixels.data, width, height, entry.original.bbox);
+        const otherBoxes = [
+            ...protectedBoxes,
+            ...regionsToPaint.filter(other => other !== entry).map(other => other.original.bbox),
+        ];
+        expandedBounds.set(entry.original, expandDiagramDrawBox(sourcePixels.data, width, height, entry.original.bbox, bg, otherBoxes));
+        inpaintRegions.push({
+            ...entry.translated,
+            sourceBoxes: entry.original.sourceBoxes!.map(box => expandSourceBoxForInpaint(sourcePixels.data, width, height, box, bg)),
+        });
+    }
+
+    const appearances = observeImageSourceAppearances(
+        sourcePixels.data,
+        width,
+        height,
+        regionsToPaint.map(entry => entry.original),
+        line => expandedBounds.get(line)!,
+    );
+    const fontStyles = new Map(regionsToPaint.map(entry => [
+        entry.translated,
+        getImageSourceTextStyle(context, entry.original, appearances.get(entry.original)?.inkBoxes),
+    ]));
+
+    if (regionsToPaint.length >= 2) {
+        const siblingCandidates = regionsToPaint.map(entry => {
+            const style = fontStyles.get(entry.translated)!;
+            const bounds = expandedBounds.get(entry.original)!;
+            const eligible = !entry.original.vertical && !entry.original.quarterTurn && entry.original.sourceBoxes!.length === 1;
+            let effectiveFontSize = style.fontSize;
+            if (eligible && Number.isFinite(style.fontSize) && style.fontSize > 0) {
+                const contentWidth = Math.max(1, bounds.x1 - bounds.x0 - 4);
+                context.save();
+                try {
+                    context.font = `400 ${style.fontSize}px ${IMAGE_TEXT_FONT}`;
+                    const measured = context.measureText(entry.translated.text).width;
+                    if (Number.isFinite(measured) && measured > contentWidth) {
+                        effectiveFontSize = style.fontSize * (contentWidth / measured);
+                    }
+                } finally {
+                    context.restore();
+                }
+            }
+            return {bbox: entry.original.bbox, fontSize: style.fontSize, effectiveFontSize, eligible};
+        });
+        const harmonized = harmonizeImageSiblingFontSizes(siblingCandidates);
+        regionsToPaint.forEach((entry, idx) => {
+            const style = fontStyles.get(entry.translated)!;
+            if (harmonized[idx] < style.fontSize) {
+                fontStyles.set(entry.translated, {...style, fontSize: harmonized[idx]});
+            }
+        });
+    }
+
+    const detectedAlignments = new Map(regionsToPaint.map(entry => [
+        entry.original,
+        !entry.original.vertical && !entry.original.quarterTurn && entry.original.sourceBoxes!.length === 1 && !entry.original.textAlign
+            ? detectImageSingleLineAlignment(sourcePixels.data, width, height, entry.original.bbox)
+            : undefined,
+    ]));
+
+    const pixels = inpaintTextRegions(
+        sourcePixels.data,
+        width,
+        height,
+        inpaintRegions,
+    );
+    sourcePixels.data.set(pixels);
+    context.putImageData(sourcePixels, 0, 0);
+
+    const bgSampling = {pixels, width, height, remaining: 8192};
+    for (const entry of regionsToPaint) {
+        signal?.throwIfAborted();
+        const bounds = expandedBounds.get(entry.original)!;
+        const appearance = appearances.get(entry.original);
+        const style = fontStyles.get(entry.translated)!;
+        const bgColor = appearance?.background
+            ? `rgb(${appearance.background.slice(0, 3).join(',')})`
+            : getImageTextBackgroundColor(pixels, width, height, entry.original.bbox);
+        const align = entry.original.vertical
+            ? 'center'
+            : (entry.original.textAlign ?? detectedAlignments.get(entry.original) ?? 'center');
+        drawTranslatedImageText(
+            context,
+            entry.translated.text,
+            bounds.x0,
+            bounds.y0,
+            bounds.x1 - bounds.x0,
+            bounds.y1 - bounds.y0,
+            bgColor,
+            style.fontSize,
+            align,
+            undefined,
+            appearance?.foreground,
+            appearance?.outline,
+            style.inkBounds,
+            style.orientation,
+            appearance?.background ? undefined : bgSampling,
+        );
+    }
+
+    signal?.throwIfAborted();
+    const bytes = await encodeCanvasPng(canvas, signal);
+    return {bytes, format: 'png', width, height, lines: resultLines};
+}
+
 /** 识别 PDF 裁切插图、翻译其中的图表节点文字、原位擦除并高清重绘译文。 */
 export async function renderTranslatedDocumentFigure(
     input: RenderDocumentFigureInput,
@@ -345,7 +488,7 @@ export async function renderTranslatedDocumentFigure(
         const translatedTexts = await input.translateTexts(sourceTexts, input.signal);
         input.signal?.throwIfAborted();
 
-        const regionsToPaint: Array<{original: ImageTextRegion; translated: ImageTextRegion; groupIndex: number}> = [];
+        const regionsToPaint: PaintFigureRegionEntry[] = [];
         const protectedBoxes: OcrLine['bbox'][] = [];
         const resultLines: DocumentFigureRenderedLine[] = grouped.map(region => ({
             sourceText: region.text,
@@ -377,7 +520,7 @@ export async function renderTranslatedDocumentFigure(
                 ...(region.quarterTurn ? {quarterTurn: region.quarterTurn} : {}),
             };
             const translatedRegion: ImageTextRegion = {...baseRegion, text: translatedText};
-            regionsToPaint.push({original: baseRegion, translated: translatedRegion, groupIndex});
+            regionsToPaint.push({original: baseRegion, translated: translatedRegion});
             resultLines[groupIndex] = {
                 sourceText: region.text,
                 translatedText,
@@ -385,122 +528,90 @@ export async function renderTranslatedDocumentFigure(
             };
         });
 
-        if (!regionsToPaint.length) {
-            return {bytes: new Uint8Array(), format: 'png', width, height, lines: resultLines, unchanged: true};
-        }
-
-        if (regionsToPaint.some(entry => mightNeedRareImageFont(entry.translated.text))) {
-            await prepareRareImageFont(input.signal);
-            input.signal?.throwIfAborted();
-        }
-
-        const expandedBounds = new Map<ImageTextRegion, OcrLine['bbox']>();
-        const inpaintRegions: ImageTextRegion[] = [];
-        for (const entry of regionsToPaint) {
-            const bg = sampleMedianBorderColor(sourcePixels.data, width, height, entry.original.bbox);
-            const otherBoxes = [
-                ...protectedBoxes,
-                ...regionsToPaint.filter(other => other !== entry).map(other => other.original.bbox),
-            ];
-            expandedBounds.set(entry.original, expandDiagramDrawBox(sourcePixels.data, width, height, entry.original.bbox, bg, otherBoxes));
-            inpaintRegions.push({
-                ...entry.translated,
-                sourceBoxes: entry.original.sourceBoxes!.map(box => expandSourceBoxForInpaint(sourcePixels.data, width, height, box, bg)),
-            });
-        }
-
-        const appearances = observeImageSourceAppearances(
-            sourcePixels.data,
+        return await paintDocumentFigureRegions(
+            canvas,
+            context,
+            sourcePixels,
             width,
             height,
-            regionsToPaint.map(entry => entry.original),
-            line => expandedBounds.get(line)!,
+            regionsToPaint,
+            protectedBoxes,
+            resultLines,
+            input.signal,
         );
-        const fontStyles = new Map(regionsToPaint.map(entry => [
-            entry.translated,
-            getImageSourceTextStyle(context, entry.original, appearances.get(entry.original)?.inkBoxes),
-        ]));
+    } finally {
+        bitmap.src = '';
+        canvas.width = 0;
+        canvas.height = 0;
+    }
+}
 
-        if (regionsToPaint.length >= 2) {
-            const siblingCandidates = regionsToPaint.map(entry => {
-                const style = fontStyles.get(entry.translated)!;
-                const bounds = expandedBounds.get(entry.original)!;
-                const eligible = !entry.original.vertical && !entry.original.quarterTurn && entry.original.sourceBoxes!.length === 1;
-                let effectiveFontSize = style.fontSize;
-                if (eligible && Number.isFinite(style.fontSize) && style.fontSize > 0) {
-                    const contentWidth = Math.max(1, bounds.x1 - bounds.x0 - 4);
-                    context.save();
-                    try {
-                        context.font = `400 ${style.fontSize}px ${IMAGE_TEXT_FONT}`;
-                        const measured = context.measureText(entry.translated.text).width;
-                        if (Number.isFinite(measured) && measured > contentWidth) {
-                            effectiveFontSize = style.fontSize * (contentWidth / measured);
-                        }
-                    } finally {
-                        context.restore();
-                    }
-                }
-                return {bbox: entry.original.bbox, fontSize: style.fontSize, effectiveFontSize, eligible};
-            });
-            const harmonized = harmonizeImageSiblingFontSizes(siblingCandidates);
-            regionsToPaint.forEach((entry, idx) => {
-                const style = fontStyles.get(entry.translated)!;
-                if (harmonized[idx] < style.fontSize) {
-                    fontStyles.set(entry.translated, {...style, fontSize: harmonized[idx]});
-                }
-            });
-        }
-
-        const detectedAlignments = new Map(regionsToPaint.map(entry => [
-            entry.original,
-            !entry.original.vertical && !entry.original.quarterTurn && entry.original.sourceBoxes!.length === 1 && !entry.original.textAlign
-                ? detectImageSingleLineAlignment(sourcePixels.data, width, height, entry.original.bbox)
-                : undefined,
-        ]));
-
-        const pixels = inpaintTextRegions(
-            sourcePixels.data,
-            width,
-            height,
-            inpaintRegions,
-        );
-        sourcePixels.data.set(pixels);
-        context.putImageData(sourcePixels, 0, 0);
-
-        const bgSampling = {pixels, width, height, remaining: 8192};
-        for (const entry of regionsToPaint) {
-            input.signal?.throwIfAborted();
-            const bounds = expandedBounds.get(entry.original)!;
-            const appearance = appearances.get(entry.original);
-            const style = fontStyles.get(entry.translated)!;
-            const bgColor = appearance?.background
-                ? `rgb(${appearance.background.slice(0, 3).join(',')})`
-                : getImageTextBackgroundColor(pixels, width, height, entry.original.bbox);
-            const align = entry.original.vertical
-                ? 'center'
-                : (entry.original.textAlign ?? detectedAlignments.get(entry.original) ?? 'center');
-            drawTranslatedImageText(
-                context,
-                entry.translated.text,
-                bounds.x0,
-                bounds.y0,
-                bounds.x1 - bounds.x0,
-                bounds.y1 - bounds.y0,
-                bgColor,
-                style.fontSize,
-                align,
-                undefined,
-                appearance?.foreground,
-                appearance?.outline,
-                style.inkBounds,
-                style.orientation,
-                appearance?.background ? undefined : bgSampling,
-            );
-        }
-
+/** 跳过 OCR 与翻译请求，直接依据用户校订后的图文行从原始插图底图局部原位重绘高清译图。 */
+export async function rerenderDocumentFigureLines(
+    input: RerenderDocumentFigureInput,
+): Promise<RenderDocumentFigureResult> {
+    input.signal?.throwIfAborted();
+    const bitmap = await loadBitmap(input.image, input.signal);
+    const canvas = document.createElement('canvas');
+    try {
+        const width = bitmap.naturalWidth || input.width;
+        const height = bitmap.naturalHeight || input.height;
+        canvas.width = width;
+        canvas.height = height;
+        if (input.targetLanguage) canvas.lang = input.targetLanguage;
+        const context = canvas.getContext('2d', {willReadFrequently: true});
+        if (!context) throw new Error('浏览器 Canvas 初始化失败');
+        context.drawImage(bitmap, 0, 0, width, height);
+        const sourcePixels = context.getImageData(0, 0, width, height);
         input.signal?.throwIfAborted();
-        const bytes = await encodeCanvasPng(canvas, input.signal);
-        return {bytes, format: 'png', width, height, lines: resultLines};
+
+        const regionsToPaint: PaintFigureRegionEntry[] = [];
+        const protectedBoxes: OcrLine['bbox'][] = [];
+        const resultLines: DocumentFigureRenderedLine[] = [];
+
+        for (const line of input.lines) {
+            const bbox = {...line.bbox};
+            const translatedText = line.translatedText.trim();
+            if (line.skipped || !hasDistinctTranslation(line.sourceText, translatedText)) {
+                protectedBoxes.push(bbox);
+                resultLines.push({
+                    sourceText: line.sourceText,
+                    translatedText: line.skipped ? line.translatedText : line.sourceText,
+                    bbox,
+                    skipped: true,
+                });
+                continue;
+            }
+            const fontSize = Math.max(8, bbox.y1 - bbox.y0);
+            const baseRegion: ImageTextRegion = {
+                text: line.sourceText,
+                bbox,
+                sourceBoxes: [bbox],
+                fontSize,
+                textAlign: 'center',
+            };
+            regionsToPaint.push({
+                original: baseRegion,
+                translated: {...baseRegion, text: translatedText},
+            });
+            resultLines.push({
+                sourceText: line.sourceText,
+                translatedText,
+                bbox,
+            });
+        }
+
+        return await paintDocumentFigureRegions(
+            canvas,
+            context,
+            sourcePixels,
+            width,
+            height,
+            regionsToPaint,
+            protectedBoxes,
+            resultLines,
+            input.signal,
+        );
     } finally {
         bitmap.src = '';
         canvas.width = 0;

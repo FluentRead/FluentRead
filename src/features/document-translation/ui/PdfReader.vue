@@ -275,17 +275,18 @@
             </div>
           </figure>
         </div>
-        <aside v-if="lightboxFigure" class="pdf-figure-lightbox-labels">
-          <h3>{{ t('document.pdfFigures.labelsHeading', {count: lightboxTranslatableLines.length}) }}</h3>
-          <p v-if="!lightboxTranslatableLines.length" class="pdf-figure-lightbox-empty">{{ t('document.pdfFigures.labelsEmpty') }}</p>
-          <ul v-else>
-            <li v-for="(line, idx) in lightboxTranslatableLines" :key="idx">
-              <span class="pdf-figure-label-source" dir="auto" data-i18n-ignore>{{ line.sourceText }}</span>
-              <span class="pdf-figure-label-target" dir="auto" data-i18n-ignore>{{ line.translatedText }}</span>
-              <button type="button" class="pdf-figure-label-copy" @click="copyFigureLabel(line.translatedText, idx)">{{ copiedLabelIndex === idx ? t('document.pdfFigures.copied') : t('document.pdfFigures.copyLabel') }}</button>
-            </li>
-          </ul>
-        </aside>
+        <PdfFigureLabelsPanel
+          v-if="lightboxFigure"
+          :figure="lightboxFigure"
+          :busy="isFigurePending(lightboxTarget.key)"
+          :can-edit="canTranslateFigures"
+          :can-save-memory="canSaveFigureMemory"
+          :can-promote-glossary="canPromoteFigureGlossary"
+          :line-feedback="figureLineFeedback[lightboxTarget.key]"
+          @edit-line="emit('edit-figure-line', {target: lightboxTarget, lineIndex: $event.lineIndex, text: $event.text})"
+          @save-memory="emit('save-figure-memory', {target: lightboxTarget, lineIndex: $event.lineIndex})"
+          @promote-glossary="emit('promote-figure-glossary', {target: lightboxTarget, lineIndex: $event.lineIndex})"
+        />
       </div>
     </dialog>
   </section>
@@ -295,6 +296,7 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComponentPublicInstance} from 'vue';
 import {useUiI18n} from '@/src/ui/i18n';
 import PdfAnnotations from './PdfAnnotations.vue';
+import PdfFigureLabelsPanel, {type PdfFigureLineFeedback} from './PdfFigureLabelsPanel.vue';
 import PaperEntityPopover from './PaperEntityPopover.vue';
 import {createPdfPaperWorkbench, type PdfPaperWorkbenchController, type PdfPaperWorkbenchState} from './pdfPaperWorkbench';
 import type {PaperAnchor, PaperAnchorHit} from '@/src/core/paper-index/public';
@@ -329,8 +331,8 @@ import {installDocumentZoomGestures, type DocumentZoomPoint} from './documentZoo
 import {captureVisiblePdfMaterialLocation, createPdfMaterialNavigation, resolvePdfMaterialSelection, waitPdfMaterialFrame, type PdfMaterialLocation} from './pdfMaterialNavigation';
 
 const annotationControls = ref<{markSelection(range: Range, kind: 'highlight' | 'underline'): boolean}>();
-const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; available: boolean}; figureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>; figurePendingKeys?: ReadonlySet<string>; figureErrors?: Readonly<Record<string, string>>; canTranslateFigures?: boolean}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: '', figureImages: () => ({}), figurePendingKeys: () => new Set<string>(), figureErrors: () => ({}), canTranslateFigures: false});
-const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'material-position-change': []; 'source-edit': [segmentIndex?: number]; 'translate-figure': [target: PdfFigureImageTarget]; 'translate-all-figures': [] }>();
+const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; available: boolean}; figureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>; figurePendingKeys?: ReadonlySet<string>; figureErrors?: Readonly<Record<string, string>>; canTranslateFigures?: boolean; canSaveFigureMemory?: boolean; canPromoteFigureGlossary?: boolean; figureLineFeedback?: Readonly<Record<string, Readonly<Record<number, PdfFigureLineFeedback>>>>}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: '', figureImages: () => ({}), figurePendingKeys: () => new Set<string>(), figureErrors: () => ({}), canTranslateFigures: false, canSaveFigureMemory: false, canPromoteFigureGlossary: false, figureLineFeedback: () => ({})});
+const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'material-position-change': []; 'source-edit': [segmentIndex?: number]; 'translate-figure': [target: PdfFigureImageTarget]; 'translate-all-figures': []; 'edit-figure-line': [payload: {target: PdfFigureImageTarget; lineIndex: number; text: string}]; 'save-figure-memory': [payload: {target: PdfFigureImageTarget; lineIndex: number}]; 'promote-figure-glossary': [payload: {target: PdfFigureImageTarget; lineIndex: number}] }>();
 const resolvedLoadingStyle = ref<ConcreteTranslationLoadingStyle>(resolveTranslationLoadingStyle(props.loadingStyle));
 watch(() => [props.loadingStyle, props.translating] as const, ([style, translating], [, wasTranslating]) => {
   if (style !== 'each-random' || (translating && !wasTranslating)) {
@@ -1357,16 +1359,13 @@ const lightboxOriginalUrl = ref('');
 const lightboxPaneSize = ref<{width: number; height: number} | null>(null);
 const lightboxNaturalSize = ref<{width: number; height: number} | null>(null);
 const lightboxPanning = ref(false);
-const copiedLabelIndex = ref<number | null>(null);
 let lightboxAbort: AbortController | undefined;
-let copiedLabelTimer: ReturnType<typeof setTimeout> | undefined;
 let lightboxResizeObserver: ResizeObserver | undefined;
 let lightboxPanCleanup: (() => void) | undefined;
 let lightboxSyncGuardSide: 'original' | 'translated' | null = null;
 let lightboxSyncGuardTarget: {scrollLeft: number; scrollTop: number} | null = null;
 
 const lightboxFigure = computed(() => lightboxTarget.value ? props.figureImages?.[lightboxTarget.value.key] : undefined);
-const lightboxTranslatableLines = computed(() => (lightboxFigure.value?.lines ?? []).filter(line => !line.skipped));
 const lightboxEffectiveView = computed<'split' | 'translated' | 'original'>(() => {
   if (!lightboxTarget.value || !hasTranslatedFigure(lightboxTarget.value.key)) return 'original';
   return lightboxView.value;
@@ -1501,7 +1500,6 @@ async function openFigureLightbox(target: PdfFigureImageTarget): Promise<void> {
   lightboxZoom.value = 1;
   lightboxOriginalUrl.value = '';
   lightboxNaturalSize.value = {width: Math.max(1, target.rect.width), height: Math.max(1, target.rect.height)};
-  copiedLabelIndex.value = null;
   await nextTick();
   if (closed || !lightboxTarget.value) return;
   figureLightboxDialog.value?.showModal();
@@ -1535,17 +1533,6 @@ function closeFigureLightboxState(): void {
   lightboxOriginalUrl.value = '';
   lightboxPaneSize.value = null;
   lightboxNaturalSize.value = null;
-  copiedLabelIndex.value = null;
-  clearTimeout(copiedLabelTimer);
-  copiedLabelTimer = undefined;
-}
-async function copyFigureLabel(text: string, index: number): Promise<void> {
-  try {
-    await navigator.clipboard?.writeText(text);
-    copiedLabelIndex.value = index;
-    clearTimeout(copiedLabelTimer);
-    copiedLabelTimer = setTimeout(() => {copiedLabelIndex.value = null;}, 1800);
-  } catch { /* 剪贴板不可用时静默忽略 */ }
 }
 /** 从原页像素取段落的底色与字色；旋转页先映射至展示坐标，每段仅读回一次有界局部快照并按 LRU 上限淘汰旧页。 */
 function sampleBlockColors(): void {

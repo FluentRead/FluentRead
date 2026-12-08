@@ -36,6 +36,7 @@ import {
     samplePdfPageBlockColors,
 } from '@/src/features/document-translation/ui/pdfPreview';
 import {groupDiagramOcrLines} from '@/src/features/document-translation/core/pdfFigureImages';
+import {createPdfFigureIndexedDbCache} from '@/src/features/document-translation/core/pdfFigureCache';
 import type {PdfFigureImageWorkflowPorts} from '@/src/features/document-translation/services/pdfFigureImageTranslate';
 import type {PdfOcrLine, PdfPageRecognition, PdfPageRecognitionInput, PdfRegionRecognition} from '@/src/features/document-translation/services/pdfOcr';
 import {
@@ -334,7 +335,9 @@ export async function translatePdfFigureLabels(
  * OCR 与重绘模块体积较大，仅在实际开始翻译插图时按需动态载入。
  */
 export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
+    const cache = createPdfFigureIndexedDbCache();
     return {
+        cache,
         cropFigure: ({bytes, pageNumber, rect, signal}) => renderPdfFigureImage({bytes, pageNumber, rect, signal}),
         recognizeAndRender: async ({image, width, height, sourceLanguage, targetLanguage, translateTexts, signal}) => {
             if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
@@ -350,6 +353,17 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
                 targetLanguage,
                 groupLines: (lines, hasBarrier) => groupDiagramOcrLines(lines, hasBarrier),
                 translateTexts,
+                signal,
+            });
+        },
+        rerenderLines: async ({image, width, height, targetLanguage, lines, signal}) => {
+            const {rerenderDocumentFigureLines} = await import('@/src/features/image-translation/services/documentFigureRender');
+            return rerenderDocumentFigureLines({
+                image,
+                width,
+                height,
+                targetLanguage,
+                lines,
                 signal,
             });
         },

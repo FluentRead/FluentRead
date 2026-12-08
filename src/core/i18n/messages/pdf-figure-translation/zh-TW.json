@@ -24,5 +24,9 @@
   "document.pdfFigures.copyLabel": "複製譯文",
   "document.pdfFigures.copied": "已複製",
   "document.pdfFigures.zoomReset": "重設為適應視窗（100%）",
-  "document.pdfFigures.downloadIncluded": "匯出檔案將嵌入 {count} 張已譯插圖"
+  "document.pdfFigures.downloadIncluded": "匯出檔案將嵌入 {count} 張已譯插圖",
+  "document.pdfFigures.editLabel": "點擊校訂譯文",
+  "document.pdfFigures.editingLabel": "正在重繪譯圖…",
+  "document.pdfFigures.saveMemory": "存入校訂",
+  "document.pdfFigures.promoteGlossary": "升入術語庫"
 }

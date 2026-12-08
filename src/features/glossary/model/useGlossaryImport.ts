@@ -50,21 +50,24 @@ async function handleReadImportFile(
         input.value = '';
         return;
     }
-    refs.importFormat.value = file.name.toLowerCase().endsWith('.json')
-        ? 'json' : file.name.toLowerCase().endsWith('.tsv') ? 'tsv' : 'csv';
+    const lowerName = file.name.toLowerCase();
+    refs.importFormat.value = lowerName.endsWith('.json')
+        ? 'json'
+        : lowerName.endsWith('.tsv')
+            ? 'tsv'
+            : lowerName.endsWith('.tbx') || lowerName.endsWith('.xml')
+                ? 'tbx'
+                : 'csv';
     refs.importFileName.value = file.name;
     refs.readingImportFile.value = true;
+    const canApply = () => !core.lifecycle.isDisposed() && refs.importOpen.value && generation === core.lifecycle.getFileReadGeneration();
     try {
         // 字节读取才能识别 Excel 的 UTF-16/GB18030 文件；旧运行时没有 arrayBuffer 时保留 UTF-8 兜底。
         const text = typeof file.arrayBuffer === 'function'
             ? decodeGlossaryText(await file.arrayBuffer()) : await file.text();
-        if (!core.lifecycle.isDisposed() && refs.importOpen.value && generation === core.lifecycle.getFileReadGeneration()) {
-            refs.importText.value = text;
-        }
+        if (canApply()) refs.importText.value = text;
     } catch {
-        if (!core.lifecycle.isDisposed() && refs.importOpen.value && generation === core.lifecycle.getFileReadGeneration()) {
-            refs.fileError.value = core.t('glossary.fileFailed');
-        }
+        if (canApply()) refs.fileError.value = core.t('glossary.fileFailed');
     }
     if (!core.lifecycle.isDisposed() && generation === core.lifecycle.getFileReadGeneration()) {
         input.value = '';

@@ -1,12 +1,27 @@
 /**
- * FluentRead 的 Obsidian 桌面插件入口：显式触发翻译，并在库内创建相邻双语笔记。
+ * @file integrations/obsidian/main.ts
+ * 文件职责：FluentRead 的 Obsidian 桌面插件入口，显式触发文档翻译、加载 TBX/CSV 术语库，并在库内创建带原页深链与折叠双语 Callout 的相邻双语笔记。
+ * 主要内容：管理插件生命周期与设置会话，注册文档翻译、取消与术语库导入命令；在翻译链路中接入 TBX/CSV 术语译前保护与译后还原，并为多页 PDF 启用按页检查点缓存与断点续翻。
+ * 模块边界：协调 Obsidian Workspace/Vault API 与本地适配模块，不改动原文件，网络请求仅通过 Obsidian requestUrl 端口发出。
  */
 import {MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, requestUrl} from 'obsidian';
+import {buildGlossaryRevision, normalizeGlossaryLibraries, type GlossaryLibrary} from '../../src/core/glossary';
 import {translationLanguageOptions} from '../../src/core/language/catalog';
 import {parseDocument, renderDocument} from '../../src/features/document-translation/core/document';
+import {
+    detectObsidianGlossaryFormat,
+    importObsidianGlossary,
+    prepareObsidianGlossarySegments,
+} from './glossaryTbx';
 import {prepareMarkdownSegments} from './markdown';
 import {renderBilingualPdfNote} from './output';
-import {disposePdfWorker, extractPdfSegments} from './pdf';
+import {
+    buildObsidianPdfCacheKey,
+    createMemoryPdfPageCacheStore,
+    disposePdfWorker,
+    extractPdfSegments,
+    translatePdfSegmentsWithPageCache,
+} from './pdf';
 import {createObsidianTranslator} from './translation';
 import {createBilingualNote} from './vault';
 
@@ -26,6 +41,10 @@ const DEFAULT_SETTINGS: FluentReadObsidianSettings = {sourceLanguage: 'auto', ta
 
 function canTranslate(file: TFile | null): file is TFile {
     return !!file && ['md', 'markdown', 'pdf'].includes(file.extension.toLowerCase());
+}
+
+function canLoadGlossary(file: TFile | null): file is TFile {
+    return !!file && detectObsidianGlossaryFormat(file.name) !== null;
 }
 
 class FluentReadSettingsTab extends PluginSettingTab {
@@ -69,6 +88,8 @@ class FluentReadSettingsTab extends PluginSettingTab {
 export default class FluentReadObsidianPlugin extends Plugin {
     settings: FluentReadObsidianSettings = {...DEFAULT_SETTINGS};
     private readonly translator = createObsidianTranslator(requestUrl);
+    private readonly pdfPageCache = createMemoryPdfPageCacheStore();
+    private glossaryLibraries: GlossaryLibrary[] = [];
     // TFile 身份在 rename/move 后保持稳定，路径则会被 Obsidian 原地修改。
     private readonly jobs = new Map<TFile, {controller: AbortController; notice: Notice}>();
     private unloaded = true;
@@ -109,6 +130,16 @@ export default class FluentReadObsidianPlugin extends Plugin {
                 return true;
             },
         });
+        this.addCommand({
+            id: 'load-glossary-file',
+            name: 'Load active TBX or CSV glossary for FluentRead',
+            checkCallback: (checking) => {
+                const file = this.app.workspace.getActiveFile();
+                if (this.unloaded || !canLoadGlossary(file)) return false;
+                if (!checking) void this.loadGlossaryFile(file);
+                return true;
+            },
+        });
         this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
             if (this.unloaded || !(file instanceof TFile) || !canTranslate(file)) return;
             menu.addItem((item) => item
@@ -133,6 +164,34 @@ export default class FluentReadObsidianPlugin extends Plugin {
     captureSettingsSession(): () => boolean {
         const lifetime = this.lifetime;
         return () => !this.unloaded && lifetime === this.lifetime;
+    }
+
+    getGlossaryLibraries(): readonly GlossaryLibrary[] {
+        return this.glossaryLibraries;
+    }
+
+    setGlossaryLibraries(libraries: readonly GlossaryLibrary[]): void {
+        this.glossaryLibraries = normalizeGlossaryLibraries(libraries);
+    }
+
+    async loadGlossaryFile(file: TFile): Promise<boolean> {
+        if (this.unloaded || !canLoadGlossary(file)) return false;
+        const isCurrent = this.captureSettingsSession();
+        try {
+            const content = await this.app.vault.read(file);
+            if (!isCurrent()) return false;
+            const preview = importObsidianGlossary(content, file.name);
+            if (preview.errors.length > 0) {
+                new Notice(`FluentRead: ${preview.errors[0]}`);
+                return false;
+            }
+            this.glossaryLibraries = preview.libraries;
+            new Notice(`FluentRead: loaded ${preview.acceptedEntries} glossary terms from ${file.name}`);
+            return true;
+        } catch (error) {
+            if (isCurrent()) new Notice(`FluentRead: ${error instanceof Error ? error.message : 'Unknown error'}`);
+            return false;
+        }
     }
 
     async saveSettings(): Promise<void> {
@@ -163,6 +222,8 @@ export default class FluentReadObsidianPlugin extends Plugin {
         }
         const sourceSnapshot = {mtime: file.stat.mtime, size: file.stat.size};
         const settings = {...this.settings};
+        const glossarySnapshot = this.glossaryLibraries;
+        const glossaryRevision = buildGlossaryRevision(glossarySnapshot, glossarySnapshot.length > 0);
         const fileName = file.name;
         const controller = new AbortController();
         const notice = new Notice(`FluentRead: reading ${file.name}…`, 0);
@@ -189,15 +250,49 @@ export default class FluentReadObsidianPlugin extends Plugin {
             } else segments = document!.segments;
             if (!isCurrent()) return;
             if (segments.length === 0) throw new Error('No translatable text was found in this file.');
-            const translations = await this.translator(isPdf ? segments : prepareMarkdownSegments(segments), {
-                fileName,
-                sourceLanguage: settings.sourceLanguage,
-                targetLanguage: settings.targetLanguage,
-                signal: controller.signal,
-                onProgress: ({completed, total}) => {
-                    if (isCurrent()) notice.setMessage(`FluentRead: ${file.name} · ${completed}/${total}`);
-                },
-            });
+
+            let translations: string[];
+            if (isPdf) {
+                const cacheKey = buildObsidianPdfCacheKey({
+                    sourcePath: file.path,
+                    mtime: sourceSnapshot.mtime,
+                    size: sourceSnapshot.size,
+                    sourceLanguage: settings.sourceLanguage,
+                    targetLanguage: settings.targetLanguage,
+                    glossaryRevision,
+                });
+                const paged = await translatePdfSegmentsWithPageCache(segments, {
+                    cacheKey,
+                    store: this.pdfPageCache,
+                    signal: controller.signal,
+                    translatePage: async (pageSegments, _pageNumber, signal) => {
+                        const prepared = prepareObsidianGlossarySegments(pageSegments, glossarySnapshot, settings);
+                        const translated = await this.translator(prepared.segments, {
+                            fileName,
+                            sourceLanguage: settings.sourceLanguage,
+                            targetLanguage: settings.targetLanguage,
+                            signal,
+                        });
+                        return prepared.restore(translated);
+                    },
+                    onProgress: ({completed, total}) => {
+                        notice.setMessage(`FluentRead: ${file.name} · ${completed}/${total}`);
+                    },
+                });
+                translations = paged.translations;
+            } else {
+                const prepared = prepareObsidianGlossarySegments(prepareMarkdownSegments(segments), glossarySnapshot, settings);
+                const translated = await this.translator(prepared.segments, {
+                    fileName,
+                    sourceLanguage: settings.sourceLanguage,
+                    targetLanguage: settings.targetLanguage,
+                    signal: controller.signal,
+                    onProgress: ({completed, total}) => {
+                        if (isCurrent()) notice.setMessage(`FluentRead: ${file.name} · ${completed}/${total}`);
+                    },
+                });
+                translations = prepared.restore(translated);
+            }
             if (!isCurrent()) return;
             if (!isPdf) {
                 const currentView = this.app.workspace.getActiveViewOfType(MarkdownView);

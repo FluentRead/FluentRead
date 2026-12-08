@@ -24,5 +24,9 @@
   "document.pdfFigures.copyLabel": "复制译文",
   "document.pdfFigures.copied": "已复制",
   "document.pdfFigures.zoomReset": "重置为适应窗口（100%）",
-  "document.pdfFigures.downloadIncluded": "导出文件将嵌入 {count} 张已译插图"
+  "document.pdfFigures.downloadIncluded": "导出文件将嵌入 {count} 张已译插图",
+  "document.pdfFigures.editLabel": "点击校订译文",
+  "document.pdfFigures.editingLabel": "正在重绘译图…",
+  "document.pdfFigures.saveMemory": "存入校订",
+  "document.pdfFigures.promoteGlossary": "升入术语库"
 }

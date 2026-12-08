@@ -245,9 +245,19 @@
 .pdf-figure-lightbox-labels ul {margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px;}
 .pdf-figure-lightbox-labels li {padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); display: flex; flex-direction: column; gap: 4px;}
 .pdf-figure-label-source {font-size: 12px; color: var(--muted); user-select: text;}
-.pdf-figure-label-target {font-size: 13px; font-weight: 600; color: var(--ink); user-select: text;}
-.pdf-figure-label-copy {align-self: flex-end; margin-top: 4px; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); font: inherit; font-size: 11px; cursor: pointer;}
-.pdf-figure-label-copy:hover {border-color: var(--brand); color: var(--brand-strong);}
+.pdf-figure-label-target {padding: 2px 4px; margin: -2px -4px; border: 1px solid transparent; border-radius: 6px; background: transparent; text-align: left; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); user-select: text;}
+.pdf-figure-label-target.is-editable {cursor: pointer;}
+.pdf-figure-label-target.is-editable:hover {border-color: var(--line); background: var(--surface);}
+.pdf-figure-label-editor {display: flex; flex-direction: column; gap: 6px; margin-top: 2px;}
+.pdf-figure-label-input {width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--brand); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px;}
+.pdf-figure-label-editor-actions, .pdf-figure-label-actions {display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 4px;}
+.pdf-figure-label-copy, .pdf-figure-label-action {height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); font: inherit; font-size: 11px; cursor: pointer;}
+.pdf-figure-label-copy:hover, .pdf-figure-label-action:hover {border-color: var(--brand); color: var(--brand-strong);}
+.pdf-figure-label-action.is-primary {border-color: var(--brand); background: var(--brand); color: var(--fr-on-brand);}
+.pdf-figure-label-action:disabled {opacity: 0.55; cursor: not-allowed;}
+.pdf-figure-label-feedback {margin: 2px 0 0; font-size: 11px; line-height: 1.4;}
+.pdf-figure-label-feedback.is-success {color: var(--brand-strong);}
+.pdf-figure-label-feedback.is-error {color: var(--fr-danger);}
 @media (max-width: 820px) {
   .pdf-figure-lightbox-body {grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(140px, 220px);}
   .pdf-figure-lightbox-body.no-labels {grid-template-rows: minmax(0, 1fr);}

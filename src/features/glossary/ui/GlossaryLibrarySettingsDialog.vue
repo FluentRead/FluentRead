@@ -93,6 +93,7 @@
               <ElOption label="CSV" value="CSV" />
               <ElOption label="TSV" value="TSV" />
               <ElOption label="JSON" value="JSON" />
+              <ElOption label="TBX" value="TBX" />
             </ElSelect>
             <button type="button" @click="$emit('download')">
               <UiIcon name="download" :size="15" />

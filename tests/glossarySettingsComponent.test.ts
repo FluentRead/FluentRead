@@ -1067,7 +1067,7 @@ describe('Glossary real template workflows', () => {
     await click(document.querySelectorAll('.glossary-library-order button')[2]);expect(config.glossaryLibraries[0].id).toBe(libraryId);
   });
 
-  it.each(['CSV','TSV','JSON'])('exports a real library as %s and always releases the object URL', async format => {
+  it.each(['CSV','TSV','JSON','TBX'])('exports a real library as %s and always releases the object URL', async format => {
     await state.persist({glossaryLibraries: [fixture('a/b')]});
     await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-export');
@@ -1552,6 +1552,14 @@ describe('Glossary real template workflows', () => {
     expect(state.importFormat).toBe('tsv');
     expect(state.importText).toContain('foo');
 
+    const tbxXml = '<tbx style="dca" type="TBX-Core" xml:lang="en"><text><body><conceptEntry><langSec xml:lang="en"><termSec><term>alpha</term></termSec></langSec><langSec xml:lang="zh-Hans"><termSec><term>阿尔法</term></termSec></langSec></conceptEntry></body></text></tbx>';
+    const tbxBytes = new TextEncoder().encode(tbxXml);
+    await state.readImportFile({target: {files: [{name: 'terms.tbx', size: tbxBytes.byteLength, arrayBuffer: async () => tbxBytes.buffer}], value: 'terms.tbx'}} as unknown as Event);
+    expect(state.importFormat).toBe('tbx');
+    expect(state.importText).toContain('alpha');
+    await state.readImportFile({target: {files: [{name: 'terms.xml', size: tbxBytes.byteLength, arrayBuffer: async () => tbxBytes.buffer}], value: 'terms.xml'}} as unknown as Event);
+    expect(state.importFormat).toBe('tbx');
+
     await state.readImportFile({target: {files: [{name: 'broken.csv', size: 10, arrayBuffer: async () => {throw new Error('corrupt');}}], value: 'broken.csv'}} as unknown as Event);
     expect(state.fileError).toBe(tr('glossary.fileFailed'));
 
@@ -1675,6 +1683,17 @@ describe('Glossary real template workflows', () => {
     await staleRead;
     expect(state.fileError).toBe('');
 
+    // readImportFile resolving after dialog closed (covers line 67 importOpen === false guard)
+    state.openImport();
+    let resolveRead!: (buf: ArrayBuffer) => void;
+    const staleResolve = state.readImportFile({
+      target: {files: [{name: 'stale-ok.csv', size: 10, arrayBuffer: () => new Promise<ArrayBuffer>(res => {resolveRead = res;})}], value: 'stale-ok.csv'},
+    } as unknown as Event);
+    state.importOpen = false;
+    resolveRead(new TextEncoder().encode('source,target\nlate,迟到').buffer);
+    await staleResolve;
+    expect(state.importText).toBe('');
+
     // confirmImport when selection changes while saving
     state.openImport();
     state.changeImportMethod('text');
@@ -1692,6 +1711,16 @@ describe('Glossary real template workflows', () => {
     releaseImport();
     await importing;
     expect(state.importOpen).toBe(false);
+
+    // readImportFile resolving after component unmounted (covers line 67 isDisposed guard)
+    state.openImport();
+    let resolveAfterUnmount!: (buf: ArrayBuffer) => void;
+    const unmountRead = state.readImportFile({
+      target: {files: [{name: 'unmount.csv', size: 10, arrayBuffer: () => new Promise<ArrayBuffer>(res => {resolveAfterUnmount = res;})}], value: 'unmount.csv'},
+    } as unknown as Event);
+    app.unmount();
+    resolveAfterUnmount(new TextEncoder().encode('source,target\ngone,销毁').buffer);
+    await unmountRead;
   });
 
 });

@@ -2,7 +2,7 @@
  * @file src/core/language/identify.ts
  *
  * 文件职责：对一段待翻译文本给出与目标语言无关的语言识别结论，是全文、悬浮、标题、划词和共享翻译客户端同目标跳过判断的统一纯文本证据来源。
- * 主要内容：规范空白后生成技术标识符遮蔽副本并按文字切词；纯非 Latin 文本与纯 Latin 文本走零冗余快路径，单次计算中文汉字归属与按句切分，避免重复切词与重复正则；通过统一内嵌 Latin 分类器以整块体量加同句附着识别多行帖文、标题、非引号成对包装、表情邻接、顿号/斜杠枚举、标签/股票代码、产品变体后缀、单全大写缩写、双词全大写硬件名及已确认中日韩正文中的一至二词小写术语，同时优先保护外语句子、功能词、引文与元语言提示；中日韩使用假名/谚文/汉字规则并检查中文反证；统计文字直接复用既有切词偏移与快速功能词领先检查完成逐句异语反证；结果以规范文本为键做有界 LRU 缓存并保留最近一次精确命中快路径。
+ * 主要内容：规范空白后生成技术标识符遮蔽副本并按文字切词；纯非 Latin 文本与纯 Latin 文本走零冗余快路径，单次计算中文汉字归属与按句切分，避免重复切词与重复正则；通过统一内嵌 Latin 分类器以整块体量加同句附着识别多行帖文、标题、非引号成对包装、表情邻接、顿号/斜杠枚举、标签/股票代码、产品变体后缀、单全大写缩写、双词全大写硬件名及已确认中日韩正文中的一至二词小写术语（含单大写字母代号尾词），同时优先保护外语句子、功能词、引文与元语言提示；中日韩使用假名/谚文/汉字规则并检查中文反证；统计文字直接复用既有切词偏移与快速功能词领先检查完成逐句异语反证；结果以规范文本为键做有界 LRU 缓存并保留最近一次精确命中快路径。
  * 模块边界：本文件属于 core 纯算法，不比较目标语言、不读取配置或页面 lang、不修改原文与 DOM；配置语言匹配和各功能入口语义由 detect.ts 负责。
  * 判断限制：外语角色与元语言反证在有界同子句内生效；未覆盖角色标记的非中日韩文字保留多词普通 TitleCase 保守策略；不含同句本族正文附着的独立外语行和引文一律保留翻译。
  */
@@ -78,6 +78,8 @@ const CLAUSE_BEFORE_GAP = /^[ \t\p{Extended_Pictographic}\uFE0F\u200D]*[,，:：
 const CLAUSE_AFTER_GAP = /^[ \t\p{Extended_Pictographic}\uFE0F\u200D]*[,，;；：][ \t\p{Extended_Pictographic}\uFE0F\u200D]*$/u;
 const TITLE_WORD_PATTERN = /^[A-Z][a-z]{1,23}(?:['’]s)?$/u;
 const LOWER_TERM_PATTERN = /^[a-z]{2,20}$/u;
+// 单大写字母代号尾词（如 cosplay A/、tier S、plan B），排除英文第一人称代词 I。
+const SINGLE_UPPER_CODE_PATTERN = /^[A-HJ-Z]$/u;
 const ASCII_TERM_PATTERN = /^[A-Za-z]{1,24}$/u;
 const ABBREVIATIONS_BEFORE_DOT = new Set('e.g i.e vs dr mr mrs ms st'.split(' '));
 const NON_QUOTE_WRAPPERS: ReadonlyArray<readonly [string, string]> = [
@@ -94,6 +96,10 @@ const ALL_CAPS_PROSE_VETO = new Set(
 // 日常英文祈使/状态/问候短语动词与名词，阻止在无结构多词 TitleCase 或双词小写片段中混充品牌/技术术语。
 const PROSE_IMPERATIVE_VETO = new Set(
     'run fast work well save changes big sale submit form close window reset password stay safe good morning call help eat lunch go home sleep buy fresh apples account delete cancel money today try learn watch confirm continue sign login logout follow reply share send join happy great nice awesome tomorrow yesterday evening night weekend friends family everyone bye miss love hope wish need want'.split(' '),
+);
+// 仅作用于“小写词 + 单大写字母代号”分支的按键/操作祈使动词，避免吞掉 press X、hold E 等提示。
+const SINGLE_LETTER_CODE_HEAD_VETO = new Set(
+    'press hold hit push tap cut make take see read copy paste edit view play skip check select choose enter leave start pause quit drop pick move turn put let ask pay say tell show give keep find'.split(' '),
 );
 const SHORT_FOREIGN_GREETINGS = new Set('bonjour merci beaucoup hallo welt guardar cambios'.split(' '));
 const NON_ENGLISH_LATIN_LEXICONS = Object.entries(FUNCTION_WORDS.Latin)
@@ -634,7 +640,7 @@ function analyzeEmbeddedLatin(
                 if (run.length === 1 && LOWER_TERM_PATTERN.test(first.text)
                     && !BOUNDARY_PROSE_MARKERS.has(first.text)) {
                     const cjkClauseAfter = clauseAfter
-                        || (next !== undefined && /^[ \t]*[，、；：]/u.test(afterGap))
+                        || (next !== undefined && /^[ \t]*[，、；：/]/u.test(afterGap))
                         || (nextIsNative && /^(?:[ \t]*[（【)）\]】]|[ \t]+[(\[])/u.test(afterGap));
                     const cjkClauseBefore = clauseBefore
                         || (previous !== undefined && /[，、；：][ \t]*$/u.test(beforeGap))
@@ -665,11 +671,20 @@ function analyzeEmbeddedLatin(
                     const strongCjkEmbeddedPair = (nativeBefore && nativeAfter)
                         || (clauseBefore && nativeAfter)
                         || (nativeBefore && clauseAfter);
-                    const lowercasePair = (hasTechContext || midGap.includes('-') || strongCjkEmbeddedPair)
-                        && LOWER_TERM_PATTERN.test(run[0]!.text) && LOWER_TERM_PATTERN.test(run[1]!.text);
+                    const lowerHead = LOWER_TERM_PATTERN.test(run[0]!.text);
+                    const trailingSlashToNative = nativeBefore && nextIsNative && /^[ \t]*\/[ \t]*$/u.test(afterGap);
+                    const lowercasePair = lowerHead && (
+                        ((hasTechContext || midGap.includes('-') || strongCjkEmbeddedPair)
+                            && LOWER_TERM_PATTERN.test(run[1]!.text))
+                        || ((strongCjkEmbeddedPair || trailingSlashToNative) && isSpaceOrHyphen
+                            && SINGLE_UPPER_CODE_PATTERN.test(run[1]!.text)
+                            && !ALL_CAPS_PROSE_VETO.has(run[0]!.text)
+                            && !SINGLE_LETTER_CODE_HEAD_VETO.has(run[0]!.text)
+                            && !isLatinFunctionWord(run[0]!.text))
+                    );
                     if ((isSpaceOrHyphen || isTechSlash) && (anchoredHead || lowercasePair)
                         && ((nativeBefore && nativeAfter)
-                            || (nativeBefore && (clauseAfter || next === undefined))
+                            || (nativeBefore && (clauseAfter || trailingSlashToNative || next === undefined))
                             || ((clauseBefore || previous === undefined) && nativeAfter))) {
                         for (const word of run) embeddedNames.set(word, 1);
                     }

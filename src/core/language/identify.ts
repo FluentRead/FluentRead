@@ -2,9 +2,9 @@
  * @file src/core/language/identify.ts
  *
  * 文件职责：对一段待翻译文本给出与目标语言无关的语言识别结论，是全文、悬浮、标题、划词和共享翻译客户端同目标跳过判断的统一纯文本证据来源。
- * 主要内容：规范空白后生成技术标识符遮蔽副本并按文字切词；纯非 Latin 文本与纯 Latin 文本走零冗余快路径，单次计算中文汉字归属与按句切分，避免重复切词与重复正则；通过统一内嵌 Latin 分类器以整块体量加同句附着识别多行帖文、标题、非引号成对包装、表情邻接、顿号/斜杠枚举、标签/股票代码、产品变体后缀、单全大写缩写、双词全大写硬件名及已确认中日韩正文中的一至二词小写术语（含单大写字母代号尾词），同时优先保护外语句子、功能词、引文与元语言提示；中日韩使用假名/谚文/汉字规则并检查中文反证；统计文字直接复用既有切词偏移与快速功能词领先检查完成逐句异语反证；结果以规范文本为键做有界 LRU 缓存并保留最近一次精确命中快路径。
+ * 主要内容：规范空白后生成技术标识符遮蔽副本并按文字切词；纯非 Latin 文本与纯 Latin 文本走零冗余快路径，单次计算中文汉字归属与按句切分，避免重复切词与重复正则；通过统一内嵌 Latin 分类器以整块体量加同句附着识别多行帖文、标题、非引号成对包装、表情邻接、顿号/斜杠枚举、标签/股票代码、产品变体后缀、单全大写缩写、双词全大写硬件名及已确认中日韩正文中的一至二词小写术语（含单大写字母代号尾词），同时优先保护外语句子、功能词、引文与元语言提示；中日韩使用假名/谚文/汉字规则并检查中文反证；统计文字直接复用既有切词偏移与快速功能词领先检查完成逐句异语反证；结果以规范文本为键做有界 LRU 缓存并保留最近一次精确命中快路径；hasStandaloneLatinProse 以功能词、句末标点与大小写词序判断中文段落是否夹有独立英文句子，供中文目标的段落预检决定是否送翻。
  * 模块边界：本文件属于 core 纯算法，不比较目标语言、不读取配置或页面 lang、不修改原文与 DOM；配置语言匹配和各功能入口语义由 detect.ts 负责。
- * 判断限制：外语角色与元语言反证在有界同子句内生效；未覆盖角色标记的非中日韩文字保留多词普通 TitleCase 保守策略；不含同句本族正文附着的独立外语行和引文一律保留翻译。
+ * 判断限制：短中文标题依赖双侧汉字，中文中的并列工具名和括号术语依赖对应的并列或互注结构；外语角色与元语言反证在有界同子句内生效；未覆盖角色标记的非中日韩文字保留多词普通 TitleCase 保守策略；不含同句本族正文附着的独立外语行和引文一律保留翻译。
  */
 
 import {classifyChineseHan, hasSimplifiedChineseEvidence, hasTraditionalChineseEvidence} from './chineseText';
@@ -78,6 +78,10 @@ const CLAUSE_BEFORE_GAP = /^[ \t\p{Extended_Pictographic}\uFE0F\u200D]*[,，:：
 const CLAUSE_AFTER_GAP = /^[ \t\p{Extended_Pictographic}\uFE0F\u200D]*[,，;；：][ \t\p{Extended_Pictographic}\uFE0F\u200D]*$/u;
 const TITLE_WORD_PATTERN = /^[A-Z][a-z]{1,23}(?:['’]s)?$/u;
 const LOWER_TERM_PATTERN = /^[a-z]{2,20}$/u;
+const GLOSS_NAME_PATTERN = /^[A-Z][a-z]{1,23}(?:-[A-Z][a-z]{1,23})?(?:[ \t]+[A-Z][a-z]{1,23}(?:-[A-Z][a-z]{1,23})?){0,2}$/u;
+const CHINESE_GLOSS_AFTER = /^[ \t]*(?:（[\p{Script=Han}]{2,24}）|\([\p{Script=Han}]{2,24}\))/u;
+// 名称可直接跟在命名/使用动词后，也可以跟在该动词引出的中文术语后，作为它的括注。
+const CHINESE_TERM_INTRODUCTION = /(?:用|(?:[使采採选選运運利]用|[称稱][作为為]|名[为為]|叫(?:做|作)?)(?:\p{Script=Han}{2,12})?)$/u;
 // 单大写字母代号尾词（如 cosplay A/、tier S、plan B），排除英文第一人称代词 I。
 const SINGLE_UPPER_CODE_PATTERN = /^[A-HJ-Z]$/u;
 const ASCII_TERM_PATTERN = /^[A-Za-z]{1,24}$/u;
@@ -132,6 +136,43 @@ function writingGroup(word: ScriptWord): string {
 /** 识别只关心词和句子边界：合并行内空白，保留换行作为句子边界。 */
 export function normalizeLanguageEvidenceText(value: string): string {
     return value.replace(/[^\S\n]+/gu, ' ').replace(/ ?\n[\s]*/gu, '\n').trim();
+}
+
+const LATIN_RUN_PATTERN = /[\p{Script=Latin}\p{M}\p{N}\s'’.:/\-_&+;,!?()]+/gu;
+const LATIN_WORD_PATTERN = /[\p{Script=Latin}\p{M}]+(?:[.'’\-][\p{Script=Latin}\p{M}\p{N}]+)*/gu;
+/** 英语句架依赖的功能词、代名词与祈使标记；命令、版本、产品名与术语不依赖它们。 */
+const ENGLISH_STRUCTURE_WORDS = new Set(('a an the is are was were be been being to of in on at for and or but not this that these those it its as by with from into '
+    + 'can will do does did have has had you your we our please if then than when what which how why').split(' '));
+/** 复合名称内部的小写连接词；它们不能证明出现了英文正文。 */
+const NAME_CONNECTORS = new Set('and of the for de von van la le di da del den der dos das el al bin ibn abu y et'.split(' '));
+
+/**
+ * 段落是否夹有独立的英文句子。只看被汉字或中文标点隔开的 Latin 连续段：出现两个及以上英文
+ * 功能词、以大写开头并以句末标点结束的完整词组，或夹在两个大写词之间的小写正文词，都视为句子；
+ * 命令、版本号、网址、产品名、并列工具名与括号术语不构成句子。本函数只服务中文目标的段落
+ * 预检，不是语言识别结论，也不覆盖英文以外的外语句子。
+ */
+export function hasStandaloneLatinProse(text: string): boolean {
+    for (const run of text.match(LATIN_RUN_PATTERN) ?? []) {
+        if (!/\p{Script=Latin}/u.test(run)) continue;
+        // 上一行已确认 run 含拉丁字母，LATIN_WORD_PATTERN 必然命中至少一项。
+        const words = run.match(LATIN_WORD_PATTERN)!;
+        if (words.length < 2) continue;
+        let markers = 0;
+        for (const word of new Set(words.map(word => word.toLowerCase()))) {
+            if (ENGLISH_STRUCTURE_WORDS.has(word)) markers += 1;
+        }
+        if (markers >= 2) return true;
+        const trimmed = run.trim();
+        if (/^\p{Lu}/u.test(trimmed) && /[.!?]$/u.test(trimmed)) return true;
+        for (let index = 1; index < words.length - 1; index += 1) {
+            const word = words[index]!;
+            // 全小写词才是正文词；macOS、iPhone 等驼峰名称以小写开头但不是正文。
+            if (/^\p{Ll}+$/u.test(word) && !NAME_CONNECTORS.has(word.toLowerCase())
+                && /^\p{Lu}/u.test(words[index - 1]!) && /^\p{Lu}/u.test(words[index + 1]!)) return true;
+        }
+    }
+    return false;
 }
 
 export function clearLanguageIdentificationCache(): void {
@@ -534,6 +575,14 @@ function analyzeEmbeddedLatin(
                 continue;
             }
 
+            // 短中文标题有明确中文证据且单个小写词两侧都是汉字时，也可确认它嵌在中文句架中。
+            if (hasChineseContext && sentence.hanCount >= 4 && sentence.hanCount < NATIVE_NAME_MIN_LETTERS
+                && run.length === 1 && nativeBefore && nativeAfter && LOWER_TERM_PATTERN.test(span)
+                && !BOUNDARY_PROSE_MARKERS.has(span) && !PROSE_IMPERATIVE_VETO.has(span)) {
+                embeddedNames.set(first, 1.5);
+                continue;
+            }
+
             // 没有整块正文基础或同句母语不足（除非满足中文技术角色且整块足够长）一律不接纳。
             if (blockNativeLetters < NATIVE_NAME_MIN_LETTERS || (sentenceNativeLetters < 2 && !technicalRole)) continue;
 
@@ -543,7 +592,21 @@ function analyzeEmbeddedLatin(
                 const hasDunhao = span.includes('、');
                 const hasSlash = span.includes('/');
                 const entries = (hasDunhao || hasSlash) ? splitRunEntries(copy, run, /[、/]/u) : [run];
+                const introducedChineseTerm = hasChineseContext && nativeBefore
+                    && (technicalRole || CHINESE_TERM_INTRODUCTION.test(beforeSnippet));
+                // 普通标题旁的括号可能只是排版备注；仅接纳中文命名/使用语境中的术语互注。
+                const hasChineseGloss = introducedChineseTerm && (CHINESE_GLOSS_AFTER.test(afterSnippet)
+                    || (peeled.wrapped && /^[（(]$/u.test(copy[peeled.start]!)));
+                if (hasChineseGloss && GLOSS_NAME_PATTERN.test(span)
+                    && run.every(word => !PROSE_IMPERATIVE_VETO.has(word.text.toLowerCase())
+                        && !BOUNDARY_PROSE_MARKERS.has(word.text.toLowerCase()))) {
+                    for (const word of run) embeddedNames.set(word, 2 / run.length);
+                    return true;
+                }
                 if (entries.some(entry => entry.length > 3)) return false;
+                // 双侧中文中的斜杠并列名允许一个「名称 + 小写词」与独立名称并列。
+                const hasNamedAlternative = introducedChineseTerm && nativeAfter && hasSlash
+                    && entries.some(entry => entry.length === 1 && isNameHead(entry[0]!));
 
                 // 非 CJK 文字缺少本族外语角色保护：多词条目必须逐项具备内部大写、缩写或连字符结构。
                 if (nativeGroup !== 'CJK' && entries.some(entry => {
@@ -557,6 +620,8 @@ function analyzeEmbeddedLatin(
                     if (classifyEmbeddedLatinWord(word.text).role !== 'prose') return true;
                     if (TITLE_WORD_PATTERN.test(word.text)) return true;
                     if (position > 0 && isNameVariantWord(word.text) && isNameHead(entry[0]!)) return true;
+                    if (hasNamedAlternative && entry.length === 2 && position === 1 && isNameHead(entry[0]!)
+                        && LOWER_TERM_PATTERN.test(word.text) && !PROSE_IMPERATIVE_VETO.has(word.text)) return true;
                     if (position > 0 && LOWER_TERM_PATTERN.test(word.text)
                         && copy.slice(entry[position - 1]!.end, word.start) === '-'
                         && isNameHead(entry[0]!)) return true;

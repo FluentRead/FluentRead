@@ -48,6 +48,7 @@ Play back original or translated text at `0.5×–2.0×` speed with pause and ±
 ## Troubleshooting
 
 - **"Invalid key or permission"**: Click **Configure provider** in the card, check credentials under **Settings → Basics → General settings → Service routing → Selection translation**, and retry.
+- **"The translation matches the original"**: When the selection needs no translation (names, code, or already in the target language) or the service returns it unchanged, the card shows the original with this note instead of a generic failure. Click **Retry** or switch the translation service from the card toolbar.
 - **Card closes when scrolling**: Turn off **Auto-close when resuming reading** in selection settings if you want the card to stay pinned while scrolling.
 
 <div class="doc-next">

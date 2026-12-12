@@ -51,6 +51,32 @@ describe('发布说明中的名称不是外语正文', () => {
     });
 });
 
+describe('中文标题和正文中的英文术语', () => {
+    it.each([
+        ['写好queue的窍门', 'zh-Hans'],
+        ['寫好queue的竅門', 'zh-Hant'],
+        ['这组同学使用 Atlas runner/Orion 等工具整理实验记录。', 'zh-Hans'],
+        ['研究小组将这个方法称为 Adaptive Point-Cloud Sampling（自适应点云采样）。', 'zh-Hans'],
+        ['研究小组采用分层抽样（Layered Sampling）、随机抽样两种方法比较结果。', 'zh-Hans'],
+        ['研究小组采用分层抽样（Layered Sampling），再比较两轮结果。', 'zh-Hans'],
+        ['研究小组决定采用分层抽样（Layered Sampling）。', 'zh-Hans'],
+    ])('按正文的中文书写体系跳过：%s', (source, language) => {
+        expect(shouldSkipTranslationForTarget(source, language)).toBe(true);
+        expect(shouldSkipTranslationForTarget(source, 'en', [language])).toBe(true);
+        expect(shouldSkipTranslationForTarget(source, 'en')).toBe(false);
+    });
+
+    it.each([
+        '练习本上印着 Birds Fly（黑体字），接下来让学生完成练习。',
+        '这张纸上列着 Birds fly/Robin 等内容供大家阅读。',
+        '研究小组采用分层抽样（Layered Sampling）。\nBirds fly.',
+        '研究小组采用“Birds Fly”（黑体字）给这次练习命名。',
+    ])('有英文陈述或引文时保留翻译：%s', source => {
+        expect(shouldSkipTranslationForTarget(source, 'zh-Hans')).toBe(false);
+        expect(shouldSkipTranslationForTarget(source, 'de', ['zh-Hans', 'zh-Hant'])).toBe(false);
+    });
+});
+
 describe('名称句架适用于其他非 Latin 文字', () => {
     it.each([
         ['Chrome と Edge に対応した新しい機能を公開しました。', 'ja'],

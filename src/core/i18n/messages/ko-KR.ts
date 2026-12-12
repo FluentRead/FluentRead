@@ -42,6 +42,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
+import {selectionCardMessages} from './selectionCard';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
@@ -61,6 +62,7 @@ export const koKRMessages = {
     "toolbar.openPopup": "빠른 패널 열기",
     ...toolbarActionMessages['ko-KR'], ...contextMenuAdaptiveMessages['ko-KR'],
     ...inputWritingMessages['ko-KR'],
+    ...selectionCardMessages['ko-KR'],
     ...translationLoadingStylesMessages['ko-KR'],
     ...documentLandingMessages['ko-KR'],
     ...pdfFigureTranslationMessages['ko-KR'],

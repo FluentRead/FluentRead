@@ -38,6 +38,7 @@ import task7ChineseMessages from './task7-features/zh-CN.json';
 import {scenarioPresetsChineseMessages} from './scenarioPresets';
 import {toolbarActionChineseMessages} from './toolbarAction'; import {contextMenuAdaptiveChineseMessages} from './contextMenuAdaptive';
 import {inputWritingChineseMessages} from './inputWriting';
+import {selectionCardChineseMessages} from './selectionCard';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
 import {documentLandingChineseMessages} from './documentLanding';
 import {pdfFigureTranslationChineseMessages} from './pdfFigureTranslation';
@@ -57,6 +58,7 @@ export const zhCNMessages = {
     "toolbar.openPopup": "打开快捷面板",
     ...toolbarActionChineseMessages, ...contextMenuAdaptiveChineseMessages,
     ...inputWritingChineseMessages,
+    ...selectionCardChineseMessages,
     ...translationLoadingStylesChineseMessages,
     ...documentLandingChineseMessages,
     ...pdfFigureTranslationChineseMessages,

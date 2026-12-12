@@ -8,7 +8,7 @@ import {preparePageDiscourseContext} from '@/src/services/translation/context/pa
 import {invalidatePageTranslationSnapshotCache} from '@/src/services/translation/context/browser';
 import {servicesType} from '@/src/core/config/catalog';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
-import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {shouldSkipChineseTargetParagraph, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {identifyTextLanguage} from '@/src/core/language/identify';
 import {getSupplementalLanguageCandidate} from '@/src/core/language/supplement';
 import {shouldSkipTranslationWithEvidence} from '@/src/services/translation/languagePreflight';
@@ -56,10 +56,12 @@ export {
     type FullPageTranslationSessionCache,
 };
 
-/** 文本槽与整段候选、标题使用同一目标/排除语言判断；是否配置排除语言不改变识别深度。 */
+/** 文本槽与整段候选、标题使用同一目标/排除语言判断；是否配置排除语言不改变识别深度。
+ *  中文目标下含连续汉字正文且无假名谚文的槽也保留原文，混合识别的中文段落不再送翻。 */
 function shouldKeepOriginalSlot(origin: string, snapshot: FullPageTranslationConfigSnapshot): boolean {
     return Boolean(origin.trim())
-        && shouldSkipTranslationForTarget(origin, snapshot.targetLanguage, snapshot.excludedLanguages);
+        && (shouldSkipTranslationForTarget(origin, snapshot.targetLanguage, snapshot.excludedLanguages)
+            || shouldSkipChineseTargetParagraph(origin, snapshot.targetLanguage));
 }
 
 function restoreSkippedSlots(

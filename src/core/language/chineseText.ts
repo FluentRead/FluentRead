@@ -2,7 +2,7 @@
  * @file src/core/language/chineseText.ts
  *
  * 文件职责：以保守字形与中文词语证据区分简体、繁体、简繁同形和未知的纯汉字正文，供统一语言识别器使用。
- * 主要内容：惰性构建 BMP 汉字 Uint8Array 位标表与按位或合并的补充平面 Map，单遍码点扫描完成简繁冲突、罕见扩展字、粤语口语字/短语标记及与现代日文常用/旧字体互斥的中简/中繁专属字证据判定，对常见简繁正文在进入任何正则前快速返回；对纯共享字形或需语境佐证的汉字正文组合中文操作词、本地保存短语、状态词、请求处置句架、人称情态与心智动词、条件关联、复句关联、时态、语气助词、否定/重叠疑问、补语、「越…越」「很…」「在…里/裡 + 操作」「先…再…」和有界示例引导句，同时保持字形和语言证据分离；导出 classifyChineseHan、hasSimplifiedChineseEvidence 与 hasTraditionalChineseEvidence，并保留日文、韩文排除中文语境所需的保守字形反证规则。
+ * 主要内容：惰性构建 BMP 汉字 Uint8Array 位标表与按位或合并的补充平面 Map，单遍码点扫描完成简繁冲突、罕见扩展字、粤语口语字/短语标记及与现代日文常用/旧字体互斥的中简/中繁专属字证据判定，对常见简繁正文在进入任何正则前快速返回；对纯共享字形或需语境佐证的汉字正文组合中文操作词、本地保存短语、状态词、请求处置句架、人称情态与心智动词、条件关联、复句关联、时态、语气助词、否定/重叠疑问、补语、「越…越」「很…」「在…里/裡 + 操作」「先…再…」和有界示例引导句，同时保持字形和语言证据分离；导出 classifyChineseHan、hasSimplifiedChineseEvidence 与 hasTraditionalChineseEvidence，并保留日文、韩文排除中文语境所需的保守字形反证规则；hasOppositeChineseScriptForms 按完整简繁位标报告与指定书写体系相反的专属字形，供中文目标的全文段落预检保留简繁转换。
  * 模块边界：本文件属于 core 纯文本算法，只接受调用方已排除其他文字的汉字正文；不处理语言标签、不转换原文、不猜测地区或方言，不读取配置、页面、浏览器、网络或翻译服务。ChineseScript 仅作类型依赖，配置与纯标签消费者无需加载字符表和本模块。
  */
 
@@ -237,6 +237,17 @@ export function hasSimplifiedChineseEvidence(value: string): boolean {
     const bits = scanHanBits(value);
     return Boolean(bits & BIT_HANS_CN)
         || Boolean(bits & BIT_HANS) && chineseInterfaceEvidencePattern.test(value);
+}
+
+/**
+ * 段落正文是否出现与指定书写体系相反的专属字形。直接检查完整简繁位标（BIT_HANT / BIT_HANS），
+ * 不依赖日文反证子集或词语证据，供中文目标的全文段落跳过判断保留简繁转换：简体目标下出现
+ * 任意繁体专属字形（如「關於、開發、網路、軟體、系統」）的段落仍可请求翻译，反之亦然。
+ * 本函数不改变原文、不识别语言，也不访问配置、页面或网络。
+ */
+export function hasOppositeChineseScriptForms(value: string, script: ChineseScript): boolean {
+    const bits = scanHanBits(value);
+    return Boolean(bits & (script === 'Hans' ? BIT_HANT : BIT_HANS));
 }
 
 export function hasTraditionalChineseEvidence(value: string): boolean {

@@ -8,7 +8,7 @@
   "diagnostics.unsupported-page.title": "이 페이지는 직접 번역할 수 없습니다",
   "diagnostics.unsupported-page.detail": "브라우저 내부 페이지와 확장 프로그램 스토어는 확장 프로그램의 접근을 제한합니다. 일반 웹페이지에서 번역을 사용하세요.",
   "diagnostics.local-file-access-required.title": "로컬 파일 번역 권한이 필요합니다",
-  "diagnostics.local-file-access-required.detail": "FluentRead 설정에서 ‘로컬 파일 페이지 번역 허용’을 켜고, 브라우저 확장 프로그램 관리에서 파일 URL에 대한 액세스를 허용한 뒤 페이지를 새로고침하세요.",
+  "diagnostics.local-file-access-required.detail": "브라우저 확장 프로그램 관리에서 ‘파일 URL에 대한 액세스 허용’을 켠 뒤 페이지를 새로고침하세요.",
   "diagnostics.page-unavailable.title": "페이지 번역 기능을 사용할 수 없습니다",
   "diagnostics.page-unavailable.detail": "페이지를 새로고침한 후 다시 시도하고, 확장 프로그램에 이 사이트의 접근 권한이 있는지 확인하세요. 브라우저 내부 페이지나 확장 프로그램 스토어 대신 일반 웹페이지를 사용하세요.",
   "diagnostics.source-closed.title": "원래 페이지를 사용할 수 없습니다",

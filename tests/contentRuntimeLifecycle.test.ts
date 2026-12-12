@@ -14,7 +14,7 @@ import {isRawXmlContentDocument} from '@/src/shared/dom/documentType';
 const mocks = vi.hoisted(() => ({
     realComposition: false, createUi: vi.fn(),
     config: {
-        on: true, autoTranslate: false, alwaysTranslateDomains: [] as string[], disabledExtensionDomains: [] as string[], excludedLanguages: [] as string[], allowLocalFileTranslation: false, bilingualSentenceHighlightEnabled: true,
+        on: true, autoTranslate: false, alwaysTranslateDomains: [] as string[], disabledExtensionDomains: [] as string[], excludedLanguages: [] as string[], bilingualSentenceHighlightEnabled: true,
         browserDefaultTranslationFont: false,
         disableFloatingBall: true, disableSelectionTranslator: true, disableImageTranslator: true,
         selectionAreaEnabled: false, translationProgressPanelEnabled: false,
@@ -482,7 +482,6 @@ describe('content composition root 冷启动与暂停恢复', () => {
         mocks.shareCardMounted = false;
         mocks.config.disabledExtensionDomains = [];
         mocks.config.excludedLanguages = [];
-        mocks.config.allowLocalFileTranslation = false;
         mocks.config.bilingualSentenceHighlightEnabled = true;
         mocks.config.vocabularyReencounterEnabled = false;
         mocks.configReady = new Promise<void>(resolve => { ready = resolve; });
@@ -704,7 +703,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(mocks.autoTranslate).toHaveBeenCalledWith({automatic: true});
     });
 
-    it('本地 file:// 页面默认受隐私保护关闭，开启 allowLocalFileTranslation 后立即激活并在关闭后清理（#1532）', async () => {
+    it('本地 file:// 页面默认始终支持，无需额外设置开关即可直接激活并响应全局开关（#1532）', async () => {
         let onConfigUpdate: ((next: typeof mocks.config) => void) | undefined;
         mocks.subscribeConfig.mockImplementation((listener: (next: typeof mocks.config) => void) => {
             onConfigUpdate = listener;
@@ -712,22 +711,15 @@ describe('content composition root 冷启动与暂停恢复', () => {
         });
         Object.assign(page, {location: {href: 'file:///Users/dev/doc/index.html', protocol: 'file:'}});
         mocks.config.autoTranslate = true;
-        mocks.config.allowLocalFileTranslation = false;
 
         const {startContentApp} = await import('@/src/app/content/runtime');
         const starting = startContentApp(context as never); ready(); await starting;
-        expect(mocks.installPageStyles).not.toHaveBeenCalled();
-        expect(mocks.autoTranslate).not.toHaveBeenCalled();
-
-        // 开启开关 -> 立即协调激活并自动翻译
-        mocks.config.allowLocalFileTranslation = true;
-        onConfigUpdate?.(mocks.config);
         await vi.waitFor(() => expect(mocks.installPageStyles).toHaveBeenCalledOnce());
         expect(mocks.autoTranslate).toHaveBeenCalledOnce();
 
-        // 关闭开关 -> 立即恢复原文并卸载页面功能
+        // 关闭总开关后正常恢复原文并卸载页面功能
         mocks.restoreOriginal.mockClear();
-        mocks.config.allowLocalFileTranslation = false;
+        mocks.config.on = false;
         onConfigUpdate?.(mocks.config);
         await vi.waitFor(() => expect(mocks.restoreOriginal).toHaveBeenCalledOnce());
         expect(mocks.removeStyles).toHaveBeenCalledOnce();

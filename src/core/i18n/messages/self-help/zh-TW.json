@@ -8,7 +8,7 @@
   "diagnostics.unsupported-page.title": "此頁面無法直接翻譯",
   "diagnostics.unsupported-page.detail": "瀏覽器內部頁和擴充功能商店限制擴充功能訪問。請在普通網頁使用翻譯。",
   "diagnostics.local-file-access-required.title": "需要啟用本機檔案翻譯權限",
-  "diagnostics.local-file-access-required.detail": "請在設定中開啟「允許翻譯本機檔案頁面」，並在瀏覽器擴充管理頁勾選「允許存取檔案網址」後重新整理此頁。",
+  "diagnostics.local-file-access-required.detail": "請在瀏覽器擴充管理頁勾選「允許存取檔案網址」後重新整理此頁。",
   "diagnostics.page-unavailable.title": "網頁翻譯組件暫不可用",
   "diagnostics.page-unavailable.detail": "重新整理網頁後重試，並檢查擴充功能是否有此網站的存取權限。瀏覽器內部頁和擴充功能商店請改用普通網頁。",
   "diagnostics.source-closed.title": "原網頁已不可用",

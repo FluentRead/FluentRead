@@ -112,8 +112,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     const reportSiteDisabledState = async (): Promise<void> => {
         try { await browser.runtime.sendMessage({type: 'siteExtensionDisabledState', isDisabled: currentPageSiteDisabled}); } catch { /* 站点状态广播不能阻断失效后的页面清理。 */ }
     };
-    const isLocalFileBlocked = (): boolean => window.location?.protocol === 'file:' && config.allowLocalFileTranslation !== true;
-    const isPageRuntimeEnabled = (): boolean => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled && !isLocalFileBlocked() && config.on !== false;
+    const isPageRuntimeEnabled = (): boolean => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled && config.on !== false;
     const mailFullPageToggle = import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript'
         ? installQqMailTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true)
             ?? installNeteaseMailTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true)
@@ -225,7 +224,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     }), {signal: pageEventController.signal});
     if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser === 'safari') installSafariRouteWatcher(window, document, pageEventController.signal);
     const runtimeMessageListener: ContentRuntimeMessageHandler = createContentRuntimeMessageHandler(ctx, {
-        ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled || isLocalFileBlocked(), updateSiteDisabled: applySiteDisabledState,
+        ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled, updateSiteDisabled: applySiteDisabledState,
         isPageSuspended: pageLifecycle.isSuspended, ...(import.meta.env.BROWSER === 'userscript' ? {reconcileUserscriptPage: () => reconcileCurrentContentPage(
             () => pageAvailability!.reconcile(), () => activePageFeatureRegistry, () => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled, () => config.on)} : {informationHighlight}),
     }, capabilities);

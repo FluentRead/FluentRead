@@ -953,8 +953,6 @@ export const koKRMessages = {
     "settings.pageRecognition.description": "메뉴, 버튼, 노드 라벨을 번역합니다. 다음 번역부터 적용됩니다.",
     "settings.pageRecognition.pageTitle": "페이지 제목 번역",
     "settings.pageRecognition.pageTitleDescription": "전체 번역 시 탭 제목도 함께 번역하고, 번역을 취소하면 원래대로 복원합니다.",
-    "settings.pageRecognition.localFiles": "로컬 파일 페이지 번역 허용",
-    "settings.pageRecognition.localFilesDescription": "오프라인 cargo doc 문서 등 로컬 file:// HTML 페이지 번역을 허용합니다. 로컬 파일 개인정보 보호를 위해 기본값은 꺼짐이며, Chrome/Edge에서는 확장 프로그램 설정에서 ‘파일 URL에 대한 액세스 허용’도 켜야 합니다.",
     "settings.pageRecognition.sidebar": "사이드바 번역",
     "settings.pageRecognition.sidebarDescription": "본문 범위에서도 사이드바와 내비게이션을 번역합니다. 다음 번역부터 적용됩니다.",
     "settings.paragraph.title": "단락 처리",

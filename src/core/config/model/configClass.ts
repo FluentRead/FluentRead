@@ -328,7 +328,6 @@ export class Config {
     contextMenuShowTargetLanguage: boolean; // 右键菜单标题是否标出译入语言
     contextMenuShowShortcut: boolean; // 右键菜单标题是否标出全文翻译快捷键
     pageTitleTranslationEnabled: boolean; // 全文翻译时是否一并翻译页面标题
-    allowLocalFileTranslation: boolean; // 是否允许翻译本地 file:// 页面（默认关闭以保护本地文件隐私）
     translationScope: TranslationScope; // 页面识别正文或全部可见界面文字
     sidebarTranslationEnabled: boolean; // 正文范围下是否一并翻译侧边栏与导航区域
     minTranslationTextLength: number; // 段落参与翻译所需的最少字符数
@@ -584,7 +583,6 @@ export class Config {
         this.contextMenuShowTargetLanguage = true; // 默认标出译入语言，让菜单说清会翻成什么
         this.contextMenuShowShortcut = true; // 默认标出快捷键，帮助用户从右键过渡到快捷键
         this.pageTitleTranslationEnabled = true; // 默认随全文翻译一并翻译标题，可在高级设置关闭
-        this.allowLocalFileTranslation = false; // 默认关闭本地 file:// 页面翻译，需用户显式开启以保护隐私
         this.translationScope = 'content'; // 默认只识别正文，全部节点由高级设置显式开启
         this.sidebarTranslationEnabled = false; // 默认跳过侧边栏和导航，保持正文阅读边界
         this.minTranslationTextLength = DEFAULT_MIN_TRANSLATION_TEXT_LENGTH; // 默认过滤单字符碎片

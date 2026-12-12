@@ -8,7 +8,7 @@
   "diagnostics.unsupported-page.title": "このページは直接翻訳できません",
   "diagnostics.unsupported-page.detail": "ブラウザーの内部ページや拡張機能ストアは、拡張機能からのアクセスを制限しています。通常のウェブページで翻訳してください。",
   "diagnostics.local-file-access-required.title": "ローカルファイル翻訳の許可が必要です",
-  "diagnostics.local-file-access-required.detail": "FluentRead の設定で「ローカルファイルの翻訳を許可」を有効にし、ブラウザーの拡張機能管理画面でファイルの URL へのアクセスを許可してからページを再読み込みしてください。",
+  "diagnostics.local-file-access-required.detail": "ブラウザーの拡張機能管理画面で「ファイルの URL へのアクセスを許可する」を有効にしてから、ページを再読み込みしてください。",
   "diagnostics.page-unavailable.title": "ページ翻訳機能を利用できません",
   "diagnostics.page-unavailable.detail": "ページを再読み込みして再試行し、拡張機能がこのサイトにアクセスできるか確認してください。ブラウザーの内部ページや拡張機能ストアではなく、通常のウェブページを使用してください。",
   "diagnostics.source-closed.title": "元のページを利用できません",

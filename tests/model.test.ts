@@ -1084,16 +1084,6 @@ describe('页面标题翻译配置', () => {
     });
 });
 
-describe('本地文件页面翻译配置 (#1532)', () => {
-    it('默认关闭，仅在用户显式启用布尔 true 时开启', () => {
-        expect(new Config().allowLocalFileTranslation).toBe(false);
-        expect(normalizeConfig({}).allowLocalFileTranslation).toBe(false);
-        expect(normalizeConfig({allowLocalFileTranslation: true}).allowLocalFileTranslation).toBe(true);
-        expect(normalizeConfig({allowLocalFileTranslation: false}).allowLocalFileTranslation).toBe(false);
-        expect(normalizeConfig({allowLocalFileTranslation: 'true'}).allowLocalFileTranslation).toBe(false);
-    });
-});
-
 describe('全文翻译范围配置', () => {
     it('默认关闭免滚动预翻译，并保留用户已保存的字符预算', () => {
         expect(new Config().eagerTranslationCharacters).toBe(0);

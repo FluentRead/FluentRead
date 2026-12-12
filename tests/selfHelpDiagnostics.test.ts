@@ -117,7 +117,7 @@ describe('self help diagnosis', () => {
     expect(diagnoseFailure(undefined, {reason: 'unsupported-page'}).actions).toEqual(['dismiss']);
     expect(diagnoseFailure(undefined, {reason: 'local-file-access-required'})).toMatchObject({
       code: 'local-file-access-required',
-      actions: ['site-settings', 'refresh', 'dismiss'],
+      actions: ['refresh', 'dismiss'],
     });
     expect(diagnoseFailure(undefined, {reason: 'configuration'}).actions).toEqual(['services', 'retry', 'dismiss']);
     const saveFailure = diagnoseFailure(new Error('save timeout'), {reason: 'configuration-save'});

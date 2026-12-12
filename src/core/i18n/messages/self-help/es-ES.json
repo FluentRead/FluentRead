@@ -8,7 +8,7 @@
   "diagnostics.unsupported-page.title": "Esta página no se puede traducir directamente",
   "diagnostics.unsupported-page.detail": "Las páginas internas del navegador y las tiendas de extensiones restringen el acceso de las extensiones. Prueba la traducción en una página web normal.",
   "diagnostics.local-file-access-required.title": "Se requiere permiso para archivos locales",
-  "diagnostics.local-file-access-required.detail": "Activa «Permitir la traducción de archivos locales» en los ajustes de FluentRead, permite el acceso a las URL de archivo en las extensiones del navegador y recarga esta página.",
+  "diagnostics.local-file-access-required.detail": "Activa «Permitir acceso a las URL de archivo» en los ajustes de extensiones del navegador y recarga esta página.",
   "diagnostics.page-unavailable.title": "El componente de traducción de páginas no está disponible",
   "diagnostics.page-unavailable.detail": "Recarga la página y vuelve a intentarlo. Comprueba que la extensión tenga acceso a este sitio. Usa una página web normal en lugar de páginas internas del navegador o tiendas de extensiones.",
   "diagnostics.source-closed.title": "La página original ya no está disponible",

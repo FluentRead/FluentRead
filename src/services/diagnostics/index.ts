@@ -34,7 +34,7 @@ const actions: Record<DiagnosticCode, DiagnosticAction[]> = {
   offline: ['retry', 'dismiss'],
   'no-content': ['retry', 'site-settings', 'dismiss'],
   'unsupported-page': ['dismiss'],
-  'local-file-access-required': ['site-settings', 'refresh', 'dismiss'],
+  'local-file-access-required': ['refresh', 'dismiss'],
   'page-unavailable': ['refresh', 'dismiss'],
   'source-closed': ['dismiss'],
   'context-invalid': ['refresh', 'dismiss'],

@@ -164,12 +164,6 @@ export function createPopupPageActions(ports: PopupPagePorts) {
         if (task.current()) ports.close()
         return
       }
-      if (action !== 'restore' && isLocalFileUrl(state.url) && ports.config().allowLocalFileTranslation !== true) {
-        const diagnostic = diagnoseFailure(undefined, {reason: 'local-file-access-required'})
-        ports.notice(ports.translate(diagnostic.titleKey), 'error')
-        ports.onFailure?.(diagnostic)
-        return
-      }
       if (allowPdf && action !== 'restore') {
         const warning = ports.warning();if (warning) {ports.notice(warning, 'error');ports.onFailure?.(diagnoseFailure(undefined, {reason: 'configuration'}));return}
       }

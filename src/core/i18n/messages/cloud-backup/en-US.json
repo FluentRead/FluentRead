@@ -190,6 +190,7 @@
     "同步口令至少需要 12 个字符，最多 1024 个字符": "The sync passphrase must be between 12 and 1024 characters.",
     "本机学习数据已变化，请重新生成同步预览。": "Local learning data changed. Generate a new sync preview.",
     "本机学习数据写入和配置恢复失败，请重新打开设置检查；云端保留本次加密快照。": "Failed to save learning data and restore local settings. Reopen settings to inspect; the encrypted cloud snapshot was preserved.",
-    "合并后的单词本超出 5000 条上限，请清理后再同步": "Merged wordbook exceeds the 5,000-entry limit. Clean up entries before syncing."
+    "合并后的单词本超出 5000 条上限，请清理后再同步": "Merged wordbook exceeds the 5,000-entry limit. Clean up entries before syncing.",
+    "云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。": "This cloud backup was created by a newer version of FluentRead. Update the extension before syncing."
   }
 }

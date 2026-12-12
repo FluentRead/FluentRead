@@ -29,7 +29,6 @@ import {
     rememberCommittedConfig,
     replaceCompletedCountOperations,
     type ConfigAuthorityState,
-    type PersistedCountOperation,
 } from './authorityState';
 
 export async function verifyStoredCredentials(
@@ -138,7 +137,7 @@ async function executeQueuedCountIncrement(
     state: ConfigAuthorityState,
     normalizedDelta: number,
     normalizedOperationId?: string | null,
-): Promise<{count: number; persistedOperations: PersistedCountOperation[]}> {
+): Promise<number> {
     await state.configReady;
     // 请求可能早于首次 local:config 读取完成；初始化水合后必须再次检查，
     // 否则后台重启期间的同一 operationId 仍会被重复累加。
@@ -146,7 +145,7 @@ async function executeQueuedCountIncrement(
         const completed = state.completedCountOperations.get(normalizedOperationId);
         if (completed) {
             if (completed.delta !== normalizedDelta) throw new Error('翻译计数操作标识与增量不一致');
-            return {count: completed.count, persistedOperations: getPersistedCountOperations(state)};
+            return completed.count;
         }
     }
     assertConfigStorageWritesAllowed(state);
@@ -174,13 +173,16 @@ async function executeQueuedCountIncrement(
     } finally {
         state.pendingSelfCountEcho = null;
     }
+    if (normalizedOperationId) {
+        replaceCompletedCountOperations(state, persistedOperations, nextConfig.count);
+    }
     if (state.lastPersistedSerialized === beforeSerialized) {
         state.lastPersistedSerialized = nextSerialized;
     }
     rememberCommittedConfig(state, nextConfig);
     // 后台存储会同步回放本次写入并已应用同一快照；仅在未收到回声时应用，避免订阅者重复通知。
     if (state.config.count !== nextCount || serializeConfig(state.config) !== nextSerialized) applyConfig(state, nextConfig);
-    return {count: nextConfig.count, persistedOperations};
+    return nextConfig.count;
 }
 
 export async function incrementConfigCount(
@@ -206,16 +208,11 @@ export async function incrementConfigCount(
         }
     }
 
-    const operationPromise = state.writeQueue
+    const promise = state.writeQueue
         .catch(() => undefined)
         .then(() => executeQueuedCountIncrement(state, normalizedDelta, normalizedOperationId));
-    state.writeQueue = operationPromise.then(() => undefined, () => undefined);
-    if (!normalizedOperationId) return operationPromise.then((result) => result.count);
-
-    const promise = operationPromise.then((result) => {
-        replaceCompletedCountOperations(state, result.persistedOperations, result.count);
-        return result.count;
-    });
+    state.writeQueue = promise.then(() => undefined, () => undefined);
+    if (!normalizedOperationId) return promise;
 
     state.activeCountOperations.set(normalizedOperationId, {delta: normalizedDelta, promise});
     try {

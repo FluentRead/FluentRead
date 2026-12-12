@@ -53,6 +53,7 @@ type ConfigAutoBackupMessageSender = (message: {
 const listeners = new Set<ConfigAutoBackupListener>();
 let backupState: ConfigAutoBackupState;
 let initialized = false;
+let initialReadFailed = false;
 let lastSerialized = '';
 let storedChangeRevision = 0;
 let pendingWrite: {serialized: string; revision: number} | undefined;
@@ -94,6 +95,7 @@ function setBackupState(nextState: ConfigAutoBackupState, notify = true): void {
 function handleStoredBackupsChange(value: unknown): void {
     const parsed = parseConfigAutoBackups(value);
     if (!parsed) return;
+    initialReadFailed = false;
     const serialized = serializeConfigAutoBackups(parsed);
     // GM setItem 完成后会回声通知旧写入。已有不同的外部 watch 时，
     // 不能让该回声或 await 后的内存安装撤销较新的观察结果。
@@ -177,7 +179,10 @@ async function initializeConfigAutoBackups(): Promise<void> {
         if (!backupState || storedChangeRevision === initialRevision) setBackupState(baseline);
     } catch (error) {
         initialized = true;
-        if (!backupState) setBackupState(createBaselineConfigAutoBackups(config));
+        if (!backupState) {
+            initialReadFailed = true;
+            setBackupState(createBaselineConfigAutoBackups(config));
+        }
         console.error('[FluentRead] 自动配置备份初始读取失败，保留可用备份状态', error);
     }
 }
@@ -206,6 +211,12 @@ export function captureConfigAutoBackup(
         .catch(() => undefined)
         .then(async () => {
             await configAutoBackupsReady;
+            if (initialReadFailed) {
+                const recovered = await storage.getItem<unknown>(CONFIG_AUTO_BACKUP_STORAGE_KEY);
+                const parsed = parseConfigAutoBackups(recovered);
+                if (parsed) setBackupState(parsed);
+                initialReadFailed = false;
+            }
             const next = appendConfigAutoBackup(
                 backupState,
                 options.config === undefined ? config : options.config,

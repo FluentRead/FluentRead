@@ -69,14 +69,23 @@ export function toRestorableConfig(value: unknown): RestorableConfig {
 /** 把可恢复快照与地址仍兼容的当前凭据、统计和内部迁移状态重新组合成完整运行时配置。 */
 export function restoreRestorableConfig(value: unknown, currentValue: unknown): Config {
     const current = normalizeConfig(currentValue);
+    const currentCredentials = extractConfigCredentials(current);
+    // 恢复缺少迁移标记的旧无凭据快照时，补充本机当前凭据上下文参与 AI 平台迁移判定，
+    // 避免误将用户已有 API Key 的平台加入禁用名单（toRestorableConfig 仍会在输出前剥离凭据）。
+    const restorable = toRestorableConfig(
+        isConfigRecord(value) && !Object.hasOwn(value, 'aiPlatformDefaultRemovalMigrated')
+            ? {...value, token: currentCredentials.token, apiKeys: currentCredentials.apiKeys}
+            : value,
+    );
     const next = normalizeConfig({
-        ...toRestorableConfig(value),
+        ...restorable,
         count: current.count,
         videoServiceDefaultMigrated: current.videoServiceDefaultMigrated,
+        aiPlatformDefaultRemovalMigrated: current.aiPlatformDefaultRemovalMigrated,
         uiLanguageSetupCompleted: current.uiLanguageSetupCompleted,
     });
     const credentials = dropCredentialsForChangedDestinations(
-        extractConfigCredentials(current),
+        currentCredentials,
         current,
         next,
     );

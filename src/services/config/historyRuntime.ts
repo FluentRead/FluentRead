@@ -27,6 +27,7 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
     const historyListeners = new Set<ConfigHistoryListener>();
     let historyState: ConfigHistoryState;
     let historyInitialized = false;
+    let historyInitialReadFailed = false;
     let historyStorageRevision = 0;
     let historyLastSerialized = '';
     let historyPendingSerialized = '';
@@ -50,9 +51,12 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
     }
 
     function setHistoryState(nextHistory: ConfigHistoryState, notify = true): void {
-        historyState = cloneNormalizedConfigHistory(nextHistory);
-        historyLastSerialized = serializeConfigHistory(historyState);
-        if (notify) notifyHistoryListeners();
+        const next = cloneNormalizedConfigHistory(nextHistory);
+        const serialized = serializeConfigHistory(next);
+        const changed = serialized !== historyLastSerialized;
+        historyState = next;
+        historyLastSerialized = serialized;
+        if (notify && changed) notifyHistoryListeners();
     }
 
     function handleStoredHistoryChange(value: unknown): void {
@@ -64,6 +68,7 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
         if (historyPendingSerialized && serialized !== historyPendingSerialized) return;
 
         // 步骤 2：外部上下文没有与本地写入竞争时，立即同步历史游标和订阅者。
+        historyInitialReadFailed = false;
         historyStorageRevision += 1;
         setHistoryState(parsed);
     }
@@ -141,13 +146,23 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
             historyInitialized = true;
             // 旧读失败也不能覆盖期间已收到的有效历史。
             if (readRevision !== historyStorageRevision) return;
+            historyInitialReadFailed = true;
             setHistoryState(createBaselineConfigHistory(ports.getConfig(), ports.getRevision()), false);
             console.error('[FluentRead] 配置历史读取失败，使用当前配置快照', error);
         }
     }
 
+    async function ensureHistoryStorageReadable(): Promise<void> {
+        if (!historyInitialReadFailed) return;
+        const recovered = await storage.getItem<unknown>(CONFIG_HISTORY_STORAGE_KEY);
+        const parsed = parseConfigHistory(recovered);
+        if (parsed) setHistoryState(parsed);
+        historyInitialReadFailed = false;
+    }
+
     async function appendHistorySnapshotNow(value: unknown): Promise<void> {
         await configHistoryReady;
+        await ensureHistoryStorageReadable();
         const nextHistory = appendConfigHistorySnapshot(historyState, value);
         if (!nextHistory) return;
         await queueHistoryWrite(nextHistory);
@@ -212,6 +227,7 @@ export function createConfigHistoryRuntime(ports: ConfigHistoryRuntimePorts) {
     async function applyConfigHistoryAction(action: ConfigHistoryAction, version?: number): Promise<ConfigHistoryState> {
         await configHistoryReady;
         await flushConfigHistory();
+        await ensureHistoryStorageReadable();
 
         const targetIndex = resolveConfigHistoryTargetIndex(historyState, action, version);
 

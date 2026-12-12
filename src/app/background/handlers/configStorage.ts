@@ -35,6 +35,7 @@ export interface ConfigStorageReadDependencies {
     read(key: ConfigIndexedDbKey): Promise<unknown>;
     isExtensionUrl(url: string): boolean;
     registerContentReceiver?(sender: ConfigPersistenceContext['sender']): Promise<void>;
+    watch?(key: ConfigIndexedDbKey, listener: () => void): () => void;
 }
 
 function parseKey(value: unknown): ConfigIndexedDbKey {
@@ -47,12 +48,18 @@ function parseKey(value: unknown): ConfigIndexedDbKey {
 export function createConfigStorageReadHandler(
     dependencies: ConfigStorageReadDependencies,
 ): BackgroundMessageHandler<ConfigPersistenceContext, ConfigStorageReadMessage, ConfigStorageReadResponse> {
-    // 合并并发广播引发的同键在途回读，并在同批网页读取间复用一次脱敏投影，避免 30+ 标签页同时重复读库与深克隆。
+    // 合并并发广播引发的同键在途回读，并在同批网页读取间复用一次脱敏投影，避免 30+ 标签页同时重复读库与深克隆；
+    // 任意写入触发 watch 时立即驱逐同键在途条目，防止后续读请求搭便车拿到写入前旧快照。
     const inFlightReads = new Map<ConfigIndexedDbKey, {
         promise: Promise<unknown>;
         publicValue?: unknown;
         hasPublicValue: boolean;
     }>();
+    if (dependencies.watch) {
+        for (const key of CONFIG_INDEXED_DB_KEYS) {
+            dependencies.watch(key, () => { inFlightReads.delete(key); });
+        }
+    }
     return {
         type: CONFIG_STORAGE_READ_MESSAGE,
         async handle(message, context) {
@@ -77,7 +84,9 @@ export function createConfigStorageReadHandler(
                 };
                 active = entry;
                 inFlightReads.set(key, entry);
-                const cleanup = () => { inFlightReads.delete(key); };
+                const cleanup = () => {
+                    if (inFlightReads.get(key) === entry) inFlightReads.delete(key);
+                };
                 void entry.promise.then(cleanup, cleanup);
             }
             const value = await active.promise;

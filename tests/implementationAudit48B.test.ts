@@ -452,8 +452,9 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         const started = deferred<void>();
         const fail = deferred<unknown>();
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        let failReads = true;
         const store = await loadBackupStore({...port, async getItem<T>(key: string) {
-            if (key !== 'local:configAutoBackups') return port.getItem<T>(key);
+            if (key !== 'local:configAutoBackups' || !failReads) return port.getItem<T>(key);
             started.resolve();
             return await fail.promise as T;
         }});
@@ -473,6 +474,13 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         fail.reject(new Error('controlled initial backup read failure'));
         await store.configAutoBackupsReady;
         expect(store.getConfigAutoBackupsSnapshot().entries[0].version).toBe(newerWatch ? 5 : 1);
+        if (!newerWatch) {
+            // 存储仍不可读时拒绝用内存基线覆盖已有存储，避免静默抹掉历史检查点。
+            await expect(store.captureConfigAutoBackup({savedAt: 'still-failing'}))
+                .rejects.toThrow('controlled initial backup read failure');
+            await expect(repository.get(store.CONFIG_AUTO_BACKUP_STORAGE_KEY)).resolves.toEqual({schemaVersion: -1});
+            failReads = false;
+        }
         const captured = await store.captureConfigAutoBackup({savedAt: 'after-error'});
         expect(captured.entries.map(entry => entry.version)).toEqual(newerWatch ? [5, 6] : [1, 2]);
         await expect(repository.get(store.CONFIG_AUTO_BACKUP_STORAGE_KEY)).resolves.toEqual(captured);

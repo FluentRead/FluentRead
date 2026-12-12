@@ -194,9 +194,11 @@ describe('Dropbox browser OAuth + PKCE + session storage', () => {
             expect(session.account).toEqual({id: 'dropbox:dbid:NOEMAIL', email: ''});
         }
 
-        // Invalid redirect / callback / canceled
+        // Invalid redirect / throwing getRedirectURL / callback / canceled
         {
             const f = createFixture();
+            vi.mocked(f.identity.getRedirectURL).mockImplementationOnce(() => {throw new Error('unsupported redirect');});
+            expect(f.auth.availability()).toEqual({available: false, reason: 'settings.dropbox.error.callback'});
             vi.mocked(f.identity.getRedirectURL).mockReturnValueOnce('http://insecure.invalid/dropbox');
             await expect(f.auth.open(true)).rejects.toMatchObject({
                 errorKey: 'settings.dropbox.error.callback',
@@ -275,12 +277,14 @@ describe('Dropbox browser OAuth + PKCE + session storage', () => {
             });
         }
 
-        // Unexpected synchronous throw from getRedirectURL
+        // Unexpected synchronous throw from getRedirectURL inside launchAndExchange (after availability() passes)
         {
             const f = createFixture();
-            vi.mocked(f.identity.getRedirectURL).mockImplementationOnce(() => {
-                throw new Error('boom');
-            });
+            vi.mocked(f.identity.getRedirectURL)
+                .mockReturnValueOnce(redirect)
+                .mockImplementationOnce(() => {
+                    throw new Error('boom');
+                });
             await expect(f.auth.open(true)).rejects.toMatchObject({
                 errorKey: 'settings.dropbox.error.network',
             });

@@ -8,6 +8,7 @@ import {CloudSyncError, type CloudSyncAccount, type CloudSyncSession} from '@/sr
 import {cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 import {
     createPkceOAuthClient,
+    isValidHttpsRedirectUri,
     PkceOAuthError,
     type PkceOAuthErrorCode,
     type PkceOAuthIdentity,
@@ -145,6 +146,11 @@ export function createOneDriveAuth(ports: OneDriveAuthPorts) {
         if (!ports.identity?.getRedirectURL || !ports.identity.launchWebAuthFlow) {
             return {available: false, reason: 'settings.onedrive.error.unsupported'};
         }
+        let redirectUri = '';
+        try {redirectUri = ports.identity.getRedirectURL(ONEDRIVE_REDIRECT_PATH);} catch {redirectUri = '';}
+        if (!isValidHttpsRedirectUri(redirectUri)) {
+            return {available: false, reason: 'settings.onedrive.error.invalidRedirect'};
+        }
         if (!ONEDRIVE_CLIENT_ID_PATTERN.test(ports.clientId)) {
             return {available: false, reason: 'settings.onedrive.error.notConfigured'};
         }
@@ -225,7 +231,12 @@ export function createOneDriveAuth(ports: OneDriveAuthPorts) {
     async function open(interactive = false, signal?: AbortSignal): Promise<CloudSyncSession> {
         const state = availability();
         if (!state.available) {
-            throw new OneDriveError(state.reason.endsWith('.unsupported') ? 'unsupported' : 'notConfigured');
+            const key: OneDriveErrorKey = state.reason.endsWith('.unsupported')
+                ? 'unsupported'
+                : state.reason.endsWith('.invalidRedirect')
+                    ? 'invalidRedirect'
+                    : 'notConfigured';
+            throw new OneDriveError(key);
         }
         signal?.throwIfAborted();
         let current: PkceStoredSession;

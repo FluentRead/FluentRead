@@ -264,7 +264,8 @@ describe('Shared OAuth 2.0 S256 PKCE & Session Token Helper', () => {
             maxSessionLifetimeMs: 600_000,
         });
 
-        expect(computeSafeTokenExpiry(10_000, 3600, 600_000)).toBe(10_000 + 600_000 - 60_000);
+        expect(computeSafeTokenExpiry(10_000, 3600, 600_000)).toBe(10_000 + 600_000);
+        expect(computeSafeTokenExpiry(10_000, 600, 600_000)).toBe(10_000 + 540_000);
         expect(computeSafeTokenExpiry(10_000, 2, 600_000)).toBe(10_000 + 1_500);
 
         expect(await store.read()).toBeNull();
@@ -356,7 +357,7 @@ describe('Shared OAuth 2.0 S256 PKCE & Session Token Helper', () => {
         const res = await client.launchAndExchange({interactive: true, extraAuthParams: {prompt: 'select_account'}});
         expect(res.accessToken).toBe('access-1');
         expect(new URL(capturedUrl).searchParams.get('code_challenge_method')).toBe('S256');
-        expect(client.computeExpiry(3600)).toBe(50_000 + 540_000);
+        expect(client.computeExpiry(3600)).toBe(50_000 + 660_000);
 
         // Scope validation failure
         fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({

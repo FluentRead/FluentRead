@@ -114,6 +114,7 @@ export function createBrowserSyncRuntime(mutations: ConfigMutationCoordinator) {
             imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
             await saveConfig(imported, {recordHistory: true, immediateHistory: true});
         },
+        runLocalMutation: operation => mutations.run(operation),
         readState: () => configStorage.getItem(BROWSER_SYNC_STATE_KEY),
         writeState: state => configStorage.setItem(BROWSER_SYNC_STATE_KEY, state),
         now: Date.now,
@@ -128,7 +129,7 @@ export function createBrowserSyncRuntime(mutations: ConfigMutationCoordinator) {
         isAvailable: async () => auth.availability().available,
         resolvePassphrase: () => passphrases.resolveForSync(),
         prepare: (passphrase, includeSensitive, options) => service.prepare(passphrase, undefined, autoSyncClientId, includeSensitive, options),
-        commit: (id, passphrase, direction, choices, options) => mutations.run(() => service.commit(id, passphrase, direction, choices, undefined, autoSyncClientId, options)),
+        commit: (id, passphrase, direction, choices, options) => service.commit(id, passphrase, direction, choices, undefined, autoSyncClientId, options),
         cancel: id => service.cancel(id, undefined, autoSyncClientId),
         isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
         now: Date.now,
@@ -138,7 +139,7 @@ export function createBrowserSyncRuntime(mutations: ConfigMutationCoordinator) {
     browser.tabs.onRemoved.addListener((tabId: number) => {void service.cancelTab(tabId).catch(ignoreAsyncError);});
     browser.tabs.onUpdated.addListener((tabId: number, change: {status?: string}) => {if (change.status === 'loading') void service.cancelTab(tabId).catch(ignoreAsyncError);});
     return createBrowserSyncHandler(
-        {...service, commit: (...args) => mutations.run(() => service.commit(...args))},
+        service,
         sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
         {passphrases, autoSync},
     );

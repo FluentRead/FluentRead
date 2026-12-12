@@ -36,6 +36,7 @@ import {
 import {
     canMutateCloudFile,
     CloudSyncError,
+    type CloudSyncFile as DriveFile,
     type CloudSyncRemote as DriveRemote,
     type CloudSyncSession as DriveSession,
 } from '@/src/core/config/cloudSync';
@@ -50,6 +51,7 @@ import {
     type CloudBackupDeletePreview,
     type CloudBackupDeleteResult,
     type DriveSyncDirection,
+    type DriveSyncPorts,
     type DriveSyncPreview,
     type DriveSyncState,
     type DriveSyncStatus,
@@ -64,6 +66,7 @@ export async function finishRemoteSyncSession<Session extends DriveSession>(
 ): Promise<void> {
     const {ports} = runtime;
     runtime.pending = null;
+    runtime.preparedTabId = null;
     let state: DriveSyncState | undefined;
     try {
         state = readState(await ports.readState());
@@ -91,6 +94,7 @@ export async function getRemoteSyncStatus<Session extends DriveSession>(
     const {ports} = runtime;
     const availability = ports.auth.availability();
     const state = readState(await ports.readState());
+    runtime.preparedTabId = state.prepared?.tabId ?? null;
     // 打开设置不获取令牌；顺便清理旧实现留下的连接或已经过期的事务。
     let cleanupPending = state.cleanupPending;
     if (cleanupPending || state.connected && (!state.prepared || state.prepared.expiresAt <= ports.now())) {
@@ -133,7 +137,8 @@ export async function prepareRemoteDelete<Session extends DriveSession>(
     const state = readState(await waitForReadOnly(ports.readState(), signal));
     // 只读取不透明密文和版本，不解密或导入；旧版、未知格式和损坏密文均可清理。
     signal.throwIfAborted();
-    const remote = await waitForReadOnly(ports.api.read(session, signal), signal);
+    const readDeleteRemote = ports.api.readForDelete ?? ports.api.read;
+    const remote = await waitForReadOnly(readDeleteRemote(session, signal), signal);
     signal.throwIfAborted();
     const preview: CloudBackupDeletePreview = {
         id: crypto.randomUUID(),
@@ -145,6 +150,7 @@ export async function prepareRemoteDelete<Session extends DriveSession>(
     };
     // 不设置 scope：旧客户端不能把删除事务误认为同步同意。MV3 重启后仍能核对同一账号及版本。
     signal.throwIfAborted();
+    const sessionVersion = ports.sessionVersion?.(session);
     await ports.writeState({
         ...state,
         connected: true,
@@ -155,9 +161,10 @@ export async function prepareRemoteDelete<Session extends DriveSession>(
             operation: 'delete',
             tabId,
             clientId,
-            deletion: {account: session.account, remote},
+            deletion: {account: session.account, remote, ...(sessionVersion ? {sessionVersion} : {})},
         },
     });
+    runtime.preparedTabId = tabId ?? null;
     return preview;
 }
 
@@ -172,15 +179,19 @@ export async function commitRemoteDelete<Session extends DriveSession>(
         || prepared.operation !== 'delete' || !prepared.deletion || !state.connected) {
         throw new CloudSyncError('删除预览已失效，请重新检查云端备份。');
     }
-    const {account, remote} = prepared.deletion;
+    const {account, remote, sessionVersion} = prepared.deletion;
     // 在网络删除前消费确认；失败或重试都必须重新展示目标。
     delete state.prepared;
     state.connected = false;
     runtime.pending = null;
+    runtime.preparedTabId = null;
     await ports.writeState(state);
     const session = await ports.auth.open(false);
-    if (session.account.id !== account.id) throw new CloudSyncError('删除目标账号或连接已变化，请重新检查云端备份。');
-    const current = await ports.api.read(session);
+    if (session.account.id !== account.id || (sessionVersion !== undefined && ports.sessionVersion?.(session) !== sessionVersion)) {
+        throw new CloudSyncError('删除目标账号或连接已变化，请重新检查云端备份。');
+    }
+    const readDeleteRemote = ports.api.readForDelete ?? ports.api.read;
+    const current = await readDeleteRemote(session);
     if (current && (!sameRemote(current, remote) || current.file.etag !== remote?.file.etag)) {
         throw new CloudSyncError('云端备份已变化，请重新检查后再删除。');
     }
@@ -189,7 +200,7 @@ export async function commitRemoteDelete<Session extends DriveSession>(
             throw new CloudSyncError('云端备份缺少安全删除所需的版本信息，请到服务商管理页面手动删除。');
         }
         await ports.api.remove(session, current.file);
-        if (await ports.api.read(session)) {
+        if (await readDeleteRemote(session)) {
             throw new CloudSyncError('删除后仍检测到云端备份，可能已被其他设备重新创建，请重新检查。');
         }
     }
@@ -198,7 +209,17 @@ export async function commitRemoteDelete<Session extends DriveSession>(
     return {...ports.auth.availability(), account: null, lastSyncedAt: null, deleted: Boolean(current)};
 }
 
-async function resolvePrepareBaseline(
+function accountMatches<Session extends DriveSession>(
+    ports: DriveSyncPorts<Session>,
+    storedAccountId: string,
+    currentAccountId: string,
+): boolean {
+    return storedAccountId === currentAccountId
+        || Boolean(storedAccountId && ports.matchesAccountId?.(storedAccountId, currentAccountId));
+}
+
+async function resolvePrepareBaseline<Session extends DriveSession>(
+    ports: DriveSyncPorts<Session>,
     remote: DriveRemote | null,
     decryptedRemote: {payload: unknown} | null,
     state: DriveSyncState,
@@ -208,7 +229,7 @@ async function resolvePrepareBaseline(
     passphrase: string,
     legacyPassphrase?: string,
 ): Promise<DriveSyncConfig | null> {
-    if (!remote || state.accountId !== accountId || !state.baseline) return null;
+    if (!remote || !accountMatches(ports, state.accountId, accountId) || !state.baseline) return null;
     // 普通基线不能给新增的敏感差异提供删除建议；完整基线可安全投影成普通设置。
     try {
         let decryptedBaseline = decryptedRemote!;
@@ -236,6 +257,7 @@ async function persistPreparedPreview<Session extends DriveSession>(
     includeSensitive: boolean,
     tabId: number | undefined,
     clientId: string | undefined,
+    sessionVersion: string | undefined,
     signal: AbortSignal,
 ): Promise<DriveSyncPreview> {
     const derivedKey = await deriveDriveEncryptionKey(passphrase, {keyMode: targetKeyMode});
@@ -255,14 +277,15 @@ async function persistPreparedPreview<Session extends DriveSession>(
     await runtime.ports.writeState({
         ...state,
         connected: true,
-        accountId,
         prepared: {
-            id: preview.id, expiresAt: preview.expiresAt, content, tabId, clientId,
+            id: preview.id, expiresAt: preview.expiresAt, content, tabId, clientId, accountId,
+            ...(sessionVersion ? {sessionVersion} : {}),
             format: 2, scope: includeSensitive ? 'complete' : 'settings',
             ...(targetKeyMode === 'custom' ? {keyMode: 'custom' as const} : {}),
             remote: pendingSync.remote,
         },
     });
+    runtime.preparedTabId = tabId ?? null;
     return preview;
 }
 
@@ -286,11 +309,7 @@ export async function prepareRemoteSync<Session extends DriveSession>(
     const interactive = options?.interactive ?? true;
     runtime.pending = null;
     const session = await waitForReadOnly(ports.auth.open(interactive, signal), signal);
-    const previous = readState(await waitForReadOnly(ports.readState(), signal));
-    // 换账号只重置合并基线；取消或授权失败时仍能看到上次成功同步的账号及时间。
-    const state = previous.accountId === session.account.id
-        ? previous
-        : {...emptyState(), lastSyncedAt: previous.lastSyncedAt, ...(previous.lastSyncedAccount ? {lastSyncedAccount: previous.lastSyncedAccount} : {})};
+    const state = readState(await waitForReadOnly(ports.readState(), signal));
     delete state.prepared;
     const originalLocal = structuredClone(await waitForReadOnly(ports.snapshot(), signal));
     const local = toDriveSyncConfig(originalLocal);
@@ -305,7 +324,7 @@ export async function prepareRemoteSync<Session extends DriveSession>(
     const sensitiveDiff = includeSensitive && remoteIncludesSensitive;
     const remoteConfig = remoteSnapshot ? projectDriveSyncConfig(remoteSnapshot.config, sensitiveDiff) : null;
     const baseline = await resolvePrepareBaseline(
-        remote, decryptedRemote, state, session.account.id, sensitiveDiff, targetKeyMode, passphrase, options?.legacyPassphrase,
+        ports, remote, decryptedRemote, state, session.account.id, sensitiveDiff, targetKeyMode, passphrase, options?.legacyPassphrase,
     );
     const diff = remoteConfig ? buildDriveSyncDiff(baseline, projectDriveSyncConfig(local, sensitiveDiff), remoteConfig) : null;
     const remoteLearning = remoteSnapshot?.learning ?? null;
@@ -315,6 +334,12 @@ export async function prepareRemoteSync<Session extends DriveSession>(
     const learningPreview = ports.learning && hasAnyLearningSyncScope(learningScope)
         ? ports.learning.preview(learningScope, localLearning, remoteLearning)
         : null;
+    const encryptionUpgradeNeeded = Boolean(
+        remote && (
+            remoteKeyMode !== targetKeyMode
+            || (targetKeyMode === 'custom' && remoteEnvelopeVersion === 2)
+        ),
+    );
     const preview: DriveSyncPreview = {
         id: crypto.randomUUID(),
         account: session.account,
@@ -324,6 +349,7 @@ export async function prepareRemoteSync<Session extends DriveSession>(
         hasBaseline: Boolean(baseline),
         ...(targetKeyMode === 'custom' ? {keyMode: 'custom' as const} : {}),
         ...(remoteKeyMode && (remoteKeyMode === 'custom' || targetKeyMode === 'custom') ? {remoteKeyMode} : {}),
+        ...(encryptionUpgradeNeeded ? {encryptionUpgradeNeeded: true as const} : {}),
         ...(learningPreview ? {learningSummary: learningPreview.summary} : {}),
         ...(remote?.file.readOnly ? {canUpload: false as const} : {}),
         ...(remote?.file.contentGuard ? {requiresExclusiveAccess: true as const} : {}),
@@ -338,7 +364,7 @@ export async function prepareRemoteSync<Session extends DriveSession>(
             learningScope, localLearning, remoteLearning,
             mergedLearning: learningPreview?.merged ?? null,
         },
-        passphrase, targetKeyMode, includeSensitive, tabId, clientId, signal,
+        passphrase, targetKeyMode, includeSensitive, tabId, clientId, ports.sessionVersion?.(session), signal,
     );
 }
 
@@ -371,11 +397,13 @@ async function restorePendingFromPrepared<Session extends DriveSession>(
     }
     const sensitiveDiff = restored.preview.includeSensitive && restored.preview.remoteIncludesSensitive;
     const remoteConfig = snapshot ? projectDriveSyncConfig(snapshot.config, sensitiveDiff) : null;
-    const baseline = restored.preview.hasBaseline
-        ? projectDriveSyncConfig(
-            parseDriveSyncPayload((await decryptRemotePayload(state.baseline, targetKeyMode, passphrase, options?.legacyPassphrase)).payload),
-            sensitiveDiff,
-        )
+    const baselinePayload = restored.preview.hasBaseline
+        ? (remote && state.baseline === remote.content
+            ? decryptedRemote!.payload
+            : (await decryptRemotePayload(state.baseline, targetKeyMode, passphrase, options?.legacyPassphrase)).payload)
+        : null;
+    const baseline = baselinePayload
+        ? projectDriveSyncConfig(parseDriveSyncPayload(baselinePayload), sensitiveDiff)
         : null;
     const learningScope = normalizeLearningSyncScope(restored.learningScope);
     const localLearning = restored.localLearning ?? null;
@@ -431,7 +459,7 @@ async function persistAndApplyCommit<Session extends DriveSession>(
 ): Promise<DriveSyncStatus> {
     const {ports} = runtime;
     const cloudConfig = projectDriveSyncConfig(next, current.preview.includeSensitive);
-    const nextCloudLearning = ports.learning && (hasAnyLearningSyncScope(current.learningScope) || current.remoteLearning)
+    const nextCloudLearning = ports.learning && hasAnyLearningSyncScope(current.learningScope)
         ? ports.learning.selectCloudBundle(direction, current.learningScope, current.localLearning, current.remoteLearning, current.mergedLearning)
         : current.remoteLearning;
     const learningChanged = !driveValuesEqual(nextCloudLearning ?? null, current.remoteLearning ?? null);
@@ -454,24 +482,35 @@ async function persistAndApplyCommit<Session extends DriveSession>(
     if (!sameRemote(await ports.api.read(session), current.remote)) {
         throw new CloudSyncError('云端配置已变化，请重新生成同步预览。');
     }
+    let committedFile: DriveFile;
     if (direction !== 'download' && remoteChanged) {
         if (current.remote?.file.readOnly) {
             throw new CloudSyncError('云端备份缺少安全覆盖所需的版本信息；仍可恢复，请重新读取后重试。');
         }
-        await ports.api.write(session, content, current.remote?.file ?? null);
+        committedFile = await ports.api.write(session, content, current.remote?.file ?? null);
+    } else {
+        committedFile = current.remote!.file;
     }
+    const runLocal = <T>(operation: () => Promise<T>): Promise<T> => (
+        ports.runLocalMutation ? ports.runLocalMutation(operation) : operation()
+    );
     const localChanged = !driveValuesEqual(next, current.local);
     if (localChanged) {
-        try {
-            await ports.apply(next);
-        } catch {
-            try {
-                await ports.apply(current.originalLocal);
-            } catch {
-                throw new CloudSyncError('本机保存和恢复失败，请重新打开设置检查配置；云端保留本次加密快照。');
+        await runLocal(async () => {
+            if (!driveValuesEqual(await ports.snapshot(), current.originalLocal)) {
+                throw new CloudSyncError('本机配置已变化，请重新生成同步预览。');
             }
-            throw new CloudSyncError('本机保存失败，已恢复原配置；请重新预览后重试。');
-        }
+            try {
+                await ports.apply(next);
+            } catch {
+                try {
+                    await ports.apply(current.originalLocal);
+                } catch {
+                    throw new CloudSyncError('本机保存和恢复失败，请重新打开设置检查配置；云端保留本次加密快照。');
+                }
+                throw new CloudSyncError('本机保存失败，已恢复原配置；请重新预览后重试。');
+            }
+        });
     }
     if (ports.learning && hasAnyLearningSyncScope(current.learningScope) && direction !== 'upload') {
         try {
@@ -479,7 +518,7 @@ async function persistAndApplyCommit<Session extends DriveSession>(
         } catch (learningError) {
             if (localChanged) {
                 try {
-                    await ports.apply(current.originalLocal);
+                    await runLocal(() => ports.apply(current.originalLocal));
                 } catch {
                     throw new CloudSyncError('本机学习数据写入和配置恢复失败，请重新打开设置检查配置；云端保留本次加密快照。');
                 }
@@ -487,15 +526,19 @@ async function persistAndApplyCommit<Session extends DriveSession>(
             throw learningError;
         }
     }
+    const committedAccount = ports.resolveCommittedAccount
+        ? ports.resolveCommittedAccount(session, committedFile)
+        : session.account;
+    const syncedAt = ports.now();
     await ports.writeState({
         version: 1,
         connected: false,
-        accountId: session.account.id,
+        accountId: committedAccount.id,
         baseline: content,
-        lastSyncedAt: ports.now(),
-        lastSyncedAccount: session.account,
+        lastSyncedAt: syncedAt,
+        lastSyncedAccount: committedAccount,
     });
-    return {...ports.auth.availability(), account: session.account, lastSyncedAt: ports.now()};
+    return {...ports.auth.availability(), account: committedAccount, lastSyncedAt: syncedAt};
 }
 
 export async function commitRemoteSync<Session extends DriveSession>(
@@ -525,8 +568,10 @@ export async function commitRemoteSync<Session extends DriveSession>(
     if (runtime.pending.preview.includeSensitive !== (state.prepared.scope === 'complete')) {
         throw new CloudSyncError('同步预览范围已变化，请重新生成。');
     }
+    const preparedSessionVersion = state.prepared.sessionVersion;
     const current = runtime.pending;
     runtime.pending = null; // 一次性确认；任何失败都要求重新预览。
+    runtime.preparedTabId = null;
     delete state.prepared;
     await ports.writeState(state);
     if (!current || current.preview.id !== id || current.preview.expiresAt <= ports.now()) {
@@ -540,7 +585,8 @@ export async function commitRemoteSync<Session extends DriveSession>(
     }
     if (!state.connected) throw new CloudSyncError('本次同步授权已结束，请重新生成预览。');
     const session = await ports.auth.open(false);
-    if (session.account.id !== current.preview.account.id) {
+    if (session.account.id !== current.preview.account.id
+        || (preparedSessionVersion !== undefined && ports.sessionVersion?.(session) !== preparedSessionVersion)) {
         throw new CloudSyncError(ports.accountChangedError ?? '同步连接已变化，请重新生成预览。');
     }
     if (!driveValuesEqual(await ports.snapshot(), current.originalLocal)) {

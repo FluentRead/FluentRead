@@ -260,5 +260,60 @@ describe('浏览器原生同步 Auth 与 API 协议', () => {
             remove: vi.fn(async () => undefined),
         };
         await expect(api.read(await createBrowserSyncAuth({storage: rejectAbortStorage}).open())).rejects.toThrow('Aborted');
+
+        // MAX_WRITE_OPERATIONS 速率限制不误报为 92 KB 配额不足
+        const rateLimitStorage: BrowserSyncStorageArea = {
+            get: vi.fn(async () => ({})),
+            set: vi.fn(async () => {throw new Error('This request exceeds the MAX_WRITE_OPERATIONS_PER_MINUTE quota.');}),
+            remove: vi.fn(async () => undefined),
+        };
+        const rateSession = await createBrowserSyncAuth({storage: rateLimitStorage}).open();
+        await expect(api.write(rateSession, smallEnvelope, null)).rejects.toMatchObject({
+            code: 'storage',
+            message: '浏览器同步写入过于频繁，请稍后重试。',
+        });
+
+        // 损坏或半同步的清单/分片可通过 readForDelete + remove 彻底清理并恢复同步
+        const {storage: recoveryStorage, data: recoveryData} = createMemorySyncStorage({
+            [BROWSER_SYNC_MANIFEST_KEY]: '{corrupted-manifest',
+            [browserSyncChunkKey(0)]: 'orphan-chunk',
+        });
+        const recoverySession = await createBrowserSyncAuth({storage: recoveryStorage}).open();
+        const corruptRemote = await api.readForDelete(recoverySession);
+        expect(corruptRemote).not.toBeNull();
+        expect(corruptRemote!.file.version.startsWith('corrupt:')).toBe(true);
+
+        // 并发修改损坏内容时拒绝删除（conflict）
+        recoveryData.set(browserSyncChunkKey(0), 'mutated-orphan-chunk');
+        await expect(api.remove(recoverySession, corruptRemote!.file)).rejects.toMatchObject({code: 'conflict'});
+
+        // 重新读取后清理成功，且可重新正常上传
+        const freshCorrupt = await api.readForDelete(recoverySession);
+        await api.remove(recoverySession, freshCorrupt!.file);
+        expect(recoveryData.size).toBe(0);
+        expect(await api.readForDelete(recoverySession)).toBeNull();
+        expect(await api.write(recoverySession, smallEnvelope, null)).toMatchObject({id: BROWSER_SYNC_FILE_ID});
+
+        // readForDelete 对正常备份返回完整解码结果，且透传 AbortError
+        const healthyForDelete = await api.readForDelete(recoverySession);
+        expect(healthyForDelete?.content).toBe(smallEnvelope);
+
+        // 仅含孤立分片（无清单键）时按普通版本调用 remove 也可安全清理
+        const {storage: orphanOnlyStorage, data: orphanOnlyData} = createMemorySyncStorage({
+            [browserSyncChunkKey(0)]: 'orphan-only-chunk',
+        });
+        const orphanOnlySession = await createBrowserSyncAuth({storage: orphanOnlyStorage}).open();
+        await api.remove(orphanOnlySession, {id: BROWSER_SYNC_FILE_ID, version: 'rev-1', modifiedTime: '', conditionalVersion: true});
+        expect(orphanOnlyData.size).toBe(0);
+        const abortForDelete = new AbortController();
+        const abortDecompressForDelete = class extends DecompressionStream {
+            constructor(format: CompressionFormat) {
+                super(format);
+                abortForDelete.abort();
+            }
+        } as unknown as typeof DecompressionStream;
+        await expect(
+            createBrowserSyncApi({decompressionStream: abortDecompressForDelete}).readForDelete(recoverySession, abortForDelete.signal),
+        ).rejects.toMatchObject({name: 'AbortError'});
     });
 });

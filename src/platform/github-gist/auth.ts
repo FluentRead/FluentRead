@@ -12,6 +12,10 @@ export interface GitHubGistSession extends CloudSyncSession {
     connection: GitHubGistConnection;
 }
 
+export function githubGistAccountId(username: string, gistId: string | null): string {
+    return `github-gist:${username}:${gistId ?? 'default'}`;
+}
+
 export function createGitHubGistSession(
     connection: GitHubGistConnection,
     current: () => Promise<GitHubGistConnection | null>,
@@ -23,7 +27,7 @@ export function createGitHubGistSession(
     return {
         connection,
         account: {
-            id: `github-gist:${connection.username}:${connection.revision}`,
+            id: githubGistAccountId(connection.username, connection.gistId),
             email,
         },
         async request(operation, signal) {

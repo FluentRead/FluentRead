@@ -54,6 +54,26 @@ interface GitHubGistPayload {
 
 const METADATA_LIMIT = 512 * 1024;
 const RAW_GIST_HOST = 'gist.githubusercontent.com';
+const MAX_GIST_DISCOVERY_PAGES = 10;
+
+function parseNextGistPagePath(linkHeader: string | null, baseUrl: string): string | null {
+    if (!linkHeader) return null;
+    const expectedBase = new URL(baseUrl);
+    const expectedPath = `${expectedBase.pathname.replace(/\/+$/u, '')}/gists`;
+    for (const part of linkHeader.split(',')) {
+        const match = /^<([^>]+)>;\s*rel="next"$/u.exec(part.trim());
+        if (!match) continue;
+        try {
+            const parsed = new URL(match[1]!);
+            if (parsed.origin === expectedBase.origin && parsed.pathname === expectedPath) {
+                return `/gists${parsed.search}`;
+            }
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
 
 function parseRetryAfter(response: Response): number | undefined {
     const retryAfter = response.headers.get('retry-after');
@@ -258,22 +278,31 @@ export function createGitHubGistApi(fetcher: typeof fetch, options: GitHubGistAp
     }
 
     async function discoverFluentReadSecretGist(session: GitHubGistSession, signal?: AbortSignal): Promise<GitHubGistPayload | null> {
-        return apiRequest(session, '/gists?per_page=100', {method: 'GET', signal}, async response => {
-            if (response.status !== 200) throw mapHttpFailure(response);
-            const list = parseJsonObject<unknown>(await consumeText(response, METADATA_LIMIT * 4));
-            if (!Array.isArray(list)) {
-                throw new GitHubGistError('invalidResponse', undefined, undefined, 'GitHub Gist 列表结构无效。');
-            }
-            for (const entry of list) {
-                if (!entry || typeof entry !== 'object') continue;
-                const gist = entry as GitHubGistPayload;
-                if (gist.public !== false || typeof gist.id !== 'string' || !gist.id) continue;
-                if (gist.files && typeof gist.files === 'object' && Object.prototype.hasOwnProperty.call(gist.files, GITHUB_GIST_BACKUP_FILE)) {
-                    return gist;
+        let nextPath: string | null = '/gists?per_page=100';
+        const matches: GitHubGistPayload[] = [];
+        for (let page = 0; page < MAX_GIST_DISCOVERY_PAGES && nextPath; page++) {
+            const currentPath: string = nextPath;
+            nextPath = await apiRequest(session, currentPath, {method: 'GET', signal}, async (response): Promise<string | null> => {
+                if (response.status !== 200) throw mapHttpFailure(response);
+                const list = parseJsonObject<unknown>(await consumeText(response, METADATA_LIMIT * 4));
+                if (!Array.isArray(list)) {
+                    throw new GitHubGistError('invalidResponse', undefined, undefined, 'GitHub Gist 列表结构无效。');
                 }
-            }
-            return null;
-        });
+                for (const entry of list) {
+                    if (!entry || typeof entry !== 'object') continue;
+                    const gist = entry as GitHubGistPayload;
+                    if (gist.public !== false || typeof gist.id !== 'string' || !gist.id) continue;
+                    if (gist.files && typeof gist.files === 'object' && Object.prototype.hasOwnProperty.call(gist.files, GITHUB_GIST_BACKUP_FILE)) {
+                        matches.push(gist);
+                        if (matches.length > 1) {
+                            throw new GitHubGistError('conflict', 409, undefined, '发现多个包含 FluentRead 备份的 Secret Gist，请手动指定要使用的 Gist ID 或清理重复 Gist。');
+                        }
+                    }
+                }
+                return parseNextGistPagePath(response.headers.get('link'), baseUrl);
+            });
+        }
+        return matches[0] ?? null;
     }
 
     async function readBackupFileContent(gist: GitHubGistPayload, signal?: AbortSignal): Promise<string | null> {
@@ -377,6 +406,7 @@ export function createGitHubGistApi(fetcher: typeof fetch, options: GitHubGistAp
                 version,
                 modifiedTime,
                 conditionalVersion: true,
+                contentGuard: true,
             },
             content,
         };
@@ -463,12 +493,15 @@ export function createGitHubGistApi(fetcher: typeof fetch, options: GitHubGistAp
         };
     }
 
-    async function remove(session: GitHubGistSession, previous: CloudSyncFile): Promise<void> {
+    async function remove(session: GitHubGistSession, previous: CloudSyncFile, hooks?: {onGistDeleted?: () => void}): Promise<void> {
         if (!canMutateCloudFile(previous)) {
             throw new GitHubGistError('version', undefined, undefined, 'GitHub Gist 备份缺少有效的版本锁，已阻止删除。');
         }
         const current = await fetchGistById(session, previous.id);
-        if (!current) return;
+        if (!current) {
+            hooks?.onGistDeleted?.();
+            return;
+        }
         assertSecretGist(current);
         if (extractGistVersion(current) !== previous.version) {
             throw new GitHubGistError('conflict', 409, undefined, 'GitHub Gist 备份已变化，请重新检查后再删除。');
@@ -481,6 +514,7 @@ export function createGitHubGistApi(fetcher: typeof fetch, options: GitHubGistAp
             await apiRequest(session, `/gists/${encodeURIComponent(previous.id)}`, {method: 'DELETE'}, async response => {
                 if (![204, 404].includes(response.status)) throw mapHttpFailure(response);
             });
+            hooks?.onGistDeleted?.();
             return;
         }
         await apiRequest(session, `/gists/${encodeURIComponent(previous.id)}`, {

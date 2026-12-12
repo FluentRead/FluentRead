@@ -5,7 +5,7 @@
  * 模块边界：通过端口访问 GitHub Gist 平台层与加密配置存储，不直接操作浏览器全局对象，且永不向调用方回传明文 Token。
  */
 import {CloudSyncError} from '@/src/core/config/cloudSync';
-import {createGitHubGistAuth, type GitHubGistSession} from '@/src/platform/github-gist/auth';
+import {createGitHubGistAuth, githubGistAccountId, type GitHubGistSession} from '@/src/platform/github-gist/auth';
 import type {createGitHubGistApi} from '@/src/platform/github-gist/api';
 import {
     buildGitHubGistConnection,
@@ -35,14 +35,33 @@ export interface GitHubGistSyncPorts extends Omit<DriveSyncPorts<GitHubGistSessi
 }
 
 export function createGitHubGistSync(ports: GitHubGistSyncPorts) {
-    const auth = createGitHubGistAuth({
+    const baseAuth = createGitHubGistAuth({
         connections: ports.connections,
         verify: (connection, signal) => ports.api.test({token: connection.token, gistId: connection.gistId}, signal),
     });
+    let lastConnection: {username: string; revision: string} | null = null;
+    const auth = {
+        ...baseAuth,
+        async open(interactive = false, signal?: AbortSignal) {
+            const session = await baseAuth.open(interactive, signal);
+            lastConnection = {username: session.connection.username, revision: session.connection.revision};
+            return session;
+        },
+    };
 
     const sync = createRemoteConfigSync({
         ...ports,
         auth,
+        matchesAccountId: (storedAccountId, currentAccountId) => Boolean(
+            lastConnection
+            && storedAccountId === `github-gist:${lastConnection.username}:${lastConnection.revision}`
+            && currentAccountId.startsWith(`github-gist:${lastConnection.username}:`),
+        ),
+        sessionVersion: (session) => session.connection.revision,
+        resolveCommittedAccount: (session, file) => ({
+            id: githubGistAccountId(session.connection.username, file.id),
+            email: `@${session.connection.username} · ${file.id.slice(0, 8)}`,
+        }),
         api: {
             read: (session, signal) => ports.api.read(session, signal),
             async write(session, content, previous) {
@@ -58,7 +77,20 @@ export function createGitHubGistSync(ports: GitHubGistSyncPorts) {
                 }
                 return file;
             },
-            remove: (session, previous) => ports.api.remove(session, previous),
+            async remove(session, previous) {
+                let deletedGist = false;
+                await ports.api.remove(session, previous, {onGistDeleted: () => {deletedGist = true;}});
+                if (deletedGist) {
+                    const stored = await ports.connections.read();
+                    if (stored && stored.revision === session.connection.revision && stored.gistId === previous.id) {
+                        await ports.connections.write({
+                            ...stored,
+                            gistId: null,
+                            gistUrl: null,
+                        });
+                    }
+                }
+            },
         },
         accountChangedError: 'GitHub Gist 连接已变更，请重新生成同步预览。',
     });
@@ -153,9 +185,10 @@ export function createGitHubGistSync(ports: GitHubGistSyncPorts) {
             if (args[0] === undefined) cancelPreviews(args[1], args[2]);
             return sync.cancel(...args);
         },
-        cancelTab: (...args: Parameters<typeof sync.cancelTab>) => {
-            cancelPreviews(args[0]);
-            return sync.cancelTab(...args);
+        cancelTab: (tabId: number) => {
+            cancelPreviews(tabId);
+            sync.abortTab(tabId);
+            return exclusive(() => sync.cancelTab(tabId));
         },
     };
 }

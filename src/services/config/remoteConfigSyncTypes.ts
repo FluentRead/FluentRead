@@ -37,12 +37,14 @@ export interface DriveSyncState {
         content: string;
         tabId?: number;
         clientId?: string;
+        accountId?: string;
+        sessionVersion?: string;
         format?: 2;
         scope?: 'settings' | 'complete';
         keyMode?: DriveEncryptionKeyMode;
         remote?: DriveRemote | null;
         operation?: 'delete';
-        deletion?: {account: DriveAccount; remote: DriveRemote | null};
+        deletion?: {account: DriveAccount; remote: DriveRemote | null; sessionVersion?: string};
     };
 }
 
@@ -76,6 +78,7 @@ export interface DriveSyncPreview {
     hasBaseline: boolean;
     keyMode?: DriveEncryptionKeyMode;
     remoteKeyMode?: DriveEncryptionKeyMode;
+    encryptionUpgradeNeeded?: true;
     learningSummary?: LearningSyncPreviewSummary;
     canUpload?: false;
     requiresExclusiveAccess?: true;
@@ -105,11 +108,16 @@ export interface DriveSyncPorts<Session extends DriveSession = DriveSession> {
     };
     api: {
         read(session: Session, signal?: AbortSignal): Promise<DriveRemote | null>;
+        readForDelete?(session: Session, signal?: AbortSignal): Promise<DriveRemote | null>;
         write(session: Session, content: string, previous: DriveFile | null): Promise<DriveFile>;
         remove(session: Session, previous: DriveFile): Promise<void>;
     };
     snapshot(): Promise<Record<string, unknown>>;
     apply(config: DriveSyncConfig): Promise<void>;
+    runLocalMutation?<T>(operation: () => Promise<T>): Promise<T>;
+    matchesAccountId?(storedAccountId: string, currentAccountId: string): boolean;
+    sessionVersion?(session: Session): string | undefined;
+    resolveCommittedAccount?(session: Session, file: DriveFile): DriveAccount;
     readState(): Promise<unknown>;
     writeState(state: DriveSyncState): Promise<void>;
     now(): number;
@@ -141,6 +149,7 @@ export interface PendingRemoteSync {
 export interface RemoteSyncRuntime<Session extends DriveSession = DriveSession> {
     readonly ports: DriveSyncPorts<Session>;
     pending: PendingRemoteSync | null;
+    preparedTabId: number | null | 'unknown';
     readonly preparations: Set<{tabId?: number; clientId?: string; controller: AbortController}>;
     queue: Promise<unknown>;
 }

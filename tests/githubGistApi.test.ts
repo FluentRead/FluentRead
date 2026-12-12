@@ -467,4 +467,58 @@ describe('GitHub Gist REST API 安全协议', () => {
         callerAbort.abort();
         await expect(abortPending).rejects.toMatchObject({name: 'AbortError'});
     });
+
+    it('paginates Gist discovery via Link header, rejects duplicate matching Secret Gists, and marks contentGuard on read', async () => {
+        const sessionNoId = makeSession(null);
+        // Page 1 has unrelated gist + Link rel="next"; Page 2 has the matching Secret Gist
+        const paginatedFetcher = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response(JSON.stringify([
+                {id: 'aaaaaaaaaaaaaaaa', public: false, files: {'other.txt': {}}},
+            ]), {
+                status: 200,
+                headers: {
+                    'content-type': 'application/json',
+                    link: '<https://api.github.com/gists?per_page=100&page=1>; rel="first", <https://api.github.com/gists?per_page=100&page=2>; rel="next", <https://api.github.com/gists?per_page=100&page=2>; rel="last"',
+                },
+            }))
+            .mockResolvedValueOnce(jsonResponse([
+                {id: GIST_ID, public: false, html_url: `https://gist.github.com/octocat/${GIST_ID}`, files: {[GITHUB_GIST_BACKUP_FILE]: {}}},
+            ], 200))
+            .mockResolvedValueOnce(jsonResponse({
+                id: GIST_ID,
+                public: false,
+                updated_at: '2026-12-05T00:00:00Z',
+                history: [{version: 'sha-page2'}],
+                files: {[GITHUB_GIST_BACKUP_FILE]: {content: ENVELOPE}},
+            }, 200));
+        const remote = await createGitHubGistApi(paginatedFetcher).read(sessionNoId);
+        expect(remote).toMatchObject({
+            file: {id: GIST_ID, version: 'sha-page2', conditionalVersion: true, contentGuard: true},
+            content: ENVELOPE,
+        });
+        expect(String(paginatedFetcher.mock.calls[1]![0])).toBe('https://api.github.com/gists?per_page=100&page=2');
+
+        // Duplicate matching Secret Gists across pages -> 409 conflict
+        const duplicateFetcher = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response(JSON.stringify([
+                {id: GIST_ID, public: false, files: {[GITHUB_GIST_BACKUP_FILE]: {}}},
+            ]), {
+                status: 200,
+                headers: {'content-type': 'application/json', link: '<https://api.github.com/gists?per_page=100&page=2>; rel="next"'},
+            }))
+            .mockResolvedValueOnce(jsonResponse([
+                {id: 'bbbbbbbbbbbbbbbb', public: false, files: {[GITHUB_GIST_BACKUP_FILE]: {}}},
+            ], 200));
+        await expect(createGitHubGistApi(duplicateFetcher).read(sessionNoId)).rejects.toMatchObject({code: 'conflict', status: 409});
+
+        // Malformed or cross-origin Link rel="next" stops pagination safely
+        for (const badLink of ['<not-a-valid-url>; rel="next"', '<https://evil.invalid/gists?page=2>; rel="next"']) {
+            const badLinkFetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify([]), {
+                status: 200,
+                headers: {'content-type': 'application/json', link: badLink},
+            }));
+            expect(await createGitHubGistApi(badLinkFetcher).read(sessionNoId)).toBeNull();
+            expect(badLinkFetcher).toHaveBeenCalledOnce();
+        }
+    });
 });

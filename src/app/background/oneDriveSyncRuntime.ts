@@ -76,6 +76,7 @@ export function createOneDriveSyncRuntime(
                 imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
                 await saveConfig(imported, {recordHistory: true, immediateHistory: true});
             },
+            runLocalMutation: operation => mutations.run(operation),
             async readState() {
                 await configReady;
                 return configStorage.getItem(ONEDRIVE_STATE_KEY);
@@ -86,10 +87,7 @@ export function createOneDriveSyncRuntime(
         });
         const handler = createCloudSyncHandler<OneDriveSyncMessage>({
             type: ONEDRIVE_MESSAGE_TYPE,
-            service: {
-                ...service,
-                commit: (...args) => mutations.run(() => service.commit(...args)),
-            },
+            service,
             trusted: sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
             passphrases,
             errors: {

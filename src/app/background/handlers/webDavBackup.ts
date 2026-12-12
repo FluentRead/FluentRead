@@ -78,9 +78,10 @@ export function createWebDavBackupHandler(
         async handle(message, context) {
             if (!trusted(context.sender)) return {success: false, errorKey: 'settings.webdav.error.trusted'};
             try {
-                if (typeof message.clientId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/u.test(message.clientId)) return {success: false, errorKey: 'settings.webdav.error.action'};
                 const tabId = context.sender?.tab?.id;
-                const clientId = message.clientId;
+                const needsClientId = message.action !== 'status';
+                if (needsClientId && (typeof message.clientId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/u.test(message.clientId))) return {success: false, errorKey: 'settings.webdav.error.action'};
+                const clientId = typeof message.clientId === 'string' ? message.clientId : '';
                 let data: unknown;
                 if (message.action === 'status') data = await service.status();
                 else if (message.action === 'passphraseStatus') {
@@ -99,7 +100,10 @@ export function createWebDavBackupHandler(
                 } else if (message.action === 'runAutoSyncNow' && extras?.autoSync) {
                     data = await extras.autoSync.runNow();
                 } else if (message.action === 'prepareDelete') data = await service.prepareDelete(tabId, clientId);
-                else if (message.action === 'commitDelete' && typeof message.id === 'string' && message.id.length > 0 && message.id.length <= 64) data = await service.commitDelete(message.id, tabId, clientId);
+                else if (message.action === 'commitDelete' && typeof message.id === 'string' && message.id.length > 0 && message.id.length <= 64) {
+                    data = await service.commitDelete(message.id, tabId, clientId);
+                    if (extras?.autoSync) await extras.autoSync.resetAfterDelete();
+                }
                 else if (message.action === 'settings') data = await service.settings();
                 else if (message.action === 'clear') {
                     data = await service.clear(message.revision, tabId, clientId);
@@ -108,7 +112,12 @@ export function createWebDavBackupHandler(
                 } else if (message.action === 'save' || message.action === 'test') {
                     if (!message.connection || typeof message.connection !== 'object' || Array.isArray(message.connection)) return {success: false, errorKey: 'settings.webdav.error.action'};
                     const input = message.connection as WebDavConnectionInput;
-                    data = message.action === 'save' ? await service.save(input, tabId, clientId) : await service.test(input);
+                    if (message.action === 'save') {
+                        data = await service.save(input, tabId, clientId);
+                        if (extras?.autoSync) await extras.autoSync.notifyCredentialsUpdated();
+                    } else {
+                        data = await service.test(input);
+                    }
                 } else if (message.action === 'prepare' && (message.includeSensitive === undefined || typeof message.includeSensitive === 'boolean')) {
                     const keyMode = parseKeyMode(message.keyMode);
                     const rawPassphrase = parseOptionalPassphrase(message.passphrase);
@@ -144,7 +153,7 @@ export function createWebDavBackupHandler(
                     if (error.code === 'passphrase-required') return {success: false, errorKey: 'settings.cloud.e2ee.passphraseRequired'};
                     if (error.code === 'wrong-passphrase') return {success: false, errorKey: 'settings.cloud.e2ee.wrongPassphrase'};
                     if (error.code === 'invalid-passphrase') return {success: false, errorKey: 'settings.cloud.e2ee.invalidPassphrase'};
-                    return {success: false, errorKey: error.message.includes('过大') ? 'settings.webdav.error.tooLarge' : 'settings.webdav.error.decrypt'};
+                    return {success: false, errorKey: error.code === 'too-large' || error.message.includes('过大') ? 'settings.webdav.error.tooLarge' : 'settings.webdav.error.decrypt'};
                 }
                 if (error instanceof CloudSyncError
                     || error instanceof DriveConfigError

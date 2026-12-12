@@ -4,11 +4,8 @@
  * 主要内容：匹配标准 rel=tag 链接、Discourse 标签、分类徽标和侧栏标签，以及常见博客和问答标签链接；只核对完整类名与链接语义，不按正文词汇或 URL 片段猜测标签。
  * 模块边界：仅同步读取传入元素，不搜索整页、不缓存可变 DOM、不访问配置或站点目录，也不修改宿主节点。
  */
-const TAG_CONTAINER_CLASSES = ['post-tags', 'entry-tags', 'tag-list', 'tags'] as const;
 
-function elementTagName(element: Element): string {
-    return String(element.tagName).toLowerCase();
-}
+const TAG_CONTAINER_CLASSES = ['post-tags', 'entry-tags', 'tag-list', 'tags'] as const;
 
 function hasTagContainerClass(element: Element): boolean {
     const classList = element.classList;
@@ -54,13 +51,13 @@ export function isTagMetadataElement(element: Element): boolean {
         if (classList.contains('discourse-tags') || classList.contains('discourse-tag')) return true;
         if (classList.contains('badge-category')) {
             const parent = element.parentElement;
-            if (parent && elementTagName(parent) === 'a' && parent.hasAttribute('href')
+            if (parent && parent.localName === 'a' && parent.hasAttribute('href')
                 && parent.classList.contains('badge-wrapper')) {
                 return true;
             }
         }
     }
-    if (elementTagName(element) !== 'a' || !element.hasAttribute('href')) return false;
+    if (element.localName !== 'a' || !element.hasAttribute('href')) return false;
     if (hasClasses) {
         if (classList.contains('post-tag') || classList.contains('s-tag')
             || classList.contains('tag') || classList.contains('badge-category__wrapper')) {
@@ -75,6 +72,6 @@ export function isTagMetadataElement(element: Element): boolean {
     const parent = element.parentElement;
     if (!parent) return false;
     if (hasTagContainerClass(parent)) return true;
-    return elementTagName(parent) === 'li' && parent.parentElement !== null
+    return parent.localName === 'li' && parent.parentElement !== null
         && hasTagContainerClass(parent.parentElement);
 }

@@ -15,7 +15,8 @@ describe('dictionary composition and build adapters',()=>{
         await lookupSelectionDictionary('word');expect(state.lookup).toHaveBeenCalledWith('word','auto');
         state.config.selectionDictionaryRecipe='a';const recipe={id:'a',kind:'json',name:'Fixture',url:'https://example.test/{{word}}',headers:{},fields:EMPTY_DICTIONARY_FIELDS,script:'',localId:''};state.config.selectionDictionaryWorkspace={recipes:[recipe],anki:defaultDictionaryWorkspace().anki};
         await lookupSelectionDictionary('word');expect(state.recipe).toHaveBeenLastCalledWith('word',recipe);
-        state.config.customHeaders['dictionary:a']='{"X-Fixture":"private"}';await lookupSelectionDictionary('word');expect(state.recipe).toHaveBeenLastCalledWith('word',{...recipe,headers:{'X-Fixture':'private'}});
+        state.config.customHeaders['dictionary:a']='{"X-Fixture":"private"}';await lookupSelectionDictionary('word');expect(state.recipe).toHaveBeenLastCalledWith('word',{...recipe,headers:{'x-fixture':'private'}});
+        state.config.customHeaders['dictionary:a']='{bad json';await lookupSelectionDictionary('word');expect(state.recipe).toHaveBeenLastCalledWith('word',recipe);
         const handler=createDictionaryRuntimeHandler();expect(await handler.handle({type:handler.type,front:'word',back:'meaning'} as any,{})).toEqual({success:true,data:1357});
     });
     it('pins only the known QuickJS browser loader and keeps WASM external',()=>{

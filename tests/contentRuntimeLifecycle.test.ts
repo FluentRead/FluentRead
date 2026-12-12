@@ -1272,6 +1272,13 @@ describe('content composition root 的真实页面入口联动', () => {
         translateSpy.mockReturnValueOnce(true);
         dispatchClick();
         expect(mountSpy).toHaveBeenCalledOnce();
+
+        // 4) 划词按需挂载失败时吞掉异步拒绝而不触发未处理拒绝
+        translateSpy.mockReturnValueOnce(false);
+        mountSpy.mockRejectedValueOnce(new Error('mount failed'));
+        dispatchClick();
+        await settle();
+        expect(mountSpy).toHaveBeenCalledTimes(2);
     });
 
     it('命令面板切换智能高亮时同步发出开启与关闭页面提示', async () => {

@@ -109,7 +109,7 @@
           :key="selected"
           :initial-status="observedStatuses[selected]"
           @busy="busy = $event"
-          @status-updated="recordStatus(selected, $event)"
+          @status-updated="statusHandlers[selected]"
         />
       </KeepAlive>
     </div>
@@ -225,16 +225,17 @@ function recordStatus(providerId: CloudSyncProviderId, nextStatus: DriveSyncStat
   observedStatuses[providerId] = nextStatus;
 }
 
+const statusHandlers = Object.fromEntries(
+  CLOUD_SYNC_PROVIDER_IDS.map(id => [id, (nextStatus: DriveSyncStatus) => recordStatus(id, nextStatus)]),
+) as Readonly<Record<CloudSyncProviderId, (nextStatus: DriveSyncStatus) => void>>;
+
+const SETUP_NEEDED_REASONS: Readonly<Partial<Record<CloudSyncProviderId, ReadonlySet<string>>>> = {
+  'github-gist': new Set(['settings.githubGist.error.missing', '请先配置 GitHub Personal Access Token。']),
+  webdav: new Set(['settings.webdav.error.missing', 'settings.webdav.notConfigured', '请先设置 WebDAV 服务器和应用密码。']),
+};
+
 function isSetupNeededReason(providerId: CloudSyncProviderId, reason: string): boolean {
-  if (providerId === 'github-gist') {
-    return reason === 'settings.githubGist.error.missing' || reason.includes('GitHub');
-  }
-  if (providerId === 'webdav') {
-    return reason === 'settings.webdav.error.missing'
-      || reason === 'settings.webdav.notConfigured'
-      || reason.includes('WebDAV');
-  }
-  return false;
+  return Boolean(SETUP_NEEDED_REASONS[providerId]?.has(reason));
 }
 
 function isBuildUnconfiguredReason(reason: string): boolean {
@@ -284,7 +285,8 @@ onMounted(() => {
   const sendMessage = browser?.runtime?.sendMessage;
   if (typeof sendMessage !== 'function') return;
   const probeClientId = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : 'cloud-hub-probe';
-  void Promise.allSettled(visibleProviderIds.map(async id => {
+  const probeProviderIds = visibleProviderIds.filter(id => id !== selected.value);
+  void Promise.allSettled(probeProviderIds.map(async id => {
     const response = await sendMessage.call(browser.runtime, {
       type: providerStatusMessageTypes[id],
       action: 'status',

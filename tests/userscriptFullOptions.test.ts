@@ -7,7 +7,7 @@ import {
     isUserscriptSettingsOpen,
     openUserscriptSettings,
 } from '@/userscript/settings';
-import {installUserscriptInterfaceFontPreviews} from '@/userscript/interfaceFontPreviews';
+import {ensureInterfaceFontPreviewsLoaded, installUserscriptInterfaceFontPreviews} from '@/userscript/interfaceFontPreviews';
 
 const mocks = vi.hoisted(() => ({
     createVueShadowUi: vi.fn(),
@@ -372,6 +372,19 @@ describe('userscript Shadow DOM font previews', () => {
         vi.stubGlobal('document', {});
         await installUserscriptInterfaceFontPreviews(previewCss()).ready;
         expect(h.construct).toHaveBeenCalledOnce();
+    });
+
+    it('skips remote WOFF2 preview fetches in userscript ensureInterfaceFontPreviewsLoaded without touching fetch, caches or document.fonts', async () => {
+        const fetchSpy = vi.fn();
+        const openCacheSpy = vi.fn();
+        const h = previewHarness();
+        vi.stubGlobal('fetch', fetchSpy);
+        vi.stubGlobal('caches', {open: openCacheSpy});
+        await expect(ensureInterfaceFontPreviewsLoaded()).resolves.toBeUndefined();
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(openCacheSpy).not.toHaveBeenCalled();
+        expect(h.construct).not.toHaveBeenCalled();
+        expect(h.registered.size).toBe(0);
     });
 });
 

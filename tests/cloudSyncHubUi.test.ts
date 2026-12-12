@@ -34,8 +34,12 @@ const mocks = vi.hoisted(() => ({
     gistSaveConnection: vi.fn(),
     gistClearConnection: vi.fn(),
     gistPrepare: vi.fn(),
+    gistCommit: vi.fn(),
+    gistPrepareDelete: vi.fn(),
+    gistCommitDelete: vi.fn(),
     gistCancel: vi.fn(async (..._args: unknown[]) => undefined),
     gistAutoSync: vi.fn(),
+    gistRunAutoSyncNow: vi.fn(),
 }));
 
 import * as Vue from 'vue';
@@ -52,6 +56,22 @@ import CloudSyncAutoSyncCard from '@/src/features/settings/ui/cloud-sync/CloudSy
 import CloudSyncPreviewDialog from '@/src/features/settings/ui/cloud-sync/CloudSyncPreviewDialog.vue';
 import {cloudSyncHubChineseMessages, cloudSyncHubMessages} from '@/src/core/i18n/messages/cloudSyncHub';
 import {UI_LANGUAGE_OPTIONS} from '@/src/core/i18n/language';
+import cloudBackupZhCn from '@/src/core/i18n/messages/cloud-backup/zh-CN.json';
+import cloudBackupZhTw from '@/src/core/i18n/messages/cloud-backup/zh-TW.json';
+import cloudBackupEnUs from '@/src/core/i18n/messages/cloud-backup/en-US.json';
+import cloudBackupJaJp from '@/src/core/i18n/messages/cloud-backup/ja-JP.json';
+import cloudBackupKoKr from '@/src/core/i18n/messages/cloud-backup/ko-KR.json';
+import cloudBackupFrFr from '@/src/core/i18n/messages/cloud-backup/fr-FR.json';
+import cloudBackupEsEs from '@/src/core/i18n/messages/cloud-backup/es-ES.json';
+import cloudBackupRuRu from '@/src/core/i18n/messages/cloud-backup/ru-RU.json';
+import googleDriveZhCn from '@/src/core/i18n/messages/google-drive/zh-CN.json';
+import googleDriveZhTw from '@/src/core/i18n/messages/google-drive/zh-TW.json';
+import googleDriveEnUs from '@/src/core/i18n/messages/google-drive/en-US.json';
+import googleDriveJaJp from '@/src/core/i18n/messages/google-drive/ja-JP.json';
+import googleDriveKoKr from '@/src/core/i18n/messages/google-drive/ko-KR.json';
+import googleDriveFrFr from '@/src/core/i18n/messages/google-drive/fr-FR.json';
+import googleDriveEsEs from '@/src/core/i18n/messages/google-drive/es-ES.json';
+import googleDriveRuRu from '@/src/core/i18n/messages/google-drive/ru-RU.json';
 
 vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: mocks.send}}}));
 vi.mock('@/src/ui/i18n', () => ({
@@ -209,16 +229,16 @@ vi.mock('@/src/services/config/githubGistSyncClient', () => ({
         saveConnection: (input: unknown) => mocks.gistSaveConnection(input),
         clearConnection: (rev?: string | null) => mocks.gistClearConnection(rev),
         prepare: (...args: unknown[]) => mocks.gistPrepare(...args),
-        commit: vi.fn(),
+        commit: (...args: unknown[]) => mocks.gistCommit(...args),
         cancel: (...args: unknown[]) => mocks.gistCancel(...args),
-        prepareDelete: vi.fn(),
-        commitDelete: vi.fn(),
+        prepareDelete: (...args: unknown[]) => mocks.gistPrepareDelete(...args),
+        commitDelete: (...args: unknown[]) => mocks.gistCommitDelete(...args),
         passphraseStatus: vi.fn(async () => ({...defaultPassphrase})),
         configurePassphrase: vi.fn(async () => ({...defaultPassphrase})),
         clearPassphrase: vi.fn(async () => ({...defaultPassphrase})),
         autoSyncStatus: () => mocks.gistAutoSync(),
         configureAutoSync: vi.fn(async () => ({...defaultAutoSync})),
-        runAutoSyncNow: vi.fn(async () => ({...defaultAutoSync})),
+        runAutoSyncNow: () => mocks.gistRunAutoSyncNow(),
     },
 }));
 
@@ -243,7 +263,12 @@ function mountComponent(component: Vue.Component, props: Record<string, unknown>
     app.component('el-dialog', {
         props: ['modelValue'],
         emits: ['closed', 'update:modelValue'],
-        setup: (p: any, {attrs, slots}: any) => () => p.modelValue ? Vue.h('section', {...attrs, role: 'dialog'}, [slots.default?.(), slots.footer?.()]) : null,
+        setup: (p: any, {attrs, slots, emit}: any) => {
+            Vue.watch(() => p.modelValue, (next, prev) => {
+                if (prev && !next) emit('closed');
+            });
+            return () => p.modelValue ? Vue.h('section', {...attrs, role: 'dialog'}, [slots.default?.(), slots.footer?.()]) : null;
+        },
     });
     app.component('el-icon', {setup: (_: unknown, {slots}: any) => () => Vue.h('i', slots.default?.())});
     app.config.warnHandler = () => {};
@@ -293,8 +318,12 @@ beforeEach(() => {
     mocks.gistSaveConnection.mockReset();
     mocks.gistClearConnection.mockResolvedValue(undefined);
     mocks.gistPrepare.mockReset();
+    mocks.gistCommit.mockReset();
+    mocks.gistPrepareDelete.mockReset();
+    mocks.gistCommitDelete.mockReset();
     mocks.gistCancel.mockClear();
     mocks.gistAutoSync.mockResolvedValue({...defaultAutoSync, enabled: false, state: 'idle'});
+    mocks.gistRunAutoSyncNow.mockResolvedValue({...defaultAutoSync});
 });
 
 afterEach(async () => {
@@ -395,6 +424,7 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         await settle();
 
         expect(mocks.send.mock.calls.some(([msg]) => (msg as {type?: string})?.type === 'oneDriveEncryptedSync')).toBe(false);
+        expect(mocks.send.mock.calls.some(([msg]) => (msg as {type?: string})?.type === 'googleDriveEncryptedSync')).toBe(false);
 
         // All 5 active status dots and semantic pills populated on initial mount without clicking other cards
         expect(host.querySelector('[data-testid="cloud-status-dot-google-drive"]')?.className).toContain('is-ready');
@@ -411,6 +441,18 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
 
         expect(host.querySelector('[data-testid="cloud-status-dot-webdav"]')?.className).toContain('is-setup-needed');
         expect(host.querySelector('[data-testid="cloud-status-pill-webdav"]')?.textContent).toBe('settings.cloudHub.pill.setupNeeded');
+
+        // Runtime error mentioning GitHub/WebDAV is classified as unavailable, NOT setup-needed
+        mocks.send.mockImplementation(async (message: {type?: string; action?: string}) => {
+            if (message.action !== 'status') return {success: false};
+            if (message.type === 'githubGistConfigSync') return {success: true, data: {available: false, reason: 'GitHub API unavailable', account: null, lastSyncedAt: null}};
+            if (message.type === 'webDavConfigBackup') return {success: true, data: {available: false, reason: 'WebDAV server error', account: null, lastSyncedAt: null}};
+            return {success: false};
+        });
+        const errHost = mountComponent(CloudConfigBackup);
+        await settle();
+        expect(errHost.querySelector('[data-testid="cloud-status-dot-github-gist"]')?.className).toContain('is-unavailable');
+        expect(errHost.querySelector('[data-testid="cloud-status-dot-webdav"]')?.className).toContain('is-unavailable');
     });
 
     it('renders BrowserSyncBackup quota progress bar, near-limit warning, and enforces custom E2EE gate for sensitive credentials', async () => {
@@ -633,5 +675,243 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(previewHost.querySelectorAll('.drive-change')).toHaveLength(1);
         await click(previewHost, '[data-testid="cloud-preview-filter-all"]');
         expect(previewHost.querySelectorAll('.drive-change')).toHaveLength(2);
+    });
+
+    it('enforces 8-locale parity and zero Han leaks across cloud-backup and google-drive catalogs, including new cross-track legacy errors', () => {
+        const cloudBackupCatalogs = {
+            'zh-CN': cloudBackupZhCn, 'zh-TW': cloudBackupZhTw, 'en-US': cloudBackupEnUs, 'ja-JP': cloudBackupJaJp,
+            'ko-KR': cloudBackupKoKr, 'fr-FR': cloudBackupFrFr, 'es-ES': cloudBackupEsEs, 'ru-RU': cloudBackupRuRu,
+        } as const;
+        const googleDriveCatalogs = {
+            'zh-CN': googleDriveZhCn, 'zh-TW': googleDriveZhTw, 'en-US': googleDriveEnUs, 'ja-JP': googleDriveJaJp,
+            'ko-KR': googleDriveKoKr, 'fr-FR': googleDriveFrFr, 'es-ES': googleDriveEsEs, 'ru-RU': googleDriveRuRu,
+        } as const;
+        const nonCjk = new Set(['en-US', 'ko-KR', 'fr-FR', 'es-ES', 'ru-RU']);
+        const cbMsgKeys = Object.keys(cloudBackupZhCn.messages).sort();
+        const cbLegKeys = Object.keys(cloudBackupZhCn.legacy).sort();
+        const gdMsgKeys = Object.keys(googleDriveZhCn.messages).sort();
+
+        for (const {value: locale} of UI_LANGUAGE_OPTIONS) {
+            const cb = cloudBackupCatalogs[locale];
+            const gd = googleDriveCatalogs[locale];
+            expect(Object.keys(cb.messages).sort(), `cb:${locale}`).toEqual(cbMsgKeys);
+            expect(Object.keys(cb.legacy).sort(), `cb-legacy:${locale}`).toEqual(cbLegKeys);
+            expect(Object.keys(gd.messages).sort(), `gd:${locale}`).toEqual(gdMsgKeys);
+            if (nonCjk.has(locale)) {
+                expect(JSON.stringify(cb.messages), `cb-han:${locale}`).not.toMatch(/[\u4e00-\u9fff]/u);
+                expect(JSON.stringify(Object.values(cb.legacy)), `cb-leg-han:${locale}`).not.toMatch(/[\u4e00-\u9fff]/u);
+                expect(JSON.stringify(gd.messages), `gd-han:${locale}`).not.toMatch(/[\u4e00-\u9fff]/u);
+            }
+        }
+        // Key cross-track & previously unmapped backend error strings must have English translations
+        for (const msg of [
+            '云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。',
+            '浏览器同步写入过于频繁，请稍后重试。',
+            '本机学习数据写入和配置恢复失败，请重新打开设置检查配置；云端保留本次加密快照。',
+            '本机单词本超出 5000 条同步上限，请清理后再同步',
+            'GitHub Gist 连接已变更，请重新生成同步预览。',
+        ]) {
+            const translated = (cloudBackupEnUs.legacy as Record<string, string>)[msg];
+            expect(translated, msg).toBeTruthy();
+            expect(translated).not.toMatch(/[\u4e00-\u9fff]/u);
+        }
+    });
+
+    it('separates connection group vs masked badges, renders direction-aware learning diff, uses provider-neutral switch-account label, and syncs automatic toggle with filter pill', async () => {
+        const learningSummary = {
+            vocabulary: {enabled: true, remoteAvailable: true, localCount: 25, remoteCount: 10, addedFromRemote: 0, updatedFromRemote: 0, addedToRemote: 15, updatedToRemote: 0, hasChanges: true},
+            personalCorrections: {enabled: true, remoteAvailable: true, localCount: 3, remoteCount: 5, addedFromRemote: 2, updatedFromRemote: 1, addedToRemote: 0, updatedToRemote: 0, hasChanges: true},
+            readingMaterials: {enabled: true, remoteAvailable: true, localCount: 4, remoteCount: 4, addedFromRemote: 0, updatedFromRemote: 0, addedToRemote: 0, updatedToRemote: 0, hasChanges: false},
+            hasAnyChanges: true,
+        };
+        const preview: DriveSyncPreview = {
+            id: 'prev-accuracy',
+            account: {id: 'dropbox:1', email: 'db@example.test'},
+            hasRemote: true,
+            includeSensitive: false,
+            remoteIncludesSensitive: false,
+            hasBaseline: true,
+            learningSummary,
+            changes: [
+                {id: '0', label: '网站规则', local: '已设置（内容隐藏）', remote: '已设置（内容隐藏）', recommended: null, sensitive: true, conflict: true},
+                {id: '1', label: '翻译连接与凭据（整组）', local: 'x', remote: 'y', recommended: 'local', sensitive: true, conflict: false, details: ['settings.cloud.changed.credentials']},
+            ],
+            expiresAt: Date.now() + 60_000,
+        };
+
+        // Dropbox uses provider-neutral changeAccount label (not Google-specific) and distinguishes siteAdaptation from credentials
+        const dropboxHost = mountComponent(CloudSyncPreviewDialog, {
+            visible: true, kind: 'dropbox', provider: 'Dropbox', allowSwitchAccount: true,
+            busy: false, switchingAccount: false, error: '', uploadUnverified: false,
+            preview, direction: 'merge', step: 'review', choices: {'1': 'local'}, identical: false,
+        });
+        await settle();
+        expect(dropboxHost.querySelector('[data-testid="dropbox-switch-account"]')?.textContent?.trim()).toBe('settings.cloud.changeAccount:provider=Dropbox');
+        const siteRow = dropboxHost.querySelector('[data-change-id="0"]')!;
+        expect(siteRow.textContent).toContain('settings.cloudHub.preview.groupGeneral');
+        expect(siteRow.textContent).toContain('settings.cloudHub.preview.maskedBadge');
+        expect(siteRow.textContent).not.toContain('settings.cloudHub.preview.groupSensitive');
+        const connRow = dropboxHost.querySelector('[data-change-id="1"]')!;
+        expect(connRow.textContent).toContain('settings.cloudHub.preview.groupSensitive');
+        expect(connRow.textContent).toContain('settings.cloudHub.preview.maskedBadge');
+        expect(dropboxHost.querySelector('[data-testid="cloud-learning-diff-vocabulary"]')?.textContent).toContain('settings.cloud.learning.diffMerge');
+        // Toggling automatic rows updates filter pill to match
+        await click(dropboxHost, '.drive-details-toggle');
+        expect(dropboxHost.querySelector('[data-testid="cloud-preview-filter-conflicts"]')?.getAttribute('aria-checked')).toBe('true');
+
+        // Upload direction distinguishes outgoing-only vs cloud-replacing (remoteOnly > 0)
+        const uploadHost = mountComponent(CloudSyncPreviewDialog, {
+            visible: true, kind: 'google-drive', provider: 'Google Drive', allowSwitchAccount: true,
+            busy: false, switchingAccount: false, error: '', uploadUnverified: false,
+            preview, direction: 'upload', step: 'review', choices: {}, identical: false,
+        });
+        await settle();
+        expect(uploadHost.querySelector('[data-testid="google-drive-switch-account"]')?.textContent?.trim()).toBe('settings.drive.switchAccount:provider=Google Drive');
+        expect(uploadHost.querySelector('[data-testid="cloud-learning-diff-vocabulary"]')?.textContent).toContain('settings.cloud.learning.diffUpload');
+        expect(uploadHost.querySelector('[data-testid="cloud-learning-diff-corrections"]')?.textContent).toContain('settings.cloud.learning.diffUploadReplace');
+
+        // Download direction shows incoming pull summary
+        const downloadHost = mountComponent(CloudSyncPreviewDialog, {
+            visible: true, kind: 'onedrive', provider: 'Microsoft OneDrive', allowSwitchAccount: true,
+            busy: false, switchingAccount: false, error: '', uploadUnverified: false,
+            preview, direction: 'download', step: 'review', choices: {}, identical: false,
+        });
+        await settle();
+        expect(downloadHost.querySelector('[data-testid="cloud-learning-diff-corrections"]')?.textContent).toContain('settings.cloud.learning.diffSummary');
+    });
+
+    it('hides E2EE pill on unavailable hero, hides unavailable BrowserSync quota & drops stale quota responses, gates BrowserSync auto-sync, and refreshes GitHubGist connection on commit/delete/auto-sync', async () => {
+        // Hero hides E2EE pill when available !== true
+        const unavailableHero = mountComponent(CloudSyncStatusHero, {
+            provider: 'WebDAV', available: false, statusText: 'Not configured', e2eeTone: 'locked',
+        });
+        expect(unavailableHero.querySelector('[data-testid="cloud-hero-e2ee-badge"]')).toBeNull();
+
+        // BrowserSync hides quota when available=false and drops stale out-of-order quota responses + blocks auto-sync when E2EE gate active
+        let resolveFirstQuota!: (value: BrowserSyncQuotaStatus) => void;
+        let resolveSecondQuota!: (value: BrowserSyncQuotaStatus) => void;
+        mocks.browserSyncQuota
+            .mockImplementationOnce(() => new Promise(resolve => {resolveFirstQuota = resolve;}))
+            .mockImplementationOnce(() => new Promise(resolve => {resolveSecondQuota = resolve;}));
+        mocks.browserSyncAutoSync.mockResolvedValue({...defaultAutoSync, enabled: false, state: 'idle'});
+        storage.set('fluentread-cloud-backup-include-sensitive', 'true');
+        const bsHost = mountComponent(BrowserSyncBackup);
+        await settle();
+        await click(bsHost, '[data-testid="cloud-auto-sync-enabled"]');
+        expect(bsHost.textContent).toContain('settings.cloudHub.e2eeGate.title');
+
+        resolveFirstQuota({available: false, hasRemote: false, modifiedTime: null, usedBytes: 0, maxBytes: 92_000, percent: 0, chunkCount: 0, fits: true});
+        await settle();
+        expect(bsHost.querySelector('[data-testid="browser-sync-quota"]')).toBeNull();
+
+        // Out-of-order quota: trigger slow call #1 via CloudConfigBackup reactivation then fast call #2 via status update
+        mocks.browserSyncQuota.mockReset();
+        let resolveSlow!: (value: BrowserSyncQuotaStatus) => void;
+        mocks.browserSyncQuota
+            .mockImplementationOnce(() => new Promise(resolve => {resolveSlow = resolve;}))
+            .mockResolvedValueOnce({available: true, hasRemote: true, modifiedTime: null, usedBytes: 10_240, maxBytes: 92_000, percent: 11, chunkCount: 2, fits: true});
+        mocks.browserSyncAutoSync.mockResolvedValue({...defaultAutoSync, enabled: true, state: 'synced'});
+        storage.clear();
+        const bsRaceHost = mountComponent(BrowserSyncBackup);
+        await settle();
+        await click(bsRaceHost, '[data-testid="cloud-auto-sync-run-now"]');
+        expect(bsRaceHost.querySelector('[data-testid="browser-sync-quota-text"]')?.textContent).toBe('10.0 / 90 KB');
+        // Late resolution of slow first quota must NOT overwrite newer 10.0 KB reading
+        resolveSlow({available: true, hasRemote: true, modifiedTime: null, usedBytes: 51_200, maxBytes: 92_000, percent: 56, chunkCount: 8, fits: true});
+        await settle();
+        expect(bsRaceHost.querySelector('[data-testid="browser-sync-quota-text"]')?.textContent).toBe('10.0 / 90 KB');
+        void resolveSecondQuota;
+
+        // GitHubGistSync: auto-created Gist link appears immediately after commit, stale lastSyncedAt resets on new Gist, and cancelled dialog clears error
+        const initialConn: GitHubGistConnectionSummary = {username: 'octocat', gistId: null, gistUrl: null, hasToken: true, revision: 'rev-1'};
+        const createdConn: GitHubGistConnectionSummary = {
+            username: 'octocat',
+            gistId: 'abcdef0123456789abcdef0123456789',
+            gistUrl: 'https://gist.github.com/octocat/abcdef0123456789abcdef0123456789',
+            hasToken: true,
+            revision: 'rev-1',
+        };
+        mocks.gistGetConnection.mockResolvedValue(initialConn);
+        mocks.gistStatus.mockResolvedValue({available: true, reason: '', account: {id: 'github-gist:octocat:other-gist', email: '@octocat'}, lastSyncedAt: 5000});
+        const gistHost = mountComponent(GitHubGistSync);
+        await settle();
+        // Mismatched account.id does not display stale lastSyncedAt
+        expect(gistHost.querySelector('[data-testid="cloud-hero-last-sync"]')?.textContent).toBe('settings.cloudHub.hero.notSyncedYet');
+        expect(gistHost.querySelector('[data-testid="github-gist-open-link"]')).toBeNull();
+
+        // First commit backfills gistId/gistUrl -> open link appears immediately
+        mocks.gistPrepare.mockResolvedValueOnce({
+            id: 'gist-p1',
+            account: {id: 'github-gist:octocat:default', email: '@octocat'},
+            hasRemote: false,
+            includeSensitive: false,
+            remoteIncludesSensitive: false,
+            hasBaseline: false,
+            changes: [],
+            expiresAt: Date.now() + 60_000,
+        } satisfies DriveSyncPreview);
+        mocks.gistCommit.mockImplementationOnce(async () => {
+            mocks.gistGetConnection.mockResolvedValue(createdConn);
+            return {available: true, reason: '', account: {id: `github-gist:octocat:${createdConn.gistId}`, email: '@octocat'}, lastSyncedAt: 9000};
+        });
+        await click(gistHost, '[data-testid="github-gist-sync-now"]');
+        await click(gistHost, '[data-testid="github-gist-confirm"]');
+        expect(gistHost.querySelector('[data-testid="github-gist-open-link"]')?.getAttribute('href')).toBe(createdConn.gistUrl);
+
+        // Cancelled connection dialog clears its error so it doesn't leak onto main panel
+        mocks.gistTestConnection.mockRejectedValueOnce(new Error('bad pat'));
+        await click(gistHost, '[data-testid="github-gist-setup"]');
+        await click(gistHost, '[data-testid="github-gist-test"]');
+        expect(gistHost.querySelector('[data-testid="github-gist-form-error"]')?.textContent).toContain('bad pat');
+        await click(gistHost, '[data-testid="github-gist-cancel"]');
+        expect(gistHost.querySelector('.gist-inline-error')).toBeNull();
+
+        // commitDelete refreshes connection so cleared gistId hides open-link immediately
+        mocks.gistPrepareDelete.mockResolvedValueOnce({
+            id: 'gist-del-1',
+            account: {id: `github-gist:octocat:${createdConn.gistId}`, email: '@octocat'},
+            hasRemote: true,
+            canDelete: true,
+            expiresAt: Date.now() + 60_000,
+        });
+        mocks.gistCommitDelete.mockImplementationOnce(async () => {
+            mocks.gistGetConnection.mockResolvedValue({...createdConn, gistId: null, gistUrl: null});
+            return {available: true, reason: '', account: null, lastSyncedAt: null, deleted: true};
+        });
+        await click(gistHost, '[data-testid="github-gist-delete-backup"]');
+        await typeInput(gistHost, '#github-gist-delete-verification', 'settings.cloud.deletePhrase:provider=GitHub Gist');
+        await click(gistHost, '[data-testid="cloud-delete-confirm"]');
+        expect(gistHost.querySelector('[data-testid="github-gist-open-link"]')).toBeNull();
+    });
+
+    it('keeps per-provider scope isolated across <KeepAlive> switches and refreshes state on reactivation', async () => {
+        storage.set('fluentread-cloud-backup-include-sensitive', 'true');
+        mocks.send.mockResolvedValue({success: true, data: {available: true, reason: '', account: null, lastSyncedAt: null}});
+        const host = mountComponent(CloudConfigBackup);
+        await settle();
+
+        const switchTo = async (id: string) => {
+            const radio = host.querySelector<HTMLInputElement>(`[data-testid="cloud-method-${id}"]`)!;
+            radio.checked = true;
+            radio.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+            await settle();
+        };
+
+        // Initially on google-drive with legacy fallback true
+        expect(host.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('true');
+        // Switch to browser-sync and turn sensitive OFF -> only browser-sync key becomes false
+        await switchTo('browser-sync');
+        await click(host, '[data-testid="cloud-include-sensitive"]');
+        expect(storage.get('fluentread-cloud-backup-include-sensitive:browser-sync')).toBe('false');
+        expect(storage.get('fluentread-cloud-backup-include-sensitive')).toBe('true');
+
+        // Switch back to <KeepAlive>-cached google-drive -> reactivated cleanly and retains its own true state
+        await switchTo('google-drive');
+        expect(host.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('true');
+        // Switch back to <KeepAlive>-cached browser-sync -> retains false and refreshes quota on activation
+        const quotaCallsBefore = mocks.browserSyncQuota.mock.calls.length;
+        await switchTo('browser-sync');
+        expect(host.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('false');
+        expect(mocks.browserSyncQuota.mock.calls.length).toBeGreaterThan(quotaCallsBefore);
     });
 });

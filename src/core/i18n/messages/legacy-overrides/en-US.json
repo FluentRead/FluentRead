@@ -662,5 +662,8 @@
   "扫描线": "Scan line",
   "信号柱": "Signal bars",
   "默认关闭；仅在已适配接口生效，无法关闭时使用最低档": "Off by default. Applies only to supported APIs and uses the lowest level when it cannot be disabled.",
-  "当前模型是否启用 Thinking": "Enable Thinking for the current model"
+  "当前模型是否启用 Thinking": "Enable Thinking for the current model",
+  "词典词形：": "Dictionary form: ",
+  "例句：": "Example: ",
+  "译：": "Translation: "
 }

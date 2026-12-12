@@ -243,7 +243,7 @@
   "firefoxAmoDocumentedWarnings": [
     {
       "id": "android-min-version",
-      "codes": ["ANDROID_STRICT_MIN_VERSION", "MANIFEST_FIELD_UNSUPPORTED"],
+      "codes": ["ANDROID_STRICT_MIN_VERSION", "KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION", "MANIFEST_FIELD_UNSUPPORTED"],
       "source": "manifest.json (data_collection_permissions / gecko.strict_min_version 140.0)",
       "boundary": "Built-in data consent ships in Firefox Desktop 140 (including ESR 140) and Firefox Android 142. gecko_android is intentionally omitted until real-device Android verification is complete; explain desktop compatibility scope to AMO reviewers."
     },

@@ -341,5 +341,13 @@ describe('信息高亮真实预览组件（InformationHighlightPreview.vue）', 
     previewProps.preferences = {...previewProps.preferences, style: 'underline'}; await settle()
     expect(doc.querySelector('.highlight-preview-legend')).toBeNull()
     expect(el('[data-testid="information-highlight-preview"]').getAttribute('data-information-highlight-preview-style')).toBe('underline')
+
+    // 暗色设置页下浅色预览表面仍须显式白底深字，划词禁用提示须使用已定义语义令牌 --fr-warning
+    const previewCss = readFileSync(resolve(process.cwd(), 'src/features/settings/ui/InformationHighlightPreview.vue'), 'utf8')
+    expect(previewCss).toContain('.information-highlight-preview:not(.is-dark-surface) .highlight-preview-page')
+    expect(previewCss).toContain('.information-highlight-preview:not(.is-dark-surface) .highlight-preview-legend')
+    const prefsCss = readFileSync(resolve(process.cwd(), 'src/features/settings/ui/InformationHighlightPreferences.vue'), 'utf8')
+    expect(prefsCss).toContain('var(--fr-warning')
+    expect(prefsCss).not.toContain('var(--warning,')
   })
 })

@@ -535,10 +535,13 @@ describe('offscreen 本地模型进度通知边界', () => {
         expect(await send('FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN')).toMatchObject({success: true});
         // In-flight lazy loader resolves after pagehide -> disposed immediately
         const latePending = send('READING_ANNOTATION', {requestId: 'late-read', text: '猫', language: 'ja'});
+        await Promise.resolve();
         page.dispatchEvent(new Event('pagehide'));
         resolveLate();
         expect(await latePending).toMatchObject({success: false});
         expect(disposeLate).toHaveBeenCalledOnce();
+        // Subsequent load after pagehide rejects immediately without re-running loader
+        expect(await send('FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN')).toMatchObject({success: false, error: 'Offscreen runtime disposed'});
     });
 
     it('does not attach a duplicate READ_ALONG_PORT_NAME onConnect listener in offscreen runtime', async () => {
@@ -717,5 +720,102 @@ describe('offscreen 本地模型进度通知边界', () => {
         (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
         expect(safariListener).toBeTypeOf('function');
         safariPage.dispatchEvent(new Event('pagehide'));
+    });
+
+    it('handles unloaded video cancel and pending prepare cancels while lazy modules are loading', async () => {
+        vi.resetModules();
+        let resolveTts!: () => void;
+        const ttsGate = new Promise<void>(resolve => { resolveTts = resolve; });
+        let resolveVideo!: () => void;
+        const videoGate = new Promise<void>(resolve => { resolveVideo = resolve; });
+        const prepareLocalTtsModel = vi.fn(async () => ttsPreparation());
+        const cancelLocalTtsModelPrepare = vi.fn(() => true);
+        const prepareLocalVideoTranscriptionModel = vi.fn(async () => ({model: 'tiny'}));
+        const cancelLocalVideoTranscription = vi.fn(async () => undefined);
+        const cancelVideoAiModelPrepare = vi.fn(() => true);
+        const videoModuleLoaded = vi.fn();
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => ({
+            configureLocalTranslationDownloadNotifications: vi.fn(),
+            disposeLocalTranslationWorker: vi.fn(),
+            prepareLocalTranslationModel: vi.fn(),
+            pauseLocalTranslationModelDownload: vi.fn(),
+            getLocalTranslationModelStatus: vi.fn(),
+            removeLocalTranslationModel: vi.fn(),
+            translateLocalText: vi.fn(),
+        }));
+        vi.doMock('@/src/features/local-tts/offscreen/tts', async () => {
+            await ttsGate;
+            return {
+                disposeLocalTtsWorker: vi.fn(),
+                getLocalTtsModelStatus: vi.fn(async () => ({models: []})),
+                prepareLocalTtsModel,
+                cancelLocalTtsModelPrepare,
+                removeLocalTtsModel: vi.fn(async () => undefined),
+                synthesizeLocalTts: vi.fn(),
+            };
+        });
+        vi.doMock('@/src/features/video-subtitle/offscreen/transcription', async () => {
+            videoModuleLoaded();
+            await videoGate;
+            return {
+                transcribeLocalVideoAudio: vi.fn(),
+                prepareLocalVideoTranscriptionModel,
+                cancelLocalVideoTranscription,
+                cancelVideoAiModelPrepare,
+                removeLocalVideoTranscriptionModel: vi.fn(async () => undefined),
+                disposeLocalVideoTranscriber: vi.fn(),
+            };
+        });
+        const page = new EventTarget();
+        vi.stubGlobal('window', page);
+        vi.stubGlobal('self', page);
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {runtime: {
+            id: 'lazy-cancel',
+            getURL: (p: string) => `chrome-extension://id/${p}`,
+            onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+            sendMessage: (_m: unknown, cb: () => void) => cb(),
+            lastError: undefined,
+        }});
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
+            expect(listener({target: 'offscreen', type, ...data}, {id: 'lazy-cancel'}, resolve)).toBe(true);
+        });
+
+        // Idle cancel does not trigger lazy load for video transcription or claim active prepare cancel
+        expect(await send('VIDEO_AI_CANCEL', {streamId: 'idle-stream', reason: 'cancel'})).toEqual({success: true});
+        expect(videoModuleLoaded).not.toHaveBeenCalled();
+        expect(await send('LOCAL_TTS_CANCEL_PREPARE')).toEqual({success: true, cancelled: false});
+        expect(await send('VIDEO_AI_CANCEL_PREPARE', {model: 'tiny'})).toEqual({success: true, cancelled: false});
+
+        // Start lazy loads, then cancel while module imports are still pending
+        const ttsPrepare = send('LOCAL_TTS_PREPARE', {keepWarm: false});
+        const videoPrepare = send('VIDEO_AI_PREPARE', {model: 'tiny', keepWarm: false});
+        const videoWarm = send('VIDEO_AI_PREPARE', {model: 'small', keepWarm: true, streamId: 'warm-1'});
+        const inFlightVideoCancel = send('VIDEO_AI_CANCEL', {streamId: 'warm-1', reason: 'cancel'});
+        await Promise.resolve();
+
+        expect(await send('LOCAL_TTS_CANCEL_PREPARE')).toEqual({success: true, cancelled: true});
+        expect(await send('VIDEO_AI_CANCEL_PREPARE', {model: 'base'})).toEqual({success: true, cancelled: false});
+        expect(await send('VIDEO_AI_CANCEL_PREPARE', {model: 'tiny'})).toEqual({success: true, cancelled: true});
+        expect(await send('VIDEO_AI_CANCEL_PREPARE')).toEqual({success: true, cancelled: true});
+
+        resolveTts();
+        resolveVideo();
+        expect(await ttsPrepare).toMatchObject({success: false});
+        expect(await videoPrepare).toMatchObject({success: false});
+        expect(await videoWarm).toMatchObject({success: false});
+        expect(await inFlightVideoCancel).toEqual({success: true});
+        expect(prepareLocalTtsModel).not.toHaveBeenCalled();
+        expect(prepareLocalVideoTranscriptionModel).not.toHaveBeenCalled();
+        expect(cancelLocalVideoTranscription).toHaveBeenCalledWith('warm-1', 'cancel');
+
+        // Once loaded, cancel delegates directly to the loaded module
+        expect(await send('LOCAL_TTS_CANCEL_PREPARE')).toEqual({success: true, cancelled: true});
+        expect(await send('VIDEO_AI_CANCEL_PREPARE', {model: 'tiny'})).toEqual({success: true, cancelled: true});
+        expect(cancelLocalTtsModelPrepare).toHaveBeenCalledOnce();
+        expect(cancelVideoAiModelPrepare).toHaveBeenCalledWith('tiny');
+        page.dispatchEvent(new Event('pagehide'));
     });
 });

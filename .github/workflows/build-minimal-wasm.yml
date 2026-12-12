@@ -30,7 +30,7 @@ env:
   PINNED_EMSDK_VERSION: "4.0.20"
   PINNED_BINARYEN_TAG: "version_123"
   PINNED_ORT_COMMIT: "b7804b056c"
-  PINNED_WLLAMA_TAG: "v3.6.1"
+  PINNED_WLLAMA_TAG: "3.6.1"
 
 jobs:
   build-onnx:

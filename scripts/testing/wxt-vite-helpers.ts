@@ -82,7 +82,7 @@ const ROLLDOWN_TRANSFORM_FILTERS: Readonly<Record<string, RolldownTransformFilte
         code: /\b(?:ContentScriptContext|InvalidMatchPattern|MatchPattern|browser|createIframeUi|createIntegratedUi|createShadowRootUi|defineAppConfig|defineBackground|defineContentScript|defineUnlistedScript|defineWxtPlugin|fakeBrowser|getAppConfig|injectScript|storage|useAppConfig)\b/,
     },
     'fluentread-extension-csp-vendor': {
-        id: /(?:^|[\\/])(?:regenerator-runtime[\\/]runtime\.js|jszip[\\/]dist[\\/]jszip\.min\.js|pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs|@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js|lodash-es[\\/]_root\.js|@vue[\\/]runtime-dom[\\/]dist[\\/]runtime-dom\.esm-bundler\.js)$/,
+        id: /(?:^|[\\/])(?:jszip[\\/]dist[\\/]jszip\.min\.js|pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs|@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js|lodash-es[\\/]_root\.js|@vue[\\/]runtime-dom[\\/]dist[\\/]runtime-dom\.esm-bundler\.js)$/,
     },
     'fluentread-fontkit-slim': {id: /(?:^|[\\/])@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js$/},
     'fluentread-defuddle-entity-decoder': {id: /(?:^|[\\/])defuddle[\\/]dist[\\/]index\.js$/},
@@ -255,6 +255,15 @@ export function pdfLibPakoDedupBuildPlugin(projectRoot = PROJECT_ROOT) {
     };
     const rootPakoEsm = resolveReal('node_modules/pako/dist/pako.esm.mjs');
     const jszipLibEntry = resolveReal('node_modules/jszip/lib/index.js');
+    const jszipPackageJsonPath = resolveReal('node_modules/jszip/package.json');
+    const jszipVersion = (() => {
+        try {
+            const parsed = JSON.parse(fs.readFileSync(jszipPackageJsonPath, 'utf8')) as {version?: unknown};
+            return typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : '3.10.1';
+        } catch {
+            return '3.10.1';
+        }
+    })();
     const jszipLibPattern = /[\\/]jszip[\\/]lib[\\/]/u;
     const pakoSelfPattern = /[\\/]pako[\\/]/u;
     const upngModulePattern = /[\\/]@pdf-lib[\\/]upng[\\/]UPNG\.js$/u;
@@ -286,7 +295,7 @@ export function pdfLibPakoDedupBuildPlugin(projectRoot = PROJECT_ROOT) {
         load(id: string) {
             if (id === virtualLieId) return 'export default Promise;\n';
             if (id === virtualEmptyId) return 'export default {};\n';
-            if (id === virtualPkgId) return 'export default {version: "3.10.1"};\n';
+            if (id === virtualPkgId) return `export default {version: ${JSON.stringify(jszipVersion)}};\n`;
             return null;
         },
         transform: {

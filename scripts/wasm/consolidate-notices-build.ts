@@ -74,6 +74,70 @@ export interface ConsolidateNoticesResult {
     readonly totalBytes: number;
 }
 
+export type PublicAssetNoticeEntry =
+    | {absoluteSrc: string; relativeDest: string}
+    | {relativeDest: string; contents: string};
+
+const PUBLIC_NOTICE_PREFIX = 'third-party-notices/';
+
+/**
+ * 在 WXT `build:publicAssets` 阶段直接就地合并 `third-party-notices/*` 资源为单一 `THIRD-PARTY-NOTICES.txt`，
+ * 避免先写出数十个独立文件再在 `build:done` 删除而触发 WXT 产物统计 `ENOENT` 告警。
+ */
+export function consolidatePublicAssetNotices(
+    files: PublicAssetNoticeEntry[],
+    options: ConsolidateNoticesOptions = {},
+): ConsolidateNoticesResult {
+    const outputRelDest = `${PUBLIC_NOTICE_PREFIX}${CONSOLIDATED_NOTICES_FILENAME}`;
+    const omitSet = new Set(options.omitUnshippedNotices ?? DEFAULT_UNSHIPPED_EXTENSION_NOTICES);
+    const shouldFilterOrt = options.filterOrtNotices ?? false;
+
+    const noticeEntries = new Map<string, PublicAssetNoticeEntry>();
+    for (let index = files.length - 1; index >= 0; index -= 1) {
+        const entry = files[index]!;
+        const normalized = entry.relativeDest.replace(/\\/gu, '/').replace(/^\/+/u, '');
+        if (!normalized.startsWith(PUBLIC_NOTICE_PREFIX)) continue;
+        const name = normalized.slice(PUBLIC_NOTICE_PREFIX.length);
+        if (!name || name.includes('/')) continue;
+        files.splice(index, 1);
+        if (name === CONSOLIDATED_NOTICES_FILENAME) continue;
+        // 与磁盘写出语义保持一致：后加入列表的同名资源覆盖先前项。
+        if (!noticeEntries.has(name)) {
+            noticeEntries.set(name, entry);
+        }
+    }
+
+    if (noticeEntries.size === 0) {
+        return {mergedCount: 0, omittedCount: 0, outputPath: outputRelDest, totalBytes: 0};
+    }
+
+    const sections: string[] = [];
+    let omittedCount = 0;
+    for (const name of [...noticeEntries.keys()].sort()) {
+        if (omitSet.has(name)) {
+            omittedCount += 1;
+            continue;
+        }
+        const entry = noticeEntries.get(name)!;
+        const raw = 'contents' in entry ? entry.contents : fs.readFileSync(entry.absoluteSrc, 'utf8');
+        const content = shouldFilterOrt && name === ORT_THIRD_PARTY_NOTICES_FILENAME
+            ? filterMinimalCpuOrtNotices(raw)
+            : raw.trim();
+        sections.push(`=== ${name} ===\n${content}\n`);
+    }
+
+    const combined = `${sections.join('\n')}`;
+    if (sections.length > 0) {
+        files.push({relativeDest: outputRelDest, contents: combined});
+    }
+    return {
+        mergedCount: sections.length,
+        omittedCount,
+        outputPath: outputRelDest,
+        totalBytes: Buffer.byteLength(combined, 'utf8'),
+    };
+}
+
 /**
  * 将 `<outputDir>/third-party-notices/` 中的全部声明文件无损合并为单个 `THIRD-PARTY-NOTICES.txt`
  * 并清理原零散副本（保留 100% 随包分发依赖的完整授权正文）。

@@ -1005,7 +1005,7 @@ footer button { font-weight: 500; color: var(--muted); }
     height: auto;
   }
   :root .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; }
-  :root .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; overflow-wrap: anywhere; }
+  :root .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
   :root .popup-services-drawer .service-picker-search input { min-height: 46px; font-size: 16px; }
   :root .popup-drawer.popup-services-drawer .popup-service-picker { container: fluentread-popup-services / inline-size; }
   /* 触屏阅读字号独立于紧凑双列；正常高度的说明自然换行，极矮视口保留原省略与可滚动项高。 */
@@ -1073,6 +1073,12 @@ footer button { font-weight: 500; color: var(--muted); }
 }
 :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; padding-block: 5px; }
 :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+@media (max-width: 380px) {
+  :root .popup-shell[data-interface-skin] .brand { gap: 6px; }
+  :root .popup-shell[data-interface-skin] .header-actions { gap: 4px; }
+  :root .popup-shell[data-interface-skin] .header-actions > .donation-button,
+  :root .popup-shell[data-interface-skin] .header-actions > .settings-button { gap: 3px; min-width: 46px; padding-inline: 6px; }
+}
 @media (max-width: 340px) {
   :root[data-fluentread-android-popup] .popup-shell { padding-inline: 8px; }
   :root[data-fluentread-android-popup] .popup-shell .popup-header { gap: 4px; }

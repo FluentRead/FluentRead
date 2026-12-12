@@ -6,8 +6,10 @@ import {deflateRawSync, gunzipSync} from 'node:zlib';
 import {describe,expect,it} from 'vitest';
 import {
     CONSOLIDATED_NOTICES_FILENAME,
+    consolidatePublicAssetNotices,
     consolidateThirdPartyNotices,
     DEFAULT_UNSHIPPED_EXTENSION_NOTICES,
+    type PublicAssetNoticeEntry,
 } from '../scripts/wasm/consolidate-notices-build';
 
 describe('reading annotation license provenance',()=>{
@@ -67,6 +69,25 @@ describe('reading annotation license provenance',()=>{
             expect(custom.mergedCount).toBe(2);
             expect(custom.omittedCount).toBe(0);
             expect(readFileSync(custom.outputPath, 'utf8')).toBe('=== a.txt ===\nA\n\n=== b.txt ===\nB\n');
+
+            // build:publicAssets 就地合并保持与磁盘合并字节一致且不留下待删零散项
+            const aFile = join(scratch, 'a-src.txt');
+            writeFileSync(aFile, 'A-disk\n');
+            const publicFiles: PublicAssetNoticeEntry[] = [
+                {relativeDest: 'icon/16.png', contents: 'png'},
+                {relativeDest: 'third-party-notices/b.txt', contents: 'B-old'},
+                {relativeDest: 'third-party-notices/b.txt', contents: 'B-latest'},
+                {absoluteSrc: aFile, relativeDest: 'third-party-notices/a.txt'},
+                {relativeDest: 'third-party-notices/pdfjs-cmaps-Apache-2.0.txt', contents: 'omitted'},
+            ];
+            const inMemory = consolidatePublicAssetNotices(publicFiles);
+            expect(inMemory).toMatchObject({mergedCount: 2, omittedCount: 1, outputPath: `third-party-notices/${CONSOLIDATED_NOTICES_FILENAME}`});
+            expect(publicFiles).toEqual([
+                {relativeDest: 'icon/16.png', contents: 'png'},
+                {relativeDest: `third-party-notices/${CONSOLIDATED_NOTICES_FILENAME}`, contents: '=== a.txt ===\nA-disk\n\n=== b.txt ===\nB-latest\n'},
+            ]);
+            // 再次调用无零散文件时幂等
+            expect(consolidatePublicAssetNotices([{relativeDest: 'icon/16.png', contents: 'png'}]).mergedCount).toBe(0);
         } finally {
             rmSync(scratch, {recursive: true, force: true});
         }

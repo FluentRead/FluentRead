@@ -15,7 +15,7 @@ import {workerPreloadBuildPlugin} from './scripts/wasm/worker-preload-build';
 import {prepareStrippedWasmFile} from './scripts/wasm/wasm-section-strip';
 import {packageOverrideOnnxDiagnostics, packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
 import {compactExtensionZip} from './scripts/wasm/compact-extension-zip';
-import {consolidateThirdPartyNotices} from './scripts/wasm/consolidate-notices-build';
+import {consolidatePublicAssetNotices, consolidateThirdPartyNotices} from './scripts/wasm/consolidate-notices-build';
 import {createDeepLXRuntimeBuildPlugin} from './scripts/testing/deeplx-runtime-build';
 import {defuddleEntityBuildPlugin} from './scripts/testing/defuddle-entity-build';
 import {dictionaryScriptBuildPlugin} from './scripts/testing/dictionary-script-build';
@@ -192,6 +192,14 @@ function getBuildStaticSetup() {
     return cachedBuildStaticSetup;
 }
 
+const EXTENSION_BROWSER_TARGETS: Readonly<Record<string, string>> = {
+    chrome: 'chrome137',
+    edge: 'edge137',
+    firefox: 'firefox140',
+    safari: 'safari26',
+};
+const EXTENSION_DEFAULT_TARGETS = ['chrome137', 'edge137', 'firefox140', 'safari26'];
+
 // WXT 配置参考：https://wxt.dev/api/config.html
 export default defineConfig({
     modules: ['@wxt-dev/webextension-polyfill'],
@@ -227,7 +235,6 @@ export default defineConfig({
     },
     vite: (env) => {
         const isProductionBuild = env.command === 'build' && env.mode === 'production';
-        const browserTargets: Readonly<Record<string, string>> = {chrome: 'chrome137', edge: 'edge137', firefox: 'firefox140', safari: 'safari26'};
         const staticSetup = getBuildStaticSetup();
         return {
             // 固定版本的本地分词算法通过缓存适配器读取纯数据，不采用供应商自带的网络加载器。
@@ -243,7 +250,7 @@ export default defineConfig({
                 // WXT 不展示 Vite 的 gzip 统计；实际产物和安装包继续由独立体积门禁校验。
                 reportCompressedSize: false,
                 // 各目标浏览器已在 manifest 明确最低版本（Chrome/Edge 137、Firefox 140、Safari 26）。
-                target: browserTargets[env.browser] ?? ['es2020', 'edge137', 'firefox140', 'chrome137', 'safari26'],
+                target: EXTENSION_BROWSER_TARGETS[env.browser] ?? ['es2020', ...EXTENSION_DEFAULT_TARGETS],
                 // 源码层脱敏之外，生产构建也移除 console 和 debugger。
                 ...(isProductionBuild ? {rolldownOptions: {output: {minify: {mangle: true, compress: {dropConsole: true, dropDebugger: true}}}}} : {}),
                 ...(env.command === 'serve' ? {sourcemap: process.env.FLUENTREAD_DEV_SOURCEMAPS === '1' ? 'inline' as const : false} : {}),
@@ -345,7 +352,12 @@ export default defineConfig({
             const popupStartupIndex = files.findIndex((item) => item.relativeDest === 'popup-startup.js');
             const minifiedPopupStartup = transformSync(
                 fs.readFileSync(resolve(__dirname, 'public/popup-startup.js'), 'utf8'),
-                {loader: 'js', minify: true, target: 'chrome137', legalComments: 'none'},
+                {
+                    loader: 'js',
+                    minify: true,
+                    target: EXTENSION_BROWSER_TARGETS[wxt.config.browser] ?? EXTENSION_DEFAULT_TARGETS,
+                    legalComments: 'none',
+                },
             ).code;
             if (popupStartupIndex >= 0) {
                 files[popupStartupIndex] = {relativeDest: 'popup-startup.js', contents: minifiedPopupStartup};
@@ -367,6 +379,8 @@ export default defineConfig({
                 files.push({absoluteSrc: packageWasmDiagnostics(__dirname, resolve(ortDist, onnxMjs), onnxMjs, 'onnx'), relativeDest: `fluent-read-ai/${onnxMjs}`});
                 files.push({absoluteSrc: prepareStrippedWasmFile(__dirname, resolve(ortDist, onnxWasm), onnxWasm), relativeDest: `fluent-read-ai/${onnxWasm}`});
             }
+            // 在写出磁盘前就地合并 third-party-notices/*，避免 build:done 删除零散文件引发 WXT 产物统计 ENOENT 告警。
+            consolidatePublicAssetNotices(files, {filterOrtNotices: false});
         },
     },
 });

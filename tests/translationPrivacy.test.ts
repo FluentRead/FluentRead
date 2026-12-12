@@ -4,7 +4,7 @@ import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
 import {MAX_PRIVACY_TEXT_LENGTH, normalizePrivacyPolicy} from '@/src/core/privacy/policy';
 import {preparePrivacyRequest} from '@/src/services/translation/privacyProtection';
 import {createTranslationBroker} from '@/src/services/translation/broker';
-import {allowPrivacyImageInput, attachTranslationGlossaryContext, attachTranslationImageInput, createTranslationProviderConfigSnapshot, getTranslationImageInput, isPrivacyImageInputAllowed, requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
+import {allowPrivacyImageInput, attachTranslationGlossaryContext, attachTranslationImageInput, attachTranslationSnapshotBase, createTranslationProviderConfigSnapshot, getTranslationImageInput, isPrivacyImageInputAllowed, requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {prepareGlossaryRequest} from '@/src/services/translation/glossaryProtection';
 import {commonMsgTemplate} from '@/src/services/translation/templates';
 import {serializeTranslationSlots, parseTranslationSlots} from '@/src/core/translation/slotProtocol';
@@ -349,10 +349,14 @@ describe('translation broker privacy enforcement', () => {
     // 冻结配置复用零命中模板与策略缓存；未冻结配置正常实时归一化
     const reuseA = preparePrivacyRequest({origin: 'Hello'}, snapshot);
     const reuseB = preparePrivacyRequest({origin: 'World'}, snapshot);
+    const derived = Object.freeze(attachTranslationSnapshotBase({...snapshot}, snapshot));
+    const reuseDerived = preparePrivacyRequest({origin: 'Derived'}, derived);
     const reuseOtherService = preparePrivacyRequest({origin: 'World', serviceOverride: 'openai'}, snapshot);
     expect(reuseA.config.system_role).toBe(reuseB.config.system_role);
+    expect(reuseDerived.config.system_role).toBe(reuseA.config.system_role);
     reuseA.dispose();
     reuseB.dispose();
+    reuseDerived.dispose();
     reuseOtherService.dispose();
     const unfrozenSnapshot = {...snapshot, privacyProtection: {...snapshot.privacyProtection!}};
     const unfrozenReq = preparePrivacyRequest({origin: 'Hello'}, unfrozenSnapshot);

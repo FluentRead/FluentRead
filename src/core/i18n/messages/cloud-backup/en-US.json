@@ -170,7 +170,10 @@
     "settings.cloud.e2ee.unlockButton": "Unlock",
     "settings.cloud.e2ee.pendingUpgradeHint": "Sync once to upgrade your cloud backup.",
     "settings.cloud.e2ee.autoSyncDeviceHint": "Auto-sync requires Device storage",
-    "settings.cloud.e2ee.consentRisk": "Sensitive data will be encrypted locally with your personal key before uploading to {provider}. Keep your key safe."
+    "settings.cloud.e2ee.consentRisk": "Sensitive data will be encrypted locally with your personal key before uploading to {provider}. Keep your key safe.",
+    "settings.cloud.learning.diffUpload": "Local {local} · Cloud {remote} (+{added} / ~{updated} outgoing)",
+    "settings.cloud.learning.diffUploadReplace": "Local {local} · Cloud {remote} (replaces cloud, incl. {remoteOnly} cloud-only)",
+    "settings.cloud.learning.diffMerge": "Local {local} · Cloud {remote} (pull +{pullAdded} / ~{pullUpdated} · push +{pushAdded} / ~{pushUpdated})"
   },
   "legacy": {
     "普通云备份包含不属于此范围的字段，请重新生成备份。": "The general-settings cloud backup contains fields outside its scope. Generate a new backup.",
@@ -189,9 +192,21 @@
     "加密口令模式无效": "Invalid encryption passphrase mode.",
     "同步口令至少需要 12 个字符，最多 1024 个字符": "The sync passphrase must be between 12 and 1024 characters.",
     "本机学习数据已变化，请重新生成同步预览。": "Local learning data changed. Generate a new sync preview.",
-    "本机学习数据写入和配置恢复失败，请重新打开设置检查；云端保留本次加密快照。": "Failed to save learning data and restore local settings. Reopen settings to inspect; the encrypted cloud snapshot was preserved.",
     "合并后的单词本超出 5000 条上限，请清理后再同步": "Merged wordbook exceeds the 5,000-entry limit. Clean up entries before syncing.",
     "云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。": "This cloud backup was created by a newer version of FluentRead. Update the extension before syncing.",
-    "浏览器同步写入过于频繁，请稍后重试。": "Browser sync writes are temporarily rate-limited. Please try again shortly."
+    "浏览器同步写入过于频繁，请稍后重试。": "Browser sync writes are temporarily rate-limited. Please try again shortly.",
+    "本机学习数据写入和配置恢复失败，请重新打开设置检查配置；云端保留本次加密快照。": "Failed to save learning data and restore local settings. Reopen settings to inspect; the encrypted cloud snapshot was preserved.",
+    "同步口令至少需要 6 个字符，最多 1024 个字符": "The sync passphrase must be between 6 and 1024 characters.",
+    "本机单词本超出 5000 条同步上限，请清理后再同步": "Local wordbook exceeds the 5,000-entry sync limit. Clean up entries before syncing.",
+    "个人校订在同步期间发生变化，请重新生成预览后重试": "Personal corrections changed during sync. Generate a new preview and try again.",
+    "合并后的个人校订超出条目上限，请清理后再同步": "Merged personal corrections exceed the entry limit. Clean up entries before syncing.",
+    "合并后的个人校订超过 4 MiB 上限，请清理后再同步": "Merged personal corrections exceed the 4 MiB limit. Clean up entries before syncing.",
+    "合并后的阅读材料超出上限，请清理后再同步": "Merged reading materials exceed the limit. Clean up items before syncing.",
+    "GitHub Gist 连接已变更，请重新生成同步预览。": "GitHub Gist connection changed. Generate a new sync preview.",
+    "请先配置 GitHub Personal Access Token。": "Configure a GitHub Personal Access Token first.",
+    "请先设置 WebDAV 服务器和应用密码。": "Set up a WebDAV server and app password first.",
+    "同步配置引用了不存在的组合翻译服务，请重新预览配置。": "Synced settings reference a composite translation service that no longer exists. Preview again.",
+    "云同步仅允许从扩展设置页面操作。": "Cloud sync is only allowed from the extension settings page.",
+    "无效的云同步操作。": "Invalid cloud sync action."
   }
 }

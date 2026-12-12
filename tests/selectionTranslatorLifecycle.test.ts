@@ -6013,6 +6013,11 @@ it('retries the dictionary from its rendered error, copies the selected word and
     const port=fixture.renderPort!;expect(port.root.textContent).toContain('词典暂时未能返回结果');expect(port.root.textContent).toContain('你好');
     await port.click(port.root.querySelector('.fr-word-fallback-note button')!);for(let i=0;i<8;i++){await Promise.resolve();await Vue.nextTick()}
     expect(lookups).toBe(3);expect(port.root.querySelector('.fr-word-fallback-note')).toBeNull();expect(port.root.querySelector('.fr-word-definition-zh')!.textContent).toBe('打招呼');
+    expect(port.root.querySelector('.fr-word-heading h3')?.hasAttribute('data-i18n-ignore')).toBe(true);
+    expect(port.root.querySelector('.fr-word-definition-en')?.hasAttribute('data-i18n-ignore')).toBe(true);
+    expect(port.root.querySelector('.fr-word-definition-zh')?.hasAttribute('data-i18n-ignore')).toBe(true);
+    expect(port.root.querySelector('.fr-word-example-en > span')?.hasAttribute('data-i18n-ignore')).toBe(true);
+    expect(port.root.querySelector('.fr-word-example-zh > span')?.hasAttribute('data-i18n-ignore')).toBe(true);
     await port.click(port.root.querySelector('.fr-word-meaning-toolbar button')!);await Vue.nextTick();expect(port.root.querySelector('.fr-word-definition-zh')).toBeNull();expect(port.root.querySelector('.fr-word-example-zh')).toBeNull();
     await port.click(port.root.querySelector('.fr-word-meaning-toolbar button')!);await Vue.nextTick();expect(port.root.querySelector('.fr-word-example-zh')!.textContent).toBe('译：再次问好');
     await port.click(port.root.querySelector('[data-copy-kind="source"]')!);await port.click(port.root.querySelector('[data-copy-kind="translation"]')!);await Vue.nextTick();expect(writeText.mock.calls.map(([text])=>text)).toEqual(['hello','你好']);

@@ -29,6 +29,8 @@
   "commandPalette.action.openSidepanelDesc": "Open the native translation sidepanel or Translation Center",
   "commandPalette.action.openDocument": "Open document translation workspace",
   "commandPalette.action.openDocumentDesc": "Translate PDF, EPUB, DOCX, and other local documents",
+  "commandPalette.action.openReader": "Open this page in the reader",
+  "commandPalette.action.openReaderDesc": "Extract the article and read its translation in the document workspace, free of the original layout",
   "commandPalette.action.openLearningCenter": "Open Learning Center / Vocabulary Book",
   "commandPalette.action.openLearningCenterDesc": "Review saved words, phrases, and study materials",
   "commandPalette.action.openSettings": "Open full settings",

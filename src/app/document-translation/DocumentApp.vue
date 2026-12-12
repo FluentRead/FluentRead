@@ -1267,7 +1267,10 @@ import {
   buildSubtitleTimelineOutline,
   parseSubtitleRichText,
   trackWebArticleReading,
+  createReaderArticleFile,
+  normalizeReaderArticlePayload,
   normalizeWebArticleUrl,
+  READER_ARTICLE_PARAMETER,
   WEB_ARTICLE_PARAMETER,
   installDocumentZoomGestures,
   hasPdfPagesNeedingOcr,
@@ -5381,10 +5384,28 @@ onMounted(() => {
     });
     return;
   }
+  // 阅读器模式：凭启动参数向后台取回当前页正文并导入，取回后从地址栏移除参数。
+  const readerId = materialUrl?.searchParams.get(READER_ARTICLE_PARAMETER);
+  if (materialUrl && readerId) {
+    materialUrl.searchParams.delete(READER_ARTICLE_PARAMETER); window.history.replaceState(window.history.state, '', materialUrl.href);
+    void openStashedReaderArticle(readerId);
+    return;
+  }
   const source = readPdfSourceFragment(window.location.hash || '');
   if (source) {onlinePdfUrl.value = source; void openOnlinePdf(false);}
   else void restoreOpenDocument();
 });
+
+/** 阅读器模式：向后台换取暂存的当前页正文，按网页文章身份导入；取不到时给出明确提示，而不是静默打开空工作台。 */
+async function openStashedReaderArticle(id: string): Promise<void> {
+  const response = await browser.runtime.sendMessage({type: 'takeReaderArticle', id}).catch(() => undefined) as {payload?: unknown} | undefined;
+  const payload = normalizeReaderArticlePayload(response?.payload);
+  if (!payload) {
+    if (!disposed) importError.value = t('readerMode.openUnavailable');
+    return;
+  }
+  await importWorkflow.loadFiles([createReaderArticleFile(payload)], payload.url);
+}
 
 onUnmounted(() => {
   window.removeEventListener('resize', positionDownloadPanel);

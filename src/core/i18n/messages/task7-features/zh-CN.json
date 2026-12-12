@@ -29,6 +29,8 @@
   "commandPalette.action.openSidepanelDesc": "打开浏览器原生翻译侧边栏或翻译中心",
   "commandPalette.action.openDocument": "打开文档翻译工作台",
   "commandPalette.action.openDocumentDesc": "翻译 PDF、EPUB、DOCX 等多格式本地文档",
+  "commandPalette.action.openReader": "在阅读器中打开本页",
+  "commandPalette.action.openReaderDesc": "提取正文后在文档工作台中翻译阅读，不受原网页排版限制",
   "commandPalette.action.openLearningCenter": "打开学习中心 / 单词本",
   "commandPalette.action.openLearningCenterDesc": "复习已收藏单词、短语与学习材料",
   "commandPalette.action.openSettings": "打开完整设置",

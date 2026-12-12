@@ -1,9 +1,18 @@
+import {parseHTML} from 'linkedom';
 import {describe, expect, it} from 'vitest';
 import {PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, degrees} from 'pdf-lib';
-import {normalizePdfAnnotations, PDF_ANNOTATION_LIMIT, pdfHypothesisUrl, type PdfAnnotation} from '@/src/features/document-translation/core/pdfAnnotations';
+import {normalizePdfAnnotations, PDF_ANNOTATION_COLORS, PDF_ANNOTATION_LIMIT, pdfHypothesisUrl, type PdfAnnotation} from '@/src/features/document-translation/core/pdfAnnotations';
+import {
+    captureHypothesisDomHighlights,
+    convertHypothesisAnnotationsToPdfAnnotations,
+    HYPOTHESIS_IMPORT_MAX_BYTES,
+    mergePdfAnnotations,
+    parseHypothesisJsonPayload,
+    resolveHypothesisColorTag,
+} from '@/src/features/document-translation/core/hypothesisExport';
 import {exportPdfAnnotations} from '@/src/features/document-translation/services/pdfAnnotationExport';
 import {restoreDocumentHistoryRevisions} from '@/src/features/document-translation/services/history';
-import type {ParsedDocument} from '@/src/features/document-translation/core/document';
+import type {ParsedDocument, PdfDocumentPage} from '@/src/features/document-translation/core/document';
 
 const mark = (changes: Partial<PdfAnnotation> = {}): PdfAnnotation => ({id: 'mark-1', page: 1, kind: 'highlight', color: 'yellow', quote: 'Selected words', note: '翻译备注', rects: [{x: .1, y: .2, width: .3, height: .04}], ...changes});
 
@@ -78,5 +87,473 @@ describe('native PDF annotation export', () => {
         expect(quad(1).slice(0, 2)).toEqual([20, 80]);
         const empty = await PDFDocument.load(await exportPdfAnnotations(bytes, [])); expect(empty.getPageCount()).toBe(2); expect(empty.getPages()[0].node.Annots()).toBeUndefined();
         await expect(exportPdfAnnotations(new Uint8Array([0, 1, 2]), [mark()])).rejects.toThrow();
+    });
+    it('supports expanded red and blue annotation colors in normalization and native PDF /C RGB export', async () => {
+        expect(PDF_ANNOTATION_COLORS.red).toBe('#ef4444');
+        expect(PDF_ANNOTATION_COLORS.blue).toBe('#60a5fa');
+        const normalized = normalizePdfAnnotations([
+            mark({id: 'r1', color: 'red'}),
+            mark({id: 'b1', color: 'blue', kind: 'underline'}),
+        ], 1);
+        expect(normalized.map(item => item.color)).toEqual(['red', 'blue']);
+
+        const original = await PDFDocument.create();
+        original.addPage([200, 300]);
+        const bytes = await original.save();
+        const output = await exportPdfAnnotations(bytes, normalized);
+        const saved = await PDFDocument.load(output);
+        const annots = saved.getPages()[0].node.Annots()!;
+        const rgbOf = (idx: number) => annots.lookup(idx, PDFDict)
+            .lookup(PDFName.of('C'), PDFArray)
+            .asArray()
+            .map(n => (n as PDFNumber).asNumber());
+        expect(rgbOf(0)).toEqual([0xef / 255, 0x44 / 255, 0x44 / 255]);
+        expect(rgbOf(1)).toEqual([0x60 / 255, 0xa5 / 255, 0xfa / 255]);
+    });
+});
+
+describe('Hypothesis offline JSON & DOM to native PDF annotation export (#1358)', () => {
+    const samplePages = (): PdfDocumentPage[] => [
+        {
+            pageNumber: 1,
+            width: 200,
+            height: 400,
+            rotation: 0,
+            segmentIndexes: [0, 1],
+            blocks: [
+                {
+                    segmentIndex: 0,
+                    x: 20,
+                    y: 40,
+                    width: 160,
+                    height: 60,
+                    fontSize: 12,
+                    lineHeight: 16,
+                    lineCount: 2,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                    source: 'Attention is all you need for sequence modeling.',
+                    lines: [
+                        {x: 20, y: 40, width: 140, height: 16, text: 'Attention is all you need'},
+                        {x: 20, y: 60, width: 150, height: 16, text: 'for sequence modeling.'},
+                    ],
+                },
+                {
+                    segmentIndex: 1,
+                    x: 20,
+                    y: 140,
+                    width: 160,
+                    height: 40,
+                    fontSize: 12,
+                    lineHeight: 16,
+                    lineCount: 1,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                },
+                {
+                    segmentIndex: -1,
+                    x: 20,
+                    y: 220,
+                    width: 120,
+                    height: 20,
+                    fontSize: 10,
+                    lineHeight: 12,
+                    lineCount: 1,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                    source: '   ',
+                },
+                {
+                    segmentIndex: -1,
+                    x: 20,
+                    y: 240,
+                    width: 120,
+                    height: 20,
+                    fontSize: 10,
+                    lineHeight: 12,
+                    lineCount: 1,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                },
+                {
+                    segmentIndex: -1,
+                    x: 20,
+                    y: 260,
+                    width: 120,
+                    height: 20,
+                    fontSize: 10,
+                    lineHeight: 12,
+                    lineCount: 1,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                    source: 'Footer repeat token alpha',
+                },
+            ],
+        },
+        {
+            pageNumber: 2,
+            width: 200,
+            height: 400,
+            rotation: 90,
+            segmentIndexes: [2],
+            blocks: [
+                {
+                    segmentIndex: 2,
+                    x: 20,
+                    y: 40,
+                    width: 80,
+                    height: 30,
+                    fontSize: 12,
+                    lineHeight: 14,
+                    lineCount: 1,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                    source: 'Rotated ninety repeat token beta',
+                },
+            ],
+        },
+        {
+            pageNumber: 3,
+            width: 200,
+            height: 400,
+            rotation: 180,
+            segmentIndexes: [3],
+            blocks: [
+                {
+                    segmentIndex: 3,
+                    x: 20,
+                    y: 40,
+                    width: 80,
+                    height: 30,
+                    fontSize: 12,
+                    lineHeight: 14,
+                    lineCount: 1,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                    source: 'Rotated one-eighty text',
+                },
+            ],
+        },
+        {
+            pageNumber: 4,
+            width: 200,
+            height: 400,
+            rotation: 270,
+            segmentIndexes: [4],
+            blocks: [
+                {
+                    segmentIndex: 4,
+                    x: 20,
+                    y: 40,
+                    width: 80,
+                    height: 30,
+                    fontSize: 12,
+                    lineHeight: 14,
+                    lineCount: 1,
+                    fontFamily: 'sans',
+                    fontWeight: 400,
+                    textAlign: 'left',
+                    source: 'Rotated two-seventy text',
+                },
+            ],
+        },
+    ];
+
+    it('resolves color tags with case-insensitive matching, non-string tolerance and yellow fallback', () => {
+        expect(HYPOTHESIS_IMPORT_MAX_BYTES).toBe(10 * 1024 * 1024);
+        expect(resolveHypothesisColorTag(['color-red'])).toBe('red');
+        expect(resolveHypothesisColorTag([' RED '])).toBe('red');
+        expect(resolveHypothesisColorTag(['color-blue'])).toBe('blue');
+        expect(resolveHypothesisColorTag(['blue'])).toBe('blue');
+        expect(resolveHypothesisColorTag(['color-green'])).toBe('green');
+        expect(resolveHypothesisColorTag(['green'])).toBe('green');
+        expect(resolveHypothesisColorTag(['color-pink'])).toBe('pink');
+        expect(resolveHypothesisColorTag(['pink'])).toBe('pink');
+        expect(resolveHypothesisColorTag(['color-yellow'])).toBe('yellow');
+        expect(resolveHypothesisColorTag(['yellow'])).toBe('yellow');
+        expect(resolveHypothesisColorTag([42, null, 'other', 'color-blue', 'color-red'])).toBe('blue');
+        expect(resolveHypothesisColorTag(['unrelated'])).toBe('yellow');
+        expect(resolveHypothesisColorTag(undefined)).toBe('yellow');
+    });
+
+    it('parses Hypothesis API v1 payloads, arrays, single objects and rejects invalid JSON safely', () => {
+        expect(parseHypothesisJsonPayload('{bad json')).toEqual([]);
+        expect(parseHypothesisJsonPayload(JSON.stringify({rows: [{id: '1'}]}))).toEqual([{id: '1'}]);
+        expect(parseHypothesisJsonPayload([{id: '2'}])).toEqual([{id: '2'}]);
+        expect(parseHypothesisJsonPayload({target: []})).toEqual([{target: []}]);
+        expect(parseHypothesisJsonPayload({quote: 'hi'})).toEqual([{quote: 'hi'}]);
+        expect(parseHypothesisJsonPayload({text: 'note'})).toEqual([{text: 'note'}]);
+        expect(parseHypothesisJsonPayload({unrelated: true})).toEqual([]);
+        expect(parseHypothesisJsonPayload(123)).toEqual([]);
+    });
+
+    it('converts Hypothesis JSON with TextQuoteSelector, prefix/suffix disambiguation, page hints, rotations, direct rects and DOM highlights into native PDF annotations', async () => {
+        const pages = [
+            ...samplePages(),
+            {pageNumber: 5, width: 0, height: 0, segmentIndexes: [], blocks: []},
+        ];
+        const segments = [
+            {id: 0, source: 'Attention is all you need for sequence modeling.'},
+            {id: 1, source: 'Intro repeat token gamma and suffix'},
+        ];
+
+        // Empty pages skips all items + dom highlights
+        expect(convertHypothesisAnnotationsToPdfAnnotations([{quote: 'a'}], {
+            pages: [],
+            domHighlights: [{page: 1, quote: 'a', rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}]}],
+        })).toEqual({annotations: [], skipped: 2});
+
+        const payload = {
+            rows: [
+                null,
+                {
+                    id: 'h-red-line',
+                    text: 'Key transformer finding',
+                    tags: ['paper', 'color-red'],
+                    target: [
+                        null,
+                        {},
+                        {
+                            selector: [
+                                null,
+                                {type: 'TextQuoteSelector', exact: 'Attention is all you need'},
+                            ],
+                        },
+                    ],
+                },
+                {
+                    // Fallback to full block when lines don't match normalized quote individually
+                    id: 'h-multiline-block',
+                    text: 'Cross-line quote',
+                    tags: ['color-blue', 'underline'],
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'need for'}],
+                    }],
+                },
+                {
+                    // Prefix + suffix disambiguation across 3 matching blocks ("repeat token")
+                    // Matches: p1 block 1 ("Intro repeat token gamma and suffix"), p1 block 3 ("Footer repeat token alpha"), p2 ("Rotated ninety repeat token beta")
+                    id: 'h-disambig-exact',
+                    text: 'Disambiguated by prefix+suffix',
+                    tags: ['color-green'],
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'repeat token', prefix: 'Intro', suffix: 'gamma'}],
+                    }],
+                },
+                {
+                    // Prefix/suffix partial (non-adjacent) scoring path: "Rotated" is non-adjacent before "repeat token" in p2
+                    id: 'h-disambig-partial',
+                    tags: ['color-pink'],
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'repeat token', prefix: 'Rotated', suffix: 'beta'}],
+                    }],
+                },
+                {
+                    // Suffix-only non-adjacent disambiguation (empty prefix + non-adjacent suffix in p1 segment 1)
+                    id: 'h-disambig-suffix-only',
+                    tags: ['color-yellow'],
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'repeat token', suffix: 'suffix'}],
+                    }],
+                },
+                {
+                    // Multi-match with neither prefix nor suffix (picks first match)
+                    id: 'h-disambig-none',
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'repeat token'}],
+                    }],
+                },
+                {
+                    // Page hint via selector.pageNumber + 90 deg rotation
+                    id: 'h-rot90',
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'repeat token'}, {pageNumber: 2}],
+                    }],
+                },
+                {
+                    // 180 deg rotation + selector.page
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'Rotated one-eighty text'}, {page: 3}],
+                    }],
+                },
+                {
+                    // 270 deg rotation
+                    id: 'h-rot270',
+                    target: [{
+                        selector: [{type: 'TextQuoteSelector', exact: 'Rotated two-seventy text'}],
+                    }],
+                },
+                {
+                    // Direct rects on selector + top-level page/quote
+                    id: 'h-direct-selector-rects',
+                    quote: 'Direct selector rect',
+                    page: 1,
+                    tags: ['kind-underline', 'blue'],
+                    target: [{
+                        selector: [{rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}]}],
+                    }],
+                },
+                {
+                    // Top-level direct rects that fail normalization (empty quote) -> skipped
+                    id: 'h-bad-direct',
+                    quote: '',
+                    page: 1,
+                    rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}],
+                },
+                {
+                    // Unmatched quote -> skipped
+                    id: 'h-unmatched',
+                    target: [{selector: [{type: 'TextQuoteSelector', exact: 'nonexistent text'}]}],
+                },
+                {
+                    // Empty quote -> skipped
+                    id: 'h-empty-quote',
+                    target: [{selector: [{type: 'TextQuoteSelector', exact: '   '}]}],
+                },
+                {
+                    // Duplicate id of h-red-line -> deduped & counted in skipped
+                    id: 'h-red-line',
+                    quote: 'Duplicate',
+                    page: 1,
+                    rects: [{x: 0.2, y: 0.2, width: 0.2, height: 0.05}],
+                },
+            ],
+        };
+
+        const result = convertHypothesisAnnotationsToPdfAnnotations(payload, {
+            pages,
+            segments,
+            domHighlights: [
+                {
+                    page: 1,
+                    quote: 'DOM highlight',
+                    note: '  from dom  ',
+                    tags: ['color-red'],
+                    rects: [{x: 0.1, y: 0.3, width: 0.4, height: 0.05}],
+                },
+                {
+                    id: 'dom-bad',
+                    page: 99,
+                    quote: 'Out of range page',
+                    rects: [{x: 0.1, y: 0.3, width: 0.4, height: 0.05}],
+                },
+            ],
+        });
+
+        expect(result.skipped).toBe(6);
+        expect(result.annotations.map(item => item.id)).toEqual([
+            'h-red-line',
+            'h-multiline-block',
+            'h-disambig-exact',
+            'h-disambig-partial',
+            'h-disambig-suffix-only',
+            'h-disambig-none',
+            'h-rot90',
+            'hypothesis-9',
+            'h-rot270',
+            'h-direct-selector-rects',
+            'hypothesis-dom-1',
+        ]);
+        expect(result.annotations[0]).toMatchObject({
+            page: 1,
+            color: 'red',
+            kind: 'highlight',
+            note: 'Key transformer finding',
+            rects: [{x: 0.1, y: 0.1, width: 0.7, height: 0.04}],
+        });
+        expect(result.annotations[1]).toMatchObject({
+            page: 1,
+            color: 'blue',
+            kind: 'underline',
+            rects: [{x: 0.1, y: 0.1, width: 0.8, height: 0.15}],
+        });
+        expect(result.annotations[2]).toMatchObject({page: 1, color: 'green', sourceId: 'pdf-1-segment-1'});
+        expect(result.annotations[3]).toMatchObject({page: 2, color: 'pink', sourceId: 'pdf-2-segment-2'});
+        expect(result.annotations[4]).toMatchObject({page: 1, color: 'yellow', sourceId: 'pdf-1-segment-1'});
+        expect(result.annotations[5]).toMatchObject({page: 1, color: 'yellow', sourceId: 'pdf-1-segment-1'});
+        expect(result.annotations[6]).toMatchObject({page: 2, color: 'yellow'});
+        expect(result.annotations[7]).toMatchObject({page: 3, color: 'yellow'});
+        expect(result.annotations[8]).toMatchObject({page: 4, color: 'yellow'});
+        expect(result.annotations[9]).toMatchObject({page: 1, color: 'blue', kind: 'underline'});
+        expect(result.annotations[10]).toMatchObject({id: 'hypothesis-dom-1', color: 'red', note: 'from dom'});
+
+        // End-to-end native PDF export check with red + blue + yellow annotations
+        const pdfDoc = await PDFDocument.create();
+        for (let i = 0; i < 4; i += 1) pdfDoc.addPage([200, 400]);
+        const exportedBytes = await exportPdfAnnotations(await pdfDoc.save(), result.annotations);
+        const exportedPdf = await PDFDocument.load(exportedBytes);
+        const p1Annots = exportedPdf.getPages()[0].node.Annots()!;
+        expect(p1Annots.size()).toBe(7);
+        const firstAnnot = p1Annots.lookup(0, PDFDict);
+        expect(firstAnnot.lookup(PDFName.of('Subtype'), PDFName).toString()).toBe('/Highlight');
+        expect(firstAnnot.lookup(PDFName.of('C'), PDFArray).asArray().map(n => (n as PDFNumber).asNumber()))
+            .toEqual([0xef / 255, 0x44 / 255, 0x44 / 255]);
+        const secondAnnot = p1Annots.lookup(1, PDFDict);
+        expect(secondAnnot.lookup(PDFName.of('Subtype'), PDFName).toString()).toBe('/Underline');
+        expect(secondAnnot.lookup(PDFName.of('C'), PDFArray).asArray().map(n => (n as PDFNumber).asNumber()))
+            .toEqual([0x60 / 255, 0xa5 / 255, 0xfa / 255]);
+    });
+
+    it('captures <hypothesis-highlight> DOM rects safely and merges annotations without duplicates', () => {
+        const pages = samplePages();
+        expect(captureHypothesisDomHighlights(null, pages)).toEqual([]);
+        const {document} = parseHTML(
+            '<html><body><main>'
+            + '<div class="pdf-page-frame">'
+            + '<div data-fluentread-pdf-text data-pdf-page-number="1">'
+            + '<hypothesis-highlight data-hypothesis-id="dom-1" data-hypothesis-tags="color-red, important">Captured quote</hypothesis-highlight>'
+            + '<hypothesis-highlight>No id quote</hypothesis-highlight>'
+            + '<hypothesis-highlight>   </hypothesis-highlight>'
+            + '<hypothesis-highlight id="empty-rects">Zero rect quote</hypothesis-highlight>'
+            + '</div></div>'
+            + '<div class="pdf-page-frame"><div data-fluentread-pdf-text data-pdf-page-number="99"><hypothesis-highlight>Bad page</hypothesis-highlight></div></div>'
+            + '</main></body></html>',
+        );
+        const main = document.querySelector('main')!;
+        expect(captureHypothesisDomHighlights(main, [])).toEqual([]);
+        const frames = main.querySelectorAll('.pdf-page-frame');
+        frames[0]!.getBoundingClientRect = () => ({left: 10, top: 20, width: 200, height: 400} as DOMRect);
+        frames[1]!.getBoundingClientRect = () => ({left: 10, top: 20, width: 200, height: 400} as DOMRect);
+        const nodes = main.querySelectorAll('hypothesis-highlight');
+        nodes[0]!.getClientRects = () => [{left: 30, top: 60, width: 100, height: 20}] as unknown as DOMRectList;
+        nodes[1]!.getClientRects = () => [{left: 30, top: 100, width: 80, height: 20}] as unknown as DOMRectList;
+        Object.defineProperty(nodes[2]!, 'textContent', {value: null, configurable: true});
+        nodes[2]!.getClientRects = () => [{left: 30, top: 140, width: 80, height: 20}] as unknown as DOMRectList;
+        nodes[3]!.getClientRects = () => [{left: 0, top: 0, width: 0, height: 0}] as unknown as DOMRectList;
+        nodes[4]!.getClientRects = () => [{left: 30, top: 60, width: 80, height: 20}] as unknown as DOMRectList;
+
+        const captured = captureHypothesisDomHighlights(main, pages);
+        expect(captured).toEqual([
+            {
+                id: 'dom-1',
+                page: 1,
+                quote: 'Captured quote',
+                tags: ['color-red', 'important'],
+                rects: [{x: 0.1, y: 0.1, width: 0.5, height: 0.05}],
+            },
+            {
+                id: 'hypothesis-dom-2',
+                page: 1,
+                quote: 'No id quote',
+                rects: [{x: 0.1, y: 0.2, width: 0.4, height: 0.05}],
+            },
+        ]);
+
+        const merged = mergePdfAnnotations(
+            [mark({id: 'dom-1', note: 'keep existing'})],
+            [mark({id: 'dom-1', note: 'incoming duplicate'}), mark({id: 'dom-2', color: 'blue'})],
+            1,
+        );
+        expect(merged.map(item => [item.id, item.note, item.color])).toEqual([
+            ['dom-1', 'keep existing', 'yellow'],
+            ['dom-2', '翻译备注', 'blue'],
+        ]);
     });
 });

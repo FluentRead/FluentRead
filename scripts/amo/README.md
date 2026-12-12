@@ -7,7 +7,7 @@ pnpm install --frozen-lockfile
 npm run build-for-amo
 ```
 
-The extension is built in `.output/firefox-mv2`. The build needs no private credentials, `.env` file, or OS-specific native compilation. The AMO warning fixes were verified on macOS ARM64 with Node.js 20.11.1 and pnpm 9.12.1.
+The extension is built in `.output/firefox-mv2`. The build needs no private credentials, `.env` file, or OS-specific native compilation. The AMO warning fixes and source-reproduction build match the pinned toolchain (`Node.js 22.23.4` in `.nvmrc` and `pnpm 12.18.0` in `package.json`).
 
 ## Build inputs and adaptations
 

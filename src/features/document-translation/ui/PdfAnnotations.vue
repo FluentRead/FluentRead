@@ -60,15 +60,22 @@
         </li>
       </ol>
       <p v-else-if="!candidate && !noteEditor" class="pdf-annotation-hint">{{ t('document.pdfReading.annotationEmpty') }}</p>
-      <div v-if="!noteEditor && (annotations.length || $slots.collaboration)" class="pdf-annotation-footer">
+      <div v-if="!noteEditor && (annotations.length || $slots.collaboration || document.binary?.kind === 'pdf')" class="pdf-annotation-footer">
         <button v-if="annotations.length" class="pdf-annotation-download" type="button" :disabled="downloading"
           :aria-label="t('document.pdfReading.annotationDownload')" :title="t('document.pdfReading.annotationDownload')" @click="download">
           {{ t(downloading ? 'document.pdfReading.annotationSaving' : 'document.pdfReading.annotationExport') }}
         </button>
+        <button v-if="document.binary?.kind === 'pdf'" class="pdf-hypothesis-import" data-testid="pdf-hypothesis-import" type="button" :disabled="downloading"
+          :aria-label="t('document.pdfReading.hypothesisImportTitle')" :title="t('document.pdfReading.hypothesisImportTitle')" @click="triggerHypothesisImport">
+          {{ t('document.pdfReading.hypothesisImportJson') }}
+        </button>
+        <input ref="hypothesisFileInput" type="file" accept=".json,application/json" hidden @change="importHypothesisJson" />
         <slot name="collaboration" />
       </div>
       <span class="pdf-annotation-announcement" role="status">{{ downloaded ? t('document.pdfReading.annotationDownloaded') : '' }}</span>
       <p v-if="exportFailed && !noteEditor" class="pdf-annotation-error" role="alert">{{ t('document.pdfReading.annotationExportFailed') }}</p>
+      <p v-if="hypothesisImportEmpty && !noteEditor" class="pdf-annotation-hint" role="status">{{ t('document.pdfReading.hypothesisImportEmpty') }}</p>
+      <p v-if="hypothesisImportFailed && !noteEditor" class="pdf-annotation-error" role="alert">{{ t('document.pdfReading.hypothesisImportFailed') }}</p>
       <p v-if="annotations.length && storageUnavailable && !noteEditor" class="pdf-annotation-hint" role="status">{{ t('document.pdfReading.annotationUnsaved') }}</p>
       <slot v-if="!noteEditor" name="collaboration-feedback" />
     </div>
@@ -81,6 +88,12 @@ import {useUiI18n} from '@/src/ui/i18n';
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import type {ParsedDocument} from '../core/document';
 import {normalizePdfAnnotations, PDF_ANNOTATION_COLORS, PDF_ANNOTATION_LIMIT, type PdfAnnotation} from '../core/pdfAnnotations';
+import {
+  captureHypothesisDomHighlights,
+  convertHypothesisAnnotationsToPdfAnnotations,
+  HYPOTHESIS_IMPORT_MAX_BYTES,
+  mergePdfAnnotations,
+} from '../core/hypothesisExport';
 import {pdfReaderDisplayRect} from './pdfReader';
 
 const props = defineProps<{document: ParsedDocument; root?: HTMLElement; annotations: readonly PdfAnnotation[]; translations: readonly string[]; open: boolean; storageUnavailable: boolean}>();
@@ -104,6 +117,8 @@ const selectionTranslation = computed(() => {
   return index === undefined ? '' : props.translations[index]?.trim() ?? '';
 });
 const downloading = ref(false), downloaded = ref(false), exportFailed = ref(false);
+const hypothesisFileInput = ref<HTMLInputElement | null>(null);
+const hypothesisImportEmpty = ref(false), hypothesisImportFailed = ref(false);
 type SelectionBounds = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
 let selectionBounds: SelectionBounds | undefined;
 let disposed = false, generation = 0;
@@ -251,10 +266,13 @@ function markSelection(range: Range, kind: PdfAnnotation['kind']): boolean {
 }
 defineExpose({markSelection});
 function clearUrls(): void {for (const [url, timer] of urls) {clearTimeout(timer); URL.revokeObjectURL(url);} urls.clear();}
-async function download(): Promise<void> {
+function triggerHypothesisImport(): void {
+  if (!downloading.value) hypothesisFileInput.value?.click();
+}
+async function exportAnnotationsSnapshot(list: readonly PdfAnnotation[]): Promise<void> {
   const binary = props.document.binary;
-  if (downloading.value || !props.annotations.length || binary?.kind !== 'pdf') return;
-  const request = ++generation, document = props.document, annotations = [...props.annotations];
+  if (downloading.value || !list.length || binary?.kind !== 'pdf') return;
+  const request = ++generation, document = props.document, annotations = [...list];
   downloading.value = true; downloaded.value = false; exportFailed.value = false;
   try {
     const {exportPdfAnnotations} = await import('../services/pdfAnnotationExport');
@@ -268,8 +286,57 @@ async function download(): Promise<void> {
     if (!disposed && request === generation) {clearUrls(); exportFailed.value = true;}
   } finally {if (request === generation) downloading.value = false;}
 }
+async function download(): Promise<void> {
+  hypothesisImportEmpty.value = false;
+  hypothesisImportFailed.value = false;
+  await exportAnnotationsSnapshot(props.annotations);
+}
+async function importHypothesisJson(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (input) input.value = '';
+  const binary = props.document.binary;
+  if (!file || downloading.value || binary?.kind !== 'pdf') return;
+  hypothesisImportEmpty.value = false;
+  hypothesisImportFailed.value = false;
+  exportFailed.value = false;
+  if (file.size > HYPOTHESIS_IMPORT_MAX_BYTES) {
+    hypothesisImportFailed.value = true;
+    return;
+  }
+  const request = ++generation, document = props.document;
+  let rawText: string;
+  try {
+    rawText = await file.text();
+  } catch {
+    if (!disposed && request === generation) hypothesisImportFailed.value = true;
+    return;
+  }
+  if (disposed || request !== generation || document.binary !== props.document.binary) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    hypothesisImportFailed.value = true;
+    return;
+  }
+  const domHighlights = captureHypothesisDomHighlights(props.root, binary.pages);
+  const converted = convertHypothesisAnnotationsToPdfAnnotations(parsed, {
+    pages: binary.pages,
+    segments: document.segments,
+    domHighlights,
+  });
+  if (!converted.annotations.length) {
+    hypothesisImportEmpty.value = true;
+    return;
+  }
+  const merged = mergePdfAnnotations(props.annotations, converted.annotations, binary.pages.length);
+  emit('update:annotations', merged);
+  await exportAnnotationsSnapshot(merged);
+}
 watch(() => props.document.binary?.bytes, () => {
   generation += 1; clearUrls(); downloading.value = false; downloaded.value = false; exportFailed.value = false;
+  hypothesisImportEmpty.value = false; hypothesisImportFailed.value = false;
   rowActions.value = undefined;
   resetSelection();
 });

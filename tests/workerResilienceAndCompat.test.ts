@@ -340,9 +340,18 @@ describe('mangaOcr 纯树摇与 AMO 文档一致性', () => {
         expect(chunk.code).not.toContain('encodeImageCanvas');
     }, 20_000);
 
-    it('scripts/amo/README.md 移除过时 Tesseract.js 与失效 OCR NOTICE 链接并指向真实文件', () => {
+    it('scripts/amo/README.md 移除过时 Tesseract.js 与失效 OCR NOTICE 链接并指向真实文件，且与 .nvmrc 和 package.json 工具链版本保持同步', () => {
         const readmePath = resolve(PROJECT_ROOT, 'scripts/amo/README.md');
         const content = fs.readFileSync(readmePath, 'utf8');
+        const nvmrcVersion = fs.readFileSync(resolve(PROJECT_ROOT, '.nvmrc'), 'utf8').trim();
+        const pkg = JSON.parse(fs.readFileSync(resolve(PROJECT_ROOT, 'package.json'), 'utf8')) as {packageManager?: string};
+        const pnpmVersion = pkg.packageManager?.match(/^pnpm@([\d.]+)/u)?.[1];
+        expect(nvmrcVersion).toMatch(/^\d+\.\d+\.\d+$/u);
+        expect(pnpmVersion).toMatch(/^\d+\.\d+\.\d+$/u);
+        expect(content).toContain(`Node.js ${nvmrcVersion}`);
+        expect(content).toContain(`pnpm ${pnpmVersion}`);
+        expect(content).not.toContain('Node.js 20.11.1');
+        expect(content).not.toContain('pnpm 9.12.1');
         expect(content).not.toContain('Tesseract.js');
         expect(content).not.toContain('fluent-read-ocr/NOTICE.md');
         expect(content).toContain('../../public/fluent-read-manga/NOTICE.md');

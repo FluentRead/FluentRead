@@ -5,13 +5,20 @@
  * 模块边界：纯数据与 URL 计算，不访问 DOM、存储、网络或 PDF 编码器。
  */
 export const PDF_ANNOTATION_LIMIT = 1000;
-export const PDF_ANNOTATION_COLORS = {yellow: '#f5cf46', green: '#63c69a', pink: '#ef91b5'} as const;
+export const PDF_ANNOTATION_COLORS = {
+    yellow: '#f5cf46',
+    green: '#63c69a',
+    pink: '#ef91b5',
+    red: '#ef4444',
+    blue: '#60a5fa',
+} as const;
+export type PdfAnnotationColor = keyof typeof PDF_ANNOTATION_COLORS;
 export interface PdfAnnotationRect {x: number; y: number; width: number; height: number}
 export interface PdfAnnotation {
     id: string;
     page: number;
     kind: 'highlight' | 'underline';
-    color: keyof typeof PDF_ANNOTATION_COLORS;
+    color: PdfAnnotationColor;
     quote: string;
     note: string;
     rects: PdfAnnotationRect[];

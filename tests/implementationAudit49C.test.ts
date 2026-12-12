@@ -1215,8 +1215,8 @@ describe('audit49C single-site preferences public preview', () => {
             elapsedMs: performance.now() - start, output: outputs, outputSHA256,
             }, null, 2));
         }
-        expect(outputs[0]).toEqual({url: 'https://docs.site7.com/article', domain: 'site7.com', extension: 'enabled', display: 'bilingual', translation: 'site', floatingBall: 'hidden-site'});
-        expect(outputSHA256).toBe('8ad77cb9c3128aac61b1a3ce74cf198faf00dc7bb4886c13126f5d3e20cc9fda');
+        expect(outputs[0]).toEqual({url: 'https://docs.site7.com/article', domain: 'site7.com', extension: 'enabled', display: 'bilingual', translation: 'site', floatingBall: 'hidden-site', informationHighlight: 'manual'});
+        expect(outputSHA256).toBe('1797f58bed0f59165a574d45ca9d3828f624c36b845049d43d0c81bc1c6a1d79');
         expect(comparisons).toBe(0);
     });
 });

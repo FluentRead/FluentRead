@@ -20,6 +20,8 @@ import {
 } from '@/src/services/config/fluentReadCloudSync';
 import {createFluentReadCloudSyncHandler} from './handlers/fluentReadCloudSync';
 import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
+import {consumePendingCloudAutoSyncAlarm} from './lazyMessageHandlers';
+import {FLUENTREAD_CLOUD_AUTO_SYNC_ALARM} from '@/src/platform/fluentread-cloud/types';
 import type {ConfigMutationCoordinator} from './handlers/configPersistence';
 
 export function createFluentReadCloudRuntime(mutations: ConfigMutationCoordinator) {
@@ -66,7 +68,11 @@ export function createFluentReadCloudRuntime(mutations: ConfigMutationCoordinato
         isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
         now: Date.now,
     });
-    void service.installAutoSync().catch(() => undefined);
+    void service.installAutoSync().then(() => {
+        if (consumePendingCloudAutoSyncAlarm(FLUENTREAD_CLOUD_AUTO_SYNC_ALARM)) {
+            void service.runAutoSync().catch(() => undefined);
+        }
+    }).catch(() => undefined);
     return createFluentReadCloudSyncHandler(
         service,
         sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),

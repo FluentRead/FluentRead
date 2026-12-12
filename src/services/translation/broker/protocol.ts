@@ -9,6 +9,7 @@ import type {
     TranslationBatchRequestMessage,
     TranslationProviderConfigSnapshot,
     TranslationRequestMessage,
+    TranslationSegmentObserver,
     TranslationSingleRequestMessage,
 } from '../types';
 import {
@@ -51,6 +52,7 @@ export interface TranslationRequestExecution extends TranslationRequestIdentityC
     readonly abortSignal?: AbortSignal;
     readonly ownershipKey?: string;
     readonly privateContext: boolean | undefined;
+    readonly segmentObserver?: TranslationSegmentObserver;
     readonly trace: TranslationRequestTrace;
 }
 

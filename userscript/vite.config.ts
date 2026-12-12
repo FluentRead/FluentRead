@@ -695,6 +695,12 @@ export const userscriptAliases = [
     {find: /^\.\/(?:FluentReadCloudSync|GoogleDriveSync|WebDavBackup|OneDriveSync|DropboxSync|GitHubGistSync|BrowserSyncBackup)\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/components\/PopupLayoutPreview\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/PopupLayoutEditor\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^\.\/LocalTtsSettings\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^\.\.\/LocalTranslationModelSettings\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^\.\/components\/ToolbarClickSetting\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^@\/src\/features\/document-translation\/content\/readerArticleCapture(?:\.ts)?$/u, replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
+    {find: /(?:^@\/src\/features\/document-translation\/content\/|^\.\/content\/)arxivHtmlPaperOverlay(?:\.ts)?$/u, replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
+    {find: /(?:^@\/src\/services\/translation\/context\/|^\.\/)readableExtractor(?:\.ts)?$/u, replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     {find: /^\.\/interfaceFontPreviews$/u, replacement: resolve(root, 'userscript/interfaceFontPreviews.ts')},
     {find: /^\.\/ecdictAsset$/u, replacement: resolve(root, 'userscript/ecdictAsset.ts')},
     // dexie 官方 ESM 入口把自身注册到跨 realm 共享的 globalThis[Symbol.for('Dexie')]，版本不一致时会在

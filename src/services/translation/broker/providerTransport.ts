@@ -8,6 +8,8 @@
 
 import {
     TRANSLATION_COMPACT_BATCH,
+    TRANSLATION_COMPACT_BATCH_STREAM,
+    TRANSLATION_STREAM_OBSERVER,
     type TranslationBrokerDependencies,
     type TranslationModelUsageObservation,
     type TranslationProvider,
@@ -21,7 +23,7 @@ import {
     getTranslationImageInput,
     getTranslationProviderConfig,
 } from '../requestSnapshot';
-import {parseCompactBatch} from '../compactBatch';
+import {createIncrementalJsonlSegmentParser, parseCompactBatch} from '../compactBatch';
 import {normalizeDeadlineTimeoutMs, TranslationProviderDeadlineError} from '../requestDeadline';
 import {prepareGlossaryRequest, prepareLiteralEmojiRetry} from '../glossaryProtection';
 import {runWithApiKeyRotation} from '../apiKeyRotation';
@@ -211,6 +213,39 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                             const protectedRequest = prepareGlossaryRequest(privacy.message, privacy.config);
                             const sources = protectedRequest.message.origin;
                             if (compactBatch && Array.isArray(sources)) {
+                                const segmentObserver = execution.segmentObserver;
+                                if (segmentObserver) {
+                                    let sawStreamDelta = false;
+                                    const parser = createIncrementalJsonlSegmentParser(sources.length, (index, rawText) => {
+                                        try {
+                                            const restoredSlot = privacy.restore(protectedRequest.restore([
+                                                ...Array.from({length: sources.length}, (_, slot) => (slot === index ? rawText : '')),
+                                            ]));
+                                            if (Array.isArray(restoredSlot) && typeof restoredSlot[index] === 'string' && restoredSlot[index]!) {
+                                                segmentObserver(index, restoredSlot[index]!);
+                                            }
+                                        } catch {
+                                            // 单槽占位符或隐私恢复异常时跳过提前推送，交由完整结果校验统一处理或回退。
+                                        }
+                                    });
+                                    const compact = attachTranslationProviderConfig({
+                                        ...protectedRequest.message,
+                                        origin: JSON.stringify(sources),
+                                        [TRANSLATION_STREAM_OBSERVER]: (delta: string) => {
+                                            sawStreamDelta = true;
+                                            parser.push(delta);
+                                        },
+                                    }, Object.freeze({
+                                        ...getTranslationProviderConfig(protectedRequest.message, privacy.config),
+                                        [TRANSLATION_COMPACT_BATCH]: true as const,
+                                        [TRANSLATION_COMPACT_BATCH_STREAM]: true as const,
+                                    }));
+                                    const rawResult = await provider(compact);
+                                    const translated = sawStreamDelta
+                                        ? parser.finish()
+                                        : parseCompactBatch(rawResult, sources.length);
+                                    return privacy.restore(protectedRequest.restore(translated));
+                                }
                                 const compact = attachTranslationProviderConfig({
                                     ...protectedRequest.message, origin: JSON.stringify(sources),
                                 }, Object.freeze({

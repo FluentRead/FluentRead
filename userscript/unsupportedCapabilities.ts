@@ -78,6 +78,13 @@ export {
 
 /** 油猴没有扩展 OCR/offscreen 能力，悬浮球漫画入口始终不可用。 */
 export function toggleMangaTranslation(): boolean { return false; }
+
+/** 油猴不包含文档阅读器与 ArXiv LaTeX 论文浮层，构建期隔离 defuddle / turndown / mathml-to-latex。 */
+export async function captureReaderArticle(): Promise<null> { return null; }
+export function mountArxivHtmlPaperOverlay(): () => void { return () => undefined; }
+export function extractArxivHtmlPaperIndex() { return {formulas: new Map(), citations: new Map(), acronyms: new Map(), bibliography: new Map()}; }
+export function extractLatexFromMathElement(): string { return ''; }
+export async function loadReadablePageExtractor(): Promise<null> { return null; }
 export function setMangaPeekOriginal(_peeking?: boolean): void {}
 export function openMangaEntry(): boolean { return false; }
 export function openMangaReading(_event: MouseEvent): boolean { return false; }

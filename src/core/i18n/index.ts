@@ -327,7 +327,11 @@ function getCompiledLegacyPatterns(language: UiLanguage, bundle: UiLanguageBundl
 
 function getExactLegacyText(value: string, language: UiLanguage): string | undefined {
     const bundle = registeredBundles.get(language);
-    return bundle && (ownMessage(bundle.legacyText, value) ?? ownMessage(getMessageLegacyCatalog(language, bundle), value));
+    return bundle && (
+        ownMessage(bundle.legacyText, value)
+        ?? bundle.resolveLegacyText?.(value)
+        ?? ownMessage(getMessageLegacyCatalog(language, bundle), value)
+    );
 }
 
 const LEGACY_PLACEHOLDER_PATTERN = /\{(\d+)\}/gu;

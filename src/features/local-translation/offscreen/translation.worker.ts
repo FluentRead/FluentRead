@@ -20,8 +20,9 @@ import {probeWebGpu} from '@/src/shared/onnx/webgpu';
 import {readWorkerRequestId} from '@/src/core/messaging/validation';
 import {parseLocalTranslationWorkerRequest, type LocalTranslationWorkerRequest as WorkerRequest, type LocalTranslationWorkerResponse as WorkerResponse} from '../workerProtocol';
 
-type Translator = ((text: string, options?: Record<string, unknown>) => Promise<unknown>) & {dispose?: () => Promise<void>};
+type Translator = ((text: string | string[], options?: Record<string, unknown>) => Promise<unknown>) & {dispose?: () => Promise<void>};
 const MAX_INFERENCE_MS = 90_000;
+const OPUS_LENGTH_BATCH_MAX = 6;
 const translators = new Map<string, Translator>();
 let hunyuan: Wllama | undefined;
 let hunyuanModel = '';
@@ -30,6 +31,47 @@ let backend: WorkerResponse['backend'];
 let taskQueue = Promise.resolve();
 
 function extensionUrl(path: string): string { return new URL(path, self.location.href).toString(); }
+
+/** COI+SAB 且 8GB+ 多核设备上为 CPU 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
+export function resolveTranslationWasmThreads(): number {
+    const base = localWasmThreads();
+    if (base <= 1 || globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined') {
+        return base;
+    }
+    const nav = globalThis.navigator as {hardwareConcurrency?: number; deviceMemory?: number} | undefined;
+    const cores = typeof nav?.hardwareConcurrency === 'number' && Number.isFinite(nav.hardwareConcurrency)
+        ? Math.floor(nav.hardwareConcurrency)
+        : 1;
+    const memory = typeof nav?.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory)
+        ? nav.deviceMemory
+        : 8;
+    if (memory < 8 || cores < 4) return base;
+    return Math.min(6, Math.max(base, Math.floor(cores * 0.5)));
+}
+
+/** 将非空分块按字符长度升序分组（每组 4–8 块），减少 OPUS 批量推理填充开销并保留原索引。 */
+export function groupOpusChunksByLength(
+    chunks: readonly string[],
+    maxBatchSize: number = OPUS_LENGTH_BATCH_MAX,
+): Array<{indices: number[]; texts: string[]}> {
+    const nonEmpty: Array<{index: number; text: string}> = [];
+    for (let index = 0; index < chunks.length; index += 1) {
+        const trimmed = chunks[index]!.trim();
+        if (trimmed) nonEmpty.push({index, text: trimmed});
+    }
+    if (nonEmpty.length === 0) return [];
+    const sorted = [...nonEmpty].sort((left, right) => left.text.length - right.text.length || left.index - right.index);
+    const size = Math.max(1, Math.min(8, Math.floor(maxBatchSize)));
+    const groups: Array<{indices: number[]; texts: string[]}> = [];
+    for (let offset = 0; offset < sorted.length; offset += size) {
+        const slice = sorted.slice(offset, offset + size);
+        groups.push({
+            indices: slice.map(item => item.index),
+            texts: slice.map(item => item.text),
+        });
+    }
+    return groups;
+}
 
 function maxOpusTranslators(): number {
     const memory = (globalThis.navigator as {deviceMemory?: unknown} | undefined)?.deviceMemory;
@@ -56,7 +98,7 @@ function configureEnvironment(): void {
     env.remoteHost = LOCAL_TRANSLATION_MODEL_REMOTE_HOST;
     env.remotePathTemplate = '{model}/resolve/{revision}/';
     if (env.backends.onnx.wasm) {
-        env.backends.onnx.wasm.numThreads = localWasmThreads();
+        env.backends.onnx.wasm.numThreads = resolveTranslationWasmThreads();
         configureOnnxWasmBackend(env.backends.onnx.wasm, resolveOnnxWasmAssetPaths(extensionUrl));
     }
 }
@@ -157,7 +199,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
     const supportsGpu = 'Suspending' in WebAssembly && (await probeWebGpu()).available;
     let engine = makeEngine();
     const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
-        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: gpu ? 1 : localWasmThreads(), n_parallel: 1,
+        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: gpu ? 1 : resolveTranslationWasmThreads(), n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
     }), gpu ? {skipRest: true} : undefined);
@@ -188,31 +230,55 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
     const timer = self.setTimeout(() => { abort.abort(); stop.interrupt(); }, MAX_INFERENCE_MS);
     try {
         const chunks = splitLocalTranslationText(request.text);
-        const results: string[] = [];
-        for (const chunk of chunks) {
-            if (!chunk.trim()) { results.push(chunk); continue; }
-            let translated: string;
-            if (isHunyuan) {
+        const results: string[] = chunks.slice();
+        const finalizeChunk = (chunkIndex: number, translated: string) => {
+            if (abort.signal.aborted || stop.interrupted) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+            const chunk = chunks[chunkIndex]!;
+            assertLocalTranslationOutput(translated, chunk);
+            results[chunkIndex] = (chunk.match(/^\s*/u)?.[0] || '') + translated.trim() + (chunk.match(/\s*$/u)?.[0] || '');
+        };
+        if (isHunyuan) {
+            for (let index = 0; index < chunks.length; index += 1) {
+                const chunk = chunks[index]!;
+                if (!chunk.trim()) continue;
                 const response = await paceLocalInference(() => (engine as Wllama).createChatCompletion({
                     messages: [{role: 'user', content: hunyuanTranslationPrompt(chunk.trim(), request.sourceLanguage!, request.targetLanguage!)}],
                     max_tokens: 768, temperature: 0.7, top_p: 0.6, top_k: 20,
                     penalty_repeat: 1.05, seed: 42, cache_prompt: true, abortSignal: abort.signal,
                 }), hunyuanGpu ? {skipRest: true} : undefined);
                 if (response.choices[0]?.finish_reason === 'length') throw new Error('LOCAL_TRANSLATION_OUTPUT_LIMIT');
-                translated = response.choices[0]?.message.content || '';
-            } else {
-                const output = await paceLocalInference(() => (engine as Translator)(chunk.trim(), {
-                    src_lang: request.sourceLanguage, tgt_lang: request.targetLanguage,
-                    max_new_tokens: 512, do_sample: false, num_beams: 1,
-                    no_repeat_ngram_size: 4, repetition_penalty: 1.1, stopping_criteria: stop,
-                }));
-                const first = Array.isArray(output) ? output[0] : output;
-                translated = (first as {translation_text?: string})?.translation_text || '';
+                finalizeChunk(index, response.choices[0]?.message.content || '');
+                await new Promise((resolve) => self.setTimeout(resolve, 0));
             }
-            if (abort.signal.aborted || stop.interrupted) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
-            assertLocalTranslationOutput(translated, chunk);
-            results.push((chunk.match(/^\s*/u)?.[0] || '') + translated.trim() + (chunk.match(/\s*$/u)?.[0] || ''));
-            await new Promise((resolve) => self.setTimeout(resolve, 0));
+        } else {
+            const opusOptions = {
+                src_lang: request.sourceLanguage, tgt_lang: request.targetLanguage,
+                max_new_tokens: 512, do_sample: false, num_beams: 1,
+                no_repeat_ngram_size: 4, repetition_penalty: 1.1, stopping_criteria: stop,
+            };
+            const groups = groupOpusChunksByLength(chunks);
+            for (const group of groups) {
+                if (group.texts.length === 1) {
+                    const output = await paceLocalInference(() => (engine as Translator)(group.texts[0]!, opusOptions));
+                    const first = Array.isArray(output) ? output[0] : output;
+                    finalizeChunk(group.indices[0]!, (first as {translation_text?: string})?.translation_text || '');
+                } else {
+                    const batchOutput = await paceLocalInference(() => (engine as Translator)(group.texts, opusOptions));
+                    if (Array.isArray(batchOutput) && batchOutput.length === group.texts.length) {
+                        for (let offset = 0; offset < group.indices.length; offset += 1) {
+                            const item = batchOutput[offset] as {translation_text?: string} | undefined;
+                            finalizeChunk(group.indices[offset]!, item?.translation_text || '');
+                        }
+                    } else {
+                        for (let offset = 0; offset < group.indices.length; offset += 1) {
+                            const single = await paceLocalInference(() => (engine as Translator)(group.texts[offset]!, opusOptions));
+                            const first = Array.isArray(single) ? single[0] : single;
+                            finalizeChunk(group.indices[offset]!, (first as {translation_text?: string})?.translation_text || '');
+                        }
+                    }
+                }
+                await new Promise((resolve) => self.setTimeout(resolve, 0));
+            }
         }
         return results.join('');
     } finally {

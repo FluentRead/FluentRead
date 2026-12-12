@@ -200,17 +200,17 @@ function escapeRegexLiteral(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
-function decodeCompactLegacyText(codec: CompactLegacyTextCodec): Record<string, string> {
+function createCompactLegacyTransform(codec: CompactLegacyTextCodec): (source: string) => string {
     const [fromChars, toChars] = codec.charMap;
     const charTable = new Map<number, string>();
     for (let i = 0; i < fromChars.length; i += 1) {
         charTable.set(fromChars.charCodeAt(i), toChars[i]!);
     }
-    // 用单一编译交替正则预筛短语命中；未包含任何短语前缀的字符串直接跳过全部 60+ 轮 includes 扫描。
+    // 用单一编译交替正则预筛短语命中；未包含任何短语前缀的字符串直接跳过全部短语扫描。
     const anyPhrasePattern = codec.phrases.length > 0
         ? new RegExp(codec.phrases.map(([from]) => escapeRegexLiteral(from)).join('|'), 'u')
         : null;
-    const transform = (source: string): string => {
+    return (source: string): string => {
         let mapped = '';
         let segmentStart = 0;
         for (let i = 0; i < source.length; i += 1) {
@@ -226,11 +226,15 @@ function decodeCompactLegacyText(codec: CompactLegacyTextCodec): Record<string, 
             : (segmentStart < source.length ? mapped + source.slice(segmentStart) : mapped);
         if (anyPhrasePattern && anyPhrasePattern.test(mapped)) {
             for (const [from, to] of codec.phrases) {
-                if (mapped.includes(from)) mapped = mapped.split(from).join(to);
+                if (mapped.includes(from)) mapped = mapped.replaceAll(from, to);
             }
         }
         return mapped;
     };
+}
+
+function decodeCompactLegacyText(codec: CompactLegacyTextCodec): Record<string, string> {
+    const transform = createCompactLegacyTransform(codec);
     const legacyText: Record<string, string> = {};
     for (const key of codec.auto) {
         legacyText[key] = transform(key);
@@ -241,7 +245,21 @@ function decodeCompactLegacyText(codec: CompactLegacyTextCodec): Record<string, 
     return legacyText;
 }
 
-/** 将离线紧凑语言包（compact-v1）无损还原为完整 UiLanguageBundle。 */
+/** 创建按需单条解码器：加载期仅建 O(1) 键集，首次命中具体旧文案时再惰性编译字符/短语映射并仅转换该条目。 */
+export function createCompactLegacyTextResolver(codec: CompactLegacyTextCodec): (key: string) => string | undefined {
+    const autoSet = new Set(codec.auto);
+    let transform: ((source: string) => string) | null = null;
+    const getTransform = () => (transform ??= createCompactLegacyTransform(codec));
+    return (key: string): string | undefined => {
+        if (Object.hasOwn(codec.patch, key)) {
+            const patch = codec.patch[key]!;
+            return typeof patch === 'string' ? patch : applyLegacyPatch(getTransform()(key), patch);
+        }
+        return autoSet.has(key) ? getTransform()(key) : undefined;
+    };
+}
+
+/** 将离线紧凑语言包（compact-v1）无损还原为完整 UiLanguageBundle（构建期校验与全量断言使用）。 */
 export function expandCompactUiLanguageBundle(bundle: CompactUiLanguageBundle): UiLanguageBundle {
     const legacyText: Record<string, string> = {
         ...(bundle.legacyCodec ? decodeCompactLegacyText(bundle.legacyCodec) : undefined),
@@ -251,6 +269,16 @@ export function expandCompactUiLanguageBundle(bundle: CompactUiLanguageBundle): 
         messages: flattenMessageCatalog(bundle.messages),
         legacyText,
         legacyPatterns: bundle.legacyPatterns,
+    };
+}
+
+/** 运行时按需加载版 compact-v1 解码：保留全部消息键与正则，旧文案编码表改由 resolveLegacyText 惰性按条解码。 */
+export function expandCompactUiLanguageBundleLazy(bundle: CompactUiLanguageBundle): UiLanguageBundle {
+    return {
+        messages: flattenMessageCatalog(bundle.messages),
+        legacyText: bundle.legacyText ?? {},
+        legacyPatterns: bundle.legacyPatterns,
+        ...(bundle.legacyCodec ? {resolveLegacyText: createCompactLegacyTextResolver(bundle.legacyCodec)} : {}),
     };
 }
 

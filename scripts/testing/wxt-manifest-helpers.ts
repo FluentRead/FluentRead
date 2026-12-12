@@ -56,10 +56,14 @@ export function resolveOnnxWasmVariant(browser: string): 'jspi' | 'asyncify' {
     return browser === 'chrome' || browser === 'edge' ? 'jspi' : 'asyncify';
 }
 
-/** 生成 Chromium（Chrome / Edge）最低版本要求，与打包的 ONNX JSPI WASM 变体对齐（Chrome/Edge 137+）。 */
+/** 生成 Chromium（Chrome / Edge）最低版本要求与 COOP/COEP 跨源隔离策略，与打包的 ONNX JSPI + 多线程 WASM 对齐（Chrome/Edge 137+）。 */
 export function createChromiumManifest(env: Pick<ConfigEnv, 'browser'>): Partial<UserManifest> {
     if (env.browser !== 'chrome' && env.browser !== 'edge') return {};
-    return {minimum_chrome_version: '137'} as Partial<UserManifest>;
+    return {
+        minimum_chrome_version: '137',
+        cross_origin_opener_policy: {value: 'same-origin'},
+        cross_origin_embedder_policy: {value: 'credentialless'},
+    } as Partial<UserManifest>;
 }
 
 /** Safari 的自动 MV2 后台页没有编码声明；显式页面在任何宿主语言下均按 UTF-8 加载原后台脚本。 */

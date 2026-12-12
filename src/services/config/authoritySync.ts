@@ -34,7 +34,7 @@ import {
     type ConfigAuthorityState,
     type PersistedCountRecord,
 } from './authorityState';
-import {sanitizeStoredHistory, writeAndVerifyCredentials} from './authorityPersistence';
+import {sanitizeStoredHistory, syncPublicConfigProjection, writeAndVerifyCredentials} from './authorityPersistence';
 
 export function handleStoredConfigChange(
     state: ConfigAuthorityState,
@@ -263,6 +263,7 @@ async function migrateTrustedConfigStorage(
     }
     rememberCommittedConfig(state, normalized);
     state.lastPersistedSerialized = serialized;
+    syncPublicConfigProjection(state, normalized, state.persistedConfigRevision);
     registerCredentialWatch(state);
 }
 

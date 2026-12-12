@@ -5,9 +5,11 @@
  * 模块边界：本文件是可独立验证的后台装配规则，通过依赖注入接收配置就绪状态及 Offscreen URL；不访问 browser、不传输词表、不执行 OCR，也不信任消息中的页面 URL、漫画标记或版本声明。
  */
 import type {BackgroundMessage, BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
-import {AREA_TRANSLATE_CAPTURE_MESSAGE_TYPE} from './handlers/areaTranslation';
-import {IMAGE_TRANSLATE_MESSAGE_TYPE, IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE} from './handlers/imageTranslation';
 import {attachTranslationGlossaryContext, createTranslationRequestSnapshot, translationPrivacyContext, type TrustedTranslationSenderContext} from '@/src/services/translation/requestSnapshot';
+
+const AREA_TRANSLATE_CAPTURE_MESSAGE_TYPE = 'fluentReadAreaTranslateCapture' as const;
+const IMAGE_TRANSLATE_MESSAGE_TYPE = 'fluentReadImageTranslate' as const;
+const IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE = 'fluentReadImageTranslateTexts' as const;
 
 export interface ImageGlossarySenderContext extends TrustedTranslationSenderContext {}
 

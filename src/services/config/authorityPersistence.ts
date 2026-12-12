@@ -24,6 +24,7 @@ import {
     CONFIG_COUNT_STORAGE_KEY,
     applyConfig,
     assertConfigStorageWritesAllowed,
+    buildPublicConfigProjection,
     createStoredConfigRecord,
     getPersistedCountOperations,
     notifyListeners,
@@ -31,6 +32,17 @@ import {
     replaceCompletedCountOperations,
     type ConfigAuthorityState,
 } from './authorityState';
+
+/** 异步同步脱敏公开配置投影到 storage.local，不参与 count++ 高频路径，也不阻塞权威写入。 */
+export function syncPublicConfigProjection(
+    state: ConfigAuthorityState,
+    config: Config,
+    revision = state.persistedConfigRevision,
+): void {
+    if (!state.storage.writePublicProjection) return;
+    void Promise.resolve(state.storage.writePublicProjection(buildPublicConfigProjection(config, revision)))
+        .catch(error => console.warn('[FluentRead] 公开配置投影同步失败', error));
+}
 
 export async function verifyStoredCredentials(
     state: ConfigAuthorityState,
@@ -85,12 +97,14 @@ async function writeConfigPayloadToStorage(
         await state.storage.setItems(entries, [SESSION_CREDENTIALS_STORAGE_KEY]);
         await verifyStoredCredentials(state, credentials);
         state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
+        syncPublicConfigProjection(state, nextConfig, state.persistedConfigRevision);
         return;
     }
 
     await writeAndVerifyCredentials(state, credentials);
     await state.storage.setItem(CONFIG_STORAGE_KEY, createStoredConfigRecord(state, nextConfig, storedRevision));
     state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
+    syncPublicConfigProjection(state, nextConfig, state.persistedConfigRevision);
     // session:credentials 仅是上一版的兼容来源。持久记录和公开配置
     // 均成功后再删除，任何中断都至少保留一份可恢复凭据。
     await state.storage.removeItem(SESSION_CREDENTIALS_STORAGE_KEY);

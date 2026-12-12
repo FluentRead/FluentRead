@@ -8,7 +8,7 @@ import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {canonicalizeHotkey} from '@/src/core/hotkey';
 import {MAX_CUSTOM_OPENAI_MODEL_LENGTH} from '@/src/core/config/customOpenAI';
 import {normalizeCustomInputBoxTranslationHotkey} from '@/src/core/config/inputTranslation';
-import {normalizeGlossaryIds, type GlossaryLibrary} from '@/src/core/glossary';
+import {normalizeGlossaryIds, type GlossaryLibrary} from '@/src/core/glossary/model';
 
 /** 每种动作可保存的快捷翻译方案上限；悬浮、全文与局部分别计数。 */
 export const MAX_QUICK_TRANSLATION_PROFILES = 8;

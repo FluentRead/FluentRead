@@ -7,7 +7,8 @@
 import {getPdfResources, hasCustomPdfAssetRoot} from './pdfResources';
 import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from './pdfBinaryDataFactory';
 import {createPdfDocumentSource} from './pdfRangeTransport';
-import {analyzePdfPageLayout, extractPdfGraphicsShapes, type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {extractPdfGraphicsShapes, type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {createPdfComputeWorkerPool, PDF_PARSE_PREFETCH_WINDOW} from './pdfLayoutWorkerPool';
 import {extractClippedFormTextPositions, type PdfClippedTextOccurrence} from '../core/pdfLayoutGeometry';
 import {extractVerticalFigureLabels} from '../core/pdfFigureText';
 import {classifyPdfLoadError, findPdfHeaderOffset, PdfParseError} from '../core/pdfErrors';
@@ -32,7 +33,6 @@ import {
 } from './binaryShared';
 
 const MAX_LAYOUT_BOUNDARIES = 2048;
-const PDF_PARSE_PREFETCH_WINDOW = 2;
 
 function orthogonalRotationDeg(angle: number): 0 | 90 | 180 | 270 | undefined {
     const degrees = ((angle * 180 / Math.PI) % 360 + 360) % 360;
@@ -581,6 +581,7 @@ export async function parsePdf(
         };
     }
     signal?.addEventListener('abort', cancel, {once: true});
+    const layoutPool = createPdfComputeWorkerPool();
     try {
         const pdf = await awaitDocumentRead(loadingTask.promise, signal);
         signal?.throwIfAborted();
@@ -630,7 +631,10 @@ export async function parsePdf(
             const clippedFormText = operators ? extractClippedFormTextPositions(operators, pdfJs.OPS, viewport) : [];
             const visibleAtoms = filterClippedFormTextAtoms(atoms, clippedFormText);
             signal?.throwIfAborted();
-            const {blocks: horizontalBlocks, preservedRegions} = analyzePdfPageLayout({atoms: visibleAtoms, graphics, width: viewport.width, height: viewport.height});
+            const {blocks: horizontalBlocks, preservedRegions} = await layoutPool.runLayout(
+                {atoms: visibleAtoms, graphics, width: viewport.width, height: viewport.height},
+                signal,
+            );
             const verticalFigureBlocks = !('sourceRotation' in orientation && orientation.sourceRotation)
                 ? extractVerticalFigureLabels(
                     items,
@@ -672,6 +676,7 @@ export async function parsePdf(
         signal?.throwIfAborted();
         throw classifyPdfLoadError(error);
     } finally {
+        layoutPool.dispose();
         signal?.removeEventListener('abort', cancel);
         await destroy();
     }

@@ -20,7 +20,7 @@
         <a :href="entry.webUrl" target="_blank" rel="noopener noreferrer">{{ t('dictionary.newTab') }}</a>
       </div>
       <p v-if="webOpen">{{ t('dictionary.frameHelp') }}</p>
-      <iframe v-if="webOpen" :src="entry.webUrl" sandbox="allow-scripts" :title="entry.source" referrerpolicy="no-referrer" />
+      <iframe v-if="webOpen" :src="entry.webUrl" sandbox="allow-scripts" :title="entry.source" referrerpolicy="no-referrer" credentialless />
     </div>
     <details class="fr-dictionary-disclosure" @toggle="message = ''">
       <summary><UiIcon name="chevron-down" :size="13" class="fr-dictionary-chevron" /><span>{{ t('dictionary.card') }}</span></summary>

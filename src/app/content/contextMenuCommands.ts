@@ -93,15 +93,21 @@ export function handleContextMenuTranslation(payload: Record<string, unknown>, s
         }
         if (payload.action === 'fullPage' || payload.action === 'restore') {
             const restoring = payload.action === 'restore';
-            if (restoring) restoreOriginalContent();
-            else autoTranslateEnglishPage();
-            const isTranslated = isFullPageTranslationActive();
-            const changed = isTranslated !== restoring;
-            const diagnostic = getFullPageTranslationDiagnostic();
-            respond({status: changed ? 'success' : 'failed',
-                action: changed ? (restoring ? 'restored' : 'translated') : 'unchanged', isTranslated,
-                documentToken: getFullPageTranslationDocumentToken(),
-                toolbarStatus: getTranslationToolbarStatus(), ...(diagnostic ? {diagnostic} : {})});
+            const finish = () => {
+                const isTranslated = isFullPageTranslationActive();
+                const changed = isTranslated !== restoring;
+                const diagnostic = getFullPageTranslationDiagnostic();
+                respond({status: changed ? 'success' : 'failed',
+                    action: changed ? (restoring ? 'restored' : 'translated') : 'unchanged', isTranslated,
+                    documentToken: getFullPageTranslationDocumentToken(),
+                    toolbarStatus: getTranslationToolbarStatus(), ...(diagnostic ? {diagnostic} : {})});
+            };
+            const started = restoring ? (restoreOriginalContent(), undefined) : autoTranslateEnglishPage();
+            if (started && typeof started === 'object' && typeof (started as PromiseLike<unknown>).then === 'function') {
+                void Promise.resolve(started).then(finish, finish);
+            } else {
+                finish();
+            }
             return true;
         }
     }

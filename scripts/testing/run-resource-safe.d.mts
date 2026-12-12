@@ -9,6 +9,7 @@ export interface ResourceOptions {
 }
 
 export const DEFAULT_CPU_TARGET_PERCENT: number;
+export function computeDefaultMaxWorkers(parallelism?: number): number;
 export const DEFAULT_MAX_WORKERS: number;
 export const DEFAULT_LOCK_WAIT_MS: number;
 export const DEFAULT_CONCURRENCY: number;

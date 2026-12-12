@@ -6,15 +6,24 @@
  * 模块边界：本文件只承担协议验证与 fallback 适配，不选择 provider、不缓存结果、不读取配置或凭据；真正的翻译执行由注入的 translateWithCache 完成。
  */
 import type {BackgroundFallbackHandler, BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
-import {createTranslationAbortError} from '@/src/services/translation/errors';
+import {createTranslationAbortError, TRANSLATION_ERROR_MARKER, TranslationRequestError} from '@/src/services/translation/errors';
 import {attachTranslationGlossaryContext, attachTranslationRequestControl, translationPrivacyContext} from '@/src/services/translation/requestSnapshot';
 import type {
     TranslationCancelMessage,
     TranslationCancelResponse,
+    TranslationRegisterPageContextMessage,
+    TranslationRegisterPageContextResponse,
     TranslationRequestMessage,
     TranslationRequestMessageBase,
+    TranslationStreamPortClientMessage,
+    TranslationStreamPortEvent,
 } from '@/src/services/translation/types';
-import {TRANSLATION_CANCEL_MESSAGE_TYPE} from '@/src/services/translation/types';
+import {
+    TRANSLATION_CANCEL_MESSAGE_TYPE,
+    TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE,
+    TRANSLATION_REGISTER_PAGE_CONTEXT_MESSAGE,
+    TRANSLATION_SEGMENT_OBSERVER,
+} from '@/src/services/translation/types';
 import {isModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {isValidInlineCodeSource} from '@/src/core/translation/inlineCodeMarkers';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
@@ -49,6 +58,7 @@ export interface TranslationRequestRegistry {
 const STRING_FIELDS = [
     'context',
     'pageContext',
+    'pageContextId',
     'discourseContext',
     'subtitleContext',
     'serviceOverride',
@@ -59,9 +69,53 @@ const STRING_FIELDS = [
     'glossaryRevision',
 ] as const satisfies readonly (keyof TranslationRequestMessageBase)[];
 const CLIENT_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+const PAGE_CONTEXT_ID_PATTERN = /^[a-f0-9]{16}$/u;
 const GLOSSARY_REVISION_PATTERN = /^glossary-v1:(?:disabled|[a-f0-9]{64})$/u;
 const GLOSSARY_CONTEXTS: ReadonlySet<string> = new Set(['page', 'document', 'video']);
 const REQUEST_HISTORY_LIMIT = 512;
+const PAGE_CONTEXT_REGISTRY_LIMIT = 128;
+const PAGE_CONTEXT_MAX_CHARS = 4_000;
+
+export interface TranslationPageContextRegistry {
+    register(pageContextId: unknown, pageContext: unknown, context: TranslationRequestContext): string;
+    resolve(pageContextId: string, context: TranslationRequestContext): string | undefined;
+}
+
+/** 按发送者作用域有界缓存会话级 pageContext，避免同页面每段重复经 IPC 传输 4KB 上下文。 */
+export function createTranslationPageContextRegistry(
+    maxEntries = PAGE_CONTEXT_REGISTRY_LIMIT,
+): TranslationPageContextRegistry {
+    const entries = new Map<string, string>();
+    return {
+        register(pageContextId, pageContext, context) {
+            if (typeof pageContextId !== 'string' || !PAGE_CONTEXT_ID_PATTERN.test(pageContextId)) {
+                throw new TypeError('翻译请求 pageContextId 格式无效');
+            }
+            if (typeof pageContext !== 'string' || !pageContext.trim()) {
+                throw new TypeError('翻译请求 pageContext 必须是非空字符串');
+            }
+            const owner = requestOwnerKey(context);
+            const key = `${owner.length}:${owner}:${pageContextId}`;
+            const bounded = pageContext.trim().slice(0, PAGE_CONTEXT_MAX_CHARS);
+            entries.delete(key);
+            entries.set(key, bounded);
+            if (entries.size > maxEntries) {
+                entries.delete(entries.keys().next().value!);
+            }
+            return pageContextId;
+        },
+        resolve(pageContextId, context) {
+            const owner = requestOwnerKey(context);
+            const key = `${owner.length}:${owner}:${pageContextId}`;
+            const value = entries.get(key);
+            if (value !== undefined) {
+                entries.delete(key);
+                entries.set(key, value);
+            }
+            return value;
+        },
+    };
+}
 
 function hasOwn(value: object, key: PropertyKey): boolean {
     return Object.prototype.hasOwnProperty.call(value, key);
@@ -249,6 +303,9 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
         }
         if (candidate.allowSmartRouting) base.allowSmartRouting = true;
     }
+    if (base.pageContextId !== undefined && !PAGE_CONTEXT_ID_PATTERN.test(base.pageContextId)) {
+        throw new TypeError('翻译请求 pageContextId 格式无效');
+    }
     if (base.glossaryRevision !== undefined && !GLOSSARY_REVISION_PATTERN.test(base.glossaryRevision)) {
         throw new TypeError('翻译请求 glossaryRevision 格式无效');
     }
@@ -284,37 +341,75 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
     return typeof origin === 'string' ? {...base, origin} : {...base, origin};
 }
 
+function hydratePageContextFromRegistry(
+    message: TranslationRequestMessage,
+    context: TranslationRequestContext,
+    pageContextRegistry?: TranslationPageContextRegistry,
+): void {
+    if (!message.pageContextId) return;
+    if (message.pageContext) {
+        // 首次随单携带 pageContext + pageContextId 时顺带登记，省去额外注册往返。
+        pageContextRegistry?.register(message.pageContextId, message.pageContext, context);
+        return;
+    }
+    const resolved = pageContextRegistry?.resolve(message.pageContextId, context);
+    if (resolved === undefined) {
+        throw new TranslationRequestError({
+            marker: TRANSLATION_ERROR_MARKER,
+            message: '页面上下文尚未注册或已失效，请重新注册',
+            kind: 'bad-request',
+            retryable: true,
+            code: TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE,
+        });
+    }
+    message.pageContext = resolved;
+}
+
+function prepareParsedTranslationMessage(
+    candidate: TranslationRequestCandidate,
+    context: TranslationRequestContext | undefined,
+    pageContextRegistry?: TranslationPageContextRegistry,
+): TranslationRequestMessage {
+    const message = parseTranslationRequest(candidate);
+    hydratePageContextFromRegistry(message, context ?? {}, pageContextRegistry);
+    const senderUrl = context?.sender?.url;
+    const isDocument = typeof senderUrl === 'string'
+        && /^(?:chrome|moz|safari-web)-extension:\/\/[^/]+\/document\.html(?:[?#]|$)/u.test(senderUrl);
+    if (import.meta.env.BROWSER !== 'userscript' && message.documentBatch !== undefined
+        && (!isDocument || !Array.isArray(message.origin) || message.glossaryContext !== 'document')) {
+        delete message.documentBatch;
+    }
+    attachTranslationGlossaryContext(message, {
+        ...translationPrivacyContext(context),
+        pageUrl: typeof senderUrl === 'string' && /^https?:\/\//u.test(senderUrl) ? senderUrl : undefined,
+        context: message.glossaryContext === 'document' && isDocument ? 'document'
+            : message.glossaryContext === 'video' ? 'video' : 'page',
+    });
+    return message;
+}
+
 /**
  * 普通翻译消息是历史上的无 `type` 协议，因此只能作为 typed router 的最后一个 fallback。
  * 所有带 `type` 的未知消息必须保持未处理，不能误送到翻译 provider。
  */
 export function createTranslationRequestFallback<TContext = undefined>(
-    dependencies: TranslationRequestHandlerDependencies & {requestRegistry?: TranslationRequestRegistry},
+    dependencies: TranslationRequestHandlerDependencies & {
+        requestRegistry?: TranslationRequestRegistry;
+        pageContextRegistry?: TranslationPageContextRegistry;
+    },
 ): BackgroundFallbackHandler<TContext, TranslationRequestCandidate> {
     const requestRegistry = dependencies.requestRegistry ?? createTranslationRequestRegistry();
     return {
         canHandle: isTranslationRequestCandidate,
         async handle(candidate, context) {
             try {
-                const message = parseTranslationRequest(candidate);
-                const senderUrl = (context as TranslationRequestContext | undefined)?.sender?.url;
-                const isDocument = typeof senderUrl === 'string'
-                    && /^(?:chrome|moz|safari-web)-extension:\/\/[^/]+\/document\.html(?:[?#]|$)/u.test(senderUrl);
-                if (import.meta.env.BROWSER !== 'userscript' && message.documentBatch !== undefined
-                    && (!isDocument || !Array.isArray(message.origin) || message.glossaryContext !== 'document')) {
-                    delete message.documentBatch;
-                }
-                attachTranslationGlossaryContext(message, {
-                    ...translationPrivacyContext(context as TranslationRequestContext | undefined),
-                    pageUrl: typeof senderUrl === 'string' && /^https?:\/\//u.test(senderUrl) ? senderUrl : undefined,
-                    context: message.glossaryContext === 'document' && isDocument ? 'document'
-                        : message.glossaryContext === 'video' ? 'video' : 'page',
-                });
+                const requestContext = context as TranslationRequestContext | undefined;
+                const message = prepareParsedTranslationMessage(candidate, requestContext, dependencies.pageContextRegistry);
                 const clientRequestId = parseClientRequestId(candidate.clientRequestId, true);
                 if (!clientRequestId) return await dependencies.translate(message);
                 return await requestRegistry.run(
                     clientRequestId,
-                    (context ?? {}) as TranslationRequestContext,
+                    requestContext ?? {},
                     (signal, ownershipKey) => dependencies.translate(attachTranslationRequestControl(message, {
                         signal,
                         ownershipKey,
@@ -324,6 +419,100 @@ export function createTranslationRequestFallback<TContext = undefined>(
                 return dependencies.serializeError(error);
             }
         },
+    };
+}
+
+export function createTranslationPageContextRegisterHandler<TContext extends TranslationRequestContext>(
+    pageContextRegistry: TranslationPageContextRegistry,
+): BackgroundMessageHandler<TContext, TranslationRegisterPageContextMessage, TranslationRegisterPageContextResponse> {
+    return {
+        type: TRANSLATION_REGISTER_PAGE_CONTEXT_MESSAGE,
+        handle: (message, context) => ({
+            success: true,
+            pageContextId: pageContextRegistry.register(message.pageContextId, message.pageContext, context),
+        }),
+    };
+}
+
+export interface TranslationStreamPortLike {
+    readonly sender?: TranslationRequestContext['sender'];
+    postMessage(message: TranslationStreamPortEvent): void;
+    onMessage: {addListener(listener: (message: unknown) => void): void};
+    onDisconnect: {addListener(listener: () => void): void};
+}
+
+/** 持久标签流式翻译 Port 处理器：逐段推送 AI 多段 SSE 结果，断开时立即中止全部在途请求。 */
+export function createTranslationStreamPortHandler(
+    dependencies: TranslationRequestHandlerDependencies & {
+        pageContextRegistry?: TranslationPageContextRegistry;
+    },
+): (port: TranslationStreamPortLike) => void {
+    return (port) => {
+        const activeControllers = new Map<string, AbortController>();
+        let disconnected = false;
+        const safePost = (event: TranslationStreamPortEvent) => {
+            if (disconnected) return;
+            try {
+                port.postMessage(event);
+            } catch {
+                disconnected = true;
+            }
+        };
+        const context: TranslationRequestContext = {sender: port.sender};
+        const owner = requestOwnerKey(context);
+
+        port.onDisconnect.addListener(() => {
+            disconnected = true;
+            for (const controller of activeControllers.values()) {
+                controller.abort();
+            }
+            activeControllers.clear();
+        });
+
+        port.onMessage.addListener((raw) => {
+            if (disconnected || !raw || typeof raw !== 'object') return;
+            const msg = raw as Partial<TranslationStreamPortClientMessage>;
+            if (msg.type === 'cancel') {
+                if (typeof msg.requestId === 'string') {
+                    activeControllers.get(msg.requestId)?.abort();
+                }
+                return;
+            }
+            if (msg.type !== 'translate' || typeof msg.requestId !== 'string' || !CLIENT_REQUEST_ID_PATTERN.test(msg.requestId)) {
+                return;
+            }
+            const requestId = msg.requestId;
+            if (activeControllers.has(requestId)) {
+                safePost({type: 'error', requestId, error: dependencies.serializeError(new Error('翻译请求 clientRequestId 已在使用'))});
+                return;
+            }
+            const controller = new AbortController();
+            activeControllers.set(requestId, controller);
+            void (async () => {
+                try {
+                    const candidate = msg.message;
+                    if (!isTranslationRequestCandidate(candidate)) {
+                        throw new TypeError('流式翻译请求消息格式无效');
+                    }
+                    const parsed = prepareParsedTranslationMessage(candidate, context, dependencies.pageContextRegistry);
+                    const withControl = attachTranslationRequestControl(parsed, {
+                        signal: controller.signal,
+                        ownershipKey: `${owner.length}:${owner}:port:${requestId}`,
+                    });
+                    Object.defineProperty(withControl, TRANSLATION_SEGMENT_OBSERVER, {
+                        value: (index: number, text: string) => {
+                            safePost({type: 'segment', requestId, index, text});
+                        },
+                    });
+                    const result = await dependencies.translate(withControl);
+                    safePost({type: 'done', requestId, result});
+                } catch (error) {
+                    safePost({type: 'error', requestId, error: dependencies.serializeError(error)});
+                } finally {
+                    activeControllers.delete(requestId);
+                }
+            })();
+        });
     };
 }
 

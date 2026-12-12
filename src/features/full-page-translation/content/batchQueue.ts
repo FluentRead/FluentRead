@@ -6,7 +6,7 @@
  */
 import {discourseScope, mergeDiscourseContexts} from '@/src/services/translation/context/discourse';
 import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments} from '@/src/core/config/aiMultiSegment';
-import {translateTextBatch} from '@/src/services/translation/client';
+import {translateTextBatch, translateTextBatchStreaming} from '@/src/services/translation/client';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
 import {validateNativeBatchResults} from '@/src/core/translation/nativeBatch';
 import {hasTranslationContent} from '@/src/core/translation/result';
@@ -29,6 +29,7 @@ import {translateSlotsIndividually, translateTextSlotsDirectly} from './slotExec
 
 const NATIVE_BATCH_ADAPTIVE_SLOT_CAPS = [8, 16, 32] as const;
 const NATIVE_BATCH_MAX_CHARACTERS = 4_000;
+export const AI_PROGRESSIVE_INITIAL_WAVE_CAPS = [2, 2, 2, 2] as const;
 const AI_BATCH_COLLECTION_MS = 32;
 const NON_TEXT_SEPARATOR_TAGS = new Set([
     'HR', 'BR', 'IMG', 'PICTURE', 'SVG', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META',
@@ -79,6 +80,7 @@ interface TranslationBatchQueue {
     flushTimer?: ReturnType<typeof setTimeout>;
     disabledAIKeys: Set<string>;
     nativeBatchWave: number;
+    aiBatchWave: number;
 }
 
 const translationBatchQueues = new WeakMap<FullPageTranslationSessionCache, TranslationBatchQueue>();
@@ -165,11 +167,18 @@ function getNativeBatchSlotCap(wave: number): number {
     return NATIVE_BATCH_ADAPTIVE_SLOT_CAPS[Math.min(wave, NATIVE_BATCH_ADAPTIVE_SLOT_CAPS.length - 1)]!;
 }
 
+/** 视口优先渐进式 AI 合批：前 4 批用 [2,2,2,2] 极速出字，稳态切回用户配置上限（默认 6-8 段）。 */
+export function getAIBatchSlotCap(configuredMax: number, wave: number, progressive: boolean): number {
+    if (!progressive || wave >= AI_PROGRESSIVE_INITIAL_WAVE_CAPS.length) return configuredMax;
+    return Math.min(configuredMax, AI_PROGRESSIVE_INITIAL_WAVE_CAPS[wave]!);
+}
+
 function takeTranslationBatch(
     pending: readonly TranslationBatchTask[],
     startIndex: number,
     native: boolean,
     nativeMaxSlots: number = NATIVE_BATCH_ADAPTIVE_SLOT_CAPS[0],
+    aiBatchWave = 0,
 ): {batch: TranslationBatchTask[]; nextIndex: number} {
     const batch: TranslationBatchTask[] = [];
     let characters = 0;
@@ -191,8 +200,10 @@ function takeTranslationBatch(
             && (!previous.owner || !next.owner || !areAdjacentReadingSiblings(previous.owner, next.owner))) break;
         const nextCharacters = next.origins.reduce((total, origin) => total + (origin?.length ?? 0), 0);
         const nextTextSlots = next.origins.length;
+        const configuredAISlots = normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
+        const aiProgressive = Boolean((next.snapshot as {aiProgressiveStreaming?: boolean}).aiProgressiveStreaming);
         const maxTextSlots = native ? nativeMaxSlots
-            : normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
+            : getAIBatchSlotCap(configuredAISlots, aiBatchWave, aiProgressive);
         const maxCharacters = native ? NATIVE_BATCH_MAX_CHARACTERS
             : normalizeAiMultiSegmentMaxCharacters(next.snapshot.aiMultiSegmentMaxCharacters);
         if (batch.length > 0 && (
@@ -268,17 +279,60 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
     });
 
     const origins = activeTasks.flatMap((task) => [...task.origins]);
+    const aiProgressive = !native && Boolean((snapshot as {aiProgressiveStreaming?: boolean}).aiProgressiveStreaming);
     try {
-        const response = await translateTextBatch(
-            origins,
-            activeTasks[0]!.context,
-            createSnapshotTranslateOptions(snapshot, {
-                discourseContext: mergeDiscourseContexts(activeTasks.map(task => task.discourseContext ?? '')) || undefined,
-                ...(native ? {} : {aiMultiSegment: true}),
-                signal: controller.signal,
-                queueSession: sharedQueueSession,
-            }),
-        );
+        let response: string[];
+        if (aiProgressive && typeof translateTextBatchStreaming === 'function') {
+            const taskRanges: Array<{task: TranslationBatchTask; start: number; end: number; received: Array<string | undefined>; remaining: number}> = [];
+            let rangeOffset = 0;
+            for (const task of activeTasks) {
+                const len = task.origins.length;
+                taskRanges.push({
+                    task,
+                    start: rangeOffset,
+                    end: rangeOffset + len,
+                    received: new Array<string | undefined>(len),
+                    remaining: len,
+                });
+                rangeOffset += len;
+            }
+            response = await translateTextBatchStreaming(
+                origins,
+                activeTasks[0]!.context,
+                createSnapshotTranslateOptions(snapshot, {
+                    discourseContext: mergeDiscourseContexts(activeTasks.map(task => task.discourseContext ?? '')) || undefined,
+                    aiMultiSegment: true,
+                    signal: controller.signal,
+                    queueSession: sharedQueueSession,
+                }),
+                (segmentIndex, translatedText) => {
+                    if (!hasTranslationContent(translatedText)) return;
+                    for (const range of taskRanges) {
+                        if (segmentIndex < range.start || segmentIndex >= range.end) continue;
+                        const localIdx = segmentIndex - range.start;
+                        if (range.received[localIdx] === undefined) {
+                            range.received[localIdx] = translatedText;
+                            range.remaining -= 1;
+                            if (range.remaining === 0) {
+                                resolveTranslationBatchTask(range.task, range.received as string[]);
+                            }
+                        }
+                        break;
+                    }
+                },
+            );
+        } else {
+            response = await translateTextBatch(
+                origins,
+                activeTasks[0]!.context,
+                createSnapshotTranslateOptions(snapshot, {
+                    discourseContext: mergeDiscourseContexts(activeTasks.map(task => task.discourseContext ?? '')) || undefined,
+                    ...(native ? {} : {aiMultiSegment: true}),
+                    signal: controller.signal,
+                    queueSession: sharedQueueSession,
+                }),
+            );
+        }
         const translations = native
             ? validateNativeBatchResults(origins, response, '批量翻译返回结构异常')
             : Array.isArray(response) ? Array.from(response) : [];
@@ -342,10 +396,11 @@ function flushTranslationBatchQueue(queue: TranslationBatchQueue, native: boolea
     let index = 0;
     while (index < pending.length) {
         const nativeMaxSlots = native ? getNativeBatchSlotCap(queue.nativeBatchWave) : 0;
-        const {batch, nextIndex} = takeTranslationBatch(pending, index, native, nativeMaxSlots);
+        const {batch, nextIndex} = takeTranslationBatch(pending, index, native, nativeMaxSlots, queue.aiBatchWave);
         index = nextIndex;
         if (batch.length === 0) continue;
         if (native) queue.nativeBatchWave += 1;
+        else queue.aiBatchWave += 1;
         void executeTranslationBatch(batch, queue);
     }
 }
@@ -364,7 +419,7 @@ export function enqueueTranslationBatchTask(
     const queues = native ? nativeTranslationBatchQueues : translationBatchQueues;
     let queue = queues.get(session);
     if (!queue) {
-        queue = {pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set(), nativeBatchWave: 0};
+        queue = {pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set(), nativeBatchWave: 0, aiBatchWave: 0};
         queues.set(session, queue);
     }
 

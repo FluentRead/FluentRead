@@ -177,6 +177,13 @@ export function getPersistedCountOperations(
     return operations.slice(-CONFIG_COUNT_OPERATION_CACHE_LIMIT);
 }
 
+/** 构造严格脱敏的公开配置投影：经 toPublicConfig 移除所有凭据字段，仅保留非敏感公开配置及 revision。 */
+export function buildPublicConfigProjection(config: Config, revision: number): Record<string, unknown> {
+    const projection: Record<string, unknown> = {...(toPublicConfig(config) as unknown as Record<string, unknown>)};
+    if (revision > 0) projection[CONFIG_REVISION_FIELD] = revision;
+    return projection;
+}
+
 export function createStoredConfigRecord(
     state: ConfigAuthorityState,
     nextConfig: Config,

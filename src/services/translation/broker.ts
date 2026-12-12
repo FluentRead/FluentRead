@@ -16,11 +16,13 @@
 
 import {
     TRANSLATION_REMAINING_BUDGET,
+    TRANSLATION_SEGMENT_OBSERVER,
     type TranslationBatchRequestMessage,
     type TranslationBroker,
     type TranslationBrokerDependencies,
     type TranslationProviderConfigSnapshot,
     type TranslationRequestMessage,
+    type TranslationSegmentObserver,
     type TranslationSingleRequestMessage,
 } from './types';
 import {
@@ -561,6 +563,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             abortSignal: requestControl?.signal,
             ownershipKey: requestControl?.ownershipKey,
             privateContext: glossarySource?.privateContext,
+            segmentObserver: (message as {[TRANSLATION_SEGMENT_OBSERVER]?: TranslationSegmentObserver})[TRANSLATION_SEGMENT_OBSERVER],
             trace,
             ...(privacyBlockPreflight ? {privacyBlockPreflight} : {}),
         } as TranslationRequestExecution;

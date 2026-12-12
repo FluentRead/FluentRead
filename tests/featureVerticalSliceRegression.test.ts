@@ -49,7 +49,7 @@ describe('划词、圈选和图片翻译纵向切片回归', () => {
         expect(background).toContain("@/src/app/background/runtime");
         expect(messageRuntime).toContain("from './handlers/imageTranslation'");
         expect(messageRuntime).toContain("from './imageTranslationRuntime'");
-        expect(messageRuntime).toContain('imageTranslation: () => createImageTranslationRuntime(imageOcrLanguageRepository)');
+        expect(messageRuntime).toContain('createImageTranslationRuntime(getImageOcrLanguageRepository())');
         expect(messageRuntime).not.toContain("@/src/features/image-translation/background/offscreenAdapter");
         expect(imageRuntime).toContain("from './handlers/imageTranslation'");
         expect(imageRuntime).toContain("@/src/features/image-translation/background/offscreenAdapter");

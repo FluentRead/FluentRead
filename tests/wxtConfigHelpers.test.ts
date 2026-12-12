@@ -70,8 +70,16 @@ describe('wxt.config extracted helpers', () => {
         expect(manifestHelpers.resolveOnnxWasmVariant('safari')).toBe('asyncify');
         expect(manifestHelpers.resolveOnnxWasmVariant('thunderbird')).toBe('asyncify');
 
-        expect(manifestHelpers.createChromiumManifest({browser: 'chrome'})).toEqual({minimum_chrome_version: '137'});
-        expect(manifestHelpers.createChromiumManifest({browser: 'edge'})).toEqual({minimum_chrome_version: '137'});
+        expect(manifestHelpers.createChromiumManifest({browser: 'chrome'})).toEqual({
+            minimum_chrome_version: '137',
+            cross_origin_opener_policy: {value: 'same-origin'},
+            cross_origin_embedder_policy: {value: 'credentialless'},
+        });
+        expect(manifestHelpers.createChromiumManifest({browser: 'edge'})).toEqual({
+            minimum_chrome_version: '137',
+            cross_origin_opener_policy: {value: 'same-origin'},
+            cross_origin_embedder_policy: {value: 'credentialless'},
+        });
         expect(manifestHelpers.createChromiumManifest({browser: 'firefox'})).toEqual({});
         expect(manifestHelpers.createChromiumManifest({browser: 'safari'})).toEqual({});
 
@@ -406,7 +414,7 @@ describe('wxt.config extracted helpers', () => {
         expect(stdFontSlim.load(stdFontId!)).toContain('FontNames["Helvetica"] = "Helvetica"');
 
         const sharedBridge = viteHelpers.extensionSharedContentBridgePlugin('/repo');
-        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(11);
+        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(12);
         expect(sharedBridge.resolveId('vue')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('defuddle')).toEqual({id: '/content-scripts/chunks/shared-defuddle.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('franc-min')).toEqual({id: '/content-scripts/chunks/shared-lang-detect.esm.js', external: 'absolute'});
@@ -428,9 +436,12 @@ describe('wxt.config extracted helpers', () => {
         expect(sharedBridge.resolveId('@/src/core/i18n/remoteLanguagePacks')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/model')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/sensitiveKeys')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
-        expect(sharedBridge.resolveId('@/src/core/personal-corrections/store')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
-        expect(sharedBridge.resolveId('@/src/core/personal-corrections/public')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
-        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS.find((t) => t.entryName === 'shared-core')?.localFiles).toContain('src/core/personal-corrections/store.ts');
+        expect(sharedBridge.resolveId('@/src/core/personal-corrections/store')).toEqual({id: '/content-scripts/chunks/shared-text-processing.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/personal-corrections/public')).toEqual({id: '/content-scripts/chunks/shared-text-processing.esm.js', external: 'absolute'});
+        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS.find((t) => t.entryName === 'shared-text-processing')?.localFiles).toContain('src/core/personal-corrections/store.ts');
+        expect(sharedBridge.resolveId('@/src/core/glossary/match')).toEqual({id: '/content-scripts/chunks/shared-text-processing.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/privacy/detect')).toEqual({id: '/content-scripts/chunks/shared-text-processing.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/xml/safeXml')).toEqual({id: '/content-scripts/chunks/shared-text-processing.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@ctrl/tinycolor')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         // 含 WXT browser / webextension-polyfill 依赖的模块严禁进入纯 Worker 可共享的 shared-core 桥接。
         expect(sharedBridge.resolveId('@/src/platform/storage/downloadProgress')).toBeNull();
@@ -544,7 +555,7 @@ describe('wxt.config extracted helpers', () => {
         expect((viteCfg.build!.rolldownOptions as {output: Record<string, unknown>}).output.chunkFileNames)
             .toBe('content-scripts/chunks/[name]-[hash].js');
         const csGroups = ((viteCfg.build!.rolldownOptions as {output: {codeSplitting: {groups: {name: string; includeDependenciesRecursively?: boolean; test: RegExp}[]}}}).output.codeSplitting.groups);
-        for (const domainName of ['cs-site-adaptation', 'cs-translation-dom', 'cs-lang-detect', 'cs-highlight', 'cs-feature-domains', 'cs-services-core', 'cs-shared-core']) {
+        for (const domainName of ['cs-site-adaptation', 'cs-translation-dom', 'cs-lang-detect', 'cs-highlight', 'cs-feature-domains', 'cs-services-core', 'cs-text-processing', 'cs-shared-core']) {
             expect(csGroups.find(group => group.name === domainName)?.includeDependenciesRecursively).toBe(false);
         }
         const chooseCs = (id: string) => csGroups.find(group => group.test.test(id))?.name;
@@ -559,7 +570,9 @@ describe('wxt.config extracted helpers', () => {
         expect(chooseCs('/repo/src/core/language/pagePrimaryLanguage.ts')).toBe('cs-lang-detect');
         expect(chooseCs('/repo/src/features/information-highlight/domain/frequencyData.ts')).toBe('cs-highlight');
         expect(chooseCs('/repo/src/core/config/validation.ts')).toBe('cs-shared-core');
-        expect(chooseCs('/repo/src/core/xml/safeXml.ts')).toBe('cs-shared-core');
+        expect(chooseCs('/repo/src/core/xml/safeXml.ts')).toBe('cs-text-processing');
+        expect(chooseCs('/repo/src/core/glossary/match.ts')).toBe('cs-text-processing');
+        expect(chooseCs('/repo/src/core/privacy/detect.ts')).toBe('cs-text-processing');
         expect(viteCfg.plugins).toHaveLength(1);
 
         const plugin = viteHelpers.sharedContentScriptBuildPlugin(entries, true);

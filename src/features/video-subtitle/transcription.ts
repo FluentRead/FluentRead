@@ -240,3 +240,29 @@ export function resampleToWhisperAudio(
   }
   return output;
 }
+
+export const LOCAL_MEDIA_BINARY_CHANNEL_NAME = 'fluentread-local-media-transcription-v1' as const;
+
+export type LocalMediaBinaryChannelMessage =
+  | {readonly kind: 'ping'; readonly requestId: string}
+  | {readonly kind: 'pong'; readonly requestId: string}
+  | {
+    readonly kind: 'transcribe-pcm16';
+    readonly requestId: string;
+    readonly streamId: string;
+    readonly model: string;
+    readonly sourceLanguage: string;
+    readonly pcm16: Int16Array;
+  }
+  | {
+    readonly kind: 'transcribe-result';
+    readonly requestId: string;
+    readonly success: true;
+    readonly result: import('@/src/core/messaging/video').VideoTranscriptionResult;
+  }
+  | {
+    readonly kind: 'transcribe-result';
+    readonly requestId: string;
+    readonly success: false;
+    readonly error: string;
+  };

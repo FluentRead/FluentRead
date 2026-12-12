@@ -22,6 +22,7 @@ const DEDICATED_WORKER_ENTRY_FILES = [
     'videoTranscriptionWorker.js',
     'readingAnnotationWorker.js',
     'dictionaryImportWorker.js',
+    'pdfLayoutWorker.js',
 ];
 const WEBEXTENSION_POLYFILL_THROW_MARKER = 'This script should only be loaded in a browser extension.';
 

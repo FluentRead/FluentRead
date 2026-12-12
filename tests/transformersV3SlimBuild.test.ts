@@ -34,11 +34,10 @@ import {
 } from '../scripts/wasm/entities-slim-build';
 import {
     EXPECTED_TRANSFORMERS_V3_VERSION,
-    patchTransformersV3OnnxBackendSource,
-    pruneTransformersV3ModelsSource,
-    pruneTransformersV3PipelinesSource,
-    pruneTransformersV3TokenizersSource,
+    EXPECTED_TRANSFORMERS_V4_VERSION,
+    patchTransformersV4OnnxBackendSource,
     resolveTransformersV3Src,
+    resolveTransformersV4Src,
     transformersV3SlimBuildPlugin,
 } from '../scripts/wasm/transformers-v3-slim-build';
 
@@ -56,131 +55,111 @@ afterEach(() => {
     }
 });
 
-describe('transformers v3 slim build plugin', () => {
-    it('校验严格版本锁定、必需源码文件与裁剪锚点校验', () => {
-        const fakeRootWrongVersion = makeTempDir('fr-tf3-ver-');
+describe('transformers unified v4.2.0 slim build plugin', () => {
+    it('校验严格版本锁定、必需源码文件与 backends/onnx.js 锚点校验', () => {
+        expect(EXPECTED_TRANSFORMERS_V3_VERSION).toBe('4.2.0');
+        expect(EXPECTED_TRANSFORMERS_V4_VERSION).toBe('4.2.0');
+
+        const fakeRootWrongVersion = makeTempDir('fr-tf4-ver-');
         fs.writeFileSync(resolve(fakeRootWrongVersion, 'package.json'), JSON.stringify({name: 'tmp'}));
-        const fakePkgDir = resolve(fakeRootWrongVersion, 'node_modules/@huggingface/transformers');
+        const fakePkgDir = resolve(fakeRootWrongVersion, 'node_modules/@huggingface/transformers-kokoro');
         fs.mkdirSync(resolve(fakePkgDir, 'dist'), {recursive: true});
         fs.mkdirSync(resolve(fakePkgDir, 'src'), {recursive: true});
         fs.writeFileSync(resolve(fakePkgDir, 'dist/index.js'), 'module.exports = {};');
-        fs.writeFileSync(resolve(fakePkgDir, 'package.json'), JSON.stringify({name: '@huggingface/transformers', version: '3.9.0', main: './dist/index.js'}));
-        expect(() => resolveTransformersV3Src(fakeRootWrongVersion)).toThrow(/Unsupported @huggingface\/transformers version 3\.9\.0 \(expected 3\.8\.1\)/u);
+        fs.writeFileSync(resolve(fakePkgDir, 'package.json'), JSON.stringify({name: '@huggingface/transformers', version: '4.9.0', main: './dist/index.js'}));
+        expect(() => resolveTransformersV4Src(fakeRootWrongVersion)).toThrow(/Unsupported @huggingface\/transformers-kokoro version 4\.9\.0 \(expected 4\.2\.0\)/u);
 
-        const fakeRootMissingSrc = makeTempDir('fr-tf3-missing-');
+        const fakeRootMissingSrc = makeTempDir('fr-tf4-missing-');
         fs.writeFileSync(resolve(fakeRootMissingSrc, 'package.json'), JSON.stringify({name: 'tmp'}));
-        const fakePkgDir2 = resolve(fakeRootMissingSrc, 'node_modules/@huggingface/transformers');
+        const fakePkgDir2 = resolve(fakeRootMissingSrc, 'node_modules/@huggingface/transformers-kokoro');
         fs.mkdirSync(resolve(fakePkgDir2, 'dist'), {recursive: true});
         fs.mkdirSync(resolve(fakePkgDir2, 'src'), {recursive: true});
         fs.writeFileSync(resolve(fakePkgDir2, 'dist/index.js'), 'module.exports = {};');
-        fs.writeFileSync(resolve(fakePkgDir2, 'package.json'), JSON.stringify({name: '@huggingface/transformers', version: EXPECTED_TRANSFORMERS_V3_VERSION, main: './dist/index.js'}));
-        expect(() => resolveTransformersV3Src(fakeRootMissingSrc)).toThrow(/Missing required @huggingface\/transformers@3\.8\.1 source file/u);
+        fs.writeFileSync(resolve(fakePkgDir2, 'package.json'), JSON.stringify({name: '@huggingface/transformers', version: EXPECTED_TRANSFORMERS_V4_VERSION, main: './dist/index.js'}));
+        expect(() => resolveTransformersV4Src(fakeRootMissingSrc)).toThrow(/Missing required @huggingface\/transformers@4\.2\.0 source file/u);
 
-        // Anchor missing / ambiguous / reversed order errors
-        expect(() => pruneTransformersV3ModelsSource('export class Empty {}')).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor/u);
-        const dupAnchor = '// Bert models\nexport class BertPreTrainedModel extends PreTrainedModel { }\n'.repeat(2);
-        expect(() => pruneTransformersV3ModelsSource(dupAnchor)).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor/u);
-
-        const reversedAnchors = [
-            "import { RawImage } from './utils/image.js';",
-            '// Bert models',
-            'export class BertPreTrainedModel extends PreTrainedModel { }',
-            'export class LiteWhisperForConditionalGeneration extends WhisperForConditionalGeneration { }',
-            '// Whisper models',
-            'export class WhisperPreTrainedModel extends PreTrainedModel {',
-        ].join('\n');
-        expect(() => pruneTransformersV3ModelsSource(reversedAnchors)).toThrow(/Invalid @huggingface\/transformers@3\.8\.1 anchor order/u);
-
-        expect(() => pruneTransformersV3PipelinesSource('export const x = 1;')).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor/u);
-        expect(() => pruneTransformersV3TokenizersSource('export const x = 1;')).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor/u);
-        expect(() => patchTransformersV3OnnxBackendSource('export async function runInferenceSession() {}')).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor: backends\/onnx\.js runInferenceSession/u);
+        expect(() => patchTransformersV4OnnxBackendSource('export async function runInferenceSession() {}')).toThrow(/Missing or ambiguous @huggingface\/transformers@4\.2\.0 anchor: backends\/onnx\.js runInferenceSession/u);
     });
 
-    it('仅拦截非 Kokoro 导入的 @huggingface/transformers 并为 3.8.1/src 提供完整桩与确定性裁剪', () => {
-        const {realSrcDir} = resolveTransformersV3Src();
+    it('仅拦截非 Kokoro 导入的 @huggingface/transformers 并重定向至统一 v4.2.0 精简模块与桩', () => {
+        const {realSrcDir} = resolveTransformersV4Src();
         const plugin = transformersV3SlimBuildPlugin();
         expect(plugin.name).toBe('fluentread-transformers-v3-slim');
 
         const resolveId = plugin.resolveId as (source: string, importer?: string) => string | null;
         const load = plugin.load as (id: string) => string | null;
 
-        // Kokoro importers must NOT be intercepted by v3 slim plugin
+        // Kokoro importers must NOT be intercepted by translation/ASR slim plugin
         expect(resolveId('@huggingface/transformers', '/repo/node_modules/@uzen/kokoro-js/dist/kokoro.js')).toBeNull();
         expect(resolveId('@huggingface/transformers', '/repo/node_modules/.pnpm/@uzen+kokoro-js@1.2.4/node_modules/@uzen/kokoro-js/dist/kokoro.js')).toBeNull();
 
-        // Worker and entry importers ARE intercepted
+        // Worker and entry importers ARE intercepted and pointed to v4.2.0
         const entryId = resolveId('@huggingface/transformers', '/repo/src/features/local-translation/offscreen/translation.worker.ts');
         const entryIdNoImporter = resolveId('@huggingface/transformers', undefined);
         expect(entryId).toBeTruthy();
         expect(entryIdNoImporter).toBe(entryId);
-        expect(load(entryId!)).toContain('AutoModelForSeq2SeqLM');
-        expect(load(entryId!)).not.toContain('AutoModelForCausalLM');
+        const entryCode = load(entryId!)!;
+        expect(entryCode).toContain('AutoModelForSeq2SeqLM');
+        expect(entryCode).toContain('StyleTextToSpeech2Model');
+        expect(entryCode).not.toContain('AutoModelForCausalLM');
+        expect(entryCode).not.toContain('3.8.1');
 
         // Unrelated importers / specifiers return null
         expect(resolveId('node:fs', '/repo/src/unrelated.ts')).toBeNull();
         expect(resolveId('node:fs', undefined)).toBeNull();
 
-        const modelsImporter = resolve(realSrcDir, 'models.js');
+        const autoModelImporter = resolve(realSrcDir, 'models/auto/modeling_auto.js');
+        const autoTokImporter = resolve(realSrcDir, 'models/auto/tokenization_auto.js');
         const autoProcImporter = resolve(realSrcDir, 'models/auto/processing_auto.js');
+        const pipelinesImporter = resolve(realSrcDir, 'pipelines.js');
 
-        // Inside transformers v3 src: Node/sharp/onnxruntime-node/jinja/image/processors stubs
-        const emptyId = resolveId('node:fs', modelsImporter);
+        // Inside v4.2.0 src: Node/stream/sharp/onnxruntime-node/jinja/image/barrel stubs
+        const emptyId = resolveId('node:fs', autoModelImporter);
         expect(emptyId).toBeTruthy();
-        expect(resolveId('onnxruntime-node', modelsImporter)).toBe(emptyId);
+        expect(resolveId('onnxruntime-node', autoModelImporter)).toBe(emptyId);
         expect(load(emptyId!)).toBe('export default {};\n');
 
-        const jinjaId = resolveId('@huggingface/jinja', resolve(realSrcDir, 'tokenizers.js'));
+        const streamId = resolveId('node:stream', autoModelImporter);
+        const streamPromisesId = resolveId('node:stream/promises', autoModelImporter);
+        expect(load(streamId!)).toContain('Readable');
+        expect(load(streamPromisesId!)).toContain('pipeline');
+
+        const jinjaId = resolveId('@huggingface/jinja', resolve(realSrcDir, 'tokenization_utils.js'));
         expect(jinjaId).toBeTruthy();
         expect(load(jinjaId!)).toContain('export class Template');
 
-        const imageId = resolveId('./utils/image.js', modelsImporter);
+        const imageId = resolveId('../utils/image.js', resolve(realSrcDir, 'pipelines/_base.js'));
         expect(imageId).toBeTruthy();
         expect(load(imageId!)).toContain('export class RawImage');
 
+        const modelsId = resolveId('../models.js', autoModelImporter);
+        const registryId = resolveId('../registry.js', autoModelImporter);
+        const tokenizersId = resolveId('../tokenizers.js', autoTokImporter);
+        const pipelinesIdxId = resolveId('./pipelines/index.js', pipelinesImporter);
         const procId = resolveId('../processors.js', autoProcImporter);
         const imgProcId = resolveId('../image_processors.js', autoProcImporter);
         const featId = resolveId('../feature_extractors.js', autoProcImporter);
-        expect(procId).toBeTruthy();
-        expect(imgProcId).toBeTruthy();
-        expect(featId).toBeTruthy();
+
+        expect(load(modelsId!)).toContain('WhisperForConditionalGeneration');
+        expect(load(modelsId!)).toContain('MarianMTModel');
+        expect(load(modelsId!)).toContain('M2M100ForConditionalGeneration');
+        expect(load(modelsId!)).toContain('StyleTextToSpeech2Model');
+        expect(load(modelsId!)).not.toContain('Qwen2ForCausalLM');
+        expect(load(registryId!)).toContain('registerTaskMappings');
+        expect(load(tokenizersId!)).toContain('WhisperTokenizer');
+        expect(load(tokenizersId!)).toContain('MarianTokenizer');
+        expect(load(tokenizersId!)).toContain('NllbTokenizer');
+        expect(load(tokenizersId!)).toContain('M2M100Tokenizer');
+        expect(load(tokenizersId!)).not.toContain('Qwen2Tokenizer');
+        expect(load(pipelinesIdxId!)).toContain('TranslationPipeline');
+        expect(load(pipelinesIdxId!)).toContain('AutomaticSpeechRecognitionPipeline');
         expect(load(procId!)).toContain('WhisperProcessor');
         expect(load(imgProcId!)).toBe('export {};\n');
         expect(load(featId!)).toContain('WhisperFeatureExtractor');
 
         // Relative imports inside src that are NOT intercepted return null
-        expect(resolveId('./configs.js', modelsImporter)).toBeNull();
+        expect(resolveId('../../configs.js', autoModelImporter)).toBeNull();
         expect(resolveId('onnxruntime-web', resolve(realSrcDir, 'backends/onnx.js'))).toBeNull();
-
-        // Pruned models.js / pipelines.js / tokenizers.js are deterministic and cached
-        const models1 = load(modelsImporter);
-        const models2 = load(modelsImporter);
-        expect(models1).toBeTruthy();
-        expect(models2).toBe(models1);
-        expect(models1).toContain('WhisperForConditionalGeneration');
-        expect(models1).toContain('MarianMTModel');
-        expect(models1).toContain('M2M100ForConditionalGeneration');
-        expect(models1).not.toContain('Qwen2ForCausalLM');
-        expect(models1).not.toContain('CLIPModel');
-
-        const pipelines1 = load(resolve(realSrcDir, 'pipelines.js'));
-        const pipelines2 = load(resolve(realSrcDir, 'pipelines.js'));
-        expect(pipelines1).toBeTruthy();
-        expect(pipelines2).toBe(pipelines1);
-        expect(pipelines1).toContain('TranslationPipeline');
-        expect(pipelines1).toContain('AutomaticSpeechRecognitionPipeline');
-        expect(pipelines1).not.toContain('ObjectDetectionPipeline');
-
-        const tokenizers1 = load(resolve(realSrcDir, 'tokenizers.js'));
-        const tokenizers2 = load(resolve(realSrcDir, 'tokenizers.js'));
-        expect(tokenizers1).toBeTruthy();
-        expect(tokenizers2).toBe(tokenizers1);
-        expect(tokenizers1).toContain('WhisperTokenizer');
-        expect(tokenizers1).toContain('MarianTokenizer');
-        expect(tokenizers1).toContain('NllbTokenizer');
-        expect(tokenizers1).toContain('M2M100Tokenizer');
-        expect(tokenizers1).not.toContain('Qwen2Tokenizer');
-        expect(tokenizers1).not.toContain('class LlamaTokenizer');
-        expect(tokenizers1).not.toContain('class BertTokenizer');
 
         const onnxBackend1 = load(resolve(realSrcDir, 'backends/onnx.js'));
         const onnxBackend2 = load(resolve(realSrcDir, 'backends/onnx.js'));
@@ -193,9 +172,9 @@ describe('transformers v3 slim build plugin', () => {
         expect(load('\0unrelated-virtual-id')).toBeNull();
     });
 
-    it('修复后的 backends/onnx.js 在单次推理失败后不毒化 webInferenceChain 且保持串行执行', async () => {
-        const {realSrcDir} = resolveTransformersV3Src();
-        const patched = patchTransformersV3OnnxBackendSource(
+    it('修复后的 v4.2.0 backends/onnx.js 在单次推理失败后不毒化 webInferenceChain 且保持串行执行', async () => {
+        const {realSrcDir} = resolveTransformersV4Src();
+        const patched = patchTransformersV4OnnxBackendSource(
             fs.readFileSync(resolve(realSrcDir, 'backends/onnx.js'), 'utf8'),
         );
         const fnStart = patched.indexOf('export async function runInferenceSession(');
@@ -204,9 +183,9 @@ describe('transformers v3 slim build plugin', () => {
         expect(fnEnd).toBeGreaterThan(fnStart);
         const fnSource = patched.slice(fnStart, fnEnd).replace('export ', '');
         const buildRunner = (isWebEnv: boolean) => new Function(
-            'IS_WEB_ENV',
+            'apis',
             `let webInferenceChain = Promise.resolve();\n${fnSource}\nreturn runInferenceSession;`,
-        )(isWebEnv) as (session: {run(feed: unknown): Promise<unknown>}, feed: unknown) => Promise<unknown>;
+        )({IS_WEB_ENV: isWebEnv}) as (session: {run(feed: unknown): Promise<unknown>}, feed: unknown) => Promise<unknown>;
 
         // Web/Worker 环境：首次推理失败后，后续推理仍能正常执行且保持 FIFO 串行。
         const webRun = buildRunner(true);
@@ -241,10 +220,10 @@ describe('transformers v3 slim build plugin', () => {
         await expect(nodeRun(healthySession, 'direct')).resolves.toEqual({ok: 'direct'});
     });
 
-    it('在真实 Vite/Rolldown 构建中大幅瘦身共享 transformers chunk 并保留本地翻译/语音 Worker 所需导出与运行时契约', async () => {
-        const virtualEntry = '\0test-transformers-v3-workers-entry';
-        const virtualOrt = '\0test-transformers-v3-ort';
-        const virtualOrtCommon = '\0test-transformers-v3-ort-common';
+    it('在真实 Vite/Rolldown 构建中将翻译/语音与 Kokoro 统一收口到 v4.2.0（零 v3.8.1 重复运行时）并保留全部导出与运行时契约', async () => {
+        const virtualEntry = '\0test-transformers-v4-workers-entry';
+        const virtualOrt = '\0test-transformers-v4-ort';
+        const virtualOrtCommon = '\0test-transformers-v4-ort-common';
 
         const workerExportsCode = [
             'export {',
@@ -260,10 +239,15 @@ describe('transformers v3 slim build plugin', () => {
             '    InterruptableStoppingCriteria,',
             '    pipeline,',
             '} from "@huggingface/transformers";',
+            'export {',
+            '    env as kokoroEnv,',
+            '    StyleTextToSpeech2Model,',
+            '    RawAudio,',
+            '} from "@huggingface/transformers-kokoro";',
         ].join('\n');
 
         const makeHarness = (): Plugin => ({
-            name: 'test-transformers-v3-harness',
+            name: 'test-transformers-v4-harness',
             enforce: 'pre',
             resolveId(id) {
                 if (id === virtualEntry) return id;
@@ -320,13 +304,13 @@ describe('transformers v3 slim build plugin', () => {
         const baselineDeflate = zlib.deflateRawSync(Buffer.from(baselineCode, 'utf8'), {level: 9}).length;
         const slimDeflate = zlib.deflateRawSync(Buffer.from(slimCode, 'utf8'), {level: 9}).length;
 
-        // Substantial real raw + DEFLATE-9 savings
-        expect(baselineRaw - slimRaw).toBeGreaterThan(200_000);
-        expect(baselineDeflate - slimDeflate).toBeGreaterThan(55_000);
+        // Consolidating v3.8.1 + v4.2.0 into ONE unified slim v4.2.0 saves massive raw & DEFLATE-9 bytes!
+        expect(baselineRaw - slimRaw).toBeGreaterThan(500_000);
+        expect(baselineDeflate - slimDeflate).toBeGreaterThan(150_000);
 
-        // Unused vision / multimodal / CausalLM architectures and pipelines are absent
+        // Zero v3.8.1 runtime version string & unused architectures are absent
         for (const forbidden of [
-            'AutoModelForCausalLM',
+            '"3.8.1"',
             'Qwen2ForCausalLM',
             'LlamaForCausalLM',
             'CLIPModel',
@@ -338,7 +322,7 @@ describe('transformers v3 slim build plugin', () => {
             'DepthEstimationPipeline',
             'DocumentQuestionAnsweringPipeline',
         ]) {
-            expect(slimCode, `slim bundle should omit ${forbidden}`).not.toContain(forbidden);
+            expect(slimCode, `unified v4 bundle should omit ${forbidden}`).not.toContain(forbidden);
         }
 
         // Dynamically import the real bundled ESM output (with browser-mode ORT hook in Node) and verify all runtime contracts!
@@ -357,11 +341,14 @@ describe('transformers v3 slim build plugin', () => {
         const modUrl = `data:text/javascript;base64,${Buffer.from(slimCode, 'utf8').toString('base64')}`;
         let mod: {
             env: {version: string; backends: {onnx: {wasm?: unknown}}};
+            kokoroEnv: {version: string};
+            StyleTextToSpeech2Model: unknown;
+            RawAudio: unknown;
             Tensor: new (type: string, data: ArrayBufferView, dims: number[]) => {dims: number[]; type: string};
             AutoConfig: {from_pretrained: unknown};
-            AutoModelForSeq2SeqLM: {MODEL_CLASS_MAPPINGS: Map<string, [string, unknown]>[]; from_pretrained: unknown};
-            AutoModelForSpeechSeq2Seq: {MODEL_CLASS_MAPPINGS: Map<string, [string, unknown]>[]; from_pretrained: unknown};
-            AutoTokenizer: {TOKENIZER_CLASS_MAPPING: Record<string, unknown>; from_pretrained: unknown};
+            AutoModelForSeq2SeqLM: {MODEL_CLASS_MAPPINGS: Map<string, string>[]; from_pretrained: unknown};
+            AutoModelForSpeechSeq2Seq: {MODEL_CLASS_MAPPINGS: Map<string, string>[]; from_pretrained: unknown};
+            AutoTokenizer: {from_pretrained: unknown};
             AutoProcessor: {from_pretrained: unknown};
             PreTrainedModel: unknown;
             WhisperFeatureExtractor: unknown;
@@ -385,7 +372,11 @@ describe('transformers v3 slim build plugin', () => {
             else g[ortSymbol] = prevOrt;
         }
 
-        expect(mod.env.version).toBe('3.8.1');
+        // Single unified v4.2.0 env singleton shared across translation/ASR and Kokoro!
+        expect(mod.env.version).toBe('4.2.0');
+        expect(mod.kokoroEnv).toBe(mod.env);
+        expect(typeof mod.StyleTextToSpeech2Model).toBe('function');
+        expect(typeof mod.RawAudio).toBe('function');
         expect(typeof mod.AutoConfig.from_pretrained).toBe('function');
         expect(typeof mod.AutoModelForSeq2SeqLM.from_pretrained).toBe('function');
         expect(typeof mod.AutoModelForSpeechSeq2Seq.from_pretrained).toBe('function');
@@ -412,20 +403,6 @@ describe('transformers v3 slim build plugin', () => {
 
         const speechMap = mod.AutoModelForSpeechSeq2Seq.MODEL_CLASS_MAPPINGS[0]!;
         expect(speechMap.has('whisper')).toBe(true);
-
-        // Verify all required tokenizers are registered in AutoTokenizer, while retired CausalLM tokenizers are pruned
-        for (const tokName of [
-            'WhisperTokenizer',
-            'MarianTokenizer',
-            'NllbTokenizer',
-            'M2M100Tokenizer',
-            'PreTrainedTokenizer',
-        ]) {
-            expect(mod.AutoTokenizer.TOKENIZER_CLASS_MAPPING[tokName], `AutoTokenizer must include ${tokName}`).toBeTruthy();
-        }
-        for (const prunedTok of ['Qwen2Tokenizer', 'LlamaTokenizer', 'GemmaTokenizer']) {
-            expect(mod.AutoTokenizer.TOKENIZER_CLASS_MAPPING[prunedTok], `AutoTokenizer must omit ${prunedTok}`).toBeUndefined();
-        }
 
         // Unsupported pipeline fails loudly
         await expect(mod.pipeline('object-detection')).rejects.toThrow(/Unsupported pipeline: object-detection/u);

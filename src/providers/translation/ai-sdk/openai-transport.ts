@@ -23,7 +23,7 @@ import {createImageInputHttpError} from '@/src/platform/http/errors';
 import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import {boundErrorResponse, OPENAI_ERROR_BODY_LIMIT} from './boundedErrorResponse';
 import {TranslationRequestCooldownError, type TranslationRequestLease} from '@/src/services/translation/requestScheduler';
-import {TRANSLATION_COMPACT_BATCH} from '@/src/services/translation/types';
+import {TRANSLATION_COMPACT_BATCH, TRANSLATION_STREAM_OBSERVER} from '@/src/services/translation/types';
 import {
     requireTranslationProviderConfig,
     getTranslationRequestScheduler,
@@ -97,6 +97,119 @@ interface OpenAICompatibleResponseBody {
 
 const PRE_NORMALIZED_TEXT_RESPONSES = new WeakMap<Response, string>();
 const NORMALIZED_RESPONSE_ENCODER = new TextEncoder();
+const SSE_TEXT_DECODER = new TextDecoder();
+
+interface OpenAISseChunk {
+  model?: unknown;
+  usage?: unknown;
+  choices?: Array<{
+    delta?: {content?: unknown; refusal?: unknown};
+    finish_reason?: unknown;
+  }>;
+}
+
+function buildNormalizedTextResponse(
+  response: Response,
+  content: string,
+  finishReason: unknown,
+  usage: unknown,
+  model: unknown,
+  rawBody: OpenAICompatibleResponseBody,
+): {response: Response; body: OpenAICompatibleResponseBody} {
+  const normalizedBody: Record<string, unknown> = {
+    choices: [{
+      message: {role: 'assistant', content},
+      finish_reason: typeof finishReason === 'string' ? finishReason : null,
+    }],
+  };
+  const sanitizedUsage = sanitizeUsageForAiSdk(usage);
+  if (sanitizedUsage) normalizedBody.usage = sanitizedUsage;
+  if (typeof model === 'string' && model.trim()) normalizedBody.model = model.trim();
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  headers.delete('content-encoding');
+  headers.set('content-type', 'application/json');
+  const lazyBody = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(NORMALIZED_RESPONSE_ENCODER.encode(JSON.stringify(normalizedBody)));
+      controller.close();
+    },
+  }, {highWaterMark: 0});
+  const normalizedResponse = new Response(lazyBody, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+  PRE_NORMALIZED_TEXT_RESPONSES.set(normalizedResponse, content);
+  return {response: normalizedResponse, body: rawBody};
+}
+
+/** 逐块读取 OpenAI 兼容 SSE 响应，立即推送 delta 文本，并在结束时返回与非流式一致的归一响应体。 */
+async function readOpenAISseStream(
+  response: Response,
+  onTextDelta: (delta: string) => void,
+): Promise<{response: Response; body: OpenAICompatibleResponseBody}> {
+  if (!response.body) throw new LlmTransportError('流式翻译响应缺少数据体。', {kind: 'response', retryable: false});
+  const reader = response.body.getReader();
+  let buffer = '';
+  let content = '';
+  let finishReason: unknown = null;
+  let usage: unknown;
+  let model: unknown;
+  let refusal: unknown;
+  let sawEvent = false;
+  const consumeEventLine = (rawLine: string) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    let parsed: OpenAISseChunk;
+    try { parsed = JSON.parse(payload) as OpenAISseChunk; } catch { return; }
+    sawEvent = true;
+    if (typeof parsed.model === 'string' && parsed.model.trim()) model = parsed.model;
+    if (parsed.usage != null) usage = parsed.usage;
+    const choice = parsed.choices?.[0];
+    if (!choice) return;
+    if (choice.finish_reason != null) finishReason = choice.finish_reason;
+    if (typeof choice.delta?.refusal === 'string' && choice.delta.refusal) {
+      refusal = `${typeof refusal === 'string' ? refusal : ''}${choice.delta.refusal}`;
+    }
+    if (typeof choice.delta?.content === 'string' && choice.delta.content) {
+      content += choice.delta.content;
+      onTextDelta(choice.delta.content);
+    }
+  };
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buffer += SSE_TEXT_DECODER.decode(value, {stream: true});
+      let newlineIdx = buffer.indexOf('\n');
+      while (newlineIdx !== -1) {
+        consumeEventLine(buffer.slice(0, newlineIdx));
+        buffer = buffer.slice(newlineIdx + 1);
+        newlineIdx = buffer.indexOf('\n');
+      }
+    }
+    buffer += SSE_TEXT_DECODER.decode();
+    if (buffer.trim()) consumeEventLine(buffer);
+  } finally {
+    try { await reader.cancel(); } catch { /* 保留原始流错误。 */ }
+    finally { reader.releaseLock(); }
+  }
+  if (!sawEvent) {
+    throw new LlmTransportError('流式翻译响应未包含有效事件。', {kind: 'response', retryable: false});
+  }
+  const rawBody: OpenAICompatibleResponseBody = {
+    model,
+    usage,
+    choices: [{
+      message: {content, ...(typeof refusal === 'string' ? {refusal} : {})},
+      finish_reason: finishReason,
+    }],
+  };
+  return buildNormalizedTextResponse(response, content, finishReason, usage, model, rawBody);
+}
 
 /** 读取并释放由 normalizeSuccessfulTextResponse 预校验提取的文本，避免 standalone 执行器二次流式解析。 */
 function consumePreNormalizedOpenAIText(response: Response): string | undefined {
@@ -147,8 +260,13 @@ function sanitizeUsageForAiSdk(value: unknown): Record<string, unknown> | undefi
 
 async function normalizeSuccessfulTextResponse(
   response: Response,
+  onTextDelta?: (delta: string) => void,
 ): Promise<{response: Response; body?: OpenAICompatibleResponseBody}> {
   if (!response.ok) return {response};
+
+  if (onTextDelta && response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+    return readOpenAISseStream(response, onTextDelta);
+  }
 
   try {
     const body = await response.clone().json() as OpenAICompatibleResponseBody;
@@ -157,42 +275,9 @@ async function normalizeSuccessfulTextResponse(
     const finishReason = choice?.finish_reason;
     if (typeof content !== 'string') return {response, body};
 
-    // FluentRead 只消费文本。这里重建旧适配器接受的最小响应结构，避免非标准可选元数据
-    // （例如字符串形式的 token 数量）导致 SDK 拒绝原本有效的翻译；有效数值 usage
-    // 会继续交给 SDK，并同时由本地统计观察器读取。
-    const normalizedBody: Record<string, unknown> = {
-      choices: [{
-        message: {role: 'assistant', content},
-        finish_reason: typeof finishReason === 'string' ? finishReason : null,
-      }],
-    };
-    const sanitizedUsage = sanitizeUsageForAiSdk(body.usage);
-    if (sanitizedUsage) normalizedBody.usage = sanitizedUsage;
-    if (typeof body.model === 'string' && body.model.trim()) normalizedBody.model = body.model.trim();
-    const headers = new Headers(response.headers);
-    headers.delete('content-length');
-    headers.delete('content-encoding');
-    headers.set('content-type', 'application/json');
     // 克隆已读完且下游改读重建响应，原始 tee 分支不会再被消费；立即丢弃其缓存。
     cancelUnreadResponseBody(response);
-    // 生产路径经 PRE_NORMALIZED_TEXT_RESPONSES 直接消费文本并 cancel body；
-    // highWaterMark: 0 的惰性 ReadableStream 仅在调用方真实读取 body 时才执行 JSON.stringify。
-    const lazyBody = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        controller.enqueue(NORMALIZED_RESPONSE_ENCODER.encode(JSON.stringify(normalizedBody)));
-        controller.close();
-      },
-    }, {highWaterMark: 0});
-    const normalizedResponse = new Response(lazyBody, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
-    PRE_NORMALIZED_TEXT_RESPONSES.set(normalizedResponse, content);
-    return {
-      response: normalizedResponse,
-      body,
-    };
+    return buildNormalizedTextResponse(response, content, finishReason, body.usage, body.model, body);
   } catch {
     return {response};
   }
@@ -203,6 +288,7 @@ function compatibilityFetch(
   request: AiSdkTranslationRequest,
   requestedModel: string,
   compactBatch: boolean,
+  onTextDelta?: (delta: string) => void,
 ) {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     let startedAt: number | undefined;
@@ -240,7 +326,7 @@ function compatibilityFetch(
             drained = bounded.drained;
             response = await bounded.result;
           }
-          const normalized = await normalizeSuccessfulTextResponse(response);
+          const normalized = await normalizeSuccessfulTextResponse(response, onTextDelta);
           return {response, normalized, cooldownError, startedAt: attemptStartedAt};
         })();
         // 给调用方返回有界错误不代表不合作的底层传输已结束；同时持有真实
@@ -408,16 +494,22 @@ async function translateSingle(
   // 自定义 OpenAI 服务直连官方 API；只改本次 payload，不改保存的别名及 Thinking 偏好。
   payload.model = resolveOfficialMimoModel(endpoint.endpoint, payload.model);
 
-  // 协议的 stream 标记由 SDK 管理。自定义请求体仍可替换 model/messages，并添加任意
-  // OpenAI 兼容 provider 字段，但不能绕过解析器把 generateText 调用切换为 SSE。
-  const requestBody = normalizeChatCompletionRequest(endpoint.endpoint, {...payload, stream: false}, service);
   const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
+  const streamObserver = compactBatch && !templateInput.imageInput
+    ? request[TRANSLATION_STREAM_OBSERVER]
+    : undefined;
+  // 协议的 stream 标记由受控传输层管理：仅当后台显式挂接流式观察器且属于文本紧凑批次时启用 SSE，
+  // 上游代理若无视 stream:true 返回普通 JSON 仍由 normalizeSuccessfulTextResponse 透明兜底。
+  const requestBody = normalizeChatCompletionRequest(endpoint.endpoint, {
+    ...payload,
+    stream: Boolean(streamObserver),
+  }, service);
   const abortContext = createRequestAbortContext(
     normalizedTimeout(request.requestTimeoutMs, current.aiRequestTimeoutMs),
     request.abortSignal,
   );
 
-  const transportFetch = compatibilityFetch(endpoint, request, payload.model, compactBatch);
+  const transportFetch = compatibilityFetch(endpoint, request, payload.model, compactBatch, streamObserver);
 
   try {
     return await runPreparedRequest({

@@ -1,10 +1,10 @@
 /**
  * @file scripts/wasm/transformers-v3-slim-build.ts
- * 文件职责：为本地翻译与视频字幕转写两个 Worker 提供按需模块化的 `@huggingface/transformers`（3.8.1）构建插件。
+ * 文件职责：将本地翻译与视频字幕转写两个 Worker 的 `@huggingface/transformers` 统一收口到已安装的 `@huggingface/transformers-kokoro`（4.2.0）精简运行时，彻底消除 v3.8.1 重复打包。
  * 主要内容：
- * - 严格锁定上游 `@huggingface/transformers@3.8.1` 版本与关键源码文件，避免静默漂移；
- * - 仅将非 `@uzen/kokoro-js` 导入的 `@huggingface/transformers` 重定向到精简虚拟入口，保持与 `kokoroTransformersBuildPlugin`（v4.2.0）完全隔离；
- * - 从上游 `src/models.js`、`src/pipelines.js`、`src/tokenizers.js` 按唯一锚点确定性裁剪出 2 个 Worker 实际可达的架构（Marian、M2M100/NLLB、Whisper）、两条流水线（`translation`、`automatic-speech-recognition`）及对应分词器与处理器，剔除全部 CausalLM、200+ 个视觉/多模态模型、60+ 个图像/视频/音频处理器、`RawImage` 与 `@huggingface/jinja` 模板引擎；
+ * - 严格锁定上游 `@huggingface/transformers-kokoro`（v4.2.0）版本与关键模块化源码文件，避免静默漂移；
+ * - 仅将非 `@uzen/kokoro-js` 导入的 `@huggingface/transformers` 重定向到基于 v4.2.0 的精简虚拟入口，与 `kokoroTransformersBuildPlugin` 共享同一套 `env`/`Tensor`/`modeling_utils`/`backends/onnx` 单例，实现 0 字节 v3.8.1 打包；
+ * - 拦截 v4.2.0 的全量桶文件（`models/models.js`、`models/registry.js`、`models/tokenizers.js`、`models/processors.js`、`models/image_processors.js`、`models/feature_extractors.js`、`pipelines/index.js`、`utils/image.js`），仅保留生产可达的 4 个模型架构（Marian、M2M100/NLLB、Whisper、StyleTextToSpeech2）、2 条流水线（`translation`、`automatic-speech-recognition`）及对应分词器与处理器；
  * - 按唯一锚点修复上游 `src/backends/onnx.js` 中 `webInferenceChain` 单次推理失败后永久毒化队列的缺陷。
  * 模块边界：纯构建期 Vite/Rolldown 插件，不修改 `node_modules`，不改变正常推理语义或 `onnxruntime-web` 共享解析。
  */
@@ -15,31 +15,52 @@ import {fileURLToPath} from 'node:url';
 import type {Plugin} from 'vite';
 
 const PROJECT_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-export const EXPECTED_TRANSFORMERS_V3_VERSION = '3.8.1';
+export const EXPECTED_TRANSFORMERS_V4_VERSION = '4.2.0';
+/** 兼容既有测试导出名，现指向统一收口后的 v4.2.0 版本。 */
+export const EXPECTED_TRANSFORMERS_V3_VERSION = EXPECTED_TRANSFORMERS_V4_VERSION;
 
-const VIRTUAL_ENTRY_ID = '\0fluentread-transformers-v3-slim:entry';
-const VIRTUAL_PROCESSORS_ID = '\0fluentread-transformers-v3-slim:processors';
-const VIRTUAL_IMAGE_PROCESSORS_ID = '\0fluentread-transformers-v3-slim:image-processors';
-const VIRTUAL_FEATURE_EXTRACTORS_ID = '\0fluentread-transformers-v3-slim:feature-extractors';
-const VIRTUAL_STUB_EMPTY = '\0fluentread-transformers-v3-slim:empty';
-const VIRTUAL_STUB_JINJA = '\0fluentread-transformers-v3-slim:jinja';
-const VIRTUAL_STUB_IMAGE = '\0fluentread-transformers-v3-slim:raw-image';
+const VIRTUAL_ENTRY_ID = '\0fluentread-transformers-v4-slim:entry';
+const VIRTUAL_MODELS_ID = '\0fluentread-transformers-v4-slim:models';
+const VIRTUAL_REGISTRY_ID = '\0fluentread-transformers-v4-slim:registry';
+const VIRTUAL_TOKENIZERS_ID = '\0fluentread-transformers-v4-slim:tokenizers';
+const VIRTUAL_PROCESSORS_ID = '\0fluentread-transformers-v4-slim:processors';
+const VIRTUAL_IMAGE_PROCESSORS_ID = '\0fluentread-transformers-v4-slim:image-processors';
+const VIRTUAL_FEATURE_EXTRACTORS_ID = '\0fluentread-transformers-v4-slim:feature-extractors';
+const VIRTUAL_PIPELINES_INDEX_ID = '\0fluentread-transformers-v4-slim:pipelines-index';
+const VIRTUAL_STUB_EMPTY = '\0fluentread-transformers-v4-slim:empty';
+const VIRTUAL_STUB_STREAM = '\0fluentread-transformers-v4-slim:node-stream';
+const VIRTUAL_STUB_STREAM_PROMISES = '\0fluentread-transformers-v4-slim:node-stream-promises';
+const VIRTUAL_STUB_JINJA = '\0fluentread-transformers-v4-slim:jinja';
+const VIRTUAL_STUB_IMAGE = '\0fluentread-transformers-v4-slim:raw-image';
 
 const REQUIRED_SOURCE_FILES = [
     'env.js',
     'configs.js',
-    'models.js',
-    'pipelines.js',
-    'tokenizers.js',
     'backends/onnx.js',
     'utils/tensor.js',
+    'utils/audio.js',
+    'tokenization_utils.js',
     'generation/stopping_criteria.js',
+    'models/modeling_utils.js',
+    'models/auto/modeling_auto.js',
+    'models/auto/tokenization_auto.js',
     'models/auto/processing_auto.js',
     'models/auto/feature_extraction_auto.js',
+    'models/marian/modeling_marian.js',
+    'models/marian/tokenization_marian.js',
+    'models/m2m_100/modeling_m2m_100.js',
+    'models/m2m_100/tokenization_m2m_100.js',
+    'models/nllb/tokenization_nllb.js',
+    'models/whisper/modeling_whisper.js',
+    'models/whisper/tokenization_whisper.js',
     'models/whisper/processing_whisper.js',
     'models/whisper/feature_extraction_whisper.js',
-    'models/whisper/common_whisper.js',
-    'models/whisper/generation_whisper.js',
+    'models/style_text_to_speech_2/modeling_style_text_to_speech_2.js',
+    'pipelines.js',
+    'pipelines/_base.js',
+    'pipelines/text2text-generation.js',
+    'pipelines/translation.js',
+    'pipelines/automatic-speech-recognition.js',
 ] as const;
 
 const EMPTY_STUB_SPECIFIERS = new Set([
@@ -67,38 +88,24 @@ function isKokoroJsImporter(importer: string | undefined): boolean {
 function findUniqueIndex(source: string, anchor: string, label: string): number {
     const first = source.indexOf(anchor);
     if (first === -1 || source.indexOf(anchor, first + 1) !== -1) {
-        throw new Error(`Missing or ambiguous @huggingface/transformers@3.8.1 anchor: ${label}`);
+        throw new Error(`Missing or ambiguous @huggingface/transformers@${EXPECTED_TRANSFORMERS_V4_VERSION} anchor: ${label}`);
     }
     return first;
 }
 
-function sliceBetween(source: string, startAnchor: string, endAnchor: string, label: string): string {
-    const start = findUniqueIndex(source, startAnchor, `${label} (start)`);
-    const end = findUniqueIndex(source, endAnchor, `${label} (end)`);
-    if (end <= start) {
-        throw new Error(`Invalid @huggingface/transformers@3.8.1 anchor order: ${label}`);
-    }
-    return source.slice(start, end);
-}
-
-function removeUnique(source: string, target: string, label: string): string {
-    const idx = findUniqueIndex(source, target, label);
-    return `${source.slice(0, idx)}${source.slice(idx + target.length)}`;
-}
-
-/** 校验 `@huggingface/transformers` 版本锁定为 3.8.1 并解析其 `src/` 目录及符号链接前缀。 */
-export function resolveTransformersV3Src(projectRoot = PROJECT_ROOT): {
+/** 校验统一后的 `@huggingface/transformers-kokoro`（v4.2.0）版本锁定并解析其 `src/` 目录及符号链接前缀。 */
+export function resolveTransformersV4Src(projectRoot = PROJECT_ROOT): {
     readonly realSrcDir: string;
     readonly srcPrefixes: readonly string[];
 } {
     const require = createRequire(resolve(projectRoot, 'package.json'));
-    const entryPath = require.resolve('@huggingface/transformers');
+    const entryPath = require.resolve('@huggingface/transformers-kokoro');
     const packageRoot = dirname(dirname(entryPath));
     const packageJsonPath = resolve(packageRoot, 'package.json');
     const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {version?: unknown};
-    if (packageJson.version !== EXPECTED_TRANSFORMERS_V3_VERSION) {
+    if (packageJson.version !== EXPECTED_TRANSFORMERS_V4_VERSION) {
         throw new Error(
-            `Unsupported @huggingface/transformers version ${String(packageJson.version)} (expected ${EXPECTED_TRANSFORMERS_V3_VERSION}): review slim transformers v3 build plugin`,
+            `Unsupported @huggingface/transformers-kokoro version ${String(packageJson.version)} (expected ${EXPECTED_TRANSFORMERS_V4_VERSION}): review unified slim transformers v4 build plugin`,
         );
     }
 
@@ -107,7 +114,7 @@ export function resolveTransformersV3Src(projectRoot = PROJECT_ROOT): {
     for (const rel of REQUIRED_SOURCE_FILES) {
         const target = resolve(realSrcDir, rel);
         if (!fs.existsSync(target)) {
-            throw new Error(`Missing required @huggingface/transformers@${EXPECTED_TRANSFORMERS_V3_VERSION} source file: ${rel}`);
+            throw new Error(`Missing required @huggingface/transformers@${EXPECTED_TRANSFORMERS_V4_VERSION} source file: ${rel}`);
         }
     }
 
@@ -118,230 +125,22 @@ export function resolveTransformersV3Src(projectRoot = PROJECT_ROOT): {
     return {realSrcDir, srcPrefixes: [...prefixes]};
 }
 
-/** 裁剪 `src/models.js`，仅保留 `PreTrainedModel` 核心及 2 个 Worker 可达的翻译/语音模型架构。 */
-export function pruneTransformersV3ModelsSource(rawSource: string): string {
-    const source = normalizeNewlines(rawSource);
-    const bertAnchor = '// Bert models\nexport class BertPreTrainedModel extends PreTrainedModel { }';
-    const coreEnd = findUniqueIndex(source, bertAnchor, 'models.js core end');
-    const core = removeUnique(
-        source.slice(0, coreEnd),
-        "import { RawImage } from './utils/image.js';\n",
-        'models.js RawImage import',
-    );
+/** 兼容既有导出名，指向统一后的 v4.2.0 源码解析。 */
+export const resolveTransformersV3Src = resolveTransformersV4Src;
 
-    const whisperSection = sliceBetween(
-        source,
-        '// Whisper models\nexport class WhisperPreTrainedModel extends PreTrainedModel {',
-        'export class LiteWhisperForConditionalGeneration extends WhisperForConditionalGeneration { }',
-        'models.js Whisper models',
-    );
-
-    const pretrainedMixin = sliceBetween(
-        source,
-        'export class PretrainedMixin {',
-        'const MODEL_MAPPING_NAMES_ENCODER_ONLY = new Map([',
-        'models.js PretrainedMixin',
-    );
-
-    const slimTail = [
-        '// Slimmed Seq2Seq translation architectures (OPUS-MT Marian, M2M100, NLLB-200)',
-        'export class MarianPreTrainedModel extends PreTrainedModel {}',
-        'export class MarianModel extends MarianPreTrainedModel {}',
-        'export class MarianMTModel extends MarianPreTrainedModel {}',
-        'export class M2M100PreTrainedModel extends PreTrainedModel {}',
-        'export class M2M100Model extends M2M100PreTrainedModel {}',
-        'export class M2M100ForConditionalGeneration extends M2M100PreTrainedModel {}',
-        '',
-        pretrainedMixin,
-        'const MODEL_MAPPING_NAMES_ENCODER_ONLY = new Map();',
-        'const MODEL_MAPPING_NAMES_ENCODER_DECODER = new Map([',
-        "    ['marian', ['MarianModel', MarianModel]],",
-        "    ['whisper', ['WhisperModel', WhisperModel]],",
-        "    ['m2m_100', ['M2M100Model', M2M100Model]],",
-        ']);',
-        'const MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES = new Map([',
-        "    ['whisper', ['WhisperForConditionalGeneration', WhisperForConditionalGeneration]],",
-        ']);',
-        'const MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING_NAMES = new Map([',
-        "    ['marian', ['MarianMTModel', MarianMTModel]],",
-        "    ['m2m_100', ['M2M100ForConditionalGeneration', M2M100ForConditionalGeneration]],",
-        ']);',
-        'const MODEL_FOR_VISION_2_SEQ_MAPPING_NAMES = new Map();',
-        'const CUSTOM_ARCHITECTURES = new Map();',
-        '',
-        'const MODEL_CLASS_TYPE_MAPPING = [',
-        '    [MODEL_MAPPING_NAMES_ENCODER_ONLY, MODEL_TYPES.EncoderOnly],',
-        '    [MODEL_MAPPING_NAMES_ENCODER_DECODER, MODEL_TYPES.EncoderDecoder],',
-        '    [MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING_NAMES, MODEL_TYPES.Seq2Seq],',
-        '    [MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES, MODEL_TYPES.Seq2Seq],',
-        '];',
-        'for (const [mappings, type] of MODEL_CLASS_TYPE_MAPPING) {',
-        '    for (const [name, model] of mappings.values()) {',
-        '        MODEL_TYPE_MAPPING.set(name, type);',
-        '        MODEL_CLASS_TO_NAME_MAPPING.set(model, name);',
-        '        MODEL_NAME_TO_CLASS_MAPPING.set(name, model);',
-        '    }',
-        '}',
-        '',
-        'export class AutoModel extends PretrainedMixin {',
-        '    static MODEL_CLASS_MAPPINGS = MODEL_CLASS_TYPE_MAPPING.map(x => x[0]);',
-        '    static BASE_IF_FAIL = true;',
-        '}',
-        'export class AutoModelForSeq2SeqLM extends PretrainedMixin {',
-        '    static MODEL_CLASS_MAPPINGS = [MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING_NAMES];',
-        '}',
-        'export class AutoModelForSpeechSeq2Seq extends PretrainedMixin {',
-        '    static MODEL_CLASS_MAPPINGS = [MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES];',
-        '}',
-        '',
-    ].join('\n');
-
-    return `${core}\n${whisperSection}\n${slimTail}`;
-}
-
-/** 裁剪 `src/pipelines.js`，仅保留 `translation` 与 `automatic-speech-recognition` 两条生产流水线。 */
-export function pruneTransformersV3PipelinesSource(rawSource: string): string {
-    const source = normalizeNewlines(rawSource);
-    const prepareAudios = sliceBetween(
-        source,
-        'async function prepareAudios(audios, sampling_rate) {',
-        'function get_bounding_box(box, asInteger) {',
-        'pipelines.js prepareAudios',
-    );
-    const basePipeline = sliceBetween(
-        source,
-        'export class Pipeline extends Callable {',
-        'export class TextClassificationPipeline extends',
-        'pipelines.js Pipeline',
-    );
-    const text2TextPipeline = sliceBetween(
-        source,
-        'export class Text2TextGenerationPipeline extends',
-        'export class SummarizationPipeline extends',
-        'pipelines.js Text2TextGenerationPipeline',
-    );
-    const translationPipeline = sliceBetween(
-        source,
-        'export class TranslationPipeline extends',
-        'function isChat(x) {',
-        'pipelines.js TranslationPipeline',
-    );
-    const asrPipeline = sliceBetween(
-        source,
-        'export class AutomaticSpeechRecognitionPipeline extends',
-        'export class ImageToTextPipeline extends',
-        'pipelines.js AutomaticSpeechRecognitionPipeline',
-    );
-    const pipelineFactoryStart = findUniqueIndex(source, 'export async function pipeline(', 'pipelines.js pipeline factory');
-    const pipelineFactory = source.slice(pipelineFactoryStart);
-
-    return [
-        "import { AutoTokenizer, PreTrainedTokenizer } from './tokenizers.js';",
-        "import { AutoModelForSeq2SeqLM, AutoModelForSpeechSeq2Seq, PreTrainedModel } from './models.js';",
-        "import { AutoProcessor } from './models/auto/processing_auto.js';",
-        "import { Processor } from './base/processing_utils.js';",
-        "import { Callable } from './utils/generic.js';",
-        "import { dispatchCallback } from './utils/core.js';",
-        "import { max, round } from './utils/maths.js';",
-        "import { read_audio } from './utils/audio.js';",
-        "import { Tensor } from './utils/tensor.js';",
-        '',
-        prepareAudios,
-        basePipeline,
-        text2TextPipeline,
-        translationPipeline,
-        asrPipeline,
-        'const SUPPORTED_TASKS = Object.freeze({',
-        '    "translation": {',
-        '        "tokenizer": AutoTokenizer,',
-        '        "pipeline": TranslationPipeline,',
-        '        "model": AutoModelForSeq2SeqLM,',
-        '        "default": { "model": "Xenova/t5-small" },',
-        '        "type": "text",',
-        '    },',
-        '    "automatic-speech-recognition": {',
-        '        "tokenizer": AutoTokenizer,',
-        '        "pipeline": AutomaticSpeechRecognitionPipeline,',
-        '        "model": [AutoModelForSpeechSeq2Seq],',
-        '        "processor": AutoProcessor,',
-        '        "default": { "model": "Xenova/whisper-tiny.en" },',
-        '        "type": "multimodal",',
-        '    },',
-        '});',
-        'const TASK_ALIASES = Object.freeze({',
-        '    "asr": "automatic-speech-recognition",',
-        '});',
-        '',
-        pipelineFactory,
-    ].join('\n');
-}
-
-/** 裁剪 `src/tokenizers.js`，保留 `PreTrainedTokenizer` 核心与 Marian/M2M100/NLLB/Whisper 分词器子类。 */
-export function pruneTransformersV3TokenizersSource(rawSource: string): string {
-    const source = normalizeNewlines(rawSource);
-    const coreEnd = findUniqueIndex(
-        source,
-        'export class BertTokenizer extends PreTrainedTokenizer {',
-        'tokenizers.js core end',
-    );
-    const core = source.slice(0, coreEnd);
-
-    const translationAndWhisperSection = sliceBetween(
-        source,
-        'function _build_translation_inputs(self, raw_inputs, tokenizer_options, generate_kwargs) {',
-        'export class CodeGenTokenizer extends PreTrainedTokenizer { }',
-        'tokenizers.js NLLB/M2M100/Whisper tokenizers',
-    );
-    const marianSection = sliceBetween(
-        source,
-        'export class MarianTokenizer extends PreTrainedTokenizer {',
-        'export class Wav2Vec2CTCTokenizer extends PreTrainedTokenizer { }',
-        'tokenizers.js MarianTokenizer',
-    );
-
-    const autoStart = findUniqueIndex(source, 'export class AutoTokenizer {', 'tokenizers.js AutoTokenizer');
-    const autoTail = source.slice(autoStart);
-    const fromPretrainedStart = findUniqueIndex(
-        autoTail,
-        '    static async from_pretrained(pretrained_model_name_or_path, {',
-        'tokenizers.js AutoTokenizer.from_pretrained',
-    );
-    const autoFromPretrained = autoTail.slice(fromPretrainedStart);
-
-    return [
-        core,
-        translationAndWhisperSection,
-        marianSection,
-        'export class AutoTokenizer {',
-        '    static TOKENIZER_CLASS_MAPPING = {',
-        '        WhisperTokenizer,',
-        '        MarianTokenizer,',
-        '        NllbTokenizer,',
-        '        M2M100Tokenizer,',
-        '        PreTrainedTokenizer,',
-        '    };',
-        '',
-        autoFromPretrained,
-    ].join('\n');
-}
-
-/** 修复 `src/backends/onnx.js` 中 `webInferenceChain` 单次推理失败后永久毒化后续调用的问题。 */
-export function patchTransformersV3OnnxBackendSource(rawSource: string): string {
+/** 修复 v4.2.0 `src/backends/onnx.js` 中 `webInferenceChain` 单次推理失败后永久毒化后续调用的问题。 */
+export function patchTransformersV4OnnxBackendSource(rawSource: string): string {
     const source = normalizeNewlines(rawSource);
     const target = [
         'export async function runInferenceSession(session, ortFeed) {',
         '    const run = () => session.run(ortFeed);',
-        '    const output = await (IS_WEB_ENV',
-        '        ? (webInferenceChain = webInferenceChain.then(run))',
-        '        : run()',
-        '    );',
-        '    return output;',
+        '    return apis.IS_WEB_ENV ? (webInferenceChain = webInferenceChain.then(run)) : run();',
         '}',
     ].join('\n');
     const replacement = [
         'export async function runInferenceSession(session, ortFeed) {',
         '    const run = () => session.run(ortFeed);',
-        '    if (!IS_WEB_ENV) return await run();',
+        '    if (!apis.IS_WEB_ENV) return await run();',
         '    const next = webInferenceChain.then(run, run);',
         '    webInferenceChain = next.catch(() => {});',
         '    return await next;',
@@ -351,74 +150,229 @@ export function patchTransformersV3OnnxBackendSource(rawSource: string): string 
     return `${source.slice(0, idx)}${replacement}${source.slice(idx + target.length)}`;
 }
 
+/** 兼容既有导出名。 */
+export const patchTransformersV3OnnxBackendSource = patchTransformersV4OnnxBackendSource;
+
+function buildSlimModelsCode(realSrcDir: string): string {
+    const srcImport = (rel: string): string => JSON.stringify(normalizePath(resolve(realSrcDir, rel)));
+    return [
+        `export { MarianPreTrainedModel, MarianModel, MarianMTModel } from ${srcImport('models/marian/modeling_marian.js')};`,
+        `export { M2M100PreTrainedModel, M2M100Model, M2M100ForConditionalGeneration } from ${srcImport('models/m2m_100/modeling_m2m_100.js')};`,
+        `export { WhisperPreTrainedModel, WhisperModel, WhisperForConditionalGeneration } from ${srcImport('models/whisper/modeling_whisper.js')};`,
+        `export { StyleTextToSpeech2Model } from ${srcImport('models/style_text_to_speech_2/modeling_style_text_to_speech_2.js')};`,
+        '',
+    ].join('\n');
+}
+
+function buildSlimRegistryCode(realSrcDir: string): string {
+    const srcImport = (rel: string): string => JSON.stringify(normalizePath(resolve(realSrcDir, rel)));
+    return [
+        `import {`,
+        `    MODEL_TYPES,`,
+        `    MODEL_TYPE_MAPPING,`,
+        `    MODEL_NAME_TO_CLASS_MAPPING,`,
+        `    MODEL_CLASS_TO_NAME_MAPPING,`,
+        `    PreTrainedModel,`,
+        `    registerTaskMappings,`,
+        `} from ${srcImport('models/modeling_utils.js')};`,
+        `import * as ALL_MODEL_FILES from ${srcImport('models/models.js')};`,
+        '',
+        `const EMPTY_MAP = new Map();`,
+        `const MODEL_MAPPING_NAMES_ENCODER_ONLY = new Map([`,
+        `    ['style_text_to_speech_2', 'StyleTextToSpeech2Model'],`,
+        `]);`,
+        `const MODEL_MAPPING_NAMES_ENCODER_DECODER = new Map([`,
+        `    ['marian', 'MarianModel'],`,
+        `    ['whisper', 'WhisperModel'],`,
+        `    ['m2m_100', 'M2M100Model'],`,
+        `]);`,
+        `const MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING_NAMES = new Map([`,
+        `    ['marian', 'MarianMTModel'],`,
+        `    ['m2m_100', 'M2M100ForConditionalGeneration'],`,
+        `]);`,
+        `const MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES = new Map([`,
+        `    ['whisper', 'WhisperForConditionalGeneration'],`,
+        `]);`,
+        `export const CUSTOM_ARCHITECTURES = new Map();`,
+        `export const MODEL_CLASS_TYPE_MAPPING = [`,
+        `    [MODEL_MAPPING_NAMES_ENCODER_ONLY, MODEL_TYPES.EncoderOnly],`,
+        `    [MODEL_MAPPING_NAMES_ENCODER_DECODER, MODEL_TYPES.EncoderDecoder],`,
+        `    [MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING_NAMES, MODEL_TYPES.Seq2Seq],`,
+        `    [MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES, MODEL_TYPES.Seq2Seq],`,
+        `];`,
+        `for (const [mappings, type] of MODEL_CLASS_TYPE_MAPPING) {`,
+        `    for (const name of mappings.values()) {`,
+        `        const model = ALL_MODEL_FILES[name];`,
+        `        MODEL_TYPE_MAPPING.set(name, type);`,
+        `        MODEL_CLASS_TO_NAME_MAPPING.set(model, name);`,
+        `        MODEL_NAME_TO_CLASS_MAPPING.set(name, model);`,
+        `    }`,
+        `}`,
+        `MODEL_TYPE_MAPPING.set('PreTrainedModel', MODEL_TYPES.EncoderOnly);`,
+        `MODEL_CLASS_TO_NAME_MAPPING.set(PreTrainedModel, 'PreTrainedModel');`,
+        `export const MODEL_MAPPINGS = {`,
+        `    MODEL_MAPPING_NAMES_ENCODER_ONLY,`,
+        `    MODEL_MAPPING_NAMES_ENCODER_DECODER,`,
+        `    MODEL_FOR_SEQUENCE_CLASSIFICATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_TOKEN_CLASSIFICATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_TEXT_TO_SPECTROGRAM_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_TEXT_TO_WAVEFORM_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_MASKED_LM_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_QUESTION_ANSWERING_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_IMAGE_CLASSIFICATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_IMAGE_SEGMENTATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_SEMANTIC_SEGMENTATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_UNIVERSAL_SEGMENTATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_OBJECT_DETECTION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_ZERO_SHOT_OBJECT_DETECTION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_MASK_GENERATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_CTC_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_AUDIO_CLASSIFICATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_AUDIO_XVECTOR_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_AUDIO_FRAME_CLASSIFICATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_DOCUMENT_QUESTION_ANSWERING_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_IMAGE_MATTING_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_IMAGE_TO_IMAGE_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_DEPTH_ESTIMATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_NORMAL_ESTIMATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_POSE_ESTIMATION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_IMAGE_FEATURE_EXTRACTION_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_IMAGE_TEXT_TO_TEXT_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_AUDIO_TEXT_TO_TEXT_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING_NAMES,`,
+        `    MODEL_FOR_SPEECH_SEQ_2_SEQ_MAPPING_NAMES,`,
+        `    MODEL_FOR_CAUSAL_LM_MAPPING_NAMES: EMPTY_MAP,`,
+        `    MODEL_FOR_VISION_2_SEQ_MAPPING_NAMES: EMPTY_MAP,`,
+        `};`,
+        `registerTaskMappings(MODEL_MAPPINGS);`,
+        '',
+    ].join('\n');
+}
+
+function buildSlimTokenizersCode(realSrcDir: string): string {
+    const srcImport = (rel: string): string => JSON.stringify(normalizePath(resolve(realSrcDir, rel)));
+    return [
+        `export { PreTrainedTokenizer } from ${srcImport('tokenization_utils.js')};`,
+        `export { MarianTokenizer } from ${srcImport('models/marian/tokenization_marian.js')};`,
+        `export { M2M100Tokenizer } from ${srcImport('models/m2m_100/tokenization_m2m_100.js')};`,
+        `export { NllbTokenizer } from ${srcImport('models/nllb/tokenization_nllb.js')};`,
+        `export { WhisperTokenizer } from ${srcImport('models/whisper/tokenization_whisper.js')};`,
+        '',
+    ].join('\n');
+}
+
+function buildSlimPipelinesIndexCode(realSrcDir: string): string {
+    const srcImport = (rel: string): string => JSON.stringify(normalizePath(resolve(realSrcDir, rel)));
+    const unusedPipelines = [
+        'TextClassificationPipeline',
+        'TokenClassificationPipeline',
+        'QuestionAnsweringPipeline',
+        'FillMaskPipeline',
+        'SummarizationPipeline',
+        'TextGenerationPipeline',
+        'ZeroShotClassificationPipeline',
+        'AudioClassificationPipeline',
+        'ZeroShotAudioClassificationPipeline',
+        'TextToAudioPipeline',
+        'ImageToTextPipeline',
+        'ImageClassificationPipeline',
+        'ImageSegmentationPipeline',
+        'BackgroundRemovalPipeline',
+        'ZeroShotImageClassificationPipeline',
+        'ObjectDetectionPipeline',
+        'ZeroShotObjectDetectionPipeline',
+        'DocumentQuestionAnsweringPipeline',
+        'ImageToImagePipeline',
+        'DepthEstimationPipeline',
+        'FeatureExtractionPipeline',
+        'ImageFeatureExtractionPipeline',
+    ];
+    return [
+        `import { AutoModelForSeq2SeqLM, AutoModelForSpeechSeq2Seq } from ${srcImport('models/auto/modeling_auto.js')};`,
+        `import { Pipeline } from ${srcImport('pipelines/_base.js')};`,
+        `import { Text2TextGenerationPipeline } from ${srcImport('pipelines/text2text-generation.js')};`,
+        `import { TranslationPipeline } from ${srcImport('pipelines/translation.js')};`,
+        `import { AutomaticSpeechRecognitionPipeline } from ${srcImport('pipelines/automatic-speech-recognition.js')};`,
+        `export const SUPPORTED_TASKS = Object.freeze({`,
+        `    translation: {`,
+        `        pipeline: TranslationPipeline,`,
+        `        model: AutoModelForSeq2SeqLM,`,
+        `        default: { model: 'Xenova/t5-small' },`,
+        `        type: 'text',`,
+        `    },`,
+        `    'automatic-speech-recognition': {`,
+        `        pipeline: AutomaticSpeechRecognitionPipeline,`,
+        `        model: [AutoModelForSpeechSeq2Seq],`,
+        `        default: { model: 'Xenova/whisper-tiny.en' },`,
+        `        type: 'multimodal',`,
+        `    },`,
+        `});`,
+        `export const TASK_ALIASES = Object.freeze({ asr: 'automatic-speech-recognition' });`,
+        `export { Pipeline, Text2TextGenerationPipeline, TranslationPipeline, AutomaticSpeechRecognitionPipeline };`,
+        ...unusedPipelines.map((name) => `export const ${name} = undefined;`),
+        '',
+    ].join('\n');
+}
+
 function buildSlimEntryCode(realSrcDir: string): string {
     const srcImport = (rel: string): string => JSON.stringify(normalizePath(resolve(realSrcDir, rel)));
     return [
         `export { env } from ${srcImport('env.js')};`,
         `export { AutoConfig, PretrainedConfig } from ${srcImport('configs.js')};`,
+        `export { PreTrainedModel } from ${srcImport('models/modeling_utils.js')};`,
+        `export { AutoModel, AutoModelForSeq2SeqLM, AutoModelForSpeechSeq2Seq } from ${srcImport('models/auto/modeling_auto.js')};`,
         `export {`,
-        `    PreTrainedModel,`,
-        `    AutoModel,`,
-        `    AutoModelForSeq2SeqLM,`,
-        `    AutoModelForSpeechSeq2Seq,`,
         `    MarianModel,`,
         `    MarianMTModel,`,
         `    M2M100Model,`,
         `    M2M100ForConditionalGeneration,`,
         `    WhisperModel,`,
         `    WhisperForConditionalGeneration,`,
-        `} from ${srcImport('models.js')};`,
+        `    StyleTextToSpeech2Model,`,
+        `} from ${srcImport('models/models.js')};`,
+        `export { AutoTokenizer } from ${srcImport('models/auto/tokenization_auto.js')};`,
         `export {`,
-        `    AutoTokenizer,`,
         `    PreTrainedTokenizer,`,
         `    MarianTokenizer,`,
         `    M2M100Tokenizer,`,
         `    NllbTokenizer,`,
         `    WhisperTokenizer,`,
-        `} from ${srcImport('tokenizers.js')};`,
+        `} from ${srcImport('models/tokenizers.js')};`,
         `export {`,
         `    Pipeline,`,
         `    Text2TextGenerationPipeline,`,
         `    TranslationPipeline,`,
         `    AutomaticSpeechRecognitionPipeline,`,
-        `    pipeline,`,
-        `} from ${srcImport('pipelines.js')};`,
+        `} from ${srcImport('pipelines/index.js')};`,
+        `export { pipeline } from ${srcImport('pipelines.js')};`,
         `export { AutoProcessor } from ${srcImport('models/auto/processing_auto.js')};`,
         `export { AutoFeatureExtractor } from ${srcImport('models/auto/feature_extraction_auto.js')};`,
         `export { WhisperProcessor } from ${srcImport('models/whisper/processing_whisper.js')};`,
         `export { WhisperFeatureExtractor } from ${srcImport('models/whisper/feature_extraction_whisper.js')};`,
         `export { Tensor } from ${srcImport('utils/tensor.js')};`,
+        `export { RawAudio } from ${srcImport('utils/audio.js')};`,
         `export { InterruptableStoppingCriteria, StoppingCriteria, StoppingCriteriaList } from ${srcImport('generation/stopping_criteria.js')};`,
         '',
     ].join('\n');
 }
 
 /**
- * 为本地翻译与视频字幕转写 Worker 注入精简版 `@huggingface/transformers`（3.8.1）构建入口，
- * 剔除无关 CausalLM/视觉/多模态架构、图像处理器、其余 23 条流水线与 `@huggingface/jinja` 模板引擎。
+ * 为本地翻译与视频字幕转写 Worker 注入统一后的 `@huggingface/transformers@4.2.0`（`@huggingface/transformers-kokoro`）精简构建入口，
+ * 彻底消除 v3.8.1 运行时重复打包，并剔除无关 CausalLM/视觉/多模态架构、图像处理器、其余流水线与 `@huggingface/jinja` 模板引擎。
  */
 export function transformersV3SlimBuildPlugin(projectRoot = PROJECT_ROOT): Plugin {
-    const {realSrcDir, srcPrefixes} = resolveTransformersV3Src(projectRoot);
+    const {realSrcDir, srcPrefixes} = resolveTransformersV4Src(projectRoot);
     const entryCode = buildSlimEntryCode(realSrcDir);
+    const slimModelsCode = buildSlimModelsCode(realSrcDir);
+    const slimRegistryCode = buildSlimRegistryCode(realSrcDir);
+    const slimTokenizersCode = buildSlimTokenizersCode(realSrcDir);
+    const slimPipelinesIndexCode = buildSlimPipelinesIndexCode(realSrcDir);
     const slimProcessorsCode = `export { WhisperProcessor } from ${JSON.stringify(normalizePath(resolve(realSrcDir, 'models/whisper/processing_whisper.js')))};\n`;
     const slimFeatureExtractorsCode = `export { WhisperFeatureExtractor } from ${JSON.stringify(normalizePath(resolve(realSrcDir, 'models/whisper/feature_extraction_whisper.js')))};\n`;
 
-    let cachedModels: string | undefined;
-    let cachedPipelines: string | undefined;
-    let cachedTokenizers: string | undefined;
     let cachedOnnxBackend: string | undefined;
-
-    const getPrunedModels = (): string => (
-        cachedModels ??= pruneTransformersV3ModelsSource(fs.readFileSync(resolve(realSrcDir, 'models.js'), 'utf8'))
-    );
-    const getPrunedPipelines = (): string => (
-        cachedPipelines ??= pruneTransformersV3PipelinesSource(fs.readFileSync(resolve(realSrcDir, 'pipelines.js'), 'utf8'))
-    );
-    const getPrunedTokenizers = (): string => (
-        cachedTokenizers ??= pruneTransformersV3TokenizersSource(fs.readFileSync(resolve(realSrcDir, 'tokenizers.js'), 'utf8'))
-    );
     const getPatchedOnnxBackend = (): string => (
-        cachedOnnxBackend ??= patchTransformersV3OnnxBackendSource(fs.readFileSync(resolve(realSrcDir, 'backends/onnx.js'), 'utf8'))
+        cachedOnnxBackend ??= patchTransformersV4OnnxBackendSource(fs.readFileSync(resolve(realSrcDir, 'backends/onnx.js'), 'utf8'))
     );
 
     const matchSrcRelative = (filePath: string | undefined): string | null => {
@@ -440,38 +394,57 @@ export function transformersV3SlimBuildPlugin(projectRoot = PROJECT_ROOT): Plugi
                 if (isKokoroJsImporter(importer)) return null;
                 return VIRTUAL_ENTRY_ID;
             }
+            const resolvedDirect = matchSrcRelative(source);
+            if (resolvedDirect === 'models/models.js') return VIRTUAL_MODELS_ID;
+            if (resolvedDirect === 'models/registry.js') return VIRTUAL_REGISTRY_ID;
+            if (resolvedDirect === 'models/tokenizers.js') return VIRTUAL_TOKENIZERS_ID;
+            if (resolvedDirect === 'pipelines/index.js') return VIRTUAL_PIPELINES_INDEX_ID;
+
             const importerRel = matchSrcRelative(importer);
             if (importerRel === null) return null;
 
             if (EMPTY_STUB_SPECIFIERS.has(source)) return VIRTUAL_STUB_EMPTY;
+            if (source === 'node:stream') return VIRTUAL_STUB_STREAM;
+            if (source === 'node:stream/promises') return VIRTUAL_STUB_STREAM_PROMISES;
             if (source === '@huggingface/jinja') return VIRTUAL_STUB_JINJA;
 
             if (source.startsWith('.')) {
                 const resolvedRel = matchSrcRelative(resolve(dirname(normalizePath(importer!)), source));
+                if (resolvedRel === 'models/models.js') return VIRTUAL_MODELS_ID;
+                if (resolvedRel === 'models/registry.js') return VIRTUAL_REGISTRY_ID;
+                if (resolvedRel === 'models/tokenizers.js') return VIRTUAL_TOKENIZERS_ID;
                 if (resolvedRel === 'models/processors.js') return VIRTUAL_PROCESSORS_ID;
                 if (resolvedRel === 'models/image_processors.js') return VIRTUAL_IMAGE_PROCESSORS_ID;
                 if (resolvedRel === 'models/feature_extractors.js') return VIRTUAL_FEATURE_EXTRACTORS_ID;
+                if (resolvedRel === 'pipelines/index.js') return VIRTUAL_PIPELINES_INDEX_ID;
                 if (resolvedRel === 'utils/image.js') return VIRTUAL_STUB_IMAGE;
             }
             return null;
         },
         load(id) {
             if (id === VIRTUAL_ENTRY_ID) return entryCode;
+            if (id === VIRTUAL_MODELS_ID) return slimModelsCode;
+            if (id === VIRTUAL_REGISTRY_ID) return slimRegistryCode;
+            if (id === VIRTUAL_TOKENIZERS_ID) return slimTokenizersCode;
+            if (id === VIRTUAL_PIPELINES_INDEX_ID) return slimPipelinesIndexCode;
             if (id === VIRTUAL_PROCESSORS_ID) return slimProcessorsCode;
             if (id === VIRTUAL_IMAGE_PROCESSORS_ID) return 'export {};\n';
             if (id === VIRTUAL_FEATURE_EXTRACTORS_ID) return slimFeatureExtractorsCode;
             if (id === VIRTUAL_STUB_EMPTY) return 'export default {};\n';
+            if (id === VIRTUAL_STUB_STREAM) {
+                return 'const noop = () => {};\nexport const Readable = {fromWeb: noop};\nexport default {Readable};\n';
+            }
+            if (id === VIRTUAL_STUB_STREAM_PROMISES) {
+                return 'const noop = () => {};\nexport const pipeline = noop;\nexport default {pipeline};\n';
+            }
             if (id === VIRTUAL_STUB_JINJA) {
-                return 'export class Template { constructor() { throw new Error("Chat templates are not bundled in the slim transformers v3 runtime."); } }\n';
+                return 'export class Template { constructor() { throw new Error("Chat templates are not bundled in the slim transformers v4 runtime."); } }\n';
             }
             if (id === VIRTUAL_STUB_IMAGE) {
-                return 'export class RawImage { constructor() { throw new Error("Image processing is not bundled in the slim transformers v3 runtime."); } static async read() { throw new Error("Image processing is not bundled in the slim transformers v3 runtime."); } static fromTensor() { throw new Error("Image processing is not bundled in the slim transformers v3 runtime."); } }\n';
+                return 'export class RawImage { constructor() { throw new Error("Image processing is not bundled in the slim transformers v4 runtime."); } static async read() { throw new Error("Image processing is not bundled in the slim transformers v4 runtime."); } static fromTensor() { throw new Error("Image processing is not bundled in the slim transformers v4 runtime."); } }\n';
             }
 
             const rel = matchSrcRelative(id);
-            if (rel === 'models.js') return getPrunedModels();
-            if (rel === 'pipelines.js') return getPrunedPipelines();
-            if (rel === 'tokenizers.js') return getPrunedTokenizers();
             if (rel === 'backends/onnx.js') return getPatchedOnnxBackend();
             return null;
         },

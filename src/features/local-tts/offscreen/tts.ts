@@ -417,6 +417,7 @@ export interface LocalTtsStreamRequest {
     readonly speed?: number;
     readonly generation: number;
     readonly utteranceId: string;
+    readonly immediateFirstChunk?: boolean;
 }
 
 /**
@@ -450,6 +451,7 @@ export async function synthesizeLocalTtsStream(
                     speed: normalizedSpeed,
                     generation: request.generation,
                     utteranceId: request.utteranceId,
+                    ...(request.immediateFirstChunk ? {immediateFirstChunk: true} : {}),
                 },
                 SYNTHESIS_TIMEOUT_MS,
                 linkedSignal,

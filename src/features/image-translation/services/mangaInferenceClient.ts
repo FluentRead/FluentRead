@@ -13,11 +13,30 @@ import type {MangaOcrPage} from './mangaBubbles';
 import {isImageTextSegmentationSource,type ImageTextSegmentationSource} from './imageTextSegmentation';
 export {MangaModelAssetError};
 export interface MangaPatch {image: Float32Array; mask: Float32Array; width: number; height: number}
+export interface MangaApplyPatchPayload {
+    pixels: Uint8ClampedArray;
+    width: number;
+    region: import('./mangaRegions').MangaRegion;
+    mapping: {
+        patch: MangaPatch;
+        left: number;
+        top: number;
+        sourceWidth: number;
+        sourceHeight: number;
+        contentWidth: number;
+        contentHeight: number;
+        alpha?: number;
+        protection?: import('./mangaAlphaProtection').MangaAlphaProtection;
+        maskedBoxes?: Array<{x0: number; y0: number; x1: number; y1: number}>;
+        maskedSpans?: Array<number[] | undefined>;
+    };
+    output: Float32Array;
+}
 
 export type MangaInferenceProgress = (stage: 'preparing' | 'initializing' | 'recognizing', percent?: number) => void;
-export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel'; image?: string; patch?: MangaPatch; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource};
+export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'apply-patch' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel'; image?: string; patch?: MangaPatch; applyPatch?: MangaApplyPatchPayload; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource};
 export type MangaInferenceMessage = MangaInferenceRequest & {requestId: number; cpu: boolean};
-export interface MangaInferenceResponse {requestId: number; stage?: Parameters<MangaInferenceProgress>[0]; percent?: number; executionProviders?: Array<'webgpu' | 'wasm'>; download?: MangaDownloadState | null; success?: boolean; aborted?: boolean; result?: MangaOcrPage | Float32Array | Uint8Array | boolean; error?: string; errorKind?:'protocol'|'execution'|'asset'}
+export interface MangaInferenceResponse {requestId: number; stage?: Parameters<MangaInferenceProgress>[0]; percent?: number; executionProviders?: Array<'webgpu' | 'wasm'>; download?: MangaDownloadState | null; success?: boolean; aborted?: boolean; result?: MangaOcrPage | Float32Array | Uint8Array | Uint8ClampedArray | boolean; error?: string; errorKind?:'protocol'|'execution'|'asset'}
 export interface MangaInferenceDiagnostics {
     preference: 'auto' | 'cpu';
     cpuFallback: boolean;
@@ -177,17 +196,25 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             current.onerror = event => { if (worker === current) finish(new Error(event.message || '漫画推理 Worker 已停止'), true); };
             signal?.addEventListener('abort', abort, {once: true});
             watch(message.type.startsWith('dispose') ? 10_000 : cpu || message.type.startsWith('prepare') ? 120_000 : 60_000);
-            // RGBA 原图与可能需要 CPU 重试的 GPU 请求必须保留克隆快照；已锁定 CPU 的一次性 inpaint patch.image 缓冲可零拷贝转移。
-            const transferableImage = cpu
+            // RGBA 原图与可能需要 CPU 重试的 GPU 请求必须保留克隆快照；已锁定 CPU 的一次性 inpaint patch.image 或纯计算 apply-patch 缓冲可零拷贝转移。
+            const transferList: Transferable[] = [];
+            if (cpu
                 && message.type === 'inpaint'
                 && message.patch?.image instanceof Float32Array
                 && message.patch.image.byteOffset === 0
                 && message.patch.image.buffer instanceof ArrayBuffer
-                && message.patch.image.byteLength === message.patch.image.buffer.byteLength
-                ? [message.patch.image.buffer]
-                : undefined;
+                && message.patch.image.byteLength === message.patch.image.buffer.byteLength) {
+                transferList.push(message.patch.image.buffer);
+            } else if (message.type === 'apply-patch' && message.applyPatch) {
+                const {pixels, output} = message.applyPatch;
+                for (const view of [pixels, output]) {
+                    if (view.byteOffset === 0 && view.buffer instanceof ArrayBuffer && view.byteLength === view.buffer.byteLength) {
+                        transferList.push(view.buffer);
+                    }
+                }
+            }
             try {
-                if (transferableImage) current.postMessage({...message,requestId,cpu}, transferableImage);
+                if (transferList.length > 0) current.postMessage({...message,requestId,cpu}, transferList);
                 else current.postMessage({...message,requestId,cpu});
             }
             catch (error) { finish(error instanceof Error ? error : new Error(String(error)), true); }

@@ -417,7 +417,13 @@ async function synthesizeStreamWithModel(
         seconds += duration;
         flushPending(false);
         const phonemes = typeof item.phonemes === 'string' && item.phonemes.trim() ? item.phonemes.trim() : undefined;
-        pending = {pcm, samplingRate: rate, cue, phonemes};
+        if (request.immediateFirstChunk === true && chunkIndex === 0) {
+            // 首块直出：跳过 1-chunk 前瞻缓冲，让播放端在 ~200–400ms 内立即启动 AudioContext 队列。
+            pending = {pcm, samplingRate: rate, cue, phonemes};
+            flushPending(false);
+        } else {
+            pending = {pcm, samplingRate: rate, cue, phonemes};
+        }
     }
 
     if (!pending && chunkIndex === 0) throw new Error('本地 TTS 生成了静音音频');

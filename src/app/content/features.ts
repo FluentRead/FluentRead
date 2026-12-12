@@ -41,7 +41,7 @@ export {
     setFloatingBallPopupOpen,
     subscribeFloatingBallHiddenForPage,
     unmountFloatingBall,
-} from '@/src/features/floating-ball/public';
+} from './lazyFloatingBall';
 export {getActiveVideoSubtitleModeController} from '@/src/features/video-subtitle/content/activeModeController';
 export {videoSubtitleModeLabelKey} from '@/src/features/video-subtitle/content/modeShortcut';
 export {

@@ -20,6 +20,134 @@ import {isVideoSubtitleInTargetLanguage} from '../content/subtitleLanguage';
 import {serializeSubtitleFile, type SubtitleExportFormat} from '../content/subtitleExport';
 import {sanitizeSubtitleFilename, type VideoSubtitleCue} from '../content/youtubeSubtitleData';
 import {decodeLocalMediaToPcm16k, sliceLocalMediaWindows, type LocalMediaAudioSource, type LocalMediaDecodePorts} from './audioDecoder';
+import {
+    LOCAL_MEDIA_BINARY_CHANNEL_NAME,
+    type LocalMediaBinaryChannelMessage,
+} from '../transcription';
+import type {VideoTranscriptionResult} from '@/src/core/messaging/video';
+
+export interface LocalMediaDirectBinaryTransport {
+    transcribePcm16(request: {
+        streamId: string;
+        model: string;
+        sourceLanguage: string;
+        pcm16: Int16Array;
+        signal: AbortSignal;
+    }): Promise<VideoTranscriptionResult | null>;
+    close(): void;
+}
+
+/** 将归一化 Float32 PCM 量化为 Int16Array，供同源二进制通道零 Base64 直传。 */
+export function encodePcmFloat32ToInt16(samples: Float32Array): Int16Array {
+    const out = new Int16Array(samples.length);
+    for (let index = 0; index < samples.length; index += 1) {
+        const clamped = Math.max(-1, Math.min(1, samples[index]!));
+        out[index] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+    }
+    return out;
+}
+
+/**
+ * 创建同源 BroadcastChannel 二进制转写传输：
+ * 绕过 Base64 编码与 Background SW 双跳；Offscreen 未响应握手或环境不支持时返回 null 供调用方透明回退。
+ */
+export function createDirectBinaryTranscriptionTransport(
+    channelName: string = LOCAL_MEDIA_BINARY_CHANNEL_NAME,
+    handshakeTimeoutMs: number = 120,
+    requestTimeoutMs: number = 120_000,
+): LocalMediaDirectBinaryTransport | null {
+    if (typeof BroadcastChannel === 'undefined') return null;
+    const channel = new BroadcastChannel(channelName);
+    const pending = new Map<string, {
+        resolve: (value: VideoTranscriptionResult | null) => void;
+        reject?: (error: unknown) => void;
+        timer: ReturnType<typeof setTimeout>;
+    }>();
+    let readyPromise: Promise<boolean> | null = null;
+    let closed = false;
+
+    channel.onmessage = (event: MessageEvent<unknown>) => {
+        const data = event.data as LocalMediaBinaryChannelMessage | null;
+        if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
+        const entry = pending.get(data.requestId);
+        if (!entry) return;
+        if (data.kind === 'pong') {
+            clearTimeout(entry.timer);
+            pending.delete(data.requestId);
+            entry.resolve({text: '', segments: []});
+            return;
+        }
+        if (data.kind !== 'transcribe-result') return;
+        clearTimeout(entry.timer);
+        pending.delete(data.requestId);
+        if (data.success) entry.resolve(data.result);
+        else entry.reject?.(new Error(data.error || '本地离线识别失败'));
+    };
+
+    const ensureHandshake = (): Promise<boolean> => {
+        if (readyPromise) return readyPromise;
+        readyPromise = new Promise<boolean>((resolve) => {
+            const requestId = `ping:${crypto.randomUUID()}`;
+            const timer = setTimeout(() => {
+                pending.delete(requestId);
+                resolve(false);
+            }, handshakeTimeoutMs);
+            pending.set(requestId, {
+                resolve: () => resolve(true),
+                timer,
+            });
+            channel.postMessage({kind: 'ping', requestId} satisfies LocalMediaBinaryChannelMessage);
+        });
+        return readyPromise;
+    };
+
+    return {
+        async transcribePcm16(request): Promise<VideoTranscriptionResult | null> {
+            if (closed || request.signal.aborted) return null;
+            const available = await ensureHandshake();
+            if (!available || closed || request.signal.aborted) return null;
+            const requestId = `pcm:${crypto.randomUUID()}`;
+            return new Promise<VideoTranscriptionResult | null>((resolve, reject) => {
+                const finish = (value: VideoTranscriptionResult | null) => {
+                    clearTimeout(timer);
+                    request.signal.removeEventListener('abort', onAbort);
+                    pending.delete(requestId);
+                    resolve(value);
+                };
+                const onAbort = () => finish(null);
+                const timer = setTimeout(() => finish(null), requestTimeoutMs);
+                request.signal.addEventListener('abort', onAbort, {once: true});
+                pending.set(requestId, {
+                    resolve: finish,
+                    reject: (error) => {
+                        clearTimeout(timer);
+                        request.signal.removeEventListener('abort', onAbort);
+                        reject(error);
+                    },
+                    timer,
+                });
+                channel.postMessage({
+                    kind: 'transcribe-pcm16',
+                    requestId,
+                    streamId: request.streamId,
+                    model: request.model,
+                    sourceLanguage: request.sourceLanguage,
+                    pcm16: request.pcm16,
+                } satisfies LocalMediaBinaryChannelMessage);
+            });
+        },
+        close(): void {
+            if (closed) return;
+            closed = true;
+            for (const entry of pending.values()) {
+                entry.resolve(null);
+            }
+            pending.clear();
+            channel.onmessage = null;
+            channel.close();
+        },
+    };
+}
 
 export type LocalMediaTranscriptionPhase =
     | 'idle'
@@ -59,6 +187,7 @@ export interface LocalMediaTranscriptionPorts {
     getProvider(): VideoTranscriptionProvider;
     getNativeBaseUrl(): string;
     decode?: LocalMediaDecodePorts;
+    directBinary?: LocalMediaDirectBinaryTransport | null;
     onUpdate(snapshot: LocalMediaSessionSnapshot): void;
 }
 
@@ -200,6 +329,15 @@ export class LocalMediaTranscriptionSession {
                 }
             };
 
+            const ownedDirectTransport = this.ports.directBinary === undefined
+                && provider !== 'native-qwen'
+                && typeof window !== 'undefined'
+                && window.location?.protocol?.endsWith('-extension:')
+                ? createDirectBinaryTranscriptionTransport()
+                : null;
+            const directTransport = this.ports.directBinary !== undefined ? this.ports.directBinary : ownedDirectTransport;
+
+            try {
             for (let index = 0; index < windows.length; index += 1) {
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 const item = windows[index];
@@ -207,11 +345,22 @@ export class LocalMediaTranscriptionSession {
                     absorb(stabilizer.flush(0, true));
                     stabilizer.reset(true);
                 }
-                const response = await sendVideoSubtitleRequest(this.ports.send, {
-                    type: 'fluentReadTranscribeLocalVideoAudio',
-                    ...identity,
-                    audioPcm16Base64: encodeVideoAiPcm16Base64(item.pcm),
-                });
+                const directResult = directTransport && provider !== 'native-qwen'
+                    ? await directTransport.transcribePcm16({
+                        streamId: identity.streamId,
+                        model: identity.model,
+                        sourceLanguage: identity.sourceLanguage,
+                        pcm16: encodePcmFloat32ToInt16(item.pcm),
+                        signal: controller.signal,
+                    })
+                    : null;
+                const response = directResult
+                    ? {success: true as const, text: directResult.text, segments: directResult.segments, skipped: false}
+                    : await sendVideoSubtitleRequest(this.ports.send, {
+                        type: 'fluentReadTranscribeLocalVideoAudio',
+                        ...identity,
+                        audioPcm16Base64: encodeVideoAiPcm16Base64(item.pcm),
+                    });
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 if (!response.success) throw new Error(response.error || '本地离线识别失败');
                 if (response.skipped) throw new Error('本地识别请求被新任务打断，请重试');
@@ -238,6 +387,9 @@ export class LocalMediaTranscriptionSession {
                 const stable = finalizeTranscriptCues([...cueMap.values()], false);
                 if (stable.length > 0) this.cues = stable;
                 this.emit();
+            }
+            } finally {
+                ownedDirectTransport?.close();
             }
 
             absorb(stabilizer.flush(0, true));

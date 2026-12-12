@@ -4,6 +4,7 @@
  * 主要内容：基于脱敏公开配置构建与默认值的分组差异，支持分类与多词关键词筛选、默认值摘要截断，把差异键映射到具体 Options 分区/锚点，并严格拒绝凭据、敏感键与用户自建数据集合（词库/自定义服务/规则集）的单项重置与撤销。
  * 模块边界：零 DOM 与浏览器存储依赖的纯算法模块；不读取 browser.storage，也不直接修改传入配置对象。
  */
+import {currentModelIds, services} from '@/src/core/config/catalog';
 import {
   buildConfigDiff,
   type ConfigDiffGroupId,
@@ -58,8 +59,8 @@ export interface FilteredModifiedSettings {
 const CREDENTIAL_FIELD_SET: ReadonlySet<string> = new Set(CONFIG_CREDENTIAL_FIELDS);
 
 /**
- * 含用户长期维护的列表、规则或配置档集合的字段不支持一键单项清空，
- * 避免误操作丢失术语库、自定义服务、站点适配或样式方案。
+ * 含用户长期维护的列表、规则、配置档集合或目的地绑定端点/路由的字段不支持一键单项复位，
+ * 避免误操作丢失术语库、自定义服务、站点适配、样式方案或触发凭据解绑永久清除已保存 API Key。
  */
 const NON_RESETTABLE_FIELDS: ReadonlySet<string> = new Set([
   'glossaryLibraries',
@@ -74,9 +75,43 @@ const NON_RESETTABLE_FIELDS: ReadonlySet<string> = new Set([
   'disabledExtensionDomains',
   'translationOnlyDomains',
   'floatingBallDisabledDomains',
+  'informationHighlightEnabledDomains',
+  'informationHighlightDisabledDomains',
   'imageTranslationMangaSites',
+  'requestHeaderRules',
   'discoveredModels',
+  'proxy',
+  'custom',
+  'newApiUrl',
+  'azureOpenaiEndpoint',
+  'deeplx',
+  'deeplApiPlan',
+  'serviceRegion',
+  'minimaxBillingPlan',
+  'minimaxRegion',
+  'mimoBillingPlan',
+  'mimoRegion',
 ]);
+
+const TONGYI_DESTINATION_MODEL_FIELDS: ReadonlySet<string> = new Set([
+  'model',
+  'customModel',
+  'documentModel',
+  'documentCustomModel',
+]);
+
+const CUSTOM_HOTKEY_PARENT_FIELDS: Readonly<Record<string, readonly (keyof Config)[]>> = {
+  customHotkey: ['hotkey'],
+  customFloatingBallHotkey: ['floatingBallHotkey'],
+  customSelectionTranslatorHotkey: ['selectionTranslatorTrigger', 'selectionTranslatorHotkey'],
+  customInputBoxTranslationHotkey: ['inputBoxTranslationTrigger'],
+  customSelectionAreaHotkey: ['selectionAreaHotkey'],
+  customParagraphCopyHotkey: ['paragraphCopyHotkey'],
+  customSectionTranslationHotkey: ['sectionTranslationHotkey'],
+  customVideoSubtitleModeHotkey: ['videoSubtitleModeHotkey'],
+  customCommandPaletteHotkey: ['commandPaletteHotkey'],
+  customWholePageTranslateHotkey: ['wholePageTranslateHotkey'],
+};
 
 const GROUP_FALLBACK_DESTINATIONS: Readonly<Record<ConfigDiffGroupId, ModifiedSettingDestination>> = {
   general: {sectionId: 'settings-general'},
@@ -256,11 +291,49 @@ export function resolveModifiedSettingDestination(
   return GROUP_FALLBACK_DESTINATIONS[groupId];
 }
 
+function isDestinationBindingModelOverride(
+  rootField: string,
+  subKey: string | undefined,
+  currentConfig?: Config,
+): boolean {
+  if (!currentConfig) return false;
+  if (rootField === 'featureModels') {
+    return Object.values(currentConfig.featureModels).some(
+      mapping => mapping[services.tongyi] === currentModelIds.tongyiTokenPlan,
+    );
+  }
+  if (!TONGYI_DESTINATION_MODEL_FIELDS.has(rootField) || subKey !== services.tongyi) {
+    return false;
+  }
+  return currentConfig[rootField as 'model' | 'customModel' | 'documentModel' | 'documentCustomModel'][services.tongyi]
+    === currentModelIds.tongyiTokenPlan;
+}
+
+function resolveCoupledScalarFields(
+  rootField: string,
+  referenceRecord: Record<string, unknown>,
+): readonly (keyof Config)[] {
+  if (rootField === 'selectionTranslatorMode') return ['disableSelectionTranslator'];
+  if (rootField === 'disableSelectionTranslator') return ['selectionTranslatorMode'];
+  if (rootField === 'selectionTranslatorHotkey') return ['selectionTranslatorTrigger'];
+  if (rootField === 'selectionTranslatorTrigger') return ['selectionTranslatorHotkey'];
+  if (Object.hasOwn(CUSTOM_HOTKEY_PARENT_FIELDS, rootField)) {
+    const parents = CUSTOM_HOTKEY_PARENT_FIELDS[rootField]!;
+    if (referenceRecord[parents[0]!] === 'custom') return parents;
+  }
+  return [];
+}
+
 /** 判断某一项差异是否允许通过“单项恢复默认”按钮安全复位。 */
-export function isSafeResettableDiffKey(diffKey: string, defaults: Config = new Config()): boolean {
+export function isSafeResettableDiffKey(
+  diffKey: string,
+  defaults: Config = new Config(),
+  currentConfig?: Config,
+): boolean {
   const {rootField, subKey} = parseDiffKey(diffKey);
   if (!rootField || CREDENTIAL_FIELD_SET.has(rootField) || isSensitiveConfigKey(rootField)) return false;
   if (NON_RESETTABLE_FIELDS.has(rootField)) return false;
+  if (isDestinationBindingModelOverride(rootField, subKey, currentConfig)) return false;
   const defaultRecord = defaults as unknown as Record<string, unknown>;
   if (!Object.hasOwn(defaultRecord, rootField)) return false;
   if (subKey !== undefined) {
@@ -271,7 +344,7 @@ export function isSafeResettableDiffKey(diffKey: string, defaults: Config = new 
 }
 
 /**
- * 为单项恢复默认构建最小字段补丁；拒绝凭据、敏感键与用户自建数据集合。
+ * 为单项恢复默认构建最小字段补丁；拒绝凭据、敏感键、目的地绑定端点与用户自建数据集合。
  * 调用方直接把返回补丁交给 `requestConfigPatch` 即可经权威配置管线持久化。
  */
 export function buildSingleFieldResetPatch(
@@ -279,7 +352,7 @@ export function buildSingleFieldResetPatch(
   currentConfig: Config,
   defaults: Config = new Config(),
 ): Partial<Config> | null {
-  if (!isSafeResettableDiffKey(diffKey, defaults)) return null;
+  if (!isSafeResettableDiffKey(diffKey, defaults, currentConfig)) return null;
   const {rootField, subKey} = parseDiffKey(diffKey);
   const defaultRecord = defaults as unknown as Record<string, unknown>;
   const currentRecord = currentConfig as unknown as Record<string, unknown>;
@@ -299,35 +372,47 @@ export function buildSingleFieldResetPatch(
   const patch: Record<string, unknown> = {
     [rootField]: cloneConfigValue(defaultRecord[rootField]),
   };
-  if (rootField === 'selectionTranslatorMode') {
-    patch.disableSelectionTranslator = defaultRecord.disableSelectionTranslator;
+  for (const coupledField of resolveCoupledScalarFields(rootField, currentRecord)) {
+    patch[coupledField] = cloneConfigValue(defaultRecord[coupledField]);
   }
   return patch as Partial<Config>;
 }
 
 /**
  * 为单项恢复默认后的“撤销”操作构建精确恢复补丁，将目标字段还原为重置前的旧值。
- * 与 `buildSingleFieldResetPatch` 共用同一安全守卫，拒绝凭据、敏感键与集合字段。
+ * 与 `buildSingleFieldResetPatch` 共用同一安全守卫；映射子键在提供最新配置时仅合并该子键，避免覆盖其他子键并发改动。
  */
 export function buildSingleFieldRestorePatch(
   diffKey: string,
   previousConfig: Config,
   defaults: Config = new Config(),
+  currentConfig?: Config,
 ): Partial<Config> | null {
-  if (!isSafeResettableDiffKey(diffKey, defaults)) return null;
+  if (!isSafeResettableDiffKey(diffKey, defaults, previousConfig)) return null;
   const {rootField, subKey} = parseDiffKey(diffKey);
   const previousRecord = previousConfig as unknown as Record<string, unknown>;
 
   if (subKey !== undefined) {
     const previousMapping = isPlainRecord(previousRecord[rootField]) ? previousRecord[rootField] : {};
-    return {[rootField]: cloneConfigValue(previousMapping)} as Partial<Config>;
+    if (!currentConfig) {
+      return {[rootField]: cloneConfigValue(previousMapping)} as Partial<Config>;
+    }
+    const currentRecord = currentConfig as unknown as Record<string, unknown>;
+    const currentMapping = isPlainRecord(currentRecord[rootField]) ? currentRecord[rootField] : {};
+    const nextMapping = cloneConfigValue(currentMapping) as Record<string, unknown>;
+    if (Object.hasOwn(previousMapping, subKey)) {
+      nextMapping[subKey] = cloneConfigValue(previousMapping[subKey]);
+    } else {
+      delete nextMapping[subKey];
+    }
+    return {[rootField]: nextMapping} as Partial<Config>;
   }
 
   const patch: Record<string, unknown> = {
     [rootField]: cloneConfigValue(previousRecord[rootField]),
   };
-  if (rootField === 'selectionTranslatorMode') {
-    patch.disableSelectionTranslator = previousRecord.disableSelectionTranslator;
+  for (const coupledField of resolveCoupledScalarFields(rootField, previousRecord)) {
+    patch[coupledField] = cloneConfigValue(previousRecord[coupledField]);
   }
   return patch as Partial<Config>;
 }
@@ -386,6 +471,7 @@ export function truncateDiffPreview(value: string, maxLength = 42): string {
 function toOverviewEntries(
   diff: ConfigDiffResult,
   defaults: Config,
+  currentConfig: Config,
 ): ModifiedSettingsOverview {
   const groups: ModifiedSettingGroup[] = diff.groups.map(group => ({
     id: group.id,
@@ -396,7 +482,7 @@ function toOverviewEntries(
       before: change.before,
       after: change.after,
       destination: resolveModifiedSettingDestination(change.key, group.id),
-      canReset: isSafeResettableDiffKey(change.key, defaults),
+      canReset: isSafeResettableDiffKey(change.key, defaults, currentConfig),
     })),
   }));
   return {
@@ -417,7 +503,8 @@ export function buildModifiedSettingsOverview(
   const baseline = defaultConfig
     ? sanitizeConfigCredentials(normalizeConfig(defaultConfig))
     : DEFAULT_PUBLIC_SNAPSHOT;
-  const normalizedCurrent = sanitizeConfigCredentials(normalizeConfig(currentConfig));
+  const normalizedModel = normalizeConfig(currentConfig);
+  const normalizedCurrent = sanitizeConfigCredentials(normalizedModel);
   const diff = buildConfigDiff(baseline, normalizedCurrent);
-  return toOverviewEntries(diff, defaults);
+  return toOverviewEntries(diff, defaults, normalizedModel);
 }

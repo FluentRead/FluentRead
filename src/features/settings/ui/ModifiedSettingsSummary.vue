@@ -201,23 +201,23 @@
               </div>
 
               <div class="modified-diff-grid">
-                <div class="modified-diff-pill is-before" :title="translateLegacy(item.before)">
+                <div class="modified-diff-pill is-before" :title="formatDiffValue(item.before)">
                   <em class="modified-diff-tag">{{ t('settingsUx.modified.defaultLabel') }}</em>
-                  <span class="modified-diff-value">{{ translateLegacy(item.before) }}</span>
+                  <span class="modified-diff-value">{{ formatDiffValue(item.before) }}</span>
                 </div>
                 <span class="modified-diff-arrow" aria-hidden="true">
                   <UiIcon name="arrow-right" :size="14" />
                 </span>
-                <div class="modified-diff-pill is-after" :title="translateLegacy(item.after)">
+                <div class="modified-diff-pill is-after" :title="formatDiffValue(item.after)">
                   <em class="modified-diff-tag">{{ t('settingsUx.modified.currentLabel') }}</em>
-                  <span class="modified-diff-value">{{ translateLegacy(item.after) }}</span>
+                  <span class="modified-diff-value">{{ formatDiffValue(item.after) }}</span>
                 </div>
               </div>
 
               <div v-if="confirmingKey === item.key" class="modified-confirm-bar" role="alert">
                 <div class="modified-confirm-copy">
                   <UiIcon name="alert-triangle" :size="15" />
-                  <span>{{ t('settingsUx.modified.confirmResetPrompt', {defaultValue: truncateDiffPreview(translateLegacy(item.before))}) }}</span>
+                  <span>{{ t('settingsUx.modified.confirmResetPrompt', {defaultValue: truncateDiffPreview(formatDiffValue(item.before))}) }}</span>
                 </div>
                 <div class="modified-confirm-actions">
                   <button
@@ -262,6 +262,7 @@ import {computed, inject, onBeforeUnmount, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {ElMessage} from 'element-plus';
 import type {ConfigDiffGroupId} from '@/src/core/config/diff';
+import {localizeConfigDiffValue} from '@/src/core/config/diffFormatters';
 import {type Config, normalizeConfig} from '@/src/core/config/model';
 import {requestConfigPatch} from '@/src/services/config/store';
 import {useUiI18n} from '@/src/ui/i18n';
@@ -306,10 +307,11 @@ onBeforeUnmount(() => {
 });
 
 const overview = computed(() => buildModifiedSettingsOverview(props.configSnapshot));
+const formatDiffValue = (value: string): string => localizeConfigDiffValue(value, t, translateLegacy);
 const filtered = computed(() => filterModifiedSettingsGroups(overview.value.groups, {
   query: searchQuery.value,
   groupId: selectedGroupId.value,
-  translate: translateLegacy,
+  translate: formatDiffValue,
 }));
 const hasActiveFilter = computed(() => selectedGroupId.value !== 'all' || searchQuery.value.trim().length > 0);
 

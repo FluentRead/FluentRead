@@ -473,7 +473,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-app .sidebar .sidebar-tagline { display: none; }
   .settings-app .sidebar nav { display: none; }
   .mobile-settings-navigation {
-    display: block; flex: 1; width: 100%; min-width: 0; box-sizing: border-box;
+    display: block; flex: 1 1 160px; width: 100%; min-width: 160px; box-sizing: border-box;
     min-height: 46px; padding: 6px 34px 6px 12px;
     border: 1px solid var(--line); border-radius: 8px;
     color: var(--ink);
@@ -569,7 +569,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 .settings-app .settings-card .translation-appearance-chevron { color: var(--muted); }
 @media (max-width: 700px) {
   .settings-app .sidebar .brand { padding: 0; }
-  .settings-app .sidebar .search-box { order: 3; flex-basis: 100%; margin: 0; }
+  .settings-app .sidebar .search-box { order: 3; flex: 1 1 150px; width: auto; min-width: 0; margin: 0; }
   .settings-app .sidebar .search-box input { font-size: 12px; }
   .settings-app .topbar { margin-bottom: 16px; }
   :where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary) { padding: 12px; }
@@ -706,6 +706,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 @media (max-width: 700px) {
   .settings-app .sidebar .sidebar-footer {
     order: 4;
+    flex: none;
     margin-top: 0;
     padding-top: 0;
     border-top: 0;
@@ -713,6 +714,12 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-app .sidebar .modified-summary-trigger {
     width: auto;
     min-height: 36px;
+  }
+}
+@media (any-pointer: coarse) {
+  .settings-app .sidebar .modified-summary-trigger {
+    min-height: 46px;
+    padding-block: 8px;
   }
 }
 

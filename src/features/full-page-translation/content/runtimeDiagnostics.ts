@@ -139,9 +139,10 @@ export function scheduleFullPageProgressPublish(
         }
         const work = countFullPageTranslationWork(session.inFlightCandidates, scheduled, pending);
         const deferred = session.scheduled.size - scheduled.size;
+        const busy = work.running > 0 || work.queued > 0;
         const outcomes = getFullPageOutcomeSummary(session);
         diagnostics.syncFailure(session, isCurrentSession);
-        if (outcomes.failed === 0) session.failedServices.clear();
+        if (outcomes.failed === 0 && !busy) session.failedServices.clear();
         const latestFailure = outcomes.failed > 0 ? diagnostics.getLatestFailure(session) : undefined;
         const failureReason = outcomes.failed > 0
             ? (classifyFullPageFailureReason(latestFailure?.diagnostic) ?? 'unknown')
@@ -149,11 +150,10 @@ export function scheduleFullPageProgressPublish(
         const fallbackService = outcomes.failed > 0
             ? (resolveFullPageFallbackService(
                 config,
-                session.failedServices.size > 0 ? session.failedServices : new Set([session.translationConfig.service]),
+                new Set([session.translationConfig.service, ...session.failedServices]),
                 latestFailure?.diagnostic.code,
             ) ?? null)
             : null;
-        const busy = work.running > 0 || work.queued > 0;
         // 普通页面直接用增量摘要；弹窗仅惰性检查其内部目标，不预先分配整页数组。
         const status = resolveTranslationToolbarStatus(busy, !modal ? outcomes.phases : getFullPageModalOutcomePhases(
             session,

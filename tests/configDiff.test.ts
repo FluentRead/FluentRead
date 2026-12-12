@@ -3,7 +3,9 @@ import {describe, expect, it} from 'vitest';
 import {buildConfigDiff, configDiffFieldLabel} from '@/src/core/config/diff';
 import {CONFIG_CREDENTIAL_FIELDS} from '@/src/core/config/credentials';
 import {EXCLUDED_DIFF_FIELDS} from '@/src/core/config/diffLabels';
-import {formatRecord} from '@/src/core/config/diffFormatters';
+import {formatRecord, localizeConfigDiffValue} from '@/src/core/config/diffFormatters';
+import {registerUiLanguageBundle, translate, translateLegacyText} from '@/src/core/i18n';
+import {UI_LANGUAGE_BUNDLES} from '@/src/core/i18n/bundles';
 import {Config} from '@/src/core/config/model';
 import {createApiKeyRequirementKey} from '@/src/core/config/validation';
 
@@ -1398,12 +1400,16 @@ describe('配置差异与等值比较边界覆盖', () => {
             {model: {apiKey: 'old-secret'}},
             {model: {apiKey: 'new-secret'}},
         ).changeCount).toBe(0);
-        expect(group(buildConfigDiff(
+        const dictDiff = buildConfigDiff(
             {model: 'legacy-scalar', disabledTranslationServices: ['google'], selectionDictionaryWorkspace: {a: 1}, selectionTtsMode: 'online'},
             {model: {openai: 'gpt-4.1', apiKey: 'hidden'}, disabledTranslationServices: 'legacy', selectionDictionaryWorkspace: {a: 2}, selectionTtsMode: 'local'},
-        ), 'translationServices')?.changes).toEqual(expect.arrayContaining([
+        );
+        expect(group(dictDiff, 'translationServices')?.changes).toEqual(expect.arrayContaining([
             {key: 'disabledTranslationServices', label: '已关闭翻译服务', before: '谷歌翻译', after: 'legacy'},
             {key: 'model.openai', label: 'OpenAI模型', before: '未设置', after: 'gpt-4.1'},
+        ]));
+        expect(group(dictDiff, 'translation')?.changes).toEqual(expect.arrayContaining([
+            {key: 'selectionDictionaryWorkspace', label: '词典与学习卡', before: '已更新', after: '已更新（内容已更新）'},
         ]));
 
         // 目标对象独有的排除/凭据/敏感字段不会进入差异
@@ -1742,5 +1748,26 @@ describe('配置差异与等值比较边界覆盖', () => {
             before: '开启 · 脱敏后翻译 · 默认类别',
             after: '关闭 · 脱敏后翻译 · 无类别',
         });
+    });
+
+    it('配置差异本地化区分布尔关闭与弹窗关闭，并正确翻译英文动态标签与复合值', () => {
+        registerUiLanguageBundle('en-US', UI_LANGUAGE_BUNDLES['en-US']);
+        const tEn = (key: string) => translate(key, 'en-US');
+        const legacyEn = (text: string) => translateLegacyText(text, 'en-US');
+
+        expect(localizeConfigDiffValue('关闭', tEn, legacyEn)).toBe('Off');
+        expect(localizeConfigDiffValue('开启', tEn, legacyEn)).toBe('On');
+        expect(localizeConfigDiffValue('关闭 · 脱敏后翻译 · 邮箱、电话', tEn, legacyEn)).toBe('Off · Mask before translating · 邮箱、电话'.replace('邮箱、电话', legacyEn('邮箱、电话')));
+        expect(localizeConfigDiffValue('开启 · 默认规则', tEn, legacyEn)).toBe('On · Default rules');
+        expect(localizeConfigDiffValue('热力聚焦', tEn, legacyEn)).toBe('Heatmap focus');
+
+        expect(legacyEn('DeepSeek模型 Thinking')).toBe('DeepSeek Model Thinking');
+        expect(legacyEn('已停用 2 条内置规则')).toBe('2 built-in rules disabled');
+        expect(legacyEn('3 条自定义规则')).toBe('3 custom rules');
+        expect(legacyEn('并发 4 / 每秒 5 / 每分 不限')).toBe('Concurrency 4 / 5/s / Unlimited/min');
+        expect(legacyEn('划词翻译：开启、全文翻译：关闭')).toContain('Off');
+        expect(legacyEn('划词翻译：开启、全文翻译：关闭')).not.toContain('Close');
+        expect(legacyEn('简单：关闭；标准：低；复杂：高')).toBe('Simple: Off; Standard: Low; Complex: High');
+        expect(legacyEn('简单：低；标准：中；复杂：高')).toBe('Simple: Low; Standard: Medium; Complex: High');
     });
 });

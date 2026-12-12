@@ -520,3 +520,22 @@ export function formatHarness(value: unknown): string {
     if (value.memoryEnabled === true) parts.push('学习记忆开启');
     return parts.join(' · ');
 }
+
+/**
+ * 在配置差异展示语境中本地化值文案，避免布尔状态“关闭”被旧词典误译为弹窗按钮“Close”。
+ */
+export function localizeConfigDiffValue(
+    value: string,
+    translateKey: (key: string) => string,
+    translateLegacy: (text: string) => string,
+): string {
+    if (value === '关闭') return translateKey('settingsUx.modified.stateOff');
+    if (value === '开启') return translateKey('settingsUx.modified.stateOn');
+    if (value.startsWith('关闭 · ')) {
+        return `${translateKey('settingsUx.modified.stateOff')} · ${translateLegacy(value.slice('关闭 · '.length))}`;
+    }
+    if (value.startsWith('开启 · ')) {
+        return `${translateKey('settingsUx.modified.stateOn')} · ${translateLegacy(value.slice('开启 · '.length))}`;
+    }
+    return translateLegacy(value);
+}

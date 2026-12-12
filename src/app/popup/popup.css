@@ -725,14 +725,22 @@ footer > button { justify-self: end; }
 :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic :is(.diagnostic-trigger, .diagnostic-details) { pointer-events: auto; }
 :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger {
   position: absolute; top: 50%; right: 6px; transform: translateY(-50%); border-radius: 50%;
-  color: var(--fr-color-on-brand, white); background: var(--fr-danger);
+  color: var(--fr-on-brand, white); background: var(--fr-danger);
   border: 1.5px solid color-mix(in srgb, white 88%, transparent);
   box-shadow: 0 2px 6px color-mix(in srgb, var(--fr-danger) 44%, transparent);
 }
+:root.dark .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger {
+  color: var(--fr-color-surface, var(--surface));
+  border-color: color-mix(in srgb, var(--fr-color-surface, var(--surface)) 88%, transparent);
+}
 :root .popup-shell[data-interface-skin] .translate-action.has-section-translation > .fluentread-diagnostic .diagnostic-trigger { right: calc(var(--popup-secondary-action-width) + 12px); }
 :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger:hover {
-  color: var(--fr-color-on-brand, white);
+  color: var(--fr-on-brand, white);
   background: color-mix(in srgb, var(--fr-danger) 86%, black);
+}
+:root.dark .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger:hover {
+  color: var(--fr-color-surface, var(--surface));
+  background: color-mix(in srgb, var(--fr-danger) 88%, white);
 }
 :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger:focus-visible { outline-color: var(--diagnostic-color); }
 /* 仅移除网站规则模块的外框，排序容器、独立按钮与各皮肤的按钮状态均保留。 */
@@ -808,7 +816,7 @@ footer > button { justify-self: end; }
 }
 .popup-disabled-tooltip-action.is-primary {
   border-color: var(--brand);
-  color: var(--fr-color-on-brand, white);
+  color: var(--fr-on-brand, white);
   background: var(--fr-color-brand-action, var(--brand-strong, var(--brand)));
 }
 .popup-disabled-tooltip-action.is-primary:hover:not(:disabled) {
@@ -836,7 +844,7 @@ footer > button { justify-self: end; }
 .plugin-disabled-banner-actions { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
 .plugin-disabled-enable-button {
   min-height: 26px; padding: 3px 9px; border: 1px solid transparent; border-radius: var(--fr-radius-xs, 6px);
-  color: var(--fr-color-on-brand, white); background: var(--fr-color-brand-action, var(--brand-strong, var(--brand)));
+  color: var(--fr-on-brand, white); background: var(--fr-color-brand-action, var(--brand-strong, var(--brand)));
   font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer;
   transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
@@ -958,7 +966,7 @@ footer > button { justify-self: end; }
     min-height: 46px;
     height: auto;
   }
-  :root .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, .information-highlight-toggle, footer > button, .opensource-link, .provider-summary),
+  :root .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, footer > button, .opensource-link, .provider-summary),
   :root .popup-drawer.popup-quick-drawer button,
   :root .popup-drawer.popup-services-drawer button {
     min-width: 46px;
@@ -1034,7 +1042,7 @@ footer > button { justify-self: end; }
   min-height: 46px;
   height: auto;
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, .information-highlight-toggle, footer > button, .opensource-link, .provider-summary),
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, footer > button, .opensource-link, .provider-summary),
 :root[data-fluentread-android-popup] .popup-drawer.popup-quick-drawer button,
 :root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer button {
   min-width: 46px;

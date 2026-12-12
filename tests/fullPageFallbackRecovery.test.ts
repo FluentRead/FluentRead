@@ -441,6 +441,86 @@ describe('runtimeDiagnostics 失败原因与备用服务发布及队列快照携
         expect(session.pendingFallbackConfig).toBeUndefined();
     });
 
+    it('在途备用重试阶段不提前清空 failedServices，主服务与首个备用连续失败后递进至第三个健康备用而不回弹', async () => {
+        vi.spyOn(capabilities, 'isTranslationServiceAvailable').mockReturnValue(true);
+        const sessionId = startFullPageTranslationProgress();
+        const outcomes = createFullPageOutcomeRegistry<HTMLElement>();
+        const target = {isConnected: true} as unknown as HTMLElement;
+        const candidate = {element: target, kind: 'content' as const, reason: 'fallback-chain', scope: 'content' as const};
+
+        const session = {
+            active: true,
+            modal: null,
+            progressSessionId: sessionId,
+            progressPublishScheduled: false,
+            inFlightCandidates: new Map(),
+            scheduled: new Map(),
+            pending: new Map(),
+            outcomes,
+            failedServices: new Set<string>([services.openai]),
+            translationConfig: makeSnapshot({service: services.openai}),
+            pendingFallbackConfig: undefined as FullPageTranslationConfigSnapshot | undefined,
+            statefulTargetsByAncestor: new Map(),
+        } as unknown as FullPageSession;
+
+        const cfg = makeConfig({
+            service: services.openai,
+            token: {openai: 'sk-openai', deepseek: 'sk-deepseek'},
+        });
+        const tracker = createFullPageDiagnosticTracker();
+
+        // 第 1 次点击备用重试：选中 freeTranslation，且段落进入 loading 在途态（outcomes.failed === 0 但 running === 1）
+        let firstFallback: string | undefined;
+        runFullPageFallbackRetry(session, cfg, 'rate-limit', () => {
+            firstFallback = session.pendingFallbackConfig?.service;
+            return 1;
+        });
+        expect(firstFallback).toBe(services.freeTranslation);
+
+        outcomes.update(target, 'loading');
+        session.inFlightCandidates.set(target, candidate);
+        scheduleFullPageProgressPublish(session, (current) => current === session, tracker);
+        await Promise.resolve();
+        // 在途期间不得清空 failedServices，openai 仍被记住
+        expect(session.failedServices.has(services.openai)).toBe(true);
+
+        // 首个备用 freeTranslation 也失败：failedServices 同时包含 openai 与 freeTranslation
+        session.inFlightCandidates.clear();
+        session.failedServices.add(services.freeTranslation);
+        outcomes.update(target, 'error');
+        scheduleFullPageProgressPublish(session, (current) => current === session, tracker);
+        await Promise.resolve();
+        // 下一步必须递进到第 3 个可用备用（microsoft / deepseek），绝不回弹到主服务 openai
+        const secondSuggested = getFullPageTranslationProgress().fallbackService?.id;
+        expect(secondSuggested).toBeDefined();
+        expect(secondSuggested).not.toBe(services.openai);
+        expect(secondSuggested).not.toBe(services.freeTranslation);
+
+        let secondFallback: string | undefined;
+        runFullPageFallbackRetry(session, cfg, 'timeout', () => {
+            secondFallback = session.pendingFallbackConfig?.service;
+            return 1;
+        });
+        expect(secondFallback).toBe(services.deepseek);
+
+        // 即使仅记录了备用服务失败，排除集合也始终包含主会话服务 translationConfig.service
+        session.failedServices.clear();
+        session.failedServices.add(services.freeTranslation);
+        let thirdFallback: string | undefined;
+        runFullPageFallbackRetry(session, cfg, 'timeout', () => {
+            thirdFallback = session.pendingFallbackConfig?.service;
+            return 1;
+        });
+        expect(thirdFallback).not.toBe(services.openai);
+        expect(thirdFallback).not.toBe(services.freeTranslation);
+
+        // 全部重试结算且无在途/排队任务后才清空 failedServices
+        outcomes.update(target, 'translated');
+        scheduleFullPageProgressPublish(session, (current) => current === session, tracker);
+        await Promise.resolve();
+        expect(session.failedServices.size).toBe(0);
+    });
+
     it('无注册回调时 retry-fallback 返回 0', () => {
         const sessionId = startFullPageTranslationProgress();
         expect(runFullPageFailureAction(sessionId, 'retry-fallback')).toBe(0);

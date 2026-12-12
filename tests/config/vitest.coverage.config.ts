@@ -63,6 +63,7 @@ export default defineConfig({
                 'src/features/settings/ui/PrivacyProtectionSettings.vue',
                 'src/features/settings/ui/PrivacyActivityLog.vue',
                 'src/app/background/toolbarActionRuntime.ts',
+                'src/app/background/defaultServiceShortcut.ts',
                 'src/features/settings/ui/components/ToolbarClickSetting.vue',
                 'src/ui/confirmExport.ts',
                 'src/core/config/nativeAsr.ts',

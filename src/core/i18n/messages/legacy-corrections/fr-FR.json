@@ -494,6 +494,8 @@
   "鼠标长按": "Appui long",
   "双指翻译": "Traduction par appui à deux doigts",
   "三指翻译": "Traduction par appui à trois doigts",
+  "无法切换默认翻译服务，请重试。": "Impossible de changer le service de traduction par défaut. Réessayez.",
+  "请在翻译服务设置中收藏可用的服务。": "Ajoutez des services disponibles à vos favoris dans les paramètres de traduction.",
   "四指翻译": "Traduction par appui à quatre doigts",
   "双击翻译": "Traduction par double appui",
   "三击翻译": "Traduction par triple appui",

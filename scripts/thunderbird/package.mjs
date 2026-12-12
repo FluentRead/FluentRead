@@ -66,8 +66,12 @@ export function createThunderbirdManifest(firefox) {
         web_accessible_resources: rawWebAccessibleResources,
         ...shared
     } = firefox;
-    // 独立网页翻译窗口只对浏览器开放，保留邮件版可用的命令。
-    const {'open-translation-window': _browserWindowShortcut, ...mailCommands} = commands || {};
+    // 独立网页翻译窗口与网页常用服务轮换只对浏览器开放，保留邮件版可用的命令。
+    const {
+        'open-translation-window': _browserWindowShortcut,
+        'cycle-favorite-translation-services': _favoriteServiceShortcut,
+        ...mailCommands
+    } = commands || {};
     const prunedSet = new Set(PRUNED_BROWSER_FILES);
     const webAccessibleResources = filterWebAccessibleResources(rawWebAccessibleResources, prunedSet);
     const basePermissions = Array.isArray(firefox.permissions)

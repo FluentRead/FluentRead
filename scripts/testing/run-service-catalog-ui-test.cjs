@@ -44,7 +44,7 @@ const expectedProviderServices = [
 ];
 const expectedPlatformServices = [
   'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
-  'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'ollama',
+  'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'ollama', 'rapidmlx',
 ];
 const expectedFreeCandidates = [
   'microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree', 'iflyrecFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree',

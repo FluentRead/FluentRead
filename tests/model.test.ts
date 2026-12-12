@@ -190,6 +190,7 @@ describe('AI 模型编号列表', () => {
             services.cheaperinference,
             services.cheapaimodel,
             services.ollama,
+            services.rapidmlx,
             services.custom,
         ]);
         expect(aiServices.filter(option => option.catalogKind === 'platform').map(option => option.value)).toEqual([
@@ -211,6 +212,7 @@ describe('AI 模型编号列表', () => {
             services.cheaperinference,
             services.cheapaimodel,
             services.ollama,
+            services.rapidmlx,
             services.custom,
         ]);
         expect(aiServices.filter(option => option.catalogKind === 'provider')).toHaveLength(16);

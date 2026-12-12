@@ -8,7 +8,7 @@ import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
 import type {ConfigMutationClient} from './mutationClient';
 import type {ConfigHistoryRuntime} from './historyRuntime';
 import {Config, normalizeConfig} from '@/src/core/config/model';
-import {cloneConfigValue, setOwnProperty} from '@/src/core/config/model/clone';
+import {cloneConfigValue} from '@/src/core/config/model/clone';
 import {extractConfigCredentials, mergeConfigCredentials, type ConfigCredentials} from '@/src/core/config/credentials';
 import {toPublicConfig} from './history';
 import {CONFIG_REVISION_FIELD, getStoredConfigRevision, parseStoredConfig} from './schema';
@@ -33,6 +33,7 @@ export interface PendingSelfCountEcho {
     revision: number;
     count: number;
     serialized: string;
+    appliedStorageRevision: number;
 }
 
 export const CONFIG_COUNT_OPERATION_CACHE_LIMIT = 1_024;
@@ -69,13 +70,7 @@ export interface ConfigAuthorityState {
 }
 
 export function cloneNormalizedConfig(source: Config): Config {
-    const cloned = Object.create(Config.prototype) as Config;
-    const clonedRecord = cloned as unknown as Record<string, unknown>;
-    const raw = cloneConfigValue(source) as Record<string, unknown>;
-    for (const key of Object.keys(raw)) {
-        setOwnProperty(clonedRecord, key, raw[key]);
-    }
-    return cloned;
+    return cloneConfigValue(source, Object.create(Config.prototype) as Record<string, unknown>) as Config;
 }
 
 export function createConfigAuthorityState(dependencies: ConfigAuthorityDependencies): ConfigAuthorityState {

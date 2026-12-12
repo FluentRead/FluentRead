@@ -53,14 +53,19 @@ function selectors(value: SelectorList): readonly string[] {
     return typeof value === 'string' ? [value] : value;
 }
 
+interface CompiledDocumentSelector {
+    readonly combined: string;
+    readonly cacheableMiss: boolean;
+}
+
 interface CompiledSelector {
     readonly key: SelectorList;
     readonly items: readonly string[];
     readonly cacheKey: string;
-    readonly byDocument: WeakMap<Document, string | null>;
+    readonly byDocument: WeakMap<Document, CompiledDocumentSelector | null>;
 }
 
-const combinedSelectorsByDocument = new WeakMap<Document, Map<string, string | null>>();
+const combinedSelectorsByDocument = new WeakMap<Document, Map<string, CompiledDocumentSelector | null>>();
 
 function compileSelector(value: SelectorList): CompiledSelector | null {
     const items = [...new Set(selectors(value))];
@@ -73,7 +78,7 @@ function compileSelector(value: SelectorList): CompiledSelector | null {
     };
 }
 
-function combinedSelector(element: Element, compiled: CompiledSelector): string | null {
+function combinedSelector(element: Element, compiled: CompiledSelector): CompiledDocumentSelector | null {
     const document = element.ownerDocument;
     if (!document) return null;
     if (compiled.byDocument.has(document)) return compiled.byDocument.get(document)!;
@@ -82,9 +87,9 @@ function combinedSelector(element: Element, compiled: CompiledSelector): string 
         documentCache = new Map();
         combinedSelectorsByDocument.set(document, documentCache);
     }
-    let combined: string | null;
+    let resolved: CompiledDocumentSelector | null;
     if (documentCache.has(compiled.cacheKey)) {
-        combined = documentCache.get(compiled.cacheKey)!;
+        resolved = documentCache.get(compiled.cacheKey)!;
     } else {
         const probe = document.createElement('div');
         const valid = compiled.items.filter((item) => {
@@ -95,29 +100,60 @@ function combinedSelector(element: Element, compiled: CompiledSelector): string 
                 return false;
             }
         });
-        combined = valid.length > 0 ? valid.join(',') : null;
-        documentCache.set(compiled.cacheKey, combined);
+        if (valid.length > 0) {
+            const combined = valid.join(',');
+            resolved = {
+                combined,
+                cacheableMiss: !combined.includes('\\') && !combined.includes('&') && !/:scope\b/iu.test(combined),
+            };
+        } else {
+            resolved = null;
+        }
+        documentCache.set(compiled.cacheKey, resolved);
     }
-    compiled.byDocument.set(document, combined);
-    return combined;
+    compiled.byDocument.set(document, resolved);
+    return resolved;
 }
 
 function matchesSelector(element: Element, selector: CompiledSelector): boolean {
-    const combined = combinedSelector(element, selector);
-    return combined ? safeMatches(element, combined) : false;
+    const compiled = combinedSelector(element, selector);
+    return compiled ? safeMatches(element, compiled.combined) : false;
+}
+
+function recordSelectorMiss(
+    misses: NonNullable<AdapterContext['closestSelectorMisses']>,
+    element: Element,
+    key: SelectorList,
+): void {
+    let selectors = misses.get(element);
+    if (!selectors) {
+        selectors = new Set();
+        misses.set(element, selectors);
+    }
+    selectors.add(key);
 }
 
 function closestSelector(
-    element: Element, selector: CompiledSelector, context: AdapterContext,
+    element: Element,
+    selector: CompiledSelector,
+    context: AdapterContext,
+    supersetKey?: SelectorList,
 ): Element | null {
     const misses = context.closestSelectorMisses;
-    if (misses?.get(element)?.has(selector.key)) return null;
-    const combined = combinedSelector(element, selector);
-    if (!combined) return null;
+    const elementMisses = misses?.get(element);
+    if (elementMisses && (elementMisses.has(selector.key) || (supersetKey !== undefined && elementMisses.has(supersetKey)))) {
+        return null;
+    }
+    const compiled = combinedSelector(element, selector);
+    if (!compiled) return null;
+    const {combined, cacheableMiss} = compiled;
+    const parent = misses ? element.parentElement : null;
+    const parentMissed = Boolean(parent && misses!.get(parent)?.has(selector.key));
     let closest: Element | null = null;
     let cachedAncestor = false;
-    const unchecked: Element[] = [];
-    if (misses) {
+    let unchecked: Element[] | undefined;
+    if (misses && !parentMissed) {
+        unchecked = [];
         let current: Element | null = element;
         for (let depth = 0; current && depth < maxComposedAncestorDepth; depth += 1) {
             if (misses.get(current)?.has(selector.key)) {
@@ -129,10 +165,16 @@ function closestSelector(
         }
     }
     try {
+        if (parentMissed) {
+            // 深度优先发现中父级 miss 已覆盖整条 light-DOM 祖先链；直接核对自身，避免数组分配与上溯。
+            if (element.matches(combined)) return element;
+            recordSelectorMiss(misses!, element, selector.key);
+            return null;
+        }
         if (cachedAncestor) {
             // 已证实的祖先 miss 已排除其上全部 light-DOM 祖先；仅逐层检查未缓存节点，
             // 避免重复对顶层大型容器执行 closest() 与 :has() 选择器匹配。
-            for (const node of unchecked) {
+            for (const node of unchecked!) {
                 if (node.matches(combined)) {
                     closest = node;
                     break;
@@ -145,16 +187,11 @@ function closestSelector(
         // 失败不是已证实的 miss；不能据此跳过祖先上的查询。
         return null;
     }
-    if (closest || !misses || combined.includes('\\') || combined.includes('&') || /:scope\b/iu.test(combined)) return closest;
+    if (closest || !misses || !cacheableMiss) return closest;
     // 对固定 scope 的成功 miss 已覆盖整条 light-DOM 祖先链。只复用 miss，
     // 保留命中 target 的身份与优先级；:scope/转义语法不作这种推断。
-    for (const current of unchecked) {
-        let selectors = misses.get(current);
-        if (!selectors) {
-            selectors = new Set();
-            misses.set(current, selectors);
-        }
-        selectors.add(selector.key);
+    for (const current of unchecked!) {
+        recordSelectorMiss(misses, current, selector.key);
     }
     return null;
 }
@@ -184,8 +221,11 @@ function matchesPathname(pathname: string, patterns: readonly RegExp[] | undefin
     if (!patterns?.length) return true;
     return patterns.some((pattern) => {
         try {
-            // 每次克隆正则，避免 global/sticky 表达式的 lastIndex 产生可观察变化。
-            return new RegExp(pattern.source, pattern.flags).test(pathname);
+            // 仅在有状态（global/sticky）正则上克隆，避免普通路径正则重复构造 RegExp。
+            const matcher = pattern.global || pattern.sticky
+                ? new RegExp(pattern.source, pattern.flags)
+                : pattern;
+            return matcher.test(pathname);
         } catch {
             return false;
         }
@@ -204,6 +244,18 @@ function compileRules<T extends DeclarativeSelectorRule>(
     return compiled;
 }
 
+function findSupersetSelectorKey(
+    rule: CompiledSelector,
+    candidates: readonly {readonly selector: CompiledSelector}[],
+): SelectorList | undefined {
+    for (const candidate of candidates) {
+        if (candidate.selector.items.length < rule.items.length) continue;
+        const candidateItems = new Set(candidate.selector.items);
+        if (rule.items.every((item) => candidateItems.has(item))) return candidate.selector.key;
+    }
+    return undefined;
+}
+
 /**
  * 由无副作用的选择器数据构建站点适配器。所有选择器操作均按失败即拒绝处理，
  * 过期或不受支持的站点选择器不能中断候选发现。
@@ -212,10 +264,16 @@ export function createDeclarativeAdapter(
     definition: DeclarativeSiteAdapterDefinition,
 ): TranslationSiteAdapter {
     const compiledHosts = definition.hosts.map(compileHostRule);
-    const pruneRules = compileRules(definition.prune);
-    const targetRules = compileRules(definition.targets);
     const originalRules = compileRules(definition.keepOriginal);
-    const omitRules = compileRules(definition.omitFromTranslation);
+    const pruneRules = compileRules(definition.prune).map((rule) => ({
+        ...rule,
+        supersetKey: findSupersetSelectorKey(rule.selector, originalRules),
+    }));
+    const targetRules = compileRules(definition.targets);
+    const omitRules = compileRules(definition.omitFromTranslation).map((rule) => ({
+        ...rule,
+        supersetKey: findSupersetSelectorKey(rule.selector, originalRules),
+    }));
     const mutationRules = compileRules(definition.mutationExclude);
 
     return {
@@ -229,7 +287,7 @@ export function createDeclarativeAdapter(
         },
         decide(element: Element, _context: AdapterContext): AdapterDecision {
             for (const rule of pruneRules) {
-                if (closestSelector(element, rule.selector, _context)) {
+                if (closestSelector(element, rule.selector, _context, rule.supersetKey)) {
                     return {kind: 'prune-subtree', reason: rule.reason};
                 }
             }
@@ -255,7 +313,7 @@ export function createDeclarativeAdapter(
             return originalRules.some((rule) => Boolean(closestSelector(element, rule.selector, _context)));
         },
         shouldOmitFromTranslation(element: Element, _context: AdapterContext): boolean {
-            return omitRules.some((rule) => Boolean(closestSelector(element, rule.selector, _context)));
+            return omitRules.some((rule) => Boolean(closestSelector(element, rule.selector, _context, rule.supersetKey)));
         },
         shouldIgnoreMutation(element: Element, _context: AdapterContext): boolean {
             return mutationRules.some((rule) => Boolean(closestSelector(element, rule.selector, _context)));

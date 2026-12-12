@@ -232,10 +232,10 @@ function collectReadableText(
     }
     const parts: string[] = [];
     const languageContext = protectionOptions?.includeInlineCodeForLanguage === true;
-    const blockOwners = new WeakMap<Element, Element | null>();
-    const codeOwners = new WeakMap<Element, Element | null>();
-    const codeContexts = new WeakMap<Element, InlineCodeLanguageContext>();
-    const emittedCodes = new WeakSet<Element>();
+    const blockOwners = languageContext ? new WeakMap<Element, Element | null>() : undefined;
+    const codeOwners = languageContext ? new WeakMap<Element, Element | null>() : undefined;
+    const codeContexts = languageContext ? new WeakMap<Element, InlineCodeLanguageContext>() : undefined;
+    const emittedCodes = languageContext ? new WeakSet<Element>() : undefined;
     let previousBlock: Element | null | undefined;
     let previousRoot: Node | undefined;
     const append = (node: Text, root: Node): void => {
@@ -244,23 +244,23 @@ function collectReadableText(
             if (value) parts.push(value);
             return;
         }
-        const block = languageContextBlockOwner(node.parentElement!, blockOwners);
+        const block = languageContextBlockOwner(node.parentElement!, blockOwners!);
         if (previousBlock !== undefined && previousBlock !== block) parts.push('\n');
         previousBlock = block;
-        const code = languageContextCodeOwner(node.parentElement!, codeOwners);
+        const code = languageContextCodeOwner(node.parentElement!, codeOwners!);
         if (code) {
             // 只以当前 root 完整覆盖的代码判定资格，不从未提供的兄弟 Text 借名称或结构。
             const completeCode = root.contains(code);
-            let context = completeCode ? codeContexts.get(code) : 'neutral';
+            let context = completeCode ? codeContexts!.get(code) : 'neutral';
             if (context === undefined) {
                 context = inlineCodeLanguageContext(code);
-                codeContexts.set(code, context);
+                codeContexts!.set(code, context);
             }
             if (context !== 'name') {
-                if (!completeCode || !emittedCodes.has(code)) {
+                if (!completeCode || !emittedCodes!.has(code)) {
                     // U+FFFC 表示明确代码原子；U+FFFD 只阻断名称串联，不提供技术锚点。
                     parts.push(context === 'identifier' ? '\uFFFC' : '\uFFFD');
-                    if (completeCode) emittedCodes.add(code);
+                    if (completeCode) emittedCodes!.add(code);
                 }
                 return;
             }
@@ -273,7 +273,7 @@ function collectReadableText(
         parts.push(value);
     };
     const appendProtectedBoundary = (node: Text): void => {
-        const block = languageContextBlockOwner(node.parentElement, blockOwners);
+        const block = languageContextBlockOwner(node.parentElement, blockOwners!);
         if (previousBlock !== undefined && block !== previousBlock) {
             parts.push('\n');
             previousBlock = block;
@@ -292,7 +292,7 @@ function collectReadableText(
             return;
         }
         if (tag === 'img') return;
-        const block = languageContextBlockOwner(element, blockOwners);
+        const block = languageContextBlockOwner(element, blockOwners!);
         if (previousBlock !== undefined && previousBlock !== block) parts.push('\n');
         previousBlock = block;
     };

@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "Activer",
+  "popup.disabled.bannerHint": "Extension en pause",
+  "popup.languageSwap.swap": "Inverser les langues source et cible",
+  "popup.languageSwap.toggleTarget": "Passer la langue cible en {language}",
+  "popup.services.configureAction": "Configurer",
+  "popup.commandPalette.title": "Palette de commandes",
+  "popup.commandPalette.openWithShortcut": "Ouvrir la palette de commandes ({shortcut})",
+  "popup.onboarding.shortcutHint": "Palette de commandes · Ctrl au survol pour traduire"
+}

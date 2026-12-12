@@ -79,6 +79,16 @@
         </div>
       </div>
       <div class="header-actions">
+        <ElTooltip v-if="commandPaletteAvailable" ref="commandPaletteTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+          :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible || commandPaletteOpening || !commandPaletteReady" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
+          <template #content><span class="translation-tool-tooltip-copy" data-testid="command-palette-tooltip">{{ commandPaletteTooltipLabel }}</span></template>
+          <button class="command-palette-entry" type="button" data-testid="popup-command-palette" data-i18n-ignore
+            :aria-label="commandPaletteTooltipLabel" :aria-busy="commandPaletteOpening"
+            :title="!config.on ? pluginDisabledHint : undefined"
+            :disabled="commandPaletteOpening || !commandPaletteReady" :onClick="popupActions.commandPalette">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="m6.5 8 2.5 2-2.5 2M10.5 12h3"/></svg>
+          </button>
+        </ElTooltip>
         <ElTooltip v-if="sidepanelAvailable" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
           :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible || sidepanelOpening || !sidepanelTargetReady" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy">{{ t('sidepanel.title') }}</span></template>
@@ -121,7 +131,36 @@
           <span>源语言</span>
           <PopupLanguageSelect aria-label="源语言" source v-model="config.from" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
         </label>
-        <span class="arrow">→</span>
+        <ElTooltip
+          :ref="setLanguageSwapTooltip"
+          :trigger="['hover', 'focus']"
+          :trigger-keys="[]"
+          :show-after="350"
+          :hide-after="0"
+          :persistent="false"
+          :show-arrow="false"
+          :enterable="false"
+          :disabled="!popupContext.active.value || !config.on || drawerVisible || donationVisible"
+          placement="top"
+          effect="light"
+          popper-class="translation-tool-tooltip"
+        >
+          <template #content><span class="translation-tool-tooltip-copy" data-testid="language-swap-tooltip">{{ languageSwapButton.label }}</span></template>
+          <button
+            class="language-swap-button arrow"
+            type="button"
+            data-testid="popup-language-swap"
+            data-i18n-ignore
+            :aria-label="languageSwapButton.label"
+            :title="!config.on ? pluginDisabledHint : undefined"
+            :disabled="!config.on"
+            :onClick="languageSwapButton.swap"
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13" />
+            </svg>
+          </button>
+        </ElTooltip>
         <label>
           <span>目标语言</span>
           <PopupLanguageSelect aria-label="目标语言" v-model="config.to" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
@@ -181,7 +220,10 @@
               <path d="M8 5v3.5M8 11h.01" />
             </svg>
             <span class="popup-disabled-tooltip-text">{{ pluginDisabledHint }}</span>
-            <button class="popup-disabled-tooltip-action" type="button" data-testid="popup-disabled-settings" :onClick="popupActions.generalSettings">{{ translateLegacy('去设置') }}</button>
+            <span class="popup-disabled-tooltip-actions">
+              <button class="popup-disabled-tooltip-action is-primary" type="button" data-testid="popup-disabled-enable" :disabled="enablingPlugin" :onClick="popupActions.enablePlugin">{{ t('popup.disabled.enableNow') }}</button>
+              <button class="popup-disabled-tooltip-action" type="button" data-testid="popup-disabled-settings" :onClick="popupActions.generalSettings">{{ translateLegacy('去设置') }}</button>
+            </span>
           </span>
         </template>
         <div
@@ -207,9 +249,22 @@
               <span>{{ t('popup.sectionTranslation') }}</span>
             </button>
           </ElTooltip>
-          <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice && !safariSiteAccessPromptVisible" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
+          <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice && !safariSiteAccessPromptVisible" :ref="setDiagnosticNoticeRef" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" :auto-expand="pageDiagnosticAutoExpand" :animated="config.animations" @action="diagnosticAction" />
         </div>
       </ElTooltip>
+      <div v-if="!config.on" class="plugin-disabled-banner" data-testid="popup-disabled-banner" role="status" data-i18n-ignore>
+        <span class="plugin-disabled-banner-copy">
+          <svg class="plugin-disabled-banner-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.25" />
+            <path d="M8 5v3.5M8 11h.01" />
+          </svg>
+          <span>{{ t('popup.disabled.bannerHint') }}</span>
+        </span>
+        <span class="plugin-disabled-banner-actions">
+          <button class="plugin-disabled-enable-button" type="button" data-testid="popup-disabled-banner-enable" :disabled="enablingPlugin" :onClick="popupActions.enablePlugin">{{ t('popup.disabled.enableNow') }}</button>
+          <button class="plugin-disabled-settings-link" type="button" data-testid="popup-disabled-banner-settings" :onClick="popupActions.generalSettings">{{ translateLegacy('去设置') }}</button>
+        </span>
+      </div>
       <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ notice }}</p>
       <PopupSafariSiteAccessCard
         v-if="safariSiteAccessPromptVisible"
@@ -268,7 +323,7 @@
               <template #content><span class="translation-tool-tooltip-copy" data-testid="display-mode-tooltip">{{ displayModeButton.label }}</span></template>
               <button class="display-mode-button" type="button" data-testid="popup-display-mode"
                 :data-display-mode="currentPageDisplay === 1 ? 'bilingual' : 'translation-only'"
-                :aria-label="t('popup.displayMode.translationOnly')" :aria-pressed="currentPageDisplay === 1" :aria-description="displayModeButton.disabled ? displayModeButton.label : undefined"
+                :aria-label="displayModeButton.label" :aria-pressed="currentPageDisplay === 1" :aria-description="displayModeButton.disabled ? displayModeButton.label : undefined"
                 :title="!config.on ? pluginDisabledHint : undefined"
                 :disabled="displayModeButton.disabled" :onClick="displayModeButton.toggle">
                 <svg v-if="currentPageDisplay === 1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -414,7 +469,7 @@
         </header>
 
       <div v-if="activeDrawer === 'services'" class="drawer-content provider-drawer-content">
-        <PopupServices ref="servicesPanel" :config="config" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" />
+        <PopupServices ref="servicesPanel" :config="config" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" :onConfigureService="drawerActions.configureService" />
       </div>
       <PopupSecondaryDrawerContent
         v-else
@@ -470,10 +525,12 @@ import {normalizeConfig, type Config} from '@/src/core/config/model';
 import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
 import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n';
 import {
+  getMultilingualTargetLanguageLabel,
   options,
   resolveConfiguredModel,
   servicesType,
 } from '@/src/core/config/catalog';
+import {commandPaletteHotkeyDisplayName} from '@/src/core/config/commandPalette';
 import {
   enabledQuickTranslationProfiles,
   findEnabledQuickTranslationHotkeyConflict,
@@ -544,17 +601,22 @@ const PopupDonationOverlay = defineAsyncComponent(loadDonationOverlay);
 const PopupSafariSiteAccessCard = defineAsyncComponent(() => import('./PopupSafariSiteAccessCard.vue'));
 const PopupSecondaryDrawerContent = defineAsyncComponent(() => import('./PopupSecondaryDrawerContent.vue'));
 const brandTooltip = ref<TooltipInstance>();
+const commandPaletteTooltip = ref<TooltipInstance>();
 const disabledStatusTooltip = ref<TooltipInstance>();
+const languageSwapTooltip = ref<TooltipInstance>();
 const pageFontTooltip = ref<TooltipInstance>();
 const pageFontEntry = shallowRef<HTMLButtonElement>();
 const pageFontFocusAnchor = shallowRef<HTMLElement>();
 const displayModeTooltip = ref<TooltipInstance>();
+const diagnosticNoticeRef = shallowRef<{closeDetails?: (event?: Event) => boolean}>();
 // 翻译卡片在模块顺序的 v-for 中，函数 ref 保留唯一实例，避免 Vue 将普通 ref 收集为数组。
 const setDisabledStatusTooltip = (tooltip: unknown) => {disabledStatusTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
+const setLanguageSwapTooltip = (tooltip: unknown) => {languageSwapTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const setPageFontTooltip = (tooltip: unknown) => {pageFontTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const setPageFontEntry = (element: unknown) => {pageFontEntry.value = element ? element as HTMLButtonElement : undefined;};
 const setPageFontFocusAnchor = (element: unknown) => {pageFontFocusAnchor.value = element ? element as HTMLElement : undefined;};
 const setDisplayModeTooltip = (tooltip: unknown) => {displayModeTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
+const setDiagnosticNoticeRef = (instance: unknown) => {diagnosticNoticeRef.value = instance ? instance as {closeDetails?: (event?: Event) => boolean} : undefined;};
 const ElDrawer = defineAsyncComponent(() => import('./PopupDrawer'));
 const defaultBrandIconFallback = {
   render() {
@@ -624,11 +686,13 @@ const donationCard = shallowRef<HTMLElement | null>(null);
 const setDonationCard = (element: HTMLElement | null) => {donationCard.value = element;};
 const donationTrigger = shallowRef<HTMLButtonElement | null>(null);
 const pageDiagnostic = shallowRef<Diagnostic>();
+const pageDiagnosticAutoExpand = ref(false);
 const pageResultStatus = ref<TranslationToolbarStatus>('idle');
 const translationInProgress = computed(() => translating.value || pageResultStatus.value === 'translating');
 function readPageResult(value: unknown) {
   const response = value as {status?: unknown; isTranslated?: unknown; toolbarStatus?: unknown; diagnostic?: unknown} | undefined;
   pageResultStatus.value = normalizeTranslationToolbarStatus(response?.toolbarStatus);
+  pageDiagnosticAutoExpand.value = false;
   pageDiagnostic.value = normalizeDiagnostic(response?.diagnostic);
   if (pageResultStatus.value === 'error' && !pageDiagnostic.value) pageDiagnostic.value = diagnoseFailure(undefined);
   if (isThunderbird && !drawerVisible.value && (response?.status === 'success' || pageResultStatus.value === 'translated' || pageResultStatus.value === 'translating')) clearNotice();
@@ -1013,9 +1077,11 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
   onStatus: readPageResult, onFailure: diagnostic => {
     if (isThunderbird && diagnostic.code === 'page-unavailable') {
       pageDiagnostic.value = undefined;
+      pageDiagnosticAutoExpand.value = false;
       return;
     }
     if (isThunderbird && !drawerVisible.value) clearNotice();
+    pageDiagnosticAutoExpand.value = pageState.busy && diagnostic.code !== 'cancelled';
     pageDiagnostic.value = diagnostic;
   },
   send: (id, message) => browser.tabs.sendMessage(id, message, {frameId: 0}),
@@ -1073,8 +1139,96 @@ const popupActions = computed(() => {
   const current = popupContext.capture();
   const bind = (run: () => void | Promise<void>) => () => {if (current()) return run()};
   return {settings: bind(() => openOptions()), generalSettings: bind(() => openOptions('settings-general')), siteSettings: bind(() => openOptions('settings-sites')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
+    enablePlugin: bind(enablePluginNow), commandPalette: bind(openCommandPaletteFromPopup),
     services: bind(() => openDrawer('services')), sidebar: bind(openSidebarTranslation), cache: bind(clearCache)};
 });
+const enablingPlugin = ref(false);
+async function enablePluginNow() {
+  if (!popupContext.active.value || config.value.on || enablingPlugin.value) return;
+  const current = popupContext.capture();
+  enablingPlugin.value = true;
+  try {
+    await persistConfigPatch({on: true});
+    if (current() && !config.value.on) config.value.on = true;
+    disabledStatusTooltip.value?.onClose();
+    disabledStatusTooltip.value?.hide();
+  } catch (error) {
+    console.warn('[FluentRead] 开启插件失败', error);
+  } finally {
+    enablingPlugin.value = false;
+  }
+}
+const UI_TO_PRIMARY_TARGET_LANGUAGE: Readonly<Record<UiLanguage, string>> = {
+  'zh-CN': 'zh-Hans',
+  'zh-TW': 'zh-Hant',
+  'en-US': 'en',
+  'ja-JP': 'ja',
+  'ko-KR': 'ko',
+  'fr-FR': 'fr',
+  'ru-RU': 'ru',
+  'es-ES': 'es',
+};
+const lastAlternateTarget = ref('');
+const languageSwapContext = useSettingsActionContext(() => popupContext.active.value && config.value.on,
+  () => [config.value, config.value.from, config.value.to, language.value]);
+const languageSwapButton = computed(() => {
+  const current = languageSwapContext.capture();
+  const from = config.value.from;
+  const to = config.value.to;
+  if (from !== 'auto') {
+    return {
+      label: t('popup.languageSwap.swap'),
+      swap: () => {
+        if (!current()) return;
+        config.value.from = to;
+        config.value.to = from;
+      },
+    };
+  }
+  const primary = UI_TO_PRIMARY_TARGET_LANGUAGE[language.value] || 'zh-Hans';
+  const alternate = primary === 'en' ? (lastAlternateTarget.value || 'zh-Hans') : 'en';
+  const nextTarget = to === primary ? alternate : primary;
+  const targetOption = options.to.find(item => item.value === nextTarget);
+  const nextTargetName = getMultilingualTargetLanguageLabel(nextTarget, targetOption?.label || nextTarget, language.value).split(' / ')[0];
+  return {
+    label: t('popup.languageSwap.toggleTarget', {language: nextTargetName}),
+    swap: () => {
+      if (!current()) return;
+      if (primary === 'en' && to !== 'en') lastAlternateTarget.value = to;
+      config.value.to = nextTarget;
+    },
+  };
+});
+const commandPaletteAvailable = computed(() => !isThunderbird && browserCapabilities.browser !== 'userscript' && config.value.commandPaletteEnabled !== false);
+const commandPaletteOpening = ref(false);
+const commandPaletteReady = computed(() => commandPaletteAvailable.value && config.value.on && !currentSiteExtensionDisabled.value
+  && !currentPdfSource.value && currentTabId.value !== null && /^(?:https?|file):/u.test(pageState.url));
+const commandPaletteShortcut = computed(() => {
+  if (isThunderbird) return '';
+  let displayName = commandPaletteHotkeyDisplayName(config.value.commandPaletteHotkey, config.value.customCommandPaletteHotkey);
+  if (typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/u.test(navigator.platform)) {
+    displayName = displayName.replace(/Control\+/gu, '⌃').replace(/(?:Option|Alt)\+/gu, '⌥')
+      .replace(/Shift\+/gu, '⇧').replace(/Cmd\+/gu, '⌘');
+  }
+  return displayName;
+});
+const commandPaletteTooltipLabel = computed(() => commandPaletteShortcut.value
+  ? t('popup.commandPalette.openWithShortcut', {shortcut: commandPaletteShortcut.value})
+  : t('popup.commandPalette.title'));
+const commandPaletteContext = useSettingsActionContext(() => popupContext.active.value && commandPaletteAvailable.value,
+  () => [pageState.tabId, pageState.url, config.value.on, currentSiteExtensionDisabled.value]);
+async function openCommandPaletteFromPopup() {
+  if (!commandPaletteContext.active.value || commandPaletteOpening.value || !commandPaletteReady.value) return;
+  const current = commandPaletteContext.capture(), tabId = pageState.tabId, url = pageState.url;
+  commandPaletteOpening.value = true;
+  try {
+    const tab = await tabSource.getTab();
+    if (!current() || tab?.id !== tabId || (tab.pendingUrl || tab.url || '') !== url) return;
+    const response = await browser.tabs.sendMessage(tabId, {type: 'openCommandPalette'}, {frameId: 0}) as {status?: unknown} | undefined;
+    if (current() && response?.status === 'success') closePopupSurface();
+  } catch { /* 命令面板在未注入脚本的页面不可用时保持弹窗打开，不增加布局提示行。 */ }
+  finally {commandPaletteOpening.value = false;}
+}
 const sidepanelAvailable = canOpenTranslationSidepanel();
 const sidepanelOpening = ref(false);
 const sidepanelTargetReady = computed(() => browserCapabilities.browser === 'firefox' || (
@@ -1158,6 +1312,7 @@ const drawerActions = computed(() => {
     selection: bind(toggleSelectionTranslation), image: bind(() => {config.value.disableImageTranslator = !config.value.disableImageTranslator}),
     area: bind(() => setAreaEnabled(!config.value.selectionAreaEnabled)), options: bind(() => openOptions(section)),
     services: bind(() => openDrawer('services')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
+    configureService: (service: string) => {if (current() && service) return openOptions('settings-services', undefined, service)},
     translationSettings: bind(() => openOptions('settings-translation'))};
 });
 const drawerSelectionModes = computed(() => {
@@ -1327,10 +1482,15 @@ function handlePopupKeydown(event: KeyboardEvent) {
       }
       return;
     }
+    if (diagnosticNoticeRef.value?.closeDetails?.(event)) return;
     brandTooltip.value?.onClose();
     brandTooltip.value?.hide();
+    commandPaletteTooltip.value?.onClose();
+    commandPaletteTooltip.value?.hide();
     disabledStatusTooltip.value?.onClose();
     disabledStatusTooltip.value?.hide();
+    languageSwapTooltip.value?.onClose();
+    languageSwapTooltip.value?.hide();
     pageFontTooltip.value?.onClose();
     pageFontTooltip.value?.hide();
     displayModeTooltip.value?.onClose();
@@ -1365,7 +1525,7 @@ function handleTabActivated(info: Tabs.OnActivatedActiveInfoType) {
 async function diagnosticAction(action: DiagnosticAction) {
   if (!popupContext.active.value || !pageDiagnostic.value) return;
   if (action === 'dismiss') {
-    const current = popupContext.capture();pageDiagnostic.value = undefined;
+    const current = popupContext.capture();pageDiagnostic.value = undefined;pageDiagnosticAutoExpand.value = false;
     await nextTick();if (current()) document.querySelector<HTMLButtonElement>('[data-testid="page-translation"]')?.focus();
     return;
   }
@@ -1374,6 +1534,7 @@ async function diagnosticAction(action: DiagnosticAction) {
   if (action === 'refresh') {
     if (isThunderbird) {
       pageDiagnostic.value = undefined;
+      pageDiagnosticAutoExpand.value = false;
       if (!drawerVisible.value) clearNotice();
       await hydrateCurrentSite();
       return;
@@ -1387,7 +1548,7 @@ async function diagnosticAction(action: DiagnosticAction) {
     } catch { /* 保留诊断卡片可重试，不在翻译卡片新增提示行。 */ }
     return;
   }
-  if (action === 'retry') {pageDiagnostic.value = undefined;await runPageWithFreePoolAccess('retry');}
+  if (action === 'retry') {pageDiagnostic.value = undefined;pageDiagnosticAutoExpand.value = false;await runPageWithFreePoolAccess('retry');}
 }
 function handlePageResultMessage(message: unknown, sender: {id?: string; url?: string; tab?: {id?: number; url?: string; pendingUrl?: string}; frameId?: number}): undefined {
   const response = message as {type?: unknown; isTranslated?: unknown; documentToken?: unknown} | undefined;

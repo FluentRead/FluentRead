@@ -55,15 +55,13 @@ const ELIDED_CLITICS: Readonly<Record<string, string>> = {
     dell: 'della', all: 'alla', nell: 'nella', sull: 'sulla', dall: 'dal', un: 'una', quest: 'questa', anch: 'anche',
 };
 
-function expandLatinWord(lower: string): readonly string[] {
+function expandLatinWord(lower: string): readonly string[] | undefined {
+    const apos = lower.indexOf("'");
+    if (apos < 0) return undefined;
     const expanded = expandEnglishContraction(lower);
     if (expanded) return expanded;
-    const apos = lower.indexOf("'");
-    if (apos > 0) {
-        const stem = ELIDED_CLITICS[lower.slice(0, apos)];
-        if (stem) return [stem, lower.slice(apos + 1)];
-    }
-    return [lower];
+    const stem = ELIDED_CLITICS[lower.slice(0, apos)];
+    return stem ? [stem, lower.slice(apos + 1)] : undefined;
 }
 
 /** franc-min 6.2.0 各文字包含的统计模型（ISO 639-3）；语料测试会与依赖数据逐项核对。 */
@@ -194,18 +192,12 @@ function cachedCharSet(cache: Map<string, ReadonlySet<string>>, key: string, sou
     return set;
 }
 
-function isAscii(value: string): boolean {
-    for (let i = 0; i < value.length; i += 1) {
-        if (value.charCodeAt(i) >= 0x80) return false;
-    }
-    return true;
-}
-
 function buildFrancInput(script: StatisticalScript, lowered: readonly string[]): string {
+    const isLatin = script === 'Latin';
     let text = '';
     for (let i = 0; i < lowered.length; i += 1) {
         const raw = lowered[i]!;
-        const expanded = script === 'Latin' ? expandEnglishContraction(raw) : undefined;
+        const expanded = isLatin && raw.includes("'") ? expandEnglishContraction(raw) : undefined;
         const token = expanded ? `${expanded[0]} ${expanded[1]}` : raw;
         const piece = i === 0 ? token : ` ${token}`;
         if (text.length + piece.length > FRANC_MAX_LENGTH) {
@@ -252,13 +244,35 @@ function analyzeLexicalEvidence(script: StatisticalScript, words: readonly strin
     let letterCount = 0;
     let arabicDefiniteWords = 0;
 
+    const recordToken = (token: string, stamp: number): void => {
+        if (tokens.has(token)) return;
+        tokens.add(token);
+        if (script === 'Arabic' && token.length >= 4 && token.startsWith('ال')) arabicDefiniteWords += 1;
+        const entry = index.words.get(token);
+        if (!entry) return;
+        for (const langIdx of entry.langIndices) {
+            scoreArr[langIdx]! += entry.weight;
+            hitArr[langIdx]! += 1;
+            if (seenLang[langIdx] !== stamp) {
+                seenLang[langIdx] = stamp;
+                wordHitArr[langIdx]! += 1;
+            }
+        }
+    };
+
     for (let i = 0; i < words.length; i += 1) {
         // 功能词词典使用 Unicode 默认大小写；不能让宿主的土耳其语区域设置把英文 I 改成 ı。
         let lower = words[i]!.toLowerCase();
-        if (isAscii(lower)) {
-            for (let j = 0; j < lower.length; j += 1) {
-                if (((lower.charCodeAt(j) - 97) >>> 0) < 26) letterCount += 1;
-            }
+        // 单遍扫描合并 ASCII 检测与字母计数，避免对常见纯 ASCII 词二次遍历。
+        let asciiLetters = 0;
+        let ascii = true;
+        for (let j = 0; j < lower.length; j += 1) {
+            const code = lower.charCodeAt(j);
+            if (code >= 0x80) { ascii = false; break; }
+            if (((code - 97) >>> 0) < 26) asciiLetters += 1;
+        }
+        if (ascii) {
+            letterCount += asciiLetters;
         } else {
             lower = lower.replaceAll('\u0307', '').replaceAll('\u2019', "'");
             let wordNonAscii: string[] | undefined;
@@ -278,22 +292,12 @@ function analyzeLexicalEvidence(script: StatisticalScript, words: readonly strin
             if (wordNonAscii) latinNonAsciiWords.push({word: lower, chars: wordNonAscii});
         }
         lowered.push(lower);
-        const parts = script === 'Latin' ? expandLatinWord(lower) : [lower];
         const stamp = i + 1;
-        for (const token of parts) {
-            if (tokens.has(token)) continue;
-            tokens.add(token);
-            if (script === 'Arabic' && token.length >= 4 && token.startsWith('ال')) arabicDefiniteWords += 1;
-            const entry = index.words.get(token);
-            if (!entry) continue;
-            for (const langIdx of entry.langIndices) {
-                scoreArr[langIdx]! += entry.weight;
-                hitArr[langIdx]! += 1;
-                if (seenLang[langIdx] !== stamp) {
-                    seenLang[langIdx] = stamp;
-                    wordHitArr[langIdx]! += 1;
-                }
-            }
+        const expanded = script === 'Latin' ? expandLatinWord(lower) : undefined;
+        if (expanded) {
+            for (let p = 0; p < expanded.length; p += 1) recordToken(expanded[p]!, stamp);
+        } else {
+            recordToken(lower, stamp);
         }
     }
 
@@ -314,9 +318,11 @@ function analyzeLexicalEvidence(script: StatisticalScript, words: readonly strin
 
     const long = letterCount >= thresholds.longLetters;
     const maxViolations = long ? letterCount * thresholds.longMaxOrthographyViolationRatio : 0;
-    const orthoCache = new Map<string, boolean>();
+    const alwaysConsistent = (script === 'Latin' && latinNonAsciiWords.length === 0) || script === 'Devanagari';
+    const orthoCache = alwaysConsistent ? undefined : new Map<string, boolean>();
     const consistentOrthography = (language: string): boolean => {
-        const cached = orthoCache.get(language);
+        if (alwaysConsistent) return true;
+        const cached = orthoCache!.get(language);
         if (cached !== undefined) return cached;
         let result = true;
         if (script === 'Latin') {
@@ -369,7 +375,7 @@ function analyzeLexicalEvidence(script: StatisticalScript, words: readonly strin
                 if (!alphabet.has(ch)) violations += 1;
             }
             result = violations <= maxViolations;
-        } else if (script === 'Arabic') {
+        } else {
             const foreign = cachedCharSet(arabicForeignSets, language, ARABIC_FOREIGN_LETTERS[language]!);
             let violations = 0;
             for (const ch of nonAsciiLetters) {
@@ -377,7 +383,7 @@ function analyzeLexicalEvidence(script: StatisticalScript, words: readonly strin
             }
             result = violations <= maxViolations;
         }
-        orthoCache.set(language, result);
+        orthoCache!.set(language, result);
         return result;
     };
 

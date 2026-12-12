@@ -247,7 +247,7 @@ export class TranslationCandidateCore {
             const adapterContext: AdapterContext = {url: this.url, closestSelectorMisses: new WeakMap()};
             const defaultInspectionContext = this.newContext();
             defaultInspectionContext.adapterContext = adapterContext;
-            const domReadCache = createSynchronousDomReadCache();
+            const domReadCache = createSynchronousDomReadCache(true);
             this.readOnlyEpoch = {adapterContext, defaultInspectionContext, domReadCache};
             setActiveDomReadCache(domReadCache);
         };
@@ -573,11 +573,11 @@ export class TranslationCandidateCore {
         // 即使页面实时变更，也能保持两种发现结果一致，而不会在指针处理中无限遍历子树。
         let summary = evaluationContext.inlineRuns.get(element);
         if (!summary) {
-            const childBarriers = this.probeHoverCandidateChildBarriers(
+            const childBarriers = this.withSynchronousReadCache(() => this.probeHoverCandidateChildBarriers(
                 element,
                 this.discoveredCandidateChildBarriers.get(element),
                 explicitContainer,
-            );
+            ));
             const candidates = this.inlineRunCandidates(
                 element, true, evaluationContext.textProtectionCache, explicitContainer, childBarriers, evaluationContext, doubleBrBarriers,
             );
@@ -851,18 +851,38 @@ export class TranslationCandidateCore {
             frame.phase = frame.pruned ? 'exit' : 'children';
 
             if (ownAdapter.decision.kind === 'force-target' && !hardGuard.prune) {
-                // 本段检查在 enter 的 yield 之前完成；不把缓存放入 frame，
-                // 后续节点仍读取让出后可能变化的宿主属性和站点决策。
-                const forceContext = this.readOnlyEpoch?.defaultInspectionContext ?? this.newContext();
-                if (!this.readOnlyEpoch) {
-                    forceContext.adapterContext = {...this.context, closestSelectorMisses: new WeakMap()};
+                const target = asHTMLElement(ownAdapter.decision.target ?? frame.element);
+                if (this.readOnlyEpoch !== null && !frame.checkAncestors && target === frame.element) {
+                    // 同步只读批次内无 DOM 写入，且非根节点的祖先已在 DFS 进入子层前通过硬守卫和
+                    // 站点裁剪；本节点刚通过自有硬守卫，直接核对可读文本即可，避免重复上溯整条祖先链。
+                    if (target && hasMeaningfulTranslationTextInNodes(
+                        [target],
+                        this.shouldStayOriginal,
+                        textProtectionCache,
+                        this.textOptions(),
+                    )) {
+                        frame.forcedCandidate = {
+                            element: target,
+                            kind: ownAdapter.decision.candidateKind ?? (findTranslationControlOwner(target) ? 'control' : 'content'),
+                            reason: ownAdapter.decision.reason,
+                            adapterId: ownAdapter.adapterId,
+                            ...this.candidateResolutionMetadata(),
+                        };
+                    }
+                } else {
+                    // 本段检查在 enter 的 yield 之前完成；不把缓存放入 frame，
+                    // 后续节点仍读取让出后可能变化的宿主属性和站点决策。
+                    const forceContext = this.readOnlyEpoch?.defaultInspectionContext ?? this.newContext();
+                    if (!this.readOnlyEpoch) {
+                        forceContext.adapterContext = {...this.context, closestSelectorMisses: new WeakMap()};
+                    }
+                    forceContext.adapterDecisions.set(frame.element, ownAdapter);
+                    frame.forcedCandidate = this.inspectWithTextProtectionCache(
+                        frame.element,
+                        textProtectionCache,
+                        forceContext,
+                    ).candidate ?? undefined;
                 }
-                forceContext.adapterDecisions.set(frame.element, ownAdapter);
-                frame.forcedCandidate = this.inspectWithTextProtectionCache(
-                    frame.element,
-                    textProtectionCache,
-                    forceContext,
-                ).candidate ?? undefined;
                 frame.forcedAtomic = ownAdapter.decision.atomic !== false;
                 if (frame.forcedCandidate && ownAdapter.decision.atomic !== false) frame.phase = 'exit';
             }

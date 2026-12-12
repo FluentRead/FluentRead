@@ -5,11 +5,16 @@ import {describe, expect, it, vi} from 'vitest';
 import {
     applyTranslationsToSnapshot,
     collectLiveTranslationTextSlots,
+    createDeclarativeAdapter,
     createTranslationSourceSnapshot,
     extractTranslationText,
     parseTranslationSlots,
     serializeTranslationSlots,
+    TranslationCandidateCore,
 } from '@/src/core/translation/public';
+import {Config} from '@/src/core/config/model';
+import {cloneConfigValue} from '@/src/core/config/model/clone';
+import {identifyTextLanguage, normalizeLanguageEvidenceText} from '@/src/core/language/identify';
 import {isForeignTranslationBoundary} from '@/src/core/translation/dom';
 import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {
@@ -447,5 +452,146 @@ describe('translation snapshot mapping performance', () => {
         const brand = panel.querySelector('.notranslate')!.firstChild as Text;
         expect(isTranslationTextNodeProtected(brand, undefined, panel)).toBe(true);
         expect(collectLiveTranslationTextSlots(panel, undefined, panel).map(slot => slot.source)).toEqual(['Panel copy for translation.']);
+    });
+
+    it('单段落提取与快照不触发全文档 getElementsByClassName 扫描，并支持复用保护缓存', () => {
+        const {document} = parseHTML('<html><body><main><article id="article"></article></main></body></html>');
+        const article = document.querySelector('#article') as HTMLElement;
+        for (let index = 0; index < 80; index += 1) {
+            const p = document.createElement('p');
+            p.innerHTML = `Paragraph ${index} with <a href="#">link</a> and <code>code_${index}</code>.`;
+            article.append(p);
+        }
+        const foreign = document.createElement('p');
+        foreign.innerHTML = 'Foreign line.<font class="immersive-translate-target-wrapper">外部译文</font>';
+        article.append(foreign);
+
+        const docScan = vi.spyOn(document, 'getElementsByClassName');
+        try {
+            const target = article.firstElementChild as HTMLElement;
+            expect(extractTranslationText(target)).toBe('Paragraph 0 with link and .');
+            const sharedProtection = createTranslationTextProtectionCache();
+            const snapshot = createTranslationSourceSnapshot(target, undefined, undefined, undefined, undefined, sharedProtection);
+            expect(snapshot.slots.length).toBeGreaterThan(0);
+            expect(docScan).not.toHaveBeenCalled();
+
+            // 仍即时识别直属外部译文边界
+            expect(extractTranslationText(foreign)).toBe('');
+            expect(createTranslationSourceSnapshot(foreign).slots).toEqual([]);
+        } finally {
+            docScan.mockRestore();
+        }
+    });
+
+    it('声明式适配器复用父级 miss 与超集 miss，跳过冗余 prune/omit 选择器匹配', () => {
+        const {document, Element} = parseHTML(
+            '<html><body><main><div class="thread"><p id="p1">First paragraph for translation.</p><p id="p2">Second paragraph for translation.</p><button id="b1">Submit review</button></div></main></body></html>',
+        );
+        const adapter = createDeclarativeAdapter({
+            id: 'superset-test',
+            hosts: ['example.test'],
+            pathnames: [/^\/other\//u, /\/other\//gu, /\/post\//yu],
+            keepOriginal: [{selector: ['.meta', '.ads', '.badge'], reason: 'keep'}],
+            prune: [{selector: ['.ads', '.badge'], reason: 'prune'}],
+            omitFromTranslation: [{selector: ['.badge'], reason: 'omit'}],
+            targets: [
+                {selector: '.thread p', match: 'closest', reason: 'para'},
+                {selector: '.thread button', match: 'self', candidateKind: 'control', reason: 'btn'},
+            ],
+        });
+        expect(adapter.matches(new URL('https://example.test/post/123'))).toBe(true);
+        const core = new TranslationCandidateCore({url: new URL('https://example.test/post/123'), adapters: [adapter]});
+        const matchedSelectors: string[] = [];
+        const origMatches = Element.prototype.matches;
+        const origClosest = Element.prototype.closest;
+        const matchesSpy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, sel: string) {
+            matchedSelectors.push(sel);
+            return origMatches.call(this, sel);
+        });
+        const closestSpy = vi.spyOn(Element.prototype, 'closest').mockImplementation(function (this: Element, sel: string) {
+            return origClosest.call(this, sel);
+        });
+        try {
+            const candidates = core.discover(document);
+            expect(candidates.map(c => `${c.element.id}:${c.kind}`)).toEqual(['p1:content', 'p2:content', 'b1:control']);
+            // keepOriginal 已在同步批次记录 miss，其子集 prune 与 omit 不应对已 miss 元素再次调用 matches()
+            expect(matchedSelectors.filter(sel => sel === '.ads,.badge')).toHaveLength(0);
+            const p1 = document.querySelector('#p1')!;
+            core.withSynchronousReadCache(() => {
+                expect(core.shouldStayOriginal(p1)).toBe(false);
+                const before = matchedSelectors.length;
+                expect(core.shouldOmitFromTranslation(p1)).toBe(false);
+                expect(matchedSelectors.length).toBe(before);
+            });
+            // 整棵子树对每个 selector 至多触发一次顶层 closest()，后代全部走父级 miss 快路径
+            expect(closestSpy.mock.calls.length).toBeLessThanOrEqual(8);
+        } finally {
+            matchesSpy.mockRestore();
+            closestSpy.mockRestore();
+        }
+        // 未声明 candidateKind 的自定义 force-target 在只读快路径中仍按控件归属自动推导 kind
+        const inferredCore = new TranslationCandidateCore({
+            url: new URL('https://example.test/post/123'),
+            adapters: [{
+                id: 'infer-kind',
+                matches: () => true,
+                decide: (el) => el.id === 'p1' || el.id === 'b1' ? {kind: 'force-target', reason: 'infer'} : {kind: 'pass'},
+            }],
+        });
+        expect(inferredCore.discover(document).map(c => `${c.element.id}:${c.kind}`)).toEqual(['p1:content', 'p2:content', 'b1:control']);
+    });
+
+    it('语言规范化快路径与正则回退语义完全一致，并跳过纯 ASCII 段落正则', () => {
+        const samples = [
+            '',
+            'Clean single line text with spaces.',
+            'Line one\nLine two\nLine three',
+            '  Leading and trailing  ',
+            'Double  spaces  inside',
+            'Space before newline \nNext',
+            'Newline then space\n Next',
+            'Double\n\nnewline',
+            'Tab\tcharacter',
+            'NBSP\u00a0space and\u3000ideographic',
+            '日本語と English の混在テスト',
+            '12345 !@#',
+            'Привет мир',
+        ];
+        const baseline = (value: string) => value.replace(/[^\S\n]+/gu, ' ').replace(/ ?\n[\s]*/gu, '\n').trim();
+        for (const sample of samples) {
+            expect(normalizeLanguageEvidenceText(sample)).toBe(baseline(sample));
+        }
+        expect(identifyTextLanguage('12345 !@#').status).toBe('empty');
+        expect(identifyTextLanguage('Привет мир! Это простой русский текст для проверки.').languages).toContain('ru');
+    });
+
+    it('cloneConfigValue 支持直接写入目标原型并保留共享引用、循环引用与稀疏数组，跳过继承属性', () => {
+        expect(cloneConfigValue(null)).toBeNull();
+        expect(cloneConfigValue('primitive')).toBe('primitive');
+        const cfg = new Config();
+        const direct = cloneConfigValue(cfg, Object.create(Config.prototype) as Record<string, unknown>) as Config;
+        expect(direct).toBeInstanceOf(Config);
+        expect(direct).not.toBe(cfg);
+        expect(direct.model).not.toBe(cfg.model);
+        expect(direct.service).toBe(cfg.service);
+
+        const proto = {inherited: 'ignore-me'};
+        const withProto = Object.create(proto) as Record<string, unknown>;
+        const shared = {tag: 'shared'};
+        withProto.a = shared;
+        withProto.b = shared;
+        withProto.self = withProto;
+        const cloned = cloneConfigValue(withProto) as Record<string, unknown>;
+        expect('inherited' in cloned).toBe(false);
+        expect(cloned.a).toBe(cloned.b);
+        expect(cloned.a).not.toBe(shared);
+        expect(cloned.self).toBe(cloned);
+
+        const sparse = new Array(3);
+        sparse[1] = {v: 1};
+        const clonedArr = cloneConfigValue(sparse) as unknown[];
+        expect(clonedArr).toHaveLength(3);
+        expect(0 in clonedArr).toBe(false);
+        expect(clonedArr[1]).toEqual({v: 1});
     });
 });

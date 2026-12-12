@@ -52,7 +52,7 @@ async function mount(diagnostic: unknown, patch: Record<string, unknown> = {}) {
   const windowPort = {innerHeight: 700, ...port(windowListeners)};
   vi.stubGlobal('document', documentPort);vi.stubGlobal('window', windowPort);
   const component = DiagnosticNotice;
-  const props = runtime.shallowReactive({diagnostic, language: 'zh-CN', busy: false, feature: 'popup', version: '0.0.38', ...patch});
+  const props = runtime.shallowReactive<{diagnostic: unknown; language: string; busy: boolean; feature: string; version: string; autoExpand?: boolean; animated?: boolean}>({diagnostic, language: 'zh-CN', busy: false, feature: 'popup', version: '0.0.38', ...patch});
   const emitted = vi.fn();
   const remove = (value: Host) => {if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1);value.parent = null;};
   const renderer = runtime.createRenderer<Host, Host>({
@@ -79,7 +79,7 @@ async function mount(diagnostic: unknown, patch: Record<string, unknown> = {}) {
   const dispatchDocument = async (type: string, target: Host) => {for (const listener of documentListeners.get(type) ?? []) listener({target});await settle();};
   const dispatchWindow = async (type: string) => {for (const listener of windowListeners.get(type) ?? []) listener({target: root});await settle();};
   const listenerCounts = () => ({document: [...documentListeners.values()].reduce((count, listeners) => count + listeners.size, 0), window: [...windowListeners.values()].reduce((count, listeners) => count + listeners.size, 0)});
-  return {root, props, emitted, button, click, trigger, collapsed, document: documentPort, window: windowPort, dispatchDocument, dispatchWindow, documentListeners, listenerCounts};
+  return {root, props, emitted, button, click, trigger, collapsed, instance, document: documentPort, window: windowPort, dispatchDocument, dispatchWindow, documentListeners, listenerCounts};
 }
 
 describe('actual self help notice', () => {
@@ -354,6 +354,28 @@ describe('actual self help notice', () => {
       expect(contents(f.root)).not.toContain('PRIVATE');
     }
 
+  });
+
+  it('supports opt-in autoExpand on mount and fresh diagnostics, cleans up listeners on outside click or closeDetails, and reflects animated preference', async () => {
+    const f = await mount(diagnoseFailure({kind: 'network'}), {autoExpand: true, animated: false});
+    expect(f.trigger().props['aria-expanded']).toBe(true);
+    expect(f.trigger().props['data-diagnostic-animated']).toBe('false');
+    expect(all(f.root, value => 'data-diagnostic-details' in value.props)).toHaveLength(1);
+    expect(f.listenerCounts()).toEqual({document: 3, window: 1});
+
+    // Exposed closeDetails closes the popover and releases listeners.
+    expect(f.instance.closeDetails()).toBe(true);await settle();
+    f.collapsed();expect(f.listenerCounts()).toEqual({document: 0, window: 0});
+    expect(f.instance.closeDetails()).toBe(false);
+
+    // A fresh diagnostic re-opens when autoExpand is true; outside click dismisses and releases listeners.
+    f.props.animated = true;
+    f.props.diagnostic = diagnoseFailure({kind: 'timeout'});await settle();
+    expect(f.trigger().props['aria-expanded']).toBe(true);
+    expect(f.trigger().props['data-diagnostic-animated']).toBe('true');
+    expect(f.listenerCounts()).toEqual({document: 3, window: 1});
+    await f.dispatchDocument('pointerdown', node('div'));
+    f.collapsed();expect(f.listenerCounts()).toEqual({document: 0, window: 0});
   });
 });
 

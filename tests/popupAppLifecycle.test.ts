@@ -818,7 +818,10 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(document.querySelector('.notice')).toBeNull();expect(close).not.toHaveBeenCalled()
     await publish('timeout');send.mockRejectedValueOnce(Error('Failed to fetch PRIVATE provider body'));action('retry')();await waitForAsyncSelector('[data-diagnostic-code="network"]')
     expect(document.querySelector('[data-diagnostic-code="network"]')).not.toBeNull();expect(document.querySelector('.fluentread-diagnostic')!.textContent).toContain('服务连接失败');expect(document.body.textContent).not.toContain('PRIVATE');expect(button('page-translation').hasAttribute('disabled')).toBe(false)
-    expectCollapsedDiagnostic();await openDiagnosticDetails();eventOf(document.querySelector('[data-diagnostic-dismiss]')!)();await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull();expect(focused).toBe(button('page-translation'))
+    // 用户主动触发的重试硬失败自动展开恢复浮层，并可经忽略关闭且焦点回到主按钮。
+    expect(document.querySelector('[data-diagnostic-details-toggle]')!.getAttribute('aria-expanded')).toBe('true')
+    expect(document.querySelector('[data-diagnostic-details]')).not.toBeNull()
+    eventOf(document.querySelector('[data-diagnostic-dismiss]')!)();await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull();expect(focused).toBe(button('page-translation'))
   })
   it.each(['cached','pagehide','service','unmount'] as const)('打开的诊断浮层在%s上下文失效时卸载并释放document/window监听',async reason=>{
     await mount();runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0});await drain()
@@ -1053,18 +1056,18 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
   it('右下角模式图标直接双向切换并保存共享偏好，不触发页面重译或打开抽屉',async()=>{
     config.service='bing';config.display=1;localized=true;await mount();const {messages,records}=await attachPersistence()
     const toggle=()=>button('popup-display-mode'),meta=document.querySelector('.translation-meta')!
-    expect(meta.contains(toggle())).toBe(true);expect(toggle().getAttribute('aria-label')).toBe('显示原文和译文');expect(toggle().hasAttribute('disabled')).toBe(false)
+    expect(meta.contains(toggle())).toBe(true);expect(toggle().getAttribute('aria-label')).toBe('只显示译文');expect(toggle().hasAttribute('disabled')).toBe(false)
     eventOf(toggle())();await drain();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
     expect(state.config.display).toBe(0);expect(records.get('local:config')).toMatchObject({display:0});expect(messages.at(-1)!.config).toEqual({display:0});expect(toggle().getAttribute('aria-label')).toBe('显示原文和译文')
     eventOf(toggle())();await drain();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
-    expect(state.config.display).toBe(1);expect(records.get('local:config')).toMatchObject({display:1});expect(toggle().getAttribute('aria-label')).toBe('显示原文和译文')
+    expect(state.config.display).toBe(1);expect(records.get('local:config')).toMatchObject({display:1});expect(toggle().getAttribute('aria-label')).toBe('只显示译文')
     expect(commands()).toHaveLength(0);expect(state.drawerVisible).toBe(false);expect(close).not.toHaveBeenCalled()
   })
   it('Google 服务支持在双语与仅译文之间直接双向切换',async()=>{
     config.display=1;localized=true;await mount();const toggle=()=>button('popup-display-mode')
-    expect(toggle().hasAttribute('disabled')).toBe(false);expect(toggle().getAttribute('aria-description')).toBeNull();expect(toggle().getAttribute('aria-label')).toBe('显示原文和译文')
+    expect(toggle().hasAttribute('disabled')).toBe(false);expect(toggle().getAttribute('aria-description')).toBeNull();expect(toggle().getAttribute('aria-label')).toBe('只显示译文')
     eventOf(toggle())();await drain();expect(state.config.display).toBe(0);expect(toggle().hasAttribute('disabled')).toBe(false);expect(toggle().getAttribute('aria-label')).toBe('显示原文和译文')
-    eventOf(toggle())();await drain();expect(state.config.display).toBe(1);expect(toggle().hasAttribute('disabled')).toBe(false)
+    eventOf(toggle())();await drain();expect(state.config.display).toBe(1);expect(toggle().hasAttribute('disabled')).toBe(false);expect(toggle().getAttribute('aria-label')).toBe('只显示译文')
   })
   it.each(['display','service','paused','cached','pagehide','unmount'] as const)('%s 变化后缓存的模式按钮回调失效，不借用新会话',async reason=>{
     config.service='bing';config.display=1;await mount();const stale=eventOf(button('popup-display-mode'))
@@ -1230,7 +1233,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
     await waitForAsyncSelector('.fluentread-diagnostic')
     expect(document.querySelector('[data-testid="thunderbird-page-notice"]')).toBeNull()
     expect(document.querySelector('.fluentread-diagnostic')).not.toBeNull()
-    await openDiagnosticDetails()
+    expect(document.querySelector('[data-diagnostic-details-toggle]')!.getAttribute('aria-expanded')).toBe('true')
     const refreshButton=document.querySelector('[data-diagnostic-action="refresh"]')!
     expect(refreshButton).not.toBeNull()
     send.mockResolvedValueOnce({status:'success',isTranslated:true,toolbarStatus:'translated',documentToken:'tb-mail-2'})
@@ -1578,5 +1581,109 @@ describe('Popup 快捷键提示与能力边界',()=>{
     win.dispatchEvent(new win.Event('pagehide'));await drain()
     pendingSet.resolve({success:true,state:{enabled:true,phase:'active'}});await setClick;await drain()
     expect(btn().getAttribute('aria-checked')).toBe('false')
+  })
+  it('插件关闭时展示内联开启横幅，一键开启持久化 on:true 并保留通用设置入口',async()=>{
+    config.on=false;await mount()
+    const banner=button('popup-disabled-banner'),enableBtn=button('popup-disabled-banner-enable'),settingsBtn=button('popup-disabled-banner-settings')
+    expect(banner).not.toBeNull()
+    const gate=deferred<void>();patches.mockReturnValueOnce(gate.promise)
+    eventOf(enableBtn)();eventOf(enableBtn)();await drain()
+    expect(patches).toHaveBeenCalledTimes(1);expect(patches).toHaveBeenCalledWith({on:true})
+    gate.resolve();await drain()
+    expect(state.config.on).toBe(true);expect(document.querySelector('[data-testid="popup-disabled-banner"]')).toBeNull()
+
+    // 持久化失败时不强行开启，保留用户重试与设置入口。
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{})
+    try{
+      state.config.on=false;await drain()
+      patches.mockRejectedValueOnce(new Error('save failed'))
+      await eventOf(button('popup-disabled-banner-enable'))();await drain()
+      expect(state.config.on).toBe(false);expect(warn).toHaveBeenCalled()
+      eventOf(button('popup-disabled-banner-settings'))();await drain()
+      expect(createTab).toHaveBeenLastCalledWith({url:'extension://options.html#settings-general'})
+    }finally{warn.mockRestore()}
+    expect(settingsBtn).not.toBeNull()
+  })
+  it('交互式语言互换支持显式语言对交换与自动检测下的智能目标切换，禁用态锁定',async()=>{
+    config.from='en';config.to='ja';await mount()
+    const swap=()=>button('popup-language-swap')
+    expect(swap().getAttribute('aria-label')).toBe('popup.languageSwap.swap')
+    expect(swap().hasAttribute('disabled')).toBe(false)
+    eventOf(swap())();await drain()
+    expect(state.config.from).toBe('ja');expect(state.config.to).toBe('en')
+
+    // from === 'auto' 时，简体中文界面在 zh-Hans 与 en 间切换，繁体中文界面在 zh-Hant 与 en 间切换。
+    state.config.from='auto';state.config.to='zh-Hans';await drain()
+    expect(swap().getAttribute('aria-label')).toContain('popup.languageSwap.toggleTarget')
+    eventOf(swap())();await drain();expect(state.config.to).toBe('en')
+    eventOf(swap())();await drain();expect(state.config.to).toBe('zh-Hans')
+
+    locale.value='zh-TW';state.config.to='zh-Hant';await drain()
+    eventOf(swap())();await drain();expect(state.config.to).toBe('en')
+    eventOf(swap())();await drain();expect(state.config.to).toBe('zh-Hant')
+
+    // 英文界面时记住原非英文目标或回退 zh-Hans 与 en 切换。
+    locale.value='en-US';state.config.to='ja';await drain()
+    eventOf(swap())();await drain();expect(state.config.to).toBe('en')
+    eventOf(swap())();await drain();expect(state.config.to).toBe('ja')
+
+    // 插件关闭后按钮禁用，过期点击无效。
+    const stale=eventOf(swap())
+    state.config.on=false;await drain()
+    expect(swap().hasAttribute('disabled')).toBe(true)
+    stale();await drain();expect(state.config.to).toBe('ja')
+  })
+  it('服务面板触发 configureService 时携带 service 与 returnTabId 打开服务配置页并关闭弹窗',async()=>{
+    executeServicePicker=true;config.service='google';config.hoverTranslationService='deepseek';await mount()
+    eventOf(document.querySelector('.provider-summary')!)()
+    for(const deadline=Date.now()+2000;Date.now()<deadline&&!document.querySelector('[data-configure-service="deepseek"]');){await drain();await new Promise(resolve=>setTimeout(resolve,2))}
+    const configureBtn=document.querySelector('[data-configure-service="deepseek"]')!
+    expect(configureBtn).not.toBeNull()
+    eventOf(configureBtn)();await drain()
+    expect(createTab).toHaveBeenCalledWith({url:'extension://options.html?service=deepseek&returnTabId=7#settings-services'})
+    expect(close).toHaveBeenCalledOnce()
+  })
+  it('用户主动触发翻译硬失败时自动展开诊断浮层，按 Escape 可在弹窗任意焦点处收起，后台广播保持折叠',async()=>{
+    vi.doUnmock('@/src/features/self-help/ui/DiagnosticNotice.vue')
+    config.animations=false;await mount()
+    send.mockRejectedValueOnce(new Error('Failed to fetch'))
+    await eventOf(button('page-translation'))();await waitForAsyncSelector('[data-diagnostic-details-toggle]')
+    const trigger=document.querySelector('[data-diagnostic-details-toggle]')!
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(trigger.getAttribute('data-diagnostic-animated')).toBe('false')
+    expect(document.querySelector('[data-diagnostic-details]')).not.toBeNull()
+    // Escape 从 Popup 全局键监听收起自动展开的恢复浮层。
+    const esc=new win.Event('keydown');Object.assign(esc,{key:'Escape'})
+    document.dispatchEvent(esc);await drain()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector('[data-diagnostic-details]')).toBeNull()
+  })
+  it('顶栏命令面板入口按平台展示快捷键、发送 openCommandPalette 并成功后关闭，受站点与平台边界保护',async()=>{
+    localized=true
+    vi.stubGlobal('navigator',{platform:'MacIntel',languages:['zh-CN'],onLine:true})
+    config.commandPaletteEnabled=true;config.commandPaletteHotkey='Alt+K'
+    send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{isTranslated:false,documentToken:'popup-fixture-document'}:{status:'success'})
+    await mount()
+    const cmd=()=>button('popup-command-palette')
+    expect(cmd().closest('.header-actions')).not.toBeNull()
+    expect(cmd().hasAttribute('disabled')).toBe(false)
+    expect(cmd().getAttribute('aria-label')).toContain('⌥K')
+
+    const pending=deferred<{status:string}>()
+    send.mockReturnValueOnce(pending.promise)
+    eventOf(cmd())();eventOf(cmd())();await drain()
+    const paletteCalls=send.mock.calls.filter(call=>call[1].type==='openCommandPalette')
+    expect(paletteCalls).toEqual([[7,{type:'openCommandPalette'},{frameId:0}]])
+    expect(close).not.toHaveBeenCalled()
+    pending.resolve({status:'success'});await drain()
+    expect(close).toHaveBeenCalledOnce()
+
+    // 不可用响应保持弹窗打开；站点禁用或插件关闭时禁用按钮；关闭命令面板设置或 Thunderbird 时隐藏。
+    close.mockClear()
+    send.mockResolvedValueOnce({status:'unavailable'})
+    await eventOf(cmd())();await drain();expect(close).not.toHaveBeenCalled()
+    state.config.disabledExtensionDomains=['example.com'];await drain();expect(cmd().hasAttribute('disabled')).toBe(true)
+    state.config.disabledExtensionDomains=[];state.config.on=false;await drain();expect(cmd().hasAttribute('disabled')).toBe(true)
+    state.config.on=true;state.config.commandPaletteEnabled=false;await drain();expect(document.querySelector('[data-testid="popup-command-palette"]')).toBeNull()
   })
 })

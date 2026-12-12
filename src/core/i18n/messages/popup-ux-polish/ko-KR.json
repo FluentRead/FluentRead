@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "지금 켜기",
+  "popup.disabled.bannerHint": "확장 프로그램이 일시 중지됨",
+  "popup.languageSwap.swap": "원본 언어와 대상 언어 바꾸기",
+  "popup.languageSwap.toggleTarget": "대상 언어를 {language}(으)로 전환",
+  "popup.services.configureAction": "설정하기",
+  "popup.commandPalette.title": "명령 팔레트",
+  "popup.commandPalette.openWithShortcut": "명령 팔레트 열기 ({shortcut})",
+  "popup.onboarding.shortcutHint": "명령 팔레트 · Ctrl 호버로 즉시 번역"
+}

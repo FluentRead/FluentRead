@@ -6,6 +6,7 @@
  */
 
 import {getTranslationCandidateKey, type TranslationCandidate} from '@/src/core/translation/public';
+import type {FullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
 import {
     compareFullPageCandidatePriority,
     FULL_PAGE_BACKGROUND_MAX_WAIT_MS,
@@ -23,6 +24,7 @@ export interface FullPagePendingMetadata {
     sequence: number;
     forceFailedRequest?: boolean;
     retryIsCurrent?: () => boolean;
+    translationConfigOverride?: FullPageTranslationConfigSnapshot;
 }
 
 export interface FullPageQueueState {
@@ -158,7 +160,8 @@ interface FullPageFailureQueueState extends FullPageQueueState {
 
 /** 失败重试只登记意图；原文恢复、重新解析和请求都延后到既有受限 drain。 */
 export function queueFullPageFailedCandidate(state: FullPageFailureQueueState, candidate: TranslationCandidate,
-    source: string, queued: () => void, retryIsCurrent: () => boolean): boolean {
+    source: string, queued: () => void, retryIsCurrent: () => boolean,
+    translationConfigOverride?: FullPageTranslationConfigSnapshot): boolean {
     const key = getTranslationCandidateKey(candidate);
     if (!state.active || state.pending.has(key) || state.inFlightCandidates.has(key)) return false;
     state.scheduled.set(key, candidate);
@@ -169,7 +172,9 @@ export function queueFullPageFailedCandidate(state: FullPageFailureQueueState, c
     }
     keys.add(key);
     queueFullPageCandidate(state, key, candidate, source, Date.now(), true);
-    state.pendingMetadata.get(key)!.retryIsCurrent = retryIsCurrent;
+    const metadata = state.pendingMetadata.get(key)!;
+    metadata.retryIsCurrent = retryIsCurrent;
+    if (translationConfigOverride) metadata.translationConfigOverride = translationConfigOverride;
     queued();
     return true;
 }

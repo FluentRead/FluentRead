@@ -10,6 +10,10 @@ import {paperIndexChineseMessages, paperIndexMessages} from './paperIndex';
 import {localFirstFeaturesChineseMessages, localFirstFeaturesMessages} from './localFirstFeatures';
 import {readAlongChineseMessages, readAlongMessages} from './readAlong';
 import {bilingualArchiveChineseMessages, bilingualArchiveMessages} from './bilingualArchive';
+import {commandPaletteActionsChineseMessages, commandPaletteActionsMessages} from './commandPaletteActions';
+import {popupUxPolishChineseMessages, popupUxPolishMessages} from './popupUxPolish';
+import {readingUxPolishChineseMessages, readingUxPolishMessages} from './readingUxPolish';
+import {settingsUxPolishChineseMessages, settingsUxPolishMessages} from './settingsUxPolish';
 
 export const evolutionFeaturesChineseMessages = {
     ...siteDiagnosticChineseMessages,
@@ -17,17 +21,21 @@ export const evolutionFeaturesChineseMessages = {
     ...localFirstFeaturesChineseMessages,
     ...readAlongChineseMessages,
     ...bilingualArchiveChineseMessages,
+    ...commandPaletteActionsChineseMessages,
+    ...popupUxPolishChineseMessages,
+    ...readingUxPolishChineseMessages,
+    ...settingsUxPolishChineseMessages,
 } as const;
 
 export type EvolutionFeaturesMessageKey = keyof typeof evolutionFeaturesChineseMessages;
 
 export const evolutionFeaturesMessages: Readonly<Record<UiLanguage, Readonly<Record<EvolutionFeaturesMessageKey, string>>>> = {
     'zh-CN': evolutionFeaturesChineseMessages,
-    'zh-TW': {...siteDiagnosticMessages['zh-TW'], ...paperIndexMessages['zh-TW'], ...localFirstFeaturesMessages['zh-TW'], ...readAlongMessages['zh-TW'], ...bilingualArchiveMessages['zh-TW']},
-    'en-US': {...siteDiagnosticMessages['en-US'], ...paperIndexMessages['en-US'], ...localFirstFeaturesMessages['en-US'], ...readAlongMessages['en-US'], ...bilingualArchiveMessages['en-US']},
-    'ja-JP': {...siteDiagnosticMessages['ja-JP'], ...paperIndexMessages['ja-JP'], ...localFirstFeaturesMessages['ja-JP'], ...readAlongMessages['ja-JP'], ...bilingualArchiveMessages['ja-JP']},
-    'ko-KR': {...siteDiagnosticMessages['ko-KR'], ...paperIndexMessages['ko-KR'], ...localFirstFeaturesMessages['ko-KR'], ...readAlongMessages['ko-KR'], ...bilingualArchiveMessages['ko-KR']},
-    'fr-FR': {...siteDiagnosticMessages['fr-FR'], ...paperIndexMessages['fr-FR'], ...localFirstFeaturesMessages['fr-FR'], ...readAlongMessages['fr-FR'], ...bilingualArchiveMessages['fr-FR']},
-    'ru-RU': {...siteDiagnosticMessages['ru-RU'], ...paperIndexMessages['ru-RU'], ...localFirstFeaturesMessages['ru-RU'], ...readAlongMessages['ru-RU'], ...bilingualArchiveMessages['ru-RU']},
-    'es-ES': {...siteDiagnosticMessages['es-ES'], ...paperIndexMessages['es-ES'], ...localFirstFeaturesMessages['es-ES'], ...readAlongMessages['es-ES'], ...bilingualArchiveMessages['es-ES']},
+    'zh-TW': {...siteDiagnosticMessages['zh-TW'], ...paperIndexMessages['zh-TW'], ...localFirstFeaturesMessages['zh-TW'], ...readAlongMessages['zh-TW'], ...bilingualArchiveMessages['zh-TW'], ...commandPaletteActionsMessages['zh-TW'], ...popupUxPolishMessages['zh-TW'], ...readingUxPolishMessages['zh-TW'], ...settingsUxPolishMessages['zh-TW']},
+    'en-US': {...siteDiagnosticMessages['en-US'], ...paperIndexMessages['en-US'], ...localFirstFeaturesMessages['en-US'], ...readAlongMessages['en-US'], ...bilingualArchiveMessages['en-US'], ...commandPaletteActionsMessages['en-US'], ...popupUxPolishMessages['en-US'], ...readingUxPolishMessages['en-US'], ...settingsUxPolishMessages['en-US']},
+    'ja-JP': {...siteDiagnosticMessages['ja-JP'], ...paperIndexMessages['ja-JP'], ...localFirstFeaturesMessages['ja-JP'], ...readAlongMessages['ja-JP'], ...bilingualArchiveMessages['ja-JP'], ...commandPaletteActionsMessages['ja-JP'], ...popupUxPolishMessages['ja-JP'], ...readingUxPolishMessages['ja-JP'], ...settingsUxPolishMessages['ja-JP']},
+    'ko-KR': {...siteDiagnosticMessages['ko-KR'], ...paperIndexMessages['ko-KR'], ...localFirstFeaturesMessages['ko-KR'], ...readAlongMessages['ko-KR'], ...bilingualArchiveMessages['ko-KR'], ...commandPaletteActionsMessages['ko-KR'], ...popupUxPolishMessages['ko-KR'], ...readingUxPolishMessages['ko-KR'], ...settingsUxPolishMessages['ko-KR']},
+    'fr-FR': {...siteDiagnosticMessages['fr-FR'], ...paperIndexMessages['fr-FR'], ...localFirstFeaturesMessages['fr-FR'], ...readAlongMessages['fr-FR'], ...bilingualArchiveMessages['fr-FR'], ...commandPaletteActionsMessages['fr-FR'], ...popupUxPolishMessages['fr-FR'], ...readingUxPolishMessages['fr-FR'], ...settingsUxPolishMessages['fr-FR']},
+    'ru-RU': {...siteDiagnosticMessages['ru-RU'], ...paperIndexMessages['ru-RU'], ...localFirstFeaturesMessages['ru-RU'], ...readAlongMessages['ru-RU'], ...bilingualArchiveMessages['ru-RU'], ...commandPaletteActionsMessages['ru-RU'], ...popupUxPolishMessages['ru-RU'], ...readingUxPolishMessages['ru-RU'], ...settingsUxPolishMessages['ru-RU']},
+    'es-ES': {...siteDiagnosticMessages['es-ES'], ...paperIndexMessages['es-ES'], ...localFirstFeaturesMessages['es-ES'], ...readAlongMessages['es-ES'], ...bilingualArchiveMessages['es-ES'], ...commandPaletteActionsMessages['es-ES'], ...popupUxPolishMessages['es-ES'], ...readingUxPolishMessages['es-ES'], ...settingsUxPolishMessages['es-ES']},
 };

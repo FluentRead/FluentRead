@@ -16,7 +16,7 @@ let state: Record<string, any>, props: Record<string, any>, shown: import('vue')
 let events: Map<Element, Record<string, any>>
 let scrollPort: HTMLElement | undefined
 const scrollWrites: number[] = []
-const updates = vi.fn(), focus = vi.fn(), selectionRange = vi.fn()
+const updates = vi.fn(), configureUpdates = vi.fn(), focus = vi.fn(), selectionRange = vi.fn()
 let capabilities: Record<string, unknown>
 async function settle() {await runtime.nextTick();await Promise.resolve();await runtime.nextTick()}
 beforeEach(async () => {
@@ -61,7 +61,7 @@ function option(id: string) {return document.querySelector(`[data-service-choice
 function invalidate(reason: string) {if (reason === 'hidden') props.active = false;if (reason === 'cached') shown.value = false;if (reason === 'unmount') app.unmount();if (reason === 'config') props.config = runtime.reactive(new Config())}
 function snapshot(config: Config) {return {service: config.service, hover: config.hoverTranslationService, selection: config.selectionTranslationService, input: config.inputBoxTranslationService, inputModel: config.inputBoxTranslationModel, reading: {...config.harness}, writing: {...config.writing}}}
 // 待配置的服务收在折叠的更多区；夹具默认填好凭据，让 OpenAI 与 DeepSeek 留在常用区供事件归属用例直接点击。
-async function mountPopup(config = runtime.reactive(new Config()), values: Record<string, unknown> = {}, credentials = true) {config.service = 'openai';if (credentials) for (const id of ['openai', 'deepseek']) config.token[id] ||= 'test-only-key';await mount({config, serviceOptions: services, ...values}, {onClose: updates})}
+async function mountPopup(config = runtime.reactive(new Config()), values: Record<string, unknown> = {}, credentials = true) {config.service = 'openai';if (credentials) for (const id of ['openai', 'deepseek']) config.token[id] ||= 'test-only-key';await mount({config, serviceOptions: services, ...values}, {onClose: updates, onConfigureService: configureUpdates})}
 async function open(id: string) {const el = row(id) as HTMLElement;el.focus();eventOf(el)();await settle();expect(document.querySelector('[data-service-picker]')?.getAttribute('data-service-picker')).toBe(id)}
 async function search(keyword: string) {const input = document.querySelector('input[type="search"]') as HTMLInputElement;input.value = keyword;eventOf(input, 'onInput')({target: input});await settle()}
 function pickerBack() {return eventOf(document.querySelector('.service-picker-back')!)}
@@ -242,5 +242,68 @@ describe('Popup 服务选择实际缓存模板', () => {
   })
   it('默认 active 调用关闭后可重新激活缓存组件，旧会话不复活', async () => {
     await mountPopup(undefined,{active:undefined});await open('input');const old=eventOf(option('deepseek'));eventOf(document.querySelector('.service-panel-close')!)();shown.value=false;await settle();shown.value=true;await settle();old();expect(props.config.inputBoxTranslationService).toBe('');await open('input');eventOf(option('deepseek'))();await settle();expect(props.config.inputBoxTranslationService).toBe('deepseek');expect(updates).toHaveBeenCalledOnce()
+  })
+  it('概览告警行、选择面板待配置项与告警栏均提供去配置直达入口并受所有权保护', async () => {
+    const config = runtime.reactive(new Config())
+    config.service = 'microsoft'
+    config.hoverTranslationService = 'deepseek'
+    await mountPopup(config, {}, false)
+    config.service = 'microsoft'
+    config.hoverTranslationService = 'deepseek'
+    await settle()
+
+    // 非默认功能（hover）缺少凭据时概览直接展示去配置入口，点击触发 configureService('deepseek')。
+    const hoverConfigure = document.querySelector('[data-configure-feature="hover"][data-configure-service="deepseek"]')!
+    expect(hoverConfigure).not.toBeNull()
+    expect(document.querySelector('[data-configure-feature="default"]')).toBeNull()
+    // aiOnly 警告（如 writing 继承 microsoft）不可通过配置凭据解决，不显示去配置按钮。
+    expect(document.querySelector('[data-configure-feature="writing"]')).toBeNull()
+    eventOf(hoverConfigure)();await settle()
+    expect(configureUpdates).toHaveBeenCalledWith('deepseek')
+    configureUpdates.mockClear()
+
+    // 进入 hover 选择面板：底部警告栏有去配置入口；待配置服务在“更多服务”及搜索中同样有独立去配置入口且不误改当前选择。
+    await open('hover')
+    const warningConfigure = document.querySelector('[data-testid="picker-warning-configure"]')!
+    expect(warningConfigure).not.toBeNull()
+    eventOf(warningConfigure)();await settle()
+    expect(configureUpdates).toHaveBeenLastCalledWith('deepseek')
+    configureUpdates.mockClear()
+
+    await search('openai')
+    const choiceConfigure = document.querySelector('.service-choice-configure[data-configure-service="openai"]')!
+    expect(choiceConfigure).not.toBeNull()
+    const staleChoiceConfigure = eventOf(choiceConfigure)
+    staleChoiceConfigure();await settle()
+    expect(configureUpdates).toHaveBeenCalledWith('openai')
+    expect(config.hoverTranslationService).toBe('deepseek')
+    configureUpdates.mockClear()
+
+    // 切换查询或返回概览后，过期去配置回调不再触发事件。
+    await search('deepseek')
+    staleChoiceConfigure();await settle()
+    expect(configureUpdates).not.toHaveBeenCalled()
+
+    pickerBack()();await settle()
+    const staleOverviewConfigure = eventOf(document.querySelector('[data-configure-feature="hover"]')!)
+    invalidate('hidden');await settle()
+    staleOverviewConfigure();await settle()
+    expect(configureUpdates).not.toHaveBeenCalled()
+  })
+  it('默认服务未配置时仅默认行与独立未配置功能展示去配置栏，跟随默认的功能行保持紧凑并保留告警标记', async () => {
+    const config = runtime.reactive(new Config())
+    config.hoverTranslationService = 'deepseek'
+    await mountPopup(config, {}, false)
+    // 默认服务 openai 缺少凭据；selection/input/video 等跟随默认，hover 独立指定未配置的 deepseek。
+    expect(document.querySelector('[data-configure-feature="default"][data-configure-service="openai"]')).not.toBeNull()
+    expect(document.querySelector('[data-configure-feature="hover"][data-configure-service="deepseek"]')).not.toBeNull()
+    for (const inheritedId of ['selection', 'input', 'video', 'document', 'image', 'area', 'reading', 'writing']) {
+      expect(document.querySelector(`[data-configure-feature="${inheritedId}"]`)).toBeNull()
+      expect(row(inheritedId).querySelector('.assignment-warning')).not.toBeNull()
+    }
+    eventOf(document.querySelector('[data-configure-feature="default"]')!)();await settle()
+    expect(configureUpdates).toHaveBeenLastCalledWith('openai')
+    eventOf(document.querySelector('[data-configure-feature="hover"]')!)();await settle()
+    expect(configureUpdates).toHaveBeenLastCalledWith('deepseek')
   })
 })

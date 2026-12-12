@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "今すぐ有効化",
+  "popup.disabled.bannerHint": "拡張機能は一時停止中です",
+  "popup.languageSwap.swap": "元の言語と翻訳先の言語を入れ替え",
+  "popup.languageSwap.toggleTarget": "翻訳先の言語を {language} に切り替え",
+  "popup.services.configureAction": "設定へ",
+  "popup.commandPalette.title": "コマンドパレット",
+  "popup.commandPalette.openWithShortcut": "コマンドパレットを開く ({shortcut})",
+  "popup.onboarding.shortcutHint": "コマンドパレット · Ctrl ホバーで即翻訳"
+}

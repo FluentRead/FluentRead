@@ -135,6 +135,34 @@ function writingGroup(word: ScriptWord): string {
 
 /** 识别只关心词和句子边界：合并行内空白，保留换行作为句子边界。 */
 export function normalizeLanguageEvidenceText(value: string): string {
+    const length = value.length;
+    if (length === 0) return '';
+    // 无首尾空白、无连续空格、无换行相邻空白且无非常规空白时原样返回，避免每段执行两次全局正则。
+    if (value.charCodeAt(0) > 0x20 && value.charCodeAt(length - 1) > 0x20) {
+        let prevSpace = false;
+        let prevNewline = false;
+        let clean = true;
+        for (let index = 0; index < length; index += 1) {
+            const code = value.charCodeAt(index);
+            if (code === 0x20) {
+                if (prevSpace || prevNewline) { clean = false; break; }
+                prevSpace = true;
+                continue;
+            }
+            if (code === 0x0A) {
+                if (prevSpace || prevNewline) { clean = false; break; }
+                prevNewline = true;
+                continue;
+            }
+            prevSpace = false;
+            prevNewline = false;
+            if (code < 0x20 || (code >= 0x80 && (code === 0xA0 || code === 0x3000 || code === 0xFEFF || (code >= 0x1680 && code <= 0x205F)))) {
+                clean = false;
+                break;
+            }
+        }
+        if (clean) return value;
+    }
     return value.replace(/[^\S\n]+/gu, ' ').replace(/ ?\n[\s]*/gu, '\n').trim();
 }
 
@@ -994,8 +1022,23 @@ function identifyCjk(
 const EMPTY_NAME_MAP: ReadonlyMap<ScriptWord, number> = new Map();
 const EMPTY_FOREIGN_SET: ReadonlySet<ScriptWord> = new Set();
 
+function hasAnyLetter(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if ((code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)
+            || (code >= 0x4E00 && code <= 0x9FFF)
+            || (code >= 0x3041 && code <= 0x3096)
+            || (code >= 0x30A1 && code <= 0x30FA)
+            || (code >= 0xAC00 && code <= 0xD7A3)) {
+            return true;
+        }
+        if (code >= 0x80) return /\p{L}/u.test(value);
+    }
+    return false;
+}
+
 function identifyUncached(value: string): LanguageIdentification {
-    if (!/\p{L}/u.test(value)) return EMPTY;
+    if (!hasAnyLetter(value)) return EMPTY;
     const detectionCopy = createLanguageDetectionCopy(value);
     const words = segmentScriptWords(detectionCopy.text);
     if (words.length === 0) return UNKNOWN;

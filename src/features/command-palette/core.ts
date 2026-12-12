@@ -1,7 +1,7 @@
 /**
  * @file src/features/command-palette/core.ts
- * 文件职责：实现全局命令面板的纯领域模型、命令目录构造、多语与拼音模糊搜索评分、最近使用排序、分组投影及键盘导航状态转移。
- * 主要内容：支持中英文标题、描述、拼音别名与快捷键标签的多词模糊匹配，按命中精度与最近执行次序稳定排序，并对外暴露零浏览器依赖的命令类型与纯计算函数，供内容脚本组件与单元测试直接消费。
+ * 文件职责：实现全局命令面板的纯领域模型、命令目录构造、内联子选择器（切换服务与目标语言）、多语与拼音模糊搜索评分、最近使用排序、分组投影及键盘导航状态转移。
+ * 主要内容：支持中英文标题、描述、拼音别名与快捷键标签的多词模糊匹配，按命中精度与最近执行次序稳定排序，支持子模式 Esc/Backspace 返回与常用目标语言快速切换，并对外暴露零浏览器依赖的命令类型与纯计算函数，供内容脚本组件与单元测试直接消费。
  * 模块边界：本文件属于 command-palette 的纯算法层，不访问 DOM、Shadow DOM、browser API 或持久化存储；动作执行与界面渲染分别由 content/runtime.ts 与 ui/CommandPalette.vue 负责。
  */
 
@@ -12,15 +12,22 @@ export type CommandPaletteActionId =
     | 'toggle-whole-page-replace'
     | 'open-google-web-translate'
     | 'switch-display-mode'
+    | 'switch-service'
+    | 'switch-target-language'
     | 'switch-video-subtitle-mode'
     | 'start-section-translation'
     | 'start-area-translation'
     | 'open-sidepanel'
+    | 'open-translation-center'
+    | 'open-glossary'
     | 'open-document-translation'
     | 'open-reader-mode'
     | 'open-learning-center'
     | 'open-settings'
+    | 'clear-translation-cache'
     | 'open-writing-assistant'
+    | 'toggle-site-always-translate'
+    | 'toggle-site-disable'
     | 'toggle-floating-ball'
     | 'toggle-smart-highlight'
     | 'toggle-writing-assistant';
@@ -34,6 +41,23 @@ export interface CommandPaletteItem {
     readonly shortcut?: string;
     readonly badge?: string;
     readonly available?: boolean;
+    readonly hasSubmenu?: boolean;
+}
+
+export interface CommandPaletteChoiceItem {
+    readonly id: string;
+    readonly title: string;
+    readonly description?: string;
+    readonly keywords: readonly string[];
+    readonly badge?: string;
+    readonly active?: boolean;
+}
+
+export interface CommandPaletteSubmenuSpec {
+    readonly actionId: CommandPaletteActionId;
+    readonly title: string;
+    readonly placeholder: string;
+    readonly choices: readonly CommandPaletteChoiceItem[];
 }
 
 export interface CommandPaletteGroup {
@@ -49,8 +73,14 @@ export interface CommandPaletteProjection {
 export type CommandPaletteKeyAction =
     | {readonly type: 'move'; readonly nextIndex: number}
     | {readonly type: 'execute'; readonly index: number}
+    | {readonly type: 'back'}
     | {readonly type: 'close'}
     | {readonly type: 'noop'};
+
+export interface CommandPaletteKeyOptions {
+    readonly inSubmenu?: boolean;
+    readonly queryEmpty?: boolean;
+}
 
 export interface CommandCatalogContext {
     readonly translate: (key: string) => string;
@@ -62,6 +92,16 @@ export interface CommandCatalogContext {
     readonly floatingBallEnabled: boolean;
     readonly smartHighlightEnabled: boolean;
     readonly writingAssistantEnabled: boolean;
+    readonly currentServiceLabel?: string;
+    readonly currentTargetLanguageLabel?: string;
+    readonly canSwitchService?: boolean;
+    readonly canSwitchTargetLanguage?: boolean;
+    readonly siteAlwaysTranslateEnabled?: boolean;
+    readonly siteDisabledEnabled?: boolean;
+    readonly canToggleSiteRules?: boolean;
+    readonly canClearTranslationCache?: boolean;
+    readonly canOpenTranslationCenter?: boolean;
+    readonly canOpenGlossary?: boolean;
     readonly canSectionTranslate?: boolean;
     readonly canAreaTranslate: boolean;
     readonly canOpenSidepanel: boolean;
@@ -81,6 +121,19 @@ export interface CommandCatalogContext {
         readonly videoSubtitleMode: string;
         readonly writingHotkey: string;
     }>;
+}
+
+export interface TargetLanguageChoiceInput {
+    readonly value: string;
+    readonly label: string;
+}
+
+export interface TargetLanguageChoicesOptions {
+    readonly currentTarget: string;
+    readonly uiLanguage: string;
+    readonly currentBadge: string;
+    readonly quickToggleBadge: string;
+    readonly languages: readonly TargetLanguageChoiceInput[];
 }
 
 export const MAX_RECENT_COMMANDS = 4;
@@ -154,7 +207,15 @@ function parseQueryTokens(query: string): ParsedQueryToken[] {
     return parsed;
 }
 
-function scoreCommandTokens(item: CommandPaletteItem, tokens: readonly ParsedQueryToken[]): number {
+interface SearchableEntry {
+    readonly id: string;
+    readonly title: string;
+    readonly description?: string;
+    readonly keywords: readonly string[];
+    readonly shortcut?: string;
+}
+
+function scoreEntryTokens(item: SearchableEntry, tokens: readonly ParsedQueryToken[]): number {
     if (tokens.length === 0) return 1;
 
     let total = 0;
@@ -174,7 +235,7 @@ function scoreCommandTokens(item: CommandPaletteItem, tokens: readonly ParsedQue
             const shortcutScore = scoreSingleField(token, compact, item.shortcut, 20);
             if (shortcutScore > best) best = shortcutScore;
         }
-        if (best < 76) {
+        if (best < 76 && item.description) {
             const descScore = scoreSingleField(token, compact, item.description, 16);
             if (descScore > best) best = descScore;
         }
@@ -193,7 +254,24 @@ function scoreCommandTokens(item: CommandPaletteItem, tokens: readonly ParsedQue
  * 多词查询（空格分隔）采用 AND 语义，每个词须至少命中标题、描述、别名关键词或快捷键之一。
  */
 export function scoreCommandMatch(item: CommandPaletteItem, query: string): number {
-    return scoreCommandTokens(item, parseQueryTokens(query));
+    return scoreEntryTokens(item, parseQueryTokens(query));
+}
+
+/** 按与主面板一致的多词模糊规则过滤子选择器选项；空查询时保持预设优先顺序。 */
+export function filterPaletteChoices(
+    choices: readonly CommandPaletteChoiceItem[],
+    query: string,
+): CommandPaletteChoiceItem[] {
+    const tokens = parseQueryTokens(query);
+    if (tokens.length === 0) return [...choices];
+    const scoredEntries: Array<{item: CommandPaletteChoiceItem; score: number; originalIndex: number}> = [];
+    for (let i = 0; i < choices.length; i += 1) {
+        const item = choices[i]!;
+        const score = scoreEntryTokens(item, tokens);
+        if (score > 0) scoredEntries.push({item, score, originalIndex: i});
+    }
+    scoredEntries.sort((left, right) => right.score - left.score || left.originalIndex - right.originalIndex);
+    return scoredEntries.map((entry) => entry.item);
 }
 
 /** 将最新执行的命令置顶并去重，同时保留有界长度。 */
@@ -263,7 +341,7 @@ export function filterAndGroupCommands(
     const scoredEntries: Array<{item: CommandPaletteItem; score: number; recent: number; originalIndex: number}> = [];
     for (let i = 0; i < availableCommands.length; i += 1) {
         const item = availableCommands[i]!;
-        const score = scoreCommandTokens(item, tokens);
+        const score = scoreEntryTokens(item, tokens);
         if (score > 0) {
             scoredEntries.push({
                 item,
@@ -286,13 +364,15 @@ export function filterAndGroupCommands(
     };
 }
 
-/** 键盘导航状态转移：支持上下循环、Home/End、Enter 执行与 Esc 关闭。 */
+/** 键盘导航状态转移：支持上下循环、Home/End、Enter 执行、子模式 Backspace/Esc 返回与 Esc 关闭。 */
 export function resolvePaletteKeyAction(
     key: string,
     activeIndex: number,
     itemCount: number,
+    options?: CommandPaletteKeyOptions,
 ): CommandPaletteKeyAction {
-    if (key === 'Escape') return {type: 'close'};
+    if (key === 'Escape') return options?.inSubmenu ? {type: 'back'} : {type: 'close'};
+    if (key === 'Backspace' && options?.inSubmenu && options?.queryEmpty) return {type: 'back'};
     if (itemCount <= 0) return {type: 'noop'};
     if (key === 'ArrowDown') {
         const nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % itemCount;
@@ -308,6 +388,78 @@ export function resolvePaletteKeyAction(
         return {type: 'execute', index: activeIndex};
     }
     return {type: 'noop'};
+}
+
+const UI_LANGUAGE_PRIMARY_TARGET: Readonly<Record<string, string>> = {
+    'zh-CN': 'zh-Hans',
+    'zh-TW': 'zh-Hant',
+    'en-US': 'en',
+    'ja-JP': 'ja',
+    'ko-KR': 'ko',
+    'fr-FR': 'fr',
+    'ru-RU': 'ru',
+    'es-ES': 'es',
+};
+
+const TARGET_LANGUAGE_SEARCH_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+    'zh-Hans': ['简体中文', '中文', '汉语', 'jianzhong', 'zhongwen', 'chinese', 'simplified'],
+    'zh-Hant': ['繁體中文', '繁体中文', '正體中文', 'fanti', 'traditional', 'chinese'],
+    en: ['英语', '英文', 'yingyu', 'yingwen', 'english'],
+    ja: ['日语', '日文', 'riyu', 'riwen', 'japanese'],
+    ko: ['韩语', '韩文', 'hanyu', 'hanwen', 'korean'],
+    fr: ['法语', '法文', 'fayu', 'french'],
+    ru: ['俄语', '俄文', 'eyu', 'russian'],
+    es: ['西班牙语', '西语', 'xibanyayu', 'spanish'],
+    de: ['德语', 'deyu', 'german'],
+    pt: ['葡萄牙语', 'putaoyayu', 'portuguese'],
+    it: ['意大利语', 'yidaliyu', 'italian'],
+    ar: ['阿拉伯语', 'alaboyu', 'arabic'],
+};
+
+/** 将界面语言映射到对应的默认目标翻译语言码。 */
+export function resolvePrimaryTargetLanguage(uiLanguage: string): string {
+    return Object.hasOwn(UI_LANGUAGE_PRIMARY_TARGET, uiLanguage)
+        ? UI_LANGUAGE_PRIMARY_TARGET[uiLanguage]!
+        : 'zh-Hans';
+}
+
+/** 计算一键快速切换的目标语言：非英语界面在主语言与英语间互切，英语界面在英语与简体中文间互切。 */
+export function resolveQuickToggleTargetLanguage(currentTarget: string, uiLanguage: string): string {
+    const primary = resolvePrimaryTargetLanguage(uiLanguage);
+    if (primary === 'en') return currentTarget === 'en' ? 'zh-Hans' : 'en';
+    return currentTarget === primary ? 'en' : primary;
+}
+
+/** 构造目标语言子选择器选项：首位预置快速切换目标语言，其次展示当前语言与完整目录。 */
+export function buildTargetLanguageChoices(options: TargetLanguageChoicesOptions): CommandPaletteChoiceItem[] {
+    const quickToggleCode = resolveQuickToggleTargetLanguage(options.currentTarget, options.uiLanguage);
+    const ordered: CommandPaletteChoiceItem[] = [];
+    const rest: CommandPaletteChoiceItem[] = [];
+    let quickItem: CommandPaletteChoiceItem | null = null;
+    let currentItem: CommandPaletteChoiceItem | null = null;
+
+    for (const lang of options.languages) {
+        const isCurrent = lang.value === options.currentTarget;
+        const isQuick = lang.value === quickToggleCode && !isCurrent;
+        const extraKeywords = Object.hasOwn(TARGET_LANGUAGE_SEARCH_KEYWORDS, lang.value)
+            ? TARGET_LANGUAGE_SEARCH_KEYWORDS[lang.value]!
+            : [];
+        const item: CommandPaletteChoiceItem = {
+            id: lang.value,
+            title: lang.label,
+            keywords: [lang.value, ...extraKeywords],
+            badge: isCurrent ? options.currentBadge : isQuick ? options.quickToggleBadge : undefined,
+            active: isCurrent,
+        };
+        if (isQuick) quickItem = item;
+        else if (isCurrent) currentItem = item;
+        else rest.push(item);
+    }
+
+    if (quickItem) ordered.push(quickItem);
+    if (currentItem) ordered.push(currentItem);
+    ordered.push(...rest);
+    return ordered;
 }
 
 /** 根据当前页面状态、快捷键与浏览器能力构建完整的命令目录。 */
@@ -360,6 +512,36 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             badge: isBilingual ? t('commandPalette.status.bilingual') : t('commandPalette.status.translationOnly'),
         },
         {
+            id: 'switch-service',
+            category: 'translate',
+            title: t('commandPalette.action.switchService'),
+            description: t('commandPalette.action.switchServiceDesc'),
+            keywords: [
+                '切换翻译服务', '翻译引擎', '翻译服务', '模型', '服务商',
+                'qiehuanfuwu', 'fanyifuwu', 'fanyiyinqing', 'fuwu',
+                'switch', 'service', 'engine', 'provider', 'model',
+                ...(context.currentServiceLabel ? [context.currentServiceLabel] : []),
+            ],
+            badge: context.currentServiceLabel,
+            hasSubmenu: true,
+            available: context.canSwitchService !== false,
+        },
+        {
+            id: 'switch-target-language',
+            category: 'translate',
+            title: t('commandPalette.action.switchTargetLanguage'),
+            description: t('commandPalette.action.switchTargetLanguageDesc'),
+            keywords: [
+                '切换目标语言', '目标语言', '译文语言', '中英切换',
+                'qiehuanyuyan', 'mubiaoyuyan', 'yuyan',
+                'switch', 'target', 'language', 'lang', 'english', 'chinese',
+                ...(context.currentTargetLanguageLabel ? [context.currentTargetLanguageLabel] : []),
+            ],
+            badge: context.currentTargetLanguageLabel,
+            hasSubmenu: true,
+            available: context.canSwitchTargetLanguage !== false,
+        },
+        {
             id: 'switch-video-subtitle-mode',
             category: 'translate',
             title: t('commandPalette.action.switchVideoSubtitleMode.title'),
@@ -396,6 +578,22 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             available: context.canOpenSidepanel,
         },
         {
+            id: 'open-translation-center',
+            category: 'workspace',
+            title: t('commandPalette.action.openTranslationCenter'),
+            description: t('commandPalette.action.openTranslationCenterDesc'),
+            keywords: ['翻译中心', '多服务对比', '对比翻译', 'fanyizhongxin', 'duibi', 'translation', 'center', 'compare'],
+            available: context.canOpenTranslationCenter !== false,
+        },
+        {
+            id: 'open-glossary',
+            category: 'workspace',
+            title: t('commandPalette.action.openGlossary'),
+            description: t('commandPalette.action.openGlossaryDesc'),
+            keywords: ['术语库', '专业术语', '固定译名', 'shuyuku', 'shuyu', 'glossary', 'terminology', 'terms'],
+            available: context.canOpenGlossary !== false,
+        },
+        {
             id: 'open-document-translation',
             category: 'workspace',
             title: t('commandPalette.action.openDocument'),
@@ -425,6 +623,14 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             description: t('commandPalette.action.openSettingsDesc'),
             keywords: ['完整设置', '设置中心', '偏好设置', 'shezhi', 'settings', 'options', 'preferences', 'config'],
         },
+        {
+            id: 'clear-translation-cache',
+            category: 'workspace',
+            title: t('commandPalette.action.clearTranslationCache'),
+            description: t('commandPalette.action.clearTranslationCacheDesc'),
+            keywords: ['清除翻译缓存', '清空缓存', '刷新缓存', 'qingchuhuancun', 'huancun', 'clear', 'cache', 'flush', 'reset'],
+            available: context.canClearTranslationCache !== false,
+        },
         ...(context.canOpenWritingAssistant !== undefined ? [{
             id: 'open-writing-assistant' as const,
             category: 'workspace' as const,
@@ -434,6 +640,26 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             shortcut: context.shortcuts?.writingHotkey,
             available: context.canOpenWritingAssistant,
         }] : []),
+        {
+            id: 'toggle-site-always-translate',
+            category: 'toggle',
+            title: t('commandPalette.action.toggleSiteAlwaysTranslate'),
+            description: t('commandPalette.action.toggleSiteAlwaysTranslateDesc'),
+            keywords: ['始终翻译当前网站', '自动翻译此站', '网站规则', 'shizhongfanyi', 'zidongfanyi', 'wangzhan', 'always', 'translate', 'site', 'domain', 'auto'],
+            badge: context.siteAlwaysTranslateEnabled ? onLabel : offLabel,
+            available: context.canToggleSiteRules !== false,
+        },
+        {
+            id: 'toggle-site-disable',
+            category: 'toggle',
+            title: t('commandPalette.action.toggleSiteDisable'),
+            description: t('commandPalette.action.toggleSiteDisableDesc'),
+            keywords: ['在当前网站禁用扩展', '禁用此网站', '暂停扩展', '网站禁用', 'jinyongwangzhan', 'jinyongkuozhan', 'zanting', 'disable', 'site', 'domain', 'pause', 'blacklist'],
+            badge: context.siteDisabledEnabled
+                ? t('commandPalette.status.siteDisabled')
+                : t('commandPalette.status.siteNotDisabled'),
+            available: context.canToggleSiteRules !== false,
+        },
         {
             id: 'toggle-floating-ball',
             category: 'toggle',

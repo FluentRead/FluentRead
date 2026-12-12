@@ -61,10 +61,12 @@ export function normalizeStringList(value: unknown): string[] {
     return [...seen];
 }
 
-export function cloneConfigValue(value: unknown): unknown {
+export function cloneConfigValue(value: unknown, rootTarget?: Record<string, unknown>): unknown {
+    if (value === null || typeof value !== 'object') return value;
     type Container = Record<string, unknown> | unknown[];
     const clones = new WeakMap<object, Container>();
-    const pending: Array<{source: object; target: Container}> = [];
+    // 扁平双槽工作栈（[source, target]），避免为每个嵌套对象分配临时包装对象与 Object.keys 数组。
+    const pending: Array<object | Container> = [];
     const copy = (item: unknown): unknown => {
         if (item === null || typeof item !== 'object') return item;
         const existing = clones.get(item);
@@ -72,13 +74,16 @@ export function cloneConfigValue(value: unknown): unknown {
         // 与原规则一致：对象落成普通数据对象，数组保留长度和稀疏位置。
         const target: Container = Array.isArray(item) ? new Array(item.length) : {};
         clones.set(item, target);
-        pending.push({source: item, target});
+        pending.push(item, target);
         return target;
     };
-    const result = copy(value);
+    const rootContainer: Container = Array.isArray(value) ? new Array(value.length) : (rootTarget ?? {});
+    clones.set(value, rootContainer);
+    pending.push(value, rootContainer);
     // 每个对象只展开一次；深层 JSON 不消耗调用栈，循环和共享引用也能终止。
     while (pending.length > 0) {
-        const {source, target} = pending.pop()!;
+        const target = pending.pop() as Container;
+        const source = pending.pop() as object;
         if (Array.isArray(source)) {
             const targetArray = target as unknown[];
             for (let index = 0; index < source.length; index += 1) {
@@ -88,10 +93,11 @@ export function cloneConfigValue(value: unknown): unknown {
         } else {
             const sourceRecord = source as Record<string, unknown>;
             const targetRecord = target as Record<string, unknown>;
-            for (const key of Object.keys(sourceRecord)) {
+            for (const key in sourceRecord) {
+                if (!hasOwn(sourceRecord, key)) continue;
                 setOwnProperty(targetRecord, key, copy(sourceRecord[key]));
             }
         }
     }
-    return result;
+    return rootContainer;
 }

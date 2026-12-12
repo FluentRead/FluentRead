@@ -98,6 +98,26 @@
       </button>
 
       <button
+        v-if="stack.tools.includes('displayMode')"
+        class="floating-ball-tool floating-ball-display-mode"
+        type="button"
+        :disabled="displayModeLocked || undefined"
+        :data-display-mode="currentDisplayMode"
+        :aria-label="displayModeLabel"
+        :aria-pressed="currentDisplayMode === 'bilingual'"
+        :title="displayModeLabel"
+        @click.stop="handleDisplayModeClick"
+      >
+        <svg v-if="currentDisplayMode === 'bilingual'" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4.5 6.5h15M4.5 10h10.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" opacity="0.55" />
+          <path d="M4.5 14.5h15M4.5 18h11.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4.5 7.5h15M4.5 12h15M4.5 16.5h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
+
+      <button
         v-if="stack.tools.includes('reading')"
         class="floating-ball-tool floating-ball-reading"
         type="button"
@@ -123,6 +143,20 @@
       >
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="m9 11-6 6v3h9l3-3m-6-6 7.5-7.5a2.12 2.12 0 1 1 3 3L12 14m-3-3 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+
+      <button
+        v-if="stack.tools.includes('commandPalette')"
+        class="floating-ball-tool floating-ball-command-palette"
+        type="button"
+        :aria-label="commandPaletteLabel"
+        :title="commandPaletteLabel"
+        @click.stop="handleCommandPaletteClick"
+      >
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="3.2" stroke="currentColor" stroke-width="1.65" />
+          <path d="m8 10 2.6 2-2.6 2m4.8 0H16" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
 
@@ -179,7 +213,13 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} 
 import type {CSSProperties} from 'vue';
 import type {MangaTranslationStatus} from '@/src/features/image-translation/public';
 import type {TranslationToolbarStatus} from '@/src/features/full-page-translation/public';
-import type {FloatingBallHideScope, FloatingBallHighlightStatus, FloatingBallPresentation} from '@/src/features/floating-ball/types';
+import type {
+  FloatingBallDisplayMode,
+  FloatingBallDisplayModeState,
+  FloatingBallHideScope,
+  FloatingBallHighlightStatus,
+  FloatingBallPresentation,
+} from '@/src/features/floating-ball/types';
 import {resolveFloatingBallCenterY, toFloatingBallVerticalPosition} from '@/src/features/floating-ball/position';
 import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 import {useUiI18n} from '@/src/ui/i18n';
@@ -201,6 +241,11 @@ const props = withDefaults(defineProps<{
   onSettingsClick?: (event: MouseEvent) => void;
   onPositionChanged?: (side: 'left' | 'right', vertical: number) => void;
   onTranslationToggle?: (active: boolean) => void;
+  displayMode?: FloatingBallDisplayModeState;
+  onDisplayModeToggle?: (event: MouseEvent) => void;
+  commandPaletteState?: {available: boolean};
+  commandPaletteShortcut?: string;
+  onCommandPaletteClick?: (event: MouseEvent) => void;
   canHideOnSite?: boolean;
   onHideMenuOpen?: () => void;
   onHide?: (scope: FloatingBallHideScope, event: MouseEvent) => void;
@@ -268,10 +313,25 @@ const isMenuExpanded = computed(() => !isDragging.value && (isAlwaysExpanded.val
 
 const showPageTools = computed(() => props.showMenu && presentation.value.toolsDisplay !== 'hidden');
 const showTranslateTool = computed(() => showPageTools.value && !mainTranslates.value);
+const showDisplayModeTool = computed(() => showPageTools.value && isTranslating.value && Boolean(props.onDisplayModeToggle));
+const showCommandPaletteTool = computed(() => showPageTools.value && Boolean(props.onCommandPaletteClick)
+  && props.commandPaletteState?.available !== false);
 const showSettingsTool = computed(() => showPageTools.value && presentation.value.settingsEntryVisible
   && presentation.value.clickAction !== 'settings');
 const showHighlightTool = computed(() => showPageTools.value && Boolean(props.highlight?.available && props.onHighlightToggle));
 const showMangaReadingTool = computed(() => !!(props.manga?.available && props.manga.active && !props.manga.areaFallback && props.onMangaReading));
+
+const currentDisplayMode = computed<FloatingBallDisplayMode>(() => props.displayMode?.locked
+  ? 'single' : props.displayMode?.mode === 'single' ? 'single' : 'bilingual');
+const displayModeLocked = computed(() => props.displayMode?.locked === true);
+const displayModeLabel = computed(() => displayModeLocked.value
+  ? translateMessage('readingUx.floatingBall.displayModeSiteLocked')
+  : translateMessage(currentDisplayMode.value === 'bilingual'
+    ? 'readingUx.floatingBall.displayModeBilingual'
+    : 'readingUx.floatingBall.displayModeSingle'));
+const commandPaletteLabel = computed(() => props.commandPaletteShortcut
+  ? translateMessage('readingUx.floatingBall.commandPaletteWithShortcut', {shortcut: props.commandPaletteShortcut})
+  : translateMessage('readingUx.floatingBall.commandPalette'));
 
 const hideChoices = computed<FloatingBallHideScope[]>(() => props.canHideOnSite ? ['page', 'site', 'global'] : ['page', 'global']);
 const hideActionLabel = computed(() => translateMessage('floatingBall.hide.title'));
@@ -372,7 +432,7 @@ const dock = computed(() => {
   return {x, y, restX, expandedX, tucked};
 });
 
-type Tool = 'translate' | 'reading' | 'highlight' | 'settings' | 'hide';
+type Tool = 'translate' | 'displayMode' | 'reading' | 'highlight' | 'commandPalette' | 'settings' | 'hide';
 type StackSide = 'above' | 'below';
 
 const toolLayout = computed(() => {
@@ -408,8 +468,10 @@ const toolLayout = computed(() => {
   // 优先留出主按钮下方的关闭入口。靠近上下边缘时，把放不下的工具排到另一侧。
   if (props.onHide) place('hide', 'below');
   if (showTranslateTool.value) place('translate', 'above');
+  if (showDisplayModeTool.value) place('displayMode', 'above');
   if (showMangaReadingTool.value) place('reading', 'above');
   if (showHighlightTool.value) place('highlight', 'above');
+  if (showCommandPaletteTool.value) place('commandPalette', 'above');
   if (showSettingsTool.value) place('settings', 'above');
 
   const stacks = (['above', 'below'] as const).flatMap(side => {
@@ -742,6 +804,17 @@ function preventRepeatActivation(event: KeyboardEvent) {
 
 function toggleTranslation() {
   props.onTranslationToggle?.(!isTranslating.value);
+}
+
+function handleDisplayModeClick(event: MouseEvent) {
+  if (displayModeLocked.value) return;
+  closeHideMenu();
+  props.onDisplayModeToggle?.(event);
+}
+
+function handleCommandPaletteClick(event: MouseEvent) {
+  closeHideMenu();
+  props.onCommandPaletteClick?.(event);
 }
 
 function setTranslationState(active: boolean) {
@@ -1108,6 +1181,19 @@ watch(() => presentation.value.toolsDisplay, () => {
   width: var(--fr-tool-size);
   height: var(--fr-tool-size);
   border-radius: 10px;
+}
+
+.floating-ball-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.floating-ball-tool:disabled:hover {
+  color: inherit;
+}
+
+.floating-ball-tool:disabled:hover::before {
+  background: var(--fr-surface);
 }
 
 .floating-ball-expanded :is(.floating-ball-tool, .floating-ball-tools.is-scrollable) {

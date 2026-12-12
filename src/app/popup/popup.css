@@ -53,14 +53,19 @@ button:focus-visible, select:focus-visible { outline: var(--fr-focus-width, 2px)
 /* 工具栏 popup 的 viewport 也由页面撑开；用 100dvh 限高会把首次打开锁在启动占位的矮高度。 */
 .popup-shell { max-height: 560px; overflow-y: auto; scrollbar-width: thin; }
 .popup-content { position: relative; z-index: 1; }
+.command-palette-entry,
 .sidebar-translation-entry {
-  display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0;
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 30px; padding: 0;
   border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); color: var(--muted); background: var(--surface); cursor: pointer;
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
-.sidebar-translation-entry svg { width: 17px; height: 17px; }
+.command-palette-entry svg,
+.sidebar-translation-entry svg { width: 15px; height: 15px; }
+.command-palette-entry:hover:not(:disabled),
 .sidebar-translation-entry:hover:not(:disabled) { color: var(--brand-strong); border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); background: var(--brand-soft); }
+.command-palette-entry:active:not(:disabled),
 .sidebar-translation-entry:active:not(:disabled) { transform: scale(.96); }
+.command-palette-entry:disabled,
 .sidebar-translation-entry:disabled { opacity: .5; cursor: not-allowed; }
 .popup-shell.language-onboarding-shell { overflow-x: hidden; }
 /* 首启引导直接铺满弹窗；各界面风格都会给 .popup-shell 设置留白，这里统一清除，避免弹窗里再套一层边框。 */
@@ -69,9 +74,9 @@ button:focus-visible, select:focus-visible { outline: var(--fr-focus-width, 2px)
 
 .popup-header, .brand, .header-actions, .hero-heading, footer,
 .setting-row, .drawer-header { display: flex; align-items: center; justify-content: space-between; }
-.popup-header { margin-bottom: 10px; }
-.brand { gap: 8px; }
-.header-actions { gap: 6px; }
+.popup-header { margin-bottom: 10px; gap: 6px; }
+.brand { gap: 6px; }
+.header-actions { gap: 4px; }
 .brand-icon-link { display: inline-flex; flex: none; border-radius: var(--fr-radius-sm, 8px); }
 .brand-icon-link:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
 /* Logo 的圆角由图片透明轮廓提供；去除旧版粉色光晕投影，保持界面克制洁净。 */
@@ -109,23 +114,23 @@ button:focus-visible, select:focus-visible { outline: var(--fr-focus-width, 2px)
   box-shadow: var(--skin-status-ring, none);
 }
 .settings-button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 66px; height: 32px; padding: 0 9px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 0; height: 30px; padding: 0 6px;
   border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); color: var(--ink); background: var(--surface);
   font-size: var(--fr-text-xs, 11px); font-weight: 500; cursor: pointer;
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .settings-button:hover { border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
 .settings-button:active { transform: scale(.97); }
-.settings-button svg { width: 16px; height: 16px; flex: none; }
+.settings-button svg { width: 14px; height: 14px; flex: none; }
 .donation-button {
-  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; min-width: 58px; height: 32px; padding: 0 8px;
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 3px; min-width: 0; height: 30px; padding: 0 6px;
   border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); color: var(--muted); background: var(--surface);
   font-size: var(--fr-text-xs, 11px); font-weight: 500; cursor: pointer;
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .donation-button:hover { border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
 .donation-button:active { transform: scale(.96); }
-.donation-button svg { width: 15px; height: 15px; flex: none; }
+.donation-button svg { width: 14px; height: 14px; flex: none; }
 
 .hero-card {
   padding: 10px 12px;
@@ -166,6 +171,19 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: 1.35; le
   color: var(--ink); background: var(--surface-soft); font-size: var(--fr-text-sm, 12px); font-weight: 500; cursor: pointer;
 }
 .arrow { display: grid; place-items: center; align-self: end; height: 34px; color: var(--muted); font-size: 12px; }
+.language-swap-button {
+  width: 26px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: var(--fr-control-radius, 8px);
+  background: transparent; color: var(--muted); cursor: pointer;
+  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.language-swap-button svg { width: 15px; height: 15px; display: block; }
+.language-swap-button:hover:not(:disabled) {
+  color: var(--brand-strong);
+  border-color: color-mix(in srgb, var(--brand) 34%, var(--line));
+  background: var(--brand-soft);
+}
+.language-swap-button:active:not(:disabled) { transform: scale(.94); }
+.language-swap-button:disabled { opacity: .45; cursor: not-allowed; }
 
 .service-picker { position: relative; margin-top: 8px; }
 .service-field {
@@ -592,10 +610,10 @@ footer > button { justify-self: end; }
 .language-pair .fluentread-select .el-select__wrapper { min-height: 34px; padding: 0 9px; border-radius: var(--fr-control-radius, 8px); }
 .language-pair .fluentread-select .el-select__selected-item { font-size: var(--fr-text-sm, 12px); font-weight: 500; }
 
-/* 高频操作保持直达：侧边栏为紧凑图标，赞助与设置保留图标和短文字。 */
-:root[data-interface-skin] .popup-header .donation-button { width: auto; min-width: 32px; height: 32px; padding: 0 8px; }
-.popup-header .header-actions { gap: 6px; }
-.popup-header .settings-button { min-width: 32px; padding: 0 8px; }
+/* 高频操作保持直达：命令面板与侧边栏为紧凑图标，赞助与设置保留图标和短文字，确保 320px 宽下品牌名与状态不截断。 */
+:root[data-interface-skin] .popup-header .donation-button { width: auto; min-width: 0; height: 30px; gap: 3px; padding: 0 6px; }
+.popup-header .header-actions { gap: 4px; }
+.popup-header .settings-button { width: auto; min-width: 0; height: 30px; gap: 3px; padding: 0 6px; }
 .hero-card .language-pair { margin-top: 0; }
 .drawer-content > .section-translate-button { margin-top: 12px; height: 40px; width: 100%; }
 
@@ -693,7 +711,7 @@ footer button { font-weight: 500; color: var(--muted); }
 .drawer-title-row { display: flex; align-items: center; gap: 12px; }
 .drawer-title-row h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .drawer-title-row .switch { flex: none; }
-.language-pair { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); gap: 6px; }
+.language-pair { grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1fr); gap: 4px; }
 /* 不显示域名后，两个规则按钮占用整行；覆盖简洁皮肤原先为域名预留的宽度。 */
 :root .popup-shell[data-interface-skin] .site-rule-actions { max-width: 100%; }
 
@@ -836,10 +854,16 @@ footer button { font-weight: 500; color: var(--muted); }
 }
 :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic :is(.diagnostic-trigger, .diagnostic-details) { pointer-events: auto; }
 :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger {
-  position: absolute; top: 50%; right: 6px; transform: translateY(-50%); border-radius: 50%; color: var(--diagnostic-color); background: transparent;
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%); border-radius: 50%;
+  color: var(--fr-color-on-brand, white); background: var(--fr-danger);
+  border: 1.5px solid color-mix(in srgb, white 88%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--fr-danger) 44%, transparent);
 }
 :root .popup-shell[data-interface-skin] .translate-action.has-section-translation > .fluentread-diagnostic .diagnostic-trigger { right: calc(var(--popup-secondary-action-width) + 12px); }
-:root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger:hover { color: var(--diagnostic-color); background: color-mix(in srgb, var(--diagnostic-color) 14%, transparent); }
+:root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger:hover {
+  color: var(--fr-color-on-brand, white);
+  background: color-mix(in srgb, var(--fr-danger) 86%, black);
+}
 :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger:focus-visible { outline-color: var(--diagnostic-color); }
 /* 仅移除网站规则模块的外框，排序容器、独立按钮与各皮肤的按钮状态均保留。 */
 :root .popup-shell[data-interface-skin] .site-rule-row[data-popup-module="siteRule"] {
@@ -909,17 +933,54 @@ footer button { font-weight: 500; color: var(--muted); }
 }
 .popup-disabled-tooltip-icon { width: 14px; height: 14px; flex: none; color: var(--fr-warning); }
 .popup-disabled-tooltip-text { min-width: 0; flex: 1; font-weight: 500; text-wrap: balance; overflow-wrap: anywhere; }
+.popup-disabled-tooltip-actions { display: inline-flex; flex: none; align-items: center; gap: 4px; }
 .popup-disabled-tooltip-action {
   flex: none; padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--fr-warning) 26%, transparent);
   border-radius: 6px; color: var(--fr-warning); background: var(--fr-warning-soft);
   font-size: 11px; font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer;
   transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
-.popup-disabled-tooltip-action:hover {
+.popup-disabled-tooltip-action.is-primary {
+  border-color: var(--brand);
+  color: var(--fr-color-on-brand, white);
+  background: var(--fr-color-brand-action, var(--brand-strong, var(--brand)));
+}
+.popup-disabled-tooltip-action.is-primary:hover:not(:disabled) {
+  border-color: var(--brand-strong, var(--brand));
+  background: var(--fr-color-brand-action-hover, var(--brand-strong, var(--brand)));
+}
+.popup-disabled-tooltip-action:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--fr-warning) 48%, transparent);
   background: color-mix(in srgb, var(--fr-warning) 16%, var(--fr-warning-soft));
 }
+.popup-disabled-tooltip-action:disabled { opacity: .6; cursor: wait; }
 .popup-disabled-tooltip-action:focus-visible { outline: 2px solid var(--fr-warning); outline-offset: 2px; }
+.plugin-disabled-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin-top: 8px; padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--fr-warning) 30%, var(--line));
+  border-radius: var(--fr-control-radius, 8px);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--fr-warning-soft) 45%, var(--surface));
+  font-size: var(--fr-text-xs, 11px); line-height: 1.4;
+}
+.plugin-disabled-banner-copy { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.plugin-disabled-banner-icon { width: 14px; height: 14px; flex: none; color: var(--fr-warning); }
+.plugin-disabled-banner-copy > span { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.plugin-disabled-banner-actions { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
+.plugin-disabled-enable-button {
+  min-height: 26px; padding: 3px 9px; border: 1px solid transparent; border-radius: var(--fr-radius-xs, 6px);
+  color: var(--fr-color-on-brand, white); background: var(--fr-color-brand-action, var(--brand-strong, var(--brand)));
+  font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.plugin-disabled-enable-button:hover:not(:disabled) { background: var(--fr-color-brand-action-hover, var(--brand-strong, var(--brand))); }
+.plugin-disabled-enable-button:disabled { opacity: .6; cursor: wait; }
+.plugin-disabled-settings-link {
+  min-height: 26px; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--fr-warning) 28%, var(--line)); border-radius: var(--fr-radius-xs, 6px);
+  color: var(--fr-warning); background: var(--surface); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer;
+}
+.plugin-disabled-settings-link:hover { border-color: var(--fr-warning); background: var(--fr-warning-soft); }
 .translation-tool-tooltip-copy { display: flex; flex-direction: column; gap: 2px; color: var(--ink); font-size: 11px; line-height: 1.5; }
 .translation-tool-tooltip-copy small { color: var(--muted); font-size: 10px; }
 .popup-label-tooltip-copy { white-space: pre-line; }
@@ -934,12 +995,14 @@ footer button { font-weight: 500; color: var(--muted); }
 .safari-free-pool-note { margin: 8px 0; color: var(--muted, #64748b); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 
 /* 默认卡片沿用原有颜色、圆角和间距，文字在控件的固定槽位内省略。 */
-.default-skin .popup-header { gap: 8px; }
+.default-skin .popup-header { gap: 6px; }
+.default-skin .brand-icon-link > .popup-brand-wrap,
+.default-skin .brand img { width: 28px; height: 28px; }
 .default-skin .brand, .default-skin .brand-copy { flex: 1; min-width: 0; }
 .default-skin .brand small { line-height: 13px; }
 .default-skin .header-actions { flex: none; }
-.default-skin .donation-button { width: auto; min-width: 58px; max-width: 92px; padding-inline: 8px; }
-.default-skin .settings-button { width: auto; min-width: 66px; max-width: 92px; padding-inline: 8px; }
+.default-skin .donation-button { width: auto; min-width: 0; max-width: 80px; gap: 3px; padding-inline: 6px; }
+.default-skin .settings-button { width: auto; min-width: 0; max-width: 80px; gap: 3px; padding-inline: 6px; }
 .default-skin .language-pair label > span { line-height: 14px; }
 
 .default-skin .provider-strip { position: relative; display: flow-root; }
@@ -992,6 +1055,10 @@ footer button { font-weight: 500; color: var(--muted); }
 
 /* any-pointer 同时覆盖触屏与连接鼠标的 iPad；46px 为原生 sheet 缩放留余量，并非任意缩放下 44px 的保证。 */
 @media (any-pointer: coarse) {
+  :root .popup-shell[data-interface-skin] .language-pair { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
+  :root .popup-shell[data-interface-skin] .language-swap-button { width: 44px; min-width: 44px; min-height: 46px; height: 46px; }
+  :root .popup-shell .plugin-disabled-enable-button,
+  :root .popup-shell .plugin-disabled-settings-link { min-width: 46px; min-height: 46px; height: auto; }
   :root .popup-shell[data-interface-skin] .translate-action { --diagnostic-space: 50px; }
   :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger { right: 0; }
   :root .popup-shell[data-interface-skin] .translate-action.has-section-translation > .fluentread-diagnostic .diagnostic-trigger { right: calc(var(--popup-secondary-action-width) + 6px); }
@@ -1060,6 +1127,10 @@ footer button { font-weight: 500; color: var(--muted); }
 
 /* Firefox Android 的固定扩展容器可能报告 fine pointer；已确认的 Android 容器仍使用与 coarse 相同的触摸命中预算。 */
 :root[data-fluentread-android-popup] .popup-shell .brand-icon-link { min-width: 46px; min-height: 46px; align-items: center; justify-content: center; }
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .language-pair { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .language-swap-button { width: 44px; min-width: 44px; min-height: 46px; height: 46px; }
+:root[data-fluentread-android-popup] .popup-shell .plugin-disabled-enable-button,
+:root[data-fluentread-android-popup] .popup-shell .plugin-disabled-settings-link { min-width: 46px; min-height: 46px; height: auto; }
 :root[data-fluentread-android-popup] .popup-shell .donation-close { width: 46px; height: 46px; }
 :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translate-action { --diagnostic-space: 50px; }
 :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger { right: 0; }

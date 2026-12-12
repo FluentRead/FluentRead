@@ -1,0 +1,16 @@
+{
+  "readingUx.floatingBall.displayModeBilingual": "Mode bilingue · Cliquer pour traduction seule",
+  "readingUx.floatingBall.displayModeSingle": "Traduction seule · Cliquer pour mode bilingue",
+  "readingUx.floatingBall.displayModeSiteLocked": "Ce site est verrouillé en traduction seule dans les règles de site",
+  "readingUx.floatingBall.displayModeSaveFailed": "Échec du changement de mode d'affichage. Veuillez réessayer.",
+  "readingUx.floatingBall.commandPalette": "Palette de commandes",
+  "readingUx.floatingBall.commandPaletteWithShortcut": "Palette de commandes ({shortcut})",
+  "readingUx.progress.reason.rateLimit": "Limite de requêtes atteinte — réessayez ou utilisez un service de secours",
+  "readingUx.progress.reason.timeout": "Délai dépassé — réessayez ou utilisez un service de secours",
+  "readingUx.progress.reason.auth": "Problème d'authentification ou de configuration — essayez un service de secours",
+  "readingUx.progress.reason.network": "Erreur réseau — vérifiez votre connexion et réessayez",
+  "readingUx.progress.reason.serviceUnavailable": "Service de traduction indisponible — essayez un service de secours",
+  "readingUx.progress.reason.unknown": "Certains segments ont échoué — réessayez",
+  "readingUx.progress.retryWithFallback": "Réessayer (secours)",
+  "readingUx.progress.retryWithFallbackTitle": "Réessayer les segments en échec avec {service} (sans changer le service par défaut)"
+}

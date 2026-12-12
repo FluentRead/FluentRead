@@ -15,22 +15,37 @@
       <button type="button" class="service-panel-close" :aria-label="t('common.close')" :onClick="panelActions.close">×</button>
     </div>
     <div v-if="!editing" class="popup-service-overview">
-      <button v-for="row in rows" :key="row.field.id" type="button" class="service-assignment"
-        :class="{'default-assignment': !row.field.feature}" :data-feature-service="row.field.id"
-        :aria-label="`${t(`featureServices.${row.field.id}`)} · ${row.selectedLabel}`"
-        :title="row.warning || (!row.field.feature ? t('featureServices.defaultHelp') : row.selectedLabel)"
-        :onClick="row.open">
-        <span class="assignment-heading"><strong>{{ t(`featureServices.${row.field.id}`) }}</strong></span>
-        <span class="assignment-details">
-          <span v-if="row.warning" class="assignment-warning" role="img" :aria-label="row.warning" :title="row.warning">!</span>
-          <span class="assignment-value" :class="{'assignment-inherited': row.inherited}">
-            <span v-if="row.inherited" class="assignment-follow">{{ t('common.default') }}</span>
-            <span class="assignment-service"><ServiceIcon :service="row.service" :label="label(row.service)" size="small" /><span>{{ label(row.service) }}</span></span>
+      <div v-for="row in rows" :key="row.field.id" class="service-assignment-item"
+        :class="{'default-assignment-item': !row.field.feature, 'has-configure': row.canConfigure}">
+        <button type="button" class="service-assignment"
+          :class="{'default-assignment': !row.field.feature}" :data-feature-service="row.field.id"
+          :aria-label="`${t(`featureServices.${row.field.id}`)} · ${row.selectedLabel}`"
+          :title="row.warning || (!row.field.feature ? t('featureServices.defaultHelp') : row.selectedLabel)"
+          :onClick="row.open">
+          <span class="assignment-heading"><strong>{{ t(`featureServices.${row.field.id}`) }}</strong></span>
+          <span class="assignment-details">
+            <span v-if="row.warning" class="assignment-warning" role="img" :aria-label="row.warning" :title="row.warning">!</span>
+            <span class="assignment-value" :class="{'assignment-inherited': row.inherited}">
+              <span v-if="row.inherited" class="assignment-follow">{{ t('common.default') }}</span>
+              <span class="assignment-service"><ServiceIcon :service="row.service" :label="label(row.service)" size="small" /><span>{{ label(row.service) }}</span></span>
+            </span>
+            <small v-if="row.showModel" :title="row.model">{{ row.modelLabel }}</small>
           </span>
-          <small v-if="row.showModel" :title="row.model">{{ row.modelLabel }}</small>
-        </span>
-        <span class="assignment-chevron" aria-hidden="true">›</span>
-      </button>
+          <span class="assignment-chevron" aria-hidden="true">›</span>
+        </button>
+        <div v-if="row.canConfigure" class="service-assignment-configure-row">
+          <span class="service-assignment-warning-text">{{ row.warning }}</span>
+          <button
+            type="button"
+            class="service-configure-link"
+            :data-configure-service="row.service"
+            :data-configure-feature="row.field.id"
+            :aria-label="`${t('popup.services.configureAction')} · ${label(row.service)}`"
+            :title="row.warning"
+            :onClick="row.configure"
+          >{{ t('popup.services.configureAction') }} ↗</button>
+        </div>
+      </div>
     </div>
     <section v-else class="popup-service-picker" :data-service-picker="editing.id" :aria-label="t(`featureServices.${editing.id}`)">
       <header class="service-picker-heading">
@@ -58,19 +73,41 @@
           <div v-if="group.items.length" role="group" :aria-label="group.label" class="service-choice-group">
             <span class="service-choice-group-label">{{ group.label }}</span>
             <div class="service-choice-grid" :class="{compact: group.id !== 'search'}">
-            <button v-for="option in group.items" :key="option.value" type="button" role="option" class="service-choice"
-              :data-service-choice="option.value" :aria-selected="selected(editing.feature) === option.value"
-              :disabled="option.disabled" :title="option.note ? `${option.label} · ${option.note}` : option.label" :onClick="option.choose">
-              <ServiceIcon :service="option.value" :label="option.label" size="small" />
-              <span class="service-choice-copy"><strong>{{ option.label }}</strong><small v-if="option.note" :class="{'service-choice-setup': option.needsSetup}">{{ option.note }}</small></span>
-              <span v-if="selected(editing.feature) === option.value" class="service-choice-check" aria-hidden="true">✓</span>
-            </button>
+            <div v-for="option in group.items" :key="option.value" class="service-choice-cell" :class="{'has-configure': option.needsSetup}">
+              <button type="button" role="option" class="service-choice"
+                :data-service-choice="option.value" :aria-selected="selected(editing.feature) === option.value"
+                :disabled="option.disabled" :title="option.note ? `${option.label} · ${option.note}` : option.label" :onClick="option.choose">
+                <ServiceIcon :service="option.value" :label="option.label" size="small" />
+                <span class="service-choice-copy"><strong>{{ option.label }}</strong><small v-if="option.note" :class="{'service-choice-setup': option.needsSetup}">{{ option.note }}</small></span>
+                <span v-if="selected(editing.feature) === option.value" class="service-choice-check" aria-hidden="true">✓</span>
+              </button>
+              <button
+                v-if="option.needsSetup"
+                type="button"
+                class="service-choice-configure"
+                :data-configure-service="option.value"
+                :aria-label="`${t('popup.services.configureAction')} · ${option.label}`"
+                :title="`${t('popup.services.configureAction')} · ${option.label}`"
+                :onClick="option.configure"
+              >{{ t('popup.services.configureAction') }} ↗</button>
+            </div>
             </div>
           </div>
         </template>
         <p v-if="!filteredChoices.length" class="service-picker-empty" role="status">{{ t('popup.noServiceFound') }}</p>
       </div>
-      <p v-if="editingWarning" class="service-picker-warning" role="status">{{ editingWarning }}</p>
+      <div v-if="editingWarning" class="service-picker-warning-bar">
+        <p class="service-picker-warning" role="status">{{ editingWarning }}</p>
+        <button
+          v-if="editingConfigureService"
+          type="button"
+          class="service-configure-link"
+          data-testid="picker-warning-configure"
+          :data-configure-service="editingConfigureService"
+          :aria-label="`${t('popup.services.configureAction')} · ${label(editingConfigureService)}`"
+          :onClick="panelActions.configureEditing"
+        >{{ t('popup.services.configureAction') }} ↗</button>
+      </div>
     </section>
   </div>
 </template>
@@ -90,7 +127,7 @@ import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 type Field = {id: string; feature?: FeatureServiceDefinition};
 type PickerSession = {field: Field; config: Config; selected: string; service: string; current: () => boolean};
-const emit = defineEmits<{close: []}>();
+const emit = defineEmits<{close: []; configureService: [service: string]}>();
 const props = withDefaults(defineProps<{config: Config; serviceOptions: readonly ServiceOption[]; active?: boolean}>(), {active: true});
 const {t, translateLegacy} = useUiI18n();
 const {active, capture, revision} = useSettingsActionContext(() => props.active, () => [props.config]);
@@ -117,33 +154,49 @@ function selectionMatches(config: Config, field: Field, value: string, service: 
   const current = field.feature ? getFeatureService(config, field.feature) : config.service;
   return current === value && (current || config.service) === service;
 }
-function warning(feature?: FeatureServiceDefinition) {
+function warningDetails(feature?: FeatureServiceDefinition): {message: string; canConfigure: boolean} {
   const config = props.config, service = effective(feature);
-  if (isTranslationServiceDisabled(config.disabledTranslationServices, service)) return t('settings.services.library.serviceDisabledMessage');
-  if (feature && !isFeatureServiceSupported(feature, service, config.customOpenAIProviders)) return `${t(`featureServices.${feature.id}`)} · ${t('featureServices.aiOnly')}`;
+  if (isTranslationServiceDisabled(config.disabledTranslationServices, service)) {
+    return {message: t('settings.services.library.serviceDisabledMessage'), canConfigure: true};
+  }
+  if (feature && !isFeatureServiceSupported(feature, service, config.customOpenAIProviders)) {
+    return {message: `${t(`featureServices.${feature.id}`)} · ${t('featureServices.aiOnly')}`, canConfigure: false};
+  }
+  const unavailable = getTranslationServiceUnavailableMessage(service);
+  if (unavailable) return {message: translateLegacy(unavailable), canConfigure: false};
   const model = feature ? getFeatureModel(config, feature) : config.model[service];
-  const message = getTranslationServiceUnavailableMessage(service) || getMissingCredentialMessage(service, config, model);
-  return message ? translateLegacy(message) : '';
+  const missing = getMissingCredentialMessage(service, config, model);
+  return missing ? {message: translateLegacy(missing), canConfigure: true} : {message: '', canConfigure: false};
 }
 const rows = computed(() => {
   const token = viewRevision.value, current = capture(), config = props.config;
   const defaultModel = servicesType.isUseModel(config.service) ? resolveConfiguredModel(config.model[config.service], config.customModel[config.service]) : '';
+  const defaultCanConfigure = warningDetails(undefined).canConfigure;
   return fields.map(field => {
     const value = selected(field.feature), service = value || config.service;
     const model = field.feature?.id === 'reading' ? getFeatureModel(config, field.feature) : !servicesType.isUseModel(service) ? '' : field.feature ? getFeatureModel(config, field.feature)
       : resolveConfiguredModel(config.model[service], config.customModel[service]);
     const modelLabel = model ? t('featureServices.configuredModel', {model}) : '';
     const selectedLabel = field.feature?.inherit && !value ? t('featureServices.follow', {service: label(config.service)}) : label(service);
-    const inherited = Boolean(field.feature?.inherit && !value), rowWarning = warning(field.feature);
+    const inherited = Boolean(field.feature?.inherit && !value), details = warningDetails(field.feature);
+    // 默认行已展示配置入口时，跟随默认的功能行保持紧凑（仅保留 ! 图标与 tooltip），避免重复堆叠多条相同的去配置横栏；
+    // 独立指定服务或仅该功能自身模型缺少凭据时，继续直接展示去配置入口。
+    const rowWarning = details.message, canConfigure = details.canConfigure && (!inherited || !defaultCanConfigure);
     // 继承行的模型与默认服务相同时不重复展示，只有功能自带模型覆盖时才单独标出。
     return {field, selected: value, service, model, modelLabel, inherited, showModel: Boolean(model && !rowWarning && (!inherited || model !== defaultModel)),
       selectedLabel: modelLabel ? `${selectedLabel} · ${modelLabel}` : selectedLabel,
-      warning: rowWarning, open: () => {
+      warning: rowWarning, canConfigure,
+      open: () => {
         if (current() && token === viewRevision.value && !session.value && selectionMatches(config, field, value, service)) openPicker(field);
+      },
+      configure: () => {
+        if (current() && token === viewRevision.value && !session.value && selectionMatches(config, field, value, service)) emit('configureService', service);
       }};
   });
 });
-const editingWarning = computed(() => editing.value ? warning(editing.value.feature) : '');
+const editingWarningDetails = computed(() => editing.value ? warningDetails(editing.value.feature) : {message: '', canConfigure: false});
+const editingWarning = computed(() => editingWarningDetails.value.message);
+const editingConfigureService = computed(() => editing.value && editingWarningDetails.value.canConfigure ? effective(editing.value.feature) : '');
 const searchableModels = computed(() => {
   const merged = new Map<string, readonly string[]>(models);
   const serviceIds = new Set([
@@ -211,6 +264,8 @@ const choiceGroups = computed(() => {
   const owned = ownView(), keyword = query.value, expanded = moreOpen.value;
   const bind = (items: readonly ServiceSearchOption[]) => items.map(option => ({...option, ...choiceNote(option), choose: () => {
     if (owned() && query.value === keyword && moreOpen.value === expanded) choose(session.value!, option.value);
+  }, configure: () => {
+    if (owned() && query.value === keyword && moreOpen.value === expanded) emit('configureService', option.value);
   }}));
   if (query.value.trim()) return [{id: 'search', label: t('popup.providers.title'), toggle: false, items: bind(filteredChoices.value)}];
   const more = moreCategories.map(category => ({id: category.id, label: t(category.label), toggle: false,
@@ -315,6 +370,7 @@ const panelActions = computed(() => {
       if (ownsControls() && event.key === 'ArrowDown') {event.preventDefault();results.value?.querySelector<HTMLButtonElement>('[role="option"]:not(:disabled)')?.focus();}
     },
     navigate: (event: KeyboardEvent) => {if (ownsControls()) navigateOptions(event);},
+    configureEditing: () => {if (owned() && value && editingConfigureService.value) emit('configureService', editingConfigureService.value);},
   };
 });
 </script>
@@ -324,11 +380,19 @@ const panelActions = computed(() => {
 .service-panel-close { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; color: var(--muted); background: var(--surface-soft); font-size: 22px; cursor: pointer; }
 .service-panel-close:hover { color: var(--ink); background: var(--brand-soft); }
 .popup-service-overview { display: grid; grid-template-columns: minmax(0, 1fr); }
-.service-assignment { display: grid; grid-template-columns: auto minmax(0, 1fr) 8px; align-items: center; gap: 6px; min-width: 0; min-height: 36px; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
-.service-assignment:last-child { border-bottom: 0; }
+.service-assignment-item { display: flex; flex-direction: column; min-width: 0; border-bottom: 1px solid var(--line); }
+.service-assignment-item:last-child { border-bottom: 0; }
+.default-assignment-item { margin-bottom: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); overflow: hidden; }
+.default-assignment-item:hover { border-color: var(--brand); }
+.service-assignment { display: grid; grid-template-columns: auto minmax(0, 1fr) 8px; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 36px; padding: 6px 4px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .service-assignment:hover { border-radius: 8px; background: var(--surface-soft); }
-.default-assignment { min-height: 44px; margin-bottom: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
-.default-assignment:hover { border-color: var(--brand); background: var(--brand-soft); }
+.default-assignment { min-height: 44px; padding: 8px; background: transparent; }
+.default-assignment:hover { border-radius: 0; background: var(--brand-soft); }
+.service-assignment-configure-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 7px; }
+.service-assignment-warning-text { min-width: 0; flex: 1; overflow: hidden; color: var(--fr-warning, var(--muted)); font-size: var(--fr-text-xs, 11px); line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.service-configure-link { flex: none; padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--brand) 34%, var(--line)); border-radius: 6px; background: var(--brand-soft); color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.35; white-space: nowrap; cursor: pointer; transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
+.service-configure-link:hover { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 18%, var(--surface)); }
+.service-configure-link:focus-visible, .service-choice-configure:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
 .assignment-heading { min-width: 0; font-size: 11px; line-height: 1.4; white-space: nowrap; }
 .assignment-heading strong { font-weight: 600; }
 .default-assignment .assignment-heading strong { font-weight: 650; }
@@ -358,6 +422,10 @@ const panelActions = computed(() => {
 .service-picker-search button { flex: none; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .service-picker-list { position: relative; margin-top: 8px; }
 .service-choice-grid.compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.service-choice-cell { display: flex; flex-direction: column; min-width: 0; border-radius: 9px; }
+.service-choice-cell.has-configure { border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--surface-soft) 45%, transparent); }
+.service-choice-configure { align-self: flex-end; margin: -2px 6px 5px; padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--line)); border-radius: 5px; background: var(--brand-soft); color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.35; white-space: nowrap; cursor: pointer; }
+.service-choice-configure:hover { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 18%, var(--surface)); }
 .service-choice-grid.compact .service-choice { min-width: 0; padding: 6px 4px; gap: 6px; }
 .service-choice-grid.compact .service-choice-copy strong { font-size: 10px; overflow-wrap: anywhere; }
 .service-choice-grid.compact .service-choice-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -377,5 +445,6 @@ const panelActions = computed(() => {
 .service-picker-more-arrow { color: var(--muted); font-size: 14px; line-height: 1; transition: transform 160ms ease; transform: rotate(90deg); }
 .service-picker-more[aria-expanded="true"] .service-picker-more-arrow { transform: rotate(-90deg); }
 .service-picker-empty { padding: 15px 4px; color: var(--muted); font-size: 11px; text-align: center; }
-.service-picker-warning { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.service-picker-warning-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.service-picker-warning { margin: 0; flex: 1; min-width: 0; color: var(--muted); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 </style>

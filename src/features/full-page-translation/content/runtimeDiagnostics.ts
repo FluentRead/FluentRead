@@ -12,6 +12,7 @@ import {updateFullPageTranslationProgress} from '@/src/features/full-page-transl
 import {dismissPageNotice, showPageNotice} from '@/src/features/page-notice/public';
 import {countFullPageTranslationWork, resolveTranslationToolbarStatus} from '../toolbarStatus';
 import {syncModalTranslationHint} from '../ui/modalProgressHint';
+import {classifyFullPageFailureReason, resolveFullPageFallbackService} from './failureRecovery';
 import type {FullPageSession} from './fullPageSession';
 import {isWithinTranslationModal} from './modalPriority';
 import {getFullPageModalOutcomePhases, getFullPageOutcomeSummary} from './outcomeSession';
@@ -29,6 +30,7 @@ export interface FullPageDiagnosticTracker {
     markDiscovered(session: FullPageSession): void;
     recordFailure(session: FullPageSession, node: HTMLElement, failure: FullPageFailureDiagnostic): void;
     syncFailure(session: FullPageSession, isCurrentSession: (session: FullPageSession) => boolean): void;
+    getLatestFailure(session: FullPageSession): FullPageFailureDiagnostic | undefined;
     clearSession(session: FullPageSession): void;
     notifyNoContentIfEmpty(session: FullPageSession): void;
 }
@@ -79,6 +81,9 @@ export function createFullPageDiagnosticTracker(): FullPageDiagnosticTracker {
             const {retryAfterMs: _originalWait, ...diagnostic} = latest.diagnostic;
             const remaining = Math.max(0, (latest.retryAt ?? 0) - Date.now());
             notifyFullPageTranslationDiagnostic({...diagnostic, ...(remaining > 0 ? {retryAfterMs: remaining} : {})});
+        },
+        getLatestFailure(session) {
+            return sessionPublishedFailureDiagnostic.get(session);
         },
         clearSession(session) {
             sessionsWithDiscoveredContent.delete(session);
@@ -136,6 +141,18 @@ export function scheduleFullPageProgressPublish(
         const deferred = session.scheduled.size - scheduled.size;
         const outcomes = getFullPageOutcomeSummary(session);
         diagnostics.syncFailure(session, isCurrentSession);
+        if (outcomes.failed === 0) session.failedServices.clear();
+        const latestFailure = outcomes.failed > 0 ? diagnostics.getLatestFailure(session) : undefined;
+        const failureReason = outcomes.failed > 0
+            ? (classifyFullPageFailureReason(latestFailure?.diagnostic) ?? 'unknown')
+            : null;
+        const fallbackService = outcomes.failed > 0
+            ? (resolveFullPageFallbackService(
+                config,
+                session.failedServices.size > 0 ? session.failedServices : new Set([session.translationConfig.service]),
+                latestFailure?.diagnostic.code,
+            ) ?? null)
+            : null;
         const busy = work.running > 0 || work.queued > 0;
         // 普通页面直接用增量摘要；弹窗仅惰性检查其内部目标，不预先分配整页数组。
         const status = resolveTranslationToolbarStatus(busy, !modal ? outcomes.phases : getFullPageModalOutcomePhases(
@@ -153,6 +170,8 @@ export function scheduleFullPageProgressPublish(
             completed: outcomes.completed,
             failed: outcomes.failed,
             retryable: outcomes.retryable,
+            failureReason,
+            fallbackService,
         });
     });
 }

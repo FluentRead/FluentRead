@@ -556,4 +556,91 @@ describe('Hypothesis offline JSON & DOM to native PDF annotation export (#1358)'
             ['dom-2', '翻译备注', 'blue'],
         ]);
     });
+
+    it('groups multi-span <hypothesis-highlight> nodes sharing an id on the same page and caps rects at 128 (RSEC-11)', () => {
+        const pages = samplePages();
+        const {document} = parseHTML(
+            '<html><body><main>'
+            + '<div class="pdf-page-frame">'
+            + '<div data-fluentread-pdf-text data-pdf-page-number="1">'
+            + '<hypothesis-highlight data-hypothesis-id="multi-1">First span</hypothesis-highlight>'
+            + '<hypothesis-highlight data-hypothesis-id="multi-1" data-hypothesis-tags="color-blue">Second span</hypothesis-highlight>'
+            + '<hypothesis-highlight data-hypothesis-id="multi-1">First span</hypothesis-highlight>'
+            + '</div></div>'
+            + '</main></body></html>',
+        );
+        const main = document.querySelector('main')!;
+        main.querySelector('.pdf-page-frame')!.getBoundingClientRect = () => ({left: 0, top: 0, width: 200, height: 400} as DOMRect);
+        const spans = main.querySelectorAll('hypothesis-highlight');
+        spans[0]!.getClientRects = () => Array.from({length: 100}, () => ({left: 20, top: 40, width: 40, height: 10})) as unknown as DOMRectList;
+        spans[1]!.getClientRects = () => Array.from({length: 40}, () => ({left: 20, top: 60, width: 40, height: 10})) as unknown as DOMRectList;
+        spans[2]!.getClientRects = () => [{left: 20, top: 80, width: 40, height: 10}] as unknown as DOMRectList;
+
+        const captured = captureHypothesisDomHighlights(main, pages);
+        expect(captured).toHaveLength(1);
+        expect(captured[0]).toMatchObject({
+            id: 'multi-1',
+            page: 1,
+            quote: 'First span Second span First span',
+            tags: ['color-blue'],
+        });
+        expect(captured[0]!.rects).toHaveLength(128);
+
+        // Capping at PDF_ANNOTATION_LIMIT for both explicit-id and implicit-id DOM highlights
+        const manyExplicit = Array.from({length: PDF_ANNOTATION_LIMIT + 2}, (_, i) =>
+            `<hypothesis-highlight data-hypothesis-id="exp-${i}">q${i}</hypothesis-highlight>`,
+        ).join('');
+        const {document: expDoc} = parseHTML(`<html><body><main><div class="pdf-page-frame"><div data-fluentread-pdf-text data-pdf-page-number="1">${manyExplicit}</div></div></main></body></html>`);
+        const expMain = expDoc.querySelector('main')!;
+        expMain.querySelector('.pdf-page-frame')!.getBoundingClientRect = () => ({left: 0, top: 0, width: 200, height: 400} as DOMRect);
+        for (const el of expMain.querySelectorAll('hypothesis-highlight')) {
+            el.getClientRects = () => [{left: 10, top: 10, width: 20, height: 10}] as unknown as DOMRectList;
+        }
+        expect(captureHypothesisDomHighlights(expMain, pages)).toHaveLength(PDF_ANNOTATION_LIMIT);
+
+        const manyImplicit = Array.from({length: PDF_ANNOTATION_LIMIT + 2}, (_, i) =>
+            `<hypothesis-highlight data-hypothesis-tags="color-green">imp${i}</hypothesis-highlight>`,
+        ).join('');
+        const {document: impDoc} = parseHTML(`<html><body><main><div class="pdf-page-frame"><div data-fluentread-pdf-text data-pdf-page-number="1">${manyImplicit}</div></div></main></body></html>`);
+        const impMain = impDoc.querySelector('main')!;
+        impMain.querySelector('.pdf-page-frame')!.getBoundingClientRect = () => ({left: 0, top: 0, width: 200, height: 400} as DOMRect);
+        for (const el of impMain.querySelectorAll('hypothesis-highlight')) {
+            el.getClientRects = () => [{left: 10, top: 10, width: 20, height: 10}] as unknown as DOMRectList;
+        }
+        const impCaptured = captureHypothesisDomHighlights(impMain, pages);
+        expect(impCaptured).toHaveLength(PDF_ANNOTATION_LIMIT);
+        expect(impCaptured[0]!.tags).toEqual(['color-green']);
+    });
+
+    it('stops converting early once PDF_ANNOTATION_LIMIT is reached and skips duplicate DOM ids (RSEC-9)', () => {
+        const pages = samplePages();
+        const rows = Array.from({length: PDF_ANNOTATION_LIMIT + 5}, (_, i) => ({
+            id: `h-${i}`,
+            page: 1,
+            quote: `Quote ${i}`,
+            rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}],
+        }));
+        const cappedJson = convertHypothesisAnnotationsToPdfAnnotations({rows}, {
+            pages,
+            domHighlights: [{id: 'dom-extra', page: 1, quote: 'Extra', rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}]}],
+        });
+        expect(cappedJson.annotations).toHaveLength(PDF_ANNOTATION_LIMIT);
+        expect(cappedJson.skipped).toBe(6);
+
+        const domDuplicateAndCap = convertHypothesisAnnotationsToPdfAnnotations([], {
+            pages,
+            domHighlights: [
+                {id: 'dup-id', page: 1, quote: 'First', rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}]},
+                {id: 'dup-id', page: 1, quote: 'Second', rects: [{x: 0.1, y: 0.2, width: 0.2, height: 0.05}]},
+                ...Array.from({length: PDF_ANNOTATION_LIMIT + 2}, (_, i) => ({
+                    id: `dom-${i}`,
+                    page: 1,
+                    quote: `Dom ${i}`,
+                    rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}],
+                })),
+            ],
+        });
+        expect(domDuplicateAndCap.annotations).toHaveLength(PDF_ANNOTATION_LIMIT);
+        expect(domDuplicateAndCap.skipped).toBe(4);
+    });
 });

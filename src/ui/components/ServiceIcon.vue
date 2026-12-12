@@ -211,6 +211,12 @@ const brandIcon = computed(() => {
   background: #eef1f5;
 }
 
+:root.dark .service-brand-icon[data-service='ollama'],
+:root.dark .service-brand-icon[data-service='rapidmlx'] {
+  color: var(--fr-color-ink, rgb(241 243 247));
+  background: var(--fr-neutral-badge-bg, rgb(40 46 59));
+}
+
 .service-brand-icon[data-service='chromeTranslator'] {
   color: #16825c;
   background: #e8f8f0;

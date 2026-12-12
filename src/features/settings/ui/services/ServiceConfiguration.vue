@@ -210,7 +210,7 @@
         </FieldHelp>
       </div>
       <div class="connection-field-control">
-        <el-input :model-value="config.proxy[service]" :onUpdate:modelValue="fieldActions.proxy" aria-label="Rapid-MLX 服务地址" :placeholder="DEFAULT_RAPIDMLX_ENDPOINT" />
+        <el-input :model-value="config.proxy[service]" :onUpdate:modelValue="fieldActions.proxy" :aria-label="translateLegacy('Rapid-MLX 服务地址')" :placeholder="DEFAULT_RAPIDMLX_ENDPOINT" />
       </div>
     </div>
 

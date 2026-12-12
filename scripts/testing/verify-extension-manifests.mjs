@@ -240,6 +240,75 @@ export async function verifyServiceWorkerNoDynamicImport(directory, manifest, la
     return visited.size;
 }
 
+/** 提取脚本中的静态 ESM 导入目标（仅处理 ImportDeclaration / ExportDeclaration，不受字符串或注释干扰）。 */
+function extractStaticEsmImportSpecifiers(source, fileName) {
+    const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    const specifiers = [];
+    for (const statement of sf.statements) {
+        if ((ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
+            && statement.moduleSpecifier
+            && ts.isStringLiteral(statement.moduleSpecifier)) {
+            specifiers.push(statement.moduleSpecifier.text);
+        }
+    }
+    return specifiers;
+}
+
+/** 校验 `content-scripts/chunks/cs-*.js` 之间不存在静态 ESM 循环导入（循环依赖会导致 TDZ / 未初始化导出在启动期崩溃）。 */
+export async function verifyNoCircularContentChunks(directory, label = 'Chrome') {
+    const chunksDir = path.join(directory, 'content-scripts', 'chunks');
+    let entries;
+    try {
+        entries = await readdir(chunksDir, {withFileTypes: true});
+    } catch {
+        return 0;
+    }
+    const chunkFiles = entries
+        .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+        .map((entry) => `content-scripts/chunks/${entry.name}`);
+    const chunkFileSet = new Set(chunkFiles);
+    const csChunkFiles = chunkFiles.filter((file) => path.posix.basename(file).startsWith('cs-')).sort();
+    const adjacency = new Map();
+    await Promise.all(chunkFiles.map(async (relativeFile) => {
+        const code = await readFile(path.join(directory, relativeFile), 'utf8');
+        const targets = [];
+        for (const specifier of extractStaticEsmImportSpecifiers(code, relativeFile)) {
+            if (!specifier.endsWith('.js')) continue;
+            const resolved = specifier.startsWith('/')
+                ? specifier.slice(1)
+                : path.posix.normalize(path.posix.join(path.posix.dirname(relativeFile), specifier));
+            if (chunkFileSet.has(resolved)) targets.push(resolved);
+        }
+        adjacency.set(relativeFile, targets);
+    }));
+    const state = new Map(); // 0/undefined = unvisited, 1 = visiting, 2 = done
+    const stack = [];
+    const cycles = [];
+    const dfs = (node) => {
+        state.set(node, 1);
+        stack.push(node);
+        for (const next of adjacency.get(node) ?? []) {
+            const nextState = state.get(next) ?? 0;
+            if (nextState === 1) {
+                const startIdx = stack.indexOf(next);
+                const cyclePath = [...stack.slice(startIdx), next];
+                if (cyclePath.some((file) => path.posix.basename(file).startsWith('cs-'))) {
+                    cycles.push(cyclePath.join(' -> '));
+                }
+            } else if (nextState === 0) {
+                dfs(next);
+            }
+        }
+        stack.pop();
+        state.set(node, 2);
+    };
+    for (const file of csChunkFiles) {
+        if ((state.get(file) ?? 0) === 0) dfs(file);
+    }
+    assert(cycles.length === 0, `${label} 产物存在循环 ESM 内容脚本块依赖（启动期可能触发未初始化导出崩溃）：\n${cycles.join('\n')}`);
+    return csChunkFiles.length;
+}
+
 /** 校验全部 6 个 Dedicated Web Worker 的完整静态 ESM 导入图：零缺失块，且绝不传递引入 webextension-polyfill（否则 MV3 Worker 启动必崩）。 */
 export async function verifyDedicatedWorkersIsolation(directory, label, workerEntries = DEDICATED_WORKER_ENTRY_FILES) {
     const violations = [];
@@ -555,6 +624,8 @@ async function main() {
     verifyFrameUiStyles(firefoxManifest, firefoxFiles, firefoxFrameScripts, 'Firefox');
     await verifyDedicatedWorkersIsolation(chromeDir, 'Chrome');
     await verifyDedicatedWorkersIsolation(firefoxDir, 'Firefox');
+    await verifyNoCircularContentChunks(chromeDir, 'Chrome');
+    await verifyNoCircularContentChunks(firefoxDir, 'Firefox');
 
     let chromeArchive = null;
     if (requireChromeArchive) {

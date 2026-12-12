@@ -554,8 +554,10 @@ describe('wxt.config extracted helpers', () => {
         expect(chooseCs('/repo/src/core/site-adaptation/catalog/websites.json')).toBe('cs-site-adaptation');
         expect(chooseCs('/repo/src/core/translation/engine.ts')).toBe('cs-translation-dom');
         expect(chooseCs('/repo/node_modules/franc-min/data.js')).toBe('cs-lang-detect');
+        expect(chooseCs('/repo/src/core/language/pagePrimaryLanguage.ts')).toBe('cs-lang-detect');
         expect(chooseCs('/repo/src/features/information-highlight/domain/frequencyData.ts')).toBe('cs-highlight');
         expect(chooseCs('/repo/src/core/config/validation.ts')).toBe('cs-shared-core');
+        expect(chooseCs('/repo/src/core/xml/safeXml.ts')).toBe('cs-shared-core');
         expect(viteCfg.plugins).toHaveLength(1);
 
         const plugin = viteHelpers.sharedContentScriptBuildPlugin(entries, true);

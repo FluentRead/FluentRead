@@ -142,9 +142,44 @@
         </el-button>
       </div>
       <p v-if="unlockError" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-unlock-error">{{ unlockError }}</p>
+      <div v-if="status.syncState === 'conflict'" class="fr-cloud-strip is-warning is-inline-cta" data-testid="fr-cloud-conflict-strip">
+        <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :disabled="!conflictSummary" :content="conflictSummary">
+          <span class="fr-cloud-strip-inline-head fr-cloud-focusable-tip" tabindex="0">
+            <UiIcon name="alert-triangle" :size="15" />
+            <strong>{{ tc('conflict.title') }}</strong>
+          </span>
+        </el-tooltip>
+        <div class="fr-cloud-strip-actions">
+          <el-button type="primary" size="small" :loading="busy" :disabled="busy" data-testid="fr-cloud-conflict-merge" @click="handleResolveConflict('merge')">{{ tc('conflict.merge') }}</el-button>
+          <el-button size="small" :disabled="busy" data-testid="fr-cloud-conflict-cloud" @click="handleResolveConflict('use-cloud')">{{ tc('conflict.useCloud') }}</el-button>
+          <el-button size="small" :disabled="busy" data-testid="fr-cloud-conflict-local" @click="handleResolveConflict('use-local')">{{ tc('conflict.useLocal') }}</el-button>
+        </div>
+      </div>
+      <div v-if="errorMessage" class="fr-cloud-strip is-danger" role="alert" data-testid="fr-cloud-error">
+        <span class="fr-cloud-strip-inline-head">
+          <UiIcon name="alert-circle" :size="15" />
+          <span>{{ errorMessage }}</span>
+        </span>
+      </div>
+      <div class="fr-cloud-adv-row fr-cloud-locked-retention" data-testid="fr-cloud-locked-retention">
+        <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="tc('advanced.retentionTooltip')">
+          <span class="fr-cloud-adv-label fr-cloud-focusable-tip" tabindex="0">{{ tc('advanced.retention') }}</span>
+        </el-tooltip>
+        <SegmentedControl
+          :model-value="status.retentionMode"
+          :options="retentionOptions"
+          :label="tc('advanced.retention')"
+          :disabled="busy"
+          compact
+          @update:model-value="changeRetention($event as CloudKeyRetentionMode)"
+        />
+      </div>
       <div class="fr-cloud-unlock-foot">
         <button type="button" class="fr-cloud-danger-link" :disabled="busy" data-testid="fr-cloud-forgot-reset" @click="openResetDialog">
           {{ tc('unlock.forgotKey') }}
+        </button>
+        <button type="button" class="fr-cloud-danger-link" :disabled="busy" data-testid="fr-cloud-open-delete-account" @click="openDeleteAccountDialog">
+          {{ tc('advanced.deleteAccount') }}
         </button>
       </div>
     </div>
@@ -157,15 +192,15 @@
           <div class="fr-cloud-status-main">
             <SyncStateBadge :state="badgeState" :animated="effectiveAnimated" />
             <div class="cloud-hero-identity">
-              <el-tooltip effect="light" placement="top" :show-after="150" :content="heroStatusTooltip">
-                <h3 class="cloud-hero-title fr-cloud-hero-title fr-tabular" data-testid="fr-cloud-status-text">{{ statusHeroLine }}</h3>
+              <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="heroStatusTooltip">
+                <h3 class="cloud-hero-title fr-cloud-hero-title fr-cloud-focusable-tip fr-tabular" tabindex="0" data-testid="fr-cloud-status-text">{{ statusHeroLine }}</h3>
               </el-tooltip>
               <div class="fr-cloud-hero-meta" role="status">
                 <span v-if="status.user?.email" data-testid="fr-cloud-user-email">{{ status.user.email }}</span>
-                <el-tooltip effect="light" placement="top" :show-after="150" :content="tc('dashboard.unlockedTooltip')">
-                  <span class="fr-cloud-shield-mark" :aria-label="tc('dashboard.unlockedTooltip')" data-testid="fr-cloud-e2ee-shield">
+                <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="tc('dashboard.unlockedTooltip')">
+                  <button type="button" class="fr-cloud-shield-mark" :aria-label="tc('dashboard.unlockedTooltip')" data-testid="fr-cloud-e2ee-shield">
                     <UiIcon name="shield" :size="13" />
-                  </span>
+                  </button>
                 </el-tooltip>
               </div>
             </div>
@@ -254,24 +289,32 @@
             :checked="status.preferences.syncVocabulary"
             :disabled="busy"
             data-testid="fr-cloud-scope-vocab"
-            @change="toggleScope('syncVocabulary', ($event.target as HTMLInputElement).checked)"
+            @change="toggleScope('syncVocabulary', ($event.target as HTMLInputElement).checked, $event.target as HTMLInputElement)"
           />
         </label>
-        <label class="cloud-scope-pill fr-cloud-scope-pill" :class="{'is-active': status.preferences.includeCredentials}">
-          <span class="cloud-scope-pill-label">
-            <span class="cloud-scope-icon" aria-hidden="true">
-              <UiIcon name="key" :size="14" />
-            </span>
-            <span class="cloud-scope-copy">
-              <strong>{{ tc('dashboard.scopeCredentials') }}</strong>
-              <el-tooltip effect="light" placement="top" :show-after="150" :content="tc('dashboard.scopeCredentialsTooltip')">
-                <span class="fr-cloud-inline-lock" :aria-label="tc('dashboard.scopeCredentialsTooltip')">
-                  <UiIcon name="lock" :size="11" />
-                </span>
-              </el-tooltip>
-            </span>
+        <div class="cloud-scope-pill fr-cloud-scope-pill" :class="{'is-active': status.preferences.includeCredentials}">
+          <span class="fr-cloud-scope-creds-main">
+            <label for="fr-cloud-scope-creds-input" class="cloud-scope-pill-label">
+              <span class="cloud-scope-icon" aria-hidden="true">
+                <UiIcon name="key" :size="14" />
+              </span>
+              <span class="cloud-scope-copy">
+                <strong>{{ tc('dashboard.scopeCredentials') }}</strong>
+              </span>
+            </label>
+            <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="tc('dashboard.scopeCredentialsTooltip')">
+              <button
+                type="button"
+                class="fr-cloud-inline-lock"
+                :aria-label="tc('dashboard.scopeCredentialsTooltip')"
+                data-testid="fr-cloud-scope-creds-help"
+              >
+                <UiIcon name="lock" :size="11" />
+              </button>
+            </el-tooltip>
           </span>
           <input
+            id="fr-cloud-scope-creds-input"
             type="checkbox"
             class="fr-cloud-scope-check"
             :checked="status.preferences.includeCredentials"
@@ -279,11 +322,11 @@
             data-testid="fr-cloud-scope-creds"
             @change="handleCredentialsToggle($event)"
           />
-        </label>
+        </div>
       </div>
 
       <div v-if="status.preferences.syncVocabulary" class="fr-cloud-sub-scope" data-testid="fr-cloud-vocab-context-row">
-        <el-tooltip effect="light" placement="top" :show-after="150" :content="tc('dashboard.scopeVocabContextTooltip')">
+        <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="tc('dashboard.scopeVocabContextTooltip')">
           <label class="fr-cloud-sub-chip" :class="{'is-active': status.preferences.includeVocabularyContext}">
             <input
               type="checkbox"
@@ -291,7 +334,7 @@
               :checked="status.preferences.includeVocabularyContext"
               :disabled="busy"
               data-testid="fr-cloud-scope-vocab-context"
-              @change="toggleScope('includeVocabularyContext', ($event.target as HTMLInputElement).checked)"
+              @change="toggleScope('includeVocabularyContext', ($event.target as HTMLInputElement).checked, $event.target as HTMLInputElement)"
             />
             <span>{{ tc('dashboard.scopeVocabContext') }}</span>
           </label>
@@ -301,8 +344,8 @@
       <div class="cloud-utility-grid fr-cloud-utility-grid">
         <div class="cloud-utility-card fr-cloud-compact-card">
           <div class="fr-cloud-utility-inline">
-            <el-tooltip effect="light" placement="top" :show-after="150" :content="tc('dashboard.autoSyncTooltip')">
-              <span class="cloud-utility-title-row">
+            <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="tc('dashboard.autoSyncTooltip')">
+              <span class="cloud-utility-title-row fr-cloud-focusable-tip" tabindex="0">
                 <span class="cloud-utility-icon" aria-hidden="true">
                   <UiIcon name="clock" :size="14" />
                 </span>
@@ -328,8 +371,8 @@
               </span>
               <strong class="e2ee-title">{{ tc('dashboard.quotaTitle') }}</strong>
             </span>
-            <el-tooltip effect="light" placement="top" :show-after="150" :disabled="!quotaSnapshotsTooltip" :content="quotaSnapshotsTooltip">
-              <span class="fr-cloud-quota-value fr-tabular" data-testid="fr-cloud-quota-readout">
+            <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :disabled="!quotaSnapshotsTooltip" :content="quotaSnapshotsTooltip">
+              <span class="fr-cloud-quota-value fr-cloud-focusable-tip fr-tabular" :tabindex="quotaSnapshotsTooltip ? 0 : undefined" data-testid="fr-cloud-quota-readout">
                 <span>{{ quotaReadoutText }}</span>
                 <span v-if="quotaTone !== 'normal'" class="fr-cloud-quota-alert" :class="`is-${quotaTone}`" data-testid="fr-cloud-quota-percent">
                   <UiIcon name="alert-triangle" :size="12" />{{ quotaPercent }}%
@@ -362,8 +405,8 @@
       >
         <div class="fr-cloud-adv-rows">
           <div class="fr-cloud-adv-row">
-            <el-tooltip effect="light" placement="top" :show-after="150" :content="tc('advanced.retentionTooltip')">
-              <span class="fr-cloud-adv-label">{{ tc('advanced.retention') }}</span>
+            <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="tc('advanced.retentionTooltip')">
+              <span class="fr-cloud-adv-label fr-cloud-focusable-tip" tabindex="0">{{ tc('advanced.retention') }}</span>
             </el-tooltip>
             <SegmentedControl
               :model-value="status.retentionMode"
@@ -376,8 +419,8 @@
           </div>
 
           <div class="fr-cloud-adv-row">
-            <el-tooltip effect="light" placement="top" :show-after="150" :content="activeApiBaseUrl">
-              <span class="fr-cloud-adv-label">{{ tc('env.toggle') }}</span>
+            <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="activeApiBaseUrl">
+              <span class="fr-cloud-adv-label fr-cloud-focusable-tip" tabindex="0">{{ tc('env.toggle') }}</span>
             </el-tooltip>
             <div class="fr-cloud-adv-env-inline">
               <SegmentedControl
@@ -499,11 +542,13 @@
       :show-close="!busy"
       destroy-on-close
       data-testid="fr-cloud-otp-dialog"
+      @opened="focusOtpEmailInput"
       @closed="resetOtpDialog"
     >
       <div v-if="otpStep === 'email'" class="fr-cloud-form">
         <el-input
           id="fr-cloud-otp-email-input"
+          ref="otpEmailInputRef"
           v-model="otpEmail"
           type="email"
           :placeholder="tc('otp.emailPlaceholder')"
@@ -529,12 +574,12 @@
             :value="otpDigits[index - 1]"
             type="text"
             inputmode="numeric"
-            maxlength="1"
             autocomplete="one-time-code"
             class="fr-cloud-otp-cell fr-tabular"
             :disabled="busy"
             :aria-label="`${tc('otp.codeLabel')} ${index}`"
             :data-testid="`fr-cloud-otp-cell-${index - 1}`"
+            @focus="($event.target as HTMLInputElement).select?.()"
             @input="handleOtpCellInput(index - 1, $event)"
             @keydown="handleOtpCellKeydown(index - 1, $event)"
           />
@@ -888,16 +933,18 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch} from 'vue';
+import browser from 'webextension-polyfill';
 import {ElAlert, ElInput, ElSwitch, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/input/style/css';
 import 'element-plus/es/components/switch/style/css';
 import 'element-plus/es/components/tooltip/style/css';
 import './cloud-sync/cloud-sync.css';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {useUiI18n} from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
-import {formatFluentReadCloudMessage, type FluentReadCloudMessageKey} from '@/src/core/i18n/messages/fluentreadCloud';
+import {fluentReadCloudMessages, formatFluentReadCloudMessage, type FluentReadCloudMessageKey} from '@/src/core/i18n/messages/fluentreadCloud';
 import {
   evaluateCloudPassphraseStrength,
   FLUENTREAD_CLOUD_DEFAULT_API_URL,
@@ -932,10 +979,12 @@ const props = withDefaults(defineProps<{
   bridge?: FluentReadCloudBridge;
   animated?: boolean;
   devPresetsEnabled?: boolean;
+  requireEmailDataCollectionPermission?: boolean;
 }>(), {
   bridge: () => fluentReadCloudBridge,
   animated: true,
   devPresetsEnabled: () => Boolean(import.meta.env.DEV),
+  requireEmailDataCollectionPermission: () => browserCapabilities.browser === 'firefox' || import.meta.env.BROWSER === 'firefox',
 });
 
 const emit = defineEmits<{
@@ -973,11 +1022,14 @@ const healthTone = ref<'success' | 'danger'>('success');
 const otpVisible = ref(false);
 const otpStep = ref<'email' | 'code'>('email');
 const otpEmail = ref('');
+const otpEmailInputRef = ref<{focus?: () => void} | HTMLInputElement | null>(null);
 const otpDigits = ref<string[]>(['', '', '', '', '', '']);
 const otpError = ref('');
 const otpCountdown = ref(0);
 const otpCellRefs = ref<Array<HTMLInputElement | null>>([null, null, null, null, null, null]);
 let otpTimer: ReturnType<typeof setInterval> | null = null;
+let alive = true;
+let deactivated = false;
 
 // 首次加密密钥设置弹窗（含 12 位弱口令校验与紧凑本机留存选择）
 const setupVisible = ref(false);
@@ -1116,6 +1168,7 @@ const canSubmitReset = computed(() => {
 const canSubmitDeleteAccount = computed(() => {
   const normalized = deleteConfirmInput.value.trim();
   const tokenOk = normalized === '删除'
+    || normalized === fluentReadCloudMessages['zh-TW']['deleteAccount.token']
     || normalized.toUpperCase() === 'DELETE'
     || normalized.toUpperCase() === FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN
     || normalized === tc('deleteAccount.token');
@@ -1216,7 +1269,7 @@ function strengthLabel(strength: CloudPassphraseStrengthLevel): string {
   return tc('strength.tooShort');
 }
 
-const ERROR_CODE_KEYS: Partial<Record<CloudErrorCode, FluentReadCloudMessageKey>> = {
+const ERROR_CODE_KEYS: Partial<Record<CloudErrorCode | 'PRIVACY_CONSENT_REQUIRED', FluentReadCloudMessageKey>> = {
   INVALID_OTP: 'error.INVALID_OTP',
   RATE_LIMITED: 'error.RATE_LIMITED',
   UNAUTHORIZED: 'error.UNAUTHORIZED',
@@ -1230,6 +1283,8 @@ const ERROR_CODE_KEYS: Partial<Record<CloudErrorCode, FluentReadCloudMessageKey>
   NETWORK_ERROR: 'error.NETWORK_ERROR',
   INVALID_API_URL: 'error.INVALID_API_URL',
   INSECURE_API_URL: 'error.INSECURE_API_URL',
+  INVALID_INPUT: 'error.INVALID_INPUT',
+  PRIVACY_CONSENT_REQUIRED: 'error.PRIVACY_CONSENT_REQUIRED',
   ROLLBACK_DETECTED: 'error.ROLLBACK_DETECTED',
   IDEMPOTENCY_CONFLICT: 'error.IDEMPOTENCY_CONFLICT',
   UNAVAILABLE: 'error.UNAVAILABLE',
@@ -1302,20 +1357,23 @@ function applySnapshot(snapshot: CloudSyncStatusSnapshot) {
 }
 
 async function refreshQuotaIfActiveAndUnlocked() {
-  if (status.value?.authState !== 'unlocked') return;
+  if (!alive || status.value?.authState !== 'unlocked') return;
   try {
-    applySnapshot(await client.refreshQuota());
+    const nextSnapshot = await client.refreshQuota();
+    if (alive) applySnapshot(nextSnapshot);
   } catch { /* 离线或配额刷新失败时不阻塞主界面。 */ }
 }
 
 async function refreshStatus() {
   busy.value = true;
   try {
-    applySnapshot(await client.getStatus());
+    const nextSnapshot = await client.getStatus();
+    if (!alive) return;
+    applySnapshot(nextSnapshot);
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (alive) errorMessage.value = describeError(error);
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
   await refreshQuotaIfActiveAndUnlocked();
 }
@@ -1345,14 +1403,26 @@ async function applyCustomApiUrl() {
 }
 
 async function persistApiBaseUrl(url: string) {
+  const previousUrl = activeApiBaseUrl.value;
   activeApiBaseUrl.value = url;
   busy.value = true;
   try {
-    applySnapshot(await client.updatePreferences({apiBaseUrl: url}));
+    const nextSnapshot = await client.updatePreferences({apiBaseUrl: url});
+    if (!alive) return;
+    applySnapshot(nextSnapshot);
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (!alive) return;
+    activeApiBaseUrl.value = previousUrl;
+    syncEnvFromUrl(previousUrl);
+    const message = describeError(error);
+    if (envDialogVisible.value) {
+      healthTone.value = 'danger';
+      healthMessage.value = message;
+    } else {
+      errorMessage.value = message;
+    }
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
 }
 
@@ -1403,11 +1473,18 @@ function startOtpCountdown(seconds = 60) {
   }, 1000);
 }
 
+function focusOtpEmailInput() {
+  if (alive && otpVisible.value && otpStep.value === 'email') {
+    otpEmailInputRef.value?.focus?.();
+  }
+}
+
 function openOtpDialog() {
   otpError.value = '';
   otpStep.value = 'email';
   otpDigits.value = ['', '', '', '', '', ''];
   otpVisible.value = true;
+  void nextTick(focusOtpEmailInput);
 }
 
 function resetOtpDialog() {
@@ -1422,31 +1499,69 @@ function setOtpCellRef(index: number, el: HTMLInputElement | null) {
   otpCellRefs.value[index] = el;
 }
 
+async function requestEmailDataCollectionPermission(): Promise<boolean> {
+  if (!props.requireEmailDataCollectionPermission) return true;
+  const permissionsApi = browser?.permissions as {request?: (perms: Record<string, unknown>) => Promise<boolean>} | undefined;
+  if (typeof permissionsApi?.request !== 'function') return true;
+  try {
+    return Boolean(await permissionsApi.request({data_collection: ['personallyIdentifyingInfo']}));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    if (/data_collection/i.test(message)) return true;
+    return false;
+  }
+}
+
 async function submitRequestOtp() {
   if (!emailValid.value) {
     otpError.value = tc('otp.invalidEmail');
     return;
   }
   otpError.value = '';
+  // 必须在用户手势同步链路中先请求 Firefox 可选邮箱数据收集权限，避免 await 其他异步后丢失手势。
+  const consentGranted = await requestEmailDataCollectionPermission();
+  if (!alive) return;
+  if (!consentGranted) {
+    otpError.value = tc('error.PRIVACY_CONSENT_REQUIRED');
+    return;
+  }
   busy.value = true;
   try {
     const res = await client.requestOtp(otpEmail.value.trim(), activeApiBaseUrl.value);
+    if (!alive) return;
     otpStep.value = 'code';
     otpDigits.value = ['', '', '', '', '', ''];
     startOtpCountdown(Math.min(60, res.expiresInSec || 60));
     await nextTick();
-    otpCellRefs.value[0]?.focus();
+    if (alive) otpCellRefs.value[0]?.focus();
   } catch (error) {
-    otpError.value = describeError(error);
+    if (alive) otpError.value = describeError(error);
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
 }
 
 function handleOtpCellInput(index: number, event: Event) {
   const input = event.target as HTMLInputElement;
-  const digit = input.value.replace(/\D/g, '').slice(-1);
+  const digits = input.value.replace(/\D/g, '');
   const next = [...otpDigits.value];
+  if (digits.length > 1) {
+    const startIndex = digits.length >= 6 ? 0 : index;
+    const slice = digits.slice(0, 6 - startIndex);
+    for (let i = 0; i < slice.length; i++) {
+      next[startIndex + i] = slice[i]!;
+    }
+    otpDigits.value = next;
+    input.value = next[index] ?? '';
+    otpError.value = '';
+    const focusIndex = Math.min(5, startIndex + slice.length);
+    otpCellRefs.value[focusIndex]?.focus();
+    if (otpComplete.value) {
+      void submitVerifyOtp();
+    }
+    return;
+  }
+  const digit = digits.slice(-1);
   next[index] = digit;
   otpDigits.value = next;
   input.value = digit;
@@ -1460,6 +1575,26 @@ function handleOtpCellInput(index: number, event: Event) {
 }
 
 function handleOtpCellKeydown(index: number, event: KeyboardEvent) {
+  if (event.key === 'ArrowLeft' && index > 0) {
+    event.preventDefault();
+    otpCellRefs.value[index - 1]?.focus();
+    return;
+  }
+  if (event.key === 'ArrowRight' && index < 5) {
+    event.preventDefault();
+    otpCellRefs.value[index + 1]?.focus();
+    return;
+  }
+  if (event.key === 'Home') {
+    event.preventDefault();
+    otpCellRefs.value[0]?.focus();
+    return;
+  }
+  if (event.key === 'End') {
+    event.preventDefault();
+    otpCellRefs.value[5]?.focus();
+    return;
+  }
   if (event.key === 'Backspace' && !otpDigits.value[index] && index > 0) {
     const next = [...otpDigits.value];
     next[index - 1] = '';
@@ -1549,9 +1684,13 @@ async function submitUnlock() {
   syncing.value = true;
   try {
     const nextSnapshot = await client.unlockVault(unlockPassphrase.value, status.value?.retentionMode ?? 'device');
+    if (!alive) return;
     applySnapshot(nextSnapshot);
-    unlockPassphrase.value = '';
+    if (!(nextSnapshot.authState === 'locked' && nextSnapshot.syncState === 'conflict')) {
+      unlockPassphrase.value = '';
+    }
   } catch (error) {
+    if (!alive) return;
     if (error instanceof FluentReadCloudError && error.code === 'WRONG_PASSPHRASE') {
       unlockWrongKey.value = true;
       unlockError.value = tc('unlock.wrongKey');
@@ -1559,8 +1698,10 @@ async function submitUnlock() {
       unlockError.value = describeError(error);
     }
   } finally {
-    syncing.value = false;
-    busy.value = false;
+    if (alive) {
+      syncing.value = false;
+      busy.value = false;
+    }
   }
 }
 
@@ -1592,13 +1733,25 @@ async function handleResolveConflict(strategy: CloudConflictResolutionStrategy) 
   errorMessage.value = '';
   busy.value = true;
   syncing.value = true;
+  const lockedPassphrase = status.value?.authState === 'locked' && unlockPassphrase.value.length > 0
+    ? unlockPassphrase.value
+    : undefined;
   try {
-    applySnapshot(await client.resolveConflict(strategy));
+    const nextSnapshot = lockedPassphrase !== undefined
+      ? await client.resolveConflict(strategy, lockedPassphrase)
+      : await client.resolveConflict(strategy);
+    if (!alive) return;
+    applySnapshot(nextSnapshot);
+    if (lockedPassphrase !== undefined && nextSnapshot.syncState !== 'conflict') {
+      unlockPassphrase.value = '';
+    }
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (alive) errorMessage.value = describeError(error);
   } finally {
-    syncing.value = false;
-    busy.value = false;
+    if (alive) {
+      syncing.value = false;
+      busy.value = false;
+    }
   }
 }
 
@@ -1617,14 +1770,17 @@ async function toggleAutoSync(value: boolean | string | number) {
 async function toggleScope(
   field: 'syncVocabulary' | 'includeVocabularyContext' | 'includeCredentials',
   checked: boolean,
+  inputEl?: HTMLInputElement | null,
 ) {
   busy.value = true;
   try {
-    applySnapshot(await client.updatePreferences({[field]: checked}));
+    const nextSnapshot = await client.updatePreferences({[field]: checked});
+    if (alive) applySnapshot(nextSnapshot);
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (inputEl) inputEl.checked = !checked;
+    if (alive) errorMessage.value = describeError(error);
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
 }
 
@@ -1635,7 +1791,7 @@ function handleCredentialsToggle(event: Event) {
     credsConsentVisible.value = true;
     return;
   }
-  void toggleScope('includeCredentials', input.checked);
+  void toggleScope('includeCredentials', input.checked, input);
 }
 
 async function confirmEnableCredentials() {
@@ -1748,15 +1904,17 @@ async function requestStepUpCode(purpose: CloudStepUpPurpose) {
   sendingStepUpOtp.value = true;
   try {
     const res = await client.requestStepUpOtp(purpose);
+    if (!alive) return;
     if (purpose === 'vault_reset') resetOtpSent.value = true;
     else deleteOtpSent.value = true;
     startStepUpCountdown(purpose, Math.min(60, res.expiresInSec || 60));
   } catch (error) {
+    if (!alive) return;
     const message = describeError(error);
     if (purpose === 'vault_reset') resetError.value = message;
     else deleteError.value = message;
   } finally {
-    sendingStepUpOtp.value = false;
+    if (alive) sendingStepUpOtp.value = false;
   }
 }
 
@@ -1840,11 +1998,19 @@ onMounted(() => {
   void refreshStatus();
 });
 
+onDeactivated(() => {
+  deactivated = true;
+});
+
 onActivated(() => {
-  void refreshQuotaIfActiveAndUnlocked();
+  if (!deactivated) return;
+  deactivated = false;
+  errorMessage.value = '';
+  void refreshStatus();
 });
 
 onBeforeUnmount(() => {
+  alive = false;
   clearOtpTimer();
   clearStepUpTimer('vault_reset');
   clearStepUpTimer('account_delete');
@@ -1967,7 +2133,8 @@ onBeforeUnmount(() => {
 .fr-cloud-unlock-head { display: flex; align-items: center; gap: 12px; }
 .fr-cloud-unlock-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .fr-cloud-unlock-form :deep(.el-input) { flex: 1 1 200px; min-width: 0; }
-.fr-cloud-unlock-foot { display: flex; justify-content: flex-start; }
+.fr-cloud-locked-retention { padding-top: 4px; border-top: 1px solid var(--line, var(--fr-color-line)); }
+.fr-cloud-unlock-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* 已解锁仪表盘 */
 .fr-cloud-dashboard { display: flex; flex-direction: column; gap: 10px; }
@@ -1987,12 +2154,36 @@ onBeforeUnmount(() => {
 .fr-cloud-shield-mark {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--fr-radius-xs, 6px);
+  background: transparent;
   color: var(--fr-success);
   cursor: help;
+}
+.fr-cloud-shield-mark:focus-visible,
+.fr-cloud-inline-lock:focus-visible,
+.fr-cloud-focusable-tip:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: 2px;
+  border-radius: var(--fr-radius-xs, 6px);
+}
+.fr-cloud-scope-creds-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
 }
 .fr-cloud-inline-lock {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--fr-radius-xs, 6px);
+  background: transparent;
   color: var(--muted, var(--fr-color-muted));
   cursor: help;
   flex-shrink: 0;

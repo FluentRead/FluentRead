@@ -146,6 +146,8 @@
   "error.INSECURE_API_URL": "遠端自建服務必須使用 HTTPS。",
   "error.ROLLBACK_DETECTED": "偵測到雲端版本回退異常，已中止同步。",
   "error.IDEMPOTENCY_CONFLICT": "重複請求衝突，請稍後重試。",
+  "error.INVALID_INPUT": "輸入內容無效，請檢查後重試。",
+  "error.PRIVACY_CONSENT_REQUIRED": "需要允許電子郵件資料收集權限才能使用電子郵件登入。",
   "error.UNAVAILABLE": "背景暫時無法使用，請重新整理重試。",
   "error.SERVER_ERROR": "雲端服務異常，請稍後重試。"
 }

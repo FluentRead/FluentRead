@@ -146,6 +146,8 @@
   "error.INSECURE_API_URL": "Los servidores remotos propios deben usar HTTPS.",
   "error.ROLLBACK_DETECTED": "Se detectó reversión de versión en la nube; sincronización cancelada.",
   "error.IDEMPOTENCY_CONFLICT": "Conflicto de solicitud duplicada. Reintenta.",
+  "error.INVALID_INPUT": "Entrada no válida. Revísala e inténtalo de nuevo.",
+  "error.PRIVACY_CONSENT_REQUIRED": "Se requiere permiso de recopilación de datos de correo para iniciar sesión por correo.",
   "error.UNAVAILABLE": "Segundo plano no disponible. Recarga la página.",
   "error.SERVER_ERROR": "Error del servicio. Reintenta pronto."
 }

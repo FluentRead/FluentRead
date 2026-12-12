@@ -1019,6 +1019,7 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
     pageDiagnostic.value = diagnostic;
   },
   send: (id, message) => browser.tabs.sendMessage(id, message, {frameId: 0}),
+  isAllowedFileSchemeAccess: () => browser.extension?.isAllowedFileSchemeAccess?.(),
   notice: (message, type) => {if (isThunderbird && type === 'error') showNotice(message, 'error');}, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
 const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: startSectionTranslation,
   toggleHighlight: togglePageInformationHighlight,

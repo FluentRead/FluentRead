@@ -2909,6 +2909,7 @@ function buildRichPreview(): string {
       bilingualLayout: richBilingualLayout.value,
       readingTheme: richReadingTheme.value,
       fontFamily: richFontFamily.value,
+      ...(articleSourceUrl.value ? {allowRemoteImages: true} : {}),
       ...(richSegmentRange.value ? {segmentRange: richSegmentRange.value} : {}),
     },
   );
@@ -3102,6 +3103,26 @@ function handleRichFrameLoad(): void {
     };
     frameDoc.addEventListener('click', onEpubLinkClick);
     cleanups.push(() => frameDoc.removeEventListener('click', onEpubLinkClick));
+  } else if (!isEpubDocument.value && !(articleSourceUrl.value && activeTask.value?.historyId) && frameDoc && typeof frameDoc.addEventListener === 'function') {
+    const onRichLinkClick = (event: Event) => {
+      const target = (event.target as Element | null)?.closest?.('a[href]');
+      if (!target) return;
+      const href = target.getAttribute('href') || '';
+      if (!href) return;
+      event.preventDefault();
+      if (href.startsWith('#')) {
+        let decoded = href.slice(1);
+        try {decoded = decodeURIComponent(decoded);} catch { /* 保留原始锚点片段。 */ }
+        scrollRichFragment(decoded);
+        return;
+      }
+      const externalUrl = normalizeWebArticleUrl(href);
+      if (externalUrl) {
+        void browser.tabs.create({url: externalUrl}).catch(() => {downloadNotice.value = translateLegacy('无法打开原网页');});
+      }
+    };
+    frameDoc.addEventListener('click', onRichLinkClick);
+    cleanups.push(() => frameDoc.removeEventListener('click', onRichLinkClick));
   }
   if (cleanups.length) stopRichFrameListeners = () => cleanups.forEach(fn => fn());
   if (pendingEpubFragment) {

@@ -107,7 +107,10 @@ async function createStoreFixture(t) {
             gecko: {
                 id: '{3096bd53-3bda-4556-b076-ebf47442a5c1}',
                 strict_min_version: '140.0',
-                data_collection_permissions: {required: ['websiteContent', 'authenticationInfo', 'personalCommunications']},
+                data_collection_permissions: {
+                    required: ['websiteContent', 'authenticationInfo', 'personalCommunications'],
+                    optional: ['personallyIdentifyingInfo'],
+                },
             },
         },
     }));
@@ -260,6 +263,15 @@ test('store review preflight catches undocumented permissions, Edge Chrome-field
         const ffRes = await runStoreReviewPreflight({root, targets: ['firefox-amo']});
         assert.equal(ffRes.passed, false);
         assert.ok(ffRes.results[0].errors.some(err => err.includes('must be declared in optional_permissions')));
+
+        // Missing optional data_collection_permissions entry must fail Firefox preflight
+        ffManifest.permissions = ffManifest.permissions.filter(p => p !== 'downloads');
+        ffManifest.optional_permissions = ['downloads'];
+        ffManifest.browser_specific_settings.gecko.data_collection_permissions.optional = [];
+        await writeFile(ffManifestPath, JSON.stringify(ffManifest));
+        const ffOptRes = await runStoreReviewPreflight({root, targets: ['firefox-amo']});
+        assert.equal(ffOptRes.passed, false);
+        assert.ok(ffOptRes.results[0].errors.some(err => err.includes('data_collection_permissions.optional mismatch')));
 
         // Stale manifest.version across Chrome/Edge/Firefox/Safari
         for (const [target, rel] of [

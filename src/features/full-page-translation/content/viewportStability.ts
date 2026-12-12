@@ -19,9 +19,17 @@ const MAX_FULL_PAGE_COMMIT_BATCH_SIZE = 12;
 const FULL_PAGE_COMMIT_RAF_FALLBACK_MS = 32;
 const DEFAULT_LOCAL_ANCHOR_RATIOS = [0.5, 0.33, 0.66] as const;
 const BACKWARD_LOCAL_ANCHOR_RATIOS = [0.68, 0.55, 0.8] as const;
+const SELF_SCROLL_COMPENSATION_TTL_MS = 250;
+
+interface SelfScrollCompensation {
+    target: number;
+    expiresAt: number;
+}
 
 let documentScrollDirection: FullPageScrollDirection = 'unknown';
 let surfaceScrollDirections = new WeakMap<HTMLElement, FullPageScrollDirection>();
+let documentSelfCompensation: SelfScrollCompensation | undefined;
+let surfaceSelfCompensations = new WeakMap<HTMLElement, SelfScrollCompensation>();
 
 /** 记录各滚动面最近一次滚动方向，供局部译文提交选择向上滚动锚点策略。 */
 export function noteViewportScrollDirection(surface: HTMLElement | null, direction: FullPageScrollDirection): void {
@@ -29,10 +37,21 @@ export function noteViewportScrollDirection(surface: HTMLElement | null, directi
     else documentScrollDirection = direction;
 }
 
+/** 识别并消费由译文视口锚点补偿触发的异步 scroll 事件，防止正向补偿把向上滚动方向翻转为向下。 */
+export function consumeSelfCompensatedScroll(surface: HTMLElement | null, currentPosition: number): boolean {
+    const record = surface ? surfaceSelfCompensations.get(surface) : documentSelfCompensation;
+    if (!record) return false;
+    if (surface) surfaceSelfCompensations.delete(surface);
+    else documentSelfCompensation = undefined;
+    return Date.now() <= record.expiresAt && Math.abs(currentPosition - record.target) <= 1.5;
+}
+
 /** 会话结束或整页恢复时清空滚动方向记忆，避免跨会话遗留状态。 */
 export function resetViewportScrollDirections(): void {
     documentScrollDirection = 'unknown';
     surfaceScrollDirections = new WeakMap();
+    documentSelfCompensation = undefined;
+    surfaceSelfCompensations = new WeakMap();
 }
 
 function getViewportScrollDirection(surface: HTMLElement | null): FullPageScrollDirection {
@@ -201,7 +220,14 @@ function applyScrollCompensation(scrollContainer: HTMLElement | null, offset: nu
         apply(desired + error - read());
         if (Math.abs(read() - desired) > Math.abs(error)) apply(first - read());
     }
-    return read() - initial;
+    const finalPosition = read();
+    const applied = finalPosition - initial;
+    if (Number.isFinite(applied) && applied !== 0) {
+        const record: SelfScrollCompensation = {target: finalPosition, expiresAt: Date.now() + SELF_SCROLL_COMPENSATION_TTL_MS};
+        if (scrollContainer) surfaceSelfCompensations.set(scrollContainer, record);
+        else documentSelfCompensation = record;
+    }
+    return applied;
 }
 
 function anchorTop(anchor: FullPageViewportAnchor, measurements: ViewportCaptureMeasurements): number {

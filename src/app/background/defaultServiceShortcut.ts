@@ -23,7 +23,7 @@ export function installDefaultServiceShortcut(states: TabTranslationStateStore, 
         void (async () => {
             const tab = activeTab ?? (await browser.tabs.query({active: true, currentWindow: true}))[0];
             const url = tab?.url;
-            if (!isBrowserTabId(tab?.id) || !url || !/^https?:\/\//iu.test(url)) return;
+            if (!isBrowserTabId(tab?.id) || !url || !/^(?:https?|file):\/\//iu.test(url)) return;
             const tabId = tab.id;
             const current = states.captureDocument(tabId);
             const result = await mutations.run(async () => {

@@ -1331,6 +1331,36 @@ describe('Issue #1531 全文翻译鼠标快捷手势（DoubleClick / MiddleClick
         env.emitDoc('mousedown', blankMid);
         expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
         expect(blankMid.preventDefault).toHaveBeenCalledOnce();
+
+        // 即使先前焦点停留在搜索框/输入框上，中键点击空白区仍必须触发，且放行 contenteditable="false" 只读容器。
+        const focusedInput = {tagName: 'INPUT', id: '', getAttribute: () => 'text', closest: () => null, matches: (sel: string) => sel.includes('input')};
+        const previousActive = Object.getOwnPropertyDescriptor(document, 'activeElement');
+        Object.defineProperty(document, 'activeElement', {configurable: true, value: focusedInput});
+        try {
+            const readonlyContainer = {
+                tagName: 'DIV',
+                id: '',
+                isContentEditable: false,
+                getAttribute: (name: string) => (name === 'contenteditable' ? 'false' : null),
+                closest: () => null,
+                matches: (sel: string) => sel.includes('[contenteditable]') && !sel.includes('[contenteditable="true"]'),
+            };
+            const editableContainer = {
+                tagName: 'DIV',
+                id: '',
+                isContentEditable: true,
+                getAttribute: (name: string) => (name === 'contenteditable' ? 'true' : null),
+                closest: () => null,
+                matches: () => false,
+            };
+            env.emitDoc('mousedown', pointerEvent({button: 1, target: readonlyContainer, composedPath: () => [readonlyContainer]}));
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(2);
+            env.emitDoc('mousedown', pointerEvent({button: 1, target: editableContainer, composedPath: () => [editableContainer]}));
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(2);
+        } finally {
+            if (previousActive) Object.defineProperty(document, 'activeElement', previousActive);
+            else Reflect.deleteProperty(document, 'activeElement');
+        }
     });
 
     it('LongPress 满足 500ms 触发，移动超 10px、松手、失焦、切页或 abort 时彻底取消定时器', async () => {

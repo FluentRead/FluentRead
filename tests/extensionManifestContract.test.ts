@@ -1904,4 +1904,27 @@ describe('extension manifest capability contract', () => {
             rmSync(dir, {recursive: true, force: true});
         }
     });
+
+    it('verifyNoCircularContentChunks 校验 content-scripts/chunks/cs-*.js 零静态 ESM 循环导入', async () => {
+        const {verifyNoCircularContentChunks} = await import(/* @vite-ignore */ pathToFileURL(resolve(PROJECT_ROOT, 'scripts/testing/verify-extension-manifests.mjs')).href);
+        const dir = mkdtempSync(resolve(tmpdir(), 'fluentread-cs-chunk-cycle-'));
+        try {
+            const chunksDir = resolve(dir, 'content-scripts/chunks');
+            mkdirSync(chunksDir, {recursive: true});
+            writeFileSync(resolve(chunksDir, 'cs-shared-core-A.js'), 'export const core = 1;\n');
+            writeFileSync(resolve(chunksDir, 'cs-lang-detect-B.js'), 'import {core} from "./cs-shared-core-A.js"; export const detect = () => core;\n');
+            await expect(verifyNoCircularContentChunks(dir, 'Chrome')).resolves.toBe(2);
+
+            // 直接循环 cs-shared-core <-> cs-lang-detect 必须被拦截
+            writeFileSync(resolve(chunksDir, 'cs-shared-core-A.js'), 'import {detect} from "./cs-lang-detect-B.js"; export const core = detect;\n');
+            await expect(verifyNoCircularContentChunks(dir, 'Chrome')).rejects.toThrow(/循环 ESM 内容脚本块依赖/u);
+
+            // 经中间块形成的传递循环同样必须被拦截
+            writeFileSync(resolve(chunksDir, 'cs-shared-core-A.js'), 'import {mid} from "./helper-C.js"; export const core = mid;\n');
+            writeFileSync(resolve(chunksDir, 'helper-C.js'), 'import {detect} from "./cs-lang-detect-B.js"; export const mid = detect;\n');
+            await expect(verifyNoCircularContentChunks(dir, 'Chrome')).rejects.toThrow(/循环 ESM 内容脚本块依赖/u);
+        } finally {
+            rmSync(dir, {recursive: true, force: true});
+        }
+    });
 });

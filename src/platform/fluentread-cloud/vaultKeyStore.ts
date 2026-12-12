@@ -132,8 +132,17 @@ async function withIdbStore<T>(
         const value = await new Promise<T>((resolve, reject) => {
             const tx = db!.transaction(storeName, mode);
             const request = run(tx.objectStore(storeName));
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error ?? new Error('密钥保险库读写失败'));
+            if (mode === 'readwrite') {
+                let result!: T;
+                request.onsuccess = () => { result = request.result; };
+                request.onerror = () => reject(request.error ?? new Error('密钥保险库读写失败'));
+                tx.oncomplete = () => resolve(result);
+                tx.onerror = () => reject(tx.error ?? new Error('密钥保险库事务失败'));
+                tx.onabort = () => reject(tx.error ?? new Error('密钥保险库事务已中止'));
+            } else {
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error ?? new Error('密钥保险库读写失败'));
+            }
         });
         return {ok: true, value};
     } catch {

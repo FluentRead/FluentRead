@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
     errors: [] as unknown[],
     reducedMotion: false,
     sendMessage: vi.fn(async (_message?: unknown) => ({success: true, data: makeSnapshot()})),
+    permissionsRequest: vi.fn(async (_perms?: unknown) => true),
 }));
 
 import * as Vue from 'vue';
@@ -47,6 +48,9 @@ vi.mock('webextension-polyfill', () => ({
     default: {
         runtime: {
             sendMessage: mocks.sendMessage,
+        },
+        permissions: {
+            request: mocks.permissionsRequest,
         },
     },
 }));
@@ -881,5 +885,209 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         vi.advanceTimersByTime(300);
         await settle();
         expect(badgeHost.querySelector('[data-testid="sync-state-badge"]')?.classList.contains('is-fresh-check')).toBe(false);
+    });
+
+    it('requests Firefox optional data_collection permission before OTP sign-in and surfaces denial cleanly (RSEC-3)', async () => {
+        mocks.permissionsRequest.mockReset();
+        mocks.permissionsRequest.mockResolvedValueOnce(false);
+        const bridge = createMockBridge({apiBaseUrl: FLUENTREAD_CLOUD_PROD_API_URL});
+        const {host} = mountHost(() => Vue.h(FluentReadCloudSync, {
+            bridge,
+            devPresetsEnabled: false,
+            requireEmailDataCollectionPermission: true,
+        }));
+        await settle();
+
+        await click(host, '[data-testid="fr-cloud-signin-btn"]');
+        await typeInput(host, '[data-testid="fr-cloud-otp-email"]', 'fx@example.com');
+        await click(host, '[data-testid="fr-cloud-otp-send"]');
+
+        expect(mocks.permissionsRequest).toHaveBeenCalledWith({data_collection: ['personallyIdentifyingInfo']});
+        expect(bridge.requestOtp).not.toHaveBeenCalled();
+        expect(host.querySelector('[data-testid="fr-cloud-otp-error"]')?.textContent).toBe('需要允许邮箱数据收集权限才能使用邮箱登录。');
+
+        // Granting permission allows OTP flow to proceed
+        mocks.permissionsRequest.mockResolvedValueOnce(true);
+        await click(host, '[data-testid="fr-cloud-otp-send"]');
+        expect(bridge.requestOtp).toHaveBeenCalledWith('fx@example.com', FLUENTREAD_CLOUD_PROD_API_URL);
+
+        // Legacy Firefox throwing data_collection TypeError degrades gracefully
+        mocks.permissionsRequest.mockRejectedValueOnce(new TypeError('Unexpected property "data_collection"'));
+        await click(host, '[data-testid="fr-cloud-otp-change-email"]');
+        await click(host, '[data-testid="fr-cloud-otp-send"]');
+        expect(bridge.requestOtp).toHaveBeenCalledTimes(2);
+    });
+
+    it('unblocks retentionMode=none on locked screen with retention switching, conflict resolution, and account deletion (RSEC-4)', async () => {
+        const bridge = createMockBridge({
+            authState: 'locked',
+            syncState: 'conflict',
+            retentionMode: 'none',
+            user: {id: 'u_locked', email: 'locked@example.com'},
+            vaultId: 'v_locked',
+            vaultVersion: 2,
+            keyWrapVersion: 1,
+            hasVault: true,
+            unlocked: false,
+            conflicts: [{
+                slot: 'settings',
+                localUpdatedAt: 1000,
+                remoteUpdatedAt: '2026-12-12T10:00:00Z',
+                remoteRevision: 3,
+                changedFields: 1,
+                summary: 'settings rev 3',
+            }],
+        });
+        const {host} = mountHost(() => Vue.h(FluentReadCloudSync, {bridge, devPresetsEnabled: false}));
+        await settle();
+
+        expect(host.querySelector('[data-testid="fr-cloud-unlock-strip"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-locked-retention"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-conflict-strip"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-open-delete-account"]')).not.toBeNull();
+
+        await click(host, '[data-testid="fr-cloud-retention-session"]');
+        expect(bridge.updatePreferences).toHaveBeenCalledWith({retentionMode: 'session'});
+
+        // In retentionMode=none, unlock returning locked+conflict keeps the typed passphrase and forwards it to resolveConflict
+        bridge.state = makeSnapshot({...bridge.state, authState: 'locked', syncState: 'conflict', retentionMode: 'none'});
+        bridge.unlockVault.mockResolvedValueOnce(structuredClone(bridge.state));
+        await typeInput(host, '[data-testid="fr-cloud-unlock-passphrase"]', 'EphemeralPass!2026');
+        await click(host, '[data-testid="fr-cloud-unlock-submit"]');
+        expect(host.querySelector<HTMLInputElement>('[data-testid="fr-cloud-unlock-passphrase"]')!.value).toBe('EphemeralPass!2026');
+
+        await click(host, '[data-testid="fr-cloud-conflict-merge"]');
+        expect(bridge.resolveConflict).toHaveBeenCalledWith('merge', 'EphemeralPass!2026');
+        expect(host.querySelector<HTMLInputElement>('[data-testid="fr-cloud-unlock-passphrase"]')!.value).toBe('');
+    });
+
+    it('accepts zh-TW delete token 刪除 and maps INVALID_INPUT + PRIVACY_CONSENT_REQUIRED across locales (RUX-2)', async () => {
+        currentLanguage.value = 'zh-TW';
+        const bridge = createMockBridge({
+            authState: 'unlocked',
+            syncState: 'synced',
+            user: {id: 'u_tw', email: 'tw@example.com'},
+            vaultId: 'v_tw',
+            vaultVersion: 1,
+            keyWrapVersion: 1,
+            hasVault: true,
+            unlocked: true,
+        });
+        const {host} = mountHost(() => Vue.h(FluentReadCloudSync, {bridge, devPresetsEnabled: false}));
+        await settle();
+
+        await click(host, '[data-testid="fr-cloud-open-delete-account"]');
+        await typeInput(host, '[data-testid="fr-cloud-delete-input"]', '刪除');
+        await typeInput(host, '[data-testid="fr-cloud-delete-otp-input"]', '223344');
+        expect(host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-delete-submit"]')!.disabled).toBe(false);
+
+        bridge.deleteAccount.mockRejectedValueOnce(new FluentReadCloudError('INVALID_INPUT', 'raw server msg'));
+        await click(host, '[data-testid="fr-cloud-delete-submit"]');
+        expect(host.querySelector('[data-testid="fr-cloud-delete-error"]')?.textContent).toBe('輸入內容無效，請檢查後重試。');
+
+        await click(host, '[data-testid="fr-cloud-delete-submit"]');
+        expect(bridge.deleteAccount).toHaveBeenLastCalledWith('刪除', '223344');
+        expect(host.querySelector('[data-testid="fr-cloud-logged-out"]')).not.toBeNull();
+    });
+
+    it('refreshes under KeepAlive reactivation, rolls back failed endpoint saves inside modal, reverts failed checkboxes, and guards timers on unmount (RUX-3, RUX-5, RSEC-11)', async () => {
+        const bridge = createMockBridge({
+            authState: 'unlocked',
+            syncState: 'synced',
+            user: {id: 'u_ka', email: 'ka@example.com'},
+            vaultId: 'v_ka',
+            vaultVersion: 1,
+            keyWrapVersion: 1,
+            hasVault: true,
+            unlocked: true,
+        });
+        const showCloud = Vue.ref(true);
+        const {host, app} = mountHost(() => Vue.h(Vue.KeepAlive, null, {
+            default: () => (showCloud.value
+                ? Vue.h(FluentReadCloudSync, {key: 'cloud', bridge, devPresetsEnabled: false})
+                : Vue.h('div', {key: 'other'}, 'other')),
+        }));
+        await settle();
+        expect(bridge.getStatus).toHaveBeenCalledTimes(1);
+
+        // Switching away and back under KeepAlive calls refreshStatus() even when authState becomes locked
+        bridge.state = makeSnapshot({...bridge.state, authState: 'locked', unlocked: false});
+        showCloud.value = false;
+        await settle();
+        showCloud.value = true;
+        await settle();
+        expect(bridge.getStatus).toHaveBeenCalledTimes(2);
+        expect(host.querySelector('[data-testid="fr-cloud-unlock-strip"]')).not.toBeNull();
+
+        // Switch back to unlocked for scope checkbox rollback + lock tooltip button isolation
+        bridge.state = makeSnapshot({...bridge.state, authState: 'unlocked', unlocked: true});
+        showCloud.value = false;
+        await settle();
+        showCloud.value = true;
+        await settle();
+
+        // Clicking lock tooltip button outside label does NOT toggle API keys checkbox or open consent modal
+        await click(host, '[data-testid="fr-cloud-scope-creds-help"]');
+        expect(host.querySelector('[data-testid="fr-cloud-creds-consent-dialog"]')).toBeNull();
+
+        // Failed vocabulary checkbox update reverts DOM .checked back to false
+        bridge.updatePreferences.mockRejectedValueOnce(new FluentReadCloudError('NETWORK_ERROR', 'offline'));
+        const vocabCheckbox = host.querySelector<HTMLInputElement>('[data-testid="fr-cloud-scope-vocab"]')!;
+        await setCheckbox(host, '[data-testid="fr-cloud-scope-vocab"]', true);
+        expect(vocabCheckbox.checked).toBe(false);
+
+        // Endpoint failure inside env dialog rolls back activeApiBaseUrl and surfaces error inside dialog
+        bridge.state = makeSnapshot({authState: 'logged-out', apiBaseUrl: FLUENTREAD_CLOUD_PROD_API_URL});
+        showCloud.value = false;
+        await settle();
+        showCloud.value = true;
+        await settle();
+
+        await click(host, '[data-testid="fluentread-cloud-env-trigger"]');
+        await click(host, '[data-testid="fr-cloud-env-custom"]');
+        await typeInput(host, '[data-testid="fr-cloud-env-custom-input"]', 'https://broken.example.com');
+        bridge.updatePreferences.mockRejectedValueOnce(new FluentReadCloudError('INVALID_API_URL', 'bad url'));
+        await click(host, '[data-testid="fr-cloud-env-apply"]');
+        expect(host.querySelector('[data-testid="fr-cloud-env-health"]')?.textContent).toBe('服务地址格式无效。');
+
+        // Multi-digit OTP autofill into cell 0 distributes all 6 digits and submits verifyOtp
+        await click(host, '[data-testid="fr-cloud-signin-btn"]');
+        await typeInput(host, '[data-testid="fr-cloud-otp-email"]', 'otp@example.com');
+        await click(host, '[data-testid="fr-cloud-otp-send"]');
+        const cell0 = host.querySelector<HTMLInputElement>('[data-testid="fr-cloud-otp-cell-0"]')!;
+        const cell1 = host.querySelector<HTMLInputElement>('[data-testid="fr-cloud-otp-cell-1"]')!;
+        const focusSpy = vi.spyOn(cell1, 'focus');
+        const arrowRight = new dom.window.Event('keydown', {bubbles: true, cancelable: true});
+        Object.defineProperty(arrowRight, 'key', {value: 'ArrowRight'});
+        cell0.dispatchEvent(arrowRight);
+        expect(focusSpy).toHaveBeenCalled();
+
+        const focusSpy0 = vi.spyOn(cell0, 'focus');
+        const arrowLeft = new dom.window.Event('keydown', {bubbles: true, cancelable: true});
+        Object.defineProperty(arrowLeft, 'key', {value: 'ArrowLeft'});
+        cell1.dispatchEvent(arrowLeft);
+        expect(focusSpy0).toHaveBeenCalled();
+
+        cell0.value = '908172';
+        cell0.dispatchEvent(new dom.window.Event('input', {bubbles: true}));
+        await settle();
+        expect(bridge.verifyOtp).toHaveBeenCalledWith('otp@example.com', '908172', FLUENTREAD_CLOUD_PROD_API_URL);
+
+        // Unmounting during in-flight requestOtp does not leak interval
+        let resolveOtp!: (value: {expiresInSec: number; cooldownSec: number}) => void;
+        bridge.requestOtp.mockImplementationOnce(() => new Promise(resolve => {resolveOtp = resolve;}));
+        bridge.state = makeSnapshot({authState: 'logged-out', apiBaseUrl: FLUENTREAD_CLOUD_PROD_API_URL});
+        showCloud.value = false;
+        await settle();
+        showCloud.value = true;
+        await settle();
+        await click(host, '[data-testid="fr-cloud-signin-btn"]');
+        await typeInput(host, '[data-testid="fr-cloud-otp-email"]', 'unmount@example.com');
+        await click(host, '[data-testid="fr-cloud-otp-send"]');
+        app.unmount();
+        apps.delete(app);
+        resolveOtp({expiresInSec: 60, cooldownSec: 60});
+        await settle();
     });
 });

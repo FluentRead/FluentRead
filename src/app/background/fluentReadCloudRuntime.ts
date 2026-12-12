@@ -13,7 +13,9 @@ import {MaterialRepository} from '@/src/features/vocabulary/materialRepository';
 import {createLearningCloudSync} from '@/src/services/config/learningCloudSync';
 import {createVaultKeyStore, type VaultKeySessionStorage} from '@/src/platform/fluentread-cloud/vaultKeyStore';
 import {
+    checkFirefoxPiiDataCollectionConsent,
     createFluentReadCloudSync,
+    type FirefoxDataCollectionPermissionsApi,
     type FluentReadCloudAlarmApi,
 } from '@/src/services/config/fluentReadCloudSync';
 import {createFluentReadCloudSyncHandler} from './handlers/fluentReadCloudSync';
@@ -49,6 +51,10 @@ export function createFluentReadCloudRuntime(mutations: ConfigMutationCoordinato
         }),
         learning,
         alarms,
+        hasPrivacyConsent: () => checkFirefoxPiiDataCollectionConsent(
+            (browser as unknown as {permissions?: FirefoxDataCollectionPermissionsApi} | undefined)?.permissions,
+            import.meta.env.BROWSER === 'firefox',
+        ),
         deviceName: () => {
             const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
             if (ua.includes('Firefox')) return 'FluentRead Firefox';

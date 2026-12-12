@@ -293,13 +293,31 @@ describe('expanded annotation colors & Hypothesis JSON import/export UI (#1359, 
         await flush();
         expect(view.root.textContent).toContain('document.pdfReading.hypothesisImportFailed');
 
-        // Stale read after switching document
+        // Unreadable file (file.text() rejects)
+        await view.state.importHypothesisJson({
+            target: {files: [{size: 16, text: async () => {throw new Error('disk read failed');}}], value: 'broken.json'},
+        } as unknown as Event);
+        await flush();
+        expect(view.root.textContent).toContain('document.pdfReading.hypothesisImportFailed');
+        expect(view.state.importing).toBe(false);
+
+        // Stale read after switching document + importing busy lock blocks concurrent imports/downloads (RSEC-9)
         let resolveRead!: (value: string) => void;
         const pending = view.state.importHypothesisJson({
             target: {files: [{size: 40, text: () => new Promise<string>(resolve => {resolveRead = resolve;})}], value: 'slow.json'},
         } as unknown as Event);
+        await flush();
+        expect(view.state.importing).toBe(true);
+        // Second concurrent import is ignored while importing is true
+        await view.state.importHypothesisJson({
+            target: {files: [{size: 16, text: async () => '[]'}], value: 'second.json'},
+        } as unknown as Event);
+        // Download is also guarded while importing is true
+        await view.state.download();
+        expect(ports.export).not.toHaveBeenCalled();
         view.current.value = doc();
         await flush();
+        expect(view.state.importing).toBe(false);
         resolveRead(JSON.stringify({rows: [{id: 'stale', page: 1, quote: 'Original source', rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.1}]}]}));
         await pending;
         await flush();

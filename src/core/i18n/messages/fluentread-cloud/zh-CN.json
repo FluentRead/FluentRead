@@ -146,6 +146,8 @@
   "error.INSECURE_API_URL": "远程自建服务必须使用 HTTPS。",
   "error.ROLLBACK_DETECTED": "检测到云端版本回退异常，已中止同步。",
   "error.IDEMPOTENCY_CONFLICT": "重复请求冲突，请稍后重试。",
+  "error.INVALID_INPUT": "输入内容无效，请检查后重试。",
+  "error.PRIVACY_CONSENT_REQUIRED": "需要允许邮箱数据收集权限才能使用邮箱登录。",
   "error.UNAVAILABLE": "后台暂不可用，请刷新重试。",
   "error.SERVER_ERROR": "云端服务异常，请稍后重试。"
 }

@@ -328,6 +328,11 @@ async function preflightFirefoxAmo(root, buildDir, matrix, disclosures, amoLintR
     if (JSON.stringify(requiredData) !== JSON.stringify(expectedData)) {
         errors.push(`Firefox data_collection_permissions.required mismatch: expected=${expectedData.join(',')}, actual=${requiredData.join(',')}`);
     }
+    const optionalData = [...(gecko?.data_collection_permissions?.optional ?? [])].sort();
+    const expectedOptionalData = Object.keys(disclosures.firefoxAmoDataCollectionOptional ?? {}).sort();
+    if (JSON.stringify(optionalData) !== JSON.stringify(expectedOptionalData)) {
+        errors.push(`Firefox data_collection_permissions.optional mismatch: expected=${expectedOptionalData.join(',')}, actual=${optionalData.join(',')}`);
+    }
     const csp = checkCsp(manifest, errors);
     const localized = await verifyLocalizedMetadata(root, buildDir, manifest);
     errors.push(...localized.errors);

@@ -673,3 +673,36 @@ it('网关拒绝非法头并遮罩错误回显，头配置快照不随后续编�
   });
   try { await generate(promptInput('fixture')); } finally { setRuntimeFetch(); }
 });
+
+it('自定义 OpenAI 开启 omitSystemRole 时省略 system 角色并将系统指令并入首条用户消息', async () => {
+  const config = new Config();
+  config.customOpenAIProviders = [{
+    id: 'custom:no-sys',
+    name: 'Gemma Local',
+    endpoint: 'https://fixture.example/v1/chat/completions',
+    models: ['translategemma'],
+    omitSystemRole: true,
+  }];
+  const captured: Array<Array<{role: string; content: unknown}>> = [];
+  setRuntimeFetch(async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    captured.push(body.messages);
+    return openaiSse('done');
+  });
+  try {
+    const generate = createHarnessGenerator(config, 'custom:no-sys', 'translategemma', []);
+    await generate(promptInput('Explain this paragraph', {system: 'Act as a reading tutor.'}));
+    await generate(promptInput('Explain without system', {system: '   '}));
+    await generate(promptInput('ignored', {
+      system: 'System preface',
+      messages: [{role: 'assistant', content: [{type: 'text', text: 'prior answer'}]}],
+    }));
+  } finally {
+    setRuntimeFetch();
+  }
+  expect(captured).toEqual([
+    [{role: 'user', content: 'Act as a reading tutor.\n\nExplain this paragraph'}],
+    [{role: 'user', content: 'Explain without system'}],
+    [{role: 'user', content: 'System preface'}, {role: 'assistant', content: 'prior answer'}],
+  ]);
+});

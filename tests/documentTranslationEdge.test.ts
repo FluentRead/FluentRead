@@ -232,6 +232,22 @@ describe('document translation edge contracts', () => {
 
         expect(() => createDocumentPreviewHtml(parseDocument('episode.srt', 'WEBVTT\n'), [], 'source'))
             .toThrow('不支持为 srt 生成富文档预览');
+
+        // RSEC-2 & RSEC-7: 网页阅读器模式允许远程图片且附带 no-referrer，同时剥离所有实体编码的 meta http-equiv
+        const articleHtml = parseDocument(
+            'article.html',
+            '<html><head><meta http-equiv="&#x72;efresh" content="0;url=https://evil.example"><meta http-equiv="set-cookie" content="a=1"></head><body><p>Hello</p><img src="https://cdn.example.com/a.png"></body></html>',
+        );
+        const defaultPreview = createDocumentPreviewHtml(articleHtml, ['你好'], 'source');
+        expect(defaultPreview).toContain("img-src data: blob:");
+        expect(defaultPreview).not.toContain('no-referrer');
+        expect(defaultPreview).not.toMatch(/refresh|set-cookie/iu);
+        expect(defaultPreview.match(/http-equiv/giu)).toHaveLength(1);
+        const readerPreview = createDocumentPreviewHtml(articleHtml, ['你好'], 'source', {allowRemoteImages: true});
+        expect(readerPreview).toContain("img-src https: http: data: blob:");
+        expect(readerPreview).toContain('<meta name="referrer" content="no-referrer">');
+        expect(readerPreview).not.toMatch(/refresh|set-cookie/iu);
+        expect(readerPreview.match(/http-equiv/giu)).toHaveLength(1);
     });
 
     it.each(['txt', 'md'].flatMap(extension => [

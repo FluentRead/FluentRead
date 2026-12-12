@@ -1003,7 +1003,7 @@ footer button { font-weight: 500; color: var(--muted); }
     min-height: 46px;
     height: auto;
   }
-  :root .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, footer > button, .opensource-link, .provider-summary),
+  :root .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, .information-highlight-toggle, footer > button, .opensource-link, .provider-summary),
   :root .popup-drawer.popup-quick-drawer button,
   :root .popup-drawer.popup-services-drawer button {
     min-width: 46px;
@@ -1070,7 +1070,7 @@ footer button { font-weight: 500; color: var(--muted); }
   min-height: 46px;
   height: auto;
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, footer > button, .opensource-link, .provider-summary),
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, .information-highlight-toggle, footer > button, .opensource-link, .provider-summary),
 :root[data-fluentread-android-popup] .popup-drawer.popup-quick-drawer button,
 :root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer button {
   min-width: 46px;

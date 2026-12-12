@@ -35,7 +35,13 @@ export interface ImageOperationRegistry {
     cancel(requestId: unknown): {success: true; cancelled: boolean; requestId: string};
 }
 
-const SUPPORTED_OCR_LANGUAGES = new Set(IMAGE_OCR_LANGUAGE_PACKS.map((pack) => pack.code));
+let supportedOcrLanguages: ReadonlySet<ImageOcrLanguageCode> | undefined;
+function getSupportedOcrLanguages(): ReadonlySet<ImageOcrLanguageCode> {
+    if (!supportedOcrLanguages) {
+        supportedOcrLanguages = new Set(IMAGE_OCR_LANGUAGE_PACKS.map((pack) => pack.code));
+    }
+    return supportedOcrLanguages;
+}
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const MAX_IMAGE_OPERATION_TIMEOUT_MS = 300_000;
 
@@ -161,8 +167,9 @@ export function parseTexts(value: unknown): string[] {
 
 export function parseOcrLanguages(value: unknown): ImageOcrLanguageCode[] {
     if (!Array.isArray(value) || value.length === 0) throw new TypeError('OCR 语言包列表不能为空');
+    const supported = getSupportedOcrLanguages();
     if (!value.every((language): language is ImageOcrLanguageCode =>
-        typeof language === 'string' && SUPPORTED_OCR_LANGUAGES.has(language as ImageOcrLanguageCode))) {
+        typeof language === 'string' && supported.has(language as ImageOcrLanguageCode))) {
         throw new TypeError('OCR 语言包列表包含不支持的语言');
     }
     return normalizeImageOcrLanguageCodes(value);

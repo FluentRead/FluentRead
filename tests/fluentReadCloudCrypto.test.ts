@@ -717,5 +717,48 @@ describe('vaultKeyStore retention modes (device / session / none)', () => {
         } as unknown as IDBFactory;
         const store3 = createVaultKeyStore({indexedDB: failingTxIdb});
         expect(await store3.load(binding)).toBeNull();
+
+        // IDB readwrite request error + transaction commit error / abort (with and without tx.error) reject cleanly (RSEC-10)
+        const failingCommitIdb = (mode: 'req-error' | 'onerror' | 'onabort', txError: Error | null) => ({
+            open() {
+                const req: Record<string, unknown> = {};
+                queueMicrotask(() => {
+                    req.result = {
+                        objectStoreNames: {contains: () => true},
+                        createObjectStore() {},
+                        transaction() {
+                            const tx: Record<string, unknown> = {
+                                error: txError,
+                                objectStore() {
+                                    const run = () => {
+                                        const txReq: Record<string, unknown> = {result: undefined, error: txError};
+                                        queueMicrotask(() => {
+                                            if (mode === 'req-error') {
+                                                (txReq.onerror as (() => void) | undefined)?.();
+                                            } else {
+                                                (txReq.onsuccess as (() => void) | undefined)?.();
+                                                (tx[mode] as (() => void) | undefined)?.();
+                                            }
+                                        });
+                                        return txReq;
+                                    };
+                                    return {put: run, delete: run};
+                                },
+                            };
+                            return tx;
+                        },
+                        close() {},
+                    };
+                    (req.onsuccess as (() => void) | undefined)?.();
+                });
+                return req;
+            },
+        }) as unknown as IDBFactory;
+        await createVaultKeyStore({indexedDB: failingCommitIdb('req-error', null)}).store({mode: 'device', binding, vmkKey});
+        await createVaultKeyStore({indexedDB: failingCommitIdb('req-error', new Error('req err'))}).store({mode: 'device', binding, vmkKey});
+        await createVaultKeyStore({indexedDB: failingCommitIdb('onerror', null)}).store({mode: 'device', binding, vmkKey});
+        await createVaultKeyStore({indexedDB: failingCommitIdb('onerror', new Error('tx err'))}).store({mode: 'device', binding, vmkKey});
+        await createVaultKeyStore({indexedDB: failingCommitIdb('onabort', null)}).store({mode: 'device', binding, vmkKey});
+        await createVaultKeyStore({indexedDB: failingCommitIdb('onabort', new Error('tx abort'))}).store({mode: 'device', binding, vmkKey});
     });
 });

@@ -122,9 +122,17 @@ export function createCommandPaletteContentFeature(
             toggleSmartHighlight: () => {
                 if (!informationHighlight) return false;
                 const enable = !informationHighlight.getState().enabled;
-                informationHighlight.setEnabled(enable);
+                const state = informationHighlight.setEnabled(enable);
+                if (state.phase === 'unsupported') {
+                    showPageNotice(
+                        translate('informationHighlight.notice.unsupported', normalizeUiLanguage(config.uiLanguage)),
+                        'error',
+                        {key: 'information-highlight'},
+                    );
+                    return false;
+                }
                 showPageNotice(
-                    translate(enable ? 'informationHighlight.notice.on' : 'informationHighlight.notice.off', normalizeUiLanguage(config.uiLanguage)),
+                    translate(state.enabled ? 'informationHighlight.notice.on' : 'informationHighlight.notice.off', normalizeUiLanguage(config.uiLanguage)),
                     'success',
                     {key: 'information-highlight'},
                 );

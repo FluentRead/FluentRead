@@ -146,6 +146,8 @@
   "error.INSECURE_API_URL": "Remote self-hosted servers must use HTTPS.",
   "error.ROLLBACK_DETECTED": "Detected cloud version rollback; sync aborted.",
   "error.IDEMPOTENCY_CONFLICT": "Duplicate request conflict. Please retry.",
+  "error.INVALID_INPUT": "Invalid input. Please check and try again.",
+  "error.PRIVACY_CONSENT_REQUIRED": "Email data collection permission is required to sign in by email.",
   "error.UNAVAILABLE": "Background unavailable. Reload and retry.",
   "error.SERVER_ERROR": "Cloud service error. Retry shortly."
 }

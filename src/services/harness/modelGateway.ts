@@ -7,7 +7,7 @@
 import type {Config} from '@/src/core/config/model';
 import {services} from '@/src/core/config/catalog';
 import {isHarnessService} from '@/src/core/config/harness';
-import {isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
+import {isCustomOpenAIProviderId, shouldOmitCustomOpenAISystemRole} from '@/src/core/config/customOpenAI';
 import {mergeCustomHeaders, parseCustomHeaders} from '@/src/core/config/customHeaders';
 import {getServiceApiKeys} from '@/src/core/config/apiKeys';
 import {BILIBILI_FREE_TRANSLATION_DOMAIN, BILIBILI_FREE_TRANSLATION_MODEL} from '@/src/core/config/freeTranslation';
@@ -73,8 +73,8 @@ const toolSchema = (tool: HarnessToolDefinition) => ({
     $schema: 'http://json-schema.org/draft-07/schema#',
 });
 
-function openaiMessages(input: HarnessGenerateInput): RecordValue[] {
-    return [{role: 'system', content: input.system}, ...input.messages.flatMap<RecordValue>(message => {
+function openaiMessages(input: HarnessGenerateInput, omitSystemRole = false): RecordValue[] {
+    const messages = input.messages.flatMap<RecordValue>(message => {
         if (message.role === 'user') return [{role: 'user', content: text(message)}];
         if (message.role === 'tool') return parts(message).map(part => ({role: 'tool', tool_call_id: part.toolCallId, content: output(part)}));
         const calls = parts(message).filter(part => part.type === 'tool-call');
@@ -84,7 +84,14 @@ function openaiMessages(input: HarnessGenerateInput): RecordValue[] {
                 id: part.toolCallId, type: 'function', function: {name: part.toolName, arguments: JSON.stringify(part.input)},
                 ...(part.providerOptions?.google?.thoughtSignature ? {extra_content: {google: {thought_signature: part.providerOptions.google.thoughtSignature}}} : {}),
             }))} : {})}];
-    })];
+    });
+    if (!omitSystemRole) return [{role: 'system', content: input.system}, ...messages];
+    const system = input.system.trim();
+    if (!system) return messages;
+    if (messages[0]?.role === 'user') {
+        return [{...messages[0], content: `${system}\n\n${String(messages[0].content)}`}, ...messages.slice(1)];
+    }
+    return [{role: 'user', content: system}, ...messages];
 }
 function claudeMessages(input: HarnessGenerateInput): RecordValue[] {
     const messages: RecordValue[] = [];
@@ -171,7 +178,9 @@ function prepare(config: Config, service: string, model: string, tools: readonly
     const customHeaders = parseCustomHeaders(isCustomOpenAIProviderId(service) ? config.customHeaders[service] : undefined);
     if (!customHeaders) throw new Error('自定义请求头必须是有效的 JSON 对象，头名称和值必须符合 HTTP 格式。');
     return {url: url.toString(), headers: mergeCustomHeaders(headers, customHeaders), body: transformBody(service, config, model, {
-        model: resolveOfficialMimoModel(endpoint.endpoint, model), messages: openaiMessages(input), stream: true, max_tokens: maxOutputTokens,
+        model: resolveOfficialMimoModel(endpoint.endpoint, model),
+        messages: openaiMessages(input, shouldOmitCustomOpenAISystemRole(config.customOpenAIProviders, service)),
+        stream: true, max_tokens: maxOutputTokens,
         ...(tools.length ? {tools: tools.map(tool => ({type: 'function', function: {name: tool.name, description: tool.description, parameters: toolSchema(tool)}})), tool_choice: 'auto'} : {}),
     }, endpoint.endpoint)};
 }

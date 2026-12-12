@@ -74,17 +74,24 @@ export function shouldSkipTranslationForTarget(
 export function shouldSkipChineseTargetParagraph(origin: string, targetLanguage: string): boolean {
     const targetScript = getChineseScript(targetLanguage);
     if (!targetScript) return false;
-    if (/\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u.test(origin)) return false;
     let hanCount = 0;
+    let latinCount = 0;
     for (const character of origin) {
-        if (/\p{Script=Han}/u.test(character)) hanCount += 1;
+        if (/\p{Script=Han}/u.test(character)) {
+            hanCount += 1;
+        } else if (/\p{Script=Latin}/u.test(character)) {
+            latinCount += 1;
+        } else if (/\p{L}/u.test(character)) {
+            // 日文假名、韩文谚文以及西里尔/阿拉伯/希腊/泰文/天城文等非拉丁外语字母出现时保持 fail-open。
+            return false;
+        }
     }
     if (hanCount === 0) return false;
-    // 有完整句末标点的短句是评论或聊天正文，两个汉字即可确认；无标点短词
-    // （日本国立大学、趨勢、時間）仍按八字可信门槛保持 fail-open。
-    const minimum = (/[？?！!。]$/u).test(origin.trim()) ? 2 : 8;
+    // 仅在不含拉丁字母且有完整句末标点的纯汉字评论/聊天短句中放宽到两个汉字；
+    // 夹带外语词的短句（如 "Why study 中国?"）与无标点短词保持八字门槛 fail-open。
+    const minimum = latinCount === 0 && (/[？?！!。]$/u).test(origin.trim()) ? 2 : 8;
     if (hanCount < minimum) return false;
-    // 夹有独立英文句子的段落仍需翻译：整段重译只会得到一份近乎重复的中文，却丢掉句子本身的译文。
+    // 夹有独立外语句子的段落仍需翻译：整段重译只会得到一份近乎重复的中文，却丢掉句子本身的译文。
     if (hasStandaloneLatinProse(origin)) return false;
     return !hasOppositeChineseScriptForms(origin, targetScript);
 }

@@ -662,6 +662,7 @@ async function undoRemove() {
 
 .preference-tristate {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   min-height: 32px;
@@ -694,6 +695,11 @@ async function undoRemove() {
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
+}
+
+.preference-tristate-option:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: 1px;
 }
 
 .preference-tristate-option.is-active {

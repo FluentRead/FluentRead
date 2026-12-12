@@ -17,19 +17,19 @@
       "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
       "optional": false,
       "justification": "Persists user preferences, site rules, glossaries, learning records, and provider configuration locally inside extension storage.",
-      "privacySection": "docs/en/guide/privacy.md#what-stays-in-the-browser"
+      "privacySection": "docs/en/guide/privacy.md#what-stays-local"
     },
     "unlimitedStorage": {
       "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
       "optional": false,
       "justification": "Stores bounded local translation caches, recent translated documents (up to 80 MiB), vocabulary collections, and cached reading dictionaries/fonts without hitting the default 10 MB quota.",
-      "privacySection": "docs/en/guide/privacy.md#what-stays-in-the-browser"
+      "privacySection": "docs/en/guide/privacy.md#what-stays-local"
     },
     "alarms": {
       "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
       "optional": false,
       "justification": "Schedules periodic local translation cache expiration, vocabulary undo log pruning, automatic local config backups, and official site-rule updates.",
-      "privacySection": "docs/en/guide/privacy.md#what-stays-in-the-browser"
+      "privacySection": "docs/en/guide/privacy.md#what-stays-local"
     },
     "contextMenus": {
       "targets": ["chrome", "edge", "firefox", "safari"],
@@ -238,6 +238,12 @@
     "personalCommunications": {
       "justification": "Users may explicitly translate email, chat, or social web content through their selected provider.",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    }
+  },
+  "firefoxAmoDataCollectionOptional": {
+    "personallyIdentifyingInfo": {
+      "justification": "Requested explicitly at runtime only when a user opts into FluentRead Cloud sync, solely to transmit the user's email address for 6-digit OTP authentication.",
+      "privacySection": "docs/en/guide/privacy.md#fluentread-cloud-sync"
     }
   },
   "firefoxAmoDocumentedWarnings": [

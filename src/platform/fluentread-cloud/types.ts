@@ -87,6 +87,7 @@ export type CloudErrorCode =
     | 'CONFLICT_PENDING'
     | 'INVALID_API_URL'
     | 'INSECURE_API_URL'
+    | 'PRIVACY_CONSENT_REQUIRED'
     | 'INVALID_INPUT'
     | 'NETWORK_ERROR'
     | 'SERVER_ERROR'

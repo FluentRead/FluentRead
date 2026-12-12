@@ -96,6 +96,7 @@ interface PersistedCloudState {
     lastError: CloudStatusError | null;
     quota: CloudQuotaStatus | null;
     slots: Partial<Record<FluentReadCloudSlot, PersistedSlotState>>;
+    maxSeenVaultVersions: Record<string, number>;
 }
 
 interface PendingSettingsConflict {
@@ -118,6 +119,24 @@ export interface FluentReadCloudAlarmApi {
     clear(name: string): Promise<boolean> | void;
 }
 
+export interface FirefoxDataCollectionPermissionsApi {
+    contains?(permissions: {data_collection: string[]}): Promise<boolean>;
+}
+
+/** 仅在支持 Firefox 140+ data_collection 权限 API 时校验 personallyIdentifyingInfo；其他浏览器或不支持时返回 true。 */
+export async function checkFirefoxPiiDataCollectionConsent(
+    permissions?: FirefoxDataCollectionPermissionsApi,
+    isFirefox = false,
+): Promise<boolean> {
+    if (!isFirefox || typeof permissions?.contains !== 'function') return true;
+    try {
+        return await permissions.contains({data_collection: ['personallyIdentifyingInfo']});
+    } catch {
+        // 较旧 Firefox 或受限环境未实现 data_collection 键时不误拦。
+        return true;
+    }
+}
+
 export interface FluentReadCloudSyncPorts {
     storage: Pick<ConfigStoragePort, 'getItem' | 'setItem'>;
     keyStore: VaultKeyStore;
@@ -127,6 +146,7 @@ export interface FluentReadCloudSyncPorts {
     learning?: Pick<LearningCloudSyncService, 'captureLocal' | 'preview' | 'applyLocal'>;
     alarms?: FluentReadCloudAlarmApi;
     cryptoRuntime?: VaultCryptoRuntime;
+    hasPrivacyConsent?: () => Promise<boolean>;
     deviceName?: () => string;
     platform?: () => string;
     isOnline?: () => boolean;
@@ -161,7 +181,19 @@ function defaultState(): PersistedCloudState {
         lastError: null,
         quota: null,
         slots: {},
+        maxSeenVaultVersions: {},
     };
+}
+
+function normalizeMaxSeenVaultVersions(raw: unknown): Record<string, number> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const normalized: Record<string, number> = {};
+    for (const [key, value] of Object.entries(raw)) {
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1) {
+            normalized[key] = value;
+        }
+    }
+    return normalized;
 }
 
 function normalizePersistedState(raw: unknown): PersistedCloudState {
@@ -213,6 +245,7 @@ function normalizePersistedState(raw: unknown): PersistedCloudState {
         slots: record.slots && typeof record.slots === 'object' && !Array.isArray(record.slots)
             ? structuredClone(record.slots)
             : {},
+        maxSeenVaultVersions: normalizeMaxSeenVaultVersions(record.maxSeenVaultVersions),
     };
 }
 
@@ -249,10 +282,30 @@ function isValidDeleteAccountConfirmation(raw: unknown): boolean {
     if (typeof raw !== 'string') return false;
     const trimmed = raw.trim();
     const upper = trimmed.toUpperCase();
-    return trimmed === '删除' || upper === 'DELETE' || upper === 'DELETE_ACCOUNT';
+    return trimmed === '删除' || trimmed === '刪除' || upper === 'DELETE' || upper === 'DELETE_ACCOUNT';
+}
+
+function vaultVersionKey(apiBaseUrl: string, userId: string): string {
+    return `${apiBaseUrl}\0${userId}`;
+}
+
+function withSeenVaultVersion(
+    existing: Record<string, number>,
+    apiBaseUrl: string,
+    userId: string,
+    version: number,
+): Record<string, number> {
+    const key = vaultVersionKey(apiBaseUrl, userId);
+    const prev = existing[key] ?? 0;
+    return version > prev ? {...existing, [key]: version} : existing;
 }
 
 function assertNoKeyWrapRollback(current: PersistedCloudState, meta: VaultMetaPayload): void {
+    const floor = current.maxSeenVaultVersions[vaultVersionKey(current.apiBaseUrl, current.user!.id)] ?? 0;
+    const minVersion = Math.max(floor, current.vaultVersion ?? 0);
+    if (minVersion > 0 && meta.vault_version < minVersion) {
+        throw new FluentReadCloudError('ROLLBACK_DETECTED', '检测到云端保险库版本回滚，已中止操作以保护本机数据。');
+    }
     if (
         current.vaultId !== null
         && current.vaultVersion !== null
@@ -437,6 +490,13 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         };
     }
 
+    async function ensurePrivacyConsent(): Promise<void> {
+        if (!ports.hasPrivacyConsent) return;
+        if (!await ports.hasPrivacyConsent()) {
+            throw new FluentReadCloudError('PRIVACY_CONSENT_REQUIRED', '请先授权可选的邮箱数据权限后再登录 FluentRead 云同步。');
+        }
+    }
+
     async function handleVaultVersionMismatch(current: PersistedCloudState): Promise<CloudSyncStatusSnapshot> {
         pendingConflict = null;
         await ports.keyStore.lock();
@@ -445,6 +505,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         let nextVaultVersion: number | null = null;
         let nextKeyWrapVersion: number | null = null;
         let nextMetaEtag: string | null = null;
+        let nextMaxSeen = current.maxSeenVaultVersions;
         try {
             const freshMeta = await client.getVaultMeta();
             nextHasVault = true;
@@ -452,6 +513,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             nextVaultVersion = freshMeta.meta.vault_version;
             nextKeyWrapVersion = freshMeta.meta.key_wrap_version;
             nextMetaEtag = freshMeta.etag;
+            nextMaxSeen = withSeenVaultVersion(nextMaxSeen, current.apiBaseUrl, current.user!.id, freshMeta.meta.vault_version);
         } catch {
             // 保持重置态即可，不掩盖原始 409 事件。
         }
@@ -464,6 +526,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             keyWrapVersion: nextKeyWrapVersion,
             metaEtag: nextMetaEtag,
             slots: {},
+            maxSeenVaultVersions: nextMaxSeen,
             lastError: {
                 code: 'VAULT_VERSION_MISMATCH',
                 message: '云端保险库已被其他设备重置，本机数据保持完好；请重新解锁或初始化保险库。',
@@ -542,6 +605,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             revision: params.revision,
             payload: params.payload,
             vmkKey: params.vmkKey,
+            maxPayloadBytes: params.current.quota?.maxPayloadBytes,
             runtime: ports.cryptoRuntime,
         });
         const uploaded = await client.putSlot('settings', {
@@ -739,6 +803,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             revision: params.revision,
             payload: params.bundle,
             vmkKey: params.vmkKey,
+            maxPayloadBytes: params.current.quota?.maxPayloadBytes,
             runtime: ports.cryptoRuntime,
         });
         const uploaded = await client.putSlot('vocabulary', {
@@ -898,6 +963,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 throw error;
             }
 
+            assertNoKeyWrapRollback(current, metaResponse.meta);
+
             if (
                 current.vaultVersion !== null
                 && (metaResponse.meta.vault_version !== current.vaultVersion
@@ -906,8 +973,6 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 return await handleVaultVersionMismatch(current);
             }
 
-            assertNoKeyWrapRollback(current, metaResponse.meta);
-
             const aligned: PersistedCloudState = {
                 ...current,
                 hasVault: true,
@@ -915,6 +980,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 vaultVersion: metaResponse.meta.vault_version,
                 keyWrapVersion: metaResponse.meta.key_wrap_version,
                 metaEtag: metaResponse.etag,
+                maxSeenVaultVersions: withSeenVaultVersion(
+                    current.maxSeenVaultVersions,
+                    current.apiBaseUrl,
+                    current.user.id,
+                    metaResponse.meta.vault_version,
+                ),
             };
 
             const vmkKey = await resolveActiveVmk(
@@ -935,8 +1006,15 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             } else {
                 pendingConflict = null;
             }
+            if (settingsResult.slotState || settingsResult.quota) {
+                await saveState({
+                    ...aligned,
+                    slots: nextSlots,
+                    quota: latestQuota,
+                });
+            }
 
-            const vocabResult = await syncVocabularySlot(aligned, metaResponse.meta, vmkKey);
+            const vocabResult = await syncVocabularySlot({...aligned, slots: nextSlots, quota: latestQuota}, metaResponse.meta, vmkKey);
             if (vocabResult.slotState) nextSlots.vocabulary = vocabResult.slotState;
             if (vocabResult.quota) latestQuota = vocabResult.quota;
 
@@ -1006,10 +1084,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         },
 
         async requestOtp(email: string, apiBaseUrl?: string): Promise<CloudOtpRequestResult> {
+            await ensurePrivacyConsent();
             const current = await ensureState();
             const normalizedEmail = validateEmail(email);
             const nextBaseUrl = apiBaseUrl !== undefined ? normalizeCloudApiBaseUrl(apiBaseUrl) : current.apiBaseUrl;
             if (nextBaseUrl !== current.apiBaseUrl) {
+                await client.logout();
                 pendingConflict = null;
                 syncPhase = 'idle';
                 await ports.keyStore.clear();
@@ -1036,6 +1116,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
 
         async verifyOtp(email: string, code: string, apiBaseUrl?: string): Promise<CloudSyncStatusSnapshot> {
             return runSerialized(async () => {
+                await ensurePrivacyConsent();
                 const current = await ensureState();
                 const normalizedEmail = validateEmail(email);
                 const normalizedCode = validateOtpCode(code);
@@ -1073,6 +1154,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 if (verified.hasVault) {
                     try {
                         const metaRes = await client.getVaultMeta();
+                        assertNoKeyWrapRollback(nextState, metaRes.meta);
                         nextState = {
                             ...nextState,
                             hasVault: true,
@@ -1080,6 +1162,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                             vaultVersion: metaRes.meta.vault_version,
                             keyWrapVersion: metaRes.meta.key_wrap_version,
                             metaEtag: metaRes.etag,
+                            maxSeenVaultVersions: withSeenVaultVersion(
+                                nextState.maxSeenVaultVersions,
+                                nextState.apiBaseUrl,
+                                verified.user.id,
+                                metaRes.meta.vault_version,
+                            ),
                         };
                     } catch {
                         // 元数据拉取失败时留给解锁阶段处理。
@@ -1121,6 +1209,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     apiBaseUrl: current.apiBaseUrl,
                     preferences: {...current.preferences},
                     retentionMode: current.retentionMode,
+                    maxSeenVaultVersions: {...current.maxSeenVaultVersions},
                 };
                 await saveState(cleared);
                 await syncAlarmSchedule(cleared);
@@ -1179,6 +1268,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                         metaEtag: savedMeta.etag,
                         retentionMode,
                         slots: {},
+                        maxSeenVaultVersions: withSeenVaultVersion(
+                            current.maxSeenVaultVersions,
+                            current.apiBaseUrl,
+                            current.user.id,
+                            savedMeta.meta.vault_version,
+                        ),
                         lastError: null,
                     });
                 } finally {
@@ -1228,6 +1323,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                         metaEtag: metaRes.etag,
                         retentionMode: targetMode,
                         slots: resetBaselines ? {} : current.slots,
+                        maxSeenVaultVersions: withSeenVaultVersion(
+                            current.maxSeenVaultVersions,
+                            current.apiBaseUrl,
+                            current.user.id,
+                            metaRes.meta.vault_version,
+                        ),
                         lastError: null,
                     });
                 } finally {
@@ -1253,16 +1354,29 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 if (!current.user || !current.tokens) {
                     throw new FluentReadCloudError('UNAUTHORIZED', '请先登录 FluentRead 云同步账号。');
                 }
-                const conflict = pendingConflict;
-                if (!conflict) {
-                    return performSyncInternal({passphrase});
-                }
                 const metaRes = await client.getVaultMeta();
+                assertNoKeyWrapRollback(current, metaRes.meta);
                 if (current.vaultVersion !== null && metaRes.meta.vault_version !== current.vaultVersion) {
                     return handleVaultVersionMismatch(current);
                 }
-                assertNoKeyWrapRollback(current, metaRes.meta);
                 const vmkKey = await resolveActiveVmk(current, metaRes.meta, undefined, passphrase);
+                let conflict = pendingConflict;
+                if (!conflict) {
+                    const probed = await syncSettingsSlot(current, metaRes.meta, vmkKey);
+                    if (!probed.conflict) {
+                        const converged: PersistedCloudState = {
+                            ...current,
+                            slots: {...current.slots, settings: probed.slotState!},
+                            quota: probed.quota ?? current.quota,
+                            lastSyncedAt: now(),
+                            lastError: null,
+                        };
+                        syncPhase = 'synced';
+                        await saveState(converged);
+                        return buildStatusSnapshot(converged);
+                    }
+                    conflict = probed.conflict;
+                }
                 const localFull = toDriveSyncConfig(await ports.snapshotConfig());
 
                 let nextSlotState: PersistedSlotState;
@@ -1411,6 +1525,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     metaEtag: null,
                     slots: {},
                     quota: refreshedQuota,
+                    maxSeenVaultVersions: withSeenVaultVersion(
+                        current.maxSeenVaultVersions,
+                        current.apiBaseUrl,
+                        current.user.id,
+                        expectedVaultVersion + 1,
+                    ),
                     lastSyncedAt: null,
                     lastError: null,
                 };
@@ -1500,6 +1620,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     || nextRetention === 'none';
 
                 if (endpointChanged) {
+                    await client.logout();
                     pendingConflict = null;
                     syncPhase = 'idle';
                     await ports.keyStore.clear();

@@ -7,13 +7,13 @@
  * 旋转短标签：先在原图上尝试逐列恢复。实际写入成功才告知绘制方保留这个修补结果，避免后续均匀填色覆盖书脊底纹。
  * 模块边界：不读取网页 DOM、不上传图像、不翻译文字；均匀气泡无需加载模型，最后的译文排版由 mangaRendering 处理，模型生成内容始终局限于检测文字蒙版。
  */
-import {localWasmThreads, paceLocalInference} from '@/src/shared/onnx/resources';
+import {localInferenceLimits, localWasmThreads, paceLocalInference} from '@/src/shared/onnx/resources';
 import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 import {mangaInferenceClient, mangaExtensionUrl, type MangaPatch} from './mangaInferenceClient';
 import {probeWebGpu} from '@/src/shared/onnx/webgpu';
 import {protectMangaSession} from './mangaSessionFallback';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWasmAssetPaths} from '@/src/shared/onnx/wasmBinary';
-import {assertMangaOcrActive, loadMangaInpaintAsset, MANGA_INPAINT_ASSET, withMangaModelAdmission} from './mangaOcrAssets';
+import {assertMangaOcrActive, isMangaInpaintAssetCached, loadMangaInpaintAsset, MANGA_INPAINT_ASSET, withMangaModelAdmission} from './mangaOcrAssets';
 import {mangaRegionBackground, type MangaBackground} from './mangaRendering';
 import type {MangaRegion} from './mangaRegions';
 import {mangaMaskBoxes as maskBoxes,createMangaMaskFontResolver} from '../mangaPatchResult';
@@ -36,7 +36,7 @@ interface PatchMapping {
     maskedBoxes?: ReturnType<typeof maskBoxes>;
     maskedSpans?: Array<number[] | undefined>;
 }
-interface InpaintPort {run(patch: MangaPatch, signal?:AbortSignal, progress?:(percent?:number,initializing?:boolean)=>void): Promise<Float32Array>; release(): Promise<void>}
+interface InpaintPort {run(patch: MangaPatch, signal?:AbortSignal, progress?:(percent?:number,initializing?:boolean)=>void, rebuild?:()=>MangaPatch): Promise<Float32Array>; release(): Promise<void>}
 
 /** 完整一像素外周包含并集的真实边界；重叠内周也要求一致，只会更保守，不读取图外像素。 */
 function uniformMaskAlpha(pixels: Uint8ClampedArray, width: number, height: number, boxes: ReturnType<typeof maskBoxes>): number | undefined {
@@ -539,7 +539,44 @@ function planNearFlatBubbleRepair(pixels: Uint8ClampedArray, width: number, heig
     return target => { for (const repair of plans) repair(target); };
 }
 
-export function createMangaInpaintingRuntime(create: (signal?: AbortSignal,progress?:(percent?:number,initializing?:boolean)=>void) => Promise<InpaintPort>) {
+function regionFootprint(region: MangaRegion, width: number, height: number) {
+    const box = region.bbox, padding = Math.max(24, Math.round(region.fontSize));
+    let x0 = Math.max(0, Math.floor(box.x0) - padding), y0 = Math.max(0, Math.floor(box.y0) - padding);
+    let x1 = Math.min(width, Math.ceil(box.x1) + padding), y1 = Math.min(height, Math.ceil(box.y1) + padding);
+    for (const mask of maskBoxes(region, width, height)) {
+        x0 = Math.min(x0, mask.x0 - 2); y0 = Math.min(y0, mask.y0 - 2);
+        x1 = Math.max(x1, mask.x1 + 2); y1 = Math.max(y1, mask.y1 + 2);
+    }
+    return {x0, y0, x1, y1};
+}
+
+function canReuseComplexPixels(
+    regions: MangaRegion[],
+    pending: MangaRegion[],
+    simpleRepairs: Array<((target: Uint8ClampedArray) => void) | null | undefined>,
+    width: number,
+    height: number,
+): boolean {
+    const pendingSet = new Set(pending);
+    const active = regions.filter((region, index) => pendingSet.has(region) || Boolean(simpleRepairs[index]));
+    if (active.length <= 1) return true;
+    const rects = active.map(region => regionFootprint(region, width, height));
+    for (let i = 0; i < rects.length; i++) {
+        const a = rects[i];
+        for (let j = i + 1; j < rects.length; j++) {
+            const b = rects[j];
+            if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1) return false;
+        }
+    }
+    return true;
+}
+
+const defaultCanPrewarm = () => localInferenceLimits().jobs >= 2 ? isMangaInpaintAssetCached() : Promise.resolve(false);
+
+export function createMangaInpaintingRuntime(
+    create: (signal?: AbortSignal,progress?:(percent?:number,initializing?:boolean)=>void) => Promise<InpaintPort>,
+    canPrewarm: () => Promise<boolean> = defaultCanPrewarm,
+) {
     let service: InpaintPort | undefined, idle: ReturnType<typeof setTimeout> | undefined;
     let tail: Promise<void> = Promise.resolve();
     let lastPreparing: [percent?: number, initializing?: boolean] | undefined;
@@ -549,10 +586,32 @@ export function createMangaInpaintingRuntime(create: (signal?: AbortSignal,progr
         for (const listener of preparingListeners) listener(...args);
     }
     function queue<T>(operation:()=>Promise<T>) {const result=tail.then(operation);tail=result.then(()=>undefined,()=>undefined);return result;}
+    function scheduleIdle() {
+        const idleMs = localModelIdleMs((globalThis.navigator as {deviceMemory?: number} | undefined)?.deviceMemory ?? 8);
+        idle = setTimeout(() => { void queue(release).catch(() => undefined); }, idleMs);
+    }
     async function release() {clearTimeout(idle);idle=undefined;const current=service;service=undefined;await current?.release();}
     return {
+        /** 仅在多任务预算充裕且 LaMa 模型已落盘缓存时，于文字翻译期间并行预热会话；预热路径吞掉失败，不阻断正式修补重试。 */
+        async prewarm(signal?: AbortSignal): Promise<void> {
+            if (service || signal?.aborted) return;
+            if (!(await canPrewarm().catch(() => false))) return;
+            await withMangaModelAdmission(() => queue(async () => {
+                if (service || signal?.aborted) return;
+                clearTimeout(idle);
+                try {
+                    emitPreparing();
+                    try { service = await create(signal, emitPreparing); }
+                    finally { lastPreparing = undefined; }
+                } catch {
+                    // 预热失败仅在预热路径忽略；正式修补仍会重建会话并按原契约上报错误。
+                } finally {
+                    if (service) scheduleIdle();
+                }
+            }));
+        },
         repair(pixels:Uint8ClampedArray,width:number,height:number,regions:MangaRegion[],signal?:AbortSignal,onPreparing?:(percent?:number,initializing?:boolean)=>void,onRepair?:(done:number,total:number)=>void,backgrounds?:MangaBackground[],options?:{
-            reuseUniformPixels?:boolean;protection?:MangaAlphaProtection;onRotatedLabelRestored?:(index:number)=>void;
+            reuseUniformPixels?:boolean;reuseResultPixels?:boolean;protection?:MangaAlphaProtection;onRotatedLabelRestored?:(index:number)=>void;
         }) {
             return withMangaModelAdmission(() => {
                 const flatBudget={remaining:2_097_152}, nearFlatBudget={remaining:2_097_152};
@@ -602,26 +661,45 @@ export function createMangaInpaintingRuntime(create: (signal?: AbortSignal,progr
                 assertMangaOcrActive(signal); clearTimeout(idle);
                 try {
                     return await (async () => {
-                        const result = new Uint8ClampedArray(pixels);
-                        const pending = regions.filter((region,index) => {
-                            if (!rotatedRepairs[index]&&(backgrounds?.[index] ?? mangaRegionBackground(pixels,width,height,region.bbox)).uniform) return false;
-                            const repair=simpleRepairs[index];if(repair){repair(result);return false;}return true;
-                        });
+                        const pending: MangaRegion[] = [];
+                        const queuedSimple: Array<(target: Uint8ClampedArray) => void> = [];
+                        for (let index = 0; index < regions.length; index++) {
+                            const region = regions[index];
+                            if (!rotatedRepairs[index] && (backgrounds?.[index] ?? mangaRegionBackground(pixels, width, height, region.bbox)).uniform) continue;
+                            const repair = simpleRepairs[index];
+                            if (repair) { queuedSimple.push(repair); continue; }
+                            pending.push(region);
+                        }
+                        if (pending.length && !service) {
+                            emitPreparing();
+                            try { service = await create(signal, emitPreparing); }
+                            finally { lastPreparing = undefined; }
+                        }
+                        stopListening?.();
+                        assertMangaOcrActive(signal);
+                        const reuseComplex = options?.reuseResultPixels === true
+                            && canReuseComplexPixels(regions, pending, simpleRepairs, width, height);
+                        const result = reuseComplex ? pixels : new Uint8ClampedArray(pixels);
+                        for (const repair of queuedSimple) repair(result);
                         let completed = 0;
-                        for (const region of pending) {
+                        let nextMapping: PatchMapping | undefined;
+                        for (let index = 0; index < pending.length; index++) {
                             assertMangaOcrActive(signal);
-                            if (!service) {
-                                emitPreparing();
-                                try { service = await create(signal, emitPreparing); }
-                                finally { lastPreparing = undefined; }
+                            const region = pending[index];
+                            const mapping = nextMapping ?? createMangaPatch(pixels, width, height, region, options?.protection);
+                            nextMapping = undefined;
+                            onRepair?.(completed, pending.length);
+                            const running = service!.run(mapping.patch, signal, onPreparing,
+                                () => createMangaPatch(pixels, width, height, region, options?.protection).patch);
+                            if (index + 1 < pending.length && !signal?.aborted) {
+                                // 在当前补丁由 Worker 推理的同时预构建下一区域的输入张量（最多提前 1 块）。
+                                nextMapping = createMangaPatch(pixels, width, height, pending[index + 1], options?.protection);
                             }
-                            stopListening?.();
+                            const output = await running;
                             assertMangaOcrActive(signal);
-                            onRepair?.(completed,pending.length);
-                            const mapping=createMangaPatch(pixels,width,height,region,options?.protection);
-                            const output=await service.run(mapping.patch,signal,onPreparing);
-                            assertMangaOcrActive(signal);applyMangaPatch(result,width,region,mapping,output);
-                            completed++;onRepair?.(completed,pending.length);
+                            applyMangaPatch(result, width, region, mapping, output);
+                            completed++;
+                            onRepair?.(completed, pending.length);
                         }
                         return result;
                     })().catch(async error => {
@@ -630,7 +708,7 @@ export function createMangaInpaintingRuntime(create: (signal?: AbortSignal,progr
                         await Promise.resolve().then(()=>current?.release()).catch(()=>undefined);
                         throw error;
                     });
-                } finally {stopListening?.();const idleMs=localModelIdleMs((globalThis.navigator as {deviceMemory?: number} | undefined)?.deviceMemory ?? 8);idle=setTimeout(()=>{void queue(release).catch(()=>undefined);},idleMs);}
+                } finally {stopListening?.();scheduleIdle();}
                 });
             });
         },
@@ -678,7 +756,19 @@ export async function createBrowserMangaInpainter(signal?:AbortSignal,progress?:
 async function createWorkerMangaInpainter(signal?:AbortSignal, progress?:(percent?:number,initializing?:boolean)=>void):Promise<InpaintPort> {
     const notify = (stage: 'preparing' | 'initializing' | 'recognizing', percent?:number) => progress?.(percent,stage==='initializing');
     await mangaInferenceClient.prepare('inpaint',signal,notify);
-    return {run:(patch,runSignal,onPreparing)=>mangaInferenceClient.request({type:'inpaint',patch},runSignal,(stage,percent)=>onPreparing?.(percent,stage==='initializing')),release:()=>mangaInferenceClient.release('inpaint')};
+    return {
+        run:(patch,runSignal,onPreparing,rebuild)=>{
+            const base={type:'inpaint' as const};
+            const onStage=(stage: 'preparing' | 'initializing' | 'recognizing', percent?:number) => onPreparing?.(percent,stage==='initializing');
+            let initial:MangaPatch|undefined=patch;
+            return mangaInferenceClient.request(base,runSignal,onStage,undefined,async()=>{
+                const next=initial??rebuild!();
+                initial=undefined;
+                return {...base,patch:next};
+            });
+        },
+        release:()=>mangaInferenceClient.release('inpaint'),
+    };
 }
 
 export const mangaInpaintingRuntime=/* @__PURE__ */ createMangaInpaintingRuntime(createWorkerMangaInpainter);

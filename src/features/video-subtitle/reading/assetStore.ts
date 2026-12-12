@@ -32,6 +32,18 @@ function abortable<T>(operation: () => Promise<T>, signal: AbortSignal): Promise
     });
 }
 
+async function computeSha256(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+    const subtle = globalThis.crypto?.subtle;
+    if (typeof subtle?.digest === 'function') {
+        try {
+            return new Uint8Array(await subtle.digest('SHA-256', bytes));
+        } catch {
+            // SubtleCrypto 在受限宿主或非安全上下文中可能拒绝，回退至纯 JS 校验。
+        }
+    }
+    return sha256(bytes);
+}
+
 async function readVerified(response: Response, file: ReadingAssetFile, signal: AbortSignal, received: () => void = () => undefined): Promise<ArrayBuffer> {
     const body = response.body;
     const contentType = response.headers.get('Content-Type') || '';
@@ -56,7 +68,12 @@ async function readVerified(response: Response, file: ReadingAssetFile, signal: 
         void reader.cancel().catch(() => undefined);
     }
     active(signal);
-    if (offset !== file.size || Array.from(sha256(bytes), value => value.toString(16).padStart(2, '0')).join('') !== file.sha256) {
+    if (offset !== file.size) {
+        throw new Error(`Reading data integrity mismatch: ${file.name}`);
+    }
+    const digest = await computeSha256(bytes);
+    active(signal);
+    if (Array.from(digest, value => value.toString(16).padStart(2, '0')).join('') !== file.sha256) {
         throw new Error(`Reading data integrity mismatch: ${file.name}`);
     }
     return bytes.buffer;

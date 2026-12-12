@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/local-media/audioDecoder.ts
  * 文件职责：使用 Web Audio API 在本机解码本地音视频文件为 16 kHz 单声道 PCM，并按语音停顿切分转写窗口。
- * 主要内容：支持可取消的字节读取与异步解码、严格时长与声道校验、自动关闭临时 AudioContext，并复用既有重采样与停顿对齐算法切片。
+ * 主要内容：支持可取消的字节读取与异步解码、严格时长与声道校验、自动关闭临时 AudioContext，并复用既有重采样、停顿对齐与环境底噪静音判定切片；窗口策略与完整采集 fast-decode 一致。
  * 模块边界：不上传任何音频数据、不触发模型推理或渲染界面；所有音频上下文和文件读取均支持端口注入以便离线测试。
  */
 import {
@@ -9,7 +9,7 @@ import {
     resampleToWhisperAudio,
     type VideoLocalTranscriptionModel,
 } from '../transcription';
-import {measureVideoAiSpeechActivity, VIDEO_AI_SAMPLE_RATE} from '../content/video-ai/audioWindow';
+import {isVideoAiAmbientSilence, measureVideoAiSpeechActivity, VIDEO_AI_SAMPLE_RATE} from '../content/video-ai/audioWindow';
 import {findVideoAiPauseBoundary} from '../content/video-ai/speechAlignment';
 import {MAX_LOCAL_MEDIA_DURATION_SECONDS} from './mediaValidation';
 
@@ -34,8 +34,21 @@ export interface LocalMediaPcmWindow {
 }
 
 const TINY_WINDOW_MS = 10_000;
-const STANDARD_WINDOW_MS = 14_000;
+// Whisper 编码器始终按 30 秒补齐的 mel 计算；本地文件已有完整 PCM，与完整采集 fast-decode 一致：
+// 非 tiny 模型 12 秒首窗保证首字响应，后续 26 秒稳态窗将编码轮次约减半；tiny 的输出 token 受限，保持 10 秒。
+const STANDARD_FIRST_WINDOW_MS = 12_000;
+const STANDARD_STEADY_WINDOW_MS = 26_000;
 const WINDOW_OVERLAP_MS = 1_200;
+
+function getWindowLengthMs(tiny: boolean, sequence: number): number {
+    if (tiny) return TINY_WINDOW_MS;
+    return sequence === 0 ? STANDARD_FIRST_WINDOW_MS : STANDARD_STEADY_WINDOW_MS;
+}
+
+/** 数字静音与平坦环境底噪均不送入 Whisper，与完整采集的窗口门控保持一致。 */
+function hasRecognizableAudio(slice: Float32Array): boolean {
+    return !isVideoAiAmbientSilence(measureVideoAiSpeechActivity(slice));
+}
 
 function createAbortError(signal: AbortSignal): Error {
     if (signal.reason instanceof Error) return signal.reason;
@@ -112,7 +125,7 @@ export async function decodeLocalMediaToPcm16k(
 }
 
 /**
- * 将完整的 16 kHz 单声道 PCM 切片为串行识别窗口；优先在静音停顿处切分并跳过纯数字静音段。
+ * 将完整的 16 kHz 单声道 PCM 切片为串行识别窗口；优先在静音停顿处切分并跳过数字静音与环境底噪段。
  */
 export function sliceLocalMediaWindows(
     pcm: Float32Array,
@@ -120,15 +133,15 @@ export function sliceLocalMediaWindows(
 ): LocalMediaPcmWindow[] {
     if (pcm.length === 0) return [];
     const totalMs = pcm.length * 1000 / VIDEO_AI_SAMPLE_RATE;
-    const windowLengthMs = normalizeVideoLocalTranscriptionModel(model) === 'tiny'
-        ? TINY_WINDOW_MS
-        : STANDARD_WINDOW_MS;
-    const stepMs = windowLengthMs - WINDOW_OVERLAP_MS;
+    const tiny = normalizeVideoLocalTranscriptionModel(model) === 'tiny';
     const windows: LocalMediaPcmWindow[] = [];
     let startMs = 0;
     let overlapMs = 0;
+    let sequence = 0;
 
     while (startMs < totalMs - 1) {
+        const windowLengthMs = getWindowLengthMs(tiny, sequence++);
+        const stepMs = windowLengthMs - WINDOW_OVERLAP_MS;
         const remainingMs = totalMs - startMs;
         if (remainingMs >= windowLengthMs) {
             const startSample = Math.floor(startMs * VIDEO_AI_SAMPLE_RATE / 1000);
@@ -139,7 +152,7 @@ export function sliceLocalMediaWindows(
             const slice = pauseMs
                 ? rawSlice.subarray(0, Math.min(rawSlice.length, Math.round(pauseMs * VIDEO_AI_SAMPLE_RATE / 1000)))
                 : rawSlice;
-            if (measureVideoAiSpeechActivity(slice).active) {
+            if (hasRecognizableAudio(slice)) {
                 windows.push({startMs, endMs, overlapMs, pcm: slice});
             }
             startMs += pauseMs || stepMs;
@@ -147,7 +160,7 @@ export function sliceLocalMediaWindows(
         } else {
             const startSample = Math.floor(startMs * VIDEO_AI_SAMPLE_RATE / 1000);
             const slice = pcm.subarray(startSample);
-            if (measureVideoAiSpeechActivity(slice).active) {
+            if (hasRecognizableAudio(slice)) {
                 windows.push({startMs, endMs: totalMs, overlapMs, pcm: slice});
             }
             break;

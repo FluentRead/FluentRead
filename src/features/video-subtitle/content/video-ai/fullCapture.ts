@@ -218,10 +218,10 @@ export function consolidateVideoAiFullCues(cues: VideoAiStabilizedCue[]): VideoA
     const cueEndMs = getFullCueEndMs(cue);
     const overlapMs = Math.min(previousEndMs, cueEndMs) - Math.max(previous.startMs, cue.startMs);
     const startsNear = Math.abs(previous.startMs - cue.startMs) <= 900;
-    const firstPreviousWord = previous.text.trim().split(/\s+/u, 1)[0].toLocaleLowerCase();
-    const firstCueWord = cue.text.trim().split(/\s+/u, 1)[0].toLocaleLowerCase();
-    const correctionVariant = areVideoAiTranscriptCorrectionVariants(previous.text, cue.text);
-    if (overlapMs >= 450 && startsNear && firstPreviousWord === firstCueWord && correctionVariant) {
+    // 四个条件为合取：先做数值判断，只有时间上重叠且起点接近时才分词并运行 LCS，结果不变。
+    if (overlapMs >= 450 && startsNear
+      && previous.text.trim().split(/\s+/u, 1)[0].toLocaleLowerCase() === cue.text.trim().split(/\s+/u, 1)[0].toLocaleLowerCase()
+      && areVideoAiTranscriptCorrectionVariants(previous.text, cue.text)) {
       const winner = fullCueTextScore(cue) > fullCueTextScore(previous) ? cue : previous;
       result[result.length - 1] = {
         ...winner,

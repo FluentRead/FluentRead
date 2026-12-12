@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MANGA_INPAINT_ASSET, MANGA_OCR_ASSETS, MANGA_OCR_CACHE, MANGA_OCR_MODEL_BYTES,MANGA_TEXT_SEGMENTATION_ASSET, MangaModelAssetError,
-    assertMangaOcrActive, loadMangaInpaintAsset, loadMangaOcrAssets, mangaOcrModelStatus, removeMangaOcrAssets, importMangaModel,loadMangaTextSegmentationAsset,subscribeMangaDownloadState,withMangaModelAdmission,withMangaModelRemoval} from '@/src/features/image-translation/services/mangaOcrAssets';
+    assertMangaOcrActive, isMangaInpaintAssetCached, loadMangaInpaintAsset, loadMangaOcrAssets, mangaOcrModelStatus, removeMangaOcrAssets, importMangaModel,loadMangaTextSegmentationAsset,subscribeMangaDownloadState,withMangaModelAdmission,withMangaModelRemoval} from '@/src/features/image-translation/services/mangaOcrAssets';
 import {createVirtualModelResponsePort, virtualModelBuffer} from './helpers/virtualModelResponse';
 // 资源生命周期使用显式虚拟容量，不伪装为真实 ONNX；实际 wire 与固定配方由独立测试及外部字节 replay 验证。
 const shapes=vi.hoisted(()=>({optimize:vi.fn()}));
@@ -211,6 +211,13 @@ describe('漫画模型固定版本和完整性',()=>{
         cache.match.mockImplementation(async(url:string)=>MANGA_OCR_ASSETS.some(asset=>url.endsWith(asset.path))?response(1):undefined);
         expect(await mangaOcrModelStatus()).toEqual({ready:true,bytes:MANGA_OCR_MODEL_BYTES,inpaintingReady:false,segmentationReady:false,source:'auto'});
         cache.match.mockResolvedValue(response(1));expect(await mangaOcrModelStatus()).toEqual({ready:true,bytes:MANGA_OCR_MODEL_BYTES+MANGA_INPAINT_ASSET.bytes+MANGA_TEXT_SEGMENTATION_ASSET.bytes,inpaintingReady:true,segmentationReady:true,source:'auto'});
+        expect(await isMangaInpaintAssetCached()).toBe(true);
+        cache.match.mockResolvedValueOnce(undefined);
+        expect(await isMangaInpaintAssetCached()).toBe(false);
+        const origCaches = globalThis.caches;
+        vi.stubGlobal('caches', undefined);
+        expect(await isMangaInpaintAssetCached()).toBe(false);
+        vi.stubGlobal('caches', origCaches);
         await removeMangaOcrAssets();expect(caches.delete).toHaveBeenCalledWith(MANGA_OCR_CACHE);
     });
     it('LaMa 同样按固定版本校验并复用缓存，损坏文件重新准备',async()=>{

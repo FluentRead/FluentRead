@@ -13,10 +13,16 @@ import {
     type LocalTtsSerializedAudio,
 } from '@/src/core/messaging/offscreen';
 import {parseSpeechCues} from '@/src/core/tts/speechProgress';
-import {localTtsErrorCode, type LocalTtsAudio} from '@/src/features/local-tts/protocol';
+import {createSelectionTtsClientRequestId} from '@/src/features/selection-translation/protocol';
+import {localTtsErrorCode, type LocalTtsAudio, type LocalTtsStreamChunk} from '@/src/features/local-tts/protocol';
 import {OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
 import {createSelectionTtsPlaybackAdmission} from '../ttsPlaybackAdmission';
-import {registerOffscreenTtsAudioHandle, resolveOffscreenTtsAudioHandle} from '../ttsPlayback';
+import {
+    clearOffscreenTtsAudioHandles,
+    registerOffscreenTtsAudioHandle,
+    resolveOffscreenTtsAudioHandle,
+    type SelectionTtsStreamPlaybackController,
+} from '../ttsPlayback';
 import {
     cancelRequest,
     createCancellableRequestTracker,
@@ -42,13 +48,63 @@ function toAudioBytes(value: unknown, operation: string): Uint8Array {
     return bytes;
 }
 
+type Uint8ArrayWithToBase64 = Uint8Array & {toBase64?: () => string};
+
 function encodeBytesToBase64(bytes: Uint8Array): string {
+    const nativeToBase64 = (bytes as Uint8ArrayWithToBase64).toBase64;
+    if (typeof nativeToBase64 === 'function') return nativeToBase64.call(bytes);
     // 数秒 WAV 即达数十万字节；按块转换避免逐字节拼接字符串，同时不超过函数参数上限。
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
     }
     return btoa(binary);
+}
+
+const MAX_OFFSCREEN_AUDIO_HANDLES = 8;
+const OFFSCREEN_AUDIO_HANDLE_TTL_MS = 60_000;
+const OFFSCREEN_STREAM_CLAIM_TIMEOUT_MS = 15_000;
+
+interface OffscreenBufferHandle {
+    readonly kind: 'buffer';
+    readonly audio: ArrayBuffer;
+    readonly contentType: string;
+    readonly expiresAt: number;
+}
+
+interface OffscreenStreamHandle {
+    readonly kind: 'stream';
+    readonly contentType: string;
+    readonly expiresAt: number;
+    readonly chunks: LocalTtsStreamChunk[];
+    readonly abort: () => void;
+    readonly completion: Promise<void>;
+    claimed: boolean;
+    finished: boolean;
+    error?: unknown;
+    claimTimer?: ReturnType<typeof setTimeout>;
+    controller?: SelectionTtsStreamPlaybackController;
+}
+
+type OffscreenAudioHandleEntry = OffscreenBufferHandle | OffscreenStreamHandle;
+
+function stitchWavBuffers(chunks: readonly ArrayBuffer[]): ArrayBuffer {
+    if (chunks.length === 1) return chunks[0]!;
+    let totalDataBytes = 0;
+    for (const chunk of chunks) totalDataBytes += chunk.byteLength - 44;
+    const merged = new ArrayBuffer(44 + totalDataBytes);
+    const bytes = new Uint8Array(merged);
+    bytes.set(new Uint8Array(chunks[0]!, 0, 44), 0);
+    const view = new DataView(merged);
+    view.setUint32(4, 36 + totalDataBytes, true);
+    view.setUint32(40, totalDataBytes, true);
+    let offset = 44;
+    for (const chunk of chunks) {
+        const pcm = new Uint8Array(chunk, 44);
+        bytes.set(pcm, offset);
+        offset += pcm.byteLength;
+    }
+    return merged;
 }
 
 function serializeLocalTtsAudio(value: LocalTtsAudio, preferHandle: boolean): LocalTtsSerializedAudio {
@@ -66,6 +122,56 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
     const ttsAdmission = createSelectionTtsPlaybackAdmission();
     const localTtsRequests = createCancellableRequestTracker(256);
     const activeLocalTts = localTtsRequests.active;
+    const offscreenHandles = new Map<string, OffscreenAudioHandleEntry>();
+
+    const disposeHandleEntry = (entry: OffscreenAudioHandleEntry): void => {
+        if (entry.kind === 'stream') {
+            clearTimeout(entry.claimTimer);
+            entry.claimTimer = undefined;
+            if (!entry.finished) entry.abort();
+        }
+    };
+
+    const pruneHandles = (): void => {
+        const now = Date.now();
+        for (const [id, entry] of offscreenHandles) {
+            if (now >= entry.expiresAt) {
+                offscreenHandles.delete(id);
+                disposeHandleEntry(entry);
+            }
+        }
+    };
+
+    const storeHandle = (entry: OffscreenAudioHandleEntry): string => {
+        pruneHandles();
+        while (offscreenHandles.size >= MAX_OFFSCREEN_AUDIO_HANDLES) {
+            const oldestId = offscreenHandles.keys().next().value!;
+            const oldest = offscreenHandles.get(oldestId)!;
+            offscreenHandles.delete(oldestId);
+            disposeHandleEntry(oldest);
+        }
+        const id = createSelectionTtsClientRequestId();
+        offscreenHandles.set(id, entry);
+        return id;
+    };
+
+    const getHandle = (id: string): OffscreenAudioHandleEntry | undefined => {
+        pruneHandles();
+        return offscreenHandles.get(id);
+    };
+
+    const releaseHandle = (id: string): void => {
+        const entry = offscreenHandles.get(id);
+        if (!entry) return;
+        offscreenHandles.delete(id);
+        disposeHandleEntry(entry);
+    };
+
+    const clearAllHandles = (): void => {
+        for (const entry of offscreenHandles.values()) disposeHandleEntry(entry);
+        offscreenHandles.clear();
+        clearOffscreenTtsAudioHandles();
+    };
 
     const guardedSelectionControl = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
         (message, sender, sendResponse) => {
@@ -97,6 +203,70 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                         errorCode: 'selection-tts-permit-invalid',
                         receiverId: ttsAdmission.read().receiverId,
                     };
+                }
+                const handleId = typeof message.offscreenAudioId === 'string' && message.offscreenAudioId
+                    ? message.offscreenAudioId
+                    : undefined;
+                if (handleId) {
+                    const entry = getHandle(handleId);
+                    if (!entry) {
+                        return {
+                            success: false,
+                            error: '本地 TTS 音频句柄已失效',
+                            errorCode: 'offscreen-audio-missing',
+                        };
+                    }
+                    const {offscreenAudioId: _unused, ...playPayload} = message;
+                    if (entry.kind === 'buffer') {
+                        await dependencies.ttsPlayer.play({
+                            ...playPayload,
+                            audioBytes: new Uint8Array(entry.audio),
+                            contentType: typeof playPayload.contentType === 'string' ? playPayload.contentType : entry.contentType,
+                        });
+                        return {success: true};
+                    }
+                    entry.claimed = true;
+                    clearTimeout(entry.claimTimer);
+                    entry.claimTimer = undefined;
+                    const firstChunk = entry.chunks[0]!;
+                    let controller: SelectionTtsStreamPlaybackController;
+                    try {
+                        controller = await dependencies.ttsPlayer.playStream!(
+                            {
+                                ...playPayload,
+                                contentType: typeof playPayload.contentType === 'string' ? playPayload.contentType : entry.contentType,
+                            },
+                            {
+                                audioBytes: new Uint8Array(firstChunk.audio),
+                                contentType: entry.contentType,
+                                durationSeconds: firstChunk.durationSeconds,
+                                ...(firstChunk.timings === undefined ? {} : {timings: firstChunk.timings}),
+                            },
+                            {onCancel: entry.abort},
+                        );
+                    } catch (error) {
+                        entry.claimed = false;
+                        if (!entry.finished && offscreenHandles.has(handleId)) {
+                            entry.claimTimer = setTimeout(() => {
+                                releaseHandle(handleId);
+                            }, OFFSCREEN_STREAM_CLAIM_TIMEOUT_MS);
+                        }
+                        throw error;
+                    }
+                    offscreenHandles.delete(handleId);
+                    entry.controller = controller;
+                    for (let index = 1; index < entry.chunks.length; index += 1) {
+                        const queued = entry.chunks[index]!;
+                        controller.appendChunk({
+                            audioBytes: new Uint8Array(queued.audio),
+                            contentType: entry.contentType,
+                            durationSeconds: queued.durationSeconds,
+                            ...(queued.timings === undefined ? {} : {timings: queued.timings}),
+                        });
+                    }
+                    if (entry.error !== undefined) controller.fail(entry.error);
+                    else if (entry.finished) controller.finish();
+                    return {success: true};
                 }
                 await dependencies.ttsPlayer.play(message);
                 return {success: true};
@@ -146,11 +316,56 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
         },
         LOCAL_TTS_REMOVE_MODEL: (message, _sender, sendResponse) => {
             if (!dependencies.localTts) { sendResponse({success: false, error: '本地 TTS 未启用'}); return true; }
+            clearAllHandles();
             respondWith(
                 () => dependencies.localTts!.removeModel(parseOffscreenRequest('LOCAL_TTS_REMOVE_MODEL', message)),
                 sendResponse,
                 () => ({success: true}),
             );
+            return true;
+        },
+        LOCAL_TTS_READ_AUDIO_HANDLE: (message, _sender, sendResponse) => {
+            respondWith(async () => {
+                const {offscreenAudioId} = parseOffscreenRequest('LOCAL_TTS_READ_AUDIO_HANDLE', message);
+                const entry = getHandle(offscreenAudioId);
+                if (!entry) {
+                    return {success: false, error: '本地 TTS 音频句柄已失效', errorCode: 'offscreen-audio-missing'};
+                }
+                if (entry.kind === 'buffer') {
+                    return {
+                        success: true,
+                        audioBase64: encodeBytesToBase64(toAudioBytes(entry.audio, '本地 TTS 合成')),
+                        contentType: entry.contentType,
+                    };
+                }
+                clearTimeout(entry.claimTimer);
+                entry.claimTimer = undefined;
+                await entry.completion;
+                if (entry.error !== undefined) {
+                    offscreenHandles.delete(offscreenAudioId);
+                    throw entry.error;
+                }
+                const merged = stitchWavBuffers(entry.chunks.map(chunk => chunk.audio));
+                offscreenHandles.set(offscreenAudioId, {
+                    kind: 'buffer',
+                    audio: merged,
+                    contentType: entry.contentType,
+                    expiresAt: Date.now() + OFFSCREEN_AUDIO_HANDLE_TTL_MS,
+                });
+                return {
+                    success: true,
+                    audioBase64: encodeBytesToBase64(toAudioBytes(merged, '本地 TTS 合成')),
+                    contentType: entry.contentType,
+                };
+            }, sendResponse, (response) => response);
+            return true;
+        },
+        LOCAL_TTS_RELEASE_AUDIO_HANDLE: (message, _sender, sendResponse) => {
+            respondWith(async () => {
+                const {offscreenAudioId} = parseOffscreenRequest('LOCAL_TTS_RELEASE_AUDIO_HANDLE', message);
+                releaseHandle(offscreenAudioId);
+                return {success: true};
+            }, sendResponse, (response) => response);
             return true;
         },
         LOCAL_TTS_SYNTHESIZE: (message, _sender, sendResponse) => {
@@ -177,8 +392,93 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                 requestId,
                 sendResponse,
                 '本地 TTS 请求已取消',
-                (signal) => dependencies.localTts!.synthesize(parseOffscreenRequest('LOCAL_TTS_SYNTHESIZE', message), signal),
-                (result) => ({success: true, ...serializeLocalTtsAudio(result, preferHandle), requestId}),
+                async (signal): Promise<{kind: 'audio'; value: LocalTtsAudio} | {kind: 'serialized'; value: LocalTtsSerializedAudio}> => {
+                    const parsed = parseOffscreenRequest('LOCAL_TTS_SYNTHESIZE', message);
+                    if (parsed.preferHandle === true) {
+                        const synthesizeWavStream = dependencies.localTts!.synthesizeWavStream;
+                        if (synthesizeWavStream && typeof dependencies.ttsPlayer.playStream === 'function') {
+                            const serialized = await new Promise<LocalTtsSerializedAudio>((resolve, reject) => {
+                                const streamAbort = new AbortController();
+                                let firstChunkSettled = false;
+                                const onRequestAbort = () => streamAbort.abort();
+                                signal.addEventListener('abort', onRequestAbort, {once: true});
+                                const chunks: LocalTtsStreamChunk[] = [];
+                                let entry: OffscreenStreamHandle | null = null;
+                                let handleId = '';
+                                const finishCompletion = (() => {
+                                    let resolveDone!: () => void;
+                                    const completion = new Promise<void>((done) => { resolveDone = done; });
+                                    return {completion, resolveDone};
+                                })();
+
+                                void synthesizeWavStream(parsed, (chunk) => {
+                                    chunks.push(chunk);
+                                    if (!firstChunkSettled) {
+                                        firstChunkSettled = true;
+                                        signal.removeEventListener('abort', onRequestAbort);
+                                        const streamEntry: OffscreenStreamHandle = {
+                                            kind: 'stream',
+                                            contentType: 'audio/wav',
+                                            expiresAt: Date.now() + OFFSCREEN_AUDIO_HANDLE_TTL_MS,
+                                            chunks,
+                                            abort: () => streamAbort.abort(),
+                                            completion: finishCompletion.completion,
+                                            claimed: false,
+                                            finished: false,
+                                        };
+                                        entry = streamEntry;
+                                        handleId = storeHandle(streamEntry);
+                                        streamEntry.claimTimer = setTimeout(() => {
+                                            releaseHandle(handleId);
+                                        }, OFFSCREEN_STREAM_CLAIM_TIMEOUT_MS);
+                                        resolve({
+                                            offscreenAudioId: handleId,
+                                            contentType: 'audio/wav',
+                                            voice: chunk.voice,
+                                            ...(chunk.timings === undefined ? {} : {timings: parseSpeechCues(chunk.timings)}),
+                                            ...(chunk.backend === undefined ? {} : {backend: chunk.backend}),
+                                        });
+                                        return;
+                                    }
+                                    entry!.controller?.appendChunk({
+                                        audioBytes: new Uint8Array(chunk.audio),
+                                        contentType: 'audio/wav',
+                                        durationSeconds: chunk.durationSeconds,
+                                        ...(chunk.timings === undefined ? {} : {timings: chunk.timings}),
+                                    });
+                                }, streamAbort.signal).then(() => {
+                                    signal.removeEventListener('abort', onRequestAbort);
+                                    if (!firstChunkSettled) {
+                                        firstChunkSettled = true;
+                                        reject(new Error('本地 TTS 未返回音频'));
+                                        return;
+                                    }
+                                    entry!.finished = true;
+                                    entry!.controller?.finish();
+                                    finishCompletion.resolveDone();
+                                }, (error) => {
+                                    signal.removeEventListener('abort', onRequestAbort);
+                                    if (!firstChunkSettled) {
+                                        firstChunkSettled = true;
+                                        reject(error);
+                                        return;
+                                    }
+                                    entry!.error = error;
+                                    entry!.finished = true;
+                                    entry!.controller?.fail(error);
+                                    finishCompletion.resolveDone();
+                                });
+                            });
+                            return {kind: 'serialized', value: serialized};
+                        }
+                    }
+                    return {kind: 'audio', value: await dependencies.localTts!.synthesize(parsed, signal)};
+                },
+                (result) => ({
+                    success: true,
+                    ...(result.kind === 'audio' ? serializeLocalTtsAudio(result.value, preferHandle) : result.value),
+                    requestId,
+                }),
                 // 错误码是本地模型不可用的跨消息契约；后台策略据此回退在线朗读。
                 (error) => ({success: false, error: errorMessage(error), errorCode: localTtsErrorCode(error), requestId}),
             );

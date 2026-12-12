@@ -19,6 +19,7 @@ import {getCourseCaptionRequest, hasBilibiliCaptionHint} from './courseCaptionDa
 import {requestBilibiliCaptionManifest} from './bilibiliCaptionBridge';
 import {cuesToSrt} from './youtubeSubtitleData';
 import {VideoTranslationCache} from './translationCache';
+import {computeSeekKeepSources} from './captionClock';
 import {fitVideoSubtitleFontSize} from './subtitleLayout';
 import {setSubtitlePanelScrollable, resetSubtitlePanelLayout} from './subtitleControlLayout';
 import {chooseTargetHumanCaptionTrack, getCaptionPlatform, isMeetingCaptionPlatform, PLATFORM_CAPTION_SELECTORS, findCaptionEnableButton, findTeamsCaptionMenuStep, captionLanguageMatch} from './platforms';
@@ -534,30 +535,80 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         fittedInputs = inputs;
     };
 
+    const applyReadingResult = (result: {text: string; language: string} | null) => {
+        if (!result?.text) {
+            readingLine!.textContent = '';
+            readingLine!.hidden = true;
+            return;
+        }
+        readingLine!.textContent = result.text;
+        readingLine!.lang = `${result.language.split('-')[0]}-Latn`;
+        readingLine!.setAttribute('aria-label', translate(`video.readingAnnotation.${result.language.split('-')[0]}`, config.uiLanguage));
+        readingLine!.hidden = false;
+    };
+
+    const prefetchUpcomingReadings = (cues: readonly VideoSubtitleCue[], currentMs: number, language: string) => {
+        if (!cues.length) {
+            readings.retainPrefetches([]);
+            return;
+        }
+        const upcoming: Array<{text: string; language: string}> = [];
+        for (const item of cues) {
+            if (item.startMs <= currentMs) continue;
+            upcoming.push({text: normalizeVideoCaptionText(item.text).slice(0, 3000), language});
+            if (upcoming.length >= 3) break;
+        }
+        readings.retainPrefetches(upcoming);
+        for (const item of upcoming) {
+            if (readings.peek(item.text, item.language) !== undefined) continue;
+            void readings.request(item.text, item.language, true).catch(() => undefined);
+        }
+    };
+
     // 读音拥有独立的句子身份，翻译服务切换或失败不能决定读音是否可见。
-    const syncReading = (source: string, language: string) => {
+    const syncReading = (source: string, language: string, cues: readonly VideoSubtitleCue[], currentMs: number) => {
         const visible = browserCapabilities.extensionDom && config.videoSubtitleAppearance.readingAnnotation === true && config.videoSubtitleDisplayMode !== 'translation-only';
         const next = visible ? JSON.stringify([source, language]) : '';
         if (next === readingSignature) return;
         readingSignature = next;
         const current = ++readingGeneration;
-        readings.cancelPending();
-        if (readingLine) { readingLine.textContent = ''; readingLine.hidden = true; }
-        if (!visible) return;
+        if (!visible) {
+            readings.cancelPending();
+            applyReadingResult(null);
+            return;
+        }
+        const cached = readings.peek(source, language);
+        if (cached !== undefined) {
+            applyReadingResult(cached);
+            prefetchUpcomingReadings(cues, currentMs, language);
+            return;
+        }
+        applyReadingResult(null);
         void readings.request(source, language).then(result => {
-            if (disposed || current !== readingGeneration || !readingLine || !result?.text || !host || host.hidden) return;
-            readingLine.textContent = result.text;
-            readingLine.lang = `${result.language.split('-')[0]}-Latn`;
-            readingLine.setAttribute('aria-label', translate(`video.readingAnnotation.${result.language.split('-')[0]}`, config.uiLanguage));
-            readingLine.hidden = false;
+            if (disposed || current !== readingGeneration || !result?.text || !host || host.hidden) return;
+            applyReadingResult(result);
             fit();
         }).catch(() => { /* 注音失败保留原文与译文；切句或重新开启时可再次尝试。 */ });
+        prefetchUpcomingReadings(cues, currentMs, language);
     };
 
+    const getPretranslationWindowMs = () => getVideoPretranslationWindowMs(
+        config.videoService || config.service,
+        config.customOpenAIProviders,
+        config.compositeTranslationProviders,
+    );
+    const onVideoSeeked = () => {
+        const cues = activeCues();
+        if (cues.length > 0) {
+            const currentMs = video!.currentTime * 1000 - config.videoSubtitleOffsetMs;
+            cache.abortPrefetchesNotIn(computeSeekKeepSources(cues, currentMs, getPretranslationWindowMs(), video!.playbackRate));
+        }
+        sync();
+    };
     const onVideoMediaEvent = () => sync();
     const unbindVideoEvents = () => {
         if (!boundVideo) return;
-        boundVideo.removeEventListener('seeked', onVideoMediaEvent);
+        boundVideo.removeEventListener('seeked', onVideoSeeked);
         boundVideo.removeEventListener('timeupdate', onVideoMediaEvent);
         boundVideo.removeEventListener('seeking', schedule);
         boundVideo.removeEventListener('play', played);
@@ -569,7 +620,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         unbindVideoEvents();
         if (!next) return;
         boundVideo = next;
-        boundVideo.addEventListener('seeked', onVideoMediaEvent);
+        boundVideo.addEventListener('seeked', onVideoSeeked);
         boundVideo.addEventListener('timeupdate', onVideoMediaEvent);
         boundVideo.addEventListener('seeking', schedule);
         boundVideo.addEventListener('play', played);
@@ -599,12 +650,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     };
     const primeUpcomingCues = (cues: readonly VideoSubtitleCue[], time: number) => {
         if (!cues.length || !video || video.paused || config.videoSubtitleDisplayMode === 'original-only') return;
-        const windowMs = getVideoPretranslationWindowMs(
-            config.videoService || config.service,
-            config.customOpenAIProviders,
-            config.compositeTranslationProviders,
-        );
-        cache.primeUpcoming(cues, time * 1000, windowMs, video.playbackRate, (text, prefetch) => cache.request(text, prefetch));
+        cache.primeUpcoming(cues, time * 1000, getPretranslationWindowMs(), video.playbackRate, (text, prefetch) => cache.request(text, prefetch));
     };
 
     const restoreCaptionVisibility = () => {
@@ -986,7 +1032,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         layoutInputs = {width, height, maximumHeight, fontSize: 20 * config.videoSubtitleAppearance.fontScale / 100,
             fontFamily: appearance['--fluent-read-video-subtitle-font-family'], lineSpacing: appearance['--fluent-read-video-subtitle-line-spacing']};
         if (sourceLine.textContent !== source) sourceLine.textContent = source;
-        syncReading(source, timeline.language || sourceTrack?.language || config.from || 'auto');
+        syncReading(source, timeline.language || sourceTrack?.language || config.from || 'auto', cues, time * 1000);
         if (readingLine && !readingLine.hidden) {
             const label = translate(`video.readingAnnotation.${readingLine.lang.split('-')[0]}`, config.uiLanguage);
             if (readingLine.getAttribute('aria-label') !== label) readingLine.setAttribute('aria-label', label);

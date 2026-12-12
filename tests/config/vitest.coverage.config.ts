@@ -544,6 +544,7 @@ export default defineConfig({
                 'src/app/offscreen/routes/translationRoutes.ts',
                 'src/app/offscreen/routes/imageRoutes.ts',
                 'src/app/offscreen/routes/mediaAndHighlightRoutes.ts',
+                'src/app/offscreen/chromeTranslationErrors.ts',
                 'src/app/offscreen/translation.ts',
                 'src/app/offscreen/ttsPlayback.ts',
                 'src/app/offscreen/ttsPlaybackAdmission.ts',

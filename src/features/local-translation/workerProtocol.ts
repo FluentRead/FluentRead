@@ -1,7 +1,7 @@
 /**
  * @file src/features/local-translation/workerProtocol.ts
  * 文件职责：定义本地翻译 Worker 与离屏拥有者共用的消息契约。
- * 主要内容：关联翻译或释放请求、模型及语言字段，验证成功译文、单线程重试提示和有限性能诊断。
+ * 主要内容：关联翻译、取消或释放请求、模型及语言字段，验证成功译文、单线程重试提示和有限性能诊断。
  * 模块边界：只验证序列化边界，不初始化模型、不下载资源、不改变队列或取消状态；模型准备由下载管理器负责，不伪造 Worker prepare 操作。
  */
 import {isLocalTranslationModel, type LocalTranslationModelId} from '@/src/core/config/localTranslation';
@@ -20,7 +20,8 @@ interface TranslationRequest {
     singleThread?: boolean;
 }
 interface DisposalRequest {requestId: number; type: 'dispose'; model?: LocalTranslationModelId; singleThread?: boolean}
-export type LocalTranslationWorkerRequest = TranslationRequest | DisposalRequest;
+interface CancelRequest {requestId: number; type: 'cancel'}
+export type LocalTranslationWorkerRequest = TranslationRequest | DisposalRequest | CancelRequest;
 export type LocalTranslationWorkerCommand = Omit<TranslationRequest, 'requestId'> | Omit<DisposalRequest, 'requestId'>;
 export interface LocalTranslationWorkerResponse {
     requestId: number;
@@ -38,7 +39,9 @@ const translation = shape<TranslationRequest>({...envelope, type: oneOf('transla
     text: isNonEmptyString, sourceLanguage: isNonEmptyString, targetLanguage: isNonEmptyString,
     format: optional(oneOf('plain', 'inline-markup')), priority: optional(oneOf('interactive', 'batch'))});
 const disposal = shape<DisposalRequest>({...envelope, type: oneOf('dispose'), model: optional(isLocalTranslationModel)});
-const request: Validator<LocalTranslationWorkerRequest> = (value): value is LocalTranslationWorkerRequest => translation(value) || disposal(value);
+const cancellation = shape<CancelRequest>({requestId: isPositiveSafeInteger, type: oneOf('cancel')});
+const request: Validator<LocalTranslationWorkerRequest> = (value): value is LocalTranslationWorkerRequest =>
+    translation(value) || disposal(value) || cancellation(value);
 const response = shape<LocalTranslationWorkerResponse>({
     requestId: isPositiveSafeInteger, success: isBoolean, model: optional(isString), result: optional(isString), error: optional(isString),
     dtype: optional(isString), backend: optional(oneOf('wasm', 'webgpu')), elapsedMs: optional(isFiniteNumber), retrySingleThread: optional(isBoolean),

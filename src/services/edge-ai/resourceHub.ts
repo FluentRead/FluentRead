@@ -1,7 +1,7 @@
 /**
  * @file src/services/edge-ai/resourceHub.ts
  * 文件职责：作为端侧 AI 资源中心的应用编排服务，聚合本地翻译、OCR/修补、Kokoro TTS 与 Whisper ASR 四大端侧引擎的硬件状态、镜像测速、存储配额与生命周期操作。
- * 主要内容：提供 createEdgeAiResourceHub 工厂与 normalizeEdgeMirrorPreferenceRecord，通过纯依赖注入适配器并发读取四大引擎清单并隔离单引擎故障，缓存最近快照以在镜像测速时零离屏 IPC 原地更新并在单引擎操作后仅刷新目标引擎与配额；支持测速并优选镜像、按引擎分派 prepare/pause/cancel/remove，以及在清理空闲模型时并发清理独立缓存引擎（local-translation/local-ocr）同时安全串行清理共享 transformers-cache 引擎（local-tts/local-asr）。
+ * 主要内容：提供 createEdgeAiResourceHub 工厂与 normalizeEdgeMirrorPreferenceRecord，优先通过单次聚合概览采集（并回退并发读取）汇总四大引擎清单与硬件/配额并隔离单引擎故障，合并在途快照查询、缓存归一化镜像偏好与最近快照以在镜像测速时零离屏 IPC 原地更新并在单引擎操作后仅刷新目标引擎与配额；支持测速并优选镜像、按引擎分派 prepare/pause/cancel/remove，以及在清理空闲模型时并发清理独立缓存引擎（local-translation/local-ocr）同时安全串行清理共享 transformers-cache 引擎（local-tts/local-asr）。
  * 模块边界：本文件位于 services 应用编排层，仅依赖 core/edge-ai 与 platform/http 共享偏好，不直接访问 browser.runtime、CacheStorage、IndexedDB 或任何 feature 内部实现。
  */
 
@@ -57,10 +57,23 @@ export interface EdgeResourceHubEngineAdapters {
     };
 }
 
+export interface EdgeSnapshotOverviewResult {
+    readonly hardware: EdgeHardwareCapabilities;
+    readonly estimate: StorageEstimateLike | null;
+    readonly localTranslation: readonly EdgeModelInventoryItem[];
+    readonly localOcr: readonly EdgeModelInventoryItem[];
+    readonly localTts: readonly EdgeModelInventoryItem[];
+}
+
 export interface EdgeResourceHubAdapters {
     readonly now?: () => number;
     readonly probeHardware: (forceRefresh?: boolean) => Promise<EdgeHardwareCapabilities>;
     readonly estimateStorage: () => Promise<StorageEstimateLike | null>;
+    readonly collectSnapshotOverview?: (options: {
+        readonly forceHardwareRefresh: boolean;
+        readonly preferenceState: EdgeMirrorPreferenceState;
+        readonly mirrors: readonly EdgeMirrorProbeResult[];
+    }) => Promise<EdgeSnapshotOverviewResult | null>;
     readonly probeMirrors: (options?: {customMirrorUrl?: string}) => Promise<readonly EdgeMirrorProbeResult[]>;
     readonly getCachedMirrors?: (now: number) => readonly EdgeMirrorProbeResult[];
     readonly readMirrorPreference: () => Promise<unknown>;
@@ -139,9 +152,19 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
     const now = adapters.now ?? Date.now;
     const readCachedMirrors = adapters.getCachedMirrors ?? ((timestamp: number) => getCachedMirrorProbeResults(timestamp));
     let lastSnapshot: EdgeResourceHubSnapshot | null = null;
+    let cachedPreference: EdgeMirrorPreferenceState | null = null;
+    let inflightSnapshot: Promise<EdgeResourceHubSnapshot> | null = null;
+    let inflightForceHardwareSnapshot: Promise<EdgeResourceHubSnapshot> | null = null;
+
+    function invalidateInflightSnapshots(): void {
+        inflightSnapshot = null;
+        inflightForceHardwareSnapshot = null;
+    }
 
     async function readPreferences(): Promise<EdgeMirrorPreferenceState> {
+        if (cachedPreference) return cachedPreference;
         const state = normalizeEdgeMirrorPreferenceRecord(await adapters.readMirrorPreference());
+        cachedPreference = state;
         setSharedModelMirrorPreferences(state);
         return state;
     }
@@ -170,6 +193,7 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
             customMirrorUrl: nextCustom,
         };
         await adapters.writeMirrorPreference(next);
+        cachedPreference = next;
         setSharedModelMirrorPreferences(next);
         return next;
     }
@@ -201,13 +225,51 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
         options: {forceHardwareRefresh?: boolean; mirrors?: readonly EdgeMirrorProbeResult[]; preferenceState?: EdgeMirrorPreferenceState} = {},
     ): Promise<EdgeResourceHubSnapshot> {
         const timestamp = now();
-        const [hardware, estimate, preferenceState, items] = await Promise.all([
-            adapters.probeHardware(options.forceHardwareRefresh === true),
-            adapters.estimateStorage().catch(() => null),
-            options.preferenceState ? Promise.resolve(options.preferenceState) : readPreferences(),
-            collectInventory(),
-        ]);
+        const forceHardwareRefresh = options.forceHardwareRefresh === true;
+        const preferenceState = options.preferenceState ?? await readPreferences();
         const mirrors = options.mirrors ? [...options.mirrors] : [...readCachedMirrors(timestamp)];
+
+        let hardware: EdgeHardwareCapabilities;
+        let estimate: StorageEstimateLike | null;
+        let items: EdgeModelInventoryItem[];
+
+        if (adapters.collectSnapshotOverview) {
+            const [overview, localAsrItems] = await Promise.all([
+                adapters.collectSnapshotOverview({forceHardwareRefresh, preferenceState, mirrors}).catch(() => null),
+                safeList(adapters.engines.localAsr.list),
+            ]);
+            if (overview) {
+                hardware = overview.hardware;
+                estimate = overview.estimate;
+                items = [
+                    ...overview.localTranslation,
+                    ...overview.localOcr,
+                    ...overview.localTts,
+                    ...localAsrItems,
+                ];
+            } else {
+                const [fallbackHardware, fallbackEstimate, translationItems, ocrItems, ttsItems] = await Promise.all([
+                    adapters.probeHardware(forceHardwareRefresh),
+                    adapters.estimateStorage().catch(() => null),
+                    safeList(adapters.engines.localTranslation.list),
+                    safeList(adapters.engines.localOcr.list),
+                    safeList(adapters.engines.localTts.list),
+                ]);
+                hardware = fallbackHardware;
+                estimate = fallbackEstimate;
+                items = [...translationItems, ...ocrItems, ...ttsItems, ...localAsrItems];
+            }
+        } else {
+            const [probedHardware, storageEstimate, collectedItems] = await Promise.all([
+                adapters.probeHardware(forceHardwareRefresh),
+                adapters.estimateStorage().catch(() => null),
+                collectInventory(),
+            ]);
+            hardware = probedHardware;
+            estimate = storageEstimate;
+            items = collectedItems;
+        }
+
         const storage = summarizeEdgeStorage(items, estimate);
         lastSnapshot = {
             generatedAt: timestamp,
@@ -240,10 +302,26 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
 
     return {
         getSnapshot(options) {
-            return buildSnapshot({forceHardwareRefresh: options?.forceHardwareRefresh});
+            const forceHardwareRefresh = options?.forceHardwareRefresh === true;
+            if (forceHardwareRefresh) {
+                if (inflightForceHardwareSnapshot) return inflightForceHardwareSnapshot;
+                const pending = buildSnapshot({forceHardwareRefresh: true}).finally(() => {
+                    if (inflightForceHardwareSnapshot === pending) inflightForceHardwareSnapshot = null;
+                });
+                inflightForceHardwareSnapshot = pending;
+                return pending;
+            }
+            const existing = inflightSnapshot ?? inflightForceHardwareSnapshot;
+            if (existing) return existing;
+            const pending = buildSnapshot({forceHardwareRefresh: false}).finally(() => {
+                if (inflightSnapshot === pending) inflightSnapshot = null;
+            });
+            inflightSnapshot = pending;
+            return pending;
         },
 
         async probeMirrors(options) {
+            invalidateInflightSnapshots();
             const preferenceState = await updatePreferences(options);
             const mirrors = await adapters.probeMirrors(
                 preferenceState.customMirrorUrl ? {customMirrorUrl: preferenceState.customMirrorUrl} : undefined,
@@ -267,6 +345,7 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
         },
 
         async runAction(payload) {
+            invalidateInflightSnapshots();
             const preferenceState = payload.action === 'prepare'
                 ? await updatePreferences({preference: payload.preference, customMirrorUrl: payload.customMirrorUrl})
                 : await readPreferences();
@@ -317,6 +396,7 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
         },
 
         async clearIdleModels() {
+            invalidateInflightSnapshots();
             // 步骤 1：独立缓存引擎按引擎并发清理，共享 transformers-cache 引擎（TTS/ASR）保持严格串行，绝不整库清空共享缓存。
             const items = await collectInventory();
             const statusById = new Map<string, 'removed' | 'skipped'>();

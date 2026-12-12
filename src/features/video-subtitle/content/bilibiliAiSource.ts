@@ -46,8 +46,12 @@ export class BilibiliAiSource {
         this.capture = new VideoAiFullCaptureController({
             getVideo: ports.getVideo, getAudio: ports.getAudio, getModel: ports.getModel,
             isSupported: () => !this.disposed && Boolean(this.key),
-            onSessionStart: session => { this.requests.start(session, ports.getProvider() === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : ports.getModel(), ports.getLanguage(),
-                {provider: ports.getProvider(), nativeBaseUrl: ports.getNativeBaseUrl()}); },
+            onSessionStart: session => {
+                const identity = this.requests.start(session, ports.getProvider() === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : ports.getModel(), ports.getLanguage(),
+                    {provider: ports.getProvider(), nativeBaseUrl: ports.getNativeBaseUrl()});
+                if (identity) void sendVideoSubtitleRequest(ports.send, {type: 'fluentReadPrepareLocalVideoModel', ...identity, keepWarm: true})
+                    .catch(() => undefined);
+            },
             onInvalidate: (_reason, session) => cancel(session, 'cancel'),
             transcribe: async chunk => {
                 const identity = this.requests.read(chunk.sessionId);

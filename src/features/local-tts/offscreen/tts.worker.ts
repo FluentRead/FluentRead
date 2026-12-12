@@ -27,6 +27,8 @@ import {parseLocalTtsWorkerRequest, type LocalTtsWorkerRequest as WorkerRequest,
 
 type LocalTtsDevice = InferenceBackend;
 
+const workerCacheHandles = new WeakMap<CacheStorage, Map<string, Promise<Cache>>>();
+
 let modelPromise: Promise<KokoroTTS> | null = null;
 let modelBackend: LocalTtsDevice | undefined;
 let taskQueue: Promise<void> = Promise.resolve();
@@ -34,6 +36,39 @@ let fetchPatched = false;
 let gpuUnavailable = false;
 let cpuLocked = false;
 let gpuProbePromise: Promise<boolean> | null = null;
+let activeRequestId: number | null = null;
+const queuedRequestIds = new Set<number>();
+const cancelledRequestIds = new Set<number>();
+
+function createCancelledError(): Error & {cancelled: true} {
+    return Object.assign(new Error('本地 TTS 请求已取消'), {cancelled: true as const});
+}
+
+function isCancelledError(error: unknown): error is {cancelled: true} {
+    return typeof error === 'object' && error !== null && (error as {cancelled?: unknown}).cancelled === true;
+}
+
+function throwIfCancelled(requestId: number): void {
+    if (cancelledRequestIds.has(requestId)) throw createCancelledError();
+}
+
+function openWorkerCache(name: string): Promise<Cache> {
+    let map = workerCacheHandles.get(caches);
+    if (!map) {
+        map = new Map<string, Promise<Cache>>();
+        workerCacheHandles.set(caches, map);
+    }
+    let handle = map.get(name);
+    if (!handle) {
+        const currentMap = map;
+        handle = caches.open(name).catch((error) => {
+            currentMap.delete(name);
+            throw error;
+        });
+        currentMap.set(name, handle);
+    }
+    return handle;
+}
 
 function isLocalCacheError(error: unknown): boolean {
     if (errorMessage(error).includes('本地 TTS 缓存')) return true;
@@ -79,7 +114,7 @@ async function localCacheFetch(
     if (typeof caches === 'undefined') throw new Error('本地 TTS 缓存不可用');
 
     const isVoiceFile = url.startsWith(`${LOCAL_TTS_VOICE_PATH}/`);
-    const cache = await caches.open(isVoiceFile ? 'kokoro-voices' : 'transformers-cache');
+    const cache = await openWorkerCache(isVoiceFile ? 'kokoro-voices' : 'transformers-cache');
     const cacheUrls = modelCacheUrls(url);
     const pinnedUrl = cacheUrls[0];
     for (const cacheUrl of cacheUrls) {
@@ -135,7 +170,7 @@ async function createModel(device: LocalTtsDevice): Promise<KokoroTTS> {
     const wasmUrl = resolveOnnxWasmAssetPaths(extensionUrl).wasm;
     return paceLocalInitialization(() => wasm && wasmUrl.split(/[?#]/, 1)[0]!.endsWith('.gz')
         ? withCompressedWasmBinary(wasm, wasmUrl, create)
-        : create());
+        : create(), device === 'webgpu' ? {skipRest: true} : undefined);
 }
 
 async function hasUsableWebGpu(): Promise<boolean> {
@@ -264,47 +299,210 @@ export function validateAndEncodeWav(
     return buffer;
 }
 
+function quantizeFloat32Into(
+    source: Float32Array,
+    target: Int16Array,
+    offset: number,
+    state: {hasSignal: boolean; invalidSamples: number},
+): void {
+    for (let index = 0; index < source.length; index += 1) {
+        const sample = source[index]!;
+        if (!Number.isFinite(sample)) {
+            state.invalidSamples += 1;
+            continue;
+        }
+        const pcm = floatToPcm16(sample);
+        if (pcm !== 0) state.hasSignal = true;
+        target[offset + index] = pcm;
+    }
+}
+
+function quantizeAudioToPcm16(
+    samples: Float32Array | readonly Float32Array[],
+    state: {hasSignal: boolean; invalidSamples: number},
+): Int16Array {
+    if (samples instanceof Float32Array) {
+        const pcm = new Int16Array(samples.length);
+        quantizeFloat32Into(samples, pcm, 0, state);
+        return pcm;
+    }
+    let total = 0;
+    for (const part of samples) total += part.length;
+    const pcm = new Int16Array(total);
+    let offset = 0;
+    for (const part of samples) {
+        quantizeFloat32Into(part, pcm, offset, state);
+        offset += part.length;
+    }
+    return pcm;
+}
+
+export function encodePcm16Wav(
+    chunks: readonly Int16Array[],
+    totalSamples: number,
+    sampleRate: number,
+    littleEndian = IS_LITTLE_ENDIAN,
+): ArrayBuffer {
+    const dataLength = totalSamples * 2;
+    const buffer = new ArrayBuffer(44 + dataLength);
+    const view = new DataView(buffer);
+    const writeAscii = (pos: number, value: string) => {
+        for (let index = 0; index < value.length; index += 1) view.setUint8(pos + index, value.charCodeAt(index));
+    };
+    writeAscii(0, 'RIFF');
+    view.setUint32(4, 36 + dataLength, true);
+    writeAscii(8, 'WAVE');
+    writeAscii(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeAscii(36, 'data');
+    view.setUint32(40, dataLength, true);
+    if (littleEndian) {
+        const target = new Int16Array(buffer, 44, totalSamples);
+        let offset = 0;
+        for (const chunk of chunks) {
+            target.set(chunk, offset);
+            offset += chunk.length;
+        }
+    } else {
+        let byteOffset = 44;
+        for (const chunk of chunks) {
+            for (let index = 0; index < chunk.length; index += 1) {
+                view.setInt16(byteOffset, chunk[index]!, true);
+                byteOffset += 2;
+            }
+        }
+    }
+    return buffer;
+}
+
+const FIRST_CHUNK_MIN_SENTENCE_CHARS = 14;
+const FIRST_CHUNK_MIN_CLAUSE_CHARS = 20;
+const FIRST_CHUNK_MAX_CHARS = 88;
+const FIRST_CHUNK_SPLIT_THRESHOLD = 72;
+
+/** 流式模式下优先在较短句末或从句标点切出首块，降低 TTFA 同时保留自然停顿。 */
+export function splitAdaptiveFirstChunk(text: string): [string] | [string, string] {
+    if (text.length <= FIRST_CHUNK_SPLIT_THRESHOLD) return [text];
+    const windowEnd = Math.min(text.length, FIRST_CHUNK_MAX_CHARS);
+    const findBoundary = (minIndex: number, pattern: RegExp): number => {
+        for (let index = minIndex; index < windowEnd; index += 1) {
+            if (!pattern.test(text[index]!)) continue;
+            let end = index + 1;
+            while (end < text.length && /[”’"'」』)）\]】]/u.test(text[end]!)) end += 1;
+            const head = text.slice(0, end).trim();
+            const tail = text.slice(end).trim();
+            if (head && tail) return end;
+        }
+        return -1;
+    };
+    const splitAt = findBoundary(FIRST_CHUNK_MIN_SENTENCE_CHARS, /[。！？.!?\n]/u);
+    const resolved = splitAt >= 0 ? splitAt : findBoundary(FIRST_CHUNK_MIN_CLAUSE_CHARS, /[，、；,;:]/u);
+    if (resolved < 0) return [text];
+    return [text.slice(0, resolved).trim(), text.slice(resolved).trim()];
+}
+
+interface StreamChunkPayload {
+    readonly audio: ArrayBuffer;
+    readonly samplingRate: number;
+    readonly chunkIndex: number;
+    readonly timings: SpeechCue[];
+}
+
 async function synthesizeWithModel(
     model: KokoroTTS,
     text: string,
     voice: string,
     speed: number,
-): Promise<{audio: ArrayBuffer; samplingRate: number; timings: SpeechCue[]}> {
-    const chunks: Float32Array[] = [];
+    requestId: number,
+    onChunk?: (chunk: StreamChunkPayload) => void,
+): Promise<{audio?: ArrayBuffer; samplingRate: number; timings: SpeechCue[]}> {
+    const pcmChunks: Int16Array[] = [];
+    const quantizeState = {hasSignal: false, invalidSamples: 0};
+    let totalSamples = 0;
     let samplingRate: number | undefined;
     const timings: SpeechCue[] = [];
     let seconds = 0, cursor = 0;
-    const stream = model.stream(text, {voice: voice as never, speed, maxChunkLength: 180})[Symbol.asyncIterator]();
-    while (true) {
-        // WebGPU 推理不占用主 CPU 预算，仅 WASM 路径节流以保护页面流畅度。
-        const next = modelBackend === 'webgpu'
-            ? await stream.next()
-            : await paceLocalInference(() => stream.next());
-        if (next.done) break;
-        const item = next.value;
-        const rate = item.audio.sampling_rate;
-        if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 0x7fffffff
-            || (samplingRate !== undefined && samplingRate !== rate)) throw new Error('本地 TTS 音频采样率无效或不一致');
-        const samples = item.audio.audio;
-        chunks.push(samples instanceof Float32Array ? samples.slice() : concatAudio(samples));
-        samplingRate = rate;
-        const chunk = chunks.at(-1)!;
-        let matchedText = typeof item.text === 'string' && item.text ? item.text : '';
-        let start = matchedText ? text.indexOf(matchedText, cursor) : -1;
-        if (start < 0 && matchedText) {
-            const trimmed = matchedText.trim();
-            if (trimmed && trimmed !== matchedText) {
-                start = text.indexOf(trimmed, cursor);
-                if (start >= 0) matchedText = trimmed;
+    let isFirstChunk = true;
+    let emittedChunks = 0;
+    const segments: Array<{text: string; maxChunkLength: number}> = onChunk
+        ? (() => {
+            const parts = splitAdaptiveFirstChunk(text);
+            return parts.length === 2
+                ? [{text: parts[0], maxChunkLength: FIRST_CHUNK_MAX_CHARS}, {text: parts[1], maxChunkLength: 180}]
+                : [{text, maxChunkLength: 180}];
+        })()
+        : [{text, maxChunkLength: 180}];
+
+    for (const segment of segments) {
+        const stream = model.stream(segment.text, {voice: voice as never, speed, maxChunkLength: segment.maxChunkLength})[Symbol.asyncIterator]();
+        try {
+            while (true) {
+                const paceOptions = isFirstChunk ? {skipRest: true} : undefined;
+                isFirstChunk = false;
+                // WebGPU 推理不占用主 CPU 预算；WASM 仅首块免休眠以降低 TTFA，后续块保留 70% 节流。
+                const next = modelBackend === 'webgpu'
+                    ? await stream.next()
+                    : await paceLocalInference(() => {
+                        throwIfCancelled(requestId);
+                        return stream.next();
+                    }, paceOptions);
+                throwIfCancelled(requestId);
+                if (next.done) break;
+                const item = next.value;
+                const rate = item.audio.sampling_rate;
+                if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 0x7fffffff
+                    || (samplingRate !== undefined && samplingRate !== rate)) throw new Error('本地 TTS 音频采样率无效或不一致');
+                const chunkState = onChunk ? {hasSignal: false, invalidSamples: 0} : quantizeState;
+                const pcmChunk = quantizeAudioToPcm16(item.audio.audio, chunkState);
+                if (onChunk) {
+                    if (chunkState.invalidSamples) throw new Error(`本地 TTS 生成了无效音频（${chunkState.invalidSamples}/${pcmChunk.length} 个采样）`);
+                    if (chunkState.hasSignal) quantizeState.hasSignal = true;
+                } else {
+                    pcmChunks.push(pcmChunk);
+                }
+                totalSamples += pcmChunk.length;
+                samplingRate = rate;
+                let matchedText = typeof item.text === 'string' && item.text ? item.text : '';
+                let start = matchedText ? text.indexOf(matchedText, cursor) : -1;
+                if (start < 0 && matchedText) {
+                    const trimmed = matchedText.trim();
+                    if (trimmed && trimmed !== matchedText) {
+                        start = text.indexOf(trimmed, cursor);
+                        if (start >= 0) matchedText = trimmed;
+                    }
+                }
+                let chunkTiming: SpeechCue | undefined;
+                if (start >= 0 && pcmChunk.length > 0) {
+                    chunkTiming = {startChar: start, endChar: start + matchedText.length, startTime: seconds, endTime: seconds + pcmChunk.length / samplingRate};
+                    timings.push(chunkTiming);
+                    cursor = start + matchedText.length;
+                }
+                seconds += pcmChunk.length / samplingRate;
+                if (onChunk && pcmChunk.length > 0 && chunkState.hasSignal) {
+                    const chunkWav = encodePcm16Wav([pcmChunk], pcmChunk.length, rate);
+                    onChunk({
+                        audio: chunkWav,
+                        samplingRate: rate,
+                        chunkIndex: emittedChunks++,
+                        timings: chunkTiming ? [chunkTiming] : [],
+                    });
+                }
             }
+        } finally {
+            if (cancelledRequestIds.has(requestId)) void Promise.resolve(stream.return?.()).catch(() => undefined);
         }
-        if (start >= 0 && chunk.length > 0) {
-            timings.push({startChar: start, endChar: start + matchedText.length, startTime: seconds, endTime: seconds + chunk.length / samplingRate});
-            cursor = start + matchedText.length;
-        }
-        seconds += chunk.length / samplingRate;
     }
-    const audio = validateAndEncodeWav(chunks, samplingRate);
+    if (totalSamples === 0) throw new Error('本地 TTS 生成了静音音频');
+    if (quantizeState.invalidSamples) throw new Error(`本地 TTS 生成了无效音频（${quantizeState.invalidSamples}/${totalSamples} 个采样）`);
+    if (!quantizeState.hasSignal) throw new Error('本地 TTS 生成了静音音频');
+    if (onChunk) return {samplingRate: samplingRate!, timings};
+    const audio = encodePcm16Wav(pcmChunks, totalSamples, samplingRate!);
     return {audio, samplingRate: samplingRate!, timings};
 }
 
@@ -450,7 +648,10 @@ async function synthesizeStream(request: WorkerRequest): Promise<void> {
     }
 }
 
-async function synthesize(request: WorkerRequest): Promise<{audio: ArrayBuffer; samplingRate: number; timings: SpeechCue[]}> {
+async function synthesize(
+    request: WorkerRequest,
+    onChunk?: (chunk: StreamChunkPayload) => void,
+): Promise<{audio?: ArrayBuffer; samplingRate: number; timings: SpeechCue[]}> {
     const text = request.text?.trim() || '';
     if (!text) throw new Error('本地 TTS 文本为空');
     const voice = request.voice?.trim() || 'zf_001';
@@ -458,14 +659,23 @@ async function synthesize(request: WorkerRequest): Promise<{audio: ArrayBuffer; 
         ? Math.min(2, Math.max(0.5, request.speed))
         : 1;
     const model = await getModel();
+    throwIfCancelled(request.requestId);
     const backend = modelBackend;
+    let emittedAnyChunk = false;
+    const wrappedOnChunk = onChunk
+        ? (chunk: StreamChunkPayload) => {
+            emittedAnyChunk = true;
+            onChunk(chunk);
+        }
+        : undefined;
     try {
-        return await synthesizeWithModel(model, text, voice, speed);
+        return await synthesizeWithModel(model, text, voice, speed, request.requestId, wrappedOnChunk);
     } catch (error) {
-        if (backend !== 'webgpu' || isLocalCacheError(error)) throw error;
-        // 局部 chunks 只存在于上一次调用的栈中；释放 GPU session 后从整段文本重试一次。
+        if (isCancelledError(error) || backend !== 'webgpu' || isLocalCacheError(error)) throw error;
+        // 释放故障 GPU session；仅在尚未发出任何音频块时触发 CPU 重试，避免重复播报。
         gpuUnavailable = true;
         await disposeModel();
+        if (emittedAnyChunk) throw error;
         throw retryWithCpuError(error);
     }
 }
@@ -504,7 +714,10 @@ function post(response: WorkerResponse): void {
 }
 
 async function handle(request: WorkerRequest): Promise<void> {
+    queuedRequestIds.delete(request.requestId);
+    activeRequestId = request.requestId;
     try {
+        throwIfCancelled(request.requestId);
         if (request.device === 'wasm') await lockCpuForWorker();
         if (request.type === 'dispose') {
             await disposeModel();
@@ -528,6 +741,29 @@ async function handle(request: WorkerRequest): Promise<void> {
             });
             return;
         }
+        if (request.stream === true) {
+            const result = await synthesize(request, (chunk) => {
+                post({
+                    requestId: request.requestId,
+                    success: true,
+                    chunk: true,
+                    chunkIndex: chunk.chunkIndex,
+                    audio: chunk.audio,
+                    samplingRate: chunk.samplingRate,
+                    timings: chunk.timings,
+                    backend: modelBackend,
+                });
+            });
+            post({
+                requestId: request.requestId,
+                success: true,
+                done: true,
+                samplingRate: result.samplingRate,
+                timings: result.timings,
+                backend: modelBackend,
+            });
+            return;
+        }
         const result = await synthesize(request);
         post({
             requestId: request.requestId,
@@ -538,12 +774,24 @@ async function handle(request: WorkerRequest): Promise<void> {
             backend: modelBackend,
         });
     } catch (error) {
+        if (isCancelledError(error)) {
+            post({
+                requestId: request.requestId,
+                success: false,
+                cancelled: true,
+                error: errorMessage(error),
+            });
+            return;
+        }
         post({
             requestId: request.requestId,
             success: false,
             error: errorMessage(error),
             ...(shouldRetryWithCpu(error) ? {retryWithCpu: true as const} : {}),
         });
+    } finally {
+        activeRequestId = null;
+        cancelledRequestIds.delete(request.requestId);
     }
 }
 
@@ -554,6 +802,13 @@ export function startLocalTtsWorker(): void {
         let request: WorkerRequest;
         try { request = parseLocalTtsWorkerRequest(event.data); }
         catch (error) { post({requestId, success: false, error: errorMessage(error)}); return; }
+        if (request.type === 'cancel') {
+            if (activeRequestId === request.requestId || queuedRequestIds.has(request.requestId)) {
+                cancelledRequestIds.add(request.requestId);
+            }
+            return;
+        }
+        queuedRequestIds.add(request.requestId);
         void enqueue(() => handle(request));
     };
 }

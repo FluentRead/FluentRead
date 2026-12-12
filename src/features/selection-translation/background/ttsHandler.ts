@@ -16,6 +16,11 @@ import {
     sameSelectionTtsRoute,
     type SelectionTtsRoute,
 } from '@/src/features/selection-translation/protocol';
+import {
+    getOffscreenLocalTtsHandle,
+    readOffscreenLocalTtsHandleBase64,
+    releaseOffscreenLocalTtsHandle,
+} from '@/src/features/local-tts/protocol';
 
 const OFFSCREEN_TTS_HANDLE_SYMBOL = Symbol.for('fluentread.offscreenTtsAudioHandle');
 interface OffscreenTtsAudioHandleRef {
@@ -124,7 +129,8 @@ export type SelectionTtsRuntimeMessage =
 export interface SelectionTtsPlayAudioRequest extends SelectionTtsRoute {
     text?: string;
     timings?: SpeechCue[];
-    audioBase64: string;
+    audioBase64?: string;
+    offscreenAudioId?: string;
     contentType: string;
     rate?: number;
 }
@@ -250,9 +256,13 @@ function parsePreviewModeOverride(value: unknown, isExtensionPage: boolean): Loc
     return value;
 }
 
+type Uint8ArrayWithToBase64 = Uint8Array & {toBase64?: () => string};
+
 /** 分块编码大音频缓冲，避免逐字节拼接字符串造成的 GC 抖动，同时不超过参数上限。 */
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {
     const bytes = new Uint8Array(buffer);
+    const nativeToBase64 = (bytes as Uint8ArrayWithToBase64).toBase64;
+    if (typeof nativeToBase64 === 'function') return nativeToBase64.call(bytes);
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
@@ -476,9 +486,11 @@ export function createSelectionTtsBackgroundHandlers(
                     throw synthesisError;
                 }
 
+                const offscreenAudioId = getOffscreenLocalTtsHandle(result.audio);
                 const pageStillCurrent = !pageRequest || isCurrentPageRequest(pageRequest);
                 if (pageRequest) releasePageRequest(pageRequest);
                 if ((active && activeSelectionTts !== active) || !pageStillCurrent) {
+                    if (offscreenAudioId) void releaseOffscreenLocalTtsHandle(result.audio);
                     return {success: false, error: '语音合成已取消'};
                 }
 
@@ -507,14 +519,23 @@ export function createSelectionTtsBackgroundHandlers(
                 if (tabId !== null && active && dependencies.offscreenPlaybackEnabled !== false) {
                     active.playbackStarted = true;
                     try {
-                        await dependencies.playWithOffscreen({
-                            audioBase64: offscreenHandle ? offscreenHandle.handle : await resolveBase64(),
-                            text,
-                            ...(result.timings === undefined ? {} : {timings: result.timings}),
-                            ...(playbackRate === undefined ? {} : {rate: playbackRate}),
-                            contentType: result.contentType,
-                            ...parseSelectionTtsRoute(active),
-                        }, active.controller.signal);
+                        const playPayload: SelectionTtsPlayAudioRequest = offscreenAudioId
+                            ? {
+                                offscreenAudioId,
+                                text,
+                                ...(result.timings === undefined ? {} : {timings: result.timings}),
+                                contentType: result.contentType,
+                                ...parseSelectionTtsRoute(active),
+                            }
+                            : {
+                                audioBase64: offscreenHandle ? offscreenHandle.handle : await resolveBase64(),
+                                text,
+                                ...(result.timings === undefined ? {} : {timings: result.timings}),
+                                ...(playbackRate === undefined ? {} : {rate: playbackRate}),
+                                contentType: result.contentType,
+                                ...parseSelectionTtsRoute(active),
+                            };
+                        await dependencies.playWithOffscreen(playPayload, active.controller.signal);
                         if (activeSelectionTts !== active) {
                             // 步骤 2：STOP 可能早于 PLAY 生效；PLAY 成功返回后必须二次 STOP 清理 late playback。
                             return stopLatePlayback(active);
@@ -525,17 +546,30 @@ export function createSelectionTtsBackgroundHandlers(
                         if (stillCurrent) {
                             activeSelectionTts = null;
                         }
-                        if (!stillCurrent) return stopLatePlayback(active);
+                        if (!stillCurrent) {
+                            if (offscreenAudioId) void releaseOffscreenLocalTtsHandle(result.audio);
+                            return stopLatePlayback(active);
+                        }
                         dependencies.warn?.('Offscreen TTS playback unavailable, returning page audio:', offscreenError);
                     }
                 }
 
                 if (activeSelectionTts === active) activeSelectionTts = null;
 
+                let audioBase64: string;
+                let contentType = result.contentType;
+                if (offscreenAudioId) {
+                    const resolved = await readOffscreenLocalTtsHandleBase64(result.audio);
+                    audioBase64 = resolved.audioBase64;
+                    contentType = resolved.contentType;
+                } else {
+                    audioBase64 = await resolveBase64();
+                }
+
                 return {
                     success: true,
-                    audioBase64: await resolveBase64(),
-                    contentType: result.contentType,
+                    audioBase64,
+                    contentType,
                     voice: result.voice,
                     transport: 'page',
                     ...(result.timings === undefined ? {} : {timings: result.timings}),

@@ -1334,4 +1334,36 @@ describe('本地 AI 字幕时间轴稳定性', () => {
     const unsorted = [sorted[2], sorted[0], sorted[3]];
     expect(getVisibleVideoAiCue(unsorted, 3_200)?.text).toBe('Active newer');
   });
+
+  it('时间门短路后 mergeVideoAiSubtitleCues 与 consolidateVideoAiFullCues 结果与全量比对等价', async () => {
+    const {consolidateVideoAiFullCues} = await import('@/src/features/video-subtitle/content/video-ai/fullCapture');
+    const cues: VideoAiStabilizedCue[] = [
+      // 相隔很远但文本完全相同的两句：时间门必须阻断合并，各自保留
+      {startMs: 0, durationMs: 1_500, spokenEndMs: 1_500, availableAtMs: 0, text: 'Hello everyone welcome back to the show.'},
+      {startMs: 5_000, durationMs: 1_500, spokenEndMs: 6_500, availableAtMs: 0, text: 'Hello everyone welcome back to the show.'},
+      // 重叠窗口的校正版：时间重叠且首词一致，应合并/收敛为更完整版本
+      {startMs: 10_000, durationMs: 2_000, spokenEndMs: 12_000, availableAtMs: 0, partial: true, text: 'Back inside the team checked the log'},
+      {startMs: 10_300, durationMs: 2_400, spokenEndMs: 12_700, availableAtMs: 0, partial: false, text: 'Back inside the team checked the logs.'},
+      // 相邻但起止间隔 > 500ms 的不相关句
+      {startMs: 14_000, durationMs: 1_800, spokenEndMs: 15_800, availableAtMs: 0, text: 'Next topic begins right now.'},
+      // 时间重叠但首词不同的两句：不得合并
+      {startMs: 14_400, durationMs: 1_600, spokenEndMs: 16_000, availableAtMs: 0, text: 'Different speaker says something else.'},
+    ];
+    const merged = mergeVideoAiSubtitleCues(cues);
+    expect(merged.map(c => c.text)).toEqual([
+      'Hello everyone welcome back to the show.',
+      'Hello everyone welcome back to the show.',
+      'Back inside the team checked the logs.',
+      'Next topic begins right now.',
+      'Different speaker says something else.',
+    ]);
+    const consolidated = consolidateVideoAiFullCues(cues);
+    expect(consolidated.map(c => c.text)).toEqual([
+      'Hello everyone welcome back to the show.',
+      'Hello everyone welcome back to the show.',
+      'Back inside the team checked the logs.',
+      'Next topic begins right now.',
+      'Different speaker says something else.',
+    ]);
+  });
 });

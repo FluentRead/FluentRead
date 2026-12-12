@@ -30,6 +30,22 @@ interface ReadingPlayerPorts {
 
 const PREFETCH_COUNT = 3;
 const normalizeCaptionText = (text: string) => text.replace(/[\s\u3000]+/gu, ' ').trim();
+const cueTextIndexCache = new WeakMap<readonly VideoSubtitleCue[], {length: number; index: Map<string, number>}>();
+
+function findFirstCueIndex(cues: readonly VideoSubtitleCue[], normalized: string): number {
+  const length = cues.length;
+  let cached = cueTextIndexCache.get(cues);
+  if (!cached || cached.length !== length) {
+    const index = new Map<string, number>();
+    for (let i = 0; i < length; i += 1) {
+      const key = normalizeCaptionText(cues[i]!.text);
+      if (!index.has(key)) index.set(key, i);
+    }
+    cached = {length, index};
+    cueTextIndexCache.set(cues, cached);
+  }
+  return cached.index.get(normalized) ?? -1;
+}
 
 export function createVideoReadingPlayer(ports: ReadingPlayerPorts) {
   let languageKey = '', sourceLanguage = '';
@@ -109,7 +125,7 @@ export function createVideoReadingPlayer(ports: ReadingPlayerPorts) {
       if (normalized && normalized !== lastPrefetchedSource) {
         lastPrefetchedSource = normalized;
         if (context.cues.length > 1) {
-          const activeIndex = context.cues.findIndex(cue => normalizeCaptionText(cue.text) === normalized);
+          const activeIndex = findFirstCueIndex(context.cues, normalized);
           if (activeIndex >= 0) {
             const upcoming = context.cues.slice(activeIndex + 1, activeIndex + 1 + PREFETCH_COUNT).map(cue => cue.text);
             scheduleUpcomingPrefetch(upcoming, language);

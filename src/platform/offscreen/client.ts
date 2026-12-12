@@ -76,8 +76,8 @@ export interface OffscreenClient {
 }
 
 const DEFAULT_PREPARATION_TIMEOUT_MS = 10_000;
-const DEFAULT_READY_RETRY_ATTEMPTS = 12;
-const DEFAULT_READY_RETRY_BASE_MS = 25;
+const DEFAULT_READY_RETRY_ATTEMPTS = 14;
+const DEFAULT_READY_RETRY_BASE_MS = 10;
 const DEFAULT_READY_RETRY_MAX_MS = 400;
 // 大模型下载可以显式申请十分钟加三十秒收尾；默认准备及其他请求的较短预算保持独立。
 const MAX_OFFSCREEN_TIMEOUT_MS = 630_000;
@@ -238,7 +238,7 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
 
     const readyBackoffMs = (attempt: number): number => Math.min(
         DEFAULT_READY_RETRY_MAX_MS,
-        DEFAULT_READY_RETRY_BASE_MS * (2 ** Math.min(attempt, 4)),
+        DEFAULT_READY_RETRY_BASE_MS * (2 ** Math.min(attempt, 6)),
     );
 
     const waitForReadyBackoff = (attempt: number, deadlineAt: number, signal: AbortSignal): Promise<void> => {

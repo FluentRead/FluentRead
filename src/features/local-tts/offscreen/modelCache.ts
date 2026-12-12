@@ -53,9 +53,29 @@ export const LOCAL_TTS_VOICES: readonly LocalTtsVoiceId[] = [
 ];
 
 const MODEL_FILE_DOWNLOAD_TIMEOUT_MS = 300_000;
+const MODEL_FILE_DOWNLOAD_CONCURRENCY = 3;
+const cacheHandlesByStorage = new WeakMap<CacheStorage, Map<string, Promise<Cache>>>();
 const pendingDownloads = new Map<string, Promise<void>>();
 let activeDownloadController: AbortController | null = null;
 let removingFiles = false;
+
+function openLocalTtsCache(name: string): Promise<Cache> {
+    let map = cacheHandlesByStorage.get(caches);
+    if (!map) {
+        map = new Map<string, Promise<Cache>>();
+        cacheHandlesByStorage.set(caches, map);
+    }
+    let handle = map.get(name);
+    if (!handle) {
+        const currentMap = map;
+        handle = caches.open(name).catch((error) => {
+            currentMap.delete(name);
+            throw error;
+        });
+        currentMap.set(name, handle);
+    }
+    return handle;
+}
 
 export interface CacheLocalTtsModelOptions {
     readonly signal?: AbortSignal;
@@ -253,49 +273,85 @@ async function cacheLocalTtsModelNow(
     );
     // 同一轮下载内一旦某个来源可用即沿用，避免主源不可达时其余文件重复经历超时回退。
     let resolvedPreference: ModelSourcePreference = options.preference ?? 'auto';
-    let checkedStorageBudget = false;
+    let storageBudgetCheck: Promise<void> | null = null;
     const ensureStorageBudget = async () => {
-        if (checkedStorageBudget) return;
-        checkedStorageBudget = true;
-        await assertLocalTtsStorageBudget();
+        if (!storageBudgetCheck) {
+            storageBudgetCheck = assertLocalTtsStorageBudget().catch((error) => {
+                storageBudgetCheck = null;
+                throw error;
+            });
+        }
+        await storageBudgetCheck;
     };
     const rememberSource = (source: string) => {
         if (source.startsWith('https://huggingface.co/')) resolvedPreference = 'official';
         else if (source.startsWith('https://hf-mirror.com/')) resolvedPreference = 'mirror';
     };
-    const sharedCache = await openSharedLocalTtsModelCache();
-    const cache = await caches.open(LOCAL_TTS_MODEL_CACHE_NAME);
-    for (const file of LOCAL_TTS_MODEL_FILES) {
-        const pinnedUrl = getLocalTtsModelFileUrl(file);
-        await fetchIntoCache(
-            cache,
-            pinnedUrl,
-            [pinnedUrl, getLocalTtsModelLoaderUrl(file)],
-            tracker.file(),
-            resolvedPreference,
-            rememberSource,
-            signal,
-            ensureStorageBudget,
-            options.customMirrorUrl,
-            sharedCache,
-        );
-    }
+    const [sharedCache, cache, voiceCache] = await Promise.all([
+        openSharedLocalTtsModelCache(),
+        openLocalTtsCache(LOCAL_TTS_MODEL_CACHE_NAME),
+        openLocalTtsCache(LOCAL_TTS_VOICE_CACHE_NAME),
+    ]);
+    const tasks: Array<{cache: Cache; sourceUrl: string; cacheUrls: readonly string[]; progress: DownloadFileProgress}> = [
+        ...LOCAL_TTS_MODEL_FILES.map((file) => {
+            const pinnedUrl = getLocalTtsModelFileUrl(file);
+            return {
+                cache,
+                sourceUrl: pinnedUrl,
+                cacheUrls: [pinnedUrl, getLocalTtsModelLoaderUrl(file)] as readonly string[],
+                progress: tracker.file(),
+            };
+        }),
+        ...LOCAL_TTS_VOICES.map((voice) => ({
+            cache: voiceCache,
+            sourceUrl: getLocalTtsVoiceRemoteUrl(voice),
+            cacheUrls: [getLocalTtsVoiceCacheUrl(voice)] as readonly string[],
+            progress: tracker.file(),
+        })),
+    ];
 
-    const voiceCache = await caches.open(LOCAL_TTS_VOICE_CACHE_NAME);
-    for (const voice of LOCAL_TTS_VOICES) {
-        await fetchIntoCache(
-            voiceCache,
-            getLocalTtsVoiceRemoteUrl(voice),
-            [getLocalTtsVoiceCacheUrl(voice)],
-            tracker.file(),
-            resolvedPreference,
-            rememberSource,
-            signal,
-            ensureStorageBudget,
-            options.customMirrorUrl,
-            sharedCache,
-        );
+    const runTask = (task: (typeof tasks)[number], taskSignal: AbortSignal) => fetchIntoCache(
+        task.cache,
+        task.sourceUrl,
+        task.cacheUrls,
+        task.progress,
+        resolvedPreference,
+        rememberSource,
+        taskSignal,
+        ensureStorageBudget,
+        options.customMirrorUrl,
+        sharedCache,
+    );
+
+    // 首个文件先完成以确定可用下载源与存储配额，其余资源按有界并发重叠网络往返；任一失败立即中止兄弟下载。
+    await runTask(tasks[0]!, signal);
+    const parallelAbort = new AbortController();
+    const onParallelAbort = () => parallelAbort.abort();
+    signal.addEventListener('abort', onParallelAbort, {once: true});
+    if (signal.aborted) parallelAbort.abort();
+    let nextIndex = 1;
+    let firstError: unknown;
+    let hasError = false;
+    const workerCount = Math.min(MODEL_FILE_DOWNLOAD_CONCURRENCY, tasks.length - 1);
+    try {
+        await Promise.all(Array.from({length: workerCount}, async () => {
+            while (!hasError && nextIndex < tasks.length) {
+                const task = tasks[nextIndex++]!;
+                try {
+                    await runTask(task, parallelAbort.signal);
+                } catch (error) {
+                    if (!hasError) {
+                        hasError = true;
+                        firstError = error;
+                        parallelAbort.abort();
+                    }
+                }
+            }
+        }));
+    } finally {
+        signal.removeEventListener('abort', onParallelAbort);
     }
+    if (hasError) throw firstError;
 }
 
 /** 取消当前进行中的本地 TTS 模型下载；无在途下载时返回 false。 */
@@ -329,8 +385,10 @@ export function cacheLocalTtsModelFiles(
 
 export async function isLocalTtsModelCached(): Promise<boolean> {
     if (typeof caches === 'undefined' || removingFiles) return false;
-    const modelCache = await caches.open(LOCAL_TTS_MODEL_CACHE_NAME);
-    const voiceCache = await caches.open(LOCAL_TTS_VOICE_CACHE_NAME);
+    const [modelCache, voiceCache] = await Promise.all([
+        openLocalTtsCache(LOCAL_TTS_MODEL_CACHE_NAME),
+        openLocalTtsCache(LOCAL_TTS_VOICE_CACHE_NAME),
+    ]);
     const modelFiles = await Promise.all(LOCAL_TTS_MODEL_FILES.map(async (file) => {
         const pinnedUrl = getLocalTtsModelFileUrl(file);
         const loaderUrl = getLocalTtsModelLoaderUrl(file);
@@ -359,8 +417,10 @@ export async function removeLocalTtsModelFiles(): Promise<void> {
     if (removingFiles) throw new Error('正在清除本地 TTS 模型，请稍后重试');
     removingFiles = true;
     try {
-        const modelCache = await caches.open(LOCAL_TTS_MODEL_CACHE_NAME);
-        const voiceCache = await caches.open(LOCAL_TTS_VOICE_CACHE_NAME);
+        const [modelCache, voiceCache] = await Promise.all([
+            openLocalTtsCache(LOCAL_TTS_MODEL_CACHE_NAME),
+            openLocalTtsCache(LOCAL_TTS_VOICE_CACHE_NAME),
+        ]);
         const removableModelFiles = [...LOCAL_TTS_MODEL_FILES, ...LOCAL_TTS_LEGACY_MODEL_FILES];
         const deletions = await Promise.allSettled([
             ...removableModelFiles.flatMap((file) => [

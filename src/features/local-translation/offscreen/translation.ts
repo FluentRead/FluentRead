@@ -2,7 +2,7 @@
  * @file src/features/local-translation/offscreen/translation.ts
  *
  * 文件职责：在 Offscreen Document 中管理本地翻译 Worker、模型缓存和请求取消。
- * 主要内容：串行复用模型 Worker，排队和模型状态读取期间可取消并释放请求，按设备内存保温并保护仍有效的任务，显式释放使旧代状态等待和队列失效；按模型切换时终止旧实例，隔离旧实例的迟到错误，并提供下载、状态、清除和文本翻译能力。
+ * 主要内容：串行复用模型 Worker，排队和模型状态读取期间可取消并释放请求；在途请求取消先立即拒绝调用方并向 Worker 发送协作取消，在宽限期内完成排空即可保留热模型，超时或显式释放才终止实例；按设备内存保温并保护仍有效的任务，显式释放使旧代状态等待和队列失效；按模型切换时终止旧实例，隔离旧实例的迟到错误，并提供下载、状态、清除和文本翻译能力。
  * 模块边界：Worker 回复先经 feature 公共协议校验，不读取配置、不访问宿主网页 DOM；模型目录和语言码解析由 core 负责。
  */
 import {createLocalInferenceBudget, withLocalInferenceBudget} from '@/src/shared/onnx/resources';
@@ -25,6 +25,8 @@ interface PendingWorkerRequest {
     readonly timeout: number;
     readonly signal?: AbortSignal;
     readonly onAbort?: () => void;
+    aborted?: boolean;
+    drainTimer?: number;
 }
 
 export interface LocalTranslationRequest {
@@ -38,6 +40,7 @@ export interface LocalTranslationRequest {
 }
 
 const TRANSLATION_TIMEOUT_MS = 120_000;
+const CANCEL_DRAIN_TIMEOUT_MS = 1_500;
 
 let translationWorker: Worker | null = null;
 let workerGeneration = 0;
@@ -78,7 +81,6 @@ function readStatus(signal: AbortSignal | undefined, lifetime: AbortSignal): Pro
             callback();
         };
         const onAbort = () => finish(() => reject(createAbortError()));
-        if (signal?.aborted || lifetime.aborted) { onAbort(); return; }
         signal?.addEventListener('abort', onAbort, {once: true});
         lifetime.addEventListener('abort', onAbort, {once: true});
         void Promise.resolve().then(() => {
@@ -99,6 +101,7 @@ function rejectPending(error: Error): void {
     pendingWorkerRequests.clear();
     pending.forEach((item) => {
         window.clearTimeout(item.timeout);
+        if (item.drainTimer !== undefined) window.clearTimeout(item.drainTimer);
         if (item.signal && item.onAbort) item.signal.removeEventListener('abort', item.onAbort);
         item.reject(error);
     });
@@ -120,7 +123,7 @@ function scheduleIdleDispose(): void {
     if (!translationWorker || activeTranslations > 0) return;
     idleDisposeTimer = window.setTimeout(() => {
         idleDisposeTimer = undefined;
-        if (pendingWorkerRequests.size === 0 && activeTranslations === 0) terminateWorker();
+        terminateWorker();
     }, localModelIdleMs());
 }
 
@@ -136,7 +139,12 @@ function getWorker(): Worker {
         if (!pending) return;
         pendingWorkerRequests.delete(requestId);
         window.clearTimeout(pending.timeout);
+        if (pending.drainTimer !== undefined) window.clearTimeout(pending.drainTimer);
         if (pending.signal && pending.onAbort) pending.signal.removeEventListener('abort', pending.onAbort);
+        if (pending.aborted) {
+            pending.reject(createAbortError());
+            return;
+        }
         let response: WorkerResponse;
         try { response = parseLocalTranslationWorkerResponse(event.data); }
         catch (error) { pending.reject(error); return; }
@@ -159,8 +167,8 @@ function requestWorker(message: WorkerCommand, timeoutMs: number, signal?: Abort
         if (generation !== workerGeneration) throw createAbortError();
         const deadline=Date.now()+timeoutMs;
         const response=await requestWorkerNow(message,timeoutMs,signal);
-        if (cancellation !== cancellationGeneration || signal?.aborted) throw createAbortError();
         if (!response.retrySingleThread) return response;
+        if (cancellation !== cancellationGeneration || signal?.aborted) throw createAbortError();
         if (response.error === 'LOCAL_TRANSLATION_NOT_DOWNLOADED' || response.error === 'LOCAL_TRANSLATION_INTEGRITY') {
             throw new Error(response.error);
         }
@@ -181,6 +189,10 @@ function requestWorkerNow(
     }
 
     const worker = getWorker();
+    if (signal?.aborted) {
+        terminateWorker();
+        return Promise.reject(createAbortError());
+    }
     translationWorkerModel = requestedModel;
     const releaseResidency = sharedLocalModelResidency.acquire('local-translation', () => terminateWorker());
     const requestId = ++workerRequestId;
@@ -188,13 +200,21 @@ function requestWorkerNow(
         const timeout = window.setTimeout(() => {
             terminateWorker(new Error(`本地翻译 Worker 超过 ${timeoutMs / 1000} 秒，已终止以保护浏览器性能`));
         }, timeoutMs);
-        const onAbort = () => terminateWorker(createAbortError());
+        const onAbort = () => {
+            pending.aborted = true;
+            window.clearTimeout(pending.timeout);
+            try {
+                worker.postMessage({type: 'cancel', requestId});
+            } catch {
+                terminateWorker(createAbortError());
+                return;
+            }
+            pending.drainTimer = window.setTimeout(() => {
+                terminateWorker(createAbortError());
+            }, CANCEL_DRAIN_TIMEOUT_MS);
+        };
         const pending: PendingWorkerRequest = {resolve, reject, timeout, signal, onAbort};
         pendingWorkerRequests.set(requestId, pending);
-        if (signal?.aborted) {
-            onAbort();
-            return;
-        }
         signal?.addEventListener('abort', onAbort, {once: true});
         try {
             worker.postMessage({
@@ -232,7 +252,6 @@ export async function translateLocalText(
     const run = async (): Promise<string> => {
         if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
         if (typeof request.text !== 'string' || !request.text.trim()) return request.text || '';
-        if (signal?.aborted) throw createAbortError();
         const model = normalizeLocalTranslationModel(request.model);
         const detectionText = typeof request.sourceLanguageDetectionText === 'string'
             && request.sourceLanguageDetectionText.trim() ? request.sourceLanguageDetectionText : request.text;
@@ -240,7 +259,7 @@ export async function translateLocalText(
         const targetLanguage = resolveLocalTranslationLanguageCode(model, request.targetLanguage);
         if (sourceLanguage === targetLanguage) return request.text;
         const state = await readStatus(signal, lifetime);
-        if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
+        if (generation !== cancellationGeneration) throw createAbortError();
         const modelState = state.tasks.find((task) => task.model === model);
         if (modelState?.phase !== 'ready') {
             throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
@@ -264,8 +283,26 @@ export async function translateLocalText(
             throw error;
         }
     };
-    try { return await runInTranslationQueue(run, signal); }
-    finally { activeTranslations--; scheduleIdleDispose(); }
+    const queued = runInTranslationQueue(run, signal).finally(() => {
+        activeTranslations--;
+        scheduleIdleDispose();
+    });
+    if (!signal) return queued;
+    return new Promise<string>((resolve, reject) => {
+        let settled = false;
+        const finish = (callback: () => void) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener('abort', onAbort);
+            callback();
+        };
+        const onAbort = () => finish(() => reject(createAbortError()));
+        signal.addEventListener('abort', onAbort, {once: true});
+        void queued.then(
+            (value) => finish(() => resolve(value)),
+            (error) => finish(() => reject(error)),
+        );
+    });
 }
 
 export async function prepareLocalTranslationModel(

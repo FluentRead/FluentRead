@@ -219,8 +219,11 @@ export function rankModelDownloadOrigins(
     for (const candidate of candidates) appendUnique(candidate);
     if (unique.length <= 1) return unique;
 
-    // 步骤 2：先按会话级优选/降权（src/core/assets/mirrors.ts）确定会话参考顺序。
+    // 步骤 2：先按 options.now 结算会话级降权状态并清理已过冷却期的条目，再按会话级优选/降权确定参考顺序。
     const respectSession = options.respectSessionDemotions !== false;
+    const demotedOrigins = respectSession
+        ? new Set(unique.filter(origin => isMirrorOriginDemoted(origin, now)))
+        : undefined;
     const sessionOrdered = respectSession ? orderMirrorUrls(unique) : [...unique];
     const sessionOrderIndex = new Map(sessionOrdered.map((origin, index) => [origin, index]));
 
@@ -266,7 +269,7 @@ export function rankModelDownloadOrigins(
 
         // 仅当该源在 session 中被显式失败降权且无更优实测延迟时后移至 bucket 3，避免优选其他源误伤自定义/官方源。
         const sessionPos = sessionOrderIndex.get(origin)!;
-        const sessionDemoted = respectSession && isMirrorOriginDemoted(origin, now) && !Number.isFinite(latency);
+        const sessionDemoted = Boolean(demotedOrigins?.has(origin)) && !Number.isFinite(latency);
         if (sessionDemoted && bucket < 3) bucket = 3;
 
         return {

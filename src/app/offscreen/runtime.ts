@@ -1,15 +1,16 @@
 /**
  * @file src/app/offscreen/runtime.ts
  * 文件职责：作为 Chrome Offscreen 与 Firefox/Safari MV2 后台 iframe 共用 DOM 页面的组合根，创建独占 TTS 播放器并安装一次 runtime 消息监听，把浏览器资源按需懒加载适配给各离屏用例。
- * 主要内容：在首次收到对应消息时按需动态导入图片 OCR/漫画（并注入 Safari 同源后台回传通道）、Chrome 翻译、字幕读音标注、本地视频转写/模型迁移与本地朗读模块，减少离屏文档冷启动解析开销；保持本地翻译下载通知同步接入，将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 与扩展 ID 校验，暴露跨引擎常驻 Worker LRU 内存总闸的运行态快照与空闲驱逐入口，并在 pagehide 时仅释放已实际加载创建的离屏资源与重置常驻总闸。
+ * 主要内容：在首次收到对应消息时按需动态导入图片 OCR/漫画（并注入 Safari 同源后台回传通道）、Chrome 翻译、本地翻译、硬件能力探测、字幕读音标注、本地视频转写/模型迁移与本地朗读模块，减少离屏文档冷启动解析开销；单次资源中心概览收集在未加载重型模块时仅读取轻量缓存状态并按需补种镜像测速；优先使用原生 Uint8Array.fromBase64 解码音频并回退共享 base64ToBytes，暴露跨引擎常驻 Worker LRU 内存总闸的运行态快照与空闲驱逐入口，并在 pagehide 时仅释放已实际加载创建的离屏资源与重置常驻总闸。
  * 模块边界：本文件只负责 Web API 资源与用例按需装配，不解析业务消息、不实现 OCR/翻译，也不创建 Offscreen document；两种浏览器容器的文档生命周期均由 platform/offscreen client 和 WXT 入口管理。
  */
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
-import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
+import {getCachedMirrorProbeResults, recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
+import type {EdgeMirrorProbeResult} from '@/src/core/edge-ai/types';
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
+import {base64ToBytes} from '@/src/shared/function/base64';
 import {sharedLocalModelResidency, type LocalModelResidencySnapshot} from '@/src/shared/onnx/modelResidency';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
-import {probeEdgeHardwareCapabilities} from '@/src/platform/browser/edgeHardwareProbe';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {createOffscreenMessageListener} from './messageRouter';
@@ -18,28 +19,26 @@ import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_
 import {normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
 import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
 import type {ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
-import {disposeChromeTranslationModels, translateWithChromeApi, type ChromeTranslationEnvironment} from './translation';
-import {
-    disposeLocalTranslationWorker,
-    configureLocalTranslationDownloadNotifications,
-    pauseLocalTranslationModelDownload,
-    getLocalTranslationModelStatus,
-    prepareLocalTranslationModel,
-    removeLocalTranslationModel,
-    translateLocalText,
-} from '@/src/features/local-translation/offscreen/translation';
+import type {ChromeTranslationEnvironment} from './translation';
 
 type ImageTranslationModule = typeof import('./imageTranslation');
+type EdgeHardwareProbeModule = typeof import('@/src/platform/browser/edgeHardwareProbe');
+type ChromeTranslationModule = typeof import('./translation');
+type LocalTranslationModule = typeof import('@/src/features/local-translation/offscreen/translation');
 type ReadingAnnotationRuntime = ReturnType<typeof import('@/src/features/video-subtitle/offscreen/readingAnnotation').createReadingAnnotationRuntime>;
 type VideoTranscriptionModule = typeof import('@/src/features/video-subtitle/offscreen/transcription');
 type VideoModelCacheModule = typeof import('@/src/features/video-subtitle/offscreen/modelCache');
 type LocalTtsModule = typeof import('@/src/features/local-tts/offscreen/tts');
 
-function decodeAudioBase64(audioBase64: string): Uint8Array {
-    const binary = atob(audioBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    return bytes;
+type NativeBase64Decoder = (encoded: string) => Uint8Array;
+
+/** 优先使用原生 Uint8Array.fromBase64 一次解码，缺失时回退共享 base64ToBytes；两条路径对合法输入产出相同字节。 */
+export function createAudioBase64Decoder(
+    nativeDecoder: unknown = (Uint8Array as unknown as {fromBase64?: unknown}).fromBase64,
+): (audioBase64: string) => Uint8Array {
+    if (typeof nativeDecoder !== 'function') return base64ToBytes;
+    const decode = nativeDecoder as NativeBase64Decoder;
+    return (audioBase64) => decode.call(Uint8Array, audioBase64);
 }
 
 function createLazyLoader<T>(
@@ -92,6 +91,18 @@ export function evictIdleOffscreenModels(targetCapacity = 0): number {
     return sharedLocalModelResidency.evictIdle(targetCapacity);
 }
 
+function applyMirrorProbes(probes: readonly EdgeMirrorProbeResult[]): void {
+    if (probes.length === 0) return;
+    recordMirrorProbeResults(probes);
+    const reachableSlowestFirst = probes
+        .filter(item => item.reachable && item.latencyMs !== null)
+        .sort((left, right) => right.latencyMs! - left.latencyMs!);
+    for (const item of reachableSlowestFirst) rememberPreferredMirrorOrigin(item.origin);
+    for (const item of probes) {
+        if (!item.reachable && item.error !== 'aborted') demoteMirrorOrigin(item.origin);
+    }
+}
+
 /** 组装 Offscreen 的实验 API、Audio/Blob 与按需动态加载的离屏能力。 */
 export function startOffscreenApp(): void {
     const runtime = browserCapabilities.browser === 'safari'
@@ -105,7 +116,28 @@ export function startOffscreenApp(): void {
             });
         } catch {resolve();}
     }));
-    configureLocalTranslationDownloadNotifications(downloadNotifications.notify);
+    // 下载管理器只在本地翻译模块首次加载时创建，其状态变化通知随模块一起接入，未使用本地翻译时不解析该链路。
+    const localTranslation = createLazyLoader<LocalTranslationModule>(
+        async () => {
+            const mod = await import('@/src/features/local-translation/offscreen/translation');
+            mod.configureLocalTranslationDownloadNotifications(downloadNotifications.notify);
+            return mod;
+        },
+        (mod) => mod.disposeLocalTranslationWorker(),
+    );
+    const loadLocalTranslation = (): Promise<LocalTranslationModule> | LocalTranslationModule =>
+        localTranslation.getLoaded() ?? localTranslation.load();
+    const chromeTranslation = createLazyLoader<ChromeTranslationModule>(
+        () => import('./translation'),
+        (mod) => mod.disposeChromeTranslationModels(self as ChromeTranslationEnvironment),
+    );
+    const hardwareProbe = createLazyLoader<EdgeHardwareProbeModule>(
+        () => import('@/src/platform/browser/edgeHardwareProbe'),
+    );
+    const readStorageEstimate = async (): Promise<{quota?: number; usage?: number} | null> => {
+        const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+        return estimate ? {quota: estimate.quota, usage: estimate.usage} : null;
+    };
     // 离屏页面不能直接写扩展存储；进度交给后台转存，设置页与网页内界面再从存储变化事件读取。
     // 15 秒心跳在连接等待或磁盘落盘停顿期维持 MV3 Service Worker 活跃并刷新存储时间戳。
     const downloads = createDownloadProgressPublisher((message) => {
@@ -125,7 +157,6 @@ export function startOffscreenApp(): void {
             mod.disposeMangaModels();
         },
     );
-    let chromeTranslationUsed = false;
     let localTtsPrepareLoading = false;
     let localTtsPrepareCancelPending = false;
     const loadingVideoPrepareModels = new Set<string>();
@@ -168,7 +199,7 @@ export function startOffscreenApp(): void {
 
     const ttsPlayer = createSelectionTtsPlayer({
         createAudio: () => new Audio(),
-        decodeBase64: decodeAudioBase64,
+        decodeBase64: createAudioBase64Decoder(),
         createObjectUrl: (bytes, contentType) => URL.createObjectURL(new Blob([asArrayBufferBytes(bytes)], {type: contentType})),
         revokeObjectUrl: (url) => URL.revokeObjectURL(url),
         notifyProgress: (request, progress, position) => {
@@ -201,10 +232,8 @@ export function startOffscreenApp(): void {
         readingAnnotation: {
             annotate: async (input, signal) => (await readingAnnotation.load()).annotate(input, signal),
         },
-        translate: async (data, signal) => {
-            chromeTranslationUsed = true;
-            return translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal);
-        },
+        translate: async (data, signal) =>
+            (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
         ttsPlayer,
         readAlongPlayer,
         translateImage: async (...args) => (await imageTranslation.load()).translateImageInOffscreen(...args),
@@ -251,24 +280,32 @@ export function startOffscreenApp(): void {
             ),
         },
         localTranslation: {
-            translate: (request, signal) => translateLocalText(request, signal),
-            prepare: (request) => {
+            translate: async (request, signal) => (await loadLocalTranslation()).translateLocalText(request, signal),
+            prepare: async (request) => {
+                const mod = await loadLocalTranslation();
                 const options = request.preference || request.mirrorUrl ? {
                     ...(request.preference ? {preference: request.preference} : {}),
                     ...(request.mirrorUrl ? {mirrorUrl: request.mirrorUrl} : {}),
                 } : undefined;
-                return options ? prepareLocalTranslationModel(request.model, options) : prepareLocalTranslationModel(request.model);
+                return options ? mod.prepareLocalTranslationModel(request.model, options) : mod.prepareLocalTranslationModel(request.model);
             },
-            pause: (request) => pauseLocalTranslationModelDownload(request.model),
-            status: getLocalTranslationModelStatus,
-            removeModel: request => removeLocalTranslationModel(request.model),
-            dispose: disposeLocalTranslationWorker,
+            pause: async (request) => (await loadLocalTranslation()).pauseLocalTranslationModelDownload(request.model),
+            status: async () => (await loadLocalTranslation()).getLocalTranslationModelStatus(),
+            removeModel: async request => (await loadLocalTranslation()).removeLocalTranslationModel(request.model),
         },
         localTts: {
             synthesize: async (request, signal) => (await localTts.load()).synthesizeLocalTts(
                 request.text,
                 request.language,
                 request.voice,
+                signal,
+                request.speed,
+            ),
+            synthesizeWavStream: async (request, onChunk, signal) => (await localTts.load()).synthesizeLocalTtsWavStream(
+                request.text,
+                request.language,
+                request.voice,
+                onChunk,
                 signal,
                 request.speed,
             ),
@@ -299,10 +336,54 @@ export function startOffscreenApp(): void {
             removeModel: async () => { await (await localTts.load()).removeLocalTtsModel(); },
         },
         edgeAi: {
-            probeHardware: (forceRefresh) => probeEdgeHardwareCapabilities({forceRefresh}),
-            estimateStorage: async () => {
-                const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
-                return estimate ? {quota: estimate.quota, usage: estimate.usage} : null;
+            probeHardware: async (forceRefresh) => (await hardwareProbe.load()).probeEdgeHardwareCapabilities({forceRefresh}),
+            estimateStorage: readStorageEstimate,
+            collectOverview: async ({forceRefresh}) => {
+                const readLocalOcrOverview = async (): Promise<Record<string, unknown>> => {
+                    const loadedImage = imageTranslation.getLoaded();
+                    if (loadedImage) {
+                        return {
+                            ...await loadedImage.mangaOcrModelStatus(loadedImage.mangaInferenceClient.getDownloadState()),
+                            inference: loadedImage.mangaInferenceClient.getDiagnostics(),
+                        };
+                    }
+                    const {mangaOcrModelStatus} = await import('@/src/features/image-translation/services/mangaOcrAssets');
+                    return {...await mangaOcrModelStatus()};
+                };
+                const readLocalTtsOverview = async () => {
+                    const loadedTts = localTts.getLoaded();
+                    if (loadedTts) return loadedTts.getLocalTtsModelStatus();
+                    const [
+                        {isLocalTtsModelCached},
+                        {LOCAL_TTS_MODEL, LOCAL_TTS_MODEL_DTYPE, LOCAL_TTS_MODEL_ID, LOCAL_TTS_MODEL_REVISION},
+                    ] = await Promise.all([
+                        import('@/src/features/local-tts/offscreen/modelCache'),
+                        import('@/src/core/config/localTts'),
+                    ]);
+                    return {
+                        models: [{
+                            model: LOCAL_TTS_MODEL_ID,
+                            downloaded: await isLocalTtsModelCached(),
+                            downloadSizeMb: LOCAL_TTS_MODEL.downloadSizeMb,
+                            dtype: LOCAL_TTS_MODEL_DTYPE,
+                            revision: LOCAL_TTS_MODEL_REVISION,
+                        }],
+                    };
+                };
+                const [hardware, estimate, localTranslationStatus, localOcrStatus, localTtsStatus] = await Promise.all([
+                    hardwareProbe.load().then(mod => mod.probeEdgeHardwareCapabilities({forceRefresh})).catch(() => null),
+                    readStorageEstimate(),
+                    Promise.resolve().then(() => loadLocalTranslation()).then(mod => mod.getLocalTranslationModelStatus()).catch(() => null),
+                    readLocalOcrOverview().catch(() => null),
+                    readLocalTtsOverview().catch(() => null),
+                ]);
+                return {
+                    hardware,
+                    estimate,
+                    localTranslation: localTranslationStatus,
+                    localOcr: localOcrStatus,
+                    localTts: localTtsStatus,
+                };
             },
             cancelLocalTtsPrepare: () => {
                 const mod = localTts.getLoaded();
@@ -325,16 +406,12 @@ export function startOffscreenApp(): void {
             removeMangaModelAsset: async (kind) => (await imageTranslation.load()).removeMangaModelAsset(kind),
             syncMirrorState: ({preference, customMirrorUrl, probes}) => {
                 setSharedModelMirrorPreferences({preference, customMirrorUrl});
-                if (probes.length > 0) {
-                    recordMirrorProbeResults(probes);
-                    const reachableSlowestFirst = probes
-                        .filter(item => item.reachable && item.latencyMs !== null)
-                        .sort((left, right) => right.latencyMs! - left.latencyMs!);
-                    for (const item of reachableSlowestFirst) rememberPreferredMirrorOrigin(item.origin);
-                    for (const item of probes) {
-                        if (!item.reachable && item.error !== 'aborted') demoteMirrorOrigin(item.origin);
-                    }
-                }
+                applyMirrorProbes(probes);
+            },
+            // 文档重建后内存测速表为空时才采用后台快照携带的测速结果，不覆盖本文档下载失败后更新的会话降权。
+            seedMirrorState: ({preference, customMirrorUrl, probes}) => {
+                setSharedModelMirrorPreferences({preference, customMirrorUrl});
+                if (getCachedMirrorProbeResults().length === 0) applyMirrorProbes(probes);
             },
         },
     });
@@ -350,12 +427,10 @@ export function startOffscreenApp(): void {
         readingAnnotation.dispose();
         ttsPlayer.dispose();
         readAlongPlayer.dispose();
-        if (chromeTranslationUsed) {
-            chromeTranslationUsed = false;
-            disposeChromeTranslationModels(self as ChromeTranslationEnvironment);
-        }
+        chromeTranslation.dispose();
+        hardwareProbe.dispose();
         imageTranslation.dispose();
-        disposeLocalTranslationWorker();
+        localTranslation.dispose();
         localTts.dispose();
         videoTranscription.dispose();
         videoModelCache.dispose();

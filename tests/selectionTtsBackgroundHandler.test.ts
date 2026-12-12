@@ -2,6 +2,7 @@ import {describe, expect, it, vi} from 'vitest';
 
 import {createBackgroundMessageRouter, type BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {
+    arrayBufferToBase64,
     createSelectionTtsBackgroundHandlers,
     googleSelectionTtsUrl,
     SELECTION_TTS_GOOGLE_MESSAGE_TYPE,
@@ -13,6 +14,7 @@ import {
     type SelectionTtsBackgroundDependencies,
     type SelectionTtsContext,
 } from '@/src/features/selection-translation/background/ttsHandler';
+import {bindOffscreenLocalTtsHandle} from '@/src/features/local-tts/protocol';
 import {createCapabilityGatedSelectionTtsTransport} from '@/src/app/background/capabilityRegistry';
 import {resolveBrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {createSelectionTtsContentController} from '@/src/features/selection-translation/content/selectionTtsContentController';
@@ -942,5 +944,81 @@ describe('selection TTS metadata and progress routing', () => {
         });
         await router.dispatch({...playMessage, clientRequestId: 'metadata-replacement'}, context);
         expect(dependencies.stopWithOffscreen).toHaveBeenCalledWith(expect.objectContaining(originalRoute));
+    });
+
+    it('uses native Uint8Array.prototype.toBase64 in arrayBufferToBase64 when available', () => {
+        const toBase64 = vi.fn(() => 'UklGRg==');
+        const proto = Uint8Array.prototype as Uint8Array & {toBase64?: () => string};
+        const original = proto.toBase64;
+        proto.toBase64 = toBase64;
+        try {
+            expect(arrayBufferToBase64(new Uint8Array([82, 73, 70, 70]).buffer)).toBe('UklGRg==');
+            expect(toBase64).toHaveBeenCalledOnce();
+        } finally {
+            if (original === undefined) Reflect.deleteProperty(proto, 'toBase64');
+            else proto.toBase64 = original;
+        }
+    });
+
+    it('passes zero-Base64 offscreenAudioId to Offscreen playback and falls back via handle read or releases on cancel', async () => {
+        const makeHandleAudio = (id: string, readBase64 = vi.fn(async () => ({audioBase64: 'UklGRg==', contentType: 'audio/wav'})), release = vi.fn(async () => undefined)) => {
+            const buf = new ArrayBuffer(0);
+            bindOffscreenLocalTtsHandle(buf, {offscreenAudioId: id, readBase64, release});
+            return {audio: buf, contentType: 'audio/wav', voice: 'zf_001', source: 'local' as const, readBase64, release};
+        };
+
+        const okHandle = {...makeHandleAudio('offscreen-h-1'), timings: [{startChar: 0, endChar: 2, startTime: 0, endTime: 0.2}]};
+        const {dependencies, router} = createSubject({
+            synthesize: vi.fn(async () => okHandle),
+        });
+        const okRes = await router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-1'}, {sender: {tab: {id: 1}}});
+        expect(okRes).toMatchObject({handled: true, response: {success: true, transport: 'offscreen', voice: 'zf_001'}});
+        expect(dependencies.playWithOffscreen).toHaveBeenCalledWith(
+            expect.objectContaining({offscreenAudioId: 'offscreen-h-1', contentType: 'audio/wav', timings: okHandle.timings}),
+            expect.any(AbortSignal),
+        );
+        expect((dependencies.playWithOffscreen as ReturnType<typeof vi.fn>).mock.calls[0][0]).not.toHaveProperty('audioBase64');
+        expect(okHandle.readBase64).not.toHaveBeenCalled();
+
+        const fallbackHandle = makeHandleAudio('offscreen-h-2');
+        const fb = createSubject({
+            synthesize: vi.fn(async () => fallbackHandle),
+            playWithOffscreen: vi.fn(async () => { throw new Error('autoplay blocked'); }),
+        });
+        const fbRes = await fb.router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-2'}, {sender: {tab: {id: 1}}});
+        expect(fbRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav'}});
+        expect(fallbackHandle.readBase64).toHaveBeenCalledOnce();
+
+        const cancelHandle = makeHandleAudio('offscreen-h-3');
+        const synthGate = deferred<typeof cancelHandle>();
+        const cancelled = createSubject({synthesize: vi.fn(() => synthGate.promise)});
+        const cancelPlay = cancelled.router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-3'}, {sender: {tab: {id: 1}}});
+        await vi.waitFor(() => expect(cancelled.dependencies.synthesize).toHaveBeenCalledOnce());
+        await cancelled.router.dispatch({type: SELECTION_TTS_STOP_MESSAGE_TYPE, clientRequestId: 'h-play-3'}, {sender: {tab: {id: 1}}});
+        synthGate.resolve(cancelHandle);
+        expect(await cancelPlay).toMatchObject({handled: true, response: {success: false, error: '语音合成已取消'}});
+        expect(cancelHandle.release).toHaveBeenCalledOnce();
+
+        const lateHandle = makeHandleAudio('offscreen-h-4');
+        const playGate = deferred<void>();
+        const late = createSubject({
+            synthesize: vi.fn(async () => lateHandle),
+            playWithOffscreen: vi.fn(() => playGate.promise),
+        });
+        const latePlay = late.router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-4'}, {sender: {tab: {id: 1}}});
+        await vi.waitFor(() => expect(late.dependencies.playWithOffscreen).toHaveBeenCalledOnce());
+        await late.router.dispatch({type: SELECTION_TTS_STOP_MESSAGE_TYPE, clientRequestId: 'h-play-4'}, {sender: {tab: {id: 1}}});
+        playGate.reject(new Error('stopped'));
+        expect(await latePlay).toMatchObject({handled: true, response: {success: false, error: '语音播放已取消'}});
+        expect(lateHandle.release).toHaveBeenCalledOnce();
+
+        const pageHandle = makeHandleAudio('offscreen-h-5');
+        const pageSubj = createSubject({synthesize: vi.fn(async () => pageHandle)});
+        const pageRes = await pageSubj.router.dispatch(
+            {type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-5'},
+            {sender: {url: 'chrome-extension://controlled-extension/options.html'}},
+        );
+        expect(pageRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav'}});
+        expect(pageHandle.readBase64).toHaveBeenCalledOnce();
     });
 });

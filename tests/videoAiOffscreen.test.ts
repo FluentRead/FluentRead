@@ -8,6 +8,7 @@ import {createLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 import * as modelCache from '@/src/features/video-subtitle/offscreen/modelCache';
 import {disposeLocalVideoTranscriber, getActiveVideoAiModelDownloads, removeLocalVideoTranscriptionModel, cancelLocalVideoTranscription, prepareLocalVideoTranscriptionModel, transcribeLocalVideoAudio} from '@/src/features/video-subtitle/offscreen/transcription';
+import {encodeVideoAiPcm16Base64} from '@/src/features/video-subtitle/content/video-ai/audioWindow';
 import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
 import {moveVideoAiModelToSharedDirectory, getVideoAiModelFileUrl, VIDEO_AI_Q4_MODEL_FILES} from '@/src/features/video-subtitle/offscreen/modelCache';
 
@@ -936,5 +937,105 @@ describe('模型预热的有界首音频租期', () => {
         expect(worker.terminated).toBe(true);
         releaseOther();
         await cancelLocalVideoTranscription('lru-residency');
+    });
+
+    it('单线程 WASM 确认后锁定会话偏好并跳过冗余 retryAudio 副本，多线程 WASM 保留回退，dispose 后复位', async () => {
+        installWorker();
+        const prepareSingle = prepareLocalVideoTranscriptionModel('base', {keepWarm: true});
+        await drain();
+        const worker = FakeWorker.instances[0];
+        expect(worker.messages[0].device).toBeUndefined();
+        worker.reply({requestId: worker.messages[0].requestId, success: true, model: 'base', backend: 'wasm', threads: 1, dtype: 'q4'});
+        await expect(prepareSingle).resolves.toMatchObject({backend: 'wasm', threads: 1});
+
+        const sliceSpy = vi.spyOn(Float32Array.prototype, 'slice');
+        try {
+            const audio = encodeVideoAiPcm16Base64(Float32Array.from([0.2, -0.2, 0.1, -0.1]));
+            const next = transcribeLocalVideoAudio({streamId: 'st-wasm', audioPcm16Base64: audio, model: 'base'});
+            await drain();
+            expect(worker.messages[1].device).toBe('wasm');
+            expect(sliceSpy).not.toHaveBeenCalled();
+            worker.reply({requestId: worker.messages[1].requestId, success: true, text: 'ok', segments: [], model: 'base', backend: 'wasm', threads: 1});
+            await expect(next).resolves.toMatchObject({text: 'ok', backend: 'wasm', threads: 1});
+        } finally {
+            sliceSpy.mockRestore();
+        }
+
+        // dispose 复位后，多线程 WASM（threads: 2）不会锁定单线程偏好，而单线程转写响应同样会锁定。
+        disposeLocalVideoTranscriber();
+        const audio = encodeVideoAiPcm16Base64(Float32Array.from([0.1, -0.1]));
+        const mt = transcribeLocalVideoAudio({streamId: 'mt-wasm', audioPcm16Base64: audio, model: 'base'});
+        await drain();
+        const worker2 = FakeWorker.instances[1];
+        expect(worker2.messages[0].device).toBeUndefined();
+        worker2.reply({requestId: worker2.messages[0].requestId, success: true, text: 'mt', segments: [], model: 'base', backend: 'wasm', threads: 2});
+        await expect(mt).resolves.toMatchObject({text: 'mt', threads: 2});
+
+        const st = transcribeLocalVideoAudio({streamId: 'mt-wasm', audioPcm16Base64: audio, model: 'base'});
+        await drain();
+        expect(worker2.messages[1].device).toBeUndefined();
+        worker2.reply({requestId: worker2.messages[1].requestId, success: true, text: 'st', segments: [], model: 'base', backend: 'wasm', threads: 1});
+        await expect(st).resolves.toMatchObject({text: 'st', threads: 1});
+
+        const afterSt = transcribeLocalVideoAudio({streamId: 'mt-wasm', audioPcm16Base64: audio, model: 'base'});
+        await drain();
+        expect(worker2.messages[2].device).toBe('wasm');
+        worker2.reply({requestId: worker2.messages[2].requestId, success: true, text: 'locked', segments: [], model: 'base', backend: 'wasm', threads: 1});
+        await expect(afterSt).resolves.toMatchObject({text: 'locked'});
+        disposeLocalVideoTranscriber();
+    });
+
+    it('规范 Base64 查表直解覆盖 0/1/2 填充、30 秒截断、极端样本精度以及非法输入回退', async () => {
+        installWorker();
+        // 1 样本 (2B -> ==), 2 样本 (4B -> =), 3 样本 (6B -> 无填充)，含 -1 / 0 / 1 极值
+        for (const samples of [
+            Float32Array.from([-1]),
+            Float32Array.from([-1, 1]),
+            Float32Array.from([-1, 0, 1]),
+            Float32Array.from([-0.5, 0.25, -0.125, 0.75, 0.0001]),
+        ]) {
+            const encoded = encodeVideoAiPcm16Base64(samples);
+            const pending = transcribeLocalVideoAudio({streamId: 'pcm-direct', audioPcm16Base64: encoded, model: 'tiny'});
+            await drain();
+            const worker = FakeWorker.instances.at(-1)!;
+            const sent = worker.messages.at(-1)!.audio as Float32Array;
+            expect(sent.length).toBe(samples.length);
+            // 与 atob 逐字节参考路径逐样本完全一致
+            const bin = atob(encoded);
+            for (let i = 0; i < samples.length; i += 1) {
+                const u = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+                const s = u >= 0x8000 ? u - 0x10000 : u;
+                expect(sent[i]).toBe(Math.fround(s < 0 ? s / 0x8000 : s / 0x7fff));
+            }
+            worker.reply({requestId: worker.messages.at(-1)!.requestId, success: true, text: 'ok', segments: [], model: 'tiny'});
+            await expect(pending).resolves.toMatchObject({text: 'ok'});
+        }
+
+        // 超过 30 秒的规范 Base64 仍按 30 秒截断
+        const over30s = encodeVideoAiPcm16Base64(new Float32Array(30 * 16_000 + 6).fill(0.25));
+        const capped = transcribeLocalVideoAudio({streamId: 'pcm-direct', audioPcm16Base64: over30s, model: 'tiny'});
+        await drain();
+        const worker = FakeWorker.instances.at(-1)!;
+        expect((worker.messages.at(-1)!.audio as Float32Array).length).toBe(30 * 16_000);
+        worker.reply({requestId: worker.messages.at(-1)!.requestId, success: true, text: 'cap', segments: [], model: 'tiny'});
+        await expect(capped).resolves.toMatchObject({text: 'cap'});
+
+        // 非规范字符（含空白、无等号填充）安全回退到 atob 路径并正常解码
+        for (const nonCanonical of [` ${encodeVideoAiPcm16Base64(Float32Array.from([0.5, -0.5]))}\n`, 'AAA']) {
+            const req = transcribeLocalVideoAudio({streamId: 'pcm-direct', audioPcm16Base64: nonCanonical, model: 'tiny'});
+            await drain();
+            expect((FakeWorker.instances.at(-1)!.messages.at(-1)!.audio as Float32Array).length).toBeGreaterThan(0);
+            FakeWorker.instances.at(-1)!.reply({requestId: FakeWorker.instances.at(-1)!.messages.at(-1)!.requestId, success: true, text: 'nc', segments: [], model: 'tiny'});
+            await expect(req).resolves.toMatchObject({text: 'nc'});
+        }
+
+        // data: 空负载回退到 atob 并返回空音频结果
+        const emptyData = await transcribeLocalVideoAudio({streamId: 'pcm-direct', audioPcm16Base64: 'data:audio/pcm;base64,', model: 'tiny'});
+        expect(emptyData).toMatchObject({text: '', segments: [], audioDurationMs: 0});
+
+        for (const bad of ['éAAAAAAA', '!AAAAAAA', 'éA==', '!A==', 'AAé=', 'AA!=', 'AA==', 'A']) {
+            await expect(transcribeLocalVideoAudio({streamId: 'pcm-direct', audioPcm16Base64: bad, model: 'tiny'})).rejects.toThrow();
+        }
+        disposeLocalVideoTranscriber();
     });
 });

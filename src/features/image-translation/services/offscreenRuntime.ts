@@ -437,7 +437,7 @@ async function renderMangaTranslatedCanvas(
             pixels = await mangaInpaintingRuntime.repair(sourcePixels.data, width, height, translatedLines as MangaRegion[], signal,
                 (percent, initializing) => reportProgress(requestId, initializing ? 'initializing' : 'preparing', percent),
                 (done, total) => reportProgress(requestId, 'cleaning', Math.floor(done * 100 / total)), backgrounds, {
-                    reuseUniformPixels: true, protection,
+                    reuseUniformPixels: true, reuseResultPixels: true, protection,
                     ...(translatedLines.some(line => line.quarterTurn) ? {onRotatedLabelRestored: (index: number) => {
                         backgrounds[index] = {...backgrounds[index], uniform: false};
                     }} : {}),
@@ -449,18 +449,27 @@ async function renderMangaTranslatedCanvas(
             if (complex.length) pixels = inpaintTextRegions(sourcePixels.data, width, height, complex, true, protection, maskClamps);
         }
     }
-    if (pixels !== sourcePixels.data) sourcePixels.data.set(pixels);
+    let uploadData = sourcePixels;
+    let drawPixels = pixels;
+    if (pixels !== sourcePixels.data) {
+        if (typeof ImageData === 'function') {
+            uploadData = new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, width, height);
+        } else {
+            sourcePixels.data.set(pixels);
+            drawPixels = sourcePixels.data;
+        }
+    }
     if (translatedLines.length) {
         const dirtyRegions = translatedLines.filter((_, index) => !backgrounds[index]?.uniform);
         for (const rect of mangaPatchRects(dirtyRegions as MangaRegion[], width, height)) {
-            context.putImageData(sourcePixels, 0, 0, rect.x, rect.y, rect.width, rect.height);
+            context.putImageData(uploadData, 0, 0, rect.x, rect.y, rect.width, rect.height);
         }
     }
     reportProgress(requestId, 'rendering');
-    if (translatedLines.length) drawMangaTranslations(context, sourcePixels.data, width, height, translatedLines as MangaRegion[], true, backgrounds, protection);
+    if (translatedLines.length) drawMangaTranslations(context, drawPixels, width, height, translatedLines as MangaRegion[], true, backgrounds, protection);
     if (placed.length) {
         // 已逐像素证明的原纯白区域不需要修补模型，也不清除任何原文。
-        drawMangaTranslations(context, sourcePixels.data, width, height, placed.map(item => item.region), true,
+        drawMangaTranslations(context, drawPixels, width, height, placed.map(item => item.region), true,
             placed.map(() => ({color: 'rgb(255,255,255)', uniform: true})));
         const visible = new Set(placed.map(item => item.index));
         let readingIndex = 0;
@@ -846,6 +855,7 @@ export async function translateImageInOffscreen(
         if (translatable.length) {
             reportProgress(requestId, 'translating');
             const labels = manga ? undefined : getAlignedImageLabelSlots(translatable);
+            if (manga) void mangaInpaintingRuntime.prewarm(signal);
             const result = await translateImageTextsInExtension(translatable.map(({line}) => line.text), title, requestId, signal, labels);
             targetLanguage = result.targetLanguage;
             translatable.forEach(({index}, position) => { translations[index] = result.translations[position] ?? lines[index].text; });

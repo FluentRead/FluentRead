@@ -34,7 +34,20 @@ export const LOCAL_MODEL_CACHE = 'fluent-read-local-models-v2';
 export const MODEL_CHUNK_SIZE = 4 * 1024 * 1024;
 const CACHE_BATCH_CONCURRENCY = 16;
 const OFFICIAL_ORIGIN = 'https://huggingface.co';
+const openedCaches = new WeakMap<CacheStorage, Promise<Cache>>();
 const metadata = frozenArtifacts as Record<string, {revision: string; files: Omit<TranslationArtifact, 'repo' | 'revision'>[]}>;
+
+function openLocalModelCache(): Promise<Cache> {
+    const storage = caches;
+    const cached = openedCaches.get(storage);
+    if (cached) return cached;
+    const pending = storage.open(LOCAL_MODEL_CACHE).catch((error) => {
+        openedCaches.delete(storage);
+        throw error;
+    });
+    openedCaches.set(storage, pending);
+    return pending;
+}
 
 export function getTranslationArtifacts(model: unknown): TranslationArtifact[] {
     return getLocalTranslationModel(model).repositories.flatMap((repo) => {
@@ -101,7 +114,7 @@ async function allChunksPresent(cache: Cache, file: TranslationArtifact): Promis
 
 /** 收据只能证明写入时校验成功；分块后来被清理时必须重新下载。 */
 export async function artifactComplete(file: TranslationArtifact): Promise<boolean> {
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     const receipt = await cache.match(receiptKey(file));
     if (!receipt) return false;
     cancelUnreadResponseBody(receipt);
@@ -109,7 +122,7 @@ export async function artifactComplete(file: TranslationArtifact): Promise<boole
 }
 
 export async function artifactDownloadedBytes(file: TranslationArtifact): Promise<number> {
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     const chunkCount = Math.ceil(file.size / MODEL_CHUNK_SIZE);
     const keys = new Set((await cache.keys(artifactUrl(file), {ignoreSearch: true})).map(request => request.url));
     let contiguous = 0;
@@ -145,12 +158,12 @@ export async function artifactDownloadedBytes(file: TranslationArtifact): Promis
 
 /** 撤销单文件收据但保留全部分块，供显式重试重新计算哈希。 */
 export async function invalidateTranslationArtifactReceipt(file: TranslationArtifact): Promise<void> {
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     await cache.delete(receiptKey(file));
 }
 
 export async function removeTranslationArtifact(file: TranslationArtifact): Promise<void> {
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     await cache.delete(receiptKey(file));
     for (let index = 0; index < Math.ceil(file.size / MODEL_CHUNK_SIZE); index++) {
         await cache.delete(chunkKey(file, index));
@@ -160,17 +173,27 @@ export async function removeTranslationArtifact(file: TranslationArtifact): Prom
 async function readArtifactChunks(cache: Cache, file: TranslationArtifact): Promise<Blob> {
     const chunkCount = Math.ceil(file.size / MODEL_CHUNK_SIZE);
     const parts = new Array<Blob>(chunkCount);
-    for (let start = 0; start < chunkCount; start += CACHE_BATCH_CONCURRENCY) {
-        const end = Math.min(start + CACHE_BATCH_CONCURRENCY, chunkCount);
-        const batch = await Promise.all(
-            Array.from({length: end - start}, async (_, offset) => {
-                const part = await cache.match(chunkKey(file, start + offset));
-                if (!part) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
-                return part.blob();
-            }),
-        );
-        for (let offset = 0; offset < batch.length; offset++) parts[start + offset] = batch[offset]!;
-    }
+    let nextIndex = 0;
+    let failed = false;
+    const worker = async (): Promise<void> => {
+        while (!failed && nextIndex < chunkCount) {
+            const index = nextIndex++;
+            const part = await cache.match(chunkKey(file, index));
+            if (!part) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+            if (failed) {
+                cancelUnreadResponseBody(part);
+                return;
+            }
+            parts[index] = await part.blob();
+        }
+    };
+    const workerCount = Math.min(CACHE_BATCH_CONCURRENCY, chunkCount);
+    await Promise.all(
+        Array.from({length: workerCount}, () => worker().catch((error) => {
+            failed = true;
+            throw error;
+        })),
+    );
     const blob = new Blob(parts, {type: file.path.endsWith('.json') ? 'application/json' : 'application/octet-stream'});
     if (blob.size !== file.size) throw new Error('LOCAL_TRANSLATION_INTEGRITY');
     return blob;
@@ -178,7 +201,7 @@ async function readArtifactChunks(cache: Cache, file: TranslationArtifact): Prom
 
 /** Reconstruct a file from disk-backed blobs, avoiding a model-sized JS buffer. */
 export async function translationArtifactBlob(file: TranslationArtifact): Promise<Blob> {
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     const receipt = await cache.match(receiptKey(file));
     if (!receipt) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
     cancelUnreadResponseBody(receipt);
@@ -190,7 +213,7 @@ export async function matchTranslationArtifact(request: string | Request): Promi
     const key = typeof request === 'string' ? request : request.url;
     const artifact = artifactsByUrl.get(key);
     if (!artifact) return undefined;
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     const receipt = await cache.match(receiptKey(artifact));
     if (!receipt) return undefined;
     cancelUnreadResponseBody(receipt);
@@ -204,7 +227,7 @@ async function writeVerifiedReceipt(cache: Cache, file: TranslationArtifact, sig
 }
 
 async function verifyArtifact(file: TranslationArtifact, signal: AbortSignal): Promise<void> {
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     const digest = sha256.create();
     for (let index = 0; index < Math.ceil(file.size / MODEL_CHUNK_SIZE); index++) {
         abortIfNeeded(signal);
@@ -308,7 +331,7 @@ async function hydrateArtifactFromSharedDirectory(
     abortIfNeeded(signal);
     const shared = await sharedCache.match(artifactUrl(file)).catch(() => undefined);
     if (!shared) return false;
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     const reader = shared.body!.getReader();
     try {
         await writeArtifactFromStream(cache, file, reader, 0, signal, progress);
@@ -344,7 +367,7 @@ async function receiveArtifact(
     signal: AbortSignal,
     progress: (bytes: number, verifying: boolean) => void,
 ): Promise<void> {
-    const cache = await caches.open(LOCAL_MODEL_CACHE);
+    const cache = await openLocalModelCache();
     let offset = await artifactDownloadedBytes(file);
     if (offset === file.size) {
         progress(offset, true);

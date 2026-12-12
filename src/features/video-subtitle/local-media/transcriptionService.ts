@@ -193,6 +193,10 @@ export interface LocalMediaTranscriptionPorts {
 
 const TRANSLATION_CONCURRENCY = 3;
 
+function normalizeTranslationKey(text: string): string {
+    return text.trim().replace(/\s+/gu, ' ');
+}
+
 function finalizeTranscriptCues(rawCues: readonly VideoAiStabilizedCue[], includePartial: boolean): VideoSubtitleCue[] {
     const filtered = includePartial
         ? rawCues.map(cue => ({...cue, partial: false, availableAtMs: 0, translationAvailableAtMs: 0}))
@@ -299,6 +303,18 @@ export class LocalMediaTranscriptionSession {
                 }
             }
 
+            const identity = this.requests.start(
+                revision,
+                provider === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : model,
+                this.ports.getSourceLanguage(),
+                {provider, nativeBaseUrl: this.ports.getNativeBaseUrl()},
+            )!;
+            void sendVideoSubtitleRequest(this.ports.send, {
+                type: 'fluentReadPrepareLocalVideoModel',
+                ...identity,
+                keepWarm: true,
+            }).catch(() => undefined);
+
             this.phase = 'decoding';
             this.progress = 0.08;
             this.emit();
@@ -311,13 +327,6 @@ export class LocalMediaTranscriptionSession {
             this.phase = 'transcribing';
             this.progress = 0.2;
             this.emit();
-
-            const identity = this.requests.start(
-                revision,
-                provider === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : model,
-                this.ports.getSourceLanguage(),
-                {provider, nativeBaseUrl: this.ports.getNativeBaseUrl()},
-            )!;
 
             const stabilizer = new VideoAiTranscriptStabilizer({mode: 'complete'});
             const cueMap = new Map<string, VideoAiStabilizedCue>();
@@ -503,32 +512,51 @@ export class LocalMediaTranscriptionSession {
 
         const targetLanguage = this.ports.getTargetLanguage();
         const sourceLanguage = this.ports.getSourceLanguage();
+        const groups: Array<{text: string; indices: number[]}> = [];
+        const groupByKey = new Map<string, {text: string; indices: number[]}>();
+        for (const cueIndex of pendingIndices) {
+            const key = normalizeTranslationKey(this.cues[cueIndex].text);
+            const existing = groupByKey.get(key);
+            if (existing) {
+                existing.indices.push(cueIndex);
+            } else {
+                const group = {text: key, indices: [cueIndex]};
+                groupByKey.set(key, group);
+                groups.push(group);
+            }
+        }
+
         let cursor = 0;
         let completed = 0;
 
         const worker = async () => {
-            while (cursor < pendingIndices.length) {
+            while (cursor < groups.length) {
                 if (!this.isCurrent(revision, signal)) return;
-                const cueIndex = pendingIndices[cursor++];
-                const cue = this.cues[cueIndex];
+                const group = groups[cursor++];
                 try {
-                    const translated = isVideoSubtitleInTargetLanguage(cue.text, targetLanguage)
-                        ? cue.text
-                        : await this.ports.translate(cue.text, signal, sourceLanguage);
+                    const translated = isVideoSubtitleInTargetLanguage(group.text, targetLanguage)
+                        ? null
+                        : await this.ports.translate(group.text, signal, sourceLanguage);
                     if (!this.isCurrent(revision, signal)) return;
-                    cue.translation = translated;
-                    cue.translationError = undefined;
+                    for (const cueIndex of group.indices) {
+                        const cue = this.cues[cueIndex];
+                        cue.translation = translated ?? cue.text;
+                        cue.translationError = undefined;
+                    }
                 } catch (error) {
                     if (!this.isCurrent(revision, signal) || isAbortError(error)) return;
-                    cue.translationError = error instanceof Error ? error.message : '翻译失败';
+                    const message = error instanceof Error ? error.message : '翻译失败';
+                    for (const cueIndex of group.indices) {
+                        this.cues[cueIndex].translationError = message;
+                    }
                 }
-                completed += 1;
+                completed += group.indices.length;
                 this.progress = 0.75 + (completed / pendingIndices.length) * 0.25;
                 this.emit();
             }
         };
 
-        const workers = Array.from({length: Math.min(TRANSLATION_CONCURRENCY, pendingIndices.length)}, () => worker());
+        const workers = Array.from({length: Math.min(TRANSLATION_CONCURRENCY, groups.length)}, () => worker());
         await Promise.all(workers);
     }
 

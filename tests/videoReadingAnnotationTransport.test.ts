@@ -6,6 +6,7 @@ import {parseOffscreenRequest, parseOffscreenResponse} from '@/src/core/messagin
 import {createOffscreenMessageListener, type OffscreenMessageDependencies} from '@/src/app/offscreen/messageRouter';
 import type {OffscreenClient} from '@/src/platform/offscreen/client';
 import {READING_ANNOTATION_REQUEST_TIMEOUT_MS, READING_ANNOTATION_WORKER_TIMEOUT_MS} from '@/src/core/readingAnnotation';
+import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 
 type AnnotateReading = NonNullable<OffscreenMessageDependencies['readingAnnotation']>['annotate'];
 
@@ -19,7 +20,7 @@ function fakeWorker() {
     fail: () => instance.onerror?.call(instance, {} as ErrorEvent)};
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('读音标注消息边界', () => {
   it('严格限制请求文本、语言、请求标识及Worker回包，允许明确无需标注结果', () => {
@@ -70,10 +71,37 @@ describe('离屏读音Worker资源归属', () => {
     expect(first.instance.postMessage).toHaveBeenLastCalledWith({id: 2, text: '次', language: 'ja'});
     first.reply({id: 2, ok: true, result: null}); await expect(b).resolves.toBeNull();
     first.reply({id: 2, ok: true, result: reading});
-    vi.advanceTimersByTime(29_999); expect(first.instance.terminate).not.toHaveBeenCalled();
+    const defaultIdle = localModelIdleMs();
+    vi.advanceTimersByTime(defaultIdle - 1); expect(first.instance.terminate).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1); expect(first.instance.terminate).toHaveBeenCalledOnce();
     const c = runtime.annotate(input); second.reply({id: 3, ok: true, result: reading}); await c;
     second.fail(); expect(second.instance.terminate).toHaveBeenCalledOnce(); runtime.dispose();
+  });
+
+  it('未指定 idleMs 时按设备内存遵循 localModelIdleMs，显式传入 idleMs 优先', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', {deviceMemory: 4});
+    const lowWorker = fakeWorker();
+    const lowRuntime = createReadingAnnotationRuntime({createWorker: () => lowWorker.instance});
+    const lowJob = lowRuntime.annotate(input); lowWorker.reply({id: 1, ok: true, result: reading}); await lowJob;
+    vi.advanceTimersByTime(59_999); expect(lowWorker.instance.terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(lowWorker.instance.terminate).toHaveBeenCalledOnce();
+    lowRuntime.dispose();
+
+    vi.stubGlobal('navigator', {deviceMemory: 8});
+    const highWorker = fakeWorker();
+    const highRuntime = createReadingAnnotationRuntime({createWorker: () => highWorker.instance});
+    const highJob = highRuntime.annotate(input); highWorker.reply({id: 1, ok: true, result: reading}); await highJob;
+    vi.advanceTimersByTime(179_999); expect(highWorker.instance.terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(highWorker.instance.terminate).toHaveBeenCalledOnce();
+    highRuntime.dispose();
+
+    const customWorker = fakeWorker();
+    const customRuntime = createReadingAnnotationRuntime({createWorker: () => customWorker.instance, idleMs: 15_000});
+    const customJob = customRuntime.annotate(input); customWorker.reply({id: 1, ok: true, result: reading}); await customJob;
+    vi.advanceTimersByTime(14_999); expect(customWorker.instance.terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(customWorker.instance.terminate).toHaveBeenCalledOnce();
+    customRuntime.dispose();
   });
 
   it('慢下载超过旧预算后换句不重启共享词典，取消句不派发或泄漏迟到结果', async () => {

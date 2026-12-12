@@ -30,10 +30,15 @@ describe('native translation sidepanel artifact contract', () => {
         for (const browser of ['chrome', 'edge', 'firefox'] as const) {
             const manifest = createExtensionManifest({browser, manifestVersion: browser === 'firefox' ? 2 : 3});
             expect(manifest.commands?.['open-translation-window']).toEqual({description: 'Open translation window'});
+            expect(manifest.commands?.['cycle-favorite-translation-services'])
+                .toEqual({description: 'Cycle favorite translation services'});
+            const suggestedKeyCount = Object.values(manifest.commands ?? {}).filter(cmd => Boolean(cmd.suggested_key)).length;
+            expect(suggestedKeyCount).toBeLessThanOrEqual(4);
             expect(manifest.minimum_chrome_version).toBe(browser === 'firefox' ? undefined : '137');
         }
         const safari = createExtensionManifest({browser: 'safari', manifestVersion: 2});
         expect(safari.commands?.['open-translation-window']).toBeUndefined();
+        expect(safari.commands?.['cycle-favorite-translation-services']).toBeUndefined();
         expect(safari.commands).toEqual({
             _execute_browser_action: {description: '__MSG_commandOpenPopup__'},
             'toggle-page-translation': {description: '__MSG_commandTogglePageTranslation__'},
@@ -1411,6 +1416,7 @@ describe('extension manifest capability contract', () => {
             sidebar_action: {default_panel: 'sidepanel.html', open_at_install: false},
             commands: {
                 'open-translation-window': baseFirefox.commands!['open-translation-window'],
+                'cycle-favorite-translation-services': baseFirefox.commands!['cycle-favorite-translation-services'],
                 '_execute_message_display_action': {description: 'Translate current message'},
             },
             permissions: [...(baseFirefox.permissions ?? []), ...(baseFirefox.host_permissions ?? [])],

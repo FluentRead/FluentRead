@@ -494,6 +494,8 @@
   "鼠标长按": "Long press",
   "双指翻译": "Two-finger tap translation",
   "三指翻译": "Three-finger tap translation",
+  "无法切换默认翻译服务，请重试。": "Could not switch the default translation service. Try again.",
+  "请在翻译服务设置中收藏可用的服务。": "Add available services to your favorites in translation service settings.",
   "四指翻译": "Four-finger tap translation",
   "双击翻译": "Double-tap translation",
   "三击翻译": "Triple-tap translation",

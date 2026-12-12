@@ -8,7 +8,7 @@ import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {config} from '@/src/services/config/store';
 import {isContextMenuFailureReason} from '@/src/core/context-menu/feedback';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
-import {dismissPageNotice, showPageNotice} from '@/src/features/page-notice/public';
+import {dismissPageNotice, showFavoriteServiceNotice, showPageNotice} from '@/src/features/page-notice/public';
 import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {autoTranslateEnglishPage, isFullPageTranslationActive, restoreOriginalContent,
     getTranslationToolbarStatus, getFullPageTranslationDiagnostic, getFullPageTranslationDocumentToken,
@@ -33,6 +33,22 @@ export function handleContextMenuNotice(payload: Record<string, unknown>, ctx: C
         return true;
     }
     return undefined;
+}
+
+/** 仅接受同扩展后台发送的常用翻译服务快捷键反馈，并在当前文档卸载时自动清理。 */
+export function handleFavoriteServiceShortcutNotice(payload: Record<string, unknown>, sender: unknown,
+    ctx: ContentScriptContext, sendResponse: Respond): boolean | undefined {
+    if (import.meta.env.BROWSER === 'userscript' || payload.type !== 'defaultServiceShortcutNotice') return undefined;
+    const senderId = (sender as {id?: unknown} | undefined)?.id;
+    if (ctx.isInvalid || !config.on || !browser.runtime.id || senderId !== browser.runtime.id) return false;
+    const {choices, selectedIndex, failed} = payload;
+    if (!Array.isArray(choices) || choices.length > 100
+        || !choices.every(choice => typeof choice === 'string' && choice.length > 0 && choice.length <= 128)
+        || typeof selectedIndex !== 'number' || !Number.isInteger(selectedIndex)
+        || (choices.length > 0 ? selectedIndex < 0 || selectedIndex >= choices.length : selectedIndex !== -1)) return false;
+    showFavoriteServiceNotice(choices, selectedIndex, failed === true, ctx.signal);
+    sendResponse({status: 'success'});
+    return true;
 }
 
 /** undefined 表示不是本模块可识别的命令，组合根继续分发。 */

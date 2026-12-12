@@ -103,7 +103,7 @@ describe('真实后台广播工厂共享接收者适配器', () => {
         const source = readFileSync(resolve(__dirname, '../src/app/background/messageRuntime.ts'), 'utf8');
         expect(source).toContain('const tabBroadcast = installBrowserTabBroadcastRuntime(capabilities.browser)');
         expect(source).toContain('createPersonalCorrectionRuntimeHandlers<BackgroundRuntimeContext>(tabBroadcast)');
-        expect(source).toContain('createConfigBackgroundHandlers<BackgroundRuntimeContext>(tabBroadcast.registerContentReceiver)');
+        expect(source).toContain('createConfigBackgroundHandlers<BackgroundRuntimeContext>(tabBroadcast.registerContentReceiver, options.tabTranslationStates)');
         expect(source).toContain('installBrowserConfigStorageBroadcast(tabBroadcast)');
         expect(source.match(/\.\.\.tabBroadcast/g)).toHaveLength(2);
         expect(source).not.toContain('browser.tabs.query({})');

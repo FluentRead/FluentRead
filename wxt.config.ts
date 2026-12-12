@@ -130,7 +130,10 @@ export function createExtensionManifest(
         description: '__MSG_extensionDescription__',
         default_locale: 'en',
         ...(['chrome', 'edge', 'firefox'].includes(env.browser) ? {
-            commands: {'open-translation-window': {description: 'Open translation window'}},
+            commands: {
+                'open-translation-window': {description: 'Open translation window'},
+                'cycle-favorite-translation-services': {description: 'Cycle favorite translation services'},
+            },
         } : {}),
         permissions: [
             ...(env.manifestVersion === 3 ? ['scripting'] : []),

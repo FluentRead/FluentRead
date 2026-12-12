@@ -29,6 +29,8 @@ FluentRead is free and open source, while third-party services bill separately. 
 
 Click **×** on any row to hide engines you do not use. Restore them anytime under **Custom providers → Restore removed providers** with keys and models intact.
 
+In desktop Chrome, Edge, or Firefox, favorite the services you use and assign a key to **Cycle favorite translation services** in the browser's extension shortcut settings. Each press on a webpage selects the next available favorite and briefly shows the list with the active choice marked. A composite service needs at least one available member to appear in the cycle. The next full-page translation session and hover translation that follows the default use the new service.
+
 ## Offline models {#local-model-translation}
 
 ### Built-in local models

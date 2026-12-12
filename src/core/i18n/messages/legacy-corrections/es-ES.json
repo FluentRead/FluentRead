@@ -494,6 +494,8 @@
   "鼠标长按": "Pulsación larga",
   "双指翻译": "Traducción con toque de dos dedos",
   "三指翻译": "Traducción con toque de tres dedos",
+  "无法切换默认翻译服务，请重试。": "No se pudo cambiar el servicio de traducción predeterminado. Vuelve a intentarlo.",
+  "请在翻译服务设置中收藏可用的服务。": "Añade servicios disponibles a tus favoritos en los ajustes de traducción.",
   "四指翻译": "Traducción con toque de cuatro dedos",
   "双击翻译": "Traducción con doble toque",
   "三击翻译": "Traducción con triple toque",

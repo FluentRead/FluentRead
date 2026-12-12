@@ -34,6 +34,8 @@ import {createConfigStorageReadHandler, createPopupStartupHandler} from './handl
 import {createConfigCountIncrementHandler} from './handlers/configCount';
 import {createConfigHistoryHandler} from './handlers/configHistory';
 import {createOfficialSiteRuleHandlers} from './officialSiteRuleRuntime';
+import {installDefaultServiceShortcut} from './defaultServiceShortcut';
+import type {TabTranslationStateStore} from './tabTranslationState';
 import {backgroundConfigMutations} from './configMutationQueue';
 import {
     createConfigPersistenceBatchHandler,
@@ -65,9 +67,11 @@ function createUnsupportedGoogleDriveSyncHandler<TContext extends ConfigPersiste
 /** 把配置保存、计数、历史与备份恢复放入同一 mutation 队列。 */
 export function createConfigBackgroundHandlers<TContext extends ConfigPersistenceContext>(
     registerContentReceiver?: (sender: ConfigPersistenceContext['sender']) => Promise<void>,
+    tabTranslationStates?: TabTranslationStateStore,
 ): Array<BackgroundMessageHandler<TContext>> {
     // 与右键菜单等后台内部写入共用同一条队列，防止并发保存相互覆盖。
     const mutations = backgroundConfigMutations;
+    if (tabTranslationStates) installDefaultServiceShortcut(tabTranslationStates, mutations);
     const isExtensionUrl = (url: string) => url.startsWith(browser.runtime.getURL('/'));
     const googleDriveHandler = (import.meta.env.BROWSER === 'safari'
         || import.meta.env.BROWSER === 'firefox'

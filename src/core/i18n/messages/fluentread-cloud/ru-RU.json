@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "Ошибка сети. Проверьте сервер.",
   "error.INVALID_API_URL": "Некорректный URL сервера.",
   "error.INSECURE_API_URL": "Удалённый self-host сервер должен использовать HTTPS.",
+  "error.ENDPOINT_NOT_FOUND": "Конечная точка облачного сервиса не найдена (HTTP 404). Проверьте URL сервера.",
   "error.ROLLBACK_DETECTED": "Обнаружен откат версии в облаке; синхронизация прервана.",
   "error.IDEMPOTENCY_CONFLICT": "Конфликт повторного запроса. Повторите позже.",
   "error.INVALID_INPUT": "Некорректный ввод. Проверьте данные и повторите попытку.",

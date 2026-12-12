@@ -464,8 +464,22 @@ describe('FluentRead Cloud modular i18n catalog', () => {
 });
 
 describe('CloudConfigBackup provider switcher integration', () => {
-    it('renders neutral FluentRead Cloud tile & signed-out status, accurate privacy shield, and avoids quota network calls on mount', async () => {
+    it('hides FluentRead Cloud by default, falls back cleanly when previously selected, and skips pre-probing it', async () => {
+        storage.set('fluentread-cloud-backup-method', 'fluentread-cloud');
         const {host} = mountHost(() => Vue.h(CloudConfigBackup));
+        await settle();
+
+        const providerOrder = [...host.querySelectorAll('.cloud-provider-card')].map(el => el.getAttribute('data-provider'));
+        expect(providerOrder).toEqual(['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']);
+        expect(host.querySelector('[data-testid="cloud-method-fluentread-cloud"]')).toBeNull();
+        expect(host.querySelector('[data-testid="fluentread-cloud-sync"]')).toBeNull();
+        expect(host.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
+        expect(mocks.sendMessage.mock.calls.some(([msg]) => (msg as {type?: string} | undefined)?.type === 'fluentReadCloudSync')).toBe(false);
+    });
+
+    it('renders neutral FluentRead Cloud tile & signed-out status when enabled, accurate privacy shield, and falls back if disabled dynamically', async () => {
+        const enabled = Vue.ref(true);
+        const {host} = mountHost(() => Vue.h(CloudConfigBackup, {fluentReadCloudEnabled: enabled.value}));
         await settle();
 
         const grid = host.querySelector('[data-testid="cloud-provider-grid"]');
@@ -514,6 +528,18 @@ describe('CloudConfigBackup provider switcher integration', () => {
         await click(host, '[data-testid="google-drive-stub-busy"]');
         expect(host.querySelector<HTMLInputElement>('[data-testid="cloud-method-fluentread-cloud"]')!.disabled).toBe(true);
         expect(host.querySelector<HTMLInputElement>('[data-testid="cloud-method-webdav"]')!.disabled).toBe(true);
+
+        // Dynamically disabling FluentRead Cloud while selected falls back to Google Drive cleanly
+        const dynamicEnabled = Vue.ref(true);
+        storage.set('fluentread-cloud-backup-method', 'fluentread-cloud');
+        const {host: dynamicHost} = mountHost(() => Vue.h(CloudConfigBackup, {fluentReadCloudEnabled: dynamicEnabled.value}));
+        await settle();
+        expect(dynamicHost.querySelector('[data-testid="fluentread-cloud-sync"]')).not.toBeNull();
+        dynamicEnabled.value = false;
+        await settle();
+        expect(dynamicHost.querySelector('[data-testid="cloud-method-fluentread-cloud"]')).toBeNull();
+        expect(dynamicHost.querySelector('[data-testid="fluentread-cloud-sync"]')).toBeNull();
+        expect(dynamicHost.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
     });
 });
 
@@ -527,6 +553,7 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-logged-out-hero"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-e2ee-pill"]')?.textContent).toContain('零知识加密');
         expect(host.querySelector('[data-testid="fr-cloud-logged-out-meta"]')?.textContent).toBe('官方或自建服务 · 1 MB 空间');
+        expect(FLUENTREAD_CLOUD_PROD_API_URL).toBe('https://cloud.thinkstu.com');
         const pipelineText = host.querySelector('[data-testid="zk-pipeline-graphic"]')?.textContent ?? '';
         expect(pipelineText).toContain('本地加盐加密');
         expect(pipelineText).toContain('你的密钥 + 随机盐');

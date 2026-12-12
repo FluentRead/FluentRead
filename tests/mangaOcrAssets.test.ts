@@ -16,6 +16,7 @@ let preferences:{match:ReturnType<typeof vi.fn>;put:ReturnType<typeof vi.fn>};
 let cache:{match:ReturnType<typeof vi.fn>;put:ReturnType<typeof vi.fn>;delete:ReturnType<typeof vi.fn>};
 beforeEach(async()=>{
     shapes.optimize.mockReset().mockImplementation((buffer:ArrayBuffer)=>buffer);
+    vi.stubGlobal('navigator',{language:'en-US'});
     vi.stubGlobal('Response',createVirtualModelResponsePort(NativeResponse));
     preferences={match:vi.fn(async()=>undefined),put:vi.fn(async()=>{})};
     cache={match:vi.fn(async()=>undefined),put:vi.fn(async()=>{}),delete:vi.fn(async()=>true)};

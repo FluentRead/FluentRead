@@ -89,7 +89,7 @@ function nativeExit(owner: Actor) {
 
 function psRow(pid: number): Promise<string> {
     return new Promise((resolve, reject) => cp.execFile('/bin/ps', ['-ww', '-p', String(pid), '-o', 'pid=', '-o', 'lstart=', '-o', 'stat=', '-o', 'command='],
-        {encoding: 'utf8'}, (error: Error | null, stdout: string) => error ? reject(error) : resolve(stdout)));
+        {encoding: 'utf8', env: {...process.env, LC_ALL: 'C'}}, (error: Error | null, stdout: string) => error ? reject(error) : resolve(stdout)));
 }
 
 function browserPort(pid: unknown, close: () => unknown = async () => {}) {
@@ -120,11 +120,11 @@ async function rejected(closing: unknown): Promise<any> {
     throw Error('expected close rejection, received a receipt');
 }
 
-function psFault(pid: number, response: (callback: Function, args: string[]) => void) {
+function psFault(pid: number, response: (callback: Function, args: string[], options: any) => void) {
     const original = cp.execFile;
     return vi.spyOn(cp, 'execFile').mockImplementation((file: string, args: string[], options: any, callback: Function) => {
         if (file === '/bin/ps' && args.includes(String(pid))) {
-            response(callback, args);
+            response(callback, args, options);
             return {};
         }
         return original(file, args, options, callback);
@@ -272,9 +272,9 @@ describe('guardBrowserClose public API: actual owned process receipts', () => {
         const placeholder = row.replace(/^(\s*\d+\s+[A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+[?A-Za-z][?A-Za-z+<>=-]*\s+\S[^\r\n]*\n$/, '$1 R (node)\n');
         expect(placeholder).not.toBe(row);
         let observations = 0;
-        psFault(owner.pid, (callback, args) => {
+        psFault(owner.pid, (callback, args, options) => {
             if (++observations === 1) callback(null, placeholder, '');
-            else nativeExec('/bin/ps', args, {encoding: 'utf8'}, callback);
+            else nativeExec('/bin/ps', args, options, callback);
         });
         const kill = vi.spyOn(process, 'kill');
         await port.session.close();

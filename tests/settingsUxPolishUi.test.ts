@@ -537,6 +537,138 @@ describe('ModifiedSettingsSummary.vue', () => {
     expect(elMessageErrorMock).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
+
+  it('renders scalar state tones and structured composite diff segments with unchanged context cleanly', async () => {
+    const ModifiedSettingsSummary = (await import('@/src/features/settings/ui/ModifiedSettingsSummary.vue')).default;
+    const modified = new Config();
+    modified.on = false; // scalar tone 'off'
+    modified.autoTranslate = true; // scalar tone 'on'
+    modified.to = 'en'; // scalar tone 'neutral'
+    modified.writing = {
+      ...modified.writing,
+      service: services.deepseek,
+      length: 'short',
+      referenceLanguage: 'ui',
+      customPrompt: 'concise',
+    };
+    modified.harness = {
+      ...modified.harness,
+      enabled: true,
+      service: services.deepseek,
+      memoryEnabled: true,
+    };
+    modified.videoSubtitleAppearance = {
+      ...modified.videoSubtitleAppearance,
+      skin: 'glass',
+      fontScale: 120,
+      readingAnnotation: true,
+    };
+    modified.shareCard = {
+      ...modified.shareCard,
+      theme: 'sky',
+      format: 'square',
+      fontSize: 'large',
+    };
+    modified.contextMenuEntries = {
+      ...modified.contextMenuEntries,
+      translatePage: false,
+    };
+    modified.excludedLanguages = ['en', 'ja'];
+    const removedBaseline = new Config();
+    removedBaseline.videoSubtitleAppearance = {...removedBaseline.videoSubtitleAppearance, readingAnnotation: true};
+
+    const {container, window} = mountInLinkedom(ModifiedSettingsSummary, {
+      visible: true,
+      configSnapshot: modified,
+    });
+
+    // Scalar diffs render cleanly with tone classes.
+    expect(container.querySelector('[data-modified-key="on"] .modified-val-after.is-tone-off')).not.toBeNull();
+    expect(container.querySelector('[data-modified-key="autoTranslate"] .modified-val-after.is-tone-on')).not.toBeNull();
+    expect(container.querySelector('[data-modified-key="to"] .modified-val-after.is-tone-neutral')).not.toBeNull();
+
+    // Composite writing & harness items render structured diff segments without redundant default caption.
+    const writingRow = container.querySelector('[data-modified-key="writing"]')!;
+    expect(writingRow.querySelector('[data-modified-diff-mode="segments"]')).not.toBeNull();
+    expect(writingRow.querySelectorAll('[data-modified-segment="added"]').length).toBeGreaterThanOrEqual(3);
+    expect(writingRow.querySelector('[data-modified-default]')).toBeNull();
+
+    const harnessRow = container.querySelector('[data-modified-key="harness"]')!;
+    expect(harnessRow.querySelector('[data-modified-segment="changed"]')?.textContent).toContain('开启');
+    expect(harnessRow.querySelector('[data-modified-default]')).toBeNull();
+
+    // Video subtitle appearance renders labeled changed segment (`字号：100% → 120%`).
+    const videoRow = container.querySelector('[data-modified-key="videoSubtitleAppearance"]')!;
+    expect(videoRow.textContent).toContain('字号：');
+
+    // Interface visibility with all keys changed renders structured segments cleanly without default caption.
+    const allChangedVisibility = new Config();
+    allChangedVisibility.interfaceVisibility = Object.fromEntries(
+      Object.keys(allChangedVisibility.interfaceVisibility).map(k => [k, false]),
+    ) as typeof allChangedVisibility.interfaceVisibility;
+    const zeroUnchangedMount = mountInLinkedom(ModifiedSettingsSummary, {
+      visible: true,
+      configSnapshot: allChangedVisibility,
+    });
+    const visRow = zeroUnchangedMount.container.querySelector('[data-modified-key="interfaceVisibility"]')!;
+    expect(visRow.querySelector('[data-modified-diff-mode="segments"]')).not.toBeNull();
+    expect(visRow.querySelector('[data-modified-default]')).toBeNull();
+
+    // Triggering removed chip by removing an active item in excludedLanguages (default has zh-CN -> replace with empty/other, or privacy categories).
+    modified.privacyProtection = {
+      ...modified.privacyProtection,
+      enabled: true,
+      categories: ['email'],
+    };
+    const second = mountInLinkedom(ModifiedSettingsSummary, {
+      visible: true,
+      configSnapshot: modified,
+    });
+    expect(second.container.querySelector('[data-modified-key="privacyProtection"] [data-modified-segment="changed"]')).not.toBeNull();
+
+    // Removed segment branch: default writing has hotkey, clearing hotkey removes `快捷键 Alt+Shift+W` and adds `无快捷键`.
+    const withRemoved = new Config();
+    withRemoved.writing = {...withRemoved.writing, writingHotkey: ''};
+    const third = mountInLinkedom(ModifiedSettingsSummary, {
+      visible: true,
+      configSnapshot: withRemoved,
+    });
+    expect(third.container.querySelector('[data-modified-key="writing"] [data-modified-segment="removed"]')).not.toBeNull();
+
+    // Contextual service items (kicker + short label + labeled added segment + contextual toast label on reset).
+    const withContextAndThinking = new Config();
+    withContextAndThinking.proxy = {...withContextAndThinking.proxy, deepseek: 'https://proxy.example.com/v1'};
+    withContextAndThinking.modelThinking = {...withContextAndThinking.modelThinking, deepseek: {'deepseek-flash': 'medium'}};
+    const fourth = mountInLinkedom(ModifiedSettingsSummary, {
+      visible: true,
+      configSnapshot: withContextAndThinking,
+    });
+    const proxyRow = fourth.container.querySelector('[data-modified-key="proxy.deepseek"]')!;
+    expect(proxyRow.querySelector('[data-modified-context]')?.textContent?.trim()).toBe('DeepSeek');
+    expect(proxyRow.querySelector('.modified-item-label')?.textContent?.trim()).toBe('代理地址');
+    expect(proxyRow.querySelector('[data-modified-non-resettable="proxy.deepseek"]')).not.toBeNull();
+    expect(proxyRow.querySelector('[data-modified-reset="proxy.deepseek"]')).toBeNull();
+    const thinkingRow = fourth.container.querySelector('[data-modified-key="modelThinking.deepseek"]')!;
+    expect(thinkingRow.querySelector('[data-modified-segment="added"]')?.textContent).toContain('deepseek-flash：');
+    expect(thinkingRow.querySelector('[data-modified-segment="added"]')?.textContent).toContain('中');
+
+    elMessageSuccessMock.mockClear();
+    fourth.container.querySelector<HTMLButtonElement>('[data-modified-reset="modelThinking.deepseek"]')!.click();
+    await runtime.nextTick();
+    fourth.container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="modelThinking.deepseek"]')!.click();
+    await Promise.resolve();
+    await runtime.nextTick();
+    expect(elMessageSuccessMock).toHaveBeenCalledWith(expect.stringContaining('DeepSeek · 模型 Thinking'));
+
+    // Switching category while search has no results handles null groupsListRef cleanly.
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="modified-settings-search-input"]')!;
+    searchInput.value = 'definitely-missing-xyz';
+    searchInput.dispatchEvent(new window.Event('input', {bubbles: true}));
+    await runtime.nextTick();
+    container.querySelector<HTMLButtonElement>('[data-modified-category="tools"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelector('[data-testid="modified-settings-search-empty"]')).not.toBeNull();
+  });
 });
 
 describe('ServiceAiAssignNudge.vue', () => {

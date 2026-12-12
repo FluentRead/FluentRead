@@ -142,6 +142,22 @@ describe('useServiceCatalogActions 边界与完整分支', () => {
         const customId = ctx.configurationService.value!;
         expect(ctx.config.value.token[customId]).toBeUndefined();
 
+        // 添加第二个自定义服务，验证 updateSelectedCustomProvider 只更新当前服务并规范清理 omitSystemRole
+        ctx.actions.createCustomProvider({
+            name: 'PLaMo',
+            endpoint: 'https://plamo.example/v1/chat/completions',
+            apiKey: '',
+            model: 'plamo-3.0-translate-trial',
+        });
+        const plamoId = ctx.configurationService.value!;
+        ctx.actions.updateSelectedCustomProvider({omitSystemRole: true});
+        expect(ctx.config.value.customOpenAIProviders.find(p => p.id === plamoId)?.omitSystemRole).toBe(true);
+        expect(Object.hasOwn(ctx.config.value.customOpenAIProviders.find(p => p.id === customId)!, 'omitSystemRole')).toBe(false);
+        ctx.actions.updateSelectedCustomProvider({omitSystemRole: undefined});
+        expect(Object.hasOwn(ctx.config.value.customOpenAIProviders.find(p => p.id === plamoId)!, 'omitSystemRole')).toBe(false);
+        ctx.actions.deleteSelectedCustomProvider();
+        ctx.configurationService.value = customId;
+
         // 选中非自定义服务时 deleteSelectedCustomProvider 直接返回
         ctx.configurationService.value = services.google;
         ctx.actions.deleteSelectedCustomProvider();

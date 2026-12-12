@@ -138,7 +138,8 @@ describe('术语库与真实翻译编排协作', () => {
 
     it('默认词表仅匹配完整技术词及原有大小写，用户短语先占用匹配位置', () => {
         expect(hasOnlyCommonWebTerms(' API / SDK · JSON ')).toBe(true);
-        for (const text of ['—', 'api', 'Use the API', 'API_v2', 'PHP API', 'API 2026']) {
+        expect(hasOnlyCommonWebTerms('PHP API')).toBe(true);
+        for (const text of ['—', 'api', 'Use the API', 'API_v2', 'Guide API', 'API 2026', 'Go', 'Go to settings', 'Remove rust', 'Swift action']) {
             expect(hasOnlyCommonWebTerms(text), text).toBe(false);
         }
         expect(matchCommonWebTerms('API JSON OpenAI API_v2 mySDK github')).toEqual([
@@ -192,6 +193,39 @@ describe('术语库与真实翻译编排协作', () => {
             {pageUrl: 'https://forum.example.org/discussion', context: 'page'}))).resolves.toBe('API');
         expect(h.provider).toHaveBeenCalledTimes(1);
         expect(h.calls[0].snapshot.glossaryProtectedTokens).toHaveLength(1);
+    });
+
+    it('分级编程语言标签在启用无关词库时仍原样保留，用户覆盖优先且不误伤英文正文', async () => {
+        const h = harness();
+        const unrelated = library('unrelated', '智能体', ['docs.example.com']);
+        h.config.glossaryLibraries = [unrelated];
+
+        // 即使启用无关用户词库，Tier 1/Tier 2 独立语言标签和 Go 并列枚举仍本地原样保留、零请求
+        for (const label of ['C++', 'Rust', 'Swift', 'Go / Rust / Python']) {
+            await expect(h.request({origin: label})).resolves.toBe(label);
+        }
+        expect(h.provider).not.toHaveBeenCalled();
+
+        // 独立 Go 按钮与普通英文正文照常发往翻译服务，不被 Tier 2 误保护
+        await expect(h.request({origin: 'Go'})).resolves.toBe('译文:Go');
+        await expect(h.request({origin: 'Go to settings'})).resolves.toBe('译文:Go to settings');
+        await expect(h.request({origin: 'Remove rust from the pipe'})).resolves.toBe('译文:Remove rust from the pipe');
+        await expect(h.request({origin: 'Swift action needed'})).resolves.toBe('译文:Swift action needed');
+        expect(h.provider).toHaveBeenCalledTimes(4);
+
+        // 用户显式为 Rust / Go 定义译法时优先采用用户译法；定义原样保留时继续本地保留
+        const overrideLib = library('lang-overrides', 'Rust 语言', ['docs.example.com']);
+        overrideLib.entries = [
+            {id: 'rust', source: 'Rust', target: 'Rust 语言', caseSensitive: true},
+            {id: 'go', source: 'Go', target: 'Golang', caseSensitive: true},
+            {id: 'swift-keep', source: 'Swift', target: '', caseSensitive: true},
+        ];
+        h.config.glossaryLibraries = [overrideLib];
+        await expect(h.request({origin: 'Swift'})).resolves.toBe('Swift');
+        expect(h.provider).toHaveBeenCalledTimes(4);
+        await expect(h.request({origin: 'Rust'})).resolves.toBe('Rust 语言');
+        await expect(h.request({origin: 'Go / Rust / Python'})).resolves.toBe('Golang / Rust 语言 / Python');
+        expect(h.provider).toHaveBeenCalledTimes(6);
     });
 
     it('纯术语富文本直接原样返回，混合槽中的独立术语忽略供应商扩写', async () => {

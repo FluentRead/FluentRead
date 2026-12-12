@@ -1,6 +1,6 @@
 import * as hashModule from '@/src/shared/function/sha256';
 import {findGlossaryMatches, findGlossaryRanges} from '@/src/core/glossary/match';
-import {matchCommonWebTerms} from '@/src/core/glossary/commonWebTerms';
+import {hasOnlyCommonWebTerms, matchCommonWebTerms} from '@/src/core/glossary/commonWebTerms';
 import {createHash} from 'node:crypto';
 import {describe, expect, it, vi} from 'vitest';
 import {
@@ -763,11 +763,53 @@ describe('术语库高频匹配缓存与 Unicode 快速预筛边界', () => {
         expect(resolved.conflicts).toHaveLength(1);
         expect(resolved.terms).toEqual([{source: 'Router', target: '路由器'}, {source: 'Agent', target: '代理'}]);
 
-        // 常用技术词无命中早退与前缀回退（HTTPS/HTTP、APIs/API、SDKs/SDK、URLs/URL）
+        // 常用技术词无命中早退与前缀回退（HTTPS/HTTP、APIs/API、SDKs/SDK、URLs/URL、JavaScript/Java）
         expect(matchCommonWebTerms(null as unknown as string)).toEqual([]);
         expect(matchCommonWebTerms('Plain prose without technical abbreviations.')).toEqual([]);
-        const webMatched = matchCommonWebTerms('Use HTTPS with APIs, SDKs, URLs and HTTP.');
-        expect(webMatched.map(item => item.source)).toEqual(expect.arrayContaining(['HTTPS', 'HTTP', 'APIs', 'SDKs', 'URLs']));
+        const webMatched = matchCommonWebTerms('Use HTTPS with APIs, SDKs, URLs, HTTP, JavaScript and Java.');
+        expect(webMatched.map(item => item.source)).toEqual(expect.arrayContaining(['HTTPS', 'HTTP', 'APIs', 'SDKs', 'URLs', 'JavaScript', 'Java']));
+
+        // #1607：符号型语言名（C++ / C# / F# / Objective-C）与 Tier 1/Tier 2 分级保护边界
+        expect(matchCommonWebTerms('Using C++, C#, F#, Objective-C, Python, Kotlin, PHP, GraphQL, WebAssembly and WASM.').map(item => item.source))
+            .toEqual(expect.arrayContaining(['C++', 'C#', 'F#', 'Objective-C', 'Python', 'Kotlin', 'PHP', 'GraphQL', 'WebAssembly', 'WASM']));
+        expect(matchCommonWebTerms('用C++和C#开发，结合F#与Objective-C。').map(item => item.source))
+            .toEqual(expect.arrayContaining(['C++', 'C#', 'F#', 'Objective-C']));
+        expect(matchCommonWebTerms('Cat, Class, Code, myC++, aC#, C++17, C++foo, C+++, C##, F#core, F##')).toEqual([]);
+        expect(matchCommonWebTerms('JavaScript only').map(item => item.source)).toEqual(['JavaScript']);
+        expect(matchCommonWebTerms('Go to settings, remove rust from iron, take swift action, wear a ruby or dart, try perl lua zig.')).toEqual([]);
+
+        // 单模式与 AC 多模式自动机（>= 8 词条）对符号结尾边界一致
+        const symbolEntries = [
+            {source: 'C++', target: '', caseSensitive: true},
+            {source: 'C#', target: '', caseSensitive: true},
+            {source: 'F#', target: '', caseSensitive: true},
+            {source: 'Python', target: '', caseSensitive: true},
+            {source: 'Java', target: '', caseSensitive: true},
+            {source: 'Kotlin', target: '', caseSensitive: true},
+            {source: 'Scala', target: '', caseSensitive: true},
+            {source: 'Haskell', target: '', caseSensitive: true},
+        ];
+        expect(findGlossaryMatches('C++', symbolEntries.slice(0, 3)).map(m => m.entry.source)).toEqual(['C++']);
+        expect(findGlossaryMatches('C++ C# F# C++17 C++foo C+++ C## F## myC++', symbolEntries.slice(0, 3)).map(m => m.entry.source))
+            .toEqual(['C++', 'C#', 'F#']);
+        expect(findGlossaryMatches('C++ C# F# C++17 C++foo C+++ C## F## myC++', symbolEntries).map(m => m.entry.source))
+            .toEqual(['C++', 'C#', 'F#']);
+
+        // Tier 2 独立首字母大写短标签与 Go 多语言并列枚举
+        for (const label of [
+            'Python', 'C++', 'C#', 'F#', 'Objective-C', 'C++ / C# · F# · Objective-C',
+            'Rust', 'Swift', 'Ruby', 'Dart', 'Perl', 'Lua', 'Zig',
+            'Rust / Python', 'Go / Rust / Python', 'Go, TypeScript', 'C++ / Go',
+        ]) {
+            expect(hasOnlyCommonWebTerms(label), label).toBe(true);
+        }
+        for (const nonLabel of [
+            null, '', '   ', '—', 'rust', 'swift', 'ruby', 'go',
+            'Go', 'Go / Go', 'Go / API', 'Go to settings', 'Remove rust', 'Swift action',
+            'C++17', 'C+++', 'C##', 'C++Python',
+        ]) {
+            expect(hasOnlyCommonWebTerms(nonLabel), String(nonLabel)).toBe(false);
+        }
 
         // 畸形词库结构也能安全经过镜像缓存而不报错
         const malformedLibs = [{...library({id: 'bad'}), domains: null as never, entries: null as never}];

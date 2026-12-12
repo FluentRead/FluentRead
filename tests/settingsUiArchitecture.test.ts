@@ -893,10 +893,10 @@ describe('options UI composition architecture', () => {
     expect(keysGroup).not.toContain('data-api-key-auth-policy')
     expect(customRequestGroup).toContain('data-api-key-auth-policy')
     expect(promptsGroup).toContain('data-testid="prompt-sync-all"')
+    expect(promptsGroup).toContain('data-testid="custom-service-omit-system-role-switch"')
     expect(translationGroup).toContain('data-testid="model-thinking-control"')
-    for (const [field, role] of [['system_role', 'system'], ['user_role', 'user']]) {
-      expect(promptsGroup).toContain(`<PromptTemplateEditor :model-value="config.${field}[service]" :onUpdate:modelValue="fieldActions.${field}" role="${role}" :active="active && activeSettingsTab === 'prompts'" :context="config" :context-key="service" />`)
-    }
+    expect(promptsGroup).toContain('<PromptTemplateEditor :model-value="config.system_role[service]" :onUpdate:modelValue="fieldActions.system_role" role="system" :active="active && activeSettingsTab === \'prompts\' && !omitSystemRoleEnabled" :context="config" :context-key="service" />')
+    expect(promptsGroup).toContain('<PromptTemplateEditor :model-value="config.user_role[service]" :onUpdate:modelValue="fieldActions.user_role" role="user" :active="active && activeSettingsTab === \'prompts\'" :context="config" :context-key="service" />')
     expect(requestsGroup).toContain('<RequestLimitSettings')
     expect(customRequestGroup).toContain('v-if="compute.showDeepseekApiType"')
     expect(customRequestGroup).toContain('v-if="customProvider"')

@@ -275,11 +275,14 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
         ElMessage({message: '自定义服务已添加', type: 'success', grouping: true, duration: 1800});
     }
 
-    function updateSelectedCustomProvider(patch: Partial<Pick<CustomOpenAIProvider, 'name' | 'endpoint'>>): void {
+    function updateSelectedCustomProvider(patch: Partial<Pick<CustomOpenAIProvider, 'name' | 'endpoint' | 'omitSystemRole'>>): void {
         const service = selectedConfigurationService.value;
-        config.value.customOpenAIProviders = config.value.customOpenAIProviders.map((provider) => (
-            provider.id === service ? {...provider, ...patch} : provider
-        ));
+        config.value.customOpenAIProviders = config.value.customOpenAIProviders.map((provider) => {
+            if (provider.id !== service) return provider;
+            const next: CustomOpenAIProvider = {...provider, ...patch};
+            if (next.omitSystemRole !== true) delete next.omitSystemRole;
+            return next;
+        });
     }
 
     function deleteSelectedCustomProvider(): void {

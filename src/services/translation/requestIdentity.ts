@@ -12,6 +12,7 @@ import {getGlossaryProtectionEntries} from './glossaryProtection';
 import {supportsNativeTranslationBatch} from './capabilities';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {services} from '@/src/core/config/catalog';
+import {shouldOmitCustomOpenAISystemRole} from '@/src/core/config/customOpenAI';
 import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
 import {getAliyunTranslationEndpoint} from '@/src/core/config/constants';
 import {getDeepLEndpoint} from '@/src/core/config/deepl';
@@ -165,6 +166,7 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             : getTranslationGlossaryTerms(current, origin);
 
         const usesPageContext = isAIContextEnabled(execution, modelOverride) || Boolean(subtitleContext);
+        const omitSystemRole = shouldOmitCustomOpenAISystemRole(current.customOpenAIProviders, service);
 
         return deps.buildTranslationCacheKey({
             requestMode: mode,
@@ -188,7 +190,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ...(current.glossaryMatchContext?.context === 'document' ? {documentTranslationPolicy: {version: 3}} : {}),
             customBody: current.customBody[service] || '',
             ...(current.customHeaders?.[service] ? {customHeaders: current.customHeaders[service]} : {}),
-            systemRole: current.system_role[service] || '',
+            systemRole: omitSystemRole ? '' : (current.system_role[service] || ''),
+            ...(omitSystemRole ? {omitSystemRole: true} : {}),
             userRole: current.user_role[service] || '',
             // v1 修复 Gemini 请求体补发 systemInstruction；隔离修复前未携带系统提示词的旧缓存。
             ...(service === services.gemini ? {geminiSystemInstructionPolicy: {version: 1}} : {}),

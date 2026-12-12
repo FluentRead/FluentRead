@@ -13,6 +13,7 @@
 import {getChineseScript, normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {currentModelIds, customModelString, defaultOption, services} from '@/src/core/config/catalog';
 import {mergeCustomBody, parseCustomBody} from '@/src/core/config/customBody';
+import {shouldOmitCustomOpenAISystemRole} from '@/src/core/config/customOpenAI';
 import {migrateModelIdentifier} from '@/src/core/config/model';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderConfigSnapshot} from './types';
 import {COMPACT_BATCH_PROMPT} from './compactBatch';
@@ -303,13 +304,20 @@ export function buildOpenAIChatPayload(request: TranslationTemplateRequest): Rec
     model = model.replace(/（.*）/g, "");
 
     const {system, user} = templatePrompts(request, service);
+    const omitSystemRole = shouldOmitCustomOpenAISystemRole(current.customOpenAIProviders, service);
+    const explicitSystemPrompt = request.systemPrompt?.trim() || '';
+    const userContent = omitSystemRole && explicitSystemPrompt
+        ? `${explicitSystemPrompt}\n\n${user}`
+        : user;
 
     const payload: Record<string, unknown> = {
         'model': model,
-        'messages': [
-            {'role': 'system', 'content': system},
-            {'role': 'user', 'content': imageParts(imageInput, user, 'openai')},
-        ]
+        'messages': omitSystemRole
+            ? [{'role': 'user', 'content': imageParts(imageInput, userContent, 'openai')}]
+            : [
+                {'role': 'system', 'content': system},
+                {'role': 'user', 'content': imageParts(imageInput, user, 'openai')},
+            ],
     };
 
     return finalizeTemplatePayload(payload, request, service, model, 'openai-chat', thinkingOverride, preferenceModel);

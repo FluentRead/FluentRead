@@ -189,13 +189,53 @@ function buildModularEntryCode(realSrcDir: string): string {
     ].join('\n');
 }
 
+function buildUnifiedKokoroEntryCode(realSrcDir: string): string {
+    const srcImport = (rel: string): string => JSON.stringify(normalizePath(resolve(realSrcDir, rel)));
+    return [
+        `import {env} from ${srcImport('env.js')};`,
+        `import ${srcImport('models/registry.js')};`,
+        `import {StyleTextToSpeech2Model} from ${srcImport('models/style_text_to_speech_2/modeling_style_text_to_speech_2.js')};`,
+        `import {PreTrainedTokenizer, loadTokenizer} from ${srcImport('tokenization_utils.js')};`,
+        `import {logger} from ${srcImport('utils/logger.js')};`,
+        `import {Tensor} from ${srcImport('utils/tensor.js')};`,
+        `import {RawAudio} from ${srcImport('utils/audio.js')};`,
+        ``,
+        `const KOKORO_SUPPORTED_TOKENIZER_CLASSES = new Set(['PreTrainedTokenizer', 'TokenizersBackend']);`,
+        `class AutoTokenizer {`,
+        `    static async from_pretrained(`,
+        `        pretrained_model_name_or_path,`,
+        `        {progress_callback = null, config = null, cache_dir = null, local_files_only = false, revision = 'main'} = {},`,
+        `    ) {`,
+        `        const [tokenizerJSON, tokenizerConfig] = await loadTokenizer(pretrained_model_name_or_path, {`,
+        `            progress_callback,`,
+        `            config,`,
+        `            cache_dir,`,
+        `            local_files_only,`,
+        `            revision,`,
+        `        });`,
+        `        const tokenizerName = tokenizerConfig?.tokenizer_class?.replace(/Fast$/, '') ?? 'PreTrainedTokenizer';`,
+        `        if (!KOKORO_SUPPORTED_TOKENIZER_CLASSES.has(tokenizerName)) {`,
+        `            logger.warn(\`Unknown tokenizer class "\${tokenizerName}", attempting to construct from base class.\`);`,
+        `        }`,
+        `        return new PreTrainedTokenizer(tokenizerJSON, tokenizerConfig);`,
+        `    }`,
+        `}`,
+        ``,
+        `export {AutoTokenizer, RawAudio, StyleTextToSpeech2Model, Tensor, env};`,
+        ``,
+    ].join('\n');
+}
+
 /**
  * 为本地 Kokoro TTS 注入模块化 `@huggingface/transformers-kokoro` 入口，
  * 避免打入 46 个无关分词器子类、200+ 个无关模型架构、自回归生成模块、图像/视频处理器与 Jinja 聊天模板引擎。
+ * 与统一 v4 精简插件共存时自动共享同一套 `modeling_utils` 与 `registry`，避免覆盖翻译/转写生成模块。
  */
 export function kokoroTransformersBuildPlugin(projectRoot = PROJECT_ROOT): Plugin {
     const {realSrcDir, srcPrefixes} = resolveKokoroTransformersSrc(projectRoot);
-    const entryCode = buildModularEntryCode(realSrcDir);
+    const standaloneEntryCode = buildModularEntryCode(realSrcDir);
+    const unifiedEntryCode = buildUnifiedKokoroEntryCode(realSrcDir);
+    let hasUnifiedTransformers = false;
     const isInsideKokoroTransformersSrc = (importer: string | undefined): boolean => {
         if (!importer) return false;
         const normalized = normalizePath(importer);
@@ -210,6 +250,9 @@ export function kokoroTransformersBuildPlugin(projectRoot = PROJECT_ROOT): Plugi
     return {
         name: 'fluentread-kokoro-transformers',
         enforce: 'pre',
+        configResolved(config) {
+            hasUnifiedTransformers = config.plugins.some((plugin) => plugin.name === 'fluentread-transformers-v3-slim');
+        },
         resolveId(source, importer) {
             if (source === '@huggingface/transformers-kokoro') {
                 return VIRTUAL_ENTRY_ID;
@@ -218,7 +261,7 @@ export function kokoroTransformersBuildPlugin(projectRoot = PROJECT_ROOT): Plugi
                 return VIRTUAL_ENTRY_ID;
             }
             if (!isInsideKokoroTransformersSrc(importer)) return null;
-            if (isModelingUtilsImporter(importer) && source in MODELING_UTILS_GENERATION_STUBS) {
+            if (!hasUnifiedTransformers && isModelingUtilsImporter(importer) && source in MODELING_UTILS_GENERATION_STUBS) {
                 return MODELING_UTILS_GENERATION_STUBS[source]!;
             }
             if (EMPTY_STUB_SPECIFIERS.has(source)) return VIRTUAL_STUB_EMPTY;
@@ -228,7 +271,7 @@ export function kokoroTransformersBuildPlugin(projectRoot = PROJECT_ROOT): Plugi
             return null;
         },
         load(id) {
-            if (id === VIRTUAL_ENTRY_ID) return entryCode;
+            if (id === VIRTUAL_ENTRY_ID) return hasUnifiedTransformers ? unifiedEntryCode : standaloneEntryCode;
             if (id in GENERATION_STUB_CODE) return GENERATION_STUB_CODE[id]!;
             if (id === VIRTUAL_STUB_EMPTY) return 'export default {};\n';
             if (id === VIRTUAL_STUB_STREAM) {

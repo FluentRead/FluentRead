@@ -68,6 +68,7 @@ export interface LocalTtsWorkerRequest {
     speed?: number;
     generation?: number;
     utteranceId?: string;
+    immediateFirstChunk?: boolean;
 }
 export interface LocalTtsWorkerResponse extends Partial<Pick<LocalTtsAudio, 'audio' | 'timings' | 'backend'>> {
     requestId: number;
@@ -88,6 +89,7 @@ const workerRequest = shape<LocalTtsWorkerRequest>({
     requestId: isPositiveSafeInteger, type: oneOf('prepare', 'synthesize', 'synthesize-stream', 'dispose'), device: optional(oneOf('wasm')),
     text: optional(isString), voice: optional(isString), speed: optional(isFiniteNumber),
     generation: optional(isPositiveSafeInteger), utteranceId: optional(isString),
+    immediateFirstChunk: optional(isBoolean),
 });
 const buffer: Validator<ArrayBuffer> = (value): value is ArrayBuffer => value instanceof ArrayBuffer;
 const float32Array: Validator<Float32Array> = (value): value is Float32Array => value instanceof Float32Array;

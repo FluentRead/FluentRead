@@ -9,10 +9,10 @@ import * as ort from 'onnxruntime-web/webgpu';
 import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWasmAssetPaths} from '@/src/shared/onnx/wasmBinary';
 import {createBrowserMangaOcr} from './mangaOcr';
-import {createBrowserMangaInpainter} from './mangaInpainting';
+import {applyMangaPatch, createBrowserMangaInpainter} from './mangaInpainting';
 import type {MangaInferenceMessage, MangaInferenceResponse} from './mangaInferenceClient';
 import {loadMangaTextSegmentationAsset, MangaModelAssetError, subscribeMangaDownloadState} from './mangaOcrAssets';
-import {createImageTextSegmentationInput,isImageTextSegmentationSource,type ImageTextSegmentationSource} from './imageTextSegmentation';
+import {createImageTextSegmentationInputAsync,isImageTextSegmentationSource,type ImageTextSegmentationSource} from './imageTextSegmentation';
 
 class SegmentationProtocolError extends Error {}
 const SEG_SIZE=1024*1024;
@@ -50,7 +50,7 @@ export function startMangaInferenceWorker(): void {
     const scope = self as unknown as {postMessage(message: MangaInferenceResponse, transfer: Transferable[]): void};
     const post = (response: MangaInferenceResponse) => {
         const transfer:Transferable[]=[],result=response.result;
-        if(result instanceof Float32Array||result instanceof Uint8Array){if(result.buffer instanceof ArrayBuffer)transfer.push(result.buffer);}
+        if(result instanceof Float32Array||result instanceof Uint8Array||result instanceof Uint8ClampedArray){if(result.buffer instanceof ArrayBuffer)transfer.push(result.buffer);}
         else {
             const frames=result&&typeof result==='object'?result.imageDetectionFrames:undefined;
             if(frames?.length){
@@ -84,7 +84,7 @@ export function startMangaInferenceWorker(): void {
     }
     async function segment(source:ImageTextSegmentationSource,signal:AbortSignal):Promise<Uint8Array>{
         if(!isImageTextSegmentationSource(source))throw new SegmentationProtocolError('图片分割输入无效');
-        const tensor=createImageTextSegmentationInput(source.pixels,source.width,source.height);
+        const tensor=await createImageTextSegmentationInputAsync(source.pixels,source.width,source.height);
         const input=new ort.Tensor('float32',tensor,[1,3,1024,1024]);
         let outputs:ort.InferenceSession.ReturnType|undefined,owned:Uint8Array|undefined,failure:unknown,failed=false;
         try{
@@ -128,6 +128,12 @@ export function startMangaInferenceWorker(): void {
                 if(message.type==='prepare-seg')result=ready;
                 else {if(signal.aborted)throw abortError();if(!ready)throw new SegmentationProtocolError('图片分割模型未导入');progress('recognizing');result=await segment(message.source!,signal);}
             }
+            else if (message.type === 'apply-patch') {
+                if (signal.aborted) throw abortError();
+                const payload = message.applyPatch!;
+                applyMangaPatch(payload.pixels, payload.width, payload.region, payload.mapping, payload.output);
+                result = payload.pixels;
+            }
             else if (message.type === 'prepare-ocr' || message.type === 'recognize') {
                 if (message.type === 'recognize' && signal.aborted) throw abortError();
                 ocr ??= await createBrowserMangaOcr(undefined, progress, () => { ocrBroken = true; });
@@ -165,7 +171,7 @@ export function startMangaInferenceWorker(): void {
         const message = event.data;
         if (!message || !Number.isSafeInteger(message.requestId)) return;
         if (message.type === 'cancel') { controllers.get(message.requestId)?.abort(); return; }
-        if (!['prepare-ocr', 'recognize', 'prepare-inpaint', 'inpaint', 'dispose-ocr', 'dispose-inpaint','prepare-seg','segment','dispose-seg'].includes(message.type)) return;
+        if (!['prepare-ocr', 'recognize', 'prepare-inpaint', 'inpaint', 'apply-patch', 'dispose-ocr', 'dispose-inpaint','prepare-seg','segment','dispose-seg'].includes(message.type)) return;
         const controller = new AbortController();
         controllers.set(message.requestId, controller);
         tail = tail.then(() => handle(message, controller));

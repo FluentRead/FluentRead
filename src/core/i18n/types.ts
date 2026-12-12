@@ -39,4 +39,6 @@ export interface UiLanguageBundle {
     readonly messages: MessageCatalog;
     readonly legacyText: MessageCatalog;
     readonly legacyPatterns: LegacyPatternSet;
+    /** 离线紧凑包（如 zh-TW legacyCodec）的惰性单条解析器，避免加载期同步展开数千条未访问旧文案。 */
+    readonly resolveLegacyText?: (key: string) => string | undefined;
 }

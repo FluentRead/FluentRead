@@ -12,7 +12,8 @@ import type {Validator} from '@/src/core/messaging/validation';
 import type {ImageViewport} from '@/src/shared/image/types';
 import type {ReadingAnnotationInput, VideoReadingAnnotation} from '@/src/core/messaging/readingAnnotation';
 import type {LocalTranslationDownloadSnapshot} from '@/src/core/config/localTranslation';
-import type {LocalTtsAudio} from '@/src/features/local-tts/protocol';
+import type {LocalTtsAudio, LocalTtsStreamChunkPacket} from '@/src/features/local-tts/protocol';
+import type {LocalTtsStreamRequest} from '@/src/features/local-tts/offscreen/tts';
 import type {AreaTranslationSelection} from '@/src/features/area-translation/protocol';
 import {isLocalTranslationModel} from '@/src/core/config/localTranslation';
 import {
@@ -20,7 +21,7 @@ import {
     normalizeImageOcrLanguageCodes,
     type ImageOcrLanguageCode,
 } from '@/src/features/image-translation/ocrLanguages';
-import type {ReadAlongStreamPlayer, SelectionTtsPlayer} from '../ttsPlayback';
+import type {ProgressiveLocalTtsPlayer, ReadAlongStreamPlayer, SelectionTtsPlayer} from '../ttsPlayback';
 import {parseLanguageCode} from '../translation';
 
 export type OffscreenSendResponse = (response: unknown) => void;
@@ -41,6 +42,7 @@ export interface OffscreenMessageDependencies {
     readonly ttsPlayer: Pick<SelectionTtsPlayer, 'play' | 'stop' | 'seek'>
         & Partial<Pick<SelectionTtsPlayer, 'pause' | 'resume' | 'setRate'>>;
     readonly readAlongPlayer?: Pick<ReadAlongStreamPlayer, 'enqueue' | 'control'>;
+    readonly progressiveTtsPlayer?: Pick<ProgressiveLocalTtsPlayer, 'startSession' | 'enqueueChunk' | 'finish' | 'stop'>;
     readonly fetchImage: (url: string, signal: AbortSignal) => Promise<unknown>;
     readonly translateImage: (
         image: string,
@@ -89,6 +91,11 @@ export interface OffscreenMessageDependencies {
     };
     readonly localTts?: {
         synthesize(request: OffscreenRequestMap['LOCAL_TTS_SYNTHESIZE'], signal: AbortSignal): Promise<LocalTtsAudio>;
+        synthesizeStream?(
+            request: LocalTtsStreamRequest,
+            onChunk: (packet: LocalTtsStreamChunkPacket) => void,
+            signal?: AbortSignal,
+        ): Promise<{voice: string; backend?: import('@/src/core/messaging/inference').InferenceBackend; chunks: number}>;
         prepare(request: OffscreenRequestMap['LOCAL_TTS_PREPARE']): Promise<LocalTtsPreparation>;
         status(): Promise<LocalTtsStatus>;
         removeModel(request: OffscreenRequestMap['LOCAL_TTS_REMOVE_MODEL']): Promise<void>;

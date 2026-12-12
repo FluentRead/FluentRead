@@ -393,7 +393,18 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             if (missingIndexes.length === 0) {
                 getRemainingDeadlineMs(requestDeadline, now);
                 execution.trace.cachedSegments = message.origin.length;
+                if (execution.segmentObserver) {
+                    validatedCached.forEach((value, index) => {
+                        execution.segmentObserver!(index, value as string);
+                    });
+                }
                 return validatedCached as string[];
+            }
+
+            if (execution.segmentObserver) {
+                validatedCached.forEach((value, index) => {
+                    if (value !== null) execution.segmentObserver!(index, value);
+                });
             }
 
             const missingEntries = missingIndexes.map((index) => ({index, origin: message.origin[index]}));
@@ -465,8 +476,21 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                     origin,
                 ])).entries()];
                 const uniqueOrigins = uniqueEntries.map(([, origin]) => origin);
+                const emittedSubsets = new Set<number>();
+                const groupExecution = execution.segmentObserver
+                    ? {
+                        ...execution,
+                        segmentObserver: (subsetIndex: number, text: string) => {
+                            const key = uniqueEntries[subsetIndex]![0];
+                            emittedSubsets.add(subsetIndex);
+                            for (const {index} of group.entries) {
+                                if (itemKeys[index] === key) execution.segmentObserver!(index, text);
+                            }
+                        },
+                    }
+                    : execution;
                 const translated = await recoveryPipeline.callBatchProviderWithContextRecovery(
-                    execution,
+                    groupExecution,
                     {...message, origin: uniqueOrigins},
                     context,
                     pageContext,
@@ -475,6 +499,11 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                 );
                 uniqueEntries.forEach(([key], index) => {
                     translatedByKey.set(key, translated[index]);
+                    if (execution.segmentObserver && !emittedSubsets.has(index)) {
+                        for (const entry of group.entries) {
+                            if (itemKeys[entry.index] === key) execution.segmentObserver(entry.index, translated[index]);
+                        }
+                    }
                 });
             }
 

@@ -208,6 +208,67 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
             });
             return true;
         },
+        LOCAL_TTS_PLAY_STREAM: (message, _sender, sendResponse) => {
+            if (!dependencies.localTts?.synthesizeStream || !dependencies.progressiveTtsPlayer) {
+                sendResponse({success: false, error: '本地流式 TTS 播放未启用'});
+                return true;
+            }
+            let requestId: string;
+            let text: string;
+            let language: string;
+            let voice: string;
+            try {
+                requestId = requiredRequestId(message.requestId);
+                if (localTtsRequests.consumeCancellation(requestId)) {
+                    sendResponse({success: false, cancelled: true, requestId, error: '本地 TTS 请求已取消'});
+                    return true;
+                }
+                if (activeLocalTts.has(requestId)) throw new Error('Offscreen 本地 TTS requestId 正在执行');
+                text = requiredString(message.text, 'text');
+                language = requiredString(message.language, 'language');
+                voice = requiredString(message.voice, 'voice');
+            } catch (error) {
+                sendResponse({success: false, error: errorMessage(error)});
+                return true;
+            }
+            const speed = typeof message.speed === 'number' && Number.isFinite(message.speed) ? message.speed : 1;
+            const rate = typeof message.rate === 'number' && Number.isFinite(message.rate) ? message.rate : 1;
+            const player = dependencies.progressiveTtsPlayer;
+            player.startSession(rate);
+            runCancellableRequest(
+                activeLocalTts,
+                requestId,
+                sendResponse,
+                '本地 TTS 请求已取消',
+                async (signal) => {
+                    const timings: Array<import('@/src/core/tts/speechProgress').SpeechCue> = [];
+                    const result = await dependencies.localTts!.synthesizeStream!(
+                        {
+                            text,
+                            language,
+                            preferredVoice: voice,
+                            speed,
+                            generation: 1,
+                            utteranceId: requestId,
+                            immediateFirstChunk: true,
+                        },
+                        (packet) => {
+                            timings.push(packet.cue);
+                            player.enqueueChunk(packet);
+                        },
+                        signal,
+                    );
+                    player.finish();
+                    return {...result, timings};
+                },
+                (result) => ({success: true, ...result, requestId}),
+                (error) => {
+                    player.stop(false);
+                    return {success: false, error: errorMessage(error), errorCode: localTtsErrorCode(error), requestId};
+                },
+            );
+            return true;
+        },
         READ_ALONG_ENQUEUE: guardedSelectionControl((message, _sender, sendResponse) => {
             if (!dependencies.readAlongPlayer) { sendResponse({success: false, error: '流式听读播放器未启用'}); return true; }
             respondWith(

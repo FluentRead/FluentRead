@@ -42,6 +42,11 @@ interface PaperReadingPorts {
     startBilingual(): void;
 }
 
+/** 判断当前地址是否属于任一已适配论文阅读页（arXiv、PMC 或外部 PDF 论文站）。 */
+export function isPaperReadingPage(href: string): boolean {
+    return Boolean(readArxivPaperUrl(href) || getPaperPdfSite(href) || isPmcPaperReadingPage(href));
+}
+
 /** 内容脚本可能在浏览器刚创建 body 时启动，论文按钮和正文还在解析。 */
 export function waitForPaperReadingDom(document: Document, href: string, signal: AbortSignal): Promise<boolean> | undefined {
     if (document.readyState !== 'loading' || signal.aborted) return;

@@ -11,7 +11,11 @@ import {randomUUID} from 'node:crypto';
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const DEFAULT_CPU_TARGET_PERCENT = 60;
-export const DEFAULT_MAX_WORKERS = 2;
+export function computeDefaultMaxWorkers(parallelism = os.availableParallelism()) {
+    const cores = Number.isFinite(parallelism) && parallelism > 0 ? parallelism : 4;
+    return Math.max(2, Math.min(6, Math.floor(cores * 0.5)));
+}
+export const DEFAULT_MAX_WORKERS = computeDefaultMaxWorkers();
 export const DEFAULT_LOCK_WAIT_MS = 30 * 60 * 1000;
 export const DEFAULT_CONCURRENCY = 5;
 const DEFAULT_RETRY_MS = 1000;

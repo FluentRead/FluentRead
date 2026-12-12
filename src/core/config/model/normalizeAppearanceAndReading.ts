@@ -34,7 +34,7 @@ import {
 import {normalizeShareCardPreferences} from '../shareCard';
 import {normalizeTranslationAppearance, normalizeTranslationStyleProfiles} from '../translationAppearance';
 import {normalizeTranslationLoadingStyle} from '../translationLoadingStyle';
-import {normalizeGlossaryIds, normalizeGlossaryLibraries} from '@/src/core/glossary';
+import {normalizeGlossaryIds, normalizeGlossaryLibraries} from '@/src/core/glossary/model';
 import {normalizeUiLanguage} from '@/src/core/i18n/language';
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {normalizeSiteAdaptationSettings} from '@/src/core/site-adaptation/schema';

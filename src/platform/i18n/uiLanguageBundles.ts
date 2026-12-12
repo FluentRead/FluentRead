@@ -17,7 +17,7 @@ import {
     type UiLanguageBundle,
 } from '@/src/core/i18n';
 import {
-    expandCompactUiLanguageBundle,
+    expandCompactUiLanguageBundleLazy,
     EXTENSION_I18N_BASE_CACHE,
     EXTENSION_I18N_BASE_REVISION,
     getRemoteLanguageBaseUrls,
@@ -263,7 +263,7 @@ export function createUiLanguageBundleLoader(dependencies: UiLanguageBundleLoade
             return true;
         }
         if (isCompactUiLanguageBundle(payload)) {
-            registerUiLanguageBundle(language, expandCompactUiLanguageBundle(payload));
+            registerUiLanguageBundle(language, expandCompactUiLanguageBundleLazy(payload));
             return true;
         }
         if (isUiLanguageBundle(payload)) {

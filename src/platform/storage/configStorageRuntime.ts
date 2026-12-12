@@ -9,12 +9,14 @@
 import {storage as legacyStorage} from '@wxt-dev/storage';
 import {EncryptedConfigRepository} from './configRepository';
 import {
+    PUBLIC_CONFIG_PROJECTION_STORAGE_KEY,
     createBackgroundConfigStorage,
     createRemoteConfigStorage,
     createSessionKeyMaterialProvider,
     type ConfigStoragePort,
     type ConfigStorageRuntimePort,
     type LegacyConfigStoragePort,
+    type PublicConfigProjectionPort,
 } from './configStorage';
 
 export function isBackgroundContext(): boolean {
@@ -59,7 +61,64 @@ function restrictLegacyStorageToTrustedContexts(): void {
     }
 }
 
+interface BrowserStorageAreaLike {
+    get(key: string): Promise<Record<string, unknown> | undefined>;
+    set(items: Record<string, unknown>): Promise<void>;
+}
+
+interface BrowserStorageChangedEventLike {
+    addListener(listener: (changes: Record<string, {newValue?: unknown}>, areaName: string) => void): void;
+    removeListener(listener: (changes: Record<string, {newValue?: unknown}>, areaName: string) => void): void;
+}
+
+export function createBrowserPublicConfigProjectionPort(
+    area?: BrowserStorageAreaLike,
+    onChanged?: BrowserStorageChangedEventLike,
+): PublicConfigProjectionPort | undefined {
+    let localArea: BrowserStorageAreaLike | undefined = area;
+    let changedEvent: BrowserStorageChangedEventLike | undefined = onChanged;
+    if ((!localArea || !changedEvent) && typeof browser !== 'undefined') {
+        try {
+            localArea ??= browser.storage?.local as unknown as BrowserStorageAreaLike | undefined;
+            changedEvent ??= browser.storage?.onChanged as unknown as BrowserStorageChangedEventLike | undefined;
+        } catch {
+            if (!localArea) return undefined;
+        }
+    }
+    if (!localArea || typeof localArea.get !== 'function' || typeof localArea.set !== 'function') {
+        return undefined;
+    }
+    return {
+        async get() {
+            const record = await localArea.get(PUBLIC_CONFIG_PROJECTION_STORAGE_KEY);
+            const value = record?.[PUBLIC_CONFIG_PROJECTION_STORAGE_KEY];
+            return value && typeof value === 'object' && !Array.isArray(value)
+                ? value as Record<string, unknown>
+                : null;
+        },
+        async set(value) {
+            await localArea.set({[PUBLIC_CONFIG_PROJECTION_STORAGE_KEY]: value});
+        },
+        ...(changedEvent && typeof changedEvent.addListener === 'function' ? {
+            watch(callback: (nextValue: Record<string, unknown> | null) => void) {
+                const listener = (changes: Record<string, {newValue?: unknown}>, areaName: string) => {
+                    if (areaName !== 'local' || !Object.prototype.hasOwnProperty.call(changes, PUBLIC_CONFIG_PROJECTION_STORAGE_KEY)) {
+                        return;
+                    }
+                    const nextValue = changes[PUBLIC_CONFIG_PROJECTION_STORAGE_KEY]?.newValue;
+                    callback(nextValue && typeof nextValue === 'object' && !Array.isArray(nextValue)
+                        ? nextValue as Record<string, unknown>
+                        : null);
+                };
+                changedEvent.addListener(listener);
+                return () => changedEvent.removeListener(listener);
+            },
+        } : {}),
+    };
+}
+
 function createRuntimeConfigStorage(): ConfigStoragePort {
+    const publicProjection = createBrowserPublicConfigProjectionPort();
     if (isBackgroundContext()) {
         restrictLegacyStorageToTrustedContexts();
         const legacy = legacyStorage as unknown as LegacyConfigStoragePort;
@@ -78,13 +137,14 @@ function createRuntimeConfigStorage(): ConfigStoragePort {
             && !sessionStorageApiAvailable;
         return createBackgroundConfigStorage({
             legacy,
+            publicProjection,
             repository: new EncryptedConfigRepository({
                 getSessionKeyMaterial: createSessionKeyMaterialProvider(legacy, {allowMemoryFallback}),
             }),
         });
     }
     return typeof browser !== 'undefined'
-        ? createRemoteConfigStorage(browser.runtime as unknown as ConfigStorageRuntimePort)
+        ? createRemoteConfigStorage(browser.runtime as unknown as ConfigStorageRuntimePort, {publicProjection})
         : unavailableStorage;
 }
 

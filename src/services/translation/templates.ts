@@ -15,8 +15,12 @@ import {currentModelIds, customModelString, defaultOption, services} from '@/src
 import {mergeCustomBody, parseCustomBody} from '@/src/core/config/customBody';
 import {shouldOmitCustomOpenAISystemRole} from '@/src/core/config/customOpenAI';
 import {migrateModelIdentifier} from '@/src/core/config/model';
-import {TRANSLATION_COMPACT_BATCH, type TranslationProviderConfigSnapshot} from './types';
-import {COMPACT_BATCH_PROMPT} from './compactBatch';
+import {
+    TRANSLATION_COMPACT_BATCH,
+    TRANSLATION_COMPACT_BATCH_STREAM,
+    type TranslationProviderConfigSnapshot,
+} from './types';
+import {COMPACT_BATCH_PROMPT, COMPACT_BATCH_STREAM_PROMPT} from './compactBatch';
 import {
     getModelThinkingPreference,
     hasModelThinkingPreference,
@@ -109,8 +113,11 @@ function buildUserPrompt(
     if (normalizedPrompt) return normalizedPrompt;
 
     const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
+    const compactBatchStream = compactBatch && current[TRANSLATION_COMPACT_BATCH_STREAM] === true;
     const user = fillPromptTemplate(
-        compactBatch ? COMPACT_BATCH_PROMPT : current.user_role[service] || defaultOption.user_role,
+        compactBatch
+            ? (compactBatchStream ? COMPACT_BATCH_STREAM_PROMPT : COMPACT_BATCH_PROMPT)
+            : current.user_role[service] || defaultOption.user_role,
         origin,
         targetLanguage,
     );

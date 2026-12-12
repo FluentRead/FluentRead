@@ -23,6 +23,7 @@ export interface PreprocessedOcrInput {
     readonly height: number;
     readonly plan: OcrPreprocessPlan;
     readonly canvas?: HTMLCanvasElement;
+    readonly imageBitmap?: ImageBitmap;
     dispose(): void;
 }
 
@@ -150,6 +151,83 @@ export function preparePreprocessedOcrInput(
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
         context.drawImage(source, 0, 0, sourceWidth, sourceHeight, plan.padding, plan.padding, plan.width, plan.height);
+        const encoded = canvas.toDataURL('image/png');
+        return {
+            image: encoded,
+            width: totalWidth,
+            height: totalHeight,
+            plan,
+            canvas,
+            dispose: () => {
+                canvas.width = 0;
+                canvas.height = 0;
+            },
+        };
+    } catch {
+        canvas.width = 0;
+        canvas.height = 0;
+        return {image, width: sourceWidth, height: sourceHeight, plan: {...plan, needsTransform: false}, dispose: () => undefined};
+    }
+}
+
+/**
+ * 异步 OCR 预处理入口：优先使用零编码 `createImageBitmap(canvas)` 传递预处理像素，
+ * 避免 `canvas.toDataURL('image/png')` 的主线程同步 PNG 压缩开销；不可用或失败时透明回退 DataURL。
+ */
+export async function preparePreprocessedOcrInputAsync(
+    image: string,
+    source: HTMLImageElement | undefined,
+    sourceWidth: number,
+    sourceHeight: number,
+    profile: OcrPreprocessProfile,
+    documentLayout: DocumentOcrLayout = 'auto',
+): Promise<PreprocessedOcrInput> {
+    const plan = planOcrPreprocess(sourceWidth, sourceHeight, profile, documentLayout);
+    if (!plan.needsTransform || !source || typeof document === 'undefined') {
+        return {image, width: sourceWidth, height: sourceHeight, plan: {...plan, needsTransform: false}, dispose: () => undefined};
+    }
+    const canvas = document.createElement('canvas');
+    const totalWidth = plan.width + plan.padding * 2;
+    const totalHeight = plan.height + plan.padding * 2;
+    canvas.width = totalWidth;
+    canvas.height = totalHeight;
+    let context: CanvasRenderingContext2D | null = null;
+    try {
+        context = canvas.getContext('2d');
+    } catch {
+        context = null;
+    }
+    if (!context) {
+        canvas.width = 0;
+        canvas.height = 0;
+        return {image, width: sourceWidth, height: sourceHeight, plan: {...plan, needsTransform: false}, dispose: () => undefined};
+    }
+    try {
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, totalWidth, totalHeight);
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(source, 0, 0, sourceWidth, sourceHeight, plan.padding, plan.padding, plan.width, plan.height);
+        if (typeof globalThis.createImageBitmap === 'function') {
+            try {
+                const imageBitmap = await globalThis.createImageBitmap(canvas);
+                return {
+                    image,
+                    width: totalWidth,
+                    height: totalHeight,
+                    plan,
+                    canvas,
+                    imageBitmap,
+                    dispose: () => {
+                        imageBitmap.close();
+                        canvas.width = 0;
+                        canvas.height = 0;
+                    },
+                };
+            } catch {
+                // 回退到同步 PNG DataURL 编码路径。
+            }
+        }
         const encoded = canvas.toDataURL('image/png');
         return {
             image: encoded,

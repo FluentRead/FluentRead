@@ -22,25 +22,18 @@ import {isRawXmlContentDocument} from '@/src/shared/dom/documentType';
 import {createContentFeatureRegistry, type ContentFeatureRegistry} from './featureRegistry';
 import {createContentHotkeyRuntime} from './hotkeyRuntime';
 import {createContentRuntimeMessageHandler, type ContentRuntimeMessageHandler} from './messageRuntime';
-import {
-    autoTranslateEnglishPage, cancelPendingHoverTranslation, createInputTranslationContentFeature, handleTranslation,
-    inputBoxTranslationConfigKey, installWholePageTranslateHotkey, isFullPageTranslationActive, mountSelectionTranslator, noteBilingualHostGesture,
-    mountHoverTranslationContentFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
-    translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, resetWholePageBarState, createPageTranslationDisplayModeSync,
-} from './features';
+import {autoTranslateEnglishPage, cancelPendingHoverTranslation, createInputTranslationContentFeature, handleTranslation, inputBoxTranslationConfigKey, installWholePageTranslateHotkey, isFloatingBallAllowedOnPage, isFullPageTranslationActive, mountSelectionTranslator, noteBilingualHostGesture, mountHoverTranslationContentFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature, translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, resetWholePageBarState, createPageTranslationDisplayModeSync} from './features';
 import {isYouTubeEmbedPage} from '@/src/features/video-subtitle/content/youtubeEmbedUrl';
 import {getCaptionPlatform} from '@/src/features/video-subtitle/content/platforms';
 import {mountConfiguredQuickTranslation} from './quickTranslationRuntime';
 import {installPageStyles} from './pageStyles';
-import {installNeteaseMailTopFrameBridge, installQqMailTopFrameBridge} from './qqMailFrameRuntime';
-import {installEmbeddedTopFrameBridge} from './embeddedFrameRuntime';
+import {isQqMailLegacyTopUrl} from '@/src/features/full-page-translation/qqMailFrames';
+import {isNeteaseMailTopUrl} from '@/src/features/full-page-translation/neteaseMailFrames';
+import {isSupportedEmbeddedTopUrl} from '@/src/features/full-page-translation/embeddedFrames';
+import type {PageTranslationInvocation} from '@/src/features/full-page-translation/public';
 import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {setMainWorldBridgesEnabled} from './mainWorldBridgeLifecycle';
-import {
-    createContentPageAvailabilityRuntime, reconcileCurrentContentPage,
-    createContentRouteChangeHandler,
-    type ContentPageAvailabilityRuntime,
-} from './pageAvailability';
+import {createContentPageAvailabilityRuntime, reconcileCurrentContentPage, createContentRouteChangeHandler, type ContentPageAvailabilityRuntime} from './pageAvailability';
 import {installContentPageLifecycle, waitForContentDocument} from './pageLifecycle';
 import {installSafariRouteWatcher} from './safariRouteWatcher';
 import {syncBilingualSentenceHighlight} from './bilingualSentenceHighlight';
@@ -50,7 +43,7 @@ import {createOptionalContentFeatureRuntime, type OptionalContentFeatureRuntime}
 import {createPageInformationHighlightRuntime} from './informationHighlight';
 import {createHoverTranslationConfigSubscription} from './hoverTranslationConfig';
 import {createPageTranslationFontRuntime} from './pageTranslationFont';
-import {consumeArxivPaperReading, mountPaperReading, waitForPaperReadingDom} from './paperReading';
+import {consumeArxivPaperReading, isPaperReadingPage, mountPaperReading, waitForPaperReadingDom} from './paperReading';
 import {translate} from '@/src/core/i18n';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {mountWritingShortcut} from '@/src/features/writing-assistant/shortcutRuntime';
@@ -66,10 +59,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         resume: () => { void pageAvailability?.reconcile(); },
         dispose: () => cleanup(),
     }, ctx, document, capabilities.browser !== 'userscript');
-    // 启动期仅同步等待本地/已缓存语言包，未命中的远程增量语言包转入后台拉取，避免离线或镜像受阻时阻塞页面挂载。
     await configReady;
-    if (ctx.isInvalid || cleanedUp) { cleanup(); return; }
-    await prepareUiLanguageBundleForBoot(config.uiLanguage);
     if (ctx.isInvalid || cleanedUp || (document.readyState === 'loading' && !await waitForContentDocument(document, pageEventController.signal))) { cleanup(); return; }
     const paperDom = import.meta.env.BROWSER === 'userscript' ? undefined
         : waitForPaperReadingDom(document, window.location.href, pageEventController.signal);
@@ -116,12 +106,17 @@ export async function startContentApp(ctx: ContentScriptContext,
         try { void Promise.resolve(browser.runtime.sendMessage({type: 'siteExtensionDisabledState', isDisabled: currentPageSiteDisabled})).catch(() => undefined); } catch { /* 站点状态广播不能阻断失效后的页面清理。 */ }
     };
     const isPageRuntimeEnabled = (): boolean => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled && config.on !== false;
-    const mailFullPageToggle = import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript'
-        ? installQqMailTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true)
-            ?? installNeteaseMailTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true)
-        : undefined;
+    let mailFullPageToggle: ((invocation?: PageTranslationInvocation) => void) | undefined;
     if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') {
-        installEmbeddedTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true);
+        const href = window.location.href, isQq = isQqMailLegacyTopUrl(href), isNetease = !isQq && isNeteaseMailTopUrl(href);
+        if (isQq || isNetease) {
+            let loadedToggle: ((invocation?: PageTranslationInvocation) => void) | undefined;
+            const ready = import('./qqMailFrameRuntime').then(m => { if (!cleanedUp && !pageEventController.signal.aborted) loadedToggle = (isQq ? m.installQqMailTopFrameBridge : m.installNeteaseMailTopFrameBridge)(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true); }).catch(() => undefined);
+            mailFullPageToggle = inv => { if (loadedToggle) loadedToggle(inv); else void ready.then(() => loadedToggle?.(inv)); };
+        }
+        if (window.top === window && (isSupportedEmbeddedTopUrl(href) || new URL(href).origin === 'https://huggingface.co')) {
+            void import('./embeddedFrameRuntime').then(m => { if (!cleanedUp && !pageEventController.signal.aborted) m.installEmbeddedTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true); }).catch(() => undefined);
+        }
     }
     const disposePageFeatures = (): void => {
         if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); featureController?.abort(); featureController = null;
@@ -131,10 +126,13 @@ export async function startContentApp(ctx: ContentScriptContext,
         pageAvailability?.disposeVideoSubtitlePage(); removePageStyles?.(); removePageStyles = null;
         syncBilingualSentenceHighlight(document, false);
     };
-    let routeChangeHandler: ReturnType<typeof createContentRouteChangeHandler> | undefined;
+    let uiLanguageRequested = false, routeChangeHandler: ReturnType<typeof createContentRouteChangeHandler> | undefined;
     const activatePageFeatures = async (): Promise<void> => {
         if (!isPageRuntimeEnabled() || featureController) return;
         routeChangeHandler?.resync();
+        const needsUiLanguage = (import.meta.env.BROWSER !== 'userscript' && isPaperReadingPage(window.location.href))
+            || (config.disableFloatingBall !== true && isFloatingBallAllowedOnPage());
+        if (needsUiLanguage) { uiLanguageRequested = true; await prepareUiLanguageBundleForBoot(config.uiLanguage); if (!isPageRuntimeEnabled() || featureController) return; }
         removePageStyles = installPageStyles(ctx);
         pageTranslationFont?.set(config.browserDefaultTranslationFont === true);
         syncBilingualSentenceHighlight(document, config.bilingualSentenceHighlightEnabled === true, config.bilingualSentenceHighlightStyle, config.bilingualSentenceHighlightAppearance);
@@ -143,21 +141,14 @@ export async function startContentApp(ctx: ContentScriptContext,
         const isActivationCurrent = () => isPageRuntimeEnabled() && featureController === activationController
             && !activationController.signal.aborted;
         if (import.meta.env.BROWSER !== 'userscript') {
-            const signal = activationController.signal;
-            const startBilingual = () => autoTranslateEnglishPage({displayMode: 'bilingual', fullPageMode: 'viewport', scope: 'content'});
+            const signal = activationController.signal, startBilingual = () => autoTranslateEnglishPage({displayMode: 'bilingual', fullPageMode: 'viewport', scope: 'content'});
             mountPaperReading(document, window.location.href, signal, {
-                bilingualLabel: translate('document.paperReading.bilingual', config.uiLanguage),
-                pdfLabel: translate('document.paperReading.pdf', config.uiLanguage),
-                uiLanguage: config.uiLanguage,
-                startBilingual,
+                bilingualLabel: translate('document.paperReading.bilingual', config.uiLanguage), pdfLabel: translate('document.paperReading.pdf', config.uiLanguage),
+                uiLanguage: config.uiLanguage, startBilingual,
                 openPdf: async url => (await browser.runtime.sendMessage({type: 'openPaperPdf', url}))?.status === 'success',
-                onPdfOpenFailed: () => showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage),
-                    'error', {key: 'paper-reading', signal}),
+                onPdfOpenFailed: () => showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage), 'error', {key: 'paper-reading', signal}),
             });
-            if (paperReadingRequested) {
-                paperReadingRequested = false;
-                startBilingual();
-            }
+            if (paperReadingRequested) { paperReadingRequested = false; startBilingual(); }
         }
         optionalContentFeatures = createOptionalContentFeatureRuntime({
             activationSignal: activationController.signal, config, isSiteDisabled: () => currentPageSiteDisabled,
@@ -248,7 +239,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     syncSiteDisabledReport();
     unsubscribeContentConfig = subscribeConfig(createPageTranslationDisplayModeSync(config, (nextConfig) => {
         siteRules.update(nextConfig);
-        void ensureUiLanguageBundle(nextConfig.uiLanguage); applyCoreTranslationPreferences(nextConfig);
+        if (uiLanguageRequested) void ensureUiLanguageBundle(nextConfig.uiLanguage); applyCoreTranslationPreferences(nextConfig);
         siteAdaptation.update(nextConfig.siteAdaptation, new URL(window.location.href));
         informationHighlight?.updatePreferences(nextConfig.informationHighlight, window.location.href);
         syncBilingualSentenceHighlight(document, isPageRuntimeEnabled() && nextConfig.bilingualSentenceHighlightEnabled === true, nextConfig.bilingualSentenceHighlightStyle, nextConfig.bilingualSentenceHighlightAppearance);

@@ -1,4 +1,5 @@
 import {defineConfig} from 'vitest/config';
+import {availableParallelism} from 'node:os';
 import {resolve} from 'node:path';
 import {realpathSync} from 'node:fs';
 import {searchForWorkspaceRoot} from 'vite';
@@ -8,8 +9,9 @@ import {createPdfReaderBidiBuildPlugin} from './scripts/testing/pdfjs-bidi-build
 import {createReadingDictionaryAliases} from './scripts/testing/reading-annotation-build.ts';
 
 const ROOT = import.meta.dirname;
+const defaultMaxWorkers = Math.max(2, Math.min(6, Math.floor(availableParallelism() * 0.5)));
 const configuredMaxWorkers = Number(process.env.FLUENTREAD_TEST_MAX_WORKERS);
-const maxWorkers = Number.isInteger(configuredMaxWorkers) && configuredMaxWorkers > 0 ? configuredMaxWorkers : 2;
+const maxWorkers = Number.isInteger(configuredMaxWorkers) && configuredMaxWorkers > 0 ? configuredMaxWorkers : defaultMaxWorkers;
 
 /** 测试在 Node 里提供自己的 DOM。保留客户端 SFC 模板，模块加载仍由 Vitest 管理。 */
 function clientVue(options: Parameters<typeof vue>[0]) {

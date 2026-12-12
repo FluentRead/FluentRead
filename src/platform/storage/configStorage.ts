@@ -23,6 +23,14 @@ export const CONFIG_INDEXED_DB_KEYS = [
 ] as const;
 export const CONFIG_PRIMARY_INDEXED_DB_KEY = CONFIG_INDEXED_DB_KEYS[0];
 export const CONFIG_LEGACY_CLEANUP_MARKER_KEY = 'meta:legacyStorageCleanupPending' as const;
+/** 独立于加密 IndexedDB 的脱敏公开配置投影键，供非后台页零唤醒直读与变化监听。 */
+export const PUBLIC_CONFIG_PROJECTION_STORAGE_KEY = 'publicConfigProjection' as const;
+
+export interface PublicConfigProjectionPort {
+    get(): Promise<Record<string, unknown> | null>;
+    set(value: Record<string, unknown>): Promise<void>;
+    watch?(callback: (nextValue: Record<string, unknown> | null) => void): () => void;
+}
 
 export type ConfigIndexedDbKey = typeof CONFIG_INDEXED_DB_KEYS[number];
 type ConfigStorageListener = (nextValue: unknown, previousValue?: unknown) => void;
@@ -54,6 +62,8 @@ export interface ConfigStoragePort {
     setItemIfUnchanged?<T>(key: string, expectedValue: unknown, value: T): Promise<boolean>;
     setItems?(entries: ReadonlyMap<string, unknown>, removeKeys?: readonly string[]): Promise<void>;
     removeItem(key: string): Promise<void>;
+    /** 后台将已脱敏的公开配置投影到 storage.local，供非后台上下文零唤醒读取；不写入加密 IndexedDB。 */
+    writePublicProjection?(value: Record<string, unknown>): Promise<void>;
     watch<T>(key: string, callback: (nextValue: T | null, previousValue?: T | null) => void): () => void;
 }
 
@@ -73,7 +83,12 @@ export interface ConfigStorageRuntimePort {
 export interface BackgroundConfigStorageOptions {
     repository: EncryptedConfigRepository;
     legacy: LegacyConfigStoragePort;
+    publicProjection?: PublicConfigProjectionPort;
     logger?: Pick<Console, 'warn'>;
+}
+
+export interface RemoteConfigStorageOptions {
+    publicProjection?: PublicConfigProjectionPort;
 }
 
 export interface SessionKeyMaterialProviderOptions {
@@ -405,6 +420,14 @@ export function createBackgroundConfigStorage(options: BackgroundConfigStorageOp
             await repository.remove(key);
             notify(key, null, previous);
         },
+        async writePublicProjection(value: Record<string, unknown>): Promise<void> {
+            if (!options.publicProjection) return;
+            try {
+                await options.publicProjection.set(value);
+            } catch (error) {
+                logger.warn('[FluentRead] 公开配置投影写入失败', error);
+            }
+        },
         watch<T>(key: string, callback: (nextValue: T | null, previousValue?: T | null) => void): () => void {
             const bucket = listeners.get(key) || new Set<ConfigStorageListener>();
             bucket.add(callback as ConfigStorageListener);
@@ -433,11 +456,38 @@ function isChangedMessage(value: unknown): value is {type: typeof CONFIG_STORAGE
     return candidate.type === CONFIG_STORAGE_CHANGED_MESSAGE && typeof candidate.key === 'string';
 }
 
-export function createRemoteConfigStorage(runtime: ConfigStorageRuntimePort): ConfigStoragePort {
+function isProjectionRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+export function createRemoteConfigStorage(
+    runtime: ConfigStorageRuntimePort,
+    options: RemoteConfigStorageOptions = {},
+): ConfigStoragePort {
     const listeners = new Map<string, Set<ConfigStorageListener>>();
     const values = new Map<string, unknown>();
     const latestReadRequests = new Map<string, Promise<SettledConfigStorageRead>>();
     const pendingNotificationKeys = new Set<string>();
+    const publicProjection = options.publicProjection;
+    let stopProjectionWatch: (() => void) | null = null;
+
+    const emitKeyChange = (key: string, value: unknown, previous: unknown) => {
+        values.set(key, value);
+        listeners.get(key)?.forEach(listener => {
+            try {listener(value, previous);}
+            catch (error) {console.warn('[FluentRead] 配置存储订阅通知失败', error);}
+        });
+    };
+
+    const ensureProjectionWatch = () => {
+        if (stopProjectionWatch || !publicProjection?.watch) return;
+        stopProjectionWatch = publicProjection.watch((nextProjection) => {
+            if (!isProjectionRecord(nextProjection)) return;
+            const previous = values.get(CONFIG_PRIMARY_INDEXED_DB_KEY);
+            if (previous !== undefined && comparable(previous) === comparable(nextProjection)) return;
+            emitKeyChange(CONFIG_PRIMARY_INDEXED_DB_KEY, nextProjection, previous);
+        });
+    };
 
     const waitForStableRead = async (
         key: string,
@@ -461,6 +511,14 @@ export function createRemoteConfigStorage(runtime: ConfigStorageRuntimePort): Co
         if (notify) pendingNotificationKeys.add(key);
         const previous = values.get(key);
         const request = (async (): Promise<SettledConfigStorageRead> => {
+            if (key === CONFIG_PRIMARY_INDEXED_DB_KEY && publicProjection) {
+                try {
+                    const projected = await publicProjection.get();
+                    if (isProjectionRecord(projected)) return {ok: true, value: projected};
+                } catch {
+                    // 受限上下文（如 Chrome content script 下的 TRUSTED_CONTEXTS）回退至受控后台消息读取。
+                }
+            }
             try {
                 const response = await runtime.sendMessage({type: CONFIG_STORAGE_READ_MESSAGE, key}) as ConfigStorageReadResponse | undefined;
                 if (response?.success === false) throw new Error(response.error || '后台读取配置失败');
@@ -477,12 +535,15 @@ export function createRemoteConfigStorage(runtime: ConfigStorageRuntimePort): Co
         // 较早请求无论先到还是晚到，都必须等待当前最新请求并返回它的结果；只有
         // 最后发起请求的 owner 可以更新缓存或通知 watch，避免初始化采用陈旧快照。
         if (stable.owner) {
-            values.set(key, value);
-            if (pendingNotificationKeys.delete(key)) {
-                listeners.get(key)?.forEach(listener => {
-                    try {listener(value, previous);}
-                    catch (error) {console.warn('[FluentRead] 配置存储订阅通知失败', error);}
-                });
+            const shouldNotify = pendingNotificationKeys.delete(key);
+            if (shouldNotify) {
+                if (previous === undefined || comparable(previous) !== comparable(value)) {
+                    emitKeyChange(key, value, previous);
+                } else {
+                    values.set(key, value);
+                }
+            } else {
+                values.set(key, value);
             }
         }
         return value as T | null;
@@ -514,9 +575,16 @@ export function createRemoteConfigStorage(runtime: ConfigStorageRuntimePort): Co
             const bucket = listeners.get(key) || new Set<ConfigStorageListener>();
             bucket.add(callback as ConfigStorageListener);
             listeners.set(key, bucket);
+            if (key === CONFIG_PRIMARY_INDEXED_DB_KEY) ensureProjectionWatch();
             return () => {
                 bucket.delete(callback as ConfigStorageListener);
-                if (bucket.size === 0) listeners.delete(key);
+                if (bucket.size === 0) {
+                    listeners.delete(key);
+                    if (key === CONFIG_PRIMARY_INDEXED_DB_KEY && stopProjectionWatch) {
+                        stopProjectionWatch();
+                        stopProjectionWatch = null;
+                    }
+                }
             };
         },
     };

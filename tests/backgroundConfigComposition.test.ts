@@ -16,25 +16,25 @@ vi.mock('@/src/services/config/store', () => ({
 vi.mock('@/src/services/config/autoBackupStore', () => ({get configAutoBackupsReady() {return ports.backupReady;}, restoreConfigAutoBackup: ports.backup}));
 vi.mock('@/src/platform/storage/configStorageRuntime', () => ({configStorage: {getItem: ports.getItem}}));
 vi.mock('@/src/app/background/googleDriveSyncRuntime', () => ({createGoogleDriveSyncRuntime: (queue: any) => {
-    ports.coordinators.push(queue);return {type: 'drive-probe', handle: () => queue.run(ports.drive)};
+    ports.coordinators.push(queue);return {type: 'googleDriveEncryptedSync', handle: () => queue.run(ports.drive)};
 }}));
 vi.mock('@/src/app/background/webDavBackupRuntime', () => ({createWebDavBackupRuntime: (queue: any) => {
-    ports.coordinators.push(queue);return {type: 'webdav-probe', handle: () => queue.run(ports.webdav)};
+    ports.coordinators.push(queue);return {type: 'webDavConfigBackup', handle: () => queue.run(ports.webdav)};
 }}));
 vi.mock('@/src/app/background/oneDriveSyncRuntime', () => ({createOneDriveSyncRuntime: (queue: any) => {
-    ports.coordinators.push(queue);return {type: 'onedrive-probe', handle: () => queue.run(ports.onedrive)};
+    ports.coordinators.push(queue);return {type: 'oneDriveEncryptedSync', handle: () => queue.run(ports.onedrive)};
 }}));
 vi.mock('@/src/app/background/dropboxSyncRuntime', () => ({createDropboxSyncRuntime: (queue: any) => {
-    ports.coordinators.push(queue);return {type: 'dropbox-probe', handle: () => queue.run(ports.dropbox)};
+    ports.coordinators.push(queue);return {type: 'dropboxEncryptedSync', handle: () => queue.run(ports.dropbox)};
 }}));
 vi.mock('@/src/app/background/browserSyncRuntime', () => ({createBrowserSyncRuntime: (queue: any) => {
-    ports.coordinators.push(queue);return {type: 'browser-sync-probe', handle: () => queue.run(ports.browserSync)};
+    ports.coordinators.push(queue);return {type: 'browserNativeConfigSync', handle: () => queue.run(ports.browserSync)};
 }}));
 vi.mock('@/src/app/background/githubGistSyncRuntime', () => ({createGitHubGistSyncRuntime: (queue: any) => {
-    ports.coordinators.push(queue);return {type: 'github-gist-probe', handle: () => queue.run(ports.githubGist)};
+    ports.coordinators.push(queue);return {type: 'githubGistConfigSync', handle: () => queue.run(ports.githubGist)};
 }}));
 vi.mock('@/src/app/background/fluentReadCloudRuntime', () => ({createFluentReadCloudRuntime: (queue: any) => {
-    ports.coordinators.push(queue);return {type: 'cloud-probe', handle: () => queue.run(ports.cloud)};
+    ports.coordinators.push(queue);return {type: 'fluentReadCloudSync', handle: () => queue.run(ports.cloud)};
 }}));
 import {createConfigBackgroundHandlers} from '@/src/app/background/configMessageHandlers';
 import {TabTranslationStateStore} from '@/src/app/background/tabTranslationState';
@@ -66,8 +66,7 @@ afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals();});
 describe('background config message composition', () => {
     it('routes public configuration with sanitized credentials, registers receivers, and restricts private records and popup', async () => {
         const register = vi.fn(async () => undefined), h = harness(register);
-        expect(ports.coordinators).toHaveLength(7);
-        expect(ports.coordinators.every(coordinator => coordinator === ports.coordinators[0])).toBe(true);
+        expect(ports.coordinators).toHaveLength(0);
         expect(await h.send({type: 'configStorageRead', key: 'local:config'}, web)).toEqual({success: true, value: {marker: 'safe', nested: {keep: true}}});
         expect(register).toHaveBeenCalledWith(web);
         expect(await h.send({type: 'configStorageRead', key: 'local:credentials'}, web)).toMatchObject({success: false, error: '当前上下文无权读取配置凭据'});
@@ -135,10 +134,12 @@ describe('background config message composition', () => {
             const count = h.send({type: 'incrementConfigCount', delta: 1, operationId: 'operation-123'});
             const history = h.send({type: 'configHistoryAction', action: 'undo'});
             const backup = h.send({type: 'configAutoBackupRestore', version: 8});
-            const drive = h.send({type: 'drive-probe'}), webdav = h.send({type: 'webdav-probe'});
-            const onedrive = h.send({type: 'onedrive-probe'}), dropbox = h.send({type: 'dropbox-probe'});
-            const browserSync = h.send({type: 'browser-sync-probe'}), githubGist = h.send({type: 'github-gist-probe'});
-            const cloud = h.send({type: 'cloud-probe'});
+            const drive = h.send({type: 'googleDriveEncryptedSync'}), webdav = h.send({type: 'webDavConfigBackup'});
+            const onedrive = h.send({type: 'oneDriveEncryptedSync'}), dropbox = h.send({type: 'dropboxEncryptedSync'});
+            const browserSync = h.send({type: 'browserNativeConfigSync'}), githubGist = h.send({type: 'githubGistConfigSync'});
+            const cloud = h.send({type: 'fluentReadCloudSync'});
+            await vi.waitFor(() => expect(ports.coordinators).toHaveLength(7));
+            expect(ports.coordinators.every(coordinator => coordinator === ports.coordinators[0])).toBe(true);
             await Promise.resolve();expect(events).toEqual(['save:start']);gate.resolve();
             expect(await save).toEqual({success: true, revision: 7});expect(await count).toMatchObject({success: false, error: 'count failed'});
             expect(await history).toEqual({success: true, history: {position: 3}});expect(await backup).toEqual({success: true, result: {restored: 8}});
@@ -146,7 +147,9 @@ describe('background config message composition', () => {
             expect(await onedrive).toEqual({success: true});expect(await dropbox).toEqual({success: true});
             expect(await browserSync).toEqual({success: true});expect(await githubGist).toEqual({success: true});
             expect(await cloud).toEqual({success: true});
-            expect(events).toEqual(['save:start', 'save:end', 'count:failed', 'history', 'backup', 'drive', 'webdav', 'onedrive', 'dropbox', 'browser-sync', 'github-gist', 'cloud']);
+            expect(events.slice(0, 5)).toEqual(['save:start', 'save:end', 'count:failed', 'history', 'backup']);
+            expect(new Set(events.slice(5))).toEqual(new Set(['drive', 'webdav', 'onedrive', 'dropbox', 'browser-sync', 'github-gist', 'cloud']));
+            expect(events).toHaveLength(12);
         } finally {gate.resolve();}
     });
     it('warns on receiver registration failure yet returns sanitized config; missing receiver is supported', async () => {
@@ -162,11 +165,11 @@ describe('background config message composition', () => {
         const optionsSender = {id: 'extension-id', url: 'safari-web-extension://extension-id/options.html'};
         try {
             const h = harness();
-            expect(ports.coordinators).toHaveLength(6);
-            expect(h.handlers.some(handler => handler.type === 'drive-probe')).toBe(false);
+            expect(ports.coordinators).toHaveLength(0);
             expect(await h.send({type: 'googleDriveEncryptedSync', action: 'status'}, web)).toEqual({
                 success: false, error: 'Google Drive 同步仅允许从扩展设置页面操作。',
             });
+            expect(ports.coordinators).toHaveLength(0);
             expect(await h.send({type: 'googleDriveEncryptedSync', action: 'status'}, optionsSender)).toEqual({
                 success: true,
                 data: {available: false, reason: 'Google Drive 同步仅支持桌面版 Google Chrome；请改用 WebDAV 或本地备份。', account: null, lastSyncedAt: null},

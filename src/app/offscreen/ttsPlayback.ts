@@ -776,3 +776,135 @@ export class ReadAlongStreamPlayer {
 export function createReadAlongStreamPlayer(dependencies: ReadAlongStreamPlayerDependencies): ReadAlongStreamPlayer {
     return new ReadAlongStreamPlayer(dependencies);
 }
+
+export interface ProgressiveLocalTtsPlayerDependencies {
+    readonly createAudioContext: () => ReadAlongAudioContextPort;
+    readonly onState?: (phase: 'playing' | 'paused' | 'ended' | 'stopped') => void;
+    readonly onChunkScheduled?: (cue: SpeechCue, chunkIndex: number) => void;
+}
+
+/**
+ * 单次划词/本地朗读的 Chunk-1 渐进式 AudioContext 队列播放器：
+ * 收到 Kokoro Worker 首块零拷贝 Transferable Float32Array 后立即起播（~200–400ms TTFA），
+ * 后续分片无缝追加，支持暂停、恢复、实时调速、停止与完整句段时间保留。
+ */
+export class ProgressiveLocalTtsPlayer {
+    private context: ReadAlongAudioContextPort | null = null;
+    private scheduled: Array<{source: ReadAlongAudioSourceNodePort; cue: SpeechCue}> = [];
+    private timings: SpeechCue[] = [];
+    private scheduledEndTime = 0;
+    private rate = 1;
+    private paused = false;
+    private streamEnded = false;
+    private started = false;
+
+    constructor(private readonly dependencies: ProgressiveLocalTtsPlayerDependencies) {}
+
+    private ensureContext(): ReadAlongAudioContextPort {
+        if (!this.context || this.context.state === 'closed') {
+            this.context = this.dependencies.createAudioContext();
+        }
+        return this.context;
+    }
+
+    startSession(rate = 1): void {
+        this.stop(false);
+        this.rate = Math.min(4, Math.max(0.25, rate));
+        this.paused = false;
+        this.streamEnded = false;
+        this.started = false;
+        this.timings = [];
+    }
+
+    enqueueChunk(packet: Pick<LocalTtsStreamChunkPacket, 'pcm' | 'samplingRate' | 'cue' | 'chunkIndex'>): void {
+        const ctx = this.ensureContext();
+        if (ctx.state === 'suspended' && !this.paused) {
+            void ctx.resume().catch(() => undefined);
+        }
+        const buffer = ctx.createBuffer(1, packet.pcm.length, packet.samplingRate);
+        buffer.copyToChannel(packet.pcm, 0);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.playbackRate.value = this.rate;
+        source.connect(ctx.destination);
+        const startAt = Math.max(ctx.currentTime + READ_ALONG_GAPLESS_LEAD_SECONDS, this.scheduledEndTime);
+        this.scheduledEndTime = startAt + buffer.duration / this.rate;
+        const entry = {source, cue: packet.cue};
+        this.scheduled.push(entry);
+        this.timings.push(packet.cue);
+        source.onended = () => {
+            source.onended = null;
+            this.scheduled = this.scheduled.filter(item => item !== entry);
+            try { source.disconnect(); } catch { /* 忽略已断开节点 */ }
+            source.buffer = null;
+            if (this.scheduled.length === 0 && this.streamEnded) {
+                this.started = false;
+                this.dependencies.onState?.('ended');
+            }
+        };
+        source.start(startAt);
+        this.dependencies.onChunkScheduled?.(packet.cue, packet.chunkIndex);
+        if (!this.started && !this.paused) {
+            this.started = true;
+            this.dependencies.onState?.('playing');
+        }
+    }
+
+    finish(): void {
+        this.streamEnded = true;
+        if (this.started && this.scheduled.length === 0) {
+            this.started = false;
+            this.dependencies.onState?.('ended');
+        }
+    }
+
+    async pause(): Promise<boolean> {
+        if (this.paused || !this.context) return false;
+        this.paused = true;
+        if (this.context.state === 'running') await this.context.suspend();
+        this.dependencies.onState?.('paused');
+        return true;
+    }
+
+    async resume(): Promise<boolean> {
+        if (!this.paused || !this.context) return false;
+        this.paused = false;
+        if (this.context.state === 'suspended') await this.context.resume();
+        this.dependencies.onState?.('playing');
+        return true;
+    }
+
+    setRate(rate: number): boolean {
+        if (!Number.isFinite(rate) || rate < 0.25 || rate > 4) return false;
+        this.rate = rate;
+        for (const item of this.scheduled) {
+            item.source.playbackRate.value = rate;
+        }
+        return true;
+    }
+
+    stop(notify = true): boolean {
+        const hadWork = this.scheduled.length > 0 || this.started || this.paused;
+        for (const item of this.scheduled) {
+            item.source.onended = null;
+            try { item.source.stop(); } catch { /* 已停止节点忽略 */ }
+            try { item.source.disconnect(); } catch { /* 断开失败忽略 */ }
+            item.source.buffer = null;
+        }
+        this.scheduled = [];
+        this.scheduledEndTime = 0;
+        this.paused = false;
+        this.streamEnded = false;
+        this.started = false;
+        if (notify && hadWork) this.dependencies.onState?.('stopped');
+        return hadWork;
+    }
+
+    getTimings(): readonly SpeechCue[] {
+        return this.timings;
+    }
+
+    isPlaying(): boolean {
+        return this.started && !this.paused;
+    }
+}

@@ -18,6 +18,8 @@ import {
   VIDEO_LOCAL_TRANSCRIPTION_MODELS,
   normalizeVideoAiRecognitionMetadata,
   resampleToWhisperAudio,
+  LOCAL_MEDIA_BINARY_CHANNEL_NAME,
+  type LocalMediaBinaryChannelMessage,
   type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/transcription';
 import { cacheVideoAiQ4ModelFiles, removeVideoAiModelFiles } from './modelCache';
@@ -40,9 +42,11 @@ interface LocalVideoTranscriptionRequest {
   streamId?: string;
   audioBase64?: string;
   audioPcm16Base64?: string;
+  audioPcm16?: Int16Array;
   model?: unknown;
   sourceLanguage?: string;
 }
+export {LOCAL_MEDIA_BINARY_CHANNEL_NAME, type LocalMediaBinaryChannelMessage};
 
 interface PendingWorkerRequest {
   type: WorkerRequest['type'];
@@ -268,6 +272,18 @@ function decodePcm16Base64(value: string): Float32Array {
   return audio;
 }
 
+/** 将同源二进制通道直传的 Int16Array PCM 零 Base64 转换为有界 30 秒 Whisper Float32Array。 */
+export function convertPcm16ToWhisperFloat32(pcm16: Int16Array): Float32Array {
+  const maxSamples = MAX_WHISPER_AUDIO_SECONDS * 16_000;
+  const sampleCount = Math.min(pcm16.length, maxSamples);
+  const audio = new Float32Array(sampleCount);
+  for (let index = 0; index < sampleCount; index += 1) {
+    const sample = pcm16[index]!;
+    audio[index] = sample < 0 ? sample / 0x8000 : sample / 0x7fff;
+  }
+  return audio;
+}
+
 function getAudioContextConstructor(): typeof AudioContext | undefined {
   return window.AudioContext
     || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -348,14 +364,15 @@ function clearIdleDisposal(): void {
 }
 
 async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequest): Promise<LocalVideoTranscriptionResult> {
-  if (!request.audioPcm16Base64 && !request.audioBase64) throw new Error('没有捕获到视频音频');
+  if (!request.audioPcm16 && !request.audioPcm16Base64 && !request.audioBase64) throw new Error('没有捕获到视频音频');
   const startedAt = performance.now();
   const cancellationVersion = transcriptionCancellationVersion;
-  // 新实时链路在内容页面直接采集 16 kHz PCM，避免每 2–8 秒创建 WebM、
-  // 再在 offscreen 用 AudioContext 解码。旧 audioBase64 仅作为兼容后备。
-  const audio = request.audioPcm16Base64
-    ? decodePcm16Base64(request.audioPcm16Base64)
-    : await decodeAudioToWhisperAudio(decodeBase64(request.audioBase64!), cancellationVersion, request.streamId);
+  // 同源扩展页优先走 BroadcastChannel Int16Array 二进制直传（零 Base64/零 SW 转发）；其次走 PCM16 Base64；旧 audioBase64 作为兼容后备。
+  const audio = request.audioPcm16
+    ? convertPcm16ToWhisperFloat32(request.audioPcm16)
+    : request.audioPcm16Base64
+      ? decodePcm16Base64(request.audioPcm16Base64)
+      : await decodeAudioToWhisperAudio(decodeBase64(request.audioBase64!), cancellationVersion, request.streamId);
   // 关闭 AudioContext 不保证未决解码不会迟到；同一 streamId 重启也不能
   // 重新取得旧任务的归属，必须在空音频返回或启动 Worker 前检查取消版本。
   if (cancellationVersion !== transcriptionCancellationVersion || request.streamId !== activeStreamId) {
@@ -715,4 +732,53 @@ export async function removeLocalVideoTranscriptionModel(model: unknown): Promis
     removingModel = false;
     if (transcriptionWorker) scheduleIdleDisposal();
   }
+}
+
+let binaryChannel: BroadcastChannel | null = null;
+
+/** 在 Offscreen 上下文安装同源 BroadcastChannel 二进制通道，直接接收 local-media 页的 Int16Array PCM 并跳过 Base64 与 SW 双跳。 */
+export function installLocalMediaBinaryChannel(
+  channelName: string = LOCAL_MEDIA_BINARY_CHANNEL_NAME,
+  transcribeFn: (request: LocalVideoTranscriptionRequest) => Promise<LocalVideoTranscriptionResult> = transcribeLocalVideoAudio,
+): boolean {
+  if (typeof BroadcastChannel === 'undefined') return false;
+  disposeLocalMediaBinaryChannel();
+  const channel = new BroadcastChannel(channelName);
+  channel.onmessage = (event: MessageEvent<unknown>) => {
+    const data = event.data as Partial<LocalMediaBinaryChannelMessage> | null;
+    if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
+    if (data.kind === 'ping') {
+      channel.postMessage({kind: 'pong', requestId: data.requestId} satisfies LocalMediaBinaryChannelMessage);
+      return;
+    }
+    if (data.kind !== 'transcribe-pcm16' || !(data.pcm16 instanceof Int16Array)) return;
+    const requestId = data.requestId;
+    void transcribeFn({
+      streamId: data.streamId,
+      model: data.model,
+      sourceLanguage: data.sourceLanguage,
+      audioPcm16: data.pcm16,
+    }).then(
+      (result) => {
+        channel.postMessage({kind: 'transcribe-result', requestId, success: true, result} satisfies LocalMediaBinaryChannelMessage);
+      },
+      (error) => {
+        channel.postMessage({
+          kind: 'transcribe-result',
+          requestId,
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies LocalMediaBinaryChannelMessage);
+      },
+    );
+  };
+  binaryChannel = channel;
+  return true;
+}
+
+export function disposeLocalMediaBinaryChannel(): void {
+  if (!binaryChannel) return;
+  binaryChannel.onmessage = null;
+  binaryChannel.close();
+  binaryChannel = null;
 }

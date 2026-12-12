@@ -899,23 +899,41 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(mocks.subscribeConfig).not.toHaveBeenCalled();
     });
 
-    it('有效页面配置就绪后仍等待界面语言包再挂载，完成后只初始化一次', async () => {
+    it('空闲页面零界面语言包加载；仅在悬浮球或即时 UI 启用时按需等待语言包再挂载', async () => {
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const idleStart = startContentApp(context as never);
+        ready();
+        await idleStart;
+        expect(mocks.ensureLanguageBundle).not.toHaveBeenCalled();
+        expect(mocks.installPageStyles).toHaveBeenCalledOnce();
+        expect(mocks.subscribeConfig).toHaveBeenCalledOnce();
+        invalidated();
+
+        vi.resetModules();
+        mocks.ensureLanguageBundle.mockClear();
+        mocks.installPageStyles.mockClear();
+        mocks.subscribeConfig.mockClear();
+        mocks.config.disableFloatingBall = false;
         let bundleReady!: (loaded: boolean) => void;
         mocks.languageBundleWait = new Promise(resolve => { bundleReady = resolve; });
-        const {startContentApp} = await import('@/src/app/content/runtime');
-        const starting = startContentApp(context as never);
+        let ready2!: () => void;
+        mocks.configReady = new Promise<void>(resolve => { ready2 = resolve; });
+        const ctx2 = {isInvalid: false, onInvalidated: (cb: () => void) => { invalidated = cb; }};
+        const {startContentApp: start2} = await import('@/src/app/content/runtime');
+        const starting = start2(ctx2 as never);
         expect(mocks.ensureLanguageBundle).not.toHaveBeenCalled();
-        ready();
+        ready2();
         await vi.waitFor(() => expect(mocks.ensureLanguageBundle).toHaveBeenCalledOnce());
         expect(mocks.installPageStyles).not.toHaveBeenCalled();
-        expect(mocks.subscribeConfig).not.toHaveBeenCalled();
         bundleReady(true);
         await starting;
         expect(mocks.installPageStyles).toHaveBeenCalledOnce();
         expect(mocks.subscribeConfig).toHaveBeenCalledOnce();
+        mocks.config.disableFloatingBall = true;
     });
 
     it.each(['pagehide', 'invalidate'] as const)('语言包已开始等待时 %s，迟到资源仍不能挂载页面', async reason => {
+        mocks.config.disableFloatingBall = false;
         let bundleReady!: (loaded: boolean) => void;
         mocks.languageBundleWait = new Promise(resolve => { bundleReady = resolve; });
         const {startContentApp} = await import('@/src/app/content/runtime');
@@ -927,8 +945,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         bundleReady(true);
         await starting;
         expect(mocks.installPageStyles).not.toHaveBeenCalled();
-        expect(mocks.addRuntimeListener).not.toHaveBeenCalled();
-        expect(mocks.subscribeConfig).not.toHaveBeenCalled();
+        mocks.config.disableFloatingBall = true;
     });
 
     it('配置读取期间进往返缓存，配置就绪后继续保持暂停直到真实恢复', async () => {
@@ -937,7 +954,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         transition(page, 'pagehide', true);
         ready();
         await starting;
-        expect(mocks.ensureLanguageBundle).toHaveBeenCalledOnce();
+        expect(mocks.ensureLanguageBundle).not.toHaveBeenCalled();
         expect(mocks.installPageStyles).not.toHaveBeenCalled();
         const state = mocks.createMessageHandler.mock.calls[0][1];
         expect(state.isPageSuspended()).toBe(true);
@@ -951,6 +968,62 @@ describe('content composition root 冷启动与暂停恢复', () => {
         transition(page, 'pageshow', true);
         expect(mocks.removeStyles).toHaveBeenCalledOnce();
         expect(mocks.installPageStyles).toHaveBeenCalledOnce();
+    });
+
+    it('仅在受支持的邮箱或嵌入顶层页按需加载子帧桥接，并在加载前后转发全文切换调用', async () => {
+        const qqMod = await import('@/src/app/content/qqMailFrameRuntime');
+        const embeddedMod = await import('@/src/app/content/embeddedFrameRuntime');
+        const quickMod = await import('@/src/app/content/quickTranslationRuntime');
+        const qqToggle = vi.fn();
+        const neteaseToggle = vi.fn();
+        vi.mocked(qqMod.installQqMailTopFrameBridge).mockReturnValue(qqToggle);
+        vi.mocked(qqMod.installNeteaseMailTopFrameBridge).mockReturnValue(neteaseToggle);
+        vi.mocked(embeddedMod.installEmbeddedTopFrameBridge).mockClear();
+
+        // 1) QQ Mail top page lazily loads qqMailFrameRuntime and forwards toggle both pre- and post-load
+        window.location.href = 'https://mail.qq.com/cgi-bin/frame_html?sid=test';
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const startingQq = startContentApp(context as never);
+        ready();
+        await startingQq;
+        const quickCall = vi.mocked(quickMod.mountConfiguredQuickTranslation).mock.calls.at(-1);
+        const forwardedToggle = quickCall?.[5] as ((inv?: unknown) => void) | undefined;
+        expect(typeof forwardedToggle).toBe('function');
+        forwardedToggle!({scope: 'content'});
+        await vi.waitFor(() => expect(qqMod.installQqMailTopFrameBridge).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(qqToggle).toHaveBeenCalledWith({scope: 'content'}));
+        // Read font callback works cleanly
+        const readFont = vi.mocked(qqMod.installQqMailTopFrameBridge).mock.calls[0]?.[2];
+        expect(readFont?.()).toBe(false);
+        forwardedToggle!({scope: 'all'});
+        expect(qqToggle).toHaveBeenCalledWith({scope: 'all'});
+        invalidated();
+
+        // 2) NetEase Mail top page lazily loads installNeteaseMailTopFrameBridge
+        vi.mocked(qqMod.installNeteaseMailTopFrameBridge).mockClear();
+        let ready2!: () => void;
+        mocks.configReady = new Promise<void>(resolve => { ready2 = resolve; });
+        window.location.href = 'https://mail.163.com/js6/main.jsp?sid=test';
+        let inv2: (() => void) | undefined;
+        const startingNe = startContentApp({isInvalid: false, onInvalidated: (cb: () => void) => { inv2 = cb; }} as never);
+        ready2();
+        await startingNe;
+        await vi.waitFor(() => expect(qqMod.installNeteaseMailTopFrameBridge).toHaveBeenCalledOnce());
+        inv2?.();
+
+        // 3) Hugging Face top page lazily loads embeddedFrameRuntime
+        let ready3!: () => void;
+        mocks.configReady = new Promise<void>(resolve => { ready3 = resolve; });
+        window.location.href = 'https://huggingface.co/spaces/org/demo';
+        Object.defineProperty(page, 'top', {configurable: true, value: page});
+        let inv3: (() => void) | undefined;
+        const startingHf = startContentApp({isInvalid: false, onInvalidated: (cb: () => void) => { inv3 = cb; }} as never);
+        ready3();
+        await startingHf;
+        await vi.waitFor(() => expect(embeddedMod.installEmbeddedTopFrameBridge).toHaveBeenCalledOnce());
+        const readEmbeddedFont = vi.mocked(embeddedMod.installEmbeddedTopFrameBridge).mock.calls[0]?.[2];
+        expect(readEmbeddedFont?.()).toBe(false);
+        inv3?.();
     });
 
     it('取消离开以及伪造离开都保留功能；暂停时配置回声不能写入高亮属性', async () => {

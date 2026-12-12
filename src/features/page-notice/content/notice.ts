@@ -6,7 +6,8 @@
  */
 import {throttle} from '@/src/shared/function/throttle';
 import {config} from '@/src/services/config/store';
-import {normalizeUiLanguage, translate, translateLegacyText} from '@/src/core/i18n';
+import {hasUiLanguageBundle, normalizeUiLanguage, translate, translateLegacyText} from '@/src/core/i18n';
+import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import noticeStyles from './notice.css?inline';
 import {deepActiveElement} from '@/src/shared/dom/editingTarget';
 
@@ -395,6 +396,13 @@ function bindNoticeSignal(entry: NoticeEntry, signal?: AbortSignal): void {
 
 function paintNotice(entry: NoticeEntry, message: string, type: NoticeType, durationMs?: number): void {
     const language = normalizeUiLanguage(config.uiLanguage);
+    if (!hasUiLanguageBundle(language)) {
+        void ensureUiLanguageBundle(language).then((loaded) => {
+            if (loaded && entries.get(entry.node) === entry && entry.exitTimer === undefined) {
+                paintNotice(entry, entry.message, entry.type);
+            }
+        });
+    }
     const missingCredential = entry.privateDetail || type === 'success' ? null : getMissingCredentialNotice(message);
     const credential = missingCredential !== null;
     const tone = credential ? 'warning' : type;

@@ -715,7 +715,11 @@
       "tests/perfWaveBrokerCache.test.ts",
       "tests/perfWaveBundleUi.test.ts",
       "tests/perfWaveDomPipeline.test.ts",
-      "tests/perfWaveHeavyCompute.test.ts"
+      "tests/perfWaveHeavyCompute.test.ts",
+      "tests/perfWave2ContentBoot.test.ts",
+      "tests/perfWave2SwAndPopup.test.ts",
+      "tests/perfWave3AiStreaming.test.ts",
+      "tests/perfWave3HeavyCompute.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -639,6 +639,7 @@ const MODULE_WORKER_NAMES: ReadonlySet<string> = new Set([
     'mangaInferenceWorker',
     'readingAnnotationWorker',
     'dictionaryImportWorker',
+    'pdfLayoutWorker',
 ]);
 
 const EXTENSION_UI_PAGE_TYPES: ReadonlySet<string> = new Set(['popup', 'options', 'unlisted-page', 'sidepanel']);
@@ -889,14 +890,8 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/translationCache.ts',
             'src/core/config/videoCourse.ts',
             'src/core/config/aiRequestTimeout.ts',
-            // Core domain, glossary, privacy, schema, hotkey, harness, messaging, i18n pure helpers
-            'src/core/glossary/match.ts',
-            'src/core/glossary/protection.ts',
-            'src/core/glossary/commonWebTerms.ts',
-            'src/core/glossary/transfer.ts',
+            // Core lightweight schemas, hotkey, i18n, messaging & model helpers
             'src/core/glossary/model.ts',
-            'src/core/glossary/revisionMemo.ts',
-            'src/core/privacy/detect.ts',
             'src/core/privacy/policy.ts',
             'src/core/site-adaptation/schema.ts',
             'src/core/download/progress.ts',
@@ -906,7 +901,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/messaging/validation.ts',
             'src/core/messaging/inference.ts',
             'src/core/hotkey/index.ts',
-            'src/core/harness/evidence.ts',
             'src/core/harness/promptDefaults.ts',
             'src/core/i18n/language.ts',
             'src/core/i18n/serviceLabels.ts',
@@ -914,16 +908,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/assets/mirrors.ts',
             'src/core/tts/speechProgress.ts',
             'src/core/readingAnnotation.ts',
-            'src/core/personal-corrections/matching.ts',
-            'src/core/personal-corrections/model.ts',
-            'src/core/personal-corrections/store.ts',
-            // Lightweight core translation pure modules
-            'src/core/translation/documentLiterals.ts',
-            'src/core/translation/nativeBatch.ts',
-            'src/core/translation/emojiLiterals.ts',
-            'src/core/translation/subtitleContext.ts',
-            'src/core/translation/languages.ts',
-            'src/core/translation/result.ts',
             // Pure worker-clean platform & shared utilities (never include webextension-polyfill / WXT browser APIs)
             'src/platform/http/errors.ts',
             'src/platform/http/runtime.ts',
@@ -943,6 +927,31 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
         aliasLocalFiles: [
             'src/core/config/model.ts',
             'src/core/config/sensitiveKeys.ts',
+        ],
+    }),
+    defineBridgeBundle('text-processing', {
+        localFiles: [
+            'src/core/glossary/match.ts',
+            'src/core/glossary/protection.ts',
+            'src/core/glossary/commonWebTerms.ts',
+            'src/core/glossary/transfer.ts',
+            'src/core/glossary/revisionMemo.ts',
+            'src/core/privacy/detect.ts',
+            'src/core/harness/evidence.ts',
+            'src/core/personal-corrections/matching.ts',
+            'src/core/personal-corrections/model.ts',
+            'src/core/personal-corrections/store.ts',
+            'src/core/translation/documentLiterals.ts',
+            'src/core/translation/nativeBatch.ts',
+            'src/core/translation/emojiLiterals.ts',
+            'src/core/translation/subtitleContext.ts',
+            'src/core/translation/languages.ts',
+            'src/core/translation/result.ts',
+            'src/core/translation/slotProtocol.ts',
+            'src/core/translation/documentMathProtection.ts',
+            'src/core/xml/safeXml.ts',
+        ],
+        aliasLocalFiles: [
             'src/core/personal-corrections/public.ts',
         ],
     }),
@@ -1078,6 +1087,13 @@ const SHARED_SERVICES_CORE_CHUNK_PATTERN = buildChunkModulePattern([
     'src/services/config/mutationClientExecution.ts',
 ]);
 
+const SHARED_TEXT_PROCESSING_CHUNK_PATTERN = buildChunkModulePattern([
+    ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-text-processing')?.localFiles ?? []),
+    'src/core/glossary/index.ts',
+    'src/core/glossary/tbx.ts',
+    'src/core/personal-corrections/public.ts',
+]);
+
 const SHARED_CORE_CHUNK_MODULE_PATHS: readonly string[] = [
     ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-core')?.localFiles ?? []),
     'src/core/config/sensitiveKeys.ts',
@@ -1092,9 +1108,6 @@ const SHARED_CORE_CHUNK_MODULE_PATHS: readonly string[] = [
     'src/core/config/mangaNormalization.ts',
     'src/core/config/model/normalizeProvidersAndLimits.ts',
     'src/core/config/model/normalizeInputAndShortcuts.ts',
-    'src/core/translation/slotProtocol.ts',
-    'src/core/translation/documentMathProtection.ts',
-    'src/core/xml/safeXml.ts',
 ];
 
 const SHARED_CORE_CHUNK_PATTERN = new RegExp(
@@ -1599,6 +1612,7 @@ export function configureSharedContentScriptBuild(
                         {name: 'cs-highlight', priority: 40, includeDependenciesRecursively: false, test: SHARED_HIGHLIGHT_CHUNK_PATTERN},
                         {name: 'cs-feature-domains', priority: 39, includeDependenciesRecursively: false, test: SHARED_FEATURE_DOMAINS_CHUNK_PATTERN},
                         {name: 'cs-services-core', priority: 38, includeDependenciesRecursively: false, test: SHARED_SERVICES_CORE_CHUNK_PATTERN},
+                        {name: 'cs-text-processing', priority: 37, includeDependenciesRecursively: false, test: SHARED_TEXT_PROCESSING_CHUNK_PATTERN},
                         {name: 'cs-shared-core', priority: 35, includeDependenciesRecursively: false, test: SHARED_CORE_CHUNK_PATTERN},
                         {name: 'vue-runtime', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]|[\\/]src[\\/]ui[\\/]i18n[\\/]legacyDom(?:\.[jt]s)?$)/u},
                         {name: 'cs-html-entities', priority: 30, test: /(?:[\\/]node_modules[\\/]entities[\\/]|fluentread-entities-slim|[\\/]src[\\/]shared[\\/]text[\\/]htmlEntities(?:\.[jt]s)?$)/u},

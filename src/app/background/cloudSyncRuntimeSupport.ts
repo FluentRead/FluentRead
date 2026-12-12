@@ -33,6 +33,7 @@ import type {
 } from '@/src/services/config/remoteConfigSync';
 import type {ConfigMutationCoordinator, ConfigPersistenceContext} from './handlers/configPersistence';
 import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
+import {consumePendingCloudAutoSyncAlarm} from './lazyMessageHandlers';
 
 const ignoreAsyncError = () => undefined;
 
@@ -166,10 +167,11 @@ export function installCloudAutoSyncRuntime(options: {
     isAvailable: () => Promise<boolean>;
 }) {
     const clientId = cloudAutoSyncClientId(options.provider);
+    const alarmName = cloudAutoSyncAlarmName(options.provider);
     const autoSync = createCloudAutoSync({
         storage: configStorage,
         alarms: browser.alarms as unknown as CloudAutoSyncAlarmApi,
-        alarmName: cloudAutoSyncAlarmName(options.provider),
+        alarmName,
         stateKey: cloudAutoSyncStateKey(options.provider),
         isAvailable: options.isAvailable,
         resolvePassphrase: () => options.passphrases.resolveForSync(),
@@ -179,6 +181,10 @@ export function installCloudAutoSyncRuntime(options: {
         isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
         now: Date.now,
     });
-    void autoSync.install().catch(ignoreAsyncError);
+    void autoSync.install().then(() => {
+        if (consumePendingCloudAutoSyncAlarm(alarmName)) {
+            void autoSync.runScheduled().catch(ignoreAsyncError);
+        }
+    }).catch(ignoreAsyncError);
     return autoSync;
 }

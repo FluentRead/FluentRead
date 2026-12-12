@@ -1,27 +1,106 @@
 /**
  * @file src/features/video-subtitle/reading/cachedJapaneseTokenizer.ts
- * 文件职责：将日语分词器的字典读取绑定到固定版本、经过完整性校验的本机下载缓存。
- * 主要内容：复用 kuromoji 的原有二进制词典装配和分词算法，只替换文件读取端口，在自有 Worker 内解压 gzip 并传播初始化失败。
- * 模块边界：不修改第三方包、不执行下载代码、不接受页面提供的下载来源；词典下载和持久缓存由 japaneseDictionary 管理。
+ * 文件职责：将日语分词器的字典读取绑定到固定版本、经过完整性校验的本机下载缓存，并持久化已解压的 `.dat` 缓冲以加速冷启动。
+ * 主要内容：复用 kuromoji 的原有二进制词典装配和分词算法，首次解压 gzip 后将原始 `.dat` ArrayBuffer 写入 IndexedDB 版本化缓存，后续冷启动直接读取免去 12 份词典重复解压；IndexedDB 不可用或配额不足时透明回退在线解压。
+ * 模块边界：不修改第三方包、不执行下载代码、不接受页面提供的下载来源；压缩词典下载和完整性校验由 japaneseDictionary 管理。
  */
 import DictionaryLoader from '@faanau/kuromoji/src/loader/DictionaryLoader';
 import Tokenizer from '@faanau/kuromoji/src/Tokenizer';
-import {readJapaneseDictionaryFile} from './japaneseDictionary';
+import {JAPANESE_DICTIONARY_VERSION, readJapaneseDictionaryFile} from './japaneseDictionary';
 import type {BuildTokenizer} from './japaneseTypes';
+
+const DECOMPRESSED_CACHE_DB = `fluentread-kuromoji-dat-${JAPANESE_DICTIONARY_VERSION}`;
+const DECOMPRESSED_CACHE_STORE = 'files';
+
+export interface DecompressedDictionaryCache {
+    get(key: string): Promise<ArrayBuffer | null>;
+    put(key: string, bytes: ArrayBuffer): Promise<void>;
+}
 
 async function decompressDictionary(bytes: ArrayBuffer): Promise<ArrayBuffer> {
     const body = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     return new Response(body).arrayBuffer();
 }
 
+function normalizeDictionaryKey(url: string): string {
+    return `${JAPANESE_DICTIONARY_VERSION}:${url.slice(url.lastIndexOf('/') + 1)}`;
+}
+
+/** 创建基于 IndexedDB 的已解压 Kuromoji `.dat` 缓存；不可用或写入受限时静默回退。 */
+export function createIdbDecompressedDictionaryCache(dbName: string = DECOMPRESSED_CACHE_DB): DecompressedDictionaryCache {
+    let dbPromise: Promise<IDBDatabase | null> | null = null;
+    const openDb = (): Promise<IDBDatabase | null> => {
+        if (dbPromise) return dbPromise;
+        if (typeof indexedDB === 'undefined') {
+            dbPromise = Promise.resolve(null);
+            return dbPromise;
+        }
+        dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+            try {
+                const request = indexedDB.open(dbName, 1);
+                request.onupgradeneeded = () => {
+                    const db = request.result;
+                    if (!db.objectStoreNames.contains(DECOMPRESSED_CACHE_STORE)) {
+                        db.createObjectStore(DECOMPRESSED_CACHE_STORE);
+                    }
+                };
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => resolve(null);
+            } catch {
+                resolve(null);
+            }
+        });
+        return dbPromise;
+    };
+
+    return {
+        async get(key: string): Promise<ArrayBuffer | null> {
+            const db = await openDb();
+            if (!db) return null;
+            return new Promise<ArrayBuffer | null>((resolve) => {
+                try {
+                    const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readonly').objectStore(DECOMPRESSED_CACHE_STORE).get(key);
+                    req.onsuccess = () => resolve(req.result instanceof ArrayBuffer ? req.result : null);
+                    req.onerror = () => resolve(null);
+                } catch {
+                    resolve(null);
+                }
+            });
+        },
+        async put(key: string, bytes: ArrayBuffer): Promise<void> {
+            const db = await openDb();
+            if (!db) return;
+            await new Promise<void>((resolve) => {
+                try {
+                    const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readwrite').objectStore(DECOMPRESSED_CACHE_STORE).put(bytes, key);
+                    req.onsuccess = () => resolve();
+                    req.onerror = () => resolve();
+                } catch {
+                    resolve();
+                }
+            });
+        },
+    };
+}
+
 export function createCachedJapaneseBuilder(
     read = readJapaneseDictionaryFile,
     decompress = decompressDictionary,
+    decompressedCache: DecompressedDictionaryCache = createIdbDecompressedDictionaryCache(),
 ): BuildTokenizer {
+    const loadEntry = async (url: string): Promise<ArrayBuffer> => {
+        const key = normalizeDictionaryKey(url);
+        const cached = await decompressedCache.get(key).catch(() => null);
+        if (cached) return cached;
+        const compressed = await read(url);
+        const raw = await decompress(compressed);
+        void decompressedCache.put(key, raw).catch(() => undefined);
+        return raw;
+    };
     return ({dicPath}) => ({build(callback) {
         const loader = new DictionaryLoader(dicPath);
         loader.loadArrayBuffer = (url, done) => {
-            void read(url).then(decompress).then(bytes => done(null, bytes), error => done(error));
+            void loadEntry(url).then(bytes => done(null, bytes), error => done(error));
         };
         loader.load((error, dictionary) => {
             if (error) {callback(error); return;}

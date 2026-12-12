@@ -68,10 +68,17 @@ export function mountConfiguredQuickTranslation(
             } else {
                 restoreOriginalContent();
             }
-            const sessionId = autoTranslateEnglishPage(invocation);
-            if (sessionId !== undefined && getFullPageTranslationSessionId() === sessionId) {
-                activeFullPageInvocation = invocationIdentity;
-                activeFullPageSessionId = sessionId;
+            const recordSession = (sessionId: number | undefined): void => {
+                if (sessionId !== undefined && getFullPageTranslationSessionId() === sessionId) {
+                    activeFullPageInvocation = invocationIdentity;
+                    activeFullPageSessionId = sessionId;
+                }
+            };
+            const started = autoTranslateEnglishPage(invocation);
+            if (started !== undefined && typeof started !== 'number') {
+                void started.then(recordSession);
+            } else {
+                recordSession(started);
             }
         },
     }, signal);

@@ -109,3 +109,39 @@ export const withLocalInferenceBudget = createLocalInferenceBudget(localInferenc
 export const paceLocalInference = createInferencePacer();
 // 推理失败时可能在尚未返回的 run() 中重建会话；独立初始化队列避免与推理队列互等。
 export const paceLocalInitialization = createInferencePacer();
+
+const sharedWasmModules = new Map<string, Promise<WebAssembly.Module>>();
+
+/**
+ * 预编译并按 URL 缓存共享 WebAssembly.Module，供多个推理 Worker 通过结构化克隆零重编译复用。
+ * 优先走流式编译 compileStreaming，失败或自定义字节源时透明回退 WebAssembly.compile，失败结果不驻留缓存。
+ */
+export function compileSharedWasmModule(
+    url: string,
+    loadBytes?: () => Promise<BufferSource>,
+): Promise<WebAssembly.Module> {
+    const existing = sharedWasmModules.get(url);
+    if (existing) return existing;
+    const pending = (async () => {
+        if (!loadBytes && typeof WebAssembly.compileStreaming === 'function' && typeof fetch === 'function') {
+            try {
+                return await WebAssembly.compileStreaming(fetch(url));
+            } catch {
+                // 非 application/wasm MIME 或离线拦截等场景回退缓冲编译。
+            }
+        }
+        const bytes = loadBytes
+            ? await loadBytes()
+            : await (await fetch(url)).arrayBuffer();
+        return await WebAssembly.compile(bytes);
+    })().catch((error) => {
+        sharedWasmModules.delete(url);
+        throw error;
+    });
+    sharedWasmModules.set(url, pending);
+    return pending;
+}
+
+export function clearSharedWasmModuleCache(): void {
+    sharedWasmModules.clear();
+}

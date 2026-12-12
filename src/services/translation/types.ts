@@ -23,6 +23,18 @@ export const TRANSLATION_PROVIDER_CONFIG = Symbol('fluentread.translation-provid
 /** 仅在后台完成逐项保护后，为本次 provider 请求选择默认 JSON 模板。 */
 export const TRANSLATION_COMPACT_BATCH = Symbol('fluentread.translation-compact-batch');
 
+/** 仅在后台流式多段传输开启时选择 JSONL 逐行流式模板。 */
+export const TRANSLATION_COMPACT_BATCH_STREAM = Symbol('fluentread.translation-compact-batch-stream');
+
+/** 后台向流式 provider 注入的增量文本 delta 观察器，无法由 runtime JSON 伪造。 */
+export const TRANSLATION_STREAM_OBSERVER = Symbol('fluentread.translation-stream-observer');
+
+/** 后台向 broker 注入的逐段译文就绪观察器，每完成一段即通过持久 Port 推送。 */
+export const TRANSLATION_SEGMENT_OBSERVER = Symbol('fluentread.translation-segment-observer');
+
+export type TranslationStreamObserver = (deltaText: string) => void;
+export type TranslationSegmentObserver = (index: number, translation: string) => void;
+
 export const TRANSLATION_REMAINING_BUDGET = Symbol('fluentread.translation-remaining-budget');
 
 export const TRANSLATION_REQUEST_STARTED_AT = Symbol('fluentread.translation-request-started-at');
@@ -81,6 +93,8 @@ export type TranslationProviderRequestContext = {
     readonly [TRANSLATION_PROVIDER_CONFIG]?: TranslationProviderConfigSnapshot;
     readonly [TRANSLATION_MODEL_USAGE_OBSERVER]?: TranslationModelUsageObserver;
     readonly [TRANSLATION_ROUTE_OBSERVER]?: TranslationRouteObserver;
+    readonly [TRANSLATION_STREAM_OBSERVER]?: TranslationStreamObserver;
+    readonly [TRANSLATION_SEGMENT_OBSERVER]?: TranslationSegmentObserver;
     /** 仅由 broker 在后台注入；provider 必须向底层 transport 继续传递。 */
     readonly abortSignal?: AbortSignal;
     /** 后台注入的共享调度器；provider 仅用于真实 HTTP attempt，不取得嵌套并发槽。 */
@@ -121,6 +135,8 @@ export interface TranslationRequestMessageBase {
     glossaryContext?: TranslationGlossaryContext;
     context?: string;
     pageContext?: string;
+    /** 会话级已注册页面上下文摘要 ID（16 位十六进制），替代重复传输 4KB pageContext。 */
+    pageContextId?: string;
     /** 有界单篇原文/既有译文证据；与页面摘要分开，避免每段额外摘要调用。 */
     discourseContext?: string;
     /** 来自 SRT/VTT/ASS 的邻接 cue 原文；文档字幕请求独立携带，不受网页上下文开关影响。 */
@@ -169,6 +185,32 @@ export type TranslationRequestMessage = TranslationSingleRequestMessage | Transl
 export type TranslationRuntimeRequestMessage = TranslationRequestMessage & {clientRequestId: string};
 
 export const TRANSLATION_CANCEL_MESSAGE_TYPE = 'fluentReadTranslationCancel' as const;
+export const TRANSLATION_REGISTER_PAGE_CONTEXT_MESSAGE = 'fluentReadRegisterPageContext' as const;
+export const TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE = 'TRANSLATION_PAGE_CONTEXT_UNKNOWN' as const;
+export const TRANSLATION_STREAM_PORT_NAME = 'fluentread:translation-stream' as const;
+export interface TranslationRegisterPageContextMessage {
+    readonly type: typeof TRANSLATION_REGISTER_PAGE_CONTEXT_MESSAGE;
+    readonly pageContextId?: unknown;
+    readonly pageContext?: unknown;
+}
+export interface TranslationRegisterPageContextResponse {
+    readonly success: true;
+    readonly pageContextId: string;
+}
+export type TranslationStreamPortClientMessage =
+    | {
+        readonly type: 'translate';
+        readonly requestId: string;
+        readonly message: Record<string, unknown>;
+    }
+    | {
+        readonly type: 'cancel';
+        readonly requestId: string;
+    };
+export type TranslationStreamPortEvent =
+    | {readonly type: 'segment'; readonly requestId: string; readonly index: number; readonly text: string}
+    | {readonly type: 'done'; readonly requestId: string; readonly result: string | string[]}
+    | {readonly type: 'error'; readonly requestId: string; readonly error: unknown};
 /** 设置页与后台共用纯消息契约，读取名称不加载探测实现。 */
 export const VISION_PROBE_MESSAGE = 'fluentReadModelVisionProbe';
 export const VISION_PROBE_CANCEL_MESSAGE = 'fluentReadModelVisionProbeCancel';
@@ -335,6 +377,7 @@ export interface TranslationProviderConfigFields {
 /** 一次 provider 调用使用的完整、不可变配置视图。 */
 export type TranslationProviderConfigSnapshot = Readonly<TranslationConfigSnapshot & TranslationProviderConfigFields & {
     [TRANSLATION_COMPACT_BATCH]?: true;
+    [TRANSLATION_COMPACT_BATCH_STREAM]?: true;
 }>;
 
 /** 测试或迁移期配置源可以省略凭据字段，snapshot factory 会补安全默认值。 */

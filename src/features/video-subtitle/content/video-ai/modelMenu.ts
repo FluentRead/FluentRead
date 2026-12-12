@@ -26,7 +26,7 @@ export function createVideoAiModelMenu(dependencies: VideoAiModelMenuDependencie
         choose(menu: HTMLElement, value: unknown): void {
             const model = normalizeVideoLocalTranscriptionModel(value);
             dependencies.setup.select(model);
-            menu.querySelector<HTMLButtonElement>(`[data-model-choice="${model}"]`)?.focus();
+            menu.querySelector<HTMLButtonElement>(`[data-model-choice="${model}"]`)?.focus({preventScroll: true});
         },
         finish(menu: HTMLElement, confirmed: boolean): void {
             const purpose = dependencies.setup.choice?.purpose;
@@ -47,7 +47,7 @@ export function createVideoAiModelMenu(dependencies: VideoAiModelMenuDependencie
                 return;
             }
             await dependencies.setup.request(() => !menu.hidden);
-            if (dependencies.setup.choice) menu.querySelector<HTMLButtonElement>('[data-action="model-prompt-confirm"]')?.focus();
+            if (dependencies.setup.choice) menu.querySelector<HTMLButtonElement>('[data-action="model-prompt-confirm"]')?.focus({preventScroll: true});
         },
         async select(menu: HTMLElement): Promise<void> {
             if (!dependencies.isCurrent() || menu.hidden || !dependencies.supportsLocal() || !dependencies.canSelect()) return;
@@ -56,7 +56,7 @@ export function createVideoAiModelMenu(dependencies: VideoAiModelMenuDependencie
             dependencies.setRegenerating(true);
             await dependencies.setup.request(() => !menu.hidden, true);
             const selected = dependencies.setup.choice?.selected;
-            if (selected) menu.querySelector<HTMLButtonElement>(`[data-model-choice="${selected}"]`)?.focus();
+            if (selected) menu.querySelector<HTMLButtonElement>(`[data-model-choice="${selected}"]`)?.focus({preventScroll: true});
         },
     };
 }

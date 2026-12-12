@@ -267,6 +267,7 @@ describe('configMessageHandlers 组合层安全 wiring（watch 驱逐与信任�
         vi.doMock('@/src/app/background/dropboxSyncRuntime', () => ({createDropboxSyncRuntime: stubRuntime()}));
         vi.doMock('@/src/app/background/browserSyncRuntime', () => ({createBrowserSyncRuntime: stubRuntime()}));
         vi.doMock('@/src/app/background/githubGistSyncRuntime', () => ({createGitHubGistSyncRuntime: stubRuntime()}));
+        vi.doMock('@/src/app/background/fluentReadCloudRuntime', () => ({createFluentReadCloudRuntime: stubRuntime()}));
         vi.stubGlobal('browser', {runtime: {id: 'ext-id', getURL: (path: string) => `chrome-extension://ext-id${path}`}});
         try {
             const {createConfigBackgroundHandlers} = await import('@/src/app/background/configMessageHandlers');
@@ -294,6 +295,7 @@ describe('configMessageHandlers 组合层安全 wiring（watch 驱逐与信任�
             vi.doUnmock('@/src/app/background/dropboxSyncRuntime');
             vi.doUnmock('@/src/app/background/browserSyncRuntime');
             vi.doUnmock('@/src/app/background/githubGistSyncRuntime');
+            vi.doUnmock('@/src/app/background/fluentReadCloudRuntime');
         }
     });
 });

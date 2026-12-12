@@ -9,9 +9,9 @@ import {selectTypecheckNodeOptions} from '../scripts/testing/run-typecheck.mjs';
 
 const gib = 1024 ** 3;
 test('type checking gets a bounded default on a machine with sufficient visible memory', () => {
-    assert.equal(selectTypecheckNodeOptions(undefined, 32 * gib), '--max-old-space-size=6144');
-    assert.equal(selectTypecheckNodeOptions('--enable-source-maps', 16 * gib), '--enable-source-maps --max-old-space-size=6144');
-    assert.equal(selectTypecheckNodeOptions('', 32 * gib, 16 * gib), '--max-old-space-size=6144');
+    assert.equal(selectTypecheckNodeOptions(undefined, 32 * gib), '--max-old-space-size=8192');
+    assert.equal(selectTypecheckNodeOptions('--enable-source-maps', 16 * gib), '--enable-source-maps --max-old-space-size=8192');
+    assert.equal(selectTypecheckNodeOptions('', 32 * gib, 16 * gib), '--max-old-space-size=8192');
 });
 test('small, constrained or unknown memory retains existing Node defaults', () => {
     for (const [total, constrained] of [[8*gib, 0], [32*gib, 8*gib], [NaN, 0], [32*gib, NaN], [32*gib, -1]]) {

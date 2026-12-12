@@ -103,10 +103,19 @@ describe('wxt.config extracted helpers', () => {
 
         const firefox = manifestHelpers.createFirefoxManifest({browser: 'firefox'}) as {
             optional_permissions?: string[];
-            browser_specific_settings?: {gecko?: {strict_min_version?: string}};
+            browser_specific_settings?: {
+                gecko?: {
+                    strict_min_version?: string;
+                    data_collection_permissions?: {required?: string[]; optional?: string[]};
+                };
+            };
         };
         expect(firefox.optional_permissions).toEqual(['downloads']);
         expect(firefox.browser_specific_settings?.gecko?.strict_min_version).toBe('140.0');
+        expect(firefox.browser_specific_settings?.gecko?.data_collection_permissions).toEqual({
+            required: ['websiteContent', 'authenticationInfo', 'personalCommunications'],
+            optional: ['personallyIdentifyingInfo'],
+        });
 
         const safari = manifestHelpers.createSafariManifest({browser: 'safari', manifestVersion: 2}) as {
             commands?: Record<string, {description: string}>;

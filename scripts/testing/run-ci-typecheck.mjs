@@ -2,7 +2,7 @@
 /**
  * @file scripts/testing/run-ci-typecheck.mjs
  * 文件职责：为 GitHub 托管 Ubuntu 上的完整类型检查申请有界内存预算。
- * 主要内容：检查 MemAvailable 和可见 cgroup v2 层级的内存上限；资源不足或环境未知时失败，充分时仅为 pnpm compile 子进程设置 6 GiB V8 旧生代上限，并输出 GNU time 的最大单进程 RSS、耗时和退出状态。
+ * 主要内容：检查 MemAvailable 和可见 cgroup v2 层级的内存上限；资源不足或环境未知时失败，充分时仅为 pnpm compile 子进程设置 8 GiB V8 旧生代上限，并输出 GNU time 的最大单进程 RSS、耗时和退出状态。
  * 模块边界：只供 GitHub 托管 Ubuntu CI 使用；runner 环境变量只是声明，内存检查是启动时快照，cgroup 命名空间可能隐藏更高层限制，不能认证环境或保证进程树内存硬上限。不运行模型、不修改本机环境、不开启其他命令，也不以分片替代全量类型检查。
  */
 import {readFileSync} from 'node:fs';
@@ -12,8 +12,8 @@ import {spawn} from 'node:child_process';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath} from 'node:url';
 
-const MIN_AVAILABLE_BYTES = 9n * 1024n ** 3n;
-const HEAP_LIMIT_MIB = 6144;
+const MIN_AVAILABLE_BYTES = 10n * 1024n ** 3n;
+const HEAP_LIMIT_MIB = 8192;
 
 function decodeMountField(value) {
     return value.replace(/\\([0-7]{3})/gu, (_, octal) => String.fromCharCode(parseInt(octal, 8)));

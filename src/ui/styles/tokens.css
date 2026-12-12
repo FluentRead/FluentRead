@@ -1,7 +1,7 @@
 /**
  * @file src/ui/styles/tokens.css
  * 文件职责：声明 FluentRead 跨扩展页面共享的权威 Design Tokens，为 Popup、Options、侧边栏、文档页、Storybook 及可复用组件提供统一的色彩、排版、间距、圆角、阴影、动效物理与焦点语义。
- * 主要内容：在 :root 定义分层对比度校验的澄明中性灰阶与亮玫红品牌体系（正文与品牌文字严格 WCAG 2.2 AA ≥4.5:1，图形图标复用 Logo 同色 --brand ≥3.0:1，主操作 CTA 提供贴近 Logo 的鲜亮色阶、同色微渐变与克制漫射阴影，状态指示灯独立于文字成功色）、五级同心圆角、4px 空间栅格、7 级可读排版比例、层级阴影与 Emil 物理缓动曲线，并保留旧短变量名到新命名空间的兼容别名；在 :root.dark 中统一深色画布与表面，避免各页面暗色底色漂移；保留反馈色与常暗皮肤选择器的既有契约。
+ * 主要内容：在 :root 定义分层对比度校验的澄明中性灰阶与亮玫红品牌体系（正文与品牌文字严格 WCAG 2.2 AA ≥4.5:1，图形图标复用 Logo 同色 --brand ≥3.0:1，主操作 CTA 提供贴近 Logo 的鲜亮色阶、同色微渐变与克制漫射阴影，状态指示灯独立于文字成功色）、五级同心圆角与大瓷砖圆角、4px 空间栅格、7 级可读排版比例、层级阴影、Emil 物理缓动曲线与云同步多供应商柔彩品牌图标色，并保留旧短变量名到新命名空间的兼容别名；在 :root.dark 中统一深色画布、表面与暗色品牌图标底色，避免各页面暗色漂移；保留反馈色与常暗皮肤选择器的既有契约。
  * 模块边界：这里只提供视觉语义变量与迁移别名，不包含具体组件选择器或页面布局，不覆盖各皮肤已登记的专属配色；各 app 页面在自身 CSS 中消费并按场景覆盖。
  */
 /* 跨扩展页面共享的权威视觉语义。旧短变量名保留为兼容别名，确保默认主题与全部皮肤无缝协同。 */
@@ -181,4 +181,51 @@
   --fr-danger-soft: #3b2029;
   --fr-info: #9bc5f2;
   --fr-info-soft: #1f3045;
+}
+
+/* 云同步多供应商圆角瓷砖与品牌图标柔彩 Token（亮/暗双模自适应，避免组件内裸 hex）。 */
+:root {
+  --fr-radius-xl: 16px;
+  --fr-cloud-gdrive-blue: #4285f4;
+  --fr-cloud-gdrive-blue-deep: #1967d2;
+  --fr-cloud-gdrive-green: #0f9d58;
+  --fr-cloud-gdrive-green-deep: #00832d;
+  --fr-cloud-gdrive-yellow: #f4b400;
+  --fr-cloud-gdrive-red: #ea4335;
+  --fr-cloud-gdrive-bg: #f4f6fb;
+  --fr-cloud-dropbox-fg: #0061ff;
+  --fr-cloud-dropbox-bg: #eef4ff;
+  --fr-cloud-github-fg: #1f2328;
+  --fr-cloud-github-accent: #6e56cf;
+  --fr-cloud-github-bg: #f1f3f7;
+  --fr-cloud-browser-fg: #0d9488;
+  --fr-cloud-browser-bg: #eafaf7;
+  --fr-cloud-webdav-fg: #4f46e5;
+  --fr-cloud-webdav-accent: #f59e0b;
+  --fr-cloud-webdav-bg: #eef0ff;
+  --fr-cloud-onedrive-fg: #0284c7;
+  --fr-cloud-onedrive-deep: #0369a1;
+  --fr-cloud-onedrive-bg: #eaf5ff;
+}
+:root.dark {
+  --fr-cloud-gdrive-blue: #669df6;
+  --fr-cloud-gdrive-blue-deep: #4285f4;
+  --fr-cloud-gdrive-green: #34a853;
+  --fr-cloud-gdrive-green-deep: #1e8e3e;
+  --fr-cloud-gdrive-yellow: #fcc934;
+  --fr-cloud-gdrive-red: #f28b82;
+  --fr-cloud-gdrive-bg: rgba(148, 163, 184, .14);
+  --fr-cloud-dropbox-fg: #4d94ff;
+  --fr-cloud-dropbox-bg: rgba(77, 148, 255, .15);
+  --fr-cloud-github-fg: #f0f6fc;
+  --fr-cloud-github-accent: #a78bfa;
+  --fr-cloud-github-bg: rgba(240, 246, 252, .10);
+  --fr-cloud-browser-fg: #2dd4bf;
+  --fr-cloud-browser-bg: rgba(45, 212, 191, .14);
+  --fr-cloud-webdav-fg: #818cf8;
+  --fr-cloud-webdav-accent: #fbbf24;
+  --fr-cloud-webdav-bg: rgba(129, 140, 248, .15);
+  --fr-cloud-onedrive-fg: #38bdf8;
+  --fr-cloud-onedrive-deep: #0ea5e9;
+  --fr-cloud-onedrive-bg: rgba(56, 189, 248, .14);
 }

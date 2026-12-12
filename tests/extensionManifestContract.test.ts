@@ -1582,6 +1582,7 @@ describe('extension manifest capability contract', () => {
             strict_min_version: '140.0',
             data_collection_permissions: {
                 required: ['websiteContent', 'authenticationInfo', 'personalCommunications'],
+                optional: ['personallyIdentifyingInfo'],
             },
         });
         expect(chrome.browser_specific_settings).toBeUndefined();

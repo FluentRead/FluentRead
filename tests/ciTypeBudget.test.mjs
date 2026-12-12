@@ -36,14 +36,14 @@ test('hosted Ubuntu accepts sufficient host and visible ancestor budget', () => 
     assert.equal(result.accepted,true);assert.equal(result.available,12n*gib);assert.equal(result.effective,12n*gib);
 });
 test('available host RAM, ancestor max and ancestor high are each real boundaries', () => {
-    for (const config of [{available:8n*gib},{branchMax:10n*gib,branchUsed:2n*gib},{leafHigh:9n*gib,leafUsed:1n*gib}]) {
+    for (const config of [{available:9n*gib},{branchMax:11n*gib,branchUsed:2n*gib},{leafHigh:10n*gib,leafUsed:1n*gib}]) {
         assert.equal(inspect(fixture(config)).accepted,false);
     }
-    assert.equal(inspect(fixture({leafMax:10n*gib,leafUsed:1n*gib})).accepted,true);
+    assert.equal(inspect(fixture({leafMax:11n*gib,leafUsed:1n*gib})).accepted,true);
 });
 test('namespace root memory limits are checked instead of ignored', () => {
-    const result=inspect(fixture({rootMax:9n*gib,rootUsed:1n*gib}));
-    assert.equal(result.accepted,false);assert.equal(result.effective,8n*gib);
+    const result=inspect(fixture({rootMax:10n*gib,rootUsed:1n*gib}));
+    assert.equal(result.accepted,false);assert.equal(result.effective,9n*gib);
 });
 test('non-hosted, non-Linux and non-Ubuntu executions refuse to start', () => {
     const f=fixture();
@@ -67,7 +67,7 @@ test('malformed, missing, unknown or traversal resource data fails closed', () =
     const missing=fixture();delete missing.files[`${leaf}/memory.high`];assert.throws(()=>inspect(missing));
 });
 test('a cgroup subtree mount is rejected because ancestors are invisible', () => {
-    const f=fixture({rootMax:9n*gib,rootUsed:1n*gib});
+    const f=fixture({rootMax:10n*gib,rootUsed:1n*gib});
     f.files['/proc/self/cgroup']='0::/tenant/runner/job\n';
     f.files['/proc/self/mountinfo']='29 23 0:26 /tenant /sys/fs/cgroup rw - cgroup2 cgroup rw\n';
     assert.throws(()=>inspect(f),/无法确定 cgroup v2/u);
@@ -78,7 +78,7 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
     for (const source of [extension,release]) {
         assert.match(source,/NODE_OPTIONS: --max-old-space-size=4096/u);
         assert.equal((source.match(/node scripts\/testing\/run-ci-typecheck\.mjs/gu)??[]).length,1);
-        assert.doesNotMatch(source,/max-old-space-size=6144/u);
+        assert.doesNotMatch(source,/max-old-space-size=8192/u);
     }
     assert.match(extension,/\btypecheck:\n\s+needs: plan-and-audit\n\s+if: needs\.plan-and-audit\.outputs\.extension_changed == 'true'[\s\S]*?- name: Check extension and shared Vue types\n\s+run: node scripts\/testing\/run-ci-typecheck\.mjs/u);
     assert.match(extension,/\bplan-and-audit:\n[\s\S]*?run-affected-tests\.mjs --plan-only/u);
@@ -91,7 +91,7 @@ test('only accepted budget starts complete compile with child-only heap and pres
     const callerEnv={...env,NODE_OPTIONS:'--max-old-space-size=4096'};let calls=0;
     const fakeSpawn=(command,args,options)=>{
         calls++;assert.equal(command,'/usr/bin/time');assert.deepEqual(args,['-v','pnpm','compile']);
-        assert.equal(options.env.NODE_OPTIONS,'--max-old-space-size=6144');assert.equal(callerEnv.NODE_OPTIONS,'--max-old-space-size=4096');
+        assert.equal(options.env.NODE_OPTIONS,'--max-old-space-size=8192');assert.equal(callerEnv.NODE_OPTIONS,'--max-old-space-size=4096');
         const child=new EventEmitter();queueMicrotask(()=>child.emit('exit',42,null));return child;
     };
     await assert.rejects(executeCiTypecheck({budget:{accepted:false},env:callerEnv,spawnChild:fakeSpawn}),/内存不足/u);

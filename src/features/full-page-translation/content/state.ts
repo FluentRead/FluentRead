@@ -17,7 +17,7 @@ import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
 import {getInlineCodeClass, inlineCodeNodesAreAllowed} from '@/src/core/translation/inlineCodeProtocol';
 import {isIdentifierLikeText, isTranslationTextNodeProtected} from "@/src/core/translation/text";
 import {clearTranslationFailedHost} from "@/src/features/full-page-translation/core/hostMarkers";
-import {withFullPageRestorationAnchors} from './viewportStability';
+import {resetViewportScrollDirections, withFullPageRestorationAnchors} from './viewportStability';
 import {allMutationNodesMatch} from './mutationObservation';
 import {disableBilingualRenderingContainment} from './renderingContainment';
 import {isPreparedManpageParagraph} from '@/src/core/translation/manpage';
@@ -25,8 +25,10 @@ import {alignManpageTranslation} from './manpageLayout';
 import {alignInsideListTranslation} from './insideListLayout';
 import {
     hasTranslationHeightOverflow,
+    isMediaMixedHeightContainer,
     isTranslationHeightBoundary,
     translationHeightStyleOverrides,
+    translationLineClampStyleOverrides,
 } from "@/src/core/translation/serialization";
 import {
     collectLiveTranslationTextSlots,
@@ -570,17 +572,27 @@ export function getTranslationState(node: HTMLElement): TranslationState | undef
 /** 将文本槽候选映射回持有翻译状态的祖先；普通候选仍直接使用自身节点。 */
 export function resolveTranslationStateNode(candidate: TranslationCandidate): HTMLElement | null {
     if (!candidate.nodes?.length) {
-        // 纯文本 flex/grid 的原候选仍以父元素为键；只认唯一直属且有真实状态的自有段，
-        // 使失败重试和重复触发能找到同一代，不能按宿主伪造的公开标记寻找任意后代。
-        const child = candidate.element.childNodes.length === 1 ? candidate.element.firstChild : null;
-        if (child?.nodeType === 1) {
-            const segment = child as HTMLElement;
-            const state = states.get(segment);
+        // 纯文本或图标混排 flex/grid 的原候选仍以父元素为键；只认唯一已登记自有段，
+        // 其余直属节点仅允许注释、空白或 svg/img 图标，避免宿主伪造标记误认领。
+        let matchedSegment: HTMLElement | null = null;
+        for (const child of Array.from(candidate.element.childNodes)) {
+            if (child.nodeType === 8 || (child.nodeType === 3 && !child.nodeValue?.trim())) continue;
+            if (child.nodeType !== 1) return candidate.element;
+            const element = child as HTMLElement;
+            const state = states.get(element);
             if (state?.syntheticSegment && state.syntheticHost === candidate.element &&
                 state.kind === candidate.kind && state.scope === candidate.scope &&
-                segment.matches('.fluent-read-source-line[data-fr-translation-segment="true"]')) return segment;
+                element.matches('.fluent-read-source-line[data-fr-translation-segment="true"]')) {
+                if (matchedSegment) return candidate.element;
+                matchedSegment = element;
+                continue;
+            }
+            const tag = element.localName.toLowerCase();
+            if ((tag !== 'svg' && tag !== 'img') || element.getAttribute('data-fr-translation-owned') === 'true') {
+                return candidate.element;
+            }
         }
-        return candidate.element;
+        return matchedSegment ?? candidate.element;
     }
     let current = candidate.nodes[0]?.parentElement ?? null;
     while (current) {
@@ -2024,7 +2036,8 @@ export function ensureTranslationTruncationLayout(
             synchronizeTranslationLayoutMeasurements(measurements);
         }
         const elementIsBoundary = isTranslationHeightBoundary(element, measurements);
-        if (elementIsBoundary) {
+        const mediaMixedAncestor = isMediaMixedHeightContainer(element, branch);
+        if (elementIsBoundary || mediaMixedAncestor) {
             releaseTranslationHeightOverride(element);
             synchronizeTranslationLayoutMeasurements(measurements);
         }
@@ -2032,15 +2045,21 @@ export function ensureTranslationTruncationLayout(
         if (truncation) {
             // 有些站点把 line-clamp 与固定 height、overflow:hidden 同时设在译文 owner 上。
             // 只解除行数限制仍会把中文裁在盒子外；此处一并恢复自然高度，并由租约负责还原。
-            const overrides = hasActiveTranslationLineClamp(element, measurements)
-                ? [...translationTruncationStyleOverrides, ...translationHeightStyleOverrides]
-                : translationTruncationStyleOverrides;
-            acquireTranslationLayoutOverride(owner, element, overrides);
-            synchronizeTranslationLayoutMeasurements(measurements);
+            // 含相对尺寸图标/媒体的祖先保留 height/max-height 约束，防止图标异常放大。
+            const lineClamp = hasActiveTranslationLineClamp(element, measurements);
+            const overrides = mediaMixedAncestor
+                ? (lineClamp ? translationLineClampStyleOverrides : [])
+                : lineClamp
+                    ? [...translationTruncationStyleOverrides, ...translationHeightStyleOverrides]
+                    : translationTruncationStyleOverrides;
+            if (overrides.length > 0) {
+                acquireTranslationLayoutOverride(owner, element, overrides);
+                synchronizeTranslationLayoutMeasurements(measurements);
+            }
         }
         heightBoundary ||= elementIsBoundary;
         // 必须在解除当前内层 clamp 后读外层几何；先收集全部祖先会读到尚未展开的旧高度。
-        if (!heightBoundary && hasTranslationHeightOverflow(element, branch, measurements)) {
+        if (!heightBoundary && !mediaMixedAncestor && hasTranslationHeightOverflow(element, branch, measurements)) {
             acquireTranslationLayoutOverride(owner, element, translationHeightStyleOverrides);
             synchronizeTranslationLayoutMeasurements(measurements);
         }
@@ -2382,4 +2401,5 @@ export function restoreAllTranslations(): void {
     const nodes: HTMLElement[] = [];
     forEachActiveNode((node) => nodes.push(node));
     withFullPageRestorationAnchors(() => nodes.forEach((node) => restoreTranslation(node)), nodes);
+    resetViewportScrollDirections();
 }

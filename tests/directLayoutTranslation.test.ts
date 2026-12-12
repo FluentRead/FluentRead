@@ -108,11 +108,12 @@ describe('纯文本 flex/grid 双语译文共用原布局项', () => {
 
     it.each([
         '<div id="source" style="display:flex">Text <span>separate item</span></div>',
-        '<div id="source" style="display:grid">Text <svg aria-hidden="true"></svg></div>',
+        '<div id="source" style="display:flex">Prefix <svg aria-hidden="true"></svg> Suffix</div>',
+        '<div id="source" style="display:flex">Text <svg data-fr-translation-owned="true"></svg></div>',
         '<button id="source" style="display:flex">Open the requested document</button>',
         '<p id="source">This ordinary paragraph keeps its owner.</p>',
         '<ul><li id="source" style="list-style-position:inside">This list item keeps its native marker.</li></ul>',
-    ])('多元素布局、控件、普通段落及列表保持原物化路径：%s', html => {
+    ])('多元素布局、非连续图标混排、控件、普通段落及列表保持原物化路径：%s', html => {
         withRealm(html, document => {
             const source = document.querySelector<HTMLElement>('#source')!;
             const original = source.innerHTML;
@@ -141,11 +142,49 @@ describe('纯文本 flex/grid 双语译文共用原布局项', () => {
         });
     });
 
-    it('超预算与不可度量容器保留原路径，不猜测宿主布局', () => {
+    it.each(layouts.flatMap(display => [
+        {display, html: `<div id="source" style="display:${display}"><svg aria-hidden="true" viewBox="0 0 24 24"></svg>Rumble plugin</div>`},
+        {display, html: `<div id="source" style="display:${display}">\n  <img src="rumble.png" alt="">\n  Rumble<!--anchor--> plugin\n</div>`},
+        {display, html: `<div id="source" style="display:${display}">Text <svg aria-hidden="true"></svg></div>`},
+    ]))('图标与连续直属文本混排的 flex/grid 容器包装文本并无损恢复（#1606）：%j', ({display, html}) => {
+        withRealm(html, document => {
+            const source = document.querySelector<HTMLElement>('#source')!;
+            const originalHTML = source.innerHTML;
+            const icon = source.querySelector('svg, img')!;
+            const originalTextNodes = Array.from(source.childNodes).filter(node => node.nodeType === 3 && node.nodeValue?.trim()) as Text[];
+            const candidate: TranslationCandidate = {element: source, kind: 'content', scope: 'content', reason: 'icon-mixed-layout'};
+            const result = materializeCandidate(candidate)!;
+            expect(result.synthetic).toBe(true);
+            expect(result.node.classList.contains('fluent-read-source-line')).toBe(true);
+            expect(icon.parentElement).toBe(source);
+            expect(result.node.parentElement).toBe(source);
+            // 容器直接元素子项数量保持 2（图标 + 文本包装），双语译文不作为第三个 flex/grid 项。
+            expect(source.children).toHaveLength(2);
+            result.node.setAttribute('data-fr-translation-segment', 'true');
+            const attempt = beginTranslation(result.node, 'bilingual', 'content', true, result.node.textContent ?? '', originalTextNodes, false, undefined, 'content')!;
+            markTranslationComplete(result.node, attempt.state, attempt.generation);
+            const content = appendBilingualTranslation(result.node, 'Rumble 插件');
+            setBilingualContent(result.node, content);
+            expect(content.parentElement).toBe(result.node);
+            expect(source.children).toHaveLength(2);
+            expect(resolveTranslationStateNode(candidate)).toBe(result.node);
+            expect(restoreTranslation(result.node)).toBe(true);
+            expect(source.innerHTML).toBe(originalHTML);
+            expect(source.style.display).toBe(display);
+            expect(source.querySelector('svg, img')).toBe(icon);
+        });
+    });
+
+    it('超预算、非元素子节点与不可度量容器保留原路径，不猜测宿主布局', () => {
         withRealm('<div id="source" style="display:flex">Readable text.</div>', document => {
             const source = document.querySelector<HTMLElement>('#source')!;
-            for (let index = 0; index < 2048; index++) source.appendChild(document.createComment('anchor'));
+            const textChild = source.firstChild!;
             const candidate: TranslationCandidate = {element: source, kind: 'content', reason: 'bounded-content'};
+            Object.defineProperty(source, 'childNodes', {configurable: true, value: [textChild, {nodeType: 7}]});
+            expect(materializeCandidate(candidate)).toEqual({node: source, synthetic: false});
+            expect(resolveTranslationStateNode(candidate)).toBe(source);
+            Reflect.deleteProperty(source, 'childNodes');
+            for (let index = 0; index < 2048; index++) source.appendChild(document.createComment('anchor'));
             expect(materializeCandidate(candidate)).toEqual({node: source, synthetic: false});
             source.replaceChildren(document.createTextNode('Still readable text.'));
             Object.defineProperty(document.defaultView!, 'getComputedStyle', {configurable: true, value: () => {throw new Error('Detached view');}});
@@ -199,10 +238,23 @@ describe('纯文本布局owner的已有状态映射与失败重试', () => {
         });
     });
 
-    it.each(['text', 'element'])('存在额外%s布局子节点时不把parent认领为单一合成owner', shape => {
+    it.each(['text', 'element', 'owned-icon', 'duplicate-segment'])('存在额外%s布局子节点时不把parent认领为单一合成owner', shape => {
         withRealm('', document => {
             const fixture = materializedState(document);
-            fixture.source.appendChild(shape === 'text' ? document.createTextNode('Host addition.') : document.createElement('img'));
+            if (shape === 'text') fixture.source.appendChild(document.createTextNode('Host addition.'));
+            else if (shape === 'element') fixture.source.appendChild(document.createElement('span'));
+            else if (shape === 'owned-icon') {
+                const owned = document.createElement('img');
+                owned.setAttribute('data-fr-translation-owned', 'true');
+                fixture.source.appendChild(owned);
+            } else {
+                const second = document.createElement('span');
+                second.className = 'fluent-read-source-line';
+                second.setAttribute('data-fr-translation-segment', 'true');
+                second.textContent = 'Second segment';
+                fixture.source.appendChild(second);
+                beginTranslation(second, 'bilingual', 'content', true, 'Second segment', [second.firstChild as Text], false, undefined, 'content');
+            }
             expect(resolveTranslationStateNode(fixture.candidate)).toBe(fixture.source);
         });
     });

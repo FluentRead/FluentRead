@@ -37,10 +37,10 @@ export function attachFullPageSessionEvents(
         callbacks.refreshModal(session);
     }, {capture: true, signal});
 
-    document.addEventListener('scroll', () => noteFullPageScroll(session, isActive, () => {
+    document.addEventListener('scroll', (event) => noteFullPageScroll(session, isActive, () => {
         session.scrollController.note();
         callbacks.scheduleDrain(session);
-    }), {capture: true, passive: true, signal});
+    }, event.target), {capture: true, passive: true, signal});
 
     let modalRefreshFrame: number | undefined;
     const cancelModalRefreshFrame = () => {

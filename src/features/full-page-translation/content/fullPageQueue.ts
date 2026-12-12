@@ -15,6 +15,7 @@ import {
     type FullPageCandidatePriority,
     type FullPageScrollDirection,
 } from './fullPagePriority';
+import {noteViewportScrollDirection} from './viewportStability';
 
 export interface FullPagePendingMetadata {
     source: string;
@@ -33,6 +34,7 @@ export interface FullPageQueueState {
     foregroundDispatchesSinceBackground: number;
     scrollDirection: FullPageScrollDirection;
     lastScrollPosition: number | undefined;
+    surfaceScrollPositions: WeakMap<EventTarget, number>;
 }
 
 export type FullPageQueueStorage = Omit<FullPageQueueState, 'inFlightCandidates'>;
@@ -63,6 +65,19 @@ function readScrollPosition(): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+function resolveScrollSurface(target: EventTarget | null | undefined): HTMLElement | null {
+    if (!target || typeof window === 'undefined' || target === window) return null;
+    if (typeof document !== 'undefined' && (
+        target === document ||
+        target === document.documentElement ||
+        target === document.body
+    )) return null;
+    const candidate = target as Partial<HTMLElement>;
+    return candidate.nodeType === 1 && typeof candidate.scrollTop === 'number'
+        ? candidate as HTMLElement
+        : null;
+}
+
 export function createFullPageQueueState(): FullPageQueueStorage {
     return {
         pending: new Map(),
@@ -72,6 +87,7 @@ export function createFullPageQueueState(): FullPageQueueStorage {
         foregroundDispatchesSinceBackground: 0,
         scrollDirection: 'unknown',
         lastScrollPosition: readScrollPosition(),
+        surfaceScrollPositions: new WeakMap(),
     };
 }
 
@@ -79,20 +95,37 @@ export function clearFullPageQueueState(state: FullPageQueueState): void {
     state.pending.clear();
     state.pendingMetadata.clear();
     state.candidateAnchors.clear();
+    state.surfaceScrollPositions = new WeakMap();
 }
 
 export function noteFullPageScroll(
     state: FullPageQueueState,
     isActive: () => boolean,
     onScroll: () => void,
+    target?: EventTarget | null,
 ): void {
     if (!isActive()) return;
-    const nextPosition = readScrollPosition();
-    if (nextPosition !== undefined && state.lastScrollPosition !== undefined) {
-        if (nextPosition > state.lastScrollPosition) state.scrollDirection = 'forward';
-        else if (nextPosition < state.lastScrollPosition) state.scrollDirection = 'backward';
+    const surface = resolveScrollSurface(target);
+    let nextPosition: number | undefined;
+    let previousPosition: number | undefined;
+    if (surface) {
+        nextPosition = Number.isFinite(surface.scrollTop) ? surface.scrollTop : undefined;
+        previousPosition = state.surfaceScrollPositions.get(surface);
+        if (nextPosition !== undefined) state.surfaceScrollPositions.set(surface, nextPosition);
+    } else {
+        nextPosition = readScrollPosition();
+        previousPosition = state.lastScrollPosition;
+        if (nextPosition !== undefined) state.lastScrollPosition = nextPosition;
     }
-    if (nextPosition !== undefined) state.lastScrollPosition = nextPosition;
+    if (nextPosition !== undefined && previousPosition !== undefined) {
+        if (nextPosition > previousPosition) {
+            state.scrollDirection = 'forward';
+            noteViewportScrollDirection(surface, 'forward');
+        } else if (nextPosition < previousPosition) {
+            state.scrollDirection = 'backward';
+            noteViewportScrollDirection(surface, 'backward');
+        }
+    }
     onScroll();
 }
 

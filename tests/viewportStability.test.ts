@@ -2,6 +2,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {
     createFullPageScrollController,
+    noteViewportScrollDirection,
+    resetViewportScrollDirections,
     runInFullPageCommitBatch,
     withFullPageViewportAnchor,
     withFullPageRestorationAnchors,
@@ -266,10 +268,10 @@ describe('全文翻译视口稳定性', () => {
     it.each([
         {name: '页首', scrollY: 0, top: 50, bottom: 90, expected: 0},
         {name: '可见正文', scrollY: 250, top: 50, bottom: 90, expected: 0},
-        {name: '跨过视口上沿的正文', scrollY: 250, top: -20, bottom: 90, expected: 0},
+        {name: '跨过视口上沿的正文', scrollY: 250, top: -20, bottom: 90, expected: 1},
         {name: '视口下方', scrollY: 250, top: 1000, bottom: 1040, expected: 0},
         {name: '完全位于视口上方', scrollY: 250, top: -100, bottom: -60, expected: 1},
-    ])('$name 的译文插入只在影响屏外上方内容时补偿', ({scrollY, top, bottom, expected}) => {
+    ])('$name 的译文插入在影响视口上沿及以上内容时补偿', ({scrollY, top, bottom, expected}) => {
         const changed = document.createElement('p');
         const anchor = document.createElement('p');
         document.body.append(changed, anchor);
@@ -939,5 +941,109 @@ describe('全文翻译视口稳定性', () => {
         const hiddenRun = runInFullPageCommitBatch(nodes[0], () => 'hidden-ok');
         await vi.advanceTimersByTimeAsync(0);
         expect(await hiddenRun).toBe('hidden-ok');
+    });
+
+    it('内部滚动容器向上滚动插入双语译文时锚定中下部阅读位置，消除向下回跳且页首不回弹（#1571）', () => {
+        const scroller = document.createElement('div');
+        const upperMessages = [
+            document.createElement('div'),
+            document.createElement('div'),
+            document.createElement('div'),
+        ];
+        const readingAnchor = document.createElement('div');
+        const lowerMessage = document.createElement('div');
+        const zeroBox = document.createElement('div');
+        scroller.append(...upperMessages, readingAnchor, lowerMessage, zeroBox);
+        document.body.append(scroller);
+
+        let scrollTop = 500;
+        let insertedDelta = 0;
+        Object.defineProperties(scroller, {
+            scrollTop: {configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = Math.max(0, value); }},
+            scrollHeight: {configurable: true, value: 2400},
+            clientHeight: {configurable: true, value: 600},
+            clientTop: {configurable: true, value: 0},
+            getBoundingClientRect: {configurable: true, value: () => ({left: 0, right: 800, top: 50, bottom: 650, width: 800, height: 600})},
+        });
+        Object.defineProperty(window, 'scrollY', {configurable: true, value: 0});
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (element: Element) => ({overflowY: element === scroller ? 'auto' : 'visible'}),
+        });
+
+        // 模拟 Discord 历史消息从容器顶部进入视口上半区，而用户视线停留在中下部锚点。
+        upperMessages[0]!.getBoundingClientRect = () => ({width: 700, height: 80, top: 140, bottom: 220} as DOMRect);
+        upperMessages[1]!.getBoundingClientRect = () => ({width: 700, height: 80, top: 60, bottom: 140} as DOMRect);
+        upperMessages[2]!.getBoundingClientRect = () => ({width: 700, height: 80, top: 220, bottom: 300} as DOMRect);
+        zeroBox.getBoundingClientRect = () => ({width: 0, height: 0, top: 70, bottom: 70} as DOMRect);
+        const anchorBaseTop = 460;
+        readingAnchor.getBoundingClientRect = () => ({
+            width: 700, height: 60,
+            top: anchorBaseTop + insertedDelta - (scrollTop - 500),
+            bottom: anchorBaseTop + 60 + insertedDelta - (scrollTop - 500),
+        } as DOMRect);
+        lowerMessage.getBoundingClientRect = () => ({width: 700, height: 60, top: 560, bottom: 620} as DOMRect);
+
+        const hitYs: number[] = [];
+        Object.defineProperty(document, 'elementFromPoint', {
+            configurable: true,
+            value: (_x: number, y: number) => {
+                hitYs.push(y);
+                return readingAnchor;
+            },
+        });
+
+        // 向上滚动方向记录后，上半区译文批量增高 418px 必须被正向 scrollTop 补偿，阅读锚点纹丝不动。
+        noteViewportScrollDirection(scroller, 'backward');
+        const beforeTop = readingAnchor.getBoundingClientRect().top;
+        withFullPageViewportAnchor(() => { insertedDelta = 418; }, [zeroBox, ...upperMessages]);
+        expect(scrollTop).toBe(918);
+        expect(Math.abs(readingAnchor.getBoundingClientRect().top - beforeTop)).toBeLessThanOrEqual(1);
+        // 向上滚动优先采样中下部比例 0.68（50 + 600 * 0.68 = 458）
+        expect(hitYs[0]).toBe(Math.floor(50 + 600 * 0.68));
+
+        // 向上滚动时若仅发生负向收缩（非正向推挤），不反向拉扯视口。
+        scrollTop = 500;
+        insertedDelta = 0;
+        withFullPageViewportAnchor(() => { insertedDelta = -40; }, [upperMessages[1]!]);
+        expect(scrollTop).toBe(500);
+
+        // 向上滚动但变化节点位于阅读锚点下方：不执行补偿。
+        scrollTop = 500;
+        insertedDelta = 0;
+        withFullPageViewportAnchor(() => { insertedDelta = 120; }, [lowerMessage]);
+        expect(scrollTop).toBe(500);
+
+        // 到达容器顶部（scrollTop === 0）时绝不补偿或回弹。
+        scrollTop = 0;
+        insertedDelta = 0;
+        withFullPageViewportAnchor(() => { insertedDelta = 200; }, upperMessages);
+        expect(scrollTop).toBe(0);
+
+        // 重置方向后恢复普通模式，视口内节点不再触发锚点采样。
+        resetViewportScrollDirections();
+        hitYs.length = 0;
+        scrollTop = 500;
+        insertedDelta = 0;
+        withFullPageViewportAnchor(() => { insertedDelta = 200; }, upperMessages);
+        expect(scrollTop).toBe(500);
+        expect(hitYs).toHaveLength(0);
+
+        // 文档滚动面同样支持向上滚动方向记录与重置。
+        let docY = 300;
+        let docDelta = 0;
+        const docUpper = document.createElement('p');
+        const docAnchor = document.createElement('p');
+        document.body.append(docUpper, docAnchor);
+        docUpper.getBoundingClientRect = () => ({width: 500, height: 60, top: 80, bottom: 140} as DOMRect);
+        docAnchor.getBoundingClientRect = () => ({width: 500, height: 60, top: 620 + docDelta - (docY - 300), bottom: 680} as DOMRect);
+        Object.defineProperty(window, 'scrollY', {configurable: true, get: () => docY});
+        Object.defineProperty(window, 'scrollBy', {configurable: true, value: (_x: number, delta: number) => { docY += delta; }});
+        Object.defineProperty(document, 'elementFromPoint', {configurable: true, value: () => docAnchor});
+        noteViewportScrollDirection(null, 'backward');
+        withFullPageViewportAnchor(() => { docDelta = 120; }, [docUpper]);
+        expect(docY).toBe(420);
+        expect(docAnchor.getBoundingClientRect().top).toBe(620);
+        resetViewportScrollDirections();
     });
 });

@@ -6,6 +6,19 @@
  */
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
+
+vi.mock('@/src/services/config/store', () => ({config: {uiLanguage: 'zh-CN', theme: 'auto'}}));
+vi.mock('@/src/features/full-page-translation/content/translationRequest', () => ({
+    getTranslationInvocationIdentity: () => 'test-identity',
+}));
+import {
+    createFullPageDiagnosticTracker,
+    FULL_PAGE_NO_CONTENT_NOTICE_KEY,
+} from '@/src/features/full-page-translation/content/runtimeDiagnostics';
+import {
+    getFullPageTranslationDiagnostic,
+    notifyFullPageTranslationDiagnostic,
+} from '@/src/features/full-page-translation/content/stateNotification';
 import {
     attachFullPageSessionEvents,
 } from '@/src/features/full-page-translation/content/runtimeSessionEvents';
@@ -46,10 +59,13 @@ function createMinimalSession(): FullPageSession {
     return {
         ...createFullPageQueueState(),
         active: true,
+        automatic: false,
         modalDirty: false,
         shadowEventController: new AbortController(),
         scrollController: {note: vi.fn(), isScrolling: () => false, reset: vi.fn()},
         scheduled: new Map(),
+        inFlightCandidates: new Map(),
+        statefulTargetsByAncestor: new Map(),
         candidateAnchors: new Map(),
         observedCandidates: new Map(),
         candidateOwnerKeys: new Map(),
@@ -117,7 +133,15 @@ describe('runtimeSessionEvents 完整事件分支', () => {
         expect(callbacks.enqueueRescan).toHaveBeenCalledWith(session, fakeShadow);
         expect(callbacks.refreshModal).toHaveBeenCalledTimes(1);
 
-        // 2. scroll 事件
+        // 2. scroll 事件（含内部滚动容器 target 透传）
+        const innerScroller = document.createElement('div');
+        let innerTop = 300;
+        Object.defineProperty(innerScroller, 'scrollTop', {configurable: true, get: () => innerTop});
+        document.body.appendChild(innerScroller);
+        dispatchDocEvent(window, document, 'scroll', innerScroller);
+        innerTop = 180;
+        dispatchDocEvent(window, document, 'scroll', innerScroller);
+        expect(session.scrollDirection).toBe('backward');
         document.dispatchEvent(new window.Event('scroll'));
         expect(session.scrollController.note).toHaveBeenCalled();
         expect(callbacks.scheduleDrain).toHaveBeenCalled();
@@ -367,5 +391,88 @@ describe('runtimeMutationOwnership 边界与变更归属判定', () => {
         expect(isOwnTranslationMutation({
             type: 'characterData', target: singleText, oldValue: 'Old', addedNodes: [], removedNodes: [],
         } as unknown as MutationRecord, checks)).toBe(true);
+    });
+});
+
+describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', () => {
+    it('手动全文发现零候选时展示自动消失的页内通知，动态候选到达、路由切换及卸载立即清理', () => {
+        vi.useFakeTimers();
+        try {
+            const {window, document} = installDom();
+            Object.defineProperty(window, 'setTimeout', {configurable: true, value: globalThis.setTimeout});
+            Object.defineProperty(window, 'clearTimeout', {configurable: true, value: globalThis.clearTimeout});
+            notifyFullPageTranslationDiagnostic(undefined);
+            const tracker = createFullPageDiagnosticTracker();
+
+            // 1. 存在 pending 或 inFlight 候选时不误报无正文
+            const busySession = createMinimalSession();
+            const p1 = document.getElementById('p1')!;
+            busySession.pending.set(p1, {element: p1, kind: 'content', reason: 'test'} as TranslationCandidate);
+            tracker.notifyNoContentIfEmpty(busySession);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            busySession.pending.clear();
+            busySession.inFlightCandidates.set(p1, {element: p1, kind: 'content', reason: 'test'} as TranslationCandidate);
+            tracker.notifyNoContentIfEmpty(busySession);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+
+            // 2. 自动触发会话仅写诊断，不弹页内通知
+            const autoSession = createMinimalSession();
+            autoSession.automatic = true;
+            tracker.notifyNoContentIfEmpty(autoSession);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('no-content');
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 3. 子帧不弹重复页内通知
+            const subframeSession = createMinimalSession();
+            Object.defineProperty(window, 'top', {configurable: true, value: {}});
+            tracker.notifyNoContentIfEmpty(subframeSession);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('no-content');
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            Object.defineProperty(window, 'top', {configurable: true, value: window});
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 4. 手动触发零候选 -> 弹出轻通知，同会话重复调用不重复弹，动态 DOM 发现新候选后立即撤下
+            const manualSession = createMinimalSession();
+            tracker.notifyNoContentIfEmpty(manualSession);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('no-content');
+            const host = document.getElementById('fluent-read-page-notice-host');
+            expect(host).not.toBeNull();
+            expect(host?.shadowRoot?.querySelector('.notice-detail')?.textContent).toContain('没有找到可翻译的正文');
+            expect(FULL_PAGE_NO_CONTENT_NOTICE_KEY).toBe('full-page-no-content');
+            tracker.notifyNoContentIfEmpty(manualSession);
+            expect(host?.shadowRoot?.querySelectorAll('.page-notice')).toHaveLength(1);
+
+            tracker.markDiscovered(manualSession);
+            expect(host?.shadowRoot?.querySelector('.page-notice')?.classList.contains('is-leaving')).toBe(true);
+            vi.advanceTimersByTime(200);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 5. 路由切换 clearSession 撤下通知
+            const routeSession = createMinimalSession();
+            tracker.notifyNoContentIfEmpty(routeSession);
+            expect(document.getElementById('fluent-read-page-notice-host')).not.toBeNull();
+            tracker.clearSession(routeSession);
+            vi.advanceTimersByTime(200);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 6. 恢复/卸载 abort signal 立即销毁通知且无残留
+            const abortSession = createMinimalSession();
+            tracker.notifyNoContentIfEmpty(abortSession);
+            expect(document.getElementById('fluent-read-page-notice-host')).not.toBeNull();
+            abortSession.shadowEventController.abort();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 7. 静置自动消失（4500ms + 180ms 退场）
+            const autoDismissSession = createMinimalSession();
+            tracker.notifyNoContentIfEmpty(autoDismissSession);
+            expect(document.getElementById('fluent-read-page-notice-host')).not.toBeNull();
+            vi.advanceTimersByTime(4700);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+        } finally {
+            notifyFullPageTranslationDiagnostic(undefined);
+            vi.useRealTimers();
+        }
     });
 });

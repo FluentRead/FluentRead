@@ -5,6 +5,7 @@
  * 模块边界：本文件只管理可逆的浏览器视口状态与延迟回调，具体重启目标仍由全文 runtime 决定。
  */
 import {getComposedParent, maxComposedAncestorDepth} from '@/src/core/translation/public';
+import type {FullPageScrollDirection} from './fullPagePriority';
 import {asHTMLElement, isElementNode} from './mutationObservation';
 
 const TRANSLATION_ARTIFACT_SELECTOR = [
@@ -16,12 +17,35 @@ const TRANSLATION_ARTIFACT_SELECTOR = [
 const FULL_PAGE_SCROLL_IDLE_MS = 220;
 const MAX_FULL_PAGE_COMMIT_BATCH_SIZE = 12;
 const FULL_PAGE_COMMIT_RAF_FALLBACK_MS = 32;
+const DEFAULT_LOCAL_ANCHOR_RATIOS = [0.5, 0.33, 0.66] as const;
+const BACKWARD_LOCAL_ANCHOR_RATIOS = [0.68, 0.55, 0.8] as const;
+
+let documentScrollDirection: FullPageScrollDirection = 'unknown';
+let surfaceScrollDirections = new WeakMap<HTMLElement, FullPageScrollDirection>();
+
+/** 记录各滚动面最近一次滚动方向，供局部译文提交选择向上滚动锚点策略。 */
+export function noteViewportScrollDirection(surface: HTMLElement | null, direction: FullPageScrollDirection): void {
+    if (surface) surfaceScrollDirections.set(surface, direction);
+    else documentScrollDirection = direction;
+}
+
+/** 会话结束或整页恢复时清空滚动方向记忆，避免跨会话遗留状态。 */
+export function resetViewportScrollDirections(): void {
+    documentScrollDirection = 'unknown';
+    surfaceScrollDirections = new WeakMap();
+}
+
+function getViewportScrollDirection(surface: HTMLElement | null): FullPageScrollDirection {
+    return surface ? (surfaceScrollDirections.get(surface) ?? 'unknown') : documentScrollDirection;
+}
 
 interface FullPageViewportAnchor {
     element: HTMLElement;
     top: number;
     scrollContainer: HTMLElement | null;
     relativeToScrollContainer?: boolean;
+    /** 向上滚动期间仅抵消视口上半区译文插入造成的向下推挤，不反向拉扯。 */
+    positiveOnly?: boolean;
 }
 
 function isExcluded(element: HTMLElement, excludedNodes: readonly Node[]): boolean {
@@ -84,29 +108,55 @@ function changedElement(node: Node): HTMLElement | null {
     return element?.isConnected ? element : null;
 }
 
-/** 变化元素完全位于给定滚动面视口上沿之上时才会推动该滚动面中的阅读位置。 */
-function isAboveViewportTop(element: HTMLElement, scrollContainer: HTMLElement | null,
+/** 变化元素位于给定滚动面视口上沿之上或跨过上沿时，会推动该滚动面中的阅读位置。 */
+function isAboveOrStraddlingViewportTop(element: HTMLElement, scrollContainer: HTMLElement | null,
     measurements: ViewportCaptureMeasurements): boolean {
     const rect = captureRect(element, measurements);
-    return (rect.width > 0 || rect.height > 0) && rect.bottom <= viewportTopOf(scrollContainer, measurements);
+    if (!(rect.width > 0 || rect.height > 0)) return false;
+    const surfaceTop = viewportTopOf(scrollContainer, measurements);
+    return rect.bottom <= surfaceTop || (rect.top < surfaceTop && rect.bottom > surfaceTop);
 }
 
-/** 只为视口上方变化涉及的滚动面命中；窄容器不必覆盖文档中点。 */
+/** 只为视口上方、跨上沿或向上滚动时位于阅读锚点上方的变化涉及的滚动面命中；窄容器不必覆盖文档中点。 */
 function captureLocalViewportAnchors(changedNodes: readonly Node[]): Array<FullPageViewportAnchor | null> {
     if (typeof document === 'undefined' || typeof window === 'undefined' ||
         typeof document.elementFromPoint !== 'function') return [];
     const measurements: ViewportCaptureMeasurements = {scrollContainers: new Map(), rects: new Map()};
-    const surfaces = new Set<HTMLElement | null>();
+    const surfaces = new Map<HTMLElement | null, {above: boolean; minChangedTop: number}>();
     for (const node of changedNodes) {
         try {
             const element = changedElement(node);
             if (!element) continue;
             const surface = findScrollableAncestor(element, measurements);
-            if (surface === undefined || (surface?.scrollTop ?? window.scrollY) === 0 || surfaces.has(surface)) continue;
-            if (isAboveViewportTop(element, surface, measurements)) surfaces.add(surface);
+            if (surface === undefined || (surface?.scrollTop ?? window.scrollY) === 0) continue;
+            const existing = surfaces.get(surface);
+            if (existing?.above) continue;
+            if (isAboveOrStraddlingViewportTop(element, surface, measurements)) {
+                surfaces.set(surface, {above: true, minChangedTop: Number.NEGATIVE_INFINITY});
+                continue;
+            }
+            if (getViewportScrollDirection(surface) !== 'backward') continue;
+            const rect = captureRect(element, measurements);
+            if (!(rect.width > 0 || rect.height > 0) || !Number.isFinite(rect.top)) continue;
+            if (!existing) surfaces.set(surface, {above: false, minChangedTop: rect.top});
+            else if (rect.top < existing.minChangedTop) existing.minChangedTop = rect.top;
         } catch { /* 几何不可读的变化不能推测其滚动面，继续处理其它已知变化。 */ }
     }
-    return [...surfaces].map(surface => captureSurfaceAnchor(surface, measurements, [0.5, 0.33, 0.66], changedNodes));
+    const anchors: Array<FullPageViewportAnchor | null> = [];
+    for (const [surface, info] of surfaces) {
+        const ratios = getViewportScrollDirection(surface) === 'backward'
+            ? BACKWARD_LOCAL_ANCHOR_RATIOS
+            : DEFAULT_LOCAL_ANCHOR_RATIOS;
+        const anchor = captureSurfaceAnchor(surface, measurements, ratios, changedNodes);
+        if (!anchor) continue;
+        if (!info.above) {
+            const anchorViewportTop = captureRect(anchor.element, measurements).top;
+            if (!(info.minChangedTop < anchorViewportTop)) continue;
+            anchor.positiveOnly = true;
+        }
+        anchors.push(anchor);
+    }
+    return anchors;
 }
 
 function captureViewportAnchor(): FullPageViewportAnchor | null {
@@ -167,7 +217,7 @@ function restoreViewportAnchor(anchor: FullPageViewportAnchor | null): void {
         // 视口绝对坐标还是容器相对坐标，都不能向旧容器或文档追加滚动。
         if (findScrollableAncestor(anchor.element, measurements) !== anchor.scrollContainer) return;
         const offset = anchorTop(anchor, measurements) - anchor.top;
-        if (Math.abs(offset) <= 0.5) return;
+        if (anchor.positiveOnly ? offset <= 0.5 : Math.abs(offset) <= 0.5) return;
         const surface = anchor.scrollContainer;
         if (!surface && typeof window.scrollBy !== 'function') return;
         const applied = applyScrollCompensation(surface, offset);

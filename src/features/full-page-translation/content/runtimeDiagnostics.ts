@@ -6,9 +6,10 @@
  * 模块边界：仅协调全文翻译会话的只读摘要与进度通知，不执行 DOM 翻译、不触发网络请求，也不持有全局会话单例。
  */
 
-import {diagnoseFailure, type Diagnostic} from '@/src/services/diagnostics';
+import {diagnoseFailure, getDiagnosticText, type Diagnostic} from '@/src/services/diagnostics';
 import {config} from '@/src/services/config/store';
 import {updateFullPageTranslationProgress} from '@/src/features/full-page-translation/progress';
+import {dismissPageNotice, showPageNotice} from '@/src/features/page-notice/public';
 import {countFullPageTranslationWork, resolveTranslationToolbarStatus} from '../toolbarStatus';
 import {syncModalTranslationHint} from '../ui/modalProgressHint';
 import type {FullPageSession} from './fullPageSession';
@@ -32,15 +33,22 @@ export interface FullPageDiagnosticTracker {
     notifyNoContentIfEmpty(session: FullPageSession): void;
 }
 
+export const FULL_PAGE_NO_CONTENT_NOTICE_KEY = 'full-page-no-content';
+const FULL_PAGE_NO_CONTENT_NOTICE_DURATION_MS = 4500;
+
 export function createFullPageDiagnosticTracker(): FullPageDiagnosticTracker {
     // 只记录当前路由是否真实发现过候选；目标语言预检和离屏调度均不能把正文误判为空。
     const sessionsWithDiscoveredContent = new WeakSet<FullPageSession>();
+    const sessionsNotifiedNoContentNotice = new WeakSet<FullPageSession>();
     const sessionFailureDiagnostics = new WeakMap<FullPageSession, Map<HTMLElement, FullPageFailureDiagnostic>>();
     const sessionPublishedFailureDiagnostic = new WeakMap<FullPageSession, FullPageFailureDiagnostic>();
 
     return {
         markDiscovered(session) {
             sessionsWithDiscoveredContent.add(session);
+            if (sessionsNotifiedNoContentNotice.delete(session)) {
+                dismissPageNotice(FULL_PAGE_NO_CONTENT_NOTICE_KEY);
+            }
         },
         recordFailure(session, node, failure) {
             const failures = sessionFailureDiagnostics.get(session) ?? new Map();
@@ -76,11 +84,25 @@ export function createFullPageDiagnosticTracker(): FullPageDiagnosticTracker {
             sessionsWithDiscoveredContent.delete(session);
             sessionFailureDiagnostics.delete(session);
             sessionPublishedFailureDiagnostic.delete(session);
+            if (sessionsNotifiedNoContentNotice.delete(session)) {
+                dismissPageNotice(FULL_PAGE_NO_CONTENT_NOTICE_KEY);
+            }
         },
         notifyNoContentIfEmpty(session) {
-            if (!sessionsWithDiscoveredContent.has(session) && session.statefulTargetsByAncestor.size === 0) {
-                notifyFullPageTranslationDiagnostic(diagnoseFailure(undefined, {reason: 'no-content'}));
-            }
+            if (sessionsWithDiscoveredContent.has(session) ||
+                session.statefulTargetsByAncestor.size > 0 ||
+                session.pending.size > 0 ||
+                session.inFlightCandidates.size > 0) return;
+            notifyFullPageTranslationDiagnostic(diagnoseFailure(undefined, {reason: 'no-content'}));
+            if (session.automatic || sessionsNotifiedNoContentNotice.has(session)) return;
+            if (typeof window !== 'undefined' && window.top && window.top !== window) return;
+            sessionsNotifiedNoContentNotice.add(session);
+            const copy = getDiagnosticText({code: 'no-content'}, config.uiLanguage);
+            showPageNotice(`${copy.title} · ${copy.detail}`, 'error', {
+                key: FULL_PAGE_NO_CONTENT_NOTICE_KEY,
+                signal: session.shadowEventController.signal,
+                durationMs: FULL_PAGE_NO_CONTENT_NOTICE_DURATION_MS,
+            });
         },
     };
 }

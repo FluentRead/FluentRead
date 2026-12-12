@@ -5,7 +5,7 @@
     "settings.drive.privacyEncryption": "設定在本機加密後上傳，雲端儲存的是加密檔案",
     "settings.drive.privacyStorage": "只訪問你 Google 雲盤中的應用資料區，不讀取普通雲盤檔案",
     "settings.drive.privacyAuthorization": "同步完成或取消後，清除本次同步的臨時授權快取",
-    "settings.drive.privacyExcluded": "單字本、聊天紀錄和用量統計不參與設定同步",
+    "settings.drive.privacyExcluded": "聊天紀錄和用量統計不參與雲端同步；學習資料（單字本、校訂、閱讀材料）僅在主動開啟後同步",
     "settings.drive.description": "把完整設定加密儲存到自己的 Google 雲盤，在其他設備還原；包含 API Key、OAuth Token、驗證要求標頭、自訂要求本文及 URL 中的驗證參數，不包含單字本、聊天紀錄和用量統計",
     "settings.drive.account": "本次同步帳號：{email}",
     "settings.drive.differences": "共有 {count} 項差異，私密資訊和自訂內容已隱藏",

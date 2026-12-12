@@ -170,7 +170,10 @@
     "settings.cloud.e2ee.unlockButton": "Déverrouiller",
     "settings.cloud.e2ee.pendingUpgradeHint": "Synchronisez une fois pour mettre à niveau la sauvegarde.",
     "settings.cloud.e2ee.autoSyncDeviceHint": "Synchro auto : choisissez « Appareil »",
-    "settings.cloud.e2ee.consentRisk": "Les données sensibles seront chiffrées localement avec votre clé personnelle avant d'être envoyées sur {provider}."
+    "settings.cloud.e2ee.consentRisk": "Les données sensibles seront chiffrées localement avec votre clé personnelle avant d'être envoyées sur {provider}.",
+    "settings.cloud.learning.diffUpload": "Local {local} · Cloud {remote} (+{added} / ~{updated} sortants)",
+    "settings.cloud.learning.diffUploadReplace": "Local {local} · Cloud {remote} (remplace le cloud, dont {remoteOnly} uniquement dans le cloud)",
+    "settings.cloud.learning.diffMerge": "Local {local} · Cloud {remote} (reçus +{pullAdded} / ~{pullUpdated} · envoyés +{pushAdded} / ~{pushUpdated})"
   },
   "legacy": {
     "普通云备份包含不属于此范围的字段，请重新生成备份。": "La sauvegarde cloud des paramètres généraux contient des champs hors de sa portée. Créez une nouvelle sauvegarde.",
@@ -189,9 +192,21 @@
     "加密口令模式无效": "Mode de phrase secrète de chiffrement invalide.",
     "同步口令至少需要 12 个字符，最多 1024 个字符": "La phrase secrète doit contenir entre 12 et 1024 caractères.",
     "本机学习数据已变化，请重新生成同步预览。": "Les données d’apprentissage locales ont changé. Générez un nouvel aperçu de synchronisation.",
-    "本机学习数据写入和配置恢复失败，请重新打开设置检查；云端保留本次加密快照。": "Échec de l’enregistrement des données d’apprentissage et de la restauration des paramètres. Rouvrez les paramètres pour vérifier ; l’instantané chiffré dans le cloud a été conservé.",
     "合并后的单词本超出 5000 条上限，请清理后再同步": "Le lexique fusionné dépasse la limite de 5 000 entrées. Nettoyez-le avant de synchroniser.",
     "云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。": "Cette sauvegarde cloud a été créée par une version plus récente de FluentRead. Mettez à jour l’extension avant de synchroniser.",
-    "浏览器同步写入过于频繁，请稍后重试。": "Les écritures de synchronisation du navigateur sont temporairement limitées. Réessayez plus tard."
+    "浏览器同步写入过于频繁，请稍后重试。": "Les écritures de synchronisation du navigateur sont temporairement limitées. Réessayez plus tard.",
+    "本机学习数据写入和配置恢复失败，请重新打开设置检查配置；云端保留本次加密快照。": "Échec de l’enregistrement des données d’apprentissage et de la restauration des paramètres. Rouvrez les paramètres pour vérifier ; l’instantané chiffré dans le cloud a été conservé.",
+    "同步口令至少需要 6 个字符，最多 1024 个字符": "La phrase secrète de synchronisation doit contenir entre 6 et 1024 caractères.",
+    "本机单词本超出 5000 条同步上限，请清理后再同步": "Le carnet local dépasse la limite de 5 000 entrées. Faites du ménage avant de synchroniser.",
+    "个人校订在同步期间发生变化，请重新生成预览后重试": "Les corrections personnelles ont changé pendant la synchronisation. Générez un nouvel aperçu et réessayez.",
+    "合并后的个人校订超出条目上限，请清理后再同步": "Les corrections personnelles fusionnées dépassent la limite d’entrées. Faites du ménage avant de synchroniser.",
+    "合并后的个人校订超过 4 MiB 上限，请清理后再同步": "Les corrections personnelles fusionnées dépassent la limite de 4 Mio. Faites du ménage avant de synchroniser.",
+    "合并后的阅读材料超出上限，请清理后再同步": "Les documents de lecture fusionnés dépassent la limite. Faites du ménage avant de synchroniser.",
+    "GitHub Gist 连接已变更，请重新生成同步预览。": "La connexion GitHub Gist a changé. Générez un nouvel aperçu de synchronisation.",
+    "请先配置 GitHub Personal Access Token。": "Configurez d’abord un jeton d’accès personnel GitHub.",
+    "请先设置 WebDAV 服务器和应用密码。": "Configurez d’abord un serveur WebDAV et un mot de passe d’application.",
+    "同步配置引用了不存在的组合翻译服务，请重新预览配置。": "Les paramètres synchronisés référencent un service de traduction composite inexistant. Prévisualisez à nouveau.",
+    "云同步仅允许从扩展设置页面操作。": "La synchronisation cloud n’est autorisée que depuis la page des paramètres de l’extension.",
+    "无效的云同步操作。": "Action de synchronisation cloud invalide."
   }
 }

@@ -344,7 +344,7 @@ describe('RemoteConfigSync upgraded E2EE, learning sync, and auto-sync UI & clie
             },
         }));
         expect(host.querySelector('[data-testid="cloud-e2ee-upgrade-notice"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="cloud-learning-diff-vocabulary"]')?.textContent).toContain('settings.cloud.learning.diffSummary');
+        expect(host.querySelector('[data-testid="cloud-learning-diff-vocabulary"]')?.textContent).toContain('settings.cloud.learning.diffMerge');
         expect(host.querySelector('[data-testid="cloud-learning-diff-corrections"]')?.textContent).toContain('settings.cloud.learning.noChanges');
         await click(host, '[data-testid="webdav-confirm"]');
         expect(client.commit).toHaveBeenCalledWith('preview-upgrade-1', 'merge', {}, {keyMode: 'app'});
@@ -478,5 +478,159 @@ describe('RemoteConfigSync upgraded E2EE, learning sync, and auto-sync UI & clie
             'configureAutoSync',
             'runAutoSyncNow',
         ]);
+    });
+
+    it('refreshes autoSyncStatus after commit, passphrase updates, and deletion, and keeps valid status on partial refresh failure', async () => {
+        const client = fullClient();
+        let currentAutoState: CloudAutoSyncStatus = {
+            enabled: true,
+            intervalMinutes: 60,
+            includeSensitive: false,
+            learningScope: {includeVocabulary: false, includeVocabularyContext: false, includePersonalCorrections: false, includeReadingMaterials: false},
+            state: 'conflict',
+            lastAttemptAt: 1000,
+            lastSyncedAt: 900,
+            nextRetryAt: null,
+            consecutiveFailures: 0,
+            conflictCount: 2,
+        };
+        client.autoSyncStatus.mockImplementation(async () => ({...currentAutoState}));
+        client.commit.mockImplementation(async () => {
+            currentAutoState = {...currentAutoState, state: 'synced', conflictCount: 0};
+            return {available: true, reason: '', account: {id: 'webdav:rev-1', email: 'u · dav.example.test'}, lastSyncedAt: 2000};
+        });
+        client.configurePassphrase.mockImplementation(async input => {
+            if (currentAutoState.state === 'passphrase-locked') currentAutoState = {...currentAutoState, state: 'idle'};
+            return input.mode === 'app'
+                ? {mode: 'app', hasStoredPassphrase: false, storageScope: 'none'}
+                : {mode: 'custom', hasStoredPassphrase: input.rememberScope !== 'none', storageScope: input.rememberScope ?? 'session'};
+        });
+        client.commitDelete.mockImplementation(async () => {
+            currentAutoState = {...currentAutoState, state: 'idle', conflictCount: 0};
+            return {available: true, reason: '', account: null, lastSyncedAt: null, deleted: true};
+        });
+
+        const host = await mountRemote(client);
+        expect(host.querySelector('[data-testid="cloud-auto-sync-badge"]')?.textContent).toBe('settings.cloudHub.autoSync.badgeConflict');
+
+        // Manual commit refreshes autoSyncStatus -> conflict clears to synced
+        await click(host, '[data-testid="webdav-sync-now"]');
+        await click(host, '[data-testid="webdav-confirm"]');
+        expect(host.querySelector('[data-testid="cloud-auto-sync-badge"]')?.textContent).toBe('settings.cloudHub.autoSync.badgeSynced');
+
+        // Passphrase setup clears passphrase-locked autoSync state
+        currentAutoState = {...currentAutoState, state: 'passphrase-locked'};
+        await host.__exposed()?.refreshStatus?.();
+        await settle();
+        expect(host.querySelector('[data-testid="cloud-auto-sync-badge"]')?.textContent).toBe('settings.cloudHub.autoSync.badgeLocked');
+        await click(host, '[data-testid="cloud-e2ee-toggle"]');
+        await typeInput(host, '[data-testid="cloud-e2ee-setup-passphrase"]', 'Secret123456');
+        await typeInput(host, '[data-testid="cloud-e2ee-setup-confirm"]', 'Secret123456');
+        const ack = host.querySelector<HTMLInputElement>('[data-testid="cloud-e2ee-setup-ack"]')!;
+        ack.checked = true;
+        ack.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+        await settle();
+        await click(host, '[data-testid="cloud-e2ee-setup-confirm-btn"]');
+        expect(host.querySelector('[data-testid="cloud-auto-sync-badge"]')?.textContent).toBe('settings.cloudHub.autoSync.badgeIdle');
+
+        // Commit delete also refreshes autoSyncStatus
+        currentAutoState = {...currentAutoState, state: 'conflict', conflictCount: 1};
+        await host.__exposed()?.refreshStatus?.();
+        await settle();
+        await click(host, '[data-testid="webdav-delete-backup"]');
+        await typeInput(host, '#webdav-delete-verification', 'settings.cloud.deletePhrase');
+        await click(host, '[data-testid="cloud-delete-confirm"]');
+        expect(host.querySelector('[data-testid="cloud-auto-sync-badge"]')?.textContent).toBe('settings.cloudHub.autoSync.badgeIdle');
+
+        // Transient autoSyncStatus failure preserves valid status.available=true instead of showing unavailable
+        client.autoSyncStatus.mockRejectedValueOnce(new Error('auto sync transient failure'));
+        await host.__exposed()?.refreshStatus?.();
+        await settle();
+        expect(host.querySelector('[data-testid="webdav-sync-now"]')).not.toBeNull();
+        expect(host.textContent).toContain('auto sync transient failure');
+
+        // Transient passphraseStatus failure also preserves valid status.available=true
+        client.passphraseStatus.mockRejectedValueOnce(new Error('passphrase transient failure'));
+        await host.__exposed()?.refreshStatus?.();
+        await settle();
+        expect(host.querySelector('[data-testid="webdav-sync-now"]')).not.toBeNull();
+        expect(host.textContent).toContain('passphrase transient failure');
+    });
+
+    it('isolates scope preferences per provider with legacy fallback, reconciles autoSync scope, resets learning on storage clear, and surfaces autoSync patch failures', async () => {
+        // Explicit webdav=false while backend autoSync still has includeSensitive=true -> reconciles backend down to false
+        storage.set('fluentread-cloud-backup-include-sensitive', 'false');
+        storage.set('fluentread-cloud-backup-learning-scope', JSON.stringify({
+            includeVocabulary: true,
+            includeVocabularyContext: false,
+            includePersonalCorrections: false,
+            includeReadingMaterials: false,
+        }));
+        const webdavClient = fullClient();
+        const enabledAuto: CloudAutoSyncStatus = {
+            enabled: true,
+            intervalMinutes: 60,
+            includeSensitive: true,
+            learningScope: {includeVocabulary: true, includeVocabularyContext: true, includePersonalCorrections: false, includeReadingMaterials: false},
+            state: 'synced',
+            lastAttemptAt: 1000,
+            lastSyncedAt: 1000,
+            nextRetryAt: null,
+            consecutiveFailures: 0,
+            conflictCount: 0,
+        };
+        let webdavAutoState: CloudAutoSyncStatus = {...enabledAuto};
+        webdavClient.autoSyncStatus.mockImplementation(async () => ({...webdavAutoState}));
+        webdavClient.configureAutoSync.mockImplementation(async patch => {
+            webdavAutoState = {...webdavAutoState, ...patch, learningScope: {...webdavAutoState.learningScope, ...(patch.learningScope ?? {})}};
+            return {...webdavAutoState};
+        });
+        const host = await mountRemote(webdavClient, 'webdav');
+        expect(webdavClient.configureAutoSync).toHaveBeenCalledWith({
+            includeSensitive: false,
+            learningScope: {
+                includeVocabulary: true,
+                includeVocabularyContext: true,
+                includePersonalCorrections: true,
+                includeReadingMaterials: true,
+            },
+        });
+
+        // Storage clear event (key: null) resets learningScope back to false
+        storage.clear();
+        const clearEvent = new dom.window.Event('storage');
+        Object.assign(clearEvent, {storageArea: localStorage, key: null, newValue: null});
+        dom.window.dispatchEvent(clearEvent);
+        await settle();
+        expect(host.querySelector('[data-testid="cloud-include-learning"]')?.getAttribute('aria-checked')).toBe('false');
+
+        // Surfacing configureAutoSync patch error instead of swallowing it
+        webdavClient.configureAutoSync.mockRejectedValueOnce(new Error('auto sync patch failed'));
+        await click(host, '[data-testid="cloud-include-learning"]');
+        expect(host.textContent).toContain('auto sync patch failed');
+
+        // When localStorage has no explicit keys but backend autoSync has includeSensitive=true & learning enabled, UI reflects actual backend scope
+        storage.clear();
+        const adoptedClient = fullClient();
+        adoptedClient.autoSyncStatus.mockResolvedValue({
+            ...enabledAuto,
+            includeSensitive: true,
+            learningScope: {includeVocabulary: true, includeVocabularyContext: true, includePersonalCorrections: true, includeReadingMaterials: true},
+        });
+        const adoptedHost = await mountRemote(adoptedClient, 'webdav');
+        expect(adoptedHost.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('true');
+        expect(adoptedHost.querySelector('[data-testid="cloud-include-learning"]')?.getAttribute('aria-checked')).toBe('true');
+
+        // Non-webdav provider falls back to legacy key on read, writes to per-provider key without clobbering webdav, and handles legacy storage events
+        storage.set('fluentread-cloud-backup-include-sensitive', 'true');
+        const driveClient = fullClient();
+        delete (driveClient as Partial<typeof driveClient>).autoSyncStatus;
+        delete (driveClient as Partial<typeof driveClient>).configureAutoSync;
+        delete (driveClient as Partial<typeof driveClient>).runAutoSyncNow;
+        const driveHost = await mountRemote(driveClient, 'google-drive');
+        expect(driveHost.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('true');
+        await click(driveHost, '[data-testid="cloud-include-sensitive"]');
+        expect(storage.get('fluentread-cloud-backup-include-sensitive:google-drive')).toBe('false');
+        expect(storage.get('fluentread-cloud-backup-include-sensitive')).toBe('true');
     });
 });

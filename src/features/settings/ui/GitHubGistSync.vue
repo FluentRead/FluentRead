@@ -48,7 +48,7 @@
       <el-alert v-if="error && !settingsVisible" :title="error" type="error" :closable="false" show-icon class="gist-inline-error" />
     </template>
 
-    <template #actions="{available, sync}">
+    <template #actions="{available, busy: syncActionBusy, sync}">
       <el-button
         :type="connection ? 'default' : 'primary'"
         :loading="settingsBusy && action === 'load'"
@@ -61,7 +61,7 @@
       <el-button
         v-if="connection && available"
         type="primary"
-        :loading="syncBusy"
+        :loading="syncActionBusy"
         :disabled="busy"
         :aria-label="t('settings.cloud.syncNow', {provider: 'GitHub Gist'})"
         data-testid="github-gist-sync-now"
@@ -75,7 +75,7 @@
       <template v-if="connection">
         <span data-testid="github-gist-account">{{ accountLabel }}</span>
         <span v-if="locationSummary" data-testid="cloud-hero-location">{{ locationSummary }}</span>
-        <span data-testid="cloud-hero-last-sync">{{ status?.lastSyncedAt ? statusText : t('settings.cloudHub.hero.notSyncedYet') }}</span>
+        <span data-testid="cloud-hero-last-sync">{{ matchesConnectionAccount(connection, status?.account?.id) && status?.lastSyncedAt ? statusText : t('settings.cloudHub.hero.notSyncedYet') }}</span>
       </template>
       <span v-else data-testid="cloud-hero-last-sync">{{ t('settings.cloudHub.gist.notConfigured') }}</span>
     </template>
@@ -214,7 +214,7 @@ const settingsBusy = ref(false);
 const syncBusy = ref(false);
 const busy = computed(() => settingsBusy.value || syncBusy.value);
 const settingsContext = useSettingsActionContext(() => settingsVisible.value, () => [connection.value?.revision]);
-watch(busy, value => emit('busy', value));
+watch(() => busy.value || settingsVisible.value, value => emit('busy', value));
 
 const syncUi = ref<InstanceType<typeof RemoteConfigSync>>();
 const error = ref('');
@@ -244,8 +244,16 @@ watch([() => draft.token, () => draft.gistId], () => {
   testedSummary.value = null;
 });
 
+function matchesConnectionAccount(saved: GitHubGistConnectionSummary | null, accountId?: string): boolean {
+  if (!saved || !accountId) return false;
+  return accountId === `github-gist:${saved.username}:${saved.gistId || 'default'}`
+    || accountId === `github-gist:${saved.username}:${saved.revision}`;
+}
+
 function clearSensitiveDraft() {
   draft.token = '';
+  error.value = '';
+  testedSummary.value = null;
 }
 
 onUnmounted(() => {
@@ -262,18 +270,17 @@ async function refreshConnection() {
 const client = {
   ...connectionClient,
   async status() {
-    const result = await connectionClient.status();
-    await refreshConnection();
+    const [result] = await Promise.all([connectionClient.status(), refreshConnection()]);
     return result;
   },
   async prepare(includeSensitive = false, options?: CloudBackupPrepareOptions) {
-    await refreshConnection();
+    const before = await refreshConnection();
     const result = options === undefined
       ? await connectionClient.prepare(includeSensitive)
       : await connectionClient.prepare(includeSensitive, options);
     try {
       const saved = await refreshConnection();
-      if (!saved || result.account.id !== `github-gist:${saved.username}:${saved.revision}`) {
+      if (!saved || (before && saved.revision !== before.revision) || !matchesConnectionAccount(saved, result.account.id)) {
         throw new CloudBackupRequestError('同步连接已变化，请重新生成预览', 'settings.cloud.connectionChanged');
       }
       return result;
@@ -282,12 +289,22 @@ const client = {
       throw failure;
     }
   },
-  async prepareDelete() {
+  async commit(...args: Parameters<typeof connectionClient.commit>) {
+    const result = await connectionClient.commit(...args);
     await refreshConnection();
+    return result;
+  },
+  async runAutoSyncNow() {
+    const result = await connectionClient.runAutoSyncNow();
+    await refreshConnection();
+    return result;
+  },
+  async prepareDelete() {
+    const before = await refreshConnection();
     const result = await connectionClient.prepareDelete();
     try {
       const saved = await refreshConnection();
-      if (!saved || result.account.id !== `github-gist:${saved.username}:${saved.revision}`) {
+      if (!saved || (before && saved.revision !== before.revision) || !matchesConnectionAccount(saved, result.account.id)) {
         throw new CloudBackupRequestError('同步连接已变化，请重新生成预览', 'settings.cloud.connectionChanged');
       }
       return result;
@@ -295,6 +312,11 @@ const client = {
       await connectionClient.cancel(result.id).catch(() => undefined);
       throw failure;
     }
+  },
+  async commitDelete(id: string) {
+    const result = await connectionClient.commitDelete(id);
+    await refreshConnection();
+    return result;
   },
 };
 

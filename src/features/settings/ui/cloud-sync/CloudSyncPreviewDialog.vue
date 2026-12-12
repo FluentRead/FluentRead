@@ -39,7 +39,7 @@
           :data-testid="`${kind}-switch-account`"
           @click="emit('switchAccount')"
         >
-          {{ t('settings.drive.switchAccount') }}
+          {{ t(kind === 'google-drive' ? 'settings.drive.switchAccount' : 'settings.cloud.changeAccount') }}
         </el-button>
       </div>
 
@@ -260,10 +260,10 @@
               <div class="drive-change-heading">
                 <div class="drive-change-title-wrap">
                   <strong>{{ row.label === '私密或自定义设置' ? t('settings.drive.otherSettings') : translateLegacy(row.label) }}</strong>
-                  <span class="drive-change-group-pill" :class="{'is-sensitive': isSensitiveRow(row)}">
-                    {{ t(isSensitiveRow(row) ? 'settings.cloudHub.preview.groupSensitive' : 'settings.cloudHub.preview.groupGeneral') }}
+                  <span class="drive-change-group-pill" :class="{'is-sensitive': isConnectionRow(row)}">
+                    {{ t(isConnectionRow(row) ? 'settings.cloudHub.preview.groupSensitive' : 'settings.cloudHub.preview.groupGeneral') }}
                   </span>
-                  <span v-if="isSensitiveRow(row)" class="drive-change-group-pill is-sensitive">
+                  <span v-if="isMaskedRow(row)" class="drive-change-group-pill is-sensitive">
                     {{ t('settings.cloudHub.preview.maskedBadge') }}
                   </span>
                 </div>
@@ -437,18 +437,42 @@ const activeLearningSummaryItems = computed(() => {
     {key: 'corrections', label: t('settings.cloud.learning.corrections'), item: summary.personalCorrections},
     {key: 'materials', label: t('settings.cloud.learning.materials'), item: summary.readingMaterials},
   ];
-  return entries.filter(entry => entry.item.enabled).map(entry => ({
-    key: entry.key,
-    label: entry.label,
-    summary: entry.item.hasChanges
-      ? t('settings.cloud.learning.diffSummary', {
-        local: entry.item.localCount,
-        remote: entry.item.remoteCount,
-        added: entry.item.addedFromRemote,
-        updated: entry.item.updatedFromRemote,
-      })
-      : t('settings.cloud.learning.noChanges', {count: entry.item.localCount}),
-  }));
+  return entries.filter(entry => entry.item.enabled).map(({key, label, item}) => {
+    let summaryText: string;
+    if (!item.hasChanges) {
+      summaryText = t('settings.cloud.learning.noChanges', {count: item.localCount});
+    } else if (props.direction === 'upload') {
+      summaryText = item.addedFromRemote > 0
+        ? t('settings.cloud.learning.diffUploadReplace', {
+          local: item.localCount,
+          remote: item.remoteCount,
+          remoteOnly: item.addedFromRemote,
+        })
+        : t('settings.cloud.learning.diffUpload', {
+          local: item.localCount,
+          remote: item.remoteCount,
+          added: item.addedToRemote,
+          updated: item.updatedToRemote,
+        });
+    } else if (props.direction === 'download') {
+      summaryText = t('settings.cloud.learning.diffSummary', {
+        local: item.localCount,
+        remote: item.remoteCount,
+        added: item.addedFromRemote,
+        updated: item.updatedFromRemote,
+      });
+    } else {
+      summaryText = t('settings.cloud.learning.diffMerge', {
+        local: item.localCount,
+        remote: item.remoteCount,
+        pullAdded: item.addedFromRemote,
+        pullUpdated: item.updatedFromRemote,
+        pushAdded: item.addedToRemote,
+        pushUpdated: item.updatedToRemote,
+      });
+    }
+    return {key, label, summary: summaryText};
+  });
 });
 
 const directionHint = computed(() => {
@@ -474,7 +498,11 @@ const canCommit = computed(() => Boolean(
   && (props.direction !== 'merge' || unresolved.value === 0),
 ));
 
-function isSensitiveRow(row: DrivePreviewRow) {
+function isConnectionRow(row: DrivePreviewRow) {
+  return row.changes.some(change => Boolean(change.details?.length) || change.label === '翻译连接与凭据（整组）');
+}
+
+function isMaskedRow(row: DrivePreviewRow) {
   return row.changes.some(change => change.sensitive);
 }
 
@@ -501,7 +529,7 @@ function toggleDetails() {
 
 function toggleAutomatic() {
   automaticVisible.value = !automaticVisible.value;
-  if (automaticVisible.value && filterMode.value === 'conflicts') filterMode.value = 'all';
+  filterMode.value = automaticVisible.value ? 'all' : 'conflicts';
   page.value = 1;
 }
 

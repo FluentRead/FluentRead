@@ -24,20 +24,20 @@
       </div>
       <el-alert v-if="error && !settingsVisible" :title="error" type="error" :closable="false" show-icon />
     </template>
-    <template #actions="{available, sync}">
+    <template #actions="{available, busy: syncActionBusy, sync}">
       <el-button :type="connection ? 'default' : 'primary'" :loading="settingsBusy && action === 'load'" :disabled="busy" data-testid="webdav-setup" @click="openSettings">{{ t(connection ? 'settings.webdav.editConnection' : 'settings.webdav.setup') }}</el-button>
-      <el-button v-if="connection && available" type="primary" :loading="syncBusy" :disabled="busy" :aria-label="t('settings.cloud.syncNow', {provider: 'WebDAV'})" data-testid="webdav-sync-now" @click="sync">{{ t('settings.cloudHub.hero.syncAction') }}</el-button>
+      <el-button v-if="connection && available" type="primary" :loading="syncActionBusy" :disabled="busy" :aria-label="t('settings.cloud.syncNow', {provider: 'WebDAV'})" data-testid="webdav-sync-now" @click="sync">{{ t('settings.cloudHub.hero.syncAction') }}</el-button>
     </template>
     <template #record="{status, statusText}">
       <template v-if="connection">
         <span data-testid="webdav-account">{{ t('settings.cloud.currentAccount', {email: connection.username}) }}</span>
         <span data-testid="webdav-server">{{ backupDirectory }}</span>
-        <span v-if="status?.account?.id === `webdav:${connection.revision}` && status.lastSyncedAt">{{ statusText }}</span>
+        <span data-testid="cloud-hero-last-sync">{{ matchesConnectionAccount(connection, status?.account?.id) && status?.lastSyncedAt ? statusText : t('settings.cloudHub.hero.notSyncedYet') }}</span>
       </template>
       <span v-else>{{ t('settings.webdav.notConfigured') }}</span>
     </template>
   </RemoteConfigSync>
-  <el-dialog v-model="settingsVisible" :title="t('settings.webdav.connectionTitle')" class="webdav-settings-dialog fluentread-webdav-connection-dialog" width="min(540px, calc(100vw - 24px))" :close-on-click-modal="!settingsBusy" :close-on-press-escape="!settingsBusy" :show-close="!settingsBusy" destroy-on-close @closed="draft.password = ''">
+  <el-dialog v-model="settingsVisible" :title="t('settings.webdav.connectionTitle')" class="webdav-settings-dialog fluentread-webdav-connection-dialog" width="min(540px, calc(100vw - 24px))" :close-on-click-modal="!settingsBusy" :close-on-press-escape="!settingsBusy" :show-close="!settingsBusy" destroy-on-close @closed="handleSettingsClosed">
     <form id="webdav-connection-form" class="webdav-form" @submit.prevent="save">
       <label for="webdav-url">{{ t('settings.webdav.url') }}</label><el-input id="webdav-url" v-model="draft.url" placeholder="https://cloud.example.com/dav/" :disabled="settingsBusy" :maxlength="4096" autocomplete="off" />
       <label for="webdav-backup-path">{{ t('settings.webdav.backupPath') }}</label><el-input id="webdav-backup-path" v-model="draft.backupPath" :disabled="settingsBusy" :maxlength="1024" autocomplete="off" aria-describedby="webdav-backup-path-hint" />
@@ -74,13 +74,23 @@ const settingsBusy = ref(false);
 const syncBusy = ref(false);
 const busy = computed(() => settingsBusy.value || syncBusy.value);
 const settingsContext = useSettingsActionContext(() => settingsVisible.value, () => [connection.value?.revision]);
-watch(busy, value => emit('busy', value));
+watch(() => busy.value || settingsVisible.value, value => emit('busy', value));
 const syncUi = ref<InstanceType<typeof RemoteConfigSync>>();
 const error = ref('');
 const tested = ref(false);
 const action = ref('');
 let alive = true;
 onUnmounted(() => {alive = false; draft.password = '';});
+function matchesConnectionAccount(saved: WebDavConnectionSummary | null, accountId?: string): boolean {
+  if (!saved || !accountId) return false;
+  const backupPath = saved.backupPath ?? WEBDAV_DEFAULT_BACKUP_PATH;
+  return accountId === `webdav:${saved.url}${backupPath}:${saved.username}` || accountId === `webdav:${saved.revision}`;
+}
+function handleSettingsClosed() {
+  draft.password = '';
+  error.value = '';
+  tested.value = false;
+}
 async function refreshConnection() {
   const saved = await connectionClient.settings();
   if (alive) connection.value = saved;
@@ -89,18 +99,17 @@ async function refreshConnection() {
 const client = {
   ...connectionClient,
   async status() {
-    const result = await connectionClient.status();
-    await refreshConnection();
+    const [result] = await Promise.all([connectionClient.status(), refreshConnection()]);
     return result;
   },
   async prepare(includeSensitive = false, options?: CloudBackupPrepareOptions) {
-    await refreshConnection();
+    const before = await refreshConnection();
     const result = options === undefined
       ? await connectionClient.prepare(includeSensitive)
       : await connectionClient.prepare(includeSensitive, options);
     try {
       const saved = await refreshConnection();
-      if (!saved || result.account.id !== `webdav:${saved.revision}`) throw new CloudBackupRequestError('同步连接已变化，请重新生成预览', 'settings.cloud.connectionChanged');
+      if (!saved || (before && saved.revision !== before.revision) || !matchesConnectionAccount(saved, result.account.id)) throw new CloudBackupRequestError('同步连接已变化，请重新生成预览', 'settings.cloud.connectionChanged');
       return result;
     } catch (failure) {
       await connectionClient.cancel(result.id).catch(() => undefined);
@@ -108,11 +117,11 @@ const client = {
     }
   },
   async prepareDelete() {
-    await refreshConnection();
+    const before = await refreshConnection();
     const result = await connectionClient.prepareDelete();
     try {
       const saved = await refreshConnection();
-      if (!saved || result.account.id !== `webdav:${saved.revision}`) throw new CloudBackupRequestError('同步连接已变化，请重新生成预览', 'settings.cloud.connectionChanged');
+      if (!saved || (before && saved.revision !== before.revision) || !matchesConnectionAccount(saved, result.account.id)) throw new CloudBackupRequestError('同步连接已变化，请重新生成预览', 'settings.cloud.connectionChanged');
       return result;
     } catch (failure) {await connectionClient.cancel(result.id).catch(() => undefined); throw failure;}
   },
@@ -144,7 +153,9 @@ async function openSettings() {
 }
 async function test() {if (ready.value) await perform('test', async () => {await client.test({...draft}); tested.value = true;});}
 async function save() {if (ready.value) await perform('save', async () => {
-  connection.value = await client.save({...draft}); draft.password = ''; settingsVisible.value = false;
+  const saved = await client.save({...draft});
+  if (!alive) return;
+  connection.value = saved; draft.password = ''; settingsVisible.value = false;
   await syncUi.value?.refreshStatus(); if (alive) ElMessage.success(t('settings.webdav.saveSuccess'));
 });}
 async function clearConnection() {

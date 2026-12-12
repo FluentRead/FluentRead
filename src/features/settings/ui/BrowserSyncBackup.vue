@@ -16,7 +16,7 @@
     @status-updated="handleStatusUpdated"
   >
     <template #hero-right>
-      <div v-if="quota" class="browser-quota-pill" data-testid="browser-sync-quota">
+      <div v-if="quota?.available" class="browser-quota-pill" data-testid="browser-sync-quota">
         <div
           class="browser-quota-track"
           role="progressbar"
@@ -46,7 +46,7 @@
       </div>
     </template>
 
-    <template v-if="quota && (!quota.fits || quotaPercent >= 92)" #telemetry>
+    <template v-if="quota?.available && (!quota.fits || quotaPercent >= 92)" #telemetry>
       <el-alert
         :title="t('settings.cloudHub.browserSync.quotaFull')"
         type="warning"
@@ -59,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onUnmounted, ref} from 'vue';
+import {computed, onActivated, onDeactivated, onUnmounted, ref} from 'vue';
 import {ElAlert, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/tooltip/style/css';
@@ -81,6 +81,8 @@ const {t} = useUiI18n();
 const providerLabel = computed(() => t('settings.cloudHub.provider.browser-sync.name'));
 const quota = ref<BrowserSyncQuotaStatus | null>(null);
 let alive = true;
+let quotaSeq = 0;
+let deactivated = false;
 
 const quotaPercent = computed(() => {
   if (!quota.value) return 0;
@@ -101,11 +103,12 @@ const quotaToneClass = computed(() => {
 });
 
 async function refreshQuota() {
+  const seq = ++quotaSeq;
   try {
     const next = await browserSyncClient.quotaStatus();
-    if (alive) quota.value = next;
+    if (alive && seq === quotaSeq) quota.value = next;
   } catch {
-    if (alive) quota.value = null;
+    if (alive && seq === quotaSeq) quota.value = null;
   }
 }
 
@@ -113,6 +116,16 @@ function handleStatusUpdated(nextStatus: DriveSyncStatus) {
   emit('statusUpdated', nextStatus);
   void refreshQuota();
 }
+
+onDeactivated(() => {
+  deactivated = true;
+});
+
+onActivated(() => {
+  if (!deactivated) return;
+  deactivated = false;
+  void refreshQuota();
+});
 
 onUnmounted(() => {
   alive = false;

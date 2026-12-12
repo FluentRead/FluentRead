@@ -16,13 +16,13 @@
     >
       <template #meta>
         <slot v-if="$slots.record" name="record" :status="status" :status-text="statusText" />
-        <div v-else class="drive-record cloud-hero-meta">
+        <template v-else>
           <span v-if="resolvedHeroAccount" :data-testid="status?.account?.email ? `${kind}-last-account` : 'cloud-hero-account'">
             {{ status?.account?.email ? t('settings.drive.lastAccount', {email: status.account.email}) : resolvedHeroAccount }}
           </span>
           <span v-if="locationDisplay" data-testid="cloud-hero-location">{{ locationDisplay }}</span>
-          <span data-testid="cloud-hero-last-sync">{{ statusText || t('settings.cloudHub.hero.notSyncedYet') }}</span>
-        </div>
+          <span class="drive-record" data-testid="cloud-hero-last-sync">{{ statusText || t('settings.cloudHub.hero.notSyncedYet') }}</span>
+        </template>
       </template>
 
       <template v-if="$slots['hero-right']" #right>
@@ -299,7 +299,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, reactive, ref, watch} from 'vue';
+import {computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch} from 'vue';
 import {ElAlert, ElIcon, ElInput, ElMessage, ElPopover} from 'element-plus';
 import {ArrowDown, ArrowUp, Delete, Warning} from '@element-plus/icons-vue';
 import 'element-plus/es/components/alert/style/css';
@@ -396,24 +396,50 @@ watch(() => props.initialStatus, next => {
 const busy = ref(false);
 const deleting = ref(false);
 const includeSensitive = ref(false);
-const sensitivePreferenceKey = 'fluentread-cloud-backup-include-sensitive';
-const learningPreferenceKey = 'fluentread-cloud-backup-learning-scope';
-try {includeSensitive.value = localStorage.getItem(sensitivePreferenceKey) === 'true';} catch { /* 无法读取已保存选择时保持默认关闭。 */ }
+const legacySensitivePreferenceKey = 'fluentread-cloud-backup-include-sensitive';
+const legacyLearningPreferenceKey = 'fluentread-cloud-backup-learning-scope';
+const sensitivePreferenceKey = props.kind === 'webdav' ? legacySensitivePreferenceKey : `${legacySensitivePreferenceKey}:${props.kind}`;
+const learningPreferenceKey = props.kind === 'webdav' ? legacyLearningPreferenceKey : `${legacyLearningPreferenceKey}:${props.kind}`;
 const learningScope = reactive<LearningSyncScope>({...DEFAULT_LEARNING_SYNC_SCOPE});
 const learningEnabled = computed(() => learningScope.includeVocabulary || learningScope.includePersonalCorrections || learningScope.includeReadingMaterials);
-function loadLearningPreference() {
-  try {
-    const raw = localStorage.getItem(learningPreferenceKey);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Partial<LearningSyncScope>;
-    const enabled = parsed.includeVocabulary === true || parsed.includePersonalCorrections === true || parsed.includeReadingMaterials === true;
-    learningScope.includeVocabulary = enabled;
-    learningScope.includePersonalCorrections = enabled;
-    learningScope.includeReadingMaterials = enabled;
-    learningScope.includeVocabularyContext = enabled;
-  } catch { /* 无法读取学习同步偏好时保持默认全部关闭。 */ }
+function setLearningScope(enabled: boolean) {
+  learningScope.includeVocabulary = enabled;
+  learningScope.includePersonalCorrections = enabled;
+  learningScope.includeReadingMaterials = enabled;
+  learningScope.includeVocabularyContext = enabled;
 }
-loadLearningPreference();
+function readSensitivePreference(): {hasExplicit: boolean; value: boolean} {
+  try {
+    const specific = localStorage.getItem(sensitivePreferenceKey);
+    if (specific !== null) return {hasExplicit: true, value: specific === 'true'};
+    if (sensitivePreferenceKey !== legacySensitivePreferenceKey) {
+      const legacy = localStorage.getItem(legacySensitivePreferenceKey);
+      if (legacy !== null) return {hasExplicit: false, value: legacy === 'true'};
+    }
+  } catch { /* 无法读取已保存选择时保持默认关闭。 */ }
+  return {hasExplicit: false, value: false};
+}
+function readLearningPreference(): {hasExplicit: boolean; enabled: boolean} {
+  try {
+    const specific = localStorage.getItem(learningPreferenceKey);
+    const raw = specific ?? (learningPreferenceKey !== legacyLearningPreferenceKey ? localStorage.getItem(legacyLearningPreferenceKey) : null);
+    if (raw === null) return {hasExplicit: false, enabled: false};
+    const parsed = JSON.parse(raw) as Partial<LearningSyncScope>;
+    return {
+      hasExplicit: specific !== null,
+      enabled: parsed.includeVocabulary === true || parsed.includePersonalCorrections === true || parsed.includeReadingMaterials === true,
+    };
+  } catch { /* 无法读取学习同步偏好时保持默认全部关闭。 */ }
+  return {hasExplicit: false, enabled: false};
+}
+function loadLearningPreference() {
+  setLearningScope(readLearningPreference().enabled);
+}
+function loadPreferences() {
+  includeSensitive.value = readSensitivePreference().value;
+  loadLearningPreference();
+}
+loadPreferences();
 
 const scopeSecurityRef = ref<InstanceType<typeof CloudSyncScopeSecurityBar> | null>(null);
 const passphraseState = ref<CloudPassphraseStatus | null>(null);
@@ -533,8 +559,44 @@ function backToChoose() {
 }
 
 let alive = true;
+let deactivated = false;
+let autoSyncPatchQueue: Promise<void> = Promise.resolve();
 function focusUnlockInput() {
   void nextTick(() => scopeSecurityRef.value?.focusUnlockInput?.());
+}
+function formatError(failure: unknown): string {
+  return failure instanceof CloudBackupRequestError && failure.errorKey
+    ? t(failure.errorKey, failure.params)
+    : failure instanceof Error
+      ? translateLegacy(failure.message)
+      : translateLegacy('同步未完成，请重试');
+}
+function sameLearningScope(left: LearningSyncScope, right: LearningSyncScope): boolean {
+  return left.includeVocabulary === right.includeVocabulary
+    && left.includeVocabularyContext === right.includeVocabularyContext
+    && left.includePersonalCorrections === right.includePersonalCorrections
+    && left.includeReadingMaterials === right.includeReadingMaterials;
+}
+function queueAutoSyncPatch(patch: CloudAutoSyncConfigPatch): Promise<void> {
+  if (!hasAutoSyncSupport.value) return Promise.resolve();
+  const task = autoSyncPatchQueue.then(async () => {
+    if (!alive || !autoSyncState.value?.enabled) return;
+    const next = await client.configureAutoSync!(patch);
+    if (alive) autoSyncState.value = next;
+  });
+  autoSyncPatchQueue = task.catch(() => undefined);
+  return task.catch(failure => {
+    if (alive) error.value = formatError(failure);
+  });
+}
+async function refreshAutoSyncStatus() {
+  if (!hasAutoSyncSupport.value || !alive) return;
+  try {
+    const nextAutoSync = await client.autoSyncStatus!();
+    if (alive) autoSyncState.value = nextAutoSync;
+  } catch (failure) {
+    if (alive) error.value = formatError(failure);
+  }
 }
 
 async function perform(operation: () => Promise<void>, deletionOperation = false) {
@@ -551,7 +613,7 @@ async function perform(operation: () => Promise<void>, deletionOperation = false
       }
       focusUnlockInput();
     }
-    error.value = failure instanceof CloudBackupRequestError && failure.errorKey ? t(failure.errorKey, failure.params) : failure instanceof Error ? translateLegacy(failure.message) : translateLegacy('同步未完成，请重试');
+    error.value = formatError(failure);
   }}
   finally {if (alive) {busy.value = false; deleting.value = false;}}
 }
@@ -559,16 +621,12 @@ async function perform(operation: () => Promise<void>, deletionOperation = false
 function persistLearningPreference() {
   try {localStorage.setItem(learningPreferenceKey, JSON.stringify({...learningScope}));} catch { /* 本地偏好写入受限时仅保持当前页面有效。 */ }
   if (hasAutoSyncSupport.value && autoSyncState.value?.enabled) {
-    void client.configureAutoSync!({learningScope: {...learningScope}}).then(next => {if (alive) autoSyncState.value = next;}).catch(() => undefined);
+    void queueAutoSyncPatch({learningScope: {...learningScope}});
   }
 }
 function toggleLearningAll(value: boolean | string | number) {
   if (busy.value || previewVisible.value) return;
-  const enabled = value === true;
-  learningScope.includeVocabulary = enabled;
-  learningScope.includePersonalCorrections = enabled;
-  learningScope.includeReadingMaterials = enabled;
-  learningScope.includeVocabularyContext = enabled;
+  setLearningScope(value === true);
   persistLearningPreference();
 }
 
@@ -664,7 +722,8 @@ async function confirmSetupE2ee() {
     passphraseState.value = next; clearE2eeTransient();
     ephemeralReadyPassphrase.value = remember === 'none' ? pass : undefined;
     justEnabledE2ee.value = true; e2eeSetupVisible.value = false; resetSetupDialog();
-    ElMessage.success(t('settings.cloud.e2ee.saved'));
+    await refreshAutoSyncStatus();
+    if (alive) ElMessage.success(t('settings.cloud.e2ee.saved'));
   });
 }
 async function confirmDisableE2ee() {
@@ -673,7 +732,8 @@ async function confirmDisableE2ee() {
     const next = await client.configurePassphrase!({mode: 'app'});
     if (!alive) return;
     passphraseState.value = next; clearE2eeTransient(true); e2eeDisableVisible.value = false;
-    ElMessage.success(t('settings.cloud.e2ee.saved'));
+    await refreshAutoSyncStatus();
+    if (alive) ElMessage.success(t('settings.cloud.e2ee.saved'));
   });
 }
 function submitUnlockOnEnter() {
@@ -686,7 +746,8 @@ async function applyUnlock() {
     const next = await client.configurePassphrase!({mode: 'custom', rememberScope: unlockRemember.value, passphrase: unlockDraft.value});
     if (!alive) return;
     passphraseState.value = next; clearE2eeTransient();
-    ElMessage.success(t('settings.cloud.e2ee.saved'));
+    await refreshAutoSyncStatus();
+    if (alive) ElMessage.success(t('settings.cloud.e2ee.saved'));
   });
 }
 function clearEphemeralPassphrase() {ephemeralReadyPassphrase.value = undefined; activeEphemeralPassphrase.value = undefined; justEnabledE2ee.value = false;}
@@ -696,7 +757,8 @@ async function switchStoredRetention(scope: 'session' | 'device') {
     const next = await client.configurePassphrase!({mode: 'custom', rememberScope: scope});
     if (!alive) return;
     passphraseState.value = next; unlockRemember.value = next.storageScope === 'none' ? 'session' : next.storageScope;
-    ElMessage.success(t('settings.cloud.e2ee.saved'));
+    await refreshAutoSyncStatus();
+    if (alive) ElMessage.success(t('settings.cloud.e2ee.saved'));
   });
 }
 async function forgetStoredPassphrase() {
@@ -705,11 +767,16 @@ async function forgetStoredPassphrase() {
     const next = await client.clearPassphrase!();
     if (!alive) return;
     passphraseState.value = next; clearE2eeTransient(true);
-    ElMessage.success(t('settings.cloud.e2ee.cleared'));
+    await refreshAutoSyncStatus();
+    if (alive) ElMessage.success(t('settings.cloud.e2ee.cleared'));
   });
 }
 async function toggleAutoSync(value: boolean | string | number) {
   if (!hasAutoSyncSupport.value) return;
+  if (value === true && resolvedRequireCustomPassphraseForSensitive.value && includeSensitive.value && !e2eeEnabled.value) {
+    error.value = t('settings.cloudHub.e2eeGate.title');
+    return;
+  }
   await perform(async () => {
     const next = await client.configureAutoSync!({
       enabled: value === true,
@@ -765,7 +832,8 @@ async function confirmDeletion() {
       if (alive) {
         status.value = result;
         emit('statusUpdated', result);
-        ElMessage.success(t(result.deleted ? 'settings.cloud.deleteSuccess' : 'settings.cloud.deleteAbsent'));
+        await refreshAutoSyncStatus();
+        if (alive) ElMessage.success(t(result.deleted ? 'settings.cloud.deleteSuccess' : 'settings.cloud.deleteAbsent'));
       }
     } finally {if (alive) deleteVisible.value = false;}
   }, true);
@@ -789,22 +857,29 @@ function saveSensitivePreference(value: boolean): boolean {
     includeSensitive.value = value;
     error.value = '';
     if (hasAutoSyncSupport.value && autoSyncState.value?.enabled) {
-      void client.configureAutoSync!({includeSensitive: value}).then(next => {if (alive) autoSyncState.value = next;}).catch(() => undefined);
+      void queueAutoSyncPatch({includeSensitive: value});
     }
     return true;
   } catch {error.value = t('settings.cloud.sensitiveSaveFailed'); return false;}
 }
 function handleSensitivePreferenceChange(event: StorageEvent) {
-  if (event.storageArea === localStorage && (event.key === sensitivePreferenceKey || event.key === null)) {
+  if (event.storageArea !== localStorage) return;
+  const legacySensitiveAffected = sensitivePreferenceKey !== legacySensitivePreferenceKey
+    && event.key === legacySensitivePreferenceKey
+    && localStorage.getItem(sensitivePreferenceKey) === null;
+  if (event.key === sensitivePreferenceKey || event.key === null || legacySensitiveAffected) {
     includeSensitive.value = event.newValue === 'true';
     if (hasAutoSyncSupport.value && autoSyncState.value?.enabled) {
-      void client.configureAutoSync!({includeSensitive: includeSensitive.value}).then(next => {if (alive) autoSyncState.value = next;}).catch(() => undefined);
+      void queueAutoSyncPatch({includeSensitive: includeSensitive.value});
     }
   }
-  if (event.storageArea === localStorage && (event.key === learningPreferenceKey || event.key === null)) {
+  const legacyLearningAffected = learningPreferenceKey !== legacyLearningPreferenceKey
+    && event.key === legacyLearningPreferenceKey
+    && localStorage.getItem(learningPreferenceKey) === null;
+  if (event.key === learningPreferenceKey || event.key === null || legacyLearningAffected) {
     loadLearningPreference();
     if (hasAutoSyncSupport.value && autoSyncState.value?.enabled) {
-      void client.configureAutoSync!({learningScope: {...learningScope}}).then(next => {if (alive) autoSyncState.value = next;}).catch(() => undefined);
+      void queueAutoSyncPatch({learningScope: {...learningScope}});
     }
   }
 }
@@ -854,7 +929,8 @@ async function commit() {
           forceUnlockPrompt.value = false;
           justEnabledE2ee.value = false;
         }
-        ElMessage.success(t('settings.cloud.syncComplete', {provider: props.provider}));
+        await refreshAutoSyncStatus();
+        if (alive) ElMessage.success(t('settings.cloud.syncComplete', {provider: props.provider}));
       }
     } finally {if (alive) previewVisible.value = false;}
   });
@@ -868,40 +944,77 @@ async function cancelPreview() {
 function clearPreview() {preview.value = null; choices.value = {}; direction.value = ''; activeEphemeralPassphrase.value = undefined; pendingPassphrasePersist.value = null;}
 function endSession() {if (preview.value || deletion.value || busy.value) void client.cancel(preview.value?.id ?? deletion.value?.id).catch(() => undefined);}
 async function refreshStatus() {await perform(async () => {
-  try {
-    const [nextStatus, nextPassphrase, nextAutoSync] = await Promise.all([
-      client.status(),
-      hasPassphraseSupport.value ? client.passphraseStatus!() : Promise.resolve(null),
-      hasAutoSyncSupport.value ? client.autoSyncStatus!() : Promise.resolve(null),
-    ]);
-    if (!alive) return;
-    status.value = nextStatus;
-    emit('statusUpdated', nextStatus);
-    if (nextPassphrase) {
-      passphraseState.value = nextPassphrase;
-      remoteRequiresUnlock.value = false;
-      forceUnlockPrompt.value = false;
-      if (nextPassphrase.mode === 'custom' && nextPassphrase.hasStoredPassphrase) {
-        unlockRemember.value = nextPassphrase.storageScope;
-        ephemeralReadyPassphrase.value = undefined;
-      } else if (nextPassphrase.mode === 'app') {
-        unlockRemember.value = 'session';
-        ephemeralReadyPassphrase.value = undefined;
-        justEnabledE2ee.value = false;
-      }
-      if (!nextPassphrase.hasStoredPassphrase) unlockDraft.value = '';
-    }
-    if (nextAutoSync) autoSyncState.value = nextAutoSync;
-  }
-  catch (failure) {
+  const [statusResult, passphraseResult, autoSyncResult] = await Promise.allSettled([
+    client.status(),
+    hasPassphraseSupport.value ? client.passphraseStatus!() : Promise.resolve(null),
+    hasAutoSyncSupport.value ? client.autoSyncStatus!() : Promise.resolve(null),
+  ]);
+  if (!alive) return;
+  if (statusResult.status === 'rejected') {
     const fallback: DriveSyncStatus = {available: false, reason: t('settings.cloud.unavailable'), account: null, lastSyncedAt: null};
     status.value = fallback;
     emit('statusUpdated', fallback);
-    throw failure;
+    throw statusResult.reason;
   }
+  status.value = statusResult.value;
+  emit('statusUpdated', statusResult.value);
+  if (passphraseResult.status === 'fulfilled' && passphraseResult.value) {
+    const nextPassphrase = passphraseResult.value;
+    passphraseState.value = nextPassphrase;
+    remoteRequiresUnlock.value = false;
+    forceUnlockPrompt.value = false;
+    if (nextPassphrase.mode === 'custom' && nextPassphrase.hasStoredPassphrase) {
+      unlockRemember.value = nextPassphrase.storageScope;
+      ephemeralReadyPassphrase.value = undefined;
+    } else if (nextPassphrase.mode === 'app') {
+      unlockRemember.value = 'session';
+      ephemeralReadyPassphrase.value = undefined;
+      justEnabledE2ee.value = false;
+    }
+    if (!nextPassphrase.hasStoredPassphrase) unlockDraft.value = '';
+  }
+  if (autoSyncResult.status === 'fulfilled' && autoSyncResult.value) {
+    const nextAutoSync = autoSyncResult.value;
+    autoSyncState.value = nextAutoSync;
+    if (nextAutoSync.enabled) {
+      const sensitivePref = readSensitivePreference();
+      const learningPref = readLearningPreference();
+      const e2eeGateBlocked = resolvedRequireCustomPassphraseForSensitive.value && !e2eeEnabled.value;
+      const patch: CloudAutoSyncConfigPatch = {};
+      if (nextAutoSync.includeSensitive !== includeSensitive.value) {
+        if (e2eeGateBlocked) {
+          if (nextAutoSync.includeSensitive) patch.includeSensitive = false;
+        } else if (sensitivePref.hasExplicit || !nextAutoSync.includeSensitive) {
+          patch.includeSensitive = includeSensitive.value;
+        } else {
+          includeSensitive.value = nextAutoSync.includeSensitive;
+        }
+      }
+      if (!sameLearningScope(nextAutoSync.learningScope, learningScope)) {
+        if (learningPref.hasExplicit || !hasAnyLearningSyncScope(nextAutoSync.learningScope)) {
+          patch.learningScope = {...learningScope};
+        } else {
+          setLearningScope(true);
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        void queueAutoSyncPatch(patch);
+      }
+    }
+  }
+  if (passphraseResult.status === 'rejected') throw passphraseResult.reason;
+  if (autoSyncResult.status === 'rejected') throw autoSyncResult.reason;
 });}
 
 defineExpose({refreshStatus});
 onMounted(() => {window.addEventListener('storage', handleSensitivePreferenceChange); void refreshStatus();});
+onDeactivated(() => {deactivated = true;});
+onActivated(() => {
+  if (!deactivated) return;
+  deactivated = false;
+  loadPreferences();
+  error.value = '';
+  void refreshStatus();
+});
 onUnmounted(() => {window.removeEventListener('storage', handleSensitivePreferenceChange); alive = false; setupPassphrase.value = ''; setupConfirm.value = ''; unlockDraft.value = ''; ephemeralReadyPassphrase.value = undefined; endSession(); clearPreview();});
 </script>

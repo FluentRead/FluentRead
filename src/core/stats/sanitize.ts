@@ -109,3 +109,33 @@ export function normalizeStrictEventId(value: unknown, prefix: string, label: st
     }
     return id;
 }
+
+export const STATS_LOCALE_COLLATOR = new Intl.Collator();
+
+/** 合并日桶与小时桶的 `[serviceId, model]` 复合键并去重。 */
+export function mergeServiceModelDimensionKeys(
+    dailyKeys: readonly unknown[],
+    hourlyKeys: readonly unknown[],
+): Array<{serviceId: string; model: string}> {
+    const seen = new Set<string>();
+    const pairs: Array<{serviceId: string; model: string}> = [];
+    for (const [serviceId, model] of [...dailyKeys, ...hourlyKeys] as Array<[string, string]>) {
+        const id = `${serviceId}\u0000${model}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        pairs.push({serviceId, model});
+    }
+    return pairs;
+}
+
+/** 按稳定本地字典序整理服务与模型筛选维度列表。 */
+export function finalizeServiceModelDimensions(
+    modelsByService: Map<string, Set<string>>,
+): Array<{serviceId: string; models: string[]}> {
+    return [...modelsByService]
+        .map(([serviceId, models]) => ({
+            serviceId,
+            models: [...models].sort(STATS_LOCALE_COLLATOR.compare),
+        }))
+        .sort((left, right) => STATS_LOCALE_COLLATOR.compare(left.serviceId, right.serviceId));
+}

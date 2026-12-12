@@ -8,6 +8,7 @@
  */
 import {findGlossaryMatches} from './match';
 import {sha256Hex} from '@/src/shared/function/sha256';
+import {isAsciiText} from '@/src/shared/text/ascii';
 import {findEmojiLiteralRanges} from '@/src/core/translation/emojiLiterals';
 
 export type GlossaryProtectionEntry = Readonly<{source: string; target: string; caseSensitive: boolean}>;
@@ -34,13 +35,6 @@ const SLOT_MARKER_SPLIT_RE = /(___FLUENTREAD_[a-z0-9_-]+?_\d+_(?:BEGIN|END)___)/
 const FRTERM_TEST_RE = /__FRTERM_/iu;
 const FRTERM_LOOSE_RE = /__FRTERM_[a-z0-9_]+/giu;
 const FRTERM_KNOWN_RE = /__FRTERM_[a-z0-9_]+?__/giu;
-
-function isAsciiString(value: string): boolean {
-    for (let index = 0; index < value.length; index += 1) {
-        if (value.charCodeAt(index) >= 0x80) return false;
-    }
-    return true;
-}
 
 function countSubstringOccurrences(haystack: string, needle: string): number {
     let count = 0;
@@ -78,7 +72,7 @@ function composesHangul(cluster: string, character: string): boolean {
 
 /** 只为非 NFC 原文建立边界；不可拆开的组合内部没有映射，不能截断并改写半个原字符。 */
 function normalizeMatchText(original: string): {text: string; offsets?: (number | undefined)[]} {
-    if (isAsciiString(original)) return {text: original};
+    if (isAsciiText(original)) return {text: original};
     const text = original.normalize('NFC');
     if (text === original) return {text};
     const offsets: (number | undefined)[] = [];

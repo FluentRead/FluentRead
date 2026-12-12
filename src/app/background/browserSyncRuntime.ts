@@ -5,12 +5,6 @@
  * 模块边界：属于后台 composition root，只装配依赖与消息处理器；编解码与存储分片由 codec/api 实现，合并与隐私规则由 services 实现。
  */
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
-import {config, configReady, prepareHydratedConfigForExport, saveConfig} from '@/src/services/config/store';
-import {prepareConfigForImport} from '@/src/core/config/transfer';
-import {configStorage} from '@/src/platform/storage/configStorageRuntime';
-import {PersonalCorrectionRepository} from '@/src/platform/storage/personalCorrectionRepository';
-import {vocabularyBook} from '@/src/features/vocabulary/repository';
-import {MaterialRepository} from '@/src/features/vocabulary/materialRepository';
 import {createBrowserSyncAuth, type BrowserSyncStorageArea} from '@/src/platform/browser-sync/auth';
 import {createBrowserSyncApi} from '@/src/platform/browser-sync/api';
 import {
@@ -19,17 +13,15 @@ import {
     BrowserSyncError,
 } from '@/src/platform/browser-sync/constants';
 import {createBrowserSync} from '@/src/services/config/browserSync';
-import {createLearningCloudSync} from '@/src/services/config/learningCloudSync';
-import {createCloudPassphraseStore, type CloudPassphraseSessionStorage} from '@/src/services/config/cloudPassphraseStore';
+import type {createCloudPassphraseStore} from '@/src/services/config/cloudPassphraseStore';
+import type {createCloudAutoSync} from '@/src/services/config/cloudAutoSync';
 import {
-    cloudAutoSyncAlarmName,
-    cloudAutoSyncClientId,
-    cloudAutoSyncStateKey,
-    createCloudAutoSync,
-    type CloudAutoSyncAlarmApi,
-} from '@/src/services/config/cloudAutoSync';
+    attachCloudSyncTabCancellation,
+    createCloudSyncBasePorts,
+    installCloudAutoSyncRuntime,
+    isTrustedCloudSyncSender,
+} from './cloudSyncRuntimeSupport';
 import {createCloudSyncHandler, type CloudSyncHandlerMessage} from './handlers/cloudSyncHandler';
-import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import type {ConfigMutationCoordinator, ConfigPersistenceContext} from './handlers/configPersistence';
 
 export {BROWSER_SYNC_MESSAGE_TYPE};
@@ -89,58 +81,21 @@ export function createBrowserSyncHandler(
 
 export function createBrowserSyncRuntime(mutations: ConfigMutationCoordinator) {
     const syncStorage = (browser.storage as unknown as {sync?: BrowserSyncStorageArea}).sync;
-    const sessionStorage = (browser.storage as unknown as {session?: CloudPassphraseSessionStorage}).session;
-    const passphrases = createCloudPassphraseStore({
-        provider: 'browser-sync',
-        deviceStorage: configStorage,
-        sessionStorage,
-    });
-    const learning = createLearningCloudSync({
-        vocabulary: vocabularyBook,
-        personalCorrections: new PersonalCorrectionRepository(configStorage),
-        materials: new MaterialRepository(),
-    });
+    const {passphrases, syncPorts} = createCloudSyncBasePorts('browser-sync', BROWSER_SYNC_STATE_KEY, mutations);
     const auth = createBrowserSyncAuth({storage: syncStorage});
     const api = createBrowserSyncApi();
     const service = createBrowserSync({
         auth,
         api,
         inspectQuota: () => api.inspectQuota(syncStorage),
-        snapshot: prepareHydratedConfigForExport,
-        async apply(value) {
-            await configReady;
-            const imported = prepareConfigForImport({...value, videoServiceDefaultMigrated: true}, config, {credentialMode: 'replace'});
-            if (!imported) throw new Error('配置导入失败');
-            imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
-            await saveConfig(imported, {recordHistory: true, immediateHistory: true});
-        },
-        runLocalMutation: operation => mutations.run(operation),
-        readState: () => configStorage.getItem(BROWSER_SYNC_STATE_KEY),
-        writeState: state => configStorage.setItem(BROWSER_SYNC_STATE_KEY, state),
-        now: Date.now,
-        learning,
+        ...syncPorts,
     });
-    const autoSyncClientId = cloudAutoSyncClientId('browser-sync');
-    const autoSync = createCloudAutoSync({
-        storage: configStorage,
-        alarms: browser.alarms as unknown as CloudAutoSyncAlarmApi,
-        alarmName: cloudAutoSyncAlarmName('browser-sync'),
-        stateKey: cloudAutoSyncStateKey('browser-sync'),
-        isAvailable: async () => auth.availability().available,
-        resolvePassphrase: () => passphrases.resolveForSync(),
-        prepare: (passphrase, includeSensitive, options) => service.prepare(passphrase, undefined, autoSyncClientId, includeSensitive, options),
-        commit: (id, passphrase, direction, choices, options) => service.commit(id, passphrase, direction, choices, undefined, autoSyncClientId, options),
-        cancel: id => service.cancel(id, undefined, autoSyncClientId),
-        isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
-        now: Date.now,
-    });
-    const ignoreAsyncError = () => undefined;
-    void autoSync.install().catch(ignoreAsyncError);
-    browser.tabs.onRemoved.addListener((tabId: number) => {void service.cancelTab(tabId).catch(ignoreAsyncError);});
-    browser.tabs.onUpdated.addListener((tabId: number, change: {status?: string}) => {if (change.status === 'loading') void service.cancelTab(tabId).catch(ignoreAsyncError);});
-    return createBrowserSyncHandler(
+    const autoSync = installCloudAutoSyncRuntime({
+        provider: 'browser-sync',
         service,
-        sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
-        {passphrases, autoSync},
-    );
+        passphrases,
+        isAvailable: async () => auth.availability().available,
+    });
+    attachCloudSyncTabCancellation(service);
+    return createBrowserSyncHandler(service, isTrustedCloudSyncSender, {passphrases, autoSync});
 }

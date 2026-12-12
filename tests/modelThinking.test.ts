@@ -5,9 +5,9 @@ import {
     getModelThinkingPreference,
     hasModelThinkingPreference,
     isModelThinkingEffort,
-    isModelThinkingEnabled,
     isModelThinkingMode,
     isModelThinkingPreference,
+    isModelThinkingPreferenceEnabled,
     normalizeModelThinkingMapping,
     resolveModelThinkingPreference,
     withModelThinkingPreference,
@@ -38,10 +38,10 @@ describe('模型级 Thinking 配置', () => {
 
     it('缺省为关闭，但能区分显式 false', () => {
         const mapping = {openai: {'model-a': false, 'model-b': true}};
-        expect(isModelThinkingEnabled(mapping, 'openai', 'missing')).toBe(false);
-        expect(isModelThinkingEnabled(undefined, 'openai', 'model-a')).toBe(false);
-        expect(isModelThinkingEnabled(mapping, 'openai', 'model-a')).toBe(false);
-        expect(isModelThinkingEnabled(mapping, 'openai', 'model-b')).toBe(true);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference(mapping, 'openai', 'missing'))).toBe(false);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference(undefined, 'openai', 'model-a'))).toBe(false);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference(mapping, 'openai', 'model-a'))).toBe(false);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference(mapping, 'openai', 'model-b'))).toBe(true);
         expect(hasModelThinkingPreference(mapping, 'openai', 'model-a')).toBe(true);
         expect(hasModelThinkingPreference(mapping, 'openai', 'missing')).toBe(false);
         expect(hasModelThinkingPreference(undefined, 'openai', 'model-a')).toBe(false);
@@ -107,10 +107,10 @@ describe('模型级 Thinking 配置', () => {
         expect(getModelThinkingPreference({openai: {broken: 'bad' as unknown as ModelThinkingPreference}}, 'openai', 'broken')).toBeUndefined();
         expect(resolveModelThinkingPreference(normalized, 'openai', 'gpt-6-luna')).toBe('xhigh');
         expect(resolveModelThinkingPreference(normalized, 'openai', 'missing')).toBe(false);
-        expect(isModelThinkingEnabled(normalized, 'openai', 'gpt-6-luna')).toBe(true);
-        expect(isModelThinkingEnabled(normalized, 'openai', 'gpt-5.4-mini')).toBe(false);
-        expect(isModelThinkingEnabled(normalized, 'openai', 'gpt-5.1')).toBe(false);
-        expect(isModelThinkingEnabled({deepseek: {'deepseek-flash': 'on'}}, 'deepseek', 'deepseek-flash')).toBe(true);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference(normalized, 'openai', 'gpt-6-luna'))).toBe(true);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference(normalized, 'openai', 'gpt-5.4-mini'))).toBe(false);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference(normalized, 'openai', 'gpt-5.1'))).toBe(false);
+        expect(isModelThinkingPreferenceEnabled(getModelThinkingPreference({deepseek: {'deepseek-flash': 'on'}}, 'deepseek', 'deepseek-flash'))).toBe(true);
         expect(withModelThinkingPreference(normalized, 'openai', 'gpt-6-luna', 'bad' as unknown as ModelThinkingPreference))
             .toEqual(normalized);
     });

@@ -337,7 +337,6 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-card.services-view { width: calc(100% + 56px); margin-right: -28px; margin-left: -28px; }
   .settings-card.translation-center-view { width: calc(100% + 56px); margin-right: -28px; margin-left: -28px; }
   .topbar { align-items: stretch; flex-direction: column; }
-  .topbar-tools { align-items: stretch; justify-content: space-between; }
   .search-box { width: 100%; }
 }
 
@@ -364,8 +363,6 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .sidebar nav small { display: none; }
   .workspace { width: 100%; height: auto; min-height: 0; padding: 24px 14px; flex: 1 1 auto; overflow: hidden; }
   .topbar { gap: 18px; margin-bottom: 20px; }
-  .topbar-tools { align-items: flex-start; flex-direction: column; gap: 10px; }
-  .has-overlay-close .topbar-tools { align-items: center; flex-direction: row; }
   .has-overlay-close .search-box { flex: 1 1 auto; min-width: 0; }
   h1 { font-size: 25px; }
   .search-box { height: 44px; }
@@ -394,7 +391,6 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
     width: 100% !important;
     max-width: 100% !important;
   }
-  .settings-card .margin-left-2em { margin-right: 0 !important; margin-left: 0 !important; }
   .settings-card .el-collapse-item__header { padding: 0 14px; }
   .settings-card .el-collapse-item__content { padding: 4px 8px 14px; }
 }
@@ -498,7 +494,6 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   }
   .settings-app .topbar { flex-direction: column; align-items: stretch; gap: 14px; margin-bottom: 18px; }
   .settings-app .search-box { width: 100%; }
-  .settings-app .topbar-tools { width: 100%; flex-direction: row; }
   .settings-app .settings-card { padding: 0 0 16px; border-radius: 0; }
   .settings-app .settings-card.services-view, .settings-app .settings-card.translation-center-view { width: 100%; margin-right: 0; margin-left: 0; }
 
@@ -553,11 +548,11 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 }
 :where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary)::-webkit-details-marker { display: none; }
 :where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary)::marker { content: ''; }
-:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary:not(:has(.advanced-chevron, .details-chevron, .credential-guide-chevron, .privacy-log-chevron)))::after {
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary:not(:has(.details-chevron, .credential-guide-chevron, .privacy-log-chevron)))::after {
   content: ''; width: 7px; height: 7px; flex: none; margin-left: auto;
   border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg);
 }
-:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary:not(:has(.advanced-chevron, .details-chevron, .credential-guide-chevron, .privacy-log-chevron)):has(> small))::after {
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary:not(:has(.details-chevron, .credential-guide-chevron, .privacy-log-chevron)):has(> small))::after {
   margin-left: 4px;
 }
 :where(.settings-app .workspace .settings-card details[open]:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary)::after { transform: rotate(45deg); }
@@ -569,7 +564,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 .settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced, .dictionary-settings, .privacy-log)[open] > summary { margin-bottom: 0; border-bottom: 1px solid var(--line); }
 /* 内嵌摘要贴着卡片裁剪边界，焦点向内描绘，避免两侧和底边被 settings-group-body 裁掉。 */
 .settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced, .dictionary-settings, .privacy-log) > summary:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -4px; }
-.settings-app .settings-card summary :is(.advanced-chevron, .details-chevron) { width: 18px; height: 18px; color: var(--muted); opacity: 1; }
+.settings-app .settings-card summary .details-chevron { width: 18px; height: 18px; color: var(--muted); opacity: 1; }
 .settings-app .settings-card .translation-appearance-disclosure { border-bottom: 1px solid var(--line); background: var(--surface); }
 .settings-app .settings-card .translation-appearance-chevron { color: var(--muted); }
 @media (max-width: 700px) {

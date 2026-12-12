@@ -401,7 +401,6 @@ onBeforeUnmount(() => {
 .compact-field { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 12px; }
 .provider-settings .compact-field { margin-top: 0; }
 .compact-field :deep(.el-input), .compact-field :deep(.el-input-number) { width: min(100%, 260px); max-width: 260px; }
-.recovery-copy { margin: 8px 0 0; color: var(--el-text-color-secondary); line-height: 1.5; }
 .mode-option:focus-within, .provider-actions button:focus-visible, .provider-copy strong:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 @container (min-width: 900px) { .fallback-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container (max-width: 650px) { .fallback-list.is-sequential { grid-template-columns: 1fr; } }

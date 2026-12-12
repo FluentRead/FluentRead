@@ -18,7 +18,6 @@ import spanish from './thunderbird-popup/es-ES.json';
 export type ThunderbirdPopupMessageKey = keyof typeof chinese;
 export type ThunderbirdPopupLocaleCatalog = Readonly<Record<ThunderbirdPopupMessageKey, string>>;
 
-export const thunderbirdPopupChineseMessages: ThunderbirdPopupLocaleCatalog = chinese;
 export const thunderbirdPopupMessages: Readonly<Record<UiLanguage, ThunderbirdPopupLocaleCatalog>> = {
     'zh-CN': chinese,
     'zh-TW': traditionalChinese,

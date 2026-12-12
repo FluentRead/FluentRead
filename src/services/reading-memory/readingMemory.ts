@@ -1,8 +1,8 @@
 /**
  * @file src/services/reading-memory/readingMemory.ts
  * 文件职责：为网页、文档与视频三个翻译界面提供统一的阅读记忆查询、术语库提升规划与篇章证据注入服务。
- * 主要内容：封装启用开关、无痕窗口与 userscript 隔离的单条/分片批量个人校订解析（绝不写入公共翻译缓存）；提供纯函数 planGlossaryPromotion 复用术语库领域模型与重叠判断，将确认的短词/术语提升到跨载体术语库并通过 requestConfigPatch 生效；提供 seedConfirmedCorrectionsIntoDiscourse 将确认校订以 user_confirmed 优先级注入篇章上下文。
- * 模块边界：位于 services 编排层，只依赖 core、services/config、services/personal-corrections、services/translation/context 与 platform/browser；不接触 DOM、Vue 组件或具体翻译供应商，也不直接操作 Dexie 数据库。
+ * 主要内容：封装启用开关、无痕窗口与 userscript 隔离的单条/分片批量个人校订解析（绝不写入公共翻译缓存）；提供纯函数 planGlossaryPromotion 复用术语库领域模型与重叠判断，将确认的短词/术语提升到跨载体术语库并通过 requestConfigPatch 生效。
+ * 模块边界：位于 services 编排层，只依赖 core、services/config、services/personal-corrections 与 platform/browser；不接触 DOM、Vue 组件或具体翻译供应商，也不直接操作 Dexie 数据库。
  */
 import type {Config} from '@/src/core/config/model';
 import {
@@ -23,7 +23,6 @@ import {
 } from '@/src/core/personal-corrections/public';
 import {config, requestConfigPatch} from '@/src/services/config/store';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
-import {discourseContextLimits, type createDiscourseContext} from '@/src/services/translation/context/discourse';
 
 interface RuntimeBrowserGlobal {
     browser?: {
@@ -75,12 +74,6 @@ export interface PromoteGlossaryOptions {
     patchConfig?: (patch: GlossaryPromotionPatch) => Promise<unknown>;
     privateContext?: () => boolean;
     isUserscript?: boolean;
-}
-
-export interface ConfirmedDiscourseSeed {
-    blockId: string;
-    source: string;
-    translation: string;
 }
 
 const DEFAULT_PROMOTION_LIBRARY_NAME = '阅读记忆术语';
@@ -293,21 +286,4 @@ export async function promoteTermToGlossary(
         await commit(plan.patch);
     }
     return plan;
-}
-
-/** 把用户已确认的校订结果按 user_confirmed 优先级注入篇章上下文，供后续段落翻译保持译名一致。 */
-export function seedConfirmedCorrectionsIntoDiscourse(
-    discourse: Pick<ReturnType<typeof createDiscourseContext>, 'prepare'>,
-    items: readonly ConfirmedDiscourseSeed[],
-    signal?: AbortSignal,
-): number {
-    if (signal?.aborted || items.length === 0) return 0;
-    let seeded = 0;
-    for (const item of items.slice(-discourseContextLimits.pairs)) {
-        if (signal?.aborted) break;
-        if (!item.source.trim() || !item.translation.trim()) continue;
-        discourse.prepare(item.blockId, [item.source], signal).commit([item.translation], true);
-        seeded += 1;
-    }
-    return seeded;
 }

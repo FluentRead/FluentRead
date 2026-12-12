@@ -6,6 +6,8 @@
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 
+import {isAsciiText} from '@/src/shared/text/ascii';
+
 /** 参考材料不能提前关闭外层数据区域或伪造漫画语境标记；只转义保留标签，不改写正文和内层证据格式。 */
 export function escapePageContextDelimiters(value: string): string {
     return value.replace(/<\/?(?:webpage_context|manga_context)\b[^<>]*>/giu, tag => `&lt;${tag.slice(1, -1)}&gt;`);
@@ -34,13 +36,6 @@ const PAGE_CONTEXT_LEAK_MARKERS = [
     '页面摘要（ai 生成的参考）',
     '可读页面内容（markdown）',
 ] as const;
-
-function isAsciiText(value: string): boolean {
-    for (let index = 0; index < value.length; index += 1) {
-        if (value.charCodeAt(index) >= 0x80) return false;
-    }
-    return true;
-}
 
 function normalizeLeakComparable(value: string): string {
     const nfkc = isAsciiText(value) ? value : value.normalize('NFKC');

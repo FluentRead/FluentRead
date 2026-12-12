@@ -448,14 +448,12 @@
         <div class="drawer-handle" />
         <header v-if="activeDrawer !== 'services'" class="drawer-header">
         <div class="drawer-heading">
-          <button v-if="activeDrawer === 'aiContext'" type="button" :aria-label="t('popup.providers.title')" :onClick="drawerActions.services">←</button>
           <div class="drawer-heading-copy">
             <div class="drawer-title-row">
               <h2>{{ drawerTitle }}</h2>
               <button v-if="activeDrawer === 'hover'" class="switch compact" type="button" role="switch" :aria-label="t('popup.quickTranslation.defaultHoverShortcut')" :aria-checked="defaultHoverEnabled" data-testid="hover-enable" :onClick="drawerActions.hover"><i /></button>
               <button v-else-if="activeDrawer === 'selection'" class="switch compact" type="button" role="switch" :aria-label="t('popup.selectionTranslation')" :aria-checked="config.selectionTranslatorMode !== 'disabled'" data-testid="selection-enable" :onClick="drawerActions.selection"><i /></button>
             </div>
-            <p v-if="drawerDescription">{{ drawerDescription }}</p>
             <p v-if="activeDrawer === 'hover' && quickHoverProfiles.length" class="independent-profile-note">{{ t('popup.quickTranslation.defaultOnly', {count: quickHoverProfiles.length}) }}</p>
           </div>
         </div>
@@ -469,8 +467,6 @@
         v-else
         :active-drawer="activeDrawer"
         :config="config"
-        :credential-warning="credentialWarning"
-        :ai-context-presentation="aiContextPresentation"
         :hover-profile-count="hoverProfileCount"
         :hover-preview-key="hoverPreviewKey"
         :quick-hover-profiles="quickHoverProfiles"
@@ -486,7 +482,7 @@
       />
 
         <p v-if="notice && noticeType === 'error'" class="notice error" role="alert">{{ notice }}</p>
-        <button v-if="!['aiContext', 'services'].includes(activeDrawer)" class="drawer-settings-link" type="button" data-i18n-ignore :onClick="drawerActions.options">
+        <button v-if="activeDrawer !== 'services'" class="drawer-settings-link" type="button" data-i18n-ignore :onClick="drawerActions.options">
           <span><strong>{{ t('popup.quickSettings.moreSettings') }}</strong></span>
           <span aria-hidden="true">↗</span>
         </button>
@@ -545,7 +541,6 @@ import {
   type InterfaceSkin,
   type PopupQuickFeatureId,
 } from '@/src/core/config/interfaceAppearance';
-import { resolveAIContextPresentation } from '@/src/ui/view-model/aiContext';
 import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
 import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
 import {createPopupTabSource} from './sourceTab';
@@ -572,7 +567,7 @@ import {
   isTranslationServiceAvailable,
 } from '@/src/services/translation/capabilities';
 
-type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image' | 'aiContext';
+type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image';
 type SettingsSection = 'settings-selection' | 'settings-general' | 'settings-interface' | 'settings-image-translation' | 'settings-area-translation' | 'settings-translation' | 'settings-services' | 'settings-sites' | 'settings-video' | 'settings-vocabulary';
 interface PopupQuickFeatureViewModel {
   id: PopupQuickFeatureId;
@@ -700,7 +695,6 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 const darkMode = window.matchMedia('(prefers-color-scheme: dark)');
 const drawerSettingsSection: Record<DrawerName, SettingsSection> = {
   services: 'settings-services',
-  aiContext: 'settings-translation',
   hover: 'settings-translation',
   selection: 'settings-selection',
   appearance: 'settings-interface',
@@ -801,10 +795,6 @@ const providerSummaryTitle = computed(() => (assignedProviders.value.length > 1
     ]
   : [providerLabel(config.value.service), providerSummaryModelLabel.value]
 ).filter(Boolean).join('\n'));
-const canUseAIContext = computed(() => servicesType.isUseAIContext(
-  selectedCustomOpenAIProvider.value ? 'custom' : config.value.service,
-  aiContextModel.value,
-));
 const missingCredentialMessage = computed(() => getMissingCredentialMessage(config.value.service, config.value));
 const credentialWarning = computed(() => selectedServiceUnavailableMessage.value || missingCredentialMessage.value);
 const isThunderbird = browserCapabilities.browser === 'thunderbird';
@@ -822,15 +812,6 @@ const currentSiteExtensionDisabled = computed(() => currentSiteSupported.value
   && (config.value.disabledExtensionDomains ?? []).includes(currentSiteDomain.value));
 const currentSiteAlwaysTranslated = computed(() => currentSiteSupported.value && !currentSiteExtensionDisabled.value
   && (config.value.autoTranslate || currentSiteRuleEnabled.value));
-const aiContextPresentation = computed(() => resolveAIContextPresentation({
-  enabled: config.value.enableAIContext,
-  supported: canUseAIContext.value,
-  pluginEnabled: config.value.on,
-  siteDisabled: currentSiteExtensionDisabled.value,
-  unavailable: Boolean(selectedServiceUnavailableMessage.value),
-  missingCredentials: Boolean(missingCredentialMessage.value),
-  translating: translating.value,
-}));
 const isSiteModuleVisible = computed(() => config.value.interfaceVisibility.popupSiteRule && !isThunderbird);
 const pageTranslationHotkey = computed(() => {
   if (isThunderbird) return '';
@@ -994,15 +975,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
 };});
 const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.value
   .map((featureId) => popupQuickFeatureViewModels.value[featureId]));
-const drawerTitle = computed(() => ({ services: t('popup.providers.title'), aiContext: t('popup.aiContext.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
-const drawerDescription = computed(() => ({
-  services: '',
-  aiContext: '',
-  hover: '',
-  selection: '',
-  appearance: '',
-  image: '',
-}[activeDrawer.value]));
+const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
 const selectionModes = [
   { value: 'bilingual', label: '双语显示' },
   { value: 'translation-only', label: '仅译文' },
@@ -1285,10 +1258,9 @@ async function retryPageFont() {
 const drawerActions = computed(() => {
   const current = drawerContext.capture(), section = drawerSettingsSection[activeDrawer.value];
   const bind = (run: () => void | Promise<void>) => () => {if (current()) return run()};
-  return {close: bind(() => {drawerVisible.value = false}), aiContext: bind(toggleAIContext), hover: bind(toggleDefaultHoverShortcut),
+  return {close: bind(() => {drawerVisible.value = false}), hover: bind(toggleDefaultHoverShortcut),
     selection: bind(toggleSelectionTranslation), image: bind(() => {config.value.disableImageTranslator = !config.value.disableImageTranslator}),
     area: bind(() => setAreaEnabled(!config.value.selectionAreaEnabled)), options: bind(() => openOptions(section)),
-    services: bind(() => openDrawer('services')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
     configureService: (service: string) => {if (current() && service) return openOptions('settings-services', undefined, service)},
     translationSettings: bind(() => openOptions('settings-translation'))};
 });
@@ -1330,7 +1302,7 @@ watch([drawerVisible, drawerSurface, popupContext.active], ([visible, surface, a
     for (const property of properties) overlay.style.removeProperty(`--fluent-read-drawer-${property}`);
   };
 }, {flush: 'sync'});
-watch(() => config.value.on, enabled => {if (!enabled && activeDrawer.value !== 'services' && activeDrawer.value !== 'aiContext') drawerVisible.value = false}, {flush: 'sync'});
+watch(() => config.value.on, enabled => {if (!enabled && activeDrawer.value !== 'services') drawerVisible.value = false}, {flush: 'sync'});
 watch(cacheContext.active, enabled => {
   if (!enabled) {
     const controller = cacheController;
@@ -1452,8 +1424,6 @@ function handlePopupKeydown(event: KeyboardEvent) {
       event.preventDefault();
       if (activeDrawer.value === 'services') {
         if (!servicesPanel.value?.backToOverview?.()) drawerActions.value.close();
-      } else if (activeDrawer.value === 'aiContext') {
-        drawerActions.value.services();
       } else {
         drawerActions.value.close();
       }
@@ -1485,10 +1455,6 @@ function handlePopupKeydown(event: KeyboardEvent) {
       (event.shiftKey ? last : first).focus();
     }
   }
-}
-function toggleAIContext() {
-  if (aiContextPresentation.value.toggleDisabled) return;
-  config.value.enableAIContext = !config.value.enableAIContext;
 }
 function handleTabUpdated(tabId: number, change: Tabs.OnUpdatedChangeInfoType, tab: Tabs.Tab) {
   // loading 时内容脚本可能尚未接管；complete 再握手，才能绑定同 URL 刷新后的新文档令牌。
@@ -1644,7 +1610,7 @@ function showNotice(message: string, type: 'error' = 'error') {
 }
 
 // 配置订阅是内容功能的唯一状态来源；避免无 revision 的广播晚到后覆盖新快照。
-function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services' && name !== 'aiContext')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
+function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
 async function openOptions(section?: SettingsSection, target?: string, service?: string, repairSource = false) {
   if (!popupContext.active.value) return;
   const current = popupContext.capture();

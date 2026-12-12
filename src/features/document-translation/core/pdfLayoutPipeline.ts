@@ -1,10 +1,10 @@
 /**
  * @file src/features/document-translation/core/pdfLayoutPipeline.ts
  * 文件职责：提供可组合、可插拔的 PDF 页面版面分析管线与空间网格索引，支持按书写方向和文档类型替换成行、区域检测、块分类与阅读排序策略。
- * 主要内容：导出均匀网格空间索引 PdfSpatialGrid，定义 PdfLineGrouperStrategy、PdfRegionDetector、PdfBlockClassifier、PdfReadingOrderStrategy 与 PdfLayoutStage 静态契约，内置横向 LTR、横向 RTL、竖排 CJK TTB 成行与阅读排序策略以及管线装配器 createPdfLayoutPipeline。
+ * 主要内容：导出均匀网格空间索引 PdfSpatialGrid，定义 PdfLineGrouperStrategy、PdfReadingOrderStrategy 与 PdfLayoutStage 静态契约，内置横向 LTR、横向 RTL、竖排 CJK TTB 成行与阅读排序策略以及管线装配器 createPdfLayoutPipeline。
  * 模块边界：无浏览器或 PDF.js 依赖的纯几何编排模块，不访问 DOM、Canvas 或网络；具体学术版面分析默认管线与 pdfLayoutAnalysis 协作。
  */
-import type {PdfDocumentBlock, PdfPreservedRegion} from './document';
+import type {PdfPreservedRegion} from './document';
 import {
     bottom,
     joinRuns,
@@ -96,32 +96,6 @@ export interface PdfLineGrouperStrategy {
     readonly id: string;
     supports(context: PdfLineGroupingContext): boolean;
     group(context: PdfLineGroupingContext): LayoutLine[];
-}
-
-export interface PdfRegionDetectionContext {
-    atoms: readonly PdfLayoutAtom[];
-    lines: readonly LayoutLine[];
-    graphics: readonly PdfGraphicsShape[];
-    width: number;
-    height: number;
-    bodyFont: number;
-}
-
-export interface PdfRegionDetector {
-    readonly id: string;
-    detect(context: PdfRegionDetectionContext): PdfPreservedRegion[];
-}
-
-export interface PdfBlockClassificationContext {
-    lines: readonly LayoutLine[];
-    width: number;
-    height: number;
-    bodyFont: number;
-}
-
-export interface PdfBlockClassifier {
-    readonly id: string;
-    classify(line: LayoutLine, context: PdfBlockClassificationContext): PdfDocumentBlock['kind'] | undefined;
 }
 
 export interface PdfReadingOrderContext {

@@ -742,12 +742,6 @@
   border-top: 1px solid var(--line, var(--el-border-color-lighter));
   font-size: var(--fr-text-sm, 12px);
 }
-.cloud-autosync-status {
-  margin: 8px 0 0;
-  font-size: var(--fr-text-sm, 12px);
-  color: var(--muted, var(--el-text-color-secondary));
-}
-
 /* 底部统一操作栏与提示条 */
 .drive-error {
   margin-bottom: 10px;

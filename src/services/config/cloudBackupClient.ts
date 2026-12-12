@@ -98,5 +98,3 @@ export function createCloudBackupClient(type: string) {
         clearPassphrase: () => request<CloudPassphraseStatus>('clearPassphrase'),
     };
 }
-
-export type CloudBackupClient = ReturnType<typeof createCloudBackupClient>;

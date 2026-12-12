@@ -25,7 +25,6 @@ import {
     CONFIG_AUTO_BACKUP_ALARM,
     CONFIG_AUTO_BACKUP_INTERVAL_MINUTES,
     installConfigAutoBackupRuntime,
-    isConfigAutoBackupDue,
     type ConfigAutoBackupAlarm,
 } from '@/src/app/background/configAutoBackupRuntime';
 import {
@@ -203,13 +202,27 @@ describe('background 自动配置备份', () => {
         expect(state.entries).toHaveLength(3);
     });
 
-    it('损坏或缺失时间视为到期', () => {
+    it('损坏或缺失时间视为到期', async () => {
         const now = Date.parse('2026-08-25T12:00:00.000Z');
-        expect(isConfigAutoBackupDue({schemaVersion: 1, entries: [], nextVersion: 1}, now)).toBe(true);
-        const invalid = createBaselineConfigAutoBackups(baseConfig, 'not-a-date');
-        expect(isConfigAutoBackupDue(invalid, now)).toBe(true);
-        const future = createBaselineConfigAutoBackups(baseConfig, '2026-08-26T12:00:00.000Z');
-        expect(isConfigAutoBackupDue(future, now)).toBe(true);
+        const cases = [
+            {schemaVersion: 1 as const, entries: [], nextVersion: 1},
+            createBaselineConfigAutoBackups(baseConfig, 'not-a-date'),
+            createBaselineConfigAutoBackups(baseConfig, '2026-08-26T12:00:00.000Z'),
+        ];
+        for (const snapshot of cases) {
+            const alarms = createAlarmHarness(false);
+            const capture = vi.fn(async ({savedAt}: {savedAt: string}) => appendConfigAutoBackup(snapshot, baseConfig, savedAt));
+            const installed = installConfigAutoBackupRuntime({
+                alarms: alarms.api,
+                ready: Promise.resolve(),
+                getSnapshot: () => snapshot,
+                capture,
+                now: () => now,
+                warn: vi.fn(),
+            });
+            await installed.ready;
+            expect(capture).toHaveBeenCalledOnce();
+        }
     });
 
     it('alarm 捕获失败与安装失败分别进入明确告警边界', async () => {

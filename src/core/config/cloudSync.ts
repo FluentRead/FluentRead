@@ -110,10 +110,6 @@ export function isCloudSyncProviderId(value: unknown): value is CloudSyncProvide
     return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CLOUD_SYNC_PROVIDERS, value);
 }
 
-export function getCloudSyncProviderDescriptor(id: CloudSyncProviderId): CloudSyncProviderDescriptor {
-    return CLOUD_SYNC_PROVIDERS[id];
-}
-
 export interface CloudSyncAccount {id: string; email: string}
 export interface CloudSyncSession {
     account: CloudSyncAccount;

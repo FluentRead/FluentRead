@@ -13,6 +13,7 @@ import {
     type AnyPackedRouteRollup,
     type AnyPackedTranslationRollup,
 } from '@/src/core/stats/translationStatsAggregation';
+import {mergeServiceModelDimensionKeys} from '@/src/core/stats/sanitize';
 import {
     cloneRouteTuple,
     cloneStatsTuple,
@@ -233,21 +234,6 @@ function matchesCompactRequestFilter(
         && (filter.model === undefined || (record.m ?? '') === filter.model)
         && (sourceIndex < 0 || record.sr === sourceIndex)
         && (outcomeIndex < 0 || record.o === outcomeIndex);
-}
-
-function mergeDimensionKeys(
-    dailyKeys: readonly unknown[],
-    hourlyKeys: readonly unknown[],
-): Array<{serviceId: string; model: string}> {
-    const seen = new Set<string>();
-    const pairs: Array<{serviceId: string; model: string}> = [];
-    for (const [serviceId, model] of [...dailyKeys, ...hourlyKeys] as Array<[string, string]>) {
-        const id = `${serviceId}\u0000${model}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        pairs.push({serviceId, model});
-    }
-    return pairs;
 }
 
 export class TranslationStatsRepository {
@@ -564,7 +550,7 @@ export class TranslationStatsRepository {
         const earliestTimestamp = earliestDaily
             ? dayKeyToLocalStart(earliestDaily.d)
             : (earliestHourly ? hourMinuteKeyToTimestamp(earliestHourly.h) : null);
-        const dimensions = collectTranslationStatsDimensions(mergeDimensionKeys(dailyDimKeys, hourlyDimKeys));
+        const dimensions = collectTranslationStatsDimensions(mergeServiceModelDimensionKeys(dailyDimKeys, hourlyDimKeys));
 
         return buildTranslationStatsSnapshot({
             rollups,

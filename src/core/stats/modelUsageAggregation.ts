@@ -6,6 +6,10 @@
  */
 
 import {
+    finalizeServiceModelDimensions,
+    STATS_LOCALE_COLLATOR,
+} from './sanitize';
+import {
     buildDailyTimelineAxis,
     buildHourlyTimelineAxis,
     normalizeStatsRange,
@@ -130,17 +134,6 @@ export function emptyModelUsageSummary(): ModelUsageSummary {
     return tupleToModelUsageSummary(createEmptyUsageTuple());
 }
 
-const LOCALE_COLLATOR = new Intl.Collator();
-
-function finalizeModelUsageDimensions(modelsByService: Map<string, Set<string>>): ModelUsageDimension[] {
-    return [...modelsByService]
-        .map(([serviceId, models]) => ({
-            serviceId,
-            models: [...models].sort(LOCALE_COLLATOR.compare),
-        }))
-        .sort((left, right) => LOCALE_COLLATOR.compare(left.serviceId, right.serviceId));
-}
-
 /** 从服务-模型键列表提取稳定排序后的筛选维度。 */
 export function collectModelUsageDimensions(
     pairs: readonly {serviceId: string; model: string}[],
@@ -155,7 +148,7 @@ export function collectModelUsageDimensions(
         }
         models.add(pair.model);
     }
-    return finalizeModelUsageDimensions(modelsByService);
+    return finalizeServiceModelDimensions(modelsByService);
 }
 
 function rollupBucketKey(rollup: AnyPackedModelUsageRollup): number {
@@ -259,12 +252,12 @@ export function buildModelUsageSnapshot(input: ModelUsageSnapshotInput): ModelUs
         || right.inputTokens - left.inputTokens
         || right.outputTokens - left.outputTokens
         || right.requestCount - left.requestCount
-        || LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
-        || LOCALE_COLLATOR.compare(left.model, right.model)
+        || STATS_LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
+        || STATS_LOCALE_COLLATOR.compare(left.model, right.model)
     ));
 
     const dimensions = modelsByService
-        ? finalizeModelUsageDimensions(modelsByService)
+        ? finalizeServiceModelDimensions(modelsByService)
         : input.dimensions!.map((dimension) => ({serviceId: dimension.serviceId, models: [...dimension.models]}));
 
     const availableServices = dimensions.map((dimension) => dimension.serviceId);

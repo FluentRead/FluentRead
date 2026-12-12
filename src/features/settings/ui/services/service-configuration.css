@@ -16,7 +16,7 @@
 .connection-field-label:has(> small) { flex-wrap: wrap; row-gap: 4px; }
 .connection-field-label small { flex-basis: 100%; }
 .connection-field-label strong { min-width: 0; color: var(--ink); font-size: 13px; font-weight: 550; line-height: 1.5; }
-.connection-field-label small, .provider-field-help, .custom-headers-help, .model-thinking-setting > small, .model-vision-setting > small { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.connection-field-label small, .provider-field-help, .model-thinking-setting > small, .model-vision-setting > small { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .connection-field-control { display: flex; flex-direction: column; align-items: stretch; justify-self: start; width: 100%; max-width: var(--fr-service-control-width, 640px); min-width: 0; }
 .connection-field-control :deep(.el-input), .connection-field-control :deep(.el-select), .connection-field-control :deep(.el-textarea) { width: 100% !important; max-width: 640px !important; }
 .connection-field-control :deep(.el-select) { max-width: 360px !important; }
@@ -24,7 +24,7 @@
 .service-connection-section :deep(.el-input__inner), .service-connection-section :deep(.el-select__selected-item) { font-size: 13px; }
 .service-connection-section :deep(.el-textarea__inner) { border-radius: 8px; background: var(--surface); font-size: 13px; padding: 10px 12px; }
 .service-connection-section :deep(.el-switch) { --el-switch-on-color: var(--brand, #ef4776); }
-.provider-field-help, .custom-headers-help { display: block; align-self: stretch; margin: 7px 0 0; }
+.provider-field-help { display: block; align-self: stretch; margin: 7px 0 0; }
 .provider-field-help code { font-size: 11px; }
 .credential-control { display: grid; justify-items: end; gap: 8px; }
 .api-key-requirement { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
@@ -143,7 +143,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--brand); o
   .connection-field-control { max-width: none; }
   .custom-template-heading { flex-wrap: wrap; }
 }
-@media (prefers-reduced-motion: reduce) { .advanced-chevron { transition: none; } .is-spinning { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .is-spinning { animation: none; } }
 .endpoint-token-help { margin-top: 10px; font-size: 12px; color: var(--muted); }
 .endpoint-token-help > summary { width: fit-content; min-height: 24px; margin: 0; padding: 2px 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--brand-strong); font-size: 12px; font-weight: 500; gap: 6px; }
 .endpoint-token-help > summary:hover { background: transparent; text-decoration: underline; }

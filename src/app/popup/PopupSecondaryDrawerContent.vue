@@ -1,40 +1,11 @@
 <!--
  @file src/app/popup/PopupSecondaryDrawerContent.vue
- 文件职责：承载 Popup 抽屉中除翻译服务列表外的次级功能面板（AI 上下文详情、悬停快捷预览、划词模式、图片与圈选开关、全局显示模式），实现主弹窗次级面板按需懒加载。
- 主要内容：按 activeDrawer 切换五类次级抽屉内容并透传父级绑定的受控动作回调与能力开关状态，保留原有无障碍角色、测试标识、快捷键预览与站点仅译文覆盖提示。
+ 文件职责：承载 Popup 抽屉中除翻译服务列表外的次级功能面板（悬停快捷预览、划词模式、图片与圈选开关、全局显示模式），实现主弹窗次级面板按需懒加载。
+ 主要内容：按 activeDrawer 切换四类次级抽屉内容并透传父级绑定的受控动作回调与能力开关状态，保留原有无障碍角色、测试标识、快捷键预览与站点仅译文覆盖提示。
  模块边界：本组件属于 app/popup 次级抽屉视图层，不直接持有配置草稿、不发起配置持久化，也不接管抽屉容器生命周期或视口定位。
 -->
 <template>
-  <div v-if="activeDrawer === 'aiContext'" class="drawer-content ai-context-details" data-i18n-ignore>
-    <div class="ai-context-detail-state" :data-ai-context-state="aiContextPresentation.state">
-      <span class="ai-context-status" role="status">{{ t(`popup.aiContext.status.${aiContextPresentation.state}`) }}</span>
-      <p data-testid="ai-context-description">{{ t(aiContextPresentation.descriptionKey) }}</p>
-    </div>
-    <p v-if="credentialWarning" class="ai-context-setup-details" role="alert">{{ translateLegacy(credentialWarning) }}</p>
-    <div class="setting-row">
-      <span><strong>{{ t('popup.aiContext.preference') }}</strong></span>
-      <button
-        class="switch compact ai-context-detail-switch"
-        type="button"
-        role="switch"
-        :aria-label="t('popup.aiContext.preference')"
-        :aria-checked="config.enableAIContext"
-        :disabled="aiContextPresentation.toggleDisabled"
-        :onClick="drawerActions.aiContext"
-      ><i /></button>
-    </div>
-    <details class="ai-context-more">
-      <summary>{{ t('popup.aiContext.howTitle') }}</summary>
-      <dl class="ai-context-explanation">
-        <div><dd>{{ t('popup.aiContext.how') }}</dd></div>
-        <div><dt>{{ t('popup.aiContext.costTitle') }}</dt><dd>{{ t('popup.aiContext.cost') }}</dd></div>
-        <div><dt>{{ t('popup.aiContext.applyTitle') }}</dt><dd>{{ t('popup.aiContext.apply') }}</dd></div>
-      </dl>
-    </details>
-    <button class="secondary-action" type="button" data-testid="ai-context-settings" :onClick="drawerActions.serviceSettings">{{ t('popup.aiContext.configure') }} ↗</button>
-  </div>
-
-  <div v-else-if="activeDrawer === 'hover'" class="drawer-content">
+  <div v-if="activeDrawer === 'hover'" class="drawer-content">
     <div class="interaction-preview hover-translation-preview" :class="{'preview-disabled': !hoverProfileCount}">
       <span class="cursor" aria-hidden="true">↖</span><span aria-hidden="true">＋</span>
       <button class="hover-keycap" type="button" :aria-label="t('popup.quickSettings.chooseHoverShortcut')" :title="t('popup.quickSettings.chooseHoverShortcut')" :onClick="drawerActions.translationSettings" data-i18n-ignore>{{ hoverPreviewKey }}</button>
@@ -98,7 +69,6 @@
 <script lang="ts" setup>
 import type {Config} from '@/src/core/config/model';
 import type {QuickTranslationProfile} from '@/src/core/config/quickTranslation';
-import type {AIContextPresentation} from '@/src/ui/view-model/aiContext';
 import {useUiI18n} from '@/src/ui/i18n';
 
 export interface PopupDrawerChoiceItem<TValue = string | number> {
@@ -109,18 +79,14 @@ export interface PopupDrawerChoiceItem<TValue = string | number> {
 }
 
 export interface PopupSecondaryDrawerActions {
-  readonly aiContext: () => void | Promise<void>;
   readonly image: () => void | Promise<void>;
   readonly area: () => void | Promise<void>;
-  readonly serviceSettings: () => void | Promise<void>;
   readonly translationSettings: () => void | Promise<void>;
 }
 
 defineProps<{
-  activeDrawer: 'services' | 'hover' | 'selection' | 'appearance' | 'image' | 'aiContext';
+  activeDrawer: 'services' | 'hover' | 'selection' | 'appearance' | 'image';
   config: Config;
-  credentialWarning: string | null;
-  aiContextPresentation: AIContextPresentation;
   hoverProfileCount: number;
   hoverPreviewKey: string;
   quickHoverProfiles: readonly QuickTranslationProfile[];

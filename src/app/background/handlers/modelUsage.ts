@@ -9,15 +9,9 @@ import type {BackgroundMessageHandler} from '@/src/services/messaging/background
 import {
     MODEL_USAGE_MESSAGE_TYPE,
     parseModelUsageFilter,
-    parseModelUsageRequestFilter,
     parseModelUsageRequestQuery,
-    type ModelUsageExportMessage,
-    type ModelUsageImportMessage,
-    type ModelUsageListMessage,
     type ModelUsageMessage,
-    type ModelUsageQueryMessage,
     type ModelUsageRepositoryContract,
-    type ModelUsageResetMessage,
     type ModelUsageResponse,
 } from '@/src/services/stats/protocol';
 import type {ConfigPersistenceContext} from './configPersistence';
@@ -25,15 +19,9 @@ import type {ConfigPersistenceContext} from './configPersistence';
 export {
     MODEL_USAGE_MESSAGE_TYPE,
     parseModelUsageFilter,
-    parseModelUsageRequestFilter,
     parseModelUsageRequestQuery,
-    type ModelUsageExportMessage,
-    type ModelUsageImportMessage,
-    type ModelUsageListMessage,
     type ModelUsageMessage,
-    type ModelUsageQueryMessage,
     type ModelUsageRepositoryContract,
-    type ModelUsageResetMessage,
     type ModelUsageResponse,
 };
 

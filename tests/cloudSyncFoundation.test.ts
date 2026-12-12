@@ -13,7 +13,6 @@ import {
     CLOUD_SYNC_PROVIDER_IDS,
     CLOUD_SYNC_PROVIDERS,
     CloudSyncError,
-    getCloudSyncProviderDescriptor,
     isCloudSyncProviderId,
     isConditionalCloudVersion,
     strongCloudEtag,
@@ -23,7 +22,6 @@ import {driveSyncPayload, toDriveSyncConfig} from '@/src/core/config/driveSync';
 import {GOOGLE_DRIVE_APPLICATION_PASSPHRASE} from '@/src/platform/google-drive/constants';
 import {
     decryptDriveConfig,
-    decryptDriveConfigWithKey,
     deriveDriveEncryptionKey,
     DriveEncryptionError,
     encryptDriveConfigWithKey,
@@ -67,7 +65,7 @@ describe('Cloud Sync Multi-Provider Foundation Contracts', () => {
         expect(CLOUD_SYNC_PROVIDER_IDS).toEqual(['google-drive', 'onedrive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']);
         for (const id of CLOUD_SYNC_PROVIDER_IDS) {
             expect(isCloudSyncProviderId(id)).toBe(true);
-            expect(getCloudSyncProviderDescriptor(id)).toBe(CLOUD_SYNC_PROVIDERS[id]);
+            expect(CLOUD_SYNC_PROVIDERS[id].id).toBe(id);
         }
         expect(isCloudSyncProviderId('unknown')).toBe(false);
         expect(isCloudSyncProviderId(123)).toBe(false);
@@ -115,29 +113,14 @@ describe('Cloud Sync Multi-Provider Foundation Contracts', () => {
         expect(JSON.parse(c1).salt).toBe(derived.saltBase64);
         expect(JSON.parse(p1).salt).toBe(derived.saltBase64);
         expect(await decryptDriveConfig(c1, pass, {expectedKeyMode: 'custom'})).toEqual({hello: 'world'});
-        expect(await decryptDriveConfigWithKey(c1, derived, {expectedKeyMode: 'custom'})).toEqual({hello: 'world'});
 
-        // Legacy v2 envelope with matching salt cannot be decrypted with v3 derived key
-        const v2Mismatch = {...JSON.parse(c1), version: 2};
-        await expect(decryptDriveConfigWithKey(JSON.stringify(v2Mismatch), derived)).rejects.toMatchObject({code: 'unsupported'});
-
-        // Validation guards on deriveDriveEncryptionKey & decryptDriveConfigWithKey
+        // Validation guards on deriveDriveEncryptionKey
         await expect(deriveDriveEncryptionKey(pass, {keyMode: 'bad' as 'app'})).rejects.toMatchObject({code: 'unsupported'});
         await expect(deriveDriveEncryptionKey(pass, {salt: new Uint8Array(8)})).rejects.toMatchObject({code: 'corrupted'});
 
         const appDerived = await deriveDriveEncryptionKey(GOOGLE_DRIVE_APPLICATION_PASSPHRASE);
-        await expect(decryptDriveConfigWithKey(c1, appDerived, {expectedKeyMode: 'app'})).rejects.toMatchObject({code: 'passphrase-required'});
-        await expect(decryptDriveConfigWithKey(c1, appDerived)).rejects.toMatchObject({code: 'passphrase-required'});
-
         const appCipher = await encryptDriveConfigWithKey({v: 1}, appDerived);
-        await expect(decryptDriveConfigWithKey(appCipher, derived, {expectedKeyMode: 'custom'})).rejects.toMatchObject({code: 'unsupported'});
-        await expect(decryptDriveConfigWithKey(appCipher, derived)).rejects.toMatchObject({code: 'unsupported'});
-
-        const otherDerived = await deriveDriveEncryptionKey(pass, {keyMode: 'custom'});
-        await expect(decryptDriveConfigWithKey(c1, otherDerived)).rejects.toMatchObject({code: 'unsupported'});
-
-        const shortCipher = {...JSON.parse(c1), ciphertext: btoa('short')};
-        await expect(decryptDriveConfigWithKey(JSON.stringify(shortCipher), derived)).rejects.toMatchObject({code: 'corrupted'});
+        expect(await decryptDriveConfig(appCipher, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, {expectedKeyMode: 'app'})).toEqual({v: 1});
     });
 
     it('isolates passphrase keys and auto-sync alarms/state keys per provider while keeping WebDAV legacy defaults', async () => {

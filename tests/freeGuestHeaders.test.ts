@@ -9,7 +9,6 @@ import {
     createFreeGuestFetch,
     FREE_GUEST_RULE_ID,
     hasAnyRawHeader,
-    isFreeGuestUnavailableError,
     MIRAI_GUEST_HEADER,
     readFreeGuestRequest,
     YOUDAO_GUEST_HEADER,
@@ -74,10 +73,8 @@ describe('freeGuestHeaders DNR transport', () => {
             let caught: unknown;
             try { readFreeGuestRequest(url, method, new Headers(headers)); }
             catch (error) { caught = error; }
-            expect(isFreeGuestUnavailableError(caught)).toBe(true);
+            expect(caught).toMatchObject({freeFailure: 'unavailable', freeGuestUnavailable: true});
         }
-        expect(isFreeGuestUnavailableError(null)).toBe(false);
-        expect(isFreeGuestUnavailableError(new Error('other'))).toBe(false);
     });
 
     it('installs and cleans up scoped DNR session rule for Request and URL inputs, and handles missing DNR API', async () => {

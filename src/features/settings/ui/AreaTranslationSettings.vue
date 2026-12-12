@@ -233,10 +233,6 @@ const unavailableMessage = computed(() => props.config.disabledTranslationServic
 .area-settings-compact :deep(.settings-group-body) { padding: 4px 0 0; }
 .area-settings-note { margin: 8px 20px 16px; color: var(--muted); font-size: 12px; line-height: 1.65; }
 .area-settings-warning, .area-translation-details small.area-settings-warning { color: var(--el-color-warning); }
-.area-ocr-details { width: min(100%, 1080px); margin: 0 auto 24px; }
-.area-ocr-details > summary { padding: 2px 2px 14px; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
-.area-ocr-details > summary:hover { color: var(--ink); }
-.area-prompt-description { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .area-prompt-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .hotkey-config { display: flex; flex-direction: column; gap: 8px; }
 .area-hotkey-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px dashed var(--line); border-radius: 8px; }

@@ -4,8 +4,9 @@
  * 主要内容：解析字幕文本、语言 playlist 与 MPEGTS 映射；从有界 video_info 提取同站媒体地址并保留推文 ID 关联，扩展时间线/详情/社区等 GraphQL 操作识别与同站 SPA 页面归属判断，并验证桥接消息与字幕加载条件。
  * 模块边界：仅转换传入的文本和 URL，不发起网络请求、不选择播放器、不改变字幕显示时间。
  */
-import type { VideoSubtitleCue } from './youtubeSubtitleData';
-import {decodeTextareaHtml} from '@/src/shared/text/htmlEntities';
+import {decodeHtmlEntities, type VideoSubtitleCue} from './youtubeSubtitleData';
+
+export {decodeHtmlEntities};
 
 export interface XSubtitleResource {
   url: string;
@@ -164,19 +165,6 @@ export function createXVideoBridgeResourcePayload(url: string, responseText: unk
     url: new URL(url, pageHref).origin + new URL(url, pageHref).pathname,
     responseText: JSON.stringify(variants), pageHref,
   } : null;
-}
-
-export function decodeHtmlEntities(value: string, useDom = true): string {
-  if (useDom && typeof document !== 'undefined') {
-    return decodeTextareaHtml(value);
-  }
-
-  return value
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
 }
 
 export function cleanSubtitleText(value: string): string {

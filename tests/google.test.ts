@@ -318,13 +318,19 @@ describe('Google 批量传输与换线', () => {
         expect(requestData(...fetchMock.mock.calls[0]!).texts[0]).toBe(`<pre>${'C'.repeat(12_000)}</pre>`);
     });
 
-    it('rejects an RPC slot containing a malformed middle subsegment instead of dropping prose', () => {
+    it('rejects an RPC slot containing a malformed middle subsegment instead of dropping prose', async () => {
         const records = JSON.parse(rpcResponse(['whole']).split('\n').at(-1)!);
         const payload = JSON.parse(records[0][2]);
         for (const bad of [null, [7], []]) {
+            vi.resetModules(); api = await import('@/src/providers/translation/google'); ({withProviderSnapshot} = await import('./helpers/providerSnapshot')); fetchMock.mockReset();
             payload[1][0][0][5] = [['前半句'], bad, ['后半句']];
             records[0][2] = JSON.stringify(payload);
-            expect(() => api.parseGoogleBatchResponse(JSON.stringify(records))).toThrow('返回格式异常');
+            const badBody = `)]}'\n\n${JSON.stringify(records)}`;
+            fetchMock.mockResolvedValueOnce(response('', 502)).mockResolvedValueOnce(response('', 502))
+                .mockResolvedValueOnce(response(badBody))
+                .mockResolvedValueOnce(response(rpcResponse(['回退译文'])));
+            await expect(flush(api.translateGoogleTexts(['whole'], 'en', 'zh'))).resolves.toEqual(['回退译文']);
+            expect(hosts()).toEqual([HTML, LIST, RPC, UK]);
         }
     });
     it('all endpoints with broken arrays expose a structural error and permit standalone recovery', async () => {
@@ -423,23 +429,33 @@ describe('Google 批量传输与换线', () => {
         await expect(flush(api.translateGoogleTexts(['First', 'Second'], 'en', 'zh'))).resolves.toEqual(['第一段', '第二段']);
         expect(hosts()).toEqual([HTML, LIST, RPC, UK]);
     });
-    it('解析 RPC 帧忽略无关记录，且不额外插入空格', () => {
+    it('解析 RPC 帧忽略无关记录，且不额外插入空格', async () => {
         const payload = [null, [[[null, null, null, null, null, [['第一句。'], ['第二句！']]]]]];
-        const emptySegPayload = [null, [[[null, null, null, null, null, [['']]]]]];
         const body = `)]}'\n\n120\nnot json\n[broken\n${JSON.stringify([
             ['other'],
             ['wrb.fr', 'Other', '{}'],
-            ['wrb.fr', 'MkEWBc', '{broken'],
-            ['wrb.fr', 'MkEWBc', 'null'],
-            ['wrb.fr', 'MkEWBc', JSON.stringify(emptySegPayload)],
-            ['wrb.fr', 'MkEWBc', JSON.stringify(payload)],
+            ['wrb.fr', 'MkEWBc', JSON.stringify(payload), null, null, null, '0'],
         ])}`;
-        expect(api.parseGoogleBatchResponse(body)).toBe('第一句。第二句！');
-        expect(() => api.parseGoogleBatchResponse('[]')).toThrow('返回格式异常');
+        fetchMock.mockResolvedValueOnce(response('', 502)).mockResolvedValueOnce(response('', 502))
+            .mockResolvedValueOnce(response(body));
+        await expect(flush(api.translateGoogleTexts(['Sentence one. Sentence two!'], 'en', 'zh'))).resolves.toEqual(['第一句。第二句！']);
     });
 
     it('RPC 批量响应跳过损坏帧，在损坏 record[2]/HTML验证码/非数组响应时回退下一入口；非批模式保留空白段', async () => {
         const badRpcBody = `)]}'\n[broken\n${JSON.stringify([['other'], ['wrb.fr', 'MkEWBc', '{broken', null, null, null, '0']])}`;
+        const emptySegPayload = [null, [[[null, null, null, null, null, [['']]]]]];
+        for (const malformedRecord2 of [null, 'null', JSON.stringify(emptySegPayload)]) {
+            vi.resetModules(); api = await import('@/src/providers/translation/google'); ({withProviderSnapshot} = await import('./helpers/providerSnapshot')); fetchMock.mockReset();
+            const malformedBody = `)]}'\n${JSON.stringify([['wrb.fr', 'MkEWBc', malformedRecord2, null, null, null, '0']])}`;
+            fetchMock
+                .mockResolvedValueOnce(new Response('<html><body>captcha</body></html>', {status: 200}))
+                .mockResolvedValueOnce(new Response('{"not":"array"}', {status: 200}))
+                .mockResolvedValueOnce(response(badRpcBody))
+                .mockResolvedValueOnce(response(malformedBody));
+            await expect(flush(api.translateGoogleTexts(['First', 'Second'], 'en', 'zh'))).rejects.toThrow('返回格式异常');
+        }
+
+        vi.resetModules(); api = await import('@/src/providers/translation/google'); ({withProviderSnapshot} = await import('./helpers/providerSnapshot')); fetchMock.mockReset();
         fetchMock
             .mockResolvedValueOnce(new Response('<html><body>captcha</body></html>', {status: 200}))
             .mockResolvedValueOnce(new Response('{"not":"array"}', {status: 200}))

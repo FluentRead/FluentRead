@@ -36,7 +36,6 @@ import {
     promoteTermToGlossary,
     resolvePersonalCorrection,
     resolvePersonalCorrectionBatch,
-    seedConfirmedCorrectionsIntoDiscourse,
     type GlossaryPromotionConfigSnapshot,
 } from '@/src/services/reading-memory/public';
 import {createDiscourseContext} from '@/src/services/translation/context/discourse';
@@ -589,22 +588,13 @@ describe('shared reading-memory service: lookup, glossary promotion, and discour
         expect(patchConfig).not.toHaveBeenCalled();
     });
 
-    it('seeds confirmed corrections into DiscourseContext with user_confirmed precedence and wires pageDiscourse', () => {
+    it('wires pageDiscourse user_confirmed precedence for confirmed corrections', () => {
         const discourse = createDiscourseContext();
         discourse.replace('mat-1', 'en->zh', [
             {id: '0', section: 'sec-1', source: 'The kernel schedules threads.', position: 'p1'},
             {id: '1', section: 'sec-1', source: 'The kernel manages memory.', position: 'p2'},
         ], '0');
-        expect(seedConfirmedCorrectionsIntoDiscourse(discourse, [])).toBe(0);
-        const aborted = new AbortController();
-        aborted.abort();
-        expect(seedConfirmedCorrectionsIntoDiscourse(discourse, [{blockId: '0', source: 'The kernel schedules threads.', translation: '内核调度线程。'}], aborted.signal)).toBe(0);
-
-        const count = seedConfirmedCorrectionsIntoDiscourse(discourse, [
-            {blockId: '0', source: '   ', translation: 'ignored'},
-            {blockId: '0', source: 'The kernel schedules threads.', translation: '内核调度线程。'},
-        ]);
-        expect(count).toBe(1);
+        discourse.prepare('0', ['The kernel schedules threads.']).commit(['内核调度线程。'], true);
         const nextTicket = discourse.prepare('1', ['The kernel manages memory.']);
         expect(nextTicket.context).toContain('"kind":"user_confirmed"');
         expect(nextTicket.context).toContain('内核调度线程。');
@@ -1091,20 +1081,6 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         await expect(promoteTermToGlossary({
             source: 'Attention', target: '注意力', sourceLanguage: 'en', targetLanguage: 'zh-Hans', surface: 'web',
         }, {privateContext: () => false})).rejects.toThrow();
-
-        // seedConfirmedCorrectionsIntoDiscourse aborts mid-loop (line 305)
-        let seedAborted = false;
-        const seedSignal = {get aborted() {return seedAborted;}} as AbortSignal;
-        const fakeDiscourse = {
-            prepare: () => ({
-                evidence: '',
-                commit: () => {seedAborted = true;},
-            }),
-        };
-        expect(seedConfirmedCorrectionsIntoDiscourse(fakeDiscourse as never, [
-            {blockId: 'b1', source: 'One', translation: '一'},
-            {blockId: 'b2', source: 'Two', translation: '二'},
-        ], seedSignal)).toBe(1);
         vi.unstubAllGlobals();
     });
 

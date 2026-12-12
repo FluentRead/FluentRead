@@ -198,7 +198,7 @@ describe('悬浮球 content runtime', () => {
     mocks.config.disableFloatingBall = true;
     expect(runtime.mountFloatingBall({} as never)).toBeNull();
     expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
-    expect(runtime.toggleFloatingBallTranslation()).toBe(false);
+    expect(runtime.getFloatingBallAnchorElement()).toBeNull();
   });
 
   it('本次隐藏要求可信点击，卸载入口后同一文档无法重新挂载', async () => {
@@ -379,8 +379,6 @@ describe('悬浮球 content runtime', () => {
     statusListener('error');
     statusListener('translated');
     expect(setTranslationStatus.mock.calls).toEqual([['translating'], ['error'], ['translated']]);
-    expect(runtime.toggleFloatingBallTranslation()).toBe(true);
-    expect(toggleTranslation).toHaveBeenCalledOnce();
 
     options.props.onSettingsClick({isTrusted: true, currentTarget: document.createElement('button')});
     options.props.onPositionChanged('left', 0.25);
@@ -745,7 +743,7 @@ describe('悬浮球 content runtime', () => {
   });
 
   it.each(['old-first','new-first'] as const)('reopens after enable-disable-enable while mounts resolve %s', async order => {
-    const first=pendingUi(),second=pendingUi();const stale=ui(),live=ui({toggleTranslation:vi.fn()});
+    const first=pendingUi(),second=pendingUi();const setPopupOpen=vi.fn();const stale=ui(),live=ui({setPopupOpen});
     const stopOld=vi.fn(),stopNew=vi.fn();mocks.subscribeMangaTranslation.mockReturnValueOnce(stopOld).mockReturnValueOnce(stopNew);
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     const runtime=await import('@/src/features/floating-ball/content/runtime');
@@ -766,14 +764,14 @@ describe('悬浮球 content runtime', () => {
         second.resolve(live);await current;first.resolve(stale);
         await vi.waitFor(()=>expect(stale.remove).toHaveBeenCalledOnce());
       }
-      expect(runtime.toggleFloatingBallTranslation()).toBe(true);expect(live.remove).not.toHaveBeenCalled();
+      runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);expect(live.remove).not.toHaveBeenCalled();
       expect(stopOld).toHaveBeenCalledOnce();expect(stopNew).not.toHaveBeenCalled();
     } finally {runtime.unmountFloatingBall();vi.doUnmock('@/src/app/content/features');}
     expect(stopNew).toHaveBeenCalledOnce();
   });
 
   it('keeps the current mount owned when a canceled earlier mount fails late', async () => {
-    const first=pendingUi(),second=pendingUi();const live=ui({toggleTranslation:vi.fn()});
+    const first=pendingUi(),second=pendingUi();const setPopupOpen=vi.fn();const live=ui({setPopupOpen});
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     const consoleError=vi.spyOn(console,'error').mockImplementation(()=>undefined);
     const runtime=await import('@/src/features/floating-ball/content/runtime');
@@ -782,12 +780,12 @@ describe('悬浮球 content runtime', () => {
       first.reject(new Error('old mount failed'));await expect(old).resolves.toBeNull();
       expect(consoleError).toHaveBeenCalledWith('[FluentRead] 悬浮球挂载失败',expect.any(Error));
       expect(runtime.mountFloatingBall()).toBe(current);second.resolve(live);await current;
-      expect(runtime.toggleFloatingBallTranslation()).toBe(true);expect(live.remove).not.toHaveBeenCalled();
+      runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);expect(live.remove).not.toHaveBeenCalled();
     } finally {runtime.unmountFloatingBall();consoleError.mockRestore();}
   });
 
   it('does not let a synchronously reentered old creation replace the newer mount promise', async () => {
-    const first=pendingUi(),second=pendingUi();const stale=ui(),live=ui({toggleTranslation:vi.fn()});
+    const first=pendingUi(),second=pendingUi();const setPopupOpen=vi.fn();const stale=ui(),live=ui({setPopupOpen});
     const runtime=await import('@/src/features/floating-ball/content/runtime');const ctx={} as never;
     let newer:ReturnType<typeof runtime.mountFloatingBall>;
     mocks.createVueShadowUi.mockImplementationOnce(()=>{runtime.unmountFloatingBall();newer=runtime.mountFloatingBall(ctx);return first.promise;})
@@ -795,7 +793,7 @@ describe('悬浮球 content runtime', () => {
     const older=runtime.mountFloatingBall(ctx);
     expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);expect(runtime.mountFloatingBall()).toBe(newer!);
     first.resolve(stale);await older;expect(stale.remove).toHaveBeenCalledOnce();expect(runtime.mountFloatingBall()).toBe(newer!);
-    second.resolve(live);await newer!;expect(runtime.toggleFloatingBallTranslation()).toBe(true);runtime.unmountFloatingBall();
+    second.resolve(live);await newer!;runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);runtime.unmountFloatingBall();
   });
 
   it('keeps the newer presentation when a superseded creation fails synchronously', async () => {
@@ -832,7 +830,7 @@ describe('悬浮球 content runtime', () => {
     const older=runtime.mountFloatingBall(ctx);expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);
     expect(mocks.showPageNotice).toHaveBeenCalledOnce();const stale=ui();first.resolve(stale);await older;
     await vi.waitFor(()=>expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(3));
-    const live=ui({toggleTranslation:vi.fn()});third.resolve(live);await vi.waitFor(()=>expect(runtime.toggleFloatingBallTranslation()).toBe(true));
+    const setPopupOpen=vi.fn();const live=ui({setPopupOpen});third.resolve(live);await vi.waitFor(()=>{runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);});
     const other=ui();second.resolve(other);await vi.waitFor(()=>expect(other.remove).toHaveBeenCalledOnce());runtime.unmountFloatingBall();
   });
 
@@ -842,14 +840,14 @@ describe('悬浮球 content runtime', () => {
     const error=new Error('context unavailable');
     if(failure==='getURL')mocks.getURL.mockImplementationOnce(()=>{throw error;}).mockImplementationOnce(()=>{throw error;});
     else mocks.createVueShadowUi.mockImplementationOnce(()=>{throw error;}).mockImplementationOnce(()=>{throw error;});
-    const live=ui({toggleTranslation:vi.fn()});mocks.createVueShadowUi.mockResolvedValue(live);
+    const setPopupOpen=vi.fn();const live=ui({setPopupOpen});mocks.createVueShadowUi.mockResolvedValue(live);
     const consoleError=vi.spyOn(console,'error').mockImplementation(()=>undefined);
     const runtime=await import('@/src/features/floating-ball/content/runtime');
     try {
       await expect(runtime.mountFloatingBall({} as never)).resolves.toBeNull();
       await expect(runtime.mountFloatingBall()).resolves.toBeNull();
       expect(stopFirst).toHaveBeenCalledOnce();expect(stopSecond).toHaveBeenCalledOnce();
-      await runtime.mountFloatingBall();expect(runtime.toggleFloatingBallTranslation()).toBe(true);
+      await runtime.mountFloatingBall();runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);
       expect(mocks.showPageNotice).not.toHaveBeenCalled();expect(consoleError).toHaveBeenCalledTimes(2);
     } finally {runtime.unmountFloatingBall();consoleError.mockRestore();}
     expect(stopLive).toHaveBeenCalledOnce();
@@ -865,9 +863,9 @@ describe('悬浮球 content runtime', () => {
     expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);
     expect(mocks.showPageNotice).toHaveBeenCalledOnce();
     expect(mocks.showPageNotice).toHaveBeenCalledWith(expect.stringContaining('刷新'), 'error', expect.objectContaining({key:'floating-ball-mount-wait'}));
-    const staleFirst=ui(),staleSecond=ui(),live=ui({toggleTranslation:vi.fn()});
+    const setPopupOpen=vi.fn();const staleFirst=ui(),staleSecond=ui(),live=ui({setPopupOpen});
     first.resolve(staleFirst);await vi.waitFor(()=>expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(3));
-    third.resolve(live);await vi.waitFor(()=>expect(runtime.toggleFloatingBallTranslation()).toBe(true));
+    third.resolve(live);await vi.waitFor(()=>{runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);});
     // 被限流的调用等到重试完成才结算，registry 不会把它记为挂载失败。
     await expect(waiting).resolves.not.toBeNull();
     expect(mocks.dismissPageNotice).toHaveBeenCalledWith('floating-ball-mount-wait');
@@ -886,9 +884,9 @@ describe('悬浮球 content runtime', () => {
       else {Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});vi.spyOn(document,'addEventListener').mockImplementationOnce(()=>{throw new Error('listener unavailable');});}
       runtime.mountFloatingBall(ctx);
       expect(consoleError).toHaveBeenCalledWith('[FluentRead] 悬浮球恢复提示失败',expect.any(Error));
-      const stale=ui(),live=ui({toggleTranslation:vi.fn()});first.resolve(stale);
+      const setPopupOpen=vi.fn();const stale=ui(),live=ui({setPopupOpen});first.resolve(stale);
       await vi.waitFor(()=>expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(3));third.resolve(live);
-      await vi.waitFor(()=>expect(runtime.toggleFloatingBallTranslation()).toBe(true));
+      await vi.waitFor(()=>{runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);});
       const old=ui();second.resolve(old);await vi.waitFor(()=>expect(old.remove).toHaveBeenCalledOnce());
     } finally {runtime.unmountFloatingBall();vi.restoreAllMocks();}
   });
@@ -912,8 +910,8 @@ describe('悬浮球 content runtime', () => {
     mocks.config.on=false;const old=ui();first.resolve(old);await vi.waitFor(()=>expect(old.remove).toHaveBeenCalledOnce());
     expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);mocks.config.on=true;
     const current=runtime.mountFloatingBall(ctx);expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(3);
-    const live=ui({toggleTranslation:vi.fn()});third.resolve(live);await current;
-    expect(runtime.toggleFloatingBallTranslation()).toBe(true);const older=ui();second.resolve(older);
+    const setPopupOpen=vi.fn();const live=ui({setPopupOpen});third.resolve(live);await current;
+    runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);const older=ui();second.resolve(older);
     await vi.waitFor(()=>expect(older.remove).toHaveBeenCalledOnce());runtime.unmountFloatingBall();
   });
 
@@ -940,11 +938,11 @@ describe('悬浮球 content runtime', () => {
   });
 
   it.each(['mount','unmount'] as const)('preserves floating ball ownership if notice dismissal fails during %s', async phase => {
-    const live=ui({toggleTranslation:vi.fn()});mocks.createVueShadowUi.mockResolvedValue(live);
+    const setPopupOpen=vi.fn();const live=ui({setPopupOpen});mocks.createVueShadowUi.mockResolvedValue(live);
     const runtime=await import('@/src/features/floating-ball/content/runtime');const consoleError=vi.spyOn(console,'error').mockImplementation(()=>undefined);
     try {
       if(phase==='mount')mocks.dismissPageNotice.mockImplementationOnce(()=>{throw new Error('dismiss failed');});
-      await runtime.mountFloatingBall({} as never);expect(runtime.toggleFloatingBallTranslation()).toBe(true);
+      await runtime.mountFloatingBall({} as never);runtime.setFloatingBallPopupOpen(true);expect(setPopupOpen).toHaveBeenCalledWith(true);
       if(phase==='unmount')mocks.dismissPageNotice.mockImplementationOnce(()=>{throw new Error('dismiss failed');});
       runtime.unmountFloatingBall();expect(live.remove).toHaveBeenCalledOnce();
       expect(consoleError).toHaveBeenCalledWith('[FluentRead] 悬浮球恢复提示清理失败',expect.any(Error));

@@ -112,5 +112,3 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
         waitForConfigPersistenceQueue: () => waitForConfigPersistenceQueue(state),
     };
 }
-
-export type ConfigAuthority = ReturnType<typeof createConfigAuthority>;

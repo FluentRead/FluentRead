@@ -1220,7 +1220,7 @@ onUnmounted(() => {mounted.value = false; stopObserving?.(); stopPreview()})
 .local-tts-model-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .local-tts-model-heading > div { display: grid; gap: 3px; min-width: 0; }
 .local-tts-model-heading strong { color: var(--ink); font-size: 13px; font-weight: 550; line-height: 1.45; }
-.local-tts-model-heading small, .local-tts-model-status, .local-tts-warning, .local-tts-error { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.local-tts-model-heading small, .local-tts-model-status, .local-tts-error { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .local-tts-model-heading small { overflow-wrap: anywhere; }
 .local-tts-model-icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 8px; color: var(--brand-strong); background: var(--brand-soft); }
 .local-tts-model-icon svg, .local-tts-model-action svg { width: 15px; height: 15px; flex: none; }
@@ -1230,10 +1230,10 @@ onUnmounted(() => {mounted.value = false; stopObserving?.(); stopPreview()})
 .local-tts-model-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 112px; min-height: 34px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
 .local-tts-model-action:hover:not(:disabled) { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
 .local-tts-model-action:disabled { color: var(--muted); background: var(--surface-soft); opacity: .65; cursor: default; }
-.local-tts-warning, .local-tts-preview-error { margin: 0; padding: 0 20px 16px; }
+.local-tts-preview-error { margin: 0; padding: 0 20px 16px; }
 .local-tts-error-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 20px 16px; }
 .local-tts-error-row .local-tts-error { margin: 0; padding: 0; }
-.local-tts-warning, .local-tts-error { color: var(--el-color-danger); }
+.local-tts-error { color: var(--el-color-danger); }
 .local-tts-retry {
   display: inline-flex;
   align-items: center;
@@ -1268,7 +1268,7 @@ onUnmounted(() => {mounted.value = false; stopObserving?.(); stopPreview()})
   .local-tts-model-row { align-items: flex-start; flex-direction: column; padding: 14px 12px; }
   .local-tts-model-copy:has(.local-tts-model-progress) { align-self: stretch; }
   .local-tts-model-action { width: 100%; }
-  .local-tts-warning, .local-tts-preview-error, .local-tts-error-row { padding-right: 12px; padding-left: 12px; }
+  .local-tts-preview-error, .local-tts-error-row { padding-right: 12px; padding-left: 12px; }
 }
 @media (max-width: 480px) {
   .speech-settings :deep(.speech-source-row),

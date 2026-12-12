@@ -6,6 +6,10 @@
  */
 
 import {
+    finalizeServiceModelDimensions,
+    STATS_LOCALE_COLLATOR,
+} from './sanitize';
+import {
     buildDailyTimelineAxis,
     buildHourlyTimelineAxis,
     normalizeStatsRange,
@@ -165,17 +169,6 @@ export function emptyTranslationStatsTotals(): TranslationStatsTotals {
     return tupleToTranslationStatsTotals(createEmptyStatsTuple());
 }
 
-const LOCALE_COLLATOR = new Intl.Collator();
-
-function finalizeDimensions(modelsByService: Map<string, Set<string>>): TranslationStatsDimension[] {
-    return [...modelsByService]
-        .map(([serviceId, models]) => ({
-            serviceId,
-            models: [...models].sort(LOCALE_COLLATOR.compare),
-        }))
-        .sort((left, right) => LOCALE_COLLATOR.compare(left.serviceId, right.serviceId));
-}
-
 /** 从服务-模型键列表提取稳定排序后的筛选维度。 */
 export function collectTranslationStatsDimensions(
     pairs: readonly {serviceId: string; model: string}[],
@@ -189,7 +182,7 @@ export function collectTranslationStatsDimensions(
         }
         models.add(pair.model);
     }
-    return finalizeDimensions(modelsByService);
+    return finalizeServiceModelDimensions(modelsByService);
 }
 
 function rollupBucketKey(rollup: AnyPackedTranslationRollup): number {
@@ -248,8 +241,8 @@ function buildRouteItems(
     }
     items.sort((left, right) => (
         right.attemptCount - left.attemptCount
-        || LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
-        || LOCALE_COLLATOR.compare(left.route, right.route)
+        || STATS_LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
+        || STATS_LOCALE_COLLATOR.compare(left.route, right.route)
     ));
     return items;
 }
@@ -346,12 +339,12 @@ export function buildTranslationStatsSnapshot(input: TranslationStatsSnapshotInp
     }
     services.sort((left, right) => (
         right.requestCount - left.requestCount
-        || LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
-        || LOCALE_COLLATOR.compare(left.model, right.model)
+        || STATS_LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
+        || STATS_LOCALE_COLLATOR.compare(left.model, right.model)
     ));
 
     const dimensions = modelsByService
-        ? finalizeDimensions(modelsByService)
+        ? finalizeServiceModelDimensions(modelsByService)
         : input.dimensions!.map((dimension) => ({serviceId: dimension.serviceId, models: [...dimension.models]}));
 
     const availableServices = dimensions.map((dimension) => dimension.serviceId);

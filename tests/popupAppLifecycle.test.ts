@@ -217,11 +217,6 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
       state.config.theme='light';await drain();fixture.darkMode.onchange!();expect(document.documentElement.classList.contains('dark')).toBe(false)
     }finally{warn.mockRestore()}
   })
-  it('AI上下文偏好不触发重新翻译，暂停时旧开关无法修改偏好',async()=>{
-    await mount();state.openDrawer('aiContext');await drain();for(let i=0;i<50&&!document.querySelector('.ai-context-detail-switch');i++){await drain();await new Promise(resolve=>setTimeout(resolve,1))}
-    const before=state.config.enableAIContext;const old=eventOf(document.querySelector('.ai-context-detail-switch')!);old();await drain();expect(state.config.enableAIContext).toBe(!before);expect(commands()).toHaveLength(0)
-    state.config.on=false;await drain();old();expect(state.config.enableAIContext).toBe(!before);eventOf(document.querySelector('.ai-context-detail-switch')!)();expect(state.config.enableAIContext).toBe(!before)
-  })
   it('图片开关提交偏好，能力变化撤销旧点击并保留已有设置',async()=>{
     await mount();await openFeature('image');const before=state.config.disableImageTranslator;const old=eventOf(document.querySelector('[aria-label="启用或关闭图片翻译"]')!)
     old();await drain();expect(state.config.disableImageTranslator).toBe(!before);expect(patches).toHaveBeenLastCalledWith(expect.objectContaining({disableImageTranslator:!before}))
@@ -454,9 +449,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
       expect(escape().defaultPrevented).toBe(true);await drain();
       expect(state.drawerVisible).toBe(false);
     }
-    state.openDrawer('aiContext');await drain();
-    expect(state.drawerVisible).toBe(true);expect(state.activeDrawer).toBe('aiContext');
-    expect(escape().defaultPrevented).toBe(true);await drain();
+    state.openDrawer('services');await drain();
     expect(state.drawerVisible).toBe(true);expect(state.activeDrawer).toBe('services');
     expect(escape().defaultPrevented).toBe(true);await drain();
     expect(state.drawerVisible).toBe(false);

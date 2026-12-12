@@ -13,7 +13,6 @@ import {
 } from '@/src/core/edge-ai/mirrorPolicy';
 import {probeEdgeMirrors} from './mirrorProbe';
 import {cancelUnreadResponseBody} from './runtime';
-export type {ModelDownloadStatus} from '@/src/core/download/progress';
 export type ModelSourcePreference = 'auto' | 'official' | 'mirror';
 const OFFICIAL = EDGE_MIRROR_ORIGINS.huggingface;
 const MIRRORS = [EDGE_MIRROR_ORIGINS['hf-mirror']];

@@ -246,7 +246,7 @@ describe('内容脚本 runtime 消息协议', () => {
         expect(mocks.mountFloatingBall).toHaveBeenCalledOnce();
     });
 
-    it('拒绝非对象并为旧 clearCache 明确返回后台成功或失败', async () => {
+    it('拒绝非对象与未知消息且不触发站点状态更新', async () => {
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
         const updateSiteDisabled = vi.fn(async () => undefined);
         const handler = createContentRuntimeMessageHandler({} as never, {
@@ -256,44 +256,9 @@ describe('内容脚本 runtime 消息协议', () => {
         const respond = vi.fn();
 
         expect(handler(null, {}, respond)).toBe(false);
-        mocks.sendMessage.mockResolvedValueOnce({success: true});
-        expect(handler({message: 'clearCache'}, {}, respond)).toBe(true);
-        await Promise.resolve();
-        expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'clearTranslationCache'});
-        expect(respond).toHaveBeenCalledWith({success: true});
-
-        mocks.sendMessage.mockRejectedValueOnce(new Error('worker stopped'));
-        expect(handler({message: 'clearCache'}, {}, respond)).toBe(true);
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(respond).toHaveBeenLastCalledWith({success: false, error: 'worker stopped'});
-
-        mocks.sendMessage.mockResolvedValueOnce({success: false, error: 'IndexedDB blocked'});
-        expect(handler({message: 'clearCache'}, {}, respond)).toBe(true);
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(respond).toHaveBeenLastCalledWith({success: false, error: 'IndexedDB blocked'});
-
-        mocks.sendMessage.mockResolvedValueOnce(undefined);
-        expect(handler({message: 'clearCache'}, {}, respond)).toBe(true);
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(respond).toHaveBeenLastCalledWith({
-            success: false,
-            error: '后台未确认缓存清理成功',
-        });
-
-        mocks.sendMessage.mockRejectedValueOnce('worker stopped as text');
-        expect(handler({message: 'clearCache'}, {}, respond)).toBe(true);
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(respond).toHaveBeenLastCalledWith({
-            success: false,
-            error: 'worker stopped as text',
-        });
-        mocks.sendMessage.mockImplementationOnce(() => {throw new Error('Extension context invalidated');});
-        expect(handler({message: 'clearCache'}, {}, respond)).toBe(true);
-        expect(respond).toHaveBeenLastCalledWith({success: false, error: 'Extension context invalidated'});
+        expect(handler({message: 'clearCache'}, {}, respond)).toBe(false);
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+        expect(respond).not.toHaveBeenCalled();
         expect(updateSiteDisabled).not.toHaveBeenCalled();
     });
 

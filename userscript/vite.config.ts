@@ -196,8 +196,8 @@ export function findDexieGlobalRegistration(code: string): boolean {
     return DEXIE_GLOBAL_REGISTRATION.test(code);
 }
 
-export const compatibilityPreludeStart = '/* FluentRead userscript compatibility prelude:start */';
-export const compatibilityPreludeEnd = '/* FluentRead userscript compatibility prelude:end */';
+const compatibilityPreludeStart = '/* FluentRead userscript compatibility prelude:start */';
+const compatibilityPreludeEnd = '/* FluentRead userscript compatibility prelude:end */';
 export const executionGuardStart = '/* FluentRead userscript execution guard:start */';
 export const executionGuardEnd = '/* FluentRead userscript execution guard:end */';
 

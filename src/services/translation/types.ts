@@ -14,6 +14,7 @@ import type {SmartRoutingPreferences} from '@/src/core/config/smartRouting';
 import type {GlossaryLibrary} from '@/src/core/glossary';
 import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
 import type {TranslationRequestStatsEvent} from '@/src/core/stats/translationStatsTypes';
+import type {TranslationLanguages, TranslationLanguageOverride} from '@/src/core/translation/languages';
 import type {TranslationRequestScheduler, TranslationRequestIdentity, TranslationRequestLease} from './requestScheduler';
 
 /** 内部 symbol 无法由 content runtime 消息伪造，也不会进入网络 JSON。 */
@@ -217,15 +218,7 @@ export interface TranslationModelUsageRecord extends TranslationModelUsageObserv
     outcome: TranslationModelUsageOutcome;
 }
 
-export interface TranslationLanguageOverride {
-    sourceLanguage?: string;
-    targetLanguage?: string;
-}
-
-export interface TranslationLanguages {
-    sourceLanguage: string;
-    targetLanguage: string;
-}
+export type {TranslationLanguageOverride, TranslationLanguages};
 
 export interface TranslationCachePort {
     get: (key: string) => Promise<string | null>;

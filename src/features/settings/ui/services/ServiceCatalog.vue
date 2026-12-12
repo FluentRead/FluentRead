@@ -614,7 +614,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--brand-strong, #
 .credential-guide-summary::-webkit-details-marker { display: none; }
 .credential-guide-summary-copy { display: flex; min-width: 0; align-items: center; gap: 8px; }
 .credential-guide-summary-copy strong { min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-size: var(--fr-text-base, 13px); }
-.credential-guide-summary-action { margin-left: auto; color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); white-space: nowrap; }
 .credential-guide-chevron { margin-left: auto; width: 16px; height: 16px; flex: none; color: var(--muted); transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
 .credential-guide[open] .credential-guide-chevron { transform: rotate(180deg); }
 .credential-guide-body { display: grid; gap: 12px; padding: 14px 16px 16px; border-top: 1px solid var(--line); }

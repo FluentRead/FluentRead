@@ -1,21 +1,18 @@
 /**
  * @file tests/complexityClassifier.test.ts
  * 文件职责：验证翻译文本复杂度分类器的 CJK 归一化长度、句法结构、代码/数学/引用密度、术语/上下文加权与批量最大池化算法。
- * 主要内容：覆盖 classifyTranslationComplexity 与 computeEffectiveComplexityChars 的所有评分分支、自定义阈值边界、空输入与多元素批量最大池化。
+ * 主要内容：覆盖 classifyTranslationComplexity 的所有评分分支、自定义阈值边界、空输入与多元素批量最大池化。
  * 模块边界：纯算法单测，零外部副作用或全局状态依赖。
  */
 
 import {describe, expect, it} from 'vitest';
-import {
-    classifyTranslationComplexity,
-    computeEffectiveComplexityChars,
-} from '@/src/core/translation/complexityClassifier';
+import {classifyTranslationComplexity} from '@/src/core/translation/complexityClassifier';
 
 describe('translation complexity classifier', () => {
     it('computes CJK-weighted effective length and handles empty inputs', () => {
-        expect(computeEffectiveComplexityChars('   ')).toBe(0);
-        expect(computeEffectiveComplexityChars('Hello world')).toBe(11);
-        expect(computeEffectiveComplexityChars('你好世界')).toBe(8);
+        expect(classifyTranslationComplexity({origin: '   '}).effectiveChars).toBe(0);
+        expect(classifyTranslationComplexity({origin: 'Hello world'}).effectiveChars).toBe(11);
+        expect(classifyTranslationComplexity({origin: '你好世界'}).effectiveChars).toBe(8);
 
         expect(classifyTranslationComplexity({origin: '   '})).toEqual({
             tier: 'simple',

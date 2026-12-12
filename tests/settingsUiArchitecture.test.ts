@@ -547,7 +547,7 @@ describe('options UI composition architecture', () => {
     expect(drawerSections).toBeDefined()
     expect(Object.fromEntries([...drawerSections!.matchAll(/(\w+):\s*'([^']+)'/gu)]
       .map(([, drawer, section]) => [drawer, section]))).toEqual({
-      services: 'settings-services', aiContext: 'settings-translation', hover: 'settings-translation',
+      services: 'settings-services', hover: 'settings-translation',
       selection: 'settings-selection', appearance: 'settings-interface', image: 'settings-image-translation',
     })
     const popupTemplate = popup.match(/^<template>([\s\S]*?)^<\/template>/mu)?.[1]

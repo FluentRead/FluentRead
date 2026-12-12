@@ -91,14 +91,6 @@ export function isModelThinkingPreferenceEnabled(preference: ModelThinkingPrefer
     return preference === true || preference === 'on' || isModelThinkingEffort(preference);
 }
 
-export function isModelThinkingEnabled(
-    mapping: ModelThinkingMapping | undefined,
-    service: string,
-    model: string,
-): boolean {
-    return isModelThinkingPreferenceEnabled(getModelThinkingPreference(mapping, service, model));
-}
-
 export function withModelThinkingPreference(
     mapping: ModelThinkingMapping | undefined,
     service: string,

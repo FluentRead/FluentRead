@@ -141,20 +141,6 @@ export function getRequiredImageOcrLanguages(sourceLanguage: string): ImageOcrLa
     return [...IMAGE_OCR_RECOMMENDED_LANGUAGES];
 }
 
-/** 所有源语言已统一由 PaddleOCR 识别，不再回退独立 Tesseract 语言包。 */
-export function getMangaTesseractPack(_sourceLanguage: string): undefined {
-    return undefined;
-}
-
-export function getMangaOcrEngine(_sourceLanguage: string): 'paddle' {
-    return 'paddle';
-}
-
-/** 单图、漫画与圈选已统一使用内置共享 ONNX 的 PaddleOCR 引擎。 */
-export function getImageOcrEngine(_sourceLanguage: string, _preferred?: 'paddle' | 'tesseract'): 'paddle' {
-    return 'paddle';
-}
-
 export function normalizeImageOcrLanguageCodes(value: unknown): ImageOcrLanguageCode[] {
     if (!Array.isArray(value)) return [];
     const supported = new Set(IMAGE_OCR_LANGUAGE_PACKS.map(item => item.code));

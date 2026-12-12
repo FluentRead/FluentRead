@@ -5,7 +5,7 @@
  * 模块边界：只做轻量错误归类与导出，不发送网络请求、不依赖第三方 SDK 运行时或网关。
  */
 import {normalizeLlmTransportError, type LlmHttpFailure, type LlmTransportError} from './transport-errors';
-export {LlmTransportError, type LlmTransportErrorOptions} from './transport-errors';
+export {LlmTransportError} from './transport-errors';
 
 function isHttpFailure(value: unknown): value is LlmHttpFailure {
   return value instanceof Error

@@ -312,7 +312,6 @@ import type {MaterialBackupSharedBridge} from './MaterialBackupDialog.vue';
 const MaterialBackupDialog = defineAsyncComponent(() => import('./MaterialBackupDialog.vue'));
 
 const emit = defineEmits<{
-  navigate: [section: string];
   openTab: [tab: string];
 }>();
 

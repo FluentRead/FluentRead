@@ -427,16 +427,6 @@ async function clearConnection() {
 </script>
 
 <style scoped>
-.gist-telemetry {
-  display: grid;
-  gap: 8px;
-}
-.gist-link-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .gist-open-link {
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
@@ -506,12 +496,6 @@ async function clearConnection() {
   margin: 0;
 }
 @media (max-width: 600px) {
-  .gist-record {
-    flex: none;
-    width: 100%;
-    margin-inline-start: 0;
-    text-align: left;
-  }
   .gist-footer {
     display: grid;
     grid-template-columns: 1fr 1fr;

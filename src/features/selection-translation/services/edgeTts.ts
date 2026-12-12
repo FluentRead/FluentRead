@@ -33,6 +33,7 @@ import {
     formatEdgeTtsRate,
     splitEdgeTtsText,
 } from './edgeTtsPolicy';
+import {isAcceptableAudioContentType, looksLikeHtmlOrJsonPayload} from './ttsResponseValidation';
 
 export interface EdgeTtsAudio {
     audio: ArrayBuffer;
@@ -307,20 +308,6 @@ async function getEndpointToken(
     return awaitWithSignal(pendingTokenPromise, signal);
 }
 
-function isAcceptableEdgeAudioContentType(contentType: string): boolean {
-    const normalized = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
-    return !normalized || normalized.startsWith('audio/') || normalized === 'application/octet-stream';
-}
-
-function looksLikeEdgeNonAudioPayload(buffer: ArrayBuffer): boolean {
-    const head = new TextDecoder().decode(new Uint8Array(buffer.slice(0, 32))).trimStart().toLowerCase();
-    return head.startsWith('<!doctype')
-        || head.startsWith('<html')
-        || head.startsWith('<?xml')
-        || head.startsWith('{')
-        || head.startsWith('[');
-}
-
 async function synthesizeChunk(
     chunk: string,
     voice: string,
@@ -348,7 +335,7 @@ async function synthesizeChunk(
             throw createHttpStatusError(response, `Edge TTS synthesis failed (${voice})`);
         }
         const contentType = response.headers?.get('content-type') ?? '';
-        if (!isAcceptableEdgeAudioContentType(contentType)) {
+        if (!isAcceptableAudioContentType(contentType)) {
             cancelUnreadResponseBody(response);
             throw new Error(`Edge TTS synthesis returned non-audio response (${voice})`);
         }
@@ -356,7 +343,7 @@ async function synthesizeChunk(
         if (buffer.byteLength === 0) {
             throw new Error(`Edge TTS synthesis returned empty audio (${voice})`);
         }
-        if (looksLikeEdgeNonAudioPayload(buffer)) {
+        if (looksLikeHtmlOrJsonPayload(buffer)) {
             throw new Error(`Edge TTS synthesis returned non-audio response (${voice})`);
         }
         return buffer;

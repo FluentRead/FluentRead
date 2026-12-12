@@ -6,7 +6,7 @@
  */
 import {translateOpenAICompatible, type AiSdkTranslationRequest} from '@/src/providers/translation/ai-sdk/openai-transport';
 import {standaloneOpenAIExecution} from '@/src/providers/translation/ai-sdk/openai-http';
-export {AI_SDK_MAX_RETRIES, AI_SDK_REQUEST_TIMEOUT_MS, type AiSdkTranslationRequest} from '@/src/providers/translation/ai-sdk/openai-transport';
+export type {AiSdkTranslationRequest} from '@/src/providers/translation/ai-sdk/openai-transport';
 
 export function translateWithOpenAICompatibleAiSdk(request: AiSdkTranslationRequest): Promise<string | string[]> {
   return translateOpenAICompatible(request, standaloneOpenAIExecution);

@@ -116,6 +116,7 @@ const GENERIC_OPENAI_EFFORT_SERVICES = new Set<string>([
     services.mistral,
     services.infini,
     services.ollama,
+    services.rapidmlx,
 ]);
 
 export function resolveModelThinkingProtocol(

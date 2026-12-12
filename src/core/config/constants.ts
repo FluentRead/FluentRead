@@ -1,8 +1,9 @@
 /**
  * @file src/core/config/constants.ts
+ * 本地端点：Rapid-MLX 使用完整的 /v1/chat/completions 地址，避免调用方重复拼接版本路径。
  *
  * 文件职责：集中声明配置领域中跨模块复用的端点、请求方式、样式名和连接测试消息等稳定常量。
- * 主要内容：包含 MiniMax/MiMo 地域端点映射、云服务厂商与腾讯混元 TokenHub 地域端点、本地 Ollama 端点、服务 URL、POST/GET 常量以及 getMimoEndpoint 的回退解析，避免调用方各自复制协议字面量。 可核对的公开符号包括 MINIMAX_ENDPOINTS、MIMO_ENDPOINTS、getMimoEndpoint、DEFAULT_OLLAMA_ENDPOINT、AZURE_TRANSLATOR_ENDPOINT、VOLC_TRANSLATION_ENDPOINT、getAliyunTranslationEndpoint、getHuanYuanEndpoint、urls、method、CONNECTION_TEST_MESSAGE、tongyiTokenPlanUrl、constants。
+ * 主要内容：包含 MiniMax/MiMo 地域端点映射、云服务厂商与腾讯混元 TokenHub 地域端点、本地 Ollama 与 Rapid-MLX 端点、服务 URL、POST/GET 常量以及 getMimoEndpoint 的回退解析，避免调用方各自复制协议字面量。 可核对的公开符号包括 MINIMAX_ENDPOINTS、MIMO_ENDPOINTS、getMimoEndpoint、DEFAULT_OLLAMA_ENDPOINT、DEFAULT_RAPIDMLX_ENDPOINT、AZURE_TRANSLATOR_ENDPOINT、VOLC_TRANSLATION_ENDPOINT、getAliyunTranslationEndpoint、getHuanYuanEndpoint、urls、method、CONNECTION_TEST_MESSAGE、FETCH_PROVIDER_MODELS_MESSAGE、tongyiTokenPlanUrl、constants、styles。
  * 模块边界：本文件属于 core 领域层，只定义规则、类型与纯转换；不直接读写浏览器存储、不发起网络请求、不挂载 Vue/WXT 入口，持久化、协议调用和界面编排分别由 services、providers 与 features 承担。
  */
 
@@ -47,6 +48,9 @@ export function getMimoEndpoint(billingPlan: string, region: string): string {
 // 常量工具类
 /** 本地 Ollama 的默认监听地址；用户可在代理地址中改为局域网主机。 */
 export const DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions";
+
+/** Apple Silicon 本地 Rapid-MLX 的默认监听地址；用户可在服务地址或代理地址中改为自定义端口或主机。 */
+export const DEFAULT_RAPIDMLX_ENDPOINT = "http://127.0.0.1:8000/v1/chat/completions";
 
 /** Azure AI Translator 的全球接入点；地域只通过请求头声明，域名保持不变。 */
 export const AZURE_TRANSLATOR_ENDPOINT = "https://api.cognitive.microsofttranslator.com/translate";
@@ -110,6 +114,7 @@ export const urls: any = {
     [services.cheaperinference]: "https://api.cheaperinference.com/v1/chat/completions",
     [services.cheapaimodel]: "https://api.cheapaimodel.ai/v1/chat/completions",
     [services.ollama]: DEFAULT_OLLAMA_ENDPOINT,
+    [services.rapidmlx]: DEFAULT_RAPIDMLX_ENDPOINT,
     // 云服务厂商机器翻译。Azure、阿里云与火山引擎的实际域名由所选地域决定，
     // 这里登记默认地域的地址，供凭据绑定与设置页展示使用。
     [services.googleCloudTranslation]: "https://translation.googleapis.com/language/translate/v2",

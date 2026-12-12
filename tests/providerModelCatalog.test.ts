@@ -209,6 +209,19 @@ describe('fetchProviderModelCatalog', () => {
         expect(customRes.models).toEqual(['custom-text-model']);
         expect((runtimeFetchMock.mock.calls[5][1].headers as Headers).get('x-custom-tenant')).toBe('team-a');
 
+        runtimeFetchMock.mockResolvedValueOnce(jsonResponse({data: [{id: 'mlx-community/Qwen3.5-4B-MLX-4bit'}]}));
+        const rapidMlxRes = await fetchProviderModelCatalog(services.rapidmlx, {config: createTranslationProviderConfigSnapshot(config)});
+        expect(rapidMlxRes.supported).toBe(true);
+        expect(rapidMlxRes.models).toEqual(['mlx-community/Qwen3.5-4B-MLX-4bit']);
+        expect(runtimeFetchMock.mock.calls[6][0]).toBe('http://127.0.0.1:8000/v1/models');
+        expect((runtimeFetchMock.mock.calls[6][1].headers as Headers).get('authorization')).toBeNull();
+
+        config.proxy[services.rapidmlx] = 'http://127.0.0.1:8012/v1/chat/completions';
+        runtimeFetchMock.mockResolvedValueOnce(jsonResponse({data: [{id: 'mlx-community/Qwen3.5-9B-MLX-4bit'}]}));
+        expect((await fetchProviderModelCatalog(services.rapidmlx, {config: createTranslationProviderConfigSnapshot(config)})).models)
+            .toEqual(['mlx-community/Qwen3.5-9B-MLX-4bit']);
+        expect(runtimeFetchMock.mock.calls[7][0]).toBe('http://127.0.0.1:8012/v1/models');
+
         // Non-standard exact endpoint returns supported: false cleanly.
         config.customOpenAIProviders = [{
             id: 'custom:nonstandard',

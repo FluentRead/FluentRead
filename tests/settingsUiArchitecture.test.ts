@@ -972,7 +972,6 @@ describe('options UI composition architecture', () => {
     expect(general).toContain(':data-default-service="config.service"')
     expect(general).toContain('data-testid="translation-language-setting"')
     expect(general).toContain(':label="t(\'settings.general.defaultTargetLanguage\')"')
-    expect(general).toContain(':description="t(\'settings.general.defaultTargetLanguageDescription\')"')
     expect(general).toContain('data-testid="translation-display-settings"')
     expect(general).toContain('<SettingsItem label="默认网页翻译服务"')
     expect(general).toContain(":description=\"t('quickTranslation.defaultServiceDescription')\"")

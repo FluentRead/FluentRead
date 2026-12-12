@@ -154,7 +154,6 @@
     <div v-else-if="filter === 'disabled'" class="rule-empty-card">
       <span class="empty-icon"><UiIcon name="check-circle" :size="20" /></span>
       <strong>{{ wt('adaptation.emptyDisabledTitle') }}</strong>
-      <p>{{ wt('adaptation.emptyDisabledDesc') }}</p>
     </div>
 
     <div v-else class="rule-empty-card">

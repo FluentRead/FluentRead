@@ -1,6 +1,6 @@
 {
   "document.pdfFigures.settingLabel": "Translate embedded PDF images",
-  "document.pdfFigures.settingHint": "Detect and translate text inside PDF diagrams, flowcharts, and figures locally with OCR, and embed them into exported PDFs.",
+  "document.pdfFigures.settingHint": "Detects and translates diagram text in place via local OCR, preserved on export.",
   "document.pdfFigures.progress": "Translating figures {completed}/{total}",
   "document.pdfFigures.toolbarToggle": "Translated figures ({translated}/{total})",
   "document.pdfFigures.toolbarShowTranslated": "Show translated figures",

@@ -12,7 +12,7 @@
     </div>
     <p v-if="credentialWarning" class="ai-context-setup-details" role="alert">{{ translateLegacy(credentialWarning) }}</p>
     <div class="setting-row">
-      <span><strong>{{ t('popup.aiContext.preference') }}</strong><small>{{ t('popup.aiContext.preferenceHint') }}</small></span>
+      <span><strong>{{ t('popup.aiContext.preference') }}</strong></span>
       <button
         class="switch compact ai-context-detail-switch"
         type="button"
@@ -23,11 +23,14 @@
         :onClick="drawerActions.aiContext"
       ><i /></button>
     </div>
-    <dl class="ai-context-explanation">
-      <div><dt>{{ t('popup.aiContext.howTitle') }}</dt><dd>{{ t('popup.aiContext.how') }}</dd></div>
-      <div><dt>{{ t('popup.aiContext.costTitle') }}</dt><dd>{{ t('popup.aiContext.cost') }}</dd></div>
-      <div><dt>{{ t('popup.aiContext.applyTitle') }}</dt><dd>{{ t('popup.aiContext.apply') }}</dd></div>
-    </dl>
+    <details class="ai-context-more">
+      <summary>{{ t('popup.aiContext.howTitle') }}</summary>
+      <dl class="ai-context-explanation">
+        <div><dd>{{ t('popup.aiContext.how') }}</dd></div>
+        <div><dt>{{ t('popup.aiContext.costTitle') }}</dt><dd>{{ t('popup.aiContext.cost') }}</dd></div>
+        <div><dt>{{ t('popup.aiContext.applyTitle') }}</dt><dd>{{ t('popup.aiContext.apply') }}</dd></div>
+      </dl>
+    </details>
     <button class="secondary-action" type="button" data-testid="ai-context-settings" :onClick="drawerActions.serviceSettings">{{ t('popup.aiContext.configure') }} ↗</button>
   </div>
 

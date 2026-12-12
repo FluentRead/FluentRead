@@ -8,7 +8,7 @@
   <div class="request-limit-fields" :class="{ 'is-service': layout === 'service' }">
     <SettingsItem
       v-for="field in fields" :key="field.key" :label="translateLegacy(field.label)"
-      :description="layout === 'service' ? '' : helpOf(field)"
+      :help="layout === 'service' ? '' : helpOf(field)"
     >
       <template v-if="layout === 'service'" #copy>
         <div class="request-limit-label"><strong>{{ translateLegacy(field.label) }}</strong><FieldHelp :content="helpOf(field)" /></div>

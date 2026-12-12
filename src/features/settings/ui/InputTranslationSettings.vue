@@ -124,7 +124,7 @@
             type="button"
             class="input-translation-text-button"
             data-testid="input-translation-interval-reset"
-            :aria-label="t('inputTranslation.intervalResetAria')"
+            :aria-label="`${t('inputWriting.input.intervalLabel')} · ${t('inputWriting.input.intervalReset')}`"
             :disabled="interval === DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL"
             :onClick="actions.resetInterval"
           >

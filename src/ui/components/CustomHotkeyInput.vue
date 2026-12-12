@@ -19,7 +19,7 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="custom-hotkey-title"
-        aria-describedby="custom-hotkey-description"
+        aria-describedby="custom-hotkey-hint"
         tabindex="-1"
         @click.stop
         @keydown.tab="trapFocus"
@@ -27,7 +27,6 @@
         <header class="dialog-header">
           <div class="dialog-heading">
             <h2 id="custom-hotkey-title">自定义快捷键</h2>
-            <p id="custom-hotkey-description">为当前功能设置一个顺手、易记且不容易冲突的按键组合</p>
           </div>
           <button class="dialog-close" type="button" aria-label="关闭自定义快捷键" @click="handleCancel">
             <UiIcon name="close" />
@@ -72,7 +71,7 @@
               </span>
             </button>
 
-            <p class="field-hint">支持 Ctrl、Alt、Shift 与字母或功能键组合；不支持使用 CMD/Meta 键</p>
+            <p id="custom-hotkey-hint" class="field-hint">支持 Ctrl、Alt、Shift 与字母或功能键组合；不支持使用 CMD/Meta 键</p>
           </section>
 
           <div
@@ -93,7 +92,6 @@
               <div>
                 <h3>推荐快捷键</h3>
               </div>
-              <span class="section-note">也可以直接录制</span>
             </div>
             <div class="preset-buttons">
               <button
@@ -110,11 +108,6 @@
               </button>
             </div>
           </section>
-
-          <aside class="help-section">
-            <span class="help-icon"><UiIcon name="info" :size="16" /></span>
-            <p>建议使用修饰键组合，避免与浏览器、系统或网页已有快捷键冲突。设置完成后，快捷键会立即应用。</p>
-          </aside>
         </div>
 
         <footer class="dialog-footer">

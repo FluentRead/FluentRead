@@ -13,7 +13,7 @@
       </div>
     </template>
     <template v-if="props.config.sectionTranslationHotkeyEnabled">
-      <SettingsItem :label="t('sectionTranslation.settings.hotkey')" :description="t('sectionTranslation.settings.hotkeyDescription')">
+      <SettingsItem :label="t('sectionTranslation.settings.hotkey')">
         <div class="hotkey-config">
           <el-select :model-value="props.config.sectionTranslationHotkey" data-testid="section-translation-hotkey" :aria-label="t('sectionTranslation.settings.hotkey')" @change="handleHotkeyChange">
             <el-option v-for="item in SECTION_TRANSLATION_HOTKEY_OPTIONS" :key="item.value" :value="item.value" :label="item.label" data-i18n-ignore />

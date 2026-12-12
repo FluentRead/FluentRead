@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "상세 펼치기",
   "modelUsage.log.collapse": "상세 접기",
   "modelUsage.log.countBadge": "{count}건",
-  "modelUsage.log.privacyHint": "시간, 서비스/모델, 용도, 상태, 소요 시간 및 토큰 수치만 기록하며 원문, 번역문, 프롬프트, URL, API 키는 저장하지 않습니다.",
+  "modelUsage.log.privacyHint": "호출 메타데이터와 토큰 수만 기록하며 원문, 번역, 키는 저장하지 않습니다.",
   "modelUsage.log.range": "{start}–{end} / 전체 {total}건",
   "modelUsage.log.purpose": "용도",
   "modelUsage.log.allPurposes": "전체 용도",

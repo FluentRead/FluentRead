@@ -52,13 +52,12 @@
       <SettingsItem
         data-testid="translation-language-setting"
         :label="t('settings.general.defaultTargetLanguage')"
-        :description="t('settings.general.defaultTargetLanguageDescription')"
       >
         <el-select v-model="config.to" data-config-field="to" :aria-label="t('settings.general.defaultTargetLanguage')" :placeholder="t('settings.general.targetLanguagePlaceholder')" filterable>
           <el-option v-for="item in options.to" :key="item.value" data-i18n-ignore class="select-left" :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)" :value="item.value" />
         </el-select>
       </SettingsItem>
-      <SettingsItem label="翻译模式" description="双语对照保留原文，仅译文模式会替换原文显示">
+      <SettingsItem label="翻译模式">
         <SegmentedControl v-model="config.display" :options="options.display" label="翻译模式" />
       </SettingsItem>
     </SettingsGroup>
@@ -73,7 +72,7 @@
         </template>
         <UiLanguageSelector compact :active="viewActive && props.activeSection === 'settings-general'" />
       </SettingsItem>
-      <SettingsItem :label="t('settings.general.theme')" :description="t('settings.general.themeDescription')">
+      <SettingsItem :label="t('settings.general.theme')">
         <SegmentedControl v-model="config.theme" :options="options.theme" :label="t('settings.general.theme')" />
       </SettingsItem>
       <ToolbarClickSetting v-if="ToolbarClickSetting" :config="config" />
@@ -154,7 +153,6 @@
         <SettingsItem
           v-if="['en', 'zh-Hans', 'zh-Hant'].includes(config.to)"
           label="中英双向划词"
-          description="选中中英文时自动互译"
         >
           <el-switch v-model="config.selectionTranslatorBidirectional" class="settings-toggle" aria-label="中英双向划词" />
         </SettingsItem>
@@ -274,7 +272,7 @@
           <SettingsItem label="全文翻译范围" help="“按阅读进度”预翻译可视区域附近的内容；“立即翻译到网页底部”处理已加载的整页及后续新增内容，可能增加无限滚动页面的请求量和费用；下次启动全文翻译时生效">
             <SegmentedControl v-model="config.fullPageTranslationMode" :options="fullPageTranslationModeOptions" label="全文翻译范围" />
           </SettingsItem>
-          <SettingsItem :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')" :help="t('settings.general.aiContextHelp')">
+          <SettingsItem :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')">
             <el-switch v-model="config.enableAIContext" class="settings-toggle" :aria-label="t('popup.aiContext.settingsTitle')" />
           </SettingsItem>
           <SettingsItem :label="t('settings.general.progressPanel')" :description="t('settings.general.progressPanelDescription')">
@@ -405,10 +403,10 @@
                 </div>
               </div>
             </SettingsItem>
-            <SettingsItem label="会议平台自动开启双语字幕" description="在 Teams、Zoom、Google Meet 网页会议中自动开启可用字幕">
+            <SettingsItem label="会议平台自动开启双语字幕" description="支持 Teams、Zoom、Google Meet">
               <el-switch v-model="config.videoMeetingAutoEnabled" class="settings-toggle" aria-label="会议平台自动开启双语字幕" />
             </SettingsItem>
-            <SettingsItem label="优先使用人工字幕" description="YouTube、Udemy、Disney+ 有目标语言人工字幕时优先使用">
+            <SettingsItem label="优先使用人工字幕" description="适用于 YouTube、Udemy、Disney+">
               <el-switch v-model="config.videoPreferHumanSubtitles" class="settings-toggle" aria-label="优先使用人工字幕" />
             </SettingsItem>
             <SettingsItem
@@ -477,7 +475,7 @@
         <SettingsGroup :title="t('settings.requestLimits.globalTitle')" :description="t('settings.requestLimits.globalHelp')">
           <div data-testid="translation-scheduler-settings">
             <RequestLimitFields :active="viewActive && props.activeSection === 'settings-advanced'" :model-value="config" @update:model-value="Object.assign(config, $event)" />
-            <SettingsItem data-testid="ai-request-timeout-settings" :label="t('settings.requestLimits.aiTimeout')" :description="t('settings.requestLimits.aiTimeoutHelp')">
+            <SettingsItem data-testid="ai-request-timeout-settings" :label="t('settings.requestLimits.aiTimeout')" :help="t('settings.requestLimits.aiTimeoutHelp')">
               <SettingsNumberInput
                 :key="requestSettingsContext.revision.value"
                 :model-value="aiRequestTimeoutSeconds"
@@ -495,7 +493,7 @@
             </SettingsItem>
             <SettingsItem
               :label="t('settings.requestLimits.apiKeyRecovery')"
-              :description="t('settings.requestLimits.apiKeyRecoveryHelp')"
+              :help="t('settings.requestLimits.apiKeyRecoveryHelp')"
             >
               <div data-testid="api-key-recovery-setting">
                 <SettingsNumberInput

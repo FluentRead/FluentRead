@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "Ver detalles",
   "modelUsage.log.collapse": "Ocultar detalles",
   "modelUsage.log.countBadge": "{count} llamadas",
-  "modelUsage.log.privacyHint": "Solo guarda hora, servicio/modelo, uso, estado, duración y tokens. Nunca guarda textos, prompts, URLs ni claves API.",
+  "modelUsage.log.privacyHint": "Solo registra metadatos y tokens; nunca textos originales, traducciones ni claves.",
   "modelUsage.log.range": "{start}–{end} de {total}",
   "modelUsage.log.purpose": "Uso",
   "modelUsage.log.allPurposes": "Todos los usos",

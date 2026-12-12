@@ -271,9 +271,15 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: 1.35; le
 .ai-context-detail-state p { margin: 1px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .ai-context-details .setting-row > span { min-width: 0; }
 .ai-context-details .setting-row small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.5; }
-.ai-context-explanation { display: grid; gap: 14px; margin: 0; }
-.ai-context-explanation dt { margin-bottom: 4px; color: var(--ink); font-size: 12px; font-weight: 700; }
-.ai-context-explanation dd { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
+.ai-context-more { border-top: 1px solid var(--line); padding-top: 10px; }
+.ai-context-more > summary { cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 600; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.ai-context-more > summary::-webkit-details-marker { display: none; }
+.ai-context-more > summary::after { content: "›"; font-size: 14px; line-height: 1; transition: transform 140ms ease; transform: rotate(90deg); }
+.ai-context-more[open] > summary::after { transform: rotate(-90deg); }
+.ai-context-more[open] > summary { margin-bottom: 10px; color: var(--ink); }
+.ai-context-explanation { display: grid; gap: 10px; margin: 0; }
+.ai-context-explanation dt { margin-bottom: 3px; color: var(--ink); font-size: 11px; font-weight: 650; }
+.ai-context-explanation dd { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
 .site-rule-row {
   display: grid; min-height: 0; margin-top: 8px; padding: 0;
   border: 0; border-radius: 0; background: none; box-shadow: none;

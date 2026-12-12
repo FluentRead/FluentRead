@@ -1,6 +1,6 @@
 {
   "document.pdfFigures.settingLabel": "Traducir imágenes incrustadas en PDF",
-  "document.pdfFigures.settingHint": "Detecta y traduce localmente con OCR el texto de diagramas, esquemas y figuras PDF, incluyéndolas en el archivo exportado.",
+  "document.pdfFigures.settingHint": "Detecta y traduce texto en diagramas con OCR local y lo conserva al exportar.",
   "document.pdfFigures.progress": "Traduciendo figuras {completed}/{total}",
   "document.pdfFigures.toolbarToggle": "Figuras traducidas ({translated}/{total})",
   "document.pdfFigures.toolbarShowTranslated": "Mostrar figuras traducidas",

@@ -1,6 +1,6 @@
 {
   "document.pdfFigures.settingLabel": "Traduire les images intégrées du PDF",
-  "document.pdfFigures.settingHint": "Détecte et traduit localement par OCR le texte des schémas, organigrammes et figures PDF, puis les intègre au fichier exporté.",
+  "document.pdfFigures.settingHint": "Détecte et traduit sur place le texte des schémas via OCR local, conservé à l’export.",
   "document.pdfFigures.progress": "Traduction des figures {completed}/{total}",
   "document.pdfFigures.toolbarToggle": "Figures traduites ({translated}/{total})",
   "document.pdfFigures.toolbarShowTranslated": "Afficher les figures traduites",

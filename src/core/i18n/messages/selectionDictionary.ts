@@ -10,7 +10,7 @@ export const selectionDictionaryChineseMessages = {
     'selection.dictionary.source': '词典来源',
     'selection.dictionary.auto': '默认（自动选择）',
     'selection.dictionary.local': 'ECDICT 本地词库',
-    'selection.dictionary.help': '默认优先使用本地词库，未命中时自动查询在线词典；指定后只查询所选词典。',
+    'selection.dictionary.help': '默认优先查本地词库，未命中再查在线词典',
 } as const;
 
 export const selectionDictionaryMessages: Readonly<Record<UiLanguage, Readonly<Record<string, string>>>> = {
@@ -19,42 +19,42 @@ export const selectionDictionaryMessages: Readonly<Record<UiLanguage, Readonly<R
         'selection.dictionary.source': '詞典來源',
         'selection.dictionary.auto': '預設（自動選擇）',
         'selection.dictionary.local': 'ECDICT 本機詞庫',
-        'selection.dictionary.help': '預設優先使用本機詞庫，未命中時自動查詢線上詞典；指定後只查詢所選詞典。',
+        'selection.dictionary.help': '預設優先查本機詞庫，未命中再查線上詞典',
     },
     'en-US': {
         'selection.dictionary.source': 'Dictionary source',
         'selection.dictionary.auto': 'Default (automatic)',
         'selection.dictionary.local': 'ECDICT local dictionary',
-        'selection.dictionary.help': 'By default, use the local dictionary first, then online sources if needed. Selecting a source queries only that dictionary.',
+        'selection.dictionary.help': 'Checks local dictionaries first, then falls back to online lookup',
     },
     'ja-JP': {
         'selection.dictionary.source': '辞書の参照先',
         'selection.dictionary.auto': '既定（自動選択）',
         'selection.dictionary.local': 'ECDICT ローカル辞書',
-        'selection.dictionary.help': '既定ではローカル辞書を優先し、見つからない場合はオンライン辞書を検索します。参照先を指定すると、その辞書だけを検索します。',
+        'selection.dictionary.help': 'まずローカル辞書を引き、見つからない場合のみオンライン辞書を検索',
     },
     'ko-KR': {
         'selection.dictionary.source': '사전 출처',
         'selection.dictionary.auto': '기본값(자동 선택)',
         'selection.dictionary.local': 'ECDICT 로컬 사전',
-        'selection.dictionary.help': '기본적으로 로컬 사전을 먼저 검색하고, 없으면 온라인 사전을 검색합니다. 출처를 지정하면 해당 사전만 검색합니다.',
+        'selection.dictionary.help': '로컬 사전을 먼저 찾고 없을 때 온라인 사전을 조회합니다',
     },
     'fr-FR': {
         'selection.dictionary.source': 'Source du dictionnaire',
         'selection.dictionary.auto': 'Par défaut (automatique)',
         'selection.dictionary.local': 'Dictionnaire local ECDICT',
-        'selection.dictionary.help': 'Par défaut, le dictionnaire local est consulté en premier, puis les sources en ligne si nécessaire. Une source choisie est la seule consultée.',
+        'selection.dictionary.help': 'Interroge d’abord les dictionnaires locaux, puis en ligne si besoin',
     },
     'ru-RU': {
         'selection.dictionary.source': 'Источник словаря',
         'selection.dictionary.auto': 'По умолчанию (автоматически)',
         'selection.dictionary.local': 'Локальный словарь ECDICT',
-        'selection.dictionary.help': 'По умолчанию сначала используется локальный словарь, затем при необходимости онлайн-источники. При выборе источника запрос отправляется только в этот словарь.',
+        'selection.dictionary.help': 'Сначала ищет в локальных словарях, затем — в онлайн-словарях',
     },
     'es-ES': {
         'selection.dictionary.source': 'Fuente del diccionario',
         'selection.dictionary.auto': 'Predeterminado (automático)',
         'selection.dictionary.local': 'Diccionario local ECDICT',
-        'selection.dictionary.help': 'De forma predeterminada se consulta primero el diccionario local y después las fuentes en línea si es necesario. Al elegir una fuente, solo se consulta ese diccionario.',
+        'selection.dictionary.help': 'Consulta primero diccionarios locales y luego en línea si no hay coincidencia',
     },
 };

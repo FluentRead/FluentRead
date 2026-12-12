@@ -1,6 +1,6 @@
 {
   "modelThinking.ariaLabel": "Nivel de razonamiento del modelo actual",
-  "modelThinking.help": "Se guarda por servicio + modelo. Los modelos verificados solo muestran niveles compatibles; los servicios compatibles no verificados usan Auto (sin enviar parámetro) por defecto. El cuerpo de solicitud personalizado sigue teniendo prioridad.",
+  "modelThinking.help": "Guardado por modelo; «Auto» no envía parámetros en APIs no verificadas y el cuerpo personalizado tiene prioridad",
   "modelThinking.option.auto": "Automático (predeterminado)",
   "modelThinking.option.autoGeneric": "Automático (sin parámetro)",
   "modelThinking.option.off": "Desactivado",
@@ -19,6 +19,6 @@
   "modelThinking.note.effort": "Admite niveles mediante {param} y recuerda el ajuste por servicio y modelo.",
   "modelThinking.note.toggle": "Este modelo solo admite Activado/Desactivado ({param}), sin niveles intermedios.",
   "modelThinking.note.deepseekChat": "DeepSeek Chat solo admite Activado/Desactivado (thinking.type); cambia al formato Responses para ajustar el nivel.",
-  "modelThinking.note.generic": "No verificado por modelo. Automático omite el parámetro; al elegir un nivel se envía {param}. Vuelve a Automático si no es compatible.",
-  "modelThinking.note.unsupported": "Este modelo no admite parámetros de razonamiento. Usa el cuerpo de solicitud personalizado si necesitas campos específicos."
+  "modelThinking.note.generic": "No verificado por modelo; «Auto» no envía parámetros",
+  "modelThinking.note.unsupported": "Este modelo no admite niveles de razonamiento"
 }

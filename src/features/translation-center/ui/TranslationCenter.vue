@@ -262,7 +262,6 @@
                 <header class="service-picker-header">
                   <div>
                     <strong>{{ ct('manageTitle') }}</strong>
-                    <p v-if="surface !== 'sidebar'">{{ ct('manageHint') }}</p>
                   </div>
                   <button
                     class="service-picker-close icon-button"

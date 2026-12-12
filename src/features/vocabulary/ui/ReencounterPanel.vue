@@ -35,12 +35,12 @@
         <p v-if="state.actionError" class="error" role="alert" data-testid="reencounter-action-error">{{ state.actionError.startsWith('readingMemory.') ? t(state.actionError) : translateLegacy(state.actionError) }}</p>
       </template>
       <p v-if="state.error" class="error" role="alert">{{ state.error === '收藏暂时无法读取' ? t('reencounter.readFailed') : translateLegacy(state.error) }} <button type="button" @click="retry">{{ t('reencounter.retry') }}</button></p>
-      <div class="meaning-actions"><button v-if="canExplain" class="primary" type="button" :disabled="busy" @click="explain">{{ answer ? t('reencounter.explainAgain') : t('reencounter.explain') }}</button><button v-if="busy" type="button" @click="stop">{{ t('reencounter.stop') }}</button><button v-if="!canExplain" type="button" @click="settings">{{ t('reencounter.setup') }}</button></div>
+      <div class="meaning-actions"><button v-if="canExplain" class="primary" type="button" :disabled="busy" :title="t('reencounter.requestScope')" @click="explain">{{ answer ? t('reencounter.explainAgain') : t('reencounter.explain') }}</button><button v-if="busy" type="button" @click="stop">{{ t('reencounter.stop') }}</button><button v-if="!canExplain" type="button" @click="settings">{{ t('reencounter.setup') }}</button></div>
       <p v-if="busy" class="hint" role="status">{{ t('reencounter.explaining') }}</p>
       <ReadingAnswer v-if="answer" :text="answer" />
       <p v-if="error" class="error" role="alert">{{ translateLegacy(error) }} <button type="button" @click="explain">{{ t('reencounter.retry') }}</button></p>
       <p v-if="notice" class="hint" role="status">{{ translateLegacy(notice) }}</p>
-      <p class="hint">{{ contextAllowed ? t('reencounter.requestScope') : t('reencounter.contextDisabled') }}</p>
+      <p v-if="!contextAllowed" class="hint">{{ t('reencounter.contextDisabled') }}</p>
       <footer><nav v-if="state.occurrences.length > 1" :aria-label="t('reencounter.navigation')"><button type="button" :aria-label="t('reencounter.previous')" @click="step(-1)">‹</button><span>{{ currentIndex + 1 }} / {{ state.occurrences.length }}</span><button type="button" :aria-label="t('reencounter.next')" @click="step(1)">›</button></nav><details><summary>{{ t('reencounter.options') }}</summary><div class="menu"><button type="button" @click="pause">{{ t('reencounter.pause') }}</button><button type="button" @click="disable">{{ t('reencounter.disable') }}</button></div></details></footer>
     </section>
   </div>

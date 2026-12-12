@@ -9,7 +9,7 @@
     <p v-if="!browserCapabilities.areaTranslation" class="area-settings-note" role="status">{{ t('area.settings.unavailable') }}</p>
     <FeatureEnableCard :model-value="props.enabled" :title="t(props.compact ? 'area.settings.title' : 'area.settings.enabled')" :description="t('area.settings.shortcut', {shortcut: hotkeyDisplayName})" :disabled="!browserCapabilities.areaTranslation" @update:model-value="emit('update:enabled', $event)" />
     <div v-if="props.enabled" class="area-translation-details">
-    <SettingsItem :label="t('area.settings.hotkey')" :description="t('area.settings.hotkeyDescription')" :disabled="!browserCapabilities.areaTranslation">
+    <SettingsItem :label="t('area.settings.hotkey')" :disabled="!browserCapabilities.areaTranslation">
       <div class="hotkey-config">
         <el-select :model-value="props.config.selectionAreaHotkey" :aria-label="t('area.settings.hotkey')" :disabled="!browserCapabilities.areaTranslation" @change="handleHotkeyChange">
           <el-option v-for="item in AREA_TRANSLATION_HOTKEY_OPTIONS" :key="item.value" :value="item.value" :label="item.label" data-i18n-ignore />
@@ -25,7 +25,7 @@
       </div>
     </SettingsItem>
     <p v-if="unavailableMessage" class="area-settings-note area-settings-warning" role="status">{{ unavailableMessage }}</p>
-    <SettingsItem :label="t('area.settings.recognitionMode')" :description="t(prefersVision ? capabilityMessageKey : 'area.settings.recognitionModeDescription')" :help="t(prefersVision ? 'area.settings.visionPrivacy' : 'area.settings.privacy')">
+    <SettingsItem :label="t('area.settings.recognitionMode')" :description="prefersVision ? t(capabilityMessageKey) : ''" :help="t(prefersVision ? 'area.settings.visionPrivacy' : 'area.settings.privacy')">
       <el-select v-model="props.config.areaRecognitionMode" data-testid="area-recognition-mode" :aria-label="t('area.settings.recognitionMode')">
         <el-option value="prefer-vision" :label="t('area.settings.recognitionVision')" />
         <el-option value="ocr" :label="t('area.settings.recognitionOcr')" />
@@ -47,7 +47,6 @@
     </div>
   </SettingsGroup>
   <el-dialog v-model="promptEditorOpen" :title="t('area.settings.visionPrompt')" width="min(640px, calc(100vw - 32px))" :append-to-body="!optionsUiRoot" destroy-on-close>
-    <p class="area-prompt-description">{{ t('area.settings.visionPromptDescription') }}</p>
     <el-input :model-value="props.config.areaVisionPrompt" data-testid="area-vision-prompt" type="textarea" :rows="8" :aria-label="t('area.settings.visionPrompt')" @update:model-value="updateVisionPrompt" />
     <template #footer>
       <div class="area-prompt-actions">

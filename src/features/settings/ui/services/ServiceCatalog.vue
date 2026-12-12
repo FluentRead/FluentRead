@@ -124,7 +124,7 @@
             <UiIcon class="credential-guide-chevron" name="chevron-down" :size="16" />
           </summary>
           <div class="credential-guide-body">
-            <small>免费额度与超额处理以厂商控制台和当前套餐为准</small>
+            <small>额度以厂商控制台为准</small>
             <ol class="credential-guide-steps">
               <li v-for="(step, index) in credentialGuide.steps" :key="index">{{ step }}</li>
             </ol>

@@ -1,6 +1,6 @@
 {
   "document.pdfFigures.settingLabel": "Переводить встроенные изображения в PDF",
-  "document.pdfFigures.settingHint": "Локально распознаёт и переводит текст на схемах, диаграммах и рисунках PDF с помощью OCR, а также встраивает результат в экспорт.",
+  "document.pdfFigures.settingHint": "Распознаёт и переводит текст на схемах локальным OCR с сохранением при экспорте.",
   "document.pdfFigures.progress": "Перевод рисунков {completed}/{total}",
   "document.pdfFigures.toolbarToggle": "Переведённые рисунки ({translated}/{total})",
   "document.pdfFigures.toolbarShowTranslated": "Показать переведённые рисунки",

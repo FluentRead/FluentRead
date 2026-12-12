@@ -1,6 +1,6 @@
 {
   "modelThinking.ariaLabel": "Reasoning effort for current model",
-  "modelThinking.help": "Saved per service + model. Verified models only show supported levels; unverified OpenAI-compatible models default to Auto (no parameter sent) and pass your chosen level when selected. Custom request body still takes precedence.",
+  "modelThinking.help": "Saved per model; unverified endpoints omit the parameter on Auto, and custom bodies take priority",
   "modelThinking.option.auto": "Auto (model default)",
   "modelThinking.option.autoGeneric": "Auto (omit parameter)",
   "modelThinking.option.off": "Off",
@@ -19,6 +19,6 @@
   "modelThinking.note.effort": "Supports reasoning levels via {param}, remembered per service and model.",
   "modelThinking.note.toggle": "This model only supports On/Off ({param}), without discrete effort levels.",
   "modelThinking.note.deepseekChat": "DeepSeek Chat only supports On/Off (thinking.type); switch to Responses API for effort levels.",
-  "modelThinking.note.generic": "Not verified per model. Auto omits the parameter; selecting a level sends {param}. Switch back to Auto if unsupported.",
-  "modelThinking.note.unsupported": "This model does not support reasoning parameters. Use Custom Request Body if you need custom fields."
+  "modelThinking.note.generic": "Not verified per model; Auto sends no parameter",
+  "modelThinking.note.unsupported": "This model does not support thinking levels"
 }

@@ -1,11 +1,11 @@
 {
   "safari.permissions.siteTitle": "Требуется доступ к сайту в Safari",
-  "safari.permissions.sitePromptKnown": "Safari ещё не разрешил FluentRead доступ к {host}. Разрешите доступ, чтобы перевести эту страницу.",
-  "safari.permissions.sitePromptRedacted": "Safari ограничивает доступ к этой вкладке. Откройте Safari «Настройки → Расширения → FluentRead», разрешите доступ для этого сайта (или всех сайтов) и повторите попытку.",
+  "safari.permissions.sitePromptKnown": "Разрешите доступ к {host}, чтобы переводить эту страницу.",
+  "safari.permissions.sitePromptRedacted": "Разрешите FluentRead доступ к этому сайту в настройках Safari → Расширения и повторите.",
   "safari.permissions.allowThisSite": "Разрешить этот сайт",
   "safari.permissions.granting": "Запрос разрешения…",
-  "safari.permissions.accessDenied": "Доступ не предоставлен. Повторите попытку или разрешите его в Safari «Настройки → Расширения → FluentRead».",
-  "safari.permissions.siteGranted": "Доступ к {host} разрешён. Обновите страницу, если перевод не начался.",
+  "safari.permissions.accessDenied": "Доступ не предоставлен. Повторите попытку или разрешите доступ в настройках Safari.",
+  "safari.permissions.siteGranted": "Доступ к {host} открыт. Обновите страницу при необходимости.",
   "safari.permissions.serviceAccessNeeded": "Safari ещё не разрешил доступ к {host}. Проверка подключения и запросы перевода могут завершаться ошибкой.",
   "safari.permissions.grantServiceAccess": "Разрешить {host}",
   "safari.permissions.dismiss": "Закрыть"

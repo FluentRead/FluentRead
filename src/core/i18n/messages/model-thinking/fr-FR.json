@@ -1,6 +1,6 @@
 {
   "modelThinking.ariaLabel": "Niveau de raisonnement du modèle actuel",
-  "modelThinking.help": "Mémorisé par service + modèle. Les modèles vérifiés n'affichent que les niveaux pris en charge ; les API compatibles non vérifiées restent sur Auto (aucun paramètre envoyé) par défaut. Le corps de requête personnalisé reste prioritaire.",
+  "modelThinking.help": "Enregistré par modèle ; Auto n’envoie aucun paramètre sur API non vérifiée, le corps personnalisé reste prioritaire",
   "modelThinking.option.auto": "Auto (par défaut du modèle)",
   "modelThinking.option.autoGeneric": "Auto (ne rien envoyer)",
   "modelThinking.option.off": "Désactivé",
@@ -19,6 +19,6 @@
   "modelThinking.note.effort": "Prend en charge les niveaux via {param}, mémorisés par service et modèle.",
   "modelThinking.note.toggle": "Ce modèle prend uniquement en charge Activé/Désactivé ({param}), sans paliers intermédiaires.",
   "modelThinking.note.deepseekChat": "DeepSeek Chat prend uniquement en charge Activé/Désactivé (thinking.type) ; passez au format Responses pour choisir un niveau.",
-  "modelThinking.note.generic": "Non vérifié par modèle. Auto n'envoie aucun paramètre ; choisir un niveau envoie {param}. Revenez sur Auto en cas d'erreur.",
-  "modelThinking.note.unsupported": "Ce modèle ne prend pas en charge les paramètres de raisonnement. Utilisez le corps de requête personnalisé si besoin."
+  "modelThinking.note.generic": "Non vérifié par modèle ; Auto n’envoie aucun paramètre",
+  "modelThinking.note.unsupported": "Ce modèle ne prend pas en charge le niveau de réflexion"
 }

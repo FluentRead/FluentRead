@@ -103,15 +103,14 @@
       <p v-if="service === services.microsoft || service === services.google || service === services.bilibili" class="configuration-scope" data-service-no-setup>{{ t('settings.organization.noSetup') }}</p>
     <template v-if="service === services.myMemory">
       <div class="connection-field" data-mymemory-email>
-        <div class="connection-field-label"><strong>联系邮箱（可选）</strong><small>不填写也可以使用</small></div>
+        <div class="connection-field-label"><strong>联系邮箱（可选）</strong></div>
         <div class="connection-field-control">
           <el-input :model-value="myMemoryEmailDraft" :onUpdate:modelValue="fieldActions.myMemoryEmail" type="email" aria-label="MyMemory 联系邮箱" placeholder="不填写也可以使用" :aria-invalid="myMemoryEmailInvalid" :onChange="fieldActions.commitMyMemoryEmail" />
           <small v-if="myMemoryEmailInvalid" class="field-warning" role="status">请输入有效邮箱，或留空</small>
         </div>
       </div>
       <div class="official-translation-help" data-mymemory-help>
-        <p>匿名使用每天限 5,000 字符，提供有效邮箱后每天限 50,000 字符；邮箱会随请求发送给 MyMemory</p>
-        <p>自动识别来源语言时使用本地检测；无法可靠识别时，请手动选择来源语言</p>
+        <p>填邮箱可从 5,000 提升至 50,000 字符/天（邮箱随请求发送）</p>
         <a href="https://mymemory.translated.net/doc/usagelimits.php" target="_blank" rel="noreferrer">官方额度说明</a>
       </div>
     </template>
@@ -135,7 +134,7 @@
 
     <template v-if="compute.showCustomOpenAI && customProvider">
       <div class="connection-field" data-testid="custom-service-name-row">
-        <div class="connection-field-label"><strong>服务名称</strong><FieldHelp :content="translateLegacy('仅用于识别此接口')" /></div>
+        <div class="connection-field-label"><strong>服务名称</strong></div>
         <div class="connection-field-control">
           <el-input
             :model-value="customProvider.name"
@@ -165,16 +164,18 @@
     <div v-if="service === services.deepL" class="connection-field" data-deepl-api-plan>
       <div class="connection-field-label">
         <strong>{{ t('settings.services.deepl.plan') }}</strong>
+        <FieldHelp :content="t('settings.services.deepl.planHelp')">
+          <template #content>
+            <p>{{ t('settings.services.deepl.planHelp') }}</p>
+            <p data-deepl-endpoint>{{ t('settings.services.deepl.endpoint') }}：<code>{{ deeplEndpoint }}</code></p>
+          </template>
+        </FieldHelp>
       </div>
       <div class="connection-field-control">
         <el-select :model-value="config.deeplApiPlan" :onUpdate:modelValue="fieldActions.deeplApiPlan" :aria-label="t('settings.services.deepl.plan')">
           <el-option value="free" :label="t('settings.services.deepl.free')" />
           <el-option value="pro" :label="t('settings.services.deepl.pro')" />
         </el-select>
-        <p class="provider-field-help">{{ t('settings.services.deepl.planHelp') }}</p>
-        <p class="provider-field-help" data-deepl-endpoint>
-          {{ t('settings.services.deepl.endpoint') }}<br /><code>{{ deeplEndpoint }}</code>
-        </p>
         <p v-if="config.proxy[service]?.trim()" class="provider-field-help" data-deepl-proxy-override>
           {{ t('settings.services.deepl.proxyOverride') }}
         </p>
@@ -216,7 +217,7 @@
     <div v-if="compute.showToken && compute.showServiceSecret" class="connection-field credential-field" :data-cloud-credential="compute.showCloudVendor ? 'token' : undefined">
       <div class="connection-field-label">
         <strong>{{ compute.showCloudVendor ? compute.cloudCredentialLabels.token : 'API Key' }}</strong>
-        <small>{{ compute.showCloudVendor ? '来自厂商控制台' : (effectiveModelLabel || '当前模型') }}</small>
+        <small v-if="!compute.showCloudVendor && effectiveModelLabel">{{ effectiveModelLabel }}</small>
       </div>
       <div class="connection-field-control credential-control">
         <el-input
@@ -236,7 +237,6 @@
     <div v-if="compute.showServiceSecret" class="connection-field credential-field" data-cloud-credential="secret">
       <div class="connection-field-label">
         <strong>{{ compute.cloudCredentialLabels.secret }}</strong>
-        <small>与上方密钥成对使用</small>
       </div>
       <div class="connection-field-control credential-control">
         <el-input
@@ -343,13 +343,13 @@
     </div>
 
 
-    <div v-if="compute.showYoudao" class="connection-field"><div class="connection-field-label"><strong>App Key</strong></div><div class="connection-field-control"><el-input :model-value="config.youdaoAppKey" :onUpdate:modelValue="fieldActions.youdaoAppKey" aria-label="App Key" placeholder="有道 AppKey" /><p class="provider-field-help">有道翻译服务提供的 App Key</p></div></div>
-    <div v-if="compute.showYoudao" class="connection-field"><div class="connection-field-label"><strong>App Secret</strong></div><div class="connection-field-control"><el-input :model-value="config.youdaoAppSecret" :onUpdate:modelValue="fieldActions.youdaoAppSecret" aria-label="App Secret" type="password" show-password placeholder="有道 AppSecret" /><p class="provider-field-help">有道翻译服务提供的 App Secret</p></div></div>
+    <div v-if="compute.showYoudao" class="connection-field"><div class="connection-field-label"><strong>App Key</strong></div><div class="connection-field-control"><el-input :model-value="config.youdaoAppKey" :onUpdate:modelValue="fieldActions.youdaoAppKey" aria-label="App Key" placeholder="有道 AppKey" /></div></div>
+    <div v-if="compute.showYoudao" class="connection-field"><div class="connection-field-label"><strong>App Secret</strong></div><div class="connection-field-control"><el-input :model-value="config.youdaoAppSecret" :onUpdate:modelValue="fieldActions.youdaoAppSecret" aria-label="App Secret" type="password" show-password placeholder="有道 AppSecret" /></div></div>
 
-    <div v-if="compute.showTencent" class="connection-field"><div class="connection-field-label"><strong>Secret ID</strong></div><div class="connection-field-control"><el-input :model-value="config.tencentSecretId" :onUpdate:modelValue="fieldActions.tencentSecretId" aria-label="Secret ID" placeholder="腾讯云 SecretId" /><p class="provider-field-help">腾讯云翻译服务提供的 SecretId</p></div></div>
-    <div v-if="compute.showTencent" class="connection-field"><div class="connection-field-label"><strong>Secret Key</strong></div><div class="connection-field-control"><el-input :model-value="config.tencentSecretKey" :onUpdate:modelValue="fieldActions.tencentSecretKey" aria-label="Secret Key" type="password" show-password placeholder="腾讯云 SecretKey" /><p class="provider-field-help">腾讯云翻译服务提供的 SecretKey</p></div></div>
+    <div v-if="compute.showTencent" class="connection-field"><div class="connection-field-label"><strong>Secret ID</strong></div><div class="connection-field-control"><el-input :model-value="config.tencentSecretId" :onUpdate:modelValue="fieldActions.tencentSecretId" aria-label="Secret ID" placeholder="腾讯云 SecretId" /></div></div>
+    <div v-if="compute.showTencent" class="connection-field"><div class="connection-field-label"><strong>Secret Key</strong></div><div class="connection-field-control"><el-input :model-value="config.tencentSecretKey" :onUpdate:modelValue="fieldActions.tencentSecretKey" aria-label="Secret Key" type="password" show-password placeholder="腾讯云 SecretKey" /></div></div>
 
-    <div v-if="compute.showNewAPI" class="connection-field"><div class="connection-field-label"><strong>NewAPI接口</strong></div><div class="connection-field-control"><el-input :model-value="config.newApiUrl" :onUpdate:modelValue="fieldActions.newApiUrl" aria-label="接口地址" placeholder="请输入 New API 接口地址" /><p class="provider-field-help">填写 New API 服务的接口地址</p></div></div>
+    <div v-if="compute.showNewAPI" class="connection-field"><div class="connection-field-label"><strong>NewAPI接口</strong></div><div class="connection-field-control"><el-input :model-value="config.newApiUrl" :onUpdate:modelValue="fieldActions.newApiUrl" aria-label="接口地址" placeholder="请输入 New API 接口地址" /></div></div>
 
     <ApiKeyList :active="active" :context="config" :context-key="service"
       v-if="compute.showToken && !compute.showServiceSecret"
@@ -451,7 +451,6 @@
     <el-tab-pane v-if="settingsTabs.prompts" name="prompts" :label="t(SETTINGS_TAB_LABELS.prompts)">
       <section id="service-prompts-settings" class="service-settings-panel" data-configuration-group="prompts">
           <div class="custom-template-heading">
-            <p class="configuration-scope">{{ t('settings.organization.promptsHelp') }}</p>
             <div class="custom-template-actions">
               <button type="button" class="prompt-sync-button" data-testid="prompt-sync-all" :disabled="!active || activeSettingsTab !== 'prompts' || serviceActionOpen || promptSyncTargets.length === 0" :onClick="syncPromptTemplates">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h13a5 5 0 0 1 5 5M17 20l4-4-4-4M21 16H8a5 5 0 0 1-5-5" /></svg>
@@ -511,7 +510,7 @@
     </el-tab-pane>
     <el-tab-pane v-if="settingsTabs['custom-request']" name="custom-request" :label="t(SETTINGS_TAB_LABELS['custom-request'])">
       <section id="service-custom-request-settings" class="service-settings-panel" data-configuration-group="custom-request">
-        <div v-if="compute.showDeepseekApiType" class="connection-field"><div class="connection-field-label"><strong>API 格式</strong><FieldHelp :content="translateLegacy('选择 DeepSeek 接口使用的 API 格式')" /></div><div class="connection-field-control"><el-select :model-value="config.deepseekApiType" :onUpdate:modelValue="fieldActions.deepseekApiType" aria-label="API 格式" placeholder="请选择 API 格式"><el-option class="select-left" v-for="item in options.deepseekApiType" :key="item.value" :label="item.label" :value="item.value" /></el-select></div></div>
+        <div v-if="compute.showDeepseekApiType" class="connection-field"><div class="connection-field-label"><strong>API 格式</strong></div><div class="connection-field-control"><el-select :model-value="config.deepseekApiType" :onUpdate:modelValue="fieldActions.deepseekApiType" aria-label="API 格式" placeholder="请选择 API 格式"><el-option class="select-left" v-for="item in options.deepseekApiType" :key="item.value" :label="item.label" :value="item.value" /></el-select></div></div>
 
           <div v-if="compute.showAI && compute.showProxy" class="connection-field"><div class="connection-field-label"><strong>代理地址</strong><FieldHelp :content="translateLegacy('可选的代理地址；填写后，当前 AI 服务请求会优先发送到这里')" /></div><div class="connection-field-control"><el-input :model-value="config.proxy[service]" :onUpdate:modelValue="fieldActions.proxy" aria-label="代理地址" placeholder="默认直连自定义接口" /></div></div>
 

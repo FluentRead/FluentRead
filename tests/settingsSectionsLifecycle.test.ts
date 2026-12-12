@@ -666,11 +666,7 @@ describe('新服务对话框实际模板首次挂载与后续实例归属', () =
         const timeout = document.querySelector('[data-testid="composite-member-timeout"]')! as unknown as HTMLInputElement;
         expect(timeout).not.toBeNull();
         expect(timeout.closest('details')).toBeNull();
-        const timeoutDescriptionId = timeout.getAttribute('aria-describedby');
-        expect(timeoutDescriptionId).toBeTruthy();
-        const timeoutDescription = document.getElementById(timeoutDescriptionId!);
-        expect(timeoutDescription?.textContent).toBe('settings.services.composite.timeoutBehavior');
-        expect(timeoutDescription?.closest('details, [hidden], [aria-hidden="true"]')).toBeNull();
+        expect(timeout.getAttribute('aria-label')).toContain('settings.services.composite.timeout');
         const select = document.querySelector('[data-testid="composite-member-select"]')!;
         function addMember(service: string) {
             const option = select.querySelector(`option[value="${service}"]`)!;

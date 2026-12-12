@@ -46,7 +46,6 @@
     <SettingsItem
       class="speech-rate-row"
       :label="t('settings.tts.rate')"
-      :description="t('settings.tts.rateDescription')"
       data-testid="speech-rate"
     >
       <div class="tts-rate-group" role="radiogroup" :aria-label="t('settings.tts.rate')" :aria-disabled="!active">

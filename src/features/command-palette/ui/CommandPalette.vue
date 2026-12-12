@@ -80,12 +80,12 @@
               :class="{ 'is-active': activeId === item.id }"
               :aria-selected="activeId === item.id"
               :data-command-id="item.id"
+              :title="item.description"
               @mouseenter="setActiveById(item.id)"
               @click="executeItem(item)"
             >
               <span class="fr-palette-option-main">
                 <span class="fr-palette-option-title">{{ item.title }}</span>
-                <span class="fr-palette-option-desc">{{ item.description }}</span>
               </span>
               <span class="fr-palette-option-meta">
                 <span v-if="item.badge" class="fr-palette-badge">{{ item.badge }}</span>

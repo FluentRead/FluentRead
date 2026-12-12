@@ -263,7 +263,7 @@ describe('视频字幕显示模式切换快捷键配置', () => {
 
     it('模块化视频字幕快捷键八语文案键集与占位符完全一致且非空', () => {
         const expectedKeys = Object.keys(videoSubtitleShortcutChineseMessages).sort();
-        expect(expectedKeys).toHaveLength(16);
+        expect(expectedKeys).toHaveLength(14);
         const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/gu)].map((match) => match[1]).sort();
         for (const [language, catalog] of Object.entries(videoSubtitleShortcutMessages)) {
             expect(Object.keys(catalog).sort(), language).toEqual(expectedKeys);

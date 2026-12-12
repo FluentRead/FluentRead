@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "展開明細",
   "modelUsage.log.collapse": "收合明細",
   "modelUsage.log.countBadge": "{count} 筆",
-  "modelUsage.log.privacyHint": "僅儲存時間、服務與模型、呼叫場景、狀態、耗時及 Token 數值；不記錄任何原文、譯文、提示詞、網頁網址或 API Key。",
+  "modelUsage.log.privacyHint": "僅紀錄呼叫中繼資料與 Token 數值，不儲存原文、譯文或金鑰。",
   "modelUsage.log.range": "第 {start}–{end} 筆，共 {total} 筆",
   "modelUsage.log.purpose": "場景",
   "modelUsage.log.allPurposes": "全部場景",

@@ -10,7 +10,6 @@
       <header class="editor-header">
         <div class="editor-header-copy">
           <h3>{{ tr(editingId ? '编辑规则' : '新建规则') }}</h3>
-          <p>{{ tr('每行填写一项，保存后应用到网页') }}</p>
         </div>
         <button type="button" :disabled="saving" @click="emit('cancel')">{{ tr('结束编辑') }}</button>
       </header>
@@ -66,7 +65,7 @@
             <span class="mode-card-copy">
               <strong>
                 <UiIcon name="layers" :size="14" />
-                <span>{{ tr('补充识别：在通用正文上增加指定区域') }}</span>
+                <span>{{ wt('adaptation.modeAugmentShort') }}</span>
               </strong>
               <small>{{ wt('adaptation.editorModeAugmentDesc') }}</small>
             </span>
@@ -76,7 +75,7 @@
             <span class="mode-card-copy">
               <strong>
                 <UiIcon name="target" :size="14" />
-                <span>{{ tr('限定范围：只翻译指定的正文区域') }}</span>
+                <span>{{ wt('adaptation.modeFocusShort') }}</span>
               </strong>
               <small>{{ wt('adaptation.editorModeFocusDesc') }}</small>
             </span>
@@ -98,7 +97,6 @@
             <header class="content-row-heading">
               <h5 :id="'site-content-heading-' + index">
                 {{ tr('区域') }} {{ index + 1 }}
-                <small>{{ tr('基于 CSS 选择器') }}</small>
               </h5>
               <button
                 type="button"

@@ -1,9 +1,9 @@
 {
   "settings.advanced.translationLoadingStyle.dailyRandom.label": "매일 랜덤",
-  "settings.advanced.translationLoadingStyle.dailyRandom.description": "매일 다른 로딩 스타일로 자동 전환되며 하루 동안 모든 페이지에서 일관되게 유지됩니다.",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "매일 자동 변경",
   "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "오늘 · {style}",
   "settings.advanced.translationLoadingStyle.eachRandom.label": "매번 랜덤",
-  "settings.advanced.translationLoadingStyle.eachRandom.description": "번역할 때마다 로딩 스타일을 무작위로 선택해 매번 새로운 느낌을 줍니다.",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "번역마다 무작위 변경",
   "settings.advanced.translationLoadingStyle.eachRandom.badge": "매번 변경",
   "settings.advanced.translationLoadingStyle.star.label": "반짝이는 별",
   "settings.advanced.translationLoadingStyle.star.description": "황금빛 오각별이 작은 반짝임과 함께 흔들리며 기다림에 생기를 더합니다.",

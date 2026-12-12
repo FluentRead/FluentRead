@@ -80,7 +80,7 @@
               :class="{ 'is-active': activeId === item.id }"
               :aria-selected="activeId === item.id"
               :data-command-id="item.id"
-              :title="item.description || undefined"
+              :title="item.description"
               @mouseenter="setActiveById(item.id)"
               @click="executeItem(item)"
             >

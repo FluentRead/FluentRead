@@ -81,6 +81,42 @@ describe('fluentread-cloud HTTP client', () => {
         expect(() => normalizeCloudApiBaseUrl('http://localhost.evil.com:8787')).toThrowError(expect.objectContaining({code: 'INSECURE_API_URL'}));
     });
 
+    it('reports a missing OTP endpoint as ENDPOINT_NOT_FOUND instead of SLOT_NOT_FOUND', async () => {
+        const fetchMock = vi.fn<typeof fetch>();
+        const client = createFluentReadCloudClient({
+            fetch: fetchMock,
+            getBaseUrl: () => 'https://cloud.thinkstu.com',
+            getTokens: () => null,
+            onTokensRefreshed: () => undefined,
+            onAuthInvalidated: () => undefined,
+        });
+
+        // 已下线的托管部署返回纯文本 404（无 JSON 错误体）。
+        fetchMock.mockResolvedValueOnce(new Response('The deployment could not be found on Vercel.\n\nDEPLOYMENT_NOT_FOUND', {
+            status: 404,
+            headers: {'Content-Type': 'text/plain; charset=utf-8'},
+        }));
+        await expect(client.requestOtp('user@example.com', 'https://cloud.example.com/')).rejects.toMatchObject({
+            code: 'ENDPOINT_NOT_FOUND',
+            status: 404,
+            message: '云服务接口不存在（HTTP 404），请检查服务地址是否正确。',
+        });
+        expect(fetchMock).toHaveBeenLastCalledWith('https://cloud.example.com/v1/auth/otp/request', expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({email: 'user@example.com'}),
+            redirect: 'error',
+        }));
+
+        // FluentRead 云服务端的未知路由返回 {error:{code:'NOT_FOUND'}}，同样归为端点不存在并保留服务端说明。
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'NOT_FOUND', message: 'endpoint not found'}}, 404));
+        await expect(client.requestOtp('user@example.com')).rejects.toMatchObject({
+            code: 'ENDPOINT_NOT_FOUND',
+            status: 404,
+            message: 'endpoint not found',
+        });
+        expect(fetchMock).toHaveBeenLastCalledWith('https://cloud.thinkstu.com/v1/auth/otp/request', expect.anything());
+    });
+
     it('handles health, OTP login, logout, and error responses', async () => {
         let tokens: CloudAuthTokens | null = null;
         const fetchMock = vi.fn<typeof fetch>();
@@ -349,6 +385,10 @@ describe('fluentread-cloud HTTP client', () => {
         fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'VAULT_NOT_INITIALIZED', message: 'no vault'}}, 404));
         await expect(client.getSlot('settings')).rejects.toMatchObject({code: 'VAULT_NOT_INITIALIZED'});
 
+        // 无服务端错误码的裸 404（如错误服务地址）不得被当作空槽位，避免误判为可初始化上传。
+        fetchMock.mockResolvedValueOnce(new Response('Not Found', {status: 404}));
+        await expect(client.getSlot('settings')).rejects.toMatchObject({code: 'ENDPOINT_NOT_FOUND', status: 404});
+
         fetchMock.mockResolvedValueOnce(jsonResponse(sampleEnvelope, 200, {ETag: '"e1"', 'X-Vault-Version': '1', 'X-Vault-Revision': '1'}));
         expect(await client.getSlot('settings')).toMatchObject({status: 'ok', etag: '"e1"', vaultVersion: 1, revision: 1});
 
@@ -397,7 +437,7 @@ describe('fluentread-cloud HTTP client', () => {
         const statusCases: Array<[number, string]> = [
             [400, 'INVALID_INPUT'],
             [401, 'UNAUTHORIZED'],
-            [404, 'SLOT_NOT_FOUND'],
+            [404, 'ENDPOINT_NOT_FOUND'],
             [409, 'VAULT_VERSION_MISMATCH'],
             [412, 'PRECONDITION_FAILED'],
             [413, 'PAYLOAD_TOO_LARGE'],

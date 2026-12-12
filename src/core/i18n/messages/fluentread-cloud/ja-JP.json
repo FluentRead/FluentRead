@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "ネットワークエラー。接続先を確認してください。",
   "error.INVALID_API_URL": "接続先 URL の形式が無効です。",
   "error.INSECURE_API_URL": "リモートのセルフホスト接続先は HTTPS が必須です。",
+  "error.ENDPOINT_NOT_FOUND": "クラウドサービスのエンドポイントが見つかりません（HTTP 404）。接続先 URL を確認してください。",
   "error.ROLLBACK_DETECTED": "クラウドバージョンの巻き戻りを検出したため同期を中止しました。",
   "error.IDEMPOTENCY_CONFLICT": "重複リクエストが競合しました。再試行してください。",
   "error.INVALID_INPUT": "入力内容が無効です。確認してもう一度お試しください。",

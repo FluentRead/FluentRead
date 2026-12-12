@@ -353,17 +353,18 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(JSON.stringify(cloudSyncHubMessages['en-US'])).not.toMatch(/[\u3400-\u9fff]/u);
     });
 
-    it('renders the 5 active providers in CloudConfigBackup (hiding unconfigured OneDrive), switches panels cleanly, persists selection, and updates privacy shield per provider', async () => {
-        // Previously saved 'onedrive' selection safely falls back to default when OneDrive is hidden
-        storage.set('fluentread-cloud-backup-method', 'onedrive');
+    it('renders the 5 active providers in CloudConfigBackup (hiding unconfigured OneDrive and disabled FluentRead Cloud), switches panels cleanly, persists selection, and updates privacy shield per provider', async () => {
+        // Previously saved 'onedrive' or 'fluentread-cloud' selection safely falls back to default when hidden
+        storage.set('fluentread-cloud-backup-method', 'fluentread-cloud');
         const host = mountComponent(CloudConfigBackup);
         await settle();
 
         expect(host.querySelector('[data-testid="cloud-method-onedrive"]')).toBeNull();
+        expect(host.querySelector('[data-testid="cloud-method-fluentread-cloud"]')).toBeNull();
+        expect(host.querySelector('[data-testid="cloud-provider-grid"]')?.classList.contains('is-five')).toBe(true);
         const renderedOrder = [...host.querySelectorAll('.cloud-provider-card')].map(el => el.getAttribute('data-provider'));
-        expect(renderedOrder).toEqual(['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav', 'fluentread-cloud']);
-        expect(host.querySelector('[data-provider="fluentread-cloud"] .cloud-provider-title')?.textContent).toBe('FluentRead 云');
-        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav', 'fluentread-cloud']) {
+        expect(renderedOrder).toEqual(['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']);
+        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']) {
             expect(host.querySelector(`[data-testid="cloud-method-${id}"]`), id).not.toBeNull();
         }
         expect(host.querySelector('[data-testid="cloud-provider-tooltip-google-drive"]')?.textContent).toContain('settings.cloudHub.pill.chromiumDesktop');
@@ -428,6 +429,7 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
 
         expect(mocks.send.mock.calls.some(([msg]) => (msg as {type?: string})?.type === 'oneDriveEncryptedSync')).toBe(false);
         expect(mocks.send.mock.calls.some(([msg]) => (msg as {type?: string})?.type === 'googleDriveEncryptedSync')).toBe(false);
+        expect(mocks.send.mock.calls.some(([msg]) => (msg as {type?: string})?.type === 'fluentReadCloudSync')).toBe(false);
 
         // All 5 active status dots and semantic pills populated on initial mount without clicking other cards
         expect(host.querySelector('[data-testid="cloud-status-dot-google-drive"]')?.className).toContain('is-ready');
@@ -445,8 +447,7 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(host.querySelector('[data-testid="cloud-status-dot-webdav"]')?.className).toContain('is-setup-needed');
         expect(host.querySelector('[data-testid="cloud-status-pill-webdav"]')?.textContent).toBe('settings.cloudHub.pill.setupNeeded');
 
-        expect(host.querySelector('[data-testid="cloud-status-dot-fluentread-cloud"]')?.className).toContain('is-setup-needed');
-        expect(host.querySelector('[data-testid="cloud-status-pill-fluentread-cloud"]')?.textContent).toBe('未登录');
+        expect(host.querySelector('[data-testid="cloud-status-dot-fluentread-cloud"]')).toBeNull();
 
         // Runtime error mentioning GitHub/WebDAV is classified as unavailable, NOT setup-needed
         mocks.send.mockImplementation(async (message: {type?: string; action?: string}) => {
@@ -956,7 +957,7 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
 
         // While browser-sync status refresh is still pending, provider tiles must NOT lock or dim
         expect(host.querySelector('.cloud-provider-card.is-disabled')).toBeNull();
-        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav', 'fluentread-cloud']) {
+        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']) {
             expect(host.querySelector<HTMLInputElement>(`[data-testid="cloud-method-${id}"]`)!.disabled, id).toBe(false);
         }
 

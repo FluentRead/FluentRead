@@ -123,7 +123,7 @@ export function normalizeCloudApiBaseUrl(raw: unknown): string {
 function mapStatusToErrorCode(status: number): CloudErrorCode {
     if (status === 400) return 'INVALID_INPUT';
     if (status === 401) return 'UNAUTHORIZED';
-    if (status === 404) return 'SLOT_NOT_FOUND';
+    if (status === 404) return 'ENDPOINT_NOT_FOUND';
     if (status === 409) return 'VAULT_VERSION_MISMATCH';
     if (status === 412) return 'PRECONDITION_FAILED';
     if (status === 413) return 'PAYLOAD_TOO_LARGE';
@@ -190,7 +190,9 @@ async function parseErrorResponse(response: Response): Promise<FluentReadCloudEr
         : mapStatusToErrorCode(response.status);
     const message = typeof payload?.error?.message === 'string' && payload.error.message.trim().length > 0
         ? payload.error.message
-        : `云服务请求失败（HTTP ${response.status}）`;
+        : response.status === 404
+            ? '云服务接口不存在（HTTP 404），请检查服务地址是否正确。'
+            : `云服务请求失败（HTTP ${response.status}）`;
     const details = payload?.error?.details && typeof payload.error.details === 'object' && !Array.isArray(payload.error.details)
         ? payload.error.details as Record<string, unknown>
         : undefined;

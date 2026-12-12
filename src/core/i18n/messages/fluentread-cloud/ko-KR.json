@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "네트워크 오류. 서비스 주소를 확인하세요.",
   "error.INVALID_API_URL": "서비스 주소 형식이 올바르지 않습니다.",
   "error.INSECURE_API_URL": "원격 셀프호스팅 서버는 HTTPS를 사용해야 합니다.",
+  "error.ENDPOINT_NOT_FOUND": "클라우드 서비스 엔드포인트를 찾을 수 없습니다(HTTP 404). 서비스 주소를 확인하세요.",
   "error.ROLLBACK_DETECTED": "클라우드 버전 롤백이 감지되어 동기화를 중단했습니다.",
   "error.IDEMPOTENCY_CONFLICT": "중복 요청 충돌이 발생했습니다. 다시 시도하세요.",
   "error.INVALID_INPUT": "입력이 올바르지 않습니다. 확인 후 다시 시도하세요.",

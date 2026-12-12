@@ -37,7 +37,7 @@
     <template v-if="hasExtensionBackground && providers.length > 1">
       <div
         class="cloud-methods cloud-provider-grid"
-        :class="{'is-quad': providers.length === 4}"
+        :class="{'is-trio': providers.length === 3, 'is-quad': providers.length === 4, 'is-five': providers.length === 5}"
         role="radiogroup"
         :aria-label="t('settings.cloud.method')"
         data-testid="cloud-provider-grid"
@@ -153,7 +153,7 @@
     <div v-else class="cloud-workspace" data-testid="cloud-provider-workspace">
       <KeepAlive>
         <FluentReadCloudSync
-          v-if="selected === 'fluentread-cloud'"
+          v-if="props.fluentReadCloudEnabled && selected === 'fluentread-cloud'"
           key="fluentread-cloud"
           :animated="props.animated"
           :initial-status="observedCloudStatus"
@@ -163,10 +163,10 @@
         <component
           :is="activeRemotePanel"
           v-else
-          :key="selected"
-          :initial-status="observedStatuses[selected]"
+          :key="selectedRemoteProvider"
+          :initial-status="observedStatuses[selectedRemoteProvider]"
           @busy="busy = $event"
-          @status-updated="statusHandlers[selected]"
+          @status-updated="statusHandlers[selectedRemoteProvider]"
         />
       </KeepAlive>
     </div>
@@ -183,7 +183,7 @@ import {Lock} from '@element-plus/icons-vue';
 import {CLOUD_SYNC_PROVIDER_IDS, isCloudSyncProviderId, type CloudSyncProviderId} from '@/src/core/config/cloudSync';
 import {formatFluentReadCloudMessage, type FluentReadCloudMessageKey} from '@/src/core/i18n/messages/fluentreadCloud';
 import {ONEDRIVE_CLIENT_ID_PATTERN} from '@/src/platform/onedrive/constants';
-import type {CloudSyncStatusSnapshot} from '@/src/services/config/fluentReadCloudBridge';
+import {FLUENTREAD_CLOUD_SYNC_ENABLED, type CloudSyncStatusSnapshot} from '@/src/services/config/fluentReadCloudBridge';
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import {useUiI18n} from '@/src/ui/i18n';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
@@ -199,7 +199,14 @@ declare const __FLUENTREAD_ONEDRIVE_CLIENT_ID__: string | undefined;
 
 type CloudHubProviderId = 'fluentread-cloud' | CloudSyncProviderId;
 
-const props = withDefaults(defineProps<{animated?: boolean}>(), {animated: true});
+const props = withDefaults(defineProps<{
+  animated?: boolean;
+  /** 控制「FluentRead 云」卡片与面板是否可见；默认跟随 FLUENTREAD_CLOUD_SYNC_ENABLED（当前为 false）。 */
+  fluentReadCloudEnabled?: boolean;
+}>(), {
+  animated: true,
+  fluentReadCloudEnabled: () => FLUENTREAD_CLOUD_SYNC_ENABLED,
+});
 const i18n = useUiI18n();
 const t = i18n.t;
 const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
@@ -258,9 +265,13 @@ const visibleRemoteProviderIds = CLOUD_SYNC_PROVIDER_IDS.filter(id => (
   && (!isSafari || !safariUnsupportedProviders.has(id))
 ));
 
-const visibleProviderIds: readonly CloudHubProviderId[] = [...visibleRemoteProviderIds, 'fluentread-cloud'];
+const visibleProviderIds = computed<readonly CloudHubProviderId[]>(() => (
+  props.fluentReadCloudEnabled
+    ? [...visibleRemoteProviderIds, 'fluentread-cloud']
+    : [...visibleRemoteProviderIds]
+));
 
-const providers = computed(() => visibleProviderIds.map(id => {
+const providers = computed(() => visibleProviderIds.value.map(id => {
   if (id === 'fluentread-cloud') {
     return {
       id,
@@ -279,7 +290,8 @@ const providers = computed(() => visibleProviderIds.map(id => {
   };
 }));
 
-const selected = ref<CloudHubProviderId>(isSafari ? 'webdav' : 'google-drive');
+const defaultRemoteProviderId: CloudSyncProviderId = isSafari ? 'webdav' : 'google-drive';
+const selected = ref<CloudHubProviderId>(defaultRemoteProviderId);
 const busy = ref(false);
 const suppressedTooltipId = ref<CloudHubProviderId | null>(null);
 const observedStatuses = reactive<Partial<Record<CloudSyncProviderId, DriveSyncStatus>>>({});
@@ -295,15 +307,22 @@ function clearSuppressedTooltip(providerId: CloudHubProviderId) {
 
 try {
   const saved = localStorage.getItem('fluentread-cloud-backup-method');
-  if (isCloudHubProviderId(saved) && visibleProviderIds.includes(saved)) selected.value = saved;
+  if (isCloudHubProviderId(saved) && visibleProviderIds.value.includes(saved)) selected.value = saved;
 } catch { /* 存储受限时仍可使用默认选择。 */ }
+
+watch(visibleProviderIds, list => {
+  if (!list.includes(selected.value)) selected.value = list[0] ?? defaultRemoteProviderId;
+});
 
 watch(selected, value => {
   suppressedTooltipId.value = value;
   try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }
 });
 
-const activeRemotePanel = computed(() => remotePanelComponents[selected.value === 'fluentread-cloud' ? 'google-drive' : selected.value]);
+const selectedRemoteProvider = computed<CloudSyncProviderId>(() => (
+  selected.value === 'fluentread-cloud' ? defaultRemoteProviderId : selected.value
+));
+const activeRemotePanel = computed(() => remotePanelComponents[selectedRemoteProvider.value]);
 const privacyStorageKey = computed(() => (
   selected.value === 'google-drive'
     ? 'settings.drive.privacyStorage'
@@ -404,7 +423,7 @@ onMounted(() => {
   const probeClientId = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : 'cloud-hub-probe';
   const probeRemoteProviderIds = visibleRemoteProviderIds.filter(id => id !== selected.value);
   const probeTasks: Array<Promise<void>> = [];
-  if (selected.value !== 'fluentread-cloud') {
+  if (props.fluentReadCloudEnabled && selected.value !== 'fluentread-cloud') {
     probeTasks.push((async () => {
       const response = await sendMessage.call(browser.runtime, {
         type: 'fluentReadCloudSync',
@@ -531,8 +550,14 @@ onUnmounted(() => {
   margin-bottom: 16px;
   border-bottom: 1px solid var(--line, var(--el-border-color-lighter));
 }
+.cloud-provider-grid.is-five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .cloud-provider-grid.is-quad {
   grid-template-columns: repeat(4, minmax(0, 156px));
+}
+.cloud-provider-grid.is-trio {
+  grid-template-columns: repeat(3, minmax(0, 156px));
 }
 .cloud-provider-card {
   position: relative;
@@ -682,7 +707,9 @@ onUnmounted(() => {
 }
 @media (max-width: 1120px) {
   .cloud-methods,
-  .cloud-provider-grid {
+  .cloud-provider-grid,
+  .cloud-provider-grid.is-five,
+  .cloud-provider-grid.is-trio {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .cloud-provider-grid.is-quad {
@@ -704,7 +731,9 @@ onUnmounted(() => {
 @media (max-width: 460px) {
   .cloud-methods,
   .cloud-provider-grid,
-  .cloud-provider-grid.is-quad {
+  .cloud-provider-grid.is-five,
+  .cloud-provider-grid.is-quad,
+  .cloud-provider-grid.is-trio {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

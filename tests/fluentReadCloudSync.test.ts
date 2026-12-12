@@ -7,6 +7,7 @@ import {buildLearningSyncDiff, LEARNING_SYNC_FORMAT, LEARNING_SYNC_VERSION, type
 import {
     createVaultKeyStore,
     FLUENTREAD_CLOUD_AUTO_SYNC_ALARM,
+    FLUENTREAD_CLOUD_DEFAULT_API_URL,
     FLUENTREAD_CLOUD_KEY_DB_NAME,
     FLUENTREAD_CLOUD_SESSION_WRAP_DB_NAME,
     type EncryptedSlotEnvelope,
@@ -1251,6 +1252,60 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         const projectedWithCreds = projectDriveSyncConfig(cfgWithDict, true);
         expect((projectedWithCreds.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.headers).toEqual(workspace.recipes[0]!.headers);
         expect((projectedWithCreds.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.url).toBe(workspace.recipes[0]!.url);
+    });
+
+    it('migrates persisted retired official endpoint to the current default and drops stale endpoint-bound session state', async () => {
+        const storage = createMemoryStorage();
+        await storage.setItem(FLUENTREAD_CLOUD_STATE_KEY, {
+            version: 1,
+            apiBaseUrl: 'HTTPS://Cloud.FluentRead.app/',
+            user: {id: 'user-old', email: 'old@example.com'},
+            tokens: {accessToken: 'tok-old', accessExpiresAt: 1, refreshToken: 'ref-old', refreshExpiresAt: 1, sessionId: 's-old'},
+            hasVault: true,
+            vaultId: 'vault-old',
+            vaultVersion: 2,
+            keyWrapVersion: 1,
+            metaEtag: '"vv-2-kw-1"',
+            retentionMode: 'session',
+            preferences: {autoSyncEnabled: true, autoSyncIntervalMinutes: 30, includeCredentials: true, syncVocabulary: true, includeVocabularyContext: true},
+            lastSyncedAt: 999,
+            lastError: {code: 'ENDPOINT_NOT_FOUND', message: 'gone'},
+            quota: {activeBytes: 1, snapshotBytes: 0, totalBytes: 1, maxStorageBytes: 100, maxPayloadBytes: 50, slotCount: 1, maxSlots: 4, snapshotCount: 0, maxSnapshotsPerSlot: 5},
+            slots: {settings: {revision: 1, etag: '"e1"', byteSize: 1, updatedAt: null, syncedAt: 1, lastPlaintextSha256: null}},
+            maxSeenVaultVersions: {'https://cloud.thinkstu.com::user-a': 3},
+        });
+        const requested: string[] = [];
+        const service = createFluentReadCloudSync({
+            storage,
+            keyStore: createVaultKeyStore({indexedDB: undefined}),
+            fetch: async input => {
+                requested.push(String(input));
+                return new Response(JSON.stringify({expires_in_sec: 600}), {status: 202, headers: {'Content-Type': 'application/json'}});
+            },
+            snapshotConfig: async () => makeConfig(),
+            applyConfig: async () => undefined,
+        });
+
+        const status = await service.getStatus();
+        expect(status.apiBaseUrl).toBe(FLUENTREAD_CLOUD_DEFAULT_API_URL);
+        expect(status.apiBaseUrl).not.toContain('cloud.fluentread.app');
+        expect(status).toMatchObject({
+            authState: 'logged-out',
+            user: null,
+            hasVault: false,
+            vaultId: null,
+            vaultVersion: null,
+            keyWrapVersion: null,
+            lastSyncedAt: null,
+            lastError: null,
+            quota: null,
+            slots: {},
+            retentionMode: 'session',
+            preferences: {autoSyncEnabled: true, autoSyncIntervalMinutes: 30, includeCredentials: true, syncVocabulary: true, includeVocabularyContext: true},
+        });
+
+        await service.requestOtp('new@example.com');
+        expect(requested).toEqual([`${FLUENTREAD_CLOUD_DEFAULT_API_URL}/v1/auth/otp/request`]);
     });
 
     it('enforces RSEC-3/6/8/10 & RUX-2: Firefox PII consent, Traditional Chinese delete, partial-failure persistence, restart conflict recovery, vault-version rollback, quota cap, and endpoint-switch logout', async () => {

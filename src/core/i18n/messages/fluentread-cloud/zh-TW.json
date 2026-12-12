@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "網路連線失敗，請檢查服務網址。",
   "error.INVALID_API_URL": "服務網址格式無效。",
   "error.INSECURE_API_URL": "遠端自建服務必須使用 HTTPS。",
+  "error.ENDPOINT_NOT_FOUND": "雲端服務介面不存在（HTTP 404），請檢查服務網址是否正確。",
   "error.ROLLBACK_DETECTED": "偵測到雲端版本回退異常，已中止同步。",
   "error.IDEMPOTENCY_CONFLICT": "重複請求衝突，請稍後重試。",
   "error.INVALID_INPUT": "輸入內容無效，請檢查後重試。",

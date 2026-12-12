@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "Network error. Check endpoint.",
   "error.INVALID_API_URL": "Invalid server endpoint URL.",
   "error.INSECURE_API_URL": "Remote self-hosted servers must use HTTPS.",
+  "error.ENDPOINT_NOT_FOUND": "Cloud service endpoint not found (HTTP 404). Check the server URL.",
   "error.ROLLBACK_DETECTED": "Detected cloud version rollback; sync aborted.",
   "error.IDEMPOTENCY_CONFLICT": "Duplicate request conflict. Please retry.",
   "error.INVALID_INPUT": "Invalid input. Please check and try again.",

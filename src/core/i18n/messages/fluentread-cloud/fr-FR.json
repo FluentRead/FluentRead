@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "Erreur réseau. Vérifiez le serveur.",
   "error.INVALID_API_URL": "Adresse serveur invalide.",
   "error.INSECURE_API_URL": "Les serveurs distants auto-hébergés doivent utiliser HTTPS.",
+  "error.ENDPOINT_NOT_FOUND": "Point de terminaison cloud introuvable (HTTP 404). Vérifiez l'adresse du serveur.",
   "error.ROLLBACK_DETECTED": "Retour arrière cloud détecté ; synchronisation annulée.",
   "error.IDEMPOTENCY_CONFLICT": "Conflit de requête dupliquée. Réessayez.",
   "error.INVALID_INPUT": "Saisie invalide. Vérifiez et réessayez.",

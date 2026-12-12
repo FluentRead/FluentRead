@@ -651,4 +651,19 @@ describe('已有自定义录制草稿与其它快捷键的外部回写隔离', (
         config.value.videoTranslationEnabled = true;
         expect(state.validateCustomFullPageHotkey('Alt+M')).not.toBe('');
     });
+
+    it('Issue #1531：全文翻译选择鼠标手势时检测与悬浮翻译的手势冲突，不冲突时正常应用', () => {
+        const {config, state} = mountWithNormalizedSettingsEcho({
+            hotkey: 'DoubleClick',
+            floatingBallHotkey: 'Alt+T',
+        });
+        state.handleHotkeyChange('DoubleClick');
+        expect(config.value.floatingBallHotkey).toBe('Alt+T');
+        expect(notices.message.warning).toHaveBeenCalled();
+
+        state.handleHotkeyChange('MiddleClick');
+        expect(config.value.floatingBallHotkey).toBe('MiddleClick');
+        state.handleHotkeyChange('LongPress');
+        expect(config.value.floatingBallHotkey).toBe('LongPress');
+    });
 });

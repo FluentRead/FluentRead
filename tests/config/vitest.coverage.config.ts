@@ -1475,6 +1475,7 @@ export default defineConfig({
                 'src/core/xml/safeXml.ts',
                 'src/core/glossary/tbx.ts',
                 'src/core/i18n/messages/selectionCard.ts',
+                'src/app/content/fullPagePointerGesture.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

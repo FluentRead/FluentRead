@@ -13,12 +13,14 @@ import {
     addPressedHotkeyEventKey,
     canonicalizeHotkey,
     deletePressedHotkeyEventKey,
+    isPointerGestureShortcut,
     matchesConfiguredHotkey,
     normalizeHotkeyEventKey,
     parseHotkey,
     resolveConfiguredHotkey,
     shouldClaimConfiguredHotkey,
 } from '@/src/core/hotkey';
+import {installFullPagePointerGesture} from './fullPagePointerGesture';
 import {
     autoTranslateEnglishPage,
     isFullPageTranslationActive,
@@ -103,7 +105,16 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
     const installFloatingBallHotkey = (signal: AbortSignal): (() => void) => {
         const hotkeysPressed = new Set<string>(), hotkeyByCode = new Map<string, string>();
         let pendingFullPageToggle: {key: string; code: string; shortcuts: readonly [string, string, string]} | undefined;
-        const resetKeyboardGesture = () => { pendingFullPageToggle = undefined; hotkeysPressed.clear(); hotkeyByCode.clear(); };
+        const cancelLongPress = installFullPagePointerGesture({
+            signal,
+            getActiveGesture: () => {
+                if (!config.on || isSiteDisabled()) return null;
+                const resolved = resolveConfiguredHotkey(config.floatingBallHotkey, config.customFloatingBallHotkey);
+                return isPointerGestureShortcut(resolved) ? resolved : null;
+            },
+            toggleFullPage: toggleFullPageTranslation,
+        });
+        const resetKeyboardGesture = () => { pendingFullPageToggle = undefined; hotkeysPressed.clear(); hotkeyByCode.clear(); cancelLongPress(); };
         const isDev = process.env.NODE_ENV === 'development', isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
         let cachedFloatingBallKey: string | undefined;
         let cachedFloatingBallParts: readonly string[] = [];

@@ -10,6 +10,7 @@ import {getMultilingualTargetLanguageLabel} from '@/src/core/config/catalog/targ
 import {
     isInputBoxTranslationAIService,
     normalizeInputBoxTranslationOutputMode,
+    parseInputBoxPartialTranslation,
     type InputBoxTranslationOutputMode,
 } from '@/src/core/config/inputTranslation';
 import {normalizeUiLanguage} from '@/src/core/i18n';
@@ -68,7 +69,11 @@ interface ActiveRunContext {
     inputSnapshot: string;
     editGeneration: number;
     originalText: string;
+    restoreText: string;
+    fullOriginalText: string;
     selectionRange: InputBoxSelection | undefined;
+    partialDelimiter: boolean;
+    editableReplaceTail: string | undefined;
     outputMode: InputBoxTranslationOutputMode;
     bilingual: boolean;
     targetLanguage: string;
@@ -78,20 +83,69 @@ interface ActiveRunContext {
     clearOwnedVisuals: () => void;
 }
 
+interface ResolvedTranslationInput {
+    originalText: string;
+    restoreText: string;
+    fullOriginalText: string;
+    selectionRange?: InputBoxSelection;
+    partialDelimiter: boolean;
+    editableReplaceTail?: string;
+    targetLanguageOverride?: string;
+}
+
 function resolveTranslationInput(
     element: HTMLElement,
+    config: InputTranslationSessionState['deps']['config'],
     sourceTextOverride?: string,
-): {originalText: string; selectionRange?: InputBoxSelection} {
-    if (sourceTextOverride !== undefined) return {originalText: sourceTextOverride};
-    if (isFormControl(element)) {
+): ResolvedTranslationInput {
+    const formControl = isFormControl(element);
+    if (sourceTextOverride === undefined && formControl) {
         const sel = getInputBoxSelection(element);
         const selected = sel && sel.end > sel.start ? element.value.slice(sel.start, sel.end) : '';
         if (sel && sel.end > sel.start && selected.trim()) {
-            return {originalText: selected, selectionRange: sel};
+            return {
+                originalText: selected,
+                restoreText: selected,
+                fullOriginalText: element.value,
+                selectionRange: sel,
+                partialDelimiter: false,
+            };
         }
-        return {originalText: element.value};
     }
-    return {originalText: getInputBoxText(element)};
+    const fullText = sourceTextOverride ?? (formControl ? element.value : getInputBoxText(element));
+    const parsed = parseInputBoxPartialTranslation(fullText, {
+        enabled: config.inputBoxTranslationDelimiterEnabled,
+        delimiter: config.inputBoxTranslationDelimiter,
+        trigger: config.inputBoxTranslationTrigger,
+    });
+    if (parsed.matched) {
+        const rawTail = `${parsed.delimiterRaw}${parsed.sourceText}`;
+        return {
+            originalText: parsed.sourceText,
+            restoreText: rawTail,
+            fullOriginalText: fullText,
+            selectionRange: formControl ? {start: parsed.segmentStart, end: parsed.segmentEnd} : undefined,
+            partialDelimiter: true,
+            editableReplaceTail: formControl ? undefined : rawTail,
+            targetLanguageOverride: parsed.targetLanguageOverride,
+        };
+    }
+    return {
+        originalText: fullText,
+        restoreText: fullText,
+        fullOriginalText: fullText,
+        partialDelimiter: false,
+    };
+}
+
+function formatEditablePartialOutput(
+    sourceText: string,
+    translatedText: string,
+    outputMode: InputBoxTranslationOutputMode,
+): string {
+    if (outputMode === 'append') return `${sourceText}\n${translatedText}`;
+    if (outputMode === 'prepend') return `${translatedText}\n${sourceText}`;
+    return translatedText;
 }
 
 function buildRunGuards(
@@ -133,11 +187,12 @@ function buildRunGuards(
 async function finishAppliedTranslation(ctx: ActiveRunContext, translatedText: string): Promise<void> {
     const {
         session, element, signal, requestId, requestSignal, configGeneration,
-        originalText, selectionRange, outputMode, bilingual, targetLanguage, targetLanguageDetail,
+        originalText, restoreText, fullOriginalText, selectionRange, partialDelimiter, editableReplaceTail,
+        outputMode, bilingual, targetLanguage, targetLanguageDetail,
     } = ctx;
     const {deps, tooltip} = session;
     const translatedSnapshot = getInputBoxValueSnapshot(element);
-    if (bilingual && !selectionRange) {
+    if (bilingual && !selectionRange && !partialDelimiter) {
         session.bilingualOutputs.set(element, {text: getInputBoxText(element), targetLanguage, outputMode});
     }
     session.observedInputValues.set(element, translatedSnapshot);
@@ -153,6 +208,9 @@ async function finishAppliedTranslation(ctx: ActiveRunContext, translatedText: s
             ).length,
         }
         : undefined;
+    const editablePartialWritten = editableReplaceTail !== undefined
+        ? formatEditablePartialOutput(originalText, translatedText, outputMode)
+        : '';
     const insertedEditableText = outputMode === 'append' ? `\n${translatedText}` : `${translatedText}\n`;
     const canRestore = () => !signal.aborted
         && !requestSignal.aborted
@@ -174,7 +232,20 @@ async function finishAppliedTranslation(ctx: ActiveRunContext, translatedText: s
             if (session.activeController) return;
             if (!canRestore()) return;
             let restored = false;
-            if (!isFormControl(element) && bilingual) {
+            if (!isFormControl(element) && editableReplaceTail !== undefined) {
+                const partialResult = await session.withOwnedWrite(element, (writeSignal) => replaceEditableText(
+                    element,
+                    editableReplaceTail,
+                    canRestore,
+                    'suffix',
+                    editablePartialWritten,
+                    writeSignal,
+                ));
+                if (partialResult === 'replaced') restored = true;
+                else if (partialResult === 'unsupported') {
+                    restored = await session.writeOwnedText(element, fullOriginalText, canRestore);
+                }
+            } else if (!isFormControl(element) && bilingual) {
                 const partialResult = await session.withOwnedWrite(element, (writeSignal) => replaceEditableText(
                     element,
                     '',
@@ -188,7 +259,7 @@ async function finishAppliedTranslation(ctx: ActiveRunContext, translatedText: s
                     restored = await session.writeOwnedText(element, originalText, canRestore);
                 }
             } else {
-                restored = await session.writeOwnedText(element, originalText, canRestore, 'replace', restoreSelectionRange);
+                restored = await session.writeOwnedText(element, restoreText, canRestore, 'replace', restoreSelectionRange);
             }
             if (!restored) return;
             session.bilingualOutputs.delete(element);
@@ -224,10 +295,33 @@ async function showUnfocusedReadyPreview(ctx: ActiveRunContext, translatedText: 
 async function applyTranslationText(ctx: ActiveRunContext, translatedText: string): Promise<void> {
     const {
         session, element, requestId, requestSignal, configGeneration,
-        outputMode, selectionRange, isSessionUnchanged, canWriteDirectly, clearOwnedVisuals,
+        originalText, outputMode, selectionRange, partialDelimiter, editableReplaceTail,
+        isSessionUnchanged, canWriteDirectly, clearOwnedVisuals,
     } = ctx;
-    // 步骤 4：原生控件支持局部选区与单行空格双语拼接；富文本在首尾插入保留原文 DOM 与格式。
-    const written = await session.writeOwnedText(element, translatedText, canWriteDirectly, outputMode, selectionRange);
+    // 步骤 4：原生控件支持局部选区/分隔符区间与单行空格双语拼接；富文本分隔符走尾部 Range 替换，失败降级预览卡。
+    let written: boolean;
+    if (editableReplaceTail !== undefined) {
+        const replacement = formatEditablePartialOutput(originalText, translatedText, outputMode);
+        const partialResult = await session.withOwnedWrite(element, (writeSignal) => replaceEditableText(
+            element,
+            replacement,
+            canWriteDirectly,
+            'suffix',
+            editableReplaceTail,
+            writeSignal,
+        ));
+        written = partialResult === 'replaced';
+    } else if (partialDelimiter && selectionRange) {
+        const replacement = formatFormControlOutput(
+            originalText,
+            translatedText,
+            outputMode,
+            element.tagName.toLowerCase() === 'input',
+        );
+        written = await session.writeOwnedText(element, replacement, canWriteDirectly, 'replace', selectionRange);
+    } else {
+        written = await session.writeOwnedText(element, translatedText, canWriteDirectly, outputMode, selectionRange);
+    }
     if (requestId !== session.activeRequestId
         || session.deps.readConfigGeneration() !== configGeneration || !session.isEnabled() || session.deps.isSiteDisabled()
         || !isInputElement(element) || element.isConnected === false
@@ -339,17 +433,20 @@ export async function runInputBoxTranslation(
     sourceTextOverride?: string,
 ): Promise<void> {
     const {deps} = session;
-    const {originalText, selectionRange} = resolveTranslationInput(element, sourceTextOverride);
+    const resolvedInput = resolveTranslationInput(element, deps.config, sourceTextOverride);
+    const {
+        originalText, restoreText, fullOriginalText, selectionRange, partialDelimiter, editableReplaceTail, targetLanguageOverride,
+    } = resolvedInput;
     const outputMode = normalizeInputBoxTranslationOutputMode(deps.config.inputBoxTranslationOutputMode);
     const bilingual = outputMode !== 'replace';
-    const targetLanguage = deps.config.inputBoxTranslationTarget;
+    const targetLanguage = targetLanguageOverride || deps.config.inputBoxTranslationTarget;
     const targetLanguageDetail = getMultilingualTargetLanguageLabel(
         targetLanguage,
         targetLanguage,
         normalizeUiLanguage(deps.config.uiLanguage),
     ).split(' / ')[0];
     const previousBilingual = session.bilingualOutputs.get(element);
-    if (bilingual && !selectionRange && previousBilingual
+    if (bilingual && !selectionRange && !partialDelimiter && previousBilingual
         && previousBilingual.text === originalText
         && previousBilingual.targetLanguage === targetLanguage
         && previousBilingual.outputMode === outputMode) return;
@@ -373,7 +470,8 @@ export async function runInputBoxTranslation(
     const guards = buildRunGuards(session, element, signal, requestId, requestSignal, configGeneration, inputSnapshot, editGeneration);
     const ctx: ActiveRunContext = {
         session, element, signal, requestId, requestSignal, configGeneration, inputSnapshot, editGeneration,
-        originalText, selectionRange, outputMode, bilingual, targetLanguage, targetLanguageDetail, ...guards,
+        originalText, restoreText, fullOriginalText, selectionRange, partialDelimiter, editableReplaceTail,
+        outputMode, bilingual, targetLanguage, targetLanguageDetail, ...guards,
     };
 
     const handleAbort = () => guards.clearOwnedVisuals();

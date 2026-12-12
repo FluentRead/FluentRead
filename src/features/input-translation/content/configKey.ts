@@ -16,6 +16,8 @@ import {
     isInputBoxTranslationAIService,
     isInputBoxTranslationConfiguredEnabled,
     normalizeCustomInputBoxTranslationHotkey,
+    normalizeInputBoxTranslationDelimiter,
+    normalizeInputBoxTranslationDelimiterEnabled,
     normalizeInputBoxTranslationOutputMode,
     type InputBoxTranslationOutputMode,
 } from '@/src/core/config/inputTranslation';
@@ -40,6 +42,8 @@ export interface InputTranslationContentConfig {
     inputBoxTranslationModel?: string;
     inputBoxTranslationPrompt?: string;
     inputBoxTranslationSystemPrompt?: string;
+    inputBoxTranslationDelimiterEnabled?: boolean;
+    inputBoxTranslationDelimiter?: string;
     animations?: boolean;
 }
 
@@ -174,6 +178,9 @@ export function inputBoxTranslationConfigKey(value: InputTranslationContentConfi
         ? normalizeCustomInputBoxTranslationHotkey(value.customInputBoxTranslationHotkey)
         : '';
     if (customHotkey) key.push(`hotkey:${customHotkey}`);
+    if (normalizeInputBoxTranslationDelimiterEnabled(value.inputBoxTranslationDelimiterEnabled)) {
+        key.push(`delimiter:${normalizeInputBoxTranslationDelimiter(value.inputBoxTranslationDelimiter, value.inputBoxTranslationTrigger)}`);
+    }
     const connectionKey = inputBoxTranslationConnectionKey(value);
     if (connectionKey) key.push(connectionKey);
     return JSON.stringify(key);

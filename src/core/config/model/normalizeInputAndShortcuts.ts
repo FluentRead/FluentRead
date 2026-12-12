@@ -20,6 +20,8 @@ import {isCustomOpenAIProviderId} from '../customOpenAI';
 import {dictionaryId, normalizeDictionaryWorkspace} from '../dictionaryWorkspace';
 import {
     normalizeCustomInputBoxTranslationHotkey,
+    normalizeInputBoxTranslationDelimiter,
+    normalizeInputBoxTranslationDelimiterEnabled,
     normalizeInputBoxTranslationInterval,
     normalizeInputBoxTranslationModel,
     normalizeInputBoxTranslationOutputMode,
@@ -110,6 +112,13 @@ function normalizeInputBoxAndFloatingBall(normalized: Config, source: Partial<Co
     normalized.inputBoxTranslationModel = normalizeInputBoxTranslationModel(source.inputBoxTranslationModel);
     normalized.inputBoxTranslationPrompt = normalizeInputBoxTranslationPrompt(source.inputBoxTranslationPrompt);
     normalized.inputBoxTranslationSystemPrompt = normalizeInputBoxTranslationPrompt(source.inputBoxTranslationSystemPrompt);
+    normalized.inputBoxTranslationDelimiterEnabled = normalizeInputBoxTranslationDelimiterEnabled(
+        source.inputBoxTranslationDelimiterEnabled,
+    );
+    normalized.inputBoxTranslationDelimiter = normalizeInputBoxTranslationDelimiter(
+        source.inputBoxTranslationDelimiter,
+        normalized.inputBoxTranslationTrigger,
+    );
     normalized.inputBoxTranslationService = normalizeInputBoxTranslationService(
         source.inputBoxTranslationService,
         normalized.customOpenAIProviders,

@@ -39,7 +39,11 @@ import {
 } from '../freeTranslation';
 import {DEFAULT_HARNESS_PREFERENCES, normalizeHarnessPreferences, type HarnessPreferences} from '../harness';
 import {DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, type InformationHighlightPreferences} from '../informationHighlight';
-import {DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL, type InputBoxTranslationOutputMode} from '../inputTranslation';
+import {
+    DEFAULT_INPUT_BOX_TRANSLATION_DELIMITER,
+    DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL,
+    type InputBoxTranslationOutputMode,
+} from '../inputTranslation';
 import {
     DEFAULT_INTERFACE_FONT,
     DEFAULT_INTERFACE_SKIN_MODE,
@@ -432,6 +436,8 @@ export class Config {
     inputBoxTranslationModel: string; // 输入框翻译独立模型，空值跟随服务模型
     inputBoxTranslationPrompt: string; // 输入框翻译独立用户提示词，空值使用内置默认
     inputBoxTranslationSystemPrompt: string; // 输入框翻译独立系统提示词，空值使用内置默认
+    inputBoxTranslationDelimiterEnabled: boolean; // 是否启用输入框部分翻译分隔符
+    inputBoxTranslationDelimiter: string; // 输入框部分翻译分隔字符（默认 //）
     deepseekApiType: DeepSeekApiType; // DeepSeek API 格式
     deepseekThinkingMode: DeepSeekThinkingMode; // DeepSeek Chat Completion 思考模式
     translationCenterServices: string[]; // 翻译中心已选服务及其展示顺序
@@ -685,6 +691,8 @@ export class Config {
         this.inputBoxTranslationModel = '';
         this.inputBoxTranslationPrompt = '';
         this.inputBoxTranslationSystemPrompt = '';
+        this.inputBoxTranslationDelimiterEnabled = false;
+        this.inputBoxTranslationDelimiter = DEFAULT_INPUT_BOX_TRANSLATION_DELIMITER;
         this.deepseekApiType = 'auto'; // DeepSeek 默认自动选择 API 格式
         this.deepseekThinkingMode = 'disabled'; // 翻译默认关闭思考模式，降低延迟和输出噪音
         this.translationCenterServices = [];

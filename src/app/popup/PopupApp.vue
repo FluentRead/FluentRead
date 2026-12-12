@@ -459,7 +459,7 @@ import {
     quickTranslationActionKey,
   type QuickTranslationProfile,
 } from '@/src/core/config/quickTranslation';
-import {parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
+import {isPointerGestureShortcut, parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {areaTranslationHotkeyDisplayName, resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
 import {sectionTranslationHotkeyDisplayName} from '@/src/core/config/sectionTranslation';
 import {
@@ -742,6 +742,11 @@ const pageTranslationHotkey = computed(() => {
   if (isThunderbird) return '';
   const shortcut = resolveConfiguredHotkey(config.value.floatingBallHotkey, config.value.customFloatingBallHotkey);
   if (!shortcut || shortcut === 'none') return '';
+  if (isPointerGestureShortcut(shortcut)) {
+    return translateLegacy(
+      shortcut === 'DoubleClick' ? '鼠标双击' : shortcut === 'LongPress' ? '鼠标长按' : '鼠标滚轮单击',
+    );
+  }
   let displayName = parseHotkey(shortcut).displayName;
   if (/Mac|iPod|iPhone|iPad/u.test(navigator.platform)) {
     displayName = displayName.replace(/Control(?=\+)/gu, '⌃').replace(/Option(?=\+)/gu, '⌥')

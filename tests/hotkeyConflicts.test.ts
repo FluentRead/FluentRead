@@ -159,6 +159,32 @@ describe('hotkeyConflicts 全功能快捷键冲突统一解析', () => {
             scope.stop();
         }
     });
+
+    it('鼠标指针手势（DoubleClick/LongPress/MiddleClick）在全文与悬浮间互相检测冲突，且不与键盘热键误冲突', async () => {
+        const {isPointerGestureShortcut, POINTER_GESTURE_SHORTCUTS} = await import('@/src/core/hotkey');
+        expect(POINTER_GESTURE_SHORTCUTS).toEqual(['DoubleClick', 'LongPress', 'MiddleClick']);
+        expect(isPointerGestureShortcut('DoubleClick')).toBe(true);
+        expect(isPointerGestureShortcut(' LongPress ')).toBe(true);
+        expect(isPointerGestureShortcut('MiddleClick')).toBe(true);
+        expect(isPointerGestureShortcut('Alt+T')).toBe(false);
+        expect(isPointerGestureShortcut(null)).toBe(false);
+
+        const config = new Config();
+        config.hotkey = 'DoubleClick';
+        config.floatingBallHotkey = 'MiddleClick';
+
+        expect(findHotkeyConflict(config, 'DoubleClick', 'fullPage')).toMatchObject({
+            featureId: 'hover',
+            hotkey: 'DoubleClick',
+        });
+        expect(findHotkeyConflict(config, 'DoubleClick', 'hover')).toBeNull();
+        expect(findHotkeyConflict(config, 'MiddleClick', 'hover')).toMatchObject({
+            featureId: 'fullPage',
+            hotkey: 'MiddleClick',
+        });
+        expect(findHotkeyConflict(config, 'LongPress', 'fullPage')).toBeNull();
+        expect(findHotkeyConflict(config, 'Alt+T', 'fullPage')).toBeNull();
+    });
 });
 
 describe('inputWriting 八语言静态文案目录完整性', () => {

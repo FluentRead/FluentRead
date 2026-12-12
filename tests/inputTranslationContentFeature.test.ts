@@ -3670,4 +3670,175 @@ describe('input translation content feature', () => {
 
         tooltipCtrl.remove(undefined, true);
     });
+
+    it('Issue #1430：原生控件支持 // 部分翻译、/ja 目标语言覆盖、双语模式、选区优先与完整恢复原文', async () => {
+        const harness = mountHarness({
+            config: {
+                inputBoxTranslationTrigger: 'ctrl_enter',
+                inputBoxTranslationTarget: 'en',
+                inputBoxTranslationDelimiterEnabled: true,
+                inputBoxTranslationDelimiter: '//',
+                uiLanguage: 'zh-CN',
+            },
+            sendMessage: vi.fn(async (msg: any) => {
+                if (msg.type === 'inputBoxTranslation') {
+                    if (msg.targetLang === 'ja') return {success: true, translatedText: '明日また確認します'};
+                    return {success: true, translatedText: `EN:${msg.text}`};
+                }
+                return {success: true};
+            }),
+        });
+
+        // 1) textarea 含 URL 与末尾 //：跳过 URL，仅替换 // 之后，并可一键无损恢复（含原分隔符）
+        const area = fakeElement('textarea');
+        area.value = 'Check https://a.com/ja , // 顺便问一下';
+        area.selectionStart = area.selectionEnd = area.value.length;
+        harness.fakeDocument.activeElement = area;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'inputBoxTranslation',
+            text: '顺便问一下',
+            targetLang: 'en',
+        }));
+        expect(area.value).toBe('Check https://a.com/ja , EN:顺便问一下');
+        const restoreBtn = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        await restoreBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        expect(area.value).toBe('Check https://a.com/ja , // 顺便问一下');
+
+        // 2) /ja 语言指令覆盖目标语言并在提示条中展示目标语言，双语 append 模式去除分隔符
+        harness.config.inputBoxTranslationOutputMode = 'append';
+        area.value = 'Thanks! /ja 明天再确认一下';
+        area.selectionStart = area.selectionEnd = area.value.length;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+            type: 'inputBoxTranslation',
+            text: '明天再确认一下',
+            targetLang: 'ja',
+        }));
+        expect(area.value).toBe('Thanks! 明天再确认一下\n明日また確認します');
+        expect(findTooltipText(harness.tooltipRecords.at(-1).ui.mounted)).toContain('日本語');
+        const restoreJa = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        await restoreJa.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        expect(area.value).toBe('Thanks! /ja 明天再确认一下');
+
+        // 3) 显式选区优先于分隔符
+        harness.config.inputBoxTranslationOutputMode = 'replace';
+        area.value = 'Hello // 世界';
+        area.selectionStart = 0;
+        area.selectionEnd = 5;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+            text: 'Hello',
+            targetLang: 'en',
+        }));
+        expect(area.value).toBe('EN:Hello // 世界');
+
+        // 4) 分隔符后仅空白时提示空内容，不翻译前缀
+        const callsBeforeEmpty = harness.sendMessage.mock.calls.length;
+        area.value = 'Keep prefix //   ';
+        area.selectionStart = area.selectionEnd = area.value.length;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(harness.sendMessage.mock.calls.length).toBe(callsBeforeEmpty);
+        expect(area.value).toBe('Keep prefix //   ');
+        expect(findTooltipText(harness.tooltipRecords.at(-1).ui.mounted)).toContain('输入框为空');
+
+        // 5) triple_space 触发会先清除末尾连续触发空格，再准确解析 // 部分翻译
+        harness.config.inputBoxTranslationTrigger = 'triple_space';
+        area.value = 'Keep prefix // 三连空格测试';
+        area.selectionStart = area.selectionEnd = area.value.length;
+        for (let i = 0; i < 2; i += 1) {
+            await harness.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+            area.value += ' ';
+            area.selectionStart = area.selectionEnd = area.value.length;
+            await harness.fakeDocument.emit('input', {target: area});
+        }
+        await harness.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+            text: '三连空格测试',
+            targetLang: 'en',
+        }));
+        expect(area.value).toBe('Keep prefix EN:三连空格测试');
+
+        // 6) inputBoxTranslationConfigKey 反映分隔符开关与字符变化
+        expect(inputBoxTranslationConfigKey({...harness.config, inputBoxTranslationDelimiterEnabled: true, inputBoxTranslationDelimiter: '@@'}))
+            .not.toBe(inputBoxTranslationConfigKey({...harness.config, inputBoxTranslationDelimiterEnabled: false}));
+    });
+
+    it('Issue #1430：contenteditable 通过尾部 suffix Range 局部替换与恢复，失败时自动降级预览卡', async () => {
+        const harness = mountHarness({
+            config: {
+                inputBoxTranslationTrigger: 'ctrl_enter',
+                inputBoxTranslationTarget: 'en',
+                inputBoxTranslationOutputMode: 'prepend',
+                inputBoxTranslationDelimiterEnabled: true,
+                inputBoxTranslationDelimiter: '//',
+                uiLanguage: 'zh-CN',
+            },
+            sendMessage: vi.fn(async () => ({success: true, translatedText: 'Translated tail'})),
+        });
+        const rich = fakeElement('div', {contenteditable: 'true'});
+        rich.innerText = 'Intro // 原文尾部';
+        harness.fakeDocument.activeElement = rich;
+
+        // 尾部局部替换 + 局部恢复（prepend 模式）
+        editable.replaceEditableText.mockImplementationOnce(async (el: any, value: string, _isCurrent: any, mode: string, tail: string) => {
+            expect(mode).toBe('suffix');
+            expect(tail).toBe('// 原文尾部');
+            expect(value).toBe('Translated tail\n原文尾部');
+            el.innerText = 'Intro Translated tail\n原文尾部';
+            return 'replaced';
+        });
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(rich.innerText).toBe('Intro Translated tail\n原文尾部');
+
+        // 局部恢复返回 replaced
+        const restore1 = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        editable.replaceEditableText.mockImplementationOnce(async (el: any, value: string, _isCurrent: any, mode: string, tail: string) => {
+            expect(mode).toBe('suffix');
+            expect(value).toBe('// 原文尾部');
+            expect(tail).toBe('Translated tail\n原文尾部');
+            el.innerText = 'Intro // 原文尾部';
+            return 'replaced';
+        });
+        await restore1.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        expect(rich.innerText).toBe('Intro // 原文尾部');
+
+        // 局部恢复返回 unsupported 时回退全文恢复（append 模式）
+        harness.config.inputBoxTranslationOutputMode = 'append';
+        editable.replaceEditableText.mockImplementationOnce(async (el: any, value: string) => {
+            expect(value).toBe('原文尾部\nTranslated tail');
+            el.innerText = 'Intro 原文尾部\nTranslated tail';
+            return 'replaced';
+        });
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        const restore2 = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        editable.replaceEditableText
+            .mockResolvedValueOnce('unsupported')
+            .mockImplementationOnce(async (el: any, value: string) => {
+                expect(value).toBe('Intro // 原文尾部');
+                el.innerText = value;
+                return 'replaced';
+            });
+        restore2.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(rich.innerText).toBe('Intro // 原文尾部'));
+
+        // 局部恢复返回 stale 时中止恢复并保留当前内容与提示条
+        editable.replaceEditableText.mockImplementationOnce(async (el: any, value: string) => {
+            el.innerText = `Intro ${value}`;
+            return 'replaced';
+        });
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        const restoreStale = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        editable.replaceEditableText.mockResolvedValueOnce('stale');
+        restoreStale.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await Promise.resolve();
+        expect(rich.innerText).toBe('Intro 原文尾部\nTranslated tail');
+        rich.innerText = 'Intro // 原文尾部';
+
+        // replace 模式初始写入被编辑器拒绝时，降级到可复制译文预览卡
+        harness.config.inputBoxTranslationOutputMode = 'replace';
+        editable.replaceEditableText.mockResolvedValueOnce('unsupported');
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(findTooltipText(harness.tooltipRecords.at(-1).ui.mounted)).toContain('当前编辑器限制自动写入');
+    });
 });

@@ -639,12 +639,12 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-app .sidebar .mobile-settings-navigation { font-size: 16px; }
 }
 
-/* 侧栏底部「已修改项」紧凑概览入口与搜索落地焦点高亮提示 */
+/* 侧栏底部「已修改项」低调辅助入口与搜索落地焦点高亮提示 */
 .settings-app .sidebar .sidebar-footer {
   flex: none;
   margin-top: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  border-top: 1px solid var(--fr-border-subtle, var(--line));
 }
 .settings-app .sidebar .modified-summary-trigger {
   display: inline-flex;
@@ -653,12 +653,12 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   gap: 8px;
   flex: none;
   width: 100%;
-  min-height: 34px;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
   border-radius: var(--fr-control-radius, 8px);
   color: var(--muted);
-  background: var(--surface-soft);
+  background: transparent;
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
@@ -674,15 +674,9 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.settings-app .sidebar .modified-summary-trigger.has-changes {
-  border-color: color-mix(in srgb, var(--brand) 32%, var(--line));
-  color: var(--ink);
-  background: color-mix(in srgb, var(--brand) 5%, var(--surface));
-}
 .settings-app .sidebar .modified-summary-trigger:hover {
-  border-color: color-mix(in srgb, var(--brand) 48%, var(--line));
-  color: var(--brand-strong);
-  background: var(--brand-soft);
+  color: var(--ink);
+  background: var(--surface-soft);
 }
 .settings-app .sidebar .modified-summary-badge {
   display: inline-grid;
@@ -690,18 +684,24 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   min-width: 20px;
   height: 18px;
   padding: 0 6px;
+  border: 1px solid transparent;
   border-radius: var(--fr-radius-full, 9999px);
   color: var(--muted);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: transparent;
   font-size: var(--fr-text-xs, 11px);
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .settings-app .sidebar .modified-summary-trigger.has-changes .modified-summary-badge {
-  border-color: transparent;
-  color: var(--brand-strong);
-  background: var(--brand-soft);
+  color: var(--fr-neutral-badge-ink, var(--muted));
+  background: var(--fr-neutral-badge-bg, var(--surface-soft));
+  font-weight: 550;
+}
+.settings-app .sidebar .modified-summary-trigger:hover .modified-summary-badge {
+  color: var(--ink);
+  background: var(--fr-color-surface-hover, var(--line));
 }
 @media (max-width: 700px) {
   .settings-app .sidebar .sidebar-footer {
@@ -714,6 +714,11 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-app .sidebar .modified-summary-trigger {
     width: auto;
     min-height: 36px;
+    border-color: var(--line);
+    background: var(--surface-soft);
+  }
+  .settings-app .sidebar .modified-summary-trigger:hover {
+    border-color: var(--fr-color-line-strong, var(--line));
   }
 }
 @media (any-pointer: coarse) {

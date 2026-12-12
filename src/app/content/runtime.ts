@@ -202,7 +202,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         shouldAutomaticallyTranslate: () => siteRules.shouldAutoTranslate(window.location.href),
         getPageIdentity: () => window.location.href, isFullPageTranslationActive,
         setMainWorldBridgesEnabled: (enabled) => setMainWorldBridgesEnabled(document, enabled),
-        activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: autoTranslateEnglishPage,
+        activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: () => autoTranslateEnglishPage({automatic: true}),
     });
     const applySiteDisabledState = async (disabled: boolean): Promise<void> => {
         if (cleanedUp) return;

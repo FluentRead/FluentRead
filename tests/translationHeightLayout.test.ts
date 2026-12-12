@@ -13,7 +13,12 @@ import {
     restoreTranslation,
     setBilingualContent,
 } from '@/src/features/full-page-translation/content/state';
-import {translationHeightStyleOverrides, translationTruncationStyleOverrides} from '@/src/core/translation/serialization';
+import {
+    hasTranslationHeightOverflow,
+    isMediaMixedHeightContainer,
+    translationHeightStyleOverrides,
+    translationTruncationStyleOverrides,
+} from '@/src/core/translation/serialization';
 
 const owners: HTMLElement[] = [];
 afterEach(() => {
@@ -229,5 +234,110 @@ describe('双语固定高度卡片的共享布局生命周期', () => {
         attempt.state.phase = 'error';
         ensureTranslationTruncationLayout(first);
         expect(card.style.height).toBe('176px');
+    });
+
+    it('媒体混合固定高度卡片（SVG/IMG/PICTURE/CANVAS）不解除祖先 height/max-height，内层纯文本仍展开并无损恢复（#1606）', () => {
+        const {document, card, inner, clamp, first} = fixture();
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 512 512');
+        svg.setAttribute('style', 'height:100%;width:auto');
+        card.insertBefore(svg, inner);
+        const originalCardStyle = card.getAttribute('style');
+
+        // 含相对尺寸 SVG 图标的卡片：不解除外层固定高度，但内层纯文本 clamp 仍正常展开。
+        translate(first);
+        expect(clamp.style.getPropertyValue('-webkit-line-clamp')).toBe('unset');
+        expect(card.style.height).toBe('176px');
+        expect(card.getAttribute('style')).toBe(originalCardStyle);
+        expect(isMediaMixedHeightContainer(card, inner)).toBe(true);
+        expect(hasTranslationHeightOverflow(card, inner)).toBe(false);
+
+        expect(restoreTranslation(first)).toBe(true);
+        expect(card.getAttribute('style')).toBe(originalCardStyle);
+        expect(clamp.getAttribute('style')).toBeNull();
+
+        // 显式固定内联像素尺寸的图标不会随容器放开而放大，仍允许卡片正常扩高。
+        svg.remove();
+        const fixedImg = document.createElement('img');
+        fixedImg.style.width = '24px';
+        fixedImg.style.height = '24px';
+        const formulaWrap = document.createElement('span');
+        formulaWrap.className = 'katex';
+        formulaWrap.appendChild(document.createElement('img'));
+        const ownedArtifact = document.createElement('span');
+        ownedArtifact.setAttribute('data-fr-translation-owned', 'true');
+        ownedArtifact.appendChild(document.createElement('img'));
+        const nestedHolder = document.createElement('div');
+        nestedHolder.appendChild(fixedImg);
+        nestedHolder.appendChild(formulaWrap);
+        nestedHolder.appendChild(ownedArtifact);
+        card.insertBefore(nestedHolder, inner);
+        expect(isMediaMixedHeightContainer(card, inner)).toBe(false);
+        translate(first);
+        expect(card.style.height).toBe('auto');
+
+        // 若宿主动态插入未锁定像素尺寸的媒体（picture/canvas），刷新时立即撤销已申请的 height 覆盖。
+        const canvas = document.createElement('canvas');
+        const level2 = document.createElement('div');
+        level2.appendChild(canvas);
+        nestedHolder.appendChild(level2);
+        expect(isMediaMixedHeightContainer(card, inner)).toBe(true);
+        ensureTranslationTruncationLayout(first);
+        expect(card.style.height).toBe('176px');
+        restoreTranslation(first);
+
+        // 超过扫描深度的深层无关节点不阻塞检测边界；祖先带 max-height 或 line-clamp 时也只解除安全项。
+        canvas.remove();
+        const deep1 = document.createElement('div');
+        const deep2 = document.createElement('div');
+        const deep3 = document.createElement('div');
+        deep3.appendChild(document.createElement('picture'));
+        deep2.appendChild(deep3);
+        deep1.appendChild(deep2);
+        nestedHolder.replaceChildren(deep1);
+        expect(isMediaMixedHeightContainer(card, inner)).toBe(false);
+        expect(isMediaMixedHeightContainer(inner, inner)).toBe(false);
+    });
+
+    it('媒体混合祖先带有 max-height 或 line-clamp 截断时不写入 max-height:unset/height:auto（#1606）', () => {
+        const {document, window, card, inner, first} = fixture();
+        const picture = document.createElement('picture');
+        picture.appendChild(document.createElement('img'));
+        card.insertBefore(picture, inner);
+
+        let cardClamp = 'none';
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (element: HTMLElement) => ({
+                height: element === card ? '64px' : '120px',
+                maxHeight: element === card ? '64px' : 'none',
+                display: element === card ? 'flex' : 'block',
+                position: 'static',
+                transform: 'none',
+                overflowY: element === card ? 'hidden' : 'visible',
+                overflow: element === card ? 'hidden' : 'visible',
+                webkitLineClamp: element === card ? cardClamp : 'none',
+                getPropertyValue: (property: string) => (element === card && property.includes('line-clamp') ? cardClamp : ''),
+            } as CSSStyleDeclaration),
+        });
+        Object.defineProperties(card, {
+            clientHeight: {configurable: true, value: 64},
+            scrollHeight: {configurable: true, value: 180},
+        });
+
+        // 仅 max-height 溢出：完全跳过，不改写 card 样式。
+        const original = card.getAttribute('style');
+        translate(first);
+        expect(card.getAttribute('style')).toBe(original);
+        restoreTranslation(first);
+
+        // 含 line-clamp：仅解除 line-clamp，绝不解除 max-height 或 height。
+        cardClamp = '2';
+        translate(first);
+        expect(card.style.getPropertyValue('-webkit-line-clamp')).toBe('unset');
+        expect(card.style.getPropertyValue('max-height') || '').toBe('');
+        expect(card.style.height).toBe('176px');
+        restoreTranslation(first);
+        expect(card.getAttribute('style')).toBe(original);
     });
 });

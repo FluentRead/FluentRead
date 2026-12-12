@@ -124,6 +124,7 @@ function state(): FullPageQueueState {
         foregroundDispatchesSinceBackground: 0,
         scrollDirection: 'unknown',
         lastScrollPosition: undefined,
+        surfaceScrollPositions: new WeakMap(),
     };
 }
 
@@ -318,6 +319,44 @@ describe('全文翻译候选队列', () => {
             noteFullPageScroll(queue, () => true, onScroll);
             expect(queue.lastScrollPosition).toBe(20);
         });
+
+        // 内部滚动容器（如 Discord scroller）在 window.scrollY === 0 时独立追踪 forward/backward。
+        const {document, window: domWindow} = parseHTML('<html><body><div id="scroller"></div></body></html>');
+        const scroller = document.querySelector<HTMLElement>('#scroller')!;
+        let scrollerTop = 400;
+        Object.defineProperty(scroller, 'scrollTop', {configurable: true, get: () => scrollerTop});
+        Object.defineProperty(domWindow, 'scrollY', {configurable: true, value: 0});
+        const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+        Object.defineProperty(globalThis, 'document', {configurable: true, value: document});
+        try {
+            withGlobalWindow(domWindow, () => {
+                const nestedQueue: FullPageQueueState = {...createFullPageQueueState(), inFlightCandidates: new Map()};
+                // 首次事件建立基线，二次向下 -> forward，三次向上 -> backward，同值与 NaN 保持稳定。
+                noteFullPageScroll(nestedQueue, () => true, onScroll, scroller);
+                expect(nestedQueue.scrollDirection).toBe('unknown');
+                scrollerTop = 520;
+                noteFullPageScroll(nestedQueue, () => true, onScroll, scroller);
+                expect(nestedQueue.scrollDirection).toBe('forward');
+                scrollerTop = 300;
+                noteFullPageScroll(nestedQueue, () => true, onScroll, scroller);
+                expect(nestedQueue.scrollDirection).toBe('backward');
+                noteFullPageScroll(nestedQueue, () => true, onScroll, scroller);
+                expect(nestedQueue.scrollDirection).toBe('backward');
+                scrollerTop = Number.NaN;
+                noteFullPageScroll(nestedQueue, () => true, onScroll, scroller);
+                expect(nestedQueue.scrollDirection).toBe('backward');
+                // document / documentElement / body / window / 非元素目标均回落文档滚动。
+                noteFullPageScroll(nestedQueue, () => true, onScroll, document);
+                noteFullPageScroll(nestedQueue, () => true, onScroll, document.documentElement);
+                noteFullPageScroll(nestedQueue, () => true, onScroll, document.body);
+                noteFullPageScroll(nestedQueue, () => true, onScroll, domWindow);
+                noteFullPageScroll(nestedQueue, () => true, onScroll, document.createTextNode('t'));
+                expect(nestedQueue.scrollDirection).toBe('backward');
+            });
+        } finally {
+            if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+            else Reflect.deleteProperty(globalThis, 'document');
+        }
     });
 
     it('跳过不合格或已在途候选，并能处理缺失、无效和异常布局 rect', () => {

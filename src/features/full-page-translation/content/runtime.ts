@@ -217,7 +217,7 @@ setBilingualArtifactCapitulationHandler((owner, state) => {
     const boundary = identityOwner?.parentNode;
     if (boundary) registry.remember(boundary, owner, state);
 });
-export type PageTranslationInvocation = PageTranslationConfigOverrides & {fullPageMode?: FullPageTranslationMode; scope?: TranslationScope};
+export type PageTranslationInvocation = PageTranslationConfigOverrides & {fullPageMode?: FullPageTranslationMode; scope?: TranslationScope; automatic?: boolean};
 
 function scheduleFullPageProgressPublish(session: FullPageSession): void {
     publishFullPageProgress(session, isCurrentFullPageSession, diagnosticTracker);
@@ -1703,7 +1703,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
 
 function createFullPageSession(
     root: HTMLElement,
-    settings: {translationMode: FullPageTranslationMode; scope: TranslationScope; translationConfig: FullPageTranslationConfigSnapshot},
+    settings: {translationMode: FullPageTranslationMode; scope: TranslationScope; automatic: boolean; translationConfig: FullPageTranslationConfigSnapshot},
     progressSessionId: number,
 ): FullPageSession {
     let session!: FullPageSession;
@@ -1749,6 +1749,7 @@ function createFullPageSession(
     session = createFullPageSessionState({root,
         translationMode: settings.translationMode,
         scope: settings.scope,
+        automatic: settings.automatic,
         translationConfig: settings.translationConfig,
         progressSessionId, observer, mutationObserver, scrollController,
         createAbortError, clearTimeout: timer => window.clearTimeout(timer),
@@ -1818,6 +1819,7 @@ export function autoTranslateEnglishPage(invocation: PageTranslationInvocation =
     // 保持启动时快照，即使进度订阅者同步更新全局配置。
     const settings = {translationMode: invocation.fullPageMode ?? config.fullPageTranslationMode,
         scope: invocation.scope ?? config.translationScope,
+        automatic: invocation.automatic === true,
         translationConfig: inheritedConfig ? {...inheritedConfig} : captureFullPageTranslationConfig(invocation)};
     // 进度订阅者可以同步恢复或启动新会话；旧调用在创建资源前让出所有权。
     const stateRevision = getFullPageTranslationStateRevision();

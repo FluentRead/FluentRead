@@ -13,12 +13,14 @@ import type {ModalPrioritySession} from './modalSession';
 import {createFullPageRequestSessionState, disposeFullPageRequestSession, type FullPageRequestSessionState} from './requestSession';
 import type {FullPageTranslationCacheEntry, FullPageTranslationConfigSnapshot} from './translationRequest';
 import type {FullPageLifecycleRetry} from './translationStability';
-import type {FullPageScrollController} from './viewportStability';
+import {resetViewportScrollDirections, type FullPageScrollController} from './viewportStability';
 
 export interface FullPageSession extends FullPageRequestSessionState, ModalPrioritySession, FullPageQueueState {
     dispose(): void;
     translationMode: FullPageTranslationMode;
     scope: TranslationScope;
+    /** 规则/全站自动翻译触发时为 true；手动触发为 false。 */
+    automatic: boolean;
     /** 会话启动时冻结所有会改变译文或 DOM 表达的配置，防止设置热更新混入当前页面。 */
     translationConfig: FullPageTranslationConfigSnapshot;
     progressSessionId: number;
@@ -74,6 +76,7 @@ interface FullPageSessionPorts {
     root: HTMLElement;
     translationMode: FullPageTranslationMode;
     scope: TranslationScope;
+    automatic?: boolean;
     translationConfig: FullPageTranslationConfigSnapshot;
     progressSessionId: number;
     observer: IntersectionObserver;
@@ -96,6 +99,7 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         modalDirty: true,
         translationMode: ports.translationMode,
         scope: ports.scope,
+        automatic: ports.automatic === true,
         translationConfig: ports.translationConfig,
         progressSessionId: ports.progressSessionId,
         progressPublishScheduled: false,
@@ -159,6 +163,7 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         session.shadowEventController.abort();
         session.roots.clear();
         clearFullPageQueueState(session);
+        resetViewportScrollDirections();
         session.scheduled.clear();
         session.observedCandidates.clear();
         session.visibleCandidateAnchors = new WeakSet();

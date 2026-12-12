@@ -505,15 +505,44 @@ export function refreshBilingualTranslation(
 
 
 const directTextLayoutDisplays = new Set(['flex', 'inline-flex', 'grid', 'inline-grid']);
+const directLayoutIconTags = new Set(['svg', 'img']);
 
-/** 纯文本在 flex/grid 中原本就是单一匿名布局项；让原译文继续共享该项，不重组多元素布局。 */
+function isDirectLayoutIcon(node: Node): boolean {
+    return node.nodeType === 1 &&
+        (node as Element).getAttribute('data-fr-translation-owned') !== 'true' &&
+        directLayoutIconTags.has((node as Element).localName.toLowerCase());
+}
+
+/**
+ * 纯文本或图标（svg/img）与连续直属文本混排的 flex/grid 容器：把连续直属文本收拢到
+ * fluent-read-source-line 中，让原译文共享同一布局项而不挤压或拉伸相邻图标。
+ */
 function groupDirectLayoutText(candidate: TranslationCandidate): TranslationCandidate {
     if (candidate.kind !== 'content' || candidate.nodes?.length || candidate.element.childNodes.length > 2048) return candidate;
     const nodes = Array.from(candidate.element.childNodes);
-    if (!nodes.some(node => node.nodeType === 3 && node.nodeValue?.trim()) ||
-        nodes.some(node => node.nodeType !== 3 && node.nodeType !== 8) ||
-        !directTextLayoutDisplays.has(getElementDisplay(candidate.element))) return candidate;
-    return {...candidate, nodes, sourceLine: true};
+    let firstText = -1;
+    let lastText = -1;
+    let hasIcon = false;
+    for (let index = 0; index < nodes.length; index += 1) {
+        const node = nodes[index]!;
+        if (node.nodeType === 3) {
+            if (node.nodeValue?.trim()) {
+                if (firstText === -1) firstText = index;
+                lastText = index;
+            }
+            continue;
+        }
+        if (node.nodeType === 8) continue;
+        if (!isDirectLayoutIcon(node)) return candidate;
+        hasIcon = true;
+    }
+    if (firstText === -1 || !directTextLayoutDisplays.has(getElementDisplay(candidate.element))) return candidate;
+    if (!hasIcon) return {...candidate, nodes, sourceLine: true};
+    for (let index = firstText + 1; index < lastText; index += 1) {
+        const node = nodes[index]!;
+        if (node.nodeType !== 3 && node.nodeType !== 8) return candidate;
+    }
+    return {...candidate, nodes: nodes.slice(firstText, lastText + 1), sourceLine: true};
 }
 
 /** 在宿主仍拥有连续有序的原文节点时物化候选；恢复由 state 解包自建容器。 */

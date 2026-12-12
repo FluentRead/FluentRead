@@ -81,9 +81,13 @@ export interface TranslationStyleOverride {
     priority: string;
 }
 
-export const translationTruncationStyleOverrides: readonly TranslationStyleOverride[] = [
+export const translationLineClampStyleOverrides: readonly TranslationStyleOverride[] = [
     {property: '-webkit-line-clamp', value: 'unset', priority: 'important'},
     {property: 'line-clamp', value: 'unset', priority: 'important'},
+];
+
+export const translationTruncationStyleOverrides: readonly TranslationStyleOverride[] = [
+    ...translationLineClampStyleOverrides,
     {property: 'max-height', value: 'unset', priority: 'important'},
 ];
 
@@ -91,6 +95,46 @@ export const translationTruncationStyleOverrides: readonly TranslationStyleOverr
 export const translationHeightStyleOverrides: readonly TranslationStyleOverride[] = [
     {property: 'height', value: 'auto', priority: 'important'},
 ];
+
+const mediaHeightContainerTags = new Set(['svg', 'img', 'picture', 'canvas']);
+const FIXED_INLINE_MEDIA_SIZE_PATTERN = /^(?:0*[1-9]\d*(?:\.\d+)?|0+\.\d*[1-9]\d*)(?:px|rem|em)$/iu;
+const MAX_MEDIA_CONTAINER_SCAN_DEPTH = 3;
+const MAX_MEDIA_CONTAINER_SCAN_NODES = 24;
+
+function hasFixedInlineMediaDimensions(element: Element): boolean {
+    const style = (element as Partial<HTMLElement>).style;
+    const width = String(style?.width ?? '').trim();
+    const height = String(style?.height ?? '').trim();
+    return FIXED_INLINE_MEDIA_SIZE_PATTERN.test(width) && FIXED_INLINE_MEDIA_SIZE_PATTERN.test(height);
+}
+
+/**
+ * 判定固定高度/最大高度祖先是否在非翻译兄弟分支中包含可能随容器高度解除而放大的图标或媒体。
+ * 显式锁定固定内联尺寸（px/rem/em）的媒体不会随祖先高度放开而异常放大。
+ */
+export function isMediaMixedHeightContainer(element: HTMLElement, branch: HTMLElement): boolean {
+    if (element === branch) return false;
+    const stack: Array<{node: Element; depth: number}> = [];
+    for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+        if (child === branch || isTranslationArtifactElement(child) || isSourceFormulaElement(child)) continue;
+        stack.push({node: child, depth: 1});
+    }
+    let visited = 0;
+    while (stack.length > 0 && visited < MAX_MEDIA_CONTAINER_SCAN_NODES) {
+        const {node, depth} = stack.pop()!;
+        visited += 1;
+        if (mediaHeightContainerTags.has(getElementTagName(node))) {
+            if (!hasFixedInlineMediaDimensions(node)) return true;
+            continue;
+        }
+        if (depth >= MAX_MEDIA_CONTAINER_SCAN_DEPTH) continue;
+        for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+            if (isTranslationArtifactElement(child) || isSourceFormulaElement(child)) continue;
+            stack.push({node: child, depth: depth + 1});
+        }
+    }
+    return false;
+}
 
 
 const naturalFlowDisplays = new Set([
@@ -145,6 +189,7 @@ function hasGeometryOverflow(element: HTMLElement, branch: HTMLElement, measurem
  * branch 必须是通向翻译 owner 的直接 composed 子元素；定位/变换分支不作为依据。
  */
 export function hasTranslationHeightOverflow(element: HTMLElement, branch: HTMLElement, measurements?: TranslationLayoutMeasurements): boolean {
+    if (isMediaMixedHeightContainer(element, branch)) return false;
     // 每个候选的布局复核都会走到这里；同一元素只取一次计算样式，
     // 避免为 boundary、branch 和高度判定重复触发三次样式重算。
     const style = getLayoutStyle(element, measurements);

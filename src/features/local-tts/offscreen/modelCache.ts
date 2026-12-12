@@ -1,12 +1,17 @@
 /**
  * @file src/features/local-tts/offscreen/modelCache.ts
  * 文件职责：下载、检查、取消和清除 Kokoro 本地 TTS 模型及少量默认音色文件。
- * 主要内容：固定版本与文件清单，优先验证固定缓存，下载前通过 hasSufficientStorage 校验存储配额余量并支持外部 AbortSignal 与 cancelLocalTtsModelPrepare 取消在途下载；仅在未命中时检查旧 main 别名来源并释放未读响应流；下载会话内记住可用下载源偏好以避免逐文件重复超时；保留精确固定版本的历史镜像缓存而不再访问该旧下载源；仅显式准备时迁移已验证旧别名，合并真实字节进度并管理下载与清除互斥。
- * 模块边界：只负责缓存文件，不初始化推理 Worker，不决定朗读策略，也不访问网页。
+ * 主要内容：固定版本与文件清单，优先验证固定缓存并在用户已授权共享目录（FluentRead/tts）时优先流式校验复用与最佳努力写回，下载前通过 hasSufficientStorage 校验存储配额余量并支持外部 AbortSignal 与 cancelLocalTtsModelPrepare 取消在途下载；仅在未命中时检查旧 main 别名来源并释放未读响应流；下载会话内记住可用下载源偏好以避免逐文件重复超时；保留精确固定版本的历史镜像缓存而不再访问该旧下载源；仅显式准备时迁移已验证旧别名，合并真实字节进度并管理下载与清除互斥。
+ * 模块边界：只负责缓存文件与可选共享模型目录仓读写，不初始化推理 Worker，不决定朗读策略，也不访问网页。
  */
 
 import {hasSufficientStorage} from '@/src/core/edge-ai/storageBudget';
 import {isModelCacheSource, withModelDownload, type ModelSourcePreference} from '@/src/platform/http/modelDownloads';
+import {
+    openSharedModelNamespaceCache,
+    type SharedModelEntryIdentity,
+    type SharedModelNamespaceCache,
+} from '@/src/shared/onnx/sharedModelDirectory';
 import {
     createDownloadProgressTracker,
     type DownloadFileProgress,
@@ -104,6 +109,44 @@ export function getLocalTtsVoiceCacheUrl(voice: LocalTtsVoiceId): string {
     return getLocalTtsVoiceRemoteUrl(voice);
 }
 
+const SHARED_TTS_MODEL_FILES = new Map<string, SharedModelEntryIdentity>([
+    ...LOCAL_TTS_MODEL_FILES.map((file): [string, SharedModelEntryIdentity] => [
+        getLocalTtsModelFileUrl(file),
+        {
+            namespace: 'tts',
+            modelId: LOCAL_TTS_MODEL_ID,
+            revision: LOCAL_TTS_MODEL_REVISION,
+            folder: 'kokoro-82m',
+            file,
+            maxBytes: 512 * 1024 * 1024,
+        },
+    ]),
+    ...LOCAL_TTS_VOICES.map((voice): [string, SharedModelEntryIdentity] => [
+        getLocalTtsVoiceRemoteUrl(voice),
+        {
+            namespace: 'tts',
+            modelId: LOCAL_TTS_MODEL_ID,
+            revision: LOCAL_TTS_MODEL_REVISION,
+            folder: 'kokoro-82m',
+            file: `voices/${voice}.bin`,
+            maxBytes: 16 * 1024 * 1024,
+        },
+    ]),
+]);
+
+function resolveLocalTtsSharedIdentity(request: RequestInfo | URL): SharedModelEntryIdentity | undefined {
+    const url = typeof request === 'string' ? request : request instanceof URL ? request.toString() : request.url;
+    return SHARED_TTS_MODEL_FILES.get(url);
+}
+
+async function openSharedLocalTtsModelCache(): Promise<SharedModelNamespaceCache | undefined> {
+    try {
+        return await openSharedModelNamespaceCache({resolveIdentity: resolveLocalTtsSharedIdentity});
+    } catch {
+        return undefined;
+    }
+}
+
 async function fetchIntoCache(
     cache: Cache,
     sourceUrl: string,
@@ -114,6 +157,7 @@ async function fetchIntoCache(
     signal: AbortSignal,
     ensureStorageBudget: () => Promise<void>,
     customMirrorUrl?: string,
+    sharedCache?: SharedModelNamespaceCache,
 ): Promise<void> {
     assertNotAborted(signal);
     const existing = await (async (): Promise<Response | undefined> => {
@@ -150,6 +194,25 @@ async function fetchIntoCache(
     assertNotAborted(signal);
     await ensureStorageBudget();
     assertNotAborted(signal);
+    if (sharedCache) {
+        const shared = await sharedCache.match(sourceUrl).catch(() => undefined);
+        if (shared) {
+            try {
+                const headers = new Headers(shared.headers);
+                headers.set('X-FluentRead-Model-Source', sourceUrl);
+                await cache.put(sourceUrl, new Response(shared.body, {
+                    status: 200,
+                    headers,
+                }));
+                progress.cached(Number(shared.headers.get('Content-Length')));
+                return;
+            } catch {
+                await cache.delete(sourceUrl).catch(() => undefined);
+                cancelResponseBody(shared);
+            }
+        }
+    }
+    assertNotAborted(signal);
     await withModelDownload(sourceUrl, async (response, source) => {
         const headers = new Headers(response.headers);
         headers.set('X-FluentRead-Model-Source', source);
@@ -166,6 +229,12 @@ async function fetchIntoCache(
         signal,
         onProgress: progress.advance,
     });
+    if (sharedCache) {
+        const persisted = await cache.match(sourceUrl).catch(() => undefined);
+        if (persisted) {
+            await sharedCache.put(sourceUrl, persisted).catch(() => undefined);
+        }
+    }
     progress.complete();
 }
 
@@ -194,6 +263,7 @@ async function cacheLocalTtsModelNow(
         if (source.startsWith('https://huggingface.co/')) resolvedPreference = 'official';
         else if (source.startsWith('https://hf-mirror.com/')) resolvedPreference = 'mirror';
     };
+    const sharedCache = await openSharedLocalTtsModelCache();
     const cache = await caches.open(LOCAL_TTS_MODEL_CACHE_NAME);
     for (const file of LOCAL_TTS_MODEL_FILES) {
         const pinnedUrl = getLocalTtsModelFileUrl(file);
@@ -207,6 +277,7 @@ async function cacheLocalTtsModelNow(
             signal,
             ensureStorageBudget,
             options.customMirrorUrl,
+            sharedCache,
         );
     }
 
@@ -222,6 +293,7 @@ async function cacheLocalTtsModelNow(
             signal,
             ensureStorageBudget,
             options.customMirrorUrl,
+            sharedCache,
         );
     }
 }

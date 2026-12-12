@@ -24,5 +24,9 @@
   "document.pdfFigures.copyLabel": "번역 복사",
   "document.pdfFigures.copied": "복사됨",
   "document.pdfFigures.zoomReset": "창에 맞게 배율 재설정 (100%)",
-  "document.pdfFigures.downloadIncluded": "내보내기 파일에 번역된 도표 {count}개 포함"
+  "document.pdfFigures.downloadIncluded": "내보내기 파일에 번역된 도표 {count}개 포함",
+  "document.pdfFigures.editLabel": "클릭하여 번역 수정",
+  "document.pdfFigures.editingLabel": "도표 다시 그리는 중…",
+  "document.pdfFigures.saveMemory": "교정 저장",
+  "document.pdfFigures.promoteGlossary": "용어집에 추가"
 }

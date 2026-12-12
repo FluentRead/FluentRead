@@ -1,12 +1,13 @@
 /**
  * @file src/app/offscreen/runtime.ts
  * 文件职责：作为 Chrome Offscreen 与 Firefox/Safari MV2 后台 iframe 共用 DOM 页面的组合根，创建独占 TTS 播放器并安装一次 runtime 消息监听，把浏览器资源按需懒加载适配给各离屏用例。
- * 主要内容：在首次收到对应消息时按需动态导入图片 OCR/漫画（并注入 Safari 同源后台回传通道）、Chrome 翻译、字幕读音标注、本地视频转写/模型迁移与本地朗读模块，减少离屏文档冷启动解析开销；保持本地翻译下载通知同步接入，将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 与扩展 ID 校验，并在 pagehide 时仅释放已实际加载创建的离屏资源与 Worker。
+ * 主要内容：在首次收到对应消息时按需动态导入图片 OCR/漫画（并注入 Safari 同源后台回传通道）、Chrome 翻译、字幕读音标注、本地视频转写/模型迁移与本地朗读模块，减少离屏文档冷启动解析开销；保持本地翻译下载通知同步接入，将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 与扩展 ID 校验，暴露跨引擎常驻 Worker LRU 内存总闸的运行态快照与空闲驱逐入口，并在 pagehide 时仅释放已实际加载创建的离屏资源与重置常驻总闸。
  * 模块边界：本文件只负责 Web API 资源与用例按需装配，不解析业务消息、不实现 OCR/翻译，也不创建 Offscreen document；两种浏览器容器的文档生命周期均由 platform/offscreen client 和 WXT 入口管理。
  */
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
 import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
+import {sharedLocalModelResidency, type LocalModelResidencySnapshot} from '@/src/shared/onnx/modelResidency';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {probeEdgeHardwareCapabilities} from '@/src/platform/browser/edgeHardwareProbe';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
@@ -75,6 +76,16 @@ function createLazyLoader<T>(
             }
         },
     };
+}
+
+/** 读取当前 Offscreen 文档内跨引擎常驻 Worker LRU 内存总闸的运行态快照。 */
+export function getOffscreenModelResidencySnapshot(): LocalModelResidencySnapshot {
+    return sharedLocalModelResidency.getSnapshot();
+}
+
+/** 主动按 LRU 顺序驱逐空闲常驻本地推理引擎（默认全部空闲驱逐）。 */
+export function evictIdleOffscreenModels(targetCapacity = 0): number {
+    return sharedLocalModelResidency.evictIdle(targetCapacity);
 }
 
 /** 组装 Offscreen 的实验 API、Audio/Blob 与按需动态加载的离屏能力。 */
@@ -291,5 +302,6 @@ export function startOffscreenApp(): void {
         localTts.dispose();
         videoTranscription.dispose();
         videoModelCache.dispose();
+        sharedLocalModelResidency.reset();
     }, {once: true});
 }

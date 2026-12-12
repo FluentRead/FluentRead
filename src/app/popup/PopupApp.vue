@@ -104,39 +104,14 @@
     </header>
 
     <Transition name="donation-fade">
-      <div
+      <PopupDonationOverlay
         v-if="sponsorEnabled && donationVisible"
-        class="donation-overlay"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="donation-title"
-        :onClick="donationActions.overlay"
-      >
-        <section ref="donationCard" class="donation-card" tabindex="-1">
-          <button class="donation-close" type="button" :aria-label="t('popup.donationClose')" :onClick="donationActions.close">×</button>
-          <h2 id="donation-title">{{ t('popup.donationTitle') }}</h2>
-          <p class="donation-description">{{ t('popup.donationDescription') }}</p>
-          <section class="donation-method donation-wechat">
-            <div class="donation-method-heading"><h3>{{ t('popup.donationWechat') }}</h3><span v-if="t('popup.donationWechat') !== 'WeChat Support'">WeChat Support</span></div>
-            <button
-              class="donation-qr-frame"
-              :class="{ 'is-enlarged': donationQrEnlarged }"
-              type="button"
-              :aria-pressed="donationQrEnlarged"
-              :aria-label="t(donationQrEnlarged ? 'popup.donationRestoreCode' : 'popup.donationEnlargeCode')"
-              @click="donationQrEnlarged = !donationQrEnlarged"
-            >
-              <!-- 绑定表达式让模板编译器保留 public 路径，避免再打包一份带 hash 的同图。 -->
-              <img :src="'/misc/approve.jpg'" :alt="t('popup.donationCodeAlt')" width="1152" height="1152" />
-            </button>
-            <p class="donation-method-note">{{ t(donationQrEnlarged ? 'popup.donationScanEnlarged' : 'popup.donationScan') }}</p>
-          </section>
-          <a class="donation-method donation-kofi" href="https://ko-fi.com/thinkstu" target="_blank" rel="noopener noreferrer">
-            <span class="donation-kofi-mark" aria-hidden="true"><Coffee /></span>
-            <span class="donation-kofi-copy"><strong>Ko-fi <span aria-hidden="true">↗</span></strong><span>{{ t('popup.donationKofi') }}</span><small>ko-fi.com/thinkstu</small></span>
-          </a>
-        </section>
-      </div>
+        :qr-enlarged="donationQrEnlarged"
+        :overlay-action="donationActions.overlay"
+        :close-action="donationActions.close"
+        :card-ref-action="setDonationCard"
+        @toggle-qr="donationQrEnlarged = !donationQrEnlarged"
+      />
     </Transition>
 
     <template v-for="moduleId in visiblePopupModuleOrder" :key="moduleId">
@@ -236,47 +211,16 @@
         </div>
       </ElTooltip>
       <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ notice }}</p>
-      <div
+      <PopupSafariSiteAccessCard
         v-if="safariSiteAccessPromptVisible"
-        class="safari-site-access-card"
-        :class="{ 'is-granted': safariSiteAccessFeedback === 'granted' }"
-        data-testid="safari-site-access"
-        data-i18n-ignore
-        role="status"
-      >
-        <strong>{{ t('safari.permissions.siteTitle') }}</strong>
-        <p data-testid="safari-site-access-message">
-          <template v-if="safariSiteOriginPattern">
-            <template v-if="safariSiteAccessFeedback === 'granted'">{{ t('safari.permissions.siteGranted', {host: safariSiteOriginHost}) }}</template>
-            <template v-else-if="safariSiteAccessFeedback === 'denied'">{{ t('safari.permissions.accessDenied') }}</template>
-            <template v-else>{{ t('safari.permissions.sitePromptKnown', {host: safariSiteOriginHost}) }}</template>
-          </template>
-          <template v-else>{{ t('safari.permissions.sitePromptRedacted') }}</template>
-        </p>
-        <div class="safari-site-access-actions">
-          <button
-            v-if="safariSiteOriginPattern && safariSiteAccessFeedback !== 'granted'"
-            class="safari-site-access-primary"
-            type="button"
-            data-testid="safari-site-allow"
-            :disabled="safariSiteAccessBusy"
-            :onClick="grantSafariSiteAccess"
-          >{{ safariSiteAccessBusy ? t('safari.permissions.granting') : t('safari.permissions.allowThisSite') }}</button>
-          <button
-            v-if="safariSiteOriginPattern && safariSiteAccessFeedback === 'granted'"
-            class="safari-site-access-primary"
-            type="button"
-            data-testid="safari-site-refresh"
-            :onClick="() => diagnosticAction('refresh')"
-          >{{ t('diagnostics.action.refresh') }}</button>
-          <button
-            class="safari-site-access-dismiss"
-            type="button"
-            data-testid="safari-site-dismiss"
-            :onClick="() => diagnosticAction('dismiss')"
-          >{{ t('safari.permissions.dismiss') }}</button>
-        </div>
-      </div>
+        :origin-pattern="safariSiteOriginPattern"
+        :origin-host="safariSiteOriginHost"
+        :feedback="safariSiteAccessFeedback"
+        :busy="safariSiteAccessBusy"
+        :on-allow="grantSafariSiteAccess"
+        :on-refresh="() => diagnosticAction('refresh')"
+        :on-dismiss="() => diagnosticAction('dismiss')"
+      />
 
       <div class="translation-meta">
         <PopupSiteRule
@@ -451,91 +395,25 @@
       <div v-if="activeDrawer === 'services'" class="drawer-content provider-drawer-content">
         <PopupServices ref="servicesPanel" :config="config" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" />
       </div>
-      <div v-else-if="activeDrawer === 'aiContext'" class="drawer-content ai-context-details" data-i18n-ignore>
-        <div class="ai-context-detail-state" :data-ai-context-state="aiContextPresentation.state">
-          <span class="ai-context-status" role="status">{{ t(`popup.aiContext.status.${aiContextPresentation.state}`) }}</span>
-          <p data-testid="ai-context-description">{{ t(aiContextPresentation.descriptionKey) }}</p>
-        </div>
-        <p v-if="credentialWarning" class="ai-context-setup-details" role="alert">{{ translateLegacy(credentialWarning) }}</p>
-        <div class="setting-row">
-          <span><strong>{{ t('popup.aiContext.preference') }}</strong><small>{{ t('popup.aiContext.preferenceHint') }}</small></span>
-          <button
-            class="switch compact ai-context-detail-switch"
-            type="button"
-            role="switch"
-            :aria-label="t('popup.aiContext.preference')"
-            :aria-checked="config.enableAIContext"
-            :disabled="aiContextPresentation.toggleDisabled"
-            :onClick="drawerActions.aiContext"
-          ><i /></button>
-        </div>
-        <dl class="ai-context-explanation">
-          <div><dt>{{ t('popup.aiContext.howTitle') }}</dt><dd>{{ t('popup.aiContext.how') }}</dd></div>
-          <div><dt>{{ t('popup.aiContext.costTitle') }}</dt><dd>{{ t('popup.aiContext.cost') }}</dd></div>
-          <div><dt>{{ t('popup.aiContext.applyTitle') }}</dt><dd>{{ t('popup.aiContext.apply') }}</dd></div>
-        </dl>
-        <button class="secondary-action" type="button" data-testid="ai-context-settings" :onClick="drawerActions.serviceSettings">{{ t('popup.aiContext.configure') }} ↗</button>
-      </div>
-
-      <div v-else-if="activeDrawer === 'hover'" class="drawer-content">
-        <div class="interaction-preview hover-translation-preview" :class="{'preview-disabled': !hoverProfileCount}">
-          <span class="cursor" aria-hidden="true">↖</span><span aria-hidden="true">＋</span>
-          <button class="hover-keycap" type="button" :aria-label="t('popup.quickSettings.chooseHoverShortcut')" :title="t('popup.quickSettings.chooseHoverShortcut')" :onClick="drawerActions.translationSettings" data-i18n-ignore>{{ hoverPreviewKey }}</button>
-          <span aria-hidden="true">＝</span><strong>即时翻译</strong>
-        </div>
-        <div v-if="quickHoverProfiles.length" class="quick-profile-preview" data-testid="popup-quick-hover-profiles">
-          <label>{{ t('popup.quickTranslation.extraProfiles') }}</label>
-          <div v-for="profile in quickHoverProfiles.slice(0, 3)" :key="profile.id" class="quick-profile-preview-row">
-            <kbd>{{ profile.hotkey }}</kbd>
-            <span>{{ quickProfileSummary(profile) }}</span>
-          </div>
-          <small v-if="quickHoverProfiles.length > 3">{{ t('popup.quickTranslation.moreProfiles', {count: quickHoverProfiles.length - 3}) }}</small>
-        </div>
-      </div>
-
-      <div v-else-if="activeDrawer === 'selection'" class="drawer-content">
-        <div class="choice-block">
-          <label>翻译模式</label>
-          <div class="chips two" role="group" aria-label="划词翻译模式">
-            <button v-for="item in drawerSelectionModes" :key="item.value" type="button" :class="{ selected: (config.selectionTranslatorMode === 'disabled' ? config.selectionTranslatorModeBeforeDisable : config.selectionTranslatorMode) === item.value }" :aria-pressed="(config.selectionTranslatorMode === 'disabled' ? config.selectionTranslatorModeBeforeDisable : config.selectionTranslatorMode) === item.value" :disabled="config.selectionTranslatorMode === 'disabled'" :onClick="item.choose">{{ item.label }}</button>
-          </div>
-        </div>
-      </div>
-
-      <div v-else-if="activeDrawer === 'image'" class="drawer-content image-methods">
-        <div v-if="!browserCapabilities.imageTranslation" class="capability-unavailable" role="status">
-          <strong>当前浏览器暂不支持图片翻译与 OCR</strong>
-          <small>{{ t('ocr.packs.unavailable') }}</small>
-        </div>
-        <button v-if="browserCapabilities.imageTranslation" class="image-method" :class="{enabled: !config.disableImageTranslator}" type="button" role="switch" :aria-checked="!config.disableImageTranslator" aria-label="启用或关闭图片翻译" :onClick="drawerActions.image">
-          <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
-          <span class="image-method-copy"><strong>{{ t('popup.image.web') }}</strong><small>{{ t('popup.image.webHint') }}</small></span>
-          <span class="switch compact" :aria-checked="!config.disableImageTranslator" aria-hidden="true"><i /></span>
-        </button>
-        <div v-if="!browserCapabilities.areaTranslation" class="capability-unavailable" role="status">
-          <strong>当前浏览器暂不支持圈选翻译</strong>
-          <small>{{ t('area.settings.unavailable') }}</small>
-        </div>
-        <button v-else class="image-method" :class="{enabled: config.selectionAreaEnabled}" type="button" role="switch" :aria-checked="config.selectionAreaEnabled" aria-label="启用或关闭圈选翻译" :onClick="drawerActions.area">
-          <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
-          <span class="image-method-copy"><strong>{{ t('popup.image.area') }}</strong><small>{{ t('popup.image.areaHint') }}</small></span>
-          <span class="switch compact" :aria-checked="config.selectionAreaEnabled" aria-hidden="true"><i /></span>
-        </button>
-        <div v-if="browserCapabilities.areaTranslation" class="area-translation-preview quick-area-preview" :class="{'preview-disabled': !config.selectionAreaEnabled}" data-testid="area-translation-demo">
-          <span class="area-hotkey"><kbd v-for="(key, index) in areaPreviewKeys" :key="index" data-i18n-ignore>{{ key }}</kbd></span>
-          <span aria-hidden="true">＋</span><span class="area-ring" aria-hidden="true" /><span aria-hidden="true">＝</span><strong>翻译选中区域</strong>
-        </div>
-      </div>
-
-      <div v-else class="drawer-content">
-        <div class="choice-block">
-          <label>{{ translateLegacy('全局翻译模式') }}</label>
-          <div class="chips two" role="group" aria-label="翻译模式">
-            <button v-for="item in drawerDisplayModes" :key="item.value" type="button" :class="{ selected: config.display === item.value }" :aria-pressed="config.display === item.value" :disabled="item.disabled" :onClick="item.choose">{{ item.label }}</button>
-          </div>
-          <p v-if="currentSiteTranslationOnly" class="drawer-help">{{ translateLegacy('此网站已设为仅译文，可在网站偏好中修改') }} <button type="button" :onClick="popupActions.siteSettings">{{ translateLegacy('网站偏好') }}</button></p>
-        </div>
-      </div>
+      <PopupSecondaryDrawerContent
+        v-else
+        :active-drawer="activeDrawer"
+        :config="config"
+        :credential-warning="credentialWarning"
+        :ai-context-presentation="aiContextPresentation"
+        :hover-profile-count="hoverProfileCount"
+        :hover-preview-key="hoverPreviewKey"
+        :quick-hover-profiles="quickHoverProfiles"
+        :quick-profile-summary="quickProfileSummary"
+        :drawer-selection-modes="drawerSelectionModes"
+        :drawer-display-modes="drawerDisplayModes"
+        :area-preview-keys="areaPreviewKeys"
+        :image-translation-supported="browserCapabilities.imageTranslation"
+        :area-translation-supported="browserCapabilities.areaTranslation"
+        :current-site-translation-only="currentSiteTranslationOnly"
+        :drawer-actions="drawerActions"
+        :on-open-site-settings="popupActions.siteSettings"
+      />
 
         <p v-if="notice && noticeType === 'error'" class="notice error" role="alert">{{ notice }}</p>
         <button v-if="!['aiContext', 'services'].includes(activeDrawer)" class="drawer-settings-link" type="button" data-i18n-ignore :onClick="drawerActions.options">
@@ -639,6 +517,11 @@ interface PopupQuickFeatureViewModel {
 }
 import {featureServiceDefinitions, getFeatureService} from '@/src/core/config/featureServices';
 const PopupServices = defineAsyncComponent(() => import('./PopupServices.vue'));
+let donationOverlayPromise: Promise<typeof import('./PopupDonationOverlay.vue')> | undefined;
+const loadDonationOverlay = () => (donationOverlayPromise ??= import('./PopupDonationOverlay.vue'));
+const PopupDonationOverlay = defineAsyncComponent(loadDonationOverlay);
+const PopupSafariSiteAccessCard = defineAsyncComponent(() => import('./PopupSafariSiteAccessCard.vue'));
+const PopupSecondaryDrawerContent = defineAsyncComponent(() => import('./PopupSecondaryDrawerContent.vue'));
 const brandTooltip = ref<TooltipInstance>();
 const disabledStatusTooltip = ref<TooltipInstance>();
 const pageFontTooltip = ref<TooltipInstance>();
@@ -706,6 +589,7 @@ const clearingCache = ref(false);
 const donationVisible = ref(false);
 const donationQrEnlarged = ref(false);
 const donationCard = shallowRef<HTMLElement | null>(null);
+const setDonationCard = (element: HTMLElement | null) => {donationCard.value = element;};
 const donationTrigger = shallowRef<HTMLButtonElement | null>(null);
 const pageDiagnostic = shallowRef<Diagnostic>();
 const pageResultStatus = ref<TranslationToolbarStatus>('idle');
@@ -1358,7 +1242,11 @@ async function openDonation() {
   const current = popupContext.capture(), before = document.activeElement;
   donationQrEnlarged.value = false;
   donationVisible.value = true;const sequence = donationRevision.value;
-  await nextTick();
+  await loadDonationOverlay();
+  for (let step = 0; step < 6 && donationVisible.value && !donationCard.value; step += 1) {
+    await Promise.resolve();
+    await nextTick();
+  }
   if (current() && donationVisible.value && sequence === donationRevision.value
     && (document.activeElement === before || document.activeElement === document.body)) {
     donationCard.value?.querySelector<HTMLButtonElement>('.donation-close')?.focus({preventScroll: true});

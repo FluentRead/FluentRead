@@ -21,6 +21,7 @@ import {
     LOCAL_TTS_MODEL_CACHE_NAME,
     LOCAL_TTS_VOICE_CACHE_NAME,
 } from '@/src/core/config/localTts';
+import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
 
 type MemoryCache = {
     match: (request: RequestInfo | URL) => Promise<Response | undefined>;
@@ -244,5 +245,44 @@ describe('local TTS model cache upgrade compatibility', () => {
             await expect(voiceCache.match(getLocalTtsVoiceCacheUrl(voice))).resolves.toBeUndefined();
         }
         expect(LOCAL_TTS_VOICE_CACHE_NAME).toBe('kokoro-voices');
+    });
+
+    it('reuses FluentRead/tts shared model directory across browsers and falls back cleanly on corruption or IndexedDB faults', async () => {
+        const fixture = sharedDirectoryFixture();
+        fixture.setStored(fixture.handle);
+        installCaches();
+        const fetcher = vi.fn(async () => new Response(new Uint8Array([11, 22, 33]), {headers: {'Content-Length': '3'}}));
+        vi.stubGlobal('fetch', fetcher);
+
+        await cacheLocalTtsModelFiles();
+        expect(fetcher).toHaveBeenCalledTimes(LOCAL_TTS_MODEL_FILES.length + LOCAL_TTS_VOICES.length);
+        const sharedConfigKey = [...fixture.files.keys()].find(key => key.startsWith('FluentRead/tts/kokoro-82m/') && key.endsWith('/config.json'));
+        expect(sharedConfigKey).toBeDefined();
+
+        // 第二个浏览器清空 CacheStorage，共享同一目录句柄时零网络请求完成准备
+        installCaches();
+        const secondFetcher = vi.fn(async () => { throw new Error('must not fetch when shared TTS cache matches'); });
+        vi.stubGlobal('fetch', secondFetcher);
+        await cacheLocalTtsModelFiles();
+        expect(secondFetcher).not.toHaveBeenCalled();
+        expect(await isLocalTtsModelCached()).toBe(true);
+
+        // 篡改共享目录中的 config.json 触发 SHA-256 校验失败，仅该文件回退网络重下并自动修复共享副本
+        installCaches();
+        fixture.files.set(sharedConfigKey!, new Uint8Array([99, 99, 99]));
+        const repairFetcher = vi.fn(async () => new Response(new Uint8Array([11, 22, 33]), {headers: {'Content-Length': '3'}}));
+        vi.stubGlobal('fetch', repairFetcher);
+        await cacheLocalTtsModelFiles();
+        expect(repairFetcher).toHaveBeenCalledOnce();
+        expect(await isLocalTtsModelCached()).toBe(true);
+
+        // IndexedDB 打开失败时零报错回退到 CacheStorage + 网络下载
+        installCaches();
+        fixture.faults.idb = {phase: 'open', error: new Error('idb unavailable')};
+        const fallbackFetcher = vi.fn(async () => new Response(new Uint8Array([1, 2]), {headers: {'Content-Length': '2'}}));
+        vi.stubGlobal('fetch', fallbackFetcher);
+        await cacheLocalTtsModelFiles();
+        expect(fallbackFetcher).toHaveBeenCalledTimes(LOCAL_TTS_MODEL_FILES.length + LOCAL_TTS_VOICES.length);
+        expect(await isLocalTtsModelCached()).toBe(true);
     });
 });

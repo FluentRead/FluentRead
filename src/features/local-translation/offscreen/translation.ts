@@ -6,7 +6,7 @@
  * 模块边界：Worker 回复先经 feature 公共协议校验，不读取配置、不访问宿主网页 DOM；模型目录和语言码解析由 core 负责。
  */
 import {createLocalInferenceBudget, withLocalInferenceBudget} from '@/src/shared/onnx/resources';
-import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
+import {localModelIdleMs, sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 import {createWorkerAbortError, resolveExtensionAssetUrl, toWorkerError} from '@/src/shared/onnx/workerHelpers';
 import {
     LOCAL_TRANSLATION_MODELS,
@@ -110,6 +110,7 @@ function terminateWorker(error?: Error): void {
     const current = translationWorker;
     translationWorker = null;
     translationWorkerModel = '';
+    sharedLocalModelResidency.markDisposed('local-translation');
     current?.terminate();
     if (error) rejectPending(error);
 }
@@ -181,8 +182,9 @@ function requestWorkerNow(
 
     const worker = getWorker();
     translationWorkerModel = requestedModel;
+    const releaseResidency = sharedLocalModelResidency.acquire('local-translation', () => terminateWorker());
     const requestId = ++workerRequestId;
-    return new Promise((resolve, reject) => {
+    return new Promise<WorkerResponse>((resolve, reject) => {
         const timeout = window.setTimeout(() => {
             terminateWorker(new Error(`本地翻译 Worker 超过 ${timeoutMs / 1000} 秒，已终止以保护浏览器性能`));
         }, timeoutMs);
@@ -208,7 +210,7 @@ function requestWorkerNow(
             terminateWorker(workerError);
             reject(workerError);
         }
-    });
+    }).finally(releaseResidency);
 }
 
 function modelResult(response: WorkerResponse, fallback: string): string {

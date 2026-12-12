@@ -44,7 +44,10 @@ let OBSIDIAN_DOCUMENT_MAX_BYTES: number;
 
 // 正常加载实际插件入口，仅替换 Obsidian 应用 API、PDF 和翻译端口。
 vi.mock('obsidian', () => ({...state, requestUrl: () => {throw new Error('Unexpected real HTTP request');}}));
-vi.mock('../integrations/obsidian/pdf', () => ({extractPdfSegments: (...args: unknown[]) => state.pdf(...args), disposePdfWorker: () => state.dispose()}));
+vi.mock('../integrations/obsidian/pdf', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../integrations/obsidian/pdf')>();
+    return {...actual, extractPdfSegments: (...args: unknown[]) => state.pdf(...args), disposePdfWorker: () => state.dispose()};
+});
 vi.mock('../integrations/obsidian/translation', () => ({createObsidianTranslator: () => (...args: unknown[]) => state.translator(...args)}));
 beforeAll(async () => {
     const mod = await import('../integrations/obsidian/main');
@@ -570,5 +573,108 @@ describe('Obsidian plugin commands, menus and settings', () => {
         first.reject(new Error('Retired session error')); await saving;
         expect(state.notices).toHaveLength(noticeCount);
         plugin.onunload();
+    });
+
+    it('loads TBX/CSV glossary files via command, applies terms during translation, and resumes PDF page cache', async () => {
+        const {plugin, file, entries, read, create, workspace} = fixture();
+        const tbxFile = Object.assign(new TFile(), {
+            name: 'terms.tbx', path: 'glossaries/terms.tbx', extension: 'tbx', parent: {path: 'glossaries'}, stat: {mtime: 1, size: 120},
+        }) as unknown as ObsidianFile;
+        const tbxContent = `<?xml version="1.0" encoding="UTF-8"?>
+        <tbx style="dca" type="TBX-Core" xml:lang="en"><tbxHeader><fileDesc><titleStmt><title>Obsidian Terms</title></titleStmt></fileDesc></tbxHeader>
+        <text><body><conceptEntry id="c-1">
+          <langSec xml:lang="en"><termSec><term>Transformer</term></termSec></langSec>
+          <langSec xml:lang="zh-Hans"><termSec><term>变换器</term></termSec></langSec>
+        </conceptEntry></body></text></tbx>`;
+
+        // Before onload: loadGlossaryFile rejects cleanly
+        expect(await plugin.loadGlossaryFile(tbxFile)).toBe(false);
+        await plugin.onload();
+        expect(await plugin.loadGlossaryFile(file)).toBe(false); // non-glossary file while loaded
+
+        // Command index 2 is load-glossary-file
+        const loadCmd = vi.mocked(plugin.addCommand).mock.calls[2][0];
+        expect(loadCmd.id).toBe('load-glossary-file');
+        expect(loadCmd.checkCallback?.(true)).toBe(false); // active file is source.md
+        workspace.getActiveFile.mockReturnValue(tbxFile);
+        expect(loadCmd.checkCallback?.(true)).toBe(true);
+
+        read.mockResolvedValueOnce(tbxContent);
+        expect(loadCmd.checkCallback?.(false)).toBe(true);
+        await vi.waitFor(() => expect(plugin.getGlossaryLibraries()).toHaveLength(1));
+        expect(state.notices.at(-1)?.message).toContain('loaded 1 glossary terms');
+
+        // Invalid TBX reports error notice and returns false
+        read.mockResolvedValueOnce('<broken');
+        expect(await plugin.loadGlossaryFile(tbxFile)).toBe(false);
+        expect(state.notices.at(-1)?.message).toContain('FluentRead:');
+
+        // Vault read failure (Error & non-Error) reports notice cleanly
+        read.mockRejectedValueOnce(new Error('Read denied'));
+        expect(await plugin.loadGlossaryFile(tbxFile)).toBe(false);
+        expect(state.notices.at(-1)?.message).toContain('Read denied');
+        read.mockRejectedValueOnce('raw-failure');
+        expect(await plugin.loadGlossaryFile(tbxFile)).toBe(false);
+        expect(state.notices.at(-1)?.message).toContain('Unknown error');
+
+        // Unload while vault.read is pending ignores late resolution & late rejection
+        const pendingRead = deferred<string>();
+        read.mockReturnValueOnce(pendingRead.promise);
+        const lateLoad = plugin.loadGlossaryFile(tbxFile);
+        plugin.onunload();
+        pendingRead.resolve(tbxContent);
+        expect(await lateLoad).toBe(false);
+
+        await plugin.onload();
+        const pendingReject = deferred<string>();
+        read.mockReturnValueOnce(pendingReject.promise);
+        const lateFail = plugin.loadGlossaryFile(tbxFile);
+        plugin.onunload();
+        pendingReject.reject(new Error('late read error'));
+        expect(await lateFail).toBe(false);
+
+        // Reload and test programmatic setGlossaryLibraries + PDF per-page checkpoint resume + deep links
+        await plugin.onload();
+        plugin.setGlossaryLibraries([{
+            id: 'g1',
+            name: 'Manual',
+            enabled: true,
+            sourceLanguage: '',
+            targetLanguage: 'zh-Hans',
+            domains: [],
+            entries: [{id: 'e1', source: 'Transformer', target: '变换器', caseSensitive: true}],
+        }]);
+        expect(plugin.getGlossaryLibraries()).toHaveLength(1);
+
+        const pdfFile = Object.assign(new TFile(), {
+            name: 'paper.pdf', path: 'papers/paper.pdf', extension: 'pdf', parent: {path: 'papers'}, stat: {mtime: 99, size: 500},
+        }) as unknown as ObsidianFile;
+        entries.set(pdfFile.path, pdfFile);
+        state.pdf.mockResolvedValue([
+            {id: 0, source: 'Transformer intro', contextLabel: '第 1 页'},
+            {id: 1, source: 'Second page body', contextLabel: '第 2 页'},
+        ]);
+
+        // Run 1: page 1 succeeds with glossary placeholder protection, page 2 fails
+        state.translator
+            .mockImplementationOnce(async (segs: Array<{source: string}>) => segs.map(s => `${s.source} 简介`))
+            .mockRejectedValueOnce(new Error('Page 2 timeout'));
+        await plugin.translateFile(pdfFile);
+        expect(state.notices.at(-1)?.message).toContain('Page 2 timeout');
+        expect(create).not.toHaveBeenCalled();
+
+        // Run 2: resumes from page 1 cache (only translates page 2!) and writes deep-linked collapsible callout note
+        state.translator.mockImplementationOnce(async (segs: Array<{source: string}>) => segs.map(() => '第二页正文'));
+        await plugin.translateFile(pdfFile);
+        expect(state.translator).toHaveBeenCalledTimes(3);
+        expect(create).toHaveBeenCalledOnce();
+        const rendered = create.mock.calls[0][1] as string;
+        expect(rendered).toContain('[[papers/paper.pdf#page=1]]');
+        expect(rendered).toContain('[[papers/paper.pdf#page=2]]');
+        expect(rendered).toContain('> [!quote]- 原文');
+        expect(rendered).toContain('变换器');
+        expect(rendered).toContain('第二页正文');
+        plugin.onunload();
+        expect(loadCmd.checkCallback?.(true)).toBe(false); // unloaded guard
     });
 });

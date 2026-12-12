@@ -68,6 +68,7 @@ vi.mock('@/src/features/image-translation/services/sourceAlignment', () => ({
 import {
     hasDiagramVisualBarrier,
     renderTranslatedDocumentFigure,
+    rerenderDocumentFigureLines,
 } from '@/src/features/image-translation/services/documentFigureRender';
 
 // Valid minimal 1x1 white PNG for PDF embedding tests.
@@ -945,6 +946,49 @@ describe('documentFigureRender', () => {
             translateTexts: async () => ['缩放'],
             signal: blobAbort.signal,
         })).rejects.toThrow('blob-abort');
+    });
+
+    it('rerenderDocumentFigureLines paints corrected lines without invoking OCR and preserves skipped/unchanged entries', async () => {
+        installMockImageAndCanvas({width: 200, height: 140, naturalSize: false});
+        const rendered = await rerenderDocumentFigureLines({
+            image: 'data:image/png;base64,AAA',
+            width: 200,
+            height: 140,
+            targetLanguage: 'zh-CN',
+            lines: [
+                {sourceText: 'Encoder', translatedText: '新型编码器', bbox: {x0: 20, y0: 20, x1: 120, y1: 42}},
+                {sourceText: 'Same', translatedText: 'Same', bbox: {x0: 20, y0: 52, x1: 90, y1: 72}},
+                {sourceText: 'N=6', translatedText: 'N=6', bbox: {x0: 20, y0: 82, x1: 60, y1: 102}, skipped: true},
+            ],
+        });
+        expect(ocrMocks.recognizeImage).not.toHaveBeenCalled();
+        expect(rendered.unchanged).toBeUndefined();
+        expect(rendered.bytes.byteLength).toBeGreaterThan(0);
+        expect(rendered.lines).toEqual([
+            {sourceText: 'Encoder', translatedText: '新型编码器', bbox: {x0: 20, y0: 20, x1: 120, y1: 42}},
+            {sourceText: 'Same', translatedText: 'Same', bbox: {x0: 20, y0: 52, x1: 90, y1: 72}, skipped: true},
+            {sourceText: 'N=6', translatedText: 'N=6', bbox: {x0: 20, y0: 82, x1: 60, y1: 102}, skipped: true},
+        ]);
+
+        // All-skipped lines short-circuit to unchanged: true
+        const unchanged = await rerenderDocumentFigureLines({
+            image: 'data:image/png;base64,AAA',
+            width: 200,
+            height: 140,
+            targetLanguage: '',
+            lines: [{sourceText: 'N=6', translatedText: 'N=6', bbox: {x0: 10, y0: 10, x1: 40, y1: 26}, skipped: true}],
+        });
+        expect(unchanged.unchanged).toBe(true);
+
+        // Missing canvas 2d context throws cleanly
+        installMockImageAndCanvas({noContext: true});
+        await expect(rerenderDocumentFigureLines({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            targetLanguage: 'zh-CN',
+            lines: [{sourceText: 'A', translatedText: '甲', bbox: {x0: 10, y0: 10, x1: 40, y1: 30}}],
+        })).rejects.toThrow('浏览器 Canvas 初始化失败');
     });
 });
 

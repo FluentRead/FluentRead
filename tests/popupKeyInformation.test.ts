@@ -496,7 +496,11 @@ describe('Popup 首页关键信息', () => {
     expect(languageSelects().every(node => node.getAttribute('disabled-title') === disabledHint)).toBe(true);
 
     // Overlay while plugin disabled also suppresses the disabled-status tooltip.
-    document.querySelector<HTMLButtonElement>('.donation-button')!.dispatchEvent(new window.Event('click'));await settle();
+    document.querySelector<HTMLButtonElement>('.donation-button')!.dispatchEvent(new window.Event('click'));
+    await vi.waitFor(() => {
+        expect(document.querySelector<HTMLButtonElement>('.donation-close')).not.toBeNull();
+    });
+    await settle();
     expect(tooltipDisabledOf('.translate-action')).toBe('true');
     document.querySelector<HTMLButtonElement>('.donation-close')!.dispatchEvent(new window.Event('click'));await settle();
     expect(tooltipDisabledOf('.translate-action')).toBe('false');
@@ -556,7 +560,7 @@ describe('Popup 首页关键信息', () => {
 
 vi.mock('@/src/app/popup/PopupLanguageSelect.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 
-vi.mock('@/src/features/self-help/ui/DiagnosticNotice.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
+vi.mock('@/src/features/self-help/ui/DiagnosticNotice.vue', () => ({__esModule: true, default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 
 vi.mock('@/src/ui/components/ServiceIcon.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 

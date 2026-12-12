@@ -24,5 +24,9 @@
   "document.pdfFigures.copyLabel": "訳文をコピー",
   "document.pdfFigures.copied": "コピーしました",
   "document.pdfFigures.zoomReset": "表示倍率をリセット（100%）",
-  "document.pdfFigures.downloadIncluded": "書き出しファイルに翻訳済み図版 {count} 点を含めます"
+  "document.pdfFigures.downloadIncluded": "書き出しファイルに翻訳済み図版 {count} 点を含めます",
+  "document.pdfFigures.editLabel": "クリックして訳文を修正",
+  "document.pdfFigures.editingLabel": "図版を再描画中…",
+  "document.pdfFigures.saveMemory": "校正に保存",
+  "document.pdfFigures.promoteGlossary": "用語集へ追加"
 }

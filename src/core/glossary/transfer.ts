@@ -6,8 +6,9 @@
  */
 import {cleanGlossaryText, glossaryRecord, GLOSSARY_LIMITS, normalizeGlossaryDomain,
     normalizeGlossaryLanguage, normalizeGlossaryLibraries, type GlossaryLibrary} from './model';
+import {parseTbxGlossary, serializeGlossaryToTbx} from './tbx';
 
-export type GlossaryImportFormat = 'csv' | 'tsv' | 'json';
+export type GlossaryImportFormat = 'csv' | 'tsv' | 'json' | 'tbx';
 export interface GlossaryImportPreview {
     libraries: GlossaryLibrary[];
     warnings: string[];
@@ -214,6 +215,13 @@ function validateLibraries(raw: unknown[], preview: GlossaryImportPreview, count
     if (preview.totalEntries > GLOSSARY_LIMITS.totalEntries) preview.errors.push(`一次最多导入 ${GLOSSARY_LIMITS.totalEntries} 条术语。`);
 }
 
+function tbxLibraries(text: string, preview: GlossaryImportPreview): unknown[] {
+    const result = parseTbxGlossary(text);
+    preview.warnings.push(...result.warnings);
+    preview.errors.push(...result.errors);
+    return result.libraries;
+}
+
 export function parseGlossaryImport(text: string, format: GlossaryImportFormat): GlossaryImportPreview {
     const preview: GlossaryImportPreview = {libraries: [], warnings: [], errors: [], totalEntries: 0, acceptedEntries: 0};
     if (text.length > GLOSSARY_LIMITS.importBytes || new TextEncoder().encode(text).length > GLOSSARY_LIMITS.importBytes) {
@@ -221,8 +229,9 @@ export function parseGlossaryImport(text: string, format: GlossaryImportFormat):
     }
     const content = text.replace(/^\uFEFF/u, '');
     const raw = format === 'json' ? jsonLibraries(content, preview)
-        : tableLibraries(parseRows(content, format === 'csv' ? ',' : '\t', preview.errors), preview);
-    validateLibraries(raw, preview, format === 'json');
+        : format === 'tbx' ? tbxLibraries(content, preview)
+            : tableLibraries(parseRows(content, format === 'csv' ? ',' : '\t', preview.errors), preview);
+    validateLibraries(raw, preview, format === 'json' || format === 'tbx');
     preview.libraries = normalizeGlossaryLibraries(raw);
     preview.acceptedEntries = preview.libraries.reduce((sum, library) => sum + library.entries.length, 0);
     if (!preview.acceptedEntries && !preview.errors.length) preview.errors.push('文件中没有可导入的术语。');
@@ -235,6 +244,7 @@ export function parseGlossaryImport(text: string, format: GlossaryImportFormat):
 /** 仅对会被表格软件解释为公式的字段加前缀，并记录字段名；普通文件中的原生单引号绝不被猜测移除。 */
 export function exportGlossary(library: GlossaryLibrary, format: GlossaryImportFormat): string {
     if (format === 'json') return JSON.stringify({version: 1, library}, null, 2);
+    if (format === 'tbx') return serializeGlossaryToTbx(library);
     const separator = format === 'csv' ? ',' : '\t';
     const encode = (value: string) => `"${value.replaceAll('"', '""')}"`;
     const rows = library.entries.map((entry) => {

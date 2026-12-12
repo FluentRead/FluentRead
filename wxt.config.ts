@@ -59,6 +59,7 @@ import {
     groupModuleWorkers,
     hasExtensionUiPages,
     mergeModuleWorkersIntoExtensionPages,
+    nonFirefoxThunderbirdStubBuildPlugin,
     pdfjsModernBuildPlugin,
     pdfLibPakoDedupBuildPlugin,
     pdfLibStandardFontsSlimBuildPlugin,
@@ -108,6 +109,7 @@ export {
     attachRolldownTransformFilters,
     groupModuleWorkers,
     groupContentScriptRuntimes,
+    nonFirefoxThunderbirdStubBuildPlugin,
     sharedContentScriptBuildPlugin,
     configureSharedContentScriptBuild,
     configureExtensionUiChunks,
@@ -232,6 +234,7 @@ export default defineConfig({
             resolve: {alias: staticSetup.alias},
             plugins: [
                 ...staticSetup.plugins,
+                ...(env.browser !== 'firefox' ? [nonFirefoxThunderbirdStubBuildPlugin()] : []),
                 ...(env.browser === 'safari' ? [safariAboutImagesStubBuildPlugin()] : []),
                 vue(),
             ],

@@ -65,6 +65,7 @@ const NON_CONTENT_SCRIPT_PLUGIN_NAMES = new Set([
     'fluentread-pinned-pdfjs-bidi',
     'fluentread-dictionary-script-runtime',
     'fluentread-deeplx-runtime-fetch',
+    'fluentread-non-firefox-thunderbird-stub',
 ]);
 
 type RolldownTransformFilter = {
@@ -353,21 +354,69 @@ const CONTENT_SITE_RULES_SCRIPT_NAMES = new Set([
 ]);
 
 /**
+ * Thunderbird 仅运行在 Firefox MV2 产物中；在 Chrome、Edge 与 Safari 构建期将 Thunderbird 后台消息运行时与八语弹窗文案目录
+ * 替换为零副作用空桩，避免把 ~20 KB 邮件标签页逻辑与 8 语 JSON 编入非 Firefox 的 background.js / popup 产物。
+ */
+export function nonFirefoxThunderbirdStubBuildPlugin() {
+    const runtimePattern = /[\\/]src[\\/]app[\\/]background[\\/]thunderbirdMessageRuntime(?:\.ts)?$/u;
+    const popupMessagesPattern = /[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]thunderbirdPopup(?:\.ts)?$/u;
+    const virtualRuntimeId = '\0fluentread-thunderbird-runtime-stub';
+    const virtualPopupMessagesId = '\0fluentread-thunderbird-popup-messages-stub';
+    return {
+        name: 'fluentread-non-firefox-thunderbird-stub',
+        enforce: 'pre' as const,
+        resolveId(source: string, importer?: string) {
+            const cleanSource = source.split('?', 1)[0] ?? source;
+            if (runtimePattern.test(cleanSource)) return virtualRuntimeId;
+            if (popupMessagesPattern.test(cleanSource)) return virtualPopupMessagesId;
+            if (cleanSource.startsWith('.') && importer && !importer.startsWith('\0')) {
+                const cleanImporter = importer.split('?', 1)[0] ?? importer;
+                const resolved = resolve(cleanImporter, '..', cleanSource);
+                if (runtimePattern.test(resolved)) return virtualRuntimeId;
+                if (popupMessagesPattern.test(resolved)) return virtualPopupMessagesId;
+            }
+            return null;
+        },
+        load(id: string) {
+            if (id === virtualRuntimeId) {
+                return [
+                    'export const THUNDERBIRD_MESSAGE_CONTENT_SCRIPT = "content-scripts/content.js";',
+                    'export const THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE = "thunderbirdTranslateMessageTab";',
+                    'export function createThunderbirdPopupTranslateHandler() { return {type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, async handle() { return {success: false}; }}; }',
+                    'export function createThunderbirdBackgroundHandlers() { return []; }',
+                    'export function installThunderbirdMessageRuntime() { return {isSupported: false, update: async () => undefined, dispose: () => undefined}; }',
+                ].join('\n');
+            }
+            if (id === virtualPopupMessagesId) {
+                return [
+                    'const EMPTY = Object.freeze({});',
+                    'export const thunderbirdPopupChineseMessages = EMPTY;',
+                    'export const thunderbirdPopupMessages = Object.freeze({"zh-CN": EMPTY, "zh-TW": EMPTY, "en-US": EMPTY, "ja-JP": EMPTY, "ko-KR": EMPTY, "fr-FR": EMPTY, "ru-RU": EMPTY, "es-ES": EMPTY});',
+                    'export function getThunderbirdPopupMessages() { return EMPTY; }',
+                ].join('\n');
+            }
+            return null;
+        },
+    };
+}
+
+/**
  * 内容脚本（顶层网页与受限子 frame）只消费后台已规范化的域名名单，写入站点规则也会经由后台权威使用完整 tldts 归一化，
  * 不必在每张网页中加载 125 KB+ 的 tldts Public Suffix 数据表；后台与扩展 UI 页面继续保留完整 tldts 实现。
  */
 export function subframeSiteRulesBuildPlugin(projectRoot = PROJECT_ROOT) {
     const domainModule = /[\\/]src[\\/]core[\\/]site-rules[\\/]domain(?:\.ts)?$/u;
-    const relativeDomainImporter = /[\\/]src[\\/]core[\\/]/u;
     const subframeDomain = resolve(projectRoot, 'src/core/site-rules/subframeDomain.ts');
     return {
         name: 'fluentread-subframe-site-rules',
         enforce: 'pre' as const,
         resolveId(source: string, importer?: string) {
-            if (domainModule.test(source)) return subframeDomain;
-            if ((source === '../site-rules/domain' || source === '../site-rules/domain.ts')
-                && importer && relativeDomainImporter.test(importer)) {
-                return subframeDomain;
+            const cleanSource = source.split('?', 1)[0] ?? source;
+            if (domainModule.test(cleanSource)) return subframeDomain;
+            if (cleanSource.startsWith('.') && importer && !importer.startsWith('\0')) {
+                const cleanImporter = importer.split('?', 1)[0] ?? importer;
+                const resolved = resolve(cleanImporter, '..', cleanSource);
+                if (domainModule.test(resolved)) return subframeDomain;
             }
             return null;
         },
@@ -1434,6 +1483,9 @@ export function sharedContentScriptBuildPlugin(
                 const intermediateCss = new Map<string, string>();
                 for (const [fileName, item] of Object.entries(bundle)) {
                     if (item.type === 'chunk') {
+                        if (/^content-scripts\/chunks\/domain-parser/u.test(fileName)) {
+                            throw new Error(`内容脚本构建组禁止生成重复 domain-parser 分块：${fileName}`);
+                        }
                         chunks.set(fileName, item);
                     } else if (item.type === 'asset' && fileName.endsWith('.css')) {
                         const text = typeof item.source === 'string'

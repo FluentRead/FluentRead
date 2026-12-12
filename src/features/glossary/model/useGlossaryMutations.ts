@@ -206,7 +206,13 @@ async function saveEntryAction(core: GlossaryStoreCore): Promise<void> {
 function downloadLibraryAction(core: GlossaryStoreCore): void {
     if (!core.selected.value) return;
     const format = core.exportFormat.value.toLowerCase() as GlossaryImportFormat;
-    const mime = format === 'json' ? 'application/json' : format === 'tsv' ? 'text/tab-separated-values' : 'text/csv';
+    const mime = format === 'json'
+        ? 'application/json'
+        : format === 'tsv'
+            ? 'text/tab-separated-values'
+            : format === 'tbx'
+                ? 'application/x-tbx+xml'
+                : 'text/csv';
     const revision = core.lifecycle.nextExportRevision();
     core.exportError.value = false;
     let url: string | undefined;

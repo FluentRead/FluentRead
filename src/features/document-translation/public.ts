@@ -91,9 +91,33 @@ export {
     type PdfTranslatedFigureLine,
 } from './core/pdfFigureImages';
 export {
+    applyFigureLineCorrection,
+    buildFigureGlossaryEntryDraft,
+    buildFigurePersonalCorrectionInput,
+    buildPdfFigureCacheKey,
+    createPdfFigureIndexedDbCache,
+    createPdfFigureMemoryCache,
+    hashPdfFigureContent,
+    PDF_FIGURE_CACHE_DB_NAME,
+    PDF_FIGURE_CACHE_DEFAULT_MAX_BYTES,
+    PDF_FIGURE_CACHE_DEFAULT_MAX_ENTRIES,
+    PDF_FIGURE_CACHE_STORE_NAME,
+    PDF_FIGURE_CACHE_VERSION,
+    type PdfFigureCacheKeyInput,
+    type PdfFigureCacheStore,
+    type PdfFigureCacheValue,
+    type PdfFigureGlossaryCandidate,
+    type PdfFigureIndexedDbCacheOptions,
+    type PdfFigureMemoryCacheOptions,
+    type PdfFigurePromotionInput,
+} from './core/pdfFigureCache';
+export {
     createPdfFigureImageWorkflow,
+    rerenderCorrectedPdfFigure,
     type PdfFigureImageWorkflowPorts,
     type PdfFigureProgress,
+    type PdfFigureRerenderInput,
+    type RerenderCorrectedPdfFigureInput,
 } from './services/pdfFigureImageTranslate';
 export {buildPdfPaperDocumentInput, extractPdfPageInternalLinks, normalizePdfAnnotationRect} from './services/pdfLinkAnnotations';
 export {createPaperSymbolHighlightController, PAPER_SYMBOL_HIGHLIGHT_NAME} from './ui/paperSymbolHighlight';

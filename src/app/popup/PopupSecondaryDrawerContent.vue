@@ -1,0 +1,136 @@
+<!--
+ @file src/app/popup/PopupSecondaryDrawerContent.vue
+ 文件职责：承载 Popup 抽屉中除翻译服务列表外的次级功能面板（AI 上下文详情、悬停快捷预览、划词模式、图片与圈选开关、全局显示模式），实现主弹窗次级面板按需懒加载。
+ 主要内容：按 activeDrawer 切换五类次级抽屉内容并透传父级绑定的受控动作回调与能力开关状态，保留原有无障碍角色、测试标识、快捷键预览与站点仅译文覆盖提示。
+ 模块边界：本组件属于 app/popup 次级抽屉视图层，不直接持有配置草稿、不发起配置持久化，也不接管抽屉容器生命周期或视口定位。
+-->
+<template>
+  <div v-if="activeDrawer === 'aiContext'" class="drawer-content ai-context-details" data-i18n-ignore>
+    <div class="ai-context-detail-state" :data-ai-context-state="aiContextPresentation.state">
+      <span class="ai-context-status" role="status">{{ t(`popup.aiContext.status.${aiContextPresentation.state}`) }}</span>
+      <p data-testid="ai-context-description">{{ t(aiContextPresentation.descriptionKey) }}</p>
+    </div>
+    <p v-if="credentialWarning" class="ai-context-setup-details" role="alert">{{ translateLegacy(credentialWarning) }}</p>
+    <div class="setting-row">
+      <span><strong>{{ t('popup.aiContext.preference') }}</strong><small>{{ t('popup.aiContext.preferenceHint') }}</small></span>
+      <button
+        class="switch compact ai-context-detail-switch"
+        type="button"
+        role="switch"
+        :aria-label="t('popup.aiContext.preference')"
+        :aria-checked="config.enableAIContext"
+        :disabled="aiContextPresentation.toggleDisabled"
+        :onClick="drawerActions.aiContext"
+      ><i /></button>
+    </div>
+    <dl class="ai-context-explanation">
+      <div><dt>{{ t('popup.aiContext.howTitle') }}</dt><dd>{{ t('popup.aiContext.how') }}</dd></div>
+      <div><dt>{{ t('popup.aiContext.costTitle') }}</dt><dd>{{ t('popup.aiContext.cost') }}</dd></div>
+      <div><dt>{{ t('popup.aiContext.applyTitle') }}</dt><dd>{{ t('popup.aiContext.apply') }}</dd></div>
+    </dl>
+    <button class="secondary-action" type="button" data-testid="ai-context-settings" :onClick="drawerActions.serviceSettings">{{ t('popup.aiContext.configure') }} ↗</button>
+  </div>
+
+  <div v-else-if="activeDrawer === 'hover'" class="drawer-content">
+    <div class="interaction-preview hover-translation-preview" :class="{'preview-disabled': !hoverProfileCount}">
+      <span class="cursor" aria-hidden="true">↖</span><span aria-hidden="true">＋</span>
+      <button class="hover-keycap" type="button" :aria-label="t('popup.quickSettings.chooseHoverShortcut')" :title="t('popup.quickSettings.chooseHoverShortcut')" :onClick="drawerActions.translationSettings" data-i18n-ignore>{{ hoverPreviewKey }}</button>
+      <span aria-hidden="true">＝</span><strong>即时翻译</strong>
+    </div>
+    <div v-if="quickHoverProfiles.length" class="quick-profile-preview" data-testid="popup-quick-hover-profiles">
+      <label>{{ t('popup.quickTranslation.extraProfiles') }}</label>
+      <div v-for="profile in quickHoverProfiles.slice(0, 3)" :key="profile.id" class="quick-profile-preview-row">
+        <kbd>{{ profile.hotkey }}</kbd>
+        <span>{{ quickProfileSummary(profile) }}</span>
+      </div>
+      <small v-if="quickHoverProfiles.length > 3">{{ t('popup.quickTranslation.moreProfiles', {count: quickHoverProfiles.length - 3}) }}</small>
+    </div>
+  </div>
+
+  <div v-else-if="activeDrawer === 'selection'" class="drawer-content">
+    <div class="choice-block">
+      <label>翻译模式</label>
+      <div class="chips two" role="group" aria-label="划词翻译模式">
+        <button v-for="item in drawerSelectionModes" :key="item.value" type="button" :class="{ selected: (config.selectionTranslatorMode === 'disabled' ? config.selectionTranslatorModeBeforeDisable : config.selectionTranslatorMode) === item.value }" :aria-pressed="(config.selectionTranslatorMode === 'disabled' ? config.selectionTranslatorModeBeforeDisable : config.selectionTranslatorMode) === item.value" :disabled="config.selectionTranslatorMode === 'disabled'" :onClick="item.choose">{{ item.label }}</button>
+      </div>
+    </div>
+  </div>
+
+  <div v-else-if="activeDrawer === 'image'" class="drawer-content image-methods">
+    <div v-if="!imageTranslationSupported" class="capability-unavailable" role="status">
+      <strong>当前浏览器暂不支持图片翻译与 OCR</strong>
+      <small>{{ t('ocr.packs.unavailable') }}</small>
+    </div>
+    <button v-if="imageTranslationSupported" class="image-method" :class="{enabled: !config.disableImageTranslator}" type="button" role="switch" :aria-checked="!config.disableImageTranslator" aria-label="启用或关闭图片翻译" :onClick="drawerActions.image">
+      <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
+      <span class="image-method-copy"><strong>{{ t('popup.image.web') }}</strong><small>{{ t('popup.image.webHint') }}</small></span>
+      <span class="switch compact" :aria-checked="!config.disableImageTranslator" aria-hidden="true"><i /></span>
+    </button>
+    <div v-if="!areaTranslationSupported" class="capability-unavailable" role="status">
+      <strong>当前浏览器暂不支持圈选翻译</strong>
+      <small>{{ t('area.settings.unavailable') }}</small>
+    </div>
+    <button v-else class="image-method" :class="{enabled: config.selectionAreaEnabled}" type="button" role="switch" :aria-checked="config.selectionAreaEnabled" aria-label="启用或关闭圈选翻译" :onClick="drawerActions.area">
+      <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+      <span class="image-method-copy"><strong>{{ t('popup.image.area') }}</strong><small>{{ t('popup.image.areaHint') }}</small></span>
+      <span class="switch compact" :aria-checked="config.selectionAreaEnabled" aria-hidden="true"><i /></span>
+    </button>
+    <div v-if="areaTranslationSupported" class="area-translation-preview quick-area-preview" :class="{'preview-disabled': !config.selectionAreaEnabled}" data-testid="area-translation-demo">
+      <span class="area-hotkey"><kbd v-for="(key, index) in areaPreviewKeys" :key="index" data-i18n-ignore>{{ key }}</kbd></span>
+      <span aria-hidden="true">＋</span><span class="area-ring" aria-hidden="true" /><span aria-hidden="true">＝</span><strong>翻译选中区域</strong>
+    </div>
+  </div>
+
+  <div v-else class="drawer-content">
+    <div class="choice-block">
+      <label>{{ translateLegacy('全局翻译模式') }}</label>
+      <div class="chips two" role="group" aria-label="翻译模式">
+        <button v-for="item in drawerDisplayModes" :key="item.value" type="button" :class="{ selected: config.display === item.value }" :aria-pressed="config.display === item.value" :disabled="item.disabled" :onClick="item.choose">{{ item.label }}</button>
+      </div>
+      <p v-if="currentSiteTranslationOnly" class="drawer-help">{{ translateLegacy('此网站已设为仅译文，可在网站偏好中修改') }} <button type="button" :onClick="onOpenSiteSettings">{{ translateLegacy('网站偏好') }}</button></p>
+    </div>
+  </div>
+</template>
+
+<script lang="ts" setup>
+import type {Config} from '@/src/core/config/model';
+import type {QuickTranslationProfile} from '@/src/core/config/quickTranslation';
+import type {AIContextPresentation} from '@/src/ui/view-model/aiContext';
+import {useUiI18n} from '@/src/ui/i18n';
+
+export interface PopupDrawerChoiceItem<TValue = string | number> {
+  readonly value: TValue;
+  readonly label: string;
+  readonly disabled?: boolean;
+  readonly choose: () => void;
+}
+
+export interface PopupSecondaryDrawerActions {
+  readonly aiContext: () => void | Promise<void>;
+  readonly image: () => void | Promise<void>;
+  readonly area: () => void | Promise<void>;
+  readonly serviceSettings: () => void | Promise<void>;
+  readonly translationSettings: () => void | Promise<void>;
+}
+
+defineProps<{
+  activeDrawer: 'services' | 'hover' | 'selection' | 'appearance' | 'image' | 'aiContext';
+  config: Config;
+  credentialWarning: string | null;
+  aiContextPresentation: AIContextPresentation;
+  hoverProfileCount: number;
+  hoverPreviewKey: string;
+  quickHoverProfiles: readonly QuickTranslationProfile[];
+  quickProfileSummary: (profile: QuickTranslationProfile) => string;
+  drawerSelectionModes: readonly PopupDrawerChoiceItem[];
+  drawerDisplayModes: readonly PopupDrawerChoiceItem[];
+  areaPreviewKeys: readonly string[];
+  imageTranslationSupported: boolean;
+  areaTranslationSupported: boolean;
+  currentSiteTranslationOnly: boolean;
+  drawerActions: PopupSecondaryDrawerActions;
+  onOpenSiteSettings: () => void | Promise<void>;
+}>();
+
+const {t, translateLegacy} = useUiI18n();
+</script>

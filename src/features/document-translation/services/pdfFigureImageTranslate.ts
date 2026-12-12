@@ -7,6 +7,11 @@
 
 import type {ParsedDocument} from '../core/document';
 import {
+    applyFigureLineCorrection,
+    buildPdfFigureCacheKey,
+    type PdfFigureCacheStore,
+} from '../core/pdfFigureCache';
+import {
     collectPdfFigureImageTargets,
     prioritizePdfFigureTargets,
     type PdfFigureImageTarget,
@@ -50,9 +55,20 @@ export interface PdfFigureRenderResult {
     unchanged?: boolean;
 }
 
+export interface PdfFigureRerenderInput {
+    image: string;
+    width: number;
+    height: number;
+    targetLanguage: string;
+    lines: readonly PdfTranslatedFigureLine[];
+    signal?: AbortSignal;
+}
+
 export interface PdfFigureImageWorkflowPorts {
     cropFigure: (input: PdfFigureCropInput) => Promise<PdfFigureCropResult>;
     recognizeAndRender: (input: PdfFigureRenderInput) => Promise<PdfFigureRenderResult>;
+    rerenderLines?: (input: PdfFigureRerenderInput) => Promise<PdfFigureRenderResult>;
+    cache?: PdfFigureCacheStore;
 }
 
 export interface PdfFigureProgress {
@@ -65,6 +81,9 @@ export interface PdfFigureProgress {
 export interface TranslatePdfFiguresOptions {
     sourceLanguage: string;
     targetLanguage: string;
+    serviceId?: string;
+    glossaryRevision?: string;
+    useCache?: boolean;
     currentPage: number;
     existing?: Readonly<Record<string, PdfTranslatedFigureImage>>;
     translateTexts: (texts: readonly string[], signal?: AbortSignal) => Promise<readonly string[]>;
@@ -79,12 +98,101 @@ export interface TranslatePdfFiguresOptions {
 export interface TranslateSinglePdfFigureOptions {
     sourceLanguage: string;
     targetLanguage: string;
+    serviceId?: string;
+    glossaryRevision?: string;
+    useCache?: boolean;
     translateTexts: (texts: readonly string[], signal?: AbortSignal) => Promise<readonly string[]>;
     signal?: AbortSignal;
     isCurrent: () => boolean;
     onFigureStart?: (target: PdfFigureImageTarget) => void;
     onFigureComplete?: (figure: PdfTranslatedFigureImage) => void;
     onFigureError?: (target: PdfFigureImageTarget, error: unknown) => void;
+}
+
+export interface RerenderCorrectedPdfFigureInput {
+    document: ParsedDocument;
+    figure: PdfTranslatedFigureImage;
+    lineIndex: number;
+    nextText: string;
+    sourceLanguage?: string;
+    targetLanguage: string;
+    serviceId?: string;
+    glossaryRevision?: string;
+    signal?: AbortSignal;
+    ports: {
+        cropFigure: (input: PdfFigureCropInput) => Promise<PdfFigureCropResult>;
+        rerenderLines: (input: PdfFigureRerenderInput) => Promise<PdfFigureRenderResult>;
+        cache?: PdfFigureCacheStore;
+    };
+}
+
+/** 原地校订插图单行译文并复用原始裁剪底图与重绘管线即时局部重绘，同时同步回写内容哈希缓存。 */
+export async function rerenderCorrectedPdfFigure(
+    input: RerenderCorrectedPdfFigureInput,
+): Promise<PdfTranslatedFigureImage> {
+    input.signal?.throwIfAborted();
+    const corrected = applyFigureLineCorrection(input.figure, input.lineIndex, input.nextText);
+    if (corrected === input.figure) return input.figure;
+    if (input.document.binary?.kind !== 'pdf') {
+        throw new Error('当前文档不是 PDF，无法重绘内嵌插图');
+    }
+    const page = input.document.binary.pages.find(entry => entry.pageNumber === input.figure.pageNumber);
+    if (!page) {
+        throw new Error(`找不到 PDF 第 ${input.figure.pageNumber} 页`);
+    }
+    const cropped = await input.ports.cropFigure({
+        bytes: input.document.binary.bytes,
+        pageNumber: page.pageNumber,
+        pageWidth: page.width,
+        pageHeight: page.height,
+        rotation: page.rotation,
+        rect: input.figure.rect,
+        signal: input.signal,
+    });
+    input.signal?.throwIfAborted();
+    const rendered = await input.ports.rerenderLines({
+        image: cropped.image,
+        width: cropped.width,
+        height: cropped.height,
+        targetLanguage: input.targetLanguage,
+        lines: corrected.lines,
+        signal: input.signal,
+    });
+    input.signal?.throwIfAborted();
+    if (input.ports.cache) {
+        const cacheKey = buildPdfFigureCacheKey({
+            imageData: cropped.image,
+            sourceLanguage: input.sourceLanguage ?? 'auto',
+            targetLanguage: input.targetLanguage,
+            serviceId: input.serviceId,
+            glossaryRevision: input.glossaryRevision,
+        });
+        try {
+            await input.ports.cache.set(cacheKey, {
+                bytes: rendered.bytes,
+                format: rendered.format,
+                width: rendered.width,
+                height: rendered.height,
+                lines: rendered.lines,
+                ...(rendered.unchanged ? {unchanged: true} : {}),
+                updatedAt: Date.now(),
+            });
+        } catch {
+            // 缓存写入失败不影响用户已完成的局部重绘结果。
+        }
+    }
+    return {
+        key: input.figure.key,
+        pageNumber: input.figure.pageNumber,
+        regionId: input.figure.regionId,
+        rect: {...input.figure.rect},
+        bytes: rendered.bytes,
+        format: rendered.format,
+        width: rendered.width,
+        height: rendered.height,
+        lines: rendered.lines,
+        ...(rendered.unchanged ? {unchanged: true} : {}),
+    };
 }
 
 export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts) {
@@ -107,6 +215,9 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
         options: {
             sourceLanguage: string;
             targetLanguage: string;
+            serviceId?: string;
+            glossaryRevision?: string;
+            useCache?: boolean;
             translateTexts: (texts: readonly string[], signal?: AbortSignal) => Promise<readonly string[]>;
             signal: AbortSignal;
         },
@@ -128,6 +239,37 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
             signal: options.signal,
         });
         options.signal.throwIfAborted();
+        const cacheKey = ports.cache
+            ? buildPdfFigureCacheKey({
+                imageData: cropped.image,
+                sourceLanguage: options.sourceLanguage,
+                targetLanguage: options.targetLanguage,
+                serviceId: options.serviceId,
+                glossaryRevision: options.glossaryRevision,
+            })
+            : null;
+        if (ports.cache && cacheKey && options.useCache !== false) {
+            try {
+                const cached = await ports.cache.get(cacheKey);
+                options.signal.throwIfAborted();
+                if (cached) {
+                    return {
+                        key: target.key,
+                        pageNumber: target.pageNumber,
+                        regionId: target.regionId,
+                        rect: {...target.rect},
+                        bytes: cached.bytes,
+                        format: cached.format,
+                        width: cached.width,
+                        height: cached.height,
+                        lines: cached.lines,
+                        ...(cached.unchanged ? {unchanged: true} : {}),
+                    };
+                }
+            } catch (error) {
+                if (options.signal.aborted) throw error;
+            }
+        }
         const rendered = await ports.recognizeAndRender({
             image: cropped.image,
             width: cropped.width,
@@ -138,6 +280,21 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
             signal: options.signal,
         });
         options.signal.throwIfAborted();
+        if (ports.cache && cacheKey) {
+            try {
+                await ports.cache.set(cacheKey, {
+                    bytes: rendered.bytes,
+                    format: rendered.format,
+                    width: rendered.width,
+                    height: rendered.height,
+                    lines: rendered.lines,
+                    ...(rendered.unchanged ? {unchanged: true} : {}),
+                    updatedAt: Date.now(),
+                });
+            } catch {
+                // 缓存写入异常不影响插图译图结果返回。
+            }
+        }
         return {
             key: target.key,
             pageNumber: target.pageNumber,
@@ -183,6 +340,9 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                         const figure = await runOne(document, target, {
                             sourceLanguage: options.sourceLanguage,
                             targetLanguage: options.targetLanguage,
+                            serviceId: options.serviceId,
+                            glossaryRevision: options.glossaryRevision,
+                            useCache: options.useCache,
                             translateTexts: options.translateTexts,
                             signal: controller.signal,
                         });
@@ -224,6 +384,9 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                 const figure = await runOne(document, target, {
                     sourceLanguage: options.sourceLanguage,
                     targetLanguage: options.targetLanguage,
+                    serviceId: options.serviceId,
+                    glossaryRevision: options.glossaryRevision,
+                    useCache: options.useCache,
                     translateTexts: options.translateTexts,
                     signal: controller.signal,
                 });
@@ -233,6 +396,65 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
             } catch (error) {
                 if (!controller.signal.aborted && current()) {
                     options.onFigureError?.(target, error);
+                }
+                return null;
+            } finally {
+                options.signal?.removeEventListener('abort', forwardAbort);
+                singleControllers.delete(controller);
+            }
+        },
+
+        async rerenderCorrected(
+            document: ParsedDocument,
+            figure: PdfTranslatedFigureImage,
+            lineIndex: number,
+            nextText: string,
+            options: {
+                sourceLanguage?: string;
+                targetLanguage: string;
+                serviceId?: string;
+                glossaryRevision?: string;
+                signal?: AbortSignal;
+                isCurrent: () => boolean;
+                onFigureComplete?: (updated: PdfTranslatedFigureImage) => void;
+                onFigureError?: (error: unknown) => void;
+            },
+        ): Promise<PdfTranslatedFigureImage | null> {
+            if (disposed || options.signal?.aborted || !options.isCurrent()) return null;
+            if (!ports.rerenderLines) {
+                const error = new Error('当前运行环境未配置插图局部重绘端口');
+                options.onFigureError?.(error);
+                return null;
+            }
+            const controller = new AbortController();
+            const request = generation;
+            singleControllers.add(controller);
+            const forwardAbort = () => controller.abort(options.signal?.reason);
+            options.signal?.addEventListener('abort', forwardAbort, {once: true});
+            const current = () => !disposed && request === generation && !controller.signal.aborted && options.isCurrent();
+            try {
+                const updated = await rerenderCorrectedPdfFigure({
+                    document,
+                    figure,
+                    lineIndex,
+                    nextText,
+                    sourceLanguage: options.sourceLanguage,
+                    targetLanguage: options.targetLanguage,
+                    serviceId: options.serviceId,
+                    glossaryRevision: options.glossaryRevision,
+                    signal: controller.signal,
+                    ports: {
+                        cropFigure: ports.cropFigure,
+                        rerenderLines: ports.rerenderLines,
+                        cache: ports.cache,
+                    },
+                });
+                if (!current()) return null;
+                options.onFigureComplete?.(updated);
+                return updated;
+            } catch (error) {
+                if (!controller.signal.aborted && current()) {
+                    options.onFigureError?.(error);
                 }
                 return null;
             } finally {

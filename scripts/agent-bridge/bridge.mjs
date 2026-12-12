@@ -11,9 +11,17 @@ import {fileURLToPath} from 'node:url';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_ACP_LINE_BYTES = 1024 * 1024;
+export const MAX_RESPONSE_BYTES = 512 * 1024;
+export const BODY_TIMEOUT_MS = 15_000;
 const TURN_TIMEOUT_MS = 90_000;
 const MAX_QUEUED_TURNS = 16;
 const EXTENSION_ORIGIN = /^(?:chrome-extension|moz-extension):\/\/[a-zA-Z0-9-]+$/;
+
+export function extractBearerToken(authorizationHeader) {
+  if (typeof authorizationHeader !== 'string') return null;
+  const match = /^Bearer ([^\s]+)$/.exec(authorizationHeader);
+  return match ? match[1] : null;
+}
 
 class BridgeError extends Error {
   constructor(message, status = 502, code = 'agent_error') {
@@ -125,27 +133,43 @@ function availableModelOptions(session) {
 }
 
 export class AcpClient {
-  constructor(profile, cwd, spawnProcess = spawn) {
+  constructor(profile, cwd, spawnProcess = spawn, {maxResponseBytes = MAX_RESPONSE_BYTES} = {}) {
     this.profile = profile;
     this.cwd = cwd;
     this.spawnProcess = spawnProcess;
+    this.maxResponseBytes = maxResponseBytes;
     this.pending = new Map();
     this.nextId = 1;
     this.buffer = '';
     this.activeSession = null;
     this.chunks = [];
+    this.chunkBytes = 0;
     this.process = null;
+    this.ready = false;
+    this.starting = null;
     this.capabilities = {};
     this.stopping = new Set();
     this.stopError = null;
   }
 
   async start() {
-    if (this.process) return;
+    if (this.process && this.ready) return;
+    if (this.starting) return this.starting;
+    const launch = this.#startInternal();
+    this.starting = launch;
+    try {
+      await launch;
+    } finally {
+      if (this.starting === launch) this.starting = null;
+    }
+  }
+
+  async #startInternal() {
     const child = this.spawnProcess(this.profile.command, this.profile.args, {
       cwd: this.cwd, env: this.profile.env, stdio: ['pipe', 'pipe', 'ignore'],
     });
     this.process = child;
+    this.ready = false;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { if (this.process === child) this.onData(chunk); });
     child.on('error', () => {
@@ -158,16 +182,18 @@ export class AcpClient {
       if (this.process === child) this.fail(new BridgeError('Agent 输入连接已断开。', 503, 'agent_unavailable'));
     });
     try {
-    const initialized = await this.request('initialize', {
-      protocolVersion: 1,
-      clientCapabilities: {fs: {readTextFile: false, writeTextFile: false}, terminal: false},
-      clientInfo: {name: 'fluentread-agent-bridge', title: 'FluentRead Agent Bridge', version: '0.1.0'},
-    }, 10_000);
-    if (initialized?.protocolVersion !== 1) {
-      this.fail(new BridgeError('Agent 不支持 ACP v1。', 502, 'protocol_mismatch'));
-      throw new BridgeError('Agent 不支持 ACP v1。', 502, 'protocol_mismatch');
-    }
-    this.capabilities = initialized.agentCapabilities || {};
+      const initialized = await this.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {fs: {readTextFile: false, writeTextFile: false}, terminal: false},
+        clientInfo: {name: 'fluentread-agent-bridge', title: 'FluentRead Agent Bridge', version: '0.1.0'},
+      }, 10_000);
+      if (initialized?.protocolVersion !== 1) {
+        const mismatch = new BridgeError('Agent 不支持 ACP v1。', 502, 'protocol_mismatch');
+        this.fail(mismatch);
+        throw mismatch;
+      }
+      this.capabilities = initialized.agentCapabilities || {};
+      this.ready = true;
     } catch (error) {
       // initialize 拒绝/超时后不能把半初始化进程当作可复用连接。
       if (this.process === child) this.fail(error);
@@ -234,7 +260,14 @@ export class AcpClient {
     }
     if (message.method === 'session/update' && message.params?.sessionId === this.activeSession) {
       const update = message.params.update;
-      if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+      if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text'
+        && typeof update.content.text === 'string') {
+        const nextBytes = this.chunkBytes + Buffer.byteLength(update.content.text, 'utf8');
+        if (nextBytes > this.maxResponseBytes) {
+          this.fail(new BridgeError('Agent 返回的文本响应过大。', 502, 'response_too_large'));
+          return;
+        }
+        this.chunkBytes = nextBytes;
         this.chunks.push(update.content.text);
       } else if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') {
         this.fail(new BridgeError('Agent 尝试调用工具，翻译已中止。', 502, 'tool_call_blocked'));
@@ -249,7 +282,11 @@ export class AcpClient {
   fail(error) {
     const child = this.process;
     this.process = null;
+    this.ready = false;
+    this.starting = null;
     this.buffer = '';
+    this.chunks = [];
+    this.chunkBytes = 0;
     this.capabilities = {};
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
@@ -297,6 +334,7 @@ export class AcpClient {
     const sessionId = session.sessionId;
     this.activeSession = sessionId;
     this.chunks = [];
+    this.chunkBytes = 0;
     try {
       if (model !== 'default') {
         const options = availableModelOptions(session);
@@ -324,6 +362,7 @@ export class AcpClient {
     } finally {
       this.activeSession = null;
       this.chunks = [];
+      this.chunkBytes = 0;
       // 每次翻译使用独立会话；关闭并删除桥接创建的会话，避免跨网页串入上下文。
       if (this.process && this.capabilities.sessionCapabilities?.close) {
         await this.request('session/close', {sessionId}, 2_000).catch(() => {});
@@ -341,35 +380,75 @@ export class AcpClient {
   }
 }
 
-function writeJson(response, status, body, origin) {
+function writeJson(response, status, body, origin, extraHeaders = null) {
   const headers = {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'};
   if (origin && EXTENSION_ORIGIN.test(origin)) {
     headers['access-control-allow-origin'] = origin;
     headers.vary = 'Origin';
   }
+  if (extraHeaders) Object.assign(headers, extraHeaders);
   response.writeHead(status, headers);
   response.end(JSON.stringify(body));
 }
 
-async function readBody(request) {
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new BridgeError('请求体过大。', 413, 'request_too_large');
-    chunks.push(chunk);
-  }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { throw new BridgeError('请求体必须是 JSON。', 400, 'invalid_json'); }
+export function readBody(request, timeoutMs = BODY_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let settled = false;
+    const chunks = [];
+    const cleanup = () => {
+      clearTimeout(timer);
+      request.off('data', onData);
+      request.off('end', onEnd);
+      request.off('error', onError);
+      request.off('aborted', onAborted);
+    };
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      request.pause();
+      finish(new BridgeError('读取请求体超时。', 408, 'request_timeout'));
+    }, timeoutMs);
+    const onData = (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buf.length;
+      if (size > MAX_BODY_BYTES) {
+        request.pause();
+        finish(new BridgeError('请求体过大。', 413, 'request_too_large'));
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => {
+      try { finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch { finish(new BridgeError('请求体必须是 JSON。', 400, 'invalid_json')); }
+    };
+    const onError = () => {
+      finish(new BridgeError('读取请求体失败。', 400, 'request_read_error'));
+    };
+    const onAborted = () => {
+      finish(new BridgeError('请求已取消。', 499, 'cancelled'));
+    };
+    request.on('data', onData);
+    request.once('end', onEnd);
+    request.once('error', onError);
+    request.once('aborted', onAborted);
+  });
 }
 
 export async function createBridge({agent = 'copilot', port = 47627, token = randomBytes(32).toString('hex'),
-  spawnProcess = spawn, environment = process.env} = {}) {
+  spawnProcess = spawn, environment = process.env, bodyTimeoutMs = BODY_TIMEOUT_MS,
+  maxResponseBytes = MAX_RESPONSE_BYTES} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new BridgeError('端口无效。', 400, 'invalid_port');
   if (typeof token !== 'string' || token.length < 32) throw new BridgeError('桥接令牌至少需要 32 个字符。', 400, 'invalid_token');
   const profile = agentProfile(agent, environment);
   const cwd = mkdtempSync(join(tmpdir(), 'fluentread-agent-'));
-  const acp = new AcpClient(profile, cwd, spawnProcess);
+  const acp = new AcpClient(profile, cwd, spawnProcess, {maxResponseBytes});
   let queued = 0;
   let tail = Promise.resolve();
   let closing;
@@ -382,12 +461,15 @@ export async function createBridge({agent = 'copilot', port = 47627, token = ran
       return;
     }
     if (request.method === 'OPTIONS') {
-      response.writeHead(204, {
-        'access-control-allow-origin': origin || '',
+      const headers = {
         'access-control-allow-methods': 'POST, OPTIONS',
         'access-control-allow-headers': 'authorization, content-type',
         vary: 'Origin',
-      });
+      };
+      if (origin && EXTENSION_ORIGIN.test(origin)) {
+        headers['access-control-allow-origin'] = origin;
+      }
+      response.writeHead(204, headers);
       response.end();
       return;
     }
@@ -395,13 +477,13 @@ export async function createBridge({agent = 'copilot', port = 47627, token = ran
       writeJson(response, 404, {error: {message: '接口不存在。', code: 'not_found'}}, origin);
       return;
     }
-    const supplied = request.headers.authorization?.replace(/^Bearer /i, '') || '';
-    if (!safeEqual(supplied, token)) {
+    const supplied = extractBearerToken(request.headers.authorization);
+    if (!supplied || !safeEqual(supplied, token)) {
       writeJson(response, 401, {error: {message: '桥接令牌无效。', code: 'unauthorized'}}, origin);
       return;
     }
     try {
-      const {model, prompt} = parseChatRequest(await readBody(request));
+      const {model, prompt} = parseChatRequest(await readBody(request, bodyTimeoutMs));
       if (queued >= MAX_QUEUED_TURNS) throw new BridgeError('Agent 正忙，请稍后重试。', 429, 'agent_busy');
       queued++;
       let active = false;
@@ -429,7 +511,8 @@ export async function createBridge({agent = 'copilot', port = 47627, token = ran
       if (error?.code === 'agent_timeout' || error?.code === 'protocol_error') void acp.close().catch(() => {});
       if (!response.destroyed) {
         const known = error instanceof BridgeError ? error : new BridgeError('桥接处理失败。');
-        writeJson(response, known.status, {error: {message: known.message, code: known.code}}, origin);
+        const extraHeaders = known.status === 408 || known.status === 413 ? {connection: 'close'} : null;
+        writeJson(response, known.status, {error: {message: known.message, code: known.code}}, origin, extraHeaders);
       }
     }
   });

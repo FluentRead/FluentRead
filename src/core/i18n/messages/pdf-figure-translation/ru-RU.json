@@ -24,5 +24,9 @@
   "document.pdfFigures.copyLabel": "Копировать перевод",
   "document.pdfFigures.copied": "Скопировано",
   "document.pdfFigures.zoomReset": "Сбросить масштаб по окну (100%)",
-  "document.pdfFigures.downloadIncluded": "Экспорт включает {count} переведённых рисунков"
+  "document.pdfFigures.downloadIncluded": "Экспорт включает {count} переведённых рисунков",
+  "document.pdfFigures.editLabel": "Нажмите, чтобы исправить перевод",
+  "document.pdfFigures.editingLabel": "Перерисовка рисунка…",
+  "document.pdfFigures.saveMemory": "Сохранить правку",
+  "document.pdfFigures.promoteGlossary": "В глоссарий"
 }

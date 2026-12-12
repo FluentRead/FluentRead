@@ -22,7 +22,7 @@ const nativeGroups = [
     'tests/safariContainerUi.test.mjs',
     'tests/releaseStorePreflight.test.mjs',
   ], arguments: ['--test-concurrency=1']},
-  {name: 'agent bridge', files: ['tests/agentBridge.test.mjs'], arguments: []},
+  {name: 'agent bridge', files: ['tests/agentBridge.test.mjs', 'tests/fluentreadMcpServer.test.mjs'], arguments: []},
   {name: 'CI type budget', files: ['tests/ciTypeBudget.test.mjs'], arguments: []},
   {name: 'typecheck command', files: ['tests/typecheckCommand.test.mjs'], arguments: []},
   {name: 'pinned userscript language resources', files: ['tests/pinnedUserscriptLanguagePreflight.test.mjs'], arguments: []},

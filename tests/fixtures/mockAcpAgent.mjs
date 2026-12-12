@@ -19,6 +19,8 @@ for await (const line of lines) {
     continue;
   }
   if (message.method === 'initialize') {
+    const delayMs = Number(process.env.MOCK_ACP_INIT_DELAY_MS || '0');
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
     send({id: message.id, result: {protocolVersion: 1, agentCapabilities: {sessionCapabilities: {close: {}, delete: {}}}}});
   } else if (message.method === 'session/new') {
     selectedModel = 'default';
@@ -45,6 +47,16 @@ for await (const line of lines) {
         sessionId: message.params.sessionId,
         update: {sessionUpdate: 'tool_call', toolCallId: '1', title: 'Forbidden'},
       }});
+      continue;
+    }
+    if (prompt.includes('oversized-stream')) {
+      for (let i = 0; i < 32; i++) {
+        send({method: 'session/update', params: {
+          sessionId: message.params.sessionId,
+          update: {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text: 'x'.repeat(2048)}},
+        }});
+      }
+      send({id: message.id, result: {stopReason: 'end_turn'}});
       continue;
     }
     send({method: 'session/update', params: {

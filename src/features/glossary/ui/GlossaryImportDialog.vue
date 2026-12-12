@@ -46,7 +46,7 @@
           type="file"
           tabindex="-1"
           :aria-label="t('glossary.file')"
-          accept=".csv,.tsv,.json,text/csv,text/tab-separated-values,application/json"
+          accept=".csv,.tsv,.json,.tbx,.xml,text/csv,text/tab-separated-values,application/json,application/x-tbx+xml,application/xml,text/xml"
           @change="$emit('read-file', $event)"
         />
         <UiIcon name="file-text" :size="26" />
@@ -79,6 +79,7 @@
           <ElOption value="csv" label="CSV" />
           <ElOption value="tsv" label="TSV" />
           <ElOption value="json" label="JSON" />
+          <ElOption value="tbx" label="TBX" />
         </ElSelect>
       </div>
 

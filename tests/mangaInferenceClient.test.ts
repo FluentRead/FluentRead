@@ -7,6 +7,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
 import type {ImageTextSegmentationSource} from '@/src/features/image-translation/services/imageTextSegmentation';
+import {createLocalModelResidencyCoordinator} from '@/src/shared/onnx/modelResidency';
 
 type ClientModule = typeof import('@/src/features/image-translation/services/mangaInferenceClient');
 type Client = ReturnType<ClientModule['createMangaInferenceClient']>;
@@ -1172,5 +1173,33 @@ describe('漫画推理协作取消与端口清理', () => {
         await expect(defaultMsgFail).resolves.toMatchObject({status: 'rejected', reason: {name: 'MangaModelAssetError', message: expect.stringContaining('下载未完成')}});
         client.dispose();
         expect(client.getDownloadState()).toBeUndefined();
+    });
+
+    it('受跨引擎常驻 LRU 总闸保护：推理期间不可驱逐，空闲后被其他重型引擎挤出时终止 Worker 并重置后端标记', async () => {
+        const residency = createLocalModelResidencyCoordinator({capacity: 1});
+        const workers: ControlledWorker[] = [];
+        const client = module.createMangaInferenceClient(() => {
+            const worker = new ControlledWorker();
+            workers.push(worker);
+            return worker as unknown as Worker;
+        }, {engineId: 'manga-inference', residency});
+        clients.push(client);
+
+        const pending = client.request({type: 'recognize', image: 'page-1'});
+        await flush();
+        // 推理活跃期间其他引擎进入总闸，不可驱逐正在推理的漫画 Worker
+        const releaseBusy = residency.acquire('local-tts');
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        releaseBusy();
+
+        workers[0].emit({success: true, result: {results: []}});
+        await pending;
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+
+        // 推理结束后漫画 Worker 进入空闲常驻，新引擎占满单槽位时按 LRU 立刻驱逐
+        const releaseOther = residency.acquire('video-transcription');
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        expect(residency.getSnapshot().totalEvictions).toBe(2);
+        releaseOther();
     });
 });

@@ -689,11 +689,17 @@
           :figure-pending-keys="pdfFigurePendingKeys"
           :figure-errors="pdfFigureErrors"
           :can-translate-figures="canTranslatePdfFigures"
+          :can-save-figure-memory="canSaveDocumentMemory"
+          :can-promote-figure-glossary="canPromoteDocumentGlossary"
+          :figure-line-feedback="pdfFigureLineFeedback"
           @page-change="pdfPage = $event"
           @material-position-change="queueMaterialPositionCapture"
           @source-edit="openSourceEditor"
           @translate-figure="handleTranslatePdfFigure"
           @translate-all-figures="handleTranslateAllPdfFigures"
+          @edit-figure-line="handleEditPdfFigureLine"
+          @save-figure-memory="handleSavePdfFigureMemory"
+          @promote-figure-glossary="handlePromotePdfFigureGlossary"
           :information-highlight="pdfInformationHighlight"
         />
 
@@ -1305,6 +1311,8 @@ import {
   createPdfFigureImagePorts,
   createPdfFigureImageWorkflow,
   collectPdfFigureImageTargets,
+  buildFigureGlossaryEntryDraft,
+  buildFigurePersonalCorrectionInput,
   type PdfFigureImageTarget,
   type PdfFigureProgress,
   type PdfTranslatedFigureImage,
@@ -2222,11 +2230,19 @@ const recognitionWorkflow = createDocumentRecognitionWorkflow({
 const pdfFigureWorkflow = createPdfFigureImageWorkflow(createPdfFigureImagePorts());
 const pdfFigurePendingKeys = ref<ReadonlySet<string>>(new Set());
 const pdfFigureErrors = ref<Readonly<Record<string, string>>>({});
+const pdfFigureLineFeedback = ref<Readonly<Record<string, Readonly<Record<number, {tone: 'success' | 'error'; message: string}>>>>>({});
 const pdfFigureProgress = ref<PdfFigureProgress | null>(null);
 function clearPdfFigureUiState(): void {
   pdfFigurePendingKeys.value = new Set();
   pdfFigureErrors.value = {};
+  pdfFigureLineFeedback.value = {};
   pdfFigureProgress.value = null;
+}
+function setPdfFigureLineFeedback(key: string, lineIndex: number, tone: 'success' | 'error', message: string): void {
+  pdfFigureLineFeedback.value = {
+    ...pdfFigureLineFeedback.value,
+    [key]: {...(pdfFigureLineFeedback.value[key] ?? {}), [lineIndex]: {tone, message}},
+  };
 }
 function setPdfFigurePending(key: string, pending: boolean): void {
   const next = new Set(pdfFigurePendingKeys.value);
@@ -4291,6 +4307,9 @@ async function handleTranslatePdfFigure(target: PdfFigureImageTarget): Promise<v
   await pdfFigureWorkflow.translateSingle(document, target, {
     sourceLanguage: settings.sourceLanguage,
     targetLanguage: settings.targetLanguage,
+    serviceId: settings.serviceOverride,
+    glossaryRevision,
+    ...(settings.useCache === false ? {useCache: false} : {}),
     translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
     isCurrent: () => !disposed && parsedDocument.value === document,
     onFigureStart: item => {
@@ -4306,6 +4325,116 @@ async function handleTranslatePdfFigure(target: PdfFigureImageTarget): Promise<v
     },
   });
   if (!disposed && parsedDocument.value === document) setPdfFigurePending(target.key, false);
+}
+
+async function handleEditPdfFigureLine(payload: {target: PdfFigureImageTarget; lineIndex: number; text: string}): Promise<void> {
+  const document = parsedDocument.value;
+  const figure = pdfFigureImages.value[payload.target.key];
+  if (disposed || queueBusy.value || !document || document.binary?.kind !== 'pdf' || !figure || pdfFigurePendingKeys.value.has(payload.target.key)) return;
+  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
+  setPdfFigurePending(payload.target.key, true);
+  setPdfFigureError(payload.target.key);
+  try {
+    await pdfFigureWorkflow.rerenderCorrected(document, figure, payload.lineIndex, payload.text, {
+      sourceLanguage: config.from || 'auto',
+      targetLanguage: config.to,
+      serviceId: effectiveDocumentService.value,
+      glossaryRevision,
+      isCurrent: () => !disposed && parsedDocument.value === document,
+      onFigureComplete: updated => commitPdfFigureResult(document, updated),
+      onFigureError: error => {
+        if (disposed || parsedDocument.value !== document) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setPdfFigureError(payload.target.key, message);
+        setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
+      },
+    });
+  } finally {
+    if (!disposed && parsedDocument.value === document) setPdfFigurePending(payload.target.key, false);
+  }
+}
+
+async function handleSavePdfFigureMemory(payload: {target: PdfFigureImageTarget; lineIndex: number}): Promise<void> {
+  const doc = parsedDocument.value, task = activeTask.value;
+  const figure = pdfFigureImages.value[payload.target.key];
+  const line = figure?.lines[payload.lineIndex];
+  if (disposed || queueBusy.value || !doc || !task?.historyId || !figure || !line || !canSaveDocumentMemory.value) return;
+  const materialId = createDocumentMaterialId(task.historyId);
+  try {
+    const state = await personalCorrections.list();
+    if (disposed || parsedDocument.value !== doc) return;
+    const activeProjectId = state.memberships.find(item => item.materialId === materialId)?.projectId;
+    const project = activeProjectId ? state.projects.find(item => item.id === activeProjectId) : undefined;
+    const scope = project
+      ? {kind: 'project' as const, id: project.id, label: project.label}
+      : {kind: 'material' as const, id: materialId, label: (doc.fileName || t('readingMemory.memoryScopeDocument')).slice(0, 80)};
+    const input = buildFigurePersonalCorrectionInput({
+      sourceText: line.sourceText,
+      translatedText: line.translatedText,
+      pageNumber: figure.pageNumber,
+      regionId: figure.regionId,
+      fileName: doc.fileName,
+      materialId,
+      sourceLanguage: config.from || 'auto',
+      targetLanguage: config.to,
+      scope,
+    });
+    await personalCorrections.save(input);
+    if (!disposed && parsedDocument.value === doc) {
+      const message = t('readingMemory.savedToMemory');
+      setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'success', message);
+      showTaskbarToast(message);
+    }
+  } catch (error) {
+    if (!disposed && parsedDocument.value === doc) {
+      const message = error instanceof Error ? error.message : t('readingMemory.saveMemoryFailed');
+      setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
+      showTaskbarToast(message);
+    }
+  }
+}
+
+async function handlePromotePdfFigureGlossary(payload: {target: PdfFigureImageTarget; lineIndex: number}): Promise<void> {
+  const doc = parsedDocument.value;
+  const figure = pdfFigureImages.value[payload.target.key];
+  const line = figure?.lines[payload.lineIndex];
+  if (disposed || queueBusy.value || !doc || !figure || !line || !canPromoteDocumentGlossary.value) return;
+  const draft = buildFigureGlossaryEntryDraft({
+    sourceText: line.sourceText,
+    translatedText: line.translatedText,
+    sourceLanguage: config.from || 'auto',
+    targetLanguage: config.to,
+  });
+  if (!draft) {
+    setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', t('readingMemory.promoteFailed'));
+    return;
+  }
+  try {
+    const plan = await promoteTermToGlossary({
+      source: draft.source,
+      target: draft.target,
+      sourceLanguage: draft.sourceLanguage,
+      targetLanguage: draft.targetLanguage,
+      surface: 'document',
+    });
+    if (!disposed && parsedDocument.value === doc) {
+      if (plan.ok) {
+        const message = t(plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary');
+        setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'success', message);
+        showTaskbarToast(message);
+      } else {
+        const message = t(plan.reason === 'limit-exceeded' ? 'readingMemory.promoteLimitExceeded' : 'readingMemory.promoteFailed');
+        setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
+        showTaskbarToast(message);
+      }
+    }
+  } catch (error) {
+    if (!disposed && parsedDocument.value === doc) {
+      const message = error instanceof Error ? error.message : t('readingMemory.promoteFailed');
+      setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
+      showTaskbarToast(message);
+    }
+  }
 }
 
 async function handleTranslateAllPdfFigures(): Promise<void> {
@@ -4324,6 +4453,9 @@ async function handleTranslateAllPdfFigures(): Promise<void> {
   await pdfFigureWorkflow.translateAll(document, {
     sourceLanguage: settings.sourceLanguage,
     targetLanguage: settings.targetLanguage,
+    serviceId: settings.serviceOverride,
+    glossaryRevision,
+    ...(settings.useCache === false ? {useCache: false} : {}),
     currentPage: pdfPage.value,
     existing: pdfFigureImages.value,
     translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
@@ -4592,6 +4724,9 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       await pdfFigureWorkflow.translateAll(current, {
         sourceLanguage: settings.sourceLanguage,
         targetLanguage: settings.targetLanguage,
+        serviceId: settings.serviceOverride,
+        glossaryRevision,
+        ...(settings.useCache === false ? {useCache: false} : {}),
         currentPage: pdfPage.value,
         existing: pdfFigureImages.value,
         translateTexts: createPdfFigureTextTranslator(current, settings, glossaryIds, glossaryRevision),

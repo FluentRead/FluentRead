@@ -24,5 +24,9 @@
   "document.pdfFigures.copyLabel": "Copy translation",
   "document.pdfFigures.copied": "Copied",
   "document.pdfFigures.zoomReset": "Reset zoom to fit (100%)",
-  "document.pdfFigures.downloadIncluded": "Export includes {count} translated figures"
+  "document.pdfFigures.downloadIncluded": "Export includes {count} translated figures",
+  "document.pdfFigures.editLabel": "Click to edit translation",
+  "document.pdfFigures.editingLabel": "Rerendering figure…",
+  "document.pdfFigures.saveMemory": "Save correction",
+  "document.pdfFigures.promoteGlossary": "Add to glossary"
 }

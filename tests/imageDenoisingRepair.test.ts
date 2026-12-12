@@ -1,5 +1,8 @@
 import {describe, expect, it} from 'vitest';
 import {
+    clampMangaMaskBox,
+    collectMangaInteriorSpans,
+    mangaUniformEraseRects,
     planNearFlatOpaqueRepair,
     planNoisyGradientRepair,
 } from '@/src/features/image-translation/services/imageDenoisingRepair';
@@ -127,12 +130,52 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
             expect(planNearFlatOpaqueRepair(scattered, 64, 40, box, budget())).toBeUndefined();
         });
 
-        it('拒绝纯色零噪声、宽色差、高方差、单边有效内点不足、对边梯度、内部透明与无墨迹区域', () => {
+        it('拒绝 skipPureFlat 纯平零离群、宽色差、高方差、单边有效内点不足、对边梯度、内部透明与无墨迹区域', () => {
             const budget = () => ({remaining: TEST_DENOISING_BUDGET});
-            // 纯色 spread === 0
+            // 无损 PNG 纯色 spread === 0：默认允许确定性修补；仅在 skipPureFlat=true 且无离群/无兄弟框排除时跳过
             const pure = fillSolid(64, 40, [240, 240, 240, 255]);
             setPixel(pure, 64, 20, 20, [10, 10, 10, 255]);
-            expect(planNearFlatOpaqueRepair(pure, 64, 40, box, budget())).toBeUndefined();
+            expect(planNearFlatOpaqueRepair(pure, 64, 40, box, budget(), {skipPureFlat: true})).toBeUndefined();
+            const pureRepair = planNearFlatOpaqueRepair(pure, 64, 40, box, budget());
+            expect(pureRepair).toBeTypeOf('function');
+            const pureCopy = pure.slice();
+            pureRepair!(pureCopy);
+            expect(getPixel(pureCopy, 64, 20, 20)).toEqual([240, 240, 240, 255]);
+
+            // 无损 PNG 纯色底带 1..2px 框外残墨离群点：即使 skipPureFlat=true 也命中确定性修补，开启 cleanClippedHalo 时安全清掉 1..2px 残墨
+            const haloPng = fillSolid(64, 40, [245, 245, 245, 255]);
+            for (let x = 14; x < 48; x += 2) setPixel(haloPng, 64, x, 20, [15, 15, 15, 255]);
+            // 1) 安全可清的 2px 下伸残墨点（离 box.y0=8 仅 1..2px，不触及 3px 边界）
+            setPixel(haloPng, 64, 20, 7, [20, 20, 20, 255]);
+            setPixel(haloPng, 64, 20, 6, [25, 25, 25, 255]);
+            // 2) 延伸到 3px 边界的长笔画（触及 y=5 === hy0，不得清理）
+            setPixel(haloPng, 64, 30, 7, [20, 20, 20, 255]);
+            setPixel(haloPng, 64, 30, 6, [20, 20, 20, 255]);
+            setPixel(haloPng, 64, 30, 5, [20, 20, 20, 255]);
+            // 3) 邻接透明像素的离群点（不得清理）
+            setPixel(haloPng, 64, 40, 7, [20, 20, 20, 255]);
+            setPixel(haloPng, 64, 40, 6, [245, 245, 245, 128]);
+            // 4) 面积 > 9 像素的连通块（不得清理）
+            setPixel(haloPng, 64, 24, 32, [20, 20, 20, 255]);
+            for (let x = 22; x < 27; x++) {
+                setPixel(haloPng, 64, x, 33, [20, 20, 20, 255]);
+                setPixel(haloPng, 64, x, 34, [20, 20, 20, 255]);
+            }
+            // 5) 在顶边相邻再放 1px（同组件重复访问分支）
+            setPixel(haloPng, 64, 21, 7, [20, 20, 20, 255]);
+            const haloApply = planNearFlatOpaqueRepair(haloPng, 64, 40, box, budget(), {
+                skipPureFlat: true, cleanClippedHalo: true,
+            });
+            expect(haloApply).toBeTypeOf('function');
+            haloApply!(haloPng);
+            // 安全 2px 残墨被清理
+            expect(getPixel(haloPng, 64, 20, 7)).toEqual([245, 245, 245, 255]);
+            expect(getPixel(haloPng, 64, 20, 6)).toEqual([245, 245, 245, 255]);
+            expect(getPixel(haloPng, 64, 21, 7)).toEqual([245, 245, 245, 255]);
+            // 延伸至 3px、邻接透明、大连通块全部保留原样
+            expect(getPixel(haloPng, 64, 30, 7)).toEqual([20, 20, 20, 255]);
+            expect(getPixel(haloPng, 64, 40, 7)).toEqual([20, 20, 20, 255]);
+            expect(getPixel(haloPng, 64, 24, 32)).toEqual([20, 20, 20, 255]);
 
             // 宽色差（两个内点均满足 dev <= 10，但 spread = 248 - 232 = 16 > 14）
             const wideSpread = makeJpegCard(64, 40, [240, 240, 240]);
@@ -205,6 +248,149 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
                 }
             }
             expect(planNearFlatOpaqueRepair(noInk, 64, 40, box, budget())).toBeUndefined();
+        });
+
+        it('多行相邻气泡共享兄弟框排除：相邻行不互相否决，被三面完全包围或有效外周过少则保守拒绝', () => {
+            const budget = () => ({remaining: TEST_DENOISING_BUDGET});
+            const px = fillSolid(80, 64, [248, 248, 248, 255]);
+            const line1 = {x0: 12, y0: 10, x1: 68, y1: 26};
+            const line2 = {x0: 12, y0: 26, x1: 68, y1: 42};
+            // 两行紧贴边缘均含深色墨迹，单框检测会被对方行墨迹打断外周
+            for (let x = 16; x < 64; x += 2) {
+                setPixel(px, 80, x, 25, [15, 15, 15, 255]);
+                setPixel(px, 80, x, 26, [15, 15, 15, 255]);
+                setPixel(px, 80, x, 34, [15, 15, 15, 255]);
+                setPixel(px, 80, x, 18, [15, 15, 15, 255]);
+            }
+            expect(planNearFlatOpaqueRepair(px, 80, 64, line1, budget())).toBeUndefined();
+            const siblings = [line1, line2];
+            const r1 = planNearFlatOpaqueRepair(px, 80, 64, line1, budget(), {siblingBoxes: siblings, skipPureFlat: true});
+            const r2 = planNearFlatOpaqueRepair(px, 80, 64, line2, budget(), {siblingBoxes: siblings, skipPureFlat: true});
+            expect(r1).toBeTypeOf('function');
+            expect(r2).toBeTypeOf('function');
+            const out = px.slice();
+            r1!(out); r2!(out);
+            expect(getPixel(out, 80, 20, 25)).toEqual([248, 248, 248, 255]);
+            expect(getPixel(out, 80, 20, 26)).toEqual([248, 248, 248, 255]);
+
+            // 被三面兄弟框完全覆盖（有效边 < 2）及几乎全覆盖（activeCount < 8）均保守拒绝
+            const cleanPx = fillSolid(80, 64, [248, 248, 248, 255]);
+            setPixel(cleanPx, 80, 25, 25, [15, 15, 15, 255]);
+            const tiny = {x0: 20, y0: 20, x1: 30, y1: 30};
+            const surround3 = [
+                tiny,
+                {x0: 10, y0: 10, x1: 40, y1: 20},
+                {x0: 10, y0: 30, x1: 40, y1: 40},
+                {x0: 10, y0: 20, x1: 20, y1: 30},
+            ];
+            expect(planNearFlatOpaqueRepair(cleanPx, 80, 64, tiny, budget(), {minWidth: 1, minHeight: 1, siblingBoxes: surround3})).toBeUndefined();
+            const surround4 = [...surround3, {x0: 30, y0: 20, x1: 40, y1: 30}];
+            expect(planNearFlatOpaqueRepair(cleanPx, 80, 64, tiny, budget(), {minWidth: 1, minHeight: 1, siblingBoxes: surround4})).toBeUndefined();
+            // 极小 2x2 框无兄弟框时 active === len < 3 -> undefined
+            expect(planNearFlatOpaqueRepair(px, 80, 64, {x0: 20, y0: 20, x1: 22, y1: 22}, budget(), {minWidth: 1, minHeight: 1})).toBeUndefined();
+        });
+    });
+
+    describe('clampMangaMaskBox / mangaUniformEraseRects 像素级气泡边线夹紧', () => {
+        it('在弯曲黑边对白气泡中停在暗边线内侧并保留 1px 缓冲，同时按行裁剪弯角不打穿气泡墙', () => {
+            const w = 128, h = 96;
+            const px = fillSolid(w, h, [252, 252, 252, 255]);
+            // 绘制中心 (64, 48)、半轴 (44, 24) 的 2px 黑色椭圆气泡墙
+            const cx = 64, cy = 48, rx = 44, ry = 24;
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+                    if (d >= 0.94 && d <= 1.04) setPixel(px, w, x, y, [12, 12, 12, 255]);
+                }
+            }
+            // 在气泡内部放文字墨迹
+            for (let y = 40; y < 56; y++) {
+                for (let x = 40; x < 88; x += 3) setPixel(px, w, x, y, [20, 20, 20, 255]);
+            }
+            const sourceBox = {x0: 28, y0: 30, x1: 100, y1: 66};
+            const maskBox = {x0: 16, y0: 18, x1: 112, y1: 78};
+            const clamped = clampMangaMaskBox(px, w, h, maskBox, sourceBox);
+            expect(clamped.clamped).toBe(true);
+            expect(clamped.box.x0).toBeGreaterThanOrEqual(maskBox.x0);
+            expect(clamped.box.y0).toBeGreaterThanOrEqual(maskBox.y0);
+            expect(clamped.box.x1).toBeLessThanOrEqual(maskBox.x1);
+            expect(clamped.box.y1).toBeLessThanOrEqual(maskBox.y1);
+
+            const rects = mangaUniformEraseRects(px, w, h, maskBox, sourceBox);
+            expect(rects.length).toBeGreaterThan(1);
+            // 任何生成的清字矩形都不得覆盖黑色椭圆气泡墙
+            for (const r of rects) {
+                for (let y = r.y0; y < r.y1; y++) {
+                    for (let x = r.x0; x < r.x1; x++) {
+                        const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+                        expect(d).toBeLessThan(0.94);
+                    }
+                }
+            }
+        });
+
+        it('sourceBox 边缘直接落在连续暗边框时有界内缩，同时忽略孤立噪点、框内长笔画与非亮底/透明/随机图', () => {
+            const w = 96, h = 80;
+            const px = fillSolid(w, h, [250, 250, 250, 255]);
+            // 四周画贯穿整张图的 1px 黑色分格框，紧贴 sourceBox 四边
+            const sourceBox = {x0: 20, y0: 20, x1: 76, y1: 60};
+            const maskBox = {x0: 12, y0: 12, x1: 84, y1: 68};
+            for (let x = 5; x < 91; x++) {
+                setPixel(px, w, x, 20, [10, 10, 10, 255]);
+                setPixel(px, w, x, 59, [10, 10, 10, 255]);
+            }
+            for (let y = 5; y < 75; y++) {
+                setPixel(px, w, 20, y, [10, 10, 10, 255]);
+                setPixel(px, w, 75, y, [10, 10, 10, 255]);
+            }
+            const trimmed = clampMangaMaskBox(px, w, h, maskBox, sourceBox);
+            expect(trimmed.clamped).toBe(true);
+            expect(trimmed.box).toEqual({x0: 21, y0: 21, x1: 75, y1: 59});
+
+            // 框内大块黑色文字（>= 48 像素但不超出 sourceBox ± 2）不应被误判为外部边框
+            const glyphPx = fillSolid(w, h, [250, 250, 250, 255]);
+            for (let y = 24; y < 34; y++) for (let x = 24; x < 34; x++) setPixel(glyphPx, w, x, y, [10, 10, 10, 255]);
+            // 框外 2px 放 1 个孤立黑点（非连续）
+            setPixel(glyphPx, w, 40, 18, [10, 10, 10, 255]);
+            const glyphRes = clampMangaMaskBox(glyphPx, w, h, maskBox, sourceBox);
+            expect(glyphRes.clamped).toBe(false);
+            expect(glyphRes.box).toEqual(maskBox);
+            expect(collectMangaInteriorSpans(glyphPx, w, h, maskBox, sourceBox, glyphRes.context!)).toBeUndefined();
+
+            // 极小框、透明图、暗底图、高对比随机噪声图、低一致亮像素图均原样返回 maskBox
+            expect(clampMangaMaskBox(glyphPx, w, h, {x0: 0, y0: 0, x1: 3, y1: 3}, {x0: 0, y0: 0, x1: 3, y1: 3}).clamped).toBe(false);
+            const trans = fillSolid(w, h, [250, 250, 250, 200]);
+            expect(mangaUniformEraseRects(trans, w, h, maskBox, sourceBox)).toEqual([maskBox]);
+            const dark = fillSolid(w, h, [40, 40, 40, 255]);
+            expect(clampMangaMaskBox(dark, w, h, maskBox, sourceBox).clamped).toBe(false);
+            // 大量暗墨占满框内导致亮像素 < 35%
+            const mostlyDark = fillSolid(w, h, [20, 20, 20, 255]);
+            setPixel(mostlyDark, w, 24, 24, [250, 250, 250, 255]);
+            expect(clampMangaMaskBox(mostlyDark, w, h, maskBox, sourceBox).clamped).toBe(false);
+            // 亮度接近但色相分散（红绿蓝混合）导致 matched < 35%
+            const rainbow = new Uint8ClampedArray(w * h * 4);
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const mode = (x + y) % 3;
+                    setPixel(rainbow, w, x, y, mode === 0 ? [255, 160, 160, 255] : mode === 1 ? [160, 255, 160, 255] : [160, 160, 255, 255]);
+                }
+            }
+            expect(clampMangaMaskBox(rainbow, w, h, maskBox, sourceBox).clamped).toBe(false);
+
+            // 中间行被横向暗墙贯通（rx0 >= rx1）、右墙紧贴中线非背景像素及贴图顶/底缘的暗墙（ny < 0 || ny >= height）
+            const walled = fillSolid(w, h, [250, 250, 250, 255]);
+            for (let x = 0; x < w; x++) setPixel(walled, w, x, 24, [10, 10, 10, 255]);
+            // 右侧弯曲暗墙延伸至框外，内侧紧贴一个灰墨点（非背景色），覆盖右扫描非背景分支
+            for (let x = 35; x < w; x++) setPixel(walled, w, x, 26, [10, 10, 10, 255]);
+            setPixel(walled, w, 34, 26, [150, 150, 150, 255]);
+            // 贴图顶缘 y=0 与底缘 y=h-1 的垂直暗线（触发 ny < 0 与 ny >= height 边界跳过）
+            for (let y = 0; y < 8; y++) setPixel(walled, w, 9, y, [10, 10, 10, 255]);
+            for (let y = h - 8; y < h; y++) setPixel(walled, w, 9, y, [10, 10, 10, 255]);
+            expect(clampMangaMaskBox(walled, w, h, {x0: 6, y0: 0, x1: 40, y1: 12}, {x0: 12, y0: 2, x1: 36, y1: 10}).clamped).toBe(true);
+            expect(clampMangaMaskBox(walled, w, h, {x0: 6, y0: h - 12, x1: 40, y1: h}, {x0: 12, y0: h - 10, x1: 36, y1: h - 2}).clamped).toBe(true);
+            const eraseRects = mangaUniformEraseRects(walled, w, h, {x0: 20, y0: 20, x1: 40, y1: 30}, {x0: 20, y0: 20, x1: 40, y1: 30});
+            expect(eraseRects.every(r => !(24 >= r.y0 && 24 < r.y1))).toBe(true);
+            expect(eraseRects.some(r => r.y0 === 26 && r.x1 === 35)).toBe(true);
         });
     });
 

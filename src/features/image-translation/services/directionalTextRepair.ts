@@ -33,6 +33,7 @@ export function repairDirectionalImageBackground(pixels: Uint8ClampedArray, imag
         return error / (count * 3);
     };
     const unshifted = compareRows(0, 0);
+    if (unshifted < 6) return false;
     const errors = new Float64Array(2 * maxShift + 1);
     let shift = 0, best = unshifted;
     for (let candidate = -maxShift; candidate <= maxShift; candidate++) {
@@ -44,20 +45,41 @@ export function repairDirectionalImageBackground(pixels: Uint8ClampedArray, imag
         || compareRows(shift, 1) > Math.min(28, compareRows(0, 1) * .7)
         || errors.some((error, index) => Math.abs(index - maxShift - shift) >= 4 && error <= best + .25)) return false;
 
+    const l1 = (a: number, b: number) => Math.abs(pixels[a] - pixels[b])
+        + Math.abs(pixels[a + 1] - pixels[b + 1]) + Math.abs(pixels[a + 2] - pixels[b + 2]);
+    // 拒绝仅由 1~2px 薄边框/裁切残墨脉冲引发的伪斜向匹配，只接受连续大块斜向区域。
+    let sustainedDiffs = 0;
+    for (let x = maxShift; x < width - maxShift; x++) {
+        const t = start + x * 4, b = t + bottom * stride;
+        if (l1(t, b) < 45) continue;
+        if ((l1(t, t - 8) <= 36 || l1(t, t + 8) <= 36) && (l1(b, b - 8) <= 36 || l1(b, b + 8) <= 36)) sustainedDiffs++;
+    }
+    if (sustainedDiffs < 4) return false;
+
     // 将负位移映射为从左上到右下，四边读取都来自尚未写入的原图。
     const columnStep = shift < 0 ? -4 : 4;
     const upper = shift < 0 ? start + right * 4 : start;
     const lower = upper + bottom * stride, farSide = upper + right * columnStep;
     const slope = Math.abs(shift) / bottom;
-    const sample = (origin: number, step: number, position: number, channel: number) => {
+    const cleanEdge = (origin: number, step: number, index: number, limit: number, channel: number): number => {
+        const o = origin + index * step;
+        if (index > 0 && index < limit) {
+            const prev = o - step, next = o + step;
+            if (l1(prev, next) <= 24 && l1(o, prev) > 36 && l1(o, next) > 36) {
+                return (pixels[prev + channel] + pixels[next + channel]) * 0.5;
+            }
+        }
+        return pixels[o + channel];
+    };
+    const sample = (origin: number, step: number, position: number, limit: number, channel: number) => {
         const index = Math.floor(position), fraction = position - index;
-        const offset = origin + index * step + channel, value = pixels[offset];
-        return fraction === 0 ? value : value + (pixels[offset + step] - value) * fraction;
+        const value = cleanEdge(origin, step, index, limit, channel);
+        return fraction === 0 ? value : value + (cleanEdge(origin, step, index + 1, limit, channel) - value) * fraction;
     };
     let nearError = 0, farError = 0;
     for (let y = 1; y < bottom; y++) for (let c = 0; c < 3; c++) {
-        nearError += Math.abs(pixels[upper + y * stride + c] - sample(lower, columnStep, slope * (bottom - y), c));
-        farError += Math.abs(pixels[farSide + y * stride + c] - sample(upper, columnStep, right - slope * y, c));
+        nearError += Math.abs(pixels[upper + y * stride + c] - sample(lower, columnStep, slope * (bottom - y), right, c));
+        farError += Math.abs(pixels[farSide + y * stride + c] - sample(upper, columnStep, right - slope * y, right, c));
     }
     const sideLimit = 8 * (bottom - 1) * 3;
     if (nearError > sideLimit || farError > sideLimit) return false;
@@ -68,11 +90,11 @@ export function repairDirectionalImageBackground(pixels: Uint8ClampedArray, imag
         const offset = upper + y * stride + x * columnStep;
         for (let c = 0; c < 3; c++) {
             const a = before === y
-                ? sample(upper, columnStep, Math.max(0, x - slope * before), c)
-                : sample(upper, stride, y - before, c);
+                ? sample(upper, columnStep, Math.max(0, x - slope * before), right, c)
+                : sample(upper, stride, y - before, bottom, c);
             const b = after === bottom - y
-                ? sample(lower, columnStep, Math.min(right, x + slope * after), c)
-                : sample(farSide, stride, y + after, c);
+                ? sample(lower, columnStep, Math.min(right, x + slope * after), right, c)
+                : sample(farSide, stride, y + after, bottom, c);
             pixels[offset + c] = Math.round(a + (b - a) * weight);
         }
     }

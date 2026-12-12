@@ -10,7 +10,7 @@
 import type {ImageTextRegion} from '../paragraphs';
 import {imageMatteObservationBox,observeImageMattePalette} from './imageMatteRepair';
 import {isAcceptableImageSourceInk} from './rendering';
-import {observeImageSourceInk,type ImageSourceInk} from './sourceInk';
+import {mergeColorBuckets,observeImageSourceInk,type ImageSourceInk} from './sourceInk';
 
 type Box=ImageTextRegion['bbox'];
 export type ImageSourceAppearance=ImageSourceInk;
@@ -38,7 +38,75 @@ function flatBetweenSources(pixels:Uint8ClampedArray,width:number,box:Box,source
     return true;
 }
 
-/** 为存在轻微 JPEG 压缩噪点的不透明平色背景采样合法源字色；可选同时输出近似背景色与逐行墨迹框。 */
+/** 紧凑圆角胶囊/按钮外环触及控件边框时，改从框内像素与中段侧翼确认低方差底色并裁去越界外底行。 */
+function observeCompactNearFlatBg(pixels:Uint8ClampedArray,width:number,height:number,b:Box):{bg:[number,number,number];y0:number;y1:number}|undefined {
+    const sx0=Math.floor(b.x0),sy0=Math.floor(b.y0),sx1=Math.ceil(b.x1),sy1=Math.ceil(b.y1);
+    const spanW=sx1-sx0,spanH=sy1-sy0;
+    if(sx0<1||sy0<2||sx1>=width||sy1>height-2||spanW<6||spanH<6)return;
+    const buckets=new Map<number,[number,number,number,number]>();
+    let total=0;
+    const vote=(x:number,y:number,w:number):boolean=>{
+        const o=(y*width+x)*4;
+        if(pixels[o+3]!==255)return false;
+        const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
+        const key=((r&0xf0)<<4)|(g&0xf0)|(b2>>>4);
+        let entry=buckets.get(key);
+        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
+        entry[0]+=r*w;entry[1]+=g*w;entry[2]+=b2*w;entry[3]+=w;total+=w;
+        return true;
+    };
+    const padY=spanH>>2;
+    for(let y=sy0;y<sy1;y++){
+        const fw=y>=sy0+padY&&y<sy1-padY?2:0;
+        if(fw&&(!vote(sx0-1,y,fw)||!vote(sx1,y,fw)))return;
+        for(let x=sx0;x<sx1;x++)if(!vote(x,y,1))return;
+    }
+    const [cR,cG,cB]=mergeColorBuckets(buckets);
+    let inliers=0,sR=0,sG=0,sB=0,qR=0,qG=0,qB=0;
+    for(let y=sy0;y<sy1;y++)for(let x=sx0;x<sx1;x++){
+        const o=(y*width+x)*4;
+        if(Math.max(Math.abs(pixels[o]-cR),Math.abs(pixels[o+1]-cG),Math.abs(pixels[o+2]-cB))<=14){
+            const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
+            sR+=r;sG+=g;sB+=b2;qR+=r*r;qG+=g*g;qB+=b2*b2;inliers++;
+        }
+    }
+    if(inliers<spanW*spanH*.4)return;
+    const mR=sR/inliers,mG=sG/inliers,mB=sB/inliers;
+    if(Math.max(qR/inliers-mR*mR,qG/inliers-mG*mG,qB/inliers-mB*mB)>25)return;
+    const bg:[number,number,number]=[Math.round(mR),Math.round(mG),Math.round(mB)];
+    let flankHits=0,flankTotal=0;
+    for(let y=sy0+padY;y<sy1-padY;y++){
+        for(const x of [sx0-1,sx1]){
+            const o=(y*width+x)*4;flankTotal++;
+            if(Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]))<=14)flankHits++;
+        }
+    }
+    if(flankHits<flankTotal*.7)return;
+    let topJumps=0,botJumps=0;
+    for(let x=sx0;x<sx1;x++){
+        const to=((sy0-2)*width+x)*4,bo=((sy1+1)*width+x)*4;
+        if(Math.abs(pixels[to]-bg[0])+Math.abs(pixels[to+1]-bg[1])+Math.abs(pixels[to+2]-bg[2])>=45)topJumps++;
+        if(Math.abs(pixels[bo]-bg[0])+Math.abs(pixels[bo+1]-bg[1])+Math.abs(pixels[bo+2]-bg[2])>=45)botJumps++;
+    }
+    if(topJumps<spanW*.6&&botJumps<spanW*.6)return;
+    const isExtRow=(y:number)=>{
+        const lo=(y*width+sx0-1)*4,ro=(y*width+sx1)*4;
+        if(Math.abs(pixels[lo]-bg[0])+Math.abs(pixels[lo+1]-bg[1])+Math.abs(pixels[lo+2]-bg[2])<24
+            &&Math.abs(pixels[ro]-bg[0])+Math.abs(pixels[ro+1]-bg[1])+Math.abs(pixels[ro+2]-bg[2])<24)return false;
+        let diff=0;
+        for(let x=sx0;x<sx1;x++){
+            const o=(y*width+x)*4;
+            if(Math.abs(pixels[o]-bg[0])+Math.abs(pixels[o+1]-bg[1])+Math.abs(pixels[o+2]-bg[2])>=24)diff++;
+        }
+        return diff>=spanW*.8;
+    };
+    let y0=sy0,y1=sy1;
+    while(y0-sy0<3&&y1-y0>4&&isExtRow(y0))y0++;
+    while(sy1-y1<3&&y1-y0>4&&isExtRow(y1-1))y1--;
+    return {bg,y0,y1};
+}
+
+/** 为存在轻微 JPEG 压缩噪点的不透明平色背景（含紧凑圆角胶囊回退）采样合法源字色；可选同时输出近似背景色与逐行墨迹框。 */
 function observeNearFlatSourceForeground(
     pixels:Uint8ClampedArray,
     width:number,
@@ -66,25 +134,33 @@ function observeNearFlatSourceForeground(
         for(let y=y0+1;y<y1;y++)if(!sampleRing(x0,y)||!sampleRing(x1,y))return;
     }
     if(ringTotal<8)return;
-    let best!:[number,number,number,number];
-    for(const entry of buckets.values())if(!best||entry[3]>best[3])best=entry;
-    if(best[3]<ringTotal*.8)return;
-    const bg:[number,number,number]=[Math.round(best[0]/best[3]),Math.round(best[1]/best[3]),Math.round(best[2]/best[3])];
-    let ringNoise=0,ringInliers=0;
-    for(const b of sources){
-        const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
-        const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
-        const checkRing=(x:number,y:number)=>{
-            const o=(y*width+x)*4;
-            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
-            if(d<=14){ringInliers++;if(d>0)ringNoise++;}
-        };
-        for(let x=x0;x<=x1;x++){checkRing(x,y0);checkRing(x,y1);}
-        for(let y=y0+1;y<y1;y++){checkRing(x0,y);checkRing(x1,y);}
+    const [mR,mG,mB,bestCount]=mergeColorBuckets(buckets);
+    let bg:[number,number,number]=[mR,mG,mB];
+    let scanBoxes:readonly Box[]=sources;
+    let ringOk=bestCount>=ringTotal*.8;
+    if(ringOk){
+        let ringNoise=0,ringInliers=0;
+        for(const b of sources){
+            const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
+            const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
+            const checkRing=(x:number,y:number)=>{
+                const o=(y*width+x)*4;
+                const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+                if(d<=14){ringInliers++;if(d>0)ringNoise++;}
+            };
+            for(let x=x0;x<=x1;x++){checkRing(x,y0);checkRing(x,y1);}
+            for(let y=y0+1;y<y1;y++){checkRing(x0,y);checkRing(x1,y);}
+        }
+        if(ringNoise===0||ringInliers<ringTotal*.8)ringOk=false;
     }
-    if(ringNoise===0||ringInliers<ringTotal*.8)return;
+    if(!ringOk){
+        const compact=sources.length===1?observeCompactNearFlatBg(pixels,width,height,sources[0]):undefined;
+        if(!compact)return;
+        bg=compact.bg;
+        scanBoxes=[{x0:sources[0].x0,y0:compact.y0,x1:sources[0].x1,y1:compact.y1}];
+    }
     let maxDiff=0,inkCount=0;
-    for(const b of sources){
+    for(const b of scanBoxes){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
         for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
             const o=(y*width+x)*4;
@@ -96,7 +172,7 @@ function observeNearFlatSourceForeground(
     if(inkCount<8)return;
     const coreThreshold=Math.max(36,Math.round(maxDiff*.7));
     let sr=0,sg=0,sb=0,coreCount=0;
-    for(const b of sources){
+    for(const b of scanBoxes){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
         for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
             const o=(y*width+x)*4;
@@ -107,7 +183,7 @@ function observeNearFlatSourceForeground(
     const ink:[number,number,number]=[Math.round(sr/coreCount),Math.round(sg/coreCount),Math.round(sb/coreCount)];
     let consistent=0;
     const inkBoxes:Box[]=[];
-    for(const b of sources){
+    for(const b of scanBoxes){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
         let ix0=x1,iy0=y1,ix1=x0,iy1=y0;
         for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
@@ -121,7 +197,7 @@ function observeNearFlatSourceForeground(
         if(includeMetrics&&ix1>ix0&&iy1>iy0)inkBoxes.push({x0:ix0,y0:iy0,x1:ix1,y1:iy1});
     }
     if(consistent<coreCount*.85||!isAcceptableImageSourceInk(ink,bg))return;
-    return includeMetrics&&inkBoxes.length===sources.length
+    return includeMetrics&&inkBoxes.length===scanBoxes.length
         ? {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`,background:[bg[0],bg[1],bg[2],255] as const,inkBoxes}
         : {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`};
 }

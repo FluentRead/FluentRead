@@ -445,18 +445,12 @@ describe('runtimeImageData edge branches', () => {
             return el;
         });
         mocks.encodeCanvas.mockResolvedValue('data:image/png;base64,ok');
-        expect(await getImageData(blobImg, {preferOpaqueJpeg: true})).toBe('data:image/png;base64,ok');
-
-        let canvasCall = 0;
-        vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-            const el = origCreate(tag);
-            if (tag === 'canvas') {
-                canvasCall += 1;
-                (el as unknown as HTMLCanvasElement).getContext = (() => canvasCall === 1 ? {drawImage: vi.fn()} : null) as unknown as HTMLCanvasElement['getContext'];
-            }
-            return el;
-        });
-        expect(await getImageData(blobImg, {preferOpaqueJpeg: true})).toBe('data:image/png;base64,ok');
+        expect(await getImageData(blobImg)).toBe('data:image/png;base64,ok');
+        expect(mocks.encodeCanvas).toHaveBeenLastCalledWith(
+            expect.anything(),
+            undefined,
+            expect.not.objectContaining({mimeType: 'image/jpeg'}),
+        );
         vi.restoreAllMocks();
 
         (globalThis as unknown as Record<string, unknown>).fetch = vi.fn();

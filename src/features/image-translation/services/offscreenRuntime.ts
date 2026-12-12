@@ -400,7 +400,6 @@ async function prepareTranslatedImage(
     placementImage?: string,
     placementBounds?: OcrLine['bbox'] | null,
     targetLanguage?: string,
-    sourceImageDataUrl?: string,
 ): Promise<OffscreenImageTranslationResult> {
     await checkImageCancellation(signal);
     const width = source.naturalWidth || source.width, height = source.naturalHeight || source.height;
@@ -678,10 +677,7 @@ async function prepareTranslatedImage(
                     ...extraArgs);
             }
             await checkImageCancellation(signal);
-            const useJpegOutput = !protection && typeof sourceImageDataUrl === 'string' && /^data:image\/(?:jpeg|jpg|webp);/i.test(sourceImageDataUrl);
-            const image = useJpegOutput
-                ? await encodeImageCanvas(canvas, signal, {timeoutMs: 30_000, message: '图片翻译超时', mimeType: 'image/jpeg', quality: 0.92})
-                : await encodeImageCanvas(canvas, signal);
+            const image = await encodeImageCanvas(canvas, signal);
             throwIfImageOperationAborted(signal);
             return {image, lines: readingLines};
         } catch (error) {
@@ -767,7 +763,7 @@ export async function translateImageInOffscreen(
         }
         throwIfImageOperationAborted(signal);
         reportProgress(requestId, manga ? 'cleaning' : 'rendering');
-        return await prepareTranslatedImage(source, lines, translations, signal, manga, requestId, detectionSupport, manga ? image : undefined, placementBounds, targetLanguage, image);
+        return await prepareTranslatedImage(source, lines, translations, signal, manga, requestId, detectionSupport, manga ? image : undefined, placementBounds, targetLanguage);
     } finally {
         source.src = '';
     }

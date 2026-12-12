@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createHash} from 'node:crypto';
-import {getInpaintDirtyRects,imageMaskBoxes,inpaintTextRegions,planImageGradientRepair} from '@/src/features/image-translation/services/inpainting';
+import {consumeInpaintExtraDirtyRects,getInpaintDirtyRects,imageMaskBoxes,inpaintTextRegions,planImageGradientRepair} from '@/src/features/image-translation/services/inpainting';
 import {IMAGE_DIRECTIONAL_REPAIR_BUDGET,repairDirectionalImageBackground} from '@/src/features/image-translation/services/directionalTextRepair';
 import {ImageAlphaProtectionUnavailableError,type MangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
 import {rotatedSpineFixture} from './helpers/rotatedSpineFixture';
@@ -730,5 +730,197 @@ describe('图片文字背景修复', () => {
         const framedOut = inpaintTextRegions(framedCard, 70, 44, [line(14, 14, 54, 28)]);
         expect(framedOut[(20 * 70 + 30) * 4]).toBeGreaterThanOrEqual(238);
         expect(Array.from(framedOut.slice((10 * 70 + 30) * 4, (10 * 70 + 30) * 4 + 4))).toEqual([30, 40, 50, 255]);
+    });
+
+    it('逐簇透明保护隔离、斜向伪匹配守卫与离群边采样清洗、四边扩散种子离群剔除及多框控件簇', () => {
+        // 1. 页内远端存在低 alpha 保护区时，不透明绿色胶囊簇仍走边框夹紧与控件底色填平，绝不产生白色 X 缺口
+        const pw = 160, ph = 80;
+        const page = solidPixels(pw, ph, [255, 255, 255, 255]);
+        page.set([17, 53, 191, 96], (10 * pw + 10) * 4);
+        for (let y = 30; y < 56; y++) for (let x = 60; x < 140; x++) page.set([0, 174, 66, 255], (y * pw + x) * 4);
+        for (let y = 37; y < 49; y++) for (let x = 86; x < 114; x++) if (x % 6 < 3) page.set([255, 255, 255, 255], (y * pw + x) * 4);
+        const prot = protectedRuns(ph, [[10, 10, 11]]);
+        const pageOut = inpaintTextRegions(page, pw, ph, [line(86, 29, 114, 57)], false, prot);
+        for (let y = 31; y < 55; y++) for (let x = 86; x < 114; x++) {
+            expect(Array.from(pageOut.slice((y * pw + x) * 4, (y * pw + x) * 4 + 4))).toEqual([0, 174, 66, 255]);
+        }
+        expect(Array.from(pageOut.slice((10 * pw + 10) * 4, (10 * pw + 10) * 4 + 4))).toEqual([17, 53, 191, 96]);
+
+        // 2. directionalTextRepair 低对比平边拒绝、1~2px 薄边框/残墨脉冲拒绝、以及斜向边 1px 孤立离群点清洗
+        const flatDir = solidPixels(90, 40, [250, 250, 250, 255]);
+        expect(repairDirectionalImageBackground(flatDir, 90, 10, 10, 60, 20, {remaining: IMAGE_DIRECTIONAL_REPAIR_BUDGET})).toBe(false);
+
+        const impulseDir = solidPixels(90, 40, [255, 255, 255, 255]);
+        // 上边 x=30..31 与下边 x=35..36 各有 2px 孤立暗脉冲（unshifted > 6，shift=5 时 best=0，但 sustainedDiffs < 4 必须拒绝）
+        for (let dx = 0; dx < 2; dx++) {
+            impulseDir.set([10, 10, 10, 255], (10 * 90 + 30 + dx) * 4);
+            impulseDir.set([10, 10, 10, 255], (29 * 90 + 35 + dx) * 4);
+        }
+        const beforeImpulse = impulseDir.slice();
+        expect(repairDirectionalImageBackground(impulseDir, 90, 10, 10, 60, 20, {remaining: IMAGE_DIRECTIONAL_REPAIR_BUDGET})).toBe(false);
+        expect(impulseDir).toEqual(beforeImpulse);
+
+        // 真斜向背景上边注入 1px 孤立黑点，射线插值时经 cleanEdge 过滤不拉出斜向黑线
+        const {source: diagOutlier, clean: diagClean, width: dw, left: dl, top: dt, columns: dc, rows: dr} = directionalFrame(1);
+        const spikeX = dl + 12;
+        diagOutlier.set([0, 0, 0, 255], (dt * dw + spikeX) * 4);
+        expect(repairDirectionalImageBackground(diagOutlier, dw, dl, dt, dc, dr, {remaining: IMAGE_DIRECTIONAL_REPAIR_BUDGET})).toBe(true);
+        expect(diagOutlier[((dt + 5) * dw + spikeX + 5) * 4]).toBe(diagClean[((dt + 5) * dw + spikeX + 5) * 4]);
+
+        // 3. 四边 planBoundarySampleRows（左右裁切描边）与 BFS 回退内底共识离群剔除（屏蔽四角/四边暗边框种子）
+        const lrW = 92, lrH = 64, lrRegion = line(24, 21, 63, 37);
+        const lrSrc = solidPixels(lrW, lrH);
+        for (let y = 0; y < lrH; y++) for (let x = 0; x < lrW; x++) {
+            lrSrc.set([122 + x % 26 * 5, 131 + y * 2, 181 + (x + y) % 13 * 3, 255], (y * lrW + x) * 4);
+        }
+        const lrOrig = lrSrc.slice();
+        const [lrMask] = imageMaskBoxes(lrRegion, lrW, lrH);
+        for (let y = lrMask.y0 + 3; y < lrMask.y1 - 3; y++) {
+            lrSrc.set([14, 18, 23, 255], (y * lrW + lrMask.x0 - 1) * 4);
+            lrSrc.set([14, 18, 23, 255], (y * lrW + lrMask.x1) * 4);
+        }
+        const lrRef = lrSrc.slice();
+        lrRef[((lrMask.y0 - 4) * lrW + lrMask.x0 - 3) * 4 + 3] = 254;
+        const lrBefore = inpaintTextRegions(lrRef, lrW, lrH, [lrRegion]);
+        const lrAfter = inpaintTextRegions(lrSrc, lrW, lrH, [lrRegion]);
+        const leftProbe = ((lrMask.y0 + 5) * lrW + lrMask.x0) * 4;
+        const rightProbe = ((lrMask.y0 + 5) * lrW + lrMask.x1 - 1) * 4;
+        expect(Math.abs(lrAfter[leftProbe] - lrOrig[leftProbe])).toBeLessThan(Math.abs(lrBefore[leftProbe] - lrOrig[leftProbe]));
+        expect(Math.abs(lrAfter[rightProbe] - lrOrig[rightProbe])).toBeLessThan(Math.abs(lrBefore[rightProbe] - lrOrig[rightProbe]));
+
+        // BFS 回退路径：高噪声内底（方差 > 25 但 <= 36 使 planBoundedControlFill 退让）+ 竖向框（跳过 planBoundarySampleRows）+ 四边暗边框，planInteriorConsensusEdges 拦截暗边防 45° 暗带
+        const bfsW = 80, bfsH = 60;
+        const bfsImg = solidPixels(bfsW, bfsH, [240, 240, 240, 255]);
+        for (let y = 12; y < 44; y++) for (let x = 20; x < 44; x++) {
+            const v = (x + y) % 2 === 0 ? 234 : 246;
+            bfsImg.set([v, v, v, 255], (y * bfsW + x) * 4);
+        }
+        for (let x = 20; x < 44; x++) bfsImg.set([60, 60, 60, 255], (11 * bfsW + x) * 4);
+        for (let y = 11; y <= 44; y++) bfsImg.set([60, 60, 60, 255], (y * bfsW + 19) * 4);
+        bfsImg.set([218, 240, 240, 255], (44 * bfsW + 30) * 4); // maxDiff=22>20 且 L1=22<45
+        for (let y = 18; y < 38; y++) for (let x = 25; x < 39; x += 3) bfsImg.set([20, 20, 20, 255], (y * bfsW + x) * 4);
+        const bfsRegion = line(22, 14, 42, 42);
+        const bfsOut = inpaintTextRegions(bfsImg, bfsW, bfsH, [bfsRegion], false, undefined, new Map([[bfsRegion, {x0: 20, y0: 12, x1: 44, y1: 44}]]));
+        expect(bfsOut[(26 * bfsW + 32) * 4]).toBeGreaterThan(220);
+
+        // 4. 多框合并簇（同一边框控件内的相邻两行文字）通过 planBoundedControlFill 整体干净填平，以及四边全贴框圆角控件（cleanSides=0）
+        const multiW = 140, multiH = 70;
+        const multi = solidPixels(multiW, multiH, [255, 255, 255, 255]);
+        for (let y = 16; y < 54; y++) for (let x = 20; x < 120; x++) multi.set([0, 174, 66, 255], (y * multiW + x) * 4);
+        for (let y = 20; y < 30; y++) for (let x = 40; x < 100; x += 4) multi.set([255, 255, 255, 255], (y * multiW + x) * 4);
+        for (let y = 36; y < 46; y++) for (let x = 40; x < 100; x += 4) multi.set([255, 255, 255, 255], (y * multiW + x) * 4);
+        const multiOut = inpaintTextRegions(multi, multiW, multiH, [line(38, 16, 102, 34), line(38, 34, 102, 54)]);
+        for (let y = 16; y < 54; y++) for (let x = 38; x < 102; x++) {
+            expect(Array.from(multiOut.slice((y * multiW + x) * 4, (y * multiW + x) * 4 + 4))).toEqual([0, 174, 66, 255]);
+        }
+        // 四边全贴 1px 深灰边框的白底控件（cleanSides===0, borderSides===4）命中 planBoundedControlFill Case C
+        const fourBorder = solidPixels(80, 50, [255, 255, 255, 255]);
+        for (let x = 15; x <= 60; x++) {
+            fourBorder.set([130, 130, 130, 255], (11 * 80 + x) * 4);
+            fourBorder.set([130, 130, 130, 255], (32 * 80 + x) * 4);
+        }
+        for (let y = 11; y <= 32; y++) {
+            fourBorder.set([130, 130, 130, 255], (y * 80 + 15) * 4);
+            fourBorder.set([130, 130, 130, 255], (y * 80 + 60) * 4);
+        }
+        for (let y = 17; y < 27; y++) for (let x = 24; x < 52; x += 5) fourBorder.set([30, 30, 30, 255], (y * 80 + x) * 4);
+        const fourOut = inpaintTextRegions(fourBorder, 80, 50, [line(16, 12, 60, 32)]);
+        expect(Array.from(fourOut.slice((22 * 80 + 34) * 4, (22 * 80 + 34) * 4 + 4))).toEqual([255, 255, 255, 255]);
+        expect(fourOut[(11 * 80 + 30) * 4]).toBe(130);
+        expect(fourOut[(22 * 80 + 15) * 4]).toBe(130);
+
+        // 5. 覆盖内缩环/右侧翼透明退让、向内裁切无跳变回退、精确同宽外侧延续、单干净边拒绝、BFS 共识退让与 consumeInpaintExtraDirtyRects
+        for (const [ax, ay] of [[15, 11], [11, 15], [30, 15]] as const) {
+            const insetAlpha = solidPixels(60, 40, [255, 255, 255, 255]);
+            insetAlpha[(ay * 60 + ax) * 4 + 3] = 200;
+            expect(inpaintTextRegions(insetAlpha, 60, 40, [line(10, 10, 30, 20)]).length).toBe(60 * 40 * 4);
+        }
+        // 平滑渐变坡道落于框四边（相邻步长 L1=15 < 24）触发 trimTop/trimBottom/trimRight 无锐利跳变回退
+        const tbRamp = solidPixels(80, 60, [255, 255, 255, 255]);
+        for (let x = 15; x < 65; x++) {
+            for (let k = 0; k < 5; k++) {
+                const v = 180 + k * 5;
+                tbRamp.set([v, v, v, 255], ((10 + k) * 80 + x) * 4);
+                tbRamp.set([v, v, v, 255], ((39 - k) * 80 + x) * 4);
+            }
+        }
+        expect(inpaintTextRegions(tbRamp, 80, 60, [line(20, 10, 60, 40)]).length).toBe(80 * 60 * 4);
+        const rightRamp = solidPixels(80, 60, [255, 255, 255, 255]);
+        for (let y = 8; y < 42; y++) {
+            for (let k = 0; k < 5; k++) {
+                const v = 180 + k * 5;
+                rightRamp.set([v, v, v, 255], (y * 80 + 59 - k) * 4);
+            }
+        }
+        expect(inpaintTextRegions(rightRamp, 80, 60, [line(20, 10, 60, 40)]).length).toBe(80 * 60 * 4);
+        // 精确同宽/同高边框（左右/上下端点不延出框外，依赖 outY/outX 连续外底判定）
+        const exactRowSpan = solidPixels(80, 60, [255, 255, 255, 255]);
+        for (let x = 20; x < 60; x++) {
+            exactRowSpan.set([160, 160, 160, 255], (11 * 80 + x) * 4);
+            exactRowSpan.set([160, 160, 160, 255], (12 * 80 + x) * 4);
+        }
+        expect(inpaintTextRegions(exactRowSpan, 80, 60, [line(20, 12, 60, 36)])[(12 * 80 + 30) * 4]).toBe(160);
+        const exactColSpan = solidPixels(80, 60, [255, 255, 255, 255]);
+        for (let y = 13; y < 36; y++) {
+            exactColSpan.set([160, 160, 160, 255], (y * 80 + 19) * 4);
+            exactColSpan.set([160, 160, 160, 255], (y * 80 + 20) * 4);
+        }
+        expect(inpaintTextRegions(exactColSpan, 80, 60, [line(20, 13, 60, 36)])[(22 * 80 + 20) * 4]).toBe(160);
+        // 单干净边仅 1 边框（bottom/left 使用 L1=21 浅灰使其既非 clean 也非 border -> cleanSides=1, borderSides=1 < 2）
+        const oneBorder = solidPixels(60, 50, [255, 255, 255, 255]);
+        for (let x = 10; x < 50; x++) {
+            oneBorder.set([120, 120, 120, 255], (11 * 60 + x) * 4);
+            oneBorder.set([248, 248, 248, 255], (29 * 60 + x) * 4);
+        }
+        for (let y = 12; y < 29; y++) oneBorder.set([248, 248, 248, 255], (y * 60 + 9) * 4);
+        for (let y = 16; y < 24; y++) for (let x = 16; x < 40; x += 3) oneBorder.set([20, 20, 20, 255], (y * 60 + x) * 4);
+        const oneBorderRegion = line(10, 12, 46, 29);
+        expect(inpaintTextRegions(oneBorder, 60, 50, [oneBorderRegion], false, undefined, new Map([[oneBorderRegion, {x0: 10, y0: 12, x1: 46, y1: 29}]])).length).toBe(60 * 50 * 4);
+        // 单干净边靠近图像右沿（bounds.right = 49 < 50，bounds.right + 2 >= 50）
+        const edgeClean = solidPixels(50, 40, [255, 255, 255, 255]);
+        for (let x = 10; x < 49; x++) {
+            edgeClean.set([120, 120, 120, 255], (9 * 50 + x) * 4);
+            edgeClean.set([120, 120, 120, 255], (26 * 50 + x) * 4);
+        }
+        for (let y = 10; y < 26; y++) edgeClean.set([120, 120, 120, 255], (y * 50 + 9) * 4);
+        for (let y = 14; y < 22; y++) for (let x = 16; x < 40; x += 4) edgeClean.set([20, 20, 20, 255], (y * 50 + x) * 4);
+        const edgeRegion = line(10, 10, 48, 26);
+        expect(inpaintTextRegions(edgeClean, 50, 40, [edgeRegion], false, undefined, new Map([[edgeRegion, {x0: 10, y0: 10, x1: 49, y1: 26}]])).length).toBe(50 * 40 * 4);
+        // 单干净边外延 2px 处遇深色障碍（extHits < 0.6）
+        const blockedClean = solidPixels(70, 40, [255, 255, 255, 255]);
+        for (let x = 10; x < 50; x++) {
+            blockedClean.set([120, 120, 120, 255], (9 * 70 + x) * 4);
+            blockedClean.set([120, 120, 120, 255], (26 * 70 + x) * 4);
+        }
+        for (let y = 10; y < 26; y++) {
+            blockedClean.set([120, 120, 120, 255], (y * 70 + 9) * 4);
+            for (let dx = 50; dx < 54; dx++) blockedClean.set([120, 120, 120, 255], (y * 70 + dx) * 4);
+        }
+        for (let y = 14; y < 22; y++) for (let x = 16; x < 40; x += 4) blockedClean.set([20, 20, 20, 255], (y * 70 + x) * 4);
+        const blockedRegion = line(10, 10, 46, 26);
+        expect(inpaintTextRegions(blockedClean, 70, 40, [blockedRegion], false, undefined, new Map([[blockedRegion, {x0: 10, y0: 10, x1: 48, y1: 26}]])).length).toBe(70 * 40 * 4);
+        // BFS 共识退让：外周白底但框内 >85% 为双色杂块（跳过 boundedControlFill 的 25% 并命中 consensus BFS 的 <40%）与外环顶部含透明像素
+        const denseInner = solidPixels(70, 60, [255, 255, 255, 255]);
+        for (let y = 13; y < 45; y++) for (let x = 13; x < 37; x++) {
+            const c = (x + y) % 2 === 0 ? [15, 15, 15, 255] : [120, 40, 200, 255];
+            denseInner.set(c, (y * 70 + x) * 4);
+        }
+        for (let x = 12; x < 38; x++) denseInner.set([120, 120, 120, 255], (11 * 70 + x) * 4);
+        const denseRegion = line(12, 12, 38, 46);
+        expect(inpaintTextRegions(denseInner, 70, 60, [denseRegion], false, undefined, new Map([[denseRegion, {x0: 12, y0: 12, x1: 38, y1: 46}]])).length).toBe(70 * 60 * 4);
+        const bfsRingAlpha = bfsImg.slice();
+        bfsRingAlpha[(11 * bfsW + 25) * 4 + 3] = 200;
+        const bfsTightRegion = line(20, 12, 44, 44);
+        expect(inpaintTextRegions(bfsRingAlpha, bfsW, bfsH, [bfsTightRegion], false, undefined, new Map([[bfsTightRegion, {x0: 20, y0: 12, x1: 44, y1: 44}]])).length).toBe(bfsW * bfsH * 4);
+        // 触发近纯色额外脏矩形收集并消费
+        const nearFlatDirty = solidPixels(60, 40, [245, 245, 245, 255]);
+        for (let y = 0; y < 40; y++) for (let x = 0; x < 60; x++) {
+            const j = (x + y) % 3 - 1;
+            nearFlatDirty.set([245 + j, 245, 245 - j, 255], (y * 60 + x) * 4);
+        }
+        for (let y = 14; y < 24; y++) for (let x = 16; x < 44; x += 3) nearFlatDirty.set([20, 20, 20, 255], (y * 60 + x) * 4);
+        const nfOut = inpaintTextRegions(nearFlatDirty, 60, 40, [line(15, 14, 45, 24)]);
+        expect(consumeInpaintExtraDirtyRects(nfOut).length).toBeGreaterThan(0);
+        expect(consumeInpaintExtraDirtyRects(nfOut)).toEqual([]);
     });
 });

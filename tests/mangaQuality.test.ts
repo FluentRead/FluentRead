@@ -437,6 +437,78 @@ describe('漫画字号和安全绘制', () => {
             {text:'x',fontSize:10,bbox:{x0:0,y0:5,x1:2,y1:8}}, {text:'x',fontSize:10,bbox:{x0:-1,y0:-1,x1:2,y1:2}}]);
         expect(context.fillRect).toHaveBeenCalledOnce();
     });
+    it('网点背景（稀疏 4x4 圆点、2x2 点阵、水平细纹、浅灰网点）不被误判为均匀底色，但气泡外侧网点不穿透黑边墙', () => {
+        const w = 128, h = 96;
+        // 1) 稀疏 4x4 网点（即使 box 外沿落在点行之间，1..4px 外带仍检出）
+        const dot4 = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) dot4.set([180, 180, 180, 255], (y * w + x) * 4);
+        expect(mangaRegionBackground(dot4, w, h, {x0: 18, y0: 14, x1: 98, y1: 66}).uniform).toBe(false);
+
+        // 2) 2x2 浅灰网点（255 与 228 交替，色差 27）
+        const dot2 = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            if (x % 4 < 2 && y % 4 < 2) dot2.set([228, 228, 228, 255], (y * w + x) * 4);
+        }
+        expect(mangaRegionBackground(dot2, w, h, {x0: 18, y0: 14, x1: 98, y1: 66}).uniform).toBe(false);
+
+        // 3) 水平细条纹网点（顶底边为纯行但左右边呈现高频交替，且在左右边命中）
+        const hStripe = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x++) hStripe.set([220, 220, 220, 255], (y * w + x) * 4);
+        expect(mangaRegionBackground(hStripe, w, h, {x0: 18, y0: 14, x1: 98, y1: 66}).uniform).toBe(false);
+
+        // 4) 仅底边命中网点（顶边靠图顶 y0=0 越界提前退出，底边网点检出）
+        const bottomOnly = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (let x = 0; x < w; x += 2) bottomOnly.set([200, 200, 200, 255], (30 * w + x) * 4);
+        expect(mangaRegionBackground(bottomOnly, w, h, {x0: 16, y0: 0, x1: 96, y1: 28}).uniform).toBe(false);
+
+        // 5) 仅右边命中网点（且外带 d=1 含半透明点，跳过半透明邻域不崩溃并在 d=2 命中网点）
+        const rightOnly = new Uint8ClampedArray(w * h * 4).fill(255);
+        rightOnly[(18 * w + 99) * 4 + 3] = 128;
+        for (let y = 10; y < 70; y += 2) rightOnly.set([200, 200, 200, 255], (y * w + 100) * 4);
+        expect(mangaRegionBackground(rightOnly, w, h, {x0: 0, y0: 12, x1: 98, y1: 68}).uniform).toBe(false);
+
+        // 6) 纯白气泡四周 2px 处有连续黑边墙，墙外为网点：扫到墙即停止，气泡仍判定 uniform=true
+        const bubbleInTone = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const inside = x > 14 && x < 102 && y > 10 && y < 70;
+            const onWall = !inside && x >= 13 && x <= 103 && y >= 9 && y <= 71;
+            if (onWall) bubbleInTone.set([10, 10, 10, 255], (y * w + x) * 4);
+            else if (!inside && (x + y) % 2 === 0) bubbleInTone.set([120, 120, 120, 255], (y * w + x) * 4);
+        }
+        expect(mangaRegionBackground(bubbleInTone, w, h, {x0: 17, y0: 13, x1: 99, y1: 67}).uniform).toBe(true);
+
+        // 7) 极窄框（span < 4）安全返回 uniform=true
+        const tinyWhite = new Uint8ClampedArray(32 * 32 * 4).fill(255);
+        expect(mangaRegionBackground(tinyWhite, 32, 32, {x0: 10, y0: 10, x1: 13, y1: 13}).uniform).toBe(true);
+    });
+    it('均匀弯曲黑边气泡绘制时清字矩形严格停在黑边内侧，不向外打穿气泡墙', () => {
+        const w = 128, h = 96, cx = 64, cy = 48, rx = 44, ry = 24;
+        const px = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+            if (d >= 0.94 && d <= 1.04) px.set([15, 15, 15, 255], (y * w + x) * 4);
+        }
+        for (let y = 40; y < 56; y++) for (let x = 42; x < 86; x += 3) px.set([20, 20, 20, 255], (y * w + x) * 4);
+        const fillRects: Array<[number, number, number, number]> = [];
+        const ctx = {
+            save: vi.fn(), restore: vi.fn(),
+            fillRect: vi.fn((x: number, y: number, rw: number, rh: number) => fillRects.push([x, y, rw, rh])),
+            fillStyle: '', font: '', beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(),
+            measureText: vi.fn(() => ({width: 20})), strokeText: vi.fn(), fillText: vi.fn(),
+        };
+        const region: MangaRegion = {
+            text: '译文', fontSize: 22,
+            bbox: {x0: 28, y0: 30, x1: 100, y1: 66},
+            sourceBoxes: [{x0: 28, y0: 30, x1: 100, y1: 66}],
+        };
+        drawMangaTranslations(ctx as any, px, w, h, [region], true, [{color: 'rgb(255,255,255)', uniform: true}]);
+        expect(fillRects.length).toBeGreaterThan(1);
+        for (const [rx0, ry0, rw, rh] of fillRects) {
+            for (let y = ry0; y < ry0 + rh; y++) for (let x = rx0; x < rx0 + rw; x++) {
+                expect(Math.hypot((x - cx) / rx, (y - cy) / ry)).toBeLessThan(0.94);
+            }
+        }
+    });
 });
 
 describe('漫画数字证据：Tesseract 数字保留与分组',()=>{

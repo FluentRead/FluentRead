@@ -70,7 +70,35 @@ function insideAnyBox(x: number, y: number, boxes: readonly OcrLine['bbox'][] | 
     return false;
 }
 
-/** 采样 12 位量化色桶寻找近纯色簇的主导背景色初值。 */
+/** 合并 12 位量化色桶的 3×3×3 相邻色块（仅合并桶均值差 <= 12 的近邻），避免跨 16 阶边界拆散底色同时不混入低对比墨色。 */
+export function mergeDominantColorBuckets(
+    buckets: ReadonlyMap<number, readonly [number, number, number, number]>,
+): [number, number, number, number] {
+    let bestR = 0, bestG = 0, bestB = 0, bestCount = 0;
+    for (const [key, center] of buckets) {
+        const rb = key >>> 8, gb = (key >>> 4) & 15, bb = key & 15;
+        const cr = center[0] / center[3], cg = center[1] / center[3], cb = center[2] / center[3];
+        let mr = 0, mg = 0, mb = 0, mc = 0;
+        for (let dr = -1; dr <= 1; dr++) {
+            for (let dg = -1; dg <= 1; dg++) {
+                for (let db = -1; db <= 1; db++) {
+                    const nr = rb + dr, ng = gb + dg, nb = bb + db;
+                    if ((nr | ng | nb) & ~15) continue;
+                    const entry = buckets.get((nr << 8) | (ng << 4) | nb);
+                    if (!entry) continue;
+                    if (Math.max(Math.abs(entry[0] / entry[3] - cr), Math.abs(entry[1] / entry[3] - cg), Math.abs(entry[2] / entry[3] - cb)) > 12) continue;
+                    mr += entry[0]; mg += entry[1]; mb += entry[2]; mc += entry[3];
+                }
+            }
+        }
+        if (mc > bestCount) {
+            bestR = mr; bestG = mg; bestB = mb; bestCount = mc;
+        }
+    }
+    return [Math.round(bestR / bestCount), Math.round(bestG / bestCount), Math.round(bestB / bestCount), bestCount];
+}
+
+/** 采样 12 位量化色桶并做 3×3×3 邻桶归并，寻找近纯色簇的主导背景色初值。 */
 function findDominantColor(
     pixels: Uint8ClampedArray,
     coords: readonly number[],
@@ -90,15 +118,8 @@ function findDominantColor(
         entry[2] += b;
         entry[3] += 1;
     }
-    let best!: [number, number, number, number];
-    for (const entry of buckets.values()) {
-        if (!best || entry[3] > best[3]) best = entry;
-    }
-    return [
-        Math.round(best[0] / best[3]),
-        Math.round(best[1] / best[3]),
-        Math.round(best[2] / best[3]),
-    ];
+    const [r, g, b] = mergeDominantColorBuckets(buckets);
+    return [r, g, b];
 }
 
 /**
@@ -340,12 +361,12 @@ export function repairNearFlatImageCluster(
         }
     }
 
-    // 6. 有界连通残墨扫除：仅对存在 JPEG/抗锯齿近纯色波动的背景清理从蒙版外伸的裁切笔画，零噪无损 PNG 仍交由精确授权路径决定框外擦除。
-    if (inlierNoise > 0 && outlierSeeds.length > 0 && budget.remaining > 0) {
+    // 6. 有界连通残墨扫除：有噪 JPEG 允许 3~7px 伸展；零噪无损 PNG 仅限 <=2px 紧邻裁切尾缘，保留 >=3px 框外笔画给精确授权路径。
+    if (outlierSeeds.length > 0 && budget.remaining > 0) {
         const heights = rectangles.map(r => r.bottom - r.top).sort((a, b) => a - b);
         const medianH = heights[heights.length >> 1];
-        const reachY = Math.max(3, Math.min(7, Math.round(medianH * 0.3)));
-        const reachX = Math.max(2, Math.min(5, Math.round(medianH * 0.2)));
+        const reachY = inlierNoise > 0 ? Math.max(3, Math.min(7, Math.round(medianH * 0.3))) : 2;
+        const reachX = inlierNoise > 0 ? Math.max(2, Math.min(5, Math.round(medianH * 0.2))) : 2;
         const clamp = options.clamp;
         const winX0 = Math.max(clamp ? Math.floor(clamp.x0) : 0, left - reachX);
         const winY0 = Math.max(clamp ? Math.floor(clamp.y0) : 0, top - reachY);

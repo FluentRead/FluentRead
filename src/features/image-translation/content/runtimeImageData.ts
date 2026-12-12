@@ -1,6 +1,6 @@
 /**
  * @file src/features/image-translation/content/runtimeImageData.ts
- * 文件职责：实现网页图片的受控读取、同源 data/blob 快速直读、不透明画布探测、CORS 与后台授权回退以及图片加载/解码辅助函数。
+ * 文件职责：实现网页图片的受控读取、同源 data/blob 快速直读、画布无损 PNG 编码、CORS 与后台授权回退以及图片加载/解码辅助函数。
  * 主要内容：导出 readPageImageInCors、readAuthorizedImage、getImageData、waitForImageReady 与 loadImage。
  * 模块边界：仅操作传入的 HTMLImageElement 与取消/超时信号；不读写运行时状态或覆盖层 DOM。
  */
@@ -114,28 +114,9 @@ async function tryReadBlobImageData(source: string, deadline: number, signal?: A
     }
 }
 
-function isCanvasOpaque(canvas: HTMLCanvasElement): boolean {
-    const probe = document.createElement('canvas');
-    probe.width = 32;
-    probe.height = 32;
-    try {
-        const ctx = probe.getContext('2d', {willReadFrequently: true});
-        if (!ctx) return false;
-        ctx.drawImage(canvas, 0, 0, 32, 32);
-        const {data} = ctx.getImageData(0, 0, 32, 32);
-        for (let i = 3; i < data.length; i += 4) {
-            if (data[i] < 255) return false;
-        }
-        return true;
-    } finally {
-        probe.width = 0;
-        probe.height = 0;
-    }
-}
-
 export async function getImageData(
     image: HTMLImageElement,
-    options: {readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly preferOpaqueJpeg?: boolean} = {},
+    options: {readonly signal?: AbortSignal; readonly timeoutMs?: number} = {},
 ): Promise<string> {
     if (options.signal?.aborted) throw createImageAbortError();
     const budget = typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
@@ -169,12 +150,10 @@ export async function getImageData(
     }
     try {
         context.drawImage(image, 0, 0, width, height);
-        const encodeFormat = options.preferOpaqueJpeg && isCanvasOpaque(canvas)
-            ? {mimeType: 'image/jpeg' as const, quality: 0.92} : undefined;
         const remaining = deadline - performance.now();
         if (remaining <= 0) throw new Error('图片读取超时');
-        // 编码本身检查画布污染；漫画不透明页采用高画质 JPEG 显著减小 IPC 载荷并加速主线程编码。
-        return await encodeImageCanvas(canvas, options.signal, {timeoutMs: remaining, message: '图片读取超时', ...encodeFormat});
+        // 编码本身检查画布污染；统一采用无损 PNG 避免漫画网点与气泡受损及局部补丁接缝。
+        return await encodeImageCanvas(canvas, options.signal, {timeoutMs: remaining, message: '图片读取超时'});
     } catch (error) {
         if (!(error instanceof Error) || error.name !== 'SecurityError') throw error;
         canvas.width = 0;

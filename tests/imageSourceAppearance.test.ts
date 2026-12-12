@@ -136,6 +136,50 @@ describe('只读取原图的文字色与背景证据',()=>{
         expect(observeImageSourceAppearances(multiColor,160,120,[region]).size).toBe(0);
         const lowContrast=jpegCanvas();paint(lowContrast,160,box(38,34,74,46),[210,210,210,255]);
         expect(observeImageSourceAppearances(lowContrast,160,120,[region]).size).toBe(0);
+
+        // 7. 紧凑圆角绿色胶囊（含 JPEG 噪点与 1px 上下越界框）：外环命中白底时回退至内底+中段侧翼并保留白色前景与裁切后墨迹框
+        const pillImg=rgba(160,100,[255,255,255,255]);
+        for(let y=30;y<56;y++)for(let x=40;x<120;x++){
+            const d=(x+y)%3-1;
+            pillImg.set([Math.max(0,d),174+d,66-d,255],(y*160+x)*4);
+        }
+        // 圆角四角留白
+        for(const [cx,cy] of [[40,30],[119,30],[40,55],[119,55]] as const)pillImg.set([255,255,255,255],(cy*160+cx)*4);
+        paint(pillImg,160,box(68,37,92,49),[253,254,255,255]);
+        const overhangPill=line(box(64,29,96,57));
+        const pillApp=observeImageSourceAppearances(pillImg,160,100,[overhangPill],r=>r.bbox,{includeNearFlatMetrics:true}).get(overhangPill);
+        expect(pillApp?.foreground).toMatch(/^rgb\(25[0-5],25[0-5],25[0-5]\)$/);
+        expect(pillApp?.inkBoxes?.[0].y0).toBeGreaterThanOrEqual(37);
+        expect(pillApp?.inkBoxes?.[0].y1).toBeLessThanOrEqual(49);
+        // 紧凑胶囊拒绝边界：内底方差过高、侧翼不匹配、缺少上下跳变
+        const highVarPill=pillImg.slice();
+        for(let y=30;y<56;y++)for(let x=40;x<120;x++){
+            const v=(x+y)%2===0?166:182;
+            highVarPill.set([0,v,66,255],(y*160+x)*4);
+        }
+        expect(observeImageSourceAppearances(highVarPill,160,100,[overhangPill]).size).toBe(0);
+        const badFlankPill=pillImg.slice();
+        paint(badFlankPill,160,box(63,30,64,56),[200,40,40,255]);
+        paint(badFlankPill,160,box(96,30,97,56),[200,40,40,255]);
+        expect(observeImageSourceAppearances(badFlankPill,160,100,[overhangPill]).size).toBe(0);
+        // 侧翼透明、内底内点不足、部分越界行混合绿点以及多框未命中近纯色环均安全回退
+        const flankAlphaPill=pillImg.slice();
+        flankAlphaPill[(43*160+63)*4+3]=200;
+        expect(observeImageSourceAppearances(flankAlphaPill,160,100,[overhangPill]).size).toBe(0);
+        const denseInkPill=pillImg.slice();
+        paint(denseInkPill,160,box(64,31,96,55),[255,255,255,255]);
+        for(let y=34;y<52;y++)for(let x=66;x<94;x++)denseInkPill.set([(x*17)%255,(y*29)%255,100,255],(y*160+x)*4);
+        expect(observeImageSourceAppearances(denseInkPill,160,100,[overhangPill]).size).toBe(0);
+        const partialExtPill=pillImg.slice();
+        for(let y=30;y<56;y++)for(let x=40;x<120;x++){
+            const d=((x+y)%9)-4;
+            if(partialExtPill[(y*160+x)*4]!==255)partialExtPill.set([Math.max(0,d+4),174+d,66-d,255],(y*160+x)*4);
+        }
+        paint(partialExtPill,160,box(68,37,92,49),[253,254,255,255]);
+        partialExtPill.set([4,174,66,255],(29*160+65)*4);
+        expect(observeImageSourceAppearances(partialExtPill,160,100,[overhangPill]).get(overhangPill)?.foreground).toMatch(/^rgb\(25[0-5],25[0-5],25[0-5]\)$/);
+        const multiNoisy={...line(box(20,20,140,80)),sourceBoxes:[box(24,24,70,40),box(24,54,70,70)]};
+        expect(observeImageSourceAppearances(pillImg,160,100,[multiNoisy]).size).toBe(0);
     });
 });
 

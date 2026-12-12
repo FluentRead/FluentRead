@@ -276,6 +276,231 @@ describe('UI 截图视觉渲染、修补、对齐与字号协调回归', () => {
         );
         expect(fillStyles).toEqual(['#ffffff']);
     });
+
+    it('真实截图圆角抗锯齿绿色 OK 胶囊（含贴边/1px 越界框与 JPEG 抖动）零白色 X 缺口并保白字', () => {
+        const drawRoundedPill = (
+            pixels: Uint8ClampedArray,
+            w: number,
+            x0: number,
+            y0: number,
+            x1: number,
+            y1: number,
+            radius: number,
+            fill: readonly [number, number, number],
+            bg: readonly [number, number, number],
+            jitter = 0,
+        ) => {
+            const cxL = x0 + radius, cxR = x1 - 1 - radius, cy = (y0 + y1 - 1) / 2;
+            for (let y = y0 - 1; y <= y1; y++) {
+                for (let x = x0 - 1; x <= x1; x++) {
+                    const dx = x < cxL ? cxL - x : x > cxR ? x - cxR : 0;
+                    const dy = Math.abs(y - cy);
+                    const dist = Math.hypot(dx, dy) - radius;
+                    const cov = Math.max(0, Math.min(1, 0.5 - dist));
+                    if (cov <= 0) continue;
+                    const j = jitter && cov >= 0.99 ? (((x * 3 + y * 5) % (jitter * 2 + 1)) - jitter) : 0;
+                    const r = Math.max(0, Math.min(255, Math.round(bg[0] + (fill[0] - bg[0]) * cov) + j));
+                    const g = Math.max(0, Math.min(255, Math.round(bg[1] + (fill[1] - bg[1]) * cov) + j));
+                    const b = Math.max(0, Math.min(255, Math.round(bg[2] + (fill[2] - bg[2]) * cov) + j));
+                    pixels.set([r, g, b, 255], (y * w + x) * 4);
+                }
+            }
+        };
+
+        const width = 200, height = 100;
+        const green: readonly [number, number, number] = [0, 174, 66];
+        const white: readonly [number, number, number] = [255, 255, 255];
+
+        // 1. 无损圆角抗锯齿绿色胶囊 + 1px 上下越界 OCR 框
+        const aaPill = makeImage(width, height, [255, 255, 255, 255]);
+        drawRoundedPill(aaPill, width, 60, 36, 140, 62, 12.5, green, white);
+        // 绘制白色 "OK" 笔画
+        fillRect(aaPill, width, 89, 43, 92, 55, [255, 255, 255, 255]);
+        fillRect(aaPill, width, 96, 43, 99, 55, [255, 255, 255, 255]);
+        fillRect(aaPill, width, 92, 43, 96, 45, [255, 255, 255, 255]);
+        fillRect(aaPill, width, 92, 53, 96, 55, [255, 255, 255, 255]);
+        fillRect(aaPill, width, 103, 43, 106, 55, [255, 255, 255, 255]);
+        fillRect(aaPill, width, 106, 47, 111, 50, [255, 255, 255, 255]);
+
+        const overhangBox = {x0: 86, y0: 35, x1: 114, y1: 63};
+        const repairedAa = inpaintTextRegions(aaPill, width, height, [{text: 'OK', bbox: overhangBox}]);
+        for (let y = 38; y < 60; y++) {
+            for (let x = 80; x < 120; x++) {
+                const [r, g, b] = pixelAt(repairedAa, width, x, y);
+                expect(r).toBeLessThanOrEqual(4);
+                expect(Math.abs(g - 174)).toBeLessThanOrEqual(4);
+                expect(Math.abs(b - 66)).toBeLessThanOrEqual(4);
+            }
+        }
+        // 外部白底完整无渗绿
+        expect(pixelAt(repairedAa, width, 100, 34)).toEqual([255, 255, 255, 255]);
+        expect(pixelAt(repairedAa, width, 100, 63)).toEqual([255, 255, 255, 255]);
+
+        // 源色观察在圆角胶囊（含贴边与 1px 越界框）下保留白字，绝不翻黑 #111827
+        const tightRoundedRegion: ImageTextRegion = {text: 'OK', bbox: overhangBox, fontSize: 16};
+        expect(observeImageSourceInk(aaPill, width, height, {x0: 84, y0: 33, x1: 116, y1: 65}, [overhangBox])).toMatchObject({
+            foreground: 'rgb(255,255,255)',
+            background: [0, 174, 66, 255],
+        });
+        expect(observeImageSourceAppearances(aaPill, width, height, [tightRoundedRegion]).get(tightRoundedRegion)).toMatchObject({
+            foreground: 'rgb(255,255,255)',
+        });
+
+        // 2. 带 ±2 JPEG 抖动的圆角绿色胶囊同样零白色缺口且保留白字
+        const jpegPill = makeImage(width, height, [255, 255, 255, 255]);
+        drawRoundedPill(jpegPill, width, 60, 36, 140, 62, 12.5, green, white, 2);
+        fillRect(jpegPill, width, 89, 43, 93, 55, [253, 254, 252, 255]);
+        fillRect(jpegPill, width, 103, 43, 107, 55, [254, 252, 255, 255]);
+        const repairedJpeg = inpaintTextRegions(jpegPill, width, height, [{text: 'OK', bbox: overhangBox}]);
+        for (let y = 39; y < 59; y++) {
+            for (let x = 86; x < 114; x++) {
+                const [r, g, b] = pixelAt(repairedJpeg, width, x, y);
+                expect(r).toBeLessThanOrEqual(8);
+                expect(Math.abs(g - 174)).toBeLessThanOrEqual(8);
+                expect(Math.abs(b - 66)).toBeLessThanOrEqual(8);
+            }
+        }
+        const jpegRegion: ImageTextRegion = {text: 'OK', bbox: overhangBox, fontSize: 16};
+        const jpegApp = observeImageSourceAppearances(jpegPill, width, height, [jpegRegion], r => r.bbox, {includeNearFlatMetrics: true}).get(jpegRegion);
+        expect(jpegApp?.foreground).toMatch(/^rgb\(25[0-5],25[0-5],25[0-5]\)$/);
+
+        // 3. 窄圆角绿色胶囊（左右弧边距源框 < 8px，命中 isRounded 分支）及局部透明拒绝分支
+        const narrowRounded = makeImage(width, height, [255, 255, 255, 255]);
+        drawRoundedPill(narrowRounded, width, 68, 36, 132, 62, 12.5, green, white);
+        fillRect(narrowRounded, width, 86, 43, 92, 55, [255, 255, 255, 255]);
+        fillRect(narrowRounded, width, 102, 43, 108, 55, [255, 255, 255, 255]);
+        const narrowBox = {x0: 76, y0: 38, x1: 124, y1: 60};
+        expect(observeImageSourceInk(narrowRounded, width, height, {x0: 74, y0: 34, x1: 126, y1: 64}, [narrowBox])).toMatchObject({
+            foreground: 'rgb(255,255,255)',
+            background: [0, 174, 66, 255],
+        });
+        // 源框内左右沿透明、外侧上下探边透明、以及 ROI 内源框外透明均安全返回 undefined
+        const alphaOnEdge = narrowRounded.slice();
+        alphaOnEdge[(48 * width + 76) * 4 + 3] = 200;
+        expect(observeImageSourceInk(alphaOnEdge, width, height, {x0: 74, y0: 34, x1: 126, y1: 64}, [narrowBox])).toBeUndefined();
+        const alphaOnBorderProbe = makeImage(width, height, [255, 255, 255, 255]);
+        fillRect(alphaOnBorderProbe, width, 60, 36, 140, 62, [0, 174, 66, 255]);
+        fillRect(alphaOnBorderProbe, width, 86, 43, 110, 55, [255, 255, 255, 255]);
+        alphaOnBorderProbe[(35 * width + 79) * 4 + 3] = 200;
+        expect(observeImageSourceInk(alphaOnBorderProbe, width, height, {x0: 78, y0: 34, x1: 118, y1: 64}, [{x0: 80, y0: 40, x1: 116, y1: 56}])).toBeUndefined();
+        const alphaInRoiOutsideSrc = makeImage(width, height, [255, 255, 255, 255]);
+        fillRect(alphaInRoiOutsideSrc, width, 60, 36, 140, 62, [0, 174, 66, 255]);
+        fillRect(alphaInRoiOutsideSrc, width, 86, 43, 110, 55, [255, 255, 255, 255]);
+        alphaInRoiOutsideSrc[(48 * width + 75) * 4 + 3] = 200;
+        expect(observeImageSourceInk(alphaInRoiOutsideSrc, width, height, {x0: 78, y0: 34, x1: 118, y1: 64}, [{x0: 80, y0: 40, x1: 116, y1: 56}])).toBeUndefined();
+    });
+
+    it('圆角深灰边框白色 Cancel 胶囊（跨满宽度触及弧形四边）零斜向灰条纹且边框完整', () => {
+        const width = 220, height = 100;
+        const pixels = makeImage(width, height, [255, 255, 255, 255]);
+        // 绘制 2px 弯曲深灰边框圆角胶囊 [50..150, 34..60)
+        const x0 = 50, y0 = 34, x1 = 150, y1 = 60, rOut = 12.5, rIn = 10.5;
+        const cxL = x0 + rOut, cxR = x1 - 1 - rOut, cy = (y0 + y1 - 1) / 2;
+        for (let y = y0; y < y1; y++) {
+            for (let x = x0; x < x1; x++) {
+                const dx = x < cxL ? cxL - x : x > cxR ? x - cxR : 0;
+                const d = Math.hypot(dx, Math.abs(y - cy));
+                if (d <= rOut && d >= rIn) pixels.set([150, 150, 150, 255], (y * width + x) * 4);
+            }
+        }
+        // "Cancel" 几乎占满宽度 [64..136, 42..52)
+        for (let lx = 64; lx < 134; lx += 10) fillRect(pixels, width, lx, 42, lx + 5, 52, [45, 45, 45, 255]);
+
+        // OCR 框紧贴上下内沿并贴近两侧弧形灰边（含四边全贴框场景）
+        const tightCancel = {x0: 61, y0: 36, x1: 139, y1: 58};
+        const repaired = inpaintTextRegions(pixels, width, height, [{text: 'Cancel', bbox: tightCancel}]);
+        for (let y = 37; y < 57; y++) {
+            for (let x = 62; x < 138; x++) {
+                expect(pixelAt(repaired, width, x, y)).toEqual([255, 255, 255, 255]);
+            }
+        }
+        // 顶部与底部灰边框完整无擦损
+        expect(pixelAt(repaired, width, 100, 34)).toEqual([150, 150, 150, 255]);
+        expect(pixelAt(repaired, width, 100, 59)).toEqual([150, 150, 150, 255]);
+
+        // 真实截图比例：1.5px 抗锯齿深灰边框圆角胶囊 [240..336, 132..162]（半径 15），宽紧贴框与轻微越界框进入左右弧区
+        const sw = 380, sh = 200;
+        const makeCancelScene = () => {
+            const p = makeImage(sw, sh, [255, 255, 255, 255]);
+            const px0 = 240, py0 = 132, px1 = 336, py1 = 162, rad = 15, thick = 1.5;
+            const cL = px0 + rad, cR = px1 - rad, cY = (py0 + py1) / 2;
+            const borderPixels: Array<[number, number, number, number, number]> = [];
+            for (let y = py0 - 2; y <= py1 + 2; y++) {
+                for (let x = px0 - 2; x <= px1 + 2; x++) {
+                    const dx = x < cL ? cL - x : x > cR ? x - cR : 0;
+                    const dist = Math.hypot(dx, Math.abs(y - cY));
+                    const dBorder = Math.abs(dist - (rad - thick * 0.5));
+                    const cov = Math.max(0, Math.min(1, thick * 0.5 + 0.5 - dBorder));
+                    if (cov <= 0) continue;
+                    const v = Math.round(255 + (96 - 255) * cov);
+                    p.set([v, v, v, 255], (y * sw + x) * 4);
+                    if (cov >= 0.4) borderPixels.push([x, y, v, v, v]);
+                }
+            }
+            for (let lx = 252; lx < 322; lx += 10) fillRect(p, sw, lx, 141, lx + 5, 153, [40, 40, 40, 255]);
+            return {pixels: p, borderPixels};
+        };
+
+        for (const cancelBbox of [
+            {x0: 245, y0: 133, x1: 331, y1: 161}, // 紧贴/轻微压边进入弧区
+            {x0: 245, y0: 134, x1: 331, y1: 160}, // 框在边框内 1px、外扩触及弧形顶底边框
+        ]) {
+            const {pixels: scene, borderPixels} = makeCancelScene();
+            const out = inpaintTextRegions(scene, sw, sh, [{text: 'Cancel', bbox: cancelBbox}]);
+            // 全部顶底直边与四角弧边深灰像素零破损
+            let brokenBorder = 0;
+            for (const [bx, by, r, g, b] of borderPixels) {
+                const [or, og, ob] = pixelAt(out, sw, bx, by);
+                if (Math.abs(or - r) > 4 || Math.abs(og - g) > 4 || Math.abs(ob - b) > 4) brokenBorder++;
+            }
+            expect(brokenBorder).toBe(0);
+            // 内部文字区全纯白，无灰条纹残留
+            for (let y = 140; y <= 154; y++) {
+                for (let x = 252; x <= 322; x++) {
+                    expect(pixelAt(out, sw, x, y)).toEqual([255, 255, 255, 255]);
+                }
+            }
+        }
+    });
+
+    it('1px 浅灰边框输入框（#DCDCDC/#EBEBEB/#F2F2F2）左/右对齐 Auto 触及三边与越界时零灰晕且边框完整', () => {
+        const width = 220, height = 80;
+        for (const borderColor of [[220, 220, 220, 255], [235, 235, 235, 255], [242, 242, 242, 255]] as const) {
+            const makeInput = () => {
+                const p = makeImage(width, height, [255, 255, 255, 255]);
+                strokeBorder(p, width, 20, 20, 180, 46, borderColor);
+                // 左对齐 "Auto" 紧贴左侧/上下浅灰边框
+                for (let lx = 24; lx < 56; lx += 8) fillRect(p, width, lx, 27, lx + 4, 39, [40, 40, 40, 255]);
+                return p;
+            };
+            // 1) 框在边框内 1px：外扩留 1px 干净白底缓冲，边框与内部全无污染
+            const outBuffered = inpaintTextRegions(makeInput(), width, height, [{text: 'Auto', bbox: {x0: 22, y0: 22, x1: 60, y1: 44}}]);
+            // 2) 框紧贴左/上/下三侧浅灰边框：非对称 3 边边框控制填平，零灰晕
+            const outTouching = inpaintTextRegions(makeInput(), width, height, [{text: 'Auto', bbox: {x0: 21, y0: 21, x1: 60, y1: 45}}]);
+            // 3) 框越界压在左/上/下 1px 浅灰边框上：有界向内裁切保护边框完整
+            const outOverhang = inpaintTextRegions(makeInput(), width, height, [{text: 'Auto', bbox: {x0: 20, y0: 20, x1: 60, y1: 46}}]);
+
+            for (const repaired of [outBuffered, outTouching, outOverhang]) {
+                // 左/上/下 1px 浅灰边框完好保留
+                expect(pixelAt(repaired, width, 20, 33)).toEqual([...borderColor]);
+                expect(pixelAt(repaired, width, 40, 20)).toEqual([...borderColor]);
+                expect(pixelAt(repaired, width, 40, 45)).toEqual([...borderColor]);
+                // 内部文字区全纯白，无灰色拖尾
+                for (let y = 21; y < 45; y++) {
+                    for (let x = 21; x < 60; x++) {
+                        expect(pixelAt(repaired, width, x, y)).toEqual([255, 255, 255, 255]);
+                    }
+                }
+            }
+        }
+        // 右对齐输入框越界压在右侧/上下 1px 浅灰边框上，验证右侧向内裁切与左侧干净边填平
+        const rightInput = makeImage(width, height, [255, 255, 255, 255]);
+        strokeBorder(rightInput, width, 20, 20, 180, 46, [242, 242, 242, 255]);
+        for (let lx = 144; lx < 176; lx += 8) fillRect(rightInput, width, lx, 27, lx + 4, 39, [40, 40, 40, 255]);
+        const rightOut = inpaintTextRegions(rightInput, width, height, [{text: 'Auto', bbox: {x0: 140, y0: 20, x1: 180, y1: 46}}]);
+        expect(pixelAt(rightOut, width, 179, 33)).toEqual([242, 242, 242, 255]);
+        expect(pixelAt(rightOut, width, 160, 33)).toEqual([255, 255, 255, 255]);
+    });
 });
 
 describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中、兄弟字号与脏矩形上传', () => {

@@ -923,4 +923,181 @@ describe('漫画局部神经修补',()=>{
         expect(mocks.pace).toHaveBeenLastCalledWith(expect.any(Function), undefined);
         await port.release();
     });
+    it('弯曲黑边气泡在确定性快路径与 LaMa 路径（含原尺寸与缩小补丁）均不打穿气泡墙，多行无损 PNG 气泡跳过 LaMa', async () => {
+        const w = 128, h = 96, cx = 64, cy = 48, rx = 44, ry = 24;
+        const makeCurvedBubble = (jpegNoise = false) => {
+            const buf = new Uint8ClampedArray(w * h * 4);
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                const n = jpegNoise ? ((x * 3 + y * 5) % 5) - 2 : 0;
+                const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+                if (d >= 0.94 && d <= 1.04) buf.set([12, 12, 12, 255], (y * w + x) * 4);
+                else buf.set([250 + n, 250 + n, 250 + n, 255], (y * w + x) * 4);
+            }
+            for (let y = 40; y < 56; y++) for (let x = 42; x < 86; x += 3) buf.set([18, 18, 18, 255], (y * w + x) * 4);
+            return buf;
+        };
+
+        // 1) 确定性近纯色快路径：气泡边线在 mangaMaskBoxes 内侧，夹紧后直接无损清字且不调用 LaMa
+        const createSpy = vi.fn();
+        const runtime = createMangaInpaintingRuntime(createSpy);
+        try {
+            const curvedPx = makeCurvedBubble(true);
+            const curvedBefore = curvedPx.slice();
+            const curvedRegion = {
+                text: 'Bubble', fontSize: 22,
+                bbox: {x0: 36, y0: 36, x1: 92, y1: 60},
+                sourceBoxes: [{x0: 36, y0: 36, x1: 92, y1: 60}],
+            };
+            const repaired = await runtime.repair(curvedPx, w, h, [curvedRegion], undefined, undefined, undefined, [{uniform: false, color: '#fafafa'}]);
+            expect(createSpy).not.toHaveBeenCalled();
+            expect(repaired[(48 * w + 60) * 4]).toBeGreaterThanOrEqual(244);
+            // 气泡黑边线逐像素完好保留
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+                if (d >= 0.94 && d <= 1.04) {
+                    const o = (y * w + x) * 4;
+                    expect(repaired.subarray(o, o + 4)).toEqual(curvedBefore.subarray(o, o + 4));
+                }
+            }
+
+            // 2) 无损 PNG 多行相邻对白气泡（spread === 0 + 相邻行互相接触外周 + 1px 残墨点）跳过 LaMa
+            const pngBubble = new Uint8ClampedArray(128 * 128 * 4);
+            for (let i = 0; i < pngBubble.length; i += 4) pngBubble.set([252, 252, 252, 255], i);
+            const lineA = {x0: 28, y0: 32, x1: 96, y1: 48};
+            const lineB = {x0: 28, y0: 50, x1: 96, y1: 66};
+            for (let x = 34; x < 90; x += 2) {
+                pngBubble.set([15, 15, 15, 255], (40 * 128 + x) * 4);
+                pngBubble.set([15, 15, 15, 255], (58 * 128 + x) * 4);
+            }
+            const multiRegion = {
+                text: 'Line 1 Line 2', fontSize: 16,
+                bbox: {x0: 28, y0: 32, x1: 96, y1: 66},
+                sourceBoxes: [lineA, lineB],
+            };
+            const [maskA] = mangaMaskBoxes(multiRegion, 128, 128);
+            // 在第 1 行外周放 1 个 1px 孤立残墨点，应被 cleanClippedHalo 清理
+            pngBubble.set([20, 20, 20, 255], ((maskA.y0 - 1) * 128 + 50) * 4);
+            const multiOut = await runtime.repair(pngBubble, 128, 128, [multiRegion], undefined, undefined, undefined, [{uniform: false, color: '#fcfcfc'}]);
+            expect(createSpy).not.toHaveBeenCalled();
+            expect(multiOut[(40 * 128 + 50) * 4]).toBe(252);
+            expect(multiOut[(58 * 128 + 50) * 4]).toBe(252);
+            expect(multiOut[((maskA.y0 - 1) * 128 + 50) * 4]).toBe(252);
+        } finally {
+            await runtime.dispose();
+        }
+
+        // 3) LaMa 路径（createMangaPatch + applyMangaPatch）：弯曲黑边侵入源框四角时，蒙版与回写均严格停在黑边内侧
+        const lamaPx = makeCurvedBubble(false);
+        const lamaBefore = lamaPx.slice();
+        const tightRegion = {
+            text: 'Tight', fontSize: 22,
+            bbox: {x0: 28, y0: 30, x1: 100, y1: 66},
+            sourceBoxes: [{x0: 28, y0: 30, x1: 100, y1: 66}],
+        };
+        const mapping = createMangaPatch(lamaPx, w, h, tightRegion);
+        const count = mapping.patch.width * mapping.patch.height;
+        const whiteOut = new Float32Array(count * 3).fill(1);
+        applyMangaPatch(lamaPx, w, tightRegion, mapping, whiteOut);
+        // 内部文字区域被修补为亮色，黑色椭圆气泡墙逐像素未被打穿
+        expect(lamaPx[(48 * w + 60) * 4]).toBeGreaterThanOrEqual(250);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+            if (d >= 0.94 && d <= 1.04) {
+                const o = (y * w + x) * 4;
+                expect(lamaPx.subarray(o, o + 4)).toEqual(lamaBefore.subarray(o, o + 4));
+            }
+        }
+        // 多框带弯角跨度与空行（rx0 >= rx1）在 createMangaPatch / applyMangaPatch 中均被安全跳过
+        const walled = new Uint8ClampedArray(128 * 96 * 4);
+        for (let i = 0; i < walled.length; i += 4) walled.set([252, 252, 252, 255], i);
+        for (let x = 0; x < 128; x++) walled.set([10, 10, 10, 255], (30 * 128 + x) * 4);
+        for (let y = 34; y < 50; y++) walled.set([10, 10, 10, 255], (y * 128 + 28) * 4);
+        // 第 2 框顶部 y=45 画一条向右延伸出源框的斜/横暗线覆盖整行，使 collectMangaInteriorSpans 产生空行 rx0 >= rx1
+        for (let x = 28; x < 120; x++) walled.set([10, 10, 10, 255], (46 * 128 + x) * 4);
+        const walledMulti = {
+            text: 'Walled', fontSize: 10,
+            bbox: {x0: 28, y0: 30, x1: 96, y1: 60},
+            sourceBoxes: [{x0: 28, y0: 30, x1: 96, y1: 42}, {x0: 28, y0: 30, x1: 96, y1: 42}, {x0: 28, y0: 44, x1: 96, y1: 60}],
+        };
+        const walledMap = createMangaPatch(walled, 128, 96, walledMulti);
+        const walledOut = walled.slice();
+        applyMangaPatch(walledOut, 128, walledMulti, walledMap, new Float32Array(walledMap.patch.width * walledMap.patch.height * 3).fill(1));
+        expect(walledOut[(30 * 128 + 50) * 4]).toBe(10);
+        expect(walledOut[(46 * 128 + 50) * 4]).toBe(10);
+    });
+    it('applyMangaPatch 支持偏暖泛黄黑白扫描纸单色投影（95 分位消除局部高饱和色斑）与切向中位值羽化防暗晕内渗', () => {
+        const w = 128, h = 128;
+        // 1) 偏暖泛黄纸底 [246, 238, 222]（chroma = 24），LaMa 输出带绿/品红低色噪及 1.5% 高饱和品红色斑（chroma = 150 > 64）
+        const warmPx = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < warmPx.length; i += 4) warmPx.set([246, 238, 222, 255], i);
+        const mapping = createMangaPatch(warmPx, w, h, region);
+        const count = mapping.patch.width * mapping.patch.height;
+        const out = new Float32Array(count * 3);
+        let masked = 0;
+        for (let i = 0; i < count; i++) {
+            if (mapping.patch.mask[i] !== 0 && masked++ < 15) {
+                // 局部高饱和品红色斑（占比 < 1%），旧逻辑单点 maxOutChroma > 64 会放弃整块单色投影
+                out[i] = 0.95; out[count + i] = 0.35; out[count * 2 + i] = 0.92;
+            } else {
+                out[i] = 230 / 255; out[count + i] = 248 / 255; out[count * 2 + i] = 232 / 255;
+            }
+        }
+        applyMangaPatch(warmPx, w, region, mapping, out);
+        // 整个蒙版被投影回偏暖纸色（R > G > B，消除绿/品红色斑）
+        const mid = (45 * w + 50) * 4;
+        expect(warmPx[mid]).toBeGreaterThan(warmPx[mid + 1]);
+        expect(warmPx[mid + 1]).toBeGreaterThan(warmPx[mid + 2]);
+        // 高饱和品红色斑所在像素也已被投影去除品红偏色
+        const [box] = mangaMaskBoxes(region, w, h);
+        const blotch = (box.y0 * w + box.x0) * 4;
+        expect(warmPx[blotch]).toBeGreaterThanOrEqual(warmPx[blotch + 2]);
+
+        // 2) 外周为低色度但混合双色相（浅粉+浅蓝，varTint > 36）时不得误判为单色
+        const mixedPastel = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            mixedPastel.set(x < 60 ? [250, 224, 224, 255] : [224, 224, 250, 255], (y * w + x) * 4);
+        }
+        const pastelMap = createMangaPatch(mixedPastel, w, h, region);
+        const pastelCount = pastelMap.patch.width * pastelMap.patch.height;
+        const tintedOut = new Float32Array(pastelCount * 3);
+        for (let i = 0; i < pastelCount; i++) { tintedOut[i] = 0.7; tintedOut[pastelCount + i] = 0.9; tintedOut[pastelCount * 2 + i] = 0.7; }
+        applyMangaPatch(mixedPastel, w, region, pastelMap, tintedOut);
+        expect(mixedPastel[(45 * w + 50) * 4 + 1] - mixedPastel[(45 * w + 50) * 4]).toBeGreaterThan(35);
+
+        // 3) 全纯红饱和输出（chroma = 255，覆盖 p95Chroma 到达 255 退出分支）不得被去色
+        const monoPx = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < monoPx.length; i += 4) monoPx.set([240, 240, 240, 255], i);
+        const pureRed = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) { pureRed[i] = 1; pureRed[count + i] = 0; pureRed[count * 2 + i] = 0; }
+        applyMangaPatch(monoPx, w, region, mapping, pureRed);
+        expect(monoPx[(45 * w + 50) * 4]).toBe(255);
+        expect(monoPx[(45 * w + 50) * 4 + 1]).toBe(0);
+
+        // 4) 外沿离群暗光晕（205 落在 240 气泡外周，差值 35 <= 48）被切向局部中位值过滤，不向内拉暗 2px
+        const haloPx = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < haloPx.length; i += 4) haloPx.set([240, 240, 240, 255], i);
+        // 顶边放 2px 连续残墨暗晕 [205, 205, 205]（diff = 35 <= 48，旧羽化会拉暗内侧 2px）
+        haloPx.set([205, 205, 205, 255], ((box.y0 - 1) * w + box.x0 + 10) * 4);
+        haloPx.set([205, 205, 205, 255], ((box.y0 - 1) * w + box.x0 + 11) * 4);
+        // 在最靠近图像左缘处（仅有 2 个切向邻域）也放 1px 合法底色，覆盖 n === 2 分支
+        const cornerRegion = {...region, fontSize: 10, bbox: {x0: 2, y0: 20, x1: 24, y1: 40}};
+        const cornerMap = createMangaPatch(haloPx, w, h, cornerRegion);
+        const flatOut = new Float32Array(count * 3).fill(240 / 255);
+        applyMangaPatch(haloPx, w, region, mapping, flatOut);
+        expect(haloPx[(box.y0 * w + box.x0 + 10) * 4]).toBe(240);
+        expect(haloPx[((box.y0 + 1) * w + box.x0 + 10) * 4]).toBe(240);
+        expect(haloPx[(box.y0 * w + box.x0 + 11) * 4]).toBe(240);
+        const cornerPx = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < cornerPx.length; i += 4) cornerPx.set([240, 240, 240, 255], i);
+        const cornerOut = new Float32Array(cornerMap.patch.width * cornerMap.patch.height * 3).fill(220 / 255);
+        applyMangaPatch(cornerPx, w, cornerRegion, cornerMap, cornerOut);
+        expect(cornerPx[(18 * w + 0) * 4]).toBeGreaterThan(220);
+        // 切向邻域不足 2 个有效像素（两侧全透明）时安全放行羽化（覆盖 n < 2 分支）
+        const isolatedBorderPx = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < isolatedBorderPx.length; i += 4) isolatedBorderPx.set([240, 240, 240, 255], i);
+        for (const dx of [-2, -1, 1, 2]) isolatedBorderPx[((box.y0 - 1) * w + box.x0 + 15 + dx) * 4 + 3] = 0;
+        const isoMap = createMangaPatch(isolatedBorderPx, w, h, region);
+        applyMangaPatch(isolatedBorderPx, w, region, isoMap, new Float32Array(isoMap.patch.width * isoMap.patch.height * 3).fill(220 / 255));
+        expect(isolatedBorderPx[(box.y0 * w + box.x0 + 15) * 4]).toBe(Math.round(220 * 0.65 + 240 * 0.35));
+    });
 });

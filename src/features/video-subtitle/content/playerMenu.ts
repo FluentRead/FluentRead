@@ -31,6 +31,8 @@ const MENU_BOTTOM_OFFSET_PX = 40;
 const MENU_TOP_GAP_PX = 8;
 /** 矮行布局至少需要这么宽；更窄时各组会自动换行，仍比单列矮。 */
 const WIDE_LAYOUT_MIN_PLAYER_WIDTH_PX = 300;
+/** 模型确认页的双列布局需要容纳说明、按钮与三张模型卡，过窄时保持单列避免挤压溢出。 */
+const MODEL_PROMPT_WIDE_MIN_PLAYER_WIDTH_PX = 380;
 /** 触屏安全视口达到此宽度时，四种显示方式可以保留一行；窄屏分成两行。 */
 const VIEWPORT_MENU_WIDE_MIN_WIDTH_PX = 380;
 /** 正常外框/标题 84px 之外，至少留出可滚动显露一个 44px 操作的正文窗口。 */
@@ -641,10 +643,13 @@ export function setVideoMenuToolsOpen(menu: HTMLElement, open: boolean): void {
     const watch = menu.querySelector<HTMLElement>('.fluent-read-video-menu-watch');
     const tools = menu.querySelector<HTMLElement>('.fluent-read-video-menu-tools');
     if (!watch || !tools) return;
+    const nextPanel = open ? 'tools' : 'watch';
+    const panelChanged = menu.dataset.panel !== nextPanel;
     if (!open) resetVideoMenuDisclosures(menu);
     watch.hidden = open;
     tools.hidden = !open;
-    menu.dataset.panel = open ? 'tools' : 'watch';
+    menu.dataset.panel = nextPanel;
+    if (panelChanged) menu.scrollTop = 0;
     menu.querySelector<HTMLElement>('[data-action="close-subtitle-tools"]')!.hidden = !open;
     menu.querySelector<HTMLElement>('[data-action="open-subtitle-tools"]')!.setAttribute('aria-expanded', String(open));
     syncVideoPlayerMenuLayout(menu);
@@ -781,7 +786,7 @@ export function handleVideoMenuNavigation(event: KeyboardEvent): void {
         && (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Home' || event.key === 'End')) return;
     const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
     const scope = horizontal
-        ? event.target.closest('.fluent-read-video-menu-mode-group, .fluent-read-video-menu-order-controls, .fluent-read-video-menu-timing-controls, .fluent-read-video-model-prompt-actions')
+        ? event.target.closest('.fluent-read-video-menu-mode-group, .fluent-read-video-menu-order-controls, .fluent-read-video-menu-timing-controls, .fluent-read-video-model-options, .fluent-read-video-model-prompt-actions')
         : menu;
     if (!scope) return;
     const controls = Array.from(scope.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select'))
@@ -1007,12 +1012,7 @@ function createModelPrompt(language: UiLanguage): HTMLElement {
     const head = createTextElement('div', 'fluent-read-video-model-prompt-head', '');
     const title = keyedText('span', 'fluent-read-video-model-prompt-title', 'video.modelPromptTitle', language);
     title.id = 'fluent-read-video-model-prompt-title';
-    const close = createButton('fluent-read-video-menu-step', {'data-action': 'model-prompt-cancel', role: 'menuitem'});
-    close.dataset.i18nAriaKey = 'video.modelPromptCancel';
-    setAccessibleName(close, translateVideoUi('video.modelPromptCancel', language));
-    close.appendChild(createIcon('close'));
-    head.append(createIcon('sparkle'), title, close);
-    const description = keyedText('p', 'fluent-read-video-model-prompt-description', 'video.modelPromptDescription', language);
+    head.append(createIcon('sparkle'), title);
     const options = createTextElement('div', 'fluent-read-video-model-options', '');
     options.dataset.modelOptions = 'true';
     options.setAttribute('role', 'radiogroup');
@@ -1027,7 +1027,7 @@ function createModelPrompt(language: UiLanguage): HTMLElement {
     confirm.dataset.action = 'model-prompt-confirm';
     confirm.setAttribute('role', 'menuitem');
     actions.append(cancel, confirm);
-    prompt.append(head, description, options, actions);
+    prompt.append(head, options, actions);
     return prompt;
 }
 
@@ -1035,6 +1035,8 @@ function renderModelOption(option: VideoModelPromptOption, state: VideoModelProm
     const button = createButton('fluent-read-video-model-option', {role: 'menuitemradio'});
     button.dataset.modelChoice = option.value;
     const [nameKey, hintKey] = MODEL_NAME_KEYS[option.value];
+    button.dataset.i18nTitleKey = hintKey;
+    button.title = translateVideoUi(hintKey, language);
     const radio = createTextElement('span', 'fluent-read-video-model-option-radio', '');
     radio.setAttribute('aria-hidden', 'true');
     const name = createTextElement('span', 'fluent-read-video-model-option-name', '');
@@ -1058,10 +1060,12 @@ export function renderVideoModelPrompt(menu: HTMLElement, state: VideoModelPromp
     if (!prompt) return;
     const main = menu.querySelector<HTMLElement>('.fluent-read-video-menu-main')!;
     menu.querySelector<HTMLElement>('[data-action="select-ai-model"]')?.setAttribute('aria-expanded', String(state?.purpose === 'selection'));
+    const wasOpen = isVideoModelPromptOpen(menu);
     if (!state) {
         prompt.hidden = true;
         main.hidden = false;
         menu.dataset.view = 'main';
+        if (wasOpen) menu.scrollTop = 0;
         syncVideoPlayerMenuLayout(menu);
         return;
     }
@@ -1070,9 +1074,6 @@ export function renderVideoModelPrompt(menu: HTMLElement, state: VideoModelPromp
     const title = prompt.querySelector<HTMLElement>('.fluent-read-video-model-prompt-title')!;
     title.dataset.i18nKey = selection ? 'video.modelSelectionTitle' : 'video.modelPromptTitle';
     title.textContent = translateVideoUi(title.dataset.i18nKey, language);
-    const description = prompt.querySelector<HTMLElement>('.fluent-read-video-model-prompt-description')!;
-    description.dataset.i18nKey = selection ? 'video.modelSelectionDescription' : 'video.modelPromptDescription';
-    description.textContent = translateVideoUi(description.dataset.i18nKey, language);
     // 菜单状态每秒都会刷新；选项只在内容变化时重建，切换选择时原地更新，避免移除正在聚焦的按钮。
     const options = prompt.querySelector<HTMLElement>('[data-model-options]')!;
     const optionsKey = JSON.stringify([language, state.recommended, state.downloaded, state.options]);
@@ -1092,6 +1093,7 @@ export function renderVideoModelPrompt(menu: HTMLElement, state: VideoModelPromp
     main.hidden = true;
     prompt.hidden = false;
     menu.dataset.view = 'model-prompt';
+    if (!wasOpen) menu.scrollTop = 0;
     syncVideoPlayerMenuLayout(menu);
 }
 
@@ -1189,8 +1191,11 @@ export function syncVideoPlayerMenuLayout(menu: HTMLElement): void {
         return;
     }
     viewportMenuSizes.delete(menu);
+    const minWideWidth = menu.dataset.view === 'model-prompt'
+        ? MODEL_PROMPT_WIDE_MIN_PLAYER_WIDTH_PX
+        : WIDE_LAYOUT_MIN_PLAYER_WIDTH_PX;
     // 窄播放器和 X 观看首页固定单列，无需强制测量内容高度。
-    if (width < WIDE_LAYOUT_MIN_PLAYER_WIDTH_PX
+    if (width < minWideWidth
         || (menu.dataset.compact === 'true' && menu.dataset.panel === 'watch' && menu.dataset.view === 'main')) {
         desktopMenuLayoutKeys.delete(menu);
         if (menu.dataset.layout !== 'stack') menu.dataset.layout = 'stack';

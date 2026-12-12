@@ -77,6 +77,7 @@ describe('video AI model menu ownership', () => {
         expect(h.dependencies.setRegenerating).toHaveBeenCalledWith(true);
         expect(h.model.choice?.selected).toBe('tiny');
         expect(h.confirm.focus).toHaveBeenCalledOnce();
+        expect(h.confirm.focus).toHaveBeenCalledWith({preventScroll: true});
         expect(h.start).not.toHaveBeenCalled();
     });
 
@@ -106,6 +107,7 @@ describe('video AI model menu ownership', () => {
         expect(h.dependencies.restoreCache).not.toHaveBeenCalled();
         expect(h.model.choice?.purpose).toBe('selection');
         expect(h.selected.focus).toHaveBeenCalledOnce();
+        expect(h.selected.focus).toHaveBeenCalledWith({preventScroll: true});
         expect(h.start).not.toHaveBeenCalled();
         h.model.cancel();
         expect(h.start).not.toHaveBeenCalled();

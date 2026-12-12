@@ -53,6 +53,8 @@ export interface TranslationSiteAdapter {
     genericCandidatePolicy?: TranslationGenericCandidatePolicy;
     /** 规则依赖的属性名；null 表示不能安全穷举，必须观察全部属性。 */
     observedAttributes?: readonly string[] | null;
+    /** 与影响范围分离的精确属性依赖；未知语法仍用 null，旧适配器回退 observedAttributes。 */
+    attributeDependencies?: readonly string[] | null;
     /** 规则显式允许忽略禁译标记的元素选择器；不改写宿主属性。 */
     forceTranslate?: readonly string[];
     /** 内置站点策略可补充已核实的应用外壳正文；仍须经过引擎的显式目标与局部保护检查。 */

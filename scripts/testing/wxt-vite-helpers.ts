@@ -1212,7 +1212,7 @@ interface SharedContentBundleChunk {
     code?: string;
     readonly imports?: readonly string[];
     readonly dynamicImports?: readonly string[];
-    readonly viteMetadata?: {readonly importedCss?: ReadonlySet<string>};
+    readonly viteMetadata?: {readonly importedCss?: Set<string>};
 }
 
 interface SharedContentBundleAsset {
@@ -1529,6 +1529,8 @@ export function sharedContentScriptBuildPlugin(
                         source: buildClassicContentScriptLoader(entrypoint.name, esmFileName, isProduction),
                     });
                 }
+                // 全部同步与异步 CSS 已按依赖图合并到入口并由既有 Shadow UI 加载器消费，清空导入元数据避免引用已删除的中间 CSS。
+                for (const chunk of chunks.values()) chunk.viteMetadata?.importedCss?.clear();
                 for (const cssFile of intermediateCss.keys()) {
                     delete bundle[cssFile];
                 }

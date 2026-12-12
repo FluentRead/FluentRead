@@ -1,8 +1,8 @@
 /**
  * @file src/features/full-page-translation/content/mutationObservation.ts
  * 文件职责：为全文翻译组合 DOM 观察选项，并计算突发变化的扫描边界、安全节点目标和本片就绪扫描根。
- * 主要内容：按既有 matches/tagName/style 契约识别元素，保留 ShadowRoot 的宿主观察目标并按宿主连接性释放失效根；保留通用保护、话题标签 rel、按钮标签及资格、产物完整性属性，合并网站依赖；复杂选择器取消属性过滤，校验合成段身份标记，按断言批量判定增删节点，按检查点去重同节点同属性的变化，并按树包含关系合并扫描根。
- * 模块边界：仅生成选项、读取传入节点的树关系并按注入时钟消费根队列，不创建观察器或计时器、不读取全局 DOM、配置或页面会话；标记核验只接收最小状态，不反向依赖翻译状态实现。
+ * 主要内容：按既有 matches/tagName/style 契约识别元素，保留 ShadowRoot 的宿主观察目标并按宿主连接性释放失效根；保留通用保护、话题标签 rel、按钮标签及资格、产物完整性属性，合并网站依赖；复杂选择器取消属性过滤，识别同值无操作变更并校验合成段身份标记，按断言批量判定增删节点，按检查点去重同节点同属性的变化，按树包含关系合并扫描根，并以会话队列分片复验结构变化涉及的 owner。
+ * 模块边界：仅生成选项、读取传入节点的树关系并按注入时钟消费根队列，不创建观察器，仅消费注入的时钟与调度端口、不读取全局 DOM、配置或页面会话；标记核验只接收最小状态，不反向依赖翻译状态实现。
  */
 import {getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
 import type {TranslationSiteAdapter} from '@/src/core/translation/types';
@@ -95,16 +95,30 @@ export function createTranslationAttributeMutationFilter(): (element: Element, a
     };
 }
 
+/** 核心候选和渲染器的属性依赖。站点额外观察的属性可以按影响根合并复验。 */
+export const coreMutationAttributes = [
+    'style', 'class', 'role', 'open', 'aria-modal', 'hidden', 'inert', 'contenteditable', 'aria-hidden', 'translate',
+    'lang', 'dir', 'href', 'rel', 'title', 'value', 'placeholder', 'type', 'name', 'data-notranslate', 'data-fr-translation-owned',
+];
+
 export function createTranslationMutationObserverOptions(adapters: readonly TranslationSiteAdapter[]): MutationObserverInit {
-    const attributeFilter = getSiteAdapterAttributeFilter(adapters, [
-        'style', 'class', 'role', 'open', 'aria-modal', 'hidden', 'inert', 'contenteditable', 'aria-hidden', 'translate',
-        'lang', 'dir', 'href', 'rel', 'title', 'value', 'type', 'name', 'data-notranslate', 'data-fr-translation-owned',
-    ]);
+    const attributeFilter = getSiteAdapterAttributeFilter(adapters, coreMutationAttributes);
     return {
         childList: true, subtree: true, characterData: true, characterDataOldValue: true,
         attributes: true, attributeOldValue: true,
         ...(attributeFilter === null ? {} : {attributeFilter}),
     };
+}
+
+/**
+ * 宿主重复赋相同属性或 Text 仍会投递记录；不应据此撤销译文或触发整页重扫。
+ * 不跳过真实改变后的回写记录：其 oldValue 与最终值不同，仍会正常复验。
+ */
+export function isNoopMutationRecord(mutation: MutationRecord): boolean {
+    if (mutation.oldValue === null) return false;
+    return (mutation.type === 'characterData' && mutation.target.nodeValue === mutation.oldValue) ||
+        (mutation.type === 'attributes' && mutation.attributeName !== null &&
+            isElementNode(mutation.target) && mutation.target.getAttribute(mutation.attributeName) === mutation.oldValue);
 }
 
 /**
@@ -153,4 +167,66 @@ export function mutationRootContains(ancestor: Node, descendant: Node): boolean 
 export function collapseMutationRescanRoot(node: Node): Node {
     const root = node.getRootNode();
     return root.nodeType === 9 ? (root as Document).documentElement : root;
+}
+
+/** 合并结构及属性变更的非局部复验；检查返回真表示发生写入，先前通过的目标须重新认证。 */
+export function createBudgetedScopeChecks<T>(ports: {
+    active(): boolean; now(): number;
+    withBatch(run: (check: (target: T) => boolean | void) => void): void;
+    schedule(run: () => void, delay: number): number;
+    clear(timer: number): void;
+}) {
+    const targets = new Set<T>();
+    const checked = new Set<T>();
+    let timer: number | null = null, cancelled = false;
+    /** 一片最多八毫秒；每片重新读取批次快照，真实检查不跨 DOM 写入复用。 */
+    function flush(): void {
+        timer = null;
+        if (cancelled || !ports.active()) {targets.clear();checked.clear();return;}
+        const started = ports.now();
+        ports.withBatch(check => {
+            for (const target of targets) {
+                targets.delete(target);
+                if (check(target)) {
+                    // 恢复工件本身可能改变 :has 等关系边界，先前通过的 owner 必须重新认证。
+                    for (const previous of checked) targets.add(previous);
+                    checked.clear();
+                } else checked.add(target);
+                if (ports.now() - started >= 8) break;
+            }
+        });
+        if (targets.size) timer = ports.schedule(flush, 16);
+        else checked.clear();
+    }
+    return {
+        /** 同一会话按节点去重，首片立即检查，其余片允许输入与绘制继续执行。 */
+        enqueue(values: Iterable<T>): void {
+            if (cancelled || !ports.active()) return;
+            for (const target of values) targets.add(target);
+            if (timer === null) flush();
+        },
+        /** 会话停止时同步清理计时器和强引用，迟到回调不能重新启动。 */
+        cancel(): void {
+            cancelled = true;
+            if (timer !== null) ports.clear(timer);
+            timer = null;
+            targets.clear();
+            checked.clear();
+        },
+    };
+}
+
+/** 按会话隔离预算队列，销毁只影响当前会话，避免旧回调干扰新一轮翻译。 */
+export function createScopeRevalidationRegistry<S extends object, T>(ports: (session: S) => Parameters<typeof createBudgetedScopeChecks<T>>[0]) {
+    const queues = new WeakMap<S, ReturnType<typeof createBudgetedScopeChecks<T>>>();
+    return {
+        /** 按需为会话建立队列，后续结构变化复用同一取消域。 */
+        enqueue(session: S, targets: Iterable<T>): void {
+            let queue = queues.get(session);
+            if (!queue) {queue = createBudgetedScopeChecks(ports(session));queues.set(session, queue);}
+            queue.enqueue(targets);
+        },
+        /** 取消后移除会话映射，旧闭包仍持有已取消队列而不能继续执行。 */
+        cancel(session: S): void {queues.get(session)?.cancel();queues.delete(session);},
+    };
 }

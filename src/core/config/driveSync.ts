@@ -310,6 +310,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     inputBoxTranslationTarget: '输入框翻译目标语言', inputBoxTranslationOutputMode: '输入框翻译输出方式',
     inputBoxTranslationService: '输入框翻译服务', inputBoxTranslationModel: '输入框翻译模型',
     inputBoxTranslationPrompt: '输入框翻译提示词', inputBoxTranslationSystemPrompt: '输入框翻译系统提示词',
+    inputBoxTranslationDelimiterEnabled: '输入框部分翻译分隔符', inputBoxTranslationDelimiter: '输入框部分翻译分隔字符',
     fullPageTranslationMode: '全文翻译范围', floatingBallPosition: '悬浮球位置', floatingBallVerticalPosition: '悬浮球高度',
     floatingBallHotkey: '全文翻译快捷键', customFloatingBallHotkey: '自定义全文快捷键', quickTranslationProfiles: '快捷翻译方案',
     floatingBallDisabledDomains: '禁用悬浮球网站', imageTranslationOcrEngine: '图片识别方式',

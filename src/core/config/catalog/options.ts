@@ -159,6 +159,7 @@ export const options = {
     // 悬浮球快捷键选项
     floatingBallHotkeys: [
         {value: "none", label: "禁用快捷键"},
+        {value: "Computer", label: "键盘选项", disabled: true},
         {value: "Alt+T", label: "Alt+T / Option+T"},
         {value: "Alt+A", label: "Alt+A / Option+A"},
         {value: "Alt+S", label: "Alt+S / Option+S"},
@@ -170,6 +171,10 @@ export const options = {
         {value: "F10", label: "F10"},
         {value: "F11", label: "F11"},
         {value: "F12", label: "F12"},
+        {value: "mouse", label: "鼠标选项", disabled: true},
+        {value: "DoubleClick", label: "鼠标双击"},
+        {value: "LongPress", label: "鼠标长按"},
+        {value: "MiddleClick", label: "鼠标滚轮单击"},
         {value: "custom", label: "自定义快捷键"},
     ],
     theme: [

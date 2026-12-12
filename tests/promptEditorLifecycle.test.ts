@@ -486,4 +486,32 @@ describe('输入框设置实际组件与缓存事件归属', () => {
     eventOf(control('input-translation-trigger'), 'onChange')('custom')
     expect(updates).toHaveBeenCalledWith('custom')
   })
+  it('Issue #1430：部分翻译分隔符开关、自定义字符提交规范化与恢复默认生效', async () => {
+    const config = profile()
+    config.inputBoxTranslationTrigger = 'triple_equal'
+    await mountInput(config)
+    expect(config.inputBoxTranslationDelimiterEnabled).toBe(false)
+    expect(document.querySelector('[data-testid="input-translation-delimiter"]')).toBeNull()
+
+    eventOf(control('input-translation-delimiter-enabled'), 'onUpdate:modelValue')(true);await settle()
+    expect(config.inputBoxTranslationDelimiterEnabled).toBe(true)
+    expect(control('input-translation-delimiter')).not.toBeNull()
+
+    // 与 triple_equal 冲突的 === 会自动规范化回 //，合法自定义值 @@ 保留
+    eventOf(control('input-translation-delimiter'), 'onUpdate:modelValue')('===')
+    eventOf(control('input-translation-delimiter'), 'onBlur')();await settle()
+    expect(config.inputBoxTranslationDelimiter).toBe('//')
+
+    eventOf(control('input-translation-delimiter'), 'onUpdate:modelValue')('@@')
+    eventOf(control('input-translation-delimiter'), 'onBlur')();await settle()
+    expect(config.inputBoxTranslationDelimiter).toBe('@@')
+
+    control('input-translation-delimiter-reset').dispatchEvent(new win.Event('click'));await settle()
+    expect(config.inputBoxTranslationDelimiter).toBe('//')
+
+    // 关闭开关后隐藏分隔符输入框
+    eventOf(control('input-translation-delimiter-enabled'), 'onUpdate:modelValue')(false);await settle()
+    expect(config.inputBoxTranslationDelimiterEnabled).toBe(false)
+    expect(document.querySelector('[data-testid="input-translation-delimiter"]')).toBeNull()
+  })
 })

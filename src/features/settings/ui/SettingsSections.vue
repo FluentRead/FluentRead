@@ -260,7 +260,7 @@
           <SettingsItem :label="t('quickTranslation.commonFullPageShortcut')">
             <div class="hotkey-config">
               <el-select :model-value="config.floatingBallHotkey" aria-label="全文翻译快捷键" placeholder="选择快捷键" @change="handleHotkeyChange">
-                <el-option v-for="item in options.floatingBallHotkeys" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option v-for="item in options.floatingBallHotkeys" :key="item.value" :label="item.label" :value="item.value" :disabled="Boolean('disabled' in item && item.disabled)" :class="{ 'select-divider': Boolean('disabled' in item && item.disabled) }" />
               </el-select>
               <div v-if="config.floatingBallHotkey === 'custom'" class="custom-hotkey-display">
                 <span v-if="config.customFloatingBallHotkey" class="hotkey-text">{{ getCustomHotkeyDisplayName() }}</span>

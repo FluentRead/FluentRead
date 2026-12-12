@@ -1473,6 +1473,7 @@ export default defineConfig({
                 'src/features/document-translation/core/pdfFigureCache.ts',
                 'src/core/xml/safeXml.ts',
                 'src/core/glossary/tbx.ts',
+                'src/app/content/fullPagePointerGesture.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

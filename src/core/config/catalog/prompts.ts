@@ -41,4 +41,6 @@ export const defaultOption = {
     floatingBallHotkey: "Alt+T", // 默认悬浮球快捷键
     inputBoxTranslationTrigger: "disabled", // 默认关闭输入框翻译
     inputBoxTranslationTarget: "en", // 默认翻译成英文
+    inputBoxTranslationDelimiterEnabled: false, // 默认关闭输入框部分翻译分隔符
+    inputBoxTranslationDelimiter: "//", // 默认部分翻译分隔符
 };

@@ -4,7 +4,7 @@
  * 主要内容：复用各功能权威快捷键解析器，从 Config 提取鼠标悬浮、全文、划词、两点选取、圈选、段落复制、局部翻译、智能高亮、输入框翻译、视频字幕模式、写作助手、全局命令面板及快捷翻译方案的规范化快捷键，支持大小写无关冲突查询。
  * 模块边界：仅做纯配置与快捷键规范化比较，不读写浏览器存储、不依赖 Vue 或 DOM，也不直接弹窗提示。
  */
-import {canonicalizeHotkey, resolveConfiguredHotkey} from '../hotkey';
+import {canonicalizeHotkey, isPointerGestureShortcut, resolveConfiguredHotkey} from '../hotkey';
 import {resolveAreaTranslationHotkey} from './areaTranslation';
 import {resolveReservedClickSelectionHotkey} from './clickSelection';
 import {resolveCommandPaletteHotkey} from './commandPalette';
@@ -41,7 +41,10 @@ export interface ReservedHotkeyOwner {
 }
 
 function normalizeCandidate(value: unknown): string {
-    return typeof value === 'string' && value.trim() ? canonicalizeHotkey(value) : '';
+    if (typeof value !== 'string') return '';
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    return isPointerGestureShortcut(trimmed) ? trimmed : canonicalizeHotkey(trimmed);
 }
 
 /** 收集配置中除排除项外所有已启用的快捷键占用者。 */

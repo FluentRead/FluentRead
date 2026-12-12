@@ -319,6 +319,8 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     inputBoxTranslationModel: {group: 'translation', label: '输入框翻译模型', format: (value) => typeof value === 'string' ? formatString(value) : formatValue(value)},
     inputBoxTranslationPrompt: {group: 'translation', label: '输入框翻译提示词', format: formatPrompt},
     inputBoxTranslationSystemPrompt: {group: 'translation', label: '输入框翻译系统提示词', format: formatPrompt},
+    inputBoxTranslationDelimiterEnabled: {group: 'translation', label: '输入框部分翻译分隔符', format: formatBoolean},
+    inputBoxTranslationDelimiter: {group: 'translation', label: '输入框部分翻译分隔字符'},
     contextMenuEnabled: {group: 'translation', label: '右键全文翻译', format: formatBoolean},
     fullPageTranslationMode: {group: 'translation', label: '全文翻译范围', format: (value) => formatEnum(value, FULL_PAGE_MODE_LABELS)},
     floatingBallPosition: {group: 'translation', label: '悬浮球位置', format: (value) => formatEnum(value, SIDE_LABELS)},

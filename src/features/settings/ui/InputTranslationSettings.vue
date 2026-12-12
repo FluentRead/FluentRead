@@ -133,6 +133,45 @@
         </div>
       </SettingsItem>
 
+      <SettingsItem :label="t('inputWriting.input.delimiterLabel')" :help="t('inputWriting.input.delimiterHelp')">
+        <el-switch
+          :model-value="delimiterEnabled"
+          class="settings-toggle"
+          data-testid="input-translation-delimiter-enabled"
+          :aria-label="t('inputWriting.input.delimiterLabel')"
+          :onUpdate:modelValue="actions.delimiterEnabled"
+        />
+      </SettingsItem>
+
+      <SettingsItem
+        v-if="delimiterEnabled"
+        :label="t('inputWriting.input.delimiterCharLabel')"
+        :help="t('inputWriting.input.delimiterCharHint')"
+      >
+        <div class="input-translation-interval-row">
+          <el-input
+            :model-value="delimiterDraft"
+            data-testid="input-translation-delimiter"
+            :aria-label="t('inputWriting.input.delimiterCharLabel')"
+            :placeholder="t('inputWriting.input.delimiterCharPlaceholder')"
+            :maxlength="MAX_INPUT_BOX_TRANSLATION_DELIMITER_LENGTH"
+            style="max-width: 140px;"
+            :onUpdate:modelValue="actions.delimiterInput"
+            @blur="actions.delimiterCommit"
+            @keydown.enter.prevent="actions.delimiterCommit"
+          />
+          <button
+            type="button"
+            class="input-translation-text-button"
+            data-testid="input-translation-delimiter-reset"
+            :disabled="delimiterValue === DEFAULT_INPUT_BOX_TRANSLATION_DELIMITER"
+            :onClick="actions.resetDelimiter"
+          >
+            {{ t('inputWriting.input.intervalReset') }}
+          </button>
+        </div>
+      </SettingsItem>
+
       <SettingsItem :label="t('inputWriting.input.serviceLabel')">
         <div class="input-translation-service-readout">
           <span class="input-translation-service-name">{{ effectiveServiceLabel }}</span>
@@ -264,16 +303,20 @@ import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI'
 import { getAvailableServiceModels } from '@/src/core/config/featureModels'
 import { findHotkeyConflict as findReservedHotkeyConflict } from '@/src/core/config/hotkeyConflicts'
 import {
+  DEFAULT_INPUT_BOX_TRANSLATION_DELIMITER,
   DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL,
   DEFAULT_INPUT_BOX_TRANSLATION_PROMPT,
   DEFAULT_INPUT_BOX_TRANSLATION_SYSTEM_PROMPT,
   INPUT_BOX_TRANSLATION_INTERVAL_MAX,
   INPUT_BOX_TRANSLATION_INTERVAL_MIN,
   INPUT_BOX_TRANSLATION_INTERVAL_STEP,
+  MAX_INPUT_BOX_TRANSLATION_DELIMITER_LENGTH,
   MAX_INPUT_BOX_TRANSLATION_PROMPT_LENGTH,
   inputBoxTranslationHotkeyDisplayName,
   isSupportedCustomInputBoxTranslationHotkey,
   normalizeCustomInputBoxTranslationHotkey,
+  normalizeInputBoxTranslationDelimiter,
+  normalizeInputBoxTranslationDelimiterEnabled,
   normalizeInputBoxTranslationInterval,
   normalizeInputBoxTranslationOutputMode,
   type InputBoxTranslationOutputMode,
@@ -379,6 +422,29 @@ const outputMode = computed({
     }
   },
 })
+
+const delimiterEnabled = computed({
+  get: () => normalizeInputBoxTranslationDelimiterEnabled(inputConfig.value.inputBoxTranslationDelimiterEnabled),
+  set: (value: boolean) => {
+    if (active.value) inputConfig.value.inputBoxTranslationDelimiterEnabled = value === true
+  },
+})
+
+const delimiterValue = computed(() => normalizeInputBoxTranslationDelimiter(
+  inputConfig.value.inputBoxTranslationDelimiter,
+  inputConfig.value.inputBoxTranslationTrigger,
+))
+const delimiterDraft = ref(delimiterValue.value)
+watch(delimiterValue, (value) => { delimiterDraft.value = value }, {flush: 'sync'})
+
+function commitDelimiterDraft(): void {
+  const normalized = normalizeInputBoxTranslationDelimiter(
+    delimiterDraft.value,
+    inputConfig.value.inputBoxTranslationTrigger,
+  )
+  inputConfig.value.inputBoxTranslationDelimiter = normalized
+  delimiterDraft.value = normalized
+}
 
 const effectiveTranslationService = computed(() => inputConfig.value.inputBoxTranslationService || inputConfig.value.service)
 const effectiveServiceLabel = computed(() => (
@@ -552,6 +618,10 @@ const actions = computed(() => {
     model: (value: string | undefined) => {if (current()) translationModel.value = value},
     interval: (value: number | undefined) => {if (current()) setIntervalValue(value)},
     resetInterval: () => {if (current()) resetInterval()},
+    delimiterEnabled: (value: boolean | string | number) => {if (current()) delimiterEnabled.value = value === true},
+    delimiterInput: (value: string) => {if (current() && typeof value === 'string') delimiterDraft.value = value},
+    delimiterCommit: () => {if (current()) commitDelimiterDraft()},
+    resetDelimiter: () => {if (current()) { delimiterDraft.value = DEFAULT_INPUT_BOX_TRANSLATION_DELIMITER; commitDelimiterDraft() }},
     editHotkey: () => {if (current()) openCustomHotkeyDialog()},
     trigger: (value: string) => {
       if (!current() || !triggerOptions.value.some((item) => item.value === value)) return

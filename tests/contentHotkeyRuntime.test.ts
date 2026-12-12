@@ -1201,3 +1201,179 @@ it('非 Mac 上 Ctrl 与 Meta 同时按下不触发快捷键，先释放 Meta �
     down(keyboardEvent({key: 'T', altKey: false, ctrlKey: true, shiftKey: true}));
     expect(toggleFullPage).toHaveBeenCalledOnce();
 });
+
+describe('Issue #1531 全文翻译鼠标快捷手势（DoubleClick / MiddleClick / LongPress）', () => {
+    const pointerEvent = (overrides: Record<string, unknown> = {}) => ({
+        isTrusted: true,
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        ctrlKey: false,
+        altKey: false,
+        metaKey: false,
+        shiftKey: false,
+        target: null,
+        composedPath: () => [],
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        ...overrides,
+    });
+
+    const installPointerRuntime = async (gesture: string, siteDisabled = false) => {
+        Object.assign(mocks.config, {
+            on: true,
+            floatingBallHotkey: gesture,
+            customFloatingBallHotkey: '',
+            selectionTranslatorMode: 'disabled',
+        });
+        const winListeners = new Map<string, Listener[]>();
+        let selectedText = '';
+        vi.stubGlobal('window', {
+            getSelection: () => ({toString: () => selectedText}),
+            addEventListener: vi.fn((type: string, fn: Listener) => {
+                winListeners.set(type, [...(winListeners.get(type) ?? []), fn]);
+            }),
+        });
+        const {createContentHotkeyRuntime} = await import('@/src/app/content/hotkeyRuntime');
+        const toggleFullPage = vi.fn();
+        const controller = new AbortController();
+        const runtime = createContentHotkeyRuntime(() => siteDisabled, {toggleFullPage});
+        runtime.installFloatingBallHotkey(controller.signal);
+        const docListeners = (document as typeof document & {__listeners: Map<string, Listener[]>}).__listeners;
+        return {
+            toggleFullPage,
+            controller,
+            setSelectedText: (value: string) => { selectedText = value; },
+            emitDoc: (type: string, event: Record<string, unknown>) => {
+                for (const fn of docListeners.get(type) ?? []) fn(event);
+            },
+            emitWin: (type: string, event: Record<string, unknown>) => {
+                for (const fn of winListeners.get(type) ?? []) fn(event);
+            },
+        };
+    };
+
+    it('DoubleClick 在空白区双击触发翻译与恢复，忽略选区、交互元素、输入框、扩展 UI、修饰键及不可信事件', async () => {
+        const env = await installPointerRuntime('DoubleClick');
+        const blank = {tagName: 'DIV', id: '', getAttribute: () => null, closest: () => null, matches: () => false};
+        const first = pointerEvent({target: blank, composedPath: () => [blank]});
+        env.emitDoc('dblclick', first);
+        expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+        expect(first.preventDefault).toHaveBeenCalledOnce();
+
+        // 重复双击可再次切换（恢复原文）
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [blank]}));
+        expect(env.toggleFullPage).toHaveBeenCalledTimes(2);
+
+        // 存在非空文本选区时不劫持双击选词
+        env.setSelectedText('selected word');
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [blank]}));
+        expect(env.toggleFullPage).toHaveBeenCalledTimes(2);
+        env.setSelectedText('');
+
+        // 忽略交互元素、扩展 UI、输入框、不可信事件、非左键与修饰键组合
+        const link = {tagName: 'A', id: '', getAttribute: () => null, closest: () => null, matches: (sel: string) => sel.includes('a[href]')};
+        const ui = {tagName: 'DIV', id: 'fluent-read-floating-ball', getAttribute: () => null, closest: () => null, matches: () => false};
+        const input = {tagName: 'INPUT', id: '', getAttribute: () => null, closest: () => null, matches: (sel: string) => sel.includes('input')};
+        env.emitDoc('dblclick', pointerEvent({target: link, composedPath: () => [link]}));
+        env.emitDoc('dblclick', pointerEvent({target: ui, composedPath: () => [ui]}));
+        env.emitDoc('dblclick', pointerEvent({target: input, composedPath: () => [input]}));
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [blank], isTrusted: false}));
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [blank], button: 2}));
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [blank], ctrlKey: true}));
+        // 缺少 composedPath 时降级检查 target；含非 Element 节点时跳过并继续判断
+        const noPathBlocked = pointerEvent({target: link, composedPath: undefined});
+        env.emitDoc('dblclick', noPathBlocked);
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [null, {}, blank]}));
+        expect(env.toggleFullPage).toHaveBeenCalledTimes(3);
+
+        // 非指针手势（键盘快捷键）时 dblclick 与 mousedown 均不触发
+        mocks.config.floatingBallHotkey = 'Alt+T';
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [blank]}));
+        expect(env.toggleFullPage).toHaveBeenCalledTimes(3);
+
+        // 站点禁用或全局关闭时不触发
+        mocks.config.floatingBallHotkey = 'DoubleClick';
+        mocks.config.on = false;
+        env.emitDoc('dblclick', pointerEvent({target: blank, composedPath: () => [blank]}));
+        expect(env.toggleFullPage).toHaveBeenCalledTimes(3);
+    });
+
+    it('MiddleClick 在空白区中键单击切换全文翻译，在链接与按钮上放行默认行为', async () => {
+        const env = await installPointerRuntime('MiddleClick');
+        const blank = {tagName: 'P', id: '', getAttribute: () => null, closest: () => null, matches: () => false};
+        const link = {tagName: 'A', id: '', getAttribute: () => null, closest: () => null, matches: (sel: string) => sel.includes('a[href]')};
+
+        const linkMid = pointerEvent({button: 1, target: link, composedPath: () => [link]});
+        env.emitDoc('mousedown', linkMid);
+        expect(env.toggleFullPage).not.toHaveBeenCalled();
+        expect(linkMid.preventDefault).not.toHaveBeenCalled();
+
+        const blankMid = pointerEvent({button: 1, target: blank, composedPath: () => [blank]});
+        env.emitDoc('mousedown', blankMid);
+        expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+        expect(blankMid.preventDefault).toHaveBeenCalledOnce();
+    });
+
+    it('LongPress 满足 500ms 触发，移动超 10px、松手、失焦、切页或 abort 时彻底取消定时器', async () => {
+        vi.useFakeTimers();
+        try {
+            const env = await installPointerRuntime('LongPress');
+            const blank = {tagName: 'SECTION', id: '', getAttribute: () => null, closest: () => null, matches: () => false};
+            const buttonEl = {tagName: 'BUTTON', id: '', getAttribute: () => null, closest: () => null, matches: (sel: string) => sel.includes('button')};
+
+            // 不可信、带修饰键或非左键 mousedown 均忽略并取消长按
+            env.emitDoc('mousedown', pointerEvent({button: 0, isTrusted: false, target: blank, composedPath: () => [blank]}));
+            env.emitDoc('mousedown', pointerEvent({button: 0, ctrlKey: true, target: blank, composedPath: () => [blank]}));
+            env.emitDoc('mousedown', pointerEvent({button: 2, target: blank, composedPath: () => [blank]}));
+            await vi.advanceTimersByTimeAsync(600);
+            expect(env.toggleFullPage).not.toHaveBeenCalled();
+
+            // 按钮上长按被忽略
+            env.emitDoc('mousedown', pointerEvent({button: 0, target: buttonEl, composedPath: () => [buttonEl]}));
+            await vi.advanceTimersByTimeAsync(600);
+            expect(env.toggleFullPage).not.toHaveBeenCalled();
+
+            // 空白区静止长按 500ms 触发；微移 <= 10px 不取消
+            env.emitDoc('mousedown', pointerEvent({button: 0, clientX: 50, clientY: 50, target: blank, composedPath: () => [blank]}));
+            env.emitDoc('mousemove', pointerEvent({clientX: 55, clientY: 55}));
+            await vi.advanceTimersByTimeAsync(500);
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+
+            // 移动超过 10px 取消长按
+            env.emitDoc('mousedown', pointerEvent({button: 0, clientX: 50, clientY: 50, target: blank, composedPath: () => [blank]}));
+            env.emitDoc('mousemove', pointerEvent({clientX: 70, clientY: 50}));
+            await vi.advanceTimersByTimeAsync(600);
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+
+            // mouseup 提前松手取消长按
+            env.emitDoc('mousedown', pointerEvent({button: 0, clientX: 50, clientY: 50, target: blank, composedPath: () => [blank]}));
+            await vi.advanceTimersByTimeAsync(200);
+            env.emitDoc('mouseup', pointerEvent({button: 0}));
+            await vi.advanceTimersByTimeAsync(400);
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+
+            // 定时到期瞬间产生选区时不触发
+            env.emitDoc('mousedown', pointerEvent({button: 0, clientX: 50, clientY: 50, target: blank, composedPath: () => [blank]}));
+            env.setSelectedText('dragged text');
+            await vi.advanceTimersByTimeAsync(500);
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+            env.setSelectedText('');
+
+            // 未按下时 mousemove 为无操作；blur/abort 取消长按并清空定时器
+            env.emitDoc('mousemove', pointerEvent({clientX: 200, clientY: 200}));
+            env.emitDoc('mousedown', pointerEvent({button: 0, clientX: 50, clientY: 50, target: blank, composedPath: () => [blank]}));
+            env.emitWin('blur', {});
+            await vi.advanceTimersByTimeAsync(600);
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+
+            env.emitDoc('mousedown', pointerEvent({button: 0, clientX: 50, clientY: 50, target: blank, composedPath: () => [blank]}));
+            env.controller.abort();
+            await vi.advanceTimersByTimeAsync(600);
+            expect(env.toggleFullPage).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

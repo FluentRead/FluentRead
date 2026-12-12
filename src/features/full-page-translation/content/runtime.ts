@@ -38,7 +38,7 @@ import type {
     TranslationCandidate,
     TranslationScope,
 } from "@/src/core/translation/public";
-import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {shouldSkipChineseTargetParagraph, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import { config } from "@/src/services/config/store";
 import type { FullPageTranslationMode } from "@/src/core/config/model";
 import { consumeEagerTranslationBudget } from "@/src/features/full-page-translation/content/eagerTranslation";
@@ -692,10 +692,12 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             && !/[\r\n]/u.test(firstChild.nodeValue ?? '')
             ? extracted
             : candidateSourceText(candidate, core, {...candidateProtectionOptions, includeInlineCodeForLanguage: true});
+        // 中文目标下含连续汉字正文且无日韩假名/谚文的段落直接保留原文，
+        // 避免识别为混合的中文段落被再翻一遍后双语显示两遍中文。
         if (shouldSkipTranslationForTarget(
             detectionSource,
             translationConfig.targetLanguage, translationConfig.excludedLanguages,
-        )) {
+        ) || shouldSkipChineseTargetParagraph(detectionSource, translationConfig.targetLanguage)) {
             return {kind: 'unchanged' as const, source: extracted};
         }
         return {kind: 'proceed' as const, source: extracted};

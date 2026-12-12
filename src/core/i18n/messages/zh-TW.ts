@@ -41,6 +41,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
+import {selectionCardMessages} from './selectionCard';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
@@ -71,6 +72,7 @@ export const zhTWMessages = {
     "toolbar.openPopup": "開啟快捷面板",
     ...toolbarActionMessages['zh-TW'], ...contextMenuAdaptiveMessages['zh-TW'],
     ...inputWritingMessages['zh-TW'],
+    ...selectionCardMessages['zh-TW'],
     ...translationLoadingStylesMessages['zh-TW'],
     ...documentLandingMessages['zh-TW'],
     ...pdfFigureTranslationMessages['zh-TW'],

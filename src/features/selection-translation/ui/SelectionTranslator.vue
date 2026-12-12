@@ -1963,6 +1963,14 @@ async function requestTranslation(request: SelectionContentRequest): Promise<voi
     if (cause instanceof Error && cause.name === 'AbortError') return;
     console.error('Selection translation error:', cause);
     const {kind, code} = serializeTranslationError(cause);
+    // 服务原样返回所选文本：如实展示原文并说明原因，保留重试与切换服务入口，而不是只报“翻译失败”。
+    if (code === 'UNTRANSLATED_RESPONSE') {
+      translationParts.value = [{kind: 'text', text}];
+      translationResult.value = text;
+      translationAnswer.value = {...request, answer: text};
+      error.value = t('selection.untranslatedNotice');
+      return;
+    }
     error.value = code === BROWSER_TRANSLATION_PREPARATION_REQUIRED || code === BROWSER_TRANSLATION_UNAVAILABLE
       ? t(`diagnostics.${code}.detail`)
       : kind === 'authentication' ? '密钥或权限无效' : '翻译失败，请重试';

@@ -42,6 +42,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
+import {selectionCardMessages} from './selectionCard';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
@@ -61,6 +62,7 @@ export const esESMessages = {
     "toolbar.openPopup": "Abrir panel rápido",
     ...toolbarActionMessages['es-ES'], ...contextMenuAdaptiveMessages['es-ES'],
     ...inputWritingMessages['es-ES'],
+    ...selectionCardMessages['es-ES'],
     ...translationLoadingStylesMessages['es-ES'],
     ...documentLandingMessages['es-ES'],
     ...pdfFigureTranslationMessages['es-ES'],

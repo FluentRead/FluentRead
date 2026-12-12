@@ -1,6 +1,7 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {buildConfigHistoryTimeline} from '@/src/features/settings/model/configHistory';
 import {services} from '@/src/core/config/catalog';
+import {normalizeConfig} from '@/src/core/config/model';
 
 import {
     CONFIG_HISTORY_LIMIT,
@@ -476,5 +477,116 @@ describe('设置历史的具体修改时间线', () => {
         const cyclicB: Record<string, unknown> = {flag: true};
         cyclicB.self = cyclicB;
         expect(configPatchValuesEqual(cyclicA, cyclicB)).toBe(true);
+    });
+
+    it('恢复缺少 aiPlatformDefaultRemovalMigrated 的旧无凭据快照时，保留当前已有 API Key 的平台不误禁用', () => {
+        const legacySnapshot = {
+            ...baseConfig,
+            disabledTranslationServices: [],
+            to: 'fr',
+        };
+        const current = {
+            ...baseConfig,
+            aiPlatformDefaultRemovalMigrated: true,
+            disabledTranslationServices: ['cloudgpu'],
+            apiKeys: {runcrate: ['sk-runcrate-fixture']},
+            token: {runcrate: 'sk-runcrate-fixture'},
+        };
+        const restored = restoreRestorableConfig(legacySnapshot, current);
+        expect(restored.to).toBe('fr');
+        expect(restored.aiPlatformDefaultRemovalMigrated).toBe(true);
+        expect(restored.disabledTranslationServices).not.toContain('runcrate');
+        expect(restored.disabledTranslationServices).toContain('cloudgpu');
+        expect(restored.apiKeys.runcrate).toEqual(['sk-runcrate-fixture']);
+
+        // 显式携带 aiPlatformDefaultRemovalMigrated 的快照仍尊重快照自身的禁用列表；非对象快照安全回退默认
+        const explicitRestored = restoreRestorableConfig({
+            ...legacySnapshot,
+            aiPlatformDefaultRemovalMigrated: true,
+            disabledTranslationServices: ['runcrate'],
+        }, current);
+        expect(explicitRestored.disabledTranslationServices).toEqual(['runcrate']);
+        expect(restoreRestorableConfig(null, current).aiPlatformDefaultRemovalMigrated).toBe(true);
+    });
+
+    it('历史运行时初始读取失败后不覆盖已有记录，恢复可读后无损追写并去重重复回声通知', async () => {
+        const {createConfigHistoryRuntime} = await import('@/src/services/config/historyRuntime');
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        try {
+            let stored: unknown = {
+                schemaVersion: 1,
+                entries: [
+                    {version: 3, savedAt: '2026-12-01T00:00:00.000Z', config: {...baseConfig, to: 'en'}},
+                    {version: 4, savedAt: '2026-12-02T00:00:00.000Z', config: {...baseConfig, to: 'ja'}},
+                ],
+                cursor: 1,
+                nextVersion: 5,
+            };
+            const watchers = new Set<(value: unknown) => void>();
+            const getItem = vi.fn(async (_key: string) => structuredClone(stored));
+            const setItem = vi.fn(async (_key: string, value: unknown) => {
+                stored = structuredClone(value);
+                for (const watcher of watchers) watcher(structuredClone(value));
+            });
+            const storage = {
+                getItem: <T>(key: string) => getItem(key) as Promise<T | null>,
+                setItem,
+                watch: <T>(_key: string, listener: (value: T | null) => void) => {
+                    const wrapped = (value: unknown) => listener(value as T | null);
+                    watchers.add(wrapped);
+                    return () => { watchers.delete(wrapped); };
+                },
+            };
+
+            getItem.mockRejectedValueOnce(new Error('idb boot error'));
+            getItem.mockRejectedValueOnce(new Error('idb still down'));
+
+            let currentConfig = normalizeConfig({...baseConfig, to: 'ja'});
+            const runtime = createConfigHistoryRuntime({
+                storage,
+                ready: () => Promise.resolve(),
+                getConfig: () => currentConfig,
+                getRevision: () => 4,
+                isTrusted: () => true,
+                isWriteOwner: () => true,
+                commit: async (next) => { currentConfig = next; },
+            });
+            await runtime.ready;
+            expect(setItem).not.toHaveBeenCalled();
+
+            // 存储依然不可读时拒绝覆盖已有历史
+            await expect(runtime.flushSnapshot(toRestorableConfig({...baseConfig, to: 'ko'})))
+                .rejects.toThrow('idb still down');
+            expect(setItem).not.toHaveBeenCalled();
+
+            // 恢复可读后先加载已有 v3/v4，再追加 v5，且同步 watch 回声不触发重复通知
+            const listener = vi.fn();
+            const unsub = runtime.subscribe(listener);
+            listener.mockClear();
+            await runtime.flushSnapshot(toRestorableConfig({...baseConfig, to: 'ko'}));
+            expect(runtime.getSnapshot().entries.map(item => item.version)).toEqual([3, 4, 5]);
+            expect(setItem).toHaveBeenCalledOnce();
+            // 恢复 + 写入共 2 次状态变更，同步 watch 回声被 serialized 比较去重不额外触发第 3 次
+            expect(listener).toHaveBeenCalledTimes(2);
+            unsub();
+
+            // 初始读取失败且恢复后存储为空时平滑沿用基线执行撤销/恢复
+            stored = null;
+            getItem.mockRejectedValueOnce(new Error('cold read fail'));
+            const emptyRuntime = createConfigHistoryRuntime({
+                storage,
+                ready: () => Promise.resolve(),
+                getConfig: () => currentConfig,
+                getRevision: () => 1,
+                isTrusted: () => true,
+                isWriteOwner: () => true,
+                commit: async (next) => { currentConfig = next; },
+            });
+            await emptyRuntime.ready;
+            const afterUndo = await emptyRuntime.applyAction('undo');
+            expect(afterUndo.entries).toHaveLength(1);
+        } finally {
+            errorSpy.mockRestore();
+        }
     });
 });

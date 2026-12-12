@@ -43,8 +43,13 @@ const DEFAULT_TEXT_ENCODER = new TextEncoder();
 const DEFAULT_TEXT_DECODER = new TextDecoder();
 const DERIVED_KEY_CACHE_LIMIT = 16;
 const DECRYPTED_JSON_CACHE_LIMIT = 8;
+const SENSITIVE_DECRYPT_CACHE_AAD_PATTERN = /(?:^|\0)(?:session:|local:credentials$|local:cloudSyncCustomPassphrase:)/u;
 const derivedKeyCache = new WeakMap<Crypto, Map<string, Promise<CryptoKey>>>();
 const decryptedJsonCache = new WeakMap<Crypto, Map<string, string>>();
+
+function isSensitiveAdditionalData(additionalData: string): boolean {
+    return additionalData.length > 0 && SENSITIVE_DECRYPT_CACHE_AAD_PATTERN.test(additionalData);
+}
 
 function createDefaultRuntime(): ConfigCryptoRuntime {
     if (!globalThis.crypto?.subtle) throw new Error('当前浏览器不支持配置加密');
@@ -120,12 +125,18 @@ export async function decryptConfigValue(
 ): Promise<unknown> {
     if (!isEncryptedConfigPayload(value)) throw new TypeError('配置密文格式无效或版本不受支持');
     // 每次 AES-GCM 写入都生成随机 IV；(keyMaterial, additionalData, iv, ciphertext) 唯一确定明文，
-    // 多标签页并发读取未变记录时跳过重复 WebCrypto 解密与 Base64 解码，返回新解析副本避免共享可变对象。
-    const cacheKey = `${keyMaterial}\0${additionalData}\0${value.iv}\0${value.ciphertext}`;
-    const plaintextBucket = getCacheBucket(decryptedJsonCache, runtime.crypto);
-    const cachedJson = plaintextBucket.get(cacheKey);
-    if (cachedJson !== undefined) {
-        return JSON.parse(cachedJson);
+    // 多标签页并发读取未变记录时跳过重复 WebCrypto 解密与 Base64 解码，返回新解析副本避免共享可变对象；
+    // 凭据、会话记录与自定义 E2EE 口令跳过明文缓存，防止遗忘或删除后明文滞留堆内存。
+    const cacheable = !isSensitiveAdditionalData(additionalData);
+    const cacheKey = cacheable ? `${keyMaterial}\0${additionalData}\0${value.iv}\0${value.ciphertext}` : '';
+    const plaintextBucket = cacheable ? getCacheBucket(decryptedJsonCache, runtime.crypto) : null;
+    if (plaintextBucket) {
+        const cachedJson = plaintextBucket.get(cacheKey);
+        if (cachedJson !== undefined) {
+            plaintextBucket.delete(cacheKey);
+            plaintextBucket.set(cacheKey, cachedJson);
+            return JSON.parse(cachedJson);
+        }
     }
     const key = await deriveEncryptionKey(runtime, keyMaterial);
     let plaintext: ArrayBuffer;
@@ -145,8 +156,10 @@ export async function decryptConfigValue(
     const decoded = runtime.decoder.decode(plaintext);
     try {
         const parsed = JSON.parse(decoded);
-        if (plaintextBucket.size >= DECRYPTED_JSON_CACHE_LIMIT) plaintextBucket.delete(plaintextBucket.keys().next().value!);
-        plaintextBucket.set(cacheKey, decoded);
+        if (plaintextBucket) {
+            if (plaintextBucket.size >= DECRYPTED_JSON_CACHE_LIMIT) plaintextBucket.delete(plaintextBucket.keys().next().value!);
+            plaintextBucket.set(cacheKey, decoded);
+        }
         return parsed;
     } catch {
         throw new Error('配置明文不是有效 JSON');

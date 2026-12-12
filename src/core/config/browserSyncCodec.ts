@@ -163,14 +163,19 @@ async function compressPayloadBytes(
     const writer = stream.writable.getWriter();
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
-    const writePromise = writer.write(copy).then(() => writer.close());
-    const compressed = await readStreamWithLimit(
-        stream.readable as ReadableStream<Uint8Array>,
-        BROWSER_SYNC_MAX_TOTAL_BYTES * 2,
-        'quota',
-    );
-    await writePromise;
-    return {bytes: compressed, encoding: 'gzip+b64url'};
+    const writePromise = writer.write(copy).then(() => writer.close()).catch(() => undefined);
+    try {
+        const compressed = await readStreamWithLimit(
+            stream.readable as ReadableStream<Uint8Array>,
+            BROWSER_SYNC_MAX_TOTAL_BYTES * 2,
+            'quota',
+        );
+        await writePromise;
+        return {bytes: compressed, encoding: 'gzip+b64url'};
+    } catch (error) {
+        await writePromise;
+        throw error;
+    }
 }
 
 async function decompressPayloadBytes(

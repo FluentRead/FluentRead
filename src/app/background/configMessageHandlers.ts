@@ -68,6 +68,7 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
 ): Array<BackgroundMessageHandler<TContext>> {
     // 与右键菜单等后台内部写入共用同一条队列，防止并发保存相互覆盖。
     const mutations = backgroundConfigMutations;
+    const isExtensionUrl = (url: string) => url.startsWith(browser.runtime.getURL('/'));
     const googleDriveHandler = (import.meta.env.BROWSER === 'safari'
         || import.meta.env.BROWSER === 'firefox'
         || import.meta.env.BROWSER === 'edge')
@@ -81,7 +82,7 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         saveConfig,
         getCurrentRevision: getConfigRevision,
         runMutation: mutations.run,
-        isExtensionUrl: (url) => url.startsWith(browser.runtime.getURL('/')),
+        isExtensionUrl,
     });
     return [
         ...createOfficialSiteRuleHandlers<TContext>(),
@@ -94,7 +95,7 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         createPopupStartupHandler({
             ready: configReady,
             getSetupCompleted: () => config.uiLanguageSetupCompleted,
-            isExtensionUrl: (url) => url.startsWith(browser.runtime.getURL('/')),
+            isExtensionUrl,
         }),
         createConfigStorageReadHandler({
             ready: configReady,
@@ -104,17 +105,20 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
                 if (key === 'local:configAutoBackups') await configAutoBackupsReady;
                 return configStorage.getItem(key);
             },
-            isExtensionUrl: (url) => url.startsWith(browser.runtime.getURL('/')),
+            watch: typeof configStorage.watch === 'function'
+                ? (key, listener) => configStorage.watch(key, listener)
+                : undefined,
+            isExtensionUrl,
         }),
         createConfigCountIncrementHandler((delta, operationId) => (
             mutations.run(() => incrementConfigCount(delta, operationId))
         )),
         createConfigHistoryHandler((action, version) => (
             mutations.run(() => applyConfigHistoryAction(action, version))
-        )),
+        ), isExtensionUrl),
         createConfigAutoBackupRestoreHandler((version) => (
             mutations.run(() => restoreConfigAutoBackup(version))
-        )),
+        ), isExtensionUrl),
         persistence,
         createConfigPersistenceBatchHandler(persistence),
     ] as Array<BackgroundMessageHandler<TContext>>;

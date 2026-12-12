@@ -27,6 +27,7 @@ export default {
             'tests/cloudSyncFoundation.test.ts',
             'tests/cloudSyncHubUi.test.ts',
             'tests/cloudLearningSync.test.ts',
+            'tests/learningSyncMergeCompat.test.ts',
             'tests/cloudAutoSync.test.ts',
             'tests/dropboxApi.test.ts',
             'tests/dropboxAuth.test.ts',

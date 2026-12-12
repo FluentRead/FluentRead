@@ -64,5 +64,9 @@
     "settings.drive.back": "上一步",
     "settings.drive.continue": "繼續"
   },
-  "legacy": {}
+  "legacy": {
+    "信息高亮": "資訊高亮",
+    "点击选区翻译": "點擊選區翻譯",
+    "点击选区快捷键": "點擊選區快捷鍵"
+  }
 }

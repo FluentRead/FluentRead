@@ -588,6 +588,20 @@ function mergeVocabularyContexts(
         .slice(-LEARNING_SYNC_MAX_VOCABULARY_CONTEXTS);
 }
 
+function canonicalizeValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(canonicalizeValue);
+    if (!isPlainRecord(value)) return value;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+        if (value[key] !== undefined) sorted[key] = canonicalizeValue(value[key]);
+    }
+    return sorted;
+}
+
+function valuesEqual(left: unknown, right: unknown): boolean {
+    return JSON.stringify(canonicalizeValue(left)) === JSON.stringify(canonicalizeValue(right));
+}
+
 function mergeVocabularyEntry(
     local: LearningSyncVocabularyEntry,
     remote: LearningSyncVocabularyEntry,
@@ -599,7 +613,13 @@ function mergeVocabularyEntry(
         const prev = translations[lang];
         if (!prev || snap.updatedAt >= prev.updatedAt) translations[lang] = {...snap};
     }
-    const noteSource = (remote.noteUpdatedAt ?? 0) > (local.noteUpdatedAt ?? 0) ? remote : local;
+    const localNoteTime = local.noteUpdatedAt ?? 0;
+    const remoteNoteTime = remote.noteUpdatedAt ?? 0;
+    const noteSource = remoteNoteTime > localNoteTime
+        ? remote
+        : localNoteTime > remoteNoteTime
+            ? local
+            : (local.note !== undefined ? local : remote);
     const localReviewRank = local.lastReviewedAt ?? -1;
     const remoteReviewRank = remote.lastReviewedAt ?? -1;
     const remoteReviewWins = remoteReviewRank > localReviewRank
@@ -615,7 +635,12 @@ function mergeVocabularyEntry(
         term: newerMeta.term,
         normalizedTerm: local.normalizedTerm,
         ...(kind ? {kind} : {}),
-        ...(noteSource.noteUpdatedAt !== undefined ? {note: noteSource.note ?? '', noteUpdatedAt: noteSource.noteUpdatedAt} : {}),
+        ...(noteSource.note !== undefined || noteSource.noteUpdatedAt !== undefined
+            ? {
+                note: noteSource.note ?? '',
+                ...(noteSource.noteUpdatedAt !== undefined ? {noteUpdatedAt: noteSource.noteUpdatedAt} : {}),
+            }
+            : {}),
         translations,
         phonetic: newerMeta.phonetic || local.phonetic || remote.phonetic,
         partOfSpeech: newerMeta.partOfSpeech || local.partOfSpeech || remote.partOfSpeech,
@@ -660,8 +685,8 @@ export function mergeLearningVocabulary(
             const localView = {...combined, contexts: combined.contexts.map(c => stripContext(c, includeContext))};
             const normalizedLocal = {...entry, contexts: entry.contexts.map(c => stripContext(c, includeContext))};
             const normalizedRemote = {...peer, id: entry.id, contexts: peer.contexts.map(c => stripContext(c, preserveRemoteContext))};
-            if (JSON.stringify(localView) !== JSON.stringify(normalizedLocal)) updatedFromRemote++;
-            if (JSON.stringify(combined) !== JSON.stringify(normalizedRemote)) updatedToRemote++;
+            if (!valuesEqual(localView, normalizedLocal)) updatedFromRemote++;
+            if (!valuesEqual(combined, normalizedRemote)) updatedToRemote++;
             mergedEntries.push(combined);
         }
     }
@@ -712,7 +737,12 @@ export function mergeLearningPersonalCorrections(
     const projectMap = new Map<string, LearningSyncCorrectionProject>();
     for (const project of left.projects) projectMap.set(project.id, {...project});
     for (const project of right.projects) {
-        if (!projectMap.has(project.id) && projectMap.size < LEARNING_SYNC_MAX_CORRECTION_PROJECTS) {
+        const existing = projectMap.get(project.id);
+        if (existing) {
+            if (right.revision > left.revision && project.label !== existing.label) {
+                projectMap.set(project.id, {...project});
+            }
+        } else if (projectMap.size < LEARNING_SYNC_MAX_CORRECTION_PROJECTS) {
             projectMap.set(project.id, {...project});
         }
     }
@@ -748,7 +778,7 @@ export function mergeLearningPersonalCorrections(
             updatedFromRemote++;
             mergedEntries.push({...peer, id: entry.id, scope: {...peer.scope}});
         } else {
-            if (JSON.stringify({...entry, id: peer.id}) !== JSON.stringify(peer)) updatedToRemote++;
+            if (!valuesEqual({...entry, id: peer.id}, peer)) updatedToRemote++;
             mergedEntries.push({...entry, scope: {...entry.scope}});
         }
     }
@@ -765,15 +795,27 @@ export function mergeLearningPersonalCorrections(
 
     const maxEntryRevision = mergedEntries.reduce((max, entry) => Math.max(max, entry.revision), 0);
     const revision = Math.max(left.revision, right.revision, maxEntryRevision);
-    const projectsChanged = projectMap.size !== left.projects.length || projectMap.size !== right.projects.length;
-    const membershipsChanged = membershipMap.size !== left.memberships.length || membershipMap.size !== right.memberships.length;
+    const mergedProjects = [...projectMap.values()];
+    const mergedMemberships = [...membershipMap.values()].slice(0, LEARNING_SYNC_MAX_CORRECTIONS);
+    const leftProjectsById = new Map(left.projects.map(project => [project.id, project.label]));
+    const rightProjectsById = new Map(right.projects.map(project => [project.id, project.label]));
+    const projectsChanged = mergedProjects.length !== left.projects.length
+        || mergedProjects.length !== right.projects.length
+        || mergedProjects.some(project => leftProjectsById.get(project.id) !== project.label
+            || rightProjectsById.get(project.id) !== project.label);
+    const leftMembershipsByMaterial = new Map(left.memberships.map(item => [item.materialId, item.projectId]));
+    const rightMembershipsByMaterial = new Map(right.memberships.map(item => [item.materialId, item.projectId]));
+    const membershipsChanged = mergedMemberships.length !== left.memberships.length
+        || mergedMemberships.length !== right.memberships.length
+        || mergedMemberships.some(item => leftMembershipsByMaterial.get(item.materialId) !== item.projectId
+            || rightMembershipsByMaterial.get(item.materialId) !== item.projectId);
     return {
         merged: {
             version: 1,
             revision,
             entries: mergedEntries,
-            projects: [...projectMap.values()],
-            memberships: [...membershipMap.values()].slice(0, LEARNING_SYNC_MAX_CORRECTIONS),
+            projects: mergedProjects,
+            memberships: mergedMemberships,
         },
         diff: {
             localCount: left.entries.length,
@@ -787,6 +829,12 @@ export function mergeLearningPersonalCorrections(
     };
 }
 
+function sortMaterialNotes(notes: readonly LearningSyncMaterialNote[]): LearningSyncMaterialNote[] {
+    return [...notes].sort(
+        (a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0) || a.id.localeCompare(b.id),
+    );
+}
+
 function mergeMaterialNotes(
     left: readonly LearningSyncMaterialNote[],
     right: readonly LearningSyncMaterialNote[],
@@ -798,7 +846,7 @@ function mergeMaterialNotes(
         const prevTime = prev ? (prev.updatedAt ?? prev.createdAt ?? 0) : -1;
         if (!prev || noteTime >= prevTime) byId.set(note.id, {...note});
     }
-    return [...byId.values()].slice(0, LEARNING_SYNC_MAX_MATERIAL_NOTES);
+    return sortMaterialNotes([...byId.values()]).slice(0, LEARNING_SYNC_MAX_MATERIAL_NOTES);
 }
 
 function mergeReadingMaterialRecord(
@@ -848,6 +896,15 @@ export function mergeLearningReadingMaterials(
     let addedToRemote = 0;
     let updatedToRemote = 0;
 
+    const normalizeMaterialForCompare = (material: LearningSyncReadingMaterial) => {
+        const {aliases, ...rest} = material;
+        return {
+            ...rest,
+            notes: sortMaterialNotes(material.notes),
+            ...(aliases && aliases.length > 0 ? {aliases} : {}),
+        };
+    };
+
     for (const item of localList) {
         const peer = remoteMap.get(item.identityKey);
         if (!peer) {
@@ -855,8 +912,8 @@ export function mergeLearningReadingMaterials(
             merged.push(structuredClone(item));
         } else {
             const combined = mergeReadingMaterialRecord(item, peer);
-            if (JSON.stringify(combined) !== JSON.stringify(item)) updatedFromRemote++;
-            if (JSON.stringify(combined) !== JSON.stringify({...peer, id: item.id})) updatedToRemote++;
+            if (!valuesEqual(combined, normalizeMaterialForCompare(item))) updatedFromRemote++;
+            if (!valuesEqual(combined, normalizeMaterialForCompare({...peer, id: item.id}))) updatedToRemote++;
             merged.push(combined);
         }
     }

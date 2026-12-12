@@ -229,21 +229,39 @@ export function createConfigPersistenceHandler<TConfig>(
     dependencies: ConfigPersistenceDependencies<TConfig>,
 ): BackgroundMessageHandler<ConfigPersistenceContext, ConfigPersistenceMessage, ConfigPersistenceResponse> {
     let persistQueue: Promise<void> = Promise.resolve();
-    const latestSequenceByClient = new Map<string, number>();
+    const latestReplaceSequenceByClient = new Map<string, number>();
     const committedSequenceByClient = new Map<string, number>();
-    const activeSequenceByClient = new Map<string, {sequence: number; result: Promise<number>}>();
+    const activeRequestsByClient = new Map<string, Map<number, {
+        keys: ReadonlySet<string>;
+        result: Promise<number>;
+    }>>();
     const localCoordinator = createConfigMutationCoordinator();
     const runMutation = dependencies.runMutation || localCoordinator.run;
+    const readRevision = () => dependencies.getCurrentRevision?.() ?? 0;
 
     function recordClientSequence(map: Map<string, number>, clientId: string, sequence: number): void {
         map.delete(clientId);
         map.set(clientId, sequence);
         if (map.size <= CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT) return;
         for (const existingClientId of map.keys()) {
-            if (existingClientId === clientId || activeSequenceByClient.has(existingClientId)) continue;
+            if (existingClientId === clientId || activeRequestsByClient.has(existingClientId)) continue;
             map.delete(existingClientId);
             if (map.size <= CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT) break;
         }
+    }
+
+    function isSupersededRequest(request: ParsedConfigPersistenceRequest): boolean {
+        if (!request.sequence) return false;
+        const latestReplaceSequence = latestReplaceSequenceByClient.get(request.clientId) || 0;
+        if (request.sequence < latestReplaceSequence) return true;
+        if (request.mode !== 'patch') return false;
+        const activeMap = activeRequestsByClient.get(request.clientId);
+        if (!activeMap) return false;
+        const patchKeys = Object.keys(request.config);
+        for (const [sequence, entry] of activeMap) {
+            if (sequence > request.sequence && patchKeys.every((key) => entry.keys.has(key))) return true;
+        }
+        return false;
     }
 
     return {
@@ -253,31 +271,29 @@ export function createConfigPersistenceHandler<TConfig>(
             if (request.sequence) {
                 const committedSequence = committedSequenceByClient.get(request.clientId) || 0;
                 if (request.sequence <= committedSequence) {
-                    return {success: true, revision: dependencies.getCurrentRevision?.() ?? 0};
+                    return {success: true, revision: readRevision()};
                 }
-
-                const latestSequence = latestSequenceByClient.get(request.clientId) || 0;
-                if (request.sequence < latestSequence) {
-                    return {success: true, revision: dependencies.getCurrentRevision?.() ?? 0};
-                }
-                const active = activeSequenceByClient.get(request.clientId);
-                if (request.sequence === latestSequence && active?.sequence === request.sequence) {
+                const active = activeRequestsByClient.get(request.clientId)?.get(request.sequence);
+                if (active) {
                     return {success: true, revision: await active.result};
                 }
-                if (request.sequence > latestSequence) {
-                    recordClientSequence(latestSequenceByClient, request.clientId, request.sequence);
+                if (isSupersededRequest(request)) {
+                    return {success: true, revision: readRevision()};
+                }
+                if (request.mode === 'replace') {
+                    recordClientSequence(latestReplaceSequenceByClient, request.clientId, request.sequence);
                 }
             }
 
             const persist = persistQueue.then(() => runMutation(async () => {
-                    // 步骤 1：队列轮到当前请求时再判断它是否仍是该 client 的最新序列。
-                    if (request.sequence && latestSequenceByClient.get(request.clientId) !== request.sequence) {
-                        return dependencies.getCurrentRevision?.() ?? 0;
+                    // 步骤 1：队列轮到当前请求时再判断它是否已被更新的 replace 或覆盖全部同字段的 patch 取代。
+                    if (isSupersededRequest(request)) {
+                        return readRevision();
                     }
                     await dependencies.ready;
-                    // 水合的 await 期间同一客户端可能提交更新的序号，旧请求不能写入历史或触发 CAS 冲突。
-                    if (request.sequence && latestSequenceByClient.get(request.clientId) !== request.sequence) {
-                        return dependencies.getCurrentRevision?.() ?? 0;
+                    // 水合的 await 期间同一客户端可能提交取代请求，旧请求不能写入历史或触发 CAS 冲突。
+                    if (isSupersededRequest(request)) {
+                        return readRevision();
                     }
 
                     const currentRevision = dependencies.getCurrentRevision?.();
@@ -311,17 +327,28 @@ export function createConfigPersistenceHandler<TConfig>(
                     }
                     // 必须在同一个 mutation 临界区内捕获本次提交 revision；释放队列后
                     // 其他恢复可能立刻推进全局 revision，不能把它误报成本请求的版本。
-                    return dependencies.getCurrentRevision?.() ?? 0;
+                    return readRevision();
                 }));
             persistQueue = persist.then(() => undefined, () => undefined);
-            const active = request.sequence ? {sequence: request.sequence, result: persist} : null;
-            if (active) activeSequenceByClient.set(request.clientId, active);
+            const activeEntry = request.sequence
+                ? {keys: new Set(Object.keys(request.config)), result: persist}
+                : null;
+            if (activeEntry) {
+                let clientActive = activeRequestsByClient.get(request.clientId);
+                if (!clientActive) {
+                    clientActive = new Map();
+                    activeRequestsByClient.set(request.clientId, clientActive);
+                }
+                clientActive.set(request.sequence, activeEntry);
+            }
             try {
                 const committedRevision = await persist;
                 return {success: true, revision: committedRevision};
             } finally {
-                if (activeSequenceByClient.get(request.clientId) === active) {
-                    activeSequenceByClient.delete(request.clientId);
+                if (activeEntry) {
+                    const clientActive = activeRequestsByClient.get(request.clientId)!;
+                    clientActive.delete(request.sequence);
+                    if (clientActive.size === 0) activeRequestsByClient.delete(request.clientId);
                 }
             }
         },

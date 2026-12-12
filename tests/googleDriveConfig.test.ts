@@ -307,4 +307,79 @@ describe('普通云备份范围与 v1 兼容', () => {
         }
         validateDriveSyncConsent(false); validateDriveSyncConsent(true);
     });
+
+    it('普通备份恢复保留旧备份缺失的全部新版本设置，且服务映射中的 deeplx/custom 键不被误排除', () => {
+        expect(() => toDriveSyncConfig(null)).toThrow('JSON 对象');
+        const local = complete({
+            glossaryLibraries: [{id: 'g1', name: '术语库', enabled: true, entries: [{source: 'AI', target: '人工智能'}]}],
+            wholePageTranslateEngine: 'default-service',
+            commandPaletteEnabled: false,
+            serviceRequestLimits: {
+                deeplx: {enabled: true, limits: {maxConcurrentTranslations: 2, translationRequestsPerSecond: 1, translationRequestsPerMinute: 10}},
+                openai: {enabled: true, limits: {maxConcurrentTranslations: 4, translationRequestsPerSecond: 2, translationRequestsPerMinute: 20}},
+            },
+            modelRequestLimits: {
+                custom: {'my-model': {enabled: true, limits: {maxConcurrentTranslations: 1, translationRequestsPerSecond: 1, translationRequestsPerMinute: 5}}},
+            },
+            modelVision: {custom: {'my-model': true}},
+        });
+        const projected = projectDriveSyncConfig(local);
+        expect(projected.serviceRequestLimits).toEqual(local.serviceRequestLimits);
+        expect(projected.modelRequestLimits).toEqual(local.modelRequestLimits);
+        expect(projected.modelVision).toEqual(local.modelVision);
+        expect(projected).not.toHaveProperty('selectionDictionaryWorkspace');
+        expect(projected).not.toHaveProperty('aiPlatformDefaultRemovalMigrated');
+        expect(projected).not.toHaveProperty('freeTranslationBilibiliDefaultApplied');
+
+        // 含 deeplx/custom 映射键的 v2 快照可无损往返，旧版携带内部迁移标记的 v2 快照也兼容零冲突
+        const payload = completePayload(local) as {format: string; version: number; scope: string; config: Record<string, unknown>};
+        expect(parseDriveSyncSnapshot(payload).config.serviceRequestLimits).toEqual(local.serviceRequestLimits);
+        const withLegacyMigrationFlags = {
+            ...payload,
+            config: {
+                ...payload.config,
+                aiPlatformDefaultRemovalMigrated: true,
+                freeTranslationBilibiliDefaultApplied: true,
+            },
+        };
+        expect(parseDriveSyncSnapshot(withLegacyMigrationFlags).config).toEqual(projected);
+
+        // 旧版本 v2 快照缺失新设置时，恢复不清空本机已配置的新功能设置与术语库
+        const olderRemote: Record<string, unknown> = {...projected, theme: 'dark'};
+        delete olderRemote.glossaryLibraries;
+        delete olderRemote.wholePageTranslateEngine;
+        delete olderRemote.commandPaletteEnabled;
+        delete olderRemote.serviceRequestLimits;
+        const restored = restoreDriveSyncSettings(local, olderRemote);
+        expect(restored.theme).toBe('dark');
+        expect(restored.glossaryLibraries).toEqual(local.glossaryLibraries);
+        expect(restored.wholePageTranslateEngine).toBe('default-service');
+        expect(restored.commandPaletteEnabled).toBe(false);
+        expect(restored.serviceRequestLimits).toEqual(local.serviceRequestLimits);
+        expect(restored.selectionDictionaryWorkspace).toEqual(local.selectionDictionaryWorkspace);
+
+        // 新增可见字段在差异预览中展示可读名称且复合对象 informationHighlight 整组展示
+        const diff = buildDriveSyncDiff(
+            null,
+            {
+                documentTranslateImages: true,
+                informationHighlight: {enabled: false, mode: 'keyword'},
+                selectionClickSelectEnabled: false,
+                selectionClickSelectHotkey: 'Alt+S',
+            },
+            {
+                documentTranslateImages: false,
+                informationHighlight: {enabled: true, mode: 'semantic'},
+                selectionClickSelectEnabled: true,
+                selectionClickSelectHotkey: 'Ctrl+S',
+            },
+        );
+        expect(diff.changes.map(change => change.label)).toEqual([
+            '翻译文档内嵌图片',
+            '信息高亮',
+            '点击选区翻译',
+            '点击选区快捷键',
+        ]);
+        expect(() => toDriveSyncConfig(null)).toThrow('配置必须是 JSON 对象');
+    });
 });

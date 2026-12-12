@@ -15,6 +15,8 @@ import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {analyzePdfPageLayout, extractPdfGraphicsShapes, pdfLayoutLines, type PdfLayoutAtom} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
+import {applyPdfDocumentPostPass, detectRunningHeaderFooterBlocks} from '@/src/features/document-translation/core/pdfDocumentPostPass';
+import type {DocumentSegment, PdfDocumentBlock, PdfDocumentPage} from '@/src/features/document-translation/core/document';
 import {detectRuleTableRegions} from '@/src/features/document-translation/core/pdfTableStructure';
 import {findDocumentLiteralTerms} from '@/src/core/translation/documentLiterals';
 import {protectGlossaryText} from '@/src/core/glossary';
@@ -2511,5 +2513,169 @@ console.log('result:' + JSON.stringify({results, unchanged:before===JSON.stringi
         ], 600, []);
         expect(regions).toHaveLength(1);
         expect(regions[0]).toMatchObject({x: 40, width: 199});
+    });
+
+    it.each([
+        'Fig. 1 Architecture overview',
+        '图 1 系统架构示意',
+        '表 2：不同模型对比',
+        'Listing 1 Quick sort implementation',
+        'Algorithm 1 Iterative optimization',
+    ])('does not absorb caption "%s" above a single-column figure into preservedRegions', captionText => {
+        const figure = {kind: 'image' as const, x: 60, y: 140, width: 220, height: 120};
+        const result = analyze([
+            atom(captionText, 60, 132, 180, 10),
+            atom('This paragraph below describes the figure in full detail for context.', 60, 290, 240, 10),
+        ], [figure]);
+        const caption = result.blocks.find(b => b.source === captionText);
+        expect(caption).toMatchObject({kind: 'caption', preserveSource: false});
+        expect(result.preservedRegions.find(r => r.kind === 'figure')?.y).toBe(140);
+    });
+
+    it('still attaches ordinary short centered labels above a single-column figure into preservedRegions', () => {
+        const figure = {kind: 'image' as const, x: 60, y: 140, width: 220, height: 120};
+        const result = analyze([
+            atom('Encoder', 150, 132, 40, 10),
+            atom('This paragraph below describes the encoder stage in full detail.', 60, 290, 240, 10),
+        ], [figure]);
+        expect(result.preservedRegions.find(r => r.kind === 'figure')?.y).toBeLessThan(140);
+        expect(result.blocks.find(b => b.source === 'Encoder')).toMatchObject({kind: 'figure-label', preserveSource: true});
+    });
+
+    it('keeps non-subscript multi-run table headers translatable while preserving single-letter subscripted math headers', () => {
+        const rules = [
+            {kind: 'path' as const, x: 40, y: 80, width: 320, height: 1},
+            {kind: 'path' as const, x: 40, y: 110, width: 320, height: 1},
+            {kind: 'path' as const, x: 40, y: 140, width: 320, height: 1},
+            {kind: 'path' as const, x: 40, y: 80, width: 1, height: 60},
+            {kind: 'path' as const, x: 200, y: 80, width: 1, height: 60},
+            {kind: 'path' as const, x: 360, y: 80, width: 1, height: 60},
+        ];
+        const result = analyze([
+            // Multi-run single token whose head is 2+ letters -> not a single-letter math variable
+            atom('Mo', 50, 98, 16, 10),
+            atom('del', 66, 98, 16, 10),
+            // Multi-run single token with single-letter head but same-baseline/same-size tail -> not subscripted math header
+            atom('A', 210, 98, 7, 10),
+            atom('lpha', 217, 98, 22, 10),
+            atom('Baseline', 50, 128, 45, 10),
+            atom('Score', 210, 128, 35, 10),
+        ], rules);
+        expect(result.blocks.find(b => b.source === 'Model')).toMatchObject({kind: 'table', preserveSource: false});
+        expect(result.blocks.find(b => b.source === 'Alpha')).toMatchObject({kind: 'table', preserveSource: false});
+    });
+});
+
+describe('multi-chapter running header/footer post-pass detection', () => {
+    const makeBlock = (
+        segmentIndex: number,
+        source: string,
+        y: number,
+        extra: Partial<PdfDocumentBlock> = {},
+    ): PdfDocumentBlock => ({
+        segmentIndex,
+        source,
+        x: 40,
+        y,
+        width: 240,
+        height: 12,
+        fontSize: 9,
+        lineHeight: 12,
+        lineCount: 1,
+        fontFamily: 'sans-serif',
+        fontWeight: 400,
+        textAlign: 'left',
+        kind: 'text',
+        ...extra,
+    });
+
+    it('detects >=3 consecutive and alternating-parity running headers/footers on multi-chapter PDFs without misclassifying body headings', () => {
+        const pages: PdfDocumentPage[] = [];
+        const segments: DocumentSegment[] = [];
+        const pushBlock = (blocks: PdfDocumentBlock[], source: string, y: number, extra: Partial<PdfDocumentBlock> = {}) => {
+            const id = segments.length;
+            segments.push({id, source, role: 'paragraph'});
+            blocks.push(makeBlock(id, source, y, extra));
+        };
+
+        for (let pageNumber = 1; pageNumber <= 12; pageNumber += 1) {
+            const blocks: PdfDocumentBlock[] = [];
+            // Body text establishes 11pt document body font
+            pushBlock(blocks, `Main chapter prose on page ${pageNumber} containing sufficient body characters.`, 240, {fontSize: 11, lineCount: 3});
+
+            // Consecutive chapter-1 running header on pages 2, 3, 4 (3 < 40% of 12 = 5)
+            if (pageNumber >= 2 && pageNumber <= 4) {
+                pushBlock(blocks, `Chapter 1: Foundations — ${pageNumber}`, 20, {fontSize: 9});
+                // Small bold running header (kind: 'heading', fontSize < bodyFont) is still recognized as running header
+                pushBlock(blocks, `1. Foundations`, 36, {kind: 'heading', fontSize: 9, fontWeight: 700});
+                // Same-size normal-weight heading-like running header (fontWeight 400) is also recognized
+                pushBlock(blocks, `Foundations Overview`, 52, {kind: 'heading', fontSize: 11, fontWeight: 400});
+            }
+            // Consecutive chapter-2 running footer on pages 6, 7, 8
+            if (pageNumber >= 6 && pageNumber <= 8) {
+                pushBlock(blocks, `Chapter 2: Experiments — ${pageNumber}`, 740, {fontSize: 9});
+            }
+            // Alternating even-page running header on pages 2, 4, 6 (step 2)
+            if (pageNumber === 2 || pageNumber === 4 || pageNumber === 6) {
+                pushBlock(blocks, 'Handbook of Systems', 68, {fontSize: 9});
+            }
+            // Alternating odd-page running footer on pages 3, 5, 7 (step 2)
+            if (pageNumber === 3 || pageNumber === 5 || pageNumber === 7) {
+                pushBlock(blocks, 'Part I — Theory', 760, {fontSize: 9});
+            }
+
+            // Body headings in top band on consecutive pages 1, 2, 3 MUST NOT be stripped:
+            // (a) Large heading (> 1.15x body font)
+            if (pageNumber <= 3) {
+                pushBlock(blocks, `Chapter ${pageNumber}`, 72, {kind: 'heading', fontSize: 16, fontWeight: 700});
+                // (b) Same-size bold body heading (kind: 'heading', fontSize >= body, fontWeight >= 600)
+                pushBlock(blocks, `Summary ${pageNumber}`, 84, {kind: 'heading', fontSize: 11, fontWeight: 700});
+            }
+
+            // Non-running sparse repeats below 40% threshold MUST NOT be stripped:
+            // 2-page repeat (size < 3)
+            if (pageNumber === 9 || pageNumber === 10) {
+                pushBlock(blocks, 'Two Page Note', 20, {fontSize: 9});
+            }
+            // 4-page broken pairs (1,2 and 6,7 -> has(+1) true, has(+2) false)
+            if (pageNumber === 1 || pageNumber === 2 || pageNumber === 6 || pageNumber === 7) {
+                pushBlock(blocks, 'Paired Note', 36, {fontSize: 9});
+            }
+            // 3-page broken step-2 (1,3,8 -> has(+2) true, has(+4) false)
+            if (pageNumber === 1 || pageNumber === 3 || pageNumber === 8) {
+                pushBlock(blocks, 'Sparse Odd Note', 720, {fontSize: 9});
+            }
+
+            pages.push({
+                pageNumber,
+                width: 600,
+                height: 800,
+                segmentIndexes: blocks.map(b => b.segmentIndex),
+                blocks,
+            });
+        }
+
+        const detected = detectRunningHeaderFooterBlocks(pages, segments);
+        const detectedSources = new Set([...detected].map(b => b.source!));
+        // Consecutive & alternating running headers/footers are detected (6 groups × 3 pages = 18 blocks)
+        expect(detected.size).toBe(18);
+        expect(detectedSources.has('Chapter 1: Foundations — 2')).toBe(true);
+        expect(detectedSources.has('1. Foundations')).toBe(true);
+        expect(detectedSources.has('Foundations Overview')).toBe(true);
+        expect(detectedSources.has('Chapter 2: Experiments — 7')).toBe(true);
+        expect(detectedSources.has('Handbook of Systems')).toBe(true);
+        expect(detectedSources.has('Part I — Theory')).toBe(true);
+        // Body headings and non-running sparse repeats stay protected
+        expect(detectedSources.has('Chapter 1')).toBe(false);
+        expect(detectedSources.has('Summary 1')).toBe(false);
+        expect(detectedSources.has('Two Page Note')).toBe(false);
+        expect(detectedSources.has('Paired Note')).toBe(false);
+        expect(detectedSources.has('Sparse Odd Note')).toBe(false);
+
+        const post = applyPdfDocumentPostPass(pages, segments);
+        expect(post.runningHeaderFooterCount).toBe(18);
+        expect(post.segments.some(s => s.source === 'Chapter 1')).toBe(true);
+        expect(post.segments.some(s => s.source === 'Summary 1')).toBe(true);
+        expect(post.segments.some(s => s.source === 'Handbook of Systems')).toBe(false);
     });
 });

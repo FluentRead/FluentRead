@@ -85,26 +85,31 @@ function normalizeSampleRgb(channels: readonly [number, number, number]): PdfRgb
     ];
 }
 
-function blockEraseRectangles(
-    block: PdfDocumentPage['blocks'][number],
-    x: number,
-    y: number,
+type PdfRect = {x: number; y: number; width: number; height: number};
+
+function clampEraseRect(
+    rect: PdfRect,
+    boundary: PdfRect | undefined,
     contentWidth: number,
     contentHeight: number,
     padding: number,
-): Array<{x: number; y: number; width: number; height: number}> {
-    const rawRects = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
-    const rects = rawRects?.length ? rawRects : [{x, y, width: block.width, height: block.height}];
-    const boundary = block.cellBounds ?? block.panelBounds;
-    const out: Array<{x: number; y: number; width: number; height: number}> = [];
+): PdfRect | undefined {
+    const left = Math.max(0, rect.x - padding, boundary ? boundary.x + 0.5 : 0);
+    const top = Math.max(0, rect.y - padding, boundary ? boundary.y + 0.5 : 0);
+    const right = Math.min(contentWidth, rect.x + rect.width + padding, boundary ? boundary.x + boundary.width - 0.5 : contentWidth);
+    const bottom = Math.min(contentHeight, rect.y + rect.height + padding, boundary ? boundary.y + boundary.height - 0.5 : contentHeight);
+    return right > left && bottom > top ? {x: left, y: top, width: right - left, height: bottom - top} : undefined;
+}
+
+function unionRects(rects: readonly PdfRect[]): PdfRect {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const rect of rects) {
-        const left = Math.max(0, rect.x - padding, boundary ? boundary.x + 0.5 : 0);
-        const top = Math.max(0, rect.y - padding, boundary ? boundary.y + 0.5 : 0);
-        const right = Math.min(contentWidth, rect.x + rect.width + padding, boundary ? boundary.x + boundary.width - 0.5 : contentWidth);
-        const bottom = Math.min(contentHeight, rect.y + rect.height + padding, boundary ? boundary.y + boundary.height - 0.5 : contentHeight);
-        if (right > left && bottom > top) out.push({x: left, y: top, width: right - left, height: bottom - top});
+        minX = Math.min(minX, rect.x);
+        minY = Math.min(minY, rect.y);
+        maxX = Math.max(maxX, rect.x + rect.width);
+        maxY = Math.max(maxY, rect.y + rect.height);
     }
-    return out;
+    return {x: minX, y: minY, width: maxX - minX, height: maxY - minY};
 }
 
 function blockMinFontSize(block: PdfDocumentPage['blocks'][number]): number {
@@ -234,15 +239,33 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
 
     const overlaidBlocks = new Set(overlays.map(item => item.block));
     const eraseRects: PdfStripRect[] = [];
-    overlays.forEach((item, overlayIndex) => {
-        for (const rect of blockEraseRectangles(item.block, item.x, item.y, contentWidth, contentHeight, 0.8)) {
-            eraseRects.push({...rect, blockIndex: overlayIndex});
+    const overlayEraseEntries: Array<Array<{rectId: number; maskRect: PdfRect}>> = overlays.map(item => {
+        const rawRects = item.block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
+        const rects = rawRects?.length ? rawRects : [{x: item.x, y: item.y, width: item.block.width, height: item.block.height}];
+        const boundary = item.block.cellBounds ?? item.block.panelBounds;
+        const entries: Array<{rectId: number; maskRect: PdfRect}> = [];
+        for (const rect of rects) {
+            const stripRect = clampEraseRect(rect, boundary, contentWidth, contentHeight, 0.8);
+            if (!stripRect) continue;
+            const maskRect = clampEraseRect(rect, boundary, contentWidth, contentHeight, 1.2)!;
+            const rectId = eraseRects.length;
+            eraseRects.push({...stripRect, blockIndex: rectId});
+            entries.push({rectId, maskRect});
         }
+        return entries;
     });
-    // 只保护未替换的文本块（公式、图内标签、页眉页脚等）；大范围图形/表格包围盒可能包含可译单元格正文，不能屏蔽单元格剔除。
-    const preservedRects: PdfStripRect[] = pageData.blocks
-        .filter(block => !overlaidBlocks.has(block) && block.width > 0 && block.height > 0)
-        .map(block => ({x: block.x, y: block.y, width: block.width, height: block.height}));
+    // 只保护未替换的文本块（按行/run 粒度，避免整块包围盒屏蔽相邻或重叠译文剔除）；大范围图形/表格包围盒不在此列。
+    const preservedRects: PdfStripRect[] = [];
+    for (const block of pageData.blocks) {
+        if (overlaidBlocks.has(block)) continue;
+        const rawRects = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
+        const rects = rawRects?.length ? rawRects : [block];
+        for (const rect of rects) {
+            if (rect.width > 0 && rect.height > 0) {
+                preservedRects.push({x: rect.x, y: rect.y, width: rect.width, height: rect.height});
+            }
+        }
+    }
 
     const preparedStrip = sourceEmbedder.prepareStrippedPage(pageData.pageNumber, pageData, eraseRects, preservedRects);
     sourceEmbedder.releasePageDecodeCache(pageData.pageNumber);
@@ -251,18 +274,38 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
     }
 
     const strippedResult = preparedStrip.result;
-    const strippedIndexes = strippedResult.strippedBlockIndexes;
+    const strippedRectIds = strippedResult.strippedBlockIndexes;
+    const strippedBlockColors = new Map<number, PdfRgbColor>();
+    const unstrippedRectsByOverlay = new Map<number, PdfRect[]>();
     const unstrippedIndices: number[] = [];
-    overlays.forEach((_item, index) => {if (!strippedIndexes.has(index)) unstrippedIndices.push(index);});
+    overlayEraseEntries.forEach((entries, overlayIndex) => {
+        const unstrippedRects: PdfRect[] = [];
+        for (const entry of entries) {
+            if (strippedRectIds.has(entry.rectId)) {
+                const color = strippedResult.blockColors.get(entry.rectId);
+                if (color && !strippedBlockColors.has(overlayIndex)) strippedBlockColors.set(overlayIndex, color);
+            } else {
+                unstrippedRects.push(entry.maskRect);
+            }
+        }
+        if (!entries.length || unstrippedRects.length) {
+            unstrippedIndices.push(overlayIndex);
+            unstrippedRectsByOverlay.set(overlayIndex, unstrippedRects);
+        }
+    });
 
-    let repairedPatches: PdfBackgroundRepairPatch[] | undefined;
+    const repairedPatches: PdfBackgroundRepairPatch[] = [];
+    const repairedOverlayIndices = new Set<number>();
+    const repairedForegrounds = new Map<number, PdfRgbColor>();
     let sampledColors: Map<number, PdfBlockColorSample> | undefined;
     if (unstrippedIndices.length) {
-        const unstrippedBoxes = unstrippedIndices.map(index => {
-            const item = overlays[index];
-            return {x: item.x, y: item.y, width: item.block.width, height: item.block.height};
-        });
-        if (backgroundRepairer && embedImage) {
+        const repairableIndices = unstrippedIndices.filter(index => unstrippedRectsByOverlay.get(index)!.length > 0);
+        if (repairableIndices.length && backgroundRepairer && embedImage) {
+            const repairBlocks = repairableIndices.map(index => {
+                const rects = unstrippedRectsByOverlay.get(index)!;
+                const bounds = unionRects(rects);
+                return {...bounds, eraseRects: rects};
+            });
             try {
                 const patches = await awaitDocumentRead(backgroundRepairer({
                     pageNumber: pageData.pageNumber,
@@ -270,23 +313,47 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
                     width: pageData.width,
                     height: pageData.height,
                     sourceBytes,
-                    blocks: unstrippedBoxes,
+                    blocks: repairBlocks,
                     qualityPreset,
                     signal,
                 }), signal);
-                if (patches.length) {
-                    repairedPatches = patches;
-                    sampledColors = new Map();
-                    unstrippedIndices.forEach((overlayIndex, patchIndex) => {
-                        const fg = patches[patchIndex]?.foreground;
-                        if (fg) sampledColors!.set(overlayIndex, {background: [255, 255, 255], foreground: fg});
-                    });
-                }
+                const validPatches = patches.filter(patch => patch.data.length > 0 && patch.width > 0 && patch.height > 0);
+                validPatches.forEach((patch, patchIndex) => {
+                    let matchedPos = patch.blockIndex !== undefined
+                        && patch.blockIndex >= 0
+                        && patch.blockIndex < repairableIndices.length
+                        ? patch.blockIndex
+                        : (validPatches.length === repairableIndices.length ? patchIndex : -1);
+                    if (matchedPos < 0) {
+                        let bestOverlap = 0;
+                        repairBlocks.forEach((box, boxPos) => {
+                            const ox = Math.min(box.x + box.width, patch.x + patch.width) - Math.max(box.x, patch.x);
+                            const oy = Math.min(box.y + box.height, patch.y + patch.height) - Math.max(box.y, patch.y);
+                            const overlap = ox > 0 && oy > 0 ? ox * oy : 0;
+                            if (overlap > bestOverlap) {
+                                bestOverlap = overlap;
+                                matchedPos = boxPos;
+                            }
+                        });
+                    }
+                    if (matchedPos < 0) return;
+                    const overlayIndex = repairableIndices[matchedPos];
+                    repairedPatches.push(patch);
+                    repairedOverlayIndices.add(overlayIndex);
+                    if (patch.foreground) repairedForegrounds.set(overlayIndex, normalizeSampleRgb(patch.foreground));
+                });
             } catch {
                 signal?.throwIfAborted();
             }
         }
-        if (!repairedPatches && colorSampler) {
+        const unrepairedIndices = unstrippedIndices.filter(index => !repairedOverlayIndices.has(index));
+        if (unrepairedIndices.length && colorSampler) {
+            const unrepairedBoxes = unrepairedIndices.map(index => {
+                const rects = unstrippedRectsByOverlay.get(index)!;
+                if (rects.length) return unionRects(rects);
+                const item = overlays[index];
+                return {x: item.x, y: item.y, width: item.block.width, height: item.block.height};
+            });
             try {
                 const samples = await awaitDocumentRead(colorSampler({
                     pageNumber: pageData.pageNumber,
@@ -295,10 +362,10 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
                     height: pageData.height,
                     sourceBytes,
                     signal,
-                    blocks: unstrippedBoxes,
+                    blocks: unrepairedBoxes,
                 }), signal);
                 sampledColors = new Map();
-                unstrippedIndices.forEach((overlayIndex, sampleIndex) => {
+                unrepairedIndices.forEach((overlayIndex, sampleIndex) => {
                     const sample = samples[sampleIndex];
                     if (sample) sampledColors!.set(overlayIndex, sample);
                 });
@@ -321,9 +388,11 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         signal?.throwIfAborted();
         const item = overlays[overlayIndex];
         const sample = sampledColors?.get(overlayIndex);
-        const fg = strippedResult.blockColors.get(overlayIndex)
+        const fg = strippedBlockColors.get(overlayIndex)
+            ?? repairedForegrounds.get(overlayIndex)
             ?? (sample ? normalizeSampleRgb(sample.foreground) : DEFAULT_FOREGROUND);
-        const bg = !strippedIndexes.has(overlayIndex) && sample ? normalizeSampleRgb(sample.background) : undefined;
+        // 已剔除或已由背景修复贴片重建的块不设 background，生成透明 PNG 直接叠加在原底色/修补纸纹上。
+        const bg = sample ? normalizeSampleRgb(sample.background) : undefined;
         try {
             const patch = await awaitDocumentRead(blockRasterizer!({
                 text: item.translation,
@@ -334,6 +403,8 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
                 fontWeight: item.block.fontWeight,
                 fontFamily: item.block.fontFamily,
                 textAlign: item.block.textAlign,
+                blockKind: item.block.kind,
+                ...(item.block.textAngle !== undefined ? {textAngle: item.block.textAngle} : {}),
                 foreground: fg,
                 ...(bg ? {background: bg} : {}),
                 qualityPreset,
@@ -444,31 +515,28 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         });
     }
 
-    if (repairedPatches && embedImage) {
-        for (const patch of repairedPatches) {
-            signal?.throwIfAborted();
-            const image = await embedImage(patch.data, patch.format);
-            page.drawImage(image, {
-                x: patch.x,
-                y: contentHeight - patch.y - patch.height,
-                width: patch.width,
-                height: patch.height,
-            });
+    for (const patch of repairedPatches) {
+        signal?.throwIfAborted();
+        const image = await embedImage!(patch.data, patch.format);
+        page.drawImage(image, {
+            x: patch.x,
+            y: contentHeight - patch.y - patch.height,
+            width: patch.width,
+            height: patch.height,
+        });
+    }
+    // 仅对内容流中未剔除且未由背景修复覆盖的行/run 绘制背景遮罩，数字原页底色与已剔除行保持完整。
+    for (const overlayIndex of unstrippedIndices) {
+        if (repairedOverlayIndices.has(overlayIndex)) continue;
+        const erase = unstrippedRectsByOverlay.get(overlayIndex)!;
+        if (!erase.length) continue;
+        const sample = sampledColors?.get(overlayIndex);
+        const bg = sample ? normalizeSampleRgb(sample.background) : DEFAULT_BACKGROUND;
+        page.pushOperators(pushGraphicsState(), setFillingRgbColor(bg[0], bg[1], bg[2]));
+        for (const rect of erase) {
+            page.pushOperators(rectangle(rect.x, contentHeight - rect.y - rect.height, rect.width, rect.height), fill());
         }
-    } else {
-        // 仅对内容流中未剔除矢量文字的块（如扫描图、3 Tr OCR 层或轮廓化文字）绘制背景遮罩，数字原页底色与渐变保持完整。
-        for (const overlayIndex of unstrippedIndices) {
-            const item = overlays[overlayIndex];
-            const sample = sampledColors?.get(overlayIndex);
-            const bg = sample ? normalizeSampleRgb(sample.background) : DEFAULT_BACKGROUND;
-            const erase = blockEraseRectangles(item.block, item.x, item.y, contentWidth, contentHeight, 1.2);
-            if (!erase.length) continue;
-            page.pushOperators(pushGraphicsState(), setFillingRgbColor(bg[0], bg[1], bg[2]));
-            for (const rect of erase) {
-                page.pushOperators(rectangle(rect.x, contentHeight - rect.y - rect.height, rect.width, rect.height), fill());
-            }
-            page.pushOperators(popGraphicsState());
-        }
+        page.pushOperators(popGraphicsState());
     }
 
     for (const {item, image} of rasterPatches) {
@@ -483,7 +551,8 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
     for (const {overlayIndex, item, fontSize, lineHeight, lines, maxWidth, scaleX, vertical} of measuredLayouts) {
         signal?.throwIfAborted();
         const sample = sampledColors?.get(overlayIndex);
-        const fg = strippedResult.blockColors.get(overlayIndex)
+        const fg = strippedBlockColors.get(overlayIndex)
+            ?? repairedForegrounds.get(overlayIndex)
             ?? (sample ? normalizeSampleRgb(sample.foreground) : DEFAULT_FOREGROUND);
         const color = rgb(fg[0], fg[1], fg[2]);
         const bold = item.block.fontWeight >= 600;
@@ -500,10 +569,26 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
             const neg90 = item.block.textAngle === -90;
             const tx = neg90 ? centerX + ascent / 2 : centerX - ascent / 2;
             const ty = neg90 ? centerY - drawWidth / 2 : centerY + drawWidth / 2;
+            const clipW = Math.max(item.width, item.block.fontSize * 1.1) + Math.max(1, fontSize * 0.28) * 2;
+            const clipH = Math.max(item.height, maxWidth) + Math.max(1, fontSize * 0.25) * 2;
+            const clipLeft = Math.max(0, item.x + item.width / 2 - clipW / 2);
+            const clipTopY = Math.max(0, item.y + item.height / 2 - clipH / 2);
+            const boundedClipW = Math.min(contentWidth - clipLeft, clipW);
+            const boundedClipH = Math.min(contentHeight - clipTopY, clipH);
             page.pushOperators(
                 pushGraphicsState(),
+                rectangle(clipLeft, contentHeight - clipTopY - boundedClipH, boundedClipW, boundedClipH),
+                clip(),
+                endPath(),
                 concatTransformationMatrix(0, neg90 ? effectiveScale : -effectiveScale, neg90 ? -1 : 1, 0, tx, ty),
             );
+            if (bold) {
+                page.pushOperators(
+                    setTextRenderingMode(TextRenderingMode.FillAndOutline),
+                    setLineWidth(Math.max(0.15, fontSize * 0.025)),
+                    setStrokingRgbColor(fg[0], fg[1], fg[2]),
+                );
+            }
             embedded!.drawText(page, line, {size: fontSize, x: 0, y: 0, color});
             page.pushOperators(popGraphicsState());
             await yieldIfNeeded();
@@ -511,16 +596,18 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         }
 
         const boundary = item.block.cellBounds ?? item.block.panelBounds;
+        const minTop = boundary ? Math.max(0, boundary.y + 0.5) : 0;
         const maxBottom = boundary ? Math.min(contentHeight, boundary.y + boundary.height - 0.5) : contentHeight;
-        // 为紧凑单行与末行降部保留有界下沿余量，避免 CJK 底缘或 g/p/q/y 降部被裁切盒切掉；紧凑单行表格单元按全字高垂直居中并保留降部余量。
+        // 为首行 CJK/重音字形上沿与末行降部保留有界裁切余量（向内受 cellBounds/panelBounds 约束）；紧凑单行表格单元按全字高垂直居中。
         const cell = item.block.cellBounds;
         const fullGlyphHeight = embedded!.font.heightAtSize(fontSize);
         const tightSingleLineCell = item.block.kind === 'table' && lines.length === 1 && cell && cell.height <= item.block.fontSize * 1.45;
-        const clipTop = tightSingleLineCell ? Math.max(0, cell.y - 0.5) : item.y;
+        const clipTopPad = Math.max(0, Math.min(Math.max(1, fontSize * 0.28), item.y - minTop));
+        const clipTop = tightSingleLineCell ? Math.max(0, cell.y - 0.5) : item.y - clipTopPad;
         const clipBottom = Math.min(maxBottom, item.y + item.height + Math.max(descent, fontSize * 0.25));
         const clipHeight = tightSingleLineCell
             ? Math.min(contentHeight - clipTop, Math.max(cell.height + 1.5, fullGlyphHeight + 1.5))
-            : Math.max(item.height, clipBottom - item.y);
+            : Math.max(item.height + clipTopPad, clipBottom - clipTop);
         page.pushOperators(
             pushGraphicsState(),
             rectangle(item.x, contentHeight - clipTop - clipHeight, item.width, clipHeight),
@@ -721,9 +808,6 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
         }
 
         const embeddedFigureMap = new Map<PdfTranslatedFigureImage, Awaited<ReturnType<typeof embedFigurePdfImage>>>();
-        for (const fig of activeFigures) {
-            embeddedFigureMap.set(fig, await embedFigurePdfImage(outputPdf, fig, signal));
-        }
 
         for (const rendered of pages) {
             signal?.throwIfAborted();
@@ -735,23 +819,59 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
                 if (item.kind === 'region') {
                     const committed = sourceEmbedder.commitCroppedRegion(preparedRegions.get(item)!);
                     drawCroppedRegionXObject(page, committed.ref!, committed, item, rendered.height, regionRotation);
-                    if (!regionRotation && activeFigures.length && item.sourceRect.width > 0 && item.sourceRect.height > 0) {
+                    if (activeFigures.length && item.sourceRect.width > 0 && item.sourceRect.height > 0) {
                         const scaleX = item.width / item.sourceRect.width;
                         const scaleY = item.height / item.sourceRect.height;
                         for (const fig of activeFigures) {
                             const overlapX = Math.min(item.sourceRect.x + item.sourceRect.width, fig.rect.x + fig.rect.width) - Math.max(item.sourceRect.x, fig.rect.x);
                             const overlapY = Math.min(item.sourceRect.y + item.sourceRect.height, fig.rect.y + fig.rect.height) - Math.max(item.sourceRect.y, fig.rect.y);
-                            if (overlapX < fig.rect.width * 0.7 || overlapY < fig.rect.height * 0.7) continue;
+                            if (overlapX <= 0 || overlapY <= 0) continue;
+                            let figureImage = embeddedFigureMap.get(fig);
+                            if (!figureImage) {
+                                figureImage = await embedFigurePdfImage(outputPdf, fig, signal);
+                                embeddedFigureMap.set(fig, figureImage);
+                            }
                             const drawX = item.x + (fig.rect.x - item.sourceRect.x) * scaleX;
                             const drawYTop = item.y + (fig.rect.y - item.sourceRect.y) * scaleY;
                             const drawW = fig.rect.width * scaleX;
                             const drawH = fig.rect.height * scaleY;
-                            page.drawImage(embeddedFigureMap.get(fig)!, {
+                            page.pushOperators(
+                                pushGraphicsState(),
+                                rectangle(item.x, rendered.height - item.y - item.height, item.width, item.height),
+                                clip(),
+                                endPath(),
+                            );
+                            page.drawImage(figureImage, {
                                 x: drawX,
                                 y: rendered.height - drawYTop - drawH,
                                 width: drawW,
                                 height: drawH,
                             });
+                            page.pushOperators(popGraphicsState());
+                            if (fig.width > 0 && fig.height > 0) {
+                                const figScaleX = fig.rect.width / fig.width;
+                                const figScaleY = fig.rect.height / fig.height;
+                                for (const line of fig.lines) {
+                                    const text = line.translatedText.trim();
+                                    if (line.skipped || !text) continue;
+                                    const srcX = fig.rect.x + line.bbox.x0 * figScaleX;
+                                    const srcY = fig.rect.y + line.bbox.y0 * figScaleY;
+                                    const srcW = Math.max(1, (line.bbox.x1 - line.bbox.x0) * figScaleX);
+                                    const srcH = Math.max(1, (line.bbox.y1 - line.bbox.y0) * figScaleY);
+                                    const centerX = srcX + srcW / 2;
+                                    const centerY = srcY + srcH / 2;
+                                    if (centerX < item.sourceRect.x || centerX >= item.sourceRect.x + item.sourceRect.width
+                                        || centerY < item.sourceRect.y || centerY >= item.sourceRect.y + item.sourceRect.height) continue;
+                                    patchTextItems.push({
+                                        segmentIndex: -1,
+                                        text,
+                                        x: Math.max(0, item.x + (srcX - item.sourceRect.x) * scaleX),
+                                        y: Math.max(0, item.y + (srcY - item.sourceRect.y) * scaleY),
+                                        width: Math.max(1, srcW * scaleX),
+                                        fontSize: Math.max(3, Math.min(24, srcH * scaleY * 0.85)),
+                                    });
+                                }
+                            }
                         }
                     }
                     continue;

@@ -4,7 +4,7 @@
  * 主要内容：转发 PdfOcrLine、PdfPageRecognition、PdfPageRecognizer 与 RecognizePdfOptions 契约，提供 pdfPagesNeedingOcr（兼容扫描页与乱码回退页）、pdfPagesWithOcrRegions（混合页待补识区域）、remapPdfTranslationState 及向后兼容的 recognizePdfDocument。
  * 模块边界：不渲染页面、不加载识别引擎、不发起翻译；底层可插拔引擎注册与增量流式编排归 services/pdfOcrPipeline。
  */
-import type {ParsedDocument} from '../core/document';
+import type {ParsedDocument, PdfDocumentPage} from '../core/document';
 import {
     createLegacyPdfOcrEngine,
     streamRecognizePdfDocument,
@@ -29,14 +29,17 @@ export type RecognizePdfOptions = Pick<
     'signal' | 'pageIndexes' | 'startPage' | 'priorityPage' | 'onProgress' | 'onCheckpoint' | 'onPageRecognized' | 'continueOnError'
 >;
 
-/** 需要整页文字识别的页：扫描页或损坏 ToUnicode 乱码页；文字 PDF 里的扫描页和旋转扫描页同样在内，空白页不在内。 */
+function isPageNeedingFullOcr(page: PdfDocumentPage): boolean {
+    return Boolean(page.scanned || (page.classification === 'garbled-text' && !page.ocrRecognized));
+}
+
+/** 需要整页文字识别的页：扫描页或尚未识别的损坏 ToUnicode 乱码页；文字 PDF 里的扫描页和旋转扫描页同样在内，空白页不在内。 */
 export function pdfPagesNeedingOcr(document: ParsedDocument | null | undefined): number[] {
     if (document?.binary?.kind !== 'pdf') return [];
     const indexes: number[] = [];
     const pages = document.binary.pages;
     for (let index = 0; index < pages.length; index += 1) {
-        const page = pages[index];
-        if (page.scanned || page.classification === 'garbled-text') indexes.push(index);
+        if (isPageNeedingFullOcr(pages[index])) indexes.push(index);
     }
     return indexes;
 }
@@ -46,20 +49,19 @@ export function hasPdfPagesNeedingOcr(document: ParsedDocument | null | undefine
     if (document?.binary?.kind !== 'pdf') return false;
     const pages = document.binary.pages;
     for (let index = 0; index < pages.length; index += 1) {
-        const page = pages[index];
-        if (page.scanned || page.classification === 'garbled-text') return true;
+        if (isPageNeedingFullOcr(pages[index])) return true;
     }
     return false;
 }
 
-/** 含有待补识内嵌大图区域的混合页下标列表，供按需区域 OCR 消费。 */
+/** 含有待补识内嵌大图区域的未识别混合页下标列表，供按需区域 OCR 消费。 */
 export function pdfPagesWithOcrRegions(document: ParsedDocument | null | undefined): number[] {
     if (document?.binary?.kind !== 'pdf') return [];
     const indexes: number[] = [];
     const pages = document.binary.pages;
     for (let index = 0; index < pages.length; index += 1) {
         const page = pages[index];
-        if (!page.scanned && page.classification === 'hybrid' && page.ocrRegions?.length) indexes.push(index);
+        if (!page.scanned && !page.ocrRecognized && page.classification === 'hybrid' && page.ocrRegions?.length) indexes.push(index);
     }
     return indexes;
 }

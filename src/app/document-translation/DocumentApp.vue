@@ -4280,10 +4280,11 @@ function createPdfFigureTextTranslator(
   glossaryIds: string[] | null,
   glossaryRevision: string,
 ) {
-  return async (texts: readonly string[], signal?: AbortSignal): Promise<readonly string[]> => {
+  return async (texts: readonly string[], signal?: AbortSignal, figureContext?: string): Promise<readonly string[]> => {
     if (!texts.length) return [];
     return translatePdfFigureLabels(texts, {
       fileName: document.fileName,
+      ...(figureContext ? {figureContext} : {}),
       serviceOverride: settings.serviceOverride,
       modelOverride: settings.modelOverride,
       sourceLanguage: settings.sourceLanguage,
@@ -4324,6 +4325,7 @@ async function handleTranslatePdfFigure(target: PdfFigureImageTarget): Promise<v
     sourceLanguage: settings.sourceLanguage,
     targetLanguage: settings.targetLanguage,
     serviceId: settings.serviceOverride,
+    ...(settings.modelOverride ? {modelId: settings.modelOverride} : {}),
     glossaryRevision,
     ...(settings.useCache === false ? {useCache: false} : {}),
     translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
@@ -4355,6 +4357,7 @@ async function handleEditPdfFigureLine(payload: {target: PdfFigureImageTarget; l
       sourceLanguage: config.from || 'auto',
       targetLanguage: config.to,
       serviceId: effectiveDocumentService.value,
+      ...(documentUsesModel.value && documentModelValue.value ? {modelId: documentModelValue.value} : {}),
       glossaryRevision,
       isCurrent: () => !disposed && parsedDocument.value === document,
       onFigureComplete: updated => commitPdfFigureResult(document, updated),
@@ -4466,14 +4469,18 @@ async function handleTranslateAllPdfFigures(): Promise<void> {
     targetLanguage: config.to,
     batchTranslation: documentBatchTranslation.value,
   };
+  const targets = collectPdfFigureImageTargets(document);
+  const hasUnattemptedFigures = targets.some(target => !pdfFigureImages.value[target.key]);
+  const retryAllUnchanged = !hasUnattemptedFigures && targets.length > 0 && translatedPdfFigureCount.value === 0;
   await pdfFigureWorkflow.translateAll(document, {
     sourceLanguage: settings.sourceLanguage,
     targetLanguage: settings.targetLanguage,
     serviceId: settings.serviceOverride,
+    ...(settings.modelOverride ? {modelId: settings.modelOverride} : {}),
     glossaryRevision,
-    ...(settings.useCache === false ? {useCache: false} : {}),
+    ...(settings.useCache === false || retryAllUnchanged ? {useCache: false} : {}),
     currentPage: pdfPage.value,
-    existing: pdfFigureImages.value,
+    existing: retryAllUnchanged ? {} : pdfFigureImages.value,
     translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
     isCurrent: () => !disposed && parsedDocument.value === document,
     onProgress: value => {
@@ -4511,6 +4518,20 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
     if (initialScope && !settingsChanged.value) {
       translatedSegments.value = translatedSegments.value.map((text, id) => initialScope.has(id) ? '' : text);
       confirmedTranslationIds.value = confirmedTranslationIds.value.filter(id => !initialScope.has(id));
+      if (activePdfScope && Object.keys(pdfFigureImages.value).length > 0) {
+        const scopedPages = new Set(activePdfScope.pageNumbers);
+        const keptFigures: Record<string, PdfTranslatedFigureImage> = {};
+        let clearedFigure = false;
+        for (const [key, figure] of Object.entries(pdfFigureImages.value)) {
+          if (scopedPages.has(figure.pageNumber)) {
+            clearedFigure = true;
+            setPdfFigureError(key);
+          } else {
+            keptFigures[key] = figure;
+          }
+        }
+        if (clearedFigure) pdfFigureImages.value = keptFigures;
+      }
     } else {
       translatedSegments.value = [];
       confirmedTranslationIds.value = [];
@@ -4741,8 +4762,10 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
         sourceLanguage: settings.sourceLanguage,
         targetLanguage: settings.targetLanguage,
         serviceId: settings.serviceOverride,
+        ...(settings.modelOverride ? {modelId: settings.modelOverride} : {}),
         glossaryRevision,
         ...(settings.useCache === false ? {useCache: false} : {}),
+        ...(activePdfScope ? {pageNumbers: new Set(activePdfScope.pageNumbers)} : {}),
         currentPage: pdfPage.value,
         existing: pdfFigureImages.value,
         translateTexts: createPdfFigureTextTranslator(current, settings, glossaryIds, glossaryRevision),

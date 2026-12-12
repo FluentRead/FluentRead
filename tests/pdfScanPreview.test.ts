@@ -77,4 +77,59 @@ describe('PDF scan graphics canvas lifecycle', () => {
         const controller=new AbortController();controller.abort();
         expect(()=>cropPdfScanRegions(source,[],300,controller.signal)).toThrow();expect(document.createElement).not.toHaveBeenCalled();
     });
+
+    it('splits rule background fills per side across dark header/white body boundaries, handles single-sided edges, and caps high-DPI stroke', () => {
+        const fills: Array<{style: string; args: number[]}> = [];
+        context.fillRect.mockImplementation((...args: number[]) => {
+            fills.push({style: context.fillStyle, args});
+        });
+        // Dark header rows (y < 40) + white body rows (y >= 40), and shaded left sidebar (x < 50) + white right cells (x >= 50)
+        context.getImageData.mockImplementation((_x: number, _y: number, width: number, height: number) => {
+            const data = new Uint8ClampedArray(width * height * 4);
+            for (let row = 0; row < height; row += 1) {
+                for (let col = 0; col < width; col += 1) {
+                    const idx = (row * width + col) * 4;
+                    const darkHeader = row < 40;
+                    const shadedLeft = col < 50 && row >= 40;
+                    data[idx] = darkHeader ? 20 : shadedLeft ? 40 : 255;
+                    data[idx + 1] = darkHeader ? 40 : shadedLeft ? 60 : 255;
+                    data[idx + 2] = darkHeader ? 80 : shadedLeft ? 100 : 255;
+                    data[idx + 3] = 255;
+                }
+            }
+            return {data};
+        });
+        // 300 DPI source (2480 / 595 ≈ 4.17x) -> stroke capped at 4 (halfStroke = 2), padding = 9
+        const hiDpiSource = {width: 2480, height: 3508} as HTMLCanvasElement;
+        cropPdfScanRegions(hiDpiSource, [{
+            x: 100,
+            y: 100,
+            width: 120,
+            height: 100,
+            rules: [
+                // Horizontal rule right at header/body boundary (localY = 40 -> top dark header, bottom white body)
+                {kind: 'path', x: 150, y: 131, width: 70, height: 0},
+                // Vertical rule right at shaded-left / white-right boundary in body (localX = 50, localY = 45..100)
+                {kind: 'path', x: 141, y: 136, width: 0, height: 60},
+                // Top-edge rule where -offset is out of bounds (localY = 0 -> falls back to +offset = dark header)
+                {kind: 'path', x: 100, y: 91, width: 120, height: 0},
+                // Bottom-edge rule where +offset is out of bounds (localY = height - 1 -> falls back to -offset = white body)
+                {kind: 'path', x: 150, y: 208, width: 70, height: 0},
+                // Completely out-of-bounds rule -> falls back to #ffffff
+                {kind: 'path', x: -500, y: -500, width: 10, height: 0},
+            ],
+        }], 595);
+
+        // Horizontal split rule: top half (height = 2) dark header, bottom half (height = 2) white body
+        expect(fills[0]).toEqual({style: 'rgb(20, 40, 80)', args: [59, 38, 70, 2]});
+        expect(fills[1]).toEqual({style: 'rgb(255, 255, 255)', args: [59, 40, 70, 2]});
+        // Vertical split rule: left half (width = 2) shaded sidebar, right half (width = 2) white body
+        expect(fills[2]).toEqual({style: 'rgb(40, 60, 100)', args: [48, 45, 2, 60]});
+        expect(fills[3]).toEqual({style: 'rgb(255, 255, 255)', args: [50, 45, 2, 60]});
+        // Single-sided edge fallbacks use the valid side with capped stroke = 4
+        expect(fills[4]).toEqual({style: 'rgb(20, 40, 80)', args: [9, -2, 120, 4]});
+        expect(fills[5]).toEqual({style: 'rgb(255, 255, 255)', args: [59, 115, 70, 4]});
+        // Both sides out of bounds -> #ffffff with capped stroke = 4
+        expect(fills[6]).toEqual({style: '#ffffff', args: [-591, -593, 10, 4]});
+    });
 });

@@ -34,6 +34,11 @@ export interface VerticalTextSourceStyle {
     descent?: number;
 }
 
+export interface VerticalFigureRegion extends Rectangle {
+    hasRasterImage?: boolean;
+    imageRect?: Rectangle;
+}
+
 const PURE_METRIC = /^[<>≤≥~±+\-−]?\d[\d.,\s/×x^]*[a-zA-Z%]*$/u;
 const SHORT_CODE_ID = /^[A-Z]\d+[a-z]?$/u;
 const SQL_STATEMENT = /\b(?:SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE|JOIN|GROUP\s+BY)\b/u;
@@ -182,18 +187,28 @@ interface VerticalAtom {
 }
 
 /**
- * 从原始 PDF 文本项中提取位于矢量插图内部的 ±90° 竖排坐标轴标题（如 matplotlib Y 轴标题），
+ * 从原始 PDF 文本项中提取位于矢量插图内部/外侧边距（以及混合热力图/图表光栅区域之外）的 ±90° 竖排坐标轴标题，
  * 仅在常规正立页面调用，不干扰旋转扫描页与正文提取。
  */
 export function extractVerticalFigureLabels(
     items: readonly VerticalTextSourceItem[],
     styles: Record<string, VerticalTextSourceStyle>,
     viewport: {width: number; height: number; transform: number[]},
-    figures: readonly Rectangle[],
+    figures: readonly VerticalFigureRegion[],
     graphics: readonly PdfGraphicsShape[],
+    bodyBlocks?: readonly Rectangle[],
 ): PdfLayoutBlock[] {
-    const vectorFigures = figures.filter(region => isVectorFigureRegion(region, graphics));
-    if (!vectorFigures.length) return [];
+    const figureCandidates = figures.flatMap(region => {
+        const vector = isVectorFigureRegion(region, graphics);
+        const rasterBoxes: Rectangle[] = [];
+        for (const shape of graphics) {
+            if (shape.kind === 'image' && overlaps(region, shape, 1)) rasterBoxes.push(shape);
+        }
+        if (region.imageRect) rasterBoxes.push(region.imageRect);
+        if (!vector && !rasterBoxes.length) return [];
+        return [{region, vector, rasterBoxes}];
+    });
+    if (!figureCandidates.length) return [];
 
     const verticalAtoms: VerticalAtom[] = [];
     const a = viewport.transform;
@@ -228,8 +243,17 @@ export function extractVerticalFigureLabels(
         if (box.x < 0 || box.y < 0 || right(box) > viewport.width || bottom(box) > viewport.height) continue;
 
         const cx = box.x + box.width / 2;
-        const cy = box.y + box.height / 2;
-        if (!vectorFigures.some(region => cx >= region.x - 2 && cx <= right(region) + 2 && cy >= region.y - 2 && cy <= bottom(region) + 2)) {
+        const horizMargin = Math.max(18, fontSize * 3.5);
+        const matchesFigure = figureCandidates.some(({region, vector, rasterBoxes}) => {
+            if (cx < region.x - horizMargin || cx > right(region) + horizMargin) return false;
+            const vertOverlap = Math.min(bottom(box), bottom(region)) - Math.max(box.y, region.y);
+            if (vertOverlap < Math.min(box.height * 0.5, region.height * 0.5)) return false;
+            const insideRegion = cx >= region.x - 2 && cx <= right(region) + 2;
+            if (!insideRegion && bodyBlocks?.some(block => overlaps(box, block, 1))) return false;
+            if (!vector && rasterBoxes.some(img => overlaps(box, img, 0))) return false;
+            return true;
+        });
+        if (!matchesFigure) {
             continue;
         }
         verticalAtoms.push({

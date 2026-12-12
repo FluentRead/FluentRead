@@ -90,6 +90,9 @@
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" stroke="currentColor" stroke-width="1.4"/><circle cx="7" cy="8" r="1.4" fill="currentColor"/><path d="M3.5 14l4.2-4.2 3.1 3.1 2.2-2.2 3.5 3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>{{ translatedFigureCount > 0 ? t('document.pdfFigures.toolbarToggle', {translated: translatedFigureCount, total: figureTargets.length}) : t('document.pdfFigures.toolbarTranslateAll', {total: figureTargets.length}) }}</span>
         </button>
+        <button v-if="translatedFigureCount > 0 && remainingUntranslatedFigureCount > 0 && canTranslateFigures && mode !== 'source'" class="pdf-figure-toolbar-toggle pdf-figure-toolbar-translate" type="button" data-testid="pdf-figures-toolbar-translate-remaining" :disabled="hasPendingFigures" :title="t('document.pdfFigures.toolbarTranslateAll', {total: remainingUntranslatedFigureCount})" @click="emit('translate-all-figures')">
+          <span>{{ t('document.pdfFigures.toolbarTranslateAll', {total: remainingUntranslatedFigureCount}) }}</span>
+        </button>
         <button v-if="informationHighlight" class="pdf-information-highlight" type="button" :aria-pressed="informationState.enabled" :disabled="!informationHighlight.available" :title="informationState.enabled ? `${t(`informationHighlight.phase.${informationState.phase}`)} · ${t('informationHighlight.progress', {paragraphs: informationState.processedParagraphs, spans: informationState.highlightedSpans})}` : t('informationHighlight.title')" @click="informationController?.setEnabled(!informationState.enabled)">{{ t('informationHighlight.title') }}</button>
         <span v-if="informationState.enabled && informationState.phase === 'error'" class="pdf-information-status" role="status">{{ t('informationHighlight.phase.error') }} <button type="button" @click="informationController?.retry()">{{ t('informationHighlight.retry') }}</button></span>
       </div>
@@ -211,7 +214,7 @@
                       </div>
                     </div>
                     <template v-for="entry in overlayPages.get(layout.page.pageNumber)" :key="entry.id">
-                      <div v-if="entry.translated" class="pdf-translation-block" :class="{overflowing: entry.overflow, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
+                      <div v-if="entry.translated" class="pdf-translation-block" :class="{overflowing: entry.overflow, vertical: entry.vertical, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
                         <i v-for="(rect, index) in entry.eraseStyles" :key="index" class="pdf-translation-erase" :style="rect" aria-hidden="true" />
                         <p class="pdf-translation-text" :style="entryTextStyle(entry)" data-fluentread-pdf-lines><span v-for="(line, index) in entry.lines" :key="index" :class="{justified: line.justified}">{{ line.text }}</span></p>
                         <button v-if="entry.overflow || continuationBySegment.has(entry.segmentIndex)" type="button" class="pdf-full-passage-button" data-fluentread-pdf-decoration :aria-label="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" :title="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" @click.stop="openFullPassage(layout.page.pageNumber, entry.segmentIndex)"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M10 5v11M3 4.5c2.4-.8 4.7-.5 7 1.2 2.3-1.7 4.6-2 7-1.2v10c-2.4-.8-4.7-.5-7 1.2-2.3-1.7-4.6-2-7-1.2z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
@@ -874,7 +877,7 @@ watch(scale, value => {
 
 type OverlayLine = {text: string; justified: boolean};
 interface OverlayEntry {
-  id: string; segmentIndex: number; source: string; role: string; translated: boolean; pending: boolean; overflow: boolean;
+  id: string; segmentIndex: number; source: string; role: string; translated: boolean; pending: boolean; overflow: boolean; vertical: boolean;
   lines: OverlayLine[]; boxStyle: Record<string, string>; textStyle: Record<string, string>; eraseStyles: Array<Record<string, string>>; spinnerStyle: Record<string, string>;
   rect: {x: number; y: number; width: number; height: number};
 }
@@ -1162,6 +1165,7 @@ const overlayPages = computed(() => {
       result.set(page.pageNumber, cachedPage.entries);
       continue;
     }
+    const figureRegions = (page.preservedRegions ?? []).filter(region => region.kind === 'figure');
     const entries = blocks.map(geometry => {
       const {block, spaceBelow, spaceRight} = geometry;
       const source = segments[block.segmentIndex]?.source ?? '';
@@ -1171,28 +1175,40 @@ const overlayPages = computed(() => {
       const lines = block.lines?.length ? block.lines : [block];
       const last = lines[lines.length - 1];
       const spinnerSize = Math.max(10, Math.min(16, block.fontSize));
+      const vertical = block.textAngle === -90 || block.textAngle === 90;
       const entry: OverlayEntry = {
-        id, segmentIndex: block.segmentIndex, source, role: block.kind ?? 'text', translated, pending: !value.trim(), overflow: false, lines: [],
+        id, segmentIndex: block.segmentIndex, source, role: block.kind ?? 'text', translated, pending: !value.trim(), overflow: false, vertical, lines: [],
         rect: {x: block.x, y: block.y, width: block.width, height: block.height},
         boxStyle: {left: px(block.x), top: px(block.y), width: px(block.width), height: px(block.height)}, textStyle: {}, eraseStyles: [],
         spinnerStyle: {left: px(last.x + last.width + 2), top: px(last.y + last.height / 2 - 8), transform: `scale(${Math.round(spinnerSize / 16 * 100) / 100})`},
       };
       if (!translated) return entry;
       const singleLine = block.lineCount <= 1;
-      const width = block.width + (singleLine ? spaceRight : 0);
-      const height = block.height + spaceBelow;
+      const width = block.width + (singleLine && !vertical ? spaceRight : 0);
+      const height = block.height + (vertical ? 0 : spaceBelow);
+      const boxWidth = vertical ? Math.max(height, block.fontSize * 6) : width;
+      const boxHeight = vertical ? Math.max(width, block.fontSize * 1.1) : height;
       const serif = textFont.value === 'auto' ? /serif|roman|times|song|ming/iu.test(block.fontFamily) && !/sans/iu.test(block.fontFamily) : textFont.value === 'serif';
       const family = serif ? SERIF_FAMILY : SANS_FAMILY;
+      const minBase = block.kind === 'figure-text' ? 3.2 : block.kind === 'table' || block.fontSize <= 8.5 ? 3.8 : 5;
+      const minRatio = block.kind === 'figure-text' ? 0.55 : 0.45;
       let cached = fitCache.get(geometry);
       if (!cached || cached.text !== value || cached.style !== styleKey) {
         const measure = measureText(family);
         const fit = fitPdfBlockText({
-          text: value, width: width * 0.985, height, fontSize: block.fontSize * textScale.value, lineHeight: (singleLine ? block.fontSize : block.lineHeight) * textScale.value,
-          minFontSize: Math.max(6, block.fontSize * 0.5), weight: block.fontWeight,
+          text: value, width: Math.max(1, boxWidth * 0.985), height: boxHeight,
+          fontSize: block.fontSize * textScale.value,
+          lineHeight: (singleLine ? block.fontSize : block.lineHeight) * textScale.value,
+          minFontSize: Math.max(minBase, block.fontSize * minRatio),
+          weight: block.fontWeight,
+          minScaleX: 0.84,
         }, measure);
         // 提前折断的短行和段落末行保留自然字距；把测量结果和断行一起复用。
-        const justify = !singleLine && block.textAlign === 'left' && block.kind !== 'heading';
-        const fittedLines = fit.lines.map((text, at) => ({text, justified: justify && at < fit.lines.length - 1 && Boolean(fit.lines[at + 1]) && measure(text, fit.fontSize, block.fontWeight) >= width * 0.88}));
+        const justify = !vertical && !singleLine && block.textAlign === 'left' && block.kind !== 'heading';
+        const fitScaleX = fit.scaleX ?? 1;
+        const fittedLines = vertical
+          ? [{text: fit.lines.join(' ').trim(), justified: false}]
+          : fit.lines.map((text, at) => ({text, justified: justify && at < fit.lines.length - 1 && Boolean(fit.lines[at + 1]) && measure(text, fit.fontSize, block.fontWeight) * fitScaleX >= width * 0.88}));
         cached = {text: value, style: styleKey, fit, lines: fittedLines};
         fitCache.set(geometry, cached);
       }
@@ -1200,14 +1216,50 @@ const overlayPages = computed(() => {
       entry.lines = cached.lines;
       entry.overflow = fit.overflow;
       entry.boxStyle = {...entry.boxStyle, width: px(width), height: px(height), '--pdf-block-background': '#fff'};
-      entry.textStyle = {fontSize: px(fit.fontSize), lineHeight: px(fit.lineHeight), fontWeight: String(block.fontWeight), textAlign: block.textAlign, color: '#111827', fontFamily: family};
-      entry.eraseStyles = lines.flatMap(line => {
-        // 擦除范围留在单元格或图文卡片内部，与导出画布一致。
-        const boundary = block.cellBounds ?? block.panelBounds;
-        const left = Math.max(line.x - 1, boundary ? boundary.x + 0.5 : -Infinity);
-        const top = Math.max(line.y - 1, boundary ? boundary.y + 0.5 : -Infinity);
-        const right = Math.min(line.x + line.width + 1, boundary ? boundary.x + boundary.width - 0.5 : Infinity);
-        const bottom = Math.min(line.y + line.height + 2, boundary ? boundary.y + boundary.height - 0.5 : Infinity);
+      const scaleX = fit.scaleX ?? 1;
+      const textStyle: Record<string, string> = {
+        fontSize: px(fit.fontSize),
+        lineHeight: px(fit.lineHeight),
+        fontWeight: String(block.fontWeight),
+        textAlign: vertical ? 'center' : block.textAlign,
+        color: '#111827',
+        fontFamily: family,
+      };
+      if (vertical) {
+        const verticalText = cached.lines[0]?.text ?? '';
+        const measuredVerticalWidth = verticalText ? measureText(family)(verticalText, fit.fontSize, block.fontWeight) : 0;
+        const effectiveScale = measuredVerticalWidth > 0
+          ? Math.min(scaleX, Math.max(1, boxWidth * 0.985) / measuredVerticalWidth)
+          : scaleX;
+        const clampedScale = Math.round(Math.min(1, Math.max(0.5, effectiveScale)) * 1000) / 1000;
+        textStyle.width = px(boxWidth);
+        textStyle.transform = clampedScale < 0.999
+          ? `translate(-50%, -50%) rotate(${block.textAngle}deg) scaleX(${clampedScale})`
+          : `translate(-50%, -50%) rotate(${block.textAngle}deg)`;
+      } else if (scaleX < 0.999) {
+        const roundedScale = Math.round(scaleX * 1000) / 1000;
+        textStyle.width = px(width / scaleX);
+        textStyle.transform = `scaleX(${roundedScale})`;
+        textStyle.transformOrigin = '0 0';
+      }
+      entry.textStyle = textStyle;
+      const figureRegion = block.kind === 'figure-text'
+        ? figureRegions.find(region => {
+            const centerX = block.x + block.width / 2;
+            const centerY = block.y + block.height / 2;
+            return centerX >= region.x - 2 && centerX <= region.x + region.width + 2
+              && centerY >= region.y - 2 && centerY <= region.y + region.height + 2;
+          })
+        : undefined;
+      const boundary = block.cellBounds ?? block.panelBounds ?? figureRegion;
+      const rawEraseRects = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
+      const eraseRects = rawEraseRects?.length ? rawEraseRects : [block];
+      entry.eraseStyles = eraseRects.flatMap(rect => {
+        // 擦除范围细化到行内 run 并留在单元格、图文卡片或矢量图边界内部，与导出画布一致。
+        const left = Math.max(rect.x - 1, boundary ? boundary.x + 0.5 : -Infinity);
+        const top = Math.max(rect.y - 1, boundary ? boundary.y + 0.5 : -Infinity);
+        const right = Math.min(rect.x + rect.width + 1, boundary ? boundary.x + boundary.width - 0.5 : Infinity);
+        const bottom = Math.min(rect.y + rect.height + 2, boundary ? boundary.y + boundary.height - 0.5 : Infinity);
         return right > left && bottom > top ? [{left: px(left - block.x), top: px(top - block.y), width: px(right - left), height: px(bottom - top)}] : [];
       });
       return entry;
@@ -1243,8 +1295,9 @@ function showHighlight(layout: PageLayout, entry: OverlayEntry): void {
   highlight.value = {pageNumber: layout.page.pageNumber, style: highlightStyle(rect)};
 }
 function showFigureHighlight(layout: PageLayout, target: PdfFigureImageTarget): void {
-  if (!hoverHighlight.value || props.mode !== 'bilingual' || layout.page.rotation) {highlight.value = undefined; return;}
-  highlight.value = {pageNumber: layout.page.pageNumber, style: highlightStyle(target.rect)};
+  if (!hoverHighlight.value || props.mode !== 'bilingual') {highlight.value = undefined; return;}
+  const rect = layout.page.rotation ? pdfReaderDisplayRect(target.rect, layout.page) : target.rect;
+  highlight.value = {pageNumber: layout.page.pageNumber, style: highlightStyle(rect)};
 }
 
 /** PDF 内嵌光栅插图叠加、对照切换与高清放大查看器状态。 */
@@ -1299,6 +1352,8 @@ watch(() => props.document, () => {
 });
 
 const translatedFigureCount = computed(() => figureTargets.value.filter(target => hasTranslatedFigure(target.key)).length);
+const remainingUntranslatedFigureCount = computed(() => figureTargets.value.filter(target => !props.figureImages?.[target.key]).length);
+const hasPendingFigures = computed(() => Boolean(props.figurePendingKeys && props.figurePendingKeys.size > 0));
 function hasTranslatedFigure(key: string): boolean {
   const fig = props.figureImages?.[key];
   return Boolean(fig && !fig.unchanged && fig.bytes.length > 0);
@@ -1508,9 +1563,11 @@ async function openFigureLightbox(target: PdfFigureImageTarget): Promise<void> {
   const controller = new AbortController();
   lightboxAbort = controller;
   try {
+    const targetPage = pageByNumber.value.get(target.pageNumber);
     const cropped = await renderPdfFigureImage({
       bytes: props.document.binary.bytes,
       pageNumber: target.pageNumber,
+      ...(targetPage?.sourceRotation ? {sourceRotation: targetPage.sourceRotation} : {}),
       rect: target.rect,
       signal: controller.signal,
     });

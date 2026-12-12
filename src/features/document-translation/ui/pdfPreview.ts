@@ -623,6 +623,8 @@ async function withRenderedPdfFigureCanvas<T>(
         bytes: Uint8Array;
         pageNumber: number;
         rect: {x: number; y: number; width: number; height: number};
+        sourceRotation?: number;
+        rotation?: number;
         signal?: AbortSignal;
     },
     consume: (canvas: HTMLCanvasElement) => Promise<T> | T,
@@ -648,11 +650,11 @@ async function withRenderedPdfFigureCanvas<T>(
         controller.signal.throwIfAborted();
         const scale = Math.min(
             6,
-            Math.max(3, 1200 / Math.max(1, rect.width, rect.height)),
+            Math.max(3, 1800 / Math.max(1, rect.width, rect.height)),
             Math.sqrt(4_000_000 / Math.max(1, rect.width * rect.height)),
             2400 / Math.max(1, rect.width, rect.height),
         );
-        const viewport = page.getViewport({scale, rotation: 0});
+        const viewport = page.getViewport({scale, rotation: input.sourceRotation ?? input.rotation ?? 0});
         canvas = globalThis.document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(rect.width * scale));
         canvas.height = Math.max(1, Math.round(rect.height * scale));
@@ -703,6 +705,8 @@ export function renderPdfFigureImage(input: {
     bytes: Uint8Array;
     pageNumber: number;
     rect: {x: number; y: number; width: number; height: number};
+    sourceRotation?: number;
+    rotation?: number;
     signal?: AbortSignal;
 }): Promise<{image: string; width: number; height: number}> {
     return withRenderedPdfFigureCanvas(input, (canvas) => ({
@@ -717,6 +721,8 @@ export function renderPdfFigureBlob(input: {
     bytes: Uint8Array;
     pageNumber: number;
     rect: {x: number; y: number; width: number; height: number};
+    sourceRotation?: number;
+    rotation?: number;
     signal?: AbortSignal;
     format?: 'png' | 'jpeg';
 }): Promise<{bytes: Uint8Array; format: 'png' | 'jpeg'; width: number; height: number}> {
@@ -775,59 +781,100 @@ export const rasterizePdfBlockPatch: PdfBlockRasterizer = async (input) => {
         const family = /serif|roman|times|song|ming/iu.test(input.fontFamily) && !/sans/iu.test(input.fontFamily)
             ? '"Noto Serif CJK SC", "Songti SC", Georgia, "Times New Roman", serif'
             : '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Arial Unicode MS", Arial, sans-serif';
-        const maxWidth = Math.max(1, input.width * 0.985 * scale);
+        const vertical = input.textAngle === -90 || input.textAngle === 90;
+        const boxWidth = vertical ? Math.max(pixelHeight, input.fontSize * scale * 6) : pixelWidth;
+        const boxHeight = vertical ? Math.max(pixelWidth, input.fontSize * scale * 1.1) : pixelHeight;
+        const maxWidth = Math.max(1, boxWidth * 0.985);
+        const minBase = input.blockKind === 'figure-text' ? 3.2 : input.blockKind === 'table' || input.fontSize <= 8.5 ? 3.8 : 5;
+        const minRatio = input.blockKind === 'figure-text' ? 0.55 : 0.45;
         const fit = fitPdfBlockText({
             text: input.text,
             width: maxWidth,
-            height: input.height * scale,
+            height: boxHeight,
             fontSize: input.fontSize * scale,
             lineHeight: input.lineHeight * scale,
-            minFontSize: Math.max(6 * scale, input.fontSize * scale * 0.5),
+            minFontSize: Math.max(minBase * scale, input.fontSize * scale * minRatio),
             weight: input.fontWeight,
+            minScaleX: 0.84,
         }, (text, size, weight) => {
             context.font = `${weight} ${size}px ${family}`;
             return context.measureText(text).width;
         });
         let lines = fit.lines;
+        const fitScaleX = fit.scaleX ?? 1;
         if (fit.overflow) {
-            const visibleLines = Math.max(1, Math.floor((input.height * scale + fit.lineHeight * 0.25) / fit.lineHeight));
+            const visibleLines = Math.max(1, Math.floor((boxHeight + fit.lineHeight * 0.25) / fit.lineHeight));
             lines = lines.slice(0, visibleLines);
             const chars = Array.from(lines.at(-1) ?? '');
             let low = 0, high = chars.length;
             context.font = `${input.fontWeight} ${fit.fontSize}px ${family}`;
             while (low < high) {
                 const mid = Math.ceil((low + high) / 2);
-                if (context.measureText(chars.slice(0, mid).join('') + '…').width <= maxWidth) low = mid;
+                if (context.measureText(chars.slice(0, mid).join('') + '…').width * fitScaleX <= maxWidth) low = mid;
                 else high = mid - 1;
             }
             lines[lines.length - 1] = chars.slice(0, low).join('') + '…';
         }
         const [fr, fg, fb] = input.foreground.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
         context.fillStyle = `rgb(${fr}, ${fg}, ${fb})`;
-        context.textBaseline = 'top';
-        context.textAlign = input.textAlign;
         context.font = `${input.fontWeight} ${fit.fontSize}px ${family}`;
-        const textX = input.textAlign === 'center' ? pixelWidth / 2 : input.textAlign === 'right' ? pixelWidth : 0;
         const textItems: PdfRasterTextItem[] = [];
-        let textY = 0;
-        for (const line of lines) {
-            context.fillText(line, textX, textY, maxWidth);
-            if (line.trim()) {
-                const measuredWidth = Math.min(context.measureText(line).width, maxWidth);
-                const left = input.textAlign === 'center' ? textX - measuredWidth / 2 : input.textAlign === 'right' ? textX - measuredWidth : textX;
+        if (vertical) {
+            const line = lines.join(' ').trim();
+            if (line) {
+                const drawMax = fitScaleX < 1 ? Math.min(maxWidth, context.measureText(line).width * fitScaleX) : maxWidth;
+                context.save();
+                try {
+                    context.translate(pixelWidth / 2, pixelHeight / 2);
+                    context.rotate((input.textAngle! * Math.PI) / 180);
+                    context.textBaseline = 'middle';
+                    context.textAlign = 'center';
+                    context.fillText(line, 0, 0, drawMax);
+                } finally {
+                    context.restore();
+                }
                 textItems.push({
                     segmentIndex: -1,
                     text: line,
-                    x: Math.max(0, left / scale),
-                    y: Math.max(0, textY / scale),
-                    width: Math.max(1, measuredWidth / scale),
+                    x: 0,
+                    y: 0,
+                    width: Math.max(1, input.width),
                     fontSize: fit.fontSize / scale,
                 });
             }
-            textY += fit.lineHeight;
+        } else {
+            context.textBaseline = 'top';
+            context.textAlign = input.textAlign;
+            const firstMetrics = lines[0] ? context.measureText(lines[0]) : undefined;
+            const rawAscent = firstMetrics && Number.isFinite(firstMetrics.actualBoundingBoxAscent)
+                ? Math.max(0, firstMetrics.actualBoundingBoxAscent)
+                : 0;
+            const clipTopPad = rawAscent > 0 ? Math.min(Math.ceil(rawAscent + 1), fit.fontSize * 0.35) : 0;
+            const topNudge = clipTopPad > 0
+                ? Math.min(clipTopPad, Math.max(0, pixelHeight - fit.fontSize))
+                : 0;
+            const textX = input.textAlign === 'center' ? pixelWidth / 2 : input.textAlign === 'right' ? pixelWidth : 0;
+            let textY = topNudge;
+            for (const line of lines) {
+                const drawMax = fitScaleX < 1 ? Math.min(maxWidth, context.measureText(line).width * fitScaleX) : maxWidth;
+                context.fillText(line, textX, textY, drawMax);
+                if (line.trim()) {
+                    const measuredWidth = Math.min(context.measureText(line).width, drawMax);
+                    const left = input.textAlign === 'center' ? textX - measuredWidth / 2 : input.textAlign === 'right' ? textX - measuredWidth : textX;
+                    textItems.push({
+                        segmentIndex: -1,
+                        text: line,
+                        x: Math.max(0, left / scale),
+                        y: Math.max(0, textY / scale),
+                        width: Math.max(1, measuredWidth / scale),
+                        fontSize: fit.fontSize / scale,
+                    });
+                }
+                textY += fit.lineHeight;
+            }
         }
-        const format: 'png' | 'jpeg' = hasBackground ? 'jpeg' : 'png';
-        const data = await canvasToImageBytes(canvas, input.signal, format, budget.jpegQuality);
+        const format: 'png' | 'jpeg' = 'png';
+        const data = await canvasToImageBytes(canvas, input.signal, format);
         input.signal?.throwIfAborted();
         return {data, format, textItems, overflow: fit.overflow};
     } finally {
@@ -1087,6 +1134,9 @@ export const renderPdfReadingPages: PdfReadingRenderer = async function* (input)
     const pages = paginatePdfReadingPlan(input.plan, input.measureText);
     const preset = (input as PdfRasterPageInput & {pdfQualityPreset?: PdfExportQualityPreset}).pdfQualityPreset;
     const budget = resolvePdfExportRasterBudget(preset);
+    const activeFigures = Object.values(input.pdfFigureImages ?? {}).filter(
+        fig => fig.pageNumber === input.pageNumber && !fig.unchanged && fig.bytes.length > 0,
+    );
     let canvas: HTMLCanvasElement | undefined;
     let source: HTMLCanvasElement | undefined;
     let sourceLease: ReturnType<typeof acquirePdfDocument> | undefined;
@@ -1098,7 +1148,10 @@ export const renderPdfReadingPages: PdfReadingRenderer = async function* (input)
             if (regions.length) {
                 if (typeof globalThis.document === 'undefined') throw new Error('当前环境无法保留 PDF 公式图表，请在浏览器扩展中下载');
                 sourceLease ??= acquirePdfDocument(input.sourceBytes);
-                source ??= await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal);
+                if (!source) {
+                    source = await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal);
+                    await overlayPdfFiguresOnSourceCanvas(source, input);
+                }
                 canvas ??= document.createElement('canvas');
                 for (const item of regions) {
                     input.signal?.throwIfAborted();
@@ -1113,7 +1166,14 @@ export const renderPdfReadingPages: PdfReadingRenderer = async function* (input)
                         context.scale(2, 2);
                         paintPdfReadingRegion(context, source, {...item, x: 0, y: 0}, input);
                     } finally {context.restore();}
-                    const format = input.imageFormat ?? 'jpeg';
+                    const overlapsTranslatedFigure = activeFigures.some(fig => {
+                        const overlapX = Math.min(item.sourceRect.x + item.sourceRect.width, fig.rect.x + fig.rect.width)
+                            - Math.max(item.sourceRect.x, fig.rect.x);
+                        const overlapY = Math.min(item.sourceRect.y + item.sourceRect.height, fig.rect.y + fig.rect.height)
+                            - Math.max(item.sourceRect.y, fig.rect.y);
+                        return overlapX > 0 && overlapY > 0;
+                    });
+                    const format: 'png' | 'jpeg' = overlapsTranslatedFigure ? 'png' : (input.imageFormat ?? 'jpeg');
                     const bytes = await canvasToImageBytes(canvas, input.signal, format, budget.jpegQuality);
                     input.signal?.throwIfAborted();
                     regionCrops.push({bytes, format, x: item.x, y: item.y, width: item.width, height: item.height});

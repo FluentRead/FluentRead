@@ -5,12 +5,14 @@ import {PDFDocument} from 'pdf-lib';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 import {
     collectPdfFigureImageTargets,
+    extractFigureContextCaption,
     groupDiagramOcrLines,
     isTranslatableDiagramImageText,
     pdfFigureImageKey,
     prioritizePdfFigureTargets,
     type PdfTranslatedFigureImage,
 } from '@/src/features/document-translation/core/pdfFigureImages';
+import {extractVerticalFigureLabels} from '@/src/features/document-translation/core/pdfFigureText';
 import {createPdfFigureImageWorkflow} from '@/src/features/document-translation/services/pdfFigureImageTranslate';
 import {renderPdf} from '@/src/features/document-translation/services/pdfExport';
 import {
@@ -250,6 +252,122 @@ describe('pdfFigureImages core', () => {
         expect(isTranslatableDiagramImageText('Add & Norm')).toBe(true);
         expect(isTranslatableDiagramImageText('Feed Forward')).toBe(true);
         expect(isTranslatableDiagramImageText('Q K V')).toBe(false);
+        expect(isTranslatableDiagramImageText('Yes')).toBe(true);
+        expect(isTranslatableDiagramImageText('No')).toBe(true);
+        expect(isTranslatableDiagramImageText('NO')).toBe(true);
+        expect(isTranslatableDiagramImageText('No.')).toBe(false);
+        expect(isTranslatableDiagramImageText('No. 1')).toBe(false);
+    });
+
+    it('extracts the nearest adjacent figure caption on the page while ignoring unrelated or distant captions', () => {
+        const makeBlock = (overrides: Partial<NonNullable<Extract<ParsedDocument['binary'], {kind: 'pdf'}>['pages'][number]['blocks'][number]>>) => ({
+            segmentIndex: 0,
+            x: 60,
+            y: 260,
+            width: 240,
+            height: 20,
+            fontSize: 9,
+            lineHeight: 11,
+            lineCount: 1,
+            fontFamily: 'sans',
+            fontWeight: 400 as const,
+            textAlign: 'left' as const,
+            kind: 'caption' as const,
+            source: 'Figure 1: Transformer architecture.',
+            ...overrides,
+        });
+        const basePage = {
+            pageNumber: 1,
+            width: 600,
+            height: 800,
+            segmentIndexes: [],
+            blocks: [],
+        };
+        const figureRect = {x: 60, y: 100, width: 240, height: 150};
+
+        // Empty blocks or invalid target rect
+        expect(extractFigureContextCaption(basePage, figureRect)).toBeUndefined();
+        expect(extractFigureContextCaption({...basePage, blocks: [makeBlock({})]}, {x: Number.NaN, y: 100, width: 100, height: 100})).toBeUndefined();
+        expect(extractFigureContextCaption({...basePage, blocks: [makeBlock({})]}, {x: 60, y: 100, width: 0, height: 100})).toBeUndefined();
+
+        // Filters non-caption, empty text, other column, and distant captions; falls back to block.lines
+        const pageWithMultiple = {
+            ...basePage,
+            blocks: [
+                makeBlock({kind: 'text', y: 255, source: 'Body text nearby'}),
+                makeBlock({y: 255, source: '   '}),
+                makeBlock({y: 255, source: undefined, lines: undefined}),
+                makeBlock({x: 340, y: 258, width: 200, source: 'Figure 2: Right column caption'}),
+                makeBlock({y: 450, source: 'Figure 3: Too far below'}),
+                makeBlock({y: 66, height: 20, source: 'Figure 1: Above caption'}),
+                makeBlock({y: 264, height: 20, source: undefined, lines: [{x: 60, y: 264, width: 240, height: 18, text: 'Figure 1:  Below   from lines'}]}),
+            ],
+        };
+        // Equal vertical gap (14pt below vs 14pt above) prefers below caption
+        expect(extractFigureContextCaption(pageWithMultiple, figureRect)).toBe('Figure 1: Below from lines');
+
+        // When only an above caption is closer, select the above caption
+        const pageAboveCloser = {
+            ...basePage,
+            blocks: [
+                makeBlock({y: 74, height: 20, source: 'Figure 1: Close above'}),
+                makeBlock({y: 290, height: 20, source: 'Figure 1: Farther below'}),
+            ],
+        };
+        expect(extractFigureContextCaption(pageAboveCloser, figureRect)).toBe('Figure 1: Close above');
+    });
+
+    it('merges same-line horizontal diagram fragments while respecting barriers, numeric ticks, gaps, and multi-line stacking', () => {
+        const groups = groupDiagramOcrLines([
+            // Horizontal fragment merge: "Add" + "& Norm" + vertical continuation "Layer"
+            {text: 'Add', bbox: {x0: 20, y0: 40, x1: 52, y1: 60}},
+            {text: '& Norm', bbox: {x0: 60, y0: 41, x1: 120, y1: 61}},
+            {text: 'Layer', bbox: {x0: 45, y0: 64, x1: 95, y1: 84}},
+            // Horizontal trailing unit & punctuation/CJK/hyphen joins
+            {text: 'Time', bbox: {x0: 200, y0: 40, x1: 240, y1: 60}},
+            {text: '(s)', bbox: {x0: 246, y0: 40, x1: 268, y1: 60}},
+            {text: 'Mask', bbox: {x0: 200, y0: 100, x1: 240, y1: 120}},
+            {text: ',', bbox: {x0: 242, y0: 100, x1: 248, y1: 120}},
+            {text: '注意', bbox: {x0: 200, y0: 150, x1: 236, y1: 170}},
+            {text: '力', bbox: {x0: 238, y0: 150, x1: 258, y1: 170}},
+            // Pure number next to word must NOT merge horizontally
+            {text: 'Loss', bbox: {x0: 20, y0: 150, x1: 60, y1: 170}},
+            {text: '0.5', bbox: {x0: 66, y0: 150, x1: 94, y1: 170}},
+            // Two non-translatable symbols side-by-side must NOT merge
+            {text: 'Q', bbox: {x0: 20, y0: 200, x1: 36, y1: 220}},
+            {text: 'K', bbox: {x0: 42, y0: 200, x1: 58, y1: 220}},
+            // Blocked by barrier callback horizontally
+            {text: 'LeftNode', bbox: {x0: 20, y0: 260, x1: 90, y1: 280}},
+            {text: 'RightNode', bbox: {x0: 98, y0: 260, x1: 178, y1: 280}},
+            // Height mismatch & vertical misalignment on same x band must NOT merge
+            {text: 'Small', bbox: {x0: 20, y0: 320, x1: 60, y1: 334}},
+            {text: 'Huge', bbox: {x0: 64, y0: 312, x1: 110, y1: 342}},
+            {text: 'RowTop', bbox: {x0: 20, y0: 370, x1: 70, y1: 390}},
+            {text: 'RowDrop', bbox: {x0: 76, y0: 382, x1: 130, y1: 402}},
+        ], (a, b) => a.text === 'LeftNode' && b.text === 'RightNode');
+
+        const byText = new Map(groups.map(group => [group.text, group]));
+        expect(byText.get('Add & Norm Layer')).toMatchObject({
+            translatable: true,
+            sourceBoxes: [
+                {x0: 20, y0: 40, x1: 52, y1: 60},
+                {x0: 60, y0: 41, x1: 120, y1: 61},
+                {x0: 45, y0: 64, x1: 95, y1: 84},
+            ],
+        });
+        expect(byText.get('Time (s)')?.sourceBoxes).toHaveLength(2);
+        expect(byText.get('Mask,')).toBeDefined();
+        expect(byText.get('注意力')).toBeDefined();
+        expect(byText.get('Loss')).toBeDefined();
+        expect(byText.get('0.5')).toMatchObject({translatable: false});
+        expect(byText.get('Q')).toBeDefined();
+        expect(byText.get('K')).toBeDefined();
+        expect(byText.get('LeftNode')).toBeDefined();
+        expect(byText.get('RightNode')).toBeDefined();
+        expect(byText.get('Small')).toBeDefined();
+        expect(byText.get('Huge')).toBeDefined();
+        expect(byText.get('RowTop')).toBeDefined();
+        expect(byText.get('RowDrop')).toBeDefined();
     });
 
     it('groups multi-line diagram box labels while honoring visual barriers, alignment, CJK, hyphens, and geometry guards', () => {
@@ -624,7 +742,7 @@ describe('documentFigureRender', () => {
         ocrMocks.prepareRareImageFont.mockResolvedValue(undefined);
         ocrMocks.inpaintTextRegions.mockImplementation((pixels: Uint8ClampedArray) => new Uint8ClampedArray(pixels));
         ocrMocks.observeImageSourceAppearances.mockReturnValue(new Map());
-        ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 16, inkBounds: undefined, orientation: 'horizontal'});
+        ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 16, inkBounds: undefined, orientation: undefined});
         ocrMocks.getImageTextBackgroundColor.mockReturnValue('rgb(255,255,255)');
         ocrMocks.harmonizeImageSiblingFontSizes.mockImplementation((items: Array<{effectiveFontSize: number}>) =>
             items.map(item => item.effectiveFontSize));
@@ -647,6 +765,8 @@ describe('documentFigureRender', () => {
         pixels?: Uint8ClampedArray;
         imageMode?: 'load' | 'error' | 'hang';
         noContext?: boolean;
+        padNoContext?: boolean;
+        padToDataUrlThrow?: boolean;
         blobNull?: boolean;
         onToBlob?: (cb: (blob: Blob | null) => void) => void;
         measureWidth?: number;
@@ -677,6 +797,8 @@ describe('documentFigureRender', () => {
 
         const mockCtx = {
             font: '',
+            fillStyle: '',
+            fillRect: vi.fn(),
             drawImage: vi.fn(),
             getImageData: vi.fn(() => ({data: new Uint8ClampedArray(pixels), width, height})),
             putImageData: vi.fn(),
@@ -684,17 +806,29 @@ describe('documentFigureRender', () => {
             restore: vi.fn(),
             measureText: vi.fn((_text: string) => ({width: options.measureWidth ?? 40})),
         };
-        const createElement = vi.fn(() => ({
-            width: 0,
-            height: 0,
-            lang: '',
-            getContext: vi.fn(() => (options.noContext ? null : mockCtx)),
-            toBlob: vi.fn((cb: (blob: Blob | null) => void) => {
-                if (options.onToBlob) {options.onToBlob(cb); return;}
-                if (options.blobNull) {cb(null); return;}
-                cb(new Blob([MINIMAL_PNG], {type: 'image/png'}));
-            }),
-        }));
+        let canvasCount = 0;
+        const createElement = vi.fn(() => {
+            const index = canvasCount++;
+            return {
+                width: 0,
+                height: 0,
+                lang: '',
+                getContext: vi.fn(() => {
+                    if (options.noContext) return null;
+                    if (index > 0 && options.padNoContext) return null;
+                    return mockCtx;
+                }),
+                toDataURL: vi.fn(() => {
+                    if (options.padToDataUrlThrow) throw new Error('tainted');
+                    return 'data:image/png;base64,PADDED';
+                }),
+                toBlob: vi.fn((cb: (blob: Blob | null) => void) => {
+                    if (options.onToBlob) {options.onToBlob(cb); return;}
+                    if (options.blobNull) {cb(null); return;}
+                    cb(new Blob([MINIMAL_PNG], {type: 'image/png'}));
+                }),
+            };
+        });
         globalThis.document = {createElement} as unknown as Document;
         return {mockCtx, createElement};
     }
@@ -743,6 +877,31 @@ describe('documentFigureRender', () => {
             {text: 'A', bbox: {x0: 20, y0: 20, x1: 24, y1: 38}},
             {text: 'B', bbox: {x0: 20, y0: 38, x1: 24, y1: 56}},
         )).toBe(false);
+
+        // 5. Horizontal pair with dark vertical border line (and reversed order) vs uniform horizontal gap
+        const withVerticalWall = makeSolidPixels(w, h, [240, 240, 240, 255]);
+        paintRect(withVerticalWall, w, {x0: 55, y0: 15, x1: 57, y1: 45}, [20, 20, 20, 255]);
+        expect(hasDiagramVisualBarrier(
+            withVerticalWall,
+            w,
+            h,
+            {text: 'Left', bbox: {x0: 15, y0: 20, x1: 48, y1: 40}},
+            {text: 'Right', bbox: {x0: 62, y0: 20, x1: 100, y1: 40}},
+        )).toBe(true);
+        expect(hasDiagramVisualBarrier(
+            withVerticalWall,
+            w,
+            h,
+            {text: 'Right', bbox: {x0: 62, y0: 20, x1: 100, y1: 40}},
+            {text: 'Left', bbox: {x0: 15, y0: 20, x1: 48, y1: 40}},
+        )).toBe(true);
+        expect(hasDiagramVisualBarrier(
+            uniform,
+            w,
+            h,
+            {text: 'Left', bbox: {x0: 15, y0: 20, x1: 48, y1: 40}},
+            {text: 'Right', bbox: {x0: 62, y0: 20, x1: 100, y1: 40}},
+        )).toBe(false);
     });
 
     it('renders translated diagram figures with box expansion, border guards, sibling harmonization, and rare fonts', async () => {
@@ -763,15 +922,19 @@ describe('documentFigureRender', () => {
         ocrMocks.mightNeedRareImageFont.mockReturnValue(true);
         ocrMocks.detectImageSingleLineAlignment.mockReturnValue(undefined);
         ocrMocks.recognizeImage.mockResolvedValue([
-            {text: '', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}},
-            {text: 'guard', guardOnly: true, bbox: {x0: 0, y0: 0, x1: 10, y1: 10}},
-            {text: 'MatMul', bbox: {x0: 60, y0: 20, x1: 150, y1: 40}},
-            {text: 'SoftMax', bbox: {x0: 60, y0: 70, x1: 150, y1: 90}},
-            {text: 'KeepSame', bbox: {x0: 60, y0: 115, x1: 140, y1: 135}},
-            {text: 'Q', bbox: {x0: 42, y0: 20, x1: 52, y1: 40}},
-            {text: 'h', bbox: {x0: 158, y0: 20, x1: 168, y1: 40}},
-            {text: 'Vert', bbox: {x0: 188, y0: 105, x1: 208, y1: 150}, vertical: true},
-            {text: 'MissingTranslation', bbox: {x0: 60, y0: 138, x1: 140, y1: 155}},
+            // Padded OCR coordinates (+10px border) restored back to original figure pixel space
+            {text: 'pad-only', bbox: {x0: 0, y0: 0, x1: 8, y1: 8}},
+            {text: '', bbox: {x0: 10, y0: 10, x1: 20, y1: 20}},
+            {text: '0.5', guardOnly: true, bbox: {x0: 10, y0: 10, x1: 20, y1: 20}},
+            {text: '100%', guardOnly: true, bbox: {x0: 10, y0: 10, x1: 20, y1: 20}, sourceBoxes: [{x0: 0, y0: 0, x1: 5, y1: 5}]},
+            {text: '1e-4', guardOnly: true, bbox: {x0: 25, y0: 30, x1: 45, y1: 50}, sourceBoxes: [{x0: 25, y0: 30, x1: 45, y1: 50}]},
+            {text: 'MatMul', bbox: {x0: 70, y0: 30, x1: 160, y1: 50}},
+            {text: 'SoftMax', bbox: {x0: 70, y0: 80, x1: 160, y1: 100}},
+            {text: 'KeepSame', bbox: {x0: 70, y0: 125, x1: 150, y1: 145}},
+            {text: 'Q', bbox: {x0: 52, y0: 30, x1: 62, y1: 50}},
+            {text: 'h', bbox: {x0: 168, y0: 30, x1: 178, y1: 50}},
+            {text: 'Vert', bbox: {x0: 198, y0: 115, x1: 218, y1: 160}, vertical: true, quarterTurn: 1},
+            {text: 'MissingTranslation', bbox: {x0: 70, y0: 148, x1: 150, y1: 165}},
         ]);
         ocrMocks.observeImageSourceAppearances.mockImplementation((_p, _w, _h, regions, getBounds) => {
             const map = new Map();
@@ -808,15 +971,151 @@ describe('documentFigureRender', () => {
 
         expect(result.unchanged).toBeUndefined();
         expect(result.bytes.byteLength).toBeGreaterThan(0);
+        expect(ocrMocks.recognizeImage).toHaveBeenCalledWith(
+            'data:image/png;base64,PADDED',
+            'en',
+            undefined,
+            expect.objectContaining({
+                profile: 'image',
+                dimensions: {width: w + 20, height: h + 20},
+                includeMangaNumericConfidence: true,
+            }),
+        );
+        expect(ocrMocks.observeImageSourceAppearances).toHaveBeenCalledWith(
+            expect.any(Uint8ClampedArray),
+            w,
+            h,
+            expect.any(Array),
+            expect.any(Function),
+            {includeNearFlatMetrics: true},
+        );
+        expect(ocrMocks.inpaintTextRegions).toHaveBeenCalledWith(
+            expect.any(Uint8ClampedArray),
+            w,
+            h,
+            expect.any(Array),
+            true,
+            undefined,
+            expect.any(Map),
+        );
         expect(ocrMocks.prepareRareImageFont).toHaveBeenCalledTimes(1);
         expect(ocrMocks.harmonizeImageSiblingFontSizes).toHaveBeenCalledTimes(1);
         expect(ocrMocks.detectImageSingleLineAlignment).toHaveBeenCalledTimes(1);
         expect(ocrMocks.drawTranslatedImageText).toHaveBeenCalledTimes(3);
+        // Vertical label passes 17th `vertical: true` arg and skips horizontal box expansion
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][16]).toBe(true);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][2]).toBe(188);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][4]).toBe(20);
         expect(result.lines.filter(line => !line.skipped).map(line => line.translatedText)).toEqual([
             '矩阵乘法运算',
             '归一化指数',
             '纵轴',
         ]);
+        expect(result.lines[5]).toMatchObject({
+            vertical: true,
+            quarterTurn: 1,
+            fontSize: 16,
+            sourceBoxes: [{x0: 188, y0: 105, x1: 208, y1: 150}],
+        });
+    });
+
+    it('clamps adjacent sibling draw boxes at midpoint, preserves diamond corners, passes preferredLineHeight, and handles pad/transparent fallbacks', async () => {
+        const w = 260;
+        const h = 160;
+        const pixels = makeSolidPixels(w, h, [240, 240, 240, 255]);
+        // Diamond/rounded corner pixel at top row (y=21) only, leaving mid rows uniform
+        paintRect(pixels, w, {x0: 14, y0: 21, x1: 16, y1: 22}, [10, 10, 10, 255]);
+
+        installMockImageAndCanvas({width: w, height: h, pixels, padNoContext: true});
+        ocrMocks.inpaintTextRegions.mockImplementation((buf: Uint8ClampedArray) => buf);
+        ocrMocks.recognizeImage.mockResolvedValue([
+            {text: '0.1', guardOnly: true, bbox: {x0: 25, y0: 4, x1: 65, y1: 14}},
+            {text: 'LeftLabel', bbox: {x0: 20, y0: 20, x1: 80, y1: 40}},
+            {text: 'RightLabel', bbox: {x0: 100, y0: 20, x1: 160, y1: 40}},
+            {text: 'MultiLine', bbox: {x0: 20, y0: 80, x1: 120, y1: 124}},
+            {text: 'SameRowSources', bbox: {x0: 140, y0: 80, x1: 240, y1: 100}},
+        ]);
+
+        const res = await renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,ORIG',
+            width: w,
+            height: h,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: (lines) => [
+                {text: 'LeftLabel', bbox: lines[0].bbox, sourceBoxes: [lines[0].bbox], translatable: true, fontSize: 16},
+                {text: 'RightLabel', bbox: lines[1].bbox, sourceBoxes: [lines[1].bbox], translatable: true, fontSize: 16},
+                {
+                    text: 'MultiLine',
+                    bbox: lines[2].bbox,
+                    sourceBoxes: [
+                        {x0: 20, y0: 80, x1: 120, y1: 96},
+                        {x0: 20, y0: 102, x1: 120, y1: 118},
+                        {x0: 20, y0: 126, x1: 120, y1: 142},
+                    ],
+                    translatable: true,
+                    fontSize: 16,
+                },
+                {
+                    text: 'SameRowSources',
+                    bbox: lines[3].bbox,
+                    sourceBoxes: [{x0: 140, y0: 80, x1: 185, y1: 100}, {x0: 190, y0: 80, x1: 240, y1: 100}],
+                    translatable: true,
+                    fontSize: 16,
+                },
+            ],
+            translateTexts: async () => ['左标签', '右标签', '多行标签', '同行碎片'],
+        });
+        expect(res.unchanged).toBeUndefined();
+        // When pad canvas getContext returns null, recognizeImage falls back to unpadded original with decodedImage
+        expect(ocrMocks.recognizeImage).toHaveBeenCalledWith(
+            'data:image/png;base64,ORIG',
+            'en',
+            undefined,
+            expect.objectContaining({decodedImage: expect.any(Object), dimensions: {width: w, height: h}}),
+        );
+        // Sibling midpoint clamping: LeftLabel [20..80] & RightLabel [100..160] have midpoint 90 -> Left x1 <= 88, Right x0 >= 92
+        const leftCall = ocrMocks.drawTranslatedImageText.mock.calls[0];
+        const rightCall = ocrMocks.drawTranslatedImageText.mock.calls[1];
+        const leftX1 = leftCall[2] + leftCall[4];
+        const rightX0 = rightCall[2];
+        expect(leftX1).toBeLessThanOrEqual(88);
+        expect(rightX0).toBeGreaterThanOrEqual(92);
+        // Diamond top-corner pixel at x=14..15 capped LeftLabel's left expansion at >= 19
+        expect(leftCall[2]).toBeGreaterThanOrEqual(19);
+        // Multi-line horizontal box passes preferredLineHeight = 24; same-y0 horizontal fragments pass undefined
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][15]).toBe(24);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[3][15]).toBeUndefined();
+
+        // Single region with no obstacles -> maskClamps is undefined, transparent interior falls back to getImageTextBackgroundColor, pad toDataURL throws -> safe fallback
+        vi.clearAllMocks();
+        ocrMocks.mightNeedRareImageFont.mockReturnValue(false);
+        ocrMocks.inpaintTextRegions.mockImplementation((buf: Uint8ClampedArray) => buf);
+        ocrMocks.observeImageSourceAppearances.mockReturnValue(new Map());
+        ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 14, inkBounds: undefined, orientation: {radians: 0.1}});
+        ocrMocks.getImageTextBackgroundColor.mockReturnValue('rgb(255,255,255)');
+        const transparentPixels = makeSolidPixels(120, 80, [0, 0, 0, 0]);
+        installMockImageAndCanvas({width: 120, height: 80, pixels: transparentPixels, padToDataUrlThrow: true});
+        ocrMocks.recognizeImage.mockResolvedValue([{text: 'Solo', bbox: {x0: 20, y0: 20, x1: 80, y1: 40}}]);
+        await renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,SOLO',
+            width: 120,
+            height: 80,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: (lines) => [{text: 'Solo', bbox: lines[0].bbox, sourceBoxes: [lines[0].bbox], translatable: true, fontSize: 14}],
+            translateTexts: async () => ['单标签'],
+        });
+        expect(ocrMocks.inpaintTextRegions).toHaveBeenCalledWith(
+            expect.any(Uint8ClampedArray),
+            120,
+            80,
+            expect.any(Array),
+            true,
+            undefined,
+            undefined,
+        );
+        expect(ocrMocks.getImageTextBackgroundColor).toHaveBeenCalledTimes(1);
     });
 
     it('handles unchanged short-circuits, abort errors, image decode failure, missing context, and PNG encode failure', async () => {
@@ -989,6 +1288,104 @@ describe('documentFigureRender', () => {
             targetLanguage: 'zh-CN',
             lines: [{sourceText: 'A', translatedText: '甲', bbox: {x0: 10, y0: 10, x1: 40, y1: 30}}],
         })).rejects.toThrow('浏览器 Canvas 初始化失败');
+
+        // Rich metadata (multi-line sourceBoxes, fontSize, textAlign, vertical, quarterTurn) is preserved & used during rerender
+        vi.clearAllMocks();
+        ocrMocks.mightNeedRareImageFont.mockReturnValue(false);
+        ocrMocks.inpaintTextRegions.mockImplementation((buf: Uint8ClampedArray) => buf);
+        ocrMocks.observeImageSourceAppearances.mockReturnValue(new Map());
+        ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 14, inkBounds: undefined, orientation: undefined});
+        ocrMocks.harmonizeImageSiblingFontSizes.mockImplementation((items: Array<{effectiveFontSize: number}>) => items.map(item => item.effectiveFontSize));
+        installMockImageAndCanvas({width: 240, height: 160});
+        const richLines = [
+            {
+                sourceText: 'Scaled Dot-Product Attention',
+                translatedText: '缩放点积注意力',
+                bbox: {x0: 20, y0: 20, x1: 160, y1: 68},
+                sourceBoxes: [
+                    {x0: 20, y0: 20, x1: 160, y1: 40},
+                    {x0: 40, y0: 46, x1: 140, y1: 68},
+                ],
+                fontSize: 14,
+                textAlign: 'left' as const,
+            },
+            {
+                sourceText: 'Axis',
+                translatedText: '纵轴',
+                bbox: {x0: 180, y0: 20, x1: 200, y1: 110},
+                sourceBoxes: [{x0: 180, y0: 20, x1: 200, y1: 110}],
+                fontSize: 14,
+                vertical: true,
+                quarterTurn: -1 as const,
+            },
+        ];
+        const richRerender = await rerenderDocumentFigureLines({
+            image: 'data:image/png;base64,AAA',
+            width: 240,
+            height: 160,
+            targetLanguage: 'zh-CN',
+            lines: richLines,
+        });
+        expect(richRerender.lines).toEqual(richLines);
+        const passedRegions = ocrMocks.inpaintTextRegions.mock.calls[0][3];
+        expect(passedRegions[0]).toMatchObject({
+            sourceBoxes: richLines[0].sourceBoxes,
+            fontSize: 14,
+            textAlign: 'left',
+        });
+        expect(passedRegions[1]).toMatchObject({
+            vertical: true,
+            quarterTurn: -1,
+            fontSize: 14,
+        });
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[0][8]).toBe('left');
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[1][16]).toBe(true);
+    });
+});
+
+describe('pdfFigureText vertical axis label recall (expanded margin & hybrid figures)', () => {
+    it('extracts vertical Y-axis titles outside vector spines and hybrid raster imageRect while guarding body blocks and vertical overlap', () => {
+        const viewport = {width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792]};
+        const vectorFig = {x: 80, y: 100, width: 200, height: 120};
+        const hybridFig = {
+            x: 340,
+            y: 100,
+            width: 200,
+            height: 120,
+            hasRasterImage: true,
+            imageRect: {x: 365, y: 105, width: 170, height: 110},
+        };
+        const emptyFig = {x: 10, y: 400, width: 80, height: 80};
+        const graphics = [
+            {kind: 'path' as const, x: 80, y: 100, width: 200, height: 120},
+            {kind: 'image' as const, x: 365, y: 105, width: 170, height: 110},
+        ];
+        const styles = {F1: {fontFamily: 'sans-serif', ascent: 0.8, descent: -0.2}};
+        const items = [
+            // 1. Vector figure left margin (~14pt left of x=80, within max(18, 6*3.5)=21) -> extracted
+            {str: 'Query latency (s)', width: 55, height: 6, transform: [0, 6, -6, 0, 68, 610], fontName: 'F1'},
+            // 2. Vector figure right margin colliding with a body block -> blocked
+            {str: 'Blocked right axis', width: 55, height: 6, transform: [0, -6, 6, 0, 292, 665], fontName: 'F1'},
+            // 3. Above vector figure (insufficient vertical overlap) -> excluded
+            {str: 'Above figure axis', width: 55, height: 6, transform: [0, 6, -6, 0, 68, 705], fontName: 'F1'},
+            // 4. Hybrid figure vector Y-axis title outside imageRect (at x=352, left of imageRect.x=365) -> extracted
+            {str: 'Attention weight', width: 55, height: 6, transform: [0, 6, -6, 0, 354, 610], fontName: 'F1'},
+            // 5. Hybrid figure rotated text inside imageRect (at x=420) -> excluded
+            {str: 'Inside heatmap label', width: 55, height: 6, transform: [0, 6, -6, 0, 420, 610], fontName: 'F1'},
+        ];
+        const bodyBlocks = [{x: 288, y: 120, width: 40, height: 80}];
+        const extracted = extractVerticalFigureLabels(
+            items,
+            styles,
+            viewport,
+            [vectorFig, hybridFig, emptyFig],
+            graphics,
+            bodyBlocks,
+        );
+        expect(extracted.map(b => b.source)).toEqual(['Query latency (s)', 'Attention weight']);
+
+        // Figure with neither vector nor raster graphics yields []
+        expect(extractVerticalFigureLabels(items, styles, viewport, [emptyFig], graphics)).toEqual([]);
     });
 });
 

@@ -19,7 +19,7 @@ import {
 } from '@/src/core/personal-corrections/public';
 import type {PdfTranslatedFigureImage, PdfTranslatedFigureLine} from './pdfFigureImages';
 
-export const PDF_FIGURE_CACHE_VERSION = 1;
+export const PDF_FIGURE_CACHE_VERSION = 2;
 export const PDF_FIGURE_CACHE_DEFAULT_MAX_ENTRIES = 64;
 export const PDF_FIGURE_CACHE_DEFAULT_MAX_BYTES = 24 * 1024 * 1024;
 export const PDF_FIGURE_CACHE_DB_NAME = 'fluentread-pdf-figure-cache';
@@ -30,6 +30,7 @@ export interface PdfFigureCacheKeyInput {
     sourceLanguage: string;
     targetLanguage: string;
     serviceId?: string;
+    modelId?: string;
     glossaryRevision?: string;
 }
 
@@ -100,6 +101,11 @@ function cloneLine(line: PdfTranslatedFigureLine): PdfTranslatedFigureLine {
         translatedText: line.translatedText,
         bbox: {...line.bbox},
         ...(line.skipped ? {skipped: true} : {}),
+        ...(line.sourceBoxes?.length ? {sourceBoxes: line.sourceBoxes.map(box => ({...box}))} : {}),
+        ...(typeof line.fontSize === 'number' && Number.isFinite(line.fontSize) ? {fontSize: line.fontSize} : {}),
+        ...(line.textAlign ? {textAlign: line.textAlign} : {}),
+        ...(line.vertical ? {vertical: true} : {}),
+        ...(line.quarterTurn ? {quarterTurn: line.quarterTurn} : {}),
     };
 }
 
@@ -131,12 +137,13 @@ export function hashPdfFigureContent(imageData: string | Uint8Array): string {
     return bytesToHex(sha256(imageData));
 }
 
-/** 根据裁剪图内容哈希、源/目标语言、翻译服务与术语库版本构造唯一且抗分隔符注入的缓存键。 */
+/** 根据裁剪图内容哈希、源/目标语言、翻译服务、模型与术语库版本构造唯一且抗分隔符注入的缓存键。 */
 export function buildPdfFigureCacheKey(input: PdfFigureCacheKeyInput): string {
     const contentHash = hashPdfFigureContent(input.imageData);
     const sourceLanguage = input.sourceLanguage.trim().toLowerCase() || 'auto';
     const targetLanguage = input.targetLanguage.trim().toLowerCase();
     const serviceId = (input.serviceId ?? '').trim().toLowerCase() || 'default';
+    const modelId = (input.modelId ?? '').trim().toLowerCase();
     const glossaryRevision = (input.glossaryRevision ?? '').trim();
     const composite = JSON.stringify([
         PDF_FIGURE_CACHE_VERSION,
@@ -144,6 +151,7 @@ export function buildPdfFigureCacheKey(input: PdfFigureCacheKeyInput): string {
         sourceLanguage,
         targetLanguage,
         serviceId,
+        modelId,
         glossaryRevision,
     ]);
     return `pdf-fig-v${PDF_FIGURE_CACHE_VERSION}:${bytesToHex(sha256(composite))}`;
@@ -360,15 +368,13 @@ export function applyFigureLineCorrection(
     if (current.translatedText === normalized && !current.skipped) {
         return figure;
     }
-    const lines = figure.lines.map((line, index) => (
-        index === lineIndex
-            ? {
-                sourceText: line.sourceText,
-                translatedText: normalized,
-                bbox: {...line.bbox},
-            }
-            : cloneLine(line)
-    ));
+    const lines = figure.lines.map((line, index) => {
+        if (index !== lineIndex) return cloneLine(line);
+        const updated = cloneLine(line);
+        delete updated.skipped;
+        updated.translatedText = normalized;
+        return updated;
+    });
     return {
         key: figure.key,
         pageNumber: figure.pageNumber,

@@ -13,6 +13,7 @@ import {
 } from '../core/pdfFigureCache';
 import {
     collectPdfFigureImageTargets,
+    extractFigureContextCaption,
     prioritizePdfFigureTargets,
     type PdfFigureImageTarget,
     type PdfTranslatedFigureImage,
@@ -26,6 +27,7 @@ export interface PdfFigureCropInput {
     pageWidth: number;
     pageHeight: number;
     rotation?: 0 | 90 | 180 | 270;
+    sourceRotation?: 90 | 180 | 270;
     rect: Rectangle;
     signal?: AbortSignal;
 }
@@ -78,15 +80,23 @@ export interface PdfFigureProgress {
     regionId: string;
 }
 
+export type PdfFigureTranslateTexts = (
+    texts: readonly string[],
+    signal?: AbortSignal,
+    figureContext?: string,
+) => Promise<readonly string[]>;
+
 export interface TranslatePdfFiguresOptions {
     sourceLanguage: string;
     targetLanguage: string;
     serviceId?: string;
+    modelId?: string;
     glossaryRevision?: string;
     useCache?: boolean;
     currentPage: number;
+    pageNumbers?: ReadonlySet<number>;
     existing?: Readonly<Record<string, PdfTranslatedFigureImage>>;
-    translateTexts: (texts: readonly string[], signal?: AbortSignal) => Promise<readonly string[]>;
+    translateTexts: PdfFigureTranslateTexts;
     signal?: AbortSignal;
     isCurrent: () => boolean;
     onProgress?: (progress: PdfFigureProgress | null) => void;
@@ -99,9 +109,10 @@ export interface TranslateSinglePdfFigureOptions {
     sourceLanguage: string;
     targetLanguage: string;
     serviceId?: string;
+    modelId?: string;
     glossaryRevision?: string;
     useCache?: boolean;
-    translateTexts: (texts: readonly string[], signal?: AbortSignal) => Promise<readonly string[]>;
+    translateTexts: PdfFigureTranslateTexts;
     signal?: AbortSignal;
     isCurrent: () => boolean;
     onFigureStart?: (target: PdfFigureImageTarget) => void;
@@ -117,6 +128,7 @@ export interface RerenderCorrectedPdfFigureInput {
     sourceLanguage?: string;
     targetLanguage: string;
     serviceId?: string;
+    modelId?: string;
     glossaryRevision?: string;
     signal?: AbortSignal;
     ports: {
@@ -124,6 +136,31 @@ export interface RerenderCorrectedPdfFigureInput {
         rerenderLines: (input: PdfFigureRerenderInput) => Promise<PdfFigureRenderResult>;
         cache?: PdfFigureCacheStore;
     };
+}
+
+async function translateDeduplicatedFigureTexts(
+    texts: readonly string[],
+    translateTexts: PdfFigureTranslateTexts,
+    signal?: AbortSignal,
+    figureContext?: string,
+): Promise<readonly string[]> {
+    if (!texts.length) return [];
+    const uniqueTexts: string[] = [];
+    const indexByText = new Map<string, number>();
+    const slots: number[] = [];
+    for (const text of texts) {
+        let uniqueIndex = indexByText.get(text);
+        if (uniqueIndex === undefined) {
+            uniqueIndex = uniqueTexts.length;
+            indexByText.set(text, uniqueIndex);
+            uniqueTexts.push(text);
+        }
+        slots.push(uniqueIndex);
+    }
+    const translated = figureContext !== undefined
+        ? await translateTexts(uniqueTexts, signal, figureContext)
+        : await translateTexts(uniqueTexts, signal);
+    return slots.map((uniqueIndex, originalIndex) => translated[uniqueIndex] ?? texts[originalIndex]);
 }
 
 /** 原地校订插图单行译文并复用原始裁剪底图与重绘管线即时局部重绘，同时同步回写内容哈希缓存。 */
@@ -146,6 +183,7 @@ export async function rerenderCorrectedPdfFigure(
         pageWidth: page.width,
         pageHeight: page.height,
         rotation: page.rotation,
+        ...(page.sourceRotation ? {sourceRotation: page.sourceRotation} : {}),
         rect: input.figure.rect,
         signal: input.signal,
     });
@@ -165,6 +203,7 @@ export async function rerenderCorrectedPdfFigure(
             sourceLanguage: input.sourceLanguage ?? 'auto',
             targetLanguage: input.targetLanguage,
             serviceId: input.serviceId,
+            modelId: input.modelId,
             glossaryRevision: input.glossaryRevision,
         });
         try {
@@ -216,9 +255,10 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
             sourceLanguage: string;
             targetLanguage: string;
             serviceId?: string;
+            modelId?: string;
             glossaryRevision?: string;
             useCache?: boolean;
-            translateTexts: (texts: readonly string[], signal?: AbortSignal) => Promise<readonly string[]>;
+            translateTexts: PdfFigureTranslateTexts;
             signal: AbortSignal;
         },
     ): Promise<PdfTranslatedFigureImage> {
@@ -235,6 +275,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
             pageWidth: page.width,
             pageHeight: page.height,
             rotation: page.rotation,
+            ...(page.sourceRotation ? {sourceRotation: page.sourceRotation} : {}),
             rect: target.rect,
             signal: options.signal,
         });
@@ -245,6 +286,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                 sourceLanguage: options.sourceLanguage,
                 targetLanguage: options.targetLanguage,
                 serviceId: options.serviceId,
+                modelId: options.modelId,
                 glossaryRevision: options.glossaryRevision,
             })
             : null;
@@ -270,13 +312,15 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                 if (options.signal.aborted) throw error;
             }
         }
+        const figureContext = extractFigureContextCaption(page, target.rect);
         const rendered = await ports.recognizeAndRender({
             image: cropped.image,
             width: cropped.width,
             height: cropped.height,
             sourceLanguage: options.sourceLanguage,
             targetLanguage: options.targetLanguage,
-            translateTexts: options.translateTexts,
+            translateTexts: (texts, renderSignal) =>
+                translateDeduplicatedFigureTexts(texts, options.translateTexts, renderSignal, figureContext),
             signal: options.signal,
         });
         options.signal.throwIfAborted();
@@ -313,9 +357,12 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
         async translateAll(document: ParsedDocument, options: TranslatePdfFiguresOptions): Promise<PdfTranslatedFigureImage[]> {
             if (disposed || options.signal?.aborted || !options.isCurrent()) return [];
             const allTargets = collectPdfFigureImageTargets(document);
+            const scopedTargets = options.pageNumbers
+                ? allTargets.filter(target => options.pageNumbers!.has(target.pageNumber))
+                : allTargets;
             const existing = options.existing ?? {};
             const pending = prioritizePdfFigureTargets(
-                allTargets.filter(target => !existing[target.key]),
+                scopedTargets.filter(target => !existing[target.key]),
                 options.currentPage,
             );
             if (!pending.length) return [];
@@ -341,6 +388,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                             sourceLanguage: options.sourceLanguage,
                             targetLanguage: options.targetLanguage,
                             serviceId: options.serviceId,
+                            modelId: options.modelId,
                             glossaryRevision: options.glossaryRevision,
                             useCache: options.useCache,
                             translateTexts: options.translateTexts,
@@ -385,6 +433,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                     sourceLanguage: options.sourceLanguage,
                     targetLanguage: options.targetLanguage,
                     serviceId: options.serviceId,
+                    modelId: options.modelId,
                     glossaryRevision: options.glossaryRevision,
                     useCache: options.useCache,
                     translateTexts: options.translateTexts,
@@ -413,6 +462,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                 sourceLanguage?: string;
                 targetLanguage: string;
                 serviceId?: string;
+                modelId?: string;
                 glossaryRevision?: string;
                 signal?: AbortSignal;
                 isCurrent: () => boolean;
@@ -441,6 +491,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                     sourceLanguage: options.sourceLanguage,
                     targetLanguage: options.targetLanguage,
                     serviceId: options.serviceId,
+                    modelId: options.modelId,
                     glossaryRevision: options.glossaryRevision,
                     signal: controller.signal,
                     ports: {

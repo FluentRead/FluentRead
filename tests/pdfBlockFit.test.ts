@@ -250,4 +250,48 @@ describe('PDF layout overlay text fitting', () => {
         expect(overlays[0].spaceRight).toBeGreaterThan(100);
         expect(overlays[0].block.x + overlays[0].block.width + overlays[0].spaceRight).toBeLessThanOrEqual(544);
     });
+
+    it('caps left-column single-line headings at sameColumnRight when a right multi-line column exists, without affecting single-column layouts', () => {
+        const leftHeading = block(0, 50, 40, 90, 12, {kind: 'heading', lineCount: 1});
+        const leftWideSingle = block(1, 50, 62, 260, 12, {lineCount: 1});
+        const leftBody = block(2, 50, 90, 230, 48, {lineCount: 3});
+        const rightBody = block(3, 320, 120, 230, 48, {lineCount: 3});
+        const twoCol = pdfOverlayBlocks(page([leftHeading, leftWideSingle, leftBody, rightBody], {width: 612, height: 792}));
+        // Left heading stops at left column right edge (50 + 230 = 280), never crossing the gutter (280..320) into right column
+        const headingOverlay = twoCol.find(entry => entry.block.segmentIndex === 0)!;
+        expect(headingOverlay.block.x + headingOverlay.block.width + headingOverlay.spaceRight).toBeCloseTo(280);
+        expect(headingOverlay.block.x + headingOverlay.block.width + headingOverlay.spaceRight).toBeLessThan(rightBody.x);
+        // Single-line block already wider than sameColumnRight keeps width intact and gets 0 spaceRight
+        const wideOverlay = twoCol.find(entry => entry.block.segmentIndex === 1)!;
+        expect(wideOverlay.spaceRight).toBe(0);
+
+        // Without a right-hand multi-line column, left single-line heading still uses symmetric page margin (612 - 50 - 6 = 556)
+        const singleCol = pdfOverlayBlocks(page([leftHeading, leftBody], {width: 612, height: 792}));
+        const singleHeading = singleCol.find(entry => entry.block.segmentIndex === 0)!;
+        expect(singleHeading.block.x + singleHeading.block.width + singleHeading.spaceRight).toBeCloseTo(612 - 50 - 6);
+    });
+
+    it('prevents spaceRight from spilling through partially overlapping figures or tables while allowing nested interior boxes', () => {
+        const lineNearFigure = block(0, 40, 100, 160, 12, {lineCount: 1});
+        const lineNearTable = block(1, 40, 260, 160, 12, {lineCount: 1});
+        const lineWithInnerBox = block(2, 40, 420, 160, 12, {lineCount: 1});
+        const nestedMarker = block(-1, 100, 420, 20, 12, {kind: 'formula', preserveSource: true});
+        const rightNeighbour = block(3, 360, 420, 100, 12, {lineCount: 1});
+        const overlays = pdfOverlayBlocks(page(
+            [lineNearFigure, lineNearTable, lineWithInnerBox, nestedMarker, rightNeighbour],
+            {
+                width: 600,
+                height: 800,
+                preservedRegions: [
+                    // Starts inside lineNearFigure (x=180 < blockRight-1=199) and extends past blockRight (right=380 > 200)
+                    {id: 'figure-overlap', kind: 'figure', x: 180, y: 90, width: 200, height: 80},
+                    {id: 'table-overlap', kind: 'table', x: 185, y: 250, width: 220, height: 80},
+                ],
+            },
+        ));
+        expect(overlays.find(entry => entry.block.segmentIndex === 0)!.spaceRight).toBe(0);
+        expect(overlays.find(entry => entry.block.segmentIndex === 1)!.spaceRight).toBe(0);
+        // Nested box completely inside lineWithInnerBox (100..120 <= 200) must not block expansion up to rightNeighbour (360)
+        expect(overlays.find(entry => entry.block.segmentIndex === 2)!.spaceRight).toBeCloseTo(360 - 200 - 6);
+    });
 });

@@ -21,6 +21,11 @@ export interface PdfTranslatedFigureLine {
     translatedText: string;
     bbox: {x0: number; y0: number; x1: number; y1: number};
     skipped?: boolean;
+    sourceBoxes?: Array<{x0: number; y0: number; x1: number; y1: number}>;
+    fontSize?: number;
+    textAlign?: 'left' | 'center' | 'right';
+    vertical?: boolean;
+    quarterTurn?: 1 | -1;
 }
 
 export interface PdfTranslatedFigureImage {
@@ -66,7 +71,8 @@ const PURE_NUMBER_OR_UNIT = /^[<>≤≥~±+\-−]?\d[\d.,\s/×x^eE+\-−]*[a-zA-
 const MULTIPLIER_SYMBOL = /^[A-Za-z]\s*[x×]$/u;
 const ANGLE_TOKEN = /^<[A-Za-z0-9_\-/]+>$/u;
 const URL_TOKEN = /^(?:https?:\/\/|www\.)\S+$/iu;
-const SHORT_SYMBOL_OR_UNIT = /^(?:d[a-z]|x\d|y\d|z\d|h\d|q\d|k\d|v\d|w\d|b\d|dx|dy|dt|ln|pi|eq|vs|ms|us|ns|px|pt|em|hz|kb|mb|gb|tb|cm|mm|km|kg|id|no|ok)$/iu;
+const SHORT_SYMBOL_OR_UNIT = /^(?:d[a-z]|x\d|y\d|z\d|h\d|q\d|k\d|v\d|w\d|b\d|dx|dy|dt|ln|pi|eq|vs|ms|us|ns|px|pt|em|hz|kb|mb|gb|tb|cm|mm|km|kg|id|ok)$/iu;
+const NUMBER_ABBREV = /^no\.$/iu;
 const CODE_INDEX = /^[A-Z]\d+[a-z]?$/u;
 
 export function pdfFigureImageKey(pageNumber: number, regionId: string): string {
@@ -130,10 +136,69 @@ export function prioritizePdfFigureTargets(
     return [...forward, ...earlier];
 }
 
+/** 从同页版面块中检索紧邻目标插图（下方优先、上方次之）的图注文本，供插图标签翻译消歧。 */
+export function extractFigureContextCaption(
+    page: PdfDocumentPage,
+    targetRect: Rectangle,
+): string | undefined {
+    if (!page.blocks.length
+        || ![targetRect.x, targetRect.y, targetRect.width, targetRect.height].every(Number.isFinite)
+        || targetRect.width <= 0
+        || targetRect.height <= 0) {
+        return undefined;
+    }
+    const tx0 = targetRect.x;
+    const ty0 = targetRect.y;
+    const tx1 = targetRect.x + targetRect.width;
+    const ty1 = targetRect.y + targetRect.height;
+    const tMidX = (tx0 + tx1) / 2;
+    const maxVerticalGap = Math.max(80, page.height * 0.14);
+
+    let bestText: string | undefined;
+    let bestScore = Infinity;
+    for (const block of page.blocks) {
+        if (block.kind !== 'caption') continue;
+        const text = (block.source ?? block.lines?.map(line => line.text).join(' ') ?? '').replace(/\s+/gu, ' ').trim();
+        if (!text) continue;
+        const bx0 = block.x;
+        const by0 = block.y;
+        const bx1 = block.x + block.width;
+        const by1 = block.y + block.height;
+        const overlapX = Math.min(tx1, bx1) - Math.max(tx0, bx0);
+        const minW = Math.max(1, Math.min(targetRect.width, block.width));
+        if (overlapX < Math.min(12, minW * 0.25)) continue;
+
+        const belowGap = by0 >= ty1 - 12 ? Math.max(0, by0 - ty1) : Infinity;
+        const aboveGap = by1 <= ty0 + 12 ? Math.max(0, ty0 - by1) : Infinity;
+        const verticalGap = Math.min(belowGap, aboveGap);
+        if (verticalGap > maxVerticalGap) continue;
+
+        const bMidX = (bx0 + bx1) / 2;
+        const score = verticalGap + Math.abs(tMidX - bMidX) * 0.1 + (belowGap <= aboveGap ? 0 : 4);
+        if (score < bestScore) {
+            bestScore = score;
+            bestText = text;
+        }
+    }
+    return bestText;
+}
+
+function isTranslatableWordToken(word: string): boolean {
+    const wrapped = word.replace(/^[([{"“'‘+]+|[)\]}"”'’,;:!?]+$/gu, '');
+    if (NUMBER_ABBREV.test(wrapped)) return false;
+    const clean = wrapped.replace(/\.+$/gu, '');
+    return clean.length >= 2
+        && !PURE_NUMBER_OR_UNIT.test(clean)
+        && !MULTIPLIER_SYMBOL.test(clean)
+        && !SHORT_SYMBOL_OR_UNIT.test(clean)
+        && !CODE_INDEX.test(clean)
+        && /[A-Za-z]{2,}/u.test(clean);
+}
+
 /**
  * 判断架构图/流程图/信息图中的 OCR 文本是否应翻译：
  * 保留单字母数学变量（Q、K、V、h、N）、乘数记号（N×/Nx）、纯数字刻度与特殊令牌（<EOS>、<pad>），
- * 放行有意义的英文词条与节点短语（如 MatMul、SoftMax、Scale、Linear、Concat、Mask (opt.)、Add & Norm、Feed Forward）及中日韩文字。
+ * 放行有意义的英文词条与节点短语（如 MatMul、SoftMax、Scale、Linear、Concat、Mask (opt.)、Add & Norm、Feed Forward、Yes/No）及中日韩文字。
  */
 export function isTranslatableDiagramImageText(text: string): boolean {
     const trimmed = text.replace(/\s+/gu, ' ').trim();
@@ -143,25 +208,7 @@ export function isTranslatableDiagramImageText(text: string): boolean {
         || URL_TOKEN.test(trimmed) || CODE_INDEX.test(trimmed)) {
         return false;
     }
-    const words = trimmed.split(/\s+/u).filter(Boolean);
-    if (words.length === 1) {
-        const clean = words[0].replace(/^[([{"“'‘+]+|[)\]}"”'’,.;:!?]+$/gu, '');
-        if (!clean || clean.length < 2) return false;
-        if (PURE_NUMBER_OR_UNIT.test(clean) || MULTIPLIER_SYMBOL.test(clean) || SHORT_SYMBOL_OR_UNIT.test(clean) || CODE_INDEX.test(clean)) {
-            return false;
-        }
-        // 至少包含两个连续字母（支持 MatMul、SoftMax、Linear、Scale、Concat 等架构图单节点标签）。
-        return /[A-Za-z]{2,}/u.test(clean);
-    }
-    return words.some(word => {
-        const clean = word.replace(/^[([{"“'‘+]+|[)\]}"”'’,.;:!?]+$/gu, '');
-        return clean.length >= 2
-            && !PURE_NUMBER_OR_UNIT.test(clean)
-            && !MULTIPLIER_SYMBOL.test(clean)
-            && !SHORT_SYMBOL_OR_UNIT.test(clean)
-            && !CODE_INDEX.test(clean)
-            && /[A-Za-z]{2,}/u.test(clean);
-    });
+    return trimmed.split(/\s+/u).filter(Boolean).some(isTranslatableWordToken);
 }
 
 function boxWidth(bbox: {x0: number; x1: number}): number {
@@ -184,15 +231,27 @@ function unionBbox(
     };
 }
 
+interface WorkingDiagramLine extends PdfFigureOcrBox {
+    sourceBoxes: Array<{x0: number; y0: number; x1: number; y1: number}>;
+}
+
+function joinDiagramText(acc: string, next: string): string {
+    if (!acc) return next;
+    if (CJK_SCRIPT.test(acc.slice(-1)) && CJK_SCRIPT.test(next[0])) return acc + next;
+    if (/\p{L}-$/u.test(acc) && /^\p{L}/u.test(next)) return acc + next;
+    if (/^[,.;:!?)\]}]/u.test(next) || /[([{]$/u.test(acc)) return acc + next;
+    return `${acc} ${next}`;
+}
+
 /**
- * 将同一图框内折行排布的多行标签（如 Scaled Dot-Product / Attention、Feed / Forward、Masked / Multi-Head / Attention）
+ * 将同一图框内同行相邻碎片（如 Add + & Norm、Time + (s)）及折行排布的多行标签（如 Scaled Dot-Product / Attention、Feed / Forward）
  * 归并成单个语义短语以便整句翻译，同时通过可选视觉分隔线检测阻止跨方框或跨箭头误合并。
  */
 export function groupDiagramOcrLines(
     lines: readonly PdfFigureOcrBox[],
     hasBarrierBetween?: (upper: PdfFigureOcrBox, lower: PdfFigureOcrBox) => boolean,
 ): PdfFigureGroupedBox[] {
-    const valid = lines
+    const cleaned = lines
         .filter(line => {
             const text = line.text.replace(/\s+/gu, ' ').trim();
             const b = line.bbox;
@@ -200,9 +259,58 @@ export function groupDiagramOcrLines(
                 && [b.x0, b.y0, b.x1, b.y1].every(Number.isFinite)
                 && b.x1 > b.x0 && b.y1 > b.y0;
         })
-        .map(line => ({...line, text: line.text.replace(/\s+/gu, ' ').trim()}))
-        .sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
+        .map(line => ({...line, text: line.text.replace(/\s+/gu, ' ').trim()}));
 
+    // 先安全合并同行紧邻的水平碎片（保留各自原始物理源框，受视觉分隔线与紧距上限约束）。
+    const horizSorted = [...cleaned].sort((a, b) => a.bbox.x0 - b.bbox.x0 || a.bbox.y0 - b.bbox.y0);
+    const horizUsed = new Set<number>();
+    const mergedHorizontal: WorkingDiagramLine[] = [];
+
+    for (let i = 0; i < horizSorted.length; i += 1) {
+        if (horizUsed.has(i)) continue;
+        const seed = horizSorted[i];
+        horizUsed.add(i);
+        const parts: PdfFigureOcrBox[] = [seed];
+        let bounds = {...seed.bbox};
+        let current = seed;
+        let combinedText = seed.text;
+
+        if (!seed.vertical && !seed.quarterTurn && !PURE_NUMBER_OR_UNIT.test(seed.text)) {
+            for (let j = i + 1; j < horizSorted.length; j += 1) {
+                if (horizUsed.has(j)) continue;
+                const candidate = horizSorted[j];
+                if (candidate.vertical || candidate.quarterTurn || PURE_NUMBER_OR_UNIT.test(candidate.text)) continue;
+                const curH = boxHeight(current.bbox);
+                const candH = boxHeight(candidate.bbox);
+                const minH = Math.max(1, Math.min(curH, candH));
+                const gap = candidate.bbox.x0 - current.bbox.x1;
+                if (gap > curH * 0.85) break;
+                if (gap < -minH * 0.15) continue;
+                if (Math.max(curH, candH) / minH > 1.35) continue;
+                const vertOverlap = Math.min(current.bbox.y1, candidate.bbox.y1) - Math.max(current.bbox.y0, candidate.bbox.y0);
+                const curMidY = (current.bbox.y0 + current.bbox.y1) / 2;
+                const candMidY = (candidate.bbox.y0 + candidate.bbox.y1) / 2;
+                if (vertOverlap < minH * 0.55 || Math.abs(curMidY - candMidY) > minH * 0.35) continue;
+                if (!isTranslatableDiagramImageText(combinedText) && !isTranslatableDiagramImageText(candidate.text)) continue;
+                if (hasBarrierBetween?.(current, candidate)) continue;
+
+                horizUsed.add(j);
+                parts.push(candidate);
+                bounds = unionBbox(bounds, candidate.bbox);
+                combinedText = joinDiagramText(combinedText, candidate.text);
+                current = candidate;
+            }
+        }
+
+        mergedHorizontal.push({
+            ...seed,
+            text: combinedText,
+            bbox: bounds,
+            sourceBoxes: parts.map(part => ({...part.bbox})),
+        });
+    }
+
+    const valid = mergedHorizontal.sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
     const used = new Set<number>();
     const groups: PdfFigureGroupedBox[] = [];
 
@@ -211,7 +319,7 @@ export function groupDiagramOcrLines(
         const seed = valid[index];
         used.add(index);
         const seedTranslatable = isTranslatableDiagramImageText(seed.text);
-        const members: PdfFigureOcrBox[] = [seed];
+        const members: WorkingDiagramLine[] = [seed];
         let bounds = {...seed.bbox};
 
         if (seedTranslatable && !seed.vertical && !seed.quarterTurn) {
@@ -248,13 +356,9 @@ export function groupDiagramOcrLines(
             }
         }
 
-        const joinedText = members.reduce((acc, item) => {
-            if (!acc) return item.text;
-            if (CJK_SCRIPT.test(acc.slice(-1)) && CJK_SCRIPT.test(item.text[0])) return acc + item.text;
-            if (/\p{L}-$/u.test(acc) && /^\p{L}/u.test(item.text)) return acc + item.text;
-            return `${acc} ${item.text}`;
-        }, '');
-        const heights = members.map(item => boxHeight(item.bbox)).sort((a, b) => a - b);
+        const joinedText = members.reduce((acc, item) => joinDiagramText(acc, item.text), '');
+        const allSourceBoxes = members.flatMap(item => item.sourceBoxes.map(box => ({...box})));
+        const heights = allSourceBoxes.map(boxHeight).sort((a, b) => a - b);
         const fontSize = heights[Math.floor(heights.length / 2)];
         const translatable = isTranslatableDiagramImageText(joinedText);
 
@@ -270,7 +374,7 @@ export function groupDiagramOcrLines(
         groups.push({
             text: joinedText,
             bbox: bounds,
-            sourceBoxes: members.map(item => ({...item.bbox})),
+            sourceBoxes: allSourceBoxes,
             translatable,
             ...(seed.vertical ? {vertical: true} : {}),
             ...(seed.quarterTurn ? {quarterTurn: seed.quarterTurn} : {}),

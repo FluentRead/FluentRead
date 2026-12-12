@@ -7,5 +7,11 @@
     "types": ["vite/client", "node"],
     "skipLibCheck": true
   },
-  "include": ["./*.ts", "./*.vue", "../../src/features/document-translation/core/pdfReaderBidi.d.ts"]
+  "include": [
+    "./*.ts",
+    "./*.vue",
+    "../../src/features/document-translation/core/pdfReaderBidi.d.ts",
+    "../../userscript/pako.d.ts",
+    "../../src/features/selection-translation/dictionary/archiveTypes.d.ts"
+  ]
 }

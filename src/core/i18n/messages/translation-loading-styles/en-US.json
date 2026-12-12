@@ -1,9 +1,9 @@
 {
   "settings.advanced.translationLoadingStyle.dailyRandom.label": "Daily random",
-  "settings.advanced.translationLoadingStyle.dailyRandom.description": "Automatically switches to a different loading style each day, staying consistent across pages.",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "Changes daily",
   "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "Today · {style}",
   "settings.advanced.translationLoadingStyle.eachRandom.label": "Random each time",
-  "settings.advanced.translationLoadingStyle.eachRandom.description": "Picks a random loading style for every translation so each wait feels fresh.",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "Random each time",
   "settings.advanced.translationLoadingStyle.eachRandom.badge": "Every time",
   "settings.advanced.translationLoadingStyle.star.label": "Golden star",
   "settings.advanced.translationLoadingStyle.star.description": "A golden five-point star twinkles with tiny sparks to brighten the wait.",

@@ -1,6 +1,6 @@
 {
   "modelThinking.ariaLabel": "現在のモデルの推論レベル",
-  "modelThinking.help": "サービスとモデルの組み合わせごとに保存されます。対応済みモデルは利用可能なレベルのみ表示し、未検証の互換 API はデフォルトで「自動（未送信）」になります。カスタムリクエストボディが引き続き優先されます。",
+  "modelThinking.help": "モデル別に保存。未検証 API は「自動」で引数なし、カスタムリクエスト本文が優先されます",
   "modelThinking.option.auto": "自動（モデル既定）",
   "modelThinking.option.autoGeneric": "自動（パラメータなし）",
   "modelThinking.option.off": "オフ",
@@ -19,6 +19,6 @@
   "modelThinking.note.effort": "{param} で推論レベルを調整でき、サービスとモデルごとに記憶されます。",
   "modelThinking.note.toggle": "このモデルはオン/オフのみ対応しており（{param}）、段階指定には非対応です。",
   "modelThinking.note.deepseekChat": "DeepSeek Chat はオン/オフのみ対応（thinking.type）です。Responses 形式に切り替えると段階指定できます。",
-  "modelThinking.note.generic": "モデル別の検証はありません。自動ではパラメータを送らず、レベル選択時に {param} を送信します。非対応の場合は自動に戻してください。",
-  "modelThinking.note.unsupported": "このモデルは推論パラメータに対応していません。必要に応じてカスタムリクエストボディを使用してください。"
+  "modelThinking.note.generic": "モデル別未検証のため「自動」では引数を送信しません",
+  "modelThinking.note.unsupported": "このモデルは思考レベル調整に非対応です"
 }

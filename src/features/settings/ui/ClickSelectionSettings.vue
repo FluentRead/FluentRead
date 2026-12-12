@@ -38,7 +38,7 @@ const hotkeyConflict = computed(() => props.config.selectionClickSelectEnabled
   ? findClickSelectionHotkeyConflict(props.config, props.config.selectionClickSelectHotkey) : '');
 const description = computed(() => hotkeyConflict.value
   ? `快捷键已用于${hotkeyConflict.value}，请点击快捷键更换后使用`
-  : '开启后按快捷键，再依次点击文字起点和终点，无需按住鼠标；完成自动退出，Esc 取消');
+  : '按快捷键后点击起终点即可选词，Esc 取消');
 
 function closeEditor(): void { editorEpoch.value += 1; showEditor.value = false; }
 const openEditor = computed(() => {

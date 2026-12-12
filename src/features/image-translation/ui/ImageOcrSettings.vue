@@ -79,7 +79,7 @@
           </div>
           <button v-if="optionalCount" type="button" class="image-ocr-more" :aria-expanded="showAll" @click="showAll = !showAll">{{ t(showAll ? 'ocr.packs.less' : 'ocr.packs.more', {count: optionalCount}) }} <span aria-hidden="true">{{ showAll ? '−' : '+' }}</span></button>
         </component>
-        <footer v-if="!props.embedded || hasActiveTasks" class="image-ocr-footnote"><p v-if="!props.embedded">{{ t('ocr.packs.shared') }}</p><p>{{ t(hasActiveTasks ? 'ocr.packs.background' : 'ocr.packs.sizeHint') }}</p></footer>
+        <footer v-if="!props.embedded || hasActiveTasks" class="image-ocr-footnote"><p v-if="!props.embedded">{{ t('ocr.packs.shared') }}</p><p v-if="hasActiveTasks">{{ t('ocr.packs.background') }}</p></footer>
       </component>
     </template>
   </section>

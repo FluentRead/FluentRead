@@ -16,7 +16,8 @@
       <span>{{ filteredSegments.length }} 个片段</span>
       <label v-if="pageCount > 1" class="editor-page-select">页码<ElSelect class="document-select" append-to=".document-app" v-model="page" aria-label="校订页码"><ElOption v-for="index in pageOptions" :key="index" :value="index" :label="`${index} / ${pageCount}`" /></ElSelect></label>
     </div>
-    <p class="editor-note">{{ disabled ? '翻译进行中，可查看已完成的片段；暂停后即可校订。' : '修改即时用于本页预览和下载，下载文件后再离开。' }}</p>
+    <p v-if="disabled" class="editor-note">翻译进行中，可查看已完成的片段；暂停后即可校订。</p>
+    <p v-if="hasVisiblePlaceholders" class="segment-placeholder-hint">{{ translateLegacy('<g1>…</g1> 这类标记对应原文里的链接、加粗等格式，保留它们，译文才带有这些格式。') }}</p>
     <details v-if="retainedRevisions?.length" class="editor-retained" :open="retainedOpen" @toggle="retainedOpen = ($event.target as HTMLDetailsElement).open">
       <summary>{{ t('document.retainedRevisions.title') }} · {{ retainedRevisions.length }}</summary>
       <template v-if="retainedOpen">
@@ -33,7 +34,7 @@
       <div class="segment-position"><strong>#{{ segment.id + 1 }}</strong><span data-i18n-ignore>{{ segmentPositionLabel(segment) }}</span><small :class="{ pending: !translations[segment.id]?.trim() }">{{ translations[segment.id]?.trim() ? '已有译文' : '未翻译' }}</small></div>
       <div class="segment-edit-columns">
         <div><span class="segment-column-label">原文</span><p dir="auto" class="document-source" data-i18n-ignore>{{ sourceText(segment) }}</p><button v-if="editableSourceIds.has(segment.id)" type="button" class="ghost-button" :disabled="disabled" @click="emit('source-edit', segment.id)">{{ t('document.sourceEdit.open') }}</button></div>
-        <label v-if="!translations[segment.id]?.trim() || hasDistinctTranslation(sourceText(segment), formatDocumentReaderText(document.format, translations[segment.id], segment.docxInline)) || editingSameId === segment.id"><span class="segment-column-label">译文</span><textarea :ref="el => setTextareaRef(segment.id, el)" dir="auto" class="document-translation" :value="translations[segment.id] || ''" :aria-label="t('document.segmentTranslation', {number: segment.id + 1})" :disabled="disabled" @focus="editingId = segment.id" @blur="editingId = null" :rows="Math.min(12, Math.max(3, Math.ceil((translations[segment.id]?.length || segment.source.length) / 55)))" placeholder="译文会出现在这里，也可以手动填写" @input="emit('update', segment.id, ($event.target as HTMLTextAreaElement).value)" /><small v-if="hasDocumentPlaceholder(translations[segment.id])" class="segment-placeholder-hint">{{ translateLegacy('<g1>…</g1> 这类标记对应原文里的链接、加粗等格式，保留它们，译文才带有这些格式。') }}</small></label>
+        <label v-if="!translations[segment.id]?.trim() || hasDistinctTranslation(sourceText(segment), formatDocumentReaderText(document.format, translations[segment.id], segment.docxInline)) || editingSameId === segment.id"><span class="segment-column-label">译文</span><textarea :ref="el => setTextareaRef(segment.id, el)" dir="auto" class="document-translation" :value="translations[segment.id] || ''" :aria-label="t('document.segmentTranslation', {number: segment.id + 1})" :disabled="disabled" @focus="editingId = segment.id" @blur="editingId = null" :rows="Math.min(12, Math.max(3, Math.ceil((translations[segment.id]?.length || segment.source.length) / 55)))" placeholder="译文会出现在这里，也可以手动填写" @input="emit('update', segment.id, ($event.target as HTMLTextAreaElement).value)" /></label>
         <button v-else type="button" class="ghost-button compact-action" :disabled="disabled" @click="editingSameId = segment.id">{{ translateLegacy('校订译文') }}</button>
       </div>
       <div class="segment-row-actions">
@@ -192,6 +193,7 @@ const pageOptions = computed(() => {
   return [...pages].sort((a, b) => a - b);
 });
 const visibleSegments = computed(() => filteredSegments.value.slice((page.value - 1) * 40, page.value * 40));
+const hasVisiblePlaceholders = computed(() => visibleSegments.value.some(segment => hasDocumentPlaceholder(props.translations[segment.id])));
 let lastHandledFocusId: number | null = null;
 let focusRun = 0;
 const staleFocus = (run: number) => run !== focusRun || !isActive.value;

@@ -15,14 +15,13 @@
   <template v-if="previewIsActive()">
     <header class="history-heading">
       <h2>设置历史</h2>
-      <p>用于找回误改的设置；不包含单词本、模型用量或 API 凭据</p>
+      <p>找回历史设置（不含单词本、用量与 API 密钥）</p>
     </header>
     <div class="version-grid">
       <section class="version-panel" aria-labelledby="recent-config-title">
         <header class="version-panel-heading settings-card-heading">
           <div class="settings-card-heading-copy">
             <h2 id="recent-config-title">最近修改</h2>
-            <p>{{ t('settings.history.recentHint') }}</p>
           </div>
         </header>
         <div v-if="historyRows.length" class="version-list">
@@ -60,7 +59,6 @@
         <header class="version-panel-heading settings-card-heading">
           <div class="settings-card-heading-copy">
             <h2 id="automatic-backup-title">自动设置快照</h2>
-            <p>{{ t('settings.history.backupHint') }}</p>
           </div>
         </header>
         <div v-if="backupEntries.length" class="version-list">
@@ -80,7 +78,7 @@
             <span class="view-link">查看</span>
           </button>
         </div>
-        <div v-else class="version-empty">首次启动后台后会建立一份基线备份</div>
+        <div v-else class="version-empty">暂无自动快照</div>
       </section>
     </div>
 

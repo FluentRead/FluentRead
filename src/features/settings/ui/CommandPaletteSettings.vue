@@ -24,7 +24,6 @@
     </SettingsItem>
     <SettingsItem
       :label="t('commandPalette.settings.hotkey')"
-      :description="t('commandPalette.settings.hotkeyDescription')"
       :disabled="!props.config.commandPaletteEnabled"
     >
       <div class="hotkey-config">

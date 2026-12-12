@@ -1,9 +1,9 @@
 {
   "settings.advanced.translationLoadingStyle.dailyRandom.label": "每日隨機",
-  "settings.advanced.translationLoadingStyle.dailyRandom.description": "每天自動切換一款載入樣式，當天所有頁面保持一致",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "每天自動換一款",
   "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "今日 · {style}",
   "settings.advanced.translationLoadingStyle.eachRandom.label": "每次隨機",
-  "settings.advanced.translationLoadingStyle.eachRandom.description": "每次翻譯隨機展示一款載入樣式，每次都有新鮮感",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "每次翻譯隨機切換",
   "settings.advanced.translationLoadingStyle.eachRandom.badge": "每次變化",
   "settings.advanced.translationLoadingStyle.star.label": "閃耀星星",
   "settings.advanced.translationLoadingStyle.star.description": "金色五角星伴隨微光輕晃閃爍，為等待增添明快星意",

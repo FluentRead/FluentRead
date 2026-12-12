@@ -938,10 +938,10 @@ const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.val
 const drawerTitle = computed(() => ({ services: t('popup.providers.title'), aiContext: t('popup.aiContext.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
 const drawerDescription = computed(() => ({
   services: '',
-  aiContext: t('popup.aiContext.intro'),
+  aiContext: '',
   hover: '',
   selection: '',
-  appearance: t('popup.quickSettings.appearanceDescription'),
+  appearance: '',
   image: '',
 }[activeDrawer.value]));
 const selectionModes = [

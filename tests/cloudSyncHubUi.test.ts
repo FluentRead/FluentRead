@@ -488,7 +488,6 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         // Clicking one-click setup opens streamlined E2EE passphrase dialog with 6-char min validation and hover help tooltips
         await click(host, '[data-testid="cloud-e2ee-gate-setup"]');
         expect(host.querySelector('[data-testid="cloud-e2ee-modal-intro"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="cloud-e2ee-passphrase-help"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="cloud-e2ee-retention-help"]')).not.toBeNull();
         expect(host.querySelector('.e2ee-compare')).toBeNull();
         expect(host.querySelector('[data-testid="cloud-e2ee-setup-passphrase"]')).not.toBeNull();

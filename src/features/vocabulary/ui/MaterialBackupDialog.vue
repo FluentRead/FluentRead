@@ -214,7 +214,7 @@
             </div>
             <div v-else class="fr-material-danger-confirm">
               <strong>清空全部材料？</strong>
-              <p>材料主题、阅读位置和材料中的个人笔记将永久删除。原有收藏、阅读问答和学习笔记仍保留。可以先导出材料备份。</p>
+              <p>{{ messages['materials.clearAllDesc'] }}</p>
               <div class="fr-material-dialog-actions">
                 <button type="button" class="fr-material-dialog-danger" :disabled="busy" @click="clearMaterials">确认清空</button>
                 <button type="button" class="fr-material-dialog-btn" :disabled="busy" @click="confirmClear = false">取消</button>

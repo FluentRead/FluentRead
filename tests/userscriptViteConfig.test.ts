@@ -839,13 +839,13 @@ describe('userscript browser shim injection', () => {
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
         const videoAsrKeys = Object.keys(extension).filter(key => key.startsWith('video.ai') || key.startsWith('video.model'));
-        expect(videoAsrKeys).toHaveLength(40);
+        expect(videoAsrKeys).toHaveLength(35);
         for (const key of videoAsrKeys) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
         const subtitleModeShortcutKeys = Object.keys(extension).filter(key => key.startsWith('video.modeShortcut.') && key !== 'video.modeShortcut.title');
-        expect(subtitleModeShortcutKeys).toHaveLength(30);
+        expect(subtitleModeShortcutKeys).toHaveLength(24);
         for (const key of subtitleModeShortcutKeys) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
@@ -875,8 +875,8 @@ describe('userscript browser shim injection', () => {
         const popupOnlyKeys = Object.keys(extension).filter(key => key.startsWith('popup.aiContext.status.') || key.startsWith('popup.aiContext.description.')
             || key.startsWith('popup.quickSettings.') || key.startsWith('popup.quickTranslation.'));
         const pageFontKeys = Object.keys(extension).filter(key => key.startsWith('popup.pageFont.'));
-        const expectedPageFontKeys = ['title', 'original', 'browserDefault', 'hostAction', 'browserAction', 'changing', 'retryAction',
-            'hint', 'loading', 'changeError', 'retry'].map(name => `popup.pageFont.${name}`);
+        const expectedPageFontKeys = ['title', 'hostAction', 'browserAction', 'changing', 'retryAction',
+            'hint', 'changeError', 'retry'].map(name => `popup.pageFont.${name}`);
         expect([...pageFontKeys].sort()).toEqual([...expectedPageFontKeys].sort());
         expect(Object.keys(projected).filter(key => key.startsWith('popup.pageFont.'))).toEqual([]);
         for (const key of [...diagnosticKeys, ...readerDialogKeys, ...safariPermissionKeys, ...browserPreparationKeys, ...localTranslationKeys,

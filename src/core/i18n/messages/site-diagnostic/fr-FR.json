@@ -1,6 +1,6 @@
 {
   "siteDiagnostic.title": "Capture DOM de diagnostic anonymisée",
-  "siteDiagnostic.subtitle": "Générée et prévisualisée localement uniquement. Aucun contenu de page ni donnée sensible n'est envoyé automatiquement.",
+  "siteDiagnostic.subtitle": "Aucun envoi automatique ; prévisualisez en local avant d’exporter.",
   "siteDiagnostic.trigger": "Générer une capture DOM anonymisée",
   "siteDiagnostic.close": "Fermer l'aperçu de la capture anonymisée",
   "siteDiagnostic.localOnlyBadge": "Local uniquement",
@@ -18,8 +18,8 @@
   "siteDiagnostic.modeLabel": "Mode d'anonymisation",
   "siteDiagnostic.modeLorem": "Texte factice (recommandé)",
   "siteDiagnostic.modePiiOnly": "Structure brute anonymisée",
-  "siteDiagnostic.modeLoremHint": "Remplace le texte par un texte factice de longueur équivalente tout en conservant le squelette DOM et la mise en page.",
-  "siteDiagnostic.modePiiOnlyHint": "Conserve le texte structurel non sensible et masque irréversiblement 6 catégories de PII et vos termes personnalisés.",
+  "siteDiagnostic.modeLoremHint": "Remplace le texte par du faux texte de même longueur en gardant la mise en page.",
+  "siteDiagnostic.modePiiOnlyHint": "Conserve le texte structurel tout en masquant les données sensibles et termes personnalisés.",
   "siteDiagnostic.symptomLabel": "Type de problème",
   "siteDiagnostic.symptomMissing": "Contenu non traduit",
   "siteDiagnostic.symptomOverTranslated": "Interface traduite à tort",

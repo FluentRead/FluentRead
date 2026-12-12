@@ -7,7 +7,7 @@
 <template>
   <div class="information-highlight-preferences" :class="{'is-compact': compact}" data-testid="information-highlight-preferences">
     <div class="highlight-enable">
-      <span class="highlight-enable-copy"><strong>{{ t('informationHighlight.hotkey') }}</strong><small>{{ t('informationHighlight.hotkey.description') }}</small></span>
+      <span class="highlight-enable-copy"><strong>{{ t('informationHighlight.hotkey') }}</strong></span>
       <span class="highlight-hotkey-controls"><button type="button" class="highlight-hotkey" :disabled="!context.active.value" :aria-label="t('informationHighlight.hotkey')" :onClick="actions.editHotkey" data-information-highlight-hotkey>{{ config.informationHighlight.hotkey || t('informationHighlight.hotkey.none') }}</button>
       <ElSwitch :model-value="config.informationHighlight.hotkeyEnabled" :disabled="!context.active.value" :aria-label="t('informationHighlight.hotkey.enabled')" :onUpdate:modelValue="actions.hotkeyEnabled" data-information-highlight-hotkey-enabled /></span>
     </div>

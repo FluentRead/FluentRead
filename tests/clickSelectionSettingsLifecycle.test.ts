@@ -127,7 +127,7 @@ async function edit(): Promise<void> {
         await mount(Object.assign(config(), {selectionClickSelectEnabled: true}));
         const button = () => root.querySelector('[aria-label="编辑两点选取快捷键"]')!;
         const row = () => root.querySelector('section')!;
-        expect(row().getAttribute('description')).toContain('依次点击文字起点和终点');
+        expect(row().getAttribute('description')).toContain('按快捷键后点击起终点即可选词');
         expect(button().getAttribute('type')).toBe('default');
         props.config.sectionTranslationHotkeyEnabled = true;
         props.config.sectionTranslationHotkey = 'custom';
@@ -141,7 +141,7 @@ async function edit(): Promise<void> {
         await edit(); handler('.recorder-port', 'onConfirm')('Alt+J'); await settle();
         expect(button().getAttribute('type')).toBe('default');
         expect(button().getAttribute('title')).toBe('编辑两点选取快捷键');
-        expect(row().getAttribute('description')).toContain('依次点击文字起点和终点');
+        expect(row().getAttribute('description')).toContain('按快捷键后点击起终点即可选词');
         expect(props.config.selectionClickSelectEnabled).toBe(true);
         expect(props.config.customSectionTranslationHotkey).toBe(DEFAULT_CLICK_SELECTION_HOTKEY);
     });

@@ -1,9 +1,9 @@
 {
   "settings.advanced.translationLoadingStyle.dailyRandom.label": "Aleatorio diario",
-  "settings.advanced.translationLoadingStyle.dailyRandom.description": "Cambia automáticamente a un estilo de carga distinto cada día, manteniéndose igual en todas las páginas.",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "Cambia cada día",
   "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "Hoy · {style}",
   "settings.advanced.translationLoadingStyle.eachRandom.label": "Aleatorio cada vez",
-  "settings.advanced.translationLoadingStyle.eachRandom.description": "Elige un estilo de carga al azar en cada traducción para dar un toque distinto cada vez.",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "Aleatorio en cada traducción",
   "settings.advanced.translationLoadingStyle.eachRandom.badge": "Cada vez",
   "settings.advanced.translationLoadingStyle.star.label": "Estrella dorada",
   "settings.advanced.translationLoadingStyle.star.description": "Una estrella dorada de cinco puntas centellea con pequeñas chispas para alegrar la espera.",

@@ -105,7 +105,7 @@ describe('Popup configured model overview', () => {
     expect(find('[data-feature-service="default"] small').textContent).toBe('配置模型：saved-openai-model');
     // 继承行的模型与默认服务相同，不重复显示模型行，只保留在无障碍名称里。
     expect(root.querySelector('[data-feature-service="hover"] small')).toBeNull();
-    expect(find('[data-feature-service="hover"] .assignment-follow').textContent).toBe('跟随默认');
+    expect(find('[data-feature-service="hover"] .assignment-follow').textContent).toBe('默认');
     expect(find('[data-feature-service="hover"] .assignment-service').textContent).toBe('OpenAI');
     expect(find('[data-feature-service="hover"]').getAttribute('aria-label')).toBe('鼠标悬浮 · 跟随默认 · OpenAI · 配置模型：saved-openai-model');
     config.inputBoxTranslationService = 'deepseek'; config.inputBoxTranslationModel = 'input-override';
@@ -163,7 +163,7 @@ describe('Popup configured model overview', () => {
       config.service = service;
       await runtime.nextTick();
       for (const [feature, model] of [['reading', 'inherited-reading-override'], ['writing', 'inherited-writing-override'], ['input', 'inherited-input-override']]) {
-        expect(find(`[data-feature-service="${feature}"] .assignment-follow`).textContent).toBe('跟随默认');
+        expect(find(`[data-feature-service="${feature}"] .assignment-follow`).textContent).toBe('默认');
         expect(find(`[data-feature-service="${feature}"] .assignment-service`).textContent).toBe(service === 'openai' ? 'OpenAI' : 'DeepSeek');
         expect(find(`[data-feature-service="${feature}"] small`).textContent).toBe(`配置模型：${model}`);
         expect(find(`[data-feature-service="${feature}"]`).getAttribute('aria-label')).toContain(`跟随默认 · ${service === 'openai' ? 'OpenAI' : 'DeepSeek'} · 配置模型：${model}`);
@@ -358,7 +358,7 @@ describe('Popup configured model overview', () => {
       .map(value => ({value, label: value})));
     config.service = 'youdao'; config.token.claude = 'test-only-key';
     await runtime.nextTick();
-    expect(root.querySelector('[data-feature-service="hover"] .assignment-follow')!.textContent).toBe('跟随默认');
+    expect(root.querySelector('[data-feature-service="hover"] .assignment-follow')!.textContent).toBe('默认');
     expect(find('[data-feature-service="hover"] .assignment-service').textContent).toBe('youdao');
     expect(root.querySelector('[data-feature-service="default"] .assignment-follow')).toBeNull();
     await click('[data-feature-service="default"]');

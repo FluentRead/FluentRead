@@ -9,7 +9,7 @@
     <template #heading-extra>
       <el-switch :model-value="props.config.paragraphCopyEnabled" class="settings-toggle" :aria-label="t('paragraphCopy.settings.enabled')" @change="handleEnabledChange" />
     </template>
-    <SettingsItem v-if="showHotkeySelector" :label="t('paragraphCopy.settings.hotkey')" :description="t('paragraphCopy.settings.hotkeyDescription')">
+    <SettingsItem v-if="showHotkeySelector" :label="t('paragraphCopy.settings.hotkey')">
       <div class="hotkey-config">
         <el-select :model-value="props.config.paragraphCopyHotkey" data-testid="paragraph-copy-hotkey" :aria-label="t('paragraphCopy.settings.hotkey')" @change="handleHotkeyChange">
           <el-option v-for="item in PARAGRAPH_COPY_HOTKEY_OPTIONS" :key="item.value" :value="item.value" :label="item.label" data-i18n-ignore />

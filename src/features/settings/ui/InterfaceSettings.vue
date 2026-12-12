@@ -125,7 +125,6 @@
             >
               <div v-if="activeCollection === 'all'" class="interface-skin-group-heading">
                 <strong :id="`interface-skin-group-${group.value}`">{{ translateLegacy(group.label) }}</strong>
-                <small>{{ translateLegacy(group.description) }}</small>
               </div>
               <div class="interface-skin-grid">
                 <button
@@ -253,7 +252,6 @@
             <header class="popup-layout-panel-heading">
               <span>
                 <strong>{{ t('settings.interface.popupLayout.previewTitle') }}</strong>
-                <small>{{ t('settings.interface.popupLayout.previewDescription') }}</small>
               </span>
               <em>{{ translateLegacy(selectedSkinOption.label) }}</em>
             </header>
@@ -387,7 +385,6 @@
             <span>{{ t('settings.interface.font.preview') }}</span>
             <small aria-hidden="true">Aa Bb Cc · 0123456789</small>
           </div>
-          <p class="interface-font-note">{{ t('settings.interface.font.note') }}</p>
         </div>
       </div>
     </SettingsGroup>

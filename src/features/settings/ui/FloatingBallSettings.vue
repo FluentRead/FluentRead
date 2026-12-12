@@ -28,7 +28,6 @@
 
       <SettingsItem
         :label="t('settings.floatingBall.toolsDisplay')"
-        :description="t('settings.floatingBall.toolsDisplayDescription')"
       >
         <SegmentedControl
           :model-value="props.config.floatingBallToolsDisplay"
@@ -40,7 +39,6 @@
 
       <SettingsItem
         :label="t('settings.floatingBall.compact')"
-        :description="t('settings.floatingBall.compactDescription')"
       >
         <el-switch
           v-model="props.config.floatingBallCompact"
@@ -103,7 +101,7 @@
 
           <SettingsItem
             :label="t('settings.floatingBall.defaultMargin')"
-            :description="t('settings.floatingBall.defaultMarginDescription')"
+            :help="t('settings.floatingBall.defaultMarginDescription')"
           >
             <SettingsNumberInput
               :model-value="props.config.floatingBallDefaultMargin"
@@ -119,7 +117,7 @@
           <SettingsItem
             v-if="props.config.floatingBallToolsDisplay === 'hover'"
             :label="t('settings.floatingBall.popoutMargin')"
-            :description="t('settings.floatingBall.popoutMarginDescription')"
+            :help="t('settings.floatingBall.popoutMarginDescription')"
           >
             <SettingsNumberInput
               :model-value="props.config.floatingBallPopoutMargin"

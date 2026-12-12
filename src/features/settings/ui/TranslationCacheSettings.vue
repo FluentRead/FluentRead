@@ -7,7 +7,7 @@
 <template>
   <SettingsGroup :title="t('settings.cache.title')" :description="t('settings.cache.description')">
     <div class="translation-cache-settings" data-translation-cache-settings>
-      <SettingsItem :label="t('settings.cache.enabled')" :description="t('settings.cache.enabledDescription')">
+      <SettingsItem :label="t('settings.cache.enabled')">
         <el-switch :model-value="props.config.useCache" :disabled="busy"
           :aria-label="t('settings.cache.enabled')" @change="changeEnabled" />
       </SettingsItem>

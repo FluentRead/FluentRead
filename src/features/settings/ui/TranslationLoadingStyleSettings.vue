@@ -73,7 +73,7 @@
               <span v-else-if="option.value === 'each-random'" class="loading-style-mode-badge">{{ t('settings.advanced.translationLoadingStyle.eachRandom.badge') }}</span>
               <span v-else-if="option.value === 'none'" class="loading-style-static-badge">{{ t('settings.advanced.translationLoadingStyle.none.badge') }}</span>
             </strong>
-            <small>{{ t(option.descriptionKey) }}</small>
+            <small v-if="option.value === 'daily-random' || option.value === 'each-random' || option.value === 'none'">{{ t(option.descriptionKey) }}</small>
           </span>
 
           <span class="loading-style-check" aria-hidden="true"><i /></span>

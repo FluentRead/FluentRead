@@ -1,6 +1,6 @@
 {
   "siteDiagnostic.title": "Обезличенный диагностический снимок DOM",
-  "siteDiagnostic.subtitle": "Создаётся и просматривается только локально. Текст страницы и конфиденциальные данные никогда не отправляются автоматически.",
+  "siteDiagnostic.subtitle": "Ничего не отправляется автоматически; доступен локальный предпросмотр перед экспортом.",
   "siteDiagnostic.trigger": "Создать обезличенный снимок DOM",
   "siteDiagnostic.close": "Закрыть предпросмотр обезличенного снимка",
   "siteDiagnostic.localOnlyBadge": "Только локально",
@@ -18,8 +18,8 @@
   "siteDiagnostic.modeLabel": "Режим обезличивания",
   "siteDiagnostic.modeLorem": "Режим текста-заполнителя (рекомендуется)",
   "siteDiagnostic.modePiiOnly": "Исходная структура + скрытие PII",
-  "siteDiagnostic.modeLoremHint": "Заменяет обычный текст безопасным заполнителем той же длины, сохраняя структуру DOM и стили разметки.",
-  "siteDiagnostic.modePiiOnlyHint": "Сохраняет нечувствительный структурный текст, необратимо скрывая 6 категорий PII и пользовательские слова.",
+  "siteDiagnostic.modeLoremHint": "Заменяет текст заглушкой той же длины, сохраняя только структуру верстки.",
+  "siteDiagnostic.modePiiOnlyHint": "Сохраняет структурный текст, скрывая личные данные и пользовательские слова.",
   "siteDiagnostic.symptomLabel": "Тип проблемы",
   "siteDiagnostic.symptomMissing": "Пропущен основной текст",
   "siteDiagnostic.symptomOverTranslated": "Лишний перевод интерфейса",

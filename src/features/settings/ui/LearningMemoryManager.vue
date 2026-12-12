@@ -146,7 +146,6 @@
       icon="search"
       compact
       :title="lc['memory.noMatchesTitle']"
-      :description="lc['memory.noMatchesHint']"
     >
       <button
         type="button"

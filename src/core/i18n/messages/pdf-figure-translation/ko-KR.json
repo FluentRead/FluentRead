@@ -1,6 +1,6 @@
 {
   "document.pdfFigures.settingLabel": "PDF 내장 이미지 번역",
-  "document.pdfFigures.settingHint": "PDF 안의 아키텍처 다이어그램·순서도·도표 텍스트를 로컬 OCR로 인식해 원위치에서 번역하고 내보내기 PDF에도 반영합니다.",
+  "document.pdfFigures.settingHint": "로컬 OCR로 도표 텍스트를 제자리 번역하며 내보내기에도 유지합니다.",
   "document.pdfFigures.progress": "도표 번역 중 {completed}/{total}",
   "document.pdfFigures.toolbarToggle": "번역된 도표 ({translated}/{total})",
   "document.pdfFigures.toolbarShowTranslated": "번역 도표 보기",

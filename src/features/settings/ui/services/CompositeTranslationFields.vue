@@ -34,11 +34,10 @@
           <option v-for="member in availableMembers" :key="member.value" :value="member.value">{{ member.label }}</option>
         </select>
         <small v-if="errors.services" class="field-error" role="alert">{{ t(errors.services) }}</small>
-        <p class="setting-description">{{ t('settings.services.composite.sharedConfig') }}</p>
       </div>
     </div>
     <div class="composite-setting-row">
-      <div class="setting-label">{{ t('settings.services.composite.strategy') }}<FieldHelp v-if="draft.strategy === 'sequential'" :content="t('settings.services.composite.sequentialDetails')" /></div>
+      <div class="setting-label">{{ t('settings.services.composite.strategy') }}</div>
       <div class="setting-control">
         <SegmentedControl compact class="composite-strategy-control" data-testid="composite-service-strategy" :label="t('settings.services.composite.strategy')" :model-value="draft.strategy" :options="strategyOptions" :disabled="!active" :onUpdate:modelValue="actions.strategy" />
         <p class="setting-description" data-composite-strategy-help>{{ t(`settings.services.composite.${draft.strategy}Help`) }}</p>
@@ -48,11 +47,10 @@
       <label :for="timeoutId" class="setting-label">{{ t('settings.services.composite.timeout') }}<FieldHelp :content="t('settings.services.composite.timeoutHelp')" /></label>
       <div class="setting-control">
         <div class="composite-timeout-control">
-          <input :id="timeoutId" type="number" :value="draft.timeoutMs / 1000" min="1" max="45" step="1" :disabled="!active" :aria-label="`${t('settings.services.composite.timeout')} (${t('settings.requestLimits.seconds')})`" :aria-describedby="timeoutDescriptionId" :aria-invalid="Boolean(errors.timeoutMs)" data-testid="composite-member-timeout" :onInput="actions.timeout" />
+          <input :id="timeoutId" type="number" :value="draft.timeoutMs / 1000" min="1" max="45" step="1" :disabled="!active" :aria-label="`${t('settings.services.composite.timeout')} (${t('settings.requestLimits.seconds')})`" :aria-invalid="Boolean(errors.timeoutMs)" data-testid="composite-member-timeout" :onInput="actions.timeout" />
           <span class="timeout-unit" aria-hidden="true">{{ t('settings.requestLimits.seconds') }}</span>
         </div>
         <small v-if="errors.timeoutMs" class="field-error" role="alert">{{ t(errors.timeoutMs) }}</small>
-        <p :id="timeoutDescriptionId" class="setting-description" data-composite-timeout-description>{{ t('settings.services.composite.timeoutBehavior') }}</p>
       </div>
     </div>
   </div>
@@ -72,7 +70,7 @@ const props = withDefaults(defineProps<{draft: CompositeTranslationDraft; member
 const emit = defineEmits<{update: [patch: Partial<CompositeTranslationDraft>]}>()
 const {t} = useUiI18n()
 const selectedMember = ref('')
-const nameId = useId(), timeoutId = useId(), timeoutDescriptionId = useId()
+const nameId = useId(), timeoutId = useId()
 const strategies: CompositeTranslationStrategy[] = ['sequential', 'random', 'smart']
 const strategyOptions = computed(() => strategies.map(value => ({value, label: t(`settings.services.composite.${value}`)})))
 const availableMembers = computed(() => props.members.filter(member => !member.disabled && !props.draft.services.includes(member.value)))

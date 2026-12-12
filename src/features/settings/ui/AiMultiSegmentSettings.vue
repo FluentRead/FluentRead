@@ -19,7 +19,6 @@
             {{ t('settings.fullPage.multiSegmentReset') }}
           </button>
         </div>
-        <small>{{ t('settings.fullPage.multiSegmentLimitsHelp') }}</small>
       </template>
       <div class="ai-multi-segment-fields">
         <label>

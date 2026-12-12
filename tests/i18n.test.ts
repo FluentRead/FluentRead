@@ -176,7 +176,7 @@ describe('界面 i18n 契约', () => {
   });
 
   it('Google Drive 操作选择、冲突处理和成功账号记录在七种语言中保留参数', () => {
-    const keys = ['previewTitle', 'switchAccount', 'cancelSync', 'downloadTitle', 'uploadTitle', 'firstMergeDescription', 'keepAllLocal', 'keepAllRemote', 'localSelected', 'remoteSelected', 'needsChoice', 'finishSync', 'chooseAction', 'enabled', 'disabled', 'stepsLabel', 'chooseStep', 'reviewStep', 'mergeQuestion', 'mergeReviewTitle', 'back', 'continue'];
+    const keys = ['previewTitle', 'switchAccount', 'cancelSync', 'downloadTitle', 'uploadTitle', 'firstMergeDescription', 'keepAllLocal', 'keepAllRemote', 'localSelected', 'remoteSelected', 'needsChoice', 'finishSync', 'chooseAction', 'enabled', 'disabled', 'stepsLabel', 'chooseStep', 'reviewStep', 'mergeReviewTitle', 'back', 'continue'];
     for (const {value: language} of UI_LANGUAGE_OPTIONS) {
       for (const key of keys) expect(translate(`settings.drive.${key}`, language)).not.toMatch(/^settings\.drive\./u);
       expect(translate('settings.drive.lastAccount', language, {email: 'last@fixture.invalid'})).toContain('last@fixture.invalid');
@@ -550,7 +550,6 @@ describe('界面 i18n 契约', () => {
       {key: 'quickTranslation.translationServiceAria', params: {hotkey: 'Ctrl+T'}},
       {key: 'quickTranslation.serviceUnavailable', params: {service: 'Service'}},
       {key: 'quickTranslation.translationModelAria', params: {hotkey: 'Ctrl+T'}},
-      {key: 'quickTranslation.pinServiceHint'},
       {key: 'quickTranslation.targetLanguageAria', params: {hotkey: 'Ctrl+T'}},
       {key: 'quickTranslation.displayModeAria', params: {hotkey: 'Ctrl+T'}},
       {key: 'quickTranslation.field.range'},
@@ -623,8 +622,8 @@ describe('界面 i18n 契约', () => {
       .toBe('删除悬浮快捷方案 1 Ctrl+T');
 
     const countNeutralEnglish = {
-      'popup.quickTranslation.defaultOnly': 'This switch only controls the default shortcut · independent profile count: 1',
-      'popup.quickTranslation.moreProfiles': 'Additional profile count in full settings: 1.',
+      'popup.quickTranslation.defaultOnly': 'Default shortcut only · extra profiles: 1',
+      'popup.quickTranslation.moreProfiles': 'Extra profiles in Settings: 1',
       'popup.quickTranslation.profileCount': 'Shortcut profile count: 1',
       'popup.quickTranslation.fullPageHint': 'Additional full-page profile count: 1. This badge only shows the default shortcut.',
     } as const;
@@ -813,7 +812,6 @@ describe('界面 i18n 契约', () => {
       'settings.interface.popupLayout.label',
       'settings.interface.popupLayout.description',
       'settings.interface.popupLayout.previewTitle',
-      'settings.interface.popupLayout.previewDescription',
       'settings.interface.popupLayout.orderHint',
       'settings.interface.popupLayout.restoreDefault',
       'settings.interface.popupLayout.listAria',
@@ -908,7 +906,7 @@ describe('界面 i18n 契约', () => {
     const sources = [
       '两点选取',
       '编辑两点选取快捷键',
-      '开启后按快捷键，再依次点击文字起点和终点，无需按住鼠标；完成自动退出，Esc 取消',
+      '按快捷键后点击起终点即可选词，Esc 取消',
       '请选择带 Ctrl、Alt 或 Shift 的组合键',
       '点击文字起点',
       '点击文字终点',

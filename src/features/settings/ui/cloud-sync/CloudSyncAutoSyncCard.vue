@@ -45,6 +45,7 @@
       </div>
       <el-switch
         :id="`${kind}-auto-sync-enabled`"
+        size="small"
         :model-value="autoSyncState?.enabled === true"
         :disabled="disabled"
         :aria-label="t('settings.cloud.autoSync.title')"

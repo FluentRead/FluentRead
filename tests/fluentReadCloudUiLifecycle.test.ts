@@ -539,17 +539,28 @@ describe('FluentReadCloudSync UI lifecycle', () => {
 
         await click(host, '[data-testid="fluentread-cloud-env-trigger"]');
         expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).not.toBeNull();
-        // Production build hides Dev & Test local presets
+        // Production build hides Dev & Test local presets and clearly shows official endpoint URL + hint
         expect(host.querySelector('[data-testid="fr-cloud-env-dev"]')).toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-test"]')).toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-default"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-custom"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-preset-card"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-endpoint-url"]')?.textContent).toBe(FLUENTREAD_CLOUD_PROD_API_URL);
+        expect(host.querySelector('[data-testid="fr-cloud-env-official-hint"]')?.textContent).toContain('官方托管');
 
         await click(host, '[data-testid="fr-cloud-env-custom"]');
-        // Dialog removes redundant URL echo and keeps Apply + aligned health/check footer row
+        // Custom tab shows self-host guidance + clickable open-source repo link and aligned footer actions
         expect(host.querySelector('.fr-cloud-env-current')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-custom-card"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-custom-hint"]')?.textContent).toContain('HTTPS');
+        const repoLink = host.querySelector<HTMLAnchorElement>('[data-testid="fr-cloud-env-repo-link"]');
+        expect(repoLink).not.toBeNull();
+        expect(repoLink!.getAttribute('href')).toBe('https://github.com/FluentRead/fluentread-cloud');
+        expect(repoLink!.getAttribute('target')).toBe('_blank');
+        expect(repoLink!.getAttribute('rel')).toBe('noopener noreferrer');
         expect(host.querySelector('[data-testid="fr-cloud-env-apply"]')?.className).toContain('fr-cloud-env-apply-btn');
         expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-check"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-close"]')).not.toBeNull();
         // Reject malformed URL
         await typeInput(host, '[data-testid="fr-cloud-env-custom-input"]', 'not-a-url');
         await click(host, '[data-testid="fr-cloud-env-apply"]');
@@ -579,6 +590,9 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await click(host, '[data-testid="fr-cloud-env-check"]');
         expect(bridge.checkHealth).toHaveBeenCalledWith('https://sync.fluentread.example');
         expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-health"]')?.textContent).toContain('development');
+
+        await click(host, '[data-testid="fr-cloud-env-close"]');
+        expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).toBeNull();
     });
 
     it('exposes Dev and Test endpoint presets when devPresetsEnabled is true', async () => {
@@ -589,9 +603,37 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await click(host, '[data-testid="fluentread-cloud-env-trigger"]');
         expect(host.querySelector('[data-testid="fr-cloud-env-dev"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-test"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-endpoint-url"]')?.textContent).toBe(FLUENTREAD_CLOUD_DEV_API_URL);
 
         await click(host, '[data-testid="fr-cloud-env-test"]');
         expect(bridge.updatePreferences).toHaveBeenCalledWith({apiBaseUrl: FLUENTREAD_CLOUD_TEST_API_URL});
+        expect(host.querySelector('[data-testid="fr-cloud-env-endpoint-url"]')?.textContent).toBe(FLUENTREAD_CLOUD_TEST_API_URL);
+    });
+
+    it('refreshes initial FluentReadCloudSync status silently without locking provider switcher or sign-in CTA', async () => {
+        let resolveStatus!: (snapshot: CloudSyncStatusSnapshot) => void;
+        const bridge = createMockBridge();
+        bridge.getStatus.mockImplementationOnce(() => new Promise<CloudSyncStatusSnapshot>(resolve => {
+            resolveStatus = resolve;
+        }));
+        const busyEvents: boolean[] = [];
+        const {host, app} = mountHost(() => Vue.h(FluentReadCloudSync, {
+            bridge,
+            devPresetsEnabled: false,
+            initialStatus: makeSnapshot({apiBaseUrl: FLUENTREAD_CLOUD_PROD_API_URL}),
+            onBusy: (value: boolean) => busyEvents.push(value),
+        }));
+        await Vue.nextTick();
+
+        expect(busyEvents).toEqual([]);
+        expect(host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-signin-btn"]')!.disabled).toBe(false);
+
+        // Unmounting while silent refresh is still in flight drops late resolution safely
+        app.unmount();
+        apps.delete(app);
+        resolveStatus(makeSnapshot({authState: 'unlocked', syncState: 'synced'}));
+        await settle();
+        expect(busyEvents).toEqual([]);
     });
 
     it('completes OTP login, enforces 12-char weak-pattern strength meter, and exposes compact 1-row retention choice in setup dialog', async () => {

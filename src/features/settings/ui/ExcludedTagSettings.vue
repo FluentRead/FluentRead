@@ -55,7 +55,10 @@
       <div v-if="modelValue.length" class="excluded-tag-actions">
         <button type="button" @click="clearAll">{{ t('settings.excludedTags.clear') }}</button>
       </div>
-      <p class="excluded-tag-hint">{{ t('settings.excludedTags.hint') }}</p>
+      <p class="excluded-tag-hint">
+        <UiIcon name="info" :size="14" class="excluded-tag-hint-icon" />
+        <span>{{ t('settings.excludedTags.hint') }}</span>
+      </p>
     </div>
   </SettingsGroup>
 </template>
@@ -69,6 +72,7 @@ import {
   validateExcludedTagSelector,
 } from '@/src/core/config/pageTranslation';
 import {useUiI18n} from '@/src/ui/i18n';
+import UiIcon from '@/src/ui/components/UiIcon.vue';
 import SettingsGroup from './components/SettingsGroup.vue';
 
 const presetTags = new Set<string>(COMMON_EXCLUDED_TAG_OPTIONS);
@@ -147,26 +151,30 @@ function addDraft(): void {
 </script>
 
 <style scoped>
-.excluded-tag-body { padding: 16px 20px 18px; }
-.excluded-tag-options { display: flex; flex-wrap: wrap; gap: 8px; }
-.excluded-tag-option { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; max-width: 100%; padding: 7px 13px; border: 1px solid var(--el-border-color-light); border-radius: 10px; background: var(--el-fill-color-light); color: var(--el-text-color-primary); font: inherit; font-weight: 500; text-align: start; cursor: pointer; }
-.excluded-tag-option code, .excluded-tag-chip code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; }
-.excluded-tag-option.is-selected { border-color: var(--el-color-primary); color: var(--el-color-primary); background: color-mix(in srgb, var(--el-color-primary) 9%, var(--surface)); }
-.excluded-tag-option:hover { border-color: var(--el-color-primary); }
-.excluded-tag-option:focus-visible, .excluded-tag-add:focus-visible, .excluded-tag-chip:focus-visible, .excluded-tag-actions button:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 3px; }
+.excluded-tag-body { padding: 16px var(--fr-card-padding-inline, 20px) 18px; }
+.excluded-tag-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.excluded-tag-option { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; max-width: 100%; padding: 7px 13px; border: 1px solid var(--line); border-radius: var(--fr-radius-md, 10px); background: var(--surface-soft); color: var(--ink); font: inherit; font-weight: 500; text-align: start; cursor: pointer; transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out), color var(--fr-duration-instant, 120ms) var(--fr-ease-out); }
+.excluded-tag-option code, .excluded-tag-chip code { font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace); font-size: var(--fr-text-base, 13px); }
+.excluded-tag-option.is-selected { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.excluded-tag-option:hover { border-color: var(--brand); }
+.excluded-tag-option:focus-visible, .excluded-tag-add:focus-visible, .excluded-tag-chip:focus-visible, .excluded-tag-actions button:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
 .excluded-tag-option svg { width: 15px; height: 15px; flex: 0 0 15px; visibility: hidden; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .excluded-tag-option svg.is-visible { visibility: visible; }
-.excluded-tag-input-row { display: flex; gap: 10px; margin-top: 14px; }
-.excluded-tag-input { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 8px 12px; border: 1px solid var(--el-border-color); border-radius: 10px; background: var(--surface, var(--el-bg-color)); color: var(--el-text-color-primary); font: inherit; font-size: 13px; }
-.excluded-tag-input:focus { border-color: var(--el-color-primary); outline: none; }
-.excluded-tag-add { flex: 0 0 auto; min-height: 38px; padding: 0 16px; border: 1px solid var(--el-color-primary); border-radius: 10px; background: var(--el-color-primary); color: #fff; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.excluded-tag-input-row { display: flex; align-items: stretch; gap: 10px; margin-top: 14px; }
+.excluded-tag-input { box-sizing: border-box; flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 8px 12px; border: 1px solid var(--fr-color-line-strong, var(--line)); border-radius: var(--fr-radius-md, 10px); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fr-text-base, 13px); transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out); }
+.excluded-tag-input::placeholder { color: var(--muted); }
+.excluded-tag-input:focus, .excluded-tag-input:focus-visible { border-color: var(--brand); box-shadow: var(--fr-focus-ring); outline: none; }
+.excluded-tag-add { box-sizing: border-box; flex: 0 0 auto; min-height: 38px; padding: 0 16px; border: 1px solid var(--fr-color-brand-action, var(--brand)); border-radius: var(--fr-radius-md, 10px); background: var(--fr-color-brand-action, var(--brand)); color: var(--fr-on-brand); font: inherit; font-size: var(--fr-text-base, 13px); font-weight: 500; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out); }
+.excluded-tag-add:hover:not(:disabled) { border-color: var(--fr-color-brand-action-hover, var(--brand-strong)); background: var(--fr-color-brand-action-hover, var(--brand-strong)); }
 .excluded-tag-add:disabled { opacity: 0.5; cursor: not-allowed; }
-.excluded-tag-error { margin: 8px 0 0; color: var(--el-color-danger); font-size: 12px; line-height: 1.5; }
-.excluded-tag-custom-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.excluded-tag-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 11px; border: 1px solid var(--el-color-primary); border-radius: 999px; background: color-mix(in srgb, var(--el-color-primary) 9%, var(--surface)); color: var(--el-color-primary); font: inherit; cursor: pointer; }
+.excluded-tag-error { margin: 8px 0 0; color: var(--fr-danger); font-size: var(--fr-text-sm, 12px); line-height: 1.5; }
+.excluded-tag-custom-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.excluded-tag-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 11px; border: 1px solid var(--brand); border-radius: var(--fr-radius-full, 9999px); background: var(--brand-soft); color: var(--brand-strong); font: inherit; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out); }
 .excluded-tag-chip span { font-size: 15px; line-height: 1; }
 .excluded-tag-actions { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 12px; }
-.excluded-tag-actions button { padding: 2px 0; border: 0; background: none; color: var(--el-color-primary); font: inherit; cursor: pointer; }
-.excluded-tag-hint { margin: 12px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
+.excluded-tag-actions button { padding: 2px 0; border: 0; background: none; color: var(--brand-strong); font: inherit; font-size: var(--fr-text-base, 13px); cursor: pointer; }
+.excluded-tag-hint { display: flex; align-items: flex-start; gap: 6px; margin: 12px 0 0; color: var(--muted); font-size: var(--fr-text-sm, 12px); line-height: 1.5; }
+.excluded-tag-hint-icon { margin-top: 2px; color: var(--muted); opacity: 0.85; }
 @media (max-width: 480px) { .excluded-tag-options { gap: 6px; } .excluded-tag-option { gap: 8px; padding: 6px 10px; } .excluded-tag-input-row { flex-direction: column; } }
+@media (prefers-reduced-motion: reduce) { .excluded-tag-option, .excluded-tag-input, .excluded-tag-add, .excluded-tag-chip { transition: none; } }
 </style>

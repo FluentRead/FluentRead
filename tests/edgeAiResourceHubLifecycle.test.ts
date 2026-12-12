@@ -214,7 +214,7 @@ async function mountHub(active = true): Promise<void> {
     app.component('el-button', {
         props: ['disabled', 'loading', 'type', 'size'],
         setup(btnProps: any, {attrs, slots}: any) {
-            return () => vue.h('button', {...attrs, disabled: btnProps.disabled}, slots.default?.());
+            return () => vue.h('button', {...attrs, 'data-btn-type': btnProps.type, disabled: btnProps.disabled}, slots.default?.());
         },
     });
     root = document.getElementById('app')!;
@@ -280,9 +280,39 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         });
 
         await mountHub(true);
-        expect(root.querySelector('[data-hw-badge="webgpu"]')?.className).toContain('is-ready');
+        // Information hierarchy: inventory appears before secondary mirror settings, and mirror probe is not a primary CTA
+        const inventoryEl = root.querySelector('[data-testid="edge-inventory-card"]')!;
+        const mirrorEl = root.querySelector('[data-testid="edge-mirror-card"]')!;
+        expect(Boolean(inventoryEl.compareDocumentPosition(mirrorEl) & 4)).toBe(true);
+        expect(root.querySelector('[data-testid="edge-mirror-probe"]')?.getAttribute('data-btn-type')).toBeNull();
+        expect(root.querySelector('[data-action="prepare:local-asr:small"]')?.getAttribute('data-btn-type')).toBe('primary');
+
+        // Compact hardware readiness summary + collapsible technical details
+        expect(root.querySelector('[data-testid="edge-hardware-verdict"]')?.textContent).toContain('edgeAi.hardware.statusGpu');
+        expect(root.querySelector('[data-testid="edge-hardware-facts"]')?.textContent).toContain('WebGPU');
+        expect(root.querySelector('[data-testid="edge-hardware-facts"]')?.textContent).toContain('edgeAi.hardware.builtinReady');
+        expect(root.querySelector('[data-testid="edge-hw-details"] [data-hw-badge="webgpu"]')?.className).toContain('is-ready');
         expect(root.querySelector('[data-mirror-id="hf-mirror"]')?.textContent).toContain('35 ms');
-        expect(root.querySelector('[data-engine-segment="local-translation"]')).not.toBeNull();
+        expect(root.querySelector('[data-testid="edge-inventory-count"]')?.textContent).toContain('"ready":2');
+
+        // Storage bar segments are proportional to local edge usage (summing to 100%) instead of tiny disk-quota slivers
+        const transSeg = root.querySelector('[data-engine-segment="local-translation"]');
+        const ocrSeg = root.querySelector('[data-engine-segment="local-ocr"]');
+        expect(transSeg).not.toBeNull();
+        expect(ocrSeg).not.toBeNull();
+        const transPct = Number.parseFloat(transSeg?.getAttribute('style')?.match(/width:([\d.]+)%/)?.[1] ?? '0');
+        const ocrPct = Number.parseFloat(ocrSeg?.getAttribute('style')?.match(/width:([\d.]+)%/)?.[1] ?? '0');
+        expect(transPct + ocrPct).toBeCloseTo(100, 1);
+
+        // Custom mirror disclosure starts collapsed when empty, supports manual toggle, and auto-expands on input/config
+        const customDisclosure = root.querySelector('[data-testid="edge-custom-mirror-disclosure"]')!;
+        expect(customDisclosure.hasAttribute('open')).toBe(false);
+        events.get(customDisclosure)?.onToggle?.({target: {open: true}});
+        await settle();
+        expect(customDisclosure.hasAttribute('open')).toBe(true);
+        events.get(customDisclosure)?.onToggle?.({target: {open: false}});
+        await settle();
+        expect(customDisclosure.hasAttribute('open')).toBe(false);
 
         // Force hardware refresh
         clickTestId('edge-hardware-refresh');
@@ -302,10 +332,11 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         events.get(mirrorRadios[1]!)?.onClick?.();
         await settle();
 
-        // Custom mirror validation & probe
+        // Custom mirror validation & probe (typing auto-expands disclosure)
         const input = root.querySelector('[data-testid="edge-custom-mirror-input"]')!;
         events.get(input)?.onInput?.({target: {value: 'http://bad.example'}});
         await settle();
+        expect(customDisclosure.hasAttribute('open')).toBe(true);
         expect(root.querySelector('[data-testid="edge-custom-mirror-error"]')).not.toBeNull();
 
         events.get(input)?.onInput?.({target: {value: 'https://custom.example.com/'}});
@@ -332,6 +363,7 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         clickTestId('edge-clear-idle');
         await settle();
         expect(root.querySelector('[data-testid="edge-clear-confirm"]')).not.toBeNull();
+        expect(root.querySelector('[data-testid="edge-clear-hint"]')).not.toBeNull();
         clickTestId('edge-clear-cancel');
         await settle();
         expect(root.querySelector('[data-testid="edge-clear-confirm"]')).toBeNull();
@@ -342,6 +374,7 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         await settle();
         expect(root.querySelector('[data-testid="edge-hub-status"]')?.textContent).toContain('edgeAi.storage.clearDone');
         expect(root.querySelector('[data-testid="edge-inventory-empty"]')).not.toBeNull();
+        expect(root.querySelector('[data-testid="edge-storage-empty"]')).not.toBeNull();
     });
 
     it('surfaces load/probe/action/clear errors and discards late responses after deactivation', async () => {
@@ -356,13 +389,16 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         await settle();
         expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.loadFailed');
 
-        // Load valid snapshot, then test probe failure and action failure
+        // Load valid snapshot (CPU-only WASM SIMD, unknown memory, no builtin), then test basic mode, probe failure, and action failure
         sendMessageMock.mockResolvedValueOnce({
             success: true,
             snapshot: sampleSnapshot({
                 hardware: {
                     ...sampleSnapshot().hardware,
+                    webgpu: false,
+                    wasmSimd: true,
                     deviceMemoryGb: null,
+                    browserTranslationApi: false,
                 },
                 mirrors: [],
                 items: [{
@@ -394,7 +430,53 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         });
         clickTestId('edge-hub-refresh');
         await settle();
+        expect(root.querySelector('[data-testid="edge-hardware-verdict"]')?.textContent).toContain('edgeAi.hardware.statusCpu');
+        expect(root.querySelector('[data-testid="edge-hardware-facts"]')?.textContent).toBe('WASM SIMD');
         expect(root.querySelector('[data-hw-badge="memory"]')?.textContent).toContain('edgeAi.hardware.unknownMemory');
+
+        // Basic mode hardware readiness (no WebGPU, no WASM SIMD)
+        sendMessageMock.mockResolvedValueOnce({
+            success: true,
+            snapshot: sampleSnapshot({
+                hardware: {
+                    ...sampleSnapshot().hardware,
+                    webgpu: false,
+                    wasmSimd: false,
+                    deviceMemoryGb: null,
+                    browserTranslationApi: false,
+                },
+                mirrors: [],
+                items: [{
+                    id: 'local-asr:tiny',
+                    engine: 'local-asr',
+                    modelId: 'tiny',
+                    label: 'Whisper Tiny',
+                    phase: 'downloading',
+                    downloaded: false,
+                    downloadedBytes: 512,
+                    totalBytes: 0,
+                    canPause: false,
+                    canCancel: true,
+                    canRemove: true,
+                }, {
+                    id: 'local-ocr:ocr',
+                    engine: 'local-ocr',
+                    modelId: 'ocr',
+                    label: 'OCR',
+                    phase: 'ready',
+                    downloaded: true,
+                    downloadedBytes: 2048,
+                    totalBytes: 2048,
+                    canPause: false,
+                    canCancel: false,
+                    canRemove: true,
+                }],
+            }),
+        });
+        clickTestId('edge-hub-refresh');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hardware-verdict"]')?.textContent).toContain('edgeAi.hardware.statusBasic');
+        expect(root.querySelector('[data-testid="edge-hardware-facts"]')?.textContent).toBe('WASM');
 
         sendMessageMock.mockResolvedValueOnce({success: false});
         clickTestId('edge-mirror-probe');
@@ -504,6 +586,11 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
             expect(style, path).not.toMatch(/#[0-9a-fA-F]{3,8}\b/u);
             expect(style, path).toContain('var(--fr-');
         }
+        const edgeHubStyle = readFileSync(resolve(process.cwd(), 'src/features/settings/ui/EdgeAiResourceHub.vue'), 'utf8')
+            .match(/<style\b[^>]*>([\s\S]*?)<\/style>/u)?.[1] ?? '';
+        expect(edgeHubStyle).toMatch(/\.edge-disclosure-summary\s*\{[^}]*min-height:\s*0;[^}]*border:\s*0;[^}]*background:\s*transparent;/su);
+        expect(edgeHubStyle).toMatch(/\.edge-disclosure-summary::after\s*\{[^}]*content:\s*none;/su);
+        expect(edgeHubStyle).toMatch(/\.edge-disclosure\[open\]\s*>\s*\.edge-disclosure-summary\s*\{[^}]*margin-bottom:\s*0;/su);
         const optionsApp = readFileSync(resolve(process.cwd(), 'src/app/options/OptionsApp.vue'), 'utf8');
         expect(optionsApp).toContain("entry.id !== 'edge-ai'");
     });

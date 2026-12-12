@@ -3,7 +3,7 @@
  默认布局：以原有玫红配色和独立卡片组织语言、服务与翻译，各控件使用固定槽位；完整服务名和局部翻译用途可由悬停或聚焦查看。
  服务启用：默认服务提示和功能选择同步用户关闭状态，具体候选与旧选择保护由 PopupServices 执行。
  文件职责：实现浏览器 Popup 的主交互界面，连接当前标签页状态、翻译配置、可插拔皮肤、功能抽屉和高频操作，让现场开关与显示操作保持简短，将长期偏好引导到对应设置页，并为从划词抽屉打开的设置保留明确返回原网页的入口。
- 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的双语/仅译文图标与网站规则同行，两种按钮共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
+ 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的智能高亮、译文字体与双语/仅译文图标组成紧凑三图标工具栏与网站规则同行，共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
  信息层级：服务摘要左侧保留网页默认服务与配置模型，右侧叠放所有已分配的去重服务图标（最多 4 个槽位，超出以 +N 表示），悬停提示同步列出全部已分配服务；悬停和划词的快捷开关与标题同排，独立快捷方案的作用范围仍明确说明，圈选快捷键只在操作示意中展示。
  缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待，超时恢复按钮，后台完成或失败后恢复按钮状态，不在翻译卡片增加提示行；全局暂停不取消清理，旧回复不能覆盖新请求。
  顶部入口：支持的浏览器提供带悬停和键盘提示的侧边栏图标，按配置从当前标签页或窗口打开 Chromium 面板，Firefox 直接使用原生侧栏；保留打开所需的用户手势，成功后关闭弹窗，失败保留重试入口；赞助按钮位于设置按钮左侧，以咖啡图标配“赞助”文字与完整支持提示呈现。插件关闭时顶栏版本槽位直接展示“插件已关闭”以避免窄栏截断，翻译操作区在悬停或键盘聚焦时弹出带箭头与“去设置”快捷入口的定制提示卡片并支持 Escape 收起，同时为其余禁用控件提供统一的开启提示、抑制功能本身冗余 tooltip；站点禁用或抽屉/赞赏覆盖层打开时继续抑制冗余悬停提示，并保留无障碍名称与站点级仅译文原因说明。
@@ -79,16 +79,6 @@
         </div>
       </div>
       <div class="header-actions">
-        <ElTooltip v-if="commandPaletteAvailable" ref="commandPaletteTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
-          :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible || commandPaletteOpening || !commandPaletteReady" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
-          <template #content><span class="translation-tool-tooltip-copy" data-testid="command-palette-tooltip">{{ commandPaletteTooltipLabel }}</span></template>
-          <button class="command-palette-entry" type="button" data-testid="popup-command-palette" data-i18n-ignore
-            :aria-label="commandPaletteTooltipLabel" :aria-busy="commandPaletteOpening"
-            :title="!config.on ? pluginDisabledHint : undefined"
-            :disabled="commandPaletteOpening || !commandPaletteReady" :onClick="popupActions.commandPalette">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="m6.5 8 2.5 2-2.5 2M10.5 12h3"/></svg>
-          </button>
-        </ElTooltip>
         <ElTooltip v-if="sidepanelAvailable" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
           :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible || sidepanelOpening || !sidepanelTargetReady" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy">{{ t('sidepanel.title') }}</span></template>
@@ -301,7 +291,32 @@
           </button>
         </div>
         <div :ref="setPageFontFocusAnchor" class="translation-tools" tabindex="-1">
-          <span class="display-mode-slot" :class="{'with-page-font': pageFontEntryVisible}" data-i18n-ignore>
+          <span class="display-mode-slot" :class="{'with-page-font': pageFontEntryVisible, 'with-highlight': informationHighlightEntryVisible}" :data-tool-count="translationToolCount" data-i18n-ignore>
+            <ElTooltip v-if="informationHighlightEntryVisible" :ref="setInformationHighlightTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+              :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || !config.on || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip">
+              <template #content>
+                <span class="translation-tool-tooltip-copy" data-testid="information-highlight-tooltip"><span>{{ t('informationHighlight.currentPage') }}</span><small>{{ informationHighlightButton.statusLabel }}</small></span>
+              </template>
+              <button
+                class="display-mode-button information-highlight-entry"
+                :class="{ 'is-active': Boolean(pageState.highlightEnabled) }"
+                type="button"
+                role="switch"
+                data-testid="popup-information-highlight"
+                data-i18n-ignore
+                :aria-checked="Boolean(pageState.highlightEnabled)"
+                :aria-busy="Boolean(pageState.highlightBusy)"
+                :aria-label="t('informationHighlight.currentPage')"
+                :aria-description="informationHighlightButton.statusLabel"
+                :title="!config.on ? pluginDisabledHint : pageState.highlightSupported === false ? t('informationHighlight.phase.unsupported') : undefined"
+                :disabled="informationHighlightButton.disabled"
+                :onClick="pageButtons.highlight"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m9 11-6 6v3h9l3-3m-6-6 7.5-7.5a2.12 2.12 0 1 1 3 3L12 14m-3-3 3 3" />
+                </svg>
+              </button>
+            </ElTooltip>
             <ElTooltip v-if="pageFontEntryVisible" :ref="setPageFontTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!pageFontContext.active.value || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip page-font-tooltip">
               <template #content>
@@ -348,27 +363,6 @@
         </span>
         <button class="page-font-retry" type="button" data-testid="page-font-retry" :aria-label="t('popup.pageFont.retryAction')"
           :disabled="pageFontButton.disabled" :onClick="retryPageFont">{{ t('popup.pageFont.retry') }}</button>
-      </div>
-      <div v-if="informationHighlightEntryVisible" class="information-highlight-row" data-i18n-ignore>
-        <button
-          class="information-highlight-toggle"
-          :class="{ 'is-active': pageState.highlightEnabled }"
-          type="button"
-          role="switch"
-          data-testid="popup-information-highlight"
-          :aria-checked="Boolean(pageState.highlightEnabled)"
-          :aria-busy="Boolean(pageState.highlightBusy)"
-          :aria-label="t('informationHighlight.currentPage')"
-          :title="!config.on ? pluginDisabledHint : pageState.highlightSupported === false ? t('informationHighlight.phase.unsupported') : t('informationHighlight.currentPage')"
-          :disabled="!config.on || currentSiteExtensionDisabled || !currentSiteSupported || Boolean(pageState.highlightBusy) || pageState.savingRule || pageState.highlightSupported === false"
-          :onClick="pageButtons.highlight"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m9 11-6 6v3h9l3-3m-6-6 7.5-7.5a2.12 2.12 0 1 1 3 3L12 14m-3-3 3 3" />
-          </svg>
-          <span class="information-highlight-toggle-label">{{ t('informationHighlight.currentPage') }}</span>
-          <i aria-hidden="true" :class="{ 'is-active': pageState.highlightEnabled }" />
-        </button>
       </div>
     </section>
 
@@ -530,7 +524,6 @@ import {
   resolveConfiguredModel,
   servicesType,
 } from '@/src/core/config/catalog';
-import {commandPaletteHotkeyDisplayName} from '@/src/core/config/commandPalette';
 import {
   enabledQuickTranslationProfiles,
   findEnabledQuickTranslationHotkeyConflict,
@@ -601,9 +594,9 @@ const PopupDonationOverlay = defineAsyncComponent(loadDonationOverlay);
 const PopupSafariSiteAccessCard = defineAsyncComponent(() => import('./PopupSafariSiteAccessCard.vue'));
 const PopupSecondaryDrawerContent = defineAsyncComponent(() => import('./PopupSecondaryDrawerContent.vue'));
 const brandTooltip = ref<TooltipInstance>();
-const commandPaletteTooltip = ref<TooltipInstance>();
 const disabledStatusTooltip = ref<TooltipInstance>();
 const languageSwapTooltip = ref<TooltipInstance>();
+const informationHighlightTooltip = ref<TooltipInstance>();
 const pageFontTooltip = ref<TooltipInstance>();
 const pageFontEntry = shallowRef<HTMLButtonElement>();
 const pageFontFocusAnchor = shallowRef<HTMLElement>();
@@ -612,6 +605,7 @@ const diagnosticNoticeRef = shallowRef<{closeDetails?: (event?: Event) => boolea
 // 翻译卡片在模块顺序的 v-for 中，函数 ref 保留唯一实例，避免 Vue 将普通 ref 收集为数组。
 const setDisabledStatusTooltip = (tooltip: unknown) => {disabledStatusTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const setLanguageSwapTooltip = (tooltip: unknown) => {languageSwapTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
+const setInformationHighlightTooltip = (tooltip: unknown) => {informationHighlightTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const setPageFontTooltip = (tooltip: unknown) => {pageFontTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const setPageFontEntry = (element: unknown) => {pageFontEntry.value = element ? element as HTMLButtonElement : undefined;};
 const setPageFontFocusAnchor = (element: unknown) => {pageFontFocusAnchor.value = element ? element as HTMLElement : undefined;};
@@ -820,6 +814,7 @@ const browserHighlightSupported = typeof CSS === 'undefined'
   || Boolean((globalThis as {Highlight?: unknown}).Highlight && (CSS as {highlights?: unknown}).highlights);
 const informationHighlightEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && browserHighlightSupported);
 const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
+const translationToolCount = computed(() => 1 + (informationHighlightEntryVisible.value ? 1 : 0) + (pageFontEntryVisible.value ? 1 : 0));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
 const currentSiteRuleEnabled = computed(() => currentSiteSupported.value
   && (config.value.alwaysTranslateDomains ?? []).includes(currentSiteDomain.value));
@@ -1139,7 +1134,7 @@ const popupActions = computed(() => {
   const current = popupContext.capture();
   const bind = (run: () => void | Promise<void>) => () => {if (current()) return run()};
   return {settings: bind(() => openOptions()), generalSettings: bind(() => openOptions('settings-general')), siteSettings: bind(() => openOptions('settings-sites')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
-    enablePlugin: bind(enablePluginNow), commandPalette: bind(openCommandPaletteFromPopup),
+    enablePlugin: bind(enablePluginNow),
     services: bind(() => openDrawer('services')), sidebar: bind(openSidebarTranslation), cache: bind(clearCache)};
 });
 const enablingPlugin = ref(false);
@@ -1199,36 +1194,6 @@ const languageSwapButton = computed(() => {
     },
   };
 });
-const commandPaletteAvailable = computed(() => !isThunderbird && browserCapabilities.browser !== 'userscript' && config.value.commandPaletteEnabled !== false);
-const commandPaletteOpening = ref(false);
-const commandPaletteReady = computed(() => commandPaletteAvailable.value && config.value.on && !currentSiteExtensionDisabled.value
-  && !currentPdfSource.value && currentTabId.value !== null && /^(?:https?|file):/u.test(pageState.url));
-const commandPaletteShortcut = computed(() => {
-  if (isThunderbird) return '';
-  let displayName = commandPaletteHotkeyDisplayName(config.value.commandPaletteHotkey, config.value.customCommandPaletteHotkey);
-  if (typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/u.test(navigator.platform)) {
-    displayName = displayName.replace(/Control\+/gu, '⌃').replace(/(?:Option|Alt)\+/gu, '⌥')
-      .replace(/Shift\+/gu, '⇧').replace(/Cmd\+/gu, '⌘');
-  }
-  return displayName;
-});
-const commandPaletteTooltipLabel = computed(() => commandPaletteShortcut.value
-  ? t('popup.commandPalette.openWithShortcut', {shortcut: commandPaletteShortcut.value})
-  : t('popup.commandPalette.title'));
-const commandPaletteContext = useSettingsActionContext(() => popupContext.active.value && commandPaletteAvailable.value,
-  () => [pageState.tabId, pageState.url, config.value.on, currentSiteExtensionDisabled.value]);
-async function openCommandPaletteFromPopup() {
-  if (!commandPaletteContext.active.value || commandPaletteOpening.value || !commandPaletteReady.value) return;
-  const current = commandPaletteContext.capture(), tabId = pageState.tabId, url = pageState.url;
-  commandPaletteOpening.value = true;
-  try {
-    const tab = await tabSource.getTab();
-    if (!current() || tab?.id !== tabId || (tab.pendingUrl || tab.url || '') !== url) return;
-    const response = await browser.tabs.sendMessage(tabId, {type: 'openCommandPalette'}, {frameId: 0}) as {status?: unknown} | undefined;
-    if (current() && response?.status === 'success') closePopupSurface();
-  } catch { /* 命令面板在未注入脚本的页面不可用时保持弹窗打开，不增加布局提示行。 */ }
-  finally {commandPaletteOpening.value = false;}
-}
 const sidepanelAvailable = canOpenTranslationSidepanel();
 const sidepanelOpening = ref(false);
 const sidepanelTargetReady = computed(() => browserCapabilities.browser === 'firefox' || (
@@ -1251,6 +1216,18 @@ async function openSidebarTranslation() {
   finally {sidepanelOpening.value = false;}
 }
 // 快捷模式属于整个弹窗；服务、显示模式或在途操作变化会淘汰旧按钮回调。
+const informationHighlightButton = computed(() => {
+  const disabled = !config.value.on || currentSiteExtensionDisabled.value || !currentSiteSupported.value
+    || Boolean(pageState.highlightBusy) || pageState.savingRule || pageState.highlightSupported === false;
+  const statusLabel = currentSiteExtensionDisabled.value
+    ? t('informationHighlight.siteDisabled')
+    : !currentSiteSupported.value || pageState.highlightSupported === false
+      ? t('informationHighlight.phase.unsupported')
+      : pageState.highlightBusy
+        ? t(pageState.highlightEnabled ? 'informationHighlight.stopping' : 'informationHighlight.starting')
+        : t(pageState.highlightEnabled ? 'informationHighlight.phase.active' : 'informationHighlight.phase.idle');
+  return {disabled, statusLabel};
+});
 const displayModeContext = useSettingsActionContext(() => popupContext.active.value,
   () => [config.value, config.value.on, config.value.service, config.value.display, currentSiteTranslationOnly.value, pageState.url, translating.value, pageState.savingRule]);
 const displayModeButton = computed(() => {
@@ -1485,12 +1462,12 @@ function handlePopupKeydown(event: KeyboardEvent) {
     if (diagnosticNoticeRef.value?.closeDetails?.(event)) return;
     brandTooltip.value?.onClose();
     brandTooltip.value?.hide();
-    commandPaletteTooltip.value?.onClose();
-    commandPaletteTooltip.value?.hide();
     disabledStatusTooltip.value?.onClose();
     disabledStatusTooltip.value?.hide();
     languageSwapTooltip.value?.onClose();
     languageSwapTooltip.value?.hide();
+    informationHighlightTooltip.value?.onClose();
+    informationHighlightTooltip.value?.hide();
     pageFontTooltip.value?.onClose();
     pageFontTooltip.value?.hide();
     displayModeTooltip.value?.onClose();

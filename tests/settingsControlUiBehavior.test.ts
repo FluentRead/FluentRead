@@ -264,6 +264,8 @@ it('toggles preset excluded tags, adds validated custom selectors, reports inval
   await click(button(ui.host,'settings.excludedTags.clear'));
   expect(ui.props.modelValue).toEqual([]);
   expect(ui.host.querySelector('.excluded-tag-actions')).toBeNull();
+  expect(ui.host.querySelector('.excluded-tag-hint svg.excluded-tag-hint-icon')).toBeTruthy();
+  expect(ui.host.querySelector('.excluded-tag-hint')?.textContent).toBe('settings.excludedTags.hint');
 });
 
 it('ignores a late insertion click from a detached prompt toolbar',async()=>{

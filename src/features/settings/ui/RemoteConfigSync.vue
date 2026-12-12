@@ -560,6 +560,7 @@ function backToChoose() {
 
 let alive = true;
 let deactivated = false;
+let statusRefreshSeq = 0;
 let autoSyncPatchQueue: Promise<void> = Promise.resolve();
 function focusUnlockInput() {
   void nextTick(() => scopeSecurityRef.value?.focusUnlockInput?.());
@@ -601,6 +602,7 @@ async function refreshAutoSyncStatus() {
 
 async function perform(operation: () => Promise<void>, deletionOperation = false) {
   if (busy.value) return;
+  statusRefreshSeq++;
   busy.value = true; deleting.value = deletionOperation; error.value = ''; uploadUnverified.value = false;
   try {await operation();} catch (failure) {if (alive) {
     uploadUnverified.value = failure instanceof CloudBackupRequestError && failure.errorKey === 'settings.cloud.uploadUnverified';
@@ -943,18 +945,22 @@ async function cancelPreview() {
 }
 function clearPreview() {preview.value = null; choices.value = {}; direction.value = ''; activeEphemeralPassphrase.value = undefined; pendingPassphrasePersist.value = null;}
 function endSession() {if (preview.value || deletion.value || busy.value) void client.cancel(preview.value?.id ?? deletion.value?.id).catch(() => undefined);}
-async function refreshStatus() {await perform(async () => {
+async function refreshStatus() {
+  const seq = ++statusRefreshSeq;
+  error.value = '';
+  uploadUnverified.value = false;
   const [statusResult, passphraseResult, autoSyncResult] = await Promise.allSettled([
-    client.status(),
-    hasPassphraseSupport.value ? client.passphraseStatus!() : Promise.resolve(null),
-    hasAutoSyncSupport.value ? client.autoSyncStatus!() : Promise.resolve(null),
+    Promise.resolve().then(() => client.status()),
+    hasPassphraseSupport.value ? Promise.resolve().then(() => client.passphraseStatus!()) : Promise.resolve(null),
+    hasAutoSyncSupport.value ? Promise.resolve().then(() => client.autoSyncStatus!()) : Promise.resolve(null),
   ]);
-  if (!alive) return;
+  if (!alive || seq !== statusRefreshSeq) return;
   if (statusResult.status === 'rejected') {
     const fallback: DriveSyncStatus = {available: false, reason: t('settings.cloud.unavailable'), account: null, lastSyncedAt: null};
     status.value = fallback;
     emit('statusUpdated', fallback);
-    throw statusResult.reason;
+    error.value = formatError(statusResult.reason);
+    return;
   }
   status.value = statusResult.value;
   emit('statusUpdated', statusResult.value);
@@ -1002,9 +1008,9 @@ async function refreshStatus() {await perform(async () => {
       }
     }
   }
-  if (passphraseResult.status === 'rejected') throw passphraseResult.reason;
-  if (autoSyncResult.status === 'rejected') throw autoSyncResult.reason;
-});}
+  if (passphraseResult.status === 'rejected') error.value = formatError(passphraseResult.reason);
+  else if (autoSyncResult.status === 'rejected') error.value = formatError(autoSyncResult.reason);
+}
 
 defineExpose({refreshStatus});
 onMounted(() => {window.addEventListener('storage', handleSensitivePreferenceChange); void refreshStatus();});
@@ -1013,7 +1019,6 @@ onActivated(() => {
   if (!deactivated) return;
   deactivated = false;
   loadPreferences();
-  error.value = '';
   void refreshStatus();
 });
 onUnmounted(() => {window.removeEventListener('storage', handleSensitivePreferenceChange); alive = false; setupPassphrase.value = ''; setupConfirm.value = ''; unlockDraft.value = ''; ephemeralReadyPassphrase.value = undefined; endSession(); clearPreview();});

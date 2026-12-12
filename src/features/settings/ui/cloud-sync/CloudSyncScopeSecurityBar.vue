@@ -23,6 +23,7 @@
         </label>
         <el-switch
           :id="`${kind}-include-settings`"
+          size="small"
           :model-value="true"
           disabled
           :aria-label="t('settings.cloud.basicSettings')"
@@ -48,6 +49,7 @@
         </label>
         <el-switch
           :id="`${kind}-include-learning`"
+          size="small"
           :model-value="learningEnabled"
           :disabled="disabled"
           :aria-label="t('settings.cloud.learning.title')"
@@ -74,6 +76,7 @@
         </label>
         <el-switch
           :id="`${kind}-include-sensitive`"
+          size="small"
           :model-value="includeSensitive"
           :disabled="disabled"
           :aria-label="t('settings.cloud.includeSensitive')"
@@ -142,6 +145,7 @@
         </div>
         <el-switch
           :id="`${kind}-e2ee-enabled`"
+          size="small"
           :model-value="e2eeEnabled"
           :disabled="disabled || e2eeSetupVisible || e2eeDisableVisible"
           :aria-label="t('settings.cloud.e2ee.switchTitle')"
@@ -153,11 +157,16 @@
 
       <div v-if="showSensitiveE2eeGate" class="cloud-e2ee-gate" role="status" data-testid="cloud-e2ee-sensitive-gate">
         <div class="cloud-e2ee-gate-copy">
+          <svg class="cloud-e2ee-gate-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.2L2.1 12.6a.9.9 0 00.78 1.35h10.24a.9.9 0 00.78-1.35L8 2.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+            <path d="M8 6.1v3.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            <circle cx="8" cy="11.5" r="0.75" fill="currentColor" />
+          </svg>
           <strong>{{ t('settings.cloudHub.e2eeGate.title') }}</strong>
         </div>
         <el-button
           size="small"
-          type="primary"
+          class="cloud-e2ee-gate-btn"
           :disabled="disabled"
           data-testid="cloud-e2ee-gate-setup"
           @click="emit('toggleE2ee', true)"

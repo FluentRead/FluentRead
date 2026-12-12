@@ -104,7 +104,7 @@ export const settingsSearchTargets: readonly SettingsSearchTarget[] = [
     searchTerms: '模型选择、自定义模型、切换模型、GPT、DeepSeek、Claude、Gemini、Qwen、moxing、model selection、custom model',
   },
   {
-    id: 'service-local-offline', sectionId: 'settings-services', targetId: 'service-quick-start-guide', panelId: 'connections',
+    id: 'service-local-offline', sectionId: 'settings-services', targetId: 'service-catalog-section', panelId: 'connections',
     label: '', labelKey: 'settingsUx.searchTarget.serviceLocalOffline', description: '翻译服务',
     searchTerms: 'Ollama、LM Studio、浏览器内置翻译、本地翻译、离线运行、免费服务、快速上手、bendi、lixian、local、offline',
   },
@@ -617,7 +617,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
     {id: 'usage', labelKey: 'options.panel.modelUsage', searchTerms: '模型用量 Token AI 成本 输入 输出 调用', targetIds: ['settings-model-usage']},
   ],
   'settings-services': [
-    {id: 'connections', labelKey: 'featureServices.connections', searchTerms: '连接 服务 密钥 API 模型', targetIds: ['service-catalog-section', 'service-model-section', 'service-quick-start-guide']},
+    {id: 'connections', labelKey: 'featureServices.connections', searchTerms: '连接 服务 密钥 API 模型', targetIds: ['service-catalog-section', 'service-model-section']},
   ],
   'settings-translation': [
     {id: 'page', labelKey: 'options.panel.page', searchTerms: '全文 快捷键 多段 范围 AI 上下文 进度 页面识别 全部节点 标题 侧栏 段落 最少字符 长段落换行', targetIds: ['full-page-settings', 'ai-context-setting', 'progress-panel-setting', 'page-recognition-settings']},

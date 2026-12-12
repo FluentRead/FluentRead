@@ -28,20 +28,6 @@
         />
       </label>
 
-      <button
-        type="button"
-        class="modified-summary-trigger"
-        :class="{'has-changes': modifiedSettingsCount > 0}"
-        data-testid="modified-settings-trigger"
-        :aria-label="t('settingsUx.modified.buttonAria', {count: modifiedSettingsCount})"
-        aria-haspopup="dialog"
-        @click="openModifiedSettingsSummary"
-      >
-        <UiIcon name="sliders" :size="14" />
-        <span>{{ t('settingsUx.modified.button') }}</span>
-        <span class="modified-summary-badge" data-testid="modified-settings-badge">{{ modifiedSettingsCount }}</span>
-      </button>
-
       <nav ref="navigationElement" :aria-label="t('options.navLabel')">
         <section v-for="(group, index) in localizedNavigationGroups" :key="group.label" class="nav-group">
           <button type="button" class="nav-group-toggle" :aria-expanded="isGroupOpen(index)" :aria-controls="`settings-nav-group-${index}`" @click="toggleGroup(index)">
@@ -63,6 +49,21 @@
           </div>
         </section>
       </nav>
+      <div class="sidebar-footer">
+        <button
+          type="button"
+          class="modified-summary-trigger"
+          :class="{'has-changes': modifiedSettingsCount > 0}"
+          data-testid="modified-settings-trigger"
+          :aria-label="t('settingsUx.modified.buttonAria', {count: modifiedSettingsCount})"
+          aria-haspopup="dialog"
+          @click="openModifiedSettingsSummary"
+        >
+          <UiIcon name="sliders" :size="14" />
+          <span>{{ t('settingsUx.modified.button') }}</span>
+          <span class="modified-summary-badge" data-testid="modified-settings-badge">{{ modifiedSettingsCount }}</span>
+        </button>
+      </div>
       <select class="mobile-settings-navigation" :value="activeSection" :aria-label="t('options.navLabel')" @change="selectSection(($event.target as HTMLSelectElement).value)">
         <optgroup v-for="group in localizedNavigationGroups" :key="group.label" :label="group.label">
           <option v-for="item in group.items" :key="item.id" :value="item.id">{{ item.label }}</option>

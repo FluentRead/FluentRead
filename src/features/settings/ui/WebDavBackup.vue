@@ -19,13 +19,14 @@
     <template #delete-account>{{ connection?.username }}</template>
     <template #delete-location><p v-if="connection" data-testid="webdav-delete-server">{{ backupDirectory }}</p></template>
     <template #connection>
-      <div v-if="!connection" class="webdav-connection">
-        <div><strong>{{ t('settings.webdav.notConfigured') }}</strong><p>{{ t('settings.webdav.connectionHint') }}</p></div>
+      <div v-if="!connection" class="cloud-setup-card webdav-connection" data-testid="webdav-unconfigured">
+        <p>{{ t('settings.webdav.connectionHint') }}</p>
+        <el-button type="primary" :loading="settingsBusy && action === 'load'" :disabled="busy" data-testid="webdav-setup" @click="openSettings">{{ t('settings.webdav.setup') }}</el-button>
       </div>
-      <el-alert v-if="error && !settingsVisible" :title="error" type="error" :closable="false" show-icon />
+      <el-alert v-if="error && !settingsVisible" :title="error" type="error" :closable="false" show-icon class="webdav-inline-error" />
     </template>
     <template #actions="{available, busy: syncActionBusy, sync}">
-      <el-button :type="connection ? 'default' : 'primary'" :loading="settingsBusy && action === 'load'" :disabled="busy" data-testid="webdav-setup" @click="openSettings">{{ t(connection ? 'settings.webdav.editConnection' : 'settings.webdav.setup') }}</el-button>
+      <el-button v-if="connection" :loading="settingsBusy && action === 'load'" :disabled="busy" data-testid="webdav-setup" @click="openSettings">{{ t('settings.webdav.editConnection') }}</el-button>
       <el-button v-if="connection && available" type="primary" :loading="syncActionBusy" :disabled="busy" :aria-label="t('settings.cloud.syncNow', {provider: 'WebDAV'})" data-testid="webdav-sync-now" @click="sync">{{ t('settings.cloudHub.hero.syncAction') }}</el-button>
     </template>
     <template #record="{status, statusText}">
@@ -172,10 +173,7 @@ async function clearConnection() {
 }
 </script>
 <style scoped>
-.webdav-connection {margin-bottom:12px; padding:10px 14px; border:1px solid var(--line, var(--el-border-color-lighter)); border-radius:var(--fr-radius-md, 10px); background:var(--surface-soft, var(--el-fill-color-light));}
-.webdav-connection>div {display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; min-width:0;}
-.webdav-connection strong {font-size:var(--fr-text-sm, 12px); font-weight:600; overflow-wrap:anywhere;}
-.webdav-connection p {color:var(--muted, var(--el-text-color-secondary)); font-size:var(--fr-text-sm, 12px); line-height:1.55; margin:0; overflow-wrap:anywhere;}
+.webdav-inline-error {margin-bottom:var(--fr-space-3, 12px);}
 .webdav-form {display:grid; gap:8px;}
 .webdav-form>label {font-size:13px; font-weight:500; margin-top:6px; color:var(--el-text-color-primary);}
 .webdav-form>label:first-child {margin-top:0;}

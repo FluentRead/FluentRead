@@ -531,6 +531,8 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         await settle();
 
         expect(host.querySelector('[data-testid="github-gist-unconfigured"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="github-gist-unconfigured"]')?.textContent).not.toContain('settings.cloudHub.gist.notConfigured');
+        expect(host.querySelector('[data-testid="github-gist-unconfigured"] [data-testid="github-gist-setup"]')).not.toBeNull();
         await click(host, '[data-testid="github-gist-setup"]');
         expect(host.querySelector('[data-testid="github-gist-token"]')).not.toBeNull();
         expect(host.querySelector<HTMLButtonElement>('[data-testid="github-gist-save"]')!.disabled).toBe(true);
@@ -591,7 +593,9 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(odHost.querySelector('[data-testid="onedrive-unavailable"]')?.textContent).toContain('settings.cloudHub.oauth.unconfiguredTitle');
         expect(dbHost.querySelector('[data-testid="dropbox-unavailable"]')?.textContent).toContain('settings.cloudHub.oauth.unconfiguredTitle');
         expect(gdHost.querySelector('[data-testid="google-drive-sync-now"]')).not.toBeNull();
-        expect(wdHost.querySelector('[data-testid="webdav-setup"]')).not.toBeNull();
+        expect(wdHost.querySelector('[data-testid="webdav-unconfigured"]')).not.toBeNull();
+        expect(wdHost.querySelector('[data-testid="webdav-unconfigured"]')?.textContent).not.toContain('settings.webdav.notConfigured');
+        expect(wdHost.querySelector('[data-testid="webdav-unconfigured"] [data-testid="webdav-setup"]')).not.toBeNull();
 
         // Direct checks of decomposed child components
         const heroHost = mountComponent(CloudSyncStatusHero, {
@@ -603,6 +607,20 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
             e2eeTone: 'unlocked',
         });
         expect(heroHost.querySelector('[data-testid="cloud-hero-e2ee-badge"]')?.textContent).toContain('settings.cloudHub.hero.e2eeZeroKnowledge');
+        const lockedHero = mountComponent(CloudSyncStatusHero, {
+            provider: 'GitHub Gist',
+            available: true,
+            statusText: 'Synced',
+            e2eeTone: 'locked',
+        });
+        expect(lockedHero.querySelector('[data-testid="cloud-hero-e2ee-badge"]')?.textContent).toContain('settings.cloudHub.hero.e2eeLocked');
+        const legacyHero = mountComponent(CloudSyncStatusHero, {
+            provider: 'Browser Sync',
+            available: true,
+            statusText: 'Synced',
+            e2eeTone: 'legacy',
+        });
+        expect(legacyHero.querySelector('[data-testid="cloud-hero-e2ee-badge"]')).toBeNull();
 
         const scopeHost = mountComponent(CloudSyncScopeSecurityBar, {
             kind: 'browser-sync',
@@ -918,5 +936,36 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         await switchTo('browser-sync');
         expect(host.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('false');
         expect(mocks.browserSyncQuota.mock.calls.length).toBeGreaterThan(quotaCallsBefore);
+    });
+
+    it('keeps provider cards unlocked during silent background status refresh and suppresses tooltips on pointerdown', async () => {
+        let resolveSlowStatus!: (value: DriveSyncStatus) => void;
+        mocks.browserSyncStatus.mockImplementationOnce(() => new Promise<DriveSyncStatus>(resolve => {
+            resolveSlowStatus = resolve;
+        }));
+        const host = mountComponent(CloudConfigBackup);
+        await settle();
+
+        const browserCard = host.querySelector<HTMLElement>('[data-provider="browser-sync"]')!;
+        browserCard.dispatchEvent(new dom.window.Event('pointerdown', {bubbles: true}));
+        const radio = host.querySelector<HTMLInputElement>('[data-testid="cloud-method-browser-sync"]')!;
+        radio.checked = true;
+        radio.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+        await Vue.nextTick();
+        await Promise.resolve();
+
+        // While browser-sync status refresh is still pending, provider tiles must NOT lock or dim
+        expect(host.querySelector('.cloud-provider-card.is-disabled')).toBeNull();
+        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav', 'fluentread-cloud']) {
+            expect(host.querySelector<HTMLInputElement>(`[data-testid="cloud-method-${id}"]`)!.disabled, id).toBe(false);
+        }
+
+        // Pointer leave clears suppressed tooltip cleanly
+        browserCard.dispatchEvent(new dom.window.Event('pointerleave', {bubbles: true}));
+        host.querySelector<HTMLElement>('[data-provider="google-drive"]')!.dispatchEvent(new dom.window.Event('pointerleave', {bubbles: true}));
+
+        resolveSlowStatus({available: true, reason: '', account: {id: 'browser-sync:native', email: ''}, lastSyncedAt: 2000});
+        await settle();
+        expect(host.querySelector('[data-testid="cloud-e2ee-gate-setup"]')).toBeNull();
     });
 });

@@ -47,7 +47,9 @@
           :key="item.id"
           effect="light"
           placement="top"
-          :show-after="200"
+          :show-after="450"
+          :hide-after="0"
+          :disabled="suppressedTooltipId === item.id"
         >
           <template #content>
             <div class="cloud-provider-tooltip" :data-testid="`cloud-provider-tooltip-${item.id}`">
@@ -60,6 +62,8 @@
             class="cloud-provider-card"
             :class="{'is-selected': selected === item.id, 'is-disabled': busy}"
             :data-provider="item.id"
+            @pointerdown="suppressProviderTooltip(item.id)"
+            @pointerleave="clearSuppressedTooltip(item.id)"
           >
             <input
               v-model="selected"
@@ -152,6 +156,7 @@
           v-if="selected === 'fluentread-cloud'"
           key="fluentread-cloud"
           :animated="props.animated"
+          :initial-status="observedCloudStatus"
           @busy="busy = $event"
           @cloud-status-updated="recordCloudStatus"
         />
@@ -276,8 +281,17 @@ const providers = computed(() => visibleProviderIds.map(id => {
 
 const selected = ref<CloudHubProviderId>(isSafari ? 'webdav' : 'google-drive');
 const busy = ref(false);
+const suppressedTooltipId = ref<CloudHubProviderId | null>(null);
 const observedStatuses = reactive<Partial<Record<CloudSyncProviderId, DriveSyncStatus>>>({});
 const observedCloudStatus = ref<CloudSyncStatusSnapshot | null>(null);
+
+function suppressProviderTooltip(providerId: CloudHubProviderId) {
+  suppressedTooltipId.value = providerId;
+}
+
+function clearSuppressedTooltip(providerId: CloudHubProviderId) {
+  if (suppressedTooltipId.value === providerId) suppressedTooltipId.value = null;
+}
 
 try {
   const saved = localStorage.getItem('fluentread-cloud-backup-method');
@@ -285,6 +299,7 @@ try {
 } catch { /* 存储受限时仍可使用默认选择。 */ }
 
 watch(selected, value => {
+  suppressedTooltipId.value = value;
   try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }
 });
 
@@ -542,9 +557,6 @@ onUnmounted(() => {
   border-color: var(--fr-color-line-strong, var(--el-border-color-darker));
   background: var(--surface-soft, var(--el-fill-color-light));
 }
-.cloud-provider-card:hover:not(.is-disabled) .cloud-provider-icon {
-  transform: scale(1.05);
-}
 .cloud-provider-card.is-selected {
   border-color: var(--brand-strong, var(--el-color-primary));
   background: var(--brand-soft, var(--el-color-primary-light-9));
@@ -579,8 +591,7 @@ onUnmounted(() => {
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--surface-soft, var(--el-fill-color-light));
   flex-shrink: 0;
-  transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
 .cloud-provider-icon.is-brand-google-drive {
   background: var(--fr-cloud-gdrive-bg);
@@ -667,7 +678,7 @@ onUnmounted(() => {
   color: var(--fr-danger, var(--el-color-danger));
 }
 .cloud-workspace {
-  min-height: 240px;
+  min-height: 296px;
 }
 @media (max-width: 1120px) {
   .cloud-methods,
@@ -701,9 +712,6 @@ onUnmounted(() => {
   .cloud-provider-card,
   .cloud-provider-icon {
     transition: none;
-  }
-  .cloud-provider-card:hover:not(.is-disabled) .cloud-provider-icon {
-    transform: none;
   }
 }
 @media (forced-colors: active) {

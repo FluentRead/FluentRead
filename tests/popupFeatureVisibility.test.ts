@@ -121,12 +121,30 @@ describe('popup feature visibility', () => {
         expect(runInNewContext(languageTitle, {context: {active: {value: false}}, pageExited: true, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBeUndefined();
         expect(runInNewContext(languageTitle, {context: {active: {value: true}}, pageExited: false, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBe('English');
     });
-    it('keeps information highlight settings in options with no Popup drawer/quick-feature card while exposing the lightweight current-page toggle', () => {
+    it('keeps information highlight settings in options with no Popup drawer/quick-feature card while exposing the compact toolbar toggle and hiding header command-palette button', () => {
         const popup = source('src/app/popup/PopupApp.vue');
         const actions = source('src/app/popup/pageActions.ts');
         expect(popupQuickFeatureOptions.map(feature => feature.id)).not.toContain('highlight');
         expect(popup).not.toMatch(/PopupInformationHighlight|openDrawer\('highlight'\)/u);
+        expect(popup).not.toContain('popup-command-palette');
+        expect(popup).not.toContain('information-highlight-row');
         expect(popup).toContain('data-testid="popup-information-highlight"');
+        const elements = templateElements(popup);
+        const slot = elements.find(node => node.tag === 'span'
+            && node.props.some(prop => prop.type === 6 && prop.name === 'class' && prop.value?.content === 'display-mode-slot'))!;
+        const highlightButton = elements.find(node => node.tag === 'button'
+            && node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'popup-information-highlight'))!;
+        const highlightTooltip = elements.find(node => node.tag === 'ElTooltip' && node.children.includes(highlightButton))!;
+        expect(slot.children).toContain(highlightTooltip);
+        const highlightDisabled = directive(highlightTooltip, 'bind', 'disabled')!;
+        const tooltipReady = {popupContext: {active: {value: true}}, config: {on: true}, drawerVisible: false, donationVisible: false};
+        expect(runInNewContext(highlightDisabled, tooltipReady)).toBe(false);
+        for (const blocked of [
+            {...tooltipReady, popupContext: {active: {value: false}}},
+            {...tooltipReady, config: {on: false}},
+            {...tooltipReady, drawerVisible: true},
+            {...tooltipReady, donationVisible: true},
+        ]) expect(runInNewContext(highlightDisabled, blocked)).toBe(true);
         expect(actions).toContain('GET_INFORMATION_HIGHLIGHT_STATE');
         expect(actions).toContain('SET_INFORMATION_HIGHLIGHT_ENABLED');
         expect(source('src/features/settings/ui/SettingsSections.vue')).toContain('<InformationHighlightSettings');

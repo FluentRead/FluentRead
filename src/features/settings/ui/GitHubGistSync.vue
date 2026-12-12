@@ -41,22 +41,30 @@
     </template>
 
     <template #connection>
-      <div v-if="!connection" class="gist-connection" data-testid="github-gist-unconfigured">
-        <strong>{{ t('settings.cloudHub.gist.notConfigured') }}</strong>
+      <div v-if="!connection" class="cloud-setup-card gist-connection" data-testid="github-gist-unconfigured">
         <p>{{ t('settings.cloudHub.gist.connectionHint') }}</p>
+        <el-button
+          type="primary"
+          :loading="settingsBusy && action === 'load'"
+          :disabled="busy"
+          data-testid="github-gist-setup"
+          @click="openSettings"
+        >
+          {{ t('settings.cloudHub.gist.setup') }}
+        </el-button>
       </div>
       <el-alert v-if="error && !settingsVisible" :title="error" type="error" :closable="false" show-icon class="gist-inline-error" />
     </template>
 
     <template #actions="{available, busy: syncActionBusy, sync}">
       <el-button
-        :type="connection ? 'default' : 'primary'"
+        v-if="connection"
         :loading="settingsBusy && action === 'load'"
         :disabled="busy"
         data-testid="github-gist-setup"
         @click="openSettings"
       >
-        {{ t(connection ? 'settings.cloudHub.gist.editConnection' : 'settings.cloudHub.gist.setup') }}
+        {{ t('settings.cloudHub.gist.editConnection') }}
       </el-button>
       <el-button
         v-if="connection && available"
@@ -458,27 +466,6 @@ async function clearConnection() {
   font-size: var(--fr-text-sm, 12px);
   line-height: 1.55;
   color: var(--ink, var(--el-text-color-regular));
-}
-.gist-connection {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin-bottom: var(--fr-space-3, 12px);
-  padding: 10px 14px;
-  border: 1px solid var(--line, var(--el-border-color-lighter));
-  border-radius: var(--fr-radius-md, 10px);
-  background: var(--surface-soft, var(--el-fill-color-light));
-}
-.gist-connection strong {
-  font-size: var(--fr-text-sm, 12px);
-  font-weight: 600;
-}
-.gist-connection p {
-  margin: 0;
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.55;
-  color: var(--muted, var(--el-text-color-secondary));
 }
 .gist-inline-error {
   margin-bottom: var(--fr-space-3, 12px);

@@ -65,10 +65,16 @@ const DELIM_ASCII_PAIR_BITS = new Map<number, number>([
     [0x6963, NEED_DELIM_MNEMONIC], // ic (mnemonic)
 ]);
 
+const NON_ASCII_WHITESPACE_CODES = new Set<number>([
+    0x00A0, 0x1680,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A,
+    0x2028, 0x2029, 0x202F, 0x205F,
+]);
+
 function classifyDelimiterLabel(scanned: string, delimIndex: number): number {
     for (let p = delimIndex - 1; p >= 0; p -= 1) {
         const prev = scanned.charCodeAt(p);
-        if (prev <= 32 || prev === 34 || prev === 39) continue;
+        if (prev <= 32 || prev === 34 || prev === 39 || (prev > 127 && NON_ASCII_WHITESPACE_CODES.has(prev))) continue;
         if (prev > 127) return DELIM_CJK_BITS.get(prev) ?? 0;
         if (p === 0) return 0;
         const pair = ((scanned.charCodeAt(p - 1) | 32) << 8) | (prev | 32);
@@ -131,7 +137,7 @@ const rules: readonly Rule[] = [
     {category: 'payment', need: 0, minDigits: 13, minDots: 0, pattern: /(?<!\d)(?<value>\d(?:[ -]?\d){12,18})(?![ -]?\d)/gu, validate: luhn},
     {category: 'payment', need: NEED_IBAN_PREFIX, minDigits: 2, minDots: 0, pattern: /\b(?<value>[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30})\b/gu, validate: iban},
     {category: 'payment', need: NEED_DELIM_PAYMENT, minDigits: 2, minDots: 0, pattern: /(?:银行卡(?:号)?|银行账号|bank[ _-]?account|card[ _-]?(?:number|no))\s*[:：=]\s*(?<value>\d[\d -]{6,28}\d)/giu},
-    {category: 'secret', need: NEED_DELIM_SECRET, minDigits: 0, minDots: 0, pattern: /(?:password|passwd|pwd|api[ _-]?key|(?:access[ _-]?|refresh[ _-]?auth[ _-]?)token|secret|密码|口令|密钥|令牌|验证码|verification[ _-]?code|otp)["']?\s*[:：=]\s*(?:"(?<quoted>[^"\r\n]{1,1024})"|'(?<single>[^'\r\n]{1,1024})'|(?<value>[^\s"',;，；<>]{1,1024}))/giu},
+    {category: 'secret', need: NEED_DELIM_SECRET, minDigits: 0, minDots: 0, pattern: /(?:password|passwd|pwd|api[ _-]?key|(?:(?:access|refresh|auth)[ _-]?)token|secret|密码|口令|密钥|令牌|验证码|verification[ _-]?code|otp)["']?\s*[:：=]\s*(?:"(?<quoted>[^"\r\n]{1,1024})"|'(?<single>[^'\r\n]{1,1024})'|(?<value>[^\s"',;，；<>]{1,1024}))/giu},
     {category: 'secret', need: NEED_DASH_OR_UNDER, minDigits: 0, minDots: 0, pattern: /\b(?<value>(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_\-]{16,256})\b/gu},
     {category: 'secret', need: 0, minDigits: 0, minDots: 0, anyOf: ['AKIA', 'ASIA'], pattern: /\b(?<value>(?:AKIA|ASIA)[A-Z0-9]{16})\b/gu},
     {category: 'secret', need: NEED_BE, minDigits: 0, minDots: 0, pattern: /\bBearer\s+(?<value>[A-Za-z0-9._~+\/-]{8,2048}=*)/giu},

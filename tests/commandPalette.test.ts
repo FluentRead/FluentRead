@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {parseHTML} from 'linkedom';
 import * as Vue from 'vue';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -594,32 +596,94 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         keydown(makeKey('Home'));
         await settle();
         // Tab 在对话框内（输入框 <-> 关闭按钮）循环焦点，不逃逸到宿主页
+        const closeBtn = document.querySelector('[data-testid="command-palette-close"]') as HTMLElement;
         const tabEv = makeKey('Tab');
         keydown(tabEv);
         expect(tabEv.preventDefault).toHaveBeenCalledOnce();
-        expect(focused).toBe(document.querySelector('[data-testid="command-palette-close"]'));
+        expect(focused).toBe(closeBtn);
         keydown(makeKey('Tab'));
         expect(focused).toBe(input);
+
+        // 封闭 ShadowRoot 中 document.activeElement 停在宿主（shadowRoot=null），Tab 仍须通过 getRootNode().activeElement 在输入框与关闭按钮间切换
+        const originalGetRootNode = input.getRootNode.bind(input);
+        const closedHost = document.createElement('fluent-read-command-palette-ui');
+        let shadowActive: Element | null = input;
+        input.getRootNode = (() => ({activeElement: shadowActive})) as unknown as typeof input.getRootNode;
+        focused = closedHost;
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(closeBtn);
+        shadowActive = closeBtn;
+        focused = closedHost;
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(input);
+        // ShadowRoot.activeElement 为 null 时安全回退到 deepActiveElement(document)
+        shadowActive = null;
+        focused = input;
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(closeBtn);
+        input.getRootNode = originalGetRootNode;
+        focused = input;
+
         const noopEv = makeKey('a');
         keydown(noopEv);
         expect(noopEv.preventDefault).not.toHaveBeenCalled();
+        const spaceOnInputEv = makeKey(' ');
+        keydown(spaceOnInputEv);
+        expect(spaceOnInputEv.preventDefault).not.toHaveBeenCalled();
 
-        // 显式深色/浅色主题同步到 backdrop class
-        exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', theme: 'dark', onExecute});
-        await settle();
-        expect(document.querySelector('[data-testid="command-palette-backdrop"]')?.classList.contains('fr-palette-dark')).toBe(true);
+        // Tab 聚焦关闭按钮后按 Enter / Space 仅关闭面板，不误触发当前高亮命令
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(closeBtn);
+        const enterOnCloseEv = makeKey('Enter');
+        keydown(enterOnCloseEv);
+        expect(enterOnCloseEv.preventDefault).toHaveBeenCalledOnce();
+        expect(exposed.isOpen()).toBe(false);
+        expect(onExecute).not.toHaveBeenCalled();
+
         exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', theme: 'light', onExecute});
         await settle();
-        expect(document.querySelector('[data-testid="command-palette-backdrop"]')?.classList.contains('fr-palette-dark')).toBe(false);
+        const closeBtnReopened = document.querySelector('[data-testid="command-palette-close"]') as HTMLElement;
+        const reopenedKeydown = events.get(document.querySelector('[data-testid="command-palette-dialog"]')!)!.onKeydown;
+        reopenedKeydown(makeKey('Tab'));
+        expect(focused).toBe(closeBtnReopened);
+        const spaceOnCloseEv = makeKey(' ');
+        reopenedKeydown(spaceOnCloseEv);
+        expect(spaceOnCloseEv.preventDefault).toHaveBeenCalledOnce();
+        expect(exposed.isOpen()).toBe(false);
+        expect(onExecute).not.toHaveBeenCalled();
+        focusCalls.length = 0;
 
-        // 输入过滤 -> 无结果 -> 清空恢复
-        input.value = 'zzzz-no-match';
-        input.dispatchEvent(new win.Event('input', {bubbles: true}));
+        // 样式令牌对齐 shadow-tokens.css（无未定义变量无回退，具备 :focus-visible 焦点环）
+        const paletteSource = readFileSync(resolve(process.cwd(), 'src/features/command-palette/ui/CommandPalette.vue'), 'utf8');
+        expect(paletteSource).toContain('.fr-palette-close:focus-visible');
+        expect(paletteSource).toContain('var(--fr-color-surface-hover');
+        expect(paletteSource).not.toContain('var(--fr-surface-soft)');
+        expect(paletteSource).not.toContain('var(--fr-text-primary)');
+
+        // 显式深色/浅色主题同步到 backdrop shadow-tokens 暗色契约（fr-shadow-tokens + fr-dark-theme + data-theme）
+        exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', theme: 'dark', onExecute});
+        await settle();
+        const darkBackdrop = document.querySelector('[data-testid="command-palette-backdrop"]')!;
+        expect(darkBackdrop.classList.contains('fr-shadow-tokens')).toBe(true);
+        expect(darkBackdrop.classList.contains('fr-palette-dark')).toBe(true);
+        expect(darkBackdrop.classList.contains('fr-dark-theme')).toBe(true);
+        expect(darkBackdrop.getAttribute('data-theme')).toBe('dark');
+        exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', theme: 'light', onExecute});
+        await settle();
+        const lightBackdrop = document.querySelector('[data-testid="command-palette-backdrop"]')!;
+        expect(lightBackdrop.classList.contains('fr-shadow-tokens')).toBe(true);
+        expect(lightBackdrop.classList.contains('fr-palette-dark')).toBe(false);
+        expect(lightBackdrop.classList.contains('fr-dark-theme')).toBe(false);
+        expect(lightBackdrop.getAttribute('data-theme')).toBe('light');
+        // 重新绑定当前打开状态下的 input 引用供后续过滤测试使用
+        const activeInput = document.querySelector('[data-testid="command-palette-input"]') as HTMLInputElement;
+        activeInput.value = 'zzzz-no-match';
+        activeInput.dispatchEvent(new win.Event('input', {bubbles: true}));
         await settle();
         expect(document.querySelector('[data-testid="command-palette-empty"]')).not.toBeNull();
 
-        input.value = '文档';
-        input.dispatchEvent(new win.Event('input', {bubbles: true}));
+        activeInput.value = '文档';
+        activeInput.dispatchEvent(new win.Event('input', {bubbles: true}));
         await settle();
         const docBtn = document.querySelector('[data-command-id="open-document-translation"]')!;
         expect(docBtn).not.toBeNull();

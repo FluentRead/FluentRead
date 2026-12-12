@@ -103,6 +103,8 @@ mark { padding: 0; border-radius: 3px; color: inherit; background: rgb(var(--hig
 .highlight-preview-legend { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 20px 12px; color: var(--muted, #637184); font-size: 11px; transition: background-color .15s ease, color .15s ease; }
 .highlight-preview-ramp { display: flex; width: 94px; height: 9px; border-radius: 999px; overflow: hidden; }
 .highlight-preview-ramp i { flex: 1; min-width: 0; }
+.information-highlight-preview:not(.is-dark-surface) .highlight-preview-page { color: rgb(37 53 75); background: rgb(255 255 255); }
+.information-highlight-preview:not(.is-dark-surface) .highlight-preview-legend { color: rgb(99 113 132); background: rgb(255 255 255); }
 .is-dark-surface .highlight-preview-page { color: rgb(232 238 247); background: rgb(19 24 34); }
 .is-dark-surface .highlight-preview-legend { color: rgb(163 176 196); background: rgb(19 24 34); }
 figcaption { margin: 0; padding: 10px 20px 14px; border-top: 1px solid var(--line); color: var(--muted, #637184); font-size: 11px; line-height: 1.6; text-align: center; }

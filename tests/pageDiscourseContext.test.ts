@@ -171,9 +171,11 @@ describe('有界网页篇章适配', () => {
         '<form><p id="later">private input</p></form>',
         '<div contenteditable="true"><p id="later">private draft</p></div>',
         '<div hidden><p id="later">hidden source</p></div>',
+        '<div aria-hidden="true"><p id="later">aria hidden source</p></div>',
+        '<div style="display: none"><p id="later">inline hidden source</p></div>',
         '<p id="later" data-fr-translation-owned="true">extension translation</p>',
     ])('误路由到隐藏、编辑或扩展所有者时不创建参考或译法记录：%s', html => {
-        const doc = article('<p id="safe">AP means safe context.</p>' + html);
+        const doc = article('<p id="safe" contenteditable="false" style="color: red">AP means safe context.</p>' + html);
         const owner = doc.querySelector('#later')!;
         const privateTicket = preparePageDiscourseContext(owner, ['private source'], 'en:zh');
         expect(privateTicket.context).toBe('');

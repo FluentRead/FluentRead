@@ -9,7 +9,7 @@ import type {PrivacyActivityAction, PrivacyActivityInput} from '@/src/core/priva
 import {normalizePrivacyPolicy, PrivacyProtectionError, type PrivacyProtectionPolicy} from '@/src/core/privacy/policy';
 import {isSensitiveConfigKey} from '@/src/core/config/sensitiveKeys';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/slotProtocol';
-import {attachTranslationProviderConfig, getTranslationGlossarySourceSlots, getTranslationImageInput, isPrivacyImageInputAllowed} from './requestSnapshot';
+import {attachTranslationProviderConfig, getTranslationGlossarySourceSlots, getTranslationImageInput, getTranslationSnapshotBase, isPrivacyImageInputAllowed} from './requestSnapshot';
 import type {TranslationProviderConfigSnapshot, TranslationRequestMessage} from './types';
 
 export type PrivacyActivityObserver = (event: PrivacyActivityInput) => void;
@@ -98,8 +98,9 @@ export function preparePrivacyRequest<T extends TranslationRequestMessage>(
             if (typeof value === 'string') (sanitized as unknown as Record<string, unknown>)[key] = session.mask(value).text;
         }
         // 只处理实际服务的模板。其他服务的私密提示词既不需要扫描，也不能触发本次阻止模式。
-        const canReuseCleanTemplates = isFrozenTemplateConfig(current);
-        let templateMaps = canReuseCleanTemplates ? cleanFrozenTemplatesCache.get(current)?.get(service) : undefined;
+        const templateCacheOwner = getTranslationSnapshotBase(current);
+        const canReuseCleanTemplates = isFrozenTemplateConfig(templateCacheOwner);
+        let templateMaps = canReuseCleanTemplates ? cleanFrozenTemplatesCache.get(templateCacheOwner)?.get(service) : undefined;
         if (!templateMaps) {
             const hitsBeforeTemplates = session.summary.hitCount;
             const maskMap = (mapping: Record<string, string>, transform = (value: string) => session.mask(value).text) =>
@@ -122,10 +123,10 @@ export function preparePrivacyRequest<T extends TranslationRequestMessage>(
             };
             // 仅当冻结配置的模板零命中时复用已净化映射，含敏感词的模板仍逐请求独立生成随机占位符。
             if (canReuseCleanTemplates && session.summary.hitCount === hitsBeforeTemplates) {
-                let byService = cleanFrozenTemplatesCache.get(current);
+                let byService = cleanFrozenTemplatesCache.get(templateCacheOwner);
                 if (!byService) {
                     byService = new Map();
-                    cleanFrozenTemplatesCache.set(current, byService);
+                    cleanFrozenTemplatesCache.set(templateCacheOwner, byService);
                 }
                 byService.set(service, templateMaps);
             }

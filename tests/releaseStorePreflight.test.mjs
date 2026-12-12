@@ -156,6 +156,7 @@ test('store review preflight validates all 4 targets and emits deterministic JSO
         errors: [],
         warnings: [
             {code: 'ANDROID_STRICT_MIN_VERSION', file: 'manifest.json', message: 'Android requires 142.0'},
+            {code: 'KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION', file: 'manifest.json', message: 'Manifest key not supported by the specified minimum Firefox for Android version'},
             {code: 'UNSAFE_VAR_ASSIGNMENT', file: 'chunks/vue.js', message: 'Static template'},
         ],
         notices: [],
@@ -180,7 +181,8 @@ test('store review preflight validates all 4 targets and emits deterministic JSO
         assert.ok(notes.includes(`FluentRead Store Review Notes — ${target}`));
     }
     const ffReport = JSON.parse(await readFile(path.join(outDir, 'firefox-amo-preflight.json'), 'utf8'));
-    assert.equal(ffReport.amoLint.androidWarnings.count, 1);
+    assert.equal(ffReport.amoLint.androidWarnings.count, 2);
+    assert.deepEqual(ffReport.amoLint.androidWarnings.codes, ['ANDROID_STRICT_MIN_VERSION', 'KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION']);
     assert.deepEqual(ffReport.amoLint.undocumentedWarningCodes, []);
     const safariNotes = await readFile(path.join(outDir, 'safari-review-notes.md'), 'utf8');
     assert.ok(safariNotes.includes('LSApplicationCategoryType'));

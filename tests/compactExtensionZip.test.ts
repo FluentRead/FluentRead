@@ -94,7 +94,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         await fixture(); const packageDirectory = resolve(directory, 'node_modules/@gfx/zopfli');
         await fs.mkdir(packageDirectory, {recursive: true}); await fs.writeFile(resolve(packageDirectory, 'package.json'), JSON.stringify({version: '1.0.15'}));
         await expect(compactExtensionZip(zipPath, directory)).resolves.toMatchObject({savedBytes: expect.any(Number)});
-        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-tiered-i5-i1'))).toHaveLength(2);
+        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-tiered-i5-i1-cap2m'))).toHaveLength(2);
         released();
     });
     it('仅重压固定 WASM，所有文件、元数据和非目标本地记录不变，并复用校验缓存', async () => {
@@ -232,6 +232,10 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         runInNewContext(script, {require: (name: string) => name === 'node:worker_threads'
             ? {parentPort: {postMessage}, workerData: largeBytes} : {deflateAsync}}, {filename: resolve(root, 'scripts/wasm/zip-deflate-worker.cjs')});
         await Promise.resolve(); expect(deflateAsync).toHaveBeenCalledWith(largeBytes, {numiterations: 5});
+        const hugeWasmBytes = new Uint8Array(2 * 1024 * 1024);
+        runInNewContext(script, {require: (name: string) => name === 'node:worker_threads'
+            ? {parentPort: {postMessage}, workerData: hugeWasmBytes} : {deflateAsync}}, {filename: resolve(root, 'scripts/wasm/zip-deflate-worker.cjs')});
+        await Promise.resolve(); expect(deflateAsync).toHaveBeenCalledWith(hugeWasmBytes, {numiterations: 1});
     });
     it('支持 Firefox/Safari 的 asyncify ONNX WASM 并拒绝同时包含两个 ONNX 变体的包', async () => {
         const asyncifyZip = new JSZip();

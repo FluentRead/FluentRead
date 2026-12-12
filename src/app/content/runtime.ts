@@ -95,7 +95,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         if (config.disableSelectionTranslator === true || config.selectionTranslatorMode === 'disabled') return;
         void Promise.resolve(mountSelectionTranslator(ctx)).then(() => {
             if (isPageRuntimeEnabled() && range.startContainer.isConnected) translateSelectionFromRange(range);
-        });
+        }).catch(() => undefined);
     };
     const informationHighlight = import.meta.env.BROWSER === 'userscript' ? undefined : createPageInformationHighlightRuntime({
         document, config,

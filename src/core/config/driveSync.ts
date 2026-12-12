@@ -13,6 +13,7 @@ import {isCompositeTranslationProviderId, isConfiguredCompositeTranslationProvid
 import {isConfigImportValid, prepareConfigForExport} from './transfer';
 import {hasLearningBundleContent, validateLearningSyncBundle, type LearningSyncBundle} from './learningSync';
 import {translationLanguageOptions} from '../language/catalog';
+import {TRANSLATION_STYLE_PRESETS} from './translationAppearance';
 import {parseSiteRulePack} from '@/src/core/site-adaptation/schema';
 export class DriveConfigError extends Error {}
 
@@ -404,6 +405,7 @@ const DRIVE_THEME_LABELS: Readonly<Record<string, string>> = {
     light: '亮色主题',
     dark: '暗色主题',
 };
+const DRIVE_STYLE_LABELS = new Map<number, string>(TRANSLATION_STYLE_PRESETS.map(item => [item.value, item.label]));
 const fieldLabel = (field: string): string | undefined => Object.hasOwn(VISIBLE_FIELDS, field) ? VISIBLE_FIELDS[field] : undefined;
 const CONNECTION_SUMMARIES: [string, readonly string[]][] = [
     ['settings.cloud.changed.credentials', CONFIG_CREDENTIAL_FIELDS],
@@ -438,6 +440,10 @@ function previewValue(value: unknown, sensitive: boolean, field: string): string
     if (sensitive) return '已设置（内容隐藏）';
     if (typeof value === 'boolean') return value ? '开启' : '关闭';
     if (typeof value === 'number') {
+        if (field === 'style') {
+            const styleLabel = DRIVE_STYLE_LABELS.get(value);
+            if (styleLabel) return styleLabel;
+        }
         if (field === 'translationCacheMaxBytes' && Number.isFinite(value)) return `${Number((value / 1024 / 1024).toFixed(2))} MiB`;
         if (field.endsWith('Ms') || field.endsWith('Delay') || field === 'selectionTranslatorDelay' || field === 'inputBoxTranslationInterval') return `${value} ms`;
         if (field === 'floatingBallCollapsedOpacity' || field === 'videoSubtitleFontSize') return `${value}%`;

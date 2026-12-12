@@ -254,9 +254,6 @@ const THIRD_PARTY_NOTICES: readonly [string, string][] = [
     ['@wllama/wllama/LICENCE', 'wllama-MIT.txt'],
     ['@noble/hashes/LICENSE', 'noble-hashes-MIT.txt'],
     ['pdfjs-dist/LICENSE', 'pdfjs-bidi-Apache-2.0.txt'],
-    ['pdfjs-dist/cmaps/LICENSE', 'pdfjs-cmaps-Apache-2.0.txt'],
-    ['pdfjs-dist/standard_fonts/LICENSE_FOXIT', 'pdfjs-foxit-BSD.txt'],
-    ['pdfjs-dist/standard_fonts/LICENSE_LIBERATION', 'pdfjs-liberation-OFL.txt'],
     ['bidi-js/LICENSE.txt', 'bidi-js-MIT.txt'],
     ['ppu-paddle-ocr/LICENSE', 'ppu-paddle-ocr-MIT.txt'],
 ];

@@ -465,5 +465,8 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(popupCss).not.toContain('.information-highlight-toggle')
     expect(popupApp).toContain("currentSiteExtensionDisabled ? t('informationHighlight.siteDisabled') : !currentSiteSupported || pageState.highlightSupported === false")
     expect(settingsPageCss).toContain('@media (any-pointer: coarse) {\n  .settings-app .sidebar .modified-summary-trigger {\n    min-height: 46px;')
+    // Sidebar modified-settings footer trigger stays quiet and neutral at rest (no brand-colored frame or badge)
+    expect(settingsPageCss).not.toContain('.modified-summary-trigger.has-changes {')
+    expect(settingsPageCss).toContain('.settings-app .sidebar .modified-summary-trigger.has-changes .modified-summary-badge {\n  color: var(--fr-neutral-badge-ink, var(--muted));\n  background: var(--fr-neutral-badge-bg, var(--surface-soft));')
   })
 })

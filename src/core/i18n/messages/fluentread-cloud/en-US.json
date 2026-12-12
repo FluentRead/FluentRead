@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead Cloud (Optional · Self-hostable)",
-  "provider.shortName": "FR Cloud",
+  "provider.name": "FluentRead Cloud",
+  "provider.shortName": "FluentRead Cloud",
+  "provider.summary": "Official or self-hosted backend with end-to-end encrypted sync",
   "provider.signedOut": "Signed out",
   "privacy.e2ee": "Locally salted E2EE before upload; the server cannot read synced content",
   "privacy.scope": "Chats, translation cache, and usage stats are excluded; wordbook and API keys are off by default",

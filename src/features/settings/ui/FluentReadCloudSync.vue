@@ -385,15 +385,19 @@
             <el-input
               v-model="customApiUrl"
               size="small"
+              class="fr-cloud-env-url-input"
               :placeholder="tc('env.customPlaceholder')"
               :aria-label="tc('env.custom')"
               :disabled="busy"
               data-testid="fr-cloud-adv-env-custom"
               @keydown.enter.prevent="applyCustomApiUrl"
             />
-            <el-button size="small" :disabled="busy" data-testid="fr-cloud-adv-env-apply" @click="applyCustomApiUrl">{{ tc('env.apply') }}</el-button>
+            <el-button size="small" class="fr-cloud-env-apply-btn" :disabled="busy" data-testid="fr-cloud-adv-env-apply" @click="applyCustomApiUrl">{{ tc('env.apply') }}</el-button>
           </div>
-          <p v-if="healthMessage" class="fr-cloud-health-status" :class="`is-${healthTone}`" role="status" data-testid="fr-cloud-adv-env-health">{{ healthMessage }}</p>
+          <p v-if="healthMessage" class="fr-cloud-health-status" :class="`is-${healthTone}`" role="status" data-testid="fr-cloud-adv-env-health">
+            <span class="fr-cloud-health-dot" aria-hidden="true" />
+            <span>{{ healthMessage }}</span>
+          </p>
         </div>
 
         <div class="fr-cloud-adv-actions">
@@ -438,21 +442,26 @@
           <el-input
             v-model="customApiUrl"
             size="small"
+            class="fr-cloud-env-url-input"
             :placeholder="tc('env.customPlaceholder')"
             :aria-label="tc('env.custom')"
             :disabled="busy"
             data-testid="fr-cloud-env-custom-input"
             @keydown.enter.prevent="applyCustomApiUrl"
           />
-          <el-button size="small" :disabled="busy" data-testid="fr-cloud-env-apply" @click="applyCustomApiUrl">{{ tc('env.apply') }}</el-button>
+          <el-button size="small" class="fr-cloud-env-apply-btn" :disabled="busy" data-testid="fr-cloud-env-apply" @click="applyCustomApiUrl">{{ tc('env.apply') }}</el-button>
         </div>
-        <div class="fr-cloud-env-meta">
-          <span class="fr-cloud-env-current">{{ activeApiBaseUrl }}</span>
-          <el-button size="small" :disabled="busy || checkingHealth" :loading="checkingHealth" data-testid="fr-cloud-env-check" @click="checkEndpointHealth">
+        <div class="fr-cloud-env-meta" data-testid="fr-cloud-env-footer">
+          <div class="fr-cloud-env-status-slot">
+            <p v-if="healthMessage" class="fr-cloud-health-status" :class="`is-${healthTone}`" role="status" data-testid="fr-cloud-env-health">
+              <span class="fr-cloud-health-dot" aria-hidden="true" />
+              <span>{{ healthMessage }}</span>
+            </p>
+          </div>
+          <el-button size="small" class="fr-cloud-env-check-btn" :disabled="busy || checkingHealth" :loading="checkingHealth" data-testid="fr-cloud-env-check" @click="checkEndpointHealth">
             <UiIcon name="activity" :size="13" class="fr-btn-icon" />{{ tc('env.check') }}
           </el-button>
         </div>
-        <p v-if="healthMessage" class="fr-cloud-health-status" :class="`is-${healthTone}`" role="status" data-testid="fr-cloud-env-health">{{ healthMessage }}</p>
       </div>
     </el-dialog>
 
@@ -2114,15 +2123,40 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
+}
+.fr-cloud-adv-row > :deep(.segmented-control) {
+  width: auto;
+  flex: 0 1 auto;
+}
+.fr-cloud-adv-row > :deep(.segmented-control button) {
+  white-space: nowrap;
+  padding-inline: 10px;
 }
 .fr-cloud-adv-label {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   color: var(--muted, var(--fr-color-muted));
   cursor: help;
 }
-.fr-cloud-adv-env-inline { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fr-cloud-adv-env-inline {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fr-cloud-adv-env-inline :deep(.segmented-control) {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.fr-cloud-adv-env-inline :deep(.segmented-control button) {
+  white-space: nowrap;
+  padding-inline: 10px;
+}
 .fr-cloud-adv-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2134,20 +2168,71 @@ onBeforeUnmount(() => {
 }
 .fr-cloud-adv-logout { margin-inline-start: auto; }
 
-.fr-cloud-env-custom { display: flex; gap: 8px; align-items: center; }
+.fr-cloud-env-custom {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+.fr-cloud-env-custom :deep(.el-input.fr-cloud-env-url-input) {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+}
+.fr-cloud-env-custom :deep(.el-input.fr-cloud-env-url-input .el-input__wrapper) {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+}
+.fr-cloud-env-custom :deep(.el-button.fr-cloud-env-apply-btn) {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  margin: 0;
+}
+.fr-cloud-env-custom :deep(.el-button.fr-cloud-env-apply-btn > span) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
 .fr-cloud-env-meta {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
-.fr-cloud-env-current {
-  font-family: var(--fr-font-mono, monospace);
+.fr-cloud-env-status-slot {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.fr-cloud-env-meta :deep(.el-button.fr-cloud-env-check-btn) {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin: 0;
+}
+.fr-cloud-env-meta :deep(.el-button.fr-cloud-env-check-btn > span) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.fr-cloud-health-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
   font-size: var(--fr-text-xs, 11px);
-  color: var(--muted, var(--fr-color-muted));
-  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
-.fr-cloud-health-status { margin: 0; font-size: var(--fr-text-xs, 11px); }
+.fr-cloud-health-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: currentColor;
+  flex-shrink: 0;
+}
 .fr-cloud-health-status.is-success { color: var(--fr-success); }
 .fr-cloud-health-status.is-danger { color: var(--fr-danger); }
 

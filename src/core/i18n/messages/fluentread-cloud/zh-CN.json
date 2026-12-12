@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead 云（可选 · 支持自建）",
-  "provider.shortName": "云保险库",
+  "provider.name": "FluentRead 云",
+  "provider.shortName": "FluentRead 云",
+  "provider.summary": "官方提供或自建后端，端到端加密同步",
   "provider.signedOut": "未登录",
   "privacy.e2ee": "本地加盐端到端加密，云端无法读取同步内容",
   "privacy.scope": "聊天记录、翻译缓存与用量统计不同步；词本与 API 密钥默认关闭，按需开启",

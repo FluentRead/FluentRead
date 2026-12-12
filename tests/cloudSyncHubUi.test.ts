@@ -360,7 +360,10 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         await settle();
 
         expect(host.querySelector('[data-testid="cloud-method-onedrive"]')).toBeNull();
-        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']) {
+        const renderedOrder = [...host.querySelectorAll('.cloud-provider-card')].map(el => el.getAttribute('data-provider'));
+        expect(renderedOrder).toEqual(['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav', 'fluentread-cloud']);
+        expect(host.querySelector('[data-provider="fluentread-cloud"] .cloud-provider-title')?.textContent).toBe('FluentRead 云');
+        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav', 'fluentread-cloud']) {
             expect(host.querySelector(`[data-testid="cloud-method-${id}"]`), id).not.toBeNull();
         }
         expect(host.querySelector('[data-testid="cloud-provider-tooltip-google-drive"]')?.textContent).toContain('settings.cloudHub.pill.chromiumDesktop');
@@ -441,6 +444,9 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
 
         expect(host.querySelector('[data-testid="cloud-status-dot-webdav"]')?.className).toContain('is-setup-needed');
         expect(host.querySelector('[data-testid="cloud-status-pill-webdav"]')?.textContent).toBe('settings.cloudHub.pill.setupNeeded');
+
+        expect(host.querySelector('[data-testid="cloud-status-dot-fluentread-cloud"]')?.className).toContain('is-setup-needed');
+        expect(host.querySelector('[data-testid="cloud-status-pill-fluentread-cloud"]')?.textContent).toBe('未登录');
 
         // Runtime error mentioning GitHub/WebDAV is classified as unavailable, NOT setup-needed
         mocks.send.mockImplementation(async (message: {type?: string; action?: string}) => {

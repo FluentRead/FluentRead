@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead Cloud (Optionnel · Auto-hébergeable)",
-  "provider.shortName": "FR Cloud",
+  "provider.name": "FluentRead Cloud",
+  "provider.shortName": "FluentRead Cloud",
+  "provider.summary": "Serveur officiel ou auto-hébergé avec chiffrement de bout en bout",
   "provider.signedOut": "Déconnecté",
   "privacy.e2ee": "Chiffrement E2EE local salé avant envoi ; le serveur ne peut pas lire le contenu",
   "privacy.scope": "Discussions, cache et statistiques exclus ; vocabulaire et clés API désactivés par défaut",

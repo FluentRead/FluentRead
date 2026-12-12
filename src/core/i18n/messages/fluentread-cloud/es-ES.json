@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead Cloud (Opcional · Autoalojable)",
-  "provider.shortName": "FR Nube",
+  "provider.name": "FluentRead Cloud",
+  "provider.shortName": "FluentRead Cloud",
+  "provider.summary": "Servidor oficial o propio con sincronización cifrada de extremo a extremo",
   "provider.signedOut": "Sin sesión",
   "privacy.e2ee": "Cifrado local E2EE con sal antes de subir; el servidor no puede leer el contenido",
   "privacy.scope": "Chats, caché y estadísticas excluidos; vocabulario y claves API desactivados por defecto",

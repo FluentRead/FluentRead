@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead 雲（可選 · 支援自建）",
-  "provider.shortName": "雲保險庫",
+  "provider.name": "FluentRead 雲",
+  "provider.shortName": "FluentRead 雲",
+  "provider.summary": "官方提供或自建後端，端對端加密同步",
   "provider.signedOut": "未登入",
   "privacy.e2ee": "本機加鹽端對端加密，雲端無法讀取同步內容",
   "privacy.scope": "聊天記錄、翻譯快取與用量統計不同步；詞本與 API 金鑰預設關閉，按需開啟",

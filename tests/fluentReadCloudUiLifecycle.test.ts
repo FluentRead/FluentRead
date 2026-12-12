@@ -428,20 +428,28 @@ describe('FluentRead Cloud modular i18n catalog', () => {
                 expect(locParams, `${locale}:${key}`).toEqual(refParams);
             }
         }
-        // Neutral, non-commercial framing
-        expect(formatFluentReadCloudMessage('provider.name', 'zh-CN')).toBe('FluentRead 云（可选 · 支持自建）');
-        expect(formatFluentReadCloudMessage('provider.shortName', 'zh-CN')).toBe('云保险库');
+        // Clean FluentRead Cloud naming & honest self-hostable summary across all 8 locales
+        expect(formatFluentReadCloudMessage('provider.name', 'zh-CN')).toBe('FluentRead 云');
+        expect(formatFluentReadCloudMessage('provider.shortName', 'zh-CN')).toBe('FluentRead 云');
+        expect(formatFluentReadCloudMessage('provider.summary', 'zh-CN')).toBe('官方提供或自建后端，端到端加密同步');
         expect(formatFluentReadCloudMessage('provider.signedOut', 'zh-CN')).toBe('未登录');
-        expect(formatFluentReadCloudMessage('provider.name', 'en-US')).toBe('FluentRead Cloud (Optional · Self-hostable)');
-        expect(formatFluentReadCloudMessage('provider.shortName', 'en-US')).toBe('FR Cloud');
+        expect(formatFluentReadCloudMessage('provider.name', 'zh-TW')).toBe('FluentRead 雲');
+        expect(formatFluentReadCloudMessage('provider.name', 'en-US')).toBe('FluentRead Cloud');
+        expect(formatFluentReadCloudMessage('provider.shortName', 'en-US')).toBe('FluentRead Cloud');
+        expect(formatFluentReadCloudMessage('provider.summary', 'en-US')).toBe('Official or self-hosted backend with end-to-end encrypted sync');
         expect(formatFluentReadCloudMessage('provider.signedOut', 'en-US')).toBe('Signed out');
+        expect(formatFluentReadCloudMessage('provider.name', 'ja-JP')).toBe('FluentRead クラウド');
+        expect(formatFluentReadCloudMessage('provider.name', 'ko-KR')).toBe('FluentRead 클라우드');
+        expect(formatFluentReadCloudMessage('provider.name', 'fr-FR')).toBe('FluentRead Cloud');
+        expect(formatFluentReadCloudMessage('provider.name', 'es-ES')).toBe('FluentRead Cloud');
+        expect(formatFluentReadCloudMessage('provider.name', 'ru-RU')).toBe('FluentRead Облако');
         expect(formatFluentReadCloudMessage('loggedOut.quotaChip', 'zh-CN', {storage: '10 MB'})).toBe('10 MB 配额 · 支持自建');
         expect(formatFluentReadCloudMessage('loggedOut.quotaChip', 'en-US', {storage: '10 MB'})).toBe('10 MB · Self-hostable');
         expect(formatFluentReadCloudMessage('loggedOut.help', 'zh-CN', {storage: '10 MB', snapshots: 5})).not.toContain('免费');
         expect(formatFluentReadCloudMessage('loggedOut.help', 'en-US', {storage: '10 MB', snapshots: 5})).not.toContain('Free');
 
         // Formatting edge branches for 100% branch coverage on fluentreadCloud.ts
-        expect(formatFluentReadCloudMessage('provider.shortName', 'en-US', {unused: 1})).toBe('FR Cloud');
+        expect(formatFluentReadCloudMessage('provider.shortName', 'en-US', {unused: 1})).toBe('FluentRead Cloud');
         expect(formatFluentReadCloudMessage('otp.resendIn', 'en-US', {seconds: 45})).toBe('45s');
         expect(formatFluentReadCloudMessage('otp.resendIn', 'en-US', {})).toBe('{seconds}s');
         expect(formatFluentReadCloudMessage('otp.resendIn', 'en-US', {seconds: undefined as unknown as number})).toBe('{seconds}s');
@@ -455,14 +463,17 @@ describe('CloudConfigBackup provider switcher integration', () => {
         const {host} = mountHost(() => Vue.h(CloudConfigBackup));
         await settle();
 
-        expect(host.querySelector('[data-testid="cloud-provider-grid"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="cloud-method-fluentread-cloud"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="cloud-method-google-drive"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="cloud-method-webdav"]')).not.toBeNull();
+        const grid = host.querySelector('[data-testid="cloud-provider-grid"]');
+        expect(grid).not.toBeNull();
+        expect(grid!.classList.contains('cloud-provider-grid')).toBe(true);
+        const providerOrder = [...host.querySelectorAll('.cloud-provider-card')].map(el => el.getAttribute('data-provider'));
+        expect(providerOrder).toEqual(['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav', 'fluentread-cloud']);
 
-        // Neutral short label & honest self-hostable tooltip; logged-out status is neutral "未登录" (never "已就绪")
-        expect(host.querySelector('[data-provider="fluentread-cloud"] .cloud-provider-title')?.textContent).toBe('云保险库');
-        expect(host.querySelector('[data-testid="cloud-provider-tooltip-fluentread-cloud"]')?.textContent).toContain('FluentRead 云（可选 · 支持自建）');
+        // Clean FluentRead Cloud label, official/self-hosted tooltip, and consistent muted dot when signed out
+        expect(host.querySelector('[data-provider="fluentread-cloud"] .cloud-provider-title')?.textContent).toBe('FluentRead 云');
+        expect(host.querySelector('[data-testid="cloud-provider-tooltip-fluentread-cloud"]')?.textContent).toContain('FluentRead 云');
+        expect(host.querySelector('[data-testid="cloud-provider-tooltip-fluentread-cloud"]')?.textContent).toContain('官方提供或自建后端，端到端加密同步');
+        expect(host.querySelector('[data-testid="cloud-status-dot-fluentread-cloud"]')?.className).toContain('is-setup-needed');
         expect(host.querySelector('[data-testid="cloud-status-pill-fluentread-cloud"]')?.textContent).toBe('未登录');
         expect(host.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
 
@@ -521,6 +532,10 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-env-custom"]')).not.toBeNull();
 
         await click(host, '[data-testid="fr-cloud-env-custom"]');
+        // Dialog removes redundant URL echo and keeps Apply + aligned health/check footer row
+        expect(host.querySelector('.fr-cloud-env-current')).toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-apply"]')?.className).toContain('fr-cloud-env-apply-btn');
+        expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-check"]')).not.toBeNull();
         // Reject malformed URL
         await typeInput(host, '[data-testid="fr-cloud-env-custom-input"]', 'not-a-url');
         await click(host, '[data-testid="fr-cloud-env-apply"]');
@@ -549,7 +564,7 @@ describe('FluentReadCloudSync UI lifecycle', () => {
 
         await click(host, '[data-testid="fr-cloud-env-check"]');
         expect(bridge.checkHealth).toHaveBeenCalledWith('https://sync.fluentread.example');
-        expect(host.querySelector('[data-testid="fr-cloud-env-health"]')?.textContent).toContain('development');
+        expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-health"]')?.textContent).toContain('development');
     });
 
     it('exposes Dev and Test endpoint presets when devPresetsEnabled is true', async () => {
@@ -818,6 +833,9 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await settle();
         expect(reduced.host.querySelector('[data-testid="zk-pipeline-graphic"]')?.classList.contains('is-static')).toBe(true);
         expect(reduced.host.querySelector('[data-testid="zk-pipeline-graphic"]')?.classList.contains('is-playing')).toBe(false);
+        expect(reduced.host.querySelector('[data-testid="zk-pipeline-arrow-1"]')).not.toBeNull();
+        expect(reduced.host.querySelector('[data-testid="zk-pipeline-arrow-2"]')).not.toBeNull();
+        expect(reduced.host.querySelector('[data-testid="zk-pipeline-node-server"]')).not.toBeNull();
 
         mocks.reducedMotion = false;
         const active = mountHost(() => Vue.h(ZkPipelineGraphic, {

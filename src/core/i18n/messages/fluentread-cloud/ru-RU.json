@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead Облако (по желанию · self-host)",
-  "provider.shortName": "FR Облако",
+  "provider.name": "FluentRead Облако",
+  "provider.shortName": "FluentRead Облако",
+  "provider.summary": "Официальный или собственный сервер со сквозным шифрованием",
   "provider.signedOut": "Не выполнен вход",
   "privacy.e2ee": "Локальное сквозное шифрование с солью — сервер не может прочитать содержимое",
   "privacy.scope": "Чаты, кэш переводов и статистика исключены; словарь и API-ключи отключены по умолчанию",

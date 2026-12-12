@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead クラウド（任意 · セルフホスト対応）",
-  "provider.shortName": "FR クラウド",
+  "provider.name": "FluentRead クラウド",
+  "provider.shortName": "FluentRead クラウド",
+  "provider.summary": "公式またはセルフホスト対応のエンドツーエンド暗号化同期",
   "provider.signedOut": "未ログイン",
   "privacy.e2ee": "端末でソルト暗号化して同期するため、サーバーは内容を読めません",
   "privacy.scope": "チャット履歴・翻訳キャッシュ・利用統計は除外。単語帳と API キーは初期オフで任意有効化",

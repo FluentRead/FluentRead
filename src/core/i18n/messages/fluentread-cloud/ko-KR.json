@@ -1,6 +1,7 @@
 {
-  "provider.name": "FluentRead 클라우드 (선택 · 셀프호스팅 지원)",
-  "provider.shortName": "FR 클라우드",
+  "provider.name": "FluentRead 클라우드",
+  "provider.shortName": "FluentRead 클라우드",
+  "provider.summary": "공식 또는 셀프호스팅 백엔드 기반 종단간 암호화 동기화",
   "provider.signedOut": "미로그인",
   "privacy.e2ee": "기기에서 솔트 종단간 암호화 후 업로드되어 서버는 내용을 읽을 수 없습니다",
   "privacy.scope": "채팅 기록·번역 캐시·사용 통계는 제외되며 단어장과 API 키는 기본 꺼짐(선택 활성화)입니다",

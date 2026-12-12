@@ -1,6 +1,6 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
-文件职责：作为 FluentRead 多供应商云同步（FluentRead 云、Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 及按构建开启的 OneDrive）的克制统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
+文件职责：作为 FluentRead 多供应商云同步（Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV、FluentRead 云及按构建开启的 OneDrive）的克制统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
 主要内容：展示极简定高的供应商图标瓷砖网格（品牌 SVG 图标、名称、状态圆点与单行克制状态文案），将零知识端到端加密的 FluentRead 云与其他多供应商统一呈现；Safari 隐藏依赖浏览器 OAuth 的供应商并默认选中 WebDAV，完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
 模块边界：只持有供应商选择、最近观测状态缓存与忙碌锁状态；各供应商凭据、OAuth 授权、零知识保险库与同步事务均由独立包装组件及后台客户端执行。
 -->
@@ -35,7 +35,13 @@
     </header>
 
     <template v-if="hasExtensionBackground && providers.length > 1">
-      <div class="cloud-methods" role="radiogroup" :aria-label="t('settings.cloud.method')" data-testid="cloud-provider-grid">
+      <div
+        class="cloud-methods cloud-provider-grid"
+        :class="{'is-quad': providers.length === 4}"
+        role="radiogroup"
+        :aria-label="t('settings.cloud.method')"
+        data-testid="cloud-provider-grid"
+      >
         <el-tooltip
           v-for="item in providers"
           :key="item.id"
@@ -219,7 +225,7 @@ const visibleRemoteProviderIds = CLOUD_SYNC_PROVIDER_IDS.filter(id => (
   && (!isSafari || !safariUnsupportedProviders.has(id))
 ));
 
-const visibleProviderIds: readonly CloudHubProviderId[] = ['fluentread-cloud', ...visibleRemoteProviderIds];
+const visibleProviderIds: readonly CloudHubProviderId[] = [...visibleRemoteProviderIds, 'fluentread-cloud'];
 
 const providers = computed(() => visibleProviderIds.map(id => {
   if (id === 'fluentread-cloud') {
@@ -227,7 +233,7 @@ const providers = computed(() => visibleProviderIds.map(id => {
       id,
       label: tc('provider.name'),
       shortLabel: tc('provider.shortName'),
-      summary: tc('loggedOut.summary'),
+      summary: tc('provider.summary'),
       pills: providerPillsMap[id],
     };
   }
@@ -298,8 +304,7 @@ function isBuildUnconfiguredReason(reason: string): boolean {
 function providerDotClass(providerId: CloudHubProviderId): string {
   if (providerId === 'fluentread-cloud') {
     const cloud = observedCloudStatus.value;
-    if (!cloud || cloud.authState === 'logged-out') return '';
-    if (cloud.authState === 'unlocked') return 'is-ready';
+    if (cloud?.authState === 'unlocked') return 'is-ready';
     return 'is-setup-needed';
   }
   const state = observedStatuses[providerId];
@@ -474,13 +479,17 @@ onUnmounted(() => {
   font-size: var(--fr-text-xs, 11px);
   color: var(--brand-strong, var(--el-color-primary));
 }
-.cloud-methods {
+.cloud-methods,
+.cloud-provider-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
   padding-bottom: 14px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--line, var(--el-border-color-lighter));
+}
+.cloud-provider-grid.is-quad {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .cloud-provider-card {
   position: relative;
@@ -588,6 +597,13 @@ onUnmounted(() => {
 .cloud-workspace {
   min-height: 240px;
 }
+@media (max-width: 680px) {
+  .cloud-methods,
+  .cloud-provider-grid,
+  .cloud-provider-grid.is-quad {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 600px) {
   .cloud-backup {
     padding: 16px;
@@ -596,15 +612,14 @@ onUnmounted(() => {
     margin: -16px -16px 14px;
     padding: 12px 16px;
   }
-  .cloud-methods {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .cloud-workspace {
     min-height: 0;
   }
 }
-@media (max-width: 390px) {
-  .cloud-methods {
+@media (max-width: 440px) {
+  .cloud-methods,
+  .cloud-provider-grid,
+  .cloud-provider-grid.is-quad {
     grid-template-columns: 1fr;
   }
 }

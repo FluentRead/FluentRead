@@ -8,7 +8,9 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {Config, normalizeConfig} from '@/src/core/config/model';
-import {currentModelIds, services} from '@/src/core/config/catalog';
+import {currentModelIds, customModelString, services} from '@/src/core/config/catalog';
+import {serviceName} from '@/src/core/config/diffLabels';
+import {createApiKeyRequirementKey} from '@/src/core/config/validation';
 import {
   fuzzyTermSubsequenceScore,
   normalizeSearchQuery,
@@ -25,6 +27,7 @@ import {
   settingsSearchTargets,
 } from '@/src/features/settings/model/navigation';
 import {
+  buildModifiedDiffPresentation,
   buildModifiedSettingsOverview,
   buildSingleFieldResetPatch,
   buildSingleFieldRestorePatch,
@@ -461,6 +464,478 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
     expect(truncateDiffPreview('  short value  ')).toBe('short value');
     expect(truncateDiffPreview('1234567890', 10)).toBe('1234567890');
     expect(truncateDiffPreview('12345678901', 10)).toBe('123456789…');
+  });
+
+  it('drops retired disableAnimations key from modified overview and parses scalar/composite diffs cleanly', () => {
+    const legacy = Object.assign(new Config(), {disableAnimations: false});
+    expect(buildModifiedSettingsOverview(legacy)).toEqual({count: 0, groups: []});
+
+    // Scalar paths: empty before, non-empty before, on/off/neutral tones, custom translator.
+    expect(buildModifiedDiffPresentation('未设置', '简体中文')).toEqual({
+      mode: 'scalar',
+      before: '未设置',
+      after: '简体中文',
+      beforeEmpty: true,
+      stateTone: 'neutral',
+    });
+    expect(buildModifiedDiffPresentation('关闭', '开启', text => `[${text}]`)).toEqual({
+      mode: 'scalar',
+      before: '[关闭]',
+      after: '[开启]',
+      beforeEmpty: false,
+      stateTone: 'on',
+    });
+    expect(buildModifiedDiffPresentation('开启', '关闭')).toEqual({
+      mode: 'scalar',
+      before: '开启',
+      after: '关闭',
+      beforeEmpty: false,
+      stateTone: 'off',
+    });
+
+    // Fallbacks: order-sensitive arrows, truncated summaries, pure reorder, completely disjoint lists.
+    expect(buildModifiedDiffPresentation('语言 → 服务', '服务 → 语言').mode).toBe('scalar');
+    expect(buildModifiedDiffPresentation('无', '5 项：a、b、c、d 等').mode).toBe('scalar');
+    expect(buildModifiedDiffPresentation('5 项：a、b、c、d 等', '无').mode).toBe('scalar');
+    expect(buildModifiedDiffPresentation('a · b', 'b · a').mode).toBe('scalar');
+    expect(buildModifiedDiffPresentation('无', 'example.com、github.com').mode).toBe('scalar');
+
+    // Composite writing assistant: added parts + unchanged context.
+    expect(buildModifiedDiffPresentation(
+      '开启 · 快捷键 Alt+Shift+W',
+      '开启 · DeepSeek · 简短 · 对照界面语言 · 快捷键 Alt+Shift+W · 含自定义要求',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'added', value: 'DeepSeek'},
+        {kind: 'added', value: '简短'},
+        {kind: 'added', value: '对照界面语言'},
+        {kind: 'added', value: '含自定义要求'},
+      ],
+      unchanged: ['开启', '快捷键 Alt+Shift+W'],
+    });
+
+    // Composite AI harness: opposite toggle + added + unchanged.
+    expect(buildModifiedDiffPresentation(
+      '关闭 · 点击触发 · 简洁讲解 · 中级',
+      '开启 · 点击触发 · DeepSeek · 简洁讲解 · 中级 · 学习记忆开启',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', before: '关闭', after: '开启'},
+        {kind: 'added', value: 'DeepSeek'},
+        {kind: 'added', value: '学习记忆开启'},
+      ],
+      unchanged: ['点击触发', '简洁讲解', '中级'],
+    });
+
+    // Composite video appearance: positional pair + multiple space key-value pairs + removed + added.
+    expect(buildModifiedDiffPresentation(
+      '经典 · 底部 · 字号 100% · 背景透明度 75% · 读音标注',
+      '玻璃 · 底部 · 字号 120% · 背景透明度 90% · 逐字高亮',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', before: '经典', after: '玻璃'},
+        {kind: 'changed', label: '字号', before: '100%', after: '120%'},
+        {kind: 'changed', label: '背景透明度', before: '75%', after: '90%'},
+        {kind: 'removed', value: '读音标注'},
+        {kind: 'added', value: '逐字高亮'},
+      ],
+      unchanged: ['底部'],
+    });
+
+    // Composite colon key-value & status-suffix key-value pairs (including zero-unchanged paired diff).
+    expect(buildModifiedDiffPresentation(
+      '划词翻译：开启、全文翻译：开启',
+      '划词翻译：开启、全文翻译：关闭',
+    )).toEqual({
+      mode: 'segments',
+      segments: [{kind: 'changed', label: '全文翻译', before: '开启', after: '关闭'}],
+      unchanged: ['划词翻译：开启'],
+    });
+    expect(buildModifiedDiffPresentation(
+      '悬浮球开启、划词显示',
+      '悬浮球关闭、划词隐藏',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', label: '悬浮球', before: '开启', after: '关闭'},
+        {kind: 'changed', label: '划词', before: '显示', after: '隐藏'},
+      ],
+      unchanged: [],
+    });
+
+    // Opposite toggle present in removed without matching opposite in added, plus unmatched kv key.
+    expect(buildModifiedDiffPresentation(
+      '开启 · 字号 100% · 底部',
+      '字号 120% · 底部',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', label: '字号', before: '100%', after: '120%'},
+        {kind: 'removed', value: '开启'},
+      ],
+      unchanged: ['底部'],
+    });
+    expect(buildModifiedDiffPresentation(
+      'a · a · b',
+      'a · b · c',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'removed', value: 'a'},
+        {kind: 'added', value: 'c'},
+      ],
+      unchanged: ['a', 'b'],
+    });
+  });
+
+  it('derives structured context/short labels, custom model annotations, Thinking & truncated array diffs, byte formatting, and service/tools ordering', () => {
+    const modified = new Config();
+    modified.model = {
+      ...modified.model,
+      claude: customModelString,
+      openai: customModelString,
+      deepseek: 'deepseek-reasoner',
+    };
+    modified.customModel = {
+      ...modified.customModel,
+      claude: 'claude-opus-4-6',
+      openai: '   ',
+    };
+    modified.proxy = {
+      ...modified.proxy,
+      deepseek: 'https://proxy.deepseek.test/v1',
+      claude: 'https://proxy.claude.test/v1',
+    };
+    modified.deepseekThinkingMode = 'enabled';
+    modified.nativeBatchTranslationEnabled = {
+      ...modified.nativeBatchTranslationEnabled,
+      [services.google]: false,
+    };
+    modified.requireApiKey = {
+      ...modified.requireApiKey,
+      [createApiKeyRequirementKey(services.deepseek, 'deepseek-chat')]: false,
+      [createApiKeyRequirementKey(services.openai, '')]: false,
+      [services.claude]: false,
+    };
+    modified.favoriteServices = [services.deepseek];
+    modified.modelThinking = {
+      ...modified.modelThinking,
+      deepseek: {'deepseek-chat': true, 'deepseek-flash': 'medium'},
+    };
+    modified.wholePageTranslateHotkey = 'Alt+G';
+    modified.translationAppearance = {...modified.translationAppearance, customCss: '.fr { color: red; }'};
+    modified.bilingualSentenceHighlightAppearance = {...modified.bilingualSentenceHighlightAppearance, lineThickness: 3};
+    modified.smartRouting = {...modified.smartRouting, fastService: services.deepseek};
+    modified.translationCacheMaxBytes = 5 * 1024 * 1024;
+    const removedDisabledService = modified.disabledTranslationServices[0]!;
+    modified.disabledTranslationServices = modified.disabledTranslationServices.slice(1);
+    modified.alwaysTranslateDomains = ['a.test', 'b.test', 'c.test', 'd.test', 'e.test'];
+    modified.freeTranslationOrder = [...modified.freeTranslationOrder].reverse();
+
+    // Tools priority & document model trailing clustering
+    modified.documentTranslateImages = false;
+    modified.documentGlossaryIds = [];
+    modified.documentModel = {
+      ...modified.documentModel,
+      claude: customModelString,
+      deepseek: 'deepseek-chat',
+    };
+    modified.documentCustomModel = {
+      ...modified.documentCustomModel,
+      claude: 'claude-doc-4-6',
+    };
+    modified.writing = {...modified.writing, service: services.deepseek};
+    modified.harness = {...modified.harness, enabled: true};
+
+    const overview = buildModifiedSettingsOverview(modified);
+    const byKey = new Map(overview.groups.flatMap(g => g.items).map(item => [item.key, item]));
+
+    // Structured context/short labels & custom model sentinel annotation
+    expect(byKey.get('model.claude')).toMatchObject({
+      contextLabel: 'Claude',
+      shortLabel: '模型',
+      serviceId: 'claude',
+      after: `${customModelString} · claude-opus-4-6`,
+    });
+    expect(byKey.get('model.openai')?.after).toBe(customModelString);
+    expect(byKey.get('nativeBatchTranslationEnabled.google')).toMatchObject({
+      contextLabel: '谷歌翻译',
+      shortLabel: '原生翻译合批',
+      serviceId: 'google',
+    });
+    expect(byKey.get(`requireApiKey.${createApiKeyRequirementKey(services.deepseek, 'deepseek-chat')}`)).toMatchObject({
+      contextLabel: 'DeepSeek · deepseek-chat',
+      shortLabel: 'API Key 校验',
+      serviceId: services.deepseek,
+    });
+    expect(byKey.get(`requireApiKey.${createApiKeyRequirementKey(services.openai, '')}`)).toMatchObject({
+      contextLabel: 'OpenAI',
+      shortLabel: 'API Key 校验',
+      serviceId: services.openai,
+    });
+    expect(byKey.get(`requireApiKey.${services.claude}`)).toMatchObject({
+      contextLabel: 'Claude',
+      shortLabel: 'API Key 校验',
+      serviceId: services.claude,
+    });
+    expect(byKey.get('wholePageTranslateHotkey')).toMatchObject({
+      contextLabel: '极简整页翻译',
+      shortLabel: '快捷键',
+    });
+    expect(byKey.get('translationAppearance.customCss')?.contextLabel).toBe('译文外观');
+    expect(byKey.get('bilingualSentenceHighlightAppearance.lineThickness')?.contextLabel).toBe('双语逐句高亮');
+    expect(byKey.get('smartRouting.fastService')?.contextLabel).toBe('智能分级路由');
+    expect(byKey.get('documentModel.claude')).toMatchObject({
+      contextLabel: 'Claude',
+      shortLabel: '文档模型',
+      after: `${customModelString} · claude-doc-4-6`,
+    });
+
+    // Humanized cache byte size
+    expect(byKey.get('translationCacheMaxBytes')).toMatchObject({before: '10 MB', after: '5 MB'});
+    const fractionalCache = new Config();
+    fractionalCache.translationCacheMaxBytes = Math.round(1.5 * 1024 * 1024);
+    const fractionalEntry = buildModifiedSettingsOverview(fractionalCache)
+      .groups.flatMap(g => g.items)
+      .find(item => item.key === 'translationCacheMaxBytes');
+    expect(fractionalEntry?.after).toBe('1.5 MB');
+
+    // modelThinking structured segments (added + baseline change/remove)
+    expect(byKey.get('modelThinking.deepseek')).toMatchObject({
+      before: '未设置',
+      after: 'deepseek-chat：开启；deepseek-flash：中',
+      diffSegments: [
+        {kind: 'added', label: 'deepseek-chat', value: '开启'},
+        {kind: 'added', label: 'deepseek-flash', value: '中'},
+      ],
+    });
+    const customBaseline = new Config();
+    customBaseline.modelThinking = {openai: {'gpt-5.4-mini': 'low', 'gpt-5.4-nano': 'high', 'gpt-6-luna': 'auto'}};
+    const thinkingUpdated = new Config();
+    thinkingUpdated.modelThinking = {openai: {'gpt-5.4-mini': 'medium', 'gpt-6-luna': 'auto'}};
+    const thinkingDiff = buildModifiedSettingsOverview(thinkingUpdated, customBaseline)
+      .groups.flatMap(g => g.items)
+      .find(item => item.key === 'modelThinking.openai');
+    expect(thinkingDiff).toMatchObject({
+      before: 'gpt-5.4-mini：低；gpt-5.4-nano：高；gpt-6-luna：自动',
+      after: 'gpt-5.4-mini：中；gpt-6-luna：自动',
+      diffSegments: [
+        {kind: 'changed', label: 'gpt-5.4-mini', before: '低', after: '中'},
+        {kind: 'removed', value: 'gpt-5.4-nano：高'},
+      ],
+    });
+    const thinkingCleared = buildModifiedSettingsOverview(new Config(), customBaseline)
+      .groups.flatMap(g => g.items)
+      .find(item => item.key === 'modelThinking.openai');
+    expect(thinkingCleared?.after).toBe('未设置');
+
+    // Truncated array diffs: service array, plain domain array, and pure reorder fallback
+    expect(byKey.get('disabledTranslationServices')?.diffSegments).toEqual([
+      {kind: 'removed', value: serviceName(removedDisabledService)},
+    ]);
+    expect(byKey.get('alwaysTranslateDomains')?.diffSegments).toEqual([
+      {kind: 'added', value: 'a.test'},
+      {kind: 'added', value: 'b.test'},
+      {kind: 'added', value: 'c.test'},
+      {kind: 'added', value: 'd.test'},
+      {kind: 'added', value: 'e.test'},
+    ]);
+    expect(byKey.get('freeTranslationOrder')?.diffSegments).toBeUndefined();
+
+    // Service-affinity clustering in translationServices (global items first, then grouped by service)
+    const serviceKeys = overview.groups.find(g => g.id === 'translationServices')!.items.map(i => i.key);
+    expect(serviceKeys.indexOf('favoriteServices')).toBeLessThan(serviceKeys.indexOf('model.claude'));
+    const claudeIndices = serviceKeys.flatMap((key, idx) => (key.endsWith('.claude') ? [idx] : []));
+    expect(Math.max(...claudeIndices) - Math.min(...claudeIndices)).toBe(claudeIndices.length - 1);
+    const deepseekIndices = serviceKeys.flatMap((key, idx) => (
+      key.endsWith('.deepseek') || key === 'deepseekThinkingMode' || key.includes('"deepseek"') ? [idx] : []
+    ));
+    expect(Math.max(...deepseekIndices) - Math.min(...deepseekIndices)).toBe(deepseekIndices.length - 1);
+
+    // Tools priority ordering (core tools before documentTranslateImages before documentModel.*)
+    const toolsKeys = overview.groups.find(g => g.id === 'tools')!.items.map(i => i.key);
+    expect(toolsKeys.indexOf('writing')).toBeLessThan(toolsKeys.indexOf('harness'));
+    expect(toolsKeys.indexOf('harness')).toBeLessThan(toolsKeys.indexOf('documentTranslateImages'));
+    expect(toolsKeys.indexOf('documentTranslateImages')).toBeLessThan(toolsKeys.indexOf('documentModel.claude'));
+
+    // Search matches translated contextLabel & shortLabel
+    const modelSearch = filterModifiedSettingsGroups(overview.groups, {
+      query: 'claude model',
+      translate: text => (text === '模型' ? 'Model' : text),
+    });
+    expect(modelSearch.groups.flatMap(g => g.items).map(i => i.key)).toContain('model.claude');
+  });
+
+  it('fixes composite diff parser edge cases, coupled resets, collection safety and exact destinations', () => {
+    // 1. Custom model sentinel translation & preset segment translation (with & without labels)
+    expect(buildModifiedDiffPresentation(
+      'claude-haiku',
+      `${customModelString} · claude-opus-4-6`,
+      text => (text === customModelString ? 'Custom model' : text),
+    )).toMatchObject({
+      mode: 'scalar',
+      after: 'Custom model · claude-opus-4-6',
+    });
+    expect(buildModifiedDiffPresentation('未设置', '已更新', text => `[${text}]`, [
+      {kind: 'changed', label: 'gpt-5', before: '低', after: '中'},
+      {kind: 'changed', before: '关闭', after: '开启'},
+      {kind: 'added', label: 'deepseek', value: '开启'},
+      {kind: 'added', value: 'OpenAI'},
+      {kind: 'removed', value: '旧项'},
+    ])).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', label: '[gpt-5]', before: '[低]', after: '[中]'},
+        {kind: 'changed', before: '[关闭]', after: '[开启]'},
+        {kind: 'added', label: '[deepseek]', value: '[开启]'},
+        {kind: 'added', value: '[OpenAI]'},
+        {kind: 'removed', value: '[旧项]'},
+      ],
+      unchanged: [],
+    });
+
+    // 2. Shared enum domain pairing when multiple adjacent slots change
+    expect(buildModifiedDiffPresentation('珊瑚 · 自适应 · 中号', '晴空 · 方形 · 大号')).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', before: '珊瑚', after: '晴空'},
+        {kind: 'changed', before: '自适应', after: '方形'},
+        {kind: 'changed', before: '中号', after: '大号'},
+      ],
+      unchanged: [],
+    });
+    expect(buildModifiedDiffPresentation(
+      '关闭 · 点击触发 · 简洁讲解 · 中级',
+      '开启 · 快捷键触发（Alt+E） · 详细讲解 · 高级',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', before: '关闭', after: '开启'},
+        {kind: 'changed', before: '点击触发', after: '快捷键触发（Alt+E）'},
+        {kind: 'changed', before: '简洁讲解', after: '详细讲解'},
+        {kind: 'changed', before: '中级', after: '高级'},
+      ],
+      unchanged: [],
+    });
+    expect(buildModifiedDiffPresentation(
+      '按需开启 · 热力聚焦 · 玫红 · 适中 · 标准',
+      '默认开启 · 柔和底色 · 海蓝 · 丰富 · 醒目',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', before: '按需开启', after: '默认开启'},
+        {kind: 'changed', before: '热力聚焦', after: '柔和底色'},
+        {kind: 'changed', before: '玫红', after: '海蓝'},
+        {kind: 'changed', before: '适中', after: '丰富'},
+        {kind: 'changed', before: '标准', after: '醒目'},
+      ],
+      unchanged: [],
+    });
+
+    // 3. Nested `、` list diffing inside ` · ` (privacyProtection categories: shrink, 1-item, grow, disjoint)
+    expect(buildModifiedDiffPresentation(
+      '关闭 · 脱敏后翻译 · 邮箱、电话、证件号',
+      '开启 · 脱敏后翻译 · 邮箱、电话',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', before: '关闭', after: '开启'},
+        {kind: 'removed', value: '证件号'},
+      ],
+      unchanged: ['脱敏后翻译'],
+    });
+    expect(buildModifiedDiffPresentation(
+      '开启 · 脱敏后翻译 · 邮箱',
+      '开启 · 脱敏后翻译 · 邮箱、电话',
+    )).toEqual({
+      mode: 'segments',
+      segments: [{kind: 'added', value: '电话'}],
+      unchanged: ['开启', '脱敏后翻译'],
+    });
+    expect(buildModifiedDiffPresentation(
+      '开启 · 甲、乙',
+      '开启 · 丙、丁',
+    )).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'removed', value: '甲、乙'},
+        {kind: 'added', value: '丙、丁'},
+      ],
+      unchanged: ['开启'],
+    });
+
+    // 4. Ignore ` / ` in spaceIdx key-value split (`DeepSeek / gpt-4o`)
+    expect(buildModifiedDiffPresentation(
+      '开启 · DeepSeek / gpt-4o · 快捷键 Alt+Shift+W',
+      '开启 · DeepSeek / gpt-5 · 快捷键 Alt+Shift+W',
+    )).toEqual({
+      mode: 'segments',
+      segments: [{kind: 'changed', before: 'DeepSeek / gpt-4o', after: 'DeepSeek / gpt-5'}],
+      unchanged: ['开启', '快捷键 Alt+Shift+W'],
+    });
+
+    // 5. `rawBefore === '默认'` with `：` items (contextMenuEntries) & siteAdaptation `默认规则` suppression
+    expect(buildModifiedDiffPresentation('默认', '全文翻译：关闭、图片翻译：关闭')).toEqual({
+      mode: 'segments',
+      segments: [
+        {kind: 'changed', label: '全文翻译', before: '开启', after: '关闭'},
+        {kind: 'changed', label: '图片翻译', before: '开启', after: '关闭'},
+      ],
+      unchanged: [],
+    });
+    expect(buildModifiedDiffPresentation('默认', '自定义项：特例')).toEqual({
+      mode: 'segments',
+      segments: [{kind: 'added', label: '自定义项', value: '特例'}],
+      unchanged: [],
+    });
+    expect(buildModifiedDiffPresentation('开启 · 默认规则', '关闭')).toEqual({
+      mode: 'segments',
+      segments: [{kind: 'changed', before: '开启', after: '关闭'}],
+      unchanged: [],
+    });
+
+    // 6. All 4 newly protected user collection fields are non-resettable
+    for (const collectionKey of [
+      'informationHighlightEnabledDomains',
+      'informationHighlightDisabledDomains',
+      'requestHeaderRules',
+      'selectionDictionaryWorkspace',
+    ]) {
+      expect(isSafeResettableDiffKey(collectionKey), collectionKey).toBe(false);
+    }
+
+    // 7. Fixed jump destinations
+    expect(resolveModifiedSettingDestination('harness', 'tools')).toEqual({
+      sectionId: 'settings-selection',
+      targetId: 'selection-trigger-settings',
+    });
+    expect(resolveModifiedSettingDestination('contextMenuEntries', 'translation')).toEqual({
+      sectionId: 'settings-interactions',
+      targetId: 'context-menu-settings',
+    });
+    expect(resolveModifiedSettingDestination('siteAdaptation', 'siteRules')).toEqual({
+      sectionId: 'settings-sites',
+      panelId: 'adaptation',
+      targetId: 'site-adaptation-heading',
+    });
+    expect(resolveModifiedSettingDestination('informationHighlight', 'translation')).toEqual({
+      sectionId: 'settings-translation',
+      targetId: 'information-highlight-settings',
+    });
+    expect(resolveModifiedSettingDestination('translationStyleProfiles', 'general')).toEqual({
+      sectionId: 'settings-interface',
+      targetId: 'translation-style-settings',
+    });
+    expect(resolveModifiedSettingDestination('videoLocalModel', 'videoSubtitles')).toEqual({
+      sectionId: 'settings-video',
+      targetId: 'video-subtitles-local',
+    });
+    expect(resolveModifiedSettingDestination('documentModel.claude', 'tools')).toEqual({
+      sectionId: 'settings-services',
+    });
   });
 });
 

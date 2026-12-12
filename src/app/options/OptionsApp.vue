@@ -28,6 +28,20 @@
         />
       </label>
 
+      <button
+        type="button"
+        class="modified-summary-trigger"
+        :class="{'has-changes': modifiedSettingsCount > 0}"
+        data-testid="modified-settings-trigger"
+        :aria-label="t('settingsUx.modified.buttonAria', {count: modifiedSettingsCount})"
+        aria-haspopup="dialog"
+        @click="openModifiedSettingsSummary"
+      >
+        <UiIcon name="sliders" :size="14" />
+        <span>{{ t('settingsUx.modified.button') }}</span>
+        <span class="modified-summary-badge" data-testid="modified-settings-badge">{{ modifiedSettingsCount }}</span>
+      </button>
+
       <nav ref="navigationElement" :aria-label="t('options.navLabel')">
         <section v-for="(group, index) in localizedNavigationGroups" :key="group.label" class="nav-group">
           <button type="button" class="nav-group-toggle" :aria-expanded="isGroupOpen(index)" :aria-controls="`settings-nav-group-${index}`" @click="toggleGroup(index)">
@@ -197,6 +211,12 @@
         :height="qrPreviewKind === 'contact' ? 1131 : 1152"
       />
     </el-dialog>
+    <ModifiedSettingsSummary
+      v-if="modifiedSummaryRequested"
+      v-model:visible="modifiedSummaryVisible"
+      :config-snapshot="configSnapshot"
+      @navigate="navigateFromModifiedSummary"
+    />
   </div>
 </template>
 
@@ -208,20 +228,25 @@ import {
   SETTINGS_TABBED_SECTION_IDS,
   settingsPagePanels,
   resolveSettingsPanel,
-  filterNavigationItems,
-  filterSettingsSearchTargets,
+  filterNavigationWithTokens,
+  filterTargetsWithTokens,
   isUiLanguageSearch,
+  prepareOptionsSearchQuery,
   settingsSearchTargets,
   navigationGroups,
   navigationItems,
   resolveNavigationItem,
   resolveRequestedSection,
+  resolveSettingsSearchTargetDefaultLabel,
 } from '@/src/features/settings/model/navigation';
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {scoreSearchFields} from '@/src/features/settings/model/searchScoring';
+import {buildModifiedSettingsOverview, type ModifiedSettingDestination} from '@/src/features/settings/model/modifiedSettings';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import SettingsNavigationIcon from '@/src/features/settings/ui/SettingsNavigationIcon.vue'
 import SettingsSectionNavigation from '@/src/features/settings/ui/components/SettingsSectionNavigation.vue'
 const SettingsSections = defineAsyncComponent(() => import('@/src/features/settings/ui/SettingsSections.vue'))
 const LearningCenter = defineAsyncComponent(() => import('@/src/features/settings/ui/LearningCenter.vue'))
+const ModifiedSettingsSummary = defineAsyncComponent(() => import('@/src/features/settings/ui/ModifiedSettingsSummary.vue'))
 import {useUiI18n} from '@/src/ui/i18n'
 import {
   config as runtimeConfig,
@@ -348,7 +373,19 @@ const userscriptUnavailableSections = new Set([
   'settings-model-usage',
 ])
 const userscriptUnavailablePanels = new Set(['writing', 'context-menu', 'layout'])
-const isAvailableSettingsEntry = (entry: {id: string; sectionId?: string}) => ((entry.id !== 'information-highlight' && entry.id !== 'edge-ai' && entry.id !== 'scenario-presets') || extensionOnlyPanelAvailable)
+const extensionOnlyTargetIds = new Set([
+  'information-highlight',
+  'edge-ai',
+  'edge-ai-hub',
+  'scenario-presets',
+  'command-palette',
+  'personal-corrections',
+  'popup-layout',
+  'writing-assistant',
+  'cloud-sync',
+])
+const isAvailableSettingsEntry = (entry: {id: string; sectionId?: string}) => (entry.id !== 'edge-ai' || extensionOnlyPanelAvailable)
+  && (!extensionOnlyTargetIds.has(entry.id) || extensionOnlyPanelAvailable)
   && (entry.id !== 'context-menu' || contextMenuAvailable)
   && (!isUserscript || (!userscriptUnavailablePanels.has(entry.id) && (!entry.sectionId || !userscriptUnavailableSections.has(entry.sectionId))))
 function resolveAvailablePanel(sectionId: string, panelOrTargetId?: string): string {
@@ -385,6 +422,43 @@ function handleSystemThemeChange(): void {
 }
 let searchRevealGeneration = 0
 let cancelPendingSearchReveal: (() => void) | null = null
+let activeHighlightElement: HTMLElement | null = null
+let activeHighlightTimer: number | undefined
+const SEARCH_TARGET_HIGHLIGHT_DURATION_MS = 1800
+
+function clearSearchTargetHighlight(): void {
+  if (activeHighlightTimer !== undefined) {
+    window.clearTimeout(activeHighlightTimer)
+    activeHighlightTimer = undefined
+  }
+  if (activeHighlightElement) {
+    activeHighlightElement.classList?.remove('fr-search-target-highlight', 'is-reduced-motion')
+    activeHighlightElement = null
+  }
+}
+
+function applySearchTargetHighlight(target: HTMLElement): void {
+  clearSearchTargetHighlight()
+  const reduceMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) || runtimeConfig.animations === false
+  activeHighlightElement = target
+  target.classList?.add('fr-search-target-highlight')
+  if (reduceMotion) target.classList?.add('is-reduced-motion')
+  activeHighlightTimer = window.setTimeout(clearSearchTargetHighlight, SEARCH_TARGET_HIGHLIGHT_DURATION_MS)
+}
+
+const configSnapshot = shallowRef<unknown>({...runtimeConfig})
+const modifiedSummaryRequested = ref(false)
+const modifiedSummaryVisible = ref(false)
+const modifiedSettingsCount = computed(() => buildModifiedSettingsOverview(configSnapshot.value).count)
+
+function openModifiedSettingsSummary(): void {
+  modifiedSummaryRequested.value = true
+  modifiedSummaryVisible.value = true
+}
+
+function navigateFromModifiedSummary(destination: ModifiedSettingDestination): void {
+  selectSection(destination.sectionId, destination.targetId ?? destination.panelId)
+}
 
 const releaseInterfaceAppearanceRoot = props.appearanceRoot ? registerInterfaceAppearanceRoot(props.appearanceRoot) : () => {}
 
@@ -439,14 +513,19 @@ const localizedNavigationGroups = computed(() => navigationGroups.map((group) =>
 const localizedNavigationItems = computed(() => localizedNavigationGroups.value.flatMap((group) => group.items))
 const localizedSearchTargets = computed(() => settingsSearchTargets.filter(isAvailableSettingsEntry).map((target) => ({
   ...target,
-  label: target.id === 'information-highlight' ? t('informationHighlight.title') : translateLegacy(target.label),
+  label: target.id === 'information-highlight'
+    ? t('informationHighlight.title')
+    : target.labelKey
+      ? t(target.labelKey)
+      : translateLegacy(target.label),
   description: translateLegacy(target.description),
-  searchTerms: `${target.label} ${target.searchTerms}`,
+  searchTerms: `${resolveSettingsSearchTargetDefaultLabel(target)} ${target.searchTerms}`,
 })))
 const activeItem = computed(() => localizedNavigationItems.value.find((item) => item.id === resolveNavigationItem(activeSection.value).id)
   || localizedNavigationItems.value[0])
 const unsubscribeInterfaceConfig = subscribeConfig((nextConfig) => {
   if (disposed) return
+  configSnapshot.value = {...nextConfig}
   syncInterfaceTheme(nextConfig.theme)
   applyInterfaceFont(nextConfig.interfaceFont, props.appearanceRoot)
 })
@@ -454,6 +533,7 @@ const unsubscribeInterfaceConfig = subscribeConfig((nextConfig) => {
 void configReady
   .then(() => {
     if (disposed) return
+    configSnapshot.value = {...runtimeConfig}
     syncInterfaceTheme(runtimeConfig.theme)
     applyInterfaceFont(runtimeConfig.interfaceFont, props.appearanceRoot)
   })
@@ -467,23 +547,42 @@ type SearchResult = {id: string; sectionId: string; targetId?: string; panelId?:
 const filteredResults = computed<SearchResult[]>(() => {
   const searchQuery = query.value
   if (!searchQuery) return []
-  const keyword = searchQuery.toLocaleLowerCase()
-  const languageSearch = isUiLanguageSearch(searchQuery)
+  const {tokens, languageSearch} = prepareOptionsSearchQuery(searchQuery)
+  if (tokens.length === 0) return []
   const navLabelById = new Map<string, string>(localizedNavigationItems.value.map(item => [item.id, item.label]))
+  const matchedPanels: Array<{result: SearchResult; score: number; index: number}> = []
+  let panelIndex = 0
+  for (const [sectionId, panels] of Object.entries(settingsPagePanels)) {
+    if (isUserscript && userscriptUnavailableSections.has(sectionId)) continue
+    for (const panel of panels) {
+      panelIndex += 1
+      if (!isAvailableSettingsEntry(panel)) continue
+      const label = t(panel.labelKey)
+      const score = scoreSearchFields(tokens, [
+        {text: label, weight: 42},
+        {text: panel.searchTerms, weight: 30},
+      ])
+      if (score > 0) {
+        matchedPanels.push({
+          result: {id: `${sectionId}/${panel.id}`, sectionId, panelId: panel.id, label, searchDescription: navLabelById.get(sectionId) ?? ''},
+          score,
+          index: panelIndex,
+        })
+      }
+    }
+  }
+  matchedPanels.sort((left, right) => right.score - left.score || left.index - right.index)
   const rawResults: SearchResult[] = [
-    ...Object.entries(settingsPagePanels)
-      .filter(([sectionId]) => !isUserscript || !userscriptUnavailableSections.has(sectionId))
-      .flatMap(([sectionId, panels]) => panels
-        .filter(panel => isAvailableSettingsEntry(panel) && `${t(panel.labelKey)} ${panel.searchTerms}`.toLocaleLowerCase().includes(keyword))
-        .map(panel => ({id: `${sectionId}/${panel.id}`, sectionId, panelId: panel.id, label: t(panel.labelKey), searchDescription: navLabelById.get(sectionId) ?? ''}))),
-    ...filterSettingsSearchTargets(searchQuery, localizedSearchTargets.value).map(target => ({
+    ...matchedPanels.map(entry => entry.result),
+    ...filterTargetsWithTokens(tokens, localizedSearchTargets.value).map(target => ({
       id: target.id,
       sectionId: target.sectionId,
       targetId: target.targetId,
+      panelId: target.panelId,
       label: target.label,
       searchDescription: target.description,
     })),
-    ...filterNavigationItems(searchQuery, localizedNavigationItems.value).map(item => ({
+    ...filterNavigationWithTokens(tokens, languageSearch, localizedNavigationItems.value).map(item => ({
       id: item.id,
       sectionId: item.id,
       label: item.id === 'settings-general' && languageSearch
@@ -518,6 +617,7 @@ function selectSection(requestedId: string, panelOrTargetId?: string) {
   sectionNavigationElement.value?.cancelPendingAnchor()
   searchRevealGeneration += 1
   cancelPendingSearchReveal?.()
+  clearSearchTargetHighlight()
   selectedPanels.value[id] = resolveAvailablePanel(panelOrTargetId ? id : requestedId, panelOrTargetId)
   expandedGroups.value = new Set([...expandedGroups.value, navigationGroups.findIndex(group => group.items.some(item => item.id === id))])
   activeSection.value = id
@@ -547,6 +647,7 @@ async function revealSettingsTarget(result: SearchResult) {
     const content = settingsContentElement.value
     if (!content) return
     let timeoutId: number | undefined
+    let highlightedOnce = false
     const stop = () => {
       observer.disconnect()
       sizeObserver.disconnect()
@@ -563,7 +664,10 @@ async function revealSettingsTarget(result: SearchResult) {
       }
       const selector = result.targetId ? `#${result.targetId}` : `[data-settings-panel="${result.panelId}"]`
       // 连续表单可能由多个同级 section 组成，目标不一定是首个 section 的后代。
-      const target = Array.from(content.querySelectorAll<HTMLElement>(selector)).find(element => element.getClientRects().length)
+      let target = Array.from(content.querySelectorAll<HTMLElement>(selector)).find(element => element.getClientRects().length)
+      if (!target && result.targetId && result.panelId) {
+        target = Array.from(content.querySelectorAll<HTMLElement>(`[data-settings-panel="${result.panelId}"]`)).find(element => element.getClientRects().length)
+      }
       if (!target?.getClientRects().length) return
       if (target.tagName === 'DETAILS' && !target.hasAttribute('open')) target.setAttribute('open', '')
       const targetRect = target.getBoundingClientRect()
@@ -576,7 +680,13 @@ async function revealSettingsTarget(result: SearchResult) {
         behavior: 'instant',
       })
       if (result.panelId) sectionNavigationElement.value?.highlightAnchor(result.panelId)
-      target.querySelector<HTMLElement>('[role="switch"]')?.focus({preventScroll: true})
+      if (!highlightedOnce) {
+        highlightedOnce = true
+        applySearchTargetHighlight(target)
+        const focusTarget = target.querySelector<HTMLElement>('[role="switch"]')
+          ?? target.querySelector<HTMLElement>('input:not([type="hidden"]):not(:disabled), select:not(:disabled), button:not(:disabled), textarea:not(:disabled), summary')
+        focusTarget?.focus({preventScroll: true})
+      }
     }
     const observer = new MutationObserver(revealTarget)
     const sizeObserver = new ResizeObserver(revealTarget)
@@ -650,6 +760,7 @@ onBeforeUnmount(() => {
   searchRevealGeneration += 1
   releaseInterfaceAppearanceRoot()
   cancelPendingSearchReveal?.()
+  clearSearchTargetHighlight()
   unsubscribeInterfaceConfig()
   window.removeEventListener('hashchange', syncSectionFromHash)
   mobileNavigationMedia.removeEventListener('change', handleMobileNavigationChange)

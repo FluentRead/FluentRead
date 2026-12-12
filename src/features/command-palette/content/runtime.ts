@@ -1,7 +1,7 @@
 /**
  * @file src/features/command-palette/content/runtime.ts
- * 文件职责：管理网页内容脚本中的全局命令面板生命周期、快捷键监听、封闭 Shadow DOM 惰性挂载与命令动作分派。
- * 主要内容：监听已配置的命令面板快捷键（默认 Alt+K）并在输入框无修饰键时避让宿主输入，首次触发时动态导入面板组件并创建 Shadow UI，复用纯领域目录构建与最近命令排序并透传当前主题设置，卸载或停用时完整释放监听器、代次与挂载节点。
+ * 文件职责：管理网页内容脚本中的全局命令面板生命周期、快捷键监听、封闭 Shadow DOM 惰性挂载与命令及子选择动作分派。
+ * 主要内容：监听已配置的命令面板快捷键（默认 Alt+K）并在输入框无修饰键时避让宿主输入，首次触发时动态导入面板组件并创建 Shadow UI，复用纯领域目录构建、子选择器（切换服务与目标语言）与最近命令排序并透传当前主题设置，卸载或停用时完整释放监听器、代次与挂载节点。
  * 模块边界：本运行时不直接导入其他业务 feature 的内部实现，所有翻译、切换与导航动作均由调用方通过 CommandPaletteActionPorts 注入；配置读取走共享 config store。
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
@@ -11,13 +11,17 @@ import {
     commandPaletteHotkeyDisplayName,
     matchesCommandPaletteHotkey,
 } from '@/src/core/config/commandPalette';
-import {normalizeUiLanguage, translate} from '@/src/core/i18n';
+import {normalizeUiLanguage, translate, type UiLanguage} from '@/src/core/i18n';
+import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {config} from '@/src/services/config/store';
 import {
     buildDefaultCommandCatalog,
+    buildTargetLanguageChoices,
     recordRecentCommand,
     type CommandPaletteActionId,
+    type CommandPaletteChoiceItem,
+    type CommandPaletteSubmenuSpec,
 } from '../core';
 import type {Component} from 'vue';
 import type {CommandPaletteOpenPayload} from '../ui/CommandPalette.vue';
@@ -33,13 +37,27 @@ export interface CommandPaletteActionPorts {
     readonly openGoogleWebTranslate?: () => CommandPaletteActionResult;
     readonly canOpenGoogleWebTranslate?: () => boolean;
     readonly switchDisplayMode: () => CommandPaletteActionResult;
+    readonly getCurrentServiceLabel?: () => string | undefined;
+    readonly getServiceChoices?: () => readonly CommandPaletteChoiceItem[];
+    readonly selectService?: (serviceId: string) => CommandPaletteActionResult;
+    readonly getCurrentTargetLanguageLabel?: () => string | undefined;
+    readonly getTargetLanguageChoices?: () => readonly CommandPaletteChoiceItem[];
+    readonly selectTargetLanguage?: (language: string) => CommandPaletteActionResult;
     readonly switchVideoSubtitleMode?: () => CommandPaletteActionResult;
     readonly startSectionTranslation: () => CommandPaletteActionResult;
     readonly startAreaTranslation: () => CommandPaletteActionResult;
     readonly openSidepanel: () => CommandPaletteActionResult;
+    readonly openTranslationCenter?: () => CommandPaletteActionResult;
+    readonly openGlossary?: () => CommandPaletteActionResult;
     readonly openDocumentTranslation: () => CommandPaletteActionResult;
     readonly openLearningCenter: () => CommandPaletteActionResult;
     readonly openSettings: () => CommandPaletteActionResult;
+    readonly clearTranslationCache?: () => CommandPaletteActionResult;
+    readonly isSiteAlwaysTranslateEnabled?: () => boolean;
+    readonly toggleSiteAlwaysTranslate?: () => CommandPaletteActionResult;
+    readonly isSiteDisabled?: () => boolean;
+    readonly toggleSiteDisable?: () => CommandPaletteActionResult;
+    readonly canToggleSiteRules?: () => boolean;
     readonly toggleFloatingBall: () => CommandPaletteActionResult;
     readonly toggleSmartHighlight: () => CommandPaletteActionResult;
     readonly isSmartHighlightActive: () => boolean;
@@ -49,7 +67,10 @@ export interface CommandPaletteActionPorts {
     readonly canSectionTranslate?: () => boolean;
     readonly canAreaTranslate: () => boolean;
     readonly canOpenSidepanel: () => boolean;
+    readonly canOpenTranslationCenter?: () => boolean;
+    readonly canOpenGlossary?: () => boolean;
     readonly canOpenDocument: () => boolean;
+    readonly canClearTranslationCache?: () => boolean;
     /** 提取当前页正文并在文档工作台中打开；未提供时面板不显示该命令。 */
     readonly openReaderMode?: () => CommandPaletteActionResult;
     readonly canOpenReaderMode?: () => boolean;
@@ -132,6 +153,39 @@ async function ensurePalette(): Promise<PaletteInstance | null> {
     return paletteInstance();
 }
 
+function resolveSubmenuForAction(
+    id: CommandPaletteActionId,
+    ports: CommandPaletteActionPorts,
+    uiLanguage: UiLanguage,
+): CommandPaletteSubmenuSpec | null {
+    if (id === 'switch-service') {
+        return {
+            actionId: 'switch-service',
+            title: translate('commandPalette.action.switchService', uiLanguage),
+            placeholder: translate('commandPalette.submenu.servicePlaceholder', uiLanguage),
+            choices: ports.getServiceChoices?.() ?? [],
+        };
+    }
+    if (id === 'switch-target-language') {
+        const choices = ports.getTargetLanguageChoices
+            ? ports.getTargetLanguageChoices()
+            : buildTargetLanguageChoices({
+                currentTarget: config.to,
+                uiLanguage,
+                currentBadge: translate('commandPalette.submenu.currentBadge', uiLanguage),
+                quickToggleBadge: translate('commandPalette.submenu.quickToggleBadge', uiLanguage),
+                languages: translationLanguageOptions,
+            });
+        return {
+            actionId: 'switch-target-language',
+            title: translate('commandPalette.action.switchTargetLanguage', uiLanguage),
+            placeholder: translate('commandPalette.submenu.targetLanguagePlaceholder', uiLanguage),
+            choices,
+        };
+    }
+    return null;
+}
+
 function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActionPorts): CommandPaletteActionResult {
     switch (id) {
         case 'toggle-full-page':
@@ -142,6 +196,9 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.openGoogleWebTranslate?.();
         case 'switch-display-mode':
             return ports.switchDisplayMode();
+        case 'switch-service':
+        case 'switch-target-language':
+            return false;
         case 'switch-video-subtitle-mode':
             return ports.switchVideoSubtitleMode?.();
         case 'start-section-translation':
@@ -150,6 +207,10 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.startAreaTranslation();
         case 'open-sidepanel':
             return ports.openSidepanel();
+        case 'open-translation-center':
+            return ports.openTranslationCenter?.();
+        case 'open-glossary':
+            return ports.openGlossary?.();
         case 'open-document-translation':
             return ports.openDocumentTranslation();
         case 'open-reader-mode':
@@ -158,8 +219,14 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.openLearningCenter();
         case 'open-settings':
             return ports.openSettings();
+        case 'clear-translation-cache':
+            return ports.clearTranslationCache?.();
         case 'open-writing-assistant':
             return ports.openWritingAssistant?.();
+        case 'toggle-site-always-translate':
+            return ports.toggleSiteAlwaysTranslate?.();
+        case 'toggle-site-disable':
+            return ports.toggleSiteDisable?.();
         case 'toggle-floating-ball':
             return ports.toggleFloatingBall();
         case 'toggle-smart-highlight':
@@ -169,10 +236,34 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
     }
 }
 
+function executeChoiceAction(
+    actionId: CommandPaletteActionId,
+    choiceId: string,
+    ports: CommandPaletteActionPorts,
+): CommandPaletteActionResult {
+    if (actionId === 'switch-service') return ports.selectService ? ports.selectService(choiceId) : false;
+    if (actionId === 'switch-target-language') return ports.selectTargetLanguage ? ports.selectTargetLanguage(choiceId) : false;
+    return false;
+}
+
 async function runCommandAction(id: CommandPaletteActionId, ports: CommandPaletteActionPorts): Promise<void> {
     recentCommands = recordRecentCommand(recentCommands, id);
     try {
         const result = await executePortAction(id, ports);
+        if (result === false) notifyCommandFailed();
+    } catch {
+        notifyCommandFailed();
+    }
+}
+
+async function runChoiceAction(
+    actionId: CommandPaletteActionId,
+    choiceId: string,
+    ports: CommandPaletteActionPorts,
+): Promise<void> {
+    recentCommands = recordRecentCommand(recentCommands, actionId);
+    try {
+        const result = await executeChoiceAction(actionId, choiceId, ports);
         if (result === false) notifyCommandFailed();
     } catch {
         notifyCommandFailed();
@@ -213,6 +304,16 @@ export async function openCommandPalette(): Promise<void> {
         floatingBallEnabled: config.disableFloatingBall !== true,
         smartHighlightEnabled: ports.isSmartHighlightActive(),
         writingAssistantEnabled: config.writing?.enabled === true,
+        currentServiceLabel: ports.getCurrentServiceLabel?.(),
+        currentTargetLanguageLabel: ports.getCurrentTargetLanguageLabel?.(),
+        canSwitchService: Boolean(ports.getServiceChoices && ports.selectService),
+        canSwitchTargetLanguage: Boolean(ports.selectTargetLanguage),
+        siteAlwaysTranslateEnabled: ports.isSiteAlwaysTranslateEnabled?.() === true,
+        siteDisabledEnabled: ports.isSiteDisabled?.() === true,
+        canToggleSiteRules: ports.canToggleSiteRules?.() ?? false,
+        canClearTranslationCache: ports.canClearTranslationCache?.() ?? Boolean(ports.clearTranslationCache),
+        canOpenTranslationCenter: ports.canOpenTranslationCenter?.() ?? Boolean(ports.openTranslationCenter),
+        canOpenGlossary: ports.canOpenGlossary?.() ?? Boolean(ports.openGlossary),
         canSectionTranslate: ports.canSectionTranslate?.(),
         canAreaTranslate: ports.canAreaTranslate(),
         canOpenSidepanel: ports.canOpenSidepanel(),
@@ -230,6 +331,8 @@ export async function openCommandPalette(): Promise<void> {
         shortcutHint: commandPaletteHotkeyDisplayName(config.commandPaletteHotkey, config.customCommandPaletteHotkey),
         theme: config.theme,
         onExecute: (id) => runCommandAction(id, ports),
+        resolveSubmenu: (id) => resolveSubmenuForAction(id, ports, uiLanguage),
+        onSelectChoice: (actionId, choiceId) => runChoiceAction(actionId, choiceId, ports),
     });
 }
 

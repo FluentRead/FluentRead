@@ -164,7 +164,8 @@ async function executeQueuedCountIncrement(
     const persistedOperations = getPersistedCountOperations(state, nextOperation);
     // count 与 operationId 同属一个 storage 记录；串行接入 writeQueue，
     // 避免与并发 saveConfig 竞态导致凭据写入被跳过或计数被旧快照覆盖。
-    state.pendingSelfCountEcho = {revision: state.persistedConfigRevision, count: nextCount, serialized: nextSerialized};
+    const selfEcho = {revision: state.persistedConfigRevision, count: nextCount, serialized: nextSerialized, appliedStorageRevision: -1};
+    state.pendingSelfCountEcho = selfEcho;
     try {
         await state.storage.setItem(
             CONFIG_STORAGE_KEY,
@@ -179,9 +180,11 @@ async function executeQueuedCountIncrement(
     if (state.lastPersistedSerialized === beforeSerialized) {
         state.lastPersistedSerialized = nextSerialized;
     }
-    rememberCommittedConfig(state, nextConfig);
-    // 后台存储会同步回放本次写入并已应用同一快照；仅在未收到回声时应用，避免订阅者重复通知。
-    if (state.config.count !== nextCount || serializeConfig(state.config) !== nextSerialized) applyConfig(state, nextConfig);
+    // 后台存储同步回放本次写入且期间未再出现其他变更时，已应用并记住同一快照，跳过重复深克隆与序列化。
+    if (state.storageRevision !== selfEcho.appliedStorageRevision) {
+        rememberCommittedConfig(state, nextConfig);
+        applyConfig(state, nextConfig);
+    }
     return nextConfig.count;
 }
 

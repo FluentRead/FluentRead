@@ -101,11 +101,11 @@ function computeBlockBoundary(element: Element): boolean {
 export function isBlockBoundary(element: Element): boolean {
     const cache = getActiveDomReadCache();
     if (cache) {
-        const cached = cache.blockBoundaries.get(element);
+        const cached = cache.blockBoundaries?.get(element);
         if (cached !== undefined) return cached;
     }
     const result = computeBlockBoundary(element);
-    cache?.blockBoundaries.set(element, result);
+    if (cache) (cache.blockBoundaries ??= new WeakMap()).set(element, result);
     return result;
 }
 
@@ -193,7 +193,9 @@ export function isStructuralContainer(
 ): boolean {
     const cache = getActiveDomReadCache();
     const bucket = cache
-        ? (regionOptions?.includeSidebarRegions ? cache.sidebarStructuralContainers : cache.structuralContainers)
+        ? (regionOptions?.includeSidebarRegions
+            ? (cache.sidebarStructuralContainers ??= new WeakMap())
+            : (cache.structuralContainers ??= new WeakMap()))
         : undefined;
     if (bucket) {
         const cached = bucket.get(element);
@@ -377,11 +379,11 @@ function computeAllScopeCandidateKind(element: Element): TranslationCandidateKin
 export function getAllScopeCandidateKind(element: Element): TranslationCandidateKind {
     const cache = getActiveDomReadCache();
     if (cache) {
-        const cached = cache.allScopeKinds.get(element);
+        const cached = cache.allScopeKinds?.get(element);
         if (cached !== undefined) return cached;
     }
     const result = computeAllScopeCandidateKind(element);
-    cache?.allScopeKinds.set(element, result);
+    if (cache) (cache.allScopeKinds ??= new WeakMap()).set(element, result);
     return result;
 }
 
@@ -430,15 +432,16 @@ function hasAllScopeSemanticOwner(
  */
 export function findTranslationControlOwner(element: Element): Element | null {
     const cache = getActiveDomReadCache();
-    if (cache && cache.controlOwners.has(element)) return cache.controlOwners.get(element)!;
+    const controlOwners = cache ? (cache.controlOwners ??= new WeakMap()) : undefined;
+    if (controlOwners?.has(element)) return controlOwners.get(element)!;
     const chain: Element[] = [];
     let current: Element | null = element;
     let depth = 0;
     let owner: Element | null = null;
     while (current && !isDocumentSurface(current)) {
         if (depth > maxComposedAncestorDepth) return null;
-        if (cache && cache.controlOwners.has(current)) {
-            owner = cache.controlOwners.get(current)!;
+        if (controlOwners?.has(current)) {
+            owner = controlOwners.get(current)!;
             break;
         }
         if (isTranslationTooltip(current)) break;
@@ -450,9 +453,9 @@ export function findTranslationControlOwner(element: Element): Element | null {
         current = getComposedParent(current);
         depth += 1;
     }
-    if (cache) {
-        for (const item of chain) cache.controlOwners.set(item, owner);
-        if (current && !isDocumentSurface(current)) cache.controlOwners.set(current, owner);
+    if (controlOwners) {
+        for (const item of chain) controlOwners.set(item, owner);
+        if (current && !isDocumentSurface(current)) controlOwners.set(current, owner);
     }
     return owner;
 }
@@ -482,11 +485,11 @@ function computeHasNestedTranslationControl(element: Element): boolean {
 function hasNestedTranslationControl(element: Element): boolean {
     const cache = getActiveDomReadCache();
     if (cache) {
-        const cached = cache.nestedControls.get(element);
+        const cached = cache.nestedControls?.get(element);
         if (cached !== undefined) return cached;
     }
     const result = computeHasNestedTranslationControl(element);
-    cache?.nestedControls.set(element, result);
+    if (cache) (cache.nestedControls ??= new WeakMap()).set(element, result);
     return result;
 }
 

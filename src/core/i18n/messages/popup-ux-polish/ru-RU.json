@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "Включить",
+  "popup.disabled.bannerHint": "Расширение приостановлено",
+  "popup.languageSwap.swap": "Поменять языки местами",
+  "popup.languageSwap.toggleTarget": "Переключить язык перевода на {language}",
+  "popup.services.configureAction": "Настроить",
+  "popup.commandPalette.title": "Палитра команд",
+  "popup.commandPalette.openWithShortcut": "Открыть палитру команд ({shortcut})",
+  "popup.onboarding.shortcutHint": "Палитра команд · Ctrl при наведении для перевода"
+}

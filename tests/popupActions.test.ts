@@ -3,6 +3,8 @@ import {resolve} from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
 import {buildConfigDiff} from '@/src/core/config/diff';
 import {createPopupPageFontActions, type PopupPageFontState} from '@/src/app/popup/pageFontActions';
+import {popupUxPolishChineseMessages, popupUxPolishMessages} from '@/src/core/i18n/messages/popupUxPolish';
+import {UI_LANGUAGE_OPTIONS} from '@/src/core/i18n';
 
 describe('Popup actions across configuration and page state', () => {
     it('关闭前的记忆字段保存在配置中但不重复进入用户差异预览', () => {
@@ -16,6 +18,22 @@ describe('Popup actions across configuration and page state', () => {
         expect(popup).not.toContain('setPluginEnabled');
         expect(popup).toContain('v-if="!config.on"');
         expect(settings).toContain('v-model="config.on"');
+    });
+
+    it('popup-ux-polish 八语资源键与占位符完全对齐', () => {
+        const expectedKeys = Object.keys(popupUxPolishChineseMessages).sort();
+        expect(expectedKeys.length).toBeGreaterThanOrEqual(8);
+        for (const {value: locale} of UI_LANGUAGE_OPTIONS) {
+            const catalog = popupUxPolishMessages[locale];
+            expect(Object.keys(catalog).sort()).toEqual(expectedKeys);
+            for (const key of expectedKeys) {
+                const value = catalog[key as keyof typeof catalog];
+                expect(value.trim().length).toBeGreaterThan(0);
+                expect(value).not.toMatch(/\bBeta\b|测试版/u);
+            }
+            expect(catalog['popup.languageSwap.toggleTarget']).toContain('{language}');
+            expect(catalog['popup.commandPalette.openWithShortcut']).toContain('{shortcut}');
+        }
     });
 });
 

@@ -21,6 +21,9 @@ import {
     unmountVocabularyReencounter,
     mountPersonalCorrections,
     unmountPersonalCorrections,
+    isCommandPaletteMounted,
+    openCommandPalette,
+    closeCommandPalette,
     VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE,
 } from '@/userscript/unsupportedCapabilities';
 
@@ -108,4 +111,7 @@ describe('userscript extension-only capability stubs', () => {
     await expect(mountMangaEntry()).resolves.toBeUndefined();
     expect(unmountMangaEntry()).toBeUndefined();
     expect(unsubscribe()).toBeUndefined();
+    expect(isCommandPaletteMounted()).toBe(false);
+    await expect(openCommandPalette()).resolves.toBeUndefined();
+    expect(closeCommandPalette()).toBeUndefined();
  });

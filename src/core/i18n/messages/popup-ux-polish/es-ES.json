@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "Activar ahora",
+  "popup.disabled.bannerHint": "Extensión en pausa",
+  "popup.languageSwap.swap": "Intercambiar idiomas de origen y destino",
+  "popup.languageSwap.toggleTarget": "Cambiar idioma de destino a {language}",
+  "popup.services.configureAction": "Configurar",
+  "popup.commandPalette.title": "Paleta de comandos",
+  "popup.commandPalette.openWithShortcut": "Abrir paleta de comandos ({shortcut})",
+  "popup.onboarding.shortcutHint": "Paleta de comandos · Mantén Ctrl al pasar para traducir"
+}

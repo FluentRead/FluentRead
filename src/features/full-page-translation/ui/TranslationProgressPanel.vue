@@ -21,6 +21,8 @@
       :data-completed="progress.completed ?? 0"
       :data-failed="progress.failed ?? 0"
       :data-retryable="progress.retryable ?? 0"
+      :data-failure-reason="progress.failureReason || undefined"
+      :data-fallback-service="progress.fallbackService?.id || undefined"
     >
       <span
         v-if="isCompact"
@@ -62,6 +64,9 @@
           <small v-if="isModalWaiting">
             {{ t('fullPage.progress.modalWaiting') }}
           </small>
+          <small v-else-if="failureReasonText" class="fr-progress-failure-reason">
+            {{ failureReasonText }}
+          </small>
           <small v-else-if="progress.offscreen > 0">
             {{ t('fullPage.progress.offscreenHint', {count: progress.offscreen}) }}
           </small>
@@ -70,6 +75,16 @@
         <div v-if="hasFailures" class="fr-progress-actions">
           <button type="button" class="fr-progress-action" :disabled="!canRecover" @click="runFailureAction('retry')">{{ t('fullPage.progress.retryFailed') }}</button>
           <button type="button" class="fr-progress-action" :disabled="!canRecover" @click="runFailureAction('locate')">{{ t('fullPage.progress.locateFailed') }}</button>
+          <button
+            v-if="fallbackService"
+            type="button"
+            class="fr-progress-action fr-progress-action-fallback"
+            data-action="retry-fallback"
+            :disabled="!canRecover"
+            :title="fallbackActionTitle"
+            :aria-label="fallbackActionTitle"
+            @click="runFailureAction('retry-fallback')"
+          >{{ t('readingUx.progress.retryWithFallback') }}</button>
         </div>
 
         <button type="button" class="fr-progress-dismiss" :aria-label="t('fullPage.progress.hide')" :title="t('fullPage.progress.hideTitle')" @click="dismiss">
@@ -88,6 +103,7 @@ import {
   getFullPageTranslationProgress,
   runFullPageFailureAction,
   type FullPageFailureAction,
+  type FullPageFailureReason,
   subscribeFullPageTranslationProgress,
 } from '@/src/features/full-page-translation/progress';
 import {config, subscribeConfig} from '@/src/services/config/store';
@@ -133,9 +149,25 @@ const visibility = createProgressPanelVisibility((mode) => { displayMode.value =
 watch([progress, floatingBallEnabled, dismissedSessionId], () => {
   visibility.update(progress.value, floatingBallEnabled.value, progress.value.sessionId === dismissedSessionId.value);
 }, {immediate: true, flush: 'sync'});
+const FAILURE_REASON_KEYS: Record<FullPageFailureReason, string> = {
+  'rate-limit': 'readingUx.progress.reason.rateLimit',
+  timeout: 'readingUx.progress.reason.timeout',
+  auth: 'readingUx.progress.reason.auth',
+  network: 'readingUx.progress.reason.network',
+  'service-unavailable': 'readingUx.progress.reason.serviceUnavailable',
+  unknown: 'readingUx.progress.reason.unknown',
+};
+
 const isModalWaiting = computed(() => progress.value.modalPhase === 'waiting');
 const hasFailures = computed(() => (progress.value.failed ?? 0) > 0);
 const canRecover = computed(() => (progress.value.retryable ?? progress.value.failed ?? 0) > 0);
+const failureReasonText = computed(() => hasFailures.value && progress.value.failureReason
+  ? t(FAILURE_REASON_KEYS[progress.value.failureReason])
+  : '');
+const fallbackService = computed(() => hasFailures.value ? progress.value.fallbackService : undefined);
+const fallbackActionTitle = computed(() => fallbackService.value
+  ? t('readingUx.progress.retryWithFallbackTitle', {service: fallbackService.value.label})
+  : '');
 const panelTitle = computed(() => hasFailures.value && progress.value.running === 0 && progress.value.queued === 0
   ? t('fullPage.progress.failuresTitle')
   : progress.value.modalPhase === 'translating'
@@ -149,11 +181,17 @@ const compactStatusLabel = computed(() => progress.value.offscreen > 0
   : t('fullPage.progress.compactActive'));
 
 const statusLabel = computed(() => {
-  return t('fullPage.progress.aria', {
+  const base = t('fullPage.progress.aria', {
     running: progress.value.running,
     remaining: progress.value.remaining,
     offscreen: progress.value.offscreen,
-  }) + (hasFailures.value ? ` · ${t('fullPage.progress.summaryAria', {completed: progress.value.completed ?? 0, failed: progress.value.failed ?? 0})}` : '');
+  });
+  if (!hasFailures.value) return base;
+  const summary = t('fullPage.progress.summaryAria', {
+    completed: progress.value.completed ?? 0,
+    failed: progress.value.failed ?? 0,
+  });
+  return failureReasonText.value ? `${base} · ${summary} · ${failureReasonText.value}` : `${base} · ${summary}`;
 });
 
 function updatePreferredTheme(event?: MediaQueryListEvent): void {
@@ -321,6 +359,10 @@ onBeforeUnmount(() => {
   font-size: 11px;
 }
 
+.fr-progress-copy small.fr-progress-failure-reason {
+  color: var(--fr-warning-text, rgb(146, 64, 14));
+}
+
 .fr-progress-dismiss {
   display: grid;
   grid-area: 1 / 3;
@@ -364,6 +406,7 @@ onBeforeUnmount(() => {
 .fr-progress-action { min-height: 32px; border: 1px solid #d5dbe6; border-radius: 8px; padding: 3px 8px; background: #ffffff; color: #161b26; cursor: pointer; font: inherit; font-weight: 500; overflow-wrap: anywhere; transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease; }
 .fr-progress-action:active:not(:disabled) { transform: scale(.98); }
 .fr-progress-action:first-child { border-color: transparent; background: #fff0f5; color: #d4235a; font-weight: 600; }
+.fr-progress-action-fallback { grid-column: 1 / -1; border-color: rgba(212, 35, 90, 0.24); background: rgba(255, 240, 245, 0.72); color: var(--fr-accent-strong, rgb(159, 18, 57)); font-weight: 600; }
 .fr-progress-action:disabled { opacity: .45; cursor: default; }
 .fr-progress-action:focus-visible { outline: 2px solid #d4235a; outline-offset: 2px; }
 .fr-idle .fr-progress-indicator i { animation: none; }
@@ -398,8 +441,10 @@ onBeforeUnmount(() => {
 }
 
 .fr-dark .fr-progress-warning { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+.fr-dark .fr-progress-copy small.fr-progress-failure-reason { color: var(--fr-warning-text-dark, rgb(252, 211, 77)); }
 .fr-dark .fr-progress-action { border-color: #272e3d; background: #1e2430; color: #f0f3f8; }
 .fr-dark .fr-progress-action:first-child { border-color: transparent; background: rgba(239, 71, 118, 0.18); color: #ff7fa3; }
+.fr-dark .fr-progress-action-fallback { border-color: rgba(255, 127, 163, 0.28); background: rgba(239, 71, 118, 0.14); color: var(--fr-accent-soft-dark, rgb(255, 154, 183)); }
 
 .fr-dark .fr-progress-copy small,
 .fr-dark .fr-progress-dismiss {

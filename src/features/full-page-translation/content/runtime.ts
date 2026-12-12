@@ -139,6 +139,7 @@ import {refreshModalSession} from './modalSession';
 import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from './attributeMutationBatch';
 import {prepareTranslationStyleRoot} from './styleRoots';
 import {createFullPageSessionState, type FullPageSession} from './fullPageSession';
+import {runFullPageFallbackRetry} from './failureRecovery';
 import {createFullPageDiagnosticTracker, scheduleFullPageProgressPublish as publishFullPageProgress} from './runtimeDiagnostics';
 import {addCandidateOwnerKey, candidateLifecycleSource, forgetScheduledCandidate, isOwnTranslationMutation, isUserCancelledCandidate, rememberUserCancelledCandidate, removeCandidateObservation, removeCandidateOwnerKey, removeScheduledForStateTarget as removeScheduledForTarget, resolveFullPageRetryCandidate, resolveStatefulMutationTarget} from './runtimeMutationOwnership';
 import {attachFullPageSessionEvents} from './runtimeSessionEvents';
@@ -284,15 +285,15 @@ function markFailedTranslation(
     const remainingWait = () => retryAt === undefined || (!retryIsCurrent())
         || (!owner && !snapshot?.requestOverridesApplied && snapshot?.service !== config.service)
         ? 0 : Math.max(0, retryAt - Date.now());
-    if (owner?.active && fullPageSession === owner) {
-        if (diagnostic.code !== 'cancelled') {
-            diagnosticTracker.recordFailure(owner, node, {diagnostic, state: attempt.state, retryAt});
-        }
+    if (owner?.active && fullPageSession === owner && diagnostic.code !== 'cancelled') {
+        owner.failedServices.add(snapshot?.service ?? owner.translationConfig.service);
+        diagnosticTracker.recordFailure(owner, node, {diagnostic, state: attempt.state, retryAt});
     }
     const retry = (): boolean => {
-        if (!retryIsCurrent() || remainingWait() > 0) return false;
+        const fallbackConfig = owner?.pendingFallbackConfig;
+        if (!retryIsCurrent() || (!fallbackConfig && remainingWait() > 0)) return false;
         if (owner) return queueFullPageFailedCandidate(owner, candidate, attempt.state.sourceText,
-            () => { scheduleFullPageProgressPublish(owner); scheduleFullPageDrain(owner); }, retryIsCurrent);
+            () => { scheduleFullPageProgressPublish(owner); scheduleFullPageDrain(owner); }, retryIsCurrent, fallbackConfig);
         const retrySnapshot = snapshot?.requestOverridesApplied ? snapshot : undefined;
         void translateTarget(candidate,
             retrySnapshot?.displayMode ?? (resolveCurrentSiteTranslationDisplay(config) === styles.bilingualTranslation ? "bilingual" : "single"),
@@ -558,9 +559,9 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
     const statefulSession = owner?.active ? owner : fullPageSession?.active ? fullPageSession : undefined;
     statefulSession?.unchangedCandidates.delete(getTranslationCandidateKey(candidate));
     const remountCapitulations = statefulSession?.bilingualRemountCapitulations ?? hoverBilingualRemountCapitulations;
-    const translationConfig = owner?.active ? owner.translationConfig
-        : translationConfigOverride ?? captureFullPageTranslationConfig();
-    const requestOwner = statefulSession?.active && getTranslationInvocationIdentity(statefulSession.translationConfig) === getTranslationInvocationIdentity(translationConfig) ? statefulSession : undefined;
+    const translationConfig = translationConfigOverride ?? (owner?.active ? owner.translationConfig : captureFullPageTranslationConfig());
+    const stateInvocationIdentity = getTranslationInvocationIdentity(owner?.active ? owner.translationConfig : translationConfig);
+    const requestOwner = owner?.active ? owner : (statefulSession?.active && getTranslationInvocationIdentity(statefulSession.translationConfig) === getTranslationInvocationIdentity(translationConfig) ? statefulSession : undefined);
     const requestSession = requestOwner ?? getHoverTranslationRequestSession(); const requestCommitGeneration = requestSession.renderCommitGeneration ?? 0;
     const existingNode = resolveTranslationStateNode(candidate);
     const current = existingNode ? getTranslationState(existingNode) : undefined;
@@ -576,7 +577,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         candidate = {...candidate, applicationShellPolicyId: current.applicationShellPolicyId};
     }
     if (existingNode && (current?.phase === "loading" || current?.phase === "translated")) {
-        const nextIdentity = getTranslationInvocationIdentity(translationConfig);
+        const nextIdentity = stateInvocationIdentity;
         const shouldSwitchProfile = Boolean(nextIdentity && current.translationInvocationIdentity !== nextIdentity);
         if (current.phase === "loading" && !shouldSwitchProfile) return {status: "owned"};
         const retryAnchor = candidate.nodes?.[0] ?? existingNode;
@@ -625,7 +626,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         return {status: current.phase === "loading" ? "owned" : "committed"};
     }
     if (current?.phase === "error" && existingNode) {
-        if (slide && current.translationInvocationIdentity === getTranslationInvocationIdentity(translationConfig)) return {status: 'owned'};
+        if (slide && current.translationInvocationIdentity === stateInvocationIdentity) return {status: 'owned'};
         if (current.syntheticSegment) {
             const sourceNodes = Array.from(existingNode.childNodes).filter((node) =>
                 !isElementNode(node) || !node.matches('[data-fr-translation-owned="true"]'),
@@ -664,11 +665,11 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         }
         if (slide && displayMode === 'bilingual' && blocksBilingualRemountCandidate(remountCapitulations, candidate.element, extracted,
             candidate.allowTopLevelApplicationShell === true,
-            getTranslationInvocationIdentity(translationConfig), candidate.nodes, candidate.scope)) return {kind: 'owned' as const};
+            stateInvocationIdentity, candidate.nodes, candidate.scope)) return {kind: 'owned' as const};
         if (!slide) {
             resetBilingualArtifactHostWriteBudget(candidate.element);
             forgetBilingualRemountCandidate(remountCapitulations, candidate.element, extracted,
-                candidate.allowTopLevelApplicationShell === true, getTranslationInvocationIdentity(translationConfig),
+                candidate.allowTopLevelApplicationShell === true, stateInvocationIdentity,
                 candidate.nodes, candidate.scope);
         }
         // 同语言检测只是节流优化；不确定、短 Latin 与纯 Han 必须 fail-open，
@@ -751,7 +752,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             sourceText,
             sourceTextNodes,
             candidate.allowTopLevelApplicationShell === true,
-            getTranslationInvocationIdentity(translationConfig),
+            stateInvocationIdentity,
             candidate.scope,
             candidate.applicationShellPolicyId,
         );
@@ -945,12 +946,12 @@ function drainFullPage(session: FullPageSession): void {
             forgetCandidate(session, candidate);
             continue;
         }
-        const forceFailedRequest = session.pendingMetadata.get(key)?.forceFailedRequest === true;
+        const pendingMeta = session.pendingMetadata.get(key); const forceFailedRequest = pendingMeta?.forceFailedRequest === true;
         removeFullPagePending(session, key, candidate);
         session.inFlightCandidates.set(key, candidate);
         if (priority.band === 'background') session.foregroundDispatchesSinceBackground = 0;
         else session.foregroundDispatchesSinceBackground += 1;
-        void translateTarget(candidate, session.translationConfig.displayMode, !forceFailedRequest, session, undefined, forceFailedRequest)
+        void translateTarget(candidate, session.translationConfig.displayMode, !forceFailedRequest, session, pendingMeta?.translationConfigOverride, forceFailedRequest)
             .then(
                 (outcome) => finalizeFullPageCandidate(session, candidate, outcome),
                 (error) => {
@@ -1753,12 +1754,11 @@ function createFullPageSession(
         releaseSourceStability: current => {pendingScopeChecks.cancel(current);translationSourceStability.dispose(current);},
         finishProgress: finishFullPageTranslationProgress,
     });
-    session.unsubscribeOutcomeChanges = bindFullPageOutcomeRecovery(session,
-        () => fullPageSession === session, () => scheduleFullPageProgressPublish(session),
-        () => showTranslationRetryWait(getFullPageTranslationDiagnostic()));
+    session.unsubscribeOutcomeChanges = bindFullPageOutcomeRecovery(session, () => fullPageSession === session,
+        () => scheduleFullPageProgressPublish(session), () => showTranslationRetryWait(getFullPageTranslationDiagnostic()),
+        (retryAll) => runFullPageFallbackRetry(session, config, diagnosticTracker.getLatestFailure(session)?.diagnostic.code, retryAll));
     return session;
 }
-
 
 function stopFullPageSession(): void {
     const session = fullPageSession;
@@ -1770,7 +1770,7 @@ export function invalidateFullPageTranslationSessionCache(): void { if (fullPage
 /** 新路由取消旧请求并重扫当前 DOM；旧页面的熔断和无需变更判定不能压住新页面。 */
 export function resetFullPageTranslationRouteState(): void {
     notifyFullPageTranslationDiagnostic(undefined);
-    if (fullPageSession) { diagnosticTracker.clearSession(fullPageSession); scheduleDisconnectedCandidatePrune(fullPageSession); }
+    if (fullPageSession) { fullPageSession.failedServices.clear(); diagnosticTracker.clearSession(fullPageSession); scheduleDisconnectedCandidatePrune(fullPageSession); }
     cancelPendingHoverTranslation();
     translationSourceStability.reset();
     hoverBilingualRemountCapitulations = createBilingualRemountCapitulationRegistry();

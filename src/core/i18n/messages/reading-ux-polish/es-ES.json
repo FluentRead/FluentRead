@@ -1,0 +1,16 @@
+{
+  "readingUx.floatingBall.displayModeBilingual": "Vista bilingüe · Clic para mostrar solo traducción",
+  "readingUx.floatingBall.displayModeSingle": "Solo traducción · Clic para vista bilingüe",
+  "readingUx.floatingBall.displayModeSiteLocked": "Este sitio está fijado en modo solo traducción en las reglas del sitio",
+  "readingUx.floatingBall.displayModeSaveFailed": "No se pudo cambiar el modo de visualización. Inténtalo de nuevo.",
+  "readingUx.floatingBall.commandPalette": "Paleta de comandos",
+  "readingUx.floatingBall.commandPaletteWithShortcut": "Paleta de comandos ({shortcut})",
+  "readingUx.progress.reason.rateLimit": "Límite de solicitudes alcanzado — reintenta o usa un servicio alternativo",
+  "readingUx.progress.reason.timeout": "Tiempo de espera agotado — reintenta o usa un servicio alternativo",
+  "readingUx.progress.reason.auth": "Error de autenticación o configuración — prueba un servicio alternativo",
+  "readingUx.progress.reason.network": "Error de red — comprueba tu conexión y reintenta",
+  "readingUx.progress.reason.serviceUnavailable": "Servicio de traducción no disponible — prueba un servicio alternativo",
+  "readingUx.progress.reason.unknown": "Algunos segmentos fallaron — inténtalo de nuevo",
+  "readingUx.progress.retryWithFallback": "Reintentar con respaldo",
+  "readingUx.progress.retryWithFallbackTitle": "Reintentar segmentos fallidos con {service} (sin cambiar el servicio predeterminado)"
+}

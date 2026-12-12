@@ -1,0 +1,16 @@
+{
+  "readingUx.floatingBall.displayModeBilingual": "対訳表示中 · クリックで訳文のみに切替",
+  "readingUx.floatingBall.displayModeSingle": "訳文のみ表示中 · クリックで対訳表示に切替",
+  "readingUx.floatingBall.displayModeSiteLocked": "このサイトは訳文のみに固定されています（サイトルールで変更可）",
+  "readingUx.floatingBall.displayModeSaveFailed": "表示モードの切替に失敗しました。もう一度お試しください。",
+  "readingUx.floatingBall.commandPalette": "コマンドパレット",
+  "readingUx.floatingBall.commandPaletteWithShortcut": "コマンドパレット ({shortcut})",
+  "readingUx.progress.reason.rateLimit": "レート制限中です。少し待って再試行するか予備サービスをお試しください",
+  "readingUx.progress.reason.timeout": "応答がタイムアウトしました。再試行または予備サービスをお試しください",
+  "readingUx.progress.reason.auth": "認証またはサービス設定に問題があります。予備サービスをお試しください",
+  "readingUx.progress.reason.network": "ネットワーク接続エラーです。接続を確認して再試行してください",
+  "readingUx.progress.reason.serviceUnavailable": "翻訳サービスが一時利用できません。予備サービスをお試しください",
+  "readingUx.progress.reason.unknown": "一部の段落の翻訳に失敗しました。再試行してください",
+  "readingUx.progress.retryWithFallback": "予備サービスで再試行",
+  "readingUx.progress.retryWithFallbackTitle": "「{service}」で失敗した段落を再試行（既定サービスは変更されません）"
+}

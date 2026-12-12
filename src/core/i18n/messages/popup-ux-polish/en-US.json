@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "Enable now",
+  "popup.disabled.bannerHint": "Extension is paused",
+  "popup.languageSwap.swap": "Swap source and target languages",
+  "popup.languageSwap.toggleTarget": "Switch target language to {language}",
+  "popup.services.configureAction": "Configure",
+  "popup.commandPalette.title": "Command palette",
+  "popup.commandPalette.openWithShortcut": "Open command palette ({shortcut})",
+  "popup.onboarding.shortcutHint": "Command palette · Hold Ctrl on hover to translate"
+}

@@ -642,3 +642,101 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   }
   .settings-app .sidebar .mobile-settings-navigation { font-size: 16px; }
 }
+
+/* 侧栏「已修改项」紧凑概览入口与搜索落地焦点高亮提示 */
+.settings-app .sidebar .modified-summary-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  width: 100%;
+  min-height: 32px;
+  margin-bottom: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--fr-control-radius, 8px);
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.settings-app .sidebar .modified-summary-trigger > span:nth-of-type(1) {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-app .sidebar .modified-summary-trigger.has-changes {
+  border-color: color-mix(in srgb, var(--brand) 32%, var(--line));
+  color: var(--ink);
+  background: color-mix(in srgb, var(--brand) 5%, var(--surface));
+}
+.settings-app .sidebar .modified-summary-trigger:hover {
+  border-color: color-mix(in srgb, var(--brand) 48%, var(--line));
+  color: var(--brand-strong);
+  background: var(--brand-soft);
+}
+.settings-app .sidebar .modified-summary-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.settings-app .sidebar .modified-summary-trigger.has-changes .modified-summary-badge {
+  border-color: transparent;
+  color: var(--brand-strong);
+  background: var(--brand-soft);
+}
+@media (max-width: 700px) {
+  .settings-app .sidebar .modified-summary-trigger {
+    order: 4;
+    width: auto;
+    margin-bottom: 0;
+    min-height: 36px;
+  }
+}
+
+.fr-search-target-highlight {
+  position: relative;
+  border-radius: var(--fr-radius-md, 10px);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 68%, transparent),
+    0 0 0 6px color-mix(in srgb, var(--brand) 16%, transparent);
+  background-color: color-mix(in srgb, var(--brand) 6%, transparent);
+  animation: fr-search-target-pulse 1.6s var(--fr-ease-out, ease-out) 1;
+}
+.fr-search-target-highlight.is-reduced-motion {
+  animation: none;
+  box-shadow: 0 0 0 2px var(--brand-strong);
+}
+@keyframes fr-search-target-pulse {
+  0% {
+    box-shadow: 0 0 0 2px var(--brand), 0 0 0 0 color-mix(in srgb, var(--brand) 30%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 2px var(--brand), 0 0 0 8px color-mix(in srgb, var(--brand) 14%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent), 0 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fr-search-target-highlight {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--brand-strong);
+  }
+}

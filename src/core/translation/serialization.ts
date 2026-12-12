@@ -293,6 +293,7 @@ function collectSnapshotSlots(
     shouldStayOriginal?: (element: Element) => boolean,
     ignoredExtensionElement?: Element,
     protectionOptions?: TranslationTextProtectionOptions,
+    protectionCache = createTranslationTextProtectionCache(),
 ): TranslationTextSlot[] {
     const document = liveRoot.ownerDocument;
     if (!document?.createTreeWalker) return [];
@@ -302,7 +303,6 @@ function collectSnapshotSlots(
     const liveWalker = document.createTreeWalker(liveRoot, 4);
     const cloneWalker = document.createTreeWalker(cloneRoot, 4);
     const slots: TranslationTextSlot[] = [];
-    const protectionCache = createTranslationTextProtectionCache();
     let liveNode = liveWalker.nextNode();
     let cloneNode = cloneWalker.nextNode();
     while (liveNode && cloneNode) {
@@ -330,6 +330,7 @@ export function createTranslationSourceSnapshot(
     ignoredExtensionElement?: Element,
     protectionOptions?: TranslationTextProtectionOptions,
     shouldOmitFromTranslation?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
 ): TranslationSourceSnapshot {
     return withSynchronousDomReadCache(getActiveDomReadCache() ?? createSynchronousDomReadCache(), () => {
         const clone = cloneTranslationElementInert(node);
@@ -347,6 +348,7 @@ export function createTranslationSourceSnapshot(
             shouldStayOriginal,
             ignoredExtensionElement,
             protectionOptions,
+            protectionCache,
         );
         // 先完成文本槽映射，再依据实时状态裁剪展示副本。仅从 provider 槽排除还不够：
         // sanitizer 会去掉宿主 class/hidden/style，并展开 textarea 等非内联标签，

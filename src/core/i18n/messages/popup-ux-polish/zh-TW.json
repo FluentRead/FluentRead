@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "立即開啟",
+  "popup.disabled.bannerHint": "外掛已暫停，開啟後恢復翻譯",
+  "popup.languageSwap.swap": "交換來源語言與目標語言",
+  "popup.languageSwap.toggleTarget": "切換目標語言為 {language}",
+  "popup.services.configureAction": "去設定",
+  "popup.commandPalette.title": "命令面板",
+  "popup.commandPalette.openWithShortcut": "開啟命令面板 ({shortcut})",
+  "popup.onboarding.shortcutHint": "開啟命令面板 · 懸停按 Ctrl 即時譯"
+}

@@ -47,6 +47,7 @@ export function* getFullPageModalOutcomePhases(session: OutcomeSession, targets:
 
 export function bindFullPageOutcomeRecovery(
     session: OutcomeSession, isCurrent: () => boolean, publish: () => void, onRetryBlocked?: () => void,
+    onRetryFallback?: (retryAll: () => number) => number,
 ): () => void {
     const current = () => session.active && isCurrent();
     const stop = subscribeTranslationStateChanges((node, state) => {
@@ -61,6 +62,9 @@ export function bindFullPageOutcomeRecovery(
             const retried = session.outcomes.retry(eligible);
             if (!retried) onRetryBlocked?.();
             return retried;
+        }
+        if (action === 'retry-fallback') {
+            return onRetryFallback ? onRetryFallback(() => session.outcomes.retry(eligible)) : 0;
         }
         const target = session.outcomes.firstFailure(eligible);
         if (!target) return 0;

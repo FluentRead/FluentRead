@@ -1,0 +1,16 @@
+{
+  "readingUx.floatingBall.displayModeBilingual": "Двуязычный режим · Нажмите для показа только перевода",
+  "readingUx.floatingBall.displayModeSingle": "Только перевод · Нажмите для двуязычного режима",
+  "readingUx.floatingBall.displayModeSiteLocked": "Для этого сайта закреплён режим только перевода в правилах сайтов",
+  "readingUx.floatingBall.displayModeSaveFailed": "Не удалось переключить режим отображения. Повторите попытку.",
+  "readingUx.floatingBall.commandPalette": "Палитра команд",
+  "readingUx.floatingBall.commandPaletteWithShortcut": "Палитра команд ({shortcut})",
+  "readingUx.progress.reason.rateLimit": "Превышен лимит запросов — повторите позже или используйте резервный сервис",
+  "readingUx.progress.reason.timeout": "Время ожидания истекло — повторите или используйте резервный сервис",
+  "readingUx.progress.reason.auth": "Ошибка авторизации или настроек — попробуйте резервный сервис",
+  "readingUx.progress.reason.network": "Ошибка сети — проверьте подключение и повторите",
+  "readingUx.progress.reason.serviceUnavailable": "Сервис перевода недоступен — попробуйте резервный сервис",
+  "readingUx.progress.reason.unknown": "Не удалось перевести часть фрагментов — попробуйте снова",
+  "readingUx.progress.retryWithFallback": "Резервный сервис",
+  "readingUx.progress.retryWithFallbackTitle": "Повторить неудачные фрагменты через {service} (основной сервис не изменится)"
+}

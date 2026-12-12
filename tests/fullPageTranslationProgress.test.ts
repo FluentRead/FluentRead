@@ -693,6 +693,42 @@ describe('进度面板组件实时订阅与显隐', () => {
     expect(state.isVisible).toBe(false);
   });
 
+  it('存在失败原因与备用服务时渲染冷静提示并触发 retry-fallback 动作', () => {
+    const sessionId = startFullPageTranslationProgress();
+    const action = vi.fn(() => 2);
+    progressApi.setFullPageFailureActions(sessionId, action);
+    updateFullPageTranslationProgress(sessionId, {
+      running: 0,
+      queued: 0,
+      offscreen: 0,
+      completed: 5,
+      failed: 2,
+      retryable: 2,
+      failureReason: 'rate-limit',
+      fallbackService: {id: 'freeTranslation', label: '免费翻译服务组合'},
+    });
+    vi.advanceTimersByTime(180);
+    expect(state.failureReasonText).toBe('readingUx.progress.reason.rateLimit');
+    expect(state.fallbackService).toEqual({id: 'freeTranslation', label: '免费翻译服务组合'});
+    expect(state.fallbackActionTitle).toBe('readingUx.progress.retryWithFallbackTitle');
+    expect(state.statusLabel).toContain('readingUx.progress.reason.rateLimit');
+    state.runFailureAction('retry-fallback');
+    expect(action).toHaveBeenCalledExactlyOnceWith('retry-fallback');
+
+    updateFullPageTranslationProgress(sessionId, {
+      running: 0,
+      queued: 0,
+      offscreen: 0,
+      failed: 1,
+      failureReason: null,
+      fallbackService: null,
+    });
+    expect(state.failureReasonText).toBe('');
+    expect(state.fallbackService).toBeUndefined();
+    expect(state.fallbackActionTitle).toBe('');
+    finishFullPageTranslationProgress(sessionId);
+  });
+
 });
 
 // 以下只追加真实 key 化面板的完整渲染 owner，保留上方原进度、重入及 setup 用例。
@@ -992,6 +1028,37 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
         h.assertHost();
       }
       expect(h.observers.some(entry => entry.root === h.root && entry.active)).toBe(true);
+    } finally {await h.close();}
+  });
+
+  it('完整 DOM 渲染失败原因提示与“用备用服务重试”按钮并在点击后触发 retry-fallback', async () => {
+    const h = await fullRender('zh-CN');
+    try {
+      const sessionId = startFullPageTranslationProgress();
+      const action = vi.fn(() => 1);
+      progressApi.setFullPageFailureActions(sessionId, action);
+      await publish(h, sessionId, {
+        running: 0,
+        queued: 0,
+        offscreen: 0,
+        completed: 3,
+        failed: 1,
+        retryable: 1,
+        failureReason: 'timeout',
+        fallbackService: {id: 'freeTranslation', label: '免费翻译服务组合'},
+      });
+      await h.advance(180);
+      const panel = h.panel()!;
+      expect(panel.getAttribute('data-failure-reason')).toBe('timeout');
+      expect(panel.getAttribute('data-fallback-service')).toBe('freeTranslation');
+      expect(panel.querySelector('.fr-progress-failure-reason')?.textContent?.trim()).toBe('服务响应超时，可重试或改用备用服务');
+      const fallbackBtn = panel.querySelector<HTMLButtonElement>('[data-action="retry-fallback"]')!;
+      expect(fallbackBtn).not.toBeNull();
+      expect(fallbackBtn.textContent?.trim()).toBe('用备用服务重试');
+      expect(fallbackBtn.getAttribute('title')).toContain('免费翻译服务组合');
+      fallbackBtn.click();
+      expect(action).toHaveBeenCalledExactlyOnceWith('retry-fallback');
+      finishFullPageTranslationProgress(sessionId);
     } finally {await h.close();}
   });
 });

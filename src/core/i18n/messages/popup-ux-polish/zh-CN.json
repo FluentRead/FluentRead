@@ -1,0 +1,10 @@
+{
+  "popup.disabled.enableNow": "立即开启",
+  "popup.disabled.bannerHint": "插件已暂停，开启后恢复翻译",
+  "popup.languageSwap.swap": "交换源语言与目标语言",
+  "popup.languageSwap.toggleTarget": "切换目标语言为 {language}",
+  "popup.services.configureAction": "去配置",
+  "popup.commandPalette.title": "命令面板",
+  "popup.commandPalette.openWithShortcut": "打开命令面板 ({shortcut})",
+  "popup.onboarding.shortcutHint": "打开命令面板 · 悬停按 Ctrl 即时译"
+}

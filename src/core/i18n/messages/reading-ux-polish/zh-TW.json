@@ -1,0 +1,16 @@
+{
+  "readingUx.floatingBall.displayModeBilingual": "目前為雙語對照 · 點擊切換為僅譯文",
+  "readingUx.floatingBall.displayModeSingle": "目前為僅譯文 · 點擊切換為雙語對照",
+  "readingUx.floatingBall.displayModeSiteLocked": "此網站已設為僅譯文，可在網站規則中調整",
+  "readingUx.floatingBall.displayModeSaveFailed": "顯示模式切換失敗，請稍後重試",
+  "readingUx.floatingBall.commandPalette": "命令面板",
+  "readingUx.floatingBall.commandPaletteWithShortcut": "命令面板 ({shortcut})",
+  "readingUx.progress.reason.rateLimit": "請求受限，可稍後重試或改用備用服務",
+  "readingUx.progress.reason.timeout": "服務回應逾時，可重試或改用備用服務",
+  "readingUx.progress.reason.auth": "服務驗證或設定異常，可改用備用服務",
+  "readingUx.progress.reason.network": "網路連線異常，請檢查網路後重試",
+  "readingUx.progress.reason.serviceUnavailable": "目前翻譯服務暫時無法使用，可改用備用服務",
+  "readingUx.progress.reason.unknown": "部分段落翻譯失敗，可稍後重試",
+  "readingUx.progress.retryWithFallback": "用備用服務重試",
+  "readingUx.progress.retryWithFallbackTitle": "使用「{service}」重試失敗段落（不變更預設服務）"
+}

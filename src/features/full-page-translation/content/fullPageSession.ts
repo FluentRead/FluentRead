@@ -23,6 +23,10 @@ export interface FullPageSession extends FullPageRequestSessionState, ModalPrior
     automatic: boolean;
     /** 会话启动时冻结所有会改变译文或 DOM 表达的配置，防止设置热更新混入当前页面。 */
     translationConfig: FullPageTranslationConfigSnapshot;
+    /** 当前失败波次内已失败过的服务标识集合，用于挑选不同的备用翻译服务。 */
+    failedServices: Set<string>;
+    /** 仅在执行“用备用服务重试”入队期间短暂挂载的临时快照。 */
+    pendingFallbackConfig?: FullPageTranslationConfigSnapshot;
     progressSessionId: number;
     progressPublishScheduled: boolean;
     outcomes: ReturnType<typeof createFullPageOutcomeRegistry<HTMLElement>>;
@@ -101,6 +105,7 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         scope: ports.scope,
         automatic: ports.automatic === true,
         translationConfig: ports.translationConfig,
+        failedServices: new Set(),
         progressSessionId: ports.progressSessionId,
         progressPublishScheduled: false,
         outcomes: createFullPageOutcomeRegistry<HTMLElement>(),
@@ -145,6 +150,8 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         session.active = false;
         session.unsubscribeOutcomeChanges();
         session.outcomes.clear();
+        session.failedServices.clear();
+        session.pendingFallbackConfig = undefined;
         ports.clearModalPresentation();
         session.modal = null;
         session.modalDirty = false;

@@ -8,11 +8,29 @@
 export const FLUENTREAD_CLOUD_MESSAGE_TYPE = 'fluentReadCloudSync' as const;
 export const FLUENTREAD_CLOUD_DEV_API_URL = 'http://127.0.0.1:8787' as const;
 export const FLUENTREAD_CLOUD_TEST_API_URL = 'http://127.0.0.1:8788' as const;
-export const FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL = 'https://cloud.fluentread.app' as const;
+export const FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL = 'https://cloud.thinkstu.com' as const;
+/** 已下线的历史官方端点；读取持久化状态时迁回当前默认端点，避免用户停留在不可用地址。 */
+export const FLUENTREAD_CLOUD_RETIRED_API_URLS: readonly string[] = ['https://cloud.fluentread.app'];
+
+/**
+ * 临时隐藏「FluentRead 云」同步入口（待服务端与界面调整就绪后恢复展示）。
+ * 开启方式：将此默认值改为 true，或在构建时传入 VITE_FLUENTREAD_CLOUD_ENABLED=true。
+ */
+export const FLUENTREAD_CLOUD_DEFAULT_ENABLED = false;
 
 export interface CloudRuntimeEnv {
     DEV?: boolean;
     VITE_FLUENTREAD_CLOUD_API_URL?: string;
+    VITE_FLUENTREAD_CLOUD_ENABLED?: string;
+}
+
+export function resolveFluentReadCloudEnabled(env?: CloudRuntimeEnv): boolean {
+    const flag = typeof env?.VITE_FLUENTREAD_CLOUD_ENABLED === 'string'
+        ? env.VITE_FLUENTREAD_CLOUD_ENABLED.trim().toLowerCase()
+        : '';
+    if (flag === 'true' || flag === '1') return true;
+    if (flag === 'false' || flag === '0') return false;
+    return FLUENTREAD_CLOUD_DEFAULT_ENABLED;
 }
 
 export function resolveCloudProdApiUrl(env?: CloudRuntimeEnv): string {
@@ -26,6 +44,7 @@ export function resolveCloudDefaultApiUrl(env?: CloudRuntimeEnv): string {
     return env?.DEV ? FLUENTREAD_CLOUD_DEV_API_URL : resolveCloudProdApiUrl(env);
 }
 
+export const FLUENTREAD_CLOUD_SYNC_ENABLED = resolveFluentReadCloudEnabled(import.meta.env);
 export const FLUENTREAD_CLOUD_PROD_API_URL = resolveCloudProdApiUrl(import.meta.env);
 export const FLUENTREAD_CLOUD_DEFAULT_API_URL = resolveCloudDefaultApiUrl(import.meta.env);
 
@@ -78,6 +97,7 @@ export type CloudErrorCode =
     | 'INVALID_OTP'
     | 'UNAUTHORIZED'
     | 'SLOT_NOT_FOUND'
+    | 'ENDPOINT_NOT_FOUND'
     | 'INVALID_PASSPHRASE'
     | 'WRONG_PASSPHRASE'
     | 'CORRUPTED_ENVELOPE'

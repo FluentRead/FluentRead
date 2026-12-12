@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "网络连接失败，请检查服务地址。",
   "error.INVALID_API_URL": "服务地址格式无效。",
   "error.INSECURE_API_URL": "远程自建服务必须使用 HTTPS。",
+  "error.ENDPOINT_NOT_FOUND": "云服务接口不存在（HTTP 404），请检查服务地址是否正确。",
   "error.ROLLBACK_DETECTED": "检测到云端版本回退异常，已中止同步。",
   "error.IDEMPOTENCY_CONFLICT": "重复请求冲突，请稍后重试。",
   "error.INVALID_INPUT": "输入内容无效，请检查后重试。",

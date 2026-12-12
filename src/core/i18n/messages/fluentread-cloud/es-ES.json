@@ -149,6 +149,7 @@
   "error.NETWORK_ERROR": "Error de red. Comprueba el servidor.",
   "error.INVALID_API_URL": "URL de servidor no válida.",
   "error.INSECURE_API_URL": "Los servidores remotos propios deben usar HTTPS.",
+  "error.ENDPOINT_NOT_FOUND": "No se encontró el punto de conexión del servicio en la nube (HTTP 404). Comprueba la URL del servidor.",
   "error.ROLLBACK_DETECTED": "Se detectó reversión de versión en la nube; sincronización cancelada.",
   "error.IDEMPOTENCY_CONFLICT": "Conflicto de solicitud duplicada. Reintenta.",
   "error.INVALID_INPUT": "Entrada no válida. Revísala e inténtalo de nuevo.",

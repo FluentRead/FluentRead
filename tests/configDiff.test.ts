@@ -1,7 +1,10 @@
 import {describe, expect, it} from 'vitest';
 
-import {buildConfigDiff,configDiffFieldLabel} from '@/src/core/config/diff';
+import {buildConfigDiff, configDiffFieldLabel} from '@/src/core/config/diff';
+import {CONFIG_CREDENTIAL_FIELDS} from '@/src/core/config/credentials';
+import {EXCLUDED_DIFF_FIELDS} from '@/src/core/config/diffLabels';
 import {formatRecord} from '@/src/core/config/diffFormatters';
+import {Config} from '@/src/core/config/model';
 import {createApiKeyRequirementKey} from '@/src/core/config/validation';
 
 function group(result: ReturnType<typeof buildConfigDiff>, id: string) {
@@ -1466,5 +1469,278 @@ describe('配置差异与等值比较边界覆盖', () => {
         expect(group(extended, 'tools')?.changes).toEqual(expect.arrayContaining([
             {key: 'personalCorrectionsEnabled', label: '个人校订', before: '关闭', after: '开启'},
         ]));
+    });
+
+    it('Config 全部公开字段均注册中文标签，不回退到原始英文键名', () => {
+        const excluded = new Set<string>([...EXCLUDED_DIFF_FIELDS, ...CONFIG_CREDENTIAL_FIELDS]);
+        const missing = Object.keys(new Config())
+            .filter(field => !excluded.has(field) && !configDiffFieldLabel(field));
+        expect(missing).toEqual([]);
+    });
+
+    it('网站正文适配与视频本地识别模型以简洁中文摘要呈现，不泄露内部规则对象或 CSS 选择器', () => {
+        const denseRule = {
+            id: 'x-com',
+            name: 'X',
+            match: {hosts: ['x.com']},
+            mode: 'augment',
+            protect: ['time', '[role="progressbar"]', '[data-testid="app-bar-back"]', '.x'.repeat(120)],
+            exclude: ['[data-testid="tweetTextarea_0"]', '.ad-slot'],
+        };
+        const nineRules = Array.from({length: 9}, (_, i) => ({...denseRule, id: `rule-${i}`}));
+        const siteDiff = buildConfigDiff(
+            {siteAdaptation: {enabled: true, disabledRuleIds: [], custom: {version: 1, rules: []}}},
+            {siteAdaptation: {enabled: true, disabledRuleIds: [], custom: {version: 1, rules: nineRules}}},
+        );
+        expect(group(siteDiff, 'siteRules')?.changes).toEqual([{
+            key: 'siteAdaptation',
+            label: '网站适配',
+            before: '开启 · 默认规则',
+            after: '开启 · 9 条自定义规则',
+        }]);
+        const serialized = JSON.stringify(siteDiff);
+        expect(serialized).not.toContain('tweetTextarea_0');
+        expect(serialized).not.toContain('disabledRuleIds');
+        expect(serialized).not.toContain('version');
+        expect(serialized).not.toContain('长文本');
+
+        const disabledAndCustom = buildConfigDiff(
+            {siteAdaptation: {enabled: false, disabledRuleIds: [], custom: {version: 1, rules: []}}},
+            {siteAdaptation: {enabled: true, disabledRuleIds: ['builtin-a', 'builtin-b'], custom: {version: 1, rules: nineRules.slice(0, 3)}}},
+        );
+        expect(group(disabledAndCustom, 'siteRules')?.changes).toEqual([{
+            key: 'siteAdaptation',
+            label: '网站适配',
+            before: '关闭',
+            after: '开启 · 已停用 2 条内置规则 · 3 条自定义规则',
+        }]);
+
+        const contentEdited = buildConfigDiff(
+            {siteAdaptation: {enabled: true, disabledRuleIds: [], custom: {version: 1, rules: [denseRule]}}},
+            {siteAdaptation: {enabled: true, disabledRuleIds: [], custom: {version: 1, rules: [{...denseRule, name: 'X Updated'}]}}},
+        );
+        expect(group(contentEdited, 'siteRules')?.changes).toEqual([{
+            key: 'siteAdaptation',
+            label: '网站适配',
+            before: '开启 · 1 条自定义规则',
+            after: '开启 · 1 条自定义规则（内容已更新）',
+        }]);
+
+        const malformedSite = buildConfigDiff(
+            {siteAdaptation: null},
+            {siteAdaptation: {enabled: false, disabledRuleIds: 'bad', custom: null}},
+        );
+        expect(group(malformedSite, 'siteRules')?.changes).toEqual([{
+            key: 'siteAdaptation',
+            label: '网站适配',
+            before: '未设置',
+            after: '关闭',
+        }]);
+
+        const modelDiff = buildConfigDiff({videoLocalModel: 'base'}, {videoLocalModel: 'small'});
+        expect(group(modelDiff, 'videoSubtitles')?.changes).toEqual([{
+            key: 'videoLocalModel',
+            label: '本地语音识别模型',
+            before: 'Whisper Base（标准模型）',
+            after: 'Whisper Small（质量模型）',
+        }]);
+        const tinyDiff = buildConfigDiff({videoLocalModel: 'tiny'}, {videoLocalModel: 'future-whisper'});
+        expect(group(tinyDiff, 'videoSubtitles')?.changes).toEqual([{
+            key: 'videoLocalModel',
+            label: '本地语音识别模型',
+            before: 'Whisper Tiny（轻量模型）',
+            after: 'future-whisper',
+        }]);
+    });
+
+    it('复杂嵌套对象与新增公开字段均输出可读中文摘要且无原始英文属性名', () => {
+        const result = buildConfigDiff({
+            translationStyleProfiles: [],
+            activeTranslationStyleProfileId: '',
+            serviceRegion: {openai: 'us-east'},
+            privacyProtection: {enabled: false, mode: 'mask', categories: ['email', 'secret']},
+            requestHeaderRules: [],
+            serviceRequestLimits: {},
+            modelRequestLimits: {},
+            featureModels: {},
+            discoveredModels: {},
+            smartRouting: {thinkingByTier: {simple: 'off', standard: 'low', complex: 'high'}},
+            videoCourseAutoStart: {bilibili: false, udemy: true, edx: false},
+            videoSourceLanguage: 'auto',
+            videoSubtitleAppearance: {skin: 'classic', position: 'bottom', fontScale: 100, backgroundVisible: true, backgroundOpacity: 56, bilingualOrder: 'original-first', outlineStyle: 'skin', karaoke: false, readingAnnotation: false},
+            videoSentenceLearningAppearance: {layout: 'compact', position: 'top-right', width: 360, fontScale: 100, backgroundOpacity: 94},
+            imageTranslationMangaSites: [],
+            informationHighlight: {enabled: false, style: 'heatmap', color: 'rose', density: 'high', intensity: 'standard', hotkeyEnabled: false, hotkey: 'Alt+H'},
+            contextMenuEntries: {},
+            contextMenuShowTargetLanguage: true,
+            contextMenuShowShortcut: true,
+            selectionClickSelectEnabled: false,
+            selectionClickSelectHotkey: 'Alt+Shift+S',
+            selectionTranslatorAutoDismiss: true,
+            selectionTtsLocalVoice: 'auto',
+            selectionTtsOnlineSources: ['edge', 'youdao'],
+            selectionTtsOpenAiVoice: 'alloy',
+            shareCard: {theme: 'coral', format: 'auto', fontSize: 'medium', translationFirst: false, showSource: true},
+            writing: {enabled: true, service: '', model: '', language: 'target', referenceLanguage: 'off', length: 'auto', tone: 'auto', customPrompt: '', writingHotkey: 'Alt+Shift+W', disabledDomains: []},
+            harness: {enabled: false, trigger: 'click', customHotkey: 'Alt+R', service: '', model: '', explanationDepth: 'concise', learningLevel: 'intermediate', contextMode: 'paragraph', memoryEnabled: false},
+        }, {
+            translationStyleProfiles: [{id: 'p1', name: '夜间纸面'}, 'legacy-profile'],
+            activeTranslationStyleProfileId: 'p1',
+            serviceRegion: {openai: 'eu-west'},
+            privacyProtection: {enabled: true, mode: 'block', categories: ['email', 'phone', 'network', 'customCat']},
+            requestHeaderRules: [
+                {domain: 'api.example.com', removeOrigin: true, removeReferer: true},
+                {domain: 'plain.example.com', removeOrigin: false, removeReferer: false},
+                'invalid-rule',
+            ],
+            serviceRequestLimits: {
+                openai: {enabled: true, limits: {maxConcurrentTranslations: 4, translationRequestsPerSecond: 0, translationRequestsPerMinute: 60}},
+                deepseek: {enabled: false, limits: {maxConcurrentTranslations: 2, translationRequestsPerSecond: 1, translationRequestsPerMinute: 0}},
+                google: 'bad-pref',
+                microsoft: {enabled: true, limits: 'bad-limits'},
+                deepl: {enabled: true, limits: {maxConcurrentTranslations: 3, translationRequestsPerSecond: 2, translationRequestsPerMinute: 0}},
+                apiKey: {enabled: true},
+            },
+            modelRequestLimits: {
+                openai: {'gpt-5': {enabled: true, limits: {maxConcurrentTranslations: 2, translationRequestsPerSecond: 1, translationRequestsPerMinute: 30}}, apiKey: {enabled: true}},
+                deepseek: 'invalid-models',
+                apiKey: {m: {enabled: true}},
+            },
+            featureModels: {
+                hover: {openai: 'gpt-5', apiKey: 'hidden'},
+                customFeature: {deepseek: 'deepseek-chat'},
+                badFeature: 'invalid',
+                apiKey: {openai: 'hidden'},
+            },
+            discoveredModels: {
+                openai: ['gpt-5', 'gpt-4.1'],
+                deepseek: 'legacy-list',
+                apiKey: ['hidden'],
+            },
+            smartRouting: {thinkingByTier: {simple: false, standard: 'medium', complex: 'max', extraTier: 'on', apiKey: 'hidden'}},
+            videoCourseAutoStart: {bilibili: true, udemy: false, edx: true, customSite: true, apiKey: true},
+            videoSourceLanguage: 'ja',
+            videoSubtitleAppearance: {skin: 'glass', position: 'top', fontScale: 120, backgroundVisible: false, backgroundOpacity: 0, bilingualOrder: 'translation-first', outlineStyle: 'stroke', karaoke: true, readingAnnotation: true},
+            videoSentenceLearningAppearance: {layout: 'comfortable', position: 'bottom-left', width: 420, fontScale: 115, backgroundOpacity: 80},
+            imageTranslationMangaSites: [
+                {hostname: 'manga.example.com', pathPrefix: '/read', selector: 'img.page'},
+                {hostname: 'root.example.com', pathPrefix: '/', selector: 'img'},
+                null,
+            ],
+            informationHighlight: {enabled: true, style: 'underline', color: 'blue', density: 'low', intensity: 'strong', hotkeyEnabled: true, hotkey: 'Alt+H', clickToTranslate: true},
+            contextMenuEntries: {translateSelection: false, toggleSite: true, unknownEntry: true, apiKey: true},
+            contextMenuShowTargetLanguage: false,
+            contextMenuShowShortcut: false,
+            selectionClickSelectEnabled: true,
+            selectionClickSelectHotkey: 'Alt+Q',
+            selectionTranslatorAutoDismiss: false,
+            selectionTtsLocalVoice: 'zf_001',
+            selectionTtsOnlineSources: ['edge', 'google', 'openai'],
+            selectionTtsOpenAiVoice: 'coral',
+            shareCard: {theme: 'sky', format: 'square', fontSize: 'large', translationFirst: true, showSource: false},
+            writing: {enabled: false, service: 'openai', model: 'gpt-5', language: 'en', referenceLanguage: 'ui', length: 'short', tone: 'professional', customPrompt: '简洁', writingHotkey: '', disabledDomains: ['mail.example.com']},
+            harness: {enabled: true, trigger: 'shortcut', customHotkey: 'Alt+E', service: 'deepseek', model: 'deepseek-chat', explanationDepth: 'detailed', learningLevel: 'advanced', contextMode: 'selection', memoryEnabled: true},
+        });
+
+        expect(group(result, 'general')?.changes).toEqual(expect.arrayContaining([
+            {key: 'translationStyleProfiles', label: '我的样式', before: '无', after: '夜间纸面、legacy-profile'},
+            {key: 'activeTranslationStyleProfileId', label: '选择样式', before: '未选择', after: '已选择保存的配置'},
+        ]));
+        expect(group(result, 'translationServices')?.changes).toEqual(expect.arrayContaining([
+            {key: 'serviceRegion.openai', label: 'OpenAI服务区域', before: 'us-east', after: 'eu-west'},
+            {key: 'smartRouting.thinkingByTier', label: '分级思考档位', before: '简单：关闭；标准：低；复杂：高', after: '简单：关闭；标准：中；复杂：最大；extraTier：开启'},
+            {key: 'discoveredModels', label: '已发现模型目录', before: '无', after: 'OpenAI 2 个模型、DeepSeek：legacy-list'},
+        ]));
+        expect(group(result, 'translation')?.changes).toEqual(expect.arrayContaining([
+            {key: 'informationHighlight', label: '信息高亮', before: '按需开启 · 热力聚焦 · 玫红 · 丰富 · 标准', after: '默认开启 · 轻下划线 · 海蓝 · 克制 · 醒目 · 快捷键 Alt+H · 点击查词'},
+            {key: 'contextMenuEntries', label: '右键菜单入口', before: '默认', after: '划词翻译：关闭、网站开关：开启、unknownEntry：开启'},
+            {key: 'contextMenuShowTargetLanguage', label: '右键菜单显示目标语言', before: '开启', after: '关闭'},
+            {key: 'contextMenuShowShortcut', label: '右键菜单显示快捷键', before: '开启', after: '关闭'},
+            {key: 'selectionClickSelectEnabled', label: '两点选取', before: '关闭', after: '开启'},
+            {key: 'selectionClickSelectHotkey', label: '点击选区快捷键', before: 'Alt+Shift+S', after: 'Alt+Q'},
+            {key: 'selectionTranslatorAutoDismiss', label: '继续阅读时自动收起', before: '开启', after: '关闭'},
+            {key: 'selectionTtsLocalVoice', label: '本地朗读音色', before: '按语言自动选择', after: '中文女声 001'},
+            {key: 'selectionTtsOnlineSources', label: '在线朗读来源顺序', before: 'Edge 神经语音、有道发音', after: 'Edge 神经语音、Google 朗读、OpenAI / 兼容 TTS'},
+            {key: 'selectionTtsOpenAiVoice', label: 'OpenAI 朗读音色', before: 'Alloy', after: 'Coral'},
+            {key: 'featureModels', label: '按功能模型覆盖', before: '无', after: '悬浮翻译 · OpenAI（gpt-5）；customFeature · DeepSeek（deepseek-chat）'},
+        ]));
+        expect(group(result, 'imageTranslation')?.changes).toEqual(expect.arrayContaining([
+            {key: 'imageTranslationMangaSites', label: '自定义漫画网站', before: '无', after: 'manga.example.com/read、root.example.com、未设置'},
+        ]));
+        expect(group(result, 'videoSubtitles')?.changes).toEqual(expect.arrayContaining([
+            {key: 'videoCourseAutoStart', label: '课程网站自动翻译', before: 'B站：关闭、Udemy：开启、edX：关闭', after: 'B站：开启、Udemy：关闭、edX：开启、customSite：开启'},
+            {key: 'videoSourceLanguage', label: '视频原语言', before: '自动检测', after: '日本語'},
+            {key: 'videoSubtitleAppearance', label: '视频字幕外观', before: '经典 · 底部 · 字号 100% · 背景透明度 56%', after: '玻璃 · 顶部 · 字号 120% · 无背景 · 译文在上 · 轮廓：描边 · 逐字高亮 · 读音标注'},
+            {key: 'videoSentenceLearningAppearance', label: '完整句学习外观', before: '紧凑 · 右上 · 宽 360px · 字号 100% · 透明度 94%', after: '舒适 · 左下 · 宽 420px · 字号 115% · 透明度 80%'},
+        ]));
+        expect(group(result, 'advanced')?.changes).toEqual(expect.arrayContaining([
+            {key: 'privacyProtection', label: '翻译隐私防护', before: '关闭 · 脱敏后翻译 · 邮箱、密钥凭据', after: '开启 · 阻止发送 · 邮箱、电话、网络地址、customCat'},
+            {key: 'requestHeaderRules', label: '移除来源请求头', before: '无', after: 'api.example.com（移除 Origin / Referer）、plain.example.com、invalid-rule'},
+            {key: 'serviceRequestLimits', label: '服务请求限制', before: '无', after: expect.stringContaining('5 项：OpenAI（并发 4 / 每秒 不限 / 每分 60）；DeepSeek（未启用）')},
+            {key: 'modelRequestLimits', label: '模型请求限制', before: '无', after: 'OpenAI · gpt-5（并发 2 / 每秒 1 / 每分 30）'},
+        ]));
+        expect(group(result, 'tools')?.changes).toEqual(expect.arrayContaining([
+            {key: 'shareCard', label: '双语卡片', before: '珊瑚 · 自适应 · 中号', after: '晴空 · 方形 · 大号 · 译文优先 · 隐藏来源'},
+            {key: 'writing', label: '写作助手', before: '开启 · 快捷键 Alt+Shift+W', after: '关闭 · OpenAI / gpt-5 · English · 简短 · 专业 · 对照界面语言 · 无快捷键 · 禁用 1 个网站 · 含自定义要求'},
+            {key: 'harness', label: 'AI 深入讲解', before: '关闭 · 点击触发 · 简洁讲解 · 中级', after: '开启 · 快捷键触发（Alt+E） · DeepSeek / deepseek-chat · 详细讲解 · 高级 · 仅选区 · 学习记忆开启'},
+        ]));
+    });
+
+    it('新增格式化器在非法或边界输入下保持安全回退', () => {
+        const edge = buildConfigDiff({
+            translationStyleProfiles: 'legacy',
+            privacyProtection: 'legacy',
+            requestHeaderRules: 'legacy',
+            serviceRequestLimits: 'legacy',
+            modelRequestLimits: 'legacy',
+            featureModels: 'legacy',
+            discoveredModels: 'legacy',
+            smartRouting: {thinkingByTier: 'legacy'},
+            videoCourseAutoStart: 'legacy',
+            videoSubtitleAppearance: 'legacy',
+            videoSentenceLearningAppearance: 'legacy',
+            imageTranslationMangaSites: 'legacy',
+            informationHighlight: 'legacy',
+            contextMenuEntries: 'legacy',
+            selectionTtsOnlineSources: 'legacy',
+            shareCard: 'legacy',
+            writing: 'legacy',
+            harness: 'legacy',
+        }, {
+            translationStyleProfiles: [],
+            privacyProtection: {enabled: false, mode: 'mask', categories: []},
+            requestHeaderRules: [],
+            serviceRequestLimits: {},
+            modelRequestLimits: {},
+            featureModels: {},
+            discoveredModels: {},
+            smartRouting: {thinkingByTier: {}},
+            videoCourseAutoStart: {},
+            videoSubtitleAppearance: {skin: 'classic', position: 'bottom', fontScale: 100, backgroundVisible: true, backgroundOpacity: 50},
+            videoSentenceLearningAppearance: {layout: 'compact', position: 'top-right', width: 360, fontScale: 100, backgroundOpacity: 94},
+            imageTranslationMangaSites: [],
+            informationHighlight: {enabled: false, style: 'heatmap', color: 'rose', density: 'high', intensity: 'standard'},
+            contextMenuEntries: {},
+            selectionTtsOnlineSources: [],
+            shareCard: {theme: 'coral', format: 'auto', fontSize: 'medium'},
+            writing: {enabled: true, service: 'openai', model: '', referenceLanguage: 'zh-Hans'},
+            harness: {enabled: false, trigger: 'shortcut', customHotkey: '', service: 'openai', model: ''},
+        });
+        expect(edge.changeCount).toBe(18);
+        expect(group(edge, 'advanced')?.changes).toEqual(expect.arrayContaining([
+            expect.objectContaining({key: 'privacyProtection', before: 'legacy', after: '关闭 · 脱敏后翻译 · 无类别'}),
+        ]));
+        expect(group(edge, 'tools')?.changes).toEqual(expect.arrayContaining([
+            expect.objectContaining({key: 'writing', before: 'legacy', after: '开启 · OpenAI · 对照 简体中文'}),
+            expect.objectContaining({key: 'harness', before: 'legacy', after: '关闭 · 快捷键触发 · OpenAI · 简洁讲解 · 未设置'}),
+        ]));
+        const noCategories = buildConfigDiff(
+            {privacyProtection: {enabled: true, mode: 'mask', categories: 'bad'}},
+            {privacyProtection: {enabled: false, mode: 'mask', categories: []}},
+        );
+        expect(group(noCategories, 'advanced')?.changes[0]).toMatchObject({
+            before: '开启 · 脱敏后翻译 · 默认类别',
+            after: '关闭 · 脱敏后翻译 · 无类别',
+        });
     });
 });

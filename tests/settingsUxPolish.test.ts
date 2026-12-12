@@ -1,7 +1,7 @@
 /**
  * @file tests/settingsUxPolish.test.ts
- * 文件职责：验证设置中心体验升级四大纯领域模块与八语言文案的完整行为及四维 100% 覆盖率。
- * 主要内容：覆盖多词模糊与拼音评分（searchScoring）、46 项高频控件锚点与跨语言恢复（navigation）、脱敏非默认差异概览与单项安全重置（modifiedSettings）、三路径快速上手过滤（serviceQuickStart）、密钥后 AI 讲解与写作自动分配提示（serviceAiAssignNudge）以及八语言文案键与占位符一致性。
+ * 文件职责：验证设置中心体验升级纯领域模块与八语言文案的完整行为及四维 100% 覆盖率。
+ * 主要内容：覆盖多词模糊与拼音评分（searchScoring）、46 项高频控件锚点与跨语言恢复（navigation）、脱敏非默认差异概览/筛选/单项安全重置与撤销（modifiedSettings）、密钥后 AI 讲解与写作自动分配提示（serviceAiAssignNudge）以及八语言文案键与占位符一致性。
  * 模块边界：纯领域单元测试与静态锚点契约校验；Vue 组件交互生命周期由 settingsUxPolishUi.test.ts 负责。
  */
 import {readFileSync} from 'node:fs';
@@ -27,16 +27,12 @@ import {
 import {
   buildModifiedSettingsOverview,
   buildSingleFieldResetPatch,
+  buildSingleFieldRestorePatch,
+  filterModifiedSettingsGroups,
   isSafeResettableDiffKey,
   resolveModifiedSettingDestination,
+  truncateDiffPreview,
 } from '@/src/features/settings/model/modifiedSettings';
-import {
-  countServicesForQuickStartPath,
-  filterGroupsByQuickStartPath,
-  isLocalServiceEndpoint,
-  matchesServiceQuickStartPath,
-  SERVICE_QUICK_START_PATHS,
-} from '@/src/features/settings/model/serviceQuickStart';
 import {
   applyAiAssignNudge,
   evaluateAiAssignNudge,
@@ -145,7 +141,6 @@ describe('expanded Options search targets & multi-token fuzzy/pinyin search', ()
     const uiSources = [
       'src/features/settings/ui/SettingsSections.vue',
       'src/features/settings/ui/services/ServiceCatalog.vue',
-      'src/features/settings/ui/ServiceQuickStartGuide.vue',
       'src/features/settings/ui/TranslationStyleSettings.vue',
       'src/features/settings/ui/InterfaceSettings.vue',
       'src/features/settings/ui/SentenceHighlightStyleSettings.vue',
@@ -285,77 +280,52 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
     ]) {
       expect(isSafeResettableDiffKey(unsafeKey), unsafeKey).toBe(false);
       expect(buildSingleFieldResetPatch(unsafeKey, current), unsafeKey).toBeNull();
+      expect(buildSingleFieldRestorePatch(unsafeKey, current), unsafeKey).toBeNull();
     }
-  });
-});
 
-describe('3-path quick start guide (serviceQuickStart.ts)', () => {
-  it('classifies free, AI and local providers accurately including localhost custom endpoints', () => {
-    expect(SERVICE_QUICK_START_PATHS.map(p => p.id)).toEqual(['free', 'ai', 'local']);
-
-    expect(isLocalServiceEndpoint(undefined)).toBe(false);
-    expect(isLocalServiceEndpoint('not-a-url')).toBe(false);
-    expect(isLocalServiceEndpoint('http://localhost:1234/v1/chat/completions')).toBe(true);
-    expect(isLocalServiceEndpoint('http://127.0.0.1:11434/v1/chat/completions')).toBe(true);
-    expect(isLocalServiceEndpoint('https://api.openai.com/v1/chat/completions')).toBe(false);
-
-    expect(matchesServiceQuickStartPath(services.freeTranslation, 'free')).toBe(true);
-    expect(matchesServiceQuickStartPath(services.microsoft, 'free')).toBe(true);
-    expect(matchesServiceQuickStartPath(services.deepseek, 'free')).toBe(false);
-
-    expect(matchesServiceQuickStartPath(services.deepseek, 'ai')).toBe(true);
-    expect(matchesServiceQuickStartPath(services.openai, 'ai')).toBe(true);
-    expect(matchesServiceQuickStartPath(services.ollama, 'ai')).toBe(false);
-    expect(matchesServiceQuickStartPath(services.chatgptPlan, 'ai')).toBe(false);
-    expect(matchesServiceQuickStartPath('custom:cloud', 'ai', 'https://api.example.com/v1')).toBe(true);
-    expect(matchesServiceQuickStartPath('custom:lmstudio', 'ai', 'http://localhost:1234/v1')).toBe(false);
-
-    expect(matchesServiceQuickStartPath(services.ollama, 'local')).toBe(true);
-    expect(matchesServiceQuickStartPath(services.localTranslation, 'local')).toBe(true);
-    expect(matchesServiceQuickStartPath(services.chromeTranslator, 'local')).toBe(true);
-    expect(matchesServiceQuickStartPath('custom:lmstudio', 'local', 'http://localhost:1234/v1')).toBe(true);
-    expect(matchesServiceQuickStartPath('custom:cloud', 'local', 'https://api.example.com/v1')).toBe(false);
+    // Restore patches capture exact previous values for undo across scalar, coupled and mapping fields.
+    expect(buildSingleFieldRestorePatch('theme', current)).toEqual({theme: 'dark'});
+    expect(buildSingleFieldRestorePatch('selectionTranslatorMode', current)).toEqual({
+      selectionTranslatorMode: 'disabled',
+      disableSelectionTranslator: true,
+    });
+    expect(buildSingleFieldRestorePatch('translationAppearance.fontScale', current)?.translationAppearance?.fontScale).toBe(120);
+    expect(buildSingleFieldRestorePatch('proxy.openai', current)?.proxy?.openai).toBe('https://proxy.example.com/v1');
+    expect(buildSingleFieldRestorePatch('proxy.openai', brokenMapping as unknown as Config)).toEqual({proxy: {}});
   });
 
-  it('counts and filters service groups per path without dropping ungrouped order', () => {
-    const groups = [
-      {
-        id: 'machine-services',
-        label: '机器翻译',
-        items: [
-          {value: services.freeTranslation, label: 'Free'},
-          {value: services.localTranslation, label: 'Local'},
-        ],
-      },
-      {
-        id: 'ai-providers',
-        label: 'AI',
-        items: [
-          {value: services.deepseek, label: 'DeepSeek'},
-          {value: services.ollama, label: 'Ollama'},
-        ],
-      },
-      {
-        id: 'custom',
-        label: 'Custom',
-        items: [{value: 'custom:lm', label: 'LM Studio'}],
-      },
-    ];
-    const allItems = groups.flatMap(g => g.items);
-    const endpoints = {'custom:lm': 'http://127.0.0.1:1234/v1/chat/completions'};
+  it('filters modified groups by category and multi-token search and truncates long previews', () => {
+    const modified = new Config();
+    modified.theme = 'dark';
+    modified.display = 0;
+    modified.alwaysTranslateDomains = ['example.com'];
+    modified.proxy = {...modified.proxy, deepseek: 'https://proxy.example.com/v1'};
 
-    expect(countServicesForQuickStartPath(allItems, 'free', endpoints)).toBe(1);
-    expect(countServicesForQuickStartPath(allItems, 'ai', endpoints)).toBe(1);
-    expect(countServicesForQuickStartPath(allItems, 'local', endpoints)).toBe(3);
+    const overview = buildModifiedSettingsOverview(modified);
+    expect(filterModifiedSettingsGroups(overview.groups).matchedCount).toBe(overview.count);
 
-    expect(filterGroupsByQuickStartPath(groups, null, endpoints)).toEqual(groups);
-    expect(filterGroupsByQuickStartPath(groups, 'free', endpoints).map(g => g.id)).toEqual(['machine-services']);
-    expect(filterGroupsByQuickStartPath(groups, 'ai', endpoints).map(g => g.items.map(i => i.value))).toEqual([[services.deepseek]]);
-    expect(filterGroupsByQuickStartPath(groups, 'local', endpoints).flatMap(g => g.items.map(i => i.value))).toEqual([
-      services.localTranslation,
-      services.ollama,
-      'custom:lm',
-    ]);
+    const generalOnly = filterModifiedSettingsGroups(overview.groups, {groupId: 'general'});
+    expect(generalOnly.groups.map(g => g.id)).toEqual(['general']);
+    expect(generalOnly.matchedCount).toBe(2);
+
+    const byKeyAndValue = filterModifiedSettingsGroups(overview.groups, {query: '  ＰＲＯＸＹ   deepseek  '});
+    expect(byKeyAndValue.matchedCount).toBe(1);
+    expect(byKeyAndValue.groups[0]?.items[0]?.key).toBe('proxy.deepseek');
+
+    const themeEntry = overview.groups.flatMap(g => g.items).find(item => item.key === 'theme')!;
+    const byTranslatedText = filterModifiedSettingsGroups(overview.groups, {
+      query: 'dark-translated',
+      translate: text => (text === themeEntry.after ? 'dark-translated' : text),
+    });
+    expect(byTranslatedText.matchedCount).toBe(1);
+    expect(byTranslatedText.groups[0]?.items[0]?.key).toBe('theme');
+
+    const emptyMatch = filterModifiedSettingsGroups(overview.groups, {query: 'definitely-no-match-xyz'});
+    expect(emptyMatch).toEqual({groups: [], matchedCount: 0});
+
+    expect(truncateDiffPreview('  short value  ')).toBe('short value');
+    expect(truncateDiffPreview('1234567890', 10)).toBe('1234567890');
+    expect(truncateDiffPreview('12345678901', 10)).toBe('123456789…');
   });
 });
 

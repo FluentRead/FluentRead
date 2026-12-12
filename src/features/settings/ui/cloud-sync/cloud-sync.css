@@ -244,28 +244,66 @@
   border-top: 1px solid var(--line, var(--el-border-color-lighter));
 }
 
-/* 紧凑单行图标化同步范围条 */
+/* 未配置态引导卡（GitHub Gist / WebDAV 共用） */
+.cloud-setup-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  margin-bottom: var(--fr-space-3, 12px);
+  border: 1px solid var(--line, var(--el-border-color-lighter));
+  border-radius: var(--fr-radius-md, 10px);
+  background: var(--surface, var(--el-bg-color));
+}
+.cloud-setup-card p {
+  margin: 0;
+  flex: 1 1 220px;
+  font-size: var(--fr-text-base, 13px);
+  line-height: 1.55;
+  color: var(--muted, var(--el-text-color-secondary));
+  overflow-wrap: anywhere;
+}
+.cloud-setup-card > .el-button {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+/* 紧凑中性分段式同步范围条 */
 .cloud-scope {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 0;
+  border: 1px solid var(--line, var(--el-border-color-lighter));
+  border-radius: var(--fr-radius-md, 10px);
+  background: var(--surface, var(--el-fill-color-blank));
+  overflow: hidden;
+}
+.cloud-scope > * + * {
+  border-inline-start: 1px solid var(--fr-border-subtle, var(--line, var(--el-border-color-lighter)));
 }
 .cloud-scope-pill {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 46px;
-  padding: 8px 11px;
-  border: 1px solid var(--line, var(--el-border-color-lighter));
-  border-radius: var(--fr-radius-md, 10px);
-  background: var(--surface, var(--el-fill-color-blank));
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
-.cloud-scope-pill.is-active {
-  border-color: color-mix(in srgb, var(--brand-strong, var(--el-color-primary)) 35%, var(--line, var(--el-border-color-lighter)));
-  background: var(--brand-soft, var(--el-color-primary-light-9));
+.cloud-scope-pill:not(.is-locked):hover {
+  background: var(--surface-soft, var(--el-fill-color-light));
+}
+.cloud-scope-pill.is-locked {
+  background: var(--surface-soft, var(--el-fill-color-light));
+}
+.cloud-scope-pill.is-locked .el-switch {
+  --el-switch-on-color: var(--fr-color-line-strong, var(--el-border-color-darker));
+  opacity: 0.72;
 }
 .cloud-scope-pill-label {
   display: flex;
@@ -287,9 +325,14 @@
   background: var(--surface-soft, var(--el-fill-color-light));
   color: var(--muted, var(--el-text-color-secondary));
   flex-shrink: 0;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+}
+.cloud-scope-pill.is-locked .cloud-scope-icon {
+  background: var(--surface, var(--el-bg-color));
 }
 .cloud-scope-pill.is-active .cloud-scope-icon {
-  background: var(--surface, var(--el-bg-color));
+  background: var(--brand-soft, var(--el-color-primary-light-9));
   color: var(--brand-strong, var(--el-color-primary));
 }
 .cloud-scope-icon svg {
@@ -310,11 +353,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cloud-scope-pill.is-locked .cloud-scope-copy strong {
+  color: var(--muted, var(--el-text-color-secondary));
+}
 .cloud-scope-req {
   padding: 0 5px;
   border-radius: var(--fr-radius-full, 9999px);
-  background: var(--surface-soft, var(--el-fill-color-light));
-  color: var(--muted, var(--el-text-color-secondary));
+  background: var(--fr-neutral-badge-bg, var(--surface, var(--el-bg-color)));
+  color: var(--fr-neutral-badge-ink, var(--muted, var(--el-text-color-secondary)));
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
   line-height: 1.5;
@@ -324,13 +370,16 @@
   flex-shrink: 0;
 }
 
-/* 等高双列安全与自动同步工具区 */
+/* 顶部对齐双列安全与自动同步工具区（展开单卡时不拉伸另一卡留白） */
 .cloud-utility-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  align-items: stretch;
+  align-items: start;
   margin-top: 10px;
+}
+.cloud-utility-grid.fr-cloud-utility-grid {
+  align-items: stretch;
 }
 .cloud-utility-grid.is-single {
   grid-template-columns: 1fr;
@@ -339,13 +388,14 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  min-height: 76px;
+  min-height: 72px;
   border: 1px solid var(--line, var(--el-border-color-lighter));
   border-radius: var(--fr-radius-md, 10px);
-  padding: 11px 14px;
+  padding: 12px 14px;
   background: var(--surface, var(--el-fill-color-blank));
 }
 .cloud-autosync.is-manual {
+  justify-content: center;
   background: var(--surface-soft, var(--el-fill-color-light));
 }
 .cloud-utility-head {
@@ -356,7 +406,7 @@
 }
 .cloud-utility-label {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   flex: 1;
   min-width: 0;
 }
@@ -388,7 +438,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 4px 6px;
   padding-inline-start: 28px;
 }
 .cloud-utility-caption {
@@ -399,6 +449,7 @@
 }
 .cloud-utility-head > .el-switch {
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .cloud-e2ee-gate {
@@ -408,21 +459,47 @@
   justify-content: space-between;
   gap: 8px 10px;
   margin-top: 10px;
-  padding: 8px 11px;
-  border: 1px solid color-mix(in srgb, var(--fr-warning, var(--el-color-warning)) 35%, transparent);
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--fr-warning, var(--el-color-warning)) 28%, transparent);
   border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-warning-soft, var(--el-color-warning-light-9));
 }
 .cloud-e2ee-gate-copy {
-  display: grid;
-  gap: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 1 1 160px;
   min-width: 0;
 }
+.cloud-e2ee-gate-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--fr-warning, var(--el-color-warning));
+  flex-shrink: 0;
+}
 .cloud-e2ee-gate-copy strong {
   font-size: var(--fr-text-xs, 11px);
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 1.45;
   color: var(--ink, var(--el-text-color-primary));
+}
+.cloud-e2ee-gate-btn {
+  --el-button-text-color: var(--brand-strong, var(--el-color-primary));
+  --el-button-bg-color: var(--surface, var(--el-bg-color));
+  --el-button-border-color: var(--fr-color-brand-border, var(--line, var(--el-border-color)));
+  --el-button-hover-text-color: var(--brand-strong, var(--el-color-primary));
+  --el-button-hover-bg-color: var(--brand-soft, var(--el-color-primary-light-9));
+  --el-button-hover-border-color: var(--brand-strong, var(--el-color-primary));
+  --el-button-active-text-color: var(--brand-strong, var(--el-color-primary));
+  --el-button-active-bg-color: var(--brand-soft, var(--el-color-primary-light-9));
+  --el-button-active-border-color: var(--brand-strong, var(--el-color-primary));
+  font-weight: 500;
+  flex-shrink: 0;
+  margin: 0;
+}
+.cloud-e2ee-gate-btn:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--el-color-primary));
+  outline-offset: 2px;
 }
 
 .e2ee-title {
@@ -441,11 +518,11 @@
 .e2ee-badge {
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
-  padding: 1px 8px;
+  padding: 1px 7px;
   border-radius: var(--fr-radius-full, 9999px);
-  background: var(--surface-soft, var(--el-fill-color-light));
-  color: var(--muted, var(--el-text-color-secondary));
-  line-height: 1.6;
+  background: var(--fr-neutral-badge-bg, var(--surface-soft, var(--el-fill-color-light)));
+  color: var(--fr-neutral-badge-ink, var(--muted, var(--el-text-color-secondary)));
+  line-height: 1.55;
 }
 .e2ee-badge.is-unlocked {
   background: var(--fr-success-soft, var(--el-color-success-light-9));
@@ -684,6 +761,9 @@
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--line, var(--el-border-color-lighter));
+}
+.cloud-action-footer:not(:has(button, a)) {
+  display: none;
 }
 .cloud-footer-secondary {
   display: inline-flex;
@@ -1518,6 +1598,10 @@ label.drive-value {
   .cloud-scope {
     grid-template-columns: 1fr;
   }
+  .cloud-scope > * + * {
+    border-inline-start: 0;
+    border-top: 1px solid var(--fr-border-subtle, var(--line, var(--el-border-color-lighter)));
+  }
 }
 
 @media (max-width: 600px) {
@@ -1565,6 +1649,7 @@ label.drive-value {
 @media (prefers-reduced-motion: reduce) {
   .cloud-info-btn,
   .cloud-scope-pill,
+  .cloud-scope-icon,
   .seg-btn,
   .drive-operation,
   .cloud-merge-card,
@@ -1575,7 +1660,8 @@ label.drive-value {
 
 @media (forced-colors: active) {
   .cloud-hero,
-  .cloud-scope-pill,
+  .cloud-setup-card,
+  .cloud-scope,
   .cloud-utility-card,
   .drive-operation,
   .cloud-merge-card,
@@ -1584,6 +1670,7 @@ label.drive-value {
   }
   .seg-btn:focus-visible,
   .cloud-merge-card:focus-visible,
+  .cloud-e2ee-gate-btn:focus-visible,
   .drive-details-toggle:focus-visible {
     outline: 2px solid Highlight;
   }

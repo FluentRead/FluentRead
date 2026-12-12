@@ -539,6 +539,7 @@ describe('Popup 首页关键信息', () => {
     document.querySelector<HTMLButtonElement>('.donation-close')!.dispatchEvent(new window.Event('click'));await settle();
     expect(tooltipDisabledOf('.brand-icon-link')).toBe('false');
     expect(tooltipDisabledOf('[data-testid="sidebar-translation"]')).toBe('false');
+    expect(tooltipDisabledOf('[data-testid="popup-information-highlight"]')).toBe('false');
     expect(tooltipDisabledOf('[data-testid="page-font-entry"]')).toBe('false');
     expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('false');
 
@@ -546,7 +547,7 @@ describe('Popup 首页关键信息', () => {
     summary().dispatchEvent(new window.Event('click'));await settle();
     for (const selector of ['.brand-icon-link', '.translate-action', '.donation-button', '[data-testid="sidebar-translation"]',
       '[data-testid="popup-feature-services"]', '[data-testid="section-translation"]',
-      '[data-testid="page-font-entry"]', '[data-testid="popup-display-mode"]']) {
+      '[data-testid="popup-information-highlight"]', '[data-testid="page-font-entry"]', '[data-testid="popup-display-mode"]']) {
       expect(tooltipDisabledOf(selector)).toBe('true');
     }
 
@@ -566,9 +567,9 @@ vi.mock('@/src/ui/components/ServiceIcon.vue', () => ({default: {setup(_: unknow
 
 vi.mock('@/src/ui/components/UiLanguageOnboarding.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 
-it('keeps only the font and display mode controls in the translation tools row', async () => {
+it('keeps the smart highlight, font, and display mode controls in the translation tools row', async () => {
   await mount();
   const buttons = [...document.querySelectorAll('.translation-tools button')];
-  expect(buttons.map(button => button.getAttribute('data-testid'))).toEqual(['page-font-entry', 'popup-display-mode']);
+  expect(buttons.map(button => button.getAttribute('data-testid'))).toEqual(['popup-information-highlight', 'page-font-entry', 'popup-display-mode']);
   expect(buttons.every(button => !button.hasAttribute('title'))).toBe(true);
 })

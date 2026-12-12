@@ -1,7 +1,7 @@
 /**
  * @file tests/settingsUxPolishUi.test.ts
- * 文件职责：以真实客户端 SFC 挂载验证设置中心体验升级组件（ModifiedSettingsSummary、ServiceQuickStartGuide、ServiceAiAssignNudge）与 OptionsApp/ServiceCatalog/ServiceConfiguration 的交互闭环。
- * 主要内容：覆盖已修改项弹窗的展示/跳转/单项安全恢复与失败处理、服务目录三路径筛选与清除、AI 服务配置密钥/验证通过后的自动分配轻提示与应用/关闭、以及 Options 搜索落地高亮提示对 reduced-motion 与 config.animations 的尊重。
+ * 文件职责：以真实客户端 SFC 挂载验证设置中心体验升级组件（ModifiedSettingsSummary、ServiceAiAssignNudge）与 ServiceCatalog/ServiceConfiguration 的交互闭环。
+ * 主要内容：覆盖已修改项弹窗的搜索、分类筛选、二次确认恢复默认、一键撤销、键盘 Escape、防重入与卸载清理；服务目录移除顶部快速上手卡片后的正常呈现；以及 AI 服务配置密钥后的自动分配轻提示与应用闭环。
  * 模块边界：受控 DOM 与端口测试，不依赖真实浏览器扩展运行时；纯算法测试见 settingsUxPolish.test.ts。
  */
 import './helpers/vueDomFixture';
@@ -117,17 +117,20 @@ function mountInLinkedom(
     patchProp: (element, key, _before, value) => {
       if (key.startsWith('onUpdate:')) return;
       if (/^on[A-Z]/u.test(key)) {
-        const events = element as Element & {__events?: Map<string, EventListener>};
-        const name = key.slice(2).toLowerCase();
+        const events = element as Element & {__events?: Map<string, {listener: EventListener; capture: boolean}>};
+        const isCapture = key.endsWith('Capture');
+        const rawName = isCapture ? key.slice(2, -7) : key.slice(2);
+        const name = rawName.toLowerCase();
+        const mapKey = `${name}:${isCapture ? 'capture' : 'bubble'}`;
         events.__events ??= new Map();
-        const prior = events.__events.get(name);
-        if (prior) element.removeEventListener(name, prior);
+        const prior = events.__events.get(mapKey);
+        if (prior) element.removeEventListener(name, prior.listener, prior.capture);
         if (value) {
           const handler: EventListener = event => {
             for (const fn of Array.isArray(value) ? value : [value]) fn(event);
           };
-          events.__events.set(name, handler);
-          element.addEventListener(name, handler);
+          events.__events.set(mapKey, {listener: handler, capture: isCapture});
+          element.addEventListener(name, handler, isCapture);
         }
       } else if (key === 'value' && ['INPUT', 'TEXTAREA'].includes(element.tagName)) {
         (element as HTMLInputElement).value = value ?? '';
@@ -214,16 +217,17 @@ describe('ModifiedSettingsSummary.vue', () => {
     expect(container.querySelector('[data-testid="modified-settings-count"]')?.textContent).toContain('0');
   });
 
-  it('lists modified items without credentials, jumps to destination and resets single field safely', async () => {
+  it('lists modified items without credentials, filters by search & category, jumps, confirms reset and supports undo', async () => {
     const ModifiedSettingsSummary = (await import('@/src/features/settings/ui/ModifiedSettingsSummary.vue')).default;
     const modified = new Config();
     modified.theme = 'dark';
+    modified.display = 0;
     modified.token.deepseek = 'sk-never-show-this-key';
     modified.alwaysTranslateDomains = ['example.org'];
 
     const onNavigate = vi.fn();
     const onVisible = vi.fn();
-    const {container} = mountInLinkedom(ModifiedSettingsSummary, {
+    const {container, stateProps, window} = mountInLinkedom(ModifiedSettingsSummary, {
       visible: true,
       configSnapshot: modified,
       'onUpdate:visible': onVisible,
@@ -235,28 +239,153 @@ describe('ModifiedSettingsSummary.vue', () => {
     expect(container.querySelector('[data-modified-reset="theme"]')).not.toBeNull();
     expect(container.querySelector('[data-modified-key="alwaysTranslateDomains"]')).not.toBeNull();
     expect(container.querySelector('[data-modified-reset="alwaysTranslateDomains"]')).toBeNull();
+    expect(container.querySelector('[data-modified-non-resettable="alwaysTranslateDomains"]')).not.toBeNull();
 
+    // Category filter chips filter and toggle back to 'all'.
+    container.querySelector<HTMLButtonElement>('[data-modified-category="siteRules"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelectorAll('[data-modified-key]')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="modified-settings-filtered-count"]')?.textContent).toContain('1 / 3');
+    container.querySelector<HTMLButtonElement>('[data-modified-category="siteRules"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelectorAll('[data-modified-key]')).toHaveLength(3);
+    container.querySelector<HTMLButtonElement>('[data-modified-category="all"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelectorAll('[data-modified-key]')).toHaveLength(3);
+
+    // Search input filters, shows empty search state, clear filters button & clear search button work.
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="modified-settings-search-input"]')!;
+    searchInput.value = 'no-such-setting-xyz';
+    searchInput.dispatchEvent(new window.Event('input', {bubbles: true}));
+    await runtime.nextTick();
+    expect(container.querySelector('[data-testid="modified-settings-search-empty"]')).not.toBeNull();
+    container.querySelector<HTMLButtonElement>('[data-testid="modified-settings-clear-filters"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelectorAll('[data-modified-key]')).toHaveLength(3);
+
+    searchInput.value = 'theme';
+    searchInput.dispatchEvent(new window.Event('input', {bubbles: true}));
+    await runtime.nextTick();
+    expect(container.querySelectorAll('[data-modified-key]')).toHaveLength(1);
+    container.querySelector<HTMLButtonElement>('[data-testid="modified-settings-search-clear"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelectorAll('[data-modified-key]')).toHaveLength(3);
+
+    // Escape clears search when not confirming, and does nothing when empty.
+    const bodyEl = container.querySelector<HTMLElement>('.modified-overview-body')!;
+    const dispatchEsc = () => {
+      const event = new window.Event('keydown', {bubbles: true, cancelable: true});
+      Object.assign(event, {key: 'Escape'});
+      const stopSpy = vi.spyOn(event, 'stopPropagation');
+      const preventSpy = vi.spyOn(event, 'preventDefault');
+      bodyEl.dispatchEvent(event);
+      return {stopSpy, preventSpy};
+    };
+    const idleEsc = dispatchEsc();
+    expect(idleEsc.stopSpy).not.toHaveBeenCalled();
+
+    searchInput.value = 'dark';
+    searchInput.dispatchEvent(new window.Event('input', {bubbles: true}));
+    await runtime.nextTick();
+    const searchEsc = dispatchEsc();
+    expect(searchEsc.stopSpy).toHaveBeenCalledOnce();
+    expect(searchEsc.preventSpy).toHaveBeenCalledOnce();
+    await runtime.nextTick();
+    expect(searchInput.value).toBe('');
+
+    // Two-step confirmation: clicking reset arms row without calling requestConfigPatch.
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    expect(requestConfigPatchMock).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-modified-confirm-row="theme"]')).not.toBeNull();
+
+    // Only one row can be confirming at a time; switching moves confirmation cleanly.
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="display"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelector('[data-modified-confirm-row="theme"]')).toBeNull();
+    expect(container.querySelector('[data-modified-confirm-row="display"]')).not.toBeNull();
+
+    // Clicking the same reset button again toggles confirmation off.
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="display"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelector('[data-modified-confirm-row="display"]')).toBeNull();
+
+    // Escape cancels confirmation without closing dialog; cancel button also cancels confirmation.
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    const confirmEsc = dispatchEsc();
+    expect(confirmEsc.stopSpy).toHaveBeenCalledOnce();
+    await runtime.nextTick();
+    expect(container.querySelector('[data-modified-confirm-row="theme"]')).toBeNull();
+
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    container.querySelector<HTMLButtonElement>('[data-modified-reset-cancel="theme"]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelector('[data-modified-confirm-row="theme"]')).toBeNull();
+
+    // Jump closes dialog and navigates.
     container.querySelector<HTMLButtonElement>('[data-modified-jump="theme"]')!.click();
     await runtime.nextTick();
     expect(onVisible).toHaveBeenCalledWith(false);
     expect(onNavigate).toHaveBeenCalledWith({sectionId: 'settings-general', targetId: 'theme-mode-setting'});
 
+    // Confirming reset patches config and surfaces undo bar; undo restores previous value.
     container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!.click();
     await Promise.resolve();
     await runtime.nextTick();
     expect(requestConfigPatchMock).toHaveBeenCalledWith({theme: new Config().theme}, expect.any(Function));
     expect(elMessageSuccessMock).toHaveBeenCalledOnce();
+    expect(container.querySelector('[data-testid="modified-settings-undo-bar"]')).not.toBeNull();
 
+    // Undo restores previous value and clears undo bar.
+    container.querySelector<HTMLButtonElement>('[data-modified-undo]')!.click();
+    await Promise.resolve();
+    await runtime.nextTick();
+    expect(requestConfigPatchMock).toHaveBeenLastCalledWith({theme: 'dark'}, expect.any(Function));
+    expect(container.querySelector('[data-testid="modified-settings-undo-bar"]')).toBeNull();
+
+    // Reset error path surfaces error toast.
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     requestConfigPatchMock.mockRejectedValueOnce(new Error('storage failure'));
     container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!.click();
     await Promise.resolve();
     await runtime.nextTick();
     expect(elMessageErrorMock).toHaveBeenCalledOnce();
+
+    // Preserves selected category & confirming row when an unrelated setting updates, then auto-falls back when they disappear.
+    container.querySelector<HTMLButtonElement>('[data-modified-category="general"]')!.click();
+    await runtime.nextTick();
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    const stillHasGeneralAndTheme = new Config();
+    stillHasGeneralAndTheme.theme = 'dark';
+    stillHasGeneralAndTheme.alwaysTranslateDomains = ['example.org'];
+    stateProps.configSnapshot = stillHasGeneralAndTheme;
+    await runtime.nextTick();
+    expect(container.querySelector('[data-modified-category="general"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[data-modified-confirm-row="theme"]')).not.toBeNull();
+
+    const onlySiteRules = new Config();
+    onlySiteRules.alwaysTranslateDomains = ['example.org'];
+    stateProps.configSnapshot = onlySiteRules;
+    await runtime.nextTick();
+    expect(container.querySelector('[data-modified-category="all"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[data-modified-confirm-row]')).toBeNull();
+
+    const anotherSiteRule = new Config();
+    anotherSiteRule.alwaysTranslateDomains = ['example.org', 'example.net'];
+    stateProps.configSnapshot = anotherSiteRule;
+    await runtime.nextTick();
+    expect(container.querySelector('[data-modified-category="all"]')?.getAttribute('aria-pressed')).toBe('true');
     warnSpy.mockRestore();
   });
 
-  it('covers hidden state, close controls, optionsUiRoot toast targeting, re-entrancy guard, and unmount during pending reset', async () => {
+  it('covers hidden state, close controls, optionsUiRoot toast targeting, undo error/dismiss, re-entrancy guards, and unmount during pending actions', async () => {
     const ModifiedSettingsSummary = (await import('@/src/features/settings/ui/ModifiedSettingsSummary.vue')).default;
     const modified = new Config();
     modified.theme = 'dark';
@@ -268,7 +397,7 @@ describe('ModifiedSettingsSummary.vue', () => {
       'onUpdate:visible': onVisible,
     }, {provideOptionsUiRoot: true});
 
-    // Hidden dialog computes empty overview and renders closed.
+    // Hidden dialog renders closed; opening renders dialog.
     expect(container.querySelector('[data-el-dialog="open"]')).toBeNull();
     stateProps.visible = true;
     await runtime.nextTick();
@@ -281,24 +410,53 @@ describe('ModifiedSettingsSummary.vue', () => {
     expect(onVisible).toHaveBeenNthCalledWith(1, false);
     expect(onVisible).toHaveBeenNthCalledWith(2, false);
 
-    // Re-entrancy guard prevents duplicate patch while in-flight, and optionsUiRoot passes appendTo.
+    // Re-entrancy guard prevents duplicate patch while reset is in-flight, and optionsUiRoot passes appendTo.
     let resolveFirst!: () => void;
     requestConfigPatchMock.mockImplementationOnce(() => new Promise<void>(resolve => {
       resolveFirst = resolve;
     }));
-    const resetBtn = container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!;
-    resetBtn.click();
-    resetBtn.dispatchEvent(new Event('click', {bubbles: true}));
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    const confirmBtn = container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!;
+    confirmBtn.click();
+    confirmBtn.dispatchEvent(new Event('click', {bubbles: true}));
     expect(requestConfigPatchMock).toHaveBeenCalledTimes(1);
     resolveFirst();
     await Promise.resolve();
     await runtime.nextTick();
     expect(elMessageSuccessMock).toHaveBeenCalledWith(expect.objectContaining({appendTo: container}));
 
-    // Error toast with optionsUiRoot also includes appendTo.
+    // Undo re-entrancy guard & undo failure toast with optionsUiRoot.
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let rejectUndo!: (err: Error) => void;
+    requestConfigPatchMock.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+      rejectUndo = reject;
+    }));
+    const undoBtn = container.querySelector<HTMLButtonElement>('[data-modified-undo]')!;
+    undoBtn.click();
+    undoBtn.dispatchEvent(new Event('click', {bubbles: true}));
+    expect(requestConfigPatchMock).toHaveBeenCalledTimes(2);
+    rejectUndo(new Error('undo failed'));
+    await Promise.resolve();
+    await runtime.nextTick();
+    expect(elMessageErrorMock).toHaveBeenCalledWith(expect.objectContaining({appendTo: container}));
+
+    // Dismissing undo bar clears it; closing dialog clears state.
+    container.querySelector<HTMLButtonElement>('[data-modified-undo-dismiss]')!.click();
+    await runtime.nextTick();
+    expect(container.querySelector('[data-testid="modified-settings-undo-bar"]')).toBeNull();
+
+    stateProps.visible = false;
+    await runtime.nextTick();
+    stateProps.visible = true;
+    await runtime.nextTick();
+
+    // Error toast on reset with optionsUiRoot also includes appendTo.
+    elMessageErrorMock.mockClear();
     requestConfigPatchMock.mockRejectedValueOnce(new Error('boom'));
-    resetBtn.click();
+    container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!.click();
     await Promise.resolve();
     await runtime.nextTick();
     expect(elMessageErrorMock).toHaveBeenCalledWith(expect.objectContaining({appendTo: container}));
@@ -309,7 +467,7 @@ describe('ModifiedSettingsSummary.vue', () => {
     requestConfigPatchMock.mockImplementationOnce(() => new Promise<void>(resolve => {
       resolveUnmounted = resolve;
     }));
-    resetBtn.click();
+    container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!.click();
     app.unmount();
     resolveUnmounted();
     await Promise.resolve();
@@ -327,41 +485,57 @@ describe('ModifiedSettingsSummary.vue', () => {
       rejectUnmounted = reject;
     }));
     secondMount.container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    secondMount.container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!.click();
     secondMount.app.unmount();
     rejectUnmounted(new Error('late error'));
     await Promise.resolve();
     await runtime.nextTick();
     expect(elMessageErrorMock).not.toHaveBeenCalled();
-    warnSpy.mockRestore();
-  });
-});
 
-describe('ServiceQuickStartGuide.vue', () => {
-  it('toggles 3 quick-start paths, disables empty paths and clears active filter', async () => {
-    const ServiceQuickStartGuide = (await import('@/src/features/settings/ui/ServiceQuickStartGuide.vue')).default;
-    const onSelect = vi.fn();
-    const {container, stateProps} = mountInLinkedom(ServiceQuickStartGuide, {
-      activePath: null,
-      counts: {free: 4, ai: 12, local: 3},
-      onSelect,
+    // Unmount while undo resolves or rejects suppresses post-unmount toasts.
+    const thirdMount = mountInLinkedom(ModifiedSettingsSummary, {
+      visible: true,
+      configSnapshot: modified,
     });
-
-    expect(container.querySelectorAll('[data-quick-start-path]')).toHaveLength(3);
-    expect(container.querySelector('[data-testid="service-quick-start-active"]')).toBeNull();
-
-    container.querySelector<HTMLButtonElement>('[data-quick-start-path="ai"]')!.click();
-    expect(onSelect).toHaveBeenLastCalledWith('ai');
-
-    stateProps.activePath = 'ai';
+    thirdMount.container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
     await runtime.nextTick();
-    expect(container.querySelector('[data-quick-start-path="ai"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(container.querySelector('[data-testid="service-quick-start-active"]')).not.toBeNull();
+    thirdMount.container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!.click();
+    await Promise.resolve();
+    await runtime.nextTick();
+    elMessageSuccessMock.mockClear();
+    let resolveUndoUnmounted!: () => void;
+    requestConfigPatchMock.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resolveUndoUnmounted = resolve;
+    }));
+    thirdMount.container.querySelector<HTMLButtonElement>('[data-modified-undo]')!.click();
+    thirdMount.app.unmount();
+    resolveUndoUnmounted();
+    await Promise.resolve();
+    await runtime.nextTick();
+    expect(elMessageSuccessMock).not.toHaveBeenCalled();
 
-    container.querySelector<HTMLButtonElement>('[data-quick-start-path="ai"]')!.click();
-    expect(onSelect).toHaveBeenLastCalledWith(null);
-
-    container.querySelector<HTMLButtonElement>('[data-testid="service-quick-start-clear"]')!.click();
-    expect(onSelect).toHaveBeenLastCalledWith(null);
+    const fourthMount = mountInLinkedom(ModifiedSettingsSummary, {
+      visible: true,
+      configSnapshot: modified,
+    });
+    fourthMount.container.querySelector<HTMLButtonElement>('[data-modified-reset="theme"]')!.click();
+    await runtime.nextTick();
+    fourthMount.container.querySelector<HTMLButtonElement>('[data-modified-reset-confirm="theme"]')!.click();
+    await Promise.resolve();
+    await runtime.nextTick();
+    elMessageErrorMock.mockClear();
+    let rejectUndoUnmounted!: (err: Error) => void;
+    requestConfigPatchMock.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+      rejectUndoUnmounted = reject;
+    }));
+    fourthMount.container.querySelector<HTMLButtonElement>('[data-modified-undo]')!.click();
+    fourthMount.app.unmount();
+    rejectUndoUnmounted(new Error('late undo error'));
+    await Promise.resolve();
+    await runtime.nextTick();
+    expect(elMessageErrorMock).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 });
 
@@ -397,8 +571,8 @@ describe('ServiceAiAssignNudge.vue', () => {
   });
 });
 
-describe('ServiceCatalog 3-path filtering & ServiceConfiguration post-key nudge integration', () => {
-  it('exposes quick-start filtering in ServiceCatalog without changing default service', async () => {
+describe('ServiceCatalog layout & ServiceConfiguration post-key nudge integration', () => {
+  it('renders ServiceCatalog directly without top quick-start guide cards', async () => {
     const ServiceCatalog = (await import('@/src/features/settings/ui/services/ServiceCatalog.vue')).default;
     const config = runtime.reactive(new Config());
     const catalogServices = [
@@ -409,7 +583,6 @@ describe('ServiceCatalog 3-path filtering & ServiceConfiguration post-key nudge 
       {value: services.deepseek, label: 'DeepSeek'},
       {value: services.ollama, label: 'Ollama'},
     ];
-    const onDefault = vi.fn();
     const {container} = mountInLinkedom(ServiceCatalog, {
       active: true,
       context: config,
@@ -424,23 +597,15 @@ describe('ServiceCatalog 3-path filtering & ServiceConfiguration post-key nudge 
       maximumModelLength: 64,
       customModelCount: 0,
       allowCustomModels: false,
-      'onUpdate:default-service': onDefault,
     }, {
       extraComponents: {
         'el-tooltip': {setup(_p, {slots}) { return () => runtime.h('span', null, slots.default?.()); }},
       },
     });
 
-    container.querySelector<HTMLButtonElement>('[data-quick-start-path="local"]')!.click();
-    await runtime.nextTick();
+    expect(container.querySelector('[data-testid="service-quick-start-guide"]')).toBeNull();
     const visibleValues = [...container.querySelectorAll<HTMLElement>('[data-service-value]')].map(el => el.dataset.serviceValue);
-    expect(visibleValues).toEqual([services.localTranslation, services.ollama]);
-    expect(onDefault).not.toHaveBeenCalled();
-
-    container.querySelector<HTMLButtonElement>('[data-testid="service-quick-start-clear"]')!.click();
-    await runtime.nextTick();
-    const restoredValues = [...container.querySelectorAll<HTMLElement>('[data-service-value]')].map(el => el.dataset.serviceValue);
-    expect(restoredValues).toEqual([services.freeTranslation, services.localTranslation, services.deepseek, services.ollama]);
+    expect(visibleValues).toEqual([services.freeTranslation, services.localTranslation, services.deepseek, services.ollama]);
   });
 
   it('surfaces post-API-key auto-assign nudge in ServiceConfiguration, supports dismiss and one-click apply', async () => {

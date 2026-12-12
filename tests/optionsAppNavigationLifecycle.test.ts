@@ -1142,6 +1142,11 @@ describe('OptionsApp actual client lazy About image ownership', () => {
       const h = await mountClientOptions('settings-interactions', 'chrome', undefined, {target: 'floating-ball-settings'});
       const trigger = h.host.querySelector<HTMLButtonElement>('[data-testid="modified-settings-trigger"]');
       expect(trigger).not.toBeNull();
+      const sidebarFooter = trigger!.closest('.sidebar-footer');
+      const sidebarNav = h.host.querySelector('.sidebar nav');
+      expect(sidebarFooter).not.toBeNull();
+      expect(sidebarNav).not.toBeNull();
+      expect(sidebarNav!.compareDocumentPosition(sidebarFooter!) & 4).toBe(4);
       const badge = trigger!.querySelector('.modified-summary-badge');
       expect(Number(badge?.textContent?.trim())).toBeGreaterThanOrEqual(1);
 

@@ -9,11 +9,31 @@
 import {isRecord} from '@/src/shared/function/guards';
 import {isSensitiveConfigKey} from './credentials';
 import {
+    CONTEXT_MENU_ENTRY_LABELS,
+    FEATURE_MODEL_LABELS,
+    HARNESS_LEVEL_LABELS,
+    HARNESS_TRIGGER_LABELS,
+    INFORMATION_HIGHLIGHT_COLOR_LABELS,
+    INFORMATION_HIGHLIGHT_DENSITY_LABELS,
+    INFORMATION_HIGHLIGHT_INTENSITY_LABELS,
+    INFORMATION_HIGHLIGHT_STYLE_LABELS,
     LANGUAGE_LABELS,
+    MODEL_THINKING_LABELS,
     POPUP_MODULE_LABELS,
     POPUP_QUICK_FEATURE_LABELS,
+    PRIVACY_CATEGORY_LABELS,
     SERVICE_LABELS,
+    SHARE_CARD_FONT_SIZE_LABELS,
+    SHARE_CARD_THEME_LABELS,
+    SMART_ROUTING_TIER_LABELS,
     TRANSLATION_APPEARANCE_VALUE_LABELS,
+    VIDEO_COURSE_PLATFORM_LABELS,
+    VIDEO_LEARNING_POSITION_LABELS,
+    VIDEO_SUBTITLE_OUTLINE_LABELS,
+    VIDEO_SUBTITLE_POSITION_LABELS,
+    VIDEO_SUBTITLE_SKIN_LABELS,
+    WRITING_LENGTH_LABELS,
+    WRITING_TONE_LABELS,
     serviceName,
 } from './diffLabels';
 import {interfaceVisibilityOptions, popupQuickFeatureOptions} from './interfaceAppearance';
@@ -279,4 +299,224 @@ export function formatQuickTranslationProfiles(value: unknown): string {
         const glossary = item.glossaryIds === undefined ? '' : `，术语库：${formatGlossarySelection(item.glossaryIds)}`;
         return `${action} ${hotkey}${disabled}：${service}${model}，${language}，${display}${range}${glossary}`;
     }).join('；');
+}
+
+function formatInlineList(items: string[], separator = '；'): string {
+    const visible = items.slice(0, MAX_INLINE_ITEMS).join(separator);
+    return items.length > MAX_INLINE_ITEMS ? `${items.length} 项：${visible} 等` : visible;
+}
+
+/** 网站正文适配仅展示开关与规则规模，避免展开内部规则对象或 CSS 选择器。 */
+export function formatSiteAdaptation(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const enabled = value.enabled !== false;
+    const disabledCount = Array.isArray(value.disabledRuleIds) ? value.disabledRuleIds.length : 0;
+    const customCount = isRecord(value.custom) && Array.isArray(value.custom.rules) ? value.custom.rules.length : 0;
+    const parts: string[] = [enabled ? '开启' : '关闭'];
+    if (disabledCount > 0) parts.push(`已停用 ${disabledCount} 条内置规则`);
+    if (customCount > 0) parts.push(`${customCount} 条自定义规则`);
+    if (enabled && disabledCount === 0 && customCount === 0) parts.push('默认规则');
+    return parts.join(' · ');
+}
+
+export function formatPrivacyProtection(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const status = value.enabled === true ? '开启' : '关闭';
+    const mode = value.mode === 'block' ? '阻止发送' : '脱敏后翻译';
+    const categories = Array.isArray(value.categories)
+        ? value.categories.map((item) => PRIVACY_CATEGORY_LABELS.get(item) ?? formatValue(item)).join('、') || '无类别'
+        : '默认类别';
+    return `${status} · ${mode} · ${categories}`;
+}
+
+function formatRequestLimitPreference(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    if (value.enabled !== true) return '未启用';
+    const limits = isRecord(value.limits) ? value.limits : {};
+    const rps = limits.translationRequestsPerSecond === 0 ? '不限' : formatValue(limits.translationRequestsPerSecond);
+    const rpm = limits.translationRequestsPerMinute === 0 ? '不限' : formatValue(limits.translationRequestsPerMinute);
+    return `并发 ${formatValue(limits.maxConcurrentTranslations)} / 每秒 ${rps} / 每分 ${rpm}`;
+}
+
+export function formatServiceRequestLimits(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const entries = Object.entries(value);
+    if (entries.length === 0) return '无';
+    return formatInlineList(entries.map(([service, pref]) => `${serviceName(service)}（${formatRequestLimitPreference(pref)}）`));
+}
+
+export function formatModelRequestLimits(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const items: string[] = [];
+    for (const [service, models] of Object.entries(value)) {
+        if (!isRecord(models)) continue;
+        for (const [model, pref] of Object.entries(models)) {
+            items.push(`${serviceName(service)} · ${model}（${formatRequestLimitPreference(pref)}）`);
+        }
+    }
+    return items.length === 0 ? '无' : formatInlineList(items);
+}
+
+export function formatFeatureModels(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const items: string[] = [];
+    for (const [featureId, mapping] of Object.entries(value)) {
+        if (!isRecord(mapping)) continue;
+        const featureLabel = FEATURE_MODEL_LABELS.get(featureId) ?? featureId;
+        for (const [service, model] of Object.entries(mapping)) {
+            items.push(`${featureLabel} · ${serviceName(service)}（${formatValue(model)}）`);
+        }
+    }
+    return items.length === 0 ? '无' : formatInlineList(items);
+}
+
+export function formatDiscoveredModels(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const items: string[] = [];
+    for (const [service, models] of Object.entries(value)) {
+        items.push(Array.isArray(models)
+            ? `${serviceName(service)} ${models.length} 个模型`
+            : `${serviceName(service)}：${formatValue(models)}`);
+    }
+    return items.length === 0 ? '无' : formatInlineList(items, '、');
+}
+
+export function formatSmartRoutingThinkingByTier(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const items = Object.entries(value)
+        .map(([tier, pref]) => `${SMART_ROUTING_TIER_LABELS.get(tier) ?? tier}：${formatEnum(pref, MODEL_THINKING_LABELS)}`);
+    return items.length === 0 ? '无' : formatInlineList(items);
+}
+
+export function formatVideoCourseAutoStart(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const items = Object.entries(value)
+        .map(([platform, enabled]) => `${VIDEO_COURSE_PLATFORM_LABELS.get(platform) ?? platform}：${formatBoolean(enabled)}`);
+    return items.length === 0 ? '无' : items.join('、');
+}
+
+export function formatVideoSubtitleAppearance(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const parts = [
+        formatEnum(value.skin, VIDEO_SUBTITLE_SKIN_LABELS),
+        formatEnum(value.position, VIDEO_SUBTITLE_POSITION_LABELS),
+        `字号 ${formatNumber(value.fontScale, '%')}`,
+        value.backgroundVisible === false ? '无背景' : `背景透明度 ${formatNumber(value.backgroundOpacity, '%')}`,
+    ];
+    if (value.bilingualOrder === 'translation-first') parts.push('译文在上');
+    if (typeof value.outlineStyle === 'string' && value.outlineStyle !== 'skin') {
+        parts.push(`轮廓：${formatEnum(value.outlineStyle, VIDEO_SUBTITLE_OUTLINE_LABELS)}`);
+    }
+    if (value.karaoke === true) parts.push('逐字高亮');
+    if (value.readingAnnotation === true) parts.push('读音标注');
+    return parts.join(' · ');
+}
+
+export function formatVideoSentenceLearningAppearance(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    return [
+        value.layout === 'comfortable' ? '舒适' : '紧凑',
+        formatEnum(value.position, VIDEO_LEARNING_POSITION_LABELS),
+        `宽 ${formatNumber(value.width, 'px')}`,
+        `字号 ${formatNumber(value.fontScale, '%')}`,
+        `透明度 ${formatNumber(value.backgroundOpacity, '%')}`,
+    ].join(' · ');
+}
+
+export function formatMangaSiteRules(value: unknown): string {
+    if (!Array.isArray(value)) return formatValue(value);
+    return formatArray(value, (item) => {
+        if (!isRecord(item) || typeof item.hostname !== 'string') return formatValue(item);
+        const path = typeof item.pathPrefix === 'string' && item.pathPrefix !== '/' ? item.pathPrefix : '';
+        return `${item.hostname}${path}`;
+    });
+}
+
+export function formatRequestHeaderRules(value: unknown): string {
+    if (!Array.isArray(value)) return formatValue(value);
+    return formatArray(value, (item) => {
+        if (!isRecord(item) || typeof item.domain !== 'string') return formatValue(item);
+        const headers: string[] = [];
+        if (item.removeOrigin === true) headers.push('Origin');
+        if (item.removeReferer === true) headers.push('Referer');
+        return headers.length > 0 ? `${item.domain}（移除 ${headers.join(' / ')}）` : item.domain;
+    });
+}
+
+export function formatShareCard(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const parts = [
+        formatEnum(value.theme, SHARE_CARD_THEME_LABELS),
+        value.format === 'square' ? '方形' : '自适应',
+        formatEnum(value.fontSize, SHARE_CARD_FONT_SIZE_LABELS),
+    ];
+    if (value.translationFirst === true) parts.push('译文优先');
+    if (value.showSource === false) parts.push('隐藏来源');
+    return parts.join(' · ');
+}
+
+export function formatInformationHighlight(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const parts = [
+        value.enabled === true ? '默认开启' : '按需开启',
+        formatEnum(value.style, INFORMATION_HIGHLIGHT_STYLE_LABELS),
+        formatEnum(value.color, INFORMATION_HIGHLIGHT_COLOR_LABELS),
+        formatEnum(value.density, INFORMATION_HIGHLIGHT_DENSITY_LABELS),
+        formatEnum(value.intensity, INFORMATION_HIGHLIGHT_INTENSITY_LABELS),
+    ];
+    if (value.hotkeyEnabled === true && typeof value.hotkey === 'string' && value.hotkey) {
+        parts.push(`快捷键 ${value.hotkey}`);
+    }
+    if (value.clickToTranslate === true) parts.push('点击查词');
+    return parts.join(' · ');
+}
+
+export function formatContextMenuEntries(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const items = Object.entries(value)
+        .map(([id, enabled]) => `${CONTEXT_MENU_ENTRY_LABELS.get(id) ?? id}：${formatBoolean(enabled)}`);
+    return items.length === 0 ? '默认' : items.join('、');
+}
+
+export function formatWriting(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const parts: string[] = [value.enabled === false ? '关闭' : '开启'];
+    if (typeof value.service === 'string' && value.service) {
+        const model = typeof value.model === 'string' && value.model ? ` / ${value.model}` : '';
+        parts.push(`${serviceName(value.service)}${model}`);
+    }
+    if (typeof value.language === 'string' && value.language && value.language !== 'target') {
+        parts.push(formatEnum(value.language, LANGUAGE_LABELS));
+    }
+    if (value.length && value.length !== 'auto') parts.push(formatEnum(value.length, WRITING_LENGTH_LABELS));
+    if (value.tone && value.tone !== 'auto') parts.push(formatEnum(value.tone, WRITING_TONE_LABELS));
+    if (value.referenceLanguage === 'ui') parts.push('对照界面语言');
+    else if (typeof value.referenceLanguage === 'string' && value.referenceLanguage && value.referenceLanguage !== 'off') {
+        parts.push(`对照 ${formatEnum(value.referenceLanguage, LANGUAGE_LABELS)}`);
+    }
+    if (value.writingHotkey === '') parts.push('无快捷键');
+    else if (typeof value.writingHotkey === 'string') parts.push(`快捷键 ${value.writingHotkey}`);
+    if (Array.isArray(value.disabledDomains) && value.disabledDomains.length > 0) {
+        parts.push(`禁用 ${value.disabledDomains.length} 个网站`);
+    }
+    if (typeof value.customPrompt === 'string' && value.customPrompt.trim()) parts.push('含自定义要求');
+    return parts.join(' · ');
+}
+
+export function formatHarness(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    const parts: string[] = [value.enabled === true ? '开启' : '关闭'];
+    const trigger = formatEnum(value.trigger, HARNESS_TRIGGER_LABELS);
+    parts.push(value.trigger === 'shortcut' && typeof value.customHotkey === 'string' && value.customHotkey
+        ? `${trigger}（${value.customHotkey}）`
+        : trigger);
+    if (typeof value.service === 'string' && value.service) {
+        const model = typeof value.model === 'string' && value.model ? ` / ${value.model}` : '';
+        parts.push(`${serviceName(value.service)}${model}`);
+    }
+    parts.push(value.explanationDepth === 'detailed' ? '详细讲解' : '简洁讲解');
+    parts.push(formatEnum(value.learningLevel, HARNESS_LEVEL_LABELS));
+    if (value.contextMode === 'selection') parts.push('仅选区');
+    if (value.memoryEnabled === true) parts.push('学习记忆开启');
+    return parts.join(' · ');
 }

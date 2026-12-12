@@ -37,7 +37,11 @@
             <span class="version-badge">v{{ entry.version }}</span>
             <span class="version-copy">
               <strong>{{ title }}</strong>
-              <span v-if="change" class="change-values">
+              <span
+                v-if="change"
+                class="change-values"
+                :title="`${translateLegacy(change.before)} → ${translateLegacy(change.after)}`"
+              >
                 <span class="change-before">{{ translateLegacy(change.before) }}</span>
                 <span class="change-arrow" aria-hidden="true">→</span>
                 <span class="change-after">{{ translateLegacy(change.after) }}</span>
@@ -514,24 +518,23 @@ async function confirmRestore(operation: RestoreOperation) {
 .version-panel-heading h2 { margin: 0; color: var(--ink); font-size: 16px; }
 .version-panel-heading p { margin: 0; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.5; }
 .version-list { max-height: 520px; overflow-y: auto; }
-.version-entry { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 62px; padding: 11px 16px; border: 0; border-bottom: 1px solid var(--line); color: inherit; background: transparent; text-align: left; cursor: pointer; }
+.version-entry { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 62px; padding: 11px 16px; border: 0; border-bottom: 1px solid var(--line); color: inherit; background: transparent; text-align: left; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out); }
 .version-entry:last-child { border-bottom: 0; }
 .version-entry:hover { background: var(--surface-soft); }
 .version-entry.current { background: var(--brand-soft); }
 .version-entry:focus-visible { position: relative; outline: 2px solid var(--brand-strong); outline-offset: -3px; }
-.version-badge { display: grid; place-items: center; min-height: 28px; border-radius: var(--fr-control-radius, 8px); color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); font-weight: 700; }
-.version-badge.backup { color: var(--fr-success, #15803d); background: var(--fr-success-soft, #ecfdf3); }
+.version-badge { display: grid; place-items: center; min-height: 28px; border-radius: var(--fr-control-radius, 8px); color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); font-weight: 700; font-variant-numeric: tabular-nums; }
+.version-badge.backup { color: var(--fr-success); background: var(--fr-success-soft); }
 .version-copy { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
-.version-copy strong { color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.version-copy strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--ink); font-size: var(--fr-text-sm, 12px); font-weight: 600; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 .version-copy strong time { color: inherit; font-size: inherit; }
 .version-side { display: flex; align-items: center; gap: 12px; flex: none; }
 .version-side time { color: var(--muted); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .version-copy small, .version-copy time { color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.5; }
-.change-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; min-width: 0; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
-.change-values > span { min-width: 0; }
-.change-before { color: var(--muted); max-width: 100%; }
-.change-after { color: var(--ink); max-width: 100%; }
-.change-arrow { color: var(--muted); }
+.change-values { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; font-size: var(--fr-text-xs, 11px); line-height: 1.55; overflow-wrap: anywhere; }
+.change-before { color: var(--muted); }
+.change-after { color: var(--ink); font-weight: 500; }
+.change-arrow { margin: 0 5px; color: var(--muted); }
 .backup-panel .version-list { max-height: 360px; }
 .preview-comparison { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .preview-comparison button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
@@ -546,7 +549,7 @@ async function confirmRestore(operation: RestoreOperation) {
 .preview-summary span { color: var(--muted); font-size: 12px; }
 .preview-summary strong { color: var(--ink); font-size: 13px; }
 .preview-summary b { padding: 4px 9px; border-radius: 999px; color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); }
-.preview-summary b.empty { color: var(--fr-success, #15803d); background: var(--fr-success-soft, #ecfdf3); }
+.preview-summary b.empty { color: var(--fr-success); background: var(--fr-success-soft); }
 .diff-groups { display: grid; gap: 14px; max-height: 48vh; margin-top: 16px; padding-right: 4px; overflow-y: auto; }
 .diff-group h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 7px; color: var(--ink); font-size: 12px; }
 .diff-group h3 span { display: grid; place-items: center; min-width: 20px; height: 20px; border-radius: 999px; color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; }
@@ -571,6 +574,7 @@ async function confirmRestore(operation: RestoreOperation) {
   .version-entry { grid-template-columns: 40px minmax(0, 1fr) auto; }
 }
 
-:root.dark .version-badge.backup { color: #80d8c2; background: rgba(38, 114, 96, .22); }
-:root.dark .preview-summary b.empty { color: #80d8c2; background: rgba(38, 114, 96, .22); }
+@media (prefers-reduced-motion: reduce) {
+  .version-entry { transition: none; }
+}
 </style>

@@ -1478,14 +1478,29 @@ describe('Popup 快捷键提示与能力边界',()=>{
     })
     await mount()
     const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-information-highlight"]')!
+    const slot=()=>document.querySelector<HTMLElement>('.translation-meta .translation-tools .display-mode-slot')!
+    expect(document.querySelector('.information-highlight-row')).toBeNull()
     expect(btn()).not.toBeNull()
+    expect(btn().closest('.display-mode-slot')).toBe(slot())
+    expect(slot().getAttribute('data-tool-count')).toBe('3')
+    expect(slot().contains(button('page-font-entry'))).toBe(true)
+    expect(slot().contains(button('popup-display-mode'))).toBe(true)
     expect(btn().getAttribute('aria-checked')).toBe('true')
+    expect(btn().classList.contains('is-active')).toBe(true)
+    expect(btn().getAttribute('aria-description')).toBe('informationHighlight.phase.active')
     await eventOf(btn())();await drain()
     expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:false},{frameId:0})
     expect(btn().getAttribute('aria-checked')).toBe('false')
+    expect(btn().classList.contains('is-active')).toBe(false)
+    expect(btn().getAttribute('aria-description')).toBe('informationHighlight.phase.idle')
     await eventOf(btn())();await drain()
     expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:true},{frameId:0})
     expect(btn().getAttribute('aria-checked')).toBe('true')
+    expect(btn().classList.contains('is-active')).toBe(true)
+    state.config.disabledExtensionDomains=['example.com'];await drain()
+    expect(btn().hasAttribute('disabled')).toBe(true)
+    expect(btn().getAttribute('aria-description')).toBe('informationHighlight.siteDisabled')
+    state.config.disabledExtensionDomains=[];await drain()
 
     // 2) 未在初始快照中返回高亮状态时，点击先读 GET_INFORMATION_HIGHLIGHT_STATE 再发 SET_INFORMATION_HIGHLIGHT_ENABLED
     app?.unmount();await settle();send.mockClear()
@@ -1515,6 +1530,8 @@ describe('Popup 快捷键提示与能力边界',()=>{
     await mount()
     await eventOf(btn())();await drain()
     expect(btn().hasAttribute('disabled')).toBe(true)
+    expect(btn().getAttribute('aria-description')).toBe('informationHighlight.phase.unsupported')
+    expect(btn().getAttribute('title')).toBe('informationHighlight.phase.unsupported')
 
     // 4) GET_INFORMATION_HIGHLIGHT_STATE 返回 success:false 或抛错时自动禁用
     app?.unmount();await settle();send.mockClear()
@@ -1526,6 +1543,8 @@ describe('Popup 快捷键提示与能力边界',()=>{
     await mount()
     await eventOf(btn())();await drain()
     expect(btn().hasAttribute('disabled')).toBe(true)
+    expect(btn().getAttribute('aria-description')).toBe('informationHighlight.phase.unsupported')
+    expect(btn().getAttribute('title')).toBe('informationHighlight.phase.unsupported')
 
     // 5) SET_INFORMATION_HIGHLIGHT_ENABLED 返回失败或抛错时优雅回退并支持页面切换中断
     app?.unmount();await settle();send.mockClear()
@@ -1658,32 +1677,13 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(document.querySelector('[data-diagnostic-details]')).toBeNull()
   })
-  it('顶栏命令面板入口按平台展示快捷键、发送 openCommandPalette 并成功后关闭，受站点与平台边界保护',async()=>{
+  it('顶栏不再展示命令面板快捷键入口按钮，保持顶栏紧凑且不影响命令面板配置',async()=>{
     localized=true
-    vi.stubGlobal('navigator',{platform:'MacIntel',languages:['zh-CN'],onLine:true})
     config.commandPaletteEnabled=true;config.commandPaletteHotkey='Alt+K'
     send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{isTranslated:false,documentToken:'popup-fixture-document'}:{status:'success'})
     await mount()
-    const cmd=()=>button('popup-command-palette')
-    expect(cmd().closest('.header-actions')).not.toBeNull()
-    expect(cmd().hasAttribute('disabled')).toBe(false)
-    expect(cmd().getAttribute('aria-label')).toContain('⌥K')
-
-    const pending=deferred<{status:string}>()
-    send.mockReturnValueOnce(pending.promise)
-    eventOf(cmd())();eventOf(cmd())();await drain()
-    const paletteCalls=send.mock.calls.filter(call=>call[1].type==='openCommandPalette')
-    expect(paletteCalls).toEqual([[7,{type:'openCommandPalette'},{frameId:0}]])
-    expect(close).not.toHaveBeenCalled()
-    pending.resolve({status:'success'});await drain()
-    expect(close).toHaveBeenCalledOnce()
-
-    // 不可用响应保持弹窗打开；站点禁用或插件关闭时禁用按钮；关闭命令面板设置或 Thunderbird 时隐藏。
-    close.mockClear()
-    send.mockResolvedValueOnce({status:'unavailable'})
-    await eventOf(cmd())();await drain();expect(close).not.toHaveBeenCalled()
-    state.config.disabledExtensionDomains=['example.com'];await drain();expect(cmd().hasAttribute('disabled')).toBe(true)
-    state.config.disabledExtensionDomains=[];state.config.on=false;await drain();expect(cmd().hasAttribute('disabled')).toBe(true)
-    state.config.on=true;state.config.commandPaletteEnabled=false;await drain();expect(document.querySelector('[data-testid="popup-command-palette"]')).toBeNull()
+    expect(document.querySelector('[data-testid="popup-command-palette"]')).toBeNull()
+    expect(document.querySelector('.header-actions .command-palette-entry')).toBeNull()
+    expect(state.config.commandPaletteEnabled).toBe(true)
   })
 })

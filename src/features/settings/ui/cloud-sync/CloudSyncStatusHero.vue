@@ -11,10 +11,10 @@
         <div class="cloud-hero-provider-row">
           <span class="cloud-hero-dot" :class="statusDotClass" aria-hidden="true" />
           <h3 class="cloud-hero-title" data-testid="cloud-hero-provider">{{ provider }}</h3>
-          <span v-if="available === true" class="cloud-hero-pill" :class="e2eeBadgeClass" data-testid="cloud-hero-e2ee-badge">
+          <span v-if="showHeroE2eeBadge" class="cloud-hero-pill" :class="e2eeBadgeClass" data-testid="cloud-hero-e2ee-badge">
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 1.5L3 3.6v3.7c0 3.2 2.1 5.9 5 7.2 2.9-1.3 5-4 5-7.2V3.6L8 1.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-              <path v-if="e2eeTone === 'unlocked' || e2eeTone === 'ready'" d="M5.7 8.1l1.6 1.6 3.1-3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path v-if="e2eeTone !== 'locked'" d="M5.7 8.1l1.6 1.6 3.1-3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <span>{{ e2eeBadgeLabel }}</span>
           </span>
@@ -63,15 +63,15 @@ const accountLabel = computed(() => props.accountText?.trim() || '');
 const locationLabel = computed(() => props.locationText?.trim() || '');
 const lastSyncedLabel = computed(() => props.statusText?.trim() || t('settings.cloudHub.hero.notSyncedYet'));
 
-const e2eeBadgeClass = computed(() => {
-  if (props.e2eeTone === 'unlocked' || props.e2eeTone === 'ready') return 'is-zero-knowledge';
-  if (props.e2eeTone === 'locked') return 'is-locked';
-  return '';
-});
+const showHeroE2eeBadge = computed(() => props.available === true && props.e2eeTone !== 'legacy');
 
-const e2eeBadgeLabel = computed(() => {
-  if (props.e2eeTone === 'unlocked' || props.e2eeTone === 'ready') return t('settings.cloudHub.hero.e2eeZeroKnowledge');
-  if (props.e2eeTone === 'locked') return t('settings.cloudHub.hero.e2eeLocked');
-  return t('settings.cloudHub.hero.e2eeCompatible');
-});
+const e2eeBadgeClass = computed(() => (
+  props.e2eeTone === 'locked' ? 'is-locked' : 'is-zero-knowledge'
+));
+
+const e2eeBadgeLabel = computed(() => (
+  props.e2eeTone === 'locked'
+    ? t('settings.cloudHub.hero.e2eeLocked')
+    : t('settings.cloudHub.hero.e2eeZeroKnowledge')
+));
 </script>

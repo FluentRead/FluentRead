@@ -13,12 +13,6 @@
     :data-default-service="defaultService"
     :data-editing-service="service"
   >
-    <ServiceQuickStartGuide
-      :active-path="activeQuickPath"
-      :counts="quickStartCounts"
-      :disabled="!active"
-      @select="actions.selectQuickPath"
-    />
     <nav v-if="directoryGroups.length > 1" ref="groupNavigation" class="service-group-navigation settings-subnavigation" :aria-label="t('options.categories')">
       <button
         v-for="group in directoryGroups"
@@ -208,13 +202,7 @@ import {
 } from '@/src/ui/view-model/serviceCatalog'
 import ModelPicker from './ModelPicker.vue'
 import ServiceCatalogItem from './ServiceCatalogItem.vue'
-import ServiceQuickStartGuide from '../ServiceQuickStartGuide.vue'
 import {useSettingsActionContext} from '../../model/useSettingsActionContext'
-import {
-  countServicesForQuickStartPath,
-  filterGroupsByQuickStartPath,
-  type ServiceQuickStartPathId,
-} from '../../model/serviceQuickStart'
 
 interface ModelPickerOption {
   value: string
@@ -256,7 +244,6 @@ const emit = defineEmits<{
 const { t, translateLegacy } = useUiI18n()
 const {active, capture} = useSettingsActionContext(() => props.active, () => [props.context, props.service])
 const serviceQuery = ref('')
-const activeQuickPath = ref<ServiceQuickStartPathId | null>(null)
 const directoryOpen = ref(false)
 const directoryToggle = ref<HTMLButtonElement | null>(null)
 const directoryId = useId()
@@ -278,32 +265,15 @@ const directoryGroups = computed(() => catalogGroups.value
   .map(group => ({...group, items: group.items.filter(item => !disabledServiceSet.value.has(item.value))}))
   .filter(group => group.items.length))
 const allServices = computed(() => directoryGroups.value.flatMap(group => group.items))
-const customServiceEndpoints = computed<Record<string, string>>(() => {
-  const providers = (props.context as {customOpenAIProviders?: ReadonlyArray<{id: string; endpoint?: string}>} | null | undefined)?.customOpenAIProviders
-  if (!Array.isArray(providers) || providers.length === 0) return {}
-  const map: Record<string, string> = {}
-  for (const provider of providers) {
-    if (provider?.id && typeof provider.endpoint === 'string') map[provider.id] = provider.endpoint
-  }
-  return map
-})
-const quickStartCounts = computed<Record<ServiceQuickStartPathId, number>>(() => ({
-  free: countServicesForQuickStartPath(allServices.value, 'free', customServiceEndpoints.value),
-  ai: countServicesForQuickStartPath(allServices.value, 'ai', customServiceEndpoints.value),
-  local: countServicesForQuickStartPath(allServices.value, 'local', customServiceEndpoints.value),
-}))
 const enabledServiceCount = computed(() => allServices.value.filter(item => !item.disabled).length)
 const directorySearchLabel = computed(() => t('settings.services.library.search'))
 // 延迟建立索引，空搜索不读取或规范化逐项文本；连续输入复用同一目录索引。
 const directorySearchText = computed(() => new Map(allServices.value.map(item => [item, serviceDirectorySearchText(item)])))
 const keyword = computed(() => serviceQuery.value.trim().normalize('NFKC').toLocaleLowerCase())
 const matchesSearch = (item: ServiceOption) => !keyword.value || directorySearchText.value.get(item)!.includes(keyword.value)
-const pathFilteredGroups = computed(() => activeQuickPath.value
-  ? filterGroupsByQuickStartPath(directoryGroups.value, activeQuickPath.value, customServiceEndpoints.value)
-  : directoryGroups.value)
 const visibleDirectoryGroups = computed(() => {
-  if (!keyword.value) return pathFilteredGroups.value
-  return pathFilteredGroups.value
+  if (!keyword.value) return directoryGroups.value
+  return directoryGroups.value
     .map(group => ({ ...group, items: group.items.filter(matchesSearch) }))
     .filter(group => group.items.length)
 })
@@ -456,8 +426,7 @@ function syncActiveGroup(): void {
 async function revealGroup(id: string) {
   const current = capture()
   if (!current() || !directoryGroups.value.some(group => group.id === id)) return
-  // 导航始终列出全部分组；搜索或路径筛选中点击即回到完整目录。
-  activeQuickPath.value = null
+  // 导航始终列出全部分组；搜索中点击即回到完整目录。
   serviceQuery.value = ''
   setGroupOpen(id, true)
   pinnedGroup = id
@@ -465,22 +434,6 @@ async function revealGroup(id: string) {
   await nextTick()
   if (!current() || pinnedGroup !== id) return
   pendingGroupReveal = {id, current}
-  scheduleDirectoryFrame(true)
-}
-async function selectQuickPath(pathId: ServiceQuickStartPathId | null) {
-  const current = capture()
-  if (!current()) return
-  activeQuickPath.value = pathId
-  pinnedGroup = ''
-  if (pathId) {
-    for (const group of pathFilteredGroups.value) setGroupOpen(group.id, true)
-  }
-  await nextTick()
-  if (!current()) return
-  groupsElement.value?.scrollTo({
-    top: 0,
-    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-  })
   scheduleDirectoryFrame(true)
 }
 // 同步执行，保证 revealGroup 清空搜索后设置的目标不会被随后的回调清掉。
@@ -574,7 +527,6 @@ const actions = computed(() => {
     },
     setDefaultService: () => {if (current()) setDefaultService()},
     revealGroup: (id: string) => {if (current()) return revealGroup(id)},
-    selectQuickPath: (pathId: ServiceQuickStartPathId | null) => {if (current()) return selectQuickPath(pathId)},
     toggleGroup: (id: string) => {if (current()) toggleGroup(id)},
     syncActiveGroup: () => {if (current()) syncActiveGroup()},
     releasePinnedGroup: () => {if (current()) releasePinnedGroup()},
@@ -586,7 +538,7 @@ const actions = computed(() => {
     removeModel: (value: string) => {if (current()) emit('remove:model', value)},
   }
 })
-watch(() => [active.value, props.context], () => {directoryOpen.value = false;serviceQuery.value = '';activeQuickPath.value = null;pinnedGroup = ''}, {flush: 'sync'})
+watch(() => [active.value, props.context], () => {directoryOpen.value = false;serviceQuery.value = '';pinnedGroup = ''}, {flush: 'sync'})
 // 外部跳转和新建服务沿用同一编辑工作区，并从表单顶部开始。
 watch(() => props.service, (service) => {
   expandGroupOf(service)

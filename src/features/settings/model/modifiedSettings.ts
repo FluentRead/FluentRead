@@ -1,7 +1,7 @@
 /**
  * @file src/features/settings/model/modifiedSettings.ts
- * 文件职责：复用现有配置差异引擎（diff.ts）与默认配置模型（new Config()），生成面向用户的非默认设置概览、跳转定位信息与安全单项复位补丁。
- * 主要内容：基于脱敏公开配置构建与默认值的分组差异，把差异键映射到具体 Options 分区/锚点，并严格拒绝凭据、敏感键与用户自建数据集合（词库/自定义服务/规则集）的单项重置。
+ * 文件职责：复用现有配置差异引擎（diff.ts）与默认配置模型（new Config()），生成面向用户的非默认设置概览、筛选搜索结果、跳转定位信息与安全单项复位/撤销补丁。
+ * 主要内容：基于脱敏公开配置构建与默认值的分组差异，支持分类与多词关键词筛选、默认值摘要截断，把差异键映射到具体 Options 分区/锚点，并严格拒绝凭据、敏感键与用户自建数据集合（词库/自定义服务/规则集）的单项重置与撤销。
  * 模块边界：零 DOM 与浏览器存储依赖的纯算法模块；不读取 browser.storage，也不直接修改传入配置对象。
  */
 import {
@@ -42,6 +42,17 @@ export interface ModifiedSettingGroup {
 export interface ModifiedSettingsOverview {
   readonly count: number;
   readonly groups: readonly ModifiedSettingGroup[];
+}
+
+export interface ModifiedSettingsFilterOptions {
+  readonly query?: string;
+  readonly groupId?: ConfigDiffGroupId | 'all';
+  readonly translate?: (text: string) => string;
+}
+
+export interface FilteredModifiedSettings {
+  readonly groups: readonly ModifiedSettingGroup[];
+  readonly matchedCount: number;
 }
 
 const CREDENTIAL_FIELD_SET: ReadonlySet<string> = new Set(CONFIG_CREDENTIAL_FIELDS);
@@ -292,6 +303,84 @@ export function buildSingleFieldResetPatch(
     patch.disableSelectionTranslator = defaultRecord.disableSelectionTranslator;
   }
   return patch as Partial<Config>;
+}
+
+/**
+ * 为单项恢复默认后的“撤销”操作构建精确恢复补丁，将目标字段还原为重置前的旧值。
+ * 与 `buildSingleFieldResetPatch` 共用同一安全守卫，拒绝凭据、敏感键与集合字段。
+ */
+export function buildSingleFieldRestorePatch(
+  diffKey: string,
+  previousConfig: Config,
+  defaults: Config = new Config(),
+): Partial<Config> | null {
+  if (!isSafeResettableDiffKey(diffKey, defaults)) return null;
+  const {rootField, subKey} = parseDiffKey(diffKey);
+  const previousRecord = previousConfig as unknown as Record<string, unknown>;
+
+  if (subKey !== undefined) {
+    const previousMapping = isPlainRecord(previousRecord[rootField]) ? previousRecord[rootField] : {};
+    return {[rootField]: cloneConfigValue(previousMapping)} as Partial<Config>;
+  }
+
+  const patch: Record<string, unknown> = {
+    [rootField]: cloneConfigValue(previousRecord[rootField]),
+  };
+  if (rootField === 'selectionTranslatorMode') {
+    patch.disableSelectionTranslator = previousRecord.disableSelectionTranslator;
+  }
+  return patch as Partial<Config>;
+}
+
+function normalizeFilterText(text: string): string {
+  return text.trim().normalize('NFKC').toLocaleLowerCase();
+}
+
+/** 按分类与多词关键词筛选已修改设置分组（大小写不敏感、多词 AND 匹配）。 */
+export function filterModifiedSettingsGroups(
+  groups: readonly ModifiedSettingGroup[],
+  options: ModifiedSettingsFilterOptions = {},
+): FilteredModifiedSettings {
+  const {query = '', groupId = 'all', translate} = options;
+  const tokens = normalizeFilterText(query).split(/\s+/u).filter(Boolean);
+  const scopedGroups = groupId === 'all'
+    ? groups
+    : groups.filter(group => group.id === groupId);
+
+  if (tokens.length === 0) {
+    return {
+      groups: scopedGroups,
+      matchedCount: scopedGroups.reduce((total, group) => total + group.items.length, 0),
+    };
+  }
+
+  const matchedGroups: ModifiedSettingGroup[] = [];
+  let matchedCount = 0;
+
+  for (const group of scopedGroups) {
+    const groupText = translate ? `${group.label} ${translate(group.label)}` : group.label;
+    const matchedItems = group.items.filter(item => {
+      const haystack = normalizeFilterText(
+        translate
+          ? `${item.label} ${translate(item.label)} ${groupText} ${item.before} ${translate(item.before)} ${item.after} ${translate(item.after)} ${item.key}`
+          : `${item.label} ${groupText} ${item.before} ${item.after} ${item.key}`,
+      );
+      return tokens.every(token => haystack.includes(token));
+    });
+    if (matchedItems.length > 0) {
+      matchedGroups.push({...group, items: matchedItems});
+      matchedCount += matchedItems.length;
+    }
+  }
+
+  return {groups: matchedGroups, matchedCount};
+}
+
+/** 将超长默认值摘要截断到可读长度，避免确认条被超长文本撑破。 */
+export function truncateDiffPreview(value: string, maxLength = 42): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= maxLength) return trimmed;
+  return `${trimmed.slice(0, maxLength - 1)}…`;
 }
 
 function toOverviewEntries(

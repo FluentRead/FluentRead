@@ -14,7 +14,12 @@ import {
     popupModuleOptions,
     popupQuickFeatureOptions,
 } from './interfaceAppearance';
-import {LOCAL_TTS_MODE_OPTIONS} from './localTts';
+import {LOCAL_TTS_MODE_OPTIONS, LOCAL_TTS_VOICE_OPTIONS} from './localTts';
+import {VIDEO_SOURCE_LANGUAGE_OPTIONS} from './model/interactionDefaults';
+import {
+    SELECTION_TTS_ONLINE_SOURCE_OPTIONS,
+    SELECTION_TTS_OPENAI_VOICE_OPTIONS,
+} from './selectionTts';
 import {
     translationLoadingRandomStyleOptions,
     translationLoadingStyleOptions,
@@ -131,6 +136,148 @@ export const SELECTION_MODE_LABELS = new Map<unknown, string>([
     ['translation-only', '只显示译文'],
 ]);
 export const LOCAL_TTS_MODE_LABELS = labelsFor(LOCAL_TTS_MODE_OPTIONS);
+export const LOCAL_TTS_VOICE_LABELS = labelsFor(LOCAL_TTS_VOICE_OPTIONS);
+export const SELECTION_TTS_ONLINE_SOURCE_LABELS = labelsFor(SELECTION_TTS_ONLINE_SOURCE_OPTIONS);
+export const SELECTION_TTS_OPENAI_VOICE_LABELS = labelsFor(SELECTION_TTS_OPENAI_VOICE_OPTIONS);
+export const VIDEO_LOCAL_MODEL_LABELS = new Map<unknown, string>([
+    ['tiny', 'Whisper Tiny（轻量模型）'],
+    ['base', 'Whisper Base（标准模型）'],
+    ['small', 'Whisper Small（质量模型）'],
+]);
+export const VIDEO_SOURCE_LANGUAGE_LABELS = labelsFor(VIDEO_SOURCE_LANGUAGE_OPTIONS);
+export const VIDEO_COURSE_PLATFORM_LABELS = new Map<string, string>([
+    ['bilibili', 'B站'],
+    ['udemy', 'Udemy'],
+    ['edx', 'edX'],
+]);
+export const VIDEO_SUBTITLE_SKIN_LABELS = new Map<unknown, string>([
+    ['classic', '经典'],
+    ['clean', '清爽'],
+    ['glass', '玻璃'],
+    ['contrast', '高对比'],
+    ['paper', '纸张'],
+    ['terminal', '终端'],
+    ['neon', '霓虹'],
+    ['minimal', '极简'],
+]);
+export const VIDEO_SUBTITLE_POSITION_LABELS = new Map<unknown, string>([
+    ['bottom', '底部'],
+    ['center', '居中'],
+    ['top', '顶部'],
+]);
+export const VIDEO_SUBTITLE_OUTLINE_LABELS = new Map<unknown, string>([
+    ['skin', '跟随皮肤'],
+    ['stroke', '描边'],
+    ['shadow', '阴影'],
+    ['none', '无轮廓'],
+]);
+export const VIDEO_LEARNING_POSITION_LABELS = new Map<unknown, string>([
+    ['top-right', '右上'],
+    ['top-left', '左上'],
+    ['bottom-right', '右下'],
+    ['bottom-left', '左下'],
+]);
+export const PRIVACY_CATEGORY_LABELS = new Map<unknown, string>([
+    ['email', '邮箱'],
+    ['phone', '电话'],
+    ['identity', '证件号'],
+    ['payment', '银行卡'],
+    ['secret', '密钥凭据'],
+    ['network', '网络地址'],
+]);
+export const FEATURE_MODEL_LABELS = new Map<string, string>([
+    ['hover', '悬浮翻译'],
+    ['selection', '划词翻译'],
+    ['video', '视频字幕'],
+    ['document', '文档翻译'],
+    ['image', '图片翻译'],
+    ['area', '圈选翻译'],
+]);
+export const SMART_ROUTING_TIER_LABELS = new Map<string, string>([
+    ['simple', '简单'],
+    ['standard', '标准'],
+    ['complex', '复杂'],
+]);
+export const MODEL_THINKING_LABELS = new Map<unknown, string>([
+    [false, '关闭'],
+    [true, '开启'],
+    ['auto', '自动'],
+    ['off', '关闭'],
+    ['on', '开启'],
+    ['minimal', '极简'],
+    ['low', '低'],
+    ['medium', '中'],
+    ['high', '高'],
+    ['xhigh', '极高'],
+    ['max', '最大'],
+]);
+export const CONTEXT_MENU_ENTRY_LABELS = new Map<string, string>([
+    ['translateSelection', '划词翻译'],
+    ['translatePage', '全文翻译'],
+    ['translateArea', '圈选翻译'],
+    ['translateImage', '图片翻译'],
+    ['toggleSite', '网站开关'],
+]);
+export const SHARE_CARD_THEME_LABELS = new Map<unknown, string>([
+    ['coral', '珊瑚'],
+    ['sky', '晴空'],
+    ['prism', '棱镜'],
+    ['pearl', '珍珠'],
+    ['moss', '苔绿'],
+    ['linen', '亚麻'],
+    ['sunset', '日落'],
+    ['blueprint', '蓝图'],
+]);
+export const SHARE_CARD_FONT_SIZE_LABELS = new Map<unknown, string>([
+    ['small', '小号'],
+    ['medium', '中号'],
+    ['large', '大号'],
+]);
+export const INFORMATION_HIGHLIGHT_STYLE_LABELS = new Map<unknown, string>([
+    ['heatmap', '热力聚焦'],
+    ['background', '柔和底色'],
+    ['underline', '轻下划线'],
+]);
+export const INFORMATION_HIGHLIGHT_COLOR_LABELS = new Map<unknown, string>([
+    ['rose', '玫红'],
+    ['amber', '琥珀'],
+    ['mint', '薄荷'],
+    ['blue', '海蓝'],
+    ['violet', '紫罗兰'],
+    ['slate', '岩灰'],
+]);
+export const INFORMATION_HIGHLIGHT_DENSITY_LABELS = new Map<unknown, string>([
+    ['low', '克制'],
+    ['medium', '适中'],
+    ['high', '丰富'],
+]);
+export const INFORMATION_HIGHLIGHT_INTENSITY_LABELS = new Map<unknown, string>([
+    ['soft', '柔和'],
+    ['standard', '标准'],
+    ['strong', '醒目'],
+]);
+export const WRITING_LENGTH_LABELS = new Map<unknown, string>([
+    ['auto', '自动'],
+    ['short', '简短'],
+    ['standard', '标准'],
+    ['detailed', '详细'],
+]);
+export const WRITING_TONE_LABELS = new Map<unknown, string>([
+    ['auto', '自动'],
+    ['professional', '专业'],
+    ['friendly', '友好'],
+    ['direct', '直接'],
+]);
+export const HARNESS_TRIGGER_LABELS = new Map<unknown, string>([
+    ['click', '点击触发'],
+    ['hover', '悬停触发'],
+    ['shortcut', '快捷键触发'],
+]);
+export const HARNESS_LEVEL_LABELS = new Map<unknown, string>([
+    ['beginner', '初级'],
+    ['intermediate', '中级'],
+    ['advanced', '高级'],
+]);
 export const VIDEO_DISPLAY_MODE_LABELS = new Map<unknown, string>([
     ['bilingual', '双语显示'],
     ['translation-only', '只显示译文'],

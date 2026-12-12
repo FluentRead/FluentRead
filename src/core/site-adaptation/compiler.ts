@@ -25,7 +25,7 @@ import type {AdapterContext, TranslationSiteAdapter} from '@/src/core/translatio
 import type {SiteAdaptationSettings, SiteContentRule, SiteRecipe, SiteRule, SiteRulePack} from './types';
 
 /** 只提取 CSS 的属性依赖；无法准确读取的语法使用全属性观察，不猜测其含义。 */
-export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | null {
+export function getSiteRuleObservedAttributes(recipe: SiteRecipe, attributeDependenciesOnly = false): string[] | null {
     const attributes = new Set(['id', 'class']);
     if (recipe.literalLabels?.length) attributes.add('data-fr-translation-owned');
     const selectors = [
@@ -36,6 +36,7 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
     const structuralPseudos = new Set(['is', 'where', 'not', 'nth-child', 'nth-last-child',
         'nth-of-type', 'nth-last-of-type', 'first-child', 'last-child', 'only-child',
         'first-of-type', 'last-of-type', 'only-of-type', 'empty', 'root', 'scope']);
+    if (attributeDependenciesOnly) structuralPseudos.add('has');
     // 仅对纯属性驱动且无反向祖先依赖的状态伪类收敛属性依赖；:checked（受实时 DOM 属性驱动）与 :has(...)（反向关系选择器）必须保守退化为全属性观察防漏扫。
     const statePseudoAttributes: Readonly<Record<string, readonly string[]>> = {
         lang: ['lang'],
@@ -66,7 +67,7 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
                 const pseudo = /^:([a-z-]+)/iu.exec(selector.slice(index));
                 if (!pseudo) return null;
                 const name = pseudo[1]!.toLowerCase();
-                if (name === 'has') return null;
+                if (name === 'has' && !attributeDependenciesOnly) return null;
                 const mapped = statePseudoAttributes[name];
                 if (mapped) {
                     mapped.forEach((attribute) => attributes.add(attribute));
@@ -84,11 +85,14 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
 export function getSiteAdapterAttributeFilter(
     adapters: readonly TranslationSiteAdapter[],
     defaults: readonly string[] = [],
+    attributeDependenciesOnly = false,
 ): string[] | null {
     const attributes = new Set(defaults);
     for (const adapter of adapters) {
-        if (adapter.observedAttributes === null) return null;
-        adapter.observedAttributes?.forEach((attribute) => attributes.add(attribute));
+        const observed = attributeDependenciesOnly && adapter.attributeDependencies !== undefined
+            ? adapter.attributeDependencies : adapter.observedAttributes;
+        if (observed === null) return null;
+        observed?.forEach((attribute) => attributes.add(attribute));
     }
     return [...attributes];
 }
@@ -304,6 +308,7 @@ export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): Translation
         return compiled;
     };
     let observedAttributes: string[] | null | undefined;
+    let attributeDependencies: string[] | null | undefined;
     return {
         id: rule.id,
         priority: rule.priority,
@@ -315,6 +320,11 @@ export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): Translation
         get observedAttributes(): string[] | null {
             if (observedAttributes === undefined) observedAttributes = getSiteRuleObservedAttributes(ensureCompiled().recipe);
             return observedAttributes;
+        },
+        /** 关系选择器仍可能影响祖先与兄弟，但不依赖任意无关属性。 */
+        get attributeDependencies(): string[] | null {
+            if (attributeDependencies === undefined) attributeDependencies = getSiteRuleObservedAttributes(ensureCompiled().recipe, true);
+            return attributeDependencies;
         },
         decide(element, context) {
             const {recipe, adapter} = ensureCompiled();
@@ -398,14 +408,17 @@ function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSit
         adapter.preformattedProse = 'manpage';
         return adapter;
     }
-    if (adapter.id === 'bbc-news') return withBbcCreditCaptionProtection(adapter);
-    if (adapter.id === 'x') return withXGifLabelProtection(adapter);
-    if (adapter.id === 'x-protected-chrome') return withXProtectedChrome(adapter);
-    if (adapter.id === 'facebook-public-post') {
-        return withFacebookPublicPostControlsProtection(
+    let decorated = adapter;
+    if (adapter.id === 'bbc-news') decorated = withBbcCreditCaptionProtection(adapter);
+    else if (adapter.id === 'x') decorated = withXGifLabelProtection(adapter);
+    else if (adapter.id === 'x-protected-chrome') decorated = withXProtectedChrome(adapter);
+    else if (adapter.id === 'facebook-public-post') {
+        decorated = withFacebookPublicPostControlsProtection(
             withFacebookPublicPostReplySummaryProtection(withFacebookPublicPostDialogLabelProtection(adapter)));
     }
-    return adapter;
+    // 命令式保护器可读取 JSON 选择器之外的属性；没有显式依赖契约时保留全属性复验。
+    if (decorated !== adapter) Object.defineProperty(decorated, 'attributeDependencies', {value: null, configurable: true});
+    return decorated;
 }
 
 function compileBuiltinRule(builtinPack: SiteRulePack, rule: SiteRule, cacheable: boolean): TranslationSiteAdapter {

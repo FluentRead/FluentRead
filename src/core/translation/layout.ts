@@ -20,6 +20,7 @@ import {
 } from './dom';
 import {
     hasMeaningfulTranslationTextInNodes,
+    readTranslationElementText,
 } from './text';
 import type {TranslationTextProtectionCache} from './text';
 import type {TranslationTextProtectionOptions} from './dom';
@@ -352,7 +353,7 @@ function isControlLabelSurface(
 ): boolean {
     if (hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions)) return false;
     // Element 的 textContent 恒为字符串（仅 Document/Doctype 为 null）。
-    const text = element.textContent!.replace(/[\s\u3000]+/gu, ' ').trim();
+    const text = readTranslationElementText(element, protectionOptions).replace(/[\s\u3000]+/gu, ' ').trim();
     return text.length > 0 && text.length <= maxControlLabelLength && !sentenceEndingPattern.test(text);
 }
 

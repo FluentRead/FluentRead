@@ -723,6 +723,9 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('__fluentReadBoot');
         expect(Object.keys(bundle).filter((name) => name.startsWith('assets/cs-'))).toEqual([]);
         expect((bundle['content-scripts/chunks/content.esm.js'] as {code?: string}).code).not.toContain('assets/cs-');
+        for (const item of Object.values(bundle)) {
+            if (item.type === 'chunk') expect(item.viteMetadata.importedCss.size).toBe(0);
+        }
 
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))
             .toThrow(/ESM 入口缺失/u);

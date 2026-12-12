@@ -1,14 +1,14 @@
 /**
  * @file src/features/selection-translation/domain/selectionFilter.ts
  *
- * 文件职责：提供划词选区的文本归一化、上下文摘要、公式与行内代码分段提取，以及跨 Shadow 边界的受保护控件/编辑区过滤判定（正文跨行内 code.notranslate / code[translate="no"] 时放行并由分段提取原样冻结）。
+ * 文件职责：提供划词选区的文本归一化、上下文摘要、公式与行内代码分段提取，以及跨 Shadow 边界的受保护控件/编辑区过滤判定（显式选区允许跨编辑宿主并忽略语言禁译标记，被动选区正文跨行内 code.notranslate / code[translate="no"] 时放行并由分段提取原样冻结）。
  * 主要内容：导出 normalizeSelectionText、summarizeSelectionContext、readSelectionParts、readSelectionText、translateSelectionParts、isSelectionExcludedTagName、getEditableSelectionRoot 与 shouldIgnoreSelection。
  * 模块边界：复用了 core/translation/dom 的安全边界判定，不注册页面监听器或发消息，也不渲染任何浮层 UI。
  */
 
-import {getComposedParent, getElementTagName, isDocumentSurfaceNoTranslateShell, isTopLevelApplicationShell} from '@/src/core/translation/dom';
+import {getComposedParent, getElementTagName, isDocumentSurfaceNoTranslateShell, isTopLevelApplicationShell, maxComposedAncestorDepth} from '@/src/core/translation/dom';
 import {unwrapSoftLineBreaks, unwrapWrappedParagraphs} from '@/src/core/translation/wrappedParagraphs';
-import {getShadowHostElement, isShadowRootNode} from './shadowSelection';
+import {isShadowRootNode} from './shadowSelection';
 
 /** 规范化浏览器选区文本，自动合并折行段落，同时保留对阅读有意义的换行。 */
 export function normalizeSelectionText(value: string): string {
@@ -82,6 +82,8 @@ const selectionProtectedMarkerSelector = [
     '.fluent-read-loading',
     '.fluent-read-retry-wrapper',
     '[aria-hidden="true"]',
+    '[hidden]',
+    '[inert]',
     '[data-fluent-read-ui]',
     '[role="button"]',
     '[role="checkbox"]',
@@ -128,7 +130,7 @@ function isEditableSelectionElement(element: Element): boolean {
     return false;
 }
 
-/** 只把两个边界共享的同一个局部编辑宿主视为可放行范围；文档根编辑模式仍保持排除。 */
+/** 定位右键目标所关联的局部编辑宿主；显式选区可跨宿主，文档根由普通文档路径处理。 */
 export function getEditableSelectionRoot(node: Node | null): Element | null {
     const document = node?.nodeType === 9 ? node as Document : node?.ownerDocument ?? null;
     const documentRoot = document?.documentElement ?? null;
@@ -152,87 +154,47 @@ export function getEditableSelectionRoot(node: Node | null): Element | null {
     return root;
 }
 
-function isWithinEditableSelectionRoot(element: Element, root: Element | null): boolean {
-    if (!root) return false;
-    if (element === root) return true;
-    if (typeof root.contains === 'function') {
-        try {if (root.contains(element)) return true;}
-        catch {/* 使用父链回退，单个宿主代理异常不能放宽选区校验。 */}
-    }
-    for (let current: Element | null = element; current; current = getComposedParent(current)) {
-        if (current === root) return true;
-    }
-    return false;
-}
-
-function isAllowedEditableSelectionMarker(element: Element, root: Element | null): boolean {
-    if (!root || !isWithinEditableSelectionRoot(element, root) || !element.matches(selectionEditableMarkerSelector)) return false;
-    const editable = element.getAttribute('contenteditable');
-    return !(editable !== null && editable.trim().toLowerCase() === 'false')
-        && !element.matches(selectionProtectedMarkerSelector)
-        && !element.matches('.notranslate,[translate="no"],[data-notranslate="true"]');
-}
-
-function isSelectionNonMarkerExcluded(element: Element, root: Element | null): boolean {
-    return element.matches(selectionNonMarkerExcludedSelector) && !isAllowedEditableSelectionMarker(element, root);
-}
-
-function isIntrinsicallyExcludedSelectionElement(element: Element, editableRoot: Element | null): boolean {
+function isIntrinsicallyExcludedSelectionElement(element: Element, explicitSelection: boolean): boolean {
     if (isSelectionExcludedTagName(getElementTagName(element))) return true;
 
     const role = element.getAttribute('role')?.trim().toLowerCase();
     if (role && selectionExcludedRoles.has(role)
-        && !(role === 'textbox' && isWithinEditableSelectionRoot(element, editableRoot))) return true;
-    return isEditableSelectionElement(element) && !isWithinEditableSelectionRoot(element, editableRoot);
+        && !(role === 'textbox' && explicitSelection)) return true;
+    return isEditableSelectionElement(element) && !explicitSelection;
 }
 
-function isSelectionExcludedElement(element: Element | null, editableRoot: Element | null = null): boolean {
+function isSelectionExcludedElement(element: Element | null, explicitSelection = false): boolean {
     if (!element) return false;
     let current: Element | null = element;
+    let depth = 0;
     while (current) {
-        // 每层只检查自身，不能为每个祖先再次向上寻找编辑状态；仅共享的局部宿主可放行。
+        if (++depth > maxComposedAncestorDepth) return true;
+        // 显式选区只读原文；编辑边界和语言禁译标记不阻止读取，控件、隐藏内容及扩展 UI 仍排除。
         const role = current.getAttribute('role')?.trim().toLowerCase();
-        const insideEditableRoot = isWithinEditableSelectionRoot(current, editableRoot);
         if (isSelectionExcludedTagName(getElementTagName(current))
-            || role && selectionExcludedRoles.has(role) && !(role === 'textbox' && insideEditableRoot)
+            || role && selectionExcludedRoles.has(role) && !(role === 'textbox' && explicitSelection)
             || ((current as HTMLElement).isContentEditable
                 || current.hasAttribute('contenteditable') && current.getAttribute('contenteditable')?.trim().toLowerCase() !== 'false')
-                && !insideEditableRoot) return true;
+                && !explicitSelection) return true;
+        if (current.matches(selectionProtectedMarkerSelector)) return true;
+        if (!explicitSelection && current.matches(selectionExcludedSelector)
+            && !isDocumentSurfaceNoTranslateShell(current)
+            && !(current !== element && isTopLevelApplicationShell(current))) return true;
         current = getComposedParent(current);
-    }
-
-    let scope: Element | null = element;
-    while (scope) {
-        let excluded = scope.closest(selectionExcludedSelector);
-        while (excluded) {
-            // DeepSeek 等页面在 html/body 上禁止浏览器整页翻译；显式划词仍可读取正文。
-            // 文档根禁译标记可放行；UI、隐藏、本地禁译标记和授权编辑宿主之外的编辑边界仍逐层检查。
-            const shell = isDocumentSurfaceNoTranslateShell(excluded) ||
-                excluded !== element && isTopLevelApplicationShell(excluded);
-            if ((!shell && !isAllowedEditableSelectionMarker(excluded, editableRoot))
-                || isSelectionNonMarkerExcluded(excluded, editableRoot)) return true;
-            excluded = excluded.parentElement?.closest(selectionExcludedSelector) ?? null;
-        }
-        scope = getShadowHostElement(scope);
     }
     return false;
 }
 
 /** 相交的公式可留在正文选区内，交互控件与外层显式排除区域仍受原规则保护。 */
-function isInlineSelectionFormulaPart(element: Element): boolean {
+function isInlineSelectionFormulaPart(element: Element, explicitSelection = false): boolean {
     const root = element.closest(selectionFormulaSelector);
     if (!root) return false;
-    if (isEditableSelectionElement(element)) return false;
+    if (!explicitSelection && isEditableSelectionElement(element)) return false;
     const tag = getElementTagName(element);
     if ((selectionExcludedTagNames.has(tag) && tag !== 'math' && tag !== 'svg') ||
         selectionExcludedRoles.has(element.getAttribute('role')?.trim().toLowerCase() ?? '')) return false;
     const outer = root.parentElement?.closest(selectionFormulaSelector) ?? root;
-    return !isSelectionExcludedElement(getComposedParent(outer));
-}
-
-function getSharedEditableSelectionRoot(range: Range): Element | null {
-    const start = getEditableSelectionRoot(range.startContainer);
-    return start && start === getEditableSelectionRoot(range.endContainer) ? start : null;
+    return !isSelectionExcludedElement(getComposedParent(outer), explicitSelection);
 }
 
 /** 跳过已访问的子树；只沿祖先回退，绝不越过当前选区的共同祖先。 */
@@ -400,26 +362,24 @@ function hasProseOutsideInlineCode(range: Range, unselectedEnd: Node | null): bo
 
 function isInlineSelectionCodePart(
     element: Element,
-    editableRoot: Element | null,
     hasProse: () => boolean,
 ): boolean {
     const code = element.closest('code');
     if (!code || code.closest('pre')) return false;
     for (let current: Element | null = element; current; current = current === code ? null : getComposedParent(current)) {
-        if (isIntrinsicallyExcludedSelectionElement(current, editableRoot)
-            || isSelectionNonMarkerExcluded(current, editableRoot)
+        if (isIntrinsicallyExcludedSelectionElement(current, false)
+            || current.matches(selectionNonMarkerExcludedSelector)
             || current.matches('[data-notranslate="true"]')) return false;
     }
-    if (isSelectionExcludedElement(getComposedParent(code), editableRoot)) return false;
+    if (isSelectionExcludedElement(getComposedParent(code), false)) return false;
     return hasProse();
 }
 
 /**
- * 划词翻译处理用户主动选中的正文与代码文字，不处理交互控件；显式启用编辑区时只放行
- * 完整位于同一宿主内的选区。检查两端与实时 DOM 中相交且具有可见几何的排除元素，跳过空装饰图标。
+ * 划词翻译处理用户主动选中的正文与代码文字；显式选区允许跨编辑宿主并忽略语言禁译标记。
+ * 检查两端、组合祖先与实时 DOM 中相交且具有可见几何的排除元素，跳过空装饰图标。
  */
 export function shouldIgnoreSelection(range: Range, allowEditableSelection = false): boolean {
-    const editableRoot = allowEditableSelection ? getSharedEditableSelectionRoot(range) : null;
     const unselectedEnd = firstUnselectedSelectionEnd(range);
     let proseOutsideCode: boolean | undefined;
     const hasProse = () => proseOutsideCode ??= hasProseOutsideInlineCode(range, unselectedEnd);
@@ -427,18 +387,19 @@ export function shouldIgnoreSelection(range: Range, allowEditableSelection = fal
         elementFromSelectionNode(range.startContainer),
         elementFromSelectionNode(unselectedEnd ? unselectedEnd.parentNode : range.endContainer),
     ];
-    if (boundaries.some(element => isSelectionExcludedElement(element, editableRoot) &&
-        !(element && (isInlineSelectionFormulaPart(element) || isInlineSelectionCodePart(element, editableRoot, hasProse))))) return true;
+    if (boundaries.some(element => isSelectionExcludedElement(element, allowEditableSelection) &&
+        !(element && (isInlineSelectionFormulaPart(element, allowEditableSelection)
+            || !allowEditableSelection && isInlineSelectionCodePart(element, hasProse))))) return true;
 
     try {
         for (const element of selectionExcludedDescendants(range, unselectedEnd)) {
             try {
-                if (!isIntrinsicallyExcludedSelectionElement(element, editableRoot) &&
-                    (isDocumentSurfaceNoTranslateShell(element) || isTopLevelApplicationShell(element)
-                        || isAllowedEditableSelectionMarker(element, editableRoot)) &&
-                    !isSelectionNonMarkerExcluded(element, editableRoot)) continue;
-                if (!isSelectionExcludedElement(element, editableRoot)) continue;
-                if (isInlineSelectionFormulaPart(element) || isInlineSelectionCodePart(element, editableRoot, hasProse)) continue;
+                if (!isIntrinsicallyExcludedSelectionElement(element, allowEditableSelection) &&
+                    (allowEditableSelection || isDocumentSurfaceNoTranslateShell(element) || isTopLevelApplicationShell(element)) &&
+                    !element.matches(selectionProtectedMarkerSelector)) continue;
+                if (!isSelectionExcludedElement(element, allowEditableSelection)) continue;
+                if (isInlineSelectionFormulaPart(element, allowEditableSelection)
+                    || !allowEditableSelection && isInlineSelectionCodePart(element, hasProse)) continue;
                 if (isTextlessSelectionDecoration(element)) continue;
                 if (range.intersectsNode(element) && hasNonZeroClientRect(element)) return true;
             } catch {

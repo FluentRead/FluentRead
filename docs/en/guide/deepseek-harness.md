@@ -14,6 +14,14 @@ Select any word or sentence for instant translation, dictionary phonetics, multi
 Highlighting an English word shows phonetics, definitions, and examples right away. Drag the title bar to move the card, resize from its edges, or press <kbd>Esc</kbd> to close.
 :::
 
+## Selecting editable text
+
+Select text in a text input, textarea, rich-text editor or code editor and use your existing icon, direct translation, selection shortcut or context menu. Text controls translate only the selected substring. The card keeps its captured source after taking focus; editing that source discards stale results. Translation does not rewrite source content or editor attributes.
+
+Explicit selections may cross editing blocks and include text marked `translate="no"` or `notranslate`. Password fields, disabled controls, buttons, hidden document content and extension UI remain excluded. An active hidden textarea used by an editor can supply explicitly selected text. When a valid selection has no text rectangle, the icon uses the end of the same mouse selection gesture.
+
+The browser must expose a native text or text-control selection. Canvas-only text, closed components and child documents without an injected content script are not guaranteed to work.
+
 ## AI explanations
 
 Enable **AI deep explanation** in selection settings and choose a model. Opening a card never consumes tokens—requests run only when you click a learning tab:

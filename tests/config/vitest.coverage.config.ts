@@ -700,6 +700,7 @@ export default defineConfig({
                 'src/features/hypothesis/client.ts',
                 'src/features/hypothesis/selection.ts',
                 'src/features/document-translation/core/pdfAnnotations.ts',
+                'src/features/document-translation/core/hypothesisExport.ts',
                 'src/features/document-translation/services/pdfAnnotationExport.ts',
                 'src/features/document-translation/core/pdfReadingRegions.ts',
                 'src/features/document-translation/core/pdfBlockFit.ts',

@@ -199,3 +199,111 @@ it('adds directly from a captured toolbar Range and refuses disconnected, collap
     expect(view.annotations.value).toHaveLength(1); expect(view.annotations.value[0].quote).toBe('Selected source'); expect(view.annotations.value[0].note).toBe('');
     expect(view.annotations.value[0].rects).toHaveLength(2);
 });
+
+describe('expanded annotation colors & Hypothesis JSON import/export UI (#1359, #1358)', () => {
+    it('renders all 5 color swatches (yellow, green, pink, red, blue) and creates red/blue annotations', async () => {
+        const view = mount(); await flush();
+        select('.pdf-reading-paragraph span'); view.state.captureSelection();
+        view.open.value = true; await flush();
+        const colors = view.root.querySelectorAll('.pdf-annotation-colors button');
+        expect(colors).toHaveLength(5);
+        expect(Array.from(colors).map(btn => btn.getAttribute('aria-label'))).toEqual([
+            'document.pdfReading.annotationColor.yellow',
+            'document.pdfReading.annotationColor.green',
+            'document.pdfReading.annotationColor.pink',
+            'document.pdfReading.annotationColor.red',
+            'document.pdfReading.annotationColor.blue',
+        ]);
+        click(colors[3]); await flush();
+        click(view.root.querySelectorAll('.pdf-annotation-actions > button')[0]); await flush();
+        expect(view.annotations.value[0]?.color).toBe('red');
+
+        select('.pdf-reading-paragraph span', 'Second selection', 1); view.state.captureSelection(); await flush();
+        const nextColors = view.root.querySelectorAll('.pdf-annotation-colors button');
+        click(nextColors[4]); await flush();
+        click(view.root.querySelectorAll('.pdf-annotation-actions > button')[1]); await flush();
+        expect(view.annotations.value[1]).toMatchObject({color: 'blue', kind: 'underline'});
+    });
+
+    it('imports Hypothesis JSON with color-red/color-blue tags, merges annotations and exports native PDF', async () => {
+        const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:hypothesis-export');
+        const view = mount(); view.open.value = true; await flush();
+        const importButton = view.root.querySelector('[data-testid="pdf-hypothesis-import"]');
+        expect(importButton).toBeTruthy();
+
+        const payload = JSON.stringify({
+            rows: [
+                {
+                    id: 'hyp-red',
+                    text: 'Important claim',
+                    tags: ['color-red'],
+                    target: [{selector: [{type: 'TextQuoteSelector', exact: 'Original source'}]}],
+                },
+                {
+                    id: 'hyp-blue',
+                    text: 'Supporting evidence',
+                    tags: ['color-blue', 'underline'],
+                    page: 1,
+                    quote: 'Original source',
+                    rects: [{x: 0.1, y: 0.2, width: 0.5, height: 0.1}],
+                },
+            ],
+        });
+        const fakeInput = {
+            files: [{size: payload.length, text: async () => payload}],
+            value: 'hyp.json',
+        };
+        await view.state.importHypothesisJson({target: fakeInput} as unknown as Event);
+        await flush();
+
+        expect(fakeInput.value).toBe('');
+        expect(view.annotations.value).toHaveLength(2);
+        expect(view.annotations.value[0]).toMatchObject({id: 'hyp-red', color: 'red', kind: 'highlight', note: 'Important claim'});
+        expect(view.annotations.value[1]).toMatchObject({id: 'hyp-blue', color: 'blue', kind: 'underline', note: 'Supporting evidence'});
+        expect(ports.export).toHaveBeenCalledWith(view.current.value.binary!.bytes, expect.arrayContaining([
+            expect.objectContaining({id: 'hyp-red', color: 'red'}),
+            expect.objectContaining({id: 'hyp-blue', color: 'blue'}),
+        ]));
+        expect(create).toHaveBeenCalledOnce();
+        expect(view.root.textContent).toContain('document.pdfReading.annotationDownloaded');
+    });
+
+    it('reports empty match, invalid JSON, oversized file and discards stale import on document switch', async () => {
+        const view = mount(); view.open.value = true; await flush();
+
+        // Empty match
+        await view.state.importHypothesisJson({
+            target: {files: [{size: 16, text: async () => JSON.stringify({rows: [{id: 'miss', target: [{selector: [{type: 'TextQuoteSelector', exact: 'No match here'}]}]}]})}] , value: 'a.json'},
+        } as unknown as Event);
+        await flush();
+        expect(view.root.textContent).toContain('document.pdfReading.hypothesisImportEmpty');
+        expect(ports.export).not.toHaveBeenCalled();
+
+        // Invalid JSON
+        await view.state.importHypothesisJson({
+            target: {files: [{size: 8, text: async () => '{broken'}], value: 'bad.json'},
+        } as unknown as Event);
+        await flush();
+        expect(view.root.textContent).toContain('document.pdfReading.hypothesisImportFailed');
+
+        // Oversized file (>10 MiB)
+        await view.state.importHypothesisJson({
+            target: {files: [{size: 11 * 1024 * 1024, text: async () => '[]'}], value: 'huge.json'},
+        } as unknown as Event);
+        await flush();
+        expect(view.root.textContent).toContain('document.pdfReading.hypothesisImportFailed');
+
+        // Stale read after switching document
+        let resolveRead!: (value: string) => void;
+        const pending = view.state.importHypothesisJson({
+            target: {files: [{size: 40, text: () => new Promise<string>(resolve => {resolveRead = resolve;})}], value: 'slow.json'},
+        } as unknown as Event);
+        view.current.value = doc();
+        await flush();
+        resolveRead(JSON.stringify({rows: [{id: 'stale', page: 1, quote: 'Original source', rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.1}]}]}));
+        await pending;
+        await flush();
+        expect(view.annotations.value).toEqual([]);
+        expect(ports.export).not.toHaveBeenCalled();
+    });
+});

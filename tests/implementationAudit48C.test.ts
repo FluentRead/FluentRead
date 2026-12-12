@@ -239,12 +239,12 @@ describe('audit48C reviewed unchanged public contracts', () => {
         expect(normalizeShareCardPreferences(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
         expect(saved).toMatchObject({fontSize: 'large', theme: 'linen', showSource: false});
     });
-    it('preserves ordinary cloud settings deletion, atomic connections and immutable resolution', () => {
+    it('preserves omitted legacy cloud settings, atomic connections and immutable resolution', () => {
         const local = {on: true, display: 0, from: 'en', to: 'zh-Hans', theme: 'dark', token: {openai: 'synthetic-key'}, custom: 'https://controlled.test/v1'};
         const basic = projectDriveSyncConfig(local); expect(basic).not.toHaveProperty('token');
         const snapshot = parseDriveSyncSnapshot(driveSyncPayload(local)); expect(snapshot.includesSensitive).toBe(false);
         const restored = restoreDriveSyncSettings(local, {on: true, display: 0, from: 'en', to: 'fr'});
-        expect(restored.token).toEqual(local.token); expect(restored).not.toHaveProperty('theme');
+        expect(restored.to).toBe('fr'); expect(restored.token).toEqual(local.token); expect(restored.theme).toBe('dark');
         const diff = buildDriveSyncDiff(local, local, {...local, token: {}, custom: 'https://second-controlled.test/v1'});
         const resolved = resolveDriveSyncDiff(diff, {}); expect(resolved.token).toEqual({}); expect(local.token).toEqual({openai: 'synthetic-key'});
         expect(JSON.stringify(diff.changes)).not.toContain('synthetic-key');

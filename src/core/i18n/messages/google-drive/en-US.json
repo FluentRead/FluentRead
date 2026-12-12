@@ -156,6 +156,9 @@
     "插件开关": "Extension switch",
     "跳过翻译的语言": "Languages to skip",
     "右键菜单入口": "Context menu entries",
-    "双语卡片": "Bilingual cards"
+    "双语卡片": "Bilingual cards",
+    "信息高亮": "Information highlight",
+    "点击选区翻译": "Click-to-select translation",
+    "点击选区快捷键": "Click-to-select shortcut"
   }
 }

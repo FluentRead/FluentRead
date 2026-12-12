@@ -5,6 +5,7 @@
  * 模块边界：本文件只负责消息解析和调用适配，不读写历史仓库、不决定版本冲突策略，也不持久化配置；历史事务由 services/config 中的协调器实现。
  */
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
+import type {ConfigPersistenceContext} from './configPersistence';
 
 export const CONFIG_HISTORY_MESSAGE_TYPE = 'configHistoryAction' as const;
 
@@ -27,10 +28,15 @@ export type ApplyConfigHistoryAction<T> = (
 /** 创建配置历史 handler；配置存储与历史栈由 service 依赖实现。 */
 export function createConfigHistoryHandler<T>(
     applyConfigHistoryAction: ApplyConfigHistoryAction<T>,
-): BackgroundMessageHandler<unknown, ConfigHistoryMessage, ConfigHistoryResponse<T>> {
+    isExtensionUrl?: (url: string) => boolean,
+): BackgroundMessageHandler<ConfigPersistenceContext | undefined, ConfigHistoryMessage, ConfigHistoryResponse<T>> {
     return {
         type: CONFIG_HISTORY_MESSAGE_TYPE,
-        async handle(message) {
+        async handle(message, context) {
+            if (isExtensionUrl) {
+                const senderUrl = typeof context?.sender?.url === 'string' ? context.sender.url : '';
+                if (!isExtensionUrl(senderUrl)) return {success: false, error: '当前上下文无权操作配置历史'};
+            }
             // 步骤 1：在后台信任边界把未知 action 收窄为明确的历史操作。
             const action = message.action === 'undo'
                 || message.action === 'redo'

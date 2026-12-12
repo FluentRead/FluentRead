@@ -565,6 +565,105 @@ describe('background config persistence handler', () => {
         await followingRestore;
         expect(revision).toBe(6);
     });
+
+    it('同一 client 并发提交不同字段的 patch 均完整落盘，新 replace 或同字段覆盖 patch 仍安全取代旧请求', async () => {
+        let releaseReady!: () => void;
+        const ready = new Promise<void>(resolve => { releaseReady = resolve; });
+        let current: TestConfig = {marker: 'initial', theme: 'auto'};
+        let revision = 1;
+        const dependencies = createDependencies({
+            ready,
+            getCurrentConfig: () => current,
+            getCurrentRevision: () => revision,
+            prepareConfigPatchRequest: vi.fn((patch, _expected, base, allow) => ({
+                ...base,
+                ...patch,
+                allowCredentialUpdates: allow,
+            })),
+            saveConfig: vi.fn(async (next) => {
+                current = next;
+                revision += 1;
+            }),
+        });
+        const handler = createConfigPersistenceHandler(dependencies);
+
+        // 两个不同字段的并发 patch（seq 1 改 marker，seq 2 改 theme）必须全部落盘
+        const patchMarker = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {marker: 'updated-marker'},
+            expected: {marker: 'initial'},
+            clientId: 'disjoint-client',
+            sequence: 1,
+        }, {});
+        const patchTheme = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {theme: 'dark'},
+            expected: {theme: 'auto'},
+            clientId: 'disjoint-client',
+            sequence: 2,
+        }, {});
+
+        // 另一客户端：seq 2 覆盖 marker 已在途时，后到达的更旧 seq 1 同字段 patch 直接被取代不入队
+        const activeNewerPatch = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {marker: 'newer'},
+            expected: {marker: 'initial'},
+            clientId: 'covered-client',
+            sequence: 2,
+        }, {});
+        const staleCoveredPatch = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {marker: 'older'},
+            expected: {marker: 'initial'},
+            clientId: 'covered-client',
+            sequence: 1,
+        }, {});
+
+        // 第三个客户端：新 replace 取代同客户端仍在排队的旧 patch
+        const queuedPatchBeforeReplace = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {theme: 'light'},
+            expected: {theme: 'auto'},
+            clientId: 'replace-wins-client',
+            sequence: 1,
+        }, {});
+        const replacingSave = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'full-replace'},
+            clientId: 'replace-wins-client',
+            sequence: 2,
+        }, {});
+
+        releaseReady();
+        await Promise.all([
+            patchMarker,
+            patchTheme,
+            activeNewerPatch,
+            staleCoveredPatch,
+            queuedPatchBeforeReplace,
+            replacingSave,
+        ]);
+
+        expect(dependencies.prepareConfigPatchRequest).toHaveBeenCalledWith(
+            {marker: 'updated-marker'}, {marker: 'initial'}, expect.anything(), false,
+        );
+        expect(dependencies.prepareConfigPatchRequest).toHaveBeenCalledWith(
+            {theme: 'dark'}, {theme: 'auto'}, expect.anything(), false,
+        );
+        expect(dependencies.prepareConfigPatchRequest).not.toHaveBeenCalledWith(
+            {marker: 'older'}, expect.anything(), expect.anything(), expect.anything(),
+        );
+        expect(dependencies.prepareConfigPatchRequest).not.toHaveBeenCalledWith(
+            {theme: 'light'}, expect.anything(), expect.anything(), expect.anything(),
+        );
+        expect(dependencies.saveConfig).toHaveBeenCalledTimes(4);
+    });
 });
 
 describe('background config persistence batch handler', () => {

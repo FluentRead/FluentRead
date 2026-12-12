@@ -235,4 +235,58 @@ describe('配置 AES-GCM 加密', () => {
         expect(raceKeyDigestCalls).toBe(2);
         await expect(decryptConfigValue(freshPayload, raceRuntime, 'race-key')).resolves.toEqual({step: 'fresh'});
     });
+
+    it('敏感凭据、会话记录与自定义 E2EE 口令跳过明文缓存，普通配置命中缓存时按 LRU 刷新避免被冷键挤出', async () => {
+        let decryptCalls = 0;
+        const runtime = {
+            crypto: {
+                getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+                subtle: {
+                    digest: globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle),
+                    importKey: globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle),
+                    encrypt: globalThis.crypto.subtle.encrypt.bind(globalThis.crypto.subtle),
+                    decrypt: async (algo: AlgorithmIdentifier, key: CryptoKey, data: BufferSource) => {
+                        decryptCalls += 1;
+                        return globalThis.crypto.subtle.decrypt(algo, key, data);
+                    },
+                },
+            },
+            encoder: new TextEncoder(),
+            decoder: new TextDecoder(),
+        } as unknown as Parameters<typeof encryptConfigValue>[1];
+
+        for (const sensitiveAad of [
+            'FluentReadConfiguration\0local:credentials',
+            'FluentReadConfiguration\0session:credentials',
+            'FluentReadConfiguration\0local:cloudSyncCustomPassphrase:webdav',
+        ]) {
+            const before = decryptCalls;
+            const payload = await encryptConfigValue({secret: sensitiveAad}, runtime, 'k-sens', sensitiveAad);
+            await expect(decryptConfigValue(payload, runtime, 'k-sens', sensitiveAad)).resolves.toEqual({secret: sensitiveAad});
+            await expect(decryptConfigValue(payload, runtime, 'k-sens', sensitiveAad)).resolves.toEqual({secret: sensitiveAad});
+            // 每次读取均执行真实解密，绝不驻留明文缓存
+            expect(decryptCalls - before).toBe(2);
+        }
+
+        // LRU 刷新：先放入 hotKey，再写入 7 个冷键并回访 hotKey，随后再写入 1 个冷键淘汰最久未用的 cold-0 而非 hotKey
+        const hotAad = 'FluentReadConfiguration\0local:config';
+        const hotPayload = await encryptConfigValue({hot: true}, runtime, 'k-lru', hotAad);
+        await decryptConfigValue(hotPayload, runtime, 'k-lru', hotAad);
+        const coldPayloads = [];
+        for (let i = 0; i < 8; i += 1) {
+            coldPayloads.push(await encryptConfigValue({cold: i}, runtime, 'k-lru', `FluentReadConfiguration\0local:other${i}`));
+        }
+        for (let i = 0; i < 7; i += 1) {
+            await decryptConfigValue(coldPayloads[i]!, runtime, 'k-lru', `FluentReadConfiguration\0local:other${i}`);
+        }
+        // 回访 hotPayload 刷新其 LRU 位置（应命中缓存）
+        const callsBeforeHotHit = decryptCalls;
+        await expect(decryptConfigValue(hotPayload, runtime, 'k-lru', hotAad)).resolves.toEqual({hot: true});
+        expect(decryptCalls).toBe(callsBeforeHotHit);
+        // 写入第 9 个不同条目触发淘汰，被淘汰的应是 cold-0，hotPayload 仍命中缓存
+        await decryptConfigValue(coldPayloads[7]!, runtime, 'k-lru', 'FluentReadConfiguration\0local:other7');
+        const callsAfterEviction = decryptCalls;
+        await expect(decryptConfigValue(hotPayload, runtime, 'k-lru', hotAad)).resolves.toEqual({hot: true});
+        expect(decryptCalls).toBe(callsAfterEviction);
+    });
 });

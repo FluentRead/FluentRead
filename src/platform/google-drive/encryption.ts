@@ -164,8 +164,13 @@ function parseEnvelope(content: string): {envelope: DriveEncryptedEnvelope; meta
     let raw: Partial<DriveEncryptedEnvelope>;
     try {raw = JSON.parse(content);} catch {throw new DriveEncryptionError('云端同步文件不是有效密文', 'corrupted');}
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)
-        || raw.format !== DRIVE_ENCRYPTION_FORMAT
-        || raw.kdf !== 'PBKDF2-SHA256'
+        || raw.format !== DRIVE_ENCRYPTION_FORMAT) {
+        throw new DriveEncryptionError('云端同步文件格式或加密版本不受支持', 'unsupported');
+    }
+    if (typeof raw.version === 'number' && Number.isInteger(raw.version) && raw.version > 3) {
+        throw new DriveEncryptionError('云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。', 'unsupported');
+    }
+    if (raw.kdf !== 'PBKDF2-SHA256'
         || raw.iterations !== DRIVE_ENCRYPTION_ITERATIONS
         || raw.cipher !== 'AES-256-GCM') {
         throw new DriveEncryptionError('云端同步文件格式或加密版本不受支持', 'unsupported');

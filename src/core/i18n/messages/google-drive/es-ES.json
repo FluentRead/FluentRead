@@ -156,6 +156,9 @@
     "插件开关": "Activar extensión",
     "跳过翻译的语言": "Idiomas que se omiten",
     "右键菜单入口": "Opciones del menú contextual",
-    "双语卡片": "Tarjetas bilingües"
+    "双语卡片": "Tarjetas bilingües",
+    "信息高亮": "Resaltado de información",
+    "点击选区翻译": "Traducción al hacer clic en selección",
+    "点击选区快捷键": "Atajo de selección por clic"
   }
 }

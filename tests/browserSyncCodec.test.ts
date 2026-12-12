@@ -251,4 +251,28 @@ describe('浏览器原生同步编解码器 (browserSyncCodec)', () => {
         expect(measureBrowserSyncItemBytes('k', undefined)).toBe(5);
         expect(new BrowserSyncCodecError('corrupt').message).toBe('Browser sync codec corrupt');
     });
+
+    it('高熵大密文在 gzip 压缩阶段触发配额上限时安全收尾写端且不产生未处理拒绝', async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+        process.on('unhandledRejection', onUnhandled);
+        try {
+            // 210 KB 随机字节经 base64url 后约 280 KB，gzip 无法压缩，必然触发 compressPayloadBytes 中的 184 KB 流上限
+            const random = new Uint8Array(210_000);
+            for (let offset = 0; offset < random.length; offset += 65_536) {
+                crypto.getRandomValues(random.subarray(offset, Math.min(offset + 65_536, random.length)));
+            }
+            const incompressible = encodeBytesToBase64Url(random);
+            await expect(
+                encodeBrowserSyncPayload(incompressible, {
+                    revision: 'rev-huge-gzip',
+                    modifiedTime: '2026-12-12T00:00:00.000Z',
+                }),
+            ).rejects.toMatchObject({code: 'quota'});
+            await new Promise(resolve => setTimeout(resolve, 20));
+            expect(unhandled).toEqual([]);
+        } finally {
+            process.off('unhandledRejection', onUnhandled);
+        }
+    });
 });

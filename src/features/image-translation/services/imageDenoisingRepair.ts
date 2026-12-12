@@ -14,6 +14,279 @@ export interface NearFlatRepairOptions {
     readonly maxOutlierRatio?: number;
     /** 允许的连续离群像素最大长度，防止吞掉真实边框或图形。 */
     readonly maxOutlierRun?: number;
+    /** 同组相邻兄弟清字框；落在兄弟框内部的环像素不计入离群与羽化，避免多行气泡互相否决。 */
+    readonly siblingBoxes?: ReadonlyArray<OcrLine['bbox']>;
+    /** 在外部已执行过严格纯色字形验证时，跳过零噪声且无离群/无排除的纯平框。 */
+    readonly skipPureFlat?: boolean;
+    /** 启用框外 1..2px 有界残墨清理（仅针对完全被背景包围的孤立小连通残墨点，不触及边框或长笔画）。 */
+    readonly cleanClippedHalo?: boolean;
+}
+
+export interface MangaBubbleBackgroundContext {
+    readonly bgR: number;
+    readonly bgG: number;
+    readonly bgB: number;
+    readonly bgLum: number;
+}
+
+export interface MangaMaskClampResult {
+    readonly box: OcrLine['bbox'];
+    readonly clamped: boolean;
+    readonly context?: MangaBubbleBackgroundContext;
+}
+
+function detectLightBubbleBackground(
+    pixels: Uint8ClampedArray,
+    width: number,
+    box: OcrLine['bbox'],
+): MangaBubbleBackgroundContext | undefined {
+    const w = box.x1 - box.x0, h = box.y1 - box.y0;
+    if (w < 4 || h < 4) return undefined;
+    const cols = Math.min(8, w), rows = Math.min(6, h), total = cols * rows;
+    let maxSum = 0;
+    for (let ry = 0; ry < rows; ry++) {
+        const y = box.y0 + Math.floor(((ry + 0.5) * h) / rows);
+        const row = y * width;
+        for (let cx = 0; cx < cols; cx++) {
+            const o = (row + box.x0 + Math.floor(((cx + 0.5) * w) / cols)) * 4;
+            if (pixels[o + 3] !== 255) return undefined;
+            const s = pixels[o] + pixels[o + 1] + pixels[o + 2];
+            if (s > maxSum) maxSum = s;
+        }
+    }
+    if (maxSum < 450) return undefined;
+    let sumR = 0, sumG = 0, sumB = 0, bright = 0;
+    for (let ry = 0; ry < rows; ry++) {
+        const y = box.y0 + Math.floor(((ry + 0.5) * h) / rows);
+        const row = y * width;
+        for (let cx = 0; cx < cols; cx++) {
+            const o = (row + box.x0 + Math.floor(((cx + 0.5) * w) / cols)) * 4;
+            if (pixels[o] + pixels[o + 1] + pixels[o + 2] >= maxSum - 45) {
+                sumR += pixels[o]; sumG += pixels[o + 1]; sumB += pixels[o + 2]; bright++;
+            }
+        }
+    }
+    if (bright < total * 0.35) return undefined;
+    const bgR = sumR / bright, bgG = sumG / bright, bgB = sumB / bright;
+    let matched = 0;
+    for (let ry = 0; ry < rows; ry++) {
+        const y = box.y0 + Math.floor(((ry + 0.5) * h) / rows);
+        const row = y * width;
+        for (let cx = 0; cx < cols; cx++) {
+            const o = (row + box.x0 + Math.floor(((cx + 0.5) * w) / cols)) * 4;
+            if (Math.abs(pixels[o] - bgR) <= 18 && Math.abs(pixels[o + 1] - bgG) <= 18 && Math.abs(pixels[o + 2] - bgB) <= 18) {
+                matched++;
+            }
+        }
+    }
+    if (matched < total * 0.35) return undefined;
+    return {bgR, bgG, bgB, bgLum: 0.299 * bgR + 0.587 * bgG + 0.114 * bgB};
+}
+
+function isBubbleBgPixel(pixels: Uint8ClampedArray, width: number, x: number, y: number, ctx: MangaBubbleBackgroundContext): boolean {
+    const o = (y * width + x) * 4;
+    return pixels[o + 3] === 255
+        && Math.abs(pixels[o] - ctx.bgR) <= 22
+        && Math.abs(pixels[o + 1] - ctx.bgG) <= 22
+        && Math.abs(pixels[o + 2] - ctx.bgB) <= 22;
+}
+
+function isDarkBarrierPixel(pixels: Uint8ClampedArray, width: number, x: number, y: number, ctx: MangaBubbleBackgroundContext): boolean {
+    const o = (y * width + x) * 4;
+    if (pixels[o + 3] !== 255) return false;
+    const r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
+    return ctx.bgLum - (0.299 * r + 0.587 * g + 0.114 * b) >= 85 && Math.max(r, g, b) <= 145;
+}
+
+/** 验证暗像素属于连续的外部气泡边线/分格边框（8 邻域连通 >= 6 像素且延伸至 source 框外 > 2px），不误判孤立噪点或框内字形。 */
+function isExternalDarkBarrier(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    sx: number,
+    sy: number,
+    ctx: MangaBubbleBackgroundContext,
+    source: OcrLine['bbox'],
+): boolean {
+    const qx = [sx], qy = [sy];
+    const outside = (x: number, y: number) =>
+        x < source.x0 - 2 || x >= source.x1 + 2 || y < source.y0 - 2 || y >= source.y1 + 2;
+    let reachesOutside = outside(sx, sy);
+    for (let head = 0; head < qx.length; head++) {
+        const cx = qx[head], cy = qy[head];
+        for (let dy = -1; dy <= 1; dy++) {
+            const ny = cy + dy;
+            if (ny < 0 || ny >= height) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+                if (dx === 0 && dy === 0) continue;
+                const nx = cx + dx;
+                if (nx < 0 || nx >= width || !isDarkBarrierPixel(pixels, width, nx, ny, ctx)) continue;
+                let seen = false;
+                for (let k = 0; k < qx.length; k++) {
+                    if (qx[k] === nx && qy[k] === ny) { seen = true; break; }
+                }
+                if (seen) continue;
+                qx.push(nx); qy.push(ny);
+                if (!reachesOutside && outside(nx, ny)) reachesOutside = true;
+                if (qx.length >= 6 && reachesOutside) return true;
+                if (qx.length >= 48) return false;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * 在 mangaMaskBoxes 内侧按像素级气泡边线/分格边框安全夹紧清字框：
+ * - 仅在确认亮底不透明气泡内激活，纯色/渐变/随机/半透明输入完全不变；
+ * - 外扩时在连续暗边框前停下并尽可能保留 1px 干净内部缓冲；
+ * - 仅当原始 sourceBox 边缘直接落在连续暗边框上时做有界内缩。
+ */
+export function clampMangaMaskBox(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    maskBox: OcrLine['bbox'],
+    sourceBox: OcrLine['bbox'],
+): MangaMaskClampResult {
+    const origX0 = Math.max(maskBox.x0, Math.min(maskBox.x1, Math.floor(sourceBox.x0)));
+    const origY0 = Math.max(maskBox.y0, Math.min(maskBox.y1, Math.floor(sourceBox.y0)));
+    const origX1 = Math.max(origX0, Math.min(maskBox.x1, Math.ceil(sourceBox.x1)));
+    const origY1 = Math.max(origY0, Math.min(maskBox.y1, Math.ceil(sourceBox.y1)));
+    const base = {x0: origX0, y0: origY0, x1: origX1, y1: origY1};
+    const ctx = detectLightBubbleBackground(pixels, width, base);
+    if (!ctx) return {box: maskBox, clamped: false};
+
+    let bx0 = origX0, by0 = origY0, bx1 = origX1, by1 = origY1;
+    let clamped = false;
+
+    const isEdgeOnDarkBorder = (horizontal: boolean, pos: number, inwardPos: number, start: number, end: number): boolean => {
+        const span = end - start;
+        let run = 0, bestRun = 0, inwardDark = 0, hasExternal = false;
+        for (let p = start; p < end; p++) {
+            const x = horizontal ? p : pos, y = horizontal ? pos : p;
+            const inX = horizontal ? p : inwardPos, inY = horizontal ? inwardPos : p;
+            if (isDarkBarrierPixel(pixels, width, inX, inY, ctx)) inwardDark++;
+            if (isDarkBarrierPixel(pixels, width, x, y, ctx)) {
+                run++;
+                if (run > bestRun) bestRun = run;
+                if (!hasExternal && isExternalDarkBarrier(pixels, width, height, x, y, ctx, base)) hasExternal = true;
+            } else {
+                run = 0;
+            }
+        }
+        return bestRun >= Math.max(6, Math.ceil(span * 0.6)) && hasExternal && inwardDark <= Math.floor(span * 0.25);
+    };
+
+    const maxTrimY = Math.min(3, Math.floor((origY1 - origY0) * 0.25));
+    const maxTrimX = Math.min(3, Math.floor((origX1 - origX0) * 0.25));
+    for (let t = 0; t < maxTrimY && by1 - by0 > 4 && isEdgeOnDarkBorder(true, by0, by0 + 1, bx0, bx1); t++) { by0++; clamped = true; }
+    for (let t = 0; t < maxTrimY && by1 - by0 > 4 && isEdgeOnDarkBorder(true, by1 - 1, by1 - 2, bx0, bx1); t++) { by1--; clamped = true; }
+    for (let t = 0; t < maxTrimX && bx1 - bx0 > 4 && isEdgeOnDarkBorder(false, bx0, bx0 + 1, by0, by1); t++) { bx0++; clamped = true; }
+    for (let t = 0; t < maxTrimX && bx1 - bx0 > 4 && isEdgeOnDarkBorder(false, bx1 - 1, bx1 - 2, by0, by1); t++) { bx1--; clamped = true; }
+
+    const expandAxis = (horizontal: boolean, baseEdge: number, limitEdge: number, step: -1 | 1, spanStart: number, spanEnd: number): number => {
+        let edge = baseEdge;
+        let prevClean = false;
+        for (let pos = step < 0 ? baseEdge - 1 : baseEdge; step < 0 ? pos >= limitEdge : pos < limitEdge; pos += step) {
+            let rowHasDark = false;
+            let hitBarrier = false;
+            for (let p = spanStart; p < spanEnd; p++) {
+                const x = horizontal ? p : pos, y = horizontal ? pos : p;
+                if (!isDarkBarrierPixel(pixels, width, x, y, ctx)) continue;
+                rowHasDark = true;
+                const inX = horizontal ? p : pos - step, inY = horizontal ? pos - step : p;
+                if (isBubbleBgPixel(pixels, width, inX, inY, ctx) && isExternalDarkBarrier(pixels, width, height, x, y, ctx, base)) {
+                    hitBarrier = true;
+                    break;
+                }
+            }
+            if (hitBarrier) {
+                clamped = true;
+                if (prevClean) edge -= step;
+                break;
+            }
+            edge = step < 0 ? pos : pos + 1;
+            prevClean = !rowHasDark;
+        }
+        return edge;
+    };
+
+    const top = expandAxis(true, by0, maskBox.y0, -1, bx0, bx1);
+    const bottom = expandAxis(true, by1, maskBox.y1, 1, bx0, bx1);
+    const left = expandAxis(false, bx0, maskBox.x0, -1, top, bottom);
+    const right = expandAxis(false, bx1, maskBox.x1, 1, top, bottom);
+
+    return {
+        box: clamped ? {x0: left, y0: top, x1: right, y1: bottom} : maskBox,
+        clamped,
+        context: ctx,
+    };
+}
+
+/** 逐行收集严格位于弯曲暗色气泡边线内侧的水平区段 [rx0, rx1, ...]；无弯角边线侵入时返回 undefined。 */
+export function collectMangaInteriorSpans(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    box: OcrLine['bbox'],
+    sourceBox: OcrLine['bbox'],
+    ctx: MangaBubbleBackgroundContext,
+): number[] | undefined {
+    const spans: number[] = [];
+    let trimmed = false;
+    const mid = (box.x0 + box.x1) >> 1;
+    for (let y = box.y0; y < box.y1; y++) {
+        let rx0 = box.x0, rx1 = box.x1;
+        for (let x = box.x0; x < mid; x++) {
+            if (!isDarkBarrierPixel(pixels, width, x, y, ctx)) continue;
+            if (isExternalDarkBarrier(pixels, width, height, x, y, ctx, sourceBox)) {
+                while (x < rx1 && isDarkBarrierPixel(pixels, width, x, y, ctx)) x++;
+                if (x < rx1 && isBubbleBgPixel(pixels, width, x, y, ctx)) x++;
+                rx0 = x;
+            }
+            break;
+        }
+        for (let x = box.x1 - 1; x >= Math.max(mid, rx0); x--) {
+            if (!isDarkBarrierPixel(pixels, width, x, y, ctx)) continue;
+            if (isExternalDarkBarrier(pixels, width, height, x, y, ctx, sourceBox)) {
+                while (x >= rx0 && isDarkBarrierPixel(pixels, width, x, y, ctx)) x--;
+                if (x >= rx0 && isBubbleBgPixel(pixels, width, x, y, ctx)) x--;
+                rx1 = x + 1;
+            }
+            break;
+        }
+        if (rx0 !== box.x0 || rx1 !== box.x1) trimmed = true;
+        spans.push(rx0, rx1);
+    }
+    return trimmed ? spans : undefined;
+}
+
+/** 为均匀气泡清字生成严格停在弯曲暗边线内侧的合并矩形列表；无边线侵入时直接返回原框。 */
+export function mangaUniformEraseRects(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    maskBox: OcrLine['bbox'],
+    sourceBox: OcrLine['bbox'],
+): OcrLine['bbox'][] {
+    const {box, context} = clampMangaMaskBox(pixels, width, height, maskBox, sourceBox);
+    if (!context) return [box];
+    const spans = collectMangaInteriorSpans(pixels, width, height, box, sourceBox, context);
+    if (!spans) return [box];
+    const rects: OcrLine['bbox'][] = [];
+    for (let row = 0; row < box.y1 - box.y0; row++) {
+        const rx0 = spans[row * 2], rx1 = spans[row * 2 + 1];
+        if (rx0 >= rx1) continue;
+        const y = box.y0 + row;
+        const prev = rects[rects.length - 1];
+        if (prev && prev.x0 === rx0 && prev.x1 === rx1 && prev.y1 === y) {
+            prev.y1 = y + 1;
+        } else {
+            rects.push({x0: rx0, y0: y, x1: rx1, y1: y + 1});
+        }
+    }
+    return rects;
 }
 
 function histogramMedian(hist: Uint32Array, total: number): number {
@@ -28,7 +301,8 @@ function histogramMedian(hist: Uint32Array, total: number): number {
 
 /**
  * 容忍轻微 JPEG/WebP 压缩噪声与少量孤立振铃/残墨点的近纯色不透明背景修补。
- * 要求完整不透明外周内点占比达标、无连续长离群段、内点极差在 1..14 且方差 <= 16、对边无梯度且内部含真实墨迹。
+ * 要求完整不透明外周内点占比达标、无连续长离群段、内点极差在 0..14 且方差 <= 16、对边无梯度且内部含真实墨迹；
+ * 支持多行兄弟框外周排除以及可选的框外 1..2px 孤立残墨点清理。
  */
 export function planNearFlatOpaqueRepair(
     pixels: Uint8ClampedArray,
@@ -46,22 +320,35 @@ export function planNearFlatOpaqueRepair(
         || area > 262_144 || budget.remaining < area) return undefined;
     budget.remaining -= area;
 
+    const siblings = options.siblingBoxes?.length ? options.siblingBoxes.filter(s => s !== box) : undefined;
+    const inSibling = (px: number, py: number): boolean =>
+        !!siblings?.some(s => px >= s.x0 && px < s.x1 && py >= s.y0 && py < s.y1);
+
     const ringCount = 2 * w + 2 * h + 4;
     const ringR = new Uint8Array(ringCount);
     const ringG = new Uint8Array(ringCount);
     const ringB = new Uint8Array(ringCount);
+    const ringX = new Int32Array(ringCount);
+    const ringY = new Int32Array(ringCount);
+    const ringExcluded = new Uint8Array(ringCount);
     const histR = new Uint32Array(256);
     const histG = new Uint32Array(256);
     const histB = new Uint32Array(256);
 
-    // 按顺时针连续顺序采集外周，便于同时检测连续离群段长度。
-    let cursor = 0;
+    // 按顺时针连续顺序采集外周，便于同时检测连续离群段长度并跳过同组兄弟框内部像素。
+    let cursor = 0, activeCount = 0;
     const push = (x: number, y: number): boolean => {
         const o = (y * imageWidth + x) * 4;
         if (pixels[o + 3] !== 255) return false;
         const r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
         ringR[cursor] = r; ringG[cursor] = g; ringB[cursor] = b;
-        histR[r]++; histG[g]++; histB[b]++;
+        ringX[cursor] = x; ringY[cursor] = y;
+        if (inSibling(x, y)) {
+            ringExcluded[cursor] = 1;
+        } else {
+            histR[r]++; histG[g]++; histB[b]++;
+            activeCount++;
+        }
         cursor++;
         return true;
     };
@@ -74,9 +361,11 @@ export function planNearFlatOpaqueRepair(
     // left (从下到上): [2w+h+4 .. 2w+2h+3]
     for (let y = y1 - 1; y >= y0; y--) if (!push(x0 - 1, y)) return undefined;
 
-    const medR = histogramMedian(histR, ringCount);
-    const medG = histogramMedian(histG, ringCount);
-    const medB = histogramMedian(histB, ringCount);
+    if (activeCount < 8) return undefined;
+
+    const medR = histogramMedian(histR, activeCount);
+    const medG = histogramMedian(histG, activeCount);
+    const medB = histogramMedian(histB, activeCount);
     const maxOutlierRatio = options.maxOutlierRatio ?? 0.08;
     const maxOutlierRun = options.maxOutlierRun ?? 3;
 
@@ -86,6 +375,11 @@ export function planNearFlatOpaqueRepair(
     const inlierMask = new Uint8Array(ringCount);
 
     for (let i = 0; i < ringCount; i++) {
+        if (ringExcluded[i]) {
+            run = 0;
+            leading = false;
+            continue;
+        }
         const r = ringR[i], g = ringG[i], b = ringB[i];
         const dev = Math.max(Math.abs(r - medR), Math.abs(g - medG), Math.abs(b - medB));
         if (dev <= 10) {
@@ -105,30 +399,37 @@ export function planNearFlatOpaqueRepair(
             if (run > maxOutlierRun) return undefined;
         }
     }
-    if (firstRun + run > maxOutlierRun || outliers > ringCount * maxOutlierRatio) return undefined;
+    if (firstRun + run > maxOutlierRun || outliers > activeCount * maxOutlierRatio) return undefined;
 
     const spread = Math.max(maxR - minR, maxG - minG, maxB - minB);
-    if (spread < 1 || spread > 14) return undefined;
+    if (spread > 14) return undefined;
+    if (options.skipPureFlat && spread === 0 && outliers === 0 && activeCount === ringCount) return undefined;
     const meanR = sumR / inliers, meanG = sumG / inliers, meanB = sumB / inliers;
     if (Math.max(sqR / inliers - meanR * meanR, sqG / inliers - meanG * meanG, sqB / inliers - meanB * meanB) > 16) return undefined;
 
-    // 按四边内点均值检查是否存在单向梯度；任一边有效内点过少则拒绝。
-    const sideStats = (start: number, len: number): [number, number, number] | undefined => {
-        let sr = 0, sg = 0, sb = 0, cnt = 0;
+    // 按四边内点均值检查是否存在单向梯度；被兄弟框覆盖的边跳过对边比较，其余边有效内点过少则拒绝。
+    const sideStats = (start: number, len: number): [number, number, number] | null | undefined => {
+        let sr = 0, sg = 0, sb = 0, cnt = 0, active = 0;
         for (let i = start; i < start + len; i++) {
+            if (ringExcluded[i]) continue;
+            active++;
             if (!inlierMask[i]) continue;
             sr += ringR[i]; sg += ringG[i]; sb += ringB[i]; cnt++;
         }
-        if (cnt < Math.max(3, Math.floor(len * 0.6))) return undefined;
+        if (active < Math.max(3, Math.floor(len * 0.25))) return active === len ? undefined : null;
+        if (cnt < Math.max(3, Math.floor(active * 0.6))) return undefined;
         return [sr / cnt, sg / cnt, sb / cnt];
     };
     const topMean = sideStats(1, w);
     const rightMean = sideStats(w + 2, h);
     const bottomMean = sideStats(w + h + 3, w);
     const leftMean = sideStats(2 * w + h + 4, h);
-    if (!topMean || !rightMean || !bottomMean || !leftMean) return undefined;
+    if (topMean === undefined || rightMean === undefined || bottomMean === undefined || leftMean === undefined) return undefined;
+    const activeSides = Number(topMean !== null) + Number(rightMean !== null) + Number(bottomMean !== null) + Number(leftMean !== null);
+    if (activeSides < 2) return undefined;
     for (let c = 0; c < 3; c++) {
-        if (Math.abs(topMean[c] - bottomMean[c]) > 6 || Math.abs(leftMean[c] - rightMean[c]) > 6) return undefined;
+        if ((topMean && bottomMean && Math.abs(topMean[c] - bottomMean[c]) > 6)
+            || (leftMean && rightMean && Math.abs(leftMean[c] - rightMean[c]) > 6)) return undefined;
     }
 
     let hasInk = false;
@@ -145,6 +446,49 @@ export function planNearFlatOpaqueRepair(
     if (!hasInk) return undefined;
 
     const mr = Math.round(meanR), mg = Math.round(meanG), mb = Math.round(meanB);
+    // 可选框外 1..2px 有界残墨清理：仅清除完全被干净背景包围且不触及 3px 边界的小连通离群块，避免留下下伸笔画暗点。
+    const haloOffsets: number[] = [];
+    if (options.cleanClippedHalo && outliers > 0) {
+        const hx0 = Math.max(0, x0 - 3), hy0 = Math.max(0, y0 - 3);
+        const hx1 = Math.min(imageWidth, x1 + 3), hy1 = Math.min(imageHeight, y1 + 3);
+        const hw = hx1 - hx0, hh = hy1 - hy0;
+        const visited = new Uint8Array(hw * hh);
+        const inCluster = (px: number, py: number) =>
+            (px >= x0 && px < x1 && py >= y0 && py < y1) || inSibling(px, py);
+        for (let i = 0; i < ringCount; i++) {
+            if (inlierMask[i] || ringExcluded[i]) continue;
+            const sx = ringX[i], sy = ringY[i];
+            const sIdx = (sy - hy0) * hw + (sx - hx0);
+            if (visited[sIdx]) continue;
+            visited[sIdx] = 1;
+            const qx = [sx], qy = [sy];
+            let safe = true;
+            for (let head = 0; head < qx.length; head++) {
+                const cx = qx[head], cy = qy[head];
+                if (cx === hx0 || cx === hx1 - 1 || cy === hy0 || cy === hy1 - 1) safe = false;
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        if (dx === 0 && dy === 0) continue;
+                        const nx = cx + dx, ny = cy + dy;
+                        if (nx < hx0 || nx >= hx1 || ny < hy0 || ny >= hy1 || inCluster(nx, ny)) continue;
+                        const no = (ny * imageWidth + nx) * 4;
+                        if (pixels[no + 3] !== 255) { safe = false; continue; }
+                        const dev = Math.max(Math.abs(pixels[no] - meanR), Math.abs(pixels[no + 1] - meanG), Math.abs(pixels[no + 2] - meanB));
+                        if (dev <= 10) continue;
+                        const nIdx = (ny - hy0) * hw + (nx - hx0);
+                        if (visited[nIdx]) continue;
+                        visited[nIdx] = 1;
+                        if (qx.length >= 9) { safe = false; continue; }
+                        qx.push(nx); qy.push(ny);
+                    }
+                }
+            }
+            if (safe) {
+                for (let k = 0; k < qx.length; k++) haloOffsets.push((qy[k] * imageWidth + qx[k]) * 4);
+            }
+        }
+    }
+
     // 仅冻结有效内点外周色供 1px 内沿羽化，离群振铃点以干净均值替代，防止暗点反渗。
     const topStrip = new Uint8Array(w * 3), bottomStrip = new Uint8Array(w * 3);
     const leftStrip = new Uint8Array(h * 3), rightStrip = new Uint8Array(h * 3);
@@ -186,6 +530,10 @@ export function planNearFlatOpaqueRepair(
                 }
                 target[o + 3] = 255;
             }
+        }
+        for (let i = 0; i < haloOffsets.length; i++) {
+            const o = haloOffsets[i];
+            target[o] = mr; target[o + 1] = mg; target[o + 2] = mb; target[o + 3] = 255;
         }
     };
 }

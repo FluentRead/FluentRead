@@ -374,7 +374,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
         state.waitingForImage = false;
         if (!requestIsCurrent(state, controller)) return;
         const imageData = await withTimeout(
-            getImageData(state.image, {signal: controller.signal, timeoutMs: IMAGE_READ_TIMEOUT_MS, preferOpaqueJpeg: state.manga === true}),
+            getImageData(state.image, {signal: controller.signal, timeoutMs: IMAGE_READ_TIMEOUT_MS}),
             IMAGE_READ_TIMEOUT_MS, '图片读取超时', controller.signal,
         );
         if (!requestIsCurrent(state, controller)) return;

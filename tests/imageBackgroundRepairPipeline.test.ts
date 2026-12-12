@@ -126,6 +126,17 @@ describe('planNoiseTolerantGradientRepair 抗噪双线性渐变修复', () => {
             }
         }
 
+        // 蒙版内角点像素（left+1, top+1）即使含深色字迹也不应污染四角中位数估计
+        const cornerInk = new Uint8ClampedArray(withInk);
+        for (const [cx, cy] of [[box.x0, box.y0], [box.x1 - 1, box.y0], [box.x0, box.y1 - 1], [box.x1 - 1, box.y1 - 1]] as const) {
+            cornerInk.set([5, 5, 5, 255], (cy * width + cx) * 4);
+        }
+        const cornerPlan = planNoiseTolerantGradientRepair(cornerInk, width, height, box.x0 - 1, box.y0 - 1, box.x1 - box.x0 + 2, box.y1 - box.y0 + 2);
+        expect(cornerPlan).toBeDefined();
+        const cornerOut = new Uint8ClampedArray(cornerInk);
+        cornerPlan!(cornerOut);
+        expect(computePsnr(clean, cornerOut, width, box)).toBeGreaterThan(42);
+
         // 同时验证贴图像四边 (0,0)-(width,height) 的四角中位数边界裁剪与 inpaintTextRegions 主链路集成
         const edgePlan = planNoiseTolerantGradientRepair(noisy, width, height, 0, 0, width, height);
         expect(edgePlan).toBeDefined();
@@ -221,6 +232,15 @@ describe('backgroundRepairPipeline 与扫描 PDF 公开契约 repairScannedDocum
         }
         const syncFallback = repairScannedDocumentRegion(checker, 40, 40, [{x: 10, y: 10, width: 20, height: 15}]);
         expect(syncFallback.strategies).toEqual(['diffusion-fallback']);
+        // 验证 fallbackDiffuse 透传 clamps，绝不改写调用方目标框外的任何像素
+        for (let y = 0; y < 40; y++) {
+            for (let x = 0; x < 40; x++) {
+                if (x >= 10 && x < 30 && y >= 10 && y < 25) continue;
+                const o = (y * 40 + x) * 4;
+                expect(syncFallback.pixels.subarray(o, o + 4)).toEqual(checker.subarray(o, o + 4));
+            }
+        }
+        expect(syncFallback.dirtyRects).toEqual([{x0: 10, y0: 10, x1: 30, y1: 25}]);
 
         // 5. 细线横格纸命中 ruled-paper（带抗锯齿细线与深色文字笔画）
         const rW = 256;

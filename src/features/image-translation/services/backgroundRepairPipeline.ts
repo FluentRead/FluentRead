@@ -283,9 +283,10 @@ export function createBackgroundRepairPipeline(options: {
         protection: MangaAlphaProtection | undefined,
     ): OcrLine['bbox'][] => {
         const region: ImageTextRegion = {text: '', bbox: box};
-        inpaintTextRegions(pixels, width, height, [region], true, protection);
+        const clamps = new Map([[region, box]]);
+        inpaintTextRegions(pixels, width, height, [region], true, protection, clamps);
         const extra = consumeInpaintExtraDirtyRects(pixels);
-        return [...getInpaintDirtyRects([region], width, height), ...extra];
+        return [...getInpaintDirtyRects([region], width, height, clamps), ...extra];
     };
 
     const runSync = (

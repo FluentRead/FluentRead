@@ -280,12 +280,14 @@ describe('imageBackgroundRepair', () => {
         expect(resBottom).toBeDefined();
         expect(bottomEdgePixels[(8 * w + 43) * 4]).toBeGreaterThan(240);
 
-        // 零噪无损纯色 PNG 填平蒙版内部但不越界清扫外伸像素
+        // 零噪无损纯色 PNG 满足极性/尺寸/连通守卫时也扫除紧邻上下沿的裁切残墨，并保留未与蒙版连通的外部像素
         const exactPng = createCanvas(w, h, [225, 225, 225, 255]);
         fillRect(exactPng, w, 6, 2, 38, 12, [25, 25, 25, 255]);
         fillRect(exactPng, w, 12, 0, 14, 2, [25, 25, 25, 255]);
+        setPx(exactPng, w, 30, 0, [25, 25, 25, 255]); // 未与蒙版内墨迹连通，必须保留
         expect(repairNearFlatImageCluster(exactPng, w, h, topReachMask, 3, 1, 38, 14, [topReachRect])).toBeDefined();
-        expect(exactPng[(0 * w + 12) * 4]).toBe(25);
+        expect(exactPng[(0 * w + 12) * 4]).toBe(225);
+        expect(exactPng[(0 * w + 30) * 4]).toBe(25);
 
         // 2. 中灰背景 + 深色正文墨迹 + 更亮的反极性外伸点（被极性校验保留）+ 非墨迹种子跳过
         const midPixels = createCanvas(70, 44, [130, 130, 130, 255]);
@@ -337,5 +339,20 @@ describe('imageBackgroundRepair', () => {
         expect(repairNearFlatImageCluster(emptyClamp, 60, 40, cMask, 9, 9, 40, 14, [cRect], {
             clamp: {x0: 30, y0: 10, x1: 30, y1: 20},
         })).toBeDefined();
+
+        // 4. 3×3×3 邻桶归并：底色横跨 0xEF(239)/0xF0(241) 量化边界时仍稳定聚合成近纯色底色，不混入差异 >12 的近邻桶
+        const splitBins = createCanvas(60, 40, [239, 239, 239, 255]);
+        for (let y = 0; y < 40; y++) {
+            for (let x = 0; x < 60; x++) {
+                const v = (x + y) % 2 === 0 ? 239 : 241;
+                setPx(splitBins, 60, x, y, [v, v, v, 255]);
+            }
+        }
+        fillRect(splitBins, 60, 14, 12, 44, 20, [25, 25, 25, 255]);
+        setPx(splitBins, 60, 20, 9, [224, 224, 224, 255]); // 相邻 0xE0 桶但均值差 16 > 12，验证不混入
+        const splitRes = repairNearFlatImageCluster(splitBins, 60, 40, cMask, 9, 9, 40, 14, [cRect]);
+        expect(splitRes).toBeDefined();
+        expect(splitBins[(16 * 60 + 25) * 4]).toBeGreaterThanOrEqual(239);
+        expect(splitBins[(16 * 60 + 25) * 4]).toBeLessThanOrEqual(241);
     });
 });

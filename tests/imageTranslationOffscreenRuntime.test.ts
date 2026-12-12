@@ -2387,17 +2387,16 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         expect(firstDraw[7]).toBeCloseTo(20.4,4);
         expect(firstDraw[15]).toBe(34);
     });
-    it('不透明 JPEG/WebP 普通图输出优先使用高质量 JPEG 编码以减小载荷', async () => {
+    it.each([
+        ['WebP 截图', 'data:image/webp;base64,UklGRh4='],
+        ['JPEG 图片', 'data:image/jpeg;base64,/9j/4AAQ'],
+    ])('%s 译图输出统一采用无损 PNG 编码，不二次有损压缩为 JPEG', async (_label, sourceDataUrl) => {
         imageOptions.push({width: 200, height: 120});
-        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Hello JPEG', bbox: {x0: 20, y0: 20, x1: 140, y1: 44}}]);
+        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Hello UI', bbox: {x0: 20, y0: 20, x1: 140, y1: 44}}]);
         sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
-            ? {success: true, translations: ['你好 JPEG']} : undefined));
-        const res = await translateImageInOffscreen('data:image/jpeg;base64,/9j/4AAQ', 'en', 'Page', undefined, 'jpeg-out', false, 'paddle');
+            ? {success: true, translations: ['你好界面']} : undefined));
+        const res = await translateImageInOffscreen(sourceDataUrl, 'en', 'Page', undefined, 'lossless-out', false, 'paddle');
         expect(res.image).toBeTruthy();
-        expect(mocks.encode).toHaveBeenLastCalledWith(
-            expect.anything(),
-            undefined,
-            {timeoutMs: 30_000, message: '图片翻译超时', mimeType: 'image/jpeg', quality: 0.92},
-        );
+        expect(mocks.encode).toHaveBeenLastCalledWith(expect.anything(), undefined);
     });
 });

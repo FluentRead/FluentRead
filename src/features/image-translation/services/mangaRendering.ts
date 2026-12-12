@@ -24,6 +24,7 @@ import {planMangaTextFlow} from './mangaTextFlow';
 import {createMangaGlyphRasterLedger,rasterizeMangaGlyphs} from './mangaGlyphRaster';
 import {observeImageSourceAppearances} from './sourceAppearance';
 import {inferImageSourceAlignments} from './sourceAlignment';
+import {mangaUniformEraseRects} from './imageDenoisingRepair';
 
 export interface MangaBackground {color: string; uniform: boolean; foreground?:string; textBackground?:string; foregroundOutline?:string; textAlign?:'left'|'right';sourceFontSize?:number;sourceTypography?:ImageSourceTypographyGeometry}
 type Box=MangaRegion['bbox'];
@@ -162,6 +163,71 @@ export function planMangaBlankTranslation(context:CanvasRenderingContext2D,regio
     if(failed)throw firstError;
 }
 
+/** 检测外周 1..4px 局部高频网点/棋盘/细斜线纹理，避免浅网点被误判为均匀纯底色后用 fillRect 铺平；遇连续暗边线即停止，不跨气泡墙采样。 */
+function hasRingScreentoneTexture(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    box: MangaRegion['bbox'],
+    r: number,
+    g: number,
+    b: number,
+): boolean {
+    const x0 = Math.max(0, Math.floor(box.x0)), y0 = Math.max(0, Math.floor(box.y0));
+    const x1 = Math.min(width, Math.ceil(box.x1)), y1 = Math.min(height, Math.ceil(box.y1));
+    const diffBg = (o: number) =>
+        Math.max(Math.abs(pixels[o] - r), Math.abs(pixels[o + 1] - g), Math.abs(pixels[o + 2] - b));
+    let oscCount = 0;
+    const scanBand = (horizontal: boolean, startEdge: number, step: -1 | 1, spanStart: number, spanEnd: number): boolean => {
+        const span = Math.min(96, spanEnd - spanStart);
+        if (span < 4) return false;
+        const limitPos = horizontal ? height : width;
+        for (let d = 0; d < 4; d++) {
+            const pos = startEdge + d * step;
+            if (pos < 0 || pos >= limitPos) break;
+            // 若该行/列出现 >= 4 连续偏离底色的像素，说明已遇到气泡边线/分格边框，停止继续外扩采样。
+            let run = 0, wall = false;
+            for (let i = 0; i < span; i++) {
+                const p = spanStart + i;
+                const o = ((horizontal ? pos : p) * width + (horizontal ? p : pos)) * 4;
+                if (pixels[o + 3] === 255 && diffBg(o) >= 22) {
+                    if (++run >= 4) { wall = true; break; }
+                } else {
+                    run = 0;
+                }
+            }
+            if (wall) break;
+            for (let i = 1; i < span - 1; i++) {
+                const p = spanStart + i;
+                const oPrev = ((horizontal ? pos : p - 1) * width + (horizontal ? p - 1 : pos)) * 4;
+                const oCurr = ((horizontal ? pos : p) * width + (horizontal ? p : pos)) * 4;
+                const oNext = ((horizontal ? pos : p + 1) * width + (horizontal ? p + 1 : pos)) * 4;
+                if (pixels[oPrev + 3] !== 255 || pixels[oCurr + 3] !== 255 || pixels[oNext + 3] !== 255) continue;
+                const oNext2 = i + 2 < span
+                    ? ((horizontal ? pos : p + 2) * width + (horizontal ? p + 2 : pos)) * 4
+                    : -1;
+                const hasNext2 = oNext2 >= 0 && pixels[oNext2 + 3] === 255;
+                let pulse = false;
+                for (let c = 0; c < 3; c++) {
+                    const d1 = pixels[oCurr + c] - pixels[oPrev + c];
+                    if (Math.abs(d1) < 22) continue;
+                    const d2 = pixels[oNext + c] - pixels[oCurr + c];
+                    if (d1 * d2 < 0 || (hasNext2 && d1 * (pixels[oNext2 + c] - pixels[oCurr + c]) < 0)) {
+                        pulse = true;
+                        break;
+                    }
+                }
+                if (pulse && ++oscCount >= 4) return true;
+            }
+        }
+        return false;
+    };
+    return scanBand(true, y0 - 1, -1, x0, x1)
+        || scanBand(true, y1, 1, x0, x1)
+        || scanBand(false, x0 - 1, -1, y0, y1)
+        || scanBand(false, x1, 1, y0, y1);
+}
+
 export function mangaRegionBackground(pixels: Uint8ClampedArray, width: number, height: number, box: MangaRegion['bbox']) {
     const [r, g, b] = getImageTextBackgroundRgb(pixels, width, height, box);
     const sampled = `rgb(${r},${g},${b})`;
@@ -183,7 +249,8 @@ export function mangaRegionBackground(pixels: Uint8ClampedArray, width: number, 
     for (let y = Math.floor(box.y0); y < box.y1; y += stepY) {
         sample(leftX, y); sample(rightX, y);
     }
-    return {color: sampled, uniform: opaque && matching / samples >= 0.9};
+    const uniform = opaque && matching / samples >= 0.9 && !hasRingScreentoneTexture(pixels, width, height, box, r, g, b);
+    return {color: sampled, uniform};
 }
 
 /** 背景判断取自原图；修补模型生成的平滑像素不应改变该区域的绘制策略。 */
@@ -251,10 +318,14 @@ export function drawMangaTranslations(context: CanvasRenderingContext2D, pixels:
         try {
             if (sampled.uniform || !repaired) {
                 context.fillStyle = background;
-                // 已有物理行时，清字边界与修补/传输图块完全一致：清掉框外描边，不铺白整段行间画面。
-                if (sampled.uniform && region.sourceBoxes?.length) {
-                    for (const source of mangaMaskBoxes(region, width, height)) {
-                        context.fillRect(source.x0, source.y0, source.x1 - source.x0, source.y1 - source.y0);
+                // 已有物理行时，清字边界限制在 mangaMaskBoxes 之内并避开弯曲气泡暗边线，不铺白整段行间或打穿气泡墙。
+                if (sampled.uniform) {
+                    const sources = region.sourceBoxes?.length ? region.sourceBoxes : [bounds];
+                    const masks = region.sourceBoxes?.length ? mangaMaskBoxes(region, width, height) : [bounds];
+                    for (let boxIndex = 0; boxIndex < masks.length; boxIndex++) {
+                        for (const rect of mangaUniformEraseRects(pixels, width, height, masks[boxIndex], sources[boxIndex])) {
+                            context.fillRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
+                        }
                     }
                 } else context.fillRect(left, top, right - left, bottom - top);
             }

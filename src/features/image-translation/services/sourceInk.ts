@@ -14,17 +14,37 @@ type Box=OcrLine['bbox'];
 export interface ImageSourceInk {background?:ImageMattePalette['background'];foreground?:string;outline?:string;inkBoxes?:readonly Box[]}
 const TOLERANCE=1.5;
 
-function matchesInkScalar(pr:number,pg:number,pb:number,br:number,bg:number,bb:number,ir:number,ig:number,ib:number):boolean {
+function matchesInkScalar(pr:number,pg:number,pb:number,br:number,bg:number,bb:number,ir:number,ig:number,ib:number,tolerance=TOLERANCE):boolean {
     let low=0,high=1;
     for(let c=0;c<3;c++){
         const delta=(c===0?ir-br:c===1?ig-bg:ib-bb);
         const offset=(c===0?pr-br:c===1?pg-bg:pb-bb);
-        if(delta===0){if(Math.abs(offset)>TOLERANCE)return false;continue;}
-        const a=(offset-TOLERANCE)/delta,b=(offset+TOLERANCE)/delta;
+        if(delta===0){if(Math.abs(offset)>tolerance)return false;continue;}
+        const a=(offset-tolerance)/delta,b=(offset+tolerance)/delta;
         low=Math.max(low,Math.min(a,b));high=Math.min(high,Math.max(a,b));
         if(low>high)return false;
     }
     return true;
+}
+
+/** 合并 12 位量化色桶的 3×3×3 相邻色块（仅合并均值差 <= 12 的近邻），避免跨 16 阶边界拆散底色同时不混入低对比墨色。 */
+export function mergeColorBuckets(buckets:ReadonlyMap<number,readonly [number,number,number,number]>):[number,number,number,number] {
+    let bestR=0,bestG=0,bestB=0,bestCount=0;
+    for(const [key,center] of buckets){
+        const rb=key>>>8,gb=(key>>>4)&15,bb=key&15;
+        const cr=center[0]/center[3],cg=center[1]/center[3],cb=center[2]/center[3];
+        let mr=0,mg=0,mb=0,mc=0;
+        for(let dr=-1;dr<=1;dr++)for(let dg=-1;dg<=1;dg++)for(let db=-1;db<=1;db++){
+            const nr=rb+dr,ng=gb+dg,nb=bb+db;
+            if((nr|ng|nb)&~15)continue;
+            const entry=buckets.get((nr<<8)|(ng<<4)|nb);
+            if(!entry)continue;
+            if(Math.max(Math.abs(entry[0]/entry[3]-cr),Math.abs(entry[1]/entry[3]-cg),Math.abs(entry[2]/entry[3]-cb))>12)continue;
+            mr+=entry[0];mg+=entry[1];mb+=entry[2];mc+=entry[3];
+        }
+        if(mc>bestCount){bestR=mr;bestG=mg;bestB=mb;bestCount=mc;}
+    }
+    return [Math.round(bestR/bestCount),Math.round(bestG/bestCount),Math.round(bestB/bestCount),bestCount];
 }
 
 /** 每个颜色通道必须共享同一个覆盖率；可供只读样式和识别投影复核，不能证明字形、词界或擦除归属。 */
@@ -43,66 +63,87 @@ function l1Diff(pixels:Uint8ClampedArray,offset:number,r:number,g:number,b:numbe
     return Math.abs(pixels[offset]-r)+Math.abs(pixels[offset+1]-g)+Math.abs(pixels[offset+2]-b);
 }
 
-/** 紧凑按钮/输入框被八像素外扩跨过边界时，夹紧至上下锐利边沿之内的均匀底色再验证共同墨色。 */
+/** 紧凑按钮/输入框被八像素外扩跨过边界时，按内部与中段侧翼确定内底并夹紧至控件边界内验证共同墨色（兼容圆角胶囊与轻微上下越界）。 */
 function observeCompactWidgetInk(pixels:Uint8ClampedArray,width:number,height:number,src:Box):ImageSourceInk|undefined {
     const sx0=Math.floor(src.x0),sy0=Math.floor(src.y0),sx1=Math.ceil(src.x1),sy1=Math.ceil(src.y1);
     if(sx0<1||sy0<1||sx1>=width||sy1>=height)return;
+    const spanW=sx1-sx0,spanH=sy1-sy0;
     const buckets=new Map<number,[number,number,number,number]>();
-    let ringTotal=0;
-    const sampleRing=(x:number,y:number):boolean=>{
+    let total=0;
+    const addPixel=(x:number,y:number,weight:number):boolean=>{
         const p=(y*width+x)*4;
         if(pixels[p+3]!==255)return false;
         const r=pixels[p],g=pixels[p+1],b=pixels[p+2];
         const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
         let entry=buckets.get(key);
         if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
-        entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]++;ringTotal++;
+        entry[0]+=r*weight;entry[1]+=g*weight;entry[2]+=b*weight;entry[3]+=weight;total+=weight;
         return true;
     };
-    for(let x=sx0;x<sx1;x++)if(!sampleRing(x,sy0-1)||!sampleRing(x,sy1))return;
-    for(let y=sy0;y<sy1;y++)if(!sampleRing(sx0-1,y)||!sampleRing(sx1,y))return;
-    let best:[number,number,number,number]=[0,0,0,0];
-    for(const entry of buckets.values())if(entry[3]>best[3])best=entry;
-    if(best[3]<ringTotal*.75)return;
-    const bgR=Math.round(best[0]/best[3]),bgG=Math.round(best[1]/best[3]),bgB=Math.round(best[2]/best[3]);
-    const spanW=sx1-sx0,spanH=sy1-sy0;
+    const padY=spanH>>2;
+    for(let y=sy0;y<sy1;y++){
+        const midBand=y>=sy0+padY&&y<sy1-padY;
+        if(!addPixel(sx0-1,y,midBand?4:0)||!addPixel(sx1,y,midBand?4:0))return;
+        if(!addPixel(sx0,y,3)||!addPixel(sx1-1,y,3))return;
+        for(let x=sx0+1;x<sx1-1;x++){
+            const w=y===sy0||y===sy1-1?1:y===sy0+1||y===sy1-2?2:0;
+            if(!addPixel(x,y,w))return;
+        }
+    }
+    const [bgR,bgG,bgB,bestCount]=mergeColorBuckets(buckets);
+    if(bestCount<total*.35)return;
     const isRowBorder=(y:number)=>{
+        const leftExt=(y*width+sx0-1)*4,rightExt=(y*width+sx1)*4;
+        if(pixels[leftExt+3]!==255||pixels[rightExt+3]!==255)return false;
+        if(l1Diff(pixels,leftExt,bgR,bgG,bgB)<24&&l1Diff(pixels,rightExt,bgR,bgG,bgB)<24)return false;
         let diff=0;
         for(let x=sx0;x<sx1;x++){const p=(y*width+x)*4;if(pixels[p+3]===255&&l1Diff(pixels,p,bgR,bgG,bgB)>=45)diff++;}
         return diff>=spanW*.75;
     };
+    const midY=(sy0+sy1)>>1;
+    let topBorder:number|undefined,bottomBorder:number|undefined,leftBorder:number|undefined,rightBorder:number|undefined;
+    for(let y=midY-1;y>=Math.max(0,sy0-8);y--)if(isRowBorder(y)){topBorder=y;break;}
+    for(let y=midY;y<Math.min(height,sy1+8);y++)if(isRowBorder(y)){bottomBorder=y;break;}
+    if(topBorder===undefined||bottomBorder===undefined)return;
+    const roiTop=topBorder+1,roiBottom=bottomBorder;
+    const colY0=Math.max(roiTop,sy0),colY1=Math.min(roiBottom,sy1),colSpan=colY1-colY0;
+    if(colSpan<4)return;
     const isColBorder=(x:number)=>{
         let diff=0;
-        for(let y=sy0;y<sy1;y++){const p=(y*width+x)*4;if(pixels[p+3]===255&&l1Diff(pixels,p,bgR,bgG,bgB)>=45)diff++;}
-        return diff>=spanH*.75;
+        for(let y=colY0;y<colY1;y++){const p=(y*width+x)*4;if(pixels[p+3]===255&&l1Diff(pixels,p,bgR,bgG,bgB)>=45)diff++;}
+        return diff>=colSpan*.75;
     };
-    let topBorder:number|undefined,bottomBorder:number|undefined,leftBorder:number|undefined,rightBorder:number|undefined;
-    for(let y=sy0-1;y>=Math.max(0,sy0-8);y--)if(isRowBorder(y)){topBorder=y;break;}
-    for(let y=sy1;y<Math.min(height,sy1+8);y++)if(isRowBorder(y)){bottomBorder=y;break;}
-    if(topBorder===undefined||bottomBorder===undefined)return;
     for(let x=sx0-1;x>=Math.max(0,sx0-8);x--)if(isColBorder(x)){leftBorder=x;break;}
     for(let x=sx1;x<Math.min(width,sx1+8);x++)if(isColBorder(x)){rightBorder=x;break;}
-    const roiTop=topBorder+1,roiBottom=bottomBorder;
     const roiLeft=leftBorder!==undefined?leftBorder+1:Math.max(0,sx0-8);
     const roiRight=rightBorder!==undefined?rightBorder:Math.min(width,sx1+8);
     const rw=roiRight-roiLeft,rh=roiBottom-roiTop;
-    if(roiLeft>=sx0||roiTop>=sy0||roiRight<=sx1||roiBottom<=sy1||rw*rh>65_536)return;
-    const matchesBg=(x:number,y:number)=>{
+    if(roiLeft>=sx0||roiRight<=sx1||roiTop>sy0+3||roiBottom<sy1-3||rh<6||rw*rh>65_536)return;
+    const matchesBg=(x:number,y:number,tol=2)=>{
         const p=(y*width+x)*4;
-        return pixels[p+3]===255&&Math.abs(pixels[p]-bgR)<=2&&Math.abs(pixels[p+1]-bgG)<=2&&Math.abs(pixels[p+2]-bgB)<=2;
+        return pixels[p+3]===255&&Math.abs(pixels[p]-bgR)<=tol&&Math.abs(pixels[p+1]-bgG)<=tol&&Math.abs(pixels[p+2]-bgB)<=tol;
     };
-    for(let x=roiLeft;x<roiRight;x++)if(!matchesBg(x,roiTop)||!matchesBg(x,roiBottom-1))return;
-    for(let y=roiTop+1;y<roiBottom-1;y++)if(!matchesBg(roiLeft,y)||!matchesBg(roiRight-1,y))return;
+    const isRounded=!matchesBg(roiLeft,roiTop,8)&&!matchesBg(roiRight-1,roiTop,8)
+        &&!matchesBg(roiLeft,roiBottom-1,8)&&!matchesBg(roiRight-1,roiBottom-1,8);
+    const bgTol=isRounded?8:2;
+    const capInset=rh>>1,midInset=Math.floor(rh*.4);
+    const perimX0=isRounded?Math.max(sx0,roiLeft+capInset):roiLeft;
+    const perimX1=isRounded?Math.min(sx1,roiRight-capInset):roiRight;
+    const perimY0=isRounded?roiTop+midInset:roiTop+1,perimY1=isRounded?roiBottom-midInset:roiBottom-1;
+    for(let x=perimX0;x<perimX1;x++)if(!matchesBg(x,roiTop,bgTol)||!matchesBg(x,roiBottom-1,bgTol))return;
+    for(let y=perimY0;y<perimY1;y++)if(!matchesBg(roiLeft,y,bgTol)||!matchesBg(roiRight-1,y,bgTol))return;
     const inkX0=Math.max(roiLeft+1,sx0-2),inkY0=Math.max(roiTop+1,sy0-2);
     const inkX1=Math.min(roiRight-1,sx1+2),inkY1=Math.min(roiBottom-1,sy1+2);
+    const scanX0=isRounded?Math.max(inkX0,perimX0):roiLeft+1,scanX1=isRounded?Math.min(inkX1,perimX1):roiRight-1;
+    const scanY0=isRounded?inkY0:roiTop+1,scanY1=isRounded?inkY1:roiBottom-1;
     const colors=new Map<number,number>(),inkPixels=new Uint32Array(rw*rh);let inkCount=0;
-    for(let y=roiTop+1;y<roiBottom-1;y++){
+    for(let y=scanY0;y<scanY1;y++){
         const inY=y>=inkY0&&y<inkY1;
-        for(let x=roiLeft+1;x<roiRight-1;x++){
+        for(let x=scanX0;x<scanX1;x++){
             const p=(y*width+x)*4;
             if(pixels[p+3]!==255)return;
             const r=pixels[p],g=pixels[p+1],b=pixels[p+2];
-            const quiet=Math.abs(r-bgR)<=2&&Math.abs(g-bgG)<=2&&Math.abs(b-bgB)<=2;
+            const quiet=Math.abs(r-bgR)<=bgTol&&Math.abs(g-bgG)<=bgTol&&Math.abs(b-bgB)<=bgTol;
             if(!inY||x<inkX0||x>=inkX1){if(!quiet)return;continue;}
             if(quiet)continue;
             inkPixels[inkCount++]=(y-roiTop)*rw+(x-roiLeft);
@@ -113,11 +154,12 @@ function observeCompactWidgetInk(pixels:Uint8ClampedArray,width:number,height:nu
     }
     const ink=selectDominantInk(colors,inkCount);
     if(!ink)return;
+    const inkTol=isRounded?6:TOLERANCE;
     let x0=rw,y0=rh,x1=0,y1=0;
     for(let i=0;i<inkCount;i++){
         const lx=inkPixels[i]%rw,ly=Math.floor(inkPixels[i]/rw);
         const p=((roiTop+ly)*width+roiLeft+lx)*4;
-        if(!matchesInkScalar(pixels[p],pixels[p+1],pixels[p+2],bgR,bgG,bgB,ink[0],ink[1],ink[2]))return;
+        if(!matchesInkScalar(pixels[p],pixels[p+1],pixels[p+2],bgR,bgG,bgB,ink[0],ink[1],ink[2],inkTol))return;
         x0=Math.min(x0,lx);y0=Math.min(y0,ly);x1=Math.max(x1,lx+1);y1=Math.max(y1,ly+1);
     }
     const bg:ImageMattePalette['background']=[bgR,bgG,bgB,255];

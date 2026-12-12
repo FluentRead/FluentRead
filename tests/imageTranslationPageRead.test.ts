@@ -52,6 +52,7 @@ describe('图片像素读取与网页 CORS 权限', () => {
         const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
         const outcome = getImageData(env.image, {signal: controller.signal}).then(result => ({result}), error => ({error}));
         expect(env.canvas.toBlob).toHaveBeenCalledOnce();
+        expect(env.canvas.toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png');
         expect(env.canvas.toDataURL).not.toHaveBeenCalled();
         expect(env.context.getImageData).not.toHaveBeenCalled();
         expect(env.canvas).toMatchObject({width: 400, height: 200});

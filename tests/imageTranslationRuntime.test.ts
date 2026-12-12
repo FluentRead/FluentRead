@@ -3750,28 +3750,28 @@ it('getImageData 对无需缩放的 data:/blob: 光栅图片走零 Canvas 直通
     await expect(pendingReaderAbort).rejects.toMatchObject({name: 'AbortError'});
     vi.stubGlobal('FileReader', OrigReader);
 
-    // 8. preferOpaqueJpeg encodes opaque manga canvas as JPEG 0.92 and keeps PNG when alpha < 255
+    // 8. Canvas reads (including manga pages) always encode lossless PNG without 32x32 opacity probing or JPEG re-encoding
     img.src = 'https://example.test/manga-opaque.jpg';
-    const beforeOpaque = env.canvases.length;
-    await getImageData(img, {preferOpaqueJpeg: true});
-    expect(env.canvases[beforeOpaque].toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/jpeg', 0.92);
+    const beforeCanvasRead = env.canvases.length;
+    await getImageData(img);
+    expect(env.canvases.length).toBe(beforeCanvasRead + 1);
+    expect(env.canvases[beforeCanvasRead].toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png');
     expect(env.canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
 
-    // Transparent canvas falls back to lossless PNG
-    const origImpl = vi.mocked(document.createElement).getMockImplementation()!;
-    vi.mocked(document.createElement).mockImplementation(((tag: string) => {
-        const el = origImpl(tag);
-        if (tag === 'canvas' && env.canvases.length === beforeOpaque + 4) {
-            (el as HTMLCanvasElement).getContext = vi.fn(() => ({
-                drawImage: vi.fn(),
-                getImageData: vi.fn(() => ({data: new Uint8ClampedArray([255, 255, 255, 128])})),
-            })) as never;
-        }
-        return el;
-    }) as never);
-    await getImageData(img, {preferOpaqueJpeg: true});
-    expect(env.canvases[beforeOpaque + 2].toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png');
-    vi.mocked(document.createElement).mockImplementation(origImpl);
+    // Manga <img> translation also reads via lossless PNG (never lossy JPEG) so patch margins match the original <img>
+    const mangaReadStart = env.canvases.length;
+    vi.stubGlobal('Element', env.image.ownerDocument.defaultView!.Element);
+    Object.assign(env.windowObject, {location: {href: 'https://mangaplus.shueisha.co.jp/viewer/1024050'}});
+    env.image.className = 'zao-image';
+    env.parent.className = 'zao-image-container';
+    mountImageTranslator();
+    expect(toggleMangaTranslation()).toBe(true);
+    await flush(); env.runFrames(); await flush();
+    const mangaReadCanvases = env.canvases.slice(mangaReadStart).filter(c => vi.mocked(c.toBlob).mock.calls.length > 0);
+    expect(mangaReadCanvases.length).toBeGreaterThan(0);
+    for (const c of mangaReadCanvases) {
+        expect(c.toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png');
+    }
 
     // 9. retryFailedMangaTranslation returns 0 when mounted without failures and 0 when unmounted
     expect(retryFailedMangaTranslation()).toBe(0);

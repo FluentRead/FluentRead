@@ -96,6 +96,8 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.alwaysTranslateDomains = normalizeAlwaysTranslateDomains(source.alwaysTranslateDomains);
     normalized.disabledExtensionDomains = normalizeDisabledExtensionDomains(source.disabledExtensionDomains);
     normalized.translationOnlyDomains = normalizeSiteDomains(source.translationOnlyDomains);
+    normalized.informationHighlightEnabledDomains = normalizeSiteDomains(source.informationHighlightEnabledDomains);
+    normalized.informationHighlightDisabledDomains = normalizeSiteDomains(source.informationHighlightDisabledDomains);
     normalized.siteAdaptation = normalizeSiteAdaptationSettings(source.siteAdaptation);
     normalized.shareCard = normalizeShareCardPreferences(source.shareCard);
     normalized.interfaceSkin = normalizeInterfaceSkin(source.interfaceSkin);

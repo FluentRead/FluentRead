@@ -18,14 +18,16 @@ export interface InformationHighlightContentRuntime {
     getState(): InformationHighlightState;
     setEnabled(enabled: boolean): InformationHighlightState;
     retry(): InformationHighlightState;
-    updatePreferences(preferences: InformationHighlightPreferences): void;
-    routeChanged(): void;
+    updatePreferences(preferences: InformationHighlightPreferences, href?: string): void;
+    routeChanged(href?: string): void;
+    isSupported(): boolean;
+    subscribe(listener: (state: InformationHighlightState) => void): () => void;
 }
 export type InformationHighlightNotice = 'on' | 'off' | 'error' | 'unsupported';
 export interface InformationHighlightMessageState {
     isSiteDisabled(): boolean;
     isPageSuspended?(): boolean;
-    informationHighlight?: Pick<InformationHighlightContentRuntime, 'getState' | 'setEnabled' | 'retry'>;
+    informationHighlight?: Pick<InformationHighlightContentRuntime, 'getState' | 'setEnabled' | 'retry'> & Partial<Pick<InformationHighlightContentRuntime, 'isSupported'>>;
 }
 /** undefined 表示其他功能消息；false 表示本功能参数无效，不吞掉未知协议。 */
 export function handleInformationHighlightMessage(payload: Record<string, unknown>, state: InformationHighlightMessageState,
@@ -43,15 +45,28 @@ export function handleInformationHighlightMessage(payload: Record<string, unknow
 export function createInformationHighlightContentRuntime(ports: {
     document: Document;
     preferences: InformationHighlightPreferences;
+    shouldAutoEnable?(href?: string): boolean;
     readTranslationRoot?(host: Element): ShadowRoot | undefined;
     translateRange?(range: Range): void;
     canToggle?(): boolean;
     notice?(message: InformationHighlightNotice): void;
 }): InformationHighlightContentRuntime {
     let controller: InformationHighlightController | undefined, preference = normalizeInformationHighlightPreferences(ports.preferences);
+    const listeners = new Set<(state: InformationHighlightState) => void>();
     const idle = (): InformationHighlightState => ({enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0,
         queuedParagraphs: 0, highlightedSpans: 0, mode: preference.mode});
-    function unmount(): void {controller?.dispose(); controller = undefined;}
+    const emitState = (state: InformationHighlightState) => {
+        for (const listener of [...listeners]) {
+            try {listener(state);} catch { /* 界面订阅异常不阻断高亮生命周期。 */ }
+        }
+    };
+    const resolveAutoEnabled = (href?: string) => ports.shouldAutoEnable ? ports.shouldAutoEnable(href) : preference.enabled;
+    let autoEnabled = resolveAutoEnabled();
+    const isSupported = () => {
+        const view = ports.document.defaultView as (Window & {Highlight?: unknown; CSS?: {highlights?: unknown}}) | null;
+        return Boolean(view?.Highlight && view.CSS?.highlights);
+    };
+    function unmount(): void {controller?.dispose(); controller = undefined; emitState(idle());}
     return {
         mount(signal, isCurrent) {
             if (signal.aborted || !isCurrent() || controller) return;
@@ -59,13 +74,15 @@ export function createInformationHighlightContentRuntime(ports: {
             let announce = false;
             const owner = installInformationHighlight(ports.document, preference, {isCurrent, readTranslationRoot: ports.readTranslationRoot,
                 translateRange: ports.translateRange, changed(state) {
+                emitState(state);
                 if (state.phase !== 'error' && state.phase !== 'unsupported') return;
                 if (!announce) return;
                 announce = false;
                 ports.notice?.(state.phase === 'unsupported' ? 'unsupported' : 'error');
             }});
             controller = owner;
-            if (preference.enabled) owner.setEnabled(true);
+            autoEnabled = resolveAutoEnabled();
+            if (autoEnabled) owner.setEnabled(true);
             // 快捷键只切换这个页面的会话，不写配置；网站停用或页面挂起时不接管按键。
             ports.document.addEventListener('keydown', event => {
                 if (!event.isTrusted || event.repeat || controller !== owner || !isCurrent() || ports.canToggle?.() === false
@@ -79,31 +96,45 @@ export function createInformationHighlightContentRuntime(ports: {
                 const state = owner.setEnabled(enable);
                 if (state.enabled === enable && state.phase !== 'unsupported') ports.notice?.(enable ? 'on' : 'off');
             }, {capture: true, signal});
-            signal.addEventListener('abort', () => {owner.dispose(); if (controller === owner) controller = undefined;}, {once: true});
+            signal.addEventListener('abort', () => {owner.dispose(); if (controller === owner) {controller = undefined; emitState(idle());}}, {once: true});
         },
         unmount,
         getState: () => controller?.getState() ?? idle(),
         setEnabled: enabled => controller?.setEnabled(enabled) ?? idle(),
         retry: () => controller?.retry() ?? idle(),
-        updatePreferences(next) {
-            const toggled = preference.enabled !== (next?.enabled === true);
-            preference = normalizeInformationHighlightPreferences(next); controller?.updatePreferences(preference);
-            if (toggled) controller?.setEnabled(preference.enabled);
+        updatePreferences(next, href) {
+            preference = normalizeInformationHighlightPreferences(next);
+            const nextAutoEnabled = resolveAutoEnabled(href);
+            const toggled = autoEnabled !== nextAutoEnabled;
+            autoEnabled = nextAutoEnabled;
+            controller?.updatePreferences(preference);
+            if (toggled) controller?.setEnabled(nextAutoEnabled);
         },
-        // 路由切换结束上一页的临时会话；保存为开启时在新正文上继续。
-        routeChanged() {controller?.setEnabled(false); if (preference.enabled) controller?.setEnabled(true);},
+        // 路由切换结束上一页的临时会话；按新路由站点规则与全局开关决定是否自动高亮。
+        routeChanged(href) {
+            controller?.setEnabled(false);
+            autoEnabled = resolveAutoEnabled(href);
+            if (autoEnabled) controller?.setEnabled(true);
+        },
+        isSupported,
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => {listeners.delete(listener);};
+        },
     };
 }
 /** 页面组合根只注入配置与交互端口；正文/译文只读入口与注册表定义集中在此适配器。 */
 export function createPageInformationHighlightRuntime(ports: {
     document: Document;
     config: {on: boolean; uiLanguage?: string; informationHighlight: InformationHighlightPreferences};
+    shouldAutoEnable?(href?: string): boolean;
     canToggle?(): boolean;
     translateRange?(range: Range): void;
     notice?(message: InformationHighlightNotice): void;
 }): InformationHighlightContentRuntime & {feature: ContentFeatureDefinition} {
     const translateRange = ports.translateRange;
     const runtime = createInformationHighlightContentRuntime({document: ports.document, preferences: ports.config.informationHighlight,
+        shouldAutoEnable: ports.shouldAutoEnable,
         readTranslationRoot: readVisibleTranslationRoot, canToggle: ports.canToggle,
         translateRange: translateRange && (range => {
             if (ports.canToggle?.() !== false) translateRange(range);

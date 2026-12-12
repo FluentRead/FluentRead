@@ -112,6 +112,21 @@
       </button>
 
       <button
+        v-if="stack.tools.includes('highlight')"
+        class="floating-ball-tool floating-ball-highlight"
+        :class="{'is-active': highlight?.active}"
+        type="button"
+        :aria-label="highlightActionLabel"
+        :aria-pressed="highlight?.active"
+        :title="highlightActionLabel"
+        @click.stop="onHighlightToggle?.($event)"
+      >
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="m9 11-6 6v3h9l3-3m-6-6 7.5-7.5a2.12 2.12 0 1 1 3 3L12 14m-3-3 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+
+      <button
         v-if="stack.tools.includes('settings')"
         class="floating-ball-tool floating-ball-settings"
         type="button"
@@ -164,7 +179,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} 
 import type {CSSProperties} from 'vue';
 import type {MangaTranslationStatus} from '@/src/features/image-translation/public';
 import type {TranslationToolbarStatus} from '@/src/features/full-page-translation/public';
-import type {FloatingBallHideScope, FloatingBallPresentation} from '@/src/features/floating-ball/types';
+import type {FloatingBallHideScope, FloatingBallHighlightStatus, FloatingBallPresentation} from '@/src/features/floating-ball/types';
 import {resolveFloatingBallCenterY, toFloatingBallVerticalPosition} from '@/src/features/floating-ball/position';
 import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 import {useUiI18n} from '@/src/ui/i18n';
@@ -194,6 +209,8 @@ const props = withDefaults(defineProps<{
   onMangaReading?: (event: MouseEvent) => void;
   mangaReadingOpen?: boolean;
   mangaReadingState?: {open: boolean};
+  highlight?: FloatingBallHighlightStatus;
+  onHighlightToggle?: (event: MouseEvent) => void;
   initialTranslating?: boolean;
   initialTranslationStatus?: TranslationToolbarStatus;
 }>(), {
@@ -253,6 +270,7 @@ const showPageTools = computed(() => props.showMenu && presentation.value.toolsD
 const showTranslateTool = computed(() => showPageTools.value && !mainTranslates.value);
 const showSettingsTool = computed(() => showPageTools.value && presentation.value.settingsEntryVisible
   && presentation.value.clickAction !== 'settings');
+const showHighlightTool = computed(() => showPageTools.value && Boolean(props.highlight?.available && props.onHighlightToggle));
 const showMangaReadingTool = computed(() => !!(props.manga?.available && props.manga.active && !props.manga.areaFallback && props.onMangaReading));
 
 const hideChoices = computed<FloatingBallHideScope[]>(() => props.canHideOnSite ? ['page', 'site', 'global'] : ['page', 'global']);
@@ -318,6 +336,7 @@ const mangaTitle = computed(() => {
   return [message, pct, mangaProgressSummary.value, pendingErrors, t('暂停并显示原图')].filter(Boolean).join(' · ');
 });
 const mangaReadingLabel = computed(() => t(isMangaReadingOpen.value ? '关闭漫画文字' : '查看漫画文字'));
+const highlightActionLabel = computed(() => translateMessage('informationHighlight.currentPage'));
 const settingsActionLabel = computed(() => translateMessage('settings.floatingBall.click.quickPanel'));
 const mainAction = computed(() => mainTranslates.value ? translationActionLabel.value
   : presentation.value.clickAction === 'settings' ? settingsActionLabel.value : '');
@@ -353,7 +372,7 @@ const dock = computed(() => {
   return {x, y, restX, expandedX, tucked};
 });
 
-type Tool = 'translate' | 'reading' | 'settings' | 'hide';
+type Tool = 'translate' | 'reading' | 'highlight' | 'settings' | 'hide';
 type StackSide = 'above' | 'below';
 
 const toolLayout = computed(() => {
@@ -390,6 +409,7 @@ const toolLayout = computed(() => {
   if (props.onHide) place('hide', 'below');
   if (showTranslateTool.value) place('translate', 'above');
   if (showMangaReadingTool.value) place('reading', 'above');
+  if (showHighlightTool.value) place('highlight', 'above');
   if (showSettingsTool.value) place('settings', 'above');
 
   const stacks = (['above', 'below'] as const).flatMap(side => {

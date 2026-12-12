@@ -294,6 +294,27 @@
         <button class="page-font-retry" type="button" data-testid="page-font-retry" :aria-label="t('popup.pageFont.retryAction')"
           :disabled="pageFontButton.disabled" :onClick="retryPageFont">{{ t('popup.pageFont.retry') }}</button>
       </div>
+      <div v-if="informationHighlightEntryVisible" class="information-highlight-row" data-i18n-ignore>
+        <button
+          class="information-highlight-toggle"
+          :class="{ 'is-active': pageState.highlightEnabled }"
+          type="button"
+          role="switch"
+          data-testid="popup-information-highlight"
+          :aria-checked="Boolean(pageState.highlightEnabled)"
+          :aria-busy="Boolean(pageState.highlightBusy)"
+          :aria-label="t('informationHighlight.currentPage')"
+          :title="!config.on ? pluginDisabledHint : pageState.highlightSupported === false ? t('informationHighlight.phase.unsupported') : t('informationHighlight.currentPage')"
+          :disabled="!config.on || currentSiteExtensionDisabled || !currentSiteSupported || Boolean(pageState.highlightBusy) || pageState.savingRule || pageState.highlightSupported === false"
+          :onClick="pageButtons.highlight"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m9 11-6 6v3h9l3-3m-6-6 7.5-7.5a2.12 2.12 0 1 1 3 3L12 14m-3-3 3 3" />
+          </svg>
+          <span class="information-highlight-toggle-label">{{ t('informationHighlight.currentPage') }}</span>
+          <i aria-hidden="true" :class="{ 'is-active': pageState.highlightEnabled }" />
+        </button>
+      </div>
     </section>
 
     <PopupSiteRule
@@ -579,7 +600,18 @@ const drawerSurface = shallowRef<HTMLElement | null>(null);
 const servicesPanel = shallowRef<InstanceType<typeof PopupServices> | null>(null);
 let releaseDrawerViewport: (() => void) | undefined;
 const activeDrawer = ref<DrawerName>('hover');
-const pageState = reactive<PopupPageState>({tabId: null, url: '', domain: '', translated: false, busy: false, savingRule: false});
+const pageState = reactive<PopupPageState>({
+  tabId: null,
+  url: '',
+  domain: '',
+  translated: false,
+  busy: false,
+  savingRule: false,
+  highlightEnabled: false,
+  highlightSupported: true,
+  highlightKnown: false,
+  highlightBusy: false,
+});
 const {busy: translating, translated: pageTranslated, tabId: currentTabId, domain: currentSiteDomain} = toRefs(pageState);
 const currentPdfSource = computed(() => getPdfSourceUrl(pageState.url));
 const currentSiteTranslationOnly = computed(() => Boolean(pageState.domain && config.value.translationOnlyDomains?.includes(pageState.domain)));
@@ -720,6 +752,9 @@ const credentialWarning = computed(() => selectedServiceUnavailableMessage.value
 const isThunderbird = browserCapabilities.browser === 'thunderbird';
 const thunderbirdPopupCopy = computed(() => getThunderbirdPopupMessages(language.value));
 const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.value && Boolean(notice.value) && noticeType.value === 'error');
+const browserHighlightSupported = typeof CSS === 'undefined'
+  || Boolean((globalThis as {Highlight?: unknown}).Highlight && (CSS as {highlights?: unknown}).highlights);
+const informationHighlightEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && browserHighlightSupported);
 const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
 const currentSiteRuleEnabled = computed(() => currentSiteSupported.value
@@ -981,10 +1016,11 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
   send: (id, message) => browser.tabs.sendMessage(id, message, {frameId: 0}),
   notice: (message, type) => {if (isThunderbird && type === 'error') showNotice(message, 'error');}, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
 const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: startSectionTranslation,
+  toggleHighlight: togglePageInformationHighlight,
   setAlways: setCurrentSiteAlwaysTranslated, setDisabled: setCurrentSiteExtensionDisabled} = pageActions;
-watch(pageContext.revision, () => {pageActions.invalidate();readPageResult(undefined);if (!config.value.on || currentSiteExtensionDisabled.value) pageTranslated.value = false}, {flush: 'sync'});
+watch(pageContext.revision, () => {pageActions.invalidate();readPageResult(undefined);if (!config.value.on || currentSiteExtensionDisabled.value) {pageTranslated.value = false;pageState.highlightEnabled = false}}, {flush: 'sync'});
 const pageRenderRevision = ref(0);
-watch(() => [pageState.tabId, pageState.url, pageState.translated, pageState.busy, pageState.savingRule], () => {pageRenderRevision.value += 1}, {flush: 'sync'});
+watch(() => [pageState.tabId, pageState.url, pageState.translated, pageState.busy, pageState.savingRule, pageState.highlightEnabled, pageState.highlightSupported, pageState.highlightBusy], () => {pageRenderRevision.value += 1}, {flush: 'sync'});
 const {
   safariFreePool,
   safariFreePoolNoticeVisible,
@@ -1014,6 +1050,7 @@ const pageButtons = computed(() => {
   const current = pageContext.capture(), version = pageRenderRevision.value;
   const owns = () => current() && version === pageRenderRevision.value;
   return {toggle: () => {if (owns()) return runPageWithFreePoolAccess('toggle')}, section: () => {if (owns()) return runPageWithFreePoolAccess('section')},
+    highlight: () => {if (owns()) return togglePageInformationHighlight()},
     always: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value)},
     disabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value)}};
 });

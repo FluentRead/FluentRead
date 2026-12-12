@@ -8,6 +8,8 @@ import type {RegisteredUiLanguage} from '../types';
 type Row = readonly [string, string, string, string, string, string, string];
 export const siteRuleTextRows: readonly Row[] = [
   ['仅显示译文网站', 'Translation-only sites', '訳文のみを表示するサイト', '번역만 표시하는 사이트', 'Sites avec traduction seule', 'Сайты только с переводом', 'Sitios con solo traducción'],
+  ['自动开启智能高亮网站', 'Sites with auto smart highlight', 'スマートハイライトを自動有効にするサイト', '스마트 하이라이트 자동 활성화 사이트', 'Sites avec surlignage intelligent automatique', 'Сайты с автоподсветкой', 'Sitios con resaltado inteligente automático'],
+  ['自动关闭智能高亮网站', 'Sites with smart highlight off', 'スマートハイライトを自動無効にするサイト', '스마트 하이라이트 자동 비활성화 사이트', 'Sites avec surlignage intelligent désactivé', 'Сайты с отключённой автоподсветкой', 'Sitios con resaltado inteligente desactivado'],
   ["此网站已设为仅译文，可在网站偏好中修改", "This site uses translation only. Change it in Site preferences.", "このサイトは訳文のみの表示です。サイト設定で変更できます。", "이 사이트는 번역만 표시합니다. 사이트 환경설정에서 변경하세요.", "Ce site affiche uniquement la traduction. Modifiez ce choix dans les préférences du site.", "На этом сайте показан только перевод. Измените это в настройках сайта.", "Este sitio muestra solo la traducción. Cámbialo en las preferencias del sitio."],
   ["全局翻译模式", "Global translation mode", "全体の翻訳モード", "전역 번역 모드", "Mode de traduction global", "Общий режим перевода", "Modo de traducción global"],
   ["译文显示", "Translation display", "訳文の表示", "번역 표시", "Affichage de la traduction", "Отображение перевода", "Visualización de la traducción"],
@@ -151,6 +153,8 @@ export const siteRuleTextRows: readonly Row[] = [
 ];
 const siteRuleZhTWText: Readonly<Record<string, string>> = {
   "仅显示译文网站": "僅顯示譯文網站",
+  "自动开启智能高亮网站": "自動開啟智慧高亮網站",
+  "自动关闭智能高亮网站": "自動關閉智慧高亮網站",
   "仅此网站使用仅译文，其他网站沿用全局显示模式": "僅此網站使用僅譯文，其他網站沿用全局顯示模式",
   "此网站已设为仅译文，可在网站偏好中修改": "此網站已設為僅譯文，可在網站偏好中修改",
   "全局翻译模式": "全局翻譯模式",

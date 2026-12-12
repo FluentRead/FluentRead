@@ -6,6 +6,8 @@
  */
 import {getSiteBaseDomain, normalizeSiteDomains, resolveSiteTranslationDisplay, shouldAutoTranslatePage} from '@/src/core/site-rules/domain';
 
+export type SiteInformationHighlightPreference = 'default' | 'enabled' | 'disabled';
+
 export interface SitePreferences {
     on: boolean;
     autoTranslate: boolean;
@@ -14,15 +16,27 @@ export interface SitePreferences {
     disabledExtensionDomains: string[];
     floatingBallDisabledDomains: string[];
     translationOnlyDomains?: string[];
+    informationHighlightEnabledDomains?: string[];
+    informationHighlightDisabledDomains?: string[];
+    informationHighlight?: {enabled?: boolean};
     display?: number;
 }
-export type SitePreferenceLists = Pick<SitePreferences, 'alwaysTranslateDomains' | 'disabledExtensionDomains' | 'floatingBallDisabledDomains' | 'translationOnlyDomains'>;
+export type SitePreferenceLists = Pick<
+    SitePreferences,
+    | 'alwaysTranslateDomains'
+    | 'disabledExtensionDomains'
+    | 'floatingBallDisabledDomains'
+    | 'translationOnlyDomains'
+    | 'informationHighlightEnabledDomains'
+    | 'informationHighlightDisabledDomains'
+>;
 export interface SitePreferenceRow {
     domain: string;
     alwaysTranslate: boolean;
     extensionDisabled: boolean;
     floatingBallHidden: boolean;
     translationOnly: boolean;
+    informationHighlight: SiteInformationHighlightPreference;
 }
 
 /** 同一网站只出现一行，不改变存储格式或悄悄消除用户的重叠偏好。 */
@@ -31,13 +45,25 @@ export function listSitePreferences(config: SitePreferenceLists): SitePreference
     const disabled = new Set(normalizeSiteDomains(config.disabledExtensionDomains));
     const hidden = new Set(normalizeSiteDomains(config.floatingBallDisabledDomains));
     const single = new Set(normalizeSiteDomains(config.translationOnlyDomains));
-    return [...new Set([...always, ...disabled, ...hidden, ...single])]
-        .sort((a, b) => a.localeCompare(b)).map(domain => ({domain, alwaysTranslate: always.has(domain),
-            extensionDisabled: disabled.has(domain), floatingBallHidden: hidden.has(domain), translationOnly: single.has(domain)}));
+    const highlightOn = new Set(normalizeSiteDomains(config.informationHighlightEnabledDomains));
+    const highlightOff = new Set(normalizeSiteDomains(config.informationHighlightDisabledDomains));
+    return [...new Set([...always, ...disabled, ...hidden, ...single, ...highlightOn, ...highlightOff])]
+        .sort((a, b) => a.localeCompare(b)).map(domain => ({
+            domain,
+            alwaysTranslate: always.has(domain),
+            extensionDisabled: disabled.has(domain),
+            floatingBallHidden: hidden.has(domain),
+            translationOnly: single.has(domain),
+            informationHighlight: highlightOff.has(domain) ? 'disabled' : highlightOn.has(domain) ? 'enabled' : 'default',
+        }));
 }
 
 /** 添加、修改、删除与撤销均只重建网站名单，绝不写入全局开关或适配包。 */
-export function updateSitePreference(config: SitePreferenceLists, input: string, row: Omit<SitePreferenceRow, 'domain'> | null): SitePreferenceLists | null {
+export function updateSitePreference(
+    config: SitePreferenceLists,
+    input: string,
+    row: (Omit<SitePreferenceRow, 'domain' | 'informationHighlight'> & {informationHighlight?: SiteInformationHighlightPreference}) | null,
+): SitePreferenceLists | null {
     const domain = getSiteBaseDomain(input);
     if (!domain) return null;
     const update = (values: string[] | undefined, included: boolean) => {
@@ -50,6 +76,8 @@ export function updateSitePreference(config: SitePreferenceLists, input: string,
         disabledExtensionDomains: update(config.disabledExtensionDomains, row?.extensionDisabled === true),
         floatingBallDisabledDomains: update(config.floatingBallDisabledDomains, row?.floatingBallHidden === true),
         translationOnlyDomains: update(config.translationOnlyDomains, row?.translationOnly === true),
+        informationHighlightEnabledDomains: update(config.informationHighlightEnabledDomains, row?.informationHighlight === 'enabled'),
+        informationHighlightDisabledDomains: update(config.informationHighlightDisabledDomains, row?.informationHighlight === 'disabled'),
     };
 }
 
@@ -59,12 +87,22 @@ export function previewSitePreferences(input: string, config: SitePreferences): 
     translation: 'paused' | 'disabled' | 'global' | 'site' | 'manual';
     floatingBall: 'paused' | 'disabled' | 'hidden-global' | 'hidden-site' | 'visible';
     display: 'bilingual' | 'single';
+    informationHighlight: 'paused' | 'disabled' | 'site-disabled' | 'site-enabled' | 'global' | 'manual';
 } {
     let url: URL;
     try { url = new URL(input.trim()); } catch { return null; }
     if (!['http:', 'https:'].includes(url.protocol)) return null;
     const domain = getSiteBaseDomain(url);
     const extension = !config.on ? 'paused' : domain && normalizeSiteDomains(config.disabledExtensionDomains).includes(domain) ? 'disabled' : 'enabled';
+    const informationHighlight = extension !== 'enabled'
+        ? extension
+        : domain && normalizeSiteDomains(config.informationHighlightDisabledDomains).includes(domain)
+            ? 'site-disabled'
+            : domain && normalizeSiteDomains(config.informationHighlightEnabledDomains).includes(domain)
+                ? 'site-enabled'
+                : config.informationHighlight?.enabled === true
+                    ? 'global'
+                    : 'manual';
     return {
         url: url.href, domain, extension,
         display: resolveSiteTranslationDisplay({...config, display: config.display ?? 1}, url) === 0 ? 'single' : 'bilingual',
@@ -72,5 +110,6 @@ export function previewSitePreferences(input: string, config: SitePreferences): 
             ? config.autoTranslate ? 'global' : 'site' : 'manual',
         floatingBall: extension !== 'enabled' ? extension : config.disableFloatingBall ? 'hidden-global'
             : domain && normalizeSiteDomains(config.floatingBallDisabledDomains).includes(domain) ? 'hidden-site' : 'visible',
+        informationHighlight,
     };
 }

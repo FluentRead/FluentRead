@@ -15,3 +15,4 @@ export {
   toggleFloatingBallTranslation,
   unmountFloatingBall,
 } from './content/runtime';
+export type {FloatingBallHighlightPort} from './types';

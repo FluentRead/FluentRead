@@ -6,7 +6,7 @@
  * 限流挂载：超出并发创建上限时返回等待重试结果的 Promise，不再以 null 让 registry 误报失败。
  */
 import FloatingBall from '@/src/features/floating-ball/ui/FloatingBall.vue';
-import type {FloatingBallHideScope, FloatingBallPresentation} from '@/src/features/floating-ball/types';
+import type {FloatingBallHideScope, FloatingBallHighlightPort, FloatingBallHighlightStatus, FloatingBallPresentation} from '@/src/features/floating-ball/types';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import type {Config} from '@/src/core/config/model';
 import {getSiteBaseDomain, isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
@@ -55,6 +55,8 @@ let floatingBallPresentation: FloatingBallPresentation | null = null;
 let removeFullscreenListener: (() => void) | null = null;
 let unsubscribeMangaTranslation: (() => void) | null = null;
 let unsubscribeMangaReading: (() => void) | null = null;
+let floatingBallHighlightPort: FloatingBallHighlightPort | null = null;
+let unsubscribeInformationHighlight: (() => void) | null = null;
 let anchoredPopup: ReturnType<typeof createAnchoredPopup> | null = null;
 let lastPopupAnchor: HTMLElement | null = null;
 let userscriptPopupOpen = false;
@@ -247,8 +249,9 @@ function subscribeFullscreenVisibility(ui: ShadowRootContentScriptUi<VueShadowMo
 }
 
 /** 创建并挂载悬浮球 */
-export function mountFloatingBall(ctx?: ContentScriptContext) {
+export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: FloatingBallHighlightPort) {
   if (ctx) contentScriptContext = ctx;
+  if (highlightPort !== undefined) floatingBallHighlightPort = highlightPort;
   // DOM 就绪查询会触发恢复；先撤销已断开实例的监听和订阅，不能让缓存句柄拦住新挂载。
   if (floatingBallUi && !floatingBallUi.shadowHost.isConnected) unmountFloatingBall();
 
@@ -292,6 +295,16 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
   let readingStopped = false;
   const stopReading = () => {if (!readingStopped) {readingStopped = true; unsubscribeReading();}};
   unsubscribeMangaReading = stopReading;
+  const activeHighlightPort = floatingBallHighlightPort;
+  const highlight = activeHighlightPort
+    ? reactive<FloatingBallHighlightStatus>({available: activeHighlightPort.isSupported(), active: activeHighlightPort.isActive()})
+    : undefined;
+  const unsubscribeHighlight = activeHighlightPort
+    ? activeHighlightPort.subscribe(active => {highlight!.active = active;})
+    : undefined;
+  let highlightStopped = false;
+  const stopHighlight = () => {if (!highlightStopped) {highlightStopped = true; unsubscribeHighlight?.();}};
+  unsubscribeInformationHighlight = stopHighlight;
 
   unfinishedMounts += 1;
   let creation: ReturnType<typeof createVueShadowUi>;
@@ -309,6 +322,10 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
       presentation,
       manga,
       mangaReadingState,
+      ...(highlight && activeHighlightPort ? {
+        highlight,
+        onHighlightToggle: (event: MouseEvent) => { if (event.isTrusted) activeHighlightPort.toggle(event); },
+      } : {}),
       onMangaToggle: (event: MouseEvent) => { if (event.isTrusted) openMangaEntry(); },
       onMangaReading: (event: MouseEvent) => {if(event.isTrusted)openMangaReading(event);},
       onSettingsClick: (event: MouseEvent) => openPopup(event),
@@ -341,6 +358,8 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
     if (unsubscribeMangaTranslation === stopManga) unsubscribeMangaTranslation = null;
     stopReading();
     if (unsubscribeMangaReading === stopReading) unsubscribeMangaReading = null;
+    stopHighlight();
+    if (unsubscribeInformationHighlight === stopHighlight) unsubscribeInformationHighlight = null;
     if (floatingBallPresentation === presentation) floatingBallPresentation = null;
     console.error('[FluentRead] 悬浮球挂载失败', error);
     finishMountAttempt();
@@ -395,6 +414,8 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
       stopReading();
       if (unsubscribeMangaTranslation === stopManga) unsubscribeMangaTranslation = null;
       if (unsubscribeMangaReading === stopReading) unsubscribeMangaReading = null;
+      stopHighlight();
+      if (unsubscribeInformationHighlight === stopHighlight) unsubscribeInformationHighlight = null;
     }
     if (requestId === mountRequestId) mountingPromise = null;
     finishMountAttempt();
@@ -432,6 +453,8 @@ export function unmountFloatingBall() {
   unsubscribeMangaTranslation = null;
   unsubscribeMangaReading?.();
   unsubscribeMangaReading = null;
+  unsubscribeInformationHighlight?.();
+  unsubscribeInformationHighlight = null;
   unsubscribeFullPageTranslationProgress?.();
   unsubscribeFullPageTranslationProgress = null;
   unsubscribeTranslationToolbarStatus?.();

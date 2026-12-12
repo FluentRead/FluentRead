@@ -853,4 +853,29 @@ describe('FloatingBall actual SFC lifecycle', () => {
     await flush();
     expect(port.savePosition).toHaveBeenCalledExactlyOnceWith('right', 0.4375);
   });
+
+  it('shows and toggles the optional smart highlight tool in the toolbar when supported and hides it when unavailable', async () => {
+    const toggleHighlight = vi.fn();
+    const port = mountBall({
+      highlight: {available: true, active: false},
+      onHighlightToggle: toggleHighlight,
+    });
+    port.over();
+    await flush();
+    const btn = port.ball().querySelector<HTMLButtonElement>('.floating-ball-highlight')!;
+    expect(btn).not.toBeNull();
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+    expect(btn.classList.contains('is-active')).toBe(false);
+    port.click(btn);
+    expect(toggleHighlight).toHaveBeenCalledOnce();
+
+    port.props.highlight = {available: true, active: true};
+    await flush();
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+    expect(btn.classList.contains('is-active')).toBe(true);
+
+    port.props.highlight = {available: false, active: false};
+    await flush();
+    expect(port.ball().querySelector('.floating-ball-highlight')).toBeNull();
+  });
 });

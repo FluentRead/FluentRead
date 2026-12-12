@@ -858,6 +858,15 @@ footer button { font-weight: 500; color: var(--muted); }
 .page-font-retry { flex: none; min-height: 24px; padding: 2px 8px; border: 1px solid currentColor; border-radius: 6px; color: inherit; background: transparent; font-weight: 700; cursor: pointer; }
 .page-font-retry:hover { background: var(--surface); }
 .page-font-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.information-highlight-row { display: flex; align-items: center; margin-top: 6px; }
+.information-highlight-toggle { display: inline-flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink); font-size: 12px; line-height: 1.3; cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease; }
+.information-highlight-toggle svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.information-highlight-toggle-label { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.information-highlight-toggle > i { width: 8px; height: 8px; border-radius: 999px; background: var(--line); flex: none; }
+.information-highlight-toggle.is-active { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+.information-highlight-toggle.is-active svg { color: var(--brand); }
+.information-highlight-toggle > i.is-active { background: var(--brand); }
+.information-highlight-toggle:disabled { opacity: 0.55; cursor: not-allowed; }
 .translation-tool-tooltip.el-popper { max-width: min(240px, calc(100vw - 24px)); padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); box-shadow: 0 3px 10px rgba(23, 32, 51, .1); overflow-wrap: anywhere; }
 :root.dark :is(.popup-brand-tooltip, .translation-tool-tooltip).el-popper {
   border-color: var(--fr-color-line-strong, #434b5c);

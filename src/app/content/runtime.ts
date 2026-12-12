@@ -99,6 +99,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     };
     const informationHighlight = import.meta.env.BROWSER === 'userscript' ? undefined : createPageInformationHighlightRuntime({
         document, config,
+        shouldAutoEnable: (href = window.location.href) => siteRules.shouldAutoEnableInformationHighlight(href),
         canToggle: () => !currentPageSiteDisabled && !pageLifecycle.isSuspended(), translateRange: translateHighlightedRange,
     });
     const hotkeys = createContentHotkeyRuntime(() => currentPageSiteDisabled);
@@ -178,7 +179,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
         activePageFeatureRegistry = createContentFeatureRegistry([
             ...createLearningContentFeatures(ctx, config, capabilities),
-            ...createReaderContentFeatures(ctx, config),
+            ...createReaderContentFeatures(ctx, config, informationHighlight),
             ...(import.meta.env.BROWSER === 'userscript' ? [] : [informationHighlight!.feature, createCommandPaletteContentFeature(ctx, config, capabilities, informationHighlight)]),
         ], {capabilities, onError: (featureId, phase, error) => { console.error(`[FluentRead] 内容功能 ${featureId} ${phase} 失败:`, error); }});
         await activePageFeatureRegistry.mountEnabled({ctx, signal: activationController.signal, isCurrent: isActivationCurrent});
@@ -212,7 +213,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     };
     document.addEventListener('fluentread-route-change', routeChangeHandler = createContentRouteChangeHandler({
         getHref: () => window.location.href,
-        routeChanged: href => { informationHighlight?.routeChanged(); siteAdaptation.routeChanged(new URL(href)); },
+        routeChanged: href => { informationHighlight?.routeChanged(href); siteAdaptation.routeChanged(new URL(href)); },
         resetTranslationRoute: () => { resetPageTranslationContextCache(); resetFullPageTranslationRouteState(); if (import.meta.env.BROWSER !== 'userscript') resetWholePageBarState(config.to); },
         siteDisabled: href => siteRules.isExtensionDisabled(href),
         currentSiteDisabled: () => currentPageSiteDisabled,
@@ -244,7 +245,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         siteRules.update(nextConfig);
         void ensureUiLanguageBundle(nextConfig.uiLanguage); applyCoreTranslationPreferences(nextConfig);
         siteAdaptation.update(nextConfig.siteAdaptation, new URL(window.location.href));
-        informationHighlight?.updatePreferences(nextConfig.informationHighlight);
+        informationHighlight?.updatePreferences(nextConfig.informationHighlight, window.location.href);
         syncBilingualSentenceHighlight(document, isPageRuntimeEnabled() && nextConfig.bilingualSentenceHighlightEnabled === true, nextConfig.bilingualSentenceHighlightStyle, nextConfig.bilingualSentenceHighlightAppearance);
         const nextInputBoxConfigKey = inputBoxTranslationConfigKey(nextConfig);
         if (nextInputBoxConfigKey !== previousInputBoxConfigKey) {

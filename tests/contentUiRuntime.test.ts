@@ -1387,3 +1387,39 @@ describe('全文翻译进度面板 content runtime', () => {
     mocks.subscribeMangaReading.mock.calls[0][0](true);expect(props.mangaReadingState.open).toBe(true);
     runtime.unmountFloatingBall(); expect(mocks.unsubscribeMangaTranslation).toHaveBeenCalledOnce();expect(mocks.unsubscribeMangaReading).toHaveBeenCalledOnce();
  });
+
+ it('智能高亮快捷入口订阅状态、仅响应可信点击，并在同步失败/过期/卸载时释放订阅', async () => {
+    mocks.createVueShadowUi.mockResolvedValueOnce(ui());
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    const unsubscribe = vi.fn();
+    let emitActive: ((active: boolean) => void) | undefined;
+    const toggle = vi.fn();
+    const highlightPort = {
+      isSupported: () => true,
+      isActive: () => false,
+      subscribe: vi.fn((cb: (active: boolean) => void) => { emitActive = cb; return unsubscribe; }),
+      toggle,
+    };
+    await runtime.mountFloatingBall({} as never, highlightPort);
+    const props = mocks.createVueShadowUi.mock.calls[0][1].props;
+    expect(props.highlight).toEqual({available: true, active: false});
+    emitActive?.(true);
+    expect(props.highlight.active).toBe(true);
+    props.onHighlightToggle({isTrusted: false}); expect(toggle).not.toHaveBeenCalled();
+    const trusted = {isTrusted: true} as MouseEvent;
+    props.onHighlightToggle(trusted); expect(toggle).toHaveBeenCalledWith(trusted);
+    runtime.unmountFloatingBall();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+
+    // 同步创建抛错时同样释放智能高亮订阅
+    const unsubscribeFail = vi.fn();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.createVueShadowUi.mockImplementationOnce(() => { throw new Error('sync mount fail'); });
+    try {
+      await runtime.mountFloatingBall({} as never, {...highlightPort, subscribe: () => unsubscribeFail});
+      expect(unsubscribeFail).toHaveBeenCalledOnce();
+    } finally {
+      consoleError.mockRestore();
+      runtime.unmountFloatingBall();
+    }
+ });

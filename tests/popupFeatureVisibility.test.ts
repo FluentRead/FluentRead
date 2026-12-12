@@ -121,12 +121,14 @@ describe('popup feature visibility', () => {
         expect(runInNewContext(languageTitle, {context: {active: {value: false}}, pageExited: true, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBeUndefined();
         expect(runInNewContext(languageTitle, {context: {active: {value: true}}, pageExited: false, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBe('English');
     });
-    it('keeps information highlight in settings with no Popup entry, drawer or messaging lifecycle', () => {
+    it('keeps information highlight settings in options with no Popup drawer/quick-feature card while exposing the lightweight current-page toggle', () => {
         const popup = source('src/app/popup/PopupApp.vue');
         const actions = source('src/app/popup/pageActions.ts');
         expect(popupQuickFeatureOptions.map(feature => feature.id)).not.toContain('highlight');
-        expect(popup).not.toMatch(/PopupInformationHighlight|informationHighlight|INFORMATION_HIGHLIGHT|openDrawer\('highlight'\)/u);
-        expect(actions).not.toContain('informationHighlight');
+        expect(popup).not.toMatch(/PopupInformationHighlight|openDrawer\('highlight'\)/u);
+        expect(popup).toContain('data-testid="popup-information-highlight"');
+        expect(actions).toContain('GET_INFORMATION_HIGHLIGHT_STATE');
+        expect(actions).toContain('SET_INFORMATION_HIGHLIGHT_ENABLED');
         expect(source('src/features/settings/ui/SettingsSections.vue')).toContain('<InformationHighlightSettings');
         expect(source('src/features/settings/ui/InformationHighlightSettings.vue')).toContain('id="information-highlight-settings"');
     });

@@ -8,6 +8,18 @@ import type {FloatingBallClickAction, FloatingBallToolsDisplay} from '@/src/core
 
 export type FloatingBallHideScope = 'page' | 'site' | 'global';
 
+export interface FloatingBallHighlightStatus {
+  available: boolean;
+  active: boolean;
+}
+
+export interface FloatingBallHighlightPort {
+  isSupported(): boolean;
+  isActive(): boolean;
+  subscribe(listener: (active: boolean) => void): () => void;
+  toggle(event: MouseEvent): void;
+}
+
 /** 悬浮球的高级外观与交互参数；由 content/runtime 依据实时配置提供给组件。 */
 export interface FloatingBallPresentation {
   /** 主题模式，沿用扩展的外观设置。 */

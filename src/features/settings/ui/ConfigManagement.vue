@@ -40,11 +40,11 @@
               <span
                 v-if="change"
                 class="change-values"
-                :title="`${translateLegacy(change.before)} → ${translateLegacy(change.after)}`"
+                :title="`${formatDiffValue(change.before)} → ${formatDiffValue(change.after)}`"
               >
-                <span class="change-before">{{ translateLegacy(change.before) }}</span>
+                <span class="change-before">{{ formatDiffValue(change.before) }}</span>
                 <span class="change-arrow" aria-hidden="true">→</span>
-                <span class="change-after">{{ translateLegacy(change.after) }}</span>
+                <span class="change-after">{{ formatDiffValue(change.after) }}</span>
               </span>
               <small v-else-if="!entry.diff">{{ t('settings.history.noPrevious') }}</small>
               <small v-else-if="entry.diff.changeCount > 1">{{ t('settings.history.changeCount', {count: entry.diff.changeCount}) }}</small>
@@ -118,8 +118,8 @@
             <div class="diff-list">
               <article v-for="change in group.changes" :key="change.key" class="diff-item">
                 <strong>{{ translateLegacy(change.label) }}</strong>
-                <div><span>{{ t(previewMode === 'changes' ? 'settings.history.before' : 'settings.history.current') }}</span><p>{{ translateLegacy(change.before) }}</p></div>
-                <div><span>{{ t(previewMode === 'changes' ? 'settings.history.after' : 'settings.history.saved') }}</span><p>{{ translateLegacy(change.after) }}</p></div>
+                <div><span>{{ t(previewMode === 'changes' ? 'settings.history.before' : 'settings.history.current') }}</span><p>{{ formatDiffValue(change.before) }}</p></div>
+                <div><span>{{ t(previewMode === 'changes' ? 'settings.history.after' : 'settings.history.saved') }}</span><p>{{ formatDiffValue(change.after) }}</p></div>
               </article>
             </div>
           </section>
@@ -176,6 +176,7 @@ import {getMultilingualTargetLanguageLabel, options} from '@/src/core/config/cat
 import {getCustomOpenAIProviderLabel} from '@/src/core/config/customOpenAI';
 import {getCompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import {buildConfigDiff, type ConfigDiffResult} from '@/src/core/config/diff';
+import {localizeConfigDiffValue} from '@/src/core/config/diffFormatters';
 import {buildConfigHistoryTimeline, type ConfigHistoryTimelineEntry} from '../model/configHistory';
 import type {Config} from '@/src/core/config/model';
 import {
@@ -204,6 +205,7 @@ const props = defineProps<{
 }>();
 const optionsUiRoot = inject<HTMLElement | null | undefined>('fluentread:options-ui-root', undefined);
 const {language, translateLegacy, t} = useUiI18n();
+const formatDiffValue = (value: string): string => localizeConfigDiffValue(value, t, translateLegacy);
 const sendRuntimeMessage = browser.runtime.sendMessage.bind(browser.runtime);
 
 const configHistory = ref<ConfigHistoryState>(getConfigHistorySnapshot());

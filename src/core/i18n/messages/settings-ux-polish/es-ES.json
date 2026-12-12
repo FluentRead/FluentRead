@@ -8,6 +8,8 @@
   "settingsUx.modified.emptyDescription": "No se encontraron ajustes públicos distintos a los predeterminados.",
   "settingsUx.modified.defaultLabel": "Por defecto",
   "settingsUx.modified.currentLabel": "Actual",
+  "settingsUx.modified.stateOn": "Activado",
+  "settingsUx.modified.stateOff": "Desactivado",
   "settingsUx.modified.jump": "Ir",
   "settingsUx.modified.reset": "Restablecer",
   "settingsUx.modified.resetSuccess": "Se restableció «{label}» al valor predeterminado",

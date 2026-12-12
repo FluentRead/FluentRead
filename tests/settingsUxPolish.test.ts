@@ -7,8 +7,8 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {Config} from '@/src/core/config/model';
-import {services} from '@/src/core/config/catalog';
+import {Config, normalizeConfig} from '@/src/core/config/model';
+import {currentModelIds, services} from '@/src/core/config/catalog';
 import {
   fuzzyTermSubsequenceScore,
   normalizeSearchQuery,
@@ -234,37 +234,157 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
     });
     expect(byKey.get('proxy.deepseek')).toMatchObject({
       destination: {sectionId: 'settings-services'},
-      canReset: true,
+      canReset: false,
     });
     expect(resolveModifiedSettingDestination('unknownCustomField', 'advanced')).toEqual({
       sectionId: 'settings-advanced',
     });
   });
 
-  it('builds safe single-field reset patches for scalar, coupled and mapping keys while rejecting unsafe keys', () => {
+  it('protects destination-binding endpoints, Tongyi token-plan overrides and user site/header lists from single-field reset', () => {
+    const current = new Config();
+    current.proxy = {...current.proxy, openai: 'https://proxy.example.com/v1'};
+    current.newApiUrl = 'https://newapi.example.com/v1';
+    current.deeplApiPlan = 'pro';
+    current.minimaxRegion = 'global';
+    current.mimoRegion = 'sgp';
+    current.informationHighlightEnabledDomains = ['example.com'];
+    current.informationHighlightDisabledDomains = ['muted.example.com'];
+    current.requestHeaderRules = [{domain: 'example.com', removeOrigin: true, removeReferer: false}];
+    current.model = {...current.model, [services.tongyi]: currentModelIds.tongyiTokenPlan, [services.openai]: 'gpt-4.1'};
+    current.featureModels = {...current.featureModels, hover: {[services.tongyi]: currentModelIds.tongyiTokenPlan}};
+
+    for (const protectedKey of [
+      'proxy.openai',
+      'custom',
+      'newApiUrl',
+      'azureOpenaiEndpoint',
+      'deeplx',
+      'deeplApiPlan',
+      'serviceRegion.aliyunTranslation',
+      'minimaxBillingPlan',
+      'minimaxRegion',
+      'mimoBillingPlan',
+      'mimoRegion',
+      'informationHighlightEnabledDomains',
+      'informationHighlightDisabledDomains',
+      'requestHeaderRules',
+    ]) {
+      expect(isSafeResettableDiffKey(protectedKey, new Config(), current), protectedKey).toBe(false);
+      expect(buildSingleFieldResetPatch(protectedKey, current), protectedKey).toBeNull();
+    }
+
+    // Tongyi Token Plan 模型覆盖会触发目的地解绑，禁止单项复位；普通模型覆盖保持可复位。
+    expect(isSafeResettableDiffKey(`model.${services.tongyi}`, new Config(), current)).toBe(false);
+    expect(buildSingleFieldResetPatch(`model.${services.tongyi}`, current)).toBeNull();
+    expect(isSafeResettableDiffKey('featureModels', new Config(), current)).toBe(false);
+    expect(isSafeResettableDiffKey(`model.${services.openai}`, new Config(), current)).toBe(true);
+
+    const safeTongyi = new Config();
+    safeTongyi.model = {...safeTongyi.model, [services.tongyi]: 'qwen-plus'};
+    expect(isSafeResettableDiffKey(`model.${services.tongyi}`, new Config(), safeTongyi)).toBe(true);
+    expect(isSafeResettableDiffKey('featureModels', new Config(), safeTongyi)).toBe(true);
+
+    const overview = buildModifiedSettingsOverview(current);
+    const byKey = new Map(overview.groups.flatMap(group => group.items).map(item => [item.key, item]));
+    expect(byKey.get(`model.${services.tongyi}`)?.canReset).toBe(false);
+    expect(byKey.get('featureModels')?.canReset).toBe(false);
+    expect(byKey.get(`model.${services.openai}`)?.canReset).toBe(true);
+  });
+
+  it('builds safe single-field reset & restore patches for scalar, coupled, custom hotkey and mapping keys', () => {
+    const defaults = new Config();
     const current = new Config();
     current.theme = 'dark';
-    current.selectionTranslatorMode = 'disabled';
-    current.disableSelectionTranslator = true;
+    current.selectionTranslatorMode = 'bilingual';
+    current.disableSelectionTranslator = false;
+    current.selectionTranslatorTrigger = 'Alt';
+    current.selectionTranslatorHotkey = 'Alt';
+    current.hotkey = 'custom';
+    current.customHotkey = 'Alt+Q';
     current.translationAppearance = {...current.translationAppearance, fontScale: 120};
-    current.proxy = {...current.proxy, openai: 'https://proxy.example.com/v1'};
+    current.model = {...current.model, customSub: 'custom-v1', openai: 'gpt-4.1'};
 
-    expect(buildSingleFieldResetPatch('theme', current)).toEqual({theme: new Config().theme});
+    expect(buildSingleFieldResetPatch('theme', current)).toEqual({theme: defaults.theme});
     expect(buildSingleFieldResetPatch('selectionTranslatorMode', current)).toEqual({
-      selectionTranslatorMode: new Config().selectionTranslatorMode,
-      disableSelectionTranslator: new Config().disableSelectionTranslator,
+      selectionTranslatorMode: defaults.selectionTranslatorMode,
+      disableSelectionTranslator: defaults.disableSelectionTranslator,
+    });
+    // 双向联动：单独重置 disableSelectionTranslator 必须同步重置 selectionTranslatorMode，否则会被 normalizeConfig 覆写回原值。
+    const resetDisableSel = buildSingleFieldResetPatch('disableSelectionTranslator', current);
+    expect(resetDisableSel).toEqual({
+      disableSelectionTranslator: defaults.disableSelectionTranslator,
+      selectionTranslatorMode: defaults.selectionTranslatorMode,
+    });
+    expect(normalizeConfig({...current, ...resetDisableSel}).disableSelectionTranslator).toBe(defaults.disableSelectionTranslator);
+    expect(buildSingleFieldRestorePatch('disableSelectionTranslator', current)).toEqual({
+      disableSelectionTranslator: false,
+      selectionTranslatorMode: 'bilingual',
+    });
+
+    // 双向联动：selectionTranslatorHotkey <-> selectionTranslatorTrigger。
+    const resetSelHotkey = buildSingleFieldResetPatch('selectionTranslatorHotkey', current);
+    expect(resetSelHotkey).toEqual({
+      selectionTranslatorHotkey: defaults.selectionTranslatorHotkey,
+      selectionTranslatorTrigger: defaults.selectionTranslatorTrigger,
+    });
+    expect(normalizeConfig({...current, ...resetSelHotkey}).selectionTranslatorHotkey).toBe(defaults.selectionTranslatorHotkey);
+    expect(buildSingleFieldRestorePatch('selectionTranslatorHotkey', current)).toEqual({
+      selectionTranslatorHotkey: 'Alt',
+      selectionTranslatorTrigger: 'Alt',
+    });
+    expect(buildSingleFieldResetPatch('selectionTranslatorTrigger', current)).toEqual({
+      selectionTranslatorTrigger: defaults.selectionTranslatorTrigger,
+      selectionTranslatorHotkey: defaults.selectionTranslatorHotkey,
+    });
+    expect(buildSingleFieldRestorePatch('selectionTranslatorTrigger', current)).toEqual({
+      selectionTranslatorTrigger: 'Alt',
+      selectionTranslatorHotkey: 'Alt',
+    });
+
+    // custom*Hotkey：父字段为 'custom' 时同步复位与撤销，非 'custom' 时仅处理该自定义键。
+    expect(buildSingleFieldResetPatch('customHotkey', current)).toEqual({
+      customHotkey: defaults.customHotkey,
+      hotkey: defaults.hotkey,
+    });
+    expect(buildSingleFieldRestorePatch('customHotkey', current)).toEqual({
+      customHotkey: 'Alt+Q',
+      hotkey: 'custom',
+    });
+    const customSel = new Config();
+    customSel.selectionTranslatorTrigger = 'custom';
+    customSel.selectionTranslatorHotkey = 'custom';
+    customSel.customSelectionTranslatorHotkey = 'Alt+S';
+    expect(buildSingleFieldResetPatch('customSelectionTranslatorHotkey', customSel)).toEqual({
+      customSelectionTranslatorHotkey: defaults.customSelectionTranslatorHotkey,
+      selectionTranslatorTrigger: defaults.selectionTranslatorTrigger,
+      selectionTranslatorHotkey: defaults.selectionTranslatorHotkey,
+    });
+    expect(buildSingleFieldRestorePatch('customSelectionTranslatorHotkey', customSel)).toEqual({
+      customSelectionTranslatorHotkey: 'Alt+S',
+      selectionTranslatorTrigger: 'custom',
+      selectionTranslatorHotkey: 'custom',
+    });
+    const inactiveCustomHotkey = new Config();
+    inactiveCustomHotkey.hotkey = 'Control';
+    inactiveCustomHotkey.customHotkey = 'Alt+Q';
+    expect(buildSingleFieldResetPatch('customHotkey', inactiveCustomHotkey)).toEqual({
+      customHotkey: defaults.customHotkey,
+    });
+    expect(buildSingleFieldRestorePatch('customHotkey', inactiveCustomHotkey)).toEqual({
+      customHotkey: 'Alt+Q',
     });
 
     const appearancePatch = buildSingleFieldResetPatch('translationAppearance.fontScale', current);
-    expect(appearancePatch?.translationAppearance?.fontScale).toBe(new Config().translationAppearance.fontScale);
+    expect(appearancePatch?.translationAppearance?.fontScale).toBe(defaults.translationAppearance.fontScale);
 
-    const proxyPatch = buildSingleFieldResetPatch('proxy.openai', current);
-    expect(proxyPatch?.proxy).toBeDefined();
-    expect('openai' in (proxyPatch?.proxy ?? {})).toBe(false);
+    const modelPatch = buildSingleFieldResetPatch('model.customSub', current);
+    expect(modelPatch?.model).toBeDefined();
+    expect('customSub' in (modelPatch?.model ?? {})).toBe(false);
 
     // Handle malformed non-record current mapping gracefully.
-    const brokenMapping = Object.assign(new Config(), {proxy: null});
-    expect(buildSingleFieldResetPatch('proxy.openai', brokenMapping as unknown as Config)).toEqual({proxy: {}});
+    const brokenMapping = Object.assign(new Config(), {model: null});
+    expect(buildSingleFieldResetPatch('model.customSub', brokenMapping as unknown as Config)).toEqual({model: {}});
 
     // Reject credentials, sensitive keys, collections, empty/unknown keys.
     for (const unsafeKey of [
@@ -272,8 +392,8 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
       'token',
       'apiKeys',
       'token.openai',
-      'proxy.apiKey',
-      'proxy.',
+      'model.apiKey',
+      'model.',
       'glossaryLibraries',
       'nonExistentField',
       'theme.subKey',
@@ -286,12 +406,27 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
     // Restore patches capture exact previous values for undo across scalar, coupled and mapping fields.
     expect(buildSingleFieldRestorePatch('theme', current)).toEqual({theme: 'dark'});
     expect(buildSingleFieldRestorePatch('selectionTranslatorMode', current)).toEqual({
-      selectionTranslatorMode: 'disabled',
-      disableSelectionTranslator: true,
+      selectionTranslatorMode: 'bilingual',
+      disableSelectionTranslator: false,
     });
     expect(buildSingleFieldRestorePatch('translationAppearance.fontScale', current)?.translationAppearance?.fontScale).toBe(120);
-    expect(buildSingleFieldRestorePatch('proxy.openai', current)?.proxy?.openai).toBe('https://proxy.example.com/v1');
-    expect(buildSingleFieldRestorePatch('proxy.openai', brokenMapping as unknown as Config)).toEqual({proxy: {}});
+    expect(buildSingleFieldRestorePatch('model.customSub', current)?.model?.customSub).toBe('custom-v1');
+    expect(buildSingleFieldRestorePatch('model.customSub', brokenMapping as unknown as Config)).toEqual({model: {}});
+
+    // 当传入最新 currentConfig 时，映射子键撤销仅合并目标子键，保留其他子键的并发修改。
+    const latestWithConcurrentEdit = new Config();
+    latestWithConcurrentEdit.model = {...latestWithConcurrentEdit.model, openai: 'gpt-4o-mini', extraSub: 'extra-v1'};
+    const mergedRestore = buildSingleFieldRestorePatch('model.customSub', current, defaults, latestWithConcurrentEdit);
+    expect(mergedRestore?.model?.customSub).toBe('custom-v1');
+    expect(mergedRestore?.model?.openai).toBe('gpt-4o-mini');
+    expect(mergedRestore?.model?.extraSub).toBe('extra-v1');
+    // 若撤销前该子键在 previousConfig 中不存在，则从最新映射中移除而不覆盖其他键；异常非对象最新映射也能安全降级。
+    const absentSubRestore = buildSingleFieldRestorePatch('model.extraSub', current, defaults, latestWithConcurrentEdit);
+    expect('extraSub' in (absentSubRestore?.model ?? {})).toBe(false);
+    expect(absentSubRestore?.model?.openai).toBe('gpt-4o-mini');
+    expect(buildSingleFieldRestorePatch('model.customSub', current, defaults, brokenMapping as unknown as Config)).toEqual({
+      model: {customSub: 'custom-v1'},
+    });
   });
 
   it('filters modified groups by category and multi-token search and truncates long previews', () => {

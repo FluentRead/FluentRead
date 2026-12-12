@@ -148,9 +148,7 @@ export function runFullPageFallbackRetry(
     diagnosticCode: DiagnosticCode | undefined,
     retryAll: () => number,
 ): number {
-    const excluded = session.failedServices.size > 0
-        ? session.failedServices
-        : new Set([session.translationConfig.service]);
+    const excluded = new Set([session.translationConfig.service, ...session.failedServices]);
     const fallback = resolveFullPageFallbackService(source, excluded, diagnosticCode);
     if (!fallback) return 0;
     session.pendingFallbackConfig = createFallbackTranslationConfigSnapshot(session.translationConfig, fallback.id);

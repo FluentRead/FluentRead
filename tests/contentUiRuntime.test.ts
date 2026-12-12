@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     display: 1,
     uiLanguage: 'zh-CN',
     commandPaletteEnabled: true,
+    commandPaletteHotkey: 'Alt+K',
+    customCommandPaletteHotkey: '',
     translationOnlyDomains: [] as string[],
     disableFloatingBall: false,
     floatingBallPosition: '' as '' | 'left' | 'right',
@@ -127,6 +129,8 @@ beforeEach(() => {
     display: 1,
     uiLanguage: 'zh-CN',
     commandPaletteEnabled: true,
+    commandPaletteHotkey: 'Alt+K',
+    customCommandPaletteHotkey: '',
     translationOnlyDomains: [],
     disableFloatingBall: false,
     floatingBallPosition: '',
@@ -1074,7 +1078,7 @@ describe('悬浮球 content runtime', () => {
     const onConfigChange = mocks.subscribeConfig.mock.calls[0][0];
 
     expect(props.displayMode).toEqual({mode: 'bilingual', locked: false});
-    expect(props.commandPaletteShortcut).toBe('⌥K');
+    expect(props.commandPaletteShortcut).toBe('Option+K');
     expect(props.commandPaletteState.available).toBe(true);
 
     // 伪造点击不得修改配置
@@ -1158,19 +1162,24 @@ describe('悬浮球 content runtime', () => {
     expect(mocks.openCommandPalette).not.toHaveBeenCalled();
     runtime.unmountFloatingBall();
 
-    // navigator 缺失、空 platform 仅 userAgent 含 Mac、以及 userscript 环境下均按预期处理
-    vi.stubGlobal('navigator', {platform: '', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)'});
+    // 遵循自定义命令面板快捷键配置、跨平台名称及 userscript 环境禁用状态
+    vi.stubGlobal('navigator', {platform: 'MacIntel', userAgent: ''});
     mocks.config.commandPaletteEnabled = true;
+    mocks.config.commandPaletteHotkey = 'custom';
+    mocks.config.customCommandPaletteHotkey = 'Ctrl+Shift+P';
     await runtime.mountFloatingBall({isInvalid: false} as never);
-    expect(mocks.createVueShadowUi.mock.calls[1][1].props.commandPaletteShortcut).toBe('⌥K');
+    expect(mocks.createVueShadowUi.mock.calls[1][1].props.commandPaletteShortcut).toBe('Control+Shift+P');
     runtime.unmountFloatingBall();
 
     vi.stubGlobal('navigator', {platform: '', userAgent: ''});
+    mocks.config.commandPaletteHotkey = 'Alt+P';
+    mocks.config.customCommandPaletteHotkey = '';
     await runtime.mountFloatingBall({isInvalid: false} as never);
-    expect(mocks.createVueShadowUi.mock.calls[2][1].props.commandPaletteShortcut).toBe('Alt+K');
+    expect(mocks.createVueShadowUi.mock.calls[2][1].props.commandPaletteShortcut).toBe('Alt+P');
     runtime.unmountFloatingBall();
 
     vi.stubGlobal('navigator', undefined);
+    mocks.config.commandPaletteHotkey = 'Alt+K';
     vi.stubEnv('BROWSER', 'userscript');
     await runtime.mountFloatingBall({isInvalid: false} as never);
     const userscriptProps = mocks.createVueShadowUi.mock.calls[3][1].props;

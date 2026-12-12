@@ -150,14 +150,14 @@ const applyLabel = computed(() => {
 }
 
 .nudge-apply-btn {
-  border: 1px solid var(--brand);
+  border: 1px solid var(--fr-color-brand-action, var(--brand-strong));
   color: var(--fr-on-brand);
-  background: var(--brand);
+  background: var(--fr-color-brand-action, var(--brand-strong));
 }
 
 .nudge-apply-btn:hover:not(:disabled) {
-  border-color: var(--brand-strong);
-  background: var(--brand-strong);
+  border-color: var(--fr-color-brand-action-hover, var(--brand-strong));
+  background: var(--fr-color-brand-action-hover, var(--brand-strong));
 }
 
 .nudge-dismiss-btn {

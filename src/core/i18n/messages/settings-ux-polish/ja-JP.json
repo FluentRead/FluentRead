@@ -8,6 +8,8 @@
   "settingsUx.modified.emptyDescription": "既定値から変更された公開設定はありません。",
   "settingsUx.modified.defaultLabel": "既定",
   "settingsUx.modified.currentLabel": "現在",
+  "settingsUx.modified.stateOn": "オン",
+  "settingsUx.modified.stateOff": "オフ",
   "settingsUx.modified.jump": "移動",
   "settingsUx.modified.reset": "既定に戻す",
   "settingsUx.modified.resetSuccess": "「{label}」を既定値に戻しました",

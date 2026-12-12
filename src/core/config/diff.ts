@@ -155,6 +155,7 @@ const CONTENT_UPDATED_DIFF_FIELDS = new Set<string>([
     'discoveredModels',
     'videoSubtitleAppearance',
     'imageTranslationMangaSites',
+    'selectionDictionaryWorkspace',
     'writing',
     'harness',
 ]);

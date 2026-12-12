@@ -308,7 +308,7 @@
                 :aria-busy="Boolean(pageState.highlightBusy)"
                 :aria-label="t('informationHighlight.currentPage')"
                 :aria-description="informationHighlightButton.statusLabel"
-                :title="!config.on ? pluginDisabledHint : pageState.highlightSupported === false ? t('informationHighlight.phase.unsupported') : undefined"
+                :title="!config.on ? pluginDisabledHint : currentSiteExtensionDisabled ? t('informationHighlight.siteDisabled') : !currentSiteSupported || pageState.highlightSupported === false ? t('informationHighlight.phase.unsupported') : undefined"
                 :disabled="informationHighlightButton.disabled"
                 :onClick="pageButtons.highlight"
               >

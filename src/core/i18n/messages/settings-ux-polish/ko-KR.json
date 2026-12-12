@@ -8,6 +8,8 @@
   "settingsUx.modified.emptyDescription": "기본값에서 변경된 공개 설정이 없습니다.",
   "settingsUx.modified.defaultLabel": "기본값",
   "settingsUx.modified.currentLabel": "현재값",
+  "settingsUx.modified.stateOn": "켜짐",
+  "settingsUx.modified.stateOff": "꺼짐",
   "settingsUx.modified.jump": "이동",
   "settingsUx.modified.reset": "기본값 복원",
   "settingsUx.modified.resetSuccess": "\"{label}\" 항목을 기본값으로 복원했습니다",

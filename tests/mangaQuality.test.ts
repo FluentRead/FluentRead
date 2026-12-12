@@ -31,6 +31,48 @@ describe('漫画整段识别与噪声边界', () => {
         expect(groupMangaOcrLines([{text: '通用', bbox: {x0: -5, y0: -5, x1: 10, y1: 60}, vertical: true}], 'auto', 400, 300)[0]).toMatchObject({fontSize: 10, vertical: true});
         for (const bbox of [{...box, x0: NaN}, {...box, x0: 401}, {...box, y0: 301}, {...box, x1: 0}]) expect(groupMangaOcrLines([{text: 'слово', bbox}], 'ru', 400, 300)).toEqual([]);
     });
+    it('通用漫画识别保留并裁剪多源框、过滤非法/退化源框并取中位字号，全非法源框返回空', () => {
+        const result = groupMangaOcrLines([
+            {
+                text: 'Привет',
+                bbox: {x0: 10, y0: 10, x1: 140, y1: 90},
+                sourceBoxes: [
+                    {x0: -5, y0: 10, x1: 100, y1: 40}, // 裁剪后高 30
+                    {x0: 10, y0: 44, x1: 120, y1: 56}, // 高 12
+                    {x0: 10, y0: 60, x1: 420, y1: 80}, // 裁剪后高 20（中位数）
+                    {x0: NaN, y0: 10, x1: 50, y1: 30}, // 非有限数值被过滤
+                    {x0: 50, y0: 10, x1: 50, y1: 30}, // 宽退化（x1 <= x0）被过滤
+                    {x0: 10, y0: 30, x1: 50, y1: 20}, // 高退化（y1 <= y0）被过滤
+                ],
+            },
+        ], 'ru', 400, 300);
+        expect(result).toHaveLength(1);
+        expect(result[0]).toMatchObject({
+            text: 'Привет',
+            fontSize: 20,
+            sourceBoxes: [
+                {x0: 0, y0: 10, x1: 100, y1: 40},
+                {x0: 10, y0: 44, x1: 120, y1: 56},
+                {x0: 10, y0: 60, x1: 400, y1: 80},
+            ],
+        });
+        // 全部 sourceBoxes 非法或为空时过滤该行
+        expect(groupMangaOcrLines([
+            {
+                text: 'Привет',
+                bbox: {x0: 10, y0: 10, x1: 100, y1: 40},
+                sourceBoxes: [
+                    {x0: NaN, y0: 10, x1: 50, y1: 30},
+                    {x0: 50, y0: 10, x1: 10, y1: 30},
+                ],
+            },
+            {
+                text: 'Другой',
+                bbox: {x0: 10, y0: 50, x1: 100, y1: 80},
+                sourceBoxes: [],
+            },
+        ], 'ru', 400, 300)).toEqual([]);
+    });
     it('韩文 OCR 保留分解音节、连续兼容及扩展字母，不改原文或源框', () => {
         const bbox = {x0: 20, y0: 20, x1: 100, y1: 40};
         const texts = ['안녕하세요'.normalize('NFD'), 'ㅋㅋㅋ', 'ㅇㅋ', '\uA960\uD7B0', '안녕하세요'];

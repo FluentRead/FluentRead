@@ -8,6 +8,8 @@
   "settingsUx.modified.emptyDescription": "Отличий от стандартной конфигурации не обнаружено.",
   "settingsUx.modified.defaultLabel": "По умолчанию",
   "settingsUx.modified.currentLabel": "Текущее",
+  "settingsUx.modified.stateOn": "Вкл.",
+  "settingsUx.modified.stateOff": "Выкл.",
   "settingsUx.modified.jump": "Перейти",
   "settingsUx.modified.reset": "Сбросить",
   "settingsUx.modified.resetSuccess": "Параметр «{label}» сброшен к значению по умолчанию",

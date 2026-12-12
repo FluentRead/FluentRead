@@ -8,6 +8,8 @@
   "settingsUx.modified.emptyDescription": "No non-default public settings were found.",
   "settingsUx.modified.defaultLabel": "Default",
   "settingsUx.modified.currentLabel": "Current",
+  "settingsUx.modified.stateOn": "On",
+  "settingsUx.modified.stateOff": "Off",
   "settingsUx.modified.jump": "Go to",
   "settingsUx.modified.reset": "Reset",
   "settingsUx.modified.resetSuccess": "Reset \"{label}\" to default",

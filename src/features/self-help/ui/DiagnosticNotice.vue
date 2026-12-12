@@ -147,7 +147,8 @@ onBeforeUnmount(() => {stopWatching();clearTimer();for (const [url, release] of 
 <style scoped>
 .fluentread-diagnostic { position: relative; flex: 0 0 24px; width: 24px; height: 24px; margin-left: auto; color: var(--fr-color-ink, var(--ink)); font-size: var(--fr-text-xs); line-height: 1.5; overflow-wrap: anywhere; }
 .fluentread-diagnostic button { min-height: 24px; border: 0; border-radius: var(--fr-radius-xs); background: transparent; padding: 3px var(--fr-space-1); color: var(--fr-color-brand-strong, var(--brand-strong)); cursor: pointer; font: inherit; transition: background-color var(--fr-duration-instant) var(--fr-ease-out), color var(--fr-duration-instant) var(--fr-ease-out); }
-.fluentread-diagnostic .diagnostic-trigger { display: grid; place-items: center; width: 24px; height: 24px; padding: 3px; border-radius: 50%; color: var(--fr-color-on-brand, white); background: var(--fr-danger); box-shadow: 0 1px 4px color-mix(in srgb, var(--fr-danger) 42%, transparent); }
+.fluentread-diagnostic .diagnostic-trigger { display: grid; place-items: center; width: 24px; height: 24px; padding: 3px; border-radius: 50%; color: var(--fr-on-brand, white); background: var(--fr-danger); box-shadow: 0 1px 4px color-mix(in srgb, var(--fr-danger) 42%, transparent); }
+:global(:root.dark) .fluentread-diagnostic .diagnostic-trigger { color: var(--fr-color-surface, var(--surface)); }
 .fluentread-diagnostic .diagnostic-trigger[data-diagnostic-animated="true"] { animation: fluentread-diagnostic-pulse 1.2s var(--fr-ease-out, ease-out) 2; }
 .diagnostic-trigger svg { width: 16px; height: 16px; }
 .diagnostic-trigger[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--fr-color-surface, var(--surface)), 0 0 0 3.5px var(--fr-danger); }

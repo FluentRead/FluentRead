@@ -8,6 +8,8 @@
   "settingsUx.modified.emptyDescription": "尚未发现与默认配置不同的公开设置项。",
   "settingsUx.modified.defaultLabel": "默认",
   "settingsUx.modified.currentLabel": "当前",
+  "settingsUx.modified.stateOn": "开启",
+  "settingsUx.modified.stateOff": "关闭",
   "settingsUx.modified.jump": "前往",
   "settingsUx.modified.reset": "恢复默认",
   "settingsUx.modified.resetSuccess": "已将「{label}」恢复为默认值",

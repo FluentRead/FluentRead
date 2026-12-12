@@ -14,6 +14,7 @@ import type {
   FloatingBallPresentation,
 } from '@/src/features/floating-ball/types';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
+import {commandPaletteHotkeyDisplayName} from '@/src/core/config/commandPalette';
 import {styles} from '@/src/core/config/constants';
 import type {Config} from '@/src/core/config/model';
 import {getSiteBaseDomain, isFloatingBallDisabledOnSite, resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
@@ -143,9 +144,8 @@ function isCommandPaletteEntryAvailable(source: Config): boolean {
         && source.commandPaletteEnabled !== false;
 }
 
-function getCommandPaletteShortcutLabel(): string {
-    const platform = typeof navigator === 'undefined' ? '' : (navigator.platform || navigator.userAgent || '');
-    return /mac|iphone|ipad|ipod/iu.test(platform) ? '⌥K' : 'Alt+K';
+function getCommandPaletteShortcutLabel(source: Config): string {
+    return commandPaletteHotkeyDisplayName(source.commandPaletteHotkey, source.customCommandPaletteHotkey);
 }
 
 async function toggleDisplayMode(event: MouseEvent): Promise<void> {
@@ -378,7 +378,7 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
       displayMode,
       onDisplayModeToggle: (event: MouseEvent) => { void toggleDisplayMode(event); },
       commandPaletteState,
-      commandPaletteShortcut: getCommandPaletteShortcutLabel(),
+      commandPaletteShortcut: getCommandPaletteShortcutLabel(config),
       onCommandPaletteClick: openCommandPaletteFromBall,
       manga,
       mangaReadingState,

@@ -8,6 +8,8 @@
   "settingsUx.modified.emptyDescription": "Aucun paramètre public modifié par rapport aux valeurs par défaut.",
   "settingsUx.modified.defaultLabel": "Défaut",
   "settingsUx.modified.currentLabel": "Actuel",
+  "settingsUx.modified.stateOn": "Activé",
+  "settingsUx.modified.stateOff": "Désactivé",
   "settingsUx.modified.jump": "Ouvrir",
   "settingsUx.modified.reset": "Réinitialiser",
   "settingsUx.modified.resetSuccess": "« {label} » réinitialisé par défaut",

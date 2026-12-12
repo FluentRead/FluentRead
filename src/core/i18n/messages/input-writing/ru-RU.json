@@ -9,6 +9,8 @@
   "inputWriting.input.serviceLabel": "Сервис перевода",
   "inputWriting.input.manageService": "Сменить сервис",
   "inputWriting.input.configureService": "Настроить сервис",
+  "inputWriting.input.targetAuto": "Автоопределение (язык страницы)",
+  "inputWriting.input.targetHelp": "При автоопределении используется язык текущей страницы; если он не указан или не поддерживается, используется английский",
   "inputWriting.input.outputReplace": "Заменить оригинал",
   "inputWriting.input.outputAppend": "Сначала оригинал",
   "inputWriting.input.outputPrepend": "Сначала перевод",

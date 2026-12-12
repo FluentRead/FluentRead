@@ -5,7 +5,7 @@
  * 模块边界：依赖 InputTranslationSessionState 管理请求代次与提示条，不直接监听键盘或输入法事件；后台翻译调用委托 ./configKey，富文本局部恢复委托 ./editableHost。
  */
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
-import {services as translationServices} from '@/src/core/config/catalog';
+import {defaultOption, options, services as translationServices} from '@/src/core/config/catalog';
 import {getMultilingualTargetLanguageLabel} from '@/src/core/config/catalog/targetLanguageLabels';
 import {
     isInputBoxTranslationAIService,
@@ -14,6 +14,7 @@ import {
     type InputBoxTranslationOutputMode,
 } from '@/src/core/config/inputTranslation';
 import {normalizeUiLanguage} from '@/src/core/i18n';
+import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {TRANSLATION_CANCEL_MESSAGE_TYPE} from '@/src/services/translation/types';
 import {
@@ -425,6 +426,19 @@ async function executeTranslationRequest(
     }
 }
 
+function resolveInputBoxTargetLanguage(
+    configuredTarget: string,
+    targetLanguageOverride: string | undefined,
+    rootDocument: Document,
+): string {
+    if (targetLanguageOverride) return targetLanguageOverride;
+    if (configuredTarget !== 'auto') return configuredTarget;
+    const pageLanguage = normalizeLanguageCode(rootDocument.documentElement?.lang);
+    return options.to.some(({value}) => value === pageLanguage)
+        ? pageLanguage
+        : defaultOption.inputBoxTranslationTarget;
+}
+
 /** 执行单次输入框翻译生命周期：防重入、冻结快照、并行显示状态条、翻译并安全落地或回退预览。 */
 export async function runInputBoxTranslation(
     session: InputTranslationSessionState,
@@ -439,7 +453,11 @@ export async function runInputBoxTranslation(
     } = resolvedInput;
     const outputMode = normalizeInputBoxTranslationOutputMode(deps.config.inputBoxTranslationOutputMode);
     const bilingual = outputMode !== 'replace';
-    const targetLanguage = targetLanguageOverride || deps.config.inputBoxTranslationTarget;
+    const targetLanguage = resolveInputBoxTargetLanguage(
+        deps.config.inputBoxTranslationTarget,
+        targetLanguageOverride,
+        deps.document,
+    );
     const targetLanguageDetail = getMultilingualTargetLanguageLabel(
         targetLanguage,
         targetLanguage,

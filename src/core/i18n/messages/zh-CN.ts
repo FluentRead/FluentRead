@@ -1205,6 +1205,8 @@ export const zhCNMessages = {
     "settings.pageRecognition.description": "翻译菜单、按钮和节点标签，下次翻译生效",
     "settings.pageRecognition.pageTitle": "翻译页面标题",
     "settings.pageRecognition.pageTitleDescription": "全文翻译时一并翻译标签页标题，撤销翻译后自动还原",
+    "settings.pageRecognition.localFiles": "允许翻译本地文件页面",
+    "settings.pageRecognition.localFilesDescription": "允许翻译本地 file:// HTML 页面（如 cargo doc 离线文档）；默认关闭以保护本地文件隐私，Chrome/Edge 需同时在扩展管理页开启“允许访问文件网址”",
     "settings.pageRecognition.sidebar": "侧边栏翻译",
     "settings.pageRecognition.sidebarDescription": "正文范围下一并翻译侧边栏和导航区域，下次翻译生效",
     "settings.paragraph.title": "段落处理",

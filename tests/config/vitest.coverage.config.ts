@@ -555,6 +555,7 @@ export default defineConfig({
                 'src/core/config/translationPreflight.ts',
                 'src/core/hotkey/index.ts',
                 'src/core/language/detect.ts',
+                'src/core/language/pagePrimaryLanguage.ts',
                 'src/core/language/confidence.ts',
                 'src/core/language/localTranslation.ts',
                 'src/core/config/localTranslation.ts',

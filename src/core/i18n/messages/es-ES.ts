@@ -951,6 +951,8 @@ export const esESMessages = {
     "settings.pageRecognition.description": "Traducir menús, botones y etiquetas de nodos. Se aplica a partir de la próxima traducción.",
     "settings.pageRecognition.pageTitle": "Traducir el título de la página",
     "settings.pageRecognition.pageTitleDescription": "Traducir el título de la pestaña junto con la página y restaurarlo al deshacer la traducción.",
+    "settings.pageRecognition.localFiles": "Permitir la traducción de archivos locales",
+    "settings.pageRecognition.localFilesDescription": "Permite traducir páginas HTML locales file:// como la documentación sin conexión de cargo doc. Desactivado por defecto por privacidad; en Chrome y Edge también debes activar «Permitir acceso a las URL de archivo».",
     "settings.pageRecognition.sidebar": "Traducción de la barra lateral",
     "settings.pageRecognition.sidebarDescription": "Traducir también las barras laterales y la navegación junto con el contenido principal. Se aplica a partir de la próxima traducción.",
     "settings.paragraph.title": "Tratamiento de párrafos",

@@ -10,6 +10,7 @@ import {createCommandPaletteContentFeature} from './commandPaletteFeature';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {createShadowRootUi} from 'wxt/utils/content-script-ui/shadow-root';
 import {constants} from '@/src/core/config/constants';
+import {shouldSkipAutoTranslationForExcludedPageLanguage} from '@/src/core/language/pagePrimaryLanguage';
 import {createSiteRuleMatcher} from '@/src/features/site-rules/domain';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
 import {ensureUiLanguageBundle, prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
@@ -110,7 +111,8 @@ export async function startContentApp(ctx: ContentScriptContext,
     const reportSiteDisabledState = async (): Promise<void> => {
         try { await browser.runtime.sendMessage({type: 'siteExtensionDisabledState', isDisabled: currentPageSiteDisabled}); } catch { /* 站点状态广播不能阻断失效后的页面清理。 */ }
     };
-    const isPageRuntimeEnabled = (): boolean => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled && config.on !== false;
+    const isLocalFileBlocked = (): boolean => window.location?.protocol === 'file:' && config.allowLocalFileTranslation !== true;
+    const isPageRuntimeEnabled = (): boolean => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled && !isLocalFileBlocked() && config.on !== false;
     const mailFullPageToggle = import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript'
         ? installQqMailTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true)
             ?? installNeteaseMailTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true)
@@ -199,7 +201,8 @@ export async function startContentApp(ctx: ContentScriptContext,
     pageAvailability = createContentPageAvailabilityRuntime({
         isEnabled: isPageRuntimeEnabled, isPageFeaturesActive: () => featureController !== null,
         isVideoPage: () => import.meta.env.BROWSER !== 'userscript' && isDedicatedVideoPage(window.location),
-        shouldAutomaticallyTranslate: () => siteRules.shouldAutoTranslate(window.location.href),
+        shouldAutomaticallyTranslate: () => siteRules.shouldAutoTranslate(window.location.href)
+            && !shouldSkipAutoTranslationForExcludedPageLanguage(document, config.excludedLanguages),
         getPageIdentity: () => window.location.href, isFullPageTranslationActive,
         setMainWorldBridgesEnabled: (enabled) => setMainWorldBridgesEnabled(document, enabled),
         activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: () => autoTranslateEnglishPage({automatic: true}),
@@ -221,7 +224,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     }), {signal: pageEventController.signal});
     if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser === 'safari') installSafariRouteWatcher(window, document, pageEventController.signal);
     const runtimeMessageListener: ContentRuntimeMessageHandler = createContentRuntimeMessageHandler(ctx, {
-        ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled, updateSiteDisabled: applySiteDisabledState,
+        ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled || isLocalFileBlocked(), updateSiteDisabled: applySiteDisabledState,
         isPageSuspended: pageLifecycle.isSuspended, ...(import.meta.env.BROWSER === 'userscript' ? {reconcileUserscriptPage: () => reconcileCurrentContentPage(
             () => pageAvailability!.reconcile(), () => activePageFeatureRegistry, () => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled, () => config.on)} : {informationHighlight}),
     }, capabilities);

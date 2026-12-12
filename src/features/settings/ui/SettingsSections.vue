@@ -295,6 +295,9 @@
             <SettingsItem :label="t('settings.pageRecognition.sidebar')" :description="t('settings.pageRecognition.sidebarDescription')">
               <el-switch v-model="config.sidebarTranslationEnabled" class="settings-toggle" :aria-label="t('settings.pageRecognition.sidebar')" />
             </SettingsItem>
+            <SettingsItem :label="t('settings.pageRecognition.localFiles')" :description="t('settings.pageRecognition.localFilesDescription')">
+              <el-switch v-model="config.allowLocalFileTranslation" class="settings-toggle" :aria-label="t('settings.pageRecognition.localFiles')" />
+            </SettingsItem>
             <ParagraphHandlingSettings :config="config" />
             <QuickTranslationProfiles :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'page')" :config="config" action="full-page" :profiles="config.quickTranslationProfiles"
               @update:profiles="config.quickTranslationProfiles = $event" />

@@ -115,6 +115,10 @@ describe('self help diagnosis', () => {
     expect(diagnoseFailure({kind: 'authentication'}, {reason: 'cancelled'}).code).toBe('cancelled');
     expect(diagnoseFailure(new Error('failed'), {reason: 'no-content'}).code).toBe('no-content');
     expect(diagnoseFailure(undefined, {reason: 'unsupported-page'}).actions).toEqual(['dismiss']);
+    expect(diagnoseFailure(undefined, {reason: 'local-file-access-required'})).toMatchObject({
+      code: 'local-file-access-required',
+      actions: ['site-settings', 'refresh', 'dismiss'],
+    });
     expect(diagnoseFailure(undefined, {reason: 'configuration'}).actions).toEqual(['services', 'retry', 'dismiss']);
     const saveFailure = diagnoseFailure(new Error('save timeout'), {reason: 'configuration-save'});
     expect(saveFailure.code).toBe('configuration-save');

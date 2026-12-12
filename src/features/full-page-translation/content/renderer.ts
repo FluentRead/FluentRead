@@ -46,10 +46,13 @@ const blockedTags = new Set([
     "iframe", "object", "script", "style", "template", "xmp",
 ]);
 
-function isSafeHref(value: string): boolean {
+function isSafeHref(value: string, sourceSkeleton: boolean): boolean {
     try {
         const url = new URL(value, document.baseURI);
-        return ["http:", "https:", "mailto:"].includes(url.protocol);
+        if (["http:", "https:", "mailto:"].includes(url.protocol)) return true;
+        // 仅在宿主页本身为 file:// 且链接来自本地原文骨架时保留相对/同协议文件链接（如离线 cargo doc 交叉引用），
+        // 严禁远端译文输出在 http/https 页面注入 file:// 链接。
+        return sourceSkeleton && url.protocol === "file:" && document.location?.protocol === "file:";
     } catch {
         return false;
     }
@@ -58,7 +61,7 @@ function isSafeHref(value: string): boolean {
 function copySafeAttributes(source: Element, target: HTMLElement, sourceSkeleton: boolean): void {
     if (source.tagName.toLowerCase() === "a") {
         const href = source.getAttribute("href");
-        if (href && isSafeHref(href)) target.setAttribute("href", href);
+        if (href && isSafeHref(href, sourceSkeleton)) target.setAttribute("href", href);
 
         const title = source.getAttribute("title");
         if (title) target.setAttribute("title", title);

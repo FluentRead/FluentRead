@@ -29,6 +29,7 @@ export interface PopupPagePorts {
   translate: (key: string) => string
   onStatus?: (response: unknown) => void
   onFailure?: (diagnostic: Diagnostic) => void
+  isAllowedFileSchemeAccess?: () => boolean | Promise<boolean>
   thunderbird: boolean
 }
 
@@ -43,6 +44,17 @@ function defaultThunderbirdRuntimeSender(): PopupPagePorts['sendRuntime'] {
 function isSupportedTargetUrl(url: string, thunderbird: boolean): boolean {
   if (url === '' || /^(?:https?|file):/u.test(url)) return true
   return thunderbird && THUNDERBIRD_MAIL_URL_PATTERN.test(url)
+}
+
+function isLocalFileUrl(url: string): boolean {
+  return /^file:/iu.test(url)
+}
+
+async function isFileSchemeAccessAllowed(ports: PopupPagePorts): Promise<boolean | undefined> {
+  const check = ports.isAllowedFileSchemeAccess
+    ?? (globalThis as {browser?: {extension?: {isAllowedFileSchemeAccess?: () => boolean | Promise<boolean>}}}).browser?.extension?.isAllowedFileSchemeAccess
+  if (typeof check !== 'function') return undefined
+  try { return Boolean(await check()) } catch { return undefined }
 }
 
 /** Safari 在默认“询问”权限下未注入内容脚本或遮蔽 tab.url 时，普通网页会命中 page-unavailable。 */
@@ -122,6 +134,12 @@ export function createPopupPageActions(ports: PopupPagePorts) {
         if (task.current()) ports.close()
         return
       }
+      if (action !== 'restore' && isLocalFileUrl(state.url) && ports.config().allowLocalFileTranslation !== true) {
+        const diagnostic = diagnoseFailure(undefined, {reason: 'local-file-access-required'})
+        ports.notice(ports.translate(diagnostic.titleKey), 'error')
+        ports.onFailure?.(diagnostic)
+        return
+      }
       if (allowPdf && action !== 'restore') {
         const warning = ports.warning();if (warning) {ports.notice(warning, 'error');ports.onFailure?.(diagnoseFailure(undefined, {reason: 'configuration'}));return}
       }
@@ -156,10 +174,15 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       success(response)
     } catch (error) {if (task.current() && (responseVersion === undefined || action === 'section' || responseVersion === stateSequence)) {
       const diagnostic = diagnoseFailure(error, {online: typeof navigator === 'undefined' ? undefined : navigator.onLine})
-      const effectiveDiagnostic = diagnostic.code !== 'source-closed' && responseVersion !== undefined && !isSupportedTargetUrl(state.url, ports.thunderbird)
+      let effectiveDiagnostic = diagnostic.code !== 'source-closed' && responseVersion !== undefined && !isSupportedTargetUrl(state.url, ports.thunderbird)
         ? diagnoseFailure(undefined, {reason: 'unsupported-page'}) : diagnostic
+      if (effectiveDiagnostic.code === 'page-unavailable' && responseVersion !== undefined && isLocalFileUrl(state.url)) {
+        const allowed = await isFileSchemeAccessAllowed(ports)
+        if (!task.current()) return
+        if (allowed !== true) effectiveDiagnostic = diagnoseFailure(undefined, {reason: 'local-file-access-required'})
+      }
       if (!ports.thunderbird || action === 'section' || effectiveDiagnostic.code === 'page-unavailable') {
-        ports.notice(failure, 'error')
+        ports.notice(effectiveDiagnostic.code === 'local-file-access-required' ? ports.translate(effectiveDiagnostic.titleKey) : failure, 'error')
       }
       ports.onFailure?.(effectiveDiagnostic)
     }}

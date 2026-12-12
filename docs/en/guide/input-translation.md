@@ -7,7 +7,7 @@ Write in your own language inside chats, emails, or comments, then tap <kbd>Spac
 ## Quick start
 
 1. Open **Settings → Translation & Interaction → Input & Writing → Input fields** and turn it on.
-2. Pick your **target language**, **trigger**, and **output mode**. Unless customized, it uses your default webpage provider.
+2. Pick your **target language**, **trigger**, and **output mode**. Unless customized, it uses your default webpage provider. Choose **Auto-detect** as the target language to follow the current page's declared language (`<html lang>`), falling back to English when unavailable or unsupported.
 3. Type your message, tap <kbd>Space</kbd> three times (or press your custom shortcut), review the result, and send when ready.
 
 ::: info Built-in safeguards

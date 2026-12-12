@@ -66,7 +66,7 @@
           </div>
         </SettingsItem>
 
-        <SettingsItem :label="t('inputTranslation.target')">
+        <SettingsItem :label="t('inputTranslation.target')" :help="t('inputWriting.input.targetHelp')">
           <el-select
             :model-value="targetLanguage"
             :onUpdate:modelValue="actions.target"
@@ -79,7 +79,7 @@
               :key="item.value"
               class="select-left"
               data-i18n-ignore
-              :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)"
+              :label="item.value === 'auto' ? t('inputWriting.input.targetAuto') : getMultilingualTargetLanguageLabel(item.value, item.label, language)"
               :value="item.value"
             />
           </el-select>

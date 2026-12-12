@@ -9,6 +9,8 @@
   "inputWriting.input.serviceLabel": "Service de traduction",
   "inputWriting.input.manageService": "Changer de service",
   "inputWriting.input.configureService": "Configurer le service",
+  "inputWriting.input.targetAuto": "Détection automatique (langue de la page)",
+  "inputWriting.input.targetHelp": "La détection automatique suit la langue déclarée par la page actuelle et utilise l’anglais si elle est absente ou non prise en charge",
   "inputWriting.input.outputReplace": "Remplacer",
   "inputWriting.input.outputAppend": "Original d'abord",
   "inputWriting.input.outputPrepend": "Traduction d'abord",

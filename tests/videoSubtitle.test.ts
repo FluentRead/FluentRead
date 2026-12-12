@@ -82,6 +82,7 @@ describe('YouTube 视频字幕识别', () => {
     it.each([
         ['强调', ['Very', 'very'], 'Very very'],
         ['对话', ['No', 'no'], 'No no'],
+        ['停顿重复', ['Wait,', 'wait'], 'Wait, wait'],
         ['歌词', ['Bye', 'bye'], 'Bye bye'],
         ['逐词短语', ['Sea', 'otters', 'Sea', 'otters'], 'Sea otters Sea otters'],
         ['大小写不同的整句', ['Hey! It works.', 'hey!  it WORKS.'], 'Hey! It works. hey! it WORKS.'],

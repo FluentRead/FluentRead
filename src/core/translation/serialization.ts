@@ -6,7 +6,7 @@
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 
-import {createTranslationTextProtectionCache, isIdentifierLikeText, isTranslationTextNodeProtected, normalizeTranslationText} from './text';
+import {createTranslationTextProtectionCache, isIdentifierLikeText, isTranslationTextNodeProtected, normalizeTranslationText, readTranslationTextNode} from './text';
 import {unwrapWrappedParagraphs} from './wrappedParagraphs';
 import type {TranslationTextProtectionCache} from './text';
 import type {TranslationLayoutMeasurements, TranslationLayoutStyle} from './layoutMeasurements';
@@ -241,7 +241,7 @@ function translationTextSlotParts(
     protectionOptions: TranslationTextProtectionOptions | undefined,
     protectionCache: TranslationTextProtectionCache,
 ): TranslationTextSlotParts | null {
-    const parts = splitSlotWhitespace(node.nodeValue ?? '');
+    const parts = splitSlotWhitespace(readTranslationTextNode(node, protectionOptions));
     if (!parts || isTranslationTextNodeProtected(
         node,
         shouldStayOriginal,
@@ -251,7 +251,8 @@ function translationTextSlotParts(
     )) return null;
     // 纯网址、域名及其他链接标识符只作为可见骨架保留。把它们逐槽发送给
     // 翻译服务既浪费请求，也会把正常的原样返回误判成翻译失败。
-    if (isIdentifierLikeText(parts.source) && node.parentElement?.closest('a[href]')) return null;
+    // 标识符保护仅针对链接，普通正文不必额外规范化整段文本。
+    if (node.parentElement?.closest('a[href]') && isIdentifierLikeText(parts.source)) return null;
     return parts;
 }
 

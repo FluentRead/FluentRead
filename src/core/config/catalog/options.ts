@@ -101,6 +101,7 @@ export const serviceOptions = [
     {value: services.cheaperinference, label: "Cheaper Inference", catalogKind: "platform"},
     {value: services.cheapaimodel, label: "cheapaimodel", catalogKind: "platform"},
     {value: services.ollama, label: "Ollama", description: "连接本机 Ollama，无需密钥，模型与数据都留在本地。", catalogKind: "platform", searchTerms: ["local localhost 本地"]},
+    {value: services.rapidmlx, label: "Rapid-MLX", description: "连接本机 Rapid-MLX（Apple Silicon），无需密钥，模型与数据都留在本地。", catalogKind: "platform", searchTerms: ["rapid mlx rapid-mlx local localhost 本地 Mac"]},
     {value: services.custom, label: "自定义接口", catalogKind: "platform"},
 ];
 
@@ -183,7 +184,7 @@ export const options = {
         {value: "dark", label: "暗色主题"},
     ],
     // 输入框翻译目标语言选项
-    inputBoxTranslationTarget: translationLanguageOptions,
+    inputBoxTranslationTarget: [{value: "auto", label: "自动检测"}, ...translationLanguageOptions],
     // 输入框翻译触发方式选项
     inputBoxTranslationTrigger: [
         {value: "disabled", label: "已关闭"},

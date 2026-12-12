@@ -240,6 +240,7 @@
       "tests/documentTranslationPresentation.test.ts",
       "tests/documentZoom.test.ts",
       "tests/selectionTranslatorCore.test.ts",
+      "tests/selectionSource.test.ts",
       "tests/selectionTranslatorLifecycle.test.ts",
       "tests/selectionTtsContentController.test.ts",
       "tests/selectionTtsProtocol.test.ts",
@@ -706,6 +707,7 @@
       "tests/docsDemoSplitting.test.ts",
       "tests/backgroundConfigHandlersTrust.test.ts",
       "tests/learningSyncMergeCompat.test.ts",
+      "tests/readerMode.test.ts",
       "tests/fluentReadCloudClient.test.ts",
       "tests/fluentReadCloudCrypto.test.ts",
       "tests/fluentReadCloudSync.test.ts"

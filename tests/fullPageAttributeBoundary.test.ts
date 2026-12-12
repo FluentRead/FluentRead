@@ -5,7 +5,7 @@ import {TranslationCandidateCore} from '@/src/core/translation/engine';
 import {createTranslationCore} from './helpers/translationCore';
 import {createDeclarativeAdapter} from '@/src/core/translation/adapters/declarative';
 import {compileSiteRulePack, getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
-import {createAttributeMutationBatch, type AttributeMutationBatchPorts} from '@/src/features/full-page-translation/content/attributeMutationBatch';
+import {createAttributeMutationBatch, createNonlocalAttributeRevalidation, type AttributeMutationBatchPorts} from '@/src/features/full-page-translation/content/attributeMutationBatch';
 import type {TranslationState} from '@/src/features/full-page-translation/content/state';
 
 // Only the transport, configuration and layout environment are controlled.
@@ -138,6 +138,8 @@ function epochFixture(markup: string, selectors: string[]) {
             match: {hosts: ['example.com']}, mode: 'focus',
             content: [{css: selectors, atomic: true}]}],
     })});
+    // 此组既有检查点测试覆盖依赖无法穷举时的全属性回退；精确依赖另以真实菜单用例验证。
+    for (const adapter of core.adapters) Object.defineProperty(adapter, 'attributeDependencies', {value: null});
     fixture.core = core;
     expect(getSiteAdapterAttributeFilter(core.adapters), ':has requires the actual document-wide relation fallback').toBeNull();
     for (const owner of owners) expect(core.inspect(owner).candidate?.element).toBe(owner);
@@ -179,12 +181,135 @@ describe('full page site attribute boundary lifecycle', () => {
     });
     afterEach(() => {
         restoreOriginalContent(); fixture.core = null;
+        fixture.config.display = 1; fixture.config.translationScope = 'content';
         vi.clearAllTimers(); vi.useRealTimers();
         for (const [name, descriptor] of globals) {
             if (descriptor) Object.defineProperty(globalThis, name, descriptor);
             else Reflect.deleteProperty(globalThis, name);
         }
         globals.clear();
+    });
+
+    it.each((['all', 'content'] as const).flatMap(scope =>
+        ['铬', '123', '完成。', '这是一个长度已经超过普通交互标签上限但仍然属于同一个原始标签的翻译结果'.repeat(3)]
+            .map(translated => ({scope, translated}))))(
+        '原位控件译文 $translated 在 $scope 范围内不改变本代来源或候选资格', async ({scope, translated}) => {
+            fixture.config.display = 0; fixture.config.translationScope = scope;
+            document.body.innerHTML = '<main><button id="menu">Menu</button><div><a id="topic" href="/topics/chromium">chromium</a></div></main>';
+            fixture.core = createTranslationCore({url: new URL('https://example.com'), scope});
+            const owner = document.querySelector<HTMLElement>('#topic')!;
+            const sourceNode = owner.firstChild!;
+            fixture.requests.mockImplementation(async origins => origins.map(text => text === 'chromium' ? translated : '菜单'));
+            expect(fixture.core.inspect(owner).candidate?.kind).toBe('control');
+            autoTranslateEnglishPage(); await vi.advanceTimersByTimeAsync(1_000);
+            const state = getTranslationState(owner)!;
+            expect(state).toMatchObject({phase: 'translated', kind: 'control', mode: 'single', textSlotsApplied: true});
+            expect(owner.textContent).toBe(translated);
+            expect(owner.firstChild).toBe(sourceNode);
+            expect(translationStability.statefulSourceAndTextSlotsAreCurrent(owner, state)).toBe(true);
+            expect(translationStability.isTranslationStateCandidateCurrent(owner, state)).toBe(true);
+            const requestCount = fixture.requests.mock.calls.length;
+            const menu = document.querySelector<HTMLElement>('#menu')!;
+            FixtureMutationObserver.instances.at(-1)!.emit([epochAttribute(menu, 'style', 'anchor-name: --menu-anchor')]);
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(getTranslationState(owner)).toBe(state);
+            expect(owner.textContent).toBe(translated);
+            expect(fixture.requests.mock.calls).toHaveLength(requestCount);
+            // 原文投影只影响文字判断；真实 DOM 的隐藏、禁译和可编辑边界依然有效。
+            for (const [attribute, value] of [['hidden', ''], ['translate', 'no'], ['contenteditable', 'true']]) {
+                owner.setAttribute(attribute!, value!);
+                expect(translationStability.statefulSourceAndTextSlotsAreCurrent(owner, state), attribute).toBe(false);
+                expect(translationStability.isTranslationStateCandidateCurrent(owner, state), attribute).toBe(false);
+                owner.removeAttribute(attribute!);
+                expect(translationStability.isTranslationStateCandidateCurrent(owner, state)).toBe(true);
+            }
+            const added = document.createTextNode('New readable source'); owner.append(added);
+            expect(translationStability.statefulSourceAndTextSlotsAreCurrent(owner, state)).toBe(false);
+            added.remove();
+            // 相同译文的新 Text 也不能借旧节点的来源资格继续生效。
+            const replacement = document.createTextNode(translated); sourceNode.replaceWith(replacement);
+            expect(translationStability.statefulSourceAndTextSlotsAreCurrent(owner, state)).toBe(false);
+            replacement.replaceWith(sourceNode);
+            // 宿主页真实改字仍必须废弃旧代，不能因投影原文而吞掉新内容。
+            sourceNode.nodeValue = 'Host changed the source label';
+            expect(translationStability.statefulSourceAndTextSlotsAreCurrent(owner, state)).toBe(false);
+        },
+    );
+
+    it.each(['title', 'href', 'rel'])('仅译文链接的 %s 元数据变化保留原文槽和翻译代次', async attribute => {
+        fixture.config.display = 0;
+        document.body.innerHTML = '<main><p id="owner">This is a readable paragraph with a <a href="https://example.com/article" title="Linked article">linked article</a> and additional information.</p></main>';
+        fixture.core = createTranslationCore({url: new URL('https://example.com')});
+        const owner = document.querySelector<HTMLElement>('#owner')!, link = owner.querySelector('a')!;
+        const [state] = await settleEpochOwners([owner]);
+        const slots = [...state!.singleTextSlotHosts!];
+        const calls = fixture.requests.mock.calls.length;
+        FixtureMutationObserver.instances.at(-1)!.emit([epochAttribute(link, attribute,
+            attribute === 'href' ? 'https://example.com/new-target' : attribute === 'rel' ? 'noopener' : 'Hover preview title')]);
+        expect(getTranslationState(owner)).toBe(state);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(getTranslationState(owner)).toBe(state);
+        expect(state!.singleTextSlotHosts).toEqual(slots);
+        expect(fixture.requests.mock.calls).toHaveLength(calls);
+    });
+
+    it('混合容器内的宿主链接保留合成段的译文，禁译仍即时生效', async () => {
+        fixture.config.display = 0;
+        document.body.innerHTML = '<main><div id="mixed">Readable inline prefix with <a href="/article">a linked name.</a><p>A separate paragraph remains readable.</p></div></main>';
+        fixture.core = createTranslationCore({url: new URL('https://example.com')});
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(1_000);
+        const segment = document.querySelector<HTMLElement>('[data-fr-translation-segment="true"]')!;
+        const link = segment.querySelector('a')!;
+        const state = getTranslationState(segment)!;
+        expect(state).toMatchObject({phase: 'translated', syntheticSegment: true});
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        observer.emit([epochAttribute(link, 'title', 'Hover preview')]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(getTranslationState(segment)).toBe(state);
+        observer.emit([epochAttribute(link, 'translate', 'no')]);
+        expect(getTranslationState(segment)).toBeUndefined();
+    });
+
+    it('提示文字可独立变更，恢复时保留用户输入，属性切换淘汰旧来源', async () => {
+        fixture.config.display = 0;
+        document.body.innerHTML = '<main><input id="field" type="button" value="Find lists" placeholder="Find lists"></main>';
+        fixture.core = createTranslationCore({url: new URL('https://example.com')});
+        const field = document.querySelector<HTMLInputElement>('#field')!;
+        const [button] = await settleEpochOwners([field]);
+        expect(button!.controlValue?.attribute).toBe('value');
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        const change = epochAttribute(field, 'type', 'search');
+        expect(translationStability.isTranslationStateSourceCurrent(field, button!)).toBe(false);
+        expect(translationStability.statefulSourceAndTextSlotsAreCurrent(field, button!)).toBe(false);
+        observer.emit([change]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(getTranslationState(field)?.controlValue?.attribute).toBe('placeholder');
+        observer.emit([epochAttribute(field, 'value', '用户输入内容'), epochAttribute(field, 'placeholder', 'Search newer lists')]);
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(getTranslationState(field)?.controlValue?.original).toBe('Search newer lists');
+        expect(fixture.requests.mock.calls.flat(2)).not.toContain('用户输入内容');
+        restoreOriginalContent();
+        expect(field.getAttribute('placeholder')).toBe('Search newer lists');
+        expect(field.getAttribute('value')).toBe('用户输入内容');
+    });
+
+    it.each(['content', 'all'] as const)('已译页面在 %s 范围内发现并翻译后来挂载的非模态面板', async scope => {
+        fixture.config.display = 0; fixture.config.translationScope = scope;
+        document.body.innerHTML = '<main><article class="markdown-body"><p id="owner">A readable source paragraph before opening a new dynamic panel.</p></article></main>';
+        fixture.core = createTranslationCore({url: new URL('https://github.com/CloakHQ/CloakBrowser'), scope});
+        await settleEpochOwners([document.querySelector<HTMLElement>('#owner')!]);
+        const panel = document.createElement('div'); panel.setAttribute('role', 'dialog');
+        panel.innerHTML = '<h1>Lists</h1><p>Add this repository to one or more lists</p><div><h2>No lists yet</h2><p>Create a list to organize your starred repositories.</p></div><button>Create list</button>';
+        document.body.append(panel); panel.setAttribute('data-component', 'AnchoredOverlay');
+        FixtureMutationObserver.instances.at(-1)!.emit([
+            {type: 'childList', target: document.body, addedNodes: [panel], removedNodes: []} as unknown as MutationRecord,
+            epochAttribute(panel, 'id', 'dynamic-panel'),
+        ]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        for (const owner of panel.querySelectorAll<HTMLElement>('h1,h2,p,button')) {
+            expect(getTranslationState(owner)?.phase, owner.outerHTML).toBe('translated');
+        }
     });
 
     it.each(['resolve', 'reject'] as const)('issue #1251 discards a late %s after forceTranslate loses its selector, then allows a new translation after permission returns', async outcome => {
@@ -553,6 +678,114 @@ describe('full page site attribute boundary lifecycle', () => {
         } finally { inspect.mockRestore(); nextSourceReads.mockRestore(); fixture.config.display = 1; }
     });
 
+    // 重放登录页实际记录，验证通用关系选择器与 GitHub 规则都不会复验无关正文。
+    it.each(['github', 'generic'])('菜单焦点与展开属性不扩大 %s 正文检查范围', async site => {
+        document.body.innerHTML = '<main class="markdown-body"><i data-ready="yes"></i><p id="owner">' + source + '</p></main><aside><button id="menu">Menu</button></aside>';
+        fixture.core = site === 'github' ? createTranslationCore({url: new URL('https://github.com/example/repo')}) :
+            new TranslationCandidateCore({url: new URL('https://example.com'), adapters: compileSiteRulePack({version: 1, rules: [{id: 'generic-menu', name: '通用关系', match: {hosts: ['example.com']}, content: [{css: ['main:has([data-ready="yes"]) > p']}]}]})});
+        const owner = document.querySelector<HTMLElement>('#owner')!;
+        Object.defineProperty(owner, 'getClientRects', {value: () => [{width: 600, height: 60}]});
+        const [state] = await settleEpochOwners([owner]);
+        const inspect = vi.spyOn(fixture.core, 'inspect');
+        try {
+            const menu = document.querySelector('#menu')!;
+            FixtureMutationObserver.instances.at(-1)!.emit(['aria-expanded', 'tabindex', 'data-focus-trap', 'style'].map((name) => epochAttribute(menu, name, 'true')));
+            expect(inspect.mock.calls.filter(([target]) => target === owner)).toHaveLength(0);
+            expect(getTranslationState(owner)).toBe(state);
+            if (site === 'generic') {
+                FixtureMutationObserver.instances.at(-1)!.emit([epochAttribute(document.querySelector('[data-ready]')!, 'data-ready', 'no')]);
+                expect(inspect.mock.calls.some(([target]) => target === owner)).toBe(true);
+            }
+        } finally { inspect.mockRestore(); }
+    });
+
+    // 大范围结构变更的资格复验必须让出主线程，停止会话后不得继续处理。
+    it.each(['structure', 'attribute'] as const)('门户菜单的 %s 变化按预算复验正文并在停止后取消余下工作', async mutationKind => {
+        fixture.config.display = 0;
+        const {core, owners} = epochFixture('<main><i data-ready="yes"></i>' + Array.from({length:64}, (_,i)=>'<p>' + source + i + '</p>').join('') + '</main>', ['main:has([data-ready="yes"]) > p']);
+        await settleEpochOwners(owners);
+        const inspect = vi.spyOn(core, 'inspect');
+        const now = vi.spyOn(performance, 'now');
+        let clock = 0; now.mockImplementation(() => (clock += 8));
+        const menu = document.createElement('aside'); menu.textContent = 'New menu'; document.body.append(menu);
+        try {
+            const record = mutationKind === 'structure'
+                ? {type:'childList',target:document.body,addedNodes:[menu],removedNodes:[]}
+                : epochAttribute(menu, 'data-component', 'AnchoredOverlay');
+            FixtureMutationObserver.instances.at(-1)!.emit([record as unknown as MutationRecord]);
+            const checked = inspect.mock.calls.filter(([target])=>owners.includes(target as HTMLElement)).length;
+            expect(checked).toBeLessThan(owners.length);
+            restoreOriginalContent(); inspect.mockClear();
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(inspect.mock.calls.filter(([target])=>owners.includes(target as HTMLElement))).toHaveLength(0);
+        } finally {now.mockRestore();inspect.mockRestore();fixture.config.display = 1;}
+    });
+
+    // 使用真实候选、译文与会话索引测量 owner 读取量，避免只测端口替身。
+    it('长页面无关属性风暴的同步工作量随 owner 与记录数线性增长', async () => {
+        const ownerCount = 64, recordCount = 200;
+        const {owners, flags} = epochFixture('<main>' +
+            Array.from({length: recordCount}, (_, index) => '<i data-epoch-flag id="flag-' + index + '"></i>').join('') +
+            Array.from({length: ownerCount}, (_, index) => '<p>Readable source paragraph number ' + index + ' with complete explanatory text.</p>').join('') +
+            '</main>', ['main:has([data-epoch-flag]) > p']);
+        const previous = await settleEpochOwners(owners);
+        const ownerSet = new Set(owners);
+        const records = flags.map((flag, index) => epochAttribute(flag, 'data-layout', String(index)));
+        const reads = vi.spyOn(translationState, 'getTranslationState');
+        try {
+            FixtureMutationObserver.instances.at(-1)!.emit(records);
+            const ownerReads = reads.mock.calls.filter(([target]) => ownerSet.has(target)).length;
+            expect(ownerReads).toBeLessThan(ownerCount * 12 + recordCount * 4);
+            owners.forEach((owner, index) => expect(getTranslationState(owner)).toBe(previous[index]));
+        } finally { reads.mockRestore(); }
+    });
+
+    // GitHub README 的 details 开关只改变可见性，不应重建已完成的译文。
+    it.each([0, 1])('GitHub 折叠展开保留已有译文状态（展示模式=%s）', async display => {
+        fixture.config.display = display;
+        document.body.innerHTML = '<main class="markdown-body"><details open><summary>More information</summary><p id="owner">' + source + '</p></details></main>';
+        fixture.core = createTranslationCore({url: new URL('https://github.com/example/repo')});
+        const owner = document.querySelector<HTMLElement>('#owner')!;
+        Object.defineProperty(owner, 'getClientRects', {configurable: true, value: () => [{width: 600, height: 60}]});
+        const [state] = await settleEpochOwners([owner]);
+        const details = document.querySelector('details')!;
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        const providerCalls = fixture.requests.mock.calls.length;
+        for (let index = 0; index < 5; index++) {
+            details.removeAttribute('open');
+            observer.emit([{type: 'attributes', target: details, attributeName: 'open', oldValue: '', addedNodes: [], removedNodes: []} as unknown as MutationRecord]);
+            await vi.advanceTimersByTimeAsync(300);
+            expect(getTranslationState(owner)).toBe(state);
+            observer.emit([epochAttribute(details, 'open', '')]);
+            await vi.advanceTimersByTimeAsync(300);
+            expect(getTranslationState(owner)).toBe(state);
+        }
+        expect(fixture.requests).toHaveBeenCalledTimes(providerCalls);
+        fixture.config.display = 1;
+    });
+
+    // 同值写入仍会产生真实 MutationRecord，不能借此撤销仅译文的既有 generation。
+    it('仅译文在同值文本与属性写入后保留状态和原有文本槽', async () => {
+        fixture.config.display = 0;
+        const {owners} = epochFixture('<main id="host"><p id="owner" title="说明">' + source + '</p></main>', ['main:has(p) > p']);
+        const [owner] = owners;
+        await settleEpochOwners(owners);
+        const state = getTranslationState(owner)!;
+        const text = state.singleTextSlotHosts![0]!.source;
+        const providerCalls = fixture.requests.mock.calls.length;
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        const previous = text.nodeValue;
+        text.nodeValue = previous;
+        observer.emit([{type: 'characterData', target: text, oldValue: previous,
+            addedNodes: [], removedNodes: []} as unknown as MutationRecord]);
+        expect(getTranslationState(owner)).toBe(state);
+        observer.emit([epochAttribute(owner, 'title', owner.getAttribute('title')!)]);
+        expect(getTranslationState(owner)).toBe(state);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fixture.requests).toHaveBeenCalledTimes(providerCalls);
+        fixture.config.display = 1;
+    });
+
     it('preserves translated owners when unrelated data-* or aria-* attributes mutate on an ancestor under :has broad observation', async () => {
         fixture.config.display = 1;
         const {owners} = epochFixture(
@@ -664,6 +897,79 @@ describe('属性检查点排时与硬门禁的 ports 契约', () => {
         const batch = createAttributeMutationBatch(ports);
         return {root, owner, flag, state, states, ports, batch};
     }
+
+    it('同根内新的直接来源会立即复验，已经排队的远端来源不用重复枚举', () => {
+        const {root, flag, owner, ports, batch} = batchFixture();
+        ports.deferNonlocal = vi.fn();
+        batch.process(root, flag, flag, 'data-focus', true);
+        batch.process(root, owner, owner, 'data-focus', true);
+        expect(ports.restoreOutsideScope).toHaveBeenCalledWith(owner);
+        expect(vi.mocked(ports.resolveTargets).mock.calls.filter(([element]) => element === root)).toHaveLength(1);
+    });
+
+    it('合成段只对仍由本代持有的原生元素原位保留元数据', () => {
+        const {root, owner, state, ports, batch} = batchFixture();
+        state.mode = 'single'; state.syntheticSegment = true; state.syntheticHost = root as HTMLElement;
+        owner.setAttribute('data-fr-translation-segment', 'true');
+        const source = owner.ownerDocument.createElement('a');
+        owner.append(source);
+        vi.mocked(ports.isArtifact).mockReturnValue(true);
+        vi.mocked(ports.resolveTargets).mockReturnValue([owner]);
+        // 尚未捕获、已经换代、嵌套工件，以及段本身的身份都不能冒充宿主原始节点。
+        batch.process(source, source, source, 'title', false);
+        state.syntheticSourceNodes = [owner.ownerDocument.createElement('i')];
+        batch.process(source, source, source, 'title', false);
+        state.syntheticSourceNodes = [source];
+        source.setAttribute('data-fr-translation-owned', 'true');
+        batch.process(source, source, source, 'title', false);
+        batch.process(owner, owner, owner, 'title', false);
+        source.removeAttribute('data-fr-translation-owned');
+        state.syntheticHost = source;
+        batch.process(source, source, source, 'title', false);
+        expect(ports.restart).toHaveBeenCalledTimes(5);
+        state.syntheticHost = root as HTMLElement;
+        batch.process(source, source, source, 'title', false);
+        expect(ports.restart).toHaveBeenCalledTimes(5);
+    });
+
+    it('非直属普通 owner 合并交给预算端口，直属和特殊 owner 保留即时资格检查', () => {
+        const {root, owner, flag, state, ports, batch} = batchFixture();
+        const queued: HTMLElement[][] = [];
+        ports.deferNonlocal = vi.fn(targets => queued.push([...targets]));
+        batch.process(root, flag, flag, 'data-component', true);
+        batch.process(root, flag, flag, 'id', true);
+        expect(ports.restoreOutsideScope).not.toHaveBeenCalled();
+        expect(ports.sourceIsCurrent).not.toHaveBeenCalled();
+        batch.flush(); expect(queued).toEqual([[owner]]);
+        batch.process(root, owner, owner, 'hidden', true);
+        expect(ports.restoreOutsideScope).toHaveBeenCalledWith(owner);
+        state.syntheticSegment = true;
+        batch.process(root, flag, flag, 'data-component', true);
+        expect(ports.restoreOutsideScope).toHaveBeenCalledTimes(2);
+        state.syntheticSegment = false;
+        batch.process(root, flag, flag, 'id', true);
+        vi.mocked(ports.isActive).mockReturnValue(false);
+        batch.flush(); expect(queued).toHaveLength(1);
+        vi.mocked(ports.isActive).mockReturnValue(true);
+        batch.flush(); expect(queued).toHaveLength(1);
+    });
+
+    it('延迟复验只读取当前状态，恢复、骨架修复和重启都报告写入以重查关系依赖', () => {
+        const {root, owner, state, states, ports} = batchFixture();
+        const check = createNonlocalAttributeRevalidation(ports);
+        owner.remove(); expect(check(owner)).toBe(false);
+        expect(ports.restoreOutsideScope).not.toHaveBeenCalled();
+        root.append(owner); vi.mocked(ports.restoreOutsideScope).mockReturnValueOnce(true);
+        expect(check(owner)).toBe(true);
+        states.delete(owner); expect(check(owner)).toBe(false);
+        states.set(owner, state); state.syntheticSegment = true;
+        expect(check(owner)).toBe(false);
+        state.syntheticSegment = false; expect(check(owner)).toBe(false);
+        vi.mocked(ports.sourceIsCurrent).mockReturnValue(false);
+        vi.mocked(ports.refreshSkeleton).mockReturnValueOnce(true);
+        expect(check(owner)).toBe(true); expect(ports.restart).not.toHaveBeenCalled();
+        expect(check(owner)).toBe(true); expect(ports.restart).toHaveBeenCalledWith(owner);
+    });
 
     it('不同目标的 class/style 只枚举一次影响根，合并边界意图且 flush 只消费一次', () => {
         const {root, owner, flag, state, ports, batch} = batchFixture();
@@ -817,5 +1123,17 @@ describe('属性检查点排时与硬门禁的 ports 契约', () => {
         vi.mocked(ports.isArtifact).mockReturnValue(true);
         batch.process(root, owner, owner, 'data-catalyst', true);
         expect(ports.restart).toHaveBeenCalledTimes(4);
+    });
+
+    // 非布局属性风暴中，整页关系根只能枚举一次，不能按记录数重复走全部 owner。
+    it('同一检查点的无关属性风暴只枚举一次普通已译 owner', () => {
+        const {root, owner, flag, ports, batch} = batchFixture();
+        for (let index = 0; index < 200; index++) {
+            batch.process(root, flag, flag, 'data-layout-' + index, true);
+        }
+        expect(ports.resolveTargets).toHaveBeenCalledTimes(2);
+        expect(ports.restoreOutsideScope).toHaveBeenCalledTimes(1);
+        expect(ports.sourceIsCurrent).toHaveBeenCalledWith(owner, expect.anything());
+        expect(ports.restart).not.toHaveBeenCalled();
     });
 });

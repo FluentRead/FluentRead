@@ -9,6 +9,8 @@
   "inputWriting.input.serviceLabel": "翻譯服務",
   "inputWriting.input.manageService": "切換服務",
   "inputWriting.input.configureService": "前往設定服務",
+  "inputWriting.input.targetAuto": "自動偵測（跟隨網頁語言）",
+  "inputWriting.input.targetHelp": "選擇自動偵測時將跟隨目前網頁宣告的語言；網頁未宣告或不支援該語言時預設譯為英語",
   "inputWriting.input.outputReplace": "取代原文",
   "inputWriting.input.outputAppend": "原文在上",
   "inputWriting.input.outputPrepend": "譯文在上",

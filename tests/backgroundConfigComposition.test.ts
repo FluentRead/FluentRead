@@ -37,6 +37,7 @@ vi.mock('@/src/app/background/fluentReadCloudRuntime', () => ({createFluentReadC
     ports.coordinators.push(queue);return {type: 'cloud-probe', handle: () => queue.run(ports.cloud)};
 }}));
 import {createConfigBackgroundHandlers} from '@/src/app/background/configMessageHandlers';
+import {TabTranslationStateStore} from '@/src/app/background/tabTranslationState';
 
 const extension = {id: 'extension-id', url: 'chrome-extension://extension-id/options.html'};
 const web = {id: 'extension-id', url: 'https://example.test/article', tab: {id: 4}, frameId: 0};
@@ -180,5 +181,15 @@ describe('background config message composition', () => {
         } finally {
             vi.unstubAllEnvs();
         }
+    });
+
+    it('installs the favorite-service shortcut when tabTranslationStates is passed', () => {
+        const addListener = vi.fn();
+        vi.stubGlobal('browser', {
+            runtime: {getURL: (path: string) => `chrome-extension://extension-id${path}`},
+            commands: {onCommand: {addListener}},
+        });
+        createConfigBackgroundHandlers(undefined, new TabTranslationStateStore());
+        expect(addListener).toHaveBeenCalledOnce();
     });
 });

@@ -9,6 +9,8 @@
   "inputWriting.input.serviceLabel": "翻訳サービス",
   "inputWriting.input.manageService": "サービスを変更",
   "inputWriting.input.configureService": "サービスを設定",
+  "inputWriting.input.targetAuto": "自動検出（ページの言語に合わせる）",
+  "inputWriting.input.targetHelp": "自動検出を選ぶと現在のページで宣言された言語に翻訳します。未宣言または非対応の場合は英語を使用します",
   "inputWriting.input.outputReplace": "原文を置換",
   "inputWriting.input.outputAppend": "原文を上",
   "inputWriting.input.outputPrepend": "訳文を上",

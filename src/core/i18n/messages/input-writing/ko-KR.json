@@ -9,6 +9,8 @@
   "inputWriting.input.serviceLabel": "번역 서비스",
   "inputWriting.input.manageService": "서비스 변경",
   "inputWriting.input.configureService": "서비스 설정",
+  "inputWriting.input.targetAuto": "자동 감지(페이지 언어 따르기)",
+  "inputWriting.input.targetHelp": "자동 감지를 선택하면 현재 페이지에 선언된 언어로 번역하며, 선언되지 않았거나 지원하지 않는 경우 영어를 사용합니다",
   "inputWriting.input.outputReplace": "원문 바꾸기",
   "inputWriting.input.outputAppend": "원문 먼저",
   "inputWriting.input.outputPrepend": "번역 먼저",

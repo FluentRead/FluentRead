@@ -29,6 +29,8 @@
 
 点击目录行末的 **×** 可隐藏暂不使用的引擎。随时可在**自定义服务 → 恢复已移除服务**中找回，原有密钥与模型完整保留。
 
+在桌面版 Chrome、Edge 或 Firefox，可以先收藏常用服务，再在浏览器的扩展快捷键设置中为 **Cycle favorite translation services** 指定按键。在网页上每按一次，就按收藏顺序切换到下一个可用的默认服务，临时列表会标记当前项。组合翻译服务至少有一个可用成员才参与轮换。下一次开启全文翻译时使用新服务，跟随默认服务的悬浮翻译也随之切换。
+
 ## 本机离线翻译 {#本地模型翻译}
 
 ### 内置本地模型
@@ -46,6 +48,7 @@
 ### 其他离线引擎
 
 - **Ollama（本地）**：启动本机 Ollama 并拉取模型后，在 **聚合平台与接口 → Ollama（本地）** 中填入模型名即可直连 `http://127.0.0.1:11434`。低配设备建议在[请求限制](/config/#请求限制)中将并发设为 `1`。
+- **Rapid-MLX（Apple Silicon）**：`pip install rapid-mlx` 安装后，允许扩展来源启动：`rapid-mlx serve qwen3.5-4b-4bit --cors-origins chrome-extension://djnlaiohfaaifbibleebjggkghlmcpcj`（解压加载版换成 `chrome://extensions` 显示的 ID；Firefox 用 `moz-extension://<uuid>`）。选择 **Rapid-MLX → 自定义模型**，填写 `curl http://127.0.0.1:8000/v1/models` 返回的准确模型 ID，默认无需 Key；改端口时在服务地址填写完整的 `/v1/chat/completions` URL。
 - **浏览器内置翻译**：桌面 Chrome 138+ 与 Edge 148+ 支持调用系统级 Translator API 离线翻译，详见[浏览器内置翻译](/guide/chrome-translator)。
 
 ## 进阶能力

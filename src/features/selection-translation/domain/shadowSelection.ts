@@ -38,11 +38,6 @@ export function isShadowRootNode(value: unknown): value is ShadowRoot {
     return typeof value === 'object' && value !== null && (value as Node).nodeType === 11 && 'host' in value;
 }
 
-export function getShadowHostElement(node: Node): Element | null {
-    const root = node.getRootNode?.();
-    return isShadowRootNode(root) && root.host?.nodeType === 1 ? root.host : null;
-}
-
 function isUsablePageShadowRoot(value: unknown, ownerDocument?: Document): value is ShadowRoot {
     if (!isShadowRootNode(value)) return false;
     const host = value.host;

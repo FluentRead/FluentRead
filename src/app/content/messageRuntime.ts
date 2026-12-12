@@ -21,7 +21,7 @@ import {
 } from './features';
 import {handleFullPageCompletionQuery} from './fullPageCompletionQuery';
 import {forwardLegacyCacheClear} from './cacheMessage';
-import {handleContextMenuNotice, handleContextMenuTranslation} from './contextMenuCommands';
+import {handleContextMenuNotice, handleContextMenuTranslation, handleFavoriteServiceShortcutNotice} from './contextMenuCommands';
 import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {rejectUnsupportedContentFeature} from './featureRegistry';
 import {handleInformationHighlightMessage, type InformationHighlightMessageState} from './informationHighlight';
@@ -80,6 +80,8 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
             sendResponse({status: 'disabled'});
             return true;
         }
+        const shortcutNotice = handleFavoriteServiceShortcutNotice(payload, _sender, ctx, sendResponse);
+        if (shortcutNotice !== undefined) return shortcutNotice;
         if (payload.type === 'toggleFloatingBall') {
             const requestedEnabled = payload.isEnabled === true;
             config.disableFloatingBall = !requestedEnabled;

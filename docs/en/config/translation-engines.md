@@ -29,6 +29,8 @@ FluentRead is free and open source, while third-party services bill separately. 
 
 Click **×** on any row to hide engines you do not use. Restore them anytime under **Custom providers → Restore removed providers** with keys and models intact.
 
+In desktop Chrome, Edge, or Firefox, favorite the services you use and assign a key to **Cycle favorite translation services** in the browser's extension shortcut settings. Each press on a webpage selects the next available favorite and briefly shows the list with the active choice marked. A composite service needs at least one available member to appear in the cycle. The next full-page translation session and hover translation that follows the default use the new service.
+
 ## Offline models {#local-model-translation}
 
 ### Built-in local models
@@ -46,6 +48,7 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 ### Other offline engines
 
 - **Ollama (local):** Start Ollama locally, pull a model, and enter its name under **Aggregators & endpoints → Ollama (local)** (`http://127.0.0.1:11434`). On lower-spec machines, set concurrency to `1` under [Request limits](/en/config/#request-limits).
+- **Rapid-MLX (Apple Silicon):** Install with `pip install rapid-mlx`, then allow the extension origin: `rapid-mlx serve qwen3.5-4b-4bit --cors-origins chrome-extension://djnlaiohfaaifbibleebjggkghlmcpcj` (unpacked builds: use the ID from `chrome://extensions`; Firefox: `moz-extension://<uuid>`). Select **Rapid-MLX → Custom model** and enter an exact model ID from `curl http://127.0.0.1:8000/v1/models`; no key required. For another port, enter the full `/v1/chat/completions` URL in the server URL field.
 - **Built-in browser translation:** Desktop Chrome 138+ and Edge 148+ provide a native on-device Translator API—see [Built-in browser translation](/en/guide/chrome-translator).
 
 ## Advanced features

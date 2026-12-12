@@ -14,6 +14,14 @@ Read, annotate, and export 19 local formats (22 file extensions—PDF, EPUB, Off
 All 19 formats (22 extensions) are parsed and exported locally in your browser. Only text segments go to your chosen provider—or stay 100% offline with local models.
 :::
 
+## Reader mode: extract a web article to translate it {#reader-mode}
+
+Full-page translation has to preserve the host page structure, so it works paragraph by paragraph and often sends sidebars, tables of contents and subscribe buttons along. When you only want to read the article, open the [command palette](/en/guide/custom-hotkey) on the page and choose **Open this page in the reader**: the extension extracts the readable article (scripts and interactive elements removed) and opens it in the **Document translation** workspace, where it is translated as one article with bilingual reading, edits and export, free of the original site's layout.
+
+- The article is saved as a **webpage article** with its source URL, so it can be reopened from Document History at your last reading position, with **View original webpage** under the title.
+- Pages without a readable article (login walls, purely interactive apps or blank pages) do not open the workspace; the command is also unavailable when the extension is disabled on that site.
+- The article is extracted and saved in your own browser and only sent to the translation service you choose when you start translating, exactly like local documents.
+
 ## Supported formats
 
 Supports 19 formats (22 extensions) with tiered per-file size limits:

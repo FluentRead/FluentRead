@@ -29,6 +29,8 @@
   "commandPalette.action.openSidepanelDesc": "ブラウザの翻訳サイドパネルまたは翻訳センターを開きます",
   "commandPalette.action.openDocument": "ドキュメント翻訳を開く",
   "commandPalette.action.openDocumentDesc": "PDF・EPUB・DOCX などのローカル文書を翻訳します",
+  "commandPalette.action.openReader": "このページをリーダーで開く",
+  "commandPalette.action.openReaderDesc": "本文を抽出し、元のレイアウトに左右されずドキュメント作業領域で翻訳して読みます",
   "commandPalette.action.openLearningCenter": "学習センター / 単語帳を開く",
   "commandPalette.action.openLearningCenterDesc": "保存した単語や表現、学習教材を復習します",
   "commandPalette.action.openSettings": "詳細設定を開く",

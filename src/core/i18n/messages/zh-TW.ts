@@ -1221,6 +1221,8 @@ export const zhTWMessages = {
     "settings.pageRecognition.description": "翻譯選單、按鈕和節點標籤，下次翻譯生效",
     "settings.pageRecognition.pageTitle": "翻譯頁面標題",
     "settings.pageRecognition.pageTitleDescription": "全文翻譯時一並翻譯分頁標題，復原翻譯後自動還原",
+    "settings.pageRecognition.localFiles": "允許翻譯本機檔案頁面",
+    "settings.pageRecognition.localFilesDescription": "允許翻譯本機 file:// HTML 頁面（例如 cargo doc 離線文件）；預設關閉以保護本機檔案隱私，Chrome/Edge 需同時在擴充管理頁開啟「允許存取檔案網址」",
     "settings.pageRecognition.sidebar": "側邊欄翻譯",
     "settings.pageRecognition.sidebarDescription": "正文範圍下一並翻譯側邊欄和導航區域，下次翻譯生效",
     "settings.paragraph.title": "段落處理",

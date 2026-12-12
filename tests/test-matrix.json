@@ -94,6 +94,7 @@
       "tests/chineseLanguage.test.ts",
       "tests/languageChineseInterface.test.ts",
       "tests/languagePreflight.test.ts",
+      "tests/pagePrimaryLanguage.test.ts",
       "tests/chineseTechnicalParagraphs.test.ts",
       "tests/aiContextPresentation.test.ts",
       "tests/aiSdkEndpoints.test.ts",

@@ -953,6 +953,8 @@ export const jaJPMessages = {
     "settings.pageRecognition.description": "メニュー、ボタン、ノードのラベルを翻訳します。次回の翻訳から適用されます。",
     "settings.pageRecognition.pageTitle": "ページタイトルを翻訳",
     "settings.pageRecognition.pageTitleDescription": "全文翻訳時にタブのタイトルも翻訳し、翻訳を元に戻すと復元します。",
+    "settings.pageRecognition.localFiles": "ローカルファイルの翻訳を許可",
+    "settings.pageRecognition.localFilesDescription": "オフラインの cargo doc などのローカル file:// HTML ページの翻訳を許可します。プライバシー保護のため既定でオフです。Chrome/Edge では拡張機能設定で「ファイルの URL へのアクセスを許可する」も有効にしてください。",
     "settings.pageRecognition.sidebar": "サイドバーの翻訳",
     "settings.pageRecognition.sidebarDescription": "本文範囲でもサイドバーとナビゲーションを翻訳します。次回の翻訳から適用されます。",
     "settings.paragraph.title": "段落の処理",

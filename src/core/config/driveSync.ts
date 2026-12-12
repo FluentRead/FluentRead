@@ -247,6 +247,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     activeSentenceHighlightProfileId: '当前逐句高亮配置',
     contextMenuEnabled: '右键全文翻译',
     pageTitleTranslationEnabled: '翻译页面标题',
+    allowLocalFileTranslation: '允许翻译本地文件页面',
     sidebarTranslationEnabled: '侧边栏翻译',
     minTranslationTextLength: '翻译段落最少字符数',
     eagerTranslationCharacters: '免滚动预翻译字符数',

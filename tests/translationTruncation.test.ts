@@ -788,6 +788,44 @@ describe('translation truncation layout', () => {
         });
     });
 
+    it('preserves relative file:// links only from sourceSkeleton on file:// pages and blocks remote file:// injection (#1532)', async () => {
+        const {document} = parseHTML('<html><body><p id="owner">See <a href="struct.Vec.html">Vec</a> and <a href="../std/index.html#types">std</a> and <a href="javascript:alert(1)">bad</a>.</p></body></html>');
+        Object.defineProperty(document, 'baseURI', {configurable: true, value: 'file:///Users/dev/target/doc/alloc/vec/index.html'});
+        Object.defineProperty(document, 'location', {configurable: true, value: new URL('file:///Users/dev/target/doc/alloc/vec/index.html')});
+        const owner = document.querySelector<HTMLElement>('#owner')!;
+
+        await withDocumentRealm(document, async () => {
+            // 1. file:// 页面上的本地原文骨架保留相对 file:// 交叉引用，仍拒绝 javascript:
+            const snapshot = createTranslationSourceSnapshot(owner);
+            const html = applyTranslationsToSnapshot(snapshot, snapshot.slots.map(() => '译文'));
+            const attempt = beginTranslation(owner, 'bilingual')!;
+            attempt.state.phase = 'translated';
+            const wrapper = appendBilingualTranslation(owner, html, {sourceSkeleton: snapshot.clone});
+            const links = wrapper.querySelectorAll('a');
+            expect(links[0]!.getAttribute('href')).toBe('struct.Vec.html');
+            expect(links[1]!.getAttribute('href')).toBe('../std/index.html#types');
+            expect(links[2]!.hasAttribute('href')).toBe(false);
+            restoreTranslation(owner);
+
+            // 2. 即使在 file:// 页面上，远端译文 HTML 也不得注入 file:// 或相对文件链接
+            const remoteOnFile = appendBilingualTranslation(owner, '<a href="file:///etc/passwd">secret</a><a href="struct.Vec.html">rel</a><a href="https://docs.rs">ok</a>');
+            const remoteLinks = remoteOnFile.querySelectorAll('a');
+            expect(remoteLinks[0]!.hasAttribute('href')).toBe(false);
+            expect(remoteLinks[1]!.hasAttribute('href')).toBe(false);
+            expect(remoteLinks[2]!.getAttribute('href')).toBe('https://docs.rs');
+            remoteOnFile.remove();
+
+            // 3. 在 https:// 页面上，即使是本地骨架也不允许保留 file:// 链接
+            Object.defineProperty(document, 'baseURI', {configurable: true, value: 'https://example.com/page'});
+            Object.defineProperty(document, 'location', {configurable: true, value: new URL('https://example.com/page')});
+            owner.innerHTML = 'See <a href="file:///etc/passwd">local</a>.';
+            const httpSnapshot = createTranslationSourceSnapshot(owner);
+            const httpWrapper = appendBilingualTranslation(owner, '', {sourceSkeleton: httpSnapshot.clone});
+            expect(httpWrapper.querySelector('a')!.hasAttribute('href')).toBe(false);
+            httpWrapper.remove();
+        });
+    });
+
     it('preserves source MathML, KaTeX, MathJax SVG and image formulas through the actual renderer', async () => {
         const {document} = parseHTML(`<html><body><p id="owner">The velocity
             <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>v</mi><mi>t</mi></msub></math>

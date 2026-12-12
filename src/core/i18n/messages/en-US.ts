@@ -1212,6 +1212,8 @@ export const enUSMessages = {
     "settings.pageRecognition.description": "Translate menus, buttons, and node labels. Takes effect with the next translation.",
     "settings.pageRecognition.pageTitle": "Translate page title",
     "settings.pageRecognition.pageTitleDescription": "Translate the tab title along with the page, and restore it when the translation is undone.",
+    "settings.pageRecognition.localFiles": "Allow local file translation",
+    "settings.pageRecognition.localFilesDescription": "Allow translating local file:// HTML pages such as offline cargo doc manuals. Off by default for local file privacy; Chrome and Edge also require enabling “Allow access to file URLs” in extension settings.",
     "settings.pageRecognition.sidebar": "Sidebar translation",
     "settings.pageRecognition.sidebarDescription": "Also translate sidebars and navigation while reading main content. Takes effect with the next translation.",
     "settings.paragraph.title": "Paragraph handling",

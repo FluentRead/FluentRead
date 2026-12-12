@@ -368,3 +368,92 @@ it('manages toggleHighlight ownership, non-boolean snapshots, guards, and late r
   pendingTab.resolve({id:7,url:'https://example.com/a'});await run3
   expect(f2.send).not.toHaveBeenCalled()
 })
+
+describe('本地 file:// 页面可选权限与诊断引导（#1532）', () => {
+  it('默认关闭本地文件翻译时拦截 file:// 请求并给出 local-file-access-required 诊断', async () => {
+    const f = setup()
+    f.state.url = 'file:///Users/dev/target/doc/crate/index.html'
+    f.state.domain = ''
+    f.getTab.mockResolvedValue({id: 7, url: f.state.url})
+    expect(f.cfg.allowLocalFileTranslation).toBe(false)
+
+    await f.actions.toggle()
+    expect(f.send).not.toHaveBeenCalled()
+    expect(f.failure).toHaveBeenCalledWith(expect.objectContaining({
+      code: 'local-file-access-required',
+      actions: ['site-settings', 'refresh', 'dismiss'],
+    }))
+    expect(f.notice).toHaveBeenLastCalledWith('diagnostics.local-file-access-required.title', 'error')
+
+    // 局部翻译在未开启本地文件选项时同样给出清晰提示
+    await f.actions.section()
+    expect(f.send).not.toHaveBeenCalled()
+  })
+
+  it('开启本地文件翻译后按 isAllowedFileSchemeAccess 区分缺权限与需刷新，授权后正常翻译与恢复', async () => {
+    const fileUrl = 'file:///Users/dev/target/doc/crate/index.html'
+
+    // 1. 显式端口返回 false（Chrome/Edge 未勾选允许访问文件网址）-> local-file-access-required
+    const cfg = new Config(); cfg.on = true; cfg.allowLocalFileTranslation = true
+    const state: PopupPageState = {tabId: 7, url: fileUrl, domain: '', translated: false, busy: false, savingRule: false}
+    let active = true
+    const getTab = vi.fn(async (): Promise<PopupActiveTab> => ({id: 7, url: fileUrl}))
+    const send = vi.fn(async () => { throw new Error('Could not establish connection. Receiving end does not exist.') })
+    const notice = vi.fn(), failure = vi.fn(), isAllowed = vi.fn(async () => false)
+    const actions = createPopupPageActions({
+      state, config: () => cfg, active: () => active, warning: () => '', getTab, send,
+      persistRule: async () => undefined, notice, close: vi.fn(), translate: key => key,
+      onFailure: failure, isAllowedFileSchemeAccess: isAllowed, thunderbird: false,
+    })
+    await actions.toggle()
+    expect(isAllowed).toHaveBeenCalledOnce()
+    expect(failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
+    expect(notice).toHaveBeenLastCalledWith('diagnostics.local-file-access-required.title', 'error')
+
+    // 2. 端口抛错 -> 回退 local-file-access-required
+    isAllowed.mockRejectedValueOnce(new Error('unsupported'))
+    await actions.toggle()
+    expect(failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
+
+    // 3. 端口返回 true -> 权限已开启但页面尚未注入脚本 -> 保留 page-unavailable（提示刷新）
+    isAllowed.mockResolvedValueOnce(true)
+    await actions.toggle()
+    expect(failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'page-unavailable'}))
+    expect(notice).toHaveBeenLastCalledWith('当前页面暂不支持翻译，请刷新后重试', 'error')
+
+    // 4. 异步权限检查期间 Popup 关闭 -> 不产生陈旧通知或诊断
+    const pendingAllowed = deferred<boolean>()
+    isAllowed.mockReturnValueOnce(pendingAllowed.promise)
+    failure.mockClear(); notice.mockClear()
+    const inFlight = actions.toggle()
+    await settle()
+    active = false
+    pendingAllowed.resolve(false)
+    await inFlight
+    expect(failure).not.toHaveBeenCalled()
+    expect(notice).not.toHaveBeenCalled()
+
+    // 5. 未注入端口时自动调用全局 browser.extension.isAllowedFileSchemeAccess，缺失 API 时安全回退
+    const globalCheck = vi.fn(async () => false)
+    vi.stubGlobal('browser', {extension: {isAllowedFileSchemeAccess: globalCheck}})
+    const fGlobal = setup(); fGlobal.cfg.allowLocalFileTranslation = true; fGlobal.state.url = fileUrl; fGlobal.state.domain = ''
+    fGlobal.getTab.mockResolvedValue({id: 7, url: fileUrl})
+    fGlobal.send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await fGlobal.actions.toggle()
+    expect(globalCheck).toHaveBeenCalledOnce()
+    expect(fGlobal.failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
+
+    vi.stubGlobal('browser', {extension: {}})
+    fGlobal.send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await fGlobal.actions.toggle()
+    expect(fGlobal.failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
+
+    // 6. 开启配置且内容脚本就绪时正常翻译与恢复
+    fGlobal.send.mockResolvedValueOnce({status: 'success', isTranslated: true})
+    await fGlobal.actions.toggle()
+    expect(fGlobal.state.translated).toBe(true)
+    fGlobal.send.mockResolvedValueOnce({status: 'success', isTranslated: false})
+    await fGlobal.actions.toggle()
+    expect(fGlobal.state.translated).toBe(false)
+  })
+})

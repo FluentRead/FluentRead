@@ -113,6 +113,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     if (typeof normalized.pageTitleTranslationEnabled !== 'boolean') {
         normalized.pageTitleTranslationEnabled = true;
     }
+    normalized.allowLocalFileTranslation = source.allowLocalFileTranslation === true;
     if (!['viewport', 'all'].includes(normalized.fullPageTranslationMode)) {
         normalized.fullPageTranslationMode = 'viewport';
     }

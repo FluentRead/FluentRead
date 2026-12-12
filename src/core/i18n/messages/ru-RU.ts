@@ -953,6 +953,8 @@ export const ruRUMessages = {
     "settings.pageRecognition.description": "Переводить меню, кнопки и подписи узлов. Применяется со следующего перевода.",
     "settings.pageRecognition.pageTitle": "Переводить заголовок страницы",
     "settings.pageRecognition.pageTitleDescription": "Переводить заголовок вкладки вместе со страницей и восстанавливать его при отмене перевода.",
+    "settings.pageRecognition.localFiles": "Разрешить перевод локальных файлов",
+    "settings.pageRecognition.localFilesDescription": "Разрешает перевод локальных HTML-страниц file:// (например, офлайн-документации cargo doc). По умолчанию выключено для защиты приватности; в Chrome и Edge также нужно включить «Разрешить открывать локальные файлы по ссылкам».",
     "settings.pageRecognition.sidebar": "Перевод боковой панели",
     "settings.pageRecognition.sidebarDescription": "Переводить боковые панели и навигацию вместе с основным содержимым. Применяется со следующего перевода.",
     "settings.paragraph.title": "Обработка абзацев",

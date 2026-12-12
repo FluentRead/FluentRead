@@ -953,6 +953,8 @@ export const frFRMessages = {
     "settings.pageRecognition.description": "Traduire les menus, boutons et libellés des nœuds. Prend effet à la prochaine traduction.",
     "settings.pageRecognition.pageTitle": "Traduire le titre de la page",
     "settings.pageRecognition.pageTitleDescription": "Traduire le titre de l'onglet avec la page et le restaurer lorsque la traduction est annulée.",
+    "settings.pageRecognition.localFiles": "Autoriser la traduction des fichiers locaux",
+    "settings.pageRecognition.localFilesDescription": "Autorise la traduction des pages HTML locales file:// (comme la documentation hors ligne cargo doc). Désactivé par défaut pour préserver la confidentialité ; Chrome et Edge nécessitent également d'activer « Autoriser l'accès aux URL de fichier ».",
     "settings.pageRecognition.sidebar": "Traduction de la barre latérale",
     "settings.pageRecognition.sidebarDescription": "Traduire aussi les barres latérales et la navigation en mode contenu principal. Prend effet à la prochaine traduction.",
     "settings.paragraph.title": "Traitement des paragraphes",

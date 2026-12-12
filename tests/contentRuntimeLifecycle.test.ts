@@ -14,7 +14,7 @@ import {isRawXmlContentDocument} from '@/src/shared/dom/documentType';
 const mocks = vi.hoisted(() => ({
     realComposition: false, createUi: vi.fn(),
     config: {
-        on: true, autoTranslate: false, alwaysTranslateDomains: [] as string[], disabledExtensionDomains: [] as string[], bilingualSentenceHighlightEnabled: true,
+        on: true, autoTranslate: false, alwaysTranslateDomains: [] as string[], disabledExtensionDomains: [] as string[], excludedLanguages: [] as string[], allowLocalFileTranslation: false, bilingualSentenceHighlightEnabled: true,
         browserDefaultTranslationFont: false,
         disableFloatingBall: true, disableSelectionTranslator: true, disableImageTranslator: true,
         selectionAreaEnabled: false, translationProgressPanelEnabled: false,
@@ -481,6 +481,8 @@ describe('content composition root 冷启动与暂停恢复', () => {
         mocks.mountMaterial.mockReturnValue(mocks.unmountMaterial);
         mocks.shareCardMounted = false;
         mocks.config.disabledExtensionDomains = [];
+        mocks.config.excludedLanguages = [];
+        mocks.config.allowLocalFileTranslation = false;
         mocks.config.bilingualSentenceHighlightEnabled = true;
         mocks.config.vocabularyReencounterEnabled = false;
         mocks.configReady = new Promise<void>(resolve => { ready = resolve; });
@@ -672,6 +674,63 @@ describe('content composition root 冷启动与暂停恢复', () => {
         await vi.waitFor(() => expect(mocks.autoTranslate).toHaveBeenCalledTimes(2));
         expect(mocks.setBridges).toHaveBeenLastCalledWith(document, true);
         expect(mocks.installPageStyles).toHaveBeenCalledTimes(2);
+    });
+
+    it('自动翻译命中排除页面主语言时跳过整页启动，SPA 切换至外语路由后自动恢复触发（#1553）', async () => {
+        const dom = parseHTML(`
+            <html lang="en"><body><main>
+                <h1>如何在生产环境中排查浏览器扩展性能瓶颈</h1>
+                <p>本文系统介绍内存泄漏、布局抖动以及异步队列调度的定位方法。</p>
+                <p>合理的节流与缓存策略能够显著降低主线程占用。</p>
+            </main></body></html>
+        `);
+        Object.defineProperty(dom.document, 'contentType', {configurable: true, value: 'text/html'});
+        vi.stubGlobal('document', dom.document);
+        mocks.config.autoTranslate = true;
+        mocks.config.excludedLanguages = ['zh-Hans'];
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const starting = startContentApp(context as never); ready(); await starting;
+        expect(mocks.autoTranslate).not.toHaveBeenCalled();
+
+        // SPA 跳转到英文页面后重新评估页面主语言并启动自动翻译
+        dom.document.body.innerHTML = `<main>
+            <h1>Performance profiling for browser extensions</h1>
+            <p>This technical article walks through measuring layout thrashing and batch scheduling in real web applications.</p>
+            <p>Consistent viewport anchoring keeps the reading position stable while translations stream in.</p>
+        </main>`;
+        Object.assign(page, {location: {href: 'https://example.com/en-article', protocol: 'https:'}});
+        dom.document.dispatchEvent(new dom.window.Event('fluentread-route-change'));
+        expect(mocks.autoTranslate).toHaveBeenCalledOnce();
+        expect(mocks.autoTranslate).toHaveBeenCalledWith({automatic: true});
+    });
+
+    it('本地 file:// 页面默认受隐私保护关闭，开启 allowLocalFileTranslation 后立即激活并在关闭后清理（#1532）', async () => {
+        let onConfigUpdate: ((next: typeof mocks.config) => void) | undefined;
+        mocks.subscribeConfig.mockImplementation((listener: (next: typeof mocks.config) => void) => {
+            onConfigUpdate = listener;
+            return vi.fn();
+        });
+        Object.assign(page, {location: {href: 'file:///Users/dev/doc/index.html', protocol: 'file:'}});
+        mocks.config.autoTranslate = true;
+        mocks.config.allowLocalFileTranslation = false;
+
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const starting = startContentApp(context as never); ready(); await starting;
+        expect(mocks.installPageStyles).not.toHaveBeenCalled();
+        expect(mocks.autoTranslate).not.toHaveBeenCalled();
+
+        // 开启开关 -> 立即协调激活并自动翻译
+        mocks.config.allowLocalFileTranslation = true;
+        onConfigUpdate?.(mocks.config);
+        await vi.waitFor(() => expect(mocks.installPageStyles).toHaveBeenCalledOnce());
+        expect(mocks.autoTranslate).toHaveBeenCalledOnce();
+
+        // 关闭开关 -> 立即恢复原文并卸载页面功能
+        mocks.restoreOriginal.mockClear();
+        mocks.config.allowLocalFileTranslation = false;
+        onConfigUpdate?.(mocks.config);
+        await vi.waitFor(() => expect(mocks.restoreOriginal).toHaveBeenCalledOnce());
+        expect(mocks.removeStyles).toHaveBeenCalledOnce();
     });
 
     it('Safari 环境下安装隔离世界 SPA 路由观察器，无主世界桥也能感知路由切换', async () => {

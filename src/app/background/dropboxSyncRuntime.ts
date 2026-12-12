@@ -77,6 +77,7 @@ export function createDropboxSyncRuntime(
                 imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
                 await saveConfig(imported, {recordHistory: true, immediateHistory: true});
             },
+            runLocalMutation: operation => mutations.run(operation),
             async readState() {
                 await configReady;
                 return configStorage.getItem(DROPBOX_SYNC_STATE_KEY);
@@ -87,10 +88,7 @@ export function createDropboxSyncRuntime(
         });
         const handler = createCloudSyncHandler<DropboxSyncMessage>({
             type: DROPBOX_SYNC_MESSAGE_TYPE,
-            service: {
-                ...service,
-                commit: (...args) => mutations.run(() => service.commit(...args)),
-            },
+            service,
             trusted: sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
             passphrases,
             errors: {

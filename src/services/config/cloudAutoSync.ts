@@ -81,6 +81,7 @@ export interface CloudAutoSyncPorts {
 }
 
 const MAX_BACKOFF_MS = 24 * 60 * 60_000;
+const ALARM_JITTER_GRACE_MS = 30_000;
 
 export function isValidAutoSyncInterval(value: unknown): value is CloudAutoSyncIntervalMinutes {
     return typeof value === 'number' && (CLOUD_AUTO_SYNC_INTERVALS as readonly number[]).includes(value);
@@ -147,16 +148,25 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
         return next;
     }
 
-    async function syncAlarm(current: CloudAutoSyncStatus): Promise<void> {
+    async function syncAlarm(current: CloudAutoSyncStatus, delayInMinutes: number = current.intervalMinutes): Promise<void> {
         if (!ports.alarms) return;
         if (!current.enabled) {
             await ports.alarms.clear(alarmName);
             return;
         }
         await ports.alarms.create(alarmName, {
-            delayInMinutes: current.intervalMinutes,
+            delayInMinutes,
             periodInMinutes: current.intervalMinutes,
         });
+    }
+
+    function computeMissingAlarmDelayMinutes(current: CloudAutoSyncStatus): number {
+        if (current.lastAttemptAt === null) return current.intervalMinutes;
+        const intervalMs = current.intervalMinutes * 60_000;
+        const elapsed = ports.now() - current.lastAttemptAt;
+        if (elapsed <= 0) return current.intervalMinutes;
+        if (elapsed >= intervalMs) return 1;
+        return Math.max(1, Math.min(current.intervalMinutes, (intervalMs - elapsed) / 60_000));
     }
 
     async function configure(patch: CloudAutoSyncConfigPatch): Promise<CloudAutoSyncStatus> {
@@ -179,21 +189,26 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
         const enabled = patch.enabled ?? current.enabled;
         const intervalMinutes = patch.intervalMinutes ?? current.intervalMinutes;
         const includeSensitive = patch.includeSensitive ?? current.includeSensitive;
+        const scopeUpdated = patch.includeSensitive !== undefined || patch.learningScope !== undefined;
+        const shouldResetBlockedState = !enabled
+            || (scopeUpdated && (current.state === 'passphrase-locked' || current.state === 'conflict'));
         const next: CloudAutoSyncStatus = {
             ...current,
             enabled,
             intervalMinutes,
             includeSensitive,
             learningScope,
-            ...(!enabled ? {state: 'idle' as const, nextRetryAt: null, consecutiveFailures: 0, conflictCount: 0} : {nextRetryAt: null}),
+            ...(shouldResetBlockedState
+                ? {state: 'idle' as const, nextRetryAt: null, consecutiveFailures: 0, conflictCount: 0}
+                : {nextRetryAt: null}),
         };
-        if (!enabled) delete next.lastErrorKey;
+        if (shouldResetBlockedState) delete next.lastErrorKey;
         await save(next);
         await syncAlarm(next);
         return next;
     }
 
-    async function safeCancel(id: string): Promise<void> {
+    async function safeCancel(id?: string): Promise<void> {
         try {await ports.cancel(id);} catch { /* 清理失败不影响状态记录。 */ }
     }
 
@@ -203,7 +218,7 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
         if (!current.enabled && !options.force) return current;
         if (options.signal?.aborted) return current;
         if (!options.force && (current.state === 'passphrase-locked' || current.state === 'conflict')) return current;
-        if (!options.force && current.nextRetryAt !== null && now < current.nextRetryAt) return current;
+        if (!options.force && current.nextRetryAt !== null && now + ALARM_JITTER_GRACE_MS < current.nextRetryAt) return current;
         if (!ports.isOnline()) {
             const offline: CloudAutoSyncStatus = {...current, state: 'offline', lastAttemptAt: now};
             return save(offline);
@@ -248,16 +263,14 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
                 await ports.commit(preview.id, resolved.passphrase, 'upload', {}, commitOptions);
             } else {
                 const configConflicts = preview.changes.filter(change => change.conflict || change.recommended === null);
-                const missingBaselineConflict = !preview.hasBaseline && (
-                    preview.changes.length > 0
-                    || preview.includeSensitive !== preview.remoteIncludesSensitive
-                );
+                const sensitiveScopeMismatch = preview.includeSensitive !== preview.remoteIncludesSensitive;
+                const missingBaselineConflict = !preview.hasBaseline && preview.changes.length > 0;
                 const readOnlyUploadNeeded = preview.canUpload === false && (
                     preview.changes.some(change => change.recommended === 'local')
                     || Boolean(preview.learningSummary?.hasAnyChanges)
                     || (preview.keyMode === 'custom' && preview.remoteKeyMode === 'app')
                 );
-                if (missingBaselineConflict || configConflicts.length > 0 || readOnlyUploadNeeded) {
+                if (sensitiveScopeMismatch || missingBaselineConflict || configConflicts.length > 0 || readOnlyUploadNeeded) {
                     const previewId = preview.id;
                     preview = null;
                     await safeCancel(previewId);
@@ -269,11 +282,21 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
                         lastErrorKey: 'settings.cloud.autoSync.statusConflict',
                     });
                 }
-                const choices = Object.fromEntries(
-                    preview.changes.map(change => [change.id, change.recommended!]),
-                );
-                const direction: DriveSyncDirection = preview.canUpload === false ? 'download' : 'merge';
-                await ports.commit(preview.id, resolved.passphrase, direction, choices, commitOptions);
+                const isNoOp = preview.hasBaseline
+                    && preview.changes.length === 0
+                    && !preview.learningSummary?.hasAnyChanges
+                    && !preview.encryptionUpgradeNeeded;
+                if (isNoOp) {
+                    const previewId = preview.id;
+                    preview = null;
+                    await safeCancel(previewId);
+                } else {
+                    const choices = Object.fromEntries(
+                        preview.changes.map(change => [change.id, change.recommended!]),
+                    );
+                    const direction: DriveSyncDirection = preview.canUpload === false ? 'download' : 'merge';
+                    await ports.commit(preview.id, resolved.passphrase, direction, choices, commitOptions);
+                }
             }
             preview = null;
             const synced: CloudAutoSyncStatus = {
@@ -343,12 +366,42 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
         return save(next);
     }
 
+    async function resetAfterDelete(): Promise<CloudAutoSyncStatus> {
+        const current = await load();
+        const next: CloudAutoSyncStatus = {
+            ...current,
+            state: 'idle',
+            nextRetryAt: null,
+            consecutiveFailures: 0,
+            conflictCount: 0,
+        };
+        delete next.lastErrorKey;
+        return save(next);
+    }
+
+    async function notifyCredentialsUpdated(): Promise<CloudAutoSyncStatus> {
+        const current = await load();
+        if (current.state !== 'error' && current.nextRetryAt === null && current.consecutiveFailures === 0) {
+            return current;
+        }
+        const next: CloudAutoSyncStatus = {
+            ...current,
+            state: current.state === 'error' ? 'idle' : current.state,
+            nextRetryAt: null,
+            consecutiveFailures: 0,
+        };
+        if (current.state === 'error') delete next.lastErrorKey;
+        return save(next);
+    }
+
     function install(): Promise<void> {
-        ports.alarms?.onAlarm.addListener(alarm => {
+        ports.alarms?.onAlarm?.addListener(alarm => {
             if (alarm.name !== alarmName) return;
             void exclusive(() => runOnce()).catch(() => undefined);
         });
         return exclusive(async () => {
+            // 清理上一个 MV3 Service Worker 周期中可能遗留的未完成自动同步预览，避免阻塞用户手动同步。
+            await safeCancel();
             const current = await load();
             if (!ports.alarms) return;
             if (!current.enabled) {
@@ -356,7 +409,9 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
                 return;
             }
             const existing = await ports.alarms.get(alarmName);
-            if (!existing || (existing.periodInMinutes !== undefined && existing.periodInMinutes !== current.intervalMinutes)) {
+            if (!existing) {
+                await syncAlarm(current, computeMissingAlarmDelayMinutes(current));
+            } else if (existing.periodInMinutes !== undefined && existing.periodInMinutes !== current.intervalMinutes) {
                 await syncAlarm(current);
             }
         });
@@ -368,7 +423,9 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
         runNow: (signal?: AbortSignal) => exclusive(() => runOnce({force: true, signal})),
         runScheduled: (signal?: AbortSignal) => exclusive(() => runOnce({force: false, signal})),
         resetAfterManualSync: (syncedAt?: number) => exclusive(() => resetAfterManualSync(syncedAt)),
+        resetAfterDelete: () => exclusive(resetAfterDelete),
         notifyPassphraseChanged: () => exclusive(notifyPassphraseChanged),
+        notifyCredentialsUpdated: () => exclusive(notifyCredentialsUpdated),
         install,
     };
 }

@@ -360,14 +360,20 @@ describe('Dropbox sync service and background runtime', () => {
         });
 
         // Tab listeners cancel pending tab operations (including storage failure swallow)
+        const pendingForTab = await handler.handle(
+            {type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'prepare', clientId: 'client-1', includeSensitive: false},
+            trustedContext,
+        );
+        expect(pendingForTab).toMatchObject({success: true});
         const {configStorage} = await import('@/src/platform/storage/configStorageRuntime');
+        const getItemCallsBefore = vi.mocked(configStorage.getItem).mock.calls.length;
         vi.mocked(configStorage.getItem)
             .mockRejectedValueOnce(new Error('storage offline'))
             .mockRejectedValueOnce(new Error('storage offline'));
         mocks.tabRemovedListeners.forEach(fn => fn(77));
         mocks.tabUpdatedListeners.forEach(fn => fn(77, {status: 'loading'}));
         mocks.tabUpdatedListeners.forEach(fn => fn(77, {status: 'complete'}));
-        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalled());
+        await vi.waitFor(() => expect(vi.mocked(configStorage.getItem).mock.calls.length).toBeGreaterThanOrEqual(getItemCallsBefore + 2));
     });
 
     it('defers service initialization, caches idle probes, recovers persisted MV3 previews, and handles pre-init probe races cleanly', async () => {

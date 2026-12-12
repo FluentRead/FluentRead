@@ -189,9 +189,11 @@ describe('OneDrive browser OAuth + PKCE + session storage', () => {
     });
 
     it('rejects invalid redirects, bad callbacks, missing scopes, and bad account payloads', async () => {
-        // Invalid redirect URI
+        // Invalid redirect URI & throwing getRedirectURL
         {
             const f = createFixture();
+            vi.mocked(f.identity.getRedirectURL).mockImplementationOnce(() => {throw new Error('unsupported redirect');});
+            expect(f.auth.availability()).toEqual({available: false, reason: 'settings.onedrive.error.invalidRedirect'});
             vi.mocked(f.identity.getRedirectURL).mockReturnValue('http://fixture.invalid/onedrive');
             await expect(f.auth.open(true)).rejects.toMatchObject({
                 errorKey: 'settings.onedrive.error.invalidRedirect',
@@ -270,12 +272,14 @@ describe('OneDrive browser OAuth + PKCE + session storage', () => {
                 errorKey: 'settings.onedrive.error.networkFailed',
             });
         }
-        // Unexpected synchronous throw from getRedirectURL
+        // Unexpected synchronous throw from getRedirectURL inside launchAndExchange (after availability() passes)
         {
             const f = createFixture();
-            vi.mocked(f.identity.getRedirectURL).mockImplementationOnce(() => {
-                throw new Error('unexpected runtime failure');
-            });
+            vi.mocked(f.identity.getRedirectURL)
+                .mockReturnValueOnce(redirect)
+                .mockImplementationOnce(() => {
+                    throw new Error('unexpected runtime failure');
+                });
             await expect(f.auth.open(true)).rejects.toMatchObject({
                 errorKey: 'settings.onedrive.error.networkFailed',
             });

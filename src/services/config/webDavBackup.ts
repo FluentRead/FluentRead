@@ -17,18 +17,25 @@ export interface WebDavBackupPorts extends Omit<DriveSyncPorts<WebDavSession>, '
 }
 export function createWebDavBackup(ports: WebDavBackupPorts) {
     const availability = () => ({available: true, reason: ''});
-    const sync = createRemoteConfigSync({...ports, auth: {
-        availability,
-        async open(interactive = false, signal?: AbortSignal) {
-            const connection = await ports.connections.read();
-            signal?.throwIfAborted();
-            if (!connection) throw new WebDavError('missing');
-            if (interactive) await ports.api.test(connection, signal);
-            signal?.throwIfAborted();
-            return createWebDavSession(connection, ports.connections.read);
+    let lastConnectionRevision: string | null = null;
+    const sync = createRemoteConfigSync({
+        ...ports,
+        matchesAccountId: (storedAccountId) => lastConnectionRevision !== null && storedAccountId === `webdav:${lastConnectionRevision}`,
+        sessionVersion: (session) => session.connection.revision,
+        auth: {
+            availability,
+            async open(interactive = false, signal?: AbortSignal) {
+                const connection = await ports.connections.read();
+                signal?.throwIfAborted();
+                if (!connection) throw new WebDavError('missing');
+                if (interactive) await ports.api.test(connection, signal);
+                signal?.throwIfAborted();
+                lastConnectionRevision = connection.revision;
+                return createWebDavSession(connection, ports.connections.read);
+            },
+            async disconnect() {},
         },
-        async disconnect() {},
-    }});
+    });
     let queue: Promise<unknown> = Promise.resolve();
     const pendingPreviews = new Set<{tabId?: number; clientId?: string; cancelled: boolean}>();
     function preview<T>(tabId: number | undefined, clientId: string | undefined, operation: () => Promise<T>): Promise<T> {
@@ -85,6 +92,10 @@ export function createWebDavBackup(ports: WebDavBackupPorts) {
         commitDelete: (...args: Parameters<typeof sync.commitDelete>) => exclusive(() => sync.commitDelete(...args)),
         commit: (...args: Parameters<typeof sync.commit>) => exclusive(() => sync.commit(...args)),
         cancel: (...args: Parameters<typeof sync.cancel>) => {if (args[0] === undefined) cancelPreviews(args[1], args[2]); return sync.cancel(...args);},
-        cancelTab: (...args: Parameters<typeof sync.cancelTab>) => {cancelPreviews(args[0]); return sync.cancelTab(...args);},
+        cancelTab: (tabId: number) => {
+            cancelPreviews(tabId);
+            sync.abortTab(tabId);
+            return exclusive(() => sync.cancelTab(tabId));
+        },
     };
 }

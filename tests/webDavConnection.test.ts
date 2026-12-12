@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import {createWebDavConnectionStore, createWebDavSession, normalizeWebDavBackupPath, normalizeWebDavUrl, parseWebDavConnection, webDavConnectionSummary, WebDavError} from '@/src/platform/webdav/connection';
+import {createWebDavConnectionStore, createWebDavSession, isLegacyWebDavAccountId, normalizeWebDavBackupPath, normalizeWebDavUrl, parseWebDavConnection, webDavAccountId, webDavConnectionSummary, WebDavError} from '@/src/platform/webdav/connection';
 
 const input = {url: 'https://dav.fixture.invalid/base', username: 'fixture-user', password: 'fixture-app-password', revision: null};
 describe('WebDAV 本机连接边界', () => {
@@ -93,7 +93,10 @@ describe('WebDAV 本机连接边界', () => {
         const connection = parseWebDavConnection({...input, username: '虚构用户'}, null);
         const session = createWebDavSession(connection, async () => connection);
         expect(session.account.email).toBe('虚构用户 · dav.fixture.invalid');
-        expect(session.account.id).toBe(`webdav:${connection.revision}`);
+        expect(session.account.id).toBe('webdav:https://dav.fixture.invalid/base/FluentRead/:虚构用户');
+        expect(webDavAccountId(connection)).toBe(session.account.id);
+        expect(isLegacyWebDavAccountId(`webdav:${connection.revision}`, connection)).toBe(true);
+        expect(isLegacyWebDavAccountId(session.account.id, connection)).toBe(false);
         const auth = await session.request(async value => value);
         expect(Buffer.from(auth.slice(6), 'base64').toString()).toBe('虚构用户:fixture-app-password');
         for (const current of [null, {...connection, revision: 'changed'}]) {

@@ -8,6 +8,7 @@ import {CloudSyncError, type CloudSyncAccount, type CloudSyncSession} from '@/sr
 import {cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 import {
     createPkceOAuthClient,
+    isValidHttpsRedirectUri,
     PkceOAuthError,
     type PkceOAuthErrorCode,
     type PkceOAuthIdentity,
@@ -135,6 +136,11 @@ export function createDropboxAuth(ports: DropboxAuthPorts) {
         if (!ports.identity?.getRedirectURL || !ports.identity.launchWebAuthFlow) {
             return {available: false, reason: 'settings.dropbox.error.unsupported'};
         }
+        let redirectUri = '';
+        try {redirectUri = ports.identity.getRedirectURL(DROPBOX_REDIRECT_PATH);} catch {redirectUri = '';}
+        if (!isValidHttpsRedirectUri(redirectUri)) {
+            return {available: false, reason: 'settings.dropbox.error.callback'};
+        }
         if (!DROPBOX_APP_KEY_PATTERN.test(ports.appKey)) {
             return {available: false, reason: 'settings.dropbox.error.notConfigured'};
         }
@@ -182,7 +188,12 @@ export function createDropboxAuth(ports: DropboxAuthPorts) {
     async function open(interactive = false, signal?: AbortSignal): Promise<CloudSyncSession> {
         const supported = availability();
         if (!supported.available) {
-            throw new DropboxError(supported.reason.endsWith('.unsupported') ? 'unsupported' : 'notConfigured');
+            const key: DropboxErrorKey = supported.reason.endsWith('.unsupported')
+                ? 'unsupported'
+                : supported.reason.endsWith('.callback')
+                    ? 'callback'
+                    : 'notConfigured';
+            throw new DropboxError(key);
         }
         signal?.throwIfAborted();
         const version = generation;

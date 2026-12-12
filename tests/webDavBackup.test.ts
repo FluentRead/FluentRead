@@ -169,8 +169,18 @@ describe('WebDAV 配置云备份事务',()=>{
         const writes=vi.mocked(f.ports.api.write).mock.calls.length;
         await expect(f.service.commit(preview.id,password,'upload',{},7,'fixture-page')).rejects.toThrow('同步连接已变化');
         expect(vi.mocked(f.ports.api.write).mock.calls.length).toBe(writes);
+        // 仅轮换密码（相同 URL/子目录/账号）保留三方合并基线；更换目标地址/账号才重置基线。
+        const rotatedPreview=await f.service.prepare(password, 7, 'fixture-page', true);expect(rotatedPreview.hasBaseline).toBe(true);
+        await f.service.cancel(rotatedPreview.id,7,'fixture-page');
+        // 兼容升级：旧版 state.accountId = webdav:<revision> 在升级后仍保留基线。
+        await f.ports.writeState({...f.state,accountId:`webdav:${changed.revision}`});
+        const upgradedPreview=await f.service.prepare(password, 7, 'fixture-page', true);expect(upgradedPreview.hasBaseline).toBe(true);
+        await f.service.cancel(upgradedPreview.id,7,'fixture-page');
+        const otherTarget=parseWebDavConnection({...saved,url:'https://dav-other.fixture.invalid/base/',password:'fixture-other-password',revision:changed.revision},changed);
+        await f.connections.write(otherTarget);
         const firstForNewConnection=await f.service.prepare(password, 7, 'fixture-page', true);expect(firstForNewConnection.hasBaseline).toBe(false);
         await f.service.cancel(firstForNewConnection.id,7,'fixture-page');
+        await f.connections.write({...changed,revision:otherTarget.revision});
         saved=(await f.service.settings())!;
         const changedSummary=await f.service.save({...saved,password:'fixture-new-password'},7,'fixture-page');
         expect(changedSummary.revision).not.toBe(saved.revision);

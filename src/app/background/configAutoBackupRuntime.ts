@@ -9,6 +9,7 @@ import type {ConfigAutoBackupState} from '@/src/services/config/autoBackup';
 export const CONFIG_AUTO_BACKUP_ALARM = 'fluentread-config-auto-backup' as const;
 export const CONFIG_AUTO_BACKUP_INTERVAL_MINUTES = 6 * 60;
 export const CONFIG_AUTO_BACKUP_INTERVAL_MS = CONFIG_AUTO_BACKUP_INTERVAL_MINUTES * 60 * 1000;
+export const CONFIG_AUTO_BACKUP_ALARM_JITTER_MS = 30_000;
 
 export interface ConfigAutoBackupAlarm {
     name: string;
@@ -36,12 +37,12 @@ export interface InstalledConfigAutoBackupRuntime {
     ready: Promise<void>;
 }
 
-function isSavedAtDue(lastSavedAt: string | undefined, now: number): boolean {
+function isSavedAtDue(lastSavedAt: string | undefined, now: number, jitterMs = 0): boolean {
     if (!lastSavedAt) return true;
     const lastSavedTime = new Date(lastSavedAt).getTime();
     return !Number.isFinite(lastSavedTime)
         || lastSavedTime > now
-        || now - lastSavedTime >= CONFIG_AUTO_BACKUP_INTERVAL_MS;
+        || now - lastSavedTime >= CONFIG_AUTO_BACKUP_INTERVAL_MS - jitterMs;
 }
 
 export function isConfigAutoBackupDue(state: ConfigAutoBackupState, now: number): boolean {
@@ -73,13 +74,13 @@ export function installConfigAutoBackupRuntime(
             ? dependencies.getLastSavedAt()
             : dependencies.getSnapshot().entries.at(-1)?.savedAt
     );
-    const captureIfDue = (): Promise<boolean> => {
+    const captureIfDue = (jitterMs = 0): Promise<boolean> => {
         const capture = captureQueue
             .catch(() => false)
             .then(async () => {
                 await dependencies.ready;
                 const now = dependencies.now();
-                if (!isSavedAtDue(readLastSavedAt(), now)) return false;
+                if (!isSavedAtDue(readLastSavedAt(), now, jitterMs)) return false;
                 await dependencies.capture({savedAt: new Date(now).toISOString()});
                 return true;
             });
@@ -89,7 +90,7 @@ export function installConfigAutoBackupRuntime(
 
     dependencies.alarms.onAlarm.addListener((alarm) => {
         if (alarm.name !== CONFIG_AUTO_BACKUP_ALARM) return;
-        void captureIfDue().catch((error) => {
+        void captureIfDue(CONFIG_AUTO_BACKUP_ALARM_JITTER_MS).catch((error) => {
             dependencies.warn('[FluentRead] 自动配置备份执行失败', error);
         });
     });

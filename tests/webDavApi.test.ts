@@ -21,6 +21,7 @@ describe('WebDAV 文件协议', () => {
         const active = createWebDavSession(saved, async () => saved);
         let current: string | null = null;
         const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+            if (init?.method === 'PROPFIND') return response(null, 404);
             if (init?.method === 'MKCOL') return response(null, 201);
             if (init?.method === 'PUT') {current = init.body as string; return response(null, 201);}
             if (init?.method === 'DELETE') {current = null; return response(null, 204);}
@@ -35,7 +36,7 @@ describe('WebDAV 文件协议', () => {
         expect(await api.read(active)).toBeNull();
         const folders = fetcher.mock.calls.filter(([, init]) => init?.method === 'MKCOL').map(([url]) => url);
         expect(folders).toEqual(backupPath ? [saved.url + 'Backups/', saved.url + 'Backups/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/'] : []);
-        expect(fetcher.mock.calls.filter(([, init]) => init?.method !== 'MKCOL').every(([url]) => url === expected)).toBe(true);
+        expect(fetcher.mock.calls.filter(([, init]) => init?.method !== 'MKCOL' && init?.method !== 'PROPFIND').every(([url]) => url === expected)).toBe(true);
         expect(fetcher.mock.calls.find(([, init]) => init?.method === 'PUT')?.[1]?.headers).toMatchObject({'If-None-Match': '*'});
         expect(fetcher.mock.calls.find(([, init]) => init?.method === 'DELETE')?.[1]?.headers).toMatchObject({'If-Match': '"one"'});
     });
@@ -194,7 +195,7 @@ describe('WebDAV 文件协议', () => {
         await expect(createWebDavApi(existing).read(session)).rejects.toMatchObject({code: 'http', status: 409});
     });
     it('只读测试使用 Depth:0，备份只在专属目录内写入并带新建条件', async () => {
-        const fetcher = vi.fn().mockResolvedValueOnce(response(xml, 207)).mockResolvedValueOnce(response(null, 404)).mockResolvedValueOnce(response(null, 201)).mockResolvedValueOnce(response(null, 201)).mockResolvedValueOnce(response(content, 200, {etag: '"one"', 'last-modified': 'fixture-time'}));
+        const fetcher = vi.fn().mockResolvedValueOnce(response(xml, 207)).mockResolvedValueOnce(response(null, 404)).mockResolvedValueOnce(response(null, 404)).mockResolvedValueOnce(response(null, 201)).mockResolvedValueOnce(response(null, 201)).mockResolvedValueOnce(response(content, 200, {etag: '"one"', 'last-modified': 'fixture-time'}));
         const api = createWebDavApi(fetcher);
         await api.test(connection);
         for (const valid of [xml.replaceAll('d:', '').replace('xmlns:d', 'xmlns'), xml.replace('<d:collection/>', '<d:collection></d:collection>')]) await createWebDavApi(vi.fn(async () => response(valid, 207))).test(connection);
@@ -202,12 +203,18 @@ describe('WebDAV 文件协议', () => {
         expect(await api.read(session)).toBeNull();
         const file = await api.write(session, content, null);
         expect(file).toMatchObject({id: connection.url+'FluentRead/fluentread-config.encrypted.json', etag: '"one"', modifiedTime: 'fixture-time'});
-        expect(fetcher.mock.calls[2][1]).toMatchObject({method: 'MKCOL'});
-        expect(fetcher.mock.calls[3][1]).toMatchObject({method: 'PUT', headers: {'If-None-Match': '*'}, body: content});
+        expect(fetcher.mock.calls[2][1]).toMatchObject({method: 'PROPFIND'});
+        expect(fetcher.mock.calls[3][1]).toMatchObject({method: 'MKCOL'});
+        expect(fetcher.mock.calls[4][1]).toMatchObject({method: 'PUT', headers: {'If-None-Match': '*'}, body: content});
         expect(fetcher.mock.calls.every(([url]) => url.startsWith(connection.url))).toBe(true);
     });
-    it('已有目录可新建，已存在备份只使用强 ETag 条件覆盖；没有 ETag 仍可读取', async () => {
-        const fetcher = vi.fn().mockResolvedValueOnce(response(null, 405)).mockResolvedValueOnce(response(null, 204)).mockResolvedValueOnce(response(content, 200)).mockResolvedValueOnce(response(null, 405)).mockResolvedValueOnce(response(null,501));
+    it('已有目录可新建（跳过 MKCOL），已存在备份只使用强 ETag 条件覆盖；没有 ETag 仍可读取', async () => {
+        const existingDirXml = xml.replace('/base/', '/base/FluentRead/');
+        const skipMkcolFetcher = vi.fn().mockResolvedValueOnce(response(existingDirXml, 207)).mockResolvedValueOnce(response(null, 204)).mockResolvedValueOnce(response(content, 200, {etag: '"dir-ok"'}));
+        expect(await createWebDavApi(skipMkcolFetcher).write(session, content, null)).toMatchObject({etag: '"dir-ok"'});
+        expect(skipMkcolFetcher.mock.calls.some(([, init]) => init?.method === 'MKCOL')).toBe(false);
+
+        const fetcher = vi.fn().mockResolvedValueOnce(response(null, 404)).mockResolvedValueOnce(response(null, 405)).mockResolvedValueOnce(response(null, 204)).mockResolvedValueOnce(response(content, 200)).mockResolvedValueOnce(response(null, 405)).mockResolvedValueOnce(response(null,501));
         const api = createWebDavApi(fetcher);
         const first = await api.write(session, content, null);
         expect(first.etag).toBeUndefined();
@@ -230,6 +237,8 @@ describe('WebDAV 文件协议', () => {
         const first = {id: connection.url+'FluentRead/fluentread-config.encrypted.json', version: '1', modifiedTime: '', etag: '"one"'};
         await expect(createWebDavApi(vi.fn(async () => response('private', 412))).write(session, content, first)).rejects.toMatchObject({code: 'conflict'});
         await expect(createWebDavApi(vi.fn(async () => response(null, 403))).write(session, content, null)).rejects.toMatchObject({code: 'forbidden'});
+        const mkcolFailFetcher = vi.fn().mockResolvedValueOnce(response(null, 404)).mockResolvedValueOnce(response(null, 500));
+        await expect(createWebDavApi(mkcolFailFetcher).write(session, content, null)).rejects.toMatchObject({code: 'http', status: 500});
     });
     it('拒绝不正确的 WebDAV 响应、损坏或超大文件；上传只允许密文', async () => {
         for (const bad of [response('HTML', 200), response('private', 404), response('<x/>', 207), response('<!DOCTYPE x>'+xml, 207), response(xml.replace('200 OK','403 Forbidden'), 207), response(null, 207), response(xml.replace('xmlns:d="DAV:"', 'xmlns:d="DAV:" xmlns:d="urn:wrong"'), 207), response(xml.replace('<d:collection/>', '<wrong:collection/>'), 207), response(xml.replace('200 OK', '403 Forbidden').replace('</d:response>', '<d:propstat><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>'), 207)]) await expect(createWebDavApi(vi.fn(async () => bad)).test(connection)).rejects.toThrow(WebDavError);
@@ -251,6 +260,13 @@ describe('WebDAV 文件协议', () => {
         await expect(createWebDavApi(vi.fn(async () => {throw new Error('fixture-private');})).read(session)).rejects.toMatchObject({code: 'network'});
         const fetcher = vi.fn(async (_url, init) => new Promise<Response>((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('abort')))));
         await expect(createWebDavApi(fetcher, {timeoutMs: 1}).read(session)).rejects.toMatchObject({code: 'timeout'});
+        // 调用方主动取消时透传 AbortSignal 原因，而非误判为 timeout
+        const callerAbort = new AbortController();
+        const abortFetcher = vi.fn(async () => {
+            callerAbort.abort(new DOMException('Caller aborted', 'AbortError'));
+            throw new Error('aborted');
+        });
+        await expect(createWebDavApi(abortFetcher).read(session, callerAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
     });
     it('首次备份的 404 正文取消同步失败仍返回缺失，并清除请求计时器', async () => {
         vi.useFakeTimers();

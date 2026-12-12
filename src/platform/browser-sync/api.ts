@@ -34,6 +34,13 @@ export interface BrowserSyncApiOptions {
     maxDecompressedBytes?: number;
 }
 
+const CORRUPT_VERSION_PREFIX = 'corrupt:';
+
+function isWriteRateLimitError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return /MAX_WRITE_OPERATIONS/iu.test(message);
+}
+
 function isQuotaStorageError(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error ?? '');
     return /quota|QUOTA_BYTES|max_items/iu.test(message);
@@ -46,10 +53,20 @@ function mapCodecError(error: unknown): BrowserSyncError {
         if (error.code === 'integrity') return new BrowserSyncError('integrity', error.message);
         return new BrowserSyncError('corrupt', error.message);
     }
+    if (isWriteRateLimitError(error)) {
+        return new BrowserSyncError('storage', '浏览器同步写入过于频繁，请稍后重试。');
+    }
     if (isQuotaStorageError(error)) {
         return new BrowserSyncError('quota', '浏览器原生同步存储空间不足（上限约 92 KB）。');
     }
     return new BrowserSyncError('storage', '读写浏览器原生同步存储失败，请稍后重试。');
+}
+
+async function computeCorruptSnapshot(items: Record<string, unknown>, keys: readonly string[]): Promise<{version: string; content: string}> {
+    const content = JSON.stringify(keys.map(key => [key, items[key]]));
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
+    const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    return {version: `${CORRUPT_VERSION_PREFIX}${hash}`, content};
 }
 
 function assertEncryptedEnvelope(content: string): void {
@@ -112,6 +129,43 @@ export function createBrowserSyncApi(options: BrowserSyncApiOptions = {}) {
             if (error instanceof DOMException && error.name === 'AbortError') throw error;
             throw mapCodecError(error);
         }
+    }
+
+    async function readForDelete(session: BrowserSyncSession, signal?: AbortSignal): Promise<CloudSyncRemote | null> {
+        const items = await readItems(session, signal);
+        const allKeys = collectAllBrowserSyncKeys(Object.keys(items));
+        if (allKeys.length === 0) return null;
+        try {
+            const decoded = await decodeBrowserSyncPayload(items, {
+                maxDecompressedBytes: options.maxDecompressedBytes,
+                decompressionStream: options.decompressionStream,
+            });
+            signal?.throwIfAborted();
+            if (decoded) {
+                return {
+                    file: {
+                        id: BROWSER_SYNC_FILE_ID,
+                        version: decoded.manifest.revision,
+                        modifiedTime: decoded.manifest.modifiedTime,
+                        conditionalVersion: true,
+                    },
+                    content: decoded.content,
+                };
+            }
+        } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') throw error;
+            // 损坏或半同步的清单/分片仍需支持通过删除流程彻底清理。
+        }
+        const corrupt = await computeCorruptSnapshot(items, allKeys);
+        return {
+            file: {
+                id: BROWSER_SYNC_FILE_ID,
+                version: corrupt.version,
+                modifiedTime: '',
+                conditionalVersion: true,
+            },
+            content: corrupt.content,
+        };
     }
 
     async function write(session: BrowserSyncSession, content: string, previous: CloudSyncFile | null): Promise<CloudSyncFile> {
@@ -179,20 +233,27 @@ export function createBrowserSyncApi(options: BrowserSyncApiOptions = {}) {
             throw new BrowserSyncError('version', '浏览器同步备份缺少有效的条件版本号，已阻止删除。');
         }
         const existingItems = await readItems(session);
-        const rawManifest = existingItems[BROWSER_SYNC_MANIFEST_KEY];
-        if (rawManifest !== undefined && rawManifest !== null) {
-            let existingManifest: ReturnType<typeof parseBrowserSyncManifest> = null;
-            try {
-                existingManifest = parseBrowserSyncManifest(rawManifest);
-            } catch (error) {
-                throw mapCodecError(error);
-            }
-            if (existingManifest && existingManifest.revision !== previous.version) {
-                throw new BrowserSyncError('conflict', '浏览器同步备份已变化，请重新检查后再删除。');
-            }
-        }
         const allKeys = collectAllBrowserSyncKeys(Object.keys(existingItems));
         if (allKeys.length === 0) return;
+        if (previous.version.startsWith(CORRUPT_VERSION_PREFIX)) {
+            const current = await computeCorruptSnapshot(existingItems, allKeys);
+            if (current.version !== previous.version) {
+                throw new BrowserSyncError('conflict', '浏览器同步备份已变化，请重新检查后再删除。');
+            }
+        } else {
+            const rawManifest = existingItems[BROWSER_SYNC_MANIFEST_KEY];
+            if (rawManifest !== undefined && rawManifest !== null) {
+                let existingManifest: ReturnType<typeof parseBrowserSyncManifest> = null;
+                try {
+                    existingManifest = parseBrowserSyncManifest(rawManifest);
+                } catch (error) {
+                    throw mapCodecError(error);
+                }
+                if (existingManifest && existingManifest.revision !== previous.version) {
+                    throw new BrowserSyncError('conflict', '浏览器同步备份已变化，请重新检查后再删除。');
+                }
+            }
+        }
         await session.request(async () => {
             try {
                 await session.storage.remove(allKeys);
@@ -237,5 +298,5 @@ export function createBrowserSyncApi(options: BrowserSyncApiOptions = {}) {
         };
     }
 
-    return {read, write, remove, inspectQuota};
+    return {read, readForDelete, write, remove, inspectQuota};
 }

@@ -197,7 +197,7 @@ describe('background 自动配置备份', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(capture).toHaveBeenCalledOnce();
 
-        now += CONFIG_AUTO_BACKUP_INTERVAL_MINUTES * 60 * 1000;
+        now += CONFIG_AUTO_BACKUP_INTERVAL_MINUTES * 60 * 1000 - 10_000;
         alarms.fire();
         await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(2));
         expect(state.entries).toHaveLength(3);

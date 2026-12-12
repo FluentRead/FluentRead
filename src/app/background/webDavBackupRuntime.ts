@@ -43,6 +43,7 @@ export function createWebDavBackupRuntime(mutations: ConfigMutationCoordinator) 
             imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
             await saveConfig(imported, {recordHistory: true, immediateHistory: true});
         },
+        runLocalMutation: operation => mutations.run(operation),
         readState: () => configStorage.getItem(WEBDAV_SYNC_STATE_KEY),
         writeState: state => configStorage.setItem(WEBDAV_SYNC_STATE_KEY, state),
         removeState: () => configStorage.removeItem(WEBDAV_SYNC_STATE_KEY),
@@ -55,7 +56,7 @@ export function createWebDavBackupRuntime(mutations: ConfigMutationCoordinator) 
         isAvailable: async () => Boolean(await service.settings()),
         resolvePassphrase: () => passphrases.resolveForSync(),
         prepare: (passphrase, includeSensitive, options) => service.prepare(passphrase, undefined, CLOUD_AUTO_SYNC_CLIENT_ID, includeSensitive, options),
-        commit: (id, passphrase, direction, choices, options) => mutations.run(() => service.commit(id, passphrase, direction, choices, undefined, CLOUD_AUTO_SYNC_CLIENT_ID, options)),
+        commit: (id, passphrase, direction, choices, options) => service.commit(id, passphrase, direction, choices, undefined, CLOUD_AUTO_SYNC_CLIENT_ID, options),
         cancel: id => service.cancel(id, undefined, CLOUD_AUTO_SYNC_CLIENT_ID),
         isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
         now: Date.now,
@@ -64,7 +65,7 @@ export function createWebDavBackupRuntime(mutations: ConfigMutationCoordinator) 
     browser.tabs.onRemoved.addListener((tabId: number) => {void service.cancelTab(tabId).catch(() => undefined);});
     browser.tabs.onUpdated.addListener((tabId: number, change: {status?: string}) => {if (change.status === 'loading') void service.cancelTab(tabId).catch(() => undefined);});
     return createWebDavBackupHandler(
-        {...service, commit: (...args) => mutations.run(() => service.commit(...args))},
+        service,
         sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
         {passphrases, autoSync},
     );

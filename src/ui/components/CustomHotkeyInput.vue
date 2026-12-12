@@ -476,9 +476,7 @@ function handleCancel() {
 @keyframes hotkey-spin { to { transform: rotate(360deg); } }
 .hotkey-display kbd, .preset-button kbd { font-family: 'SFMono-Regular', 'SF Mono', monospace; font-size: 12px; font-weight: 500; }
 .hotkey-display kbd { padding: 7px 12px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 7px; color: var(--ink); background: var(--surface); font-size: 16px; }
-.field-hint, .section-note { color: var(--muted); font-size: 11px; line-height: 1.6; }
-.field-hint { margin: 0; }
-.section-note { flex: none; }
+.field-hint { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .hotkey-status { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border: 1px solid transparent; border-radius: 8px; font-size: 12px; line-height: 1.5; }
 .hotkey-status.success { color: var(--fr-success); background: var(--fr-success-soft); }
 .preset-section { display: grid; gap: 10px; }
@@ -486,9 +484,6 @@ function handleCancel() {
 .preset-button { display: flex; min-height: 36px; align-items: center; justify-content: center; padding: 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); cursor: pointer; }
 .preset-button:hover { border-color: var(--brand); background: var(--surface-soft); }
 .preset-button.selected { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
-.help-section { display: flex; align-items: flex-start; gap: 8px; color: var(--muted); }
-.help-icon { display: flex; flex: none; margin-top: 2px; }
-.help-section p { margin: 0; font-size: 11px; line-height: 1.6; }
 .dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 22px; border-top: 1px solid var(--line); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .clear-button, .secondary-button, .primary-button { min-height: 36px; padding: 0 14px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; }
@@ -506,7 +501,6 @@ function handleCancel() {
   .dialog-header, .dialog-body { padding: 16px; }
   .dialog-footer { padding: 12px 16px; }
   .preset-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .section-note { display: none; }
 }
 @media (max-width: 360px) {
   .dialog-footer { align-items: stretch; flex-direction: column-reverse; }

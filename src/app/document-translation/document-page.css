@@ -355,14 +355,6 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 }
 .history-empty strong { font-size: var(--fr-text-base, 13px); font-weight: 600; color: var(--ink); }
 .history-empty p { margin: 6px 0 0; max-width: 280px; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.6; }
-.landing-workflow-pills {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
-  margin: 14px 0 0; padding: 0; list-style: none;
-}
-.landing-workflow-pills li {
-  padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--fr-radius-full, 9999px);
-  color: var(--muted); background: var(--surface-soft); font-size: var(--fr-text-xs, 11px);
-}
 
 .history-filter-empty {
   display: flex; flex-direction: column; align-items: center; gap: 10px;
@@ -594,7 +586,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 }
 .document-taskbar .document-translation-count { display: inline; margin-left: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .document-taskbar .document-translated-meta { display: inline; color: var(--muted); opacity: .88; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.document-taskbar .translation-actions { display: inline-flex; align-items: center; gap: 6px; }
+.document-taskbar .translation-actions { display: flex; align-items: center; gap: 6px; flex: none; margin: 0; }
 .settings-changed-hint-wrap { position: relative; display: inline-flex; align-items: center; }
 .settings-changed-hint {
   display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
@@ -695,7 +687,6 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   min-width: 0; min-height: 30px; height: 30px; padding: 0 11px;
   border-radius: var(--fr-radius-sm, 8px); font-size: var(--fr-text-sm, 12px); white-space: nowrap;
 }
-.document-taskbar .translation-actions { display: flex; flex: none; margin: 0; }
 .document-taskbar .pause-button .spinner { width: 11px; height: 11px; margin-right: 5px; border-width: 1.5px; vertical-align: -1px; }
 
 /* Unified Toolbar Split Action Buttons ([Download | v] & [Translate | v]) */

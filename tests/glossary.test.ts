@@ -1,5 +1,5 @@
 import * as hashModule from '@/src/shared/function/sha256';
-import {findGlossaryMatches, findGlossaryRanges} from '@/src/core/glossary/match';
+import {findGlossaryMatches} from '@/src/core/glossary/match';
 import {hasOnlyCommonWebTerms, matchCommonWebTerms} from '@/src/core/glossary/commonWebTerms';
 import {createHash} from 'node:crypto';
 import {describe, expect, it, vi} from 'vitest';
@@ -544,7 +544,7 @@ describe('术语库范围解释与重复原词一致性', () => {
 
 describe('术语占位符保护与本地回填', () => {
     it('空原词不可匹配，保留原文与显式译法的冲突清楚可读', () => {
-        expect(findGlossaryRanges('API', '', false)).toEqual([]);
+        expect(findGlossaryMatches('API', [{source: '', target: '接口', caseSensitive: false}])).toEqual([]);
         for (const [first, second] of [['', '接口'], ['接口', '']]) {
             const result = resolveGlossary([library({entries: [entry('API', first), {...entry('API', second), id: 'other'}]})], context());
             expect(result.conflicts[0]).toMatchObject({keptTarget: first || 'API', ignoredTarget: second || 'API'});
@@ -751,7 +751,7 @@ describe('术语库高频匹配缓存与 Unicode 快速预筛边界', () => {
 
         // 超过 512 条正则编译缓存触发有界淘汰
         for (let i = 0; i < 520; i += 1) {
-            expect(findGlossaryRanges(`token_${i}`, `token_${i}`, true)).toHaveLength(1);
+            expect(findGlossaryMatches(`token_${i}`, [{source: `token_${i}`, target: `译_${i}`, caseSensitive: true}])).toHaveLength(1);
         }
 
         // 单段落仅命中被冲突剔除的大小写不敏感词条时，跳过该段并保留其他有效词条

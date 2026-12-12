@@ -5,12 +5,7 @@
  * 模块边界：属于后台 composition root，只装配依赖与消息边界；PAT 与端到端口令仅保存在后台加密 IndexedDB 中。
  */
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
-import {config, configReady, prepareHydratedConfigForExport, saveConfig} from '@/src/services/config/store';
-import {prepareConfigForImport} from '@/src/core/config/transfer';
 import {configStorage} from '@/src/platform/storage/configStorageRuntime';
-import {PersonalCorrectionRepository} from '@/src/platform/storage/personalCorrectionRepository';
-import {vocabularyBook} from '@/src/features/vocabulary/repository';
-import {MaterialRepository} from '@/src/features/vocabulary/materialRepository';
 import {createGitHubGistConnectionStore, type GitHubGistConnectionInput} from '@/src/platform/github-gist/connection';
 import {createGitHubGistApi} from '@/src/platform/github-gist/api';
 import {
@@ -19,21 +14,19 @@ import {
     GitHubGistError,
 } from '@/src/platform/github-gist/constants';
 import {createGitHubGistSync} from '@/src/services/config/githubGistSync';
-import {createLearningCloudSync} from '@/src/services/config/learningCloudSync';
-import {createCloudPassphraseStore, type CloudPassphraseSessionStorage} from '@/src/services/config/cloudPassphraseStore';
+import type {createCloudPassphraseStore} from '@/src/services/config/cloudPassphraseStore';
+import type {createCloudAutoSync} from '@/src/services/config/cloudAutoSync';
 import {
-    cloudAutoSyncAlarmName,
-    cloudAutoSyncClientId,
-    cloudAutoSyncStateKey,
-    createCloudAutoSync,
-    type CloudAutoSyncAlarmApi,
-} from '@/src/services/config/cloudAutoSync';
+    attachCloudSyncTabCancellation,
+    createCloudSyncBasePorts,
+    installCloudAutoSyncRuntime,
+    isTrustedCloudSyncSender,
+} from './cloudSyncRuntimeSupport';
 import {
     CloudSyncInvalidActionError,
     createCloudSyncHandler,
     type CloudSyncHandlerMessage,
 } from './handlers/cloudSyncHandler';
-import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import type {ConfigMutationCoordinator, ConfigPersistenceContext} from './handlers/configPersistence';
 
 export {GITHUB_GIST_MESSAGE_TYPE};
@@ -116,56 +109,19 @@ export function createGitHubGistSyncHandler(
 }
 
 export function createGitHubGistSyncRuntime(mutations: ConfigMutationCoordinator) {
-    const sessionStorage = (browser.storage as unknown as {session?: CloudPassphraseSessionStorage}).session;
-    const passphrases = createCloudPassphraseStore({
-        provider: 'github-gist',
-        deviceStorage: configStorage,
-        sessionStorage,
-    });
-    const learning = createLearningCloudSync({
-        vocabulary: vocabularyBook,
-        personalCorrections: new PersonalCorrectionRepository(configStorage),
-        materials: new MaterialRepository(),
-    });
+    const {passphrases, syncPorts} = createCloudSyncBasePorts('github-gist', GITHUB_GIST_SYNC_STATE_KEY, mutations);
     const service = createGitHubGistSync({
         connections: createGitHubGistConnectionStore(configStorage),
         api: createGitHubGistApi((...args) => fetch(...args)),
-        snapshot: prepareHydratedConfigForExport,
-        async apply(value) {
-            await configReady;
-            const imported = prepareConfigForImport({...value, videoServiceDefaultMigrated: true}, config, {credentialMode: 'replace'});
-            if (!imported) throw new Error('配置导入失败');
-            imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
-            await saveConfig(imported, {recordHistory: true, immediateHistory: true});
-        },
-        runLocalMutation: operation => mutations.run(operation),
-        readState: () => configStorage.getItem(GITHUB_GIST_SYNC_STATE_KEY),
-        writeState: state => configStorage.setItem(GITHUB_GIST_SYNC_STATE_KEY, state),
+        ...syncPorts,
         removeState: () => configStorage.removeItem(GITHUB_GIST_SYNC_STATE_KEY),
-        now: Date.now,
-        learning,
     });
-    const autoSyncClientId = cloudAutoSyncClientId('github-gist');
-    const autoSync = createCloudAutoSync({
-        storage: configStorage,
-        alarms: browser.alarms as unknown as CloudAutoSyncAlarmApi,
-        alarmName: cloudAutoSyncAlarmName('github-gist'),
-        stateKey: cloudAutoSyncStateKey('github-gist'),
-        isAvailable: async () => Boolean(await service.getConnection()),
-        resolvePassphrase: () => passphrases.resolveForSync(),
-        prepare: (passphrase, includeSensitive, options) => service.prepare(passphrase, undefined, autoSyncClientId, includeSensitive, options),
-        commit: (id, passphrase, direction, choices, options) => service.commit(id, passphrase, direction, choices, undefined, autoSyncClientId, options),
-        cancel: id => service.cancel(id, undefined, autoSyncClientId),
-        isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
-        now: Date.now,
-    });
-    const ignoreAsyncError = () => undefined;
-    void autoSync.install().catch(ignoreAsyncError);
-    browser.tabs.onRemoved.addListener((tabId: number) => {void service.cancelTab(tabId).catch(ignoreAsyncError);});
-    browser.tabs.onUpdated.addListener((tabId: number, change: {status?: string}) => {if (change.status === 'loading') void service.cancelTab(tabId).catch(ignoreAsyncError);});
-    return createGitHubGistSyncHandler(
+    const autoSync = installCloudAutoSyncRuntime({
+        provider: 'github-gist',
         service,
-        sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
-        {passphrases, autoSync},
-    );
+        passphrases,
+        isAvailable: async () => Boolean(await service.getConnection()),
+    });
+    attachCloudSyncTabCancellation(service);
+    return createGitHubGistSyncHandler(service, isTrustedCloudSyncSender, {passphrases, autoSync});
 }

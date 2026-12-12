@@ -45,10 +45,6 @@ function isSavedAtDue(lastSavedAt: string | undefined, now: number, jitterMs = 0
         || now - lastSavedTime >= CONFIG_AUTO_BACKUP_INTERVAL_MS - jitterMs;
 }
 
-export function isConfigAutoBackupDue(state: ConfigAutoBackupState, now: number): boolean {
-    return isSavedAtDue(state.entries.at(-1)?.savedAt, now);
-}
-
 function getInitialDelayMinutesFromSavedAt(lastSavedAt: string | undefined, now: number): number {
     // alarm 查询期间存储订阅可能更新快照；捕获失败或时间失效时尽快重试。
     if (isSavedAtDue(lastSavedAt, now)) return 1;

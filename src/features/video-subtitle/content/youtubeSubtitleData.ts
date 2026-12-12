@@ -163,8 +163,8 @@ export function buildYoutubeTimedTextUrl(track: YoutubeCaptionTrack): string {
   return url.toString();
 }
 
-function decodeHtmlEntities(value: string): string {
-  if (typeof document !== 'undefined') {
+export function decodeHtmlEntities(value: string, useDom = true): string {
+  if (useDom && typeof document !== 'undefined') {
     return decodeTextareaHtml(value);
   }
   return value

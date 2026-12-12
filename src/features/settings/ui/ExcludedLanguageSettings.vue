@@ -61,6 +61,5 @@ function toggle(value: string): void {
 .excluded-language-option svg.is-visible { visibility: visible; }
 .excluded-language-actions { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 14px; }
 .excluded-language-actions button { padding: 2px 0; border: 0; background: none; color: var(--el-color-primary); font: inherit; cursor: pointer; }
-.excluded-language-hint { margin: 12px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 @media (max-width: 480px) { .excluded-language-options { gap: 8px; } .excluded-language-option { gap: 10px; padding: 9px 12px; } }
 </style>

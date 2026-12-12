@@ -114,7 +114,6 @@ export interface VideoBackgroundResponseMap {
     fluentReadMoveLocalVideoModelToShared: InferenceResponse<{models: VideoTranscriptionModel[]}>;
 }
 export type VideoBackgroundRequestType = keyof VideoBackgroundRequestMap;
-export type VideoBackgroundRequest<K extends VideoBackgroundRequestType = VideoBackgroundRequestType> = {[T in K]: {type: T} & VideoBackgroundRequestMap[T]}[K];
 const videoResponses: {[K in VideoBackgroundRequestType]: Validator<VideoBackgroundResponseMap[K]>} = {
     fluentReadTranscribeLocalVideoAudio: response(isVideoTranscriptionResult),
     fluentReadPrepareLocalVideoModel: response((value): value is VideoBackgroundPreparationResult =>

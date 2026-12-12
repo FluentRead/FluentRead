@@ -6,6 +6,7 @@
  */
 import type JSZip from 'jszip';
 import {parseDocxOrderedNumberingXml, parseDocxRelationshipsXml} from './formatReaders';
+import {findZipEntry} from './zipPreviewShared';
 
 export interface DocxPartMetadata {
     rels: Record<string, string>;
@@ -26,16 +27,6 @@ function loadDocxZip(bytes: Uint8Array): Promise<JSZip> {
         });
     docxZipCache.set(bytes, loading);
     return loading;
-}
-
-function findZipEntry(zip: JSZip, targetPath: string): JSZip.JSZipObject | null {
-    const direct = zip.file(targetPath);
-    if (direct) return direct;
-    const lowered = targetPath.toLowerCase();
-    for (const key of Object.keys(zip.files)) {
-        if (key.toLowerCase() === lowered) return zip.files[key];
-    }
-    return null;
 }
 
 function resolveDocxRelsPath(partPath: string): string {

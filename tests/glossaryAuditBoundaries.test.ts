@@ -2,7 +2,7 @@ import type {TranslationProviderRequest} from '@/src/services/translation/types'
 import {describe, expect, it, vi} from 'vitest';
 import {decodeGlossaryText, parseGlossaryImport, protectGlossaryText, resolveGlossaryEntries,
     type GlossaryLibrary} from '@/src/core/glossary';
-import {findGlossaryMatches, findGlossaryRanges} from '@/src/core/glossary/match';
+import {findGlossaryMatches} from '@/src/core/glossary/match';
 import {Config} from '@/src/core/config/model';
 import {resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
 import {createTranslationBroker} from '@/src/services/translation/broker';
@@ -48,7 +48,7 @@ describe('术语库审计的匹配与原文边界', () => {
     });
 
     it('边界不合格的长命中不消耗其后合法的重叠标点词', () => {
-        expect(findGlossaryRanges('ax.x.x.', 'x.x.', false)).toEqual([{start: 3, end: 7}]);
+        expect(findGlossaryMatches('ax.x.x.', [term('x.x.', '末尾')]).map(({start, end}) => ({start, end}))).toEqual([{start: 3, end: 7}]);
         const packet = protectGlossaryText('ax.x.x.', [term('x.x.', '末尾')]);
         expect(packet.restore(packet.text)).toBe('ax.末尾');
     });

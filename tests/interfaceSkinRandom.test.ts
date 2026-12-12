@@ -9,7 +9,6 @@ import {
   getLocalDayIndex,
   pickNextRandomInterfaceSkin,
   resolveDailyRandomInterfaceSkin,
-  resolveInterfaceSkinForMode,
 } from '@/src/core/config/interfaceSkinRandom'
 import {
   interfaceSkinRandomChineseMessages,
@@ -112,20 +111,6 @@ describe('随机皮肤纯算法引擎', () => {
     expect(pickNextRandomInterfaceSkin('cyber', () => 0, ['matcha', 'sakura'])).toBe('matcha')
     // 未知或已退役的 lastSkin 不应被规范化为 default 而误排除 default
     expect(pickNextRandomInterfaceSkin('retired-skin' as InterfaceSkin, () => 0)).toBe('default')
-  })
-
-  it('resolveInterfaceSkinForMode 按模式分发固定、每日随机与每次随机', () => {
-    const date = new Date(2026, 10, 30, 12, 0, 0)
-    expect(resolveInterfaceSkinForMode({interfaceSkin: 'aurora', interfaceSkinMode: 'fixed'})).toBe('aurora')
-    expect(resolveInterfaceSkinForMode({interfaceSkin: 'unknown', interfaceSkinMode: 'invalid'})).toBe('default')
-    expect(resolveInterfaceSkinForMode({interfaceSkin: 'aurora', interfaceSkinMode: 'random-daily', date}))
-      .toBe(resolveDailyRandomInterfaceSkin(date))
-    expect(resolveInterfaceSkinForMode({
-      interfaceSkin: 'aurora',
-      interfaceSkinMode: 'random-each',
-      lastSkin: 'default',
-      random: () => 0,
-    })).toBe('liquid-glass')
   })
 })
 

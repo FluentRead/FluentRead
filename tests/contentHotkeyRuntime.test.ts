@@ -19,7 +19,6 @@ const mocks = vi.hoisted(() => ({
     autoTranslateEnglishPage: vi.fn(),
     isFullPageTranslationActive: vi.fn(),
     restoreOriginalContent: vi.fn(),
-    toggleFloatingBallTranslation: vi.fn(),
     matchesConfiguredHotkey: vi.fn(() => false),
     shouldClaimConfiguredHotkey: vi.fn((
         _event: KeyboardEvent,
@@ -100,7 +99,6 @@ beforeEach(() => {
         to: 'zh',
     });
     mocks.isFullPageTranslationActive.mockReturnValue(false);
-    mocks.toggleFloatingBallTranslation.mockReturnValue(true);
     mocks.getSelection.mockReturnValue(null);
 
     const {document, listeners} = createDocumentStub();
@@ -302,7 +300,6 @@ describe('全文翻译快捷键状态联动', () => {
         keydown!(keyboardEvent({key: 'Alt', code: 'AltLeft'}));
         keydown!(keyboardEvent());
         expect(mocks.autoTranslateEnglishPage).toHaveBeenCalledOnce();
-        expect(mocks.toggleFloatingBallTranslation).not.toHaveBeenCalled();
 
         keyup!(keyboardEvent({key: 't', code: 'KeyT', altKey: false}));
         keyup!(keyboardEvent({key: 'Alt', code: 'AltLeft', altKey: false}));
@@ -311,7 +308,6 @@ describe('全文翻译快捷键状态联动', () => {
         keydown!(keyboardEvent({key: 'Alt', code: 'AltLeft'}));
         keydown!(keyboardEvent());
         expect(mocks.restoreOriginalContent).toHaveBeenCalledOnce();
-        expect(mocks.toggleFloatingBallTranslation).not.toHaveBeenCalled();
     });
 });
 
@@ -675,7 +671,6 @@ describe('受支持的 F9 全文快捷键使用真实 core 仲裁', () => {
         documentTarget.emit('keyup', f9Event());
         expect(mocks.restoreOriginalContent).toHaveBeenCalledOnce();
         expect(mocks.autoTranslateEnglishPage).toHaveBeenCalledOnce();
-        expect(mocks.toggleFloatingBallTranslation).not.toHaveBeenCalled();
     });
 
     it('真实 core 拒绝不匹配的划词 F10，全文 F9 在 keydown 直接执行且不检查选区', async () => {

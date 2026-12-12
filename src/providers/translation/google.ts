@@ -2,7 +2,7 @@
  * @file src/providers/translation/google.ts
  *
  * 文件职责：适配无需用户密钥的 Google 浏览器批量接口与网页 RPC，在统一截止时间内合批、换线和冷却失败入口；可信同图批次优先使用有界 HTML 邻文，拒绝槽位或句末边界异常后回退，且不混入其他图片或网页请求。
- * 主要内容：编码 translateHtml、translate_a/t 与带编号的 batchexecute 批次，严格校验结果数量与槽位，保护纯文本、换行及取消所有权；按冻结偏好选择 120 毫秒合并同语言请求或直接逐条传输，满批提前发送，通过共享 HTTP 队列暂停全部限流入口并按 Retry-After 单独探测恢复；为每个实际入批 owner 登记真实传输租约，取消或超时立即返回但并发槽保留到网络及正文结算；按近期可靠性、延迟和在途负载动态排序，定期探索备用入口，保留非限流入口故障的独立冷却。为免费池提供不跨 owner 合批的数组传输入口。公开符号包括 parseGoogleBatchResponse、translateGoogleOwnerTexts、translateGoogleTexts、translateGoogleText、default:google。
+ * 主要内容：编码 translateHtml、translate_a/t 与带编号的 batchexecute 批次，严格校验结果数量与槽位，保护纯文本、换行及取消所有权；按冻结偏好选择 120 毫秒合并同语言请求或直接逐条传输，满批提前发送，通过共享 HTTP 队列暂停全部限流入口并按 Retry-After 单独探测恢复；为每个实际入批 owner 登记真实传输租约，取消或超时立即返回但并发槽保留到网络及正文结算；按近期可靠性、延迟和在途负载动态排序，定期探索备用入口，保留非限流入口故障的独立冷却。为免费池提供不跨 owner 合批的数组传输入口。公开符号包括 translateGoogleOwnerTexts、translateGoogleTexts、translateGoogleText、default:google。
  * 模块边界：本文件位于 provider 适配层，只把统一翻译请求转换为外部或浏览器服务协议；不管理页面 DOM、UI 生命周期或配置持久化，缓存、去重和超时总预算由 translation broker 统一协调。图片协议仅进入支持图片翻译的扩展构建，userscript 沿用普通网页传输。
  */
 
@@ -174,13 +174,8 @@ function getGoogleBatchSegments(payload: unknown): unknown {
     return getArrayItem(firstTranslation, 5);
 }
 
-function extractGoogleRpcRecordText(record: unknown): string | null {
-    if (
-        !Array.isArray(record)
-        || record[0] !== 'wrb.fr'
-        || record[1] !== GOOGLE_TRANSLATE_RPC_ID
-        || typeof record[2] !== 'string'
-    ) {
+function extractGoogleRpcRecordText(record: readonly unknown[]): string | null {
+    if (typeof record[2] !== 'string') {
         return null;
     }
 
@@ -192,35 +187,6 @@ function extractGoogleRpcRecordText(record: unknown): string | null {
     }
 
     return joinTranslationSegments(getGoogleBatchSegments(payload));
-}
-
-export function parseGoogleBatchResponse(responseBody: string): string {
-    const lines = responseBody
-        .replace(/^\)\]\}'(?:\r?\n)?/, '')
-        .split(/\r?\n/);
-
-    for (const line of lines) {
-        const trimmedLine = line.trim();
-        if (!trimmedLine.startsWith('[')) {
-            continue;
-        }
-
-        let records: unknown[];
-        try {
-            records = JSON.parse(trimmedLine) as unknown[];
-        } catch {
-            continue;
-        }
-
-        for (const record of records) {
-            const translatedText = extractGoogleRpcRecordText(record);
-            if (translatedText !== null) {
-                return translatedText;
-            }
-        }
-    }
-
-    throw new Error('返回格式异常');
 }
 
 function getErrorMessage(error: unknown): string {

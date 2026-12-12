@@ -310,10 +310,6 @@ export function encryptDriveConfig(value: unknown, passphrase: string, options?:
 export function decryptDriveConfig(content: string, passphrase: string, options?: DriveDecryptOptions): Promise<unknown> {
     return decrypt(content, passphrase, GOOGLE_DRIVE_MAX_CONFIG_BYTES, options);
 }
-/** 仅用于本机预览事务：为元数据单独留空间，不放宽云端配置明文上限。 */
-export function encryptDrivePreview(value: unknown, passphrase: string, options?: DriveEncryptOptions): Promise<string> {
-    return encrypt(value, passphrase, GOOGLE_DRIVE_MAX_PREVIEW_BYTES, options);
-}
 export function decryptDrivePreview(content: string, passphrase: string, options?: DriveDecryptOptions): Promise<unknown> {
     return decrypt(content, passphrase, GOOGLE_DRIVE_MAX_PREVIEW_BYTES, options);
 }
@@ -324,33 +320,4 @@ export async function encryptDriveConfigWithKey(value: unknown, derivedKey: Deri
 /** 使用事务内预派生的不可导出密钥加密本机预览事务，每次调用均使用全新 96-bit 随机 IV。 */
 export async function encryptDrivePreviewWithKey(value: unknown, derivedKey: DerivedDriveEncryptionKey): Promise<string> {
     return encryptWithKey(encodePlaintext(value, GOOGLE_DRIVE_MAX_PREVIEW_BYTES), derivedKey);
-}
-/** 使用预派生的不可导出密钥解密匹配盐值、版本与口令模式的密文信封。 */
-export async function decryptDriveConfigWithKey(
-    content: string,
-    derivedKey: DerivedDriveEncryptionKey,
-    options?: DriveDecryptOptions,
-): Promise<unknown> {
-    const {envelope, metadata, aad} = parseEnvelope(content);
-    if (options?.expectedKeyMode && options.expectedKeyMode !== metadata.keyMode) {
-        throw new DriveEncryptionError(
-            metadata.keyMode === 'custom'
-                ? '云端备份使用自定义端到端加密口令保护，请先输入同步口令。'
-                : '云端同步文件加密模式与预期不符',
-            metadata.keyMode === 'custom' ? 'passphrase-required' : 'unsupported',
-        );
-    }
-    if (metadata.keyMode !== derivedKey.keyMode || metadata.version !== derivedKey.version || envelope.salt !== derivedKey.saltBase64) {
-        throw new DriveEncryptionError(
-            metadata.keyMode === 'custom' && derivedKey.keyMode !== 'custom'
-                ? '云端备份使用自定义端到端加密口令保护，请先输入同步口令。'
-                : '预派生密钥与云端密文信封参数不匹配',
-            metadata.keyMode === 'custom' && derivedKey.keyMode !== 'custom' ? 'passphrase-required' : 'unsupported',
-        );
-    }
-    decode(envelope.salt, 16);
-    const iv = decode(envelope.iv, 12);
-    const ciphertext = decode(envelope.ciphertext);
-    if (ciphertext.length < 16) throw new DriveEncryptionError('云端密文内容不完整', 'corrupted');
-    return decryptCiphertext(runtime(), derivedKey.key, iv, aad, ciphertext, GOOGLE_DRIVE_MAX_CONFIG_BYTES);
 }

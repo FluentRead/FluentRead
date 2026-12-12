@@ -7,8 +7,8 @@
 import {inferenceResponse as response, type InferenceBackend, type InferenceResponse} from './inference';
 import {isVideoTranscriptionInput, isVideoPreparationResult, isVideoTranscriptionResult, type VideoTranscriptionModel, type VideoTranscriptionCancelReason, type VideoTranscriptionInput, type VideoPrepareInput, type VideoTranscriptionResult, type VideoPreparationResult} from './video';
 import {isReadingAnnotationRequest, isReadingAnnotationCancellation, isReadingAnnotationResponse, type ReadingAnnotationRequest, type ReadingAnnotationCancellation, type ReadingAnnotationResponse} from './readingAnnotation';
-export type {InferenceBackend, InferenceFailure, InferenceSuccess, InferenceResponse} from './inference';
-export type {VideoTranscriptionModel, VideoTranscriptionCancelReason, VideoRecognitionMetadata, VideoTranscriptionSegment, VideoTranscriptionResult, VideoPreparationResult, VideoTranscriptionInput, VideoPrepareInput, VideoBackgroundInput, VideoBackgroundRequestMap, VideoBackgroundResponseMap, VideoBackgroundRequestType, VideoBackgroundRequest} from './video';
+export type {InferenceBackend, InferenceFailure, InferenceSuccess} from './inference';
+export type {VideoTranscriptionModel, VideoTranscriptionResult, VideoPreparationResult} from './video';
 export {isVideoPreparationResult, isVideoTranscriptionResult} from './video';
 import {
     isLocalTranslationModel,

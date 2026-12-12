@@ -2,10 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {NumericEvidenceOcrLine} from '@/src/features/image-translation/core';
 import {
     assertLocalOcrLanguageSupported,
-    getImageOcrEngine,
     getImageOcrModelLanguages,
-    getMangaOcrEngine,
-    getMangaTesseractPack,
     getRequiredImageOcrLanguages,
     getUnsupportedLocalOcrLanguageLabel,
     normalizeImageOcrLanguageCodes,
@@ -113,14 +110,7 @@ afterEach(() => {
 });
 
 describe('ocrLanguages 统一 PaddleOCR 引擎路由', () => {
-    it('所有源语言统一路由到 PaddleOCR，不再返回 Tesseract 漫画包', () => {
-        for (const lang of ['auto', 'en', 'ja', 'ko', 'ru', 'ar', 'he', 'zh-Hans', 'zh-Hant']) {
-            expect(getMangaTesseractPack(lang)).toBeUndefined();
-            expect(getMangaOcrEngine(lang)).toBe('paddle');
-            expect(getImageOcrEngine(lang)).toBe('paddle');
-            expect(getImageOcrEngine(lang, 'tesseract')).toBe('paddle');
-            expect(getImageOcrEngine(lang, 'paddle')).toBe('paddle');
-        }
+    it('规范化 OCR 语言包、模型列表并对本地暂未覆盖的语系给出中文引导提示', () => {
         expect(getImageOcrModelLanguages(['jpn', 'eng', 'jpn'])).toEqual(['jpn', 'jpn_vert', 'eng']);
         expect(getRequiredImageOcrLanguages('zh_CN')).toEqual(['chi_sim', 'eng']);
         expect(getRequiredImageOcrLanguages('zh-TW')).toEqual(['chi_tra', 'eng']);

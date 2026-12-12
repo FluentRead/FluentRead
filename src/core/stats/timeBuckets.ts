@@ -10,7 +10,6 @@ export type StatsRange = 'today' | '7d' | '30d';
 export const STATS_RANGES: readonly StatsRange[] = ['today', '7d', '30d'];
 export const HOUR_MS = 60 * 60 * 1000;
 export const MINUTE_MS = 60 * 1000;
-export const DAY_MS = 24 * HOUR_MS;
 
 export interface TimelineSlot {
     key: string;

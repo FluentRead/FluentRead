@@ -11,19 +11,16 @@ export {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 export {buildGlossaryRevision, findGlossaryMatches, getGlossaryScopeReason, resolveGlossaryEntries} from '@/src/core/glossary';
 export {createDocumentMaterialId} from '@/src/core/personal-corrections/public';
 export {personalCorrections} from '@/src/services/personal-corrections/public';
-export {canPromoteToGlossary, isReadingMemoryEnabled, promoteTermToGlossary, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
+export {isReadingMemoryEnabled, promoteTermToGlossary, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 export {materialCapture, materialGet, materialGeneration, MATERIAL_RESUME_PARAMETER, type MaterialRecord, type MaterialSelection} from '@/src/features/vocabulary/material/public';
 export {Config} from '@/src/core/config/model';
 export {TranslationRequestError, serializeTranslationError} from '@/src/services/translation/errors';
 export {getMissingCredentialMessage} from '@/src/core/config/validation';
 export {filterEnabledTranslationServices, isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
 export {
-    customModelString,
     getMultilingualTargetLanguageLabel,
-    models,
     options,
     resolveConfiguredModel,
-    services,
     servicesType,
 } from '@/src/core/config/catalog';
 export {
@@ -62,7 +59,6 @@ export {
     deriveDownloadSplitMenuState,
     deriveTranslateSplitMenuState,
     isPdfPageOcrEligible,
-    parsePdfPageRange,
     PDF_EXPORT_PRESETS,
     resolveDocumentReaderDescriptor,
     resolvePdfTranslationScope,

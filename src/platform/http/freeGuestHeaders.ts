@@ -59,10 +59,6 @@ function guestUnavailable(message: string): Error {
     return Object.assign(new Error(message), {freeFailure: 'unavailable', freeGuestUnavailable: true});
 }
 
-export function isFreeGuestUnavailableError(error: unknown): boolean {
-    return Boolean(error && typeof error === 'object' && (error as {freeGuestUnavailable?: unknown}).freeGuestUnavailable === true);
-}
-
 /** 内部头仅允许作用于固定官方端点，且剥离任何已有 Cookie 与 Authorization。 */
 export function readFreeGuestRequest(url: string, method: string, headers: Headers): FreeGuestRequest | undefined {
     const matched = GUEST_SPECS.filter(spec => headers.get(spec.header) !== null);

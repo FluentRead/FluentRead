@@ -249,7 +249,7 @@ describe('configmodelAudit 配置、目录和真实消费者边界', () => {
             const source = JSON.parse(`{"service":"openai","model":{"openai":"__proto__"},"modelThinking":{"openai":{"__proto__":${enabled}}}}`);
             const normalized = model.normalizeConfig(source);
             expect(thinking.hasModelThinkingPreference(normalized.modelThinking, 'openai', '__proto__')).toBe(true);
-            expect(thinking.isModelThinkingEnabled(normalized.modelThinking, 'openai', '__proto__')).toBe(enabled);
+            expect(thinking.isModelThinkingPreferenceEnabled(thinking.getModelThinkingPreference(normalized.modelThinking, 'openai', '__proto__'))).toBe(enabled);
             expect(Object.getPrototypeOf(normalized)).toBe(model.Config.prototype);
             expect(model.normalizeConfig(normalized)).toEqual(normalized);
         }
@@ -363,7 +363,7 @@ describe('configmodelAudit 配置、目录和真实消费者边界', () => {
         expect(thinking.hasModelThinkingPreference({}, 'constructor', 'name')).toBe(false);
         expect(thinking.withoutModelThinkingPreference({}, 'constructor', 'name')).toEqual({});
         const input = {openai: {'private/model:v1': false}};
-        expect(thinking.isModelThinkingEnabled(undefined, 'openai', 'missing')).toBe(false);
+        expect(thinking.isModelThinkingPreferenceEnabled(thinking.getModelThinkingPreference(undefined, 'openai', 'missing'))).toBe(false);
         expect(thinking.normalizeModelThinkingMapping({empty: {' ': true}, bad: [], openai: {'m': true, bad: 2}})).toEqual({openai: {m: true}});
         const saved = thinking.withModelThinkingPreference(input, 'openai', 'new/model:v2', true);
         expect(saved.openai).toEqual({'private/model:v1': false, 'new/model:v2': true});

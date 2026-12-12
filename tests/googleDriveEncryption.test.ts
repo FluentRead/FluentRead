@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {decryptDriveConfig, DRIVE_ENCRYPTION_FORMAT, DRIVE_ENCRYPTION_ITERATIONS, encryptDriveConfig, encryptDrivePreview, decryptDrivePreview, inspectDriveEncryptedEnvelope, validateDrivePassphrase} from '@/src/platform/google-drive/encryption';
+import {decryptDriveConfig, deriveDriveEncryptionKey, DRIVE_ENCRYPTION_FORMAT, DRIVE_ENCRYPTION_ITERATIONS, encryptDriveConfig, encryptDrivePreviewWithKey, decryptDrivePreview, inspectDriveEncryptedEnvelope, validateDrivePassphrase} from '@/src/platform/google-drive/encryption';
 import {GOOGLE_DRIVE_MAX_BYTES, GOOGLE_DRIVE_MAX_CONFIG_BYTES, GOOGLE_DRIVE_MAX_PREVIEW_BYTES} from '@/src/platform/google-drive/constants';
 
 const password = 'fixture only long passphrase';
@@ -50,11 +50,12 @@ describe('Google Drive 本机认证加密', () => {
         const content = await encryptDriveConfig(value, password);
         expect(content.length).toBeLessThan(GOOGLE_DRIVE_MAX_BYTES);
         expect(await decryptDriveConfig(content, password)).toEqual(value);
-        const transaction = await encryptDrivePreview({local: value, metadata: 'fixture'}, password);
+        const derivedKey = await deriveDriveEncryptionKey(password);
+        const transaction = await encryptDrivePreviewWithKey({local: value, metadata: 'fixture'}, derivedKey);
         expect(await decryptDrivePreview(transaction, password)).toEqual({local: value, metadata: 'fixture'});
         await expect(decryptDriveConfig(transaction, password)).rejects.toThrow('过大');
         await expect(encryptDriveConfig({x: value.x + 'x'}, password)).rejects.toThrow('过大');
-        await expect(encryptDrivePreview({x: 'x'.repeat(GOOGLE_DRIVE_MAX_PREVIEW_BYTES)}, password)).rejects.toThrow('过大');
+        await expect(encryptDrivePreviewWithKey({x: 'x'.repeat(GOOGLE_DRIVE_MAX_PREVIEW_BYTES)}, derivedKey)).rejects.toThrow('过大');
     }, 30_000);
 
     it('遇到更高版本（v4+）信封时明确提示升级 FluentRead 扩展', async () => {

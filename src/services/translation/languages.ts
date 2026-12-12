@@ -11,8 +11,6 @@ import type {TranslationLanguageOverride} from '@/src/core/translation/languages
 import {config} from '@/src/services/config/store';
 import {getTranslationProviderConfig} from './requestSnapshot';
 
-export type {TranslationLanguageOverride} from '@/src/core/translation/languages';
-
 /**
  * 在不修改扩展共享配置的前提下，解析翻译请求携带的语言对，使多个服务同时翻译时的
  * 对比请求彼此隔离。

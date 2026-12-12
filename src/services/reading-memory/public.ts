@@ -6,19 +6,10 @@
  */
 export {
     canPromoteToGlossary,
-    isPrivateReadingContext,
     isReadingMemoryEnabled,
     planGlossaryPromotion,
     promoteTermToGlossary,
     resolvePersonalCorrection,
     resolvePersonalCorrectionBatch,
-    seedConfirmedCorrectionsIntoDiscourse,
-    type ConfirmedDiscourseSeed,
     type GlossaryPromotionConfigSnapshot,
-    type GlossaryPromotionInput,
-    type GlossaryPromotionPatch,
-    type GlossaryPromotionPlan,
-    type PromoteGlossaryOptions,
-    type ReadingMemorySurface,
-    type ResolveReadingMemoryOptions,
 } from './readingMemory';

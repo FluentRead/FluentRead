@@ -220,14 +220,11 @@ function updateNumber(field: 'backgroundOpacity' | 'lineOpacity' | 'lineThicknes
 .sentence-highlight-option { position: relative; display: grid; gap: 7px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface); cursor: pointer; text-align: start; font: inherit; }
 .sentence-highlight-option:hover { border-color: var(--brand); }
 .sentence-highlight-option.selected { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); background: var(--brand-soft); }
-.sentence-highlight-option--none:not(.selected) { border-style: dashed; background: var(--surface-soft); }
-.sentence-highlight-option--none small { padding-right: 16px; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
 .sentence-highlight-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .sentence-highlight-option strong { padding-right: 16px; font-size: 12px; }
 .sentence-highlight-swatch { display: block; border-radius: 6px; padding: 10px 8px; background: #fff; color: #1f2328; font-size: 13px; line-height: 1.8; }
 .sentence-highlight-swatch[data-page-theme="dark"] { background: #17191e; color: #e6e8ec; }
 .sentence-highlight-check { position: absolute; right: 12px; bottom: 12px; color: var(--brand-strong); }
-.sentence-highlight-note { margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .sentence-highlight-custom { min-width: 0; margin-top: 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-soft); }
 .sentence-highlight-custom-disclosure { display: flex; width: 100%; min-width: 0; align-items: center; gap: 12px; padding: 12px 16px; border: 0; color: var(--ink); background: transparent; cursor: pointer; font: inherit; text-align: start; }
 .sentence-highlight-custom-disclosure:hover { background: color-mix(in srgb, var(--brand) 4%, var(--surface-soft)); }

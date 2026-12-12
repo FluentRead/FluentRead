@@ -8,15 +8,6 @@ import type {BrowserSyncQuotaStatus} from '@/src/platform/browser-sync/api';
 import type {BrowserSyncSession} from '@/src/platform/browser-sync/auth';
 import {createRemoteConfigSync, type DriveSyncPorts} from './remoteConfigSync';
 
-export type {
-    CloudBackupDeletePreview,
-    CloudBackupDeleteResult,
-    DriveSyncDirection,
-    DriveSyncPreview,
-    DriveSyncState,
-    DriveSyncStatus,
-} from './remoteConfigSync';
-
 export interface BrowserSyncPorts extends Omit<DriveSyncPorts<BrowserSyncSession>, 'requireCustomPassphraseForSensitive'> {
     inspectQuota(): Promise<BrowserSyncQuotaStatus>;
 }

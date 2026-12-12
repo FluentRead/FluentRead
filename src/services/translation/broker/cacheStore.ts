@@ -446,5 +446,3 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         cleanupTranslationCache,
     };
 }
-
-export type BrokerCacheStore = ReturnType<typeof createBrokerCacheStore>;

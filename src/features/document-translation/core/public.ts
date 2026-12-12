@@ -5,4 +5,4 @@
  * 模块边界：只导出 core 纯函数，不依赖 Vue、DOM、WXT、PDF.js 或二进制编解码模块。
  */
 
-export {createPdfReaderUrl, getPdfSourceUrl, normalizeOnlinePdfUrl} from './pdfSource';
+export {createPdfReaderUrl, normalizeOnlinePdfUrl} from './pdfSource';

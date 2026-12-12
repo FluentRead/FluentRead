@@ -35,9 +35,8 @@ import {normalizeOpenAICompatibleUsage} from '../usage';
 import {buildAiTemplateInput} from '../aiHttp';
 import {normalizeTranslationMaxRetries} from '@/src/core/config/scheduling';
 import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
-import {DEFAULT_AI_REQUEST_TIMEOUT_MS, normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
+import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 
-export const AI_SDK_REQUEST_TIMEOUT_MS = DEFAULT_AI_REQUEST_TIMEOUT_MS;
 export const AI_SDK_MAX_RETRIES = 2;
 
 export interface AiSdkTranslationRequest extends TranslationProviderRequestContext {

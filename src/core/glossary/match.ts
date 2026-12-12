@@ -4,6 +4,7 @@
  * 主要内容：共享可解释的语言和网站范围判定、原词重复判断，使用有界正则缓存、Aho-Corasick 多模式单遍自动机、词边界、大小写选项与长词优先；缓存规范化词库与按资格集合编译的多模式自动机（对可变词库核验标量镜像确保原地编辑即时失效），单次扫描同时完成命中、冲突与最长不重叠筛选。
  * 模块边界：属于纯匹配算法，不读取配置、不构建提示词、不进行翻译后的字符串替换；输出实际命中的条目与不重叠范围，供本地预览和请求保护共用。
  */
+import {isAsciiText} from '@/src/shared/text/ascii';
 import {cleanGlossaryText, normalizeGlossaryDomain, normalizeGlossaryIds, normalizeGlossaryLanguage,
     normalizeGlossaryLibraries, type GlossaryEntry, type GlossaryLibrary} from './model';
 
@@ -242,13 +243,6 @@ function codePointAtIndex(text: string, index: number): string {
     return String.fromCodePoint(text.codePointAt(index)!);
 }
 
-function isAsciiString(value: string): boolean {
-    for (let index = 0; index < value.length; index += 1) {
-        if (value.charCodeAt(index) >= 0x80) return false;
-    }
-    return true;
-}
-
 function getCompiledTermPattern(source: string, caseSensitive: boolean): CompiledTermPattern {
     const key = `${caseSensitive ? '1' : '0'}\0${source}`;
     const cached = compiledPatternCache.get(key);
@@ -258,7 +252,7 @@ function getCompiledTermPattern(source: string, caseSensitive: boolean): Compile
         return cached;
     }
     const needle = source.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    const asciiOnly = isAsciiString(source);
+    const asciiOnly = isAsciiText(source);
     const firstIsWord = isWordCharacter(codePointAtIndex(source, 0));
     const lastChar = codePointBefore(source, source.length);
     const compiled: CompiledTermPattern = {
@@ -542,13 +536,6 @@ function selectLongestNonOverlappingMatches<T extends {source: string}>(
     return matches.length > 1 ? matches.sort((a, b) => a.start - b.start) : matches;
 }
 
-/** 返回原文 UTF-16 范围，大小写匹配不会因 Unicode 小写展开改变偏移。 */
-export function findGlossaryRanges(text: string, source: string, caseSensitive: boolean): GlossaryRange[] {
-    const ranges: GlossaryRange[] = [];
-    scanGlossaryRanges(prepareSearchText(text), source, caseSensitive, range => {ranges.push(range);});
-    return ranges;
-}
-
 /** 先占用长短语，预览和实际保护共用完全相同的不重叠范围。 */
 export function findGlossaryMatches<T extends {source: string; target: string; caseSensitive: boolean}>(text: string, entries: readonly T[]) {
     if (!entries.length) return [];
@@ -667,7 +654,7 @@ export function resolveGlossaryEntries(libraries: readonly GlossaryLibrary[], co
 } {
     // 配置词条可以清洗；请求正文只比较规范写法，不能删除中间字符后制造虚假的术语命中。
     const preparedTexts = (Array.isArray(context.text) ? context.text : [context.text])
-        .map(text => prepareSearchText(typeof text === 'string' ? (isAsciiString(text) ? text : text.normalize('NFC')) : ''));
+        .map(text => prepareSearchText(typeof text === 'string' ? (isAsciiText(text) ? text : text.normalize('NFC')) : ''));
     const scope = prepareScopeContext(context);
     const libraryState = getCachedLibraryState(libraries);
     const eligibleLibraries: GlossaryLibrary[] = [];

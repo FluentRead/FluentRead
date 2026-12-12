@@ -5,7 +5,7 @@
  * 模块边界：授权、网络和存储由调用方装配；事务与冲突规则由 remoteConfigSync 统一实现。
  */
 import {createRemoteConfigSync, type DriveSyncPorts} from './remoteConfigSync';
-export type {DriveSyncState, DriveSyncStatus, DriveSyncPreview, DriveSyncDirection, DriveSyncPorts} from './remoteConfigSync';
+export type {DriveSyncState, DriveSyncPreview, DriveSyncDirection, DriveSyncPorts} from './remoteConfigSync';
 export function createGoogleDriveSync(ports: DriveSyncPorts) {
     return createRemoteConfigSync({...ports, accountChangedError: 'Google 账号已切换，请重新生成同步预览。'});
 }

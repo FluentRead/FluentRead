@@ -13,11 +13,7 @@ import {
     type DocumentFormat,
     type PdfDocumentBlock,
     type PdfDocumentPage,
-    type PdfOcrRegionCandidate,
-    type PdfPageClassification,
 } from '@/src/features/document-translation/core/document';
-
-export type {PdfOcrRegionCandidate, PdfPageClassification};
 
 /** PDF 导出质量与体积预设：compact 偏小体积、balanced 均衡、high-fidelity 优先清晰度。 */
 export type PdfExportQualityPreset = 'compact' | 'balanced' | 'high-fidelity';

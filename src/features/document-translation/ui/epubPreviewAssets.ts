@@ -10,6 +10,7 @@ import {decodeHTMLStrict} from 'entities/lib/decode.js';
 import {SaxesParser, type SaxesTagNS} from 'saxes';
 import type {EpubDocumentChapter} from '../core/document';
 import {readEpubNavigation, resolveEpubNavigationTarget} from '../core/epubNavigation';
+import {findZipEntry} from './zipPreviewShared';
 
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 const EPUB_NS = 'http://www.idpf.org/2007/ops';
@@ -46,16 +47,6 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 function mimeTypeForAsset(path: string): string {
     const ext = path.toLowerCase().match(/\.([a-z0-9]+)$/u)?.[1] ?? '';
     return IMAGE_MIME_BY_EXT[ext] ?? 'application/octet-stream';
-}
-
-function findZipEntry(zip: JSZip, targetPath: string): JSZip.JSZipObject | null {
-    const direct = zip.file(targetPath);
-    if (direct) return direct;
-    const lowered = targetPath.toLowerCase();
-    for (const key of Object.keys(zip.files)) {
-        if (key.toLowerCase() === lowered) return zip.files[key];
-    }
-    return null;
 }
 
 const ALLOWED_CSS_URL_PATTERN = /^(?:data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon);base64,|data:font\/|blob:)/iu;

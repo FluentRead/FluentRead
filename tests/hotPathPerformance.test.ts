@@ -8,9 +8,8 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {
     classifyTranslationComplexity,
-    computeEffectiveComplexityChars,
 } from '@/src/core/translation/complexityClassifier';
-import {findGlossaryRanges} from '@/src/core/glossary/match';
+import {findGlossaryMatches} from '@/src/core/glossary/match';
 import {describeModelThinkingCapability} from '@/src/services/translation/modelThinking';
 import {
     createTranslationProviderConfigSnapshot,
@@ -133,7 +132,7 @@ describe('hot path runtime performance & parity regressions', () => {
             '   mixed   spaces\tand\nnewlines   ',
         ];
         for (const sample of unicodeSamples) {
-            expect(computeEffectiveComplexityChars(sample)).toBe(cjkReference(sample));
+            expect(classifyTranslationComplexity({origin: sample}).effectiveChars).toBe(cjkReference(sample));
         }
 
         // Clause punctuation >= 2 short-circuits subordinate marker regex; < 2 checks subordinate markers
@@ -163,10 +162,10 @@ describe('hot path runtime performance & parity regressions', () => {
     it('glossary pattern cache, modelThinking capability cache, and snapshot WeakMap caches stay bounded and hit in O(1)', () => {
         // Glossary regex cache eviction beyond 2,048 distinct patterns
         for (let i = 0; i < 2055; i += 1) {
-            expect(findGlossaryRanges(`token_${i} appears`, `token_${i}`, i % 2 === 0)).toHaveLength(1);
+            expect(findGlossaryMatches(`token_${i} appears`, [{source: `token_${i}`, target: `译_${i}`, caseSensitive: i % 2 === 0}])).toHaveLength(1);
         }
         // Repeated lookup hits cache with reset lastIndex
-        expect(findGlossaryRanges('token_2050 and token_2050', 'token_2050', true)).toHaveLength(2);
+        expect(findGlossaryMatches('token_2050 and token_2050', [{source: 'token_2050', target: '译_2050', caseSensitive: true}])).toHaveLength(2);
 
         // modelThinking capability memoization: reference equality + frozen + eviction beyond 512 entries
         const capA = describeModelThinkingCapability({protocol: 'openai-chat', service: 'openai', model: 'gpt-5.2'});

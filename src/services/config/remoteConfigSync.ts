@@ -5,7 +5,6 @@
  * 掩码预览、可安全中断读取的预览取消、只读恢复与内容核验兼容能力、绑定账号与文件版本的删除确认、过期检查与授权缓存清理；清理失败独立提示。
  * 模块边界：通过端口读写配置、学习仓库与云端存储；不持久化口令，不向设置页面传递完整配置或明文凭据。
  */
-import {DEFAULT_LEARNING_SYNC_SCOPE} from '@/src/core/config/learningSync';
 import {CloudSyncError, type CloudSyncSession as DriveSession} from '@/src/core/config/cloudSync';
 import {
     owns,
@@ -39,7 +38,6 @@ export type {
     RemoteSyncCommitOptions,
     RemoteSyncPrepareOptions,
 } from './remoteConfigSyncTypes';
-export {DEFAULT_LEARNING_SYNC_SCOPE};
 
 function runExclusive<T, Session extends DriveSession>(
     runtime: RemoteSyncRuntime<Session>,

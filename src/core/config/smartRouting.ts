@@ -1,7 +1,7 @@
 /**
  * @file src/core/config/smartRouting.ts
  * 文件职责：定义智能分级路由（Smart Tiered Routing）的纯配置结构、默认值、规范化校验规则与稳定配置指纹函数。
- * 主要内容：导出 SmartRoutingTier、SmartRoutingMode、SmartRoutingThinkingByTier、SmartRoutingPreferences、DEFAULT_SMART_ROUTING_PREFERENCES、normalizeSmartRoutingPreferences 与 getSmartRoutingConfigFingerprint；默认关闭以保持零侵入，拒绝组合翻译服务或无效服务引用以防止循环路由，并将字符阈值与每档 Thinking 偏好收敛到安全边界内。
+ * 主要内容：导出 SmartRoutingTier、SmartRoutingMode、SmartRoutingThinkingByTier、SmartRoutingPreferences、DEFAULT_SMART_ROUTING_PREFERENCES 与 normalizeSmartRoutingPreferences；默认关闭以保持零侵入，拒绝组合翻译服务或无效服务引用以防止循环路由，并将字符阈值与每档 Thinking 偏好收敛到安全边界内。
  * 模块边界：本文件属于 core 纯配置层，仅依赖同层 compositeTranslation 与 modelThinking 规则，不访问浏览器存储、不发起网络请求也不依赖 UI 层。
  */
 
@@ -128,18 +128,4 @@ export function normalizeSmartRoutingPreferences(
         simpleMaxChars,
         complexMinChars,
     };
-}
-
-/** 生成用于变更检测与调试对比的确定性智能路由配置指纹。 */
-export function getSmartRoutingConfigFingerprint(value: unknown): string {
-    const prefs = normalizeSmartRoutingPreferences(value);
-    return [
-        prefs.enabled ? '1' : '0',
-        prefs.mode,
-        prefs.fastService,
-        prefs.deepService,
-        `${prefs.thinkingByTier.simple}/${prefs.thinkingByTier.standard}/${prefs.thinkingByTier.complex}`,
-        prefs.fallbackToPrimary ? 'fb1' : 'fb0',
-        `${prefs.simpleMaxChars}-${prefs.complexMinChars}`,
-    ].join('|');
 }

@@ -12,6 +12,7 @@ import {
     normalizeModelUsageFilter,
     type AnyPackedModelUsageRollup,
 } from '@/src/core/stats/modelUsageAggregation';
+import {mergeServiceModelDimensionKeys} from '@/src/core/stats/sanitize';
 import {
     cloneUsageTuple,
     convertLegacyModelUsageEvent,
@@ -220,21 +221,6 @@ function isBeforeCursor(record: CompactModelUsageEvent, cursor?: ModelUsageReque
     return !cursor
         || record.t < cursor.startedAt
         || (record.t === cursor.startedAt && record.id < cursor.id);
-}
-
-function mergeDimensionKeys(
-    dailyKeys: readonly unknown[],
-    hourlyKeys: readonly unknown[],
-): Array<{serviceId: string; model: string}> {
-    const seen = new Set<string>();
-    const pairs: Array<{serviceId: string; model: string}> = [];
-    for (const [serviceId, model] of [...dailyKeys, ...hourlyKeys] as Array<[string, string]>) {
-        const id = `${serviceId}\u0000${model}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        pairs.push({serviceId, model});
-    }
-    return pairs;
 }
 
 function preFoldRollupDeltas(insertedEvents: readonly StoredModelUsageEvent[]): {
@@ -621,7 +607,7 @@ export class ModelUsageRepository {
         const earliestTimestamp = earliestDaily
             ? dayKeyToLocalStart(earliestDaily.d)
             : (earliestHourly ? hourMinuteKeyToTimestamp(earliestHourly.h) : null);
-        const dimensions = collectModelUsageDimensions(mergeDimensionKeys(dailyDimKeys, hourlyDimKeys));
+        const dimensions = collectModelUsageDimensions(mergeServiceModelDimensionKeys(dailyDimKeys, hourlyDimKeys));
 
         return buildModelUsageSnapshot({
             rollups,

@@ -76,7 +76,6 @@ async function mountLearning(initialTab?: string, options: {listGate?: Tab; brow
     runtime.h('button', {onClick: () => emit('navigate', 'settings-data')}, 'Saved navigate'))}})
   const materialMount = vi.fn()
   const material = runtime.defineComponent({setup: (_, {emit}) => {materialMount();return () => runtime.h('section', {class: 'material-display-port'}, [
-    runtime.h('button', {onClick: () => emit('navigate', 'settings-data')}, 'Material navigate'),
     runtime.h('button', {onClick: () => emit('open-tab', 'memory')}, 'Open notes'),
   ])}})
   const loads = {history: vi.fn(), memory: vi.fn()}
@@ -347,12 +346,11 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     h.stop();expect(h.configListeners.size).toBe(0)
   })
 
-  it('forwards material and note AI-reference pill navigation', async () => {
+  it('forwards material open-tab and note AI-reference pill navigation', async () => {
     const h = await mountLearning('materials')
-    h.host.querySelector<HTMLButtonElement>('.material-display-port button')!.click()
-    h.host.querySelector<HTMLButtonElement>('.material-display-port button:last-child')!.click();await h.settle();await h.resolvePanel('memory')
+    h.host.querySelector<HTMLButtonElement>('.material-display-port button')!.click();await h.settle();await h.resolvePanel('memory')
     h.host.querySelector<HTMLButtonElement>('[data-memory-action="ai-settings"]')!.click()
-    expect(h.navigations).toEqual(['settings-data', 'settings-selection'])
+    expect(h.navigations).toEqual(['settings-selection'])
   })
 
   it('filters, edits, cancels and deletes existing notes through their actual controls', async () => {

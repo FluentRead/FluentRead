@@ -216,11 +216,6 @@
   margin-bottom: 10px;
 }
 
-.margin-left-2em {
-  margin-left: 1em;
-  margin-right: 1em;
-}
-
 /* 设置滚动条样式 */
 ::-webkit-scrollbar {
   width: 6px;

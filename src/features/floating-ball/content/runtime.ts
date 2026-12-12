@@ -38,7 +38,6 @@ import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {dismissPageNotice, showPageNotice} from '@/src/features/page-notice/public';
 
 interface FloatingBallExposed {
-  toggleTranslation: () => void;
   setTranslationState: (isTranslating: boolean) => void;
   setTranslationStatus: (status: TranslationToolbarStatus) => void;
   setPosition: (side: 'left' | 'right', verticalPosition: number | null) => void;
@@ -488,16 +487,6 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
   });
   if (requestId === mountRequestId) mountingPromise = request;
   return request;
-}
-
-/**
- * 通过隔离的 Vue 实例切换翻译，不使用 DOM CustomEvent。宿主页与内容脚本共享 DOM
- * 事件面，不能让页面脚本借此调用扩展动作。
- */
-export function toggleFloatingBallTranslation(): boolean {
-  if (!floatingBallInstance?.toggleTranslation) return false;
-  floatingBallInstance.toggleTranslation();
-  return true;
 }
 
 /**

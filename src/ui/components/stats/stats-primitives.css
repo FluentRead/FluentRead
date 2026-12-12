@@ -5,7 +5,6 @@
  * 模块边界：仅定义统计复用 UI 原语与共享布局类，不包含业务计算、翻译服务逻辑或浏览器消息依赖；业务特色片段由各 feature 样式补充。
  */
 .fr-stats-dashboard {
-  --fr-stats-accent: var(--brand);
   --fr-stats-indigo: #5b6ee1;
   --fr-stats-indigo-soft: rgba(91, 110, 225, .11);
   --fr-stats-teal: #1c8c72;
@@ -314,13 +313,6 @@
   border-radius: var(--fr-radius-md);
   font-size: var(--fr-text-sm);
   line-height: 1.5;
-}
-
-.fr-stats-banner-copy {
-  display: flex;
-  align-items: center;
-  gap: var(--fr-space-2);
-  min-width: 0;
 }
 
 .fr-stats-banner--success {

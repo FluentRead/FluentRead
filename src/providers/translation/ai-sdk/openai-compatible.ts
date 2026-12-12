@@ -6,7 +6,7 @@
  */
 import {standaloneOpenAIExecution} from './openai-http';
 import {translateOpenAICompatible, type AiSdkTranslationRequest, type OpenAICompatibleExecution} from './openai-transport';
-export {AI_SDK_MAX_RETRIES, AI_SDK_REQUEST_TIMEOUT_MS, type AiSdkTranslationRequest} from './openai-transport';
+export {type AiSdkTranslationRequest} from './openai-transport';
 
 export const openAICompatibleSdkExecution: OpenAICompatibleExecution = standaloneOpenAIExecution;
 

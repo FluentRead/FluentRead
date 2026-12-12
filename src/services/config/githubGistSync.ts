@@ -19,15 +19,6 @@ import {
 import {GitHubGistError} from '@/src/platform/github-gist/constants';
 import {createRemoteConfigSync, type DriveSyncPorts, type DriveSyncState} from './remoteConfigSync';
 
-export type {
-    CloudBackupDeletePreview,
-    CloudBackupDeleteResult,
-    DriveSyncDirection,
-    DriveSyncPreview,
-    DriveSyncState,
-    DriveSyncStatus,
-} from './remoteConfigSync';
-
 export interface GitHubGistSyncPorts extends Omit<DriveSyncPorts<GitHubGistSession>, 'auth' | 'api'> {
     connections: ReturnType<typeof createGitHubGistConnectionStore>;
     api: ReturnType<typeof createGitHubGistApi>;

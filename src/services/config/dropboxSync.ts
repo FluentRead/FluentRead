@@ -6,8 +6,6 @@
  */
 import {createRemoteConfigSync, type DriveSyncPorts} from './remoteConfigSync';
 
-export type {DriveSyncState, DriveSyncStatus, DriveSyncPreview, DriveSyncDirection, DriveSyncPorts} from './remoteConfigSync';
-
 export function createDropboxSync(ports: DriveSyncPorts) {
     return createRemoteConfigSync({
         ...ports,

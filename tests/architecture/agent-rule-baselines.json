@@ -20,7 +20,7 @@
   ],
   "legacySub11pxMaxByFile": {
     "src/app/popup/PopupServices.vue": 11,
-    "src/app/popup/popup.css": 11,
+    "src/app/popup/popup.css": 6,
     "src/features/document-translation/ui/pdf-reader.css": 1,
     "src/features/floating-ball/ui/FloatingBall.vue": 1,
     "src/features/model-usage/ui/model-usage-dashboard.css": 49,
@@ -32,7 +32,7 @@
     "src/features/settings/ui/LocalTranslationModelSettings.vue": 2,
     "src/features/settings/ui/PopupLayoutEditor.vue": 4,
     "src/features/settings/ui/QuickTranslationProfiles.vue": 6,
-    "src/features/settings/ui/SentenceHighlightStyleSettings.vue": 3,
+    "src/features/settings/ui/SentenceHighlightStyleSettings.vue": 2,
     "src/features/settings/ui/TranslationLoadingStyleSettings.vue": 2,
     "src/features/settings/ui/TranslationStyleSettings.vue": 8,
     "src/features/settings/ui/VideoLocalModelSettings.vue": 1,
@@ -51,7 +51,7 @@
     "src/ui/components/UiLanguageSelector.vue": 1
   },
   "legacyRawHexMaxByFile": {
-    "src/app/popup/popup.css": 31,
+    "src/app/popup/popup.css": 23,
     "src/features/command-palette/ui/CommandPalette.vue": 30,
     "src/features/document-translation/ui/PdfAnnotations.vue": 1,
     "src/features/document-translation/ui/pdf-reader.css": 48,
@@ -102,7 +102,7 @@
     "src/features/settings/ui/services/service-badges.css": 7,
     "src/features/settings/ui/services/service-configuration.css": 15,
     "src/features/settings/ui/settings-page.css": 13,
-    "src/features/settings/ui/settings-sections.css": 6,
+    "src/features/settings/ui/settings-sections.css": 5,
     "src/features/share-card/ui/ShareCardStudio.vue": 42,
     "src/features/translation-center/ui/TranslationCenter.vue": 2,
     "src/features/translation-stats/ui/translation-stats-dashboard.css": 4,

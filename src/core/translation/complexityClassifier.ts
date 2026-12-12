@@ -1,7 +1,7 @@
 /**
  * @file src/core/translation/complexityClassifier.ts
  * 文件职责：为智能分级路由提供亚毫秒级、完全确定性的翻译文本复杂度分类算法。
- * 主要内容：导出 classifyTranslationComplexity 与 computeEffectiveComplexityChars，单次归一化空白后通过零分配 charCodeAt/codePointAt 循环计算中日韩字符归一化有效长度，并以有界匹配计数与非全局正则快速检测多句与从句结构、技术代码/数学公式/学术引用密度、术语表命中数与篇章上下文信号，计算 0-100 复杂度分数并划分 simple/standard/complex 三档，对批量数组采用最大池化策略确保高复杂度段落不被平均稀释。
+ * 主要内容：导出 classifyTranslationComplexity，单次归一化空白后通过零分配 charCodeAt/codePointAt 循环计算中日韩字符归一化有效长度，并以有界匹配计数与非全局正则快速检测多句与从句结构、技术代码/数学公式/学术引用密度、术语表命中数与篇章上下文信号，计算 0-100 复杂度分数并划分 simple/standard/complex 三档，对批量数组采用最大池化策略确保高复杂度段落不被平均稀释。
  * 模块边界：本文件属于 core 纯算法层，零外部 I/O、零正则回溯风险、零全局状态，不访问配置 store、翻译缓存或浏览器 API。
  */
 
@@ -88,13 +88,6 @@ function countEffectiveCharsNormalized(normalized: string): number {
         if (step === 2) index += 1;
     }
     return normalized.length + cjkCount;
-}
-
-/** 计算经中日韩字符加权（2x）归一化后的有效文本长度，使中英日韩共用同一字符阈值尺度。 */
-export function computeEffectiveComplexityChars(text: string): number {
-    const collapsed = text.trim().replace(/\s+/gu, ' ');
-    if (!collapsed) return 0;
-    return countEffectiveCharsNormalized(collapsed);
 }
 
 function resolveThresholds(input: ComplexityClassificationInput): {simpleMaxChars: number; complexMinChars: number} {

@@ -1,7 +1,7 @@
 /**
  * @file tests/smartRoutingConfig.test.ts
  * 文件职责：验证智能分级路由的纯配置默认值、归一化校验、防组合循环过滤、配置指纹、Config 集成、差异预览与冻结快照。
- * 主要内容：覆盖 normalizeSmartRoutingPreferences、getSmartRoutingConfigFingerprint、normalizeConfig、buildConfigDiff 与 createTranslationProviderConfigSnapshot 的全部合法与异常分支。
+ * 主要内容：覆盖 normalizeSmartRoutingPreferences、normalizeConfig、buildConfigDiff 与 createTranslationProviderConfigSnapshot 的全部合法与异常分支。
  * 模块边界：纯配置与快照单元测试，不发起网络请求也不挂载 Vue 组件。
  */
 
@@ -19,7 +19,6 @@ import {
     DEFAULT_SMART_ROUTING_PREFERENCES,
     MAX_SMART_ROUTING_COMPLEX_MIN_CHARS,
     MIN_SMART_ROUTING_SIMPLE_MAX_CHARS,
-    getSmartRoutingConfigFingerprint,
     normalizeSmartRoutingPreferences,
 } from '@/src/core/config/smartRouting';
 import {createTranslationProviderConfigSnapshot} from '@/src/services/translation/requestSnapshot';
@@ -90,13 +89,6 @@ describe('smart routing config normalization, diff, and snapshot', () => {
             complexMinChars: 999999,
         });
         expect(maxClamped.complexMinChars).toBe(MAX_SMART_ROUTING_COMPLEX_MIN_CHARS);
-
-        const fpDefault = getSmartRoutingConfigFingerprint(DEFAULT_SMART_ROUTING_PREFERENCES);
-        expect(fpDefault.startsWith('0|')).toBe(true);
-        const fp1 = getSmartRoutingConfigFingerprint(normalized);
-        const fp2 = getSmartRoutingConfigFingerprint({...normalized, fallbackToPrimary: true});
-        expect(fp1).not.toBe(fp2);
-        expect(fp1).toContain('1|thinking-only||openai|off/on/max|fb0');
     });
 
     it('integrates with Config, normalizeConfig, buildConfigDiff, and frozen provider snapshots', () => {

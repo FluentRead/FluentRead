@@ -8,22 +8,12 @@
 import {
   interfaceSkinOptions,
   normalizeInterfaceSkin,
-  normalizeInterfaceSkinMode,
   type InterfaceSkin,
 } from './interfaceAppearance'
 
 const MS_PER_DAY = 86_400_000
 
 export const ALL_INTERFACE_SKIN_IDS: readonly InterfaceSkin[] = interfaceSkinOptions.map((item) => item.value)
-
-export interface ResolveInterfaceSkinOptions {
-  interfaceSkin: unknown
-  interfaceSkinMode: unknown
-  date?: Date
-  lastSkin?: InterfaceSkin | null
-  random?: () => number
-  pool?: readonly InterfaceSkin[]
-}
 
 function resolveValidDate(date: Date): Date {
   return Number.isNaN(date.getTime()) ? new Date(0) : date
@@ -131,16 +121,4 @@ export function pickNextRandomInterfaceSkin(
   const clamped = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 1 - Number.EPSILON) : 0
   const index = Math.floor(clamped * candidates.length)
   return candidates[index]
-}
-
-/** 按皮肤切换方式统一解析当前生效皮肤，固定模式下规范化配置皮肤。 */
-export function resolveInterfaceSkinForMode(options: ResolveInterfaceSkinOptions): InterfaceSkin {
-  const mode = normalizeInterfaceSkinMode(options.interfaceSkinMode)
-  if (mode === 'random-daily') {
-    return resolveDailyRandomInterfaceSkin(options.date, options.pool)
-  }
-  if (mode === 'random-each') {
-    return pickNextRandomInterfaceSkin(options.lastSkin, options.random, options.pool)
-  }
-  return normalizeInterfaceSkin(options.interfaceSkin)
 }

@@ -13,30 +13,47 @@ import {
     defaultEncodingForSlot,
     encodeBase64,
     encryptSlotPayload,
+    evaluateCloudPassphraseStrength,
+    FLUENTREAD_CLOUD_DEV_API_URL,
+    FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL,
     FLUENTREAD_CLOUD_KEY_DB_NAME,
     FLUENTREAD_CLOUD_PBKDF2_ITERATIONS,
     FLUENTREAD_CLOUD_SESSION_VMK_KEY,
+    FLUENTREAD_CLOUD_SESSION_WRAP_DB_NAME,
     FluentReadCloudError,
     importVmkCryptoKey,
     isCloudConflictResolutionStrategy,
     isCloudKeyRetentionMode,
+    isCloudStepUpPurpose,
     isFluentReadCloudSlot,
+    isValidCloudIdentifier,
     mapWireQuotaToStatus,
     normalizeCloudPassphrase,
     parseEncryptedSlotEnvelope,
     parseVaultMetaPayload,
+    resolveCloudDefaultApiUrl,
+    resolveCloudProdApiUrl,
     rewrapVaultMasterKey,
     sha256Hex,
     unwrapVaultMasterKey,
     type VaultKeySessionStorage,
 } from '@/src/platform/fluentread-cloud';
 
-function createMemorySessionStorage(options?: {throwOnGet?: boolean; throwOnSet?: boolean; throwOnRemove?: boolean}): VaultKeySessionStorage & {
+function createMemorySessionStorage(options?: {
+    throwOnGet?: boolean;
+    throwOnSet?: boolean;
+    throwOnRemove?: boolean;
+    throwOnSetAccessLevel?: boolean;
+    omitSetAccessLevel?: boolean;
+}): VaultKeySessionStorage & {
     data: Map<string, unknown>;
+    accessLevels: string[];
 } {
     const data = new Map<string, unknown>();
-    return {
+    const accessLevels: string[] = [];
+    const storage: VaultKeySessionStorage & {data: Map<string, unknown>; accessLevels: string[]} = {
         data,
+        accessLevels,
         async get(key: string) {
             if (options?.throwOnGet) throw new Error('session get blocked');
             return data.has(key) ? {[key]: data.get(key)} : {};
@@ -50,15 +67,27 @@ function createMemorySessionStorage(options?: {throwOnGet?: boolean; throwOnSet?
             data.delete(key);
         },
     };
+    if (!options?.omitSetAccessLevel) {
+        storage.setAccessLevel = async ({accessLevel}) => {
+            if (options?.throwOnSetAccessLevel) throw new Error('setAccessLevel blocked');
+            accessLevels.push(accessLevel);
+        };
+    }
+    return storage;
 }
 
-afterEach(async () => {
-    await new Promise<void>(resolve => {
-        const req = indexedDB.deleteDatabase(FLUENTREAD_CLOUD_KEY_DB_NAME);
+function deleteIdb(name: string): Promise<void> {
+    return new Promise<void>(resolve => {
+        const req = indexedDB.deleteDatabase(name);
         req.onsuccess = () => resolve();
         req.onerror = () => resolve();
         req.onblocked = () => resolve();
     });
+}
+
+afterEach(async () => {
+    await deleteIdb(FLUENTREAD_CLOUD_KEY_DB_NAME);
+    await deleteIdb(FLUENTREAD_CLOUD_SESSION_WRAP_DB_NAME);
 });
 
 describe('fluentread-cloud types & crypto primitives', () => {
@@ -77,6 +106,17 @@ describe('fluentread-cloud types & crypto primitives', () => {
         expect(isCloudConflictResolutionStrategy('use-cloud')).toBe(true);
         expect(isCloudConflictResolutionStrategy('use-local')).toBe(true);
         expect(isCloudConflictResolutionStrategy('drop')).toBe(false);
+
+        expect(isCloudStepUpPurpose('vault_reset')).toBe(true);
+        expect(isCloudStepUpPurpose('account_delete')).toBe(true);
+        expect(isCloudStepUpPurpose('login')).toBe(false);
+
+        expect(resolveCloudProdApiUrl()).toBe(FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL);
+        expect(resolveCloudProdApiUrl({VITE_FLUENTREAD_CLOUD_API_URL: '   '})).toBe(FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL);
+        expect(resolveCloudProdApiUrl({VITE_FLUENTREAD_CLOUD_API_URL: ' https://sync.example.com '})).toBe('https://sync.example.com');
+        expect(resolveCloudDefaultApiUrl({DEV: true})).toBe(FLUENTREAD_CLOUD_DEV_API_URL);
+        expect(resolveCloudDefaultApiUrl({DEV: false})).toBe(FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL);
+        expect(resolveCloudDefaultApiUrl({DEV: false, VITE_FLUENTREAD_CLOUD_API_URL: 'https://custom.example.com'})).toBe('https://custom.example.com');
 
         expect(mapWireQuotaToStatus({
             active_bytes: 100,
@@ -107,15 +147,40 @@ describe('fluentread-cloud types & crypto primitives', () => {
         expect(err.details).toEqual({used: 10});
     });
 
-    it('normalizes passphrases with UTF-8 NFC and rejects invalid lengths', () => {
+    it('normalizes passphrases with UTF-8 NFC, evaluates strength with 12-char min, and rejects weak patterns', async () => {
         const decomposed = `caf\u0065\u0301-passphrase-123`;
         const composed = `caf\u00e9-passphrase-123`;
         expect(normalizeCloudPassphrase(decomposed)).toBe(composed);
+        expect(normalizeCloudPassphrase(decomposed, {rejectWeakPattern: true})).toBe(composed);
 
         expect(() => normalizeCloudPassphrase(null)).toThrowError(FluentReadCloudError);
         expect(() => normalizeCloudPassphrase('short-key')).toThrowError(FluentReadCloudError);
         expect(() => normalizeCloudPassphrase('   short   ')).toThrowError(FluentReadCloudError);
         expect(() => normalizeCloudPassphrase('a'.repeat(1025))).toThrowError(FluentReadCloudError);
+
+        // Dedicated 12-char strength meter & weak-pattern detection
+        expect(evaluateCloudPassphraseStrength(null as never)).toEqual({level: 'too-short', score: 0, minLength: 12, isWeakPattern: false});
+        expect(evaluateCloudPassphraseStrength('short123')).toEqual({level: 'too-short', score: 0, minLength: 12, isWeakPattern: false});
+        expect(evaluateCloudPassphraseStrength('aaaaaaaaaaaa')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('123456789012')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('abababababab')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('abcdabcdabcd')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('abcdefghijkl')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('lkjihgfedcba')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('qwertyuiopas')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('password1234')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('BCDEFGHIJKLM')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('qazxswedcvfr')).toEqual({level: 'weak', score: 1, minLength: 12, isWeakPattern: false});
+        expect(evaluateCloudPassphraseStrength('alpha-bravos')).toEqual({level: 'fair', score: 2, minLength: 12, isWeakPattern: false});
+        expect(evaluateCloudPassphraseStrength('ALPHA-BRAVO-1')).toEqual({level: 'fair', score: 3, minLength: 12, isWeakPattern: false});
+        expect(evaluateCloudPassphraseStrength('Alpha-bravo1')).toEqual({level: 'strong', score: 4, minLength: 12, isWeakPattern: false});
+        expect(evaluateCloudPassphraseStrength('correct-horse-battery')).toEqual({level: 'strong', score: 4, minLength: 12, isWeakPattern: false});
+
+        expect(() => normalizeCloudPassphrase('123456789012', {rejectWeakPattern: true})).toThrowError(FluentReadCloudError);
+        await expect(createVaultMetaPayload({userId: 'u1', passphrase: 'password1234'})).rejects.toMatchObject({code: 'INVALID_PASSPHRASE'});
+        // Sequential char step test outside alphabet/keyboard table (e.g. symbols)
+        expect(evaluateCloudPassphraseStrength('!"#$%&\'()*+,-')).toMatchObject({level: 'weak', isWeakPattern: true});
+        expect(evaluateCloudPassphraseStrength('-,+*)(\'&%$#"!')).toMatchObject({level: 'weak', isWeakPattern: true});
     });
 
     it('handles base64 encode/decode strictly including large buffers and corruption checks', () => {
@@ -164,6 +229,22 @@ describe('fluentread-cloud types & crypto primitives', () => {
         expect(buildSlotKdfInfo('settings')).toBe('fluentread:e2ee:v1:slot:settings');
         expect(defaultEncodingForSlot('settings')).toBe('json');
         expect(defaultEncodingForSlot('vocabulary')).toBe('gzip+json');
+
+        // Delimiter injection & identifier validation
+        expect(isValidCloudIdentifier('user_1.test-ok')).toBe(true);
+        expect(isValidCloudIdentifier('u1|injected')).toBe(false);
+        expect(isValidCloudIdentifier('')).toBe(false);
+        expect(isValidCloudIdentifier('a'.repeat(129))).toBe(false);
+        expect(() => buildWrapAad({userId: 'u1|v2', vaultId: 'v1', vaultVersion: 1, keyWrapVersion: 1})).toThrowError(FluentReadCloudError);
+        expect(() => buildSlotAad({
+            userId: 'u1',
+            vaultId: 'v1|evil',
+            vaultVersion: 1,
+            slot: 'settings',
+            schemaVersion: 1,
+            revision: 1,
+            encoding: 'json',
+        })).toThrowError(FluentReadCloudError);
     });
 
     it('creates vault meta, unwraps with NFC-equivalent passphrase, re-wraps O(1), and keeps slots decryptable', async () => {
@@ -445,6 +526,7 @@ describe('fluentread-cloud types & crypto primitives', () => {
         expect(() => parseEncryptedSlotEnvelope(envelope, {vaultVersion: 1})).toThrowError(FluentReadCloudError);
         expect(() => parseEncryptedSlotEnvelope(envelope, {slot: 'vocabulary'})).toThrowError(FluentReadCloudError);
         expect(() => parseEncryptedSlotEnvelope(envelope, {revision: 6})).toThrowError(FluentReadCloudError);
+        expect(() => parseEncryptedSlotEnvelope({...envelope, vault_id: 'bad|id'})).toThrowError(FluentReadCloudError);
         expect(() => parseEncryptedSlotEnvelope({...envelope, ciphertext_b64: encodeBase64(new Uint8Array(4))})).toThrowError(FluentReadCloudError);
     });
 });
@@ -480,16 +562,22 @@ describe('vaultKeyStore retention modes (device / session / none)', () => {
         expect(await storeB.load(binding)).toBeNull();
     });
 
-    it('stores temporary VMK in sessionStorage for session mode and falls back safely on errors', async () => {
+    it('stores split-key wrapped VMK in session mode with TRUSTED_CONTEXTS and never writes raw vmkB64', async () => {
         const rawVmk = crypto.getRandomValues(new Uint8Array(32));
         const vmkKey = await importVmkCryptoKey(rawVmk);
         const session = createMemorySessionStorage();
         const storeA = createVaultKeyStore({sessionStorage: session, now: () => 2000});
 
         await storeA.store({mode: 'session', binding, vmkKey, rawVmk});
+        expect(session.accessLevels).toEqual(['TRUSTED_CONTEXTS']);
         expect(session.data.has(FLUENTREAD_CLOUD_SESSION_VMK_KEY)).toBe(true);
+        const storedSessionRecord = session.data.get(FLUENTREAD_CLOUD_SESSION_VMK_KEY) as Record<string, unknown>;
+        expect(storedSessionRecord.version).toBe(2);
+        expect(storedSessionRecord.vmkB64).toBeUndefined();
+        expect(typeof storedSessionRecord.ivB64).toBe('string');
+        expect(typeof storedSessionRecord.wrappedVmkB64).toBe('string');
 
-        // Fresh instance re-imports non-extractable HKDF CryptoKey from sessionStorage
+        // Fresh instance re-unwraps non-extractable HKDF CryptoKey from IDB wrapKey + sessionStorage ciphertext
         const storeB = createVaultKeyStore({sessionStorage: session});
         const loaded = await storeB.load(binding);
         expect(loaded?.mode).toBe('session');
@@ -515,26 +603,62 @@ describe('vaultKeyStore retention modes (device / session / none)', () => {
         });
         expect(dec.payload).toEqual({ok: true});
 
+        // Tampered ciphertext in storage.session fails GCM unwrap cleanly -> returns null
+        const storeTampered = createVaultKeyStore({sessionStorage: session});
+        session.data.set(FLUENTREAD_CLOUD_SESSION_VMK_KEY, {
+            ...storedSessionRecord,
+            wrappedVmkB64: encodeBase64(new Uint8Array(48)),
+        });
+        expect(await storeTampered.load(binding)).toBeNull();
+
+        // Corrupt base64 in storage.session -> returns null
+        session.data.set(FLUENTREAD_CLOUD_SESSION_VMK_KEY, {
+            ...storedSessionRecord,
+            ivB64: '***bad***',
+        });
+        expect(await storeTampered.load(binding)).toBeNull();
+
+        // Unavailable WebCrypto when reading session -> returns null
+        session.data.set(FLUENTREAD_CLOUD_SESSION_VMK_KEY, storedSessionRecord);
+        const storeNoCrypto = createVaultKeyStore({sessionStorage: session, cryptoRuntime: {crypto: {} as Crypto}});
+        expect(await storeNoCrypto.load(binding)).toBeNull();
+
+        // Deleting wrap DB renders session ciphertext useless -> returns null
+        await deleteIdb(FLUENTREAD_CLOUD_SESSION_WRAP_DB_NAME);
+        const storeNoWrap = createVaultKeyStore({sessionStorage: session});
+        expect(await storeNoWrap.load(binding)).toBeNull();
+
         // Switching to none wipes session & device & memory
         await storeB.store({mode: 'none', binding, vmkKey});
         expect(session.data.size).toBe(0);
         expect(await storeB.load(binding)).toBeNull();
 
-        // Corrupt session records are rejected cleanly
-        session.data.set(FLUENTREAD_CLOUD_SESSION_VMK_KEY, {version: 1, ...binding, vmkB64: '***bad***', savedAt: 1});
-        expect(await storeB.load(binding)).toBeNull();
-        session.data.set(FLUENTREAD_CLOUD_SESSION_VMK_KEY, {version: 2});
+        // Old/corrupt session record formats are rejected cleanly
+        session.data.set(FLUENTREAD_CLOUD_SESSION_VMK_KEY, {version: 1, ...binding, vmkB64: encodeBase64(rawVmk), savedAt: 1});
         expect(await storeB.load(binding)).toBeNull();
         session.data.set(FLUENTREAD_CLOUD_SESSION_VMK_KEY, null);
         expect(await storeB.load(binding)).toBeNull();
 
-        // Throwing sessionStorage falls back cleanly to memory without crashing
-        const brokenSession = createMemorySessionStorage({throwOnGet: true, throwOnSet: true, throwOnRemove: true});
-        const storeC = createVaultKeyStore({sessionStorage: brokenSession, indexedDB: undefined});
+        // Session storage without setAccessLevel still works cleanly
+        const noAccessLevelSession = createMemorySessionStorage({omitSetAccessLevel: true});
+        const storeNoAccess = createVaultKeyStore({sessionStorage: noAccessLevelSession});
+        await storeNoAccess.store({mode: 'session', binding, vmkKey, rawVmk});
+        expect(noAccessLevelSession.data.has(FLUENTREAD_CLOUD_SESSION_VMK_KEY)).toBe(true);
+
+        // Throwing sessionStorage / setAccessLevel falls back cleanly to memory without writing raw bytes
+        const brokenSession = createMemorySessionStorage({throwOnGet: true, throwOnSet: true, throwOnRemove: true, throwOnSetAccessLevel: true});
+        const storeC = createVaultKeyStore({sessionStorage: brokenSession});
         await storeC.store({mode: 'session', binding, vmkKey, rawVmk});
         expect((await storeC.load(binding))?.mode).toBe('session');
         await storeC.lock();
         expect(await storeC.load(binding)).toBeNull();
+
+        // Without indexedDB in session mode, stays in memory and never writes raw bytes to sessionStorage
+        const memOnlySession = createMemorySessionStorage();
+        const storeMemOnly = createVaultKeyStore({sessionStorage: memOnlySession, indexedDB: undefined});
+        await storeMemOnly.store({mode: 'session', binding, vmkKey, rawVmk});
+        expect(memOnlySession.data.size).toBe(0);
+        expect((await storeMemOnly.load(binding))?.mode).toBe('session');
     });
 
     it('tolerates IndexedDB open/transaction failures gracefully', async () => {
@@ -551,6 +675,12 @@ describe('vaultKeyStore retention modes (device / session / none)', () => {
         const store = createVaultKeyStore({indexedDB: failingOpenIdb});
         await store.store({mode: 'device', binding, vmkKey});
         expect((await store.load(binding))?.mode).toBe('device');
+
+        // Session mode with failing IDB refuses to write raw bytes to sessionStorage
+        const failWrapSession = createMemorySessionStorage();
+        const storeFailWrap = createVaultKeyStore({indexedDB: failingOpenIdb, sessionStorage: failWrapSession});
+        await storeFailWrap.store({mode: 'session', binding, vmkKey, rawVmk});
+        expect(failWrapSession.data.size).toBe(0);
 
         // Fresh store with failing IDB returns null cleanly
         const store2 = createVaultKeyStore({indexedDB: failingOpenIdb});

@@ -10,6 +10,7 @@ import {
     FluentReadCloudError,
     isCloudConflictResolutionStrategy,
     isCloudKeyRetentionMode,
+    isCloudStepUpPurpose,
     type CloudSyncPreferencesPatch,
     type FluentReadCloudMessage,
     type FluentReadCloudMessageResponse,
@@ -52,6 +53,9 @@ export function createFluentReadCloudSyncHandler(
                     case 'getStatus':
                         data = await service.getStatus();
                         break;
+                    case 'refreshQuota':
+                        data = await service.refreshQuota();
+                        break;
                     case 'checkHealth':
                         data = await service.checkHealth(asOptionalString(message.apiBaseUrl));
                         break;
@@ -68,6 +72,13 @@ export function createFluentReadCloudSyncHandler(
                             asOptionalString(message.apiBaseUrl),
                         );
                         break;
+                    case 'requestStepUpOtp': {
+                        if (!isCloudStepUpPurpose(message.purpose)) {
+                            throw new FluentReadCloudError('INVALID_INPUT', '无效的二次验证用途。');
+                        }
+                        data = await service.requestStepUpOtp(message.purpose);
+                        break;
+                    }
                     case 'logout':
                         data = await service.logout();
                         break;
@@ -118,6 +129,13 @@ export function createFluentReadCloudSyncHandler(
                     case 'resetVault':
                         data = await service.resetVault(
                             asRequiredString(message.confirmText, '请输入确认口令。'),
+                            asRequiredString(message.otpCode, '请提供 6 位验证码。'),
+                        );
+                        break;
+                    case 'deleteAccount':
+                        data = await service.deleteAccount(
+                            asRequiredString(message.confirmText, '请输入确认口令。'),
+                            asRequiredString(message.otpCode, '请提供 6 位验证码。'),
                         );
                         break;
                     case 'lockDevice':

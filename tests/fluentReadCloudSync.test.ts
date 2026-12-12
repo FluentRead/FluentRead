@@ -1,11 +1,14 @@
 import 'fake-indexeddb/auto';
 import {afterEach, describe, expect, it} from 'vitest';
 import {Config} from '@/src/core/config/model';
-import {buildLearningSyncDiff, LEARNING_SYNC_FORMAT, LEARNING_SYNC_VERSION, type LearningSyncBundle} from '@/src/core/config/learningSync';
+import {EMPTY_DICTIONARY_FIELDS, defaultDictionaryWorkspace} from '@/src/core/config/dictionaryWorkspace';
+import {projectDriveSyncConfig} from '@/src/core/config/driveSync';
+import {buildLearningSyncDiff, LEARNING_SYNC_FORMAT, LEARNING_SYNC_VERSION, type LearningSyncBundle, type LearningSyncScope} from '@/src/core/config/learningSync';
 import {
     createVaultKeyStore,
     FLUENTREAD_CLOUD_AUTO_SYNC_ALARM,
     FLUENTREAD_CLOUD_KEY_DB_NAME,
+    FLUENTREAD_CLOUD_SESSION_WRAP_DB_NAME,
     type EncryptedSlotEnvelope,
     type FluentReadCloudSlot,
     type VaultMetaPayload,
@@ -69,6 +72,11 @@ function createFakeCloudServer() {
     let failNextMetaGet = false;
     let putCount = 0;
     let getSlotCount = 0;
+    let getQuotaCount = 0;
+    let accountDeletedCount = 0;
+    let lastStepUpPurpose: string | null = null;
+    let lastResetOtp: string | null = null;
+    let lastDeleteOtp: string | null = null;
 
     function wireQuota() {
         let activeBytes = 0;
@@ -126,7 +134,25 @@ function createFakeCloudServer() {
         if (url.pathname === '/v1/auth/logout' && method === 'POST') {
             return new Response(null, {status: 204});
         }
+        if (url.pathname === '/v1/auth/step-up/request' && method === 'POST') {
+            const req = JSON.parse(bodyText) as {purpose: string};
+            lastStepUpPurpose = req.purpose;
+            return new Response(JSON.stringify({expires_in_sec: 600}), {status: 202});
+        }
+        if (url.pathname === '/v1/account' && method === 'DELETE') {
+            const req = JSON.parse(bodyText) as {confirm: string; otp_code: string};
+            if (req.confirm !== 'DELETE_ACCOUNT' || !/^\d{6}$/u.test(req.otp_code)) {
+                return new Response(JSON.stringify({error: {code: 'INVALID_OTP', message: 'bad otp'}}), {status: 400});
+            }
+            lastDeleteOtp = req.otp_code;
+            accountDeletedCount += 1;
+            vaultMeta = null;
+            metaEtag = '';
+            slots.clear();
+            return new Response(null, {status: 204});
+        }
         if (url.pathname === '/v1/vault/quota' && method === 'GET') {
+            getQuotaCount += 1;
             if (failNextQuotaGet) {
                 failNextQuotaGet = false;
                 return new Response(JSON.stringify({error: {code: 'SERVER_ERROR', message: 'quota temp fail'}}), {status: 500});
@@ -160,10 +186,11 @@ function createFakeCloudServer() {
             return new Response(JSON.stringify(metaWithSlots()), {status: ifNoneMatch === '*' ? 201 : 200, headers: {ETag: metaEtag}});
         }
         if (url.pathname === '/v1/vault/reset' && method === 'POST') {
-            const req = JSON.parse(bodyText) as {expected_vault_version: number};
+            const req = JSON.parse(bodyText) as {expected_vault_version: number; otp_code?: string};
             if (!vaultMeta || vaultMeta.vault_version !== req.expected_vault_version) {
                 return new Response(JSON.stringify({error: {code: 'VAULT_VERSION_MISMATCH', message: 'mismatch'}}), {status: 409});
             }
+            lastResetOtp = req.otp_code ?? null;
             nextVaultVersion = req.expected_vault_version + 1;
             vaultMeta = null;
             metaEtag = '';
@@ -237,9 +264,15 @@ function createFakeCloudServer() {
             slots.clear();
         },
         deleteSlotExternally: (slot: FluentReadCloudSlot) => {slots.delete(slot);},
-        getCounts: () => ({putCount, getSlotCount}),
-        resetCounts: () => {putCount = 0; getSlotCount = 0;},
+        getCounts: () => ({putCount, getSlotCount, getQuotaCount, accountDeletedCount}),
+        getStepUpTrace: () => ({lastStepUpPurpose, lastResetOtp, lastDeleteOtp}),
+        resetCounts: () => {putCount = 0; getSlotCount = 0; getQuotaCount = 0;},
         getSlotRaw: (slot: FluentReadCloudSlot) => slots.get(slot),
+        getVaultMetaRaw: () => vaultMeta,
+        setVaultMetaRaw: (next: VaultMetaPayload) => {vaultMeta = next; metaEtag = `"vv-${next.vault_version}-kw-${next.key_wrap_version}"`;},
+        setSlotRaw: (slot: FluentReadCloudSlot, entry: {envelope: EncryptedSlotEnvelope; etag: string; revision: number; byteSize: number; updatedAt: string}) => {
+            slots.set(slot, entry);
+        },
     };
 }
 
@@ -279,18 +312,24 @@ function createVocabBundle(terms: string[]): LearningSyncBundle {
 function createFakeLearning(initialTerms: string[] | null): Pick<LearningCloudSyncService, 'captureLocal' | 'preview' | 'applyLocal'> & {
     getTerms(): string[];
     setTerms(terms: string[] | null): void;
+    getLastScope(): LearningSyncScope | null;
 } {
     let current = initialTerms;
+    let lastScope: LearningSyncScope | null = null;
     return {
         getTerms: () => current ? [...current] : [],
         setTerms: terms => {current = terms;},
-        async captureLocal() {
+        getLastScope: () => lastScope,
+        async captureLocal(scope) {
+            lastScope = scope;
             return current ? createVocabBundle(current) : null;
         },
         preview(scope, local, remote) {
+            lastScope = scope;
             return buildLearningSyncDiff(scope, local, remote);
         },
-        async applyLocal(_direction, _scope, _remote, merged) {
+        async applyLocal(_direction, scope, _remote, merged) {
+            lastScope = scope;
             current = (merged?.vocabulary?.entries ?? []).map(entry => entry.term);
         },
     };
@@ -300,13 +339,18 @@ function makeConfig(overrides: Partial<Record<string, unknown>> = {}): Record<st
     return {...structuredClone(new Config() as unknown as Record<string, unknown>), ...overrides};
 }
 
-afterEach(async () => {
-    await new Promise<void>(resolve => {
-        const req = indexedDB.deleteDatabase(FLUENTREAD_CLOUD_KEY_DB_NAME);
+function deleteIdb(name: string): Promise<void> {
+    return new Promise<void>(resolve => {
+        const req = indexedDB.deleteDatabase(name);
         req.onsuccess = () => resolve();
         req.onerror = () => resolve();
         req.onblocked = () => resolve();
     });
+}
+
+afterEach(async () => {
+    await deleteIdb(FLUENTREAD_CLOUD_KEY_DB_NAME);
+    await deleteIdb(FLUENTREAD_CLOUD_SESSION_WRAP_DB_NAME);
 });
 
 describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
@@ -334,7 +378,16 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         });
 
         await deviceA.installAutoSync();
-        expect((await deviceA.getStatus()).authState).toBe('logged-out');
+        const initialStatusA = await deviceA.getStatus();
+        expect(initialStatusA.authState).toBe('logged-out');
+        // P0-6: Safe defaults (all optional/sensitive sync features off by default)
+        expect(initialStatusA.preferences).toEqual({
+            autoSyncEnabled: false,
+            autoSyncIntervalMinutes: 15,
+            includeCredentials: false,
+            syncVocabulary: false,
+            includeVocabularyContext: false,
+        });
         expect(await deviceA.checkHealth()).toEqual({ok: true, env: 'test'});
         expect(await deviceA.checkHealth('http://127.0.0.1:8788')).toEqual({ok: true, env: 'test'});
 
@@ -343,29 +396,34 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         await expect(deviceA.requestOtp(123 as never)).rejects.toMatchObject({code: 'INVALID_INPUT'});
         await expect(deviceA.verifyOtp('a@b.com', '12')).rejects.toMatchObject({code: 'INVALID_OTP'});
         await expect(deviceA.verifyOtp('a@b.com', 123456 as never)).rejects.toMatchObject({code: 'INVALID_OTP'});
+        await expect(deviceA.requestStepUpOtp('bad' as never)).rejects.toMatchObject({code: 'INVALID_INPUT'});
+        await expect(deviceA.requestStepUpOtp('vault_reset')).rejects.toMatchObject({code: 'UNAUTHORIZED'});
         await expect(deviceA.setupVault('strong-passphrase-1', 'device')).rejects.toMatchObject({code: 'UNAUTHORIZED'});
         await expect(deviceA.unlockVault('strong-passphrase-1')).rejects.toMatchObject({code: 'UNAUTHORIZED'});
         await expect(deviceA.syncNow()).rejects.toMatchObject({code: 'UNAUTHORIZED'});
         await expect(deviceA.resolveConflict('merge')).rejects.toMatchObject({code: 'UNAUTHORIZED'});
         await expect(deviceA.rotatePassphrase('a'.repeat(12), 'b'.repeat(12))).rejects.toMatchObject({code: 'UNAUTHORIZED'});
-        await expect(deviceA.resetVault('RESET')).rejects.toMatchObject({code: 'UNAUTHORIZED'});
+        await expect(deviceA.resetVault('RESET', '123456')).rejects.toMatchObject({code: 'UNAUTHORIZED'});
+        await expect(deviceA.deleteAccount('DELETE', '123456')).rejects.toMatchObject({code: 'UNAUTHORIZED'});
 
-        // Login Device A
+        // Login Device A and explicitly opt in to autoSync & vocabulary for multi-device workflow test
         expect(await deviceA.requestOtp('Alice@Example.com', 'http://127.0.0.1:8788')).toEqual({expiresInSec: 600});
         const loggedInA = await deviceA.verifyOtp('Alice@Example.com', '123456', 'http://127.0.0.1:8787');
         expect(loggedInA.authState).toBe('needs-setup');
         expect(loggedInA.user?.email).toBe('alice@example.com');
+        await deviceA.updatePreferences({autoSyncEnabled: true, syncVocabulary: true});
 
         // syncNow before vault exists returns needs-setup cleanly
         expect((await deviceA.syncNow()).authState).toBe('needs-setup');
 
-        // Setup vault on Device A -> uploads settings (json, without credentials) + vocabulary (gzip+json)
+        // Setup vault on Device A -> uploads settings (json, without credentials) + vocabulary (gzip+json, without context by default)
         await expect(deviceA.setupVault('passphrase-12345', 'bad' as never)).rejects.toMatchObject({code: 'INVALID_INPUT'});
         const setupStatus = await deviceA.setupVault('correct-horse-battery', 'device');
         expect(setupStatus.authState).toBe('unlocked');
         expect(setupStatus.syncState).toBe('synced');
         expect(setupStatus.slots.settings?.revision).toBe(1);
         expect(setupStatus.slots.vocabulary?.revision).toBe(1);
+        expect(learningA.getLastScope()?.includeVocabularyContext).toBe(false);
         expect(server.getSlotRaw('settings')?.envelope.encoding).toBe('json');
         expect(server.getSlotRaw('vocabulary')?.envelope.encoding).toBe('gzip+json');
         expect(alarmsA.active.has(FLUENTREAD_CLOUD_AUTO_SYNC_ALARM)).toBe(true);
@@ -377,7 +435,14 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         server.resetCounts();
         const noopStatus = await deviceA.syncNow();
         expect(noopStatus.syncState).toBe('synced');
-        expect(server.getCounts()).toEqual({putCount: 0, getSlotCount: 0});
+        expect(server.getCounts()).toMatchObject({putCount: 0, getSlotCount: 0});
+
+        // getStatus is 100% local-only (0 quota calls!), while refreshQuota explicitly fetches /v1/vault/quota
+        server.resetCounts();
+        await deviceA.getStatus();
+        expect(server.getCounts().getQuotaCount).toBe(0);
+        await deviceA.refreshQuota();
+        expect(server.getCounts().getQuotaCount).toBe(1);
 
         // Device B joins the same account
         let configB = makeConfig({theme: 'light', to: 'zh-Hans', token: {openai: 'sk-local-b'}});
@@ -397,6 +462,7 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         const loggedInB = await deviceB.verifyOtp('alice@example.com', '123456');
         expect(loggedInB.authState).toBe('locked');
         expect(loggedInB.hasVault).toBe(true);
+        await deviceB.updatePreferences({syncVocabulary: true, includeVocabularyContext: true});
 
         // Locked syncNow without passphrase fails with VAULT_LOCKED
         await expect(deviceB.syncNow()).rejects.toMatchObject({code: 'VAULT_LOCKED'});
@@ -408,6 +474,7 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         const unlockedB = await deviceB.unlockVault('correct-horse-battery', 'session');
         expect(unlockedB.authState).toBe('unlocked');
         expect(learningB.getTerms()).toEqual(['alpha', 'beta']);
+        expect(learningB.getLastScope()?.includeVocabularyContext).toBe(true);
         expect((configB.token as Record<string, string>).openai).toBe('sk-local-b'); // local credential preserved!
 
         // Device A pulls remote vocabulary update while local unchanged
@@ -490,9 +557,13 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         // Inline passphrase syncNow unlocks and syncs in one step
         expect((await deviceA.syncNow('new-passphrase-2026-ok')).syncState).toBe('synced');
 
-        // Reset vault from Device A -> wipes cloud & keyStore, keeps local settings & vocabulary 100% intact!
-        await expect(deviceA.resetVault('nope')).rejects.toMatchObject({code: 'INVALID_INPUT'});
-        const resetA = await deviceA.resetVault('清空');
+        // Reset vault from Device A with step-up OTP -> wipes cloud & keyStore, keeps local settings & vocabulary 100% intact!
+        expect(await deviceA.requestStepUpOtp('vault_reset')).toEqual({expiresInSec: 600});
+        expect(server.getStepUpTrace().lastStepUpPurpose).toBe('vault_reset');
+        await expect(deviceA.resetVault('nope', '123456')).rejects.toMatchObject({code: 'INVALID_INPUT'});
+        await expect(deviceA.resetVault('清空', 'bad')).rejects.toMatchObject({code: 'INVALID_OTP'});
+        const resetA = await deviceA.resetVault('清空', '246810');
+        expect(server.getStepUpTrace().lastResetOtp).toBe('246810');
         expect(resetA.authState).toBe('needs-setup');
         expect(resetA.hasVault).toBe(false);
         expect(configA.theme).toBe('dark');
@@ -596,7 +667,7 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         // Re-unlock & test resetVault when local vaultVersion was cleared (fetches from server meta)
         await service.unlockVault('bob-strong-passphrase', 'device');
         server.setFailNextQuotaGet();
-        await service.resetVault('RESET');
+        await service.resetVault('RESET', '112233');
 
         // Account switch clears keyStore & slots
         server.setUserId('user-2');
@@ -794,9 +865,9 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         await service.requestOtp('eve@example.com');
         await service.verifyOtp('eve@example.com', '123456');
 
-        // Trigger token refresh via 401 on getQuota -> invokes onTokensRefreshed & updates quota on getStatus!
+        // Trigger token refresh via 401 on refreshQuota -> invokes onTokensRefreshed & updates quota!
         forceRefreshOnce = true;
-        await service.getStatus();
+        await service.refreshQuota();
 
         // Setup vault when next_vault_version is 0 (falls back to 1)
         forceZeroNextVaultVersion = true;
@@ -870,15 +941,27 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         configA.theme = 'light';
         learningA.setTerms(['alpha', 'quota-bump-entry-1', 'quota-bump-entry-2']);
         await service.syncNow();
-        // Refreshing status on deviceB picks up updated server quota!
-        const refreshedQuotaStatus = await deviceB.getStatus();
+        // Refreshing quota on deviceB picks up updated server quota!
+        const refreshedQuotaStatus = await deviceB.refreshQuota();
         expect(refreshedQuotaStatus.quota?.activeBytes).toBeGreaterThan(0);
+        // Logged-out refreshQuota makes no network call
+        const loggedOutSvc = createFluentReadCloudSync({
+            storage: createMemoryStorage(),
+            keyStore: createVaultKeyStore({indexedDB: undefined}),
+            fetch: server.fetch,
+            snapshotConfig: async () => makeConfig(),
+            applyConfig: async () => undefined,
+        });
+        expect((await loggedOutSvc.refreshQuota()).authState).toBe('logged-out');
+        // Failing quota get in refreshQuota returns snapshot gracefully
+        server.setFailNextQuotaGet();
+        expect((await deviceB.refreshQuota()).authState).toBe('unlocked');
         configB.theme = 'auto';
         const conflictOnB = await deviceB.syncNow();
         expect(conflictOnB.syncState).toBe('conflict');
 
         // Reset vault from deviceA, re-init vault_version 2 -> resolveConflict on B hits vaultVersion mismatch!
-        await expect(service.resetVault(123 as never)).rejects.toMatchObject({code: 'INVALID_INPUT'});
+        await expect(service.resetVault(123 as never, '123456')).rejects.toMatchObject({code: 'INVALID_INPUT'});
         // Simulate local vaultVersion null before resetVault so resetVault fetches getVaultMeta()
         const rawState = await storageA.getItem<Record<string, unknown>>(FLUENTREAD_CLOUD_STATE_KEY);
         await storageA.setItem(FLUENTREAD_CLOUD_STATE_KEY, {...rawState, vaultVersion: null});
@@ -890,7 +973,7 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
             applyConfig: async next => {configA = structuredClone(next);},
             alarms: alarmsA,
         });
-        await freshA.resetVault('RESET_VAULT');
+        await freshA.resetVault('RESET_VAULT', '654321');
         await freshA.setupVault('eve-new-passphrase-v2', 'device');
 
         const conflict409 = await deviceB.resolveConflict('use-cloud');
@@ -957,5 +1040,265 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         await failingAlarmService.installAutoSync();
         alarmsA.fire(FLUENTREAD_CLOUD_AUTO_SYNC_ALARM);
         await new Promise(resolve => setTimeout(resolve, 20));
+    });
+
+    it('enforces P1/P2 hardening: endpoint switch wipe, device->session lock, rollback detection, auth invalidation scrub, credential baseline scrub, deleteAccount, and dictionary sanitization', async () => {
+        const server = createFakeCloudServer();
+        let configA = makeConfig({theme: 'light', token: {openai: 'sk-top-secret'}});
+        const learningA = createFakeLearning(['alpha']);
+        const storageA = createMemoryStorage();
+        const alarmsA = createMockAlarms();
+        const keyStoreA = createVaultKeyStore();
+
+        const service = createFluentReadCloudSync({
+            storage: storageA,
+            keyStore: keyStoreA,
+            fetch: server.fetch,
+            snapshotConfig: async () => structuredClone(configA),
+            applyConfig: async next => {configA = structuredClone(next);},
+            learning: learningA,
+            alarms: alarmsA,
+            now: () => 90_000,
+        });
+
+        await service.verifyOtp('sec@example.com', '123456');
+        await service.updatePreferences({autoSyncEnabled: true, syncVocabulary: true, includeCredentials: true});
+        await service.setupVault('sec-hardened-passphrase-1', 'device');
+
+        // Verify baseline currently contains token when includeCredentials=true
+        const persistedWithCreds = await storageA.getItem<{slots: {settings?: {baseline?: Record<string, unknown>}}}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(persistedWithCreds?.slots.settings?.baseline?.token).toBeDefined();
+
+        // P2: Disabling includeCredentials immediately scrubs credentials from slots.settings.baseline!
+        await service.updatePreferences({includeCredentials: false});
+        const persistedNoCreds = await storageA.getItem<{slots: {settings?: {baseline?: Record<string, unknown>}}}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(persistedNoCreds?.slots.settings?.baseline?.token).toBeUndefined();
+
+        // P1-2: Downgrading retentionMode device -> session locks immediately AND clears IndexedDB across simulated restarts!
+        const downgraded = await service.updatePreferences({retentionMode: 'session'});
+        expect(downgraded.unlocked).toBe(false);
+        const restartedKeyStore = createVaultKeyStore();
+        expect(await restartedKeyStore.load()).toBeNull();
+
+        // Re-unlock in session mode and verify session -> none locks too
+        await service.unlockVault('sec-hardened-passphrase-1', 'session');
+        expect((await service.getStatus()).unlocked).toBe(true);
+        expect((await service.updatePreferences({retentionMode: 'none'})).unlocked).toBe(false);
+
+        // Re-unlock in device mode to test anti-rollback (P1-3)
+        await service.unlockVault('sec-hardened-passphrase-1', 'device');
+        const settingsRev1 = structuredClone(server.getSlotRaw('settings')!);
+        const vocabRev1 = structuredClone(server.getSlotRaw('vocabulary')!);
+
+        // Bump settings & vocab to next revision
+        configA.theme = 'dark';
+        learningA.setTerms(['alpha', 'beta']);
+        const revNextStatus = await service.syncNow();
+        expect(revNextStatus.slots.settings?.revision).toBe(3);
+        expect(revNextStatus.slots.vocabulary?.revision).toBe(2);
+
+        // Server rolls back settings meta & slot to revision 1 -> ROLLBACK_DETECTED!
+        const settingsRevLatest = structuredClone(server.getSlotRaw('settings')!);
+        server.setSlotRaw('settings', settingsRev1);
+        await expect(service.syncNow()).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+
+        // Server lies in meta (revision 3, new etag) but returns revision 1 envelope on GET -> ROLLBACK_DETECTED!
+        server.setSlotRaw('settings', {...settingsRev1, etag: '"lied-etag"'});
+        const realMeta = structuredClone(server.getVaultMetaRaw()!);
+        const liedSettingsFetch: typeof fetch = async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/vault/meta' && (!init?.method || init.method === 'GET')) {
+                return new Response(JSON.stringify({
+                    ...realMeta,
+                    slots: [
+                        {slot: 'settings', revision: 3, etag: '"lied-etag"', byte_size: 100, updated_at: '2026-12-08T15:00:03Z'},
+                        {slot: 'vocabulary', revision: 2, etag: server.getSlotRaw('vocabulary')!.etag, byte_size: 100, updated_at: '2026-12-08T15:00:02Z'},
+                    ],
+                }), {status: 200});
+            }
+            return server.fetch(input, init);
+        };
+        const liedSettingsSvc = createFluentReadCloudSync({
+            storage: storageA,
+            keyStore: keyStoreA,
+            fetch: liedSettingsFetch,
+            snapshotConfig: async () => structuredClone(configA),
+            applyConfig: async next => {configA = structuredClone(next);},
+            learning: learningA,
+            now: () => 90_000,
+        });
+        await expect(liedSettingsSvc.syncNow()).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+        server.setSlotRaw('settings', settingsRevLatest);
+
+        // Server rolls back vocabulary slot to revision 1 -> ROLLBACK_DETECTED!
+        const vocabRev2 = structuredClone(server.getSlotRaw('vocabulary')!);
+        server.setSlotRaw('vocabulary', vocabRev1);
+        await expect(service.syncNow()).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+        server.setSlotRaw('vocabulary', vocabRev2);
+
+        // Rotate passphrase so keyWrapVersion = 2, then simulate server rolling back vault/meta to keyWrapVersion = 1!
+        const oldMetaWrap1 = structuredClone(server.getVaultMetaRaw()!);
+        const rotatedStatus = await service.rotatePassphrase('sec-hardened-passphrase-1', 'sec-hardened-passphrase-2');
+        expect(rotatedStatus.keyWrapVersion).toBe(2);
+        server.setVaultMetaRaw(oldMetaWrap1);
+        await expect(service.syncNow()).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+        await expect(service.unlockVault('sec-hardened-passphrase-1')).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+        await expect(service.rotatePassphrase('sec-hardened-passphrase-1', 'sec-hardened-passphrase-3')).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+
+        // Restore keyWrapVersion = 2 and test P1-1: switching apiBaseUrl atomically clears user/tokens/vault/slots/keyStore/alarm!
+        const latestMeta = {...oldMetaWrap1, key_wrap_version: 2};
+        server.setVaultMetaRaw(latestMeta);
+        const switched = await service.updatePreferences({apiBaseUrl: 'https://selfhosted.example.com'});
+        expect(switched.apiBaseUrl).toBe('https://selfhosted.example.com');
+        expect(switched.authState).toBe('logged-out');
+        expect(switched.user).toBeNull();
+        expect(switched.vaultId).toBeNull();
+        expect(switched.vaultVersion).toBeNull();
+        expect(switched.keyWrapVersion).toBeNull();
+        expect(switched.slots).toEqual({});
+        expect(switched.quota).toBeNull();
+        expect(alarmsA.active.size).toBe(0);
+        expect(await keyStoreA.load()).toBeNull();
+
+        // P1-1: Switching apiBaseUrl via requestOtp also clears prior session/tokens
+        await service.verifyOtp('sec@example.com', '123456', 'http://127.0.0.1:8787');
+        expect((await service.getStatus()).user?.email).toBe('sec@example.com');
+        await service.requestOtp('sec@example.com', 'http://127.0.0.1:8788');
+        expect((await service.getStatus()).user).toBeNull();
+
+        // P2: onAuthInvalidated clears vaultId, vaultVersion, keyWrapVersion, metaEtag, slots, quota!
+        const invalidStorage = createMemoryStorage();
+        await invalidStorage.setItem(FLUENTREAD_CLOUD_STATE_KEY, {
+            version: 1,
+            apiBaseUrl: 'http://127.0.0.1:8787',
+            user: {id: 'user-a', email: 'a@example.com'},
+            tokens: {accessToken: 'tok-a', accessExpiresAt: Date.now() + 600_000, refreshToken: 'ref-a', refreshExpiresAt: Date.now() + 600_000, sessionId: 's-a'},
+            hasVault: true,
+            vaultId: 'vault-a',
+            vaultVersion: 3,
+            keyWrapVersion: 2,
+            metaEtag: '"vv-3-kw-2"',
+            retentionMode: 'device',
+            preferences: {autoSyncEnabled: true, autoSyncIntervalMinutes: 15, includeCredentials: false, syncVocabulary: false, includeVocabularyContext: false},
+            lastSyncedAt: 12345,
+            lastError: null,
+            quota: {activeBytes: 10, snapshotBytes: 0, totalBytes: 10, maxStorageBytes: 100, maxPayloadBytes: 50, slotCount: 1, maxSlots: 4, snapshotCount: 1, maxSnapshotsPerSlot: 5},
+            slots: {settings: {revision: 4, etag: '"e4"', byteSize: 10, updatedAt: '2026-12-08T00:00:00Z', syncedAt: 12345, lastPlaintextSha256: 'abc', baseline: {theme: 'dark'}}},
+        });
+        const invalidSvc = createFluentReadCloudSync({
+            storage: invalidStorage,
+            keyStore: createVaultKeyStore({indexedDB: undefined}),
+            fetch: async () => new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'revoked'}}), {status: 401}),
+            snapshotConfig: async () => makeConfig(),
+            applyConfig: async () => undefined,
+        });
+        await expect(invalidSvc.syncNow()).rejects.toMatchObject({code: 'UNAUTHORIZED'});
+        const afterInvalid = await invalidSvc.getStatus();
+        expect(afterInvalid.authState).toBe('logged-out');
+        expect(afterInvalid.vaultId).toBeNull();
+        expect(afterInvalid.vaultVersion).toBeNull();
+        expect(afterInvalid.keyWrapVersion).toBeNull();
+        expect(afterInvalid.slots).toEqual({});
+        expect(afterInvalid.quota).toBeNull();
+        expect(afterInvalid.lastSyncedAt).toBeNull();
+
+        // Step-up OTP + deleteAccount wipes all local cloud state & keyStore while preserving local config & vocabulary!
+        await service.verifyOtp('sec@example.com', '123456', 'http://127.0.0.1:8787');
+        expect(await service.requestStepUpOtp('account_delete')).toEqual({expiresInSec: 600});
+        expect(server.getStepUpTrace().lastStepUpPurpose).toBe('account_delete');
+        await expect(service.deleteAccount('nope', '123456')).rejects.toMatchObject({code: 'INVALID_INPUT'});
+        await expect(service.deleteAccount(123 as never, '123456')).rejects.toMatchObject({code: 'INVALID_INPUT'});
+        await expect(service.deleteAccount('删除', 'bad')).rejects.toMatchObject({code: 'INVALID_OTP'});
+
+        const deleted = await service.deleteAccount('删除', '789012');
+        expect(server.getCounts().accountDeletedCount).toBe(1);
+        expect(server.getStepUpTrace().lastDeleteOtp).toBe('789012');
+        expect(deleted.authState).toBe('logged-out');
+        expect(deleted.user).toBeNull();
+        expect(deleted.hasVault).toBe(false);
+        expect(deleted.slots).toEqual({});
+        expect(deleted.quota).toBeNull();
+        expect(deleted.preferences.syncVocabulary).toBe(false);
+        expect(configA.theme).toBe('dark');
+        expect(learningA.getTerms()).toEqual(['alpha', 'beta']);
+
+        // P2: driveSync projectDriveSyncConfig strips dictionary recipe headers & sensitive URL query secrets when includeCredentials=false
+        const workspace = defaultDictionaryWorkspace();
+        workspace.recipes = [
+            {
+                id: 'dict-auth',
+                name: 'Custom Dict',
+                kind: 'json',
+                url: 'https://dict.example.com/lookup?word={{word}}&api_key=sec1&Token=sec2&access_token=sec3&key=sec4&apikey=sec5&secret=sec6&auth=sec7&lang=en&&flag#frag',
+                headers: {
+                    Authorization: 'Bearer sk-header',
+                    'Ocp-Apim-Subscription-Key': 'azure-sub-key',
+                    'X-Auth': 'custom-token',
+                },
+                fields: {...EMPTY_DICTIONARY_FIELDS},
+                script: '',
+                localId: '',
+            },
+            {
+                id: 'dict-only-secret',
+                name: 'Only Secret Query',
+                kind: 'json',
+                url: 'https://dict.example.com/{{word}}?api%5Fkey=encoded-secret&%E0%A4%A=keep-bad-pct',
+                headers: {'X-Custom': 'val'},
+                fields: {...EMPTY_DICTIONARY_FIELDS},
+                script: '',
+                localId: '',
+            },
+            {
+                id: 'dict-plain',
+                name: 'Plain Dict',
+                kind: 'json',
+                url: 'https://dict.example.com/{{word}}',
+                headers: {},
+                fields: {...EMPTY_DICTIONARY_FIELDS},
+                script: '',
+                localId: '',
+            },
+        ];
+        const cfgWithDict = makeConfig({selectionDictionaryWorkspace: workspace});
+        const projectedNoCreds = projectDriveSyncConfig(cfgWithDict, false);
+        const projectedWs = projectedNoCreds.selectionDictionaryWorkspace as typeof workspace;
+        expect(projectedWs.recipes[0]!.headers).toEqual({});
+        expect(projectedWs.recipes[0]!.url).toBe('https://dict.example.com/lookup?word={{word}}&lang=en&flag#frag');
+        expect(projectedWs.recipes[1]!.headers).toEqual({});
+        expect(projectedWs.recipes[1]!.url).toBe('https://dict.example.com/{{word}}?%E0%A4%A=keep-bad-pct');
+        expect(projectedWs.recipes[2]!.url).toBe('https://dict.example.com/{{word}}');
+
+        // Also test URL where ALL query params are stripped leaving base+hash cleanly
+        const onlySecretWs = defaultDictionaryWorkspace();
+        onlySecretWs.recipes = [{
+            id: 'dict-strip-all',
+            name: 'Strip All',
+            kind: 'json',
+            url: 'https://dict.example.com/{{word}}?api_key=sec#top',
+            headers: {'X-Custom': 'v'},
+            fields: {...EMPTY_DICTIONARY_FIELDS},
+            script: '',
+            localId: '',
+        }];
+        const projectedAllStripped = projectDriveSyncConfig(makeConfig({selectionDictionaryWorkspace: onlySecretWs}), false);
+        expect((projectedAllStripped.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.url).toBe('https://dict.example.com/{{word}}#top');
+
+        // Also cover partial selectionDictionaryWorkspace (null, no recipes array, local recipe without url)
+        expect(projectDriveSyncConfig({selectionDictionaryWorkspace: null}, false)).toEqual({selectionDictionaryWorkspace: null});
+        expect(projectDriveSyncConfig({selectionDictionaryWorkspace: {revision: 1}}, false)).toEqual({selectionDictionaryWorkspace: {revision: 1}});
+        const partialLocalWs = {
+            revision: 1,
+            recipes: [{id: 'loc-1', name: 'Local', kind: 'local', localId: 'loc-1'}],
+        };
+        const projectedLocal = projectDriveSyncConfig({selectionDictionaryWorkspace: partialLocalWs}, false);
+        expect((projectedLocal.selectionDictionaryWorkspace as {recipes: Array<{headers: unknown; url: string}>}).recipes[0]).toMatchObject({
+            headers: {},
+            url: '',
+        });
+
+        // When includeCredentials=true, headers & URL query params remain intact
+        const projectedWithCreds = projectDriveSyncConfig(cfgWithDict, true);
+        expect((projectedWithCreds.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.headers).toEqual(workspace.recipes[0]!.headers);
     });
 });

@@ -31,6 +31,7 @@ import {
     FluentReadCloudError,
     isCloudConflictResolutionStrategy,
     isCloudKeyRetentionMode,
+    isCloudStepUpPurpose,
     normalizeCloudApiBaseUrl,
     rewrapVaultMasterKey,
     sha256Hex,
@@ -44,6 +45,7 @@ import {
     type CloudQuotaStatus,
     type CloudSlotStatus,
     type CloudStatusError,
+    type CloudStepUpPurpose,
     type CloudSyncPhase,
     type CloudSyncPreferences,
     type CloudSyncPreferencesPatch,
@@ -59,12 +61,14 @@ import type {LearningCloudSyncService} from './learningCloudSync';
 
 export const FLUENTREAD_CLOUD_STATE_KEY = 'local:fluentReadCloudSyncState' as const;
 
-const VOCABULARY_ONLY_SCOPE: LearningSyncScope = {
-    includeVocabulary: true,
-    includeVocabularyContext: true,
-    includePersonalCorrections: false,
-    includeReadingMaterials: false,
-};
+function vocabularyScopeFor(preferences: CloudSyncPreferences): LearningSyncScope {
+    return {
+        includeVocabulary: true,
+        includeVocabularyContext: preferences.includeVocabularyContext,
+        includePersonalCorrections: false,
+        includeReadingMaterials: false,
+    };
+}
 
 interface PersistedSlotState {
     revision: number;
@@ -132,10 +136,11 @@ export interface FluentReadCloudSyncPorts {
 
 function defaultPreferences(): CloudSyncPreferences {
     return {
-        autoSyncEnabled: true,
+        autoSyncEnabled: false,
         autoSyncIntervalMinutes: FLUENTREAD_CLOUD_DEFAULT_AUTO_SYNC_MINUTES,
         includeCredentials: false,
-        syncVocabulary: true,
+        syncVocabulary: false,
+        includeVocabularyContext: false,
     };
 }
 
@@ -198,6 +203,7 @@ function normalizePersistedState(raw: unknown): PersistedCloudState {
             autoSyncIntervalMinutes: interval,
             includeCredentials: prefs?.includeCredentials === true,
             syncVocabulary: typeof prefs?.syncVocabulary === 'boolean' ? prefs.syncVocabulary : base.preferences.syncVocabulary,
+            includeVocabularyContext: prefs?.includeVocabularyContext === true,
         },
         lastSyncedAt: typeof record.lastSyncedAt === 'number' ? record.lastSyncedAt : null,
         lastError: record.lastError && typeof record.lastError.code === 'string' && typeof record.lastError.message === 'string'
@@ -239,6 +245,32 @@ function isValidResetConfirmation(raw: unknown): boolean {
     return trimmed === '清空' || upper === 'RESET' || upper === 'RESET_VAULT';
 }
 
+function isValidDeleteAccountConfirmation(raw: unknown): boolean {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    const upper = trimmed.toUpperCase();
+    return trimmed === '删除' || upper === 'DELETE' || upper === 'DELETE_ACCOUNT';
+}
+
+function assertNoKeyWrapRollback(current: PersistedCloudState, meta: VaultMetaPayload): void {
+    if (
+        current.vaultId !== null
+        && current.vaultVersion !== null
+        && current.keyWrapVersion !== null
+        && meta.vault_id === current.vaultId
+        && meta.vault_version === current.vaultVersion
+        && meta.key_wrap_version < current.keyWrapVersion
+    ) {
+        throw new FluentReadCloudError('ROLLBACK_DETECTED', '检测到云端保险库密钥版本回滚，已中止操作以保护本机数据。');
+    }
+}
+
+function assertNoSlotRevisionRollback(prevSlot: PersistedSlotState | undefined, remoteRevision: number): void {
+    if (prevSlot && remoteRevision < prevSlot.revision) {
+        throw new FluentReadCloudError('ROLLBACK_DETECTED', '检测到云端槽位版本号回滚，已中止同步以防止旧数据覆盖本机配置。');
+    }
+}
+
 function toStatusError(error: unknown): CloudStatusError {
     if (error instanceof FluentReadCloudError) {
         return {code: error.code, message: error.message, ...(error.details ? {details: error.details} : {})};
@@ -251,9 +283,11 @@ function toStatusError(error: unknown): CloudStatusError {
 
 export interface FluentReadCloudSyncService {
     getStatus(): Promise<CloudSyncStatusSnapshot>;
+    refreshQuota(): Promise<CloudSyncStatusSnapshot>;
     checkHealth(apiBaseUrl?: string): Promise<CloudHealthResult>;
     requestOtp(email: string, apiBaseUrl?: string): Promise<CloudOtpRequestResult>;
     verifyOtp(email: string, code: string, apiBaseUrl?: string): Promise<CloudSyncStatusSnapshot>;
+    requestStepUpOtp(purpose: CloudStepUpPurpose): Promise<CloudOtpRequestResult>;
     logout(): Promise<CloudSyncStatusSnapshot>;
     setupVault(passphrase: string, retentionMode: CloudKeyRetentionMode): Promise<CloudSyncStatusSnapshot>;
     unlockVault(passphrase: string, retentionMode?: CloudKeyRetentionMode): Promise<CloudSyncStatusSnapshot>;
@@ -264,7 +298,8 @@ export interface FluentReadCloudSyncService {
         newPassphrase: string,
         retentionMode?: CloudKeyRetentionMode,
     ): Promise<CloudSyncStatusSnapshot>;
-    resetVault(confirmText: string): Promise<CloudSyncStatusSnapshot>;
+    resetVault(confirmText: string, otpCode: string): Promise<CloudSyncStatusSnapshot>;
+    deleteAccount(confirmText: string, otpCode: string): Promise<CloudSyncStatusSnapshot>;
     lockDevice(): Promise<CloudSyncStatusSnapshot>;
     updatePreferences(patch: CloudSyncPreferencesPatch): Promise<CloudSyncStatusSnapshot>;
     installAutoSync(): Promise<void>;
@@ -313,13 +348,23 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         async onAuthInvalidated() {
             const current = await ensureState();
             pendingConflict = null;
-            await ports.keyStore.lock();
-            await saveState({
+            await ports.keyStore.clear();
+            const invalidatedState: PersistedCloudState = {
                 ...current,
                 user: null,
                 tokens: null,
+                hasVault: false,
+                vaultId: null,
+                vaultVersion: null,
+                keyWrapVersion: null,
+                metaEtag: null,
+                slots: {},
+                quota: null,
+                lastSyncedAt: null,
                 lastError: {code: 'UNAUTHORIZED', message: '登录会话已过期，请重新登录。'},
-            });
+            };
+            await saveState(invalidatedState);
+            await syncAlarmSchedule(invalidatedState);
             syncPhase = 'error';
         },
         now,
@@ -544,6 +589,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             return uploaded;
         }
 
+        assertNoSlotRevisionRollback(prevSlot, remoteMetaSlot.revision);
+
         const localUnchanged = prevSlot?.lastPlaintextSha256 === localSha;
         const remoteUnchanged = prevSlot?.etag !== null && prevSlot?.etag === remoteMetaSlot.etag;
 
@@ -587,6 +634,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 ifNoneMatch: '*',
             });
         }
+
+        assertNoSlotRevisionRollback(prevSlot, remoteRes.revision);
 
         const decrypted = await decryptSlotPayload<DriveSyncConfig>({
             userId: current.user!.id,
@@ -718,7 +767,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         vmkKey: CryptoKey,
     ): Promise<{slotState?: PersistedSlotState; quota?: CloudQuotaStatus}> {
         if (!current.preferences.syncVocabulary || !ports.learning) return {};
-        const localBundle = await ports.learning.captureLocal(VOCABULARY_ONLY_SCOPE);
+        const vocabScope = vocabularyScopeFor(current.preferences);
+        const localBundle = await ports.learning.captureLocal(vocabScope);
         const localSha = localBundle ? await sha256Hex(JSON.stringify(localBundle), ports.cryptoRuntime) : null;
         const prevSlot = current.slots.vocabulary;
         const remoteMetaSlot = meta.slots?.find(entry => entry.slot === 'vocabulary');
@@ -734,6 +784,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 ifNoneMatch: '*',
             });
         }
+
+        assertNoSlotRevisionRollback(prevSlot, remoteMetaSlot.revision);
 
         const localUnchanged = prevSlot?.lastPlaintextSha256 !== null && prevSlot?.lastPlaintextSha256 === localSha;
         const remoteUnchanged = prevSlot?.etag !== null && prevSlot?.etag === remoteMetaSlot.etag;
@@ -772,6 +824,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             });
         }
 
+        assertNoSlotRevisionRollback(prevSlot, remoteRes.revision);
+
         const decrypted = await decryptSlotPayload<unknown>({
             userId: current.user!.id,
             vaultId: meta.vault_id,
@@ -784,11 +838,11 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         });
         const remoteBundle = validateLearningSyncBundle(decrypted.payload);
         const remoteSha = await sha256Hex(JSON.stringify(remoteBundle), ports.cryptoRuntime);
-        const {merged} = ports.learning.preview(VOCABULARY_ONLY_SCOPE, localBundle, remoteBundle);
+        const {merged} = ports.learning.preview(vocabScope, localBundle, remoteBundle);
         const mergedSha = await sha256Hex(JSON.stringify(merged), ports.cryptoRuntime);
 
         if (mergedSha !== localSha) {
-            await ports.learning.applyLocal('merge', VOCABULARY_ONLY_SCOPE, remoteBundle, merged);
+            await ports.learning.applyLocal('merge', vocabScope, remoteBundle, merged);
         }
         if (mergedSha === remoteSha) {
             return {
@@ -851,6 +905,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             ) {
                 return await handleVaultVersionMismatch(current);
             }
+
+            assertNoKeyWrapRollback(current, metaResponse.meta);
 
             const aligned: PersistedCloudState = {
                 ...current,
@@ -916,15 +972,24 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
     return {
         async getStatus(): Promise<CloudSyncStatusSnapshot> {
             const current = await ensureState();
+            return buildStatusSnapshot(current);
+        },
+
+        async refreshQuota(): Promise<CloudSyncStatusSnapshot> {
+            const current = await ensureState();
             if (current.user && current.tokens && isOnline()) {
                 try {
                     const quota = await client.getQuota();
-                    if (JSON.stringify(quota) !== JSON.stringify(current.quota)) {
-                        await saveState({...current, quota});
-                        return buildStatusSnapshot({...current, quota});
+                    const latest = await ensureState();
+                    if (latest.user && latest.tokens && JSON.stringify(quota) !== JSON.stringify(latest.quota)) {
+                        const updated = {...latest, quota};
+                        await saveState(updated);
+                        return buildStatusSnapshot(updated);
                     }
+                    return buildStatusSnapshot(latest);
                 } catch {
                     // 状态读取容错，不阻断离线或服务暂不可用时的设置页渲染。
+                    return buildStatusSnapshot(await ensureState());
                 }
             }
             return buildStatusSnapshot(current);
@@ -945,7 +1010,26 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             const normalizedEmail = validateEmail(email);
             const nextBaseUrl = apiBaseUrl !== undefined ? normalizeCloudApiBaseUrl(apiBaseUrl) : current.apiBaseUrl;
             if (nextBaseUrl !== current.apiBaseUrl) {
-                await saveState({...current, apiBaseUrl: nextBaseUrl});
+                pendingConflict = null;
+                syncPhase = 'idle';
+                await ports.keyStore.clear();
+                const switched: PersistedCloudState = {
+                    ...current,
+                    apiBaseUrl: nextBaseUrl,
+                    user: null,
+                    tokens: null,
+                    hasVault: false,
+                    vaultId: null,
+                    vaultVersion: null,
+                    keyWrapVersion: null,
+                    metaEtag: null,
+                    slots: {},
+                    quota: null,
+                    lastSyncedAt: null,
+                    lastError: null,
+                };
+                await saveState(switched);
+                await syncAlarmSchedule(switched);
             }
             return client.requestOtp(normalizedEmail, nextBaseUrl);
         },
@@ -964,7 +1048,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     overrideBaseUrl: nextBaseUrl,
                 });
 
-                const accountChanged = current.user !== null && current.user.id !== verified.user.id;
+                const endpointChanged = nextBaseUrl !== current.apiBaseUrl;
+                const accountChanged = endpointChanged || (current.user !== null && current.user.id !== verified.user.id);
                 if (accountChanged) {
                     await ports.keyStore.clear();
                 }
@@ -980,6 +1065,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     keyWrapVersion: accountChanged ? null : current.keyWrapVersion,
                     metaEtag: accountChanged ? null : current.metaEtag,
                     slots: accountChanged ? {} : current.slots,
+                    quota: accountChanged ? null : current.quota,
                     lastError: null,
                 };
                 await saveState(nextState);
@@ -1010,6 +1096,17 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 await syncAlarmSchedule(nextState);
                 return buildStatusSnapshot(nextState);
             });
+        },
+
+        async requestStepUpOtp(purpose: CloudStepUpPurpose): Promise<CloudOtpRequestResult> {
+            if (!isCloudStepUpPurpose(purpose)) {
+                throw new FluentReadCloudError('INVALID_INPUT', '无效的二次验证用途。');
+            }
+            const current = await ensureState();
+            if (!current.user || !current.tokens) {
+                throw new FluentReadCloudError('UNAUTHORIZED', '请先登录 FluentRead 云同步账号。');
+            }
+            return client.requestStepUpOtp(purpose);
         },
 
         async logout(): Promise<CloudSyncStatusSnapshot> {
@@ -1102,6 +1199,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     throw new FluentReadCloudError('INVALID_INPUT', '密钥留存策略无效。');
                 }
                 const metaRes = await client.getVaultMeta();
+                assertNoKeyWrapRollback(current, metaRes.meta);
                 const unwrapped = await unwrapVaultMasterKey({
                     userId: current.user.id,
                     meta: metaRes.meta,
@@ -1163,6 +1261,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 if (current.vaultVersion !== null && metaRes.meta.vault_version !== current.vaultVersion) {
                     return handleVaultVersionMismatch(current);
                 }
+                assertNoKeyWrapRollback(current, metaRes.meta);
                 const vmkKey = await resolveActiveVmk(current, metaRes.meta, undefined, passphrase);
                 const localFull = toDriveSyncConfig(await ports.snapshotConfig());
 
@@ -1240,6 +1339,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     throw new FluentReadCloudError('INVALID_INPUT', '密钥留存策略无效。');
                 }
                 const metaRes = await client.getVaultMeta();
+                assertNoKeyWrapRollback(current, metaRes.meta);
                 const rotated = await rewrapVaultMasterKey({
                     userId: current.user.id,
                     currentMeta: metaRes.meta,
@@ -1277,11 +1377,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             });
         },
 
-        async resetVault(confirmText: string): Promise<CloudSyncStatusSnapshot> {
+        async resetVault(confirmText: string, otpCode: string): Promise<CloudSyncStatusSnapshot> {
             return runSerialized(async () => {
                 if (!isValidResetConfirmation(confirmText)) {
                     throw new FluentReadCloudError('INVALID_INPUT', '请输入“清空”或“RESET”以确认重置云端保险库。');
                 }
+                const normalizedOtp = validateOtpCode(otpCode);
                 const current = await ensureState();
                 if (!current.user || !current.tokens) {
                     throw new FluentReadCloudError('UNAUTHORIZED', '请先登录 FluentRead 云同步账号。');
@@ -1291,7 +1392,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     const metaRes = await client.getVaultMeta();
                     expectedVaultVersion = metaRes.meta.vault_version;
                 }
-                await client.resetVault(expectedVaultVersion);
+                await client.resetVault(expectedVaultVersion, normalizedOtp);
                 await ports.keyStore.clear();
                 pendingConflict = null;
                 syncPhase = 'idle';
@@ -1319,6 +1420,30 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             });
         },
 
+        async deleteAccount(confirmText: string, otpCode: string): Promise<CloudSyncStatusSnapshot> {
+            return runSerialized(async () => {
+                if (!isValidDeleteAccountConfirmation(confirmText)) {
+                    throw new FluentReadCloudError('INVALID_INPUT', '请输入“删除”或“DELETE”以确认注销云端账号。');
+                }
+                const normalizedOtp = validateOtpCode(otpCode);
+                const current = await ensureState();
+                if (!current.user || !current.tokens) {
+                    throw new FluentReadCloudError('UNAUTHORIZED', '请先登录 FluentRead 云同步账号。');
+                }
+                await client.deleteAccount(normalizedOtp);
+                await ports.keyStore.clear();
+                pendingConflict = null;
+                syncPhase = 'idle';
+                const wiped: PersistedCloudState = {
+                    ...defaultState(),
+                    apiBaseUrl: current.apiBaseUrl,
+                };
+                await saveState(wiped);
+                await syncAlarmSchedule(wiped);
+                return buildStatusSnapshot(wiped);
+            });
+        },
+
         async lockDevice(): Promise<CloudSyncStatusSnapshot> {
             return runSerialized(async () => {
                 const current = await ensureState();
@@ -1335,6 +1460,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 const nextPrefs: CloudSyncPreferences = {...current.preferences};
                 let nextBaseUrl = current.apiBaseUrl;
                 let nextRetention = current.retentionMode;
+                let nextSlots = current.slots;
 
                 if (patch.apiBaseUrl !== undefined) {
                     nextBaseUrl = normalizeCloudApiBaseUrl(patch.apiBaseUrl);
@@ -1359,14 +1485,58 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 if (patch.syncVocabulary !== undefined) {
                     nextPrefs.syncVocabulary = Boolean(patch.syncVocabulary);
                 }
+                if (patch.includeVocabularyContext !== undefined) {
+                    nextPrefs.includeVocabularyContext = Boolean(patch.includeVocabularyContext);
+                }
                 if (patch.retentionMode !== undefined) {
                     if (!isCloudKeyRetentionMode(patch.retentionMode)) {
                         throw new FluentReadCloudError('INVALID_INPUT', '密钥留存策略无效。');
                     }
                     nextRetention = patch.retentionMode;
-                    if (nextRetention === 'none') {
-                        await ports.keyStore.lock();
-                    }
+                }
+
+                const endpointChanged = nextBaseUrl !== current.apiBaseUrl;
+                const tighteningRetention = (current.retentionMode === 'device' && nextRetention !== 'device')
+                    || nextRetention === 'none';
+
+                if (endpointChanged) {
+                    pendingConflict = null;
+                    syncPhase = 'idle';
+                    await ports.keyStore.clear();
+                    const switched: PersistedCloudState = {
+                        ...current,
+                        apiBaseUrl: nextBaseUrl,
+                        user: null,
+                        tokens: null,
+                        hasVault: false,
+                        vaultId: null,
+                        vaultVersion: null,
+                        keyWrapVersion: null,
+                        metaEtag: null,
+                        slots: {},
+                        quota: null,
+                        lastSyncedAt: null,
+                        lastError: null,
+                        retentionMode: nextRetention,
+                        preferences: nextPrefs,
+                    };
+                    await saveState(switched);
+                    await syncAlarmSchedule(switched);
+                    return buildStatusSnapshot(switched);
+                }
+
+                if (tighteningRetention) {
+                    await ports.keyStore.lock();
+                }
+
+                if (!nextPrefs.includeCredentials && current.slots.settings?.baseline) {
+                    nextSlots = {
+                        ...current.slots,
+                        settings: {
+                            ...current.slots.settings,
+                            baseline: projectDriveSyncConfig(current.slots.settings.baseline, false),
+                        },
+                    };
                 }
 
                 const updated: PersistedCloudState = {
@@ -1374,6 +1544,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     apiBaseUrl: nextBaseUrl,
                     retentionMode: nextRetention,
                     preferences: nextPrefs,
+                    slots: nextSlots,
                 };
                 await saveState(updated);
                 await syncAlarmSchedule(updated);

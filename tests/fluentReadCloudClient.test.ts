@@ -4,8 +4,10 @@ vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: runtim
 import {
     createFluentReadCloudClient,
     FLUENTREAD_CLOUD_DEFAULT_API_URL,
+    FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES,
     FLUENTREAD_CLOUD_MESSAGE_TYPE,
     FluentReadCloudError,
+    isLoopbackCloudHost,
     normalizeCloudApiBaseUrl,
     type CloudAuthTokens,
     type CloudSyncStatusSnapshot,
@@ -62,13 +64,21 @@ const sampleWireQuota = {
 };
 
 describe('fluentread-cloud HTTP client', () => {
-    it('normalizes and validates API base URLs', () => {
+    it('normalizes and validates API base URLs with strict HTTPS enforcement', () => {
         expect(normalizeCloudApiBaseUrl('')).toBe(FLUENTREAD_CLOUD_DEFAULT_API_URL);
         expect(normalizeCloudApiBaseUrl('  https://cloud.example.com/api/// ')).toBe('https://cloud.example.com/api');
-        expect(() => normalizeCloudApiBaseUrl(42)).toThrowError(FluentReadCloudError);
-        expect(() => normalizeCloudApiBaseUrl('not-a-url')).toThrowError(FluentReadCloudError);
-        expect(() => normalizeCloudApiBaseUrl('ftp://example.com')).toThrowError(FluentReadCloudError);
-        expect(() => normalizeCloudApiBaseUrl('https://user:pass@example.com')).toThrowError(FluentReadCloudError);
+        expect(normalizeCloudApiBaseUrl('http://localhost:8787/')).toBe('http://localhost:8787');
+        expect(normalizeCloudApiBaseUrl('http://127.0.0.1:8787/')).toBe('http://127.0.0.1:8787');
+        expect(normalizeCloudApiBaseUrl('http://[::1]:8787/')).toBe('http://[::1]:8787');
+        expect(isLoopbackCloudHost('localhost')).toBe(true);
+        expect(isLoopbackCloudHost('cloud.example.com')).toBe(false);
+
+        expect(() => normalizeCloudApiBaseUrl(42)).toThrowError(expect.objectContaining({code: 'INVALID_API_URL'}));
+        expect(() => normalizeCloudApiBaseUrl('not-a-url')).toThrowError(expect.objectContaining({code: 'INVALID_API_URL'}));
+        expect(() => normalizeCloudApiBaseUrl('ftp://example.com')).toThrowError(expect.objectContaining({code: 'INVALID_API_URL'}));
+        expect(() => normalizeCloudApiBaseUrl('https://user:pass@example.com')).toThrowError(expect.objectContaining({code: 'INVALID_API_URL'}));
+        expect(() => normalizeCloudApiBaseUrl('http://cloud.example.com')).toThrowError(expect.objectContaining({code: 'INSECURE_API_URL'}));
+        expect(() => normalizeCloudApiBaseUrl('http://localhost.evil.com:8787')).toThrowError(expect.objectContaining({code: 'INSECURE_API_URL'}));
     });
 
     it('handles health, OTP login, logout, and error responses', async () => {
@@ -85,6 +95,7 @@ describe('fluentread-cloud HTTP client', () => {
 
         fetchMock.mockResolvedValueOnce(jsonResponse({status: 'ok', env: 'dev'}));
         expect(await client.checkHealth()).toEqual({ok: true, env: 'dev'});
+        expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('error');
 
         fetchMock.mockResolvedValueOnce(jsonResponse({status: 'ok'}));
         expect(await client.checkHealth('http://127.0.0.1:8788')).toEqual({ok: true, env: undefined});
@@ -248,8 +259,68 @@ describe('fluentread-cloud HTTP client', () => {
         fetchMock.mockResolvedValueOnce(jsonResponse(sampleMeta, 200));
         expect((await client.putVaultMeta(sampleMeta, {ifMatch: '"vv-1-kw-1"'})).etag).toBe('"vv-1-kw-1"');
 
+        fetchMock.mockResolvedValueOnce(jsonResponse({expires_in_sec: 600}, 202));
+        expect(await client.requestStepUpOtp('vault_reset')).toEqual({expiresInSec: 600});
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'RATE_LIMITED', message: 'slow'}}, 429));
+        await expect(client.requestStepUpOtp('account_delete')).rejects.toMatchObject({code: 'RATE_LIMITED'});
+
         fetchMock.mockResolvedValueOnce(jsonResponse({next_vault_version: 2}));
-        expect(await client.resetVault(1)).toEqual({nextVaultVersion: 2});
+        expect(await client.resetVault(1, '123456')).toEqual({nextVaultVersion: 2});
+
+        fetchMock.mockResolvedValueOnce(new Response(null, {status: 204}));
+        await client.deleteAccount('654321');
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'INVALID_OTP', message: 'bad otp'}}, 401));
+        await expect(client.deleteAccount('000000')).rejects.toMatchObject({code: 'INVALID_OTP'});
+
+        // Malformed vault meta from server is rejected via parseVaultMetaPayload
+        fetchMock.mockResolvedValueOnce(jsonResponse({...sampleMeta, kdf: {...sampleMeta.kdf, iterations: 100}}, 200));
+        await expect(client.getVaultMeta()).rejects.toMatchObject({code: 'UNSUPPORTED_ENVELOPE'});
+
+        // Response size cap (Content-Length valid & oversized, streaming body overflow + failing cancel, and body-less text() fallback)
+        const quotaBody = JSON.stringify(sampleWireQuota);
+        fetchMock.mockResolvedValueOnce(new Response(quotaBody, {
+            status: 200,
+            headers: {'Content-Type': 'application/json', 'Content-Length': String(quotaBody.length)},
+        }));
+        expect((await client.getQuota()).totalBytes).toBe(192);
+
+        fetchMock.mockResolvedValueOnce(new Response('{}', {
+            status: 200,
+            headers: {'Content-Length': String(FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES + 1)},
+        }));
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
+
+        const hugeStream = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(new Uint8Array(FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES + 16));
+                controller.close();
+            },
+            cancel() {
+                throw new Error('cancel error ignored');
+            },
+        });
+        fetchMock.mockResolvedValueOnce(new Response(hugeStream, {status: 200}));
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
+
+        const bodylessOversized = {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            body: null,
+            text: async () => 'x'.repeat(FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES + 1),
+        } as unknown as Response;
+        fetchMock.mockResolvedValueOnce(bodylessOversized);
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
+
+        const bodylessValid = {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            body: null,
+            text: async () => JSON.stringify(sampleWireQuota),
+        } as unknown as Response;
+        fetchMock.mockResolvedValueOnce(bodylessValid);
+        expect((await client.getQuota()).totalBytes).toBe(192);
 
         // getSlot: 304, 404 SLOT_NOT_FOUND, 404 VAULT_NOT_INITIALIZED, 200 with headers, 200 without headers
         fetchMock.mockResolvedValueOnce(new Response(null, {status: 304}));
@@ -341,7 +412,7 @@ describe('fluentread-cloud HTTP client', () => {
         fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'QUOTA_EXCEEDED', message: 'full'}}, 507));
         await expect(client.putSlot('settings', {envelope: sampleEnvelope, vaultVersion: 1})).rejects.toMatchObject({code: 'QUOTA_EXCEEDED'});
         fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'VAULT_VERSION_MISMATCH', message: 'stale'}}, 409));
-        await expect(client.resetVault(1)).rejects.toMatchObject({code: 'VAULT_VERSION_MISMATCH'});
+        await expect(client.resetVault(1, '123456')).rejects.toMatchObject({code: 'VAULT_VERSION_MISMATCH'});
         fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'VAULT_NOT_INITIALIZED', message: 'none'}}, 404));
         await expect(client.getVaultMeta()).rejects.toMatchObject({code: 'VAULT_NOT_INITIALIZED'});
         fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'SERVER_ERROR', message: 'boom'}}, 500));
@@ -361,7 +432,13 @@ describe('fluentReadCloudBridge & background handler', () => {
         hasVault: true,
         unlocked: true,
         retentionMode: 'device',
-        preferences: {autoSyncEnabled: true, autoSyncIntervalMinutes: 15, includeCredentials: false, syncVocabulary: true},
+        preferences: {
+            autoSyncEnabled: false,
+            autoSyncIntervalMinutes: 15,
+            includeCredentials: false,
+            syncVocabulary: false,
+            includeVocabularyContext: false,
+        },
         lastSyncedAt: 1000,
         lastError: null,
         quota: null,
@@ -372,9 +449,11 @@ describe('fluentReadCloudBridge & background handler', () => {
     function createMockService(): FluentReadCloudSyncService {
         return {
             getStatus: vi.fn(async () => sampleStatus),
+            refreshQuota: vi.fn(async () => sampleStatus),
             checkHealth: vi.fn(async () => ({ok: true, env: 'dev'})),
             requestOtp: vi.fn(async () => ({expiresInSec: 600})),
             verifyOtp: vi.fn(async () => sampleStatus),
+            requestStepUpOtp: vi.fn(async () => ({expiresInSec: 600})),
             logout: vi.fn(async () => sampleStatus),
             setupVault: vi.fn(async () => sampleStatus),
             unlockVault: vi.fn(async () => sampleStatus),
@@ -382,6 +461,7 @@ describe('fluentReadCloudBridge & background handler', () => {
             resolveConflict: vi.fn(async () => sampleStatus),
             rotatePassphrase: vi.fn(async () => sampleStatus),
             resetVault: vi.fn(async () => sampleStatus),
+            deleteAccount: vi.fn(async () => sampleStatus),
             lockDevice: vi.fn(async () => sampleStatus),
             updatePreferences: vi.fn(async () => sampleStatus),
             installAutoSync: vi.fn(async () => undefined),
@@ -397,12 +477,14 @@ describe('fluentReadCloudBridge & background handler', () => {
         });
 
         expect(await bridge.getStatus()).toEqual(sampleStatus);
+        expect(await bridge.refreshQuota()).toEqual(sampleStatus);
         expect(await bridge.checkHealth()).toEqual({ok: true, env: 'dev'});
         expect(await bridge.checkHealth('http://127.0.0.1:8788')).toEqual({ok: true, env: 'dev'});
         expect(await bridge.requestOtp('a@b.com')).toEqual({expiresInSec: 600});
         expect(await bridge.requestOtp('a@b.com', 'http://127.0.0.1:8788')).toEqual({expiresInSec: 600});
         expect(await bridge.verifyOtp('a@b.com', '123456')).toEqual(sampleStatus);
         expect(await bridge.verifyOtp('a@b.com', '123456', 'http://127.0.0.1:8788')).toEqual(sampleStatus);
+        expect(await bridge.requestStepUpOtp('vault_reset')).toEqual({expiresInSec: 600});
         expect(await bridge.logout()).toEqual(sampleStatus);
         expect(await bridge.setupVault('passphrase-1234', 'device')).toEqual(sampleStatus);
         expect(await bridge.unlockVault('passphrase-1234')).toEqual(sampleStatus);
@@ -413,7 +495,8 @@ describe('fluentReadCloudBridge & background handler', () => {
         expect(await bridge.resolveConflict('use-cloud', 'passphrase-1234')).toEqual(sampleStatus);
         expect(await bridge.rotatePassphrase('old-passphrase-1', 'new-passphrase-2')).toEqual(sampleStatus);
         expect(await bridge.rotatePassphrase('old-passphrase-1', 'new-passphrase-2', 'none')).toEqual(sampleStatus);
-        expect(await bridge.resetVault('RESET')).toEqual(sampleStatus);
+        expect(await bridge.resetVault('RESET', '123456')).toEqual(sampleStatus);
+        expect(await bridge.deleteAccount('DELETE', '654321')).toEqual(sampleStatus);
         expect(await bridge.lockDevice()).toEqual(sampleStatus);
         expect(await bridge.updatePreferences({autoSyncEnabled: false})).toEqual(sampleStatus);
 
@@ -440,6 +523,9 @@ describe('fluentReadCloudBridge & background handler', () => {
         expect(await sendRaw({type: FLUENTREAD_CLOUD_MESSAGE_TYPE, action: 'unlockVault', passphrase: 'a'.repeat(12), retentionMode: 'bad'})).toMatchObject({success: false, code: 'INVALID_INPUT'});
         expect(await sendRaw({type: FLUENTREAD_CLOUD_MESSAGE_TYPE, action: 'resolveConflict', strategy: 'bad'})).toMatchObject({success: false, code: 'INVALID_INPUT'});
         expect(await sendRaw({type: FLUENTREAD_CLOUD_MESSAGE_TYPE, action: 'rotatePassphrase', currentPassphrase: 'a'.repeat(12), newPassphrase: 'b'.repeat(12), retentionMode: 'bad'})).toMatchObject({success: false, code: 'INVALID_INPUT'});
+        expect(await sendRaw({type: FLUENTREAD_CLOUD_MESSAGE_TYPE, action: 'requestStepUpOtp', purpose: 'bad'})).toMatchObject({success: false, code: 'INVALID_INPUT'});
+        expect(await sendRaw({type: FLUENTREAD_CLOUD_MESSAGE_TYPE, action: 'resetVault', confirmText: 'RESET'})).toMatchObject({success: false, code: 'INVALID_INPUT'});
+        expect(await sendRaw({type: FLUENTREAD_CLOUD_MESSAGE_TYPE, action: 'deleteAccount', confirmText: 'DELETE'})).toMatchObject({success: false, code: 'INVALID_INPUT'});
         expect(await sendRaw({type: FLUENTREAD_CLOUD_MESSAGE_TYPE, action: 'updatePreferences', preferences: []})).toMatchObject({success: false, code: 'INVALID_INPUT'});
 
         // Known FluentReadCloudError preserves code & details

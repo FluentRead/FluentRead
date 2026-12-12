@@ -42,7 +42,7 @@ For a closer look, [watch the full official introduction (4+ minutes, in Chinese
 | Video & meeting subtitles + local ASR | Bilingual subtitles for YouTube, X, Bilibili, and online meetings, with local Whisper and Qwen3-ASR offline transcription when native captions are unavailable. |
 | AI reading card & learning loop | Contextual meaning, sentence analysis, and follow-up Q&A; built-in offline dictionaries, vocabulary book, AnkiConnect sync, and "Re-encounter" passive review when saved words reappear on the web. |
 | Writing assistant & privacy protection | Input-box translation and polishing directly inside web editors, paired with automatic redaction of sensitive data before cloud translation requests. |
-| E2EE cloud sync & ecosystem | End-to-end encrypted configuration backup via Google Drive and WebDAV; available across Chrome, Edge, Firefox, Safari, Userscript, and companion [integrations](./integrations/) for Obsidian, Zotero, and Thunderbird. |
+| E2EE cloud sync & ecosystem | Optional end-to-end encrypted sync via Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, WebDAV, or open-source self-hostable FluentRead Cloud; available across Chrome, Edge, Firefox, Safari, Userscript, and companion [integrations](./integrations/) for Obsidian, Zotero, and Thunderbird. |
 
 See the [user guide](https://read.thinkstu.com/en/guide/) for instructions and supported formats. AI explanations require a configured AI service. Third-party pricing and availability depend on the provider.
 
@@ -125,7 +125,7 @@ Thank you to everyone who has contributed to FluentRead, including the many we c
 
 FluentRead is released under [GPL-3.0](./LICENSE). See [third-party notices](./public/third-party-notices/) for component attribution and licenses.
 
-Settings and learning records stay local by default; cloud translation uses your selected provider. Optional cloud configuration backup supports Google Drive and [WebDAV](https://read.thinkstu.com/en/guide/webdav), including service credentials while excluding wordbooks, conversations, and usage statistics. See the [privacy policy](https://read.thinkstu.com/en/guide/privacy) for permissions, encryption, and deletion details.
+FluentRead is local-first with no account required—settings and learning records stay on your device by default, cloud translation uses your chosen provider, and FluentRead makes zero network calls to FluentRead Cloud when unused. Optional end-to-end encrypted cloud sync supports Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, [WebDAV](https://read.thinkstu.com/en/guide/webdav), and optional open-source, self-hostable FluentRead Cloud (`PBKDF2-SHA256` + `HKDF` + `AES-256-GCM`), with wordbooks and API keys off by default (opt-in) and chat history, translation cache, and usage statistics excluded. See the [privacy policy](https://read.thinkstu.com/en/guide/privacy) for exact metadata disclosures, email OTP delivery, encryption details, and 1-click self-serve account deletion.
 
 ## Star History
 

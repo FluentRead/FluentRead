@@ -8,7 +8,26 @@
 export const FLUENTREAD_CLOUD_MESSAGE_TYPE = 'fluentReadCloudSync' as const;
 export const FLUENTREAD_CLOUD_DEV_API_URL = 'http://127.0.0.1:8787' as const;
 export const FLUENTREAD_CLOUD_TEST_API_URL = 'http://127.0.0.1:8788' as const;
-export const FLUENTREAD_CLOUD_DEFAULT_API_URL = FLUENTREAD_CLOUD_DEV_API_URL;
+export const FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL = 'https://cloud.fluentread.app' as const;
+
+export interface CloudRuntimeEnv {
+    DEV?: boolean;
+    VITE_FLUENTREAD_CLOUD_API_URL?: string;
+}
+
+export function resolveCloudProdApiUrl(env?: CloudRuntimeEnv): string {
+    const configured = typeof env?.VITE_FLUENTREAD_CLOUD_API_URL === 'string'
+        ? env.VITE_FLUENTREAD_CLOUD_API_URL.trim()
+        : '';
+    return configured || FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL;
+}
+
+export function resolveCloudDefaultApiUrl(env?: CloudRuntimeEnv): string {
+    return env?.DEV ? FLUENTREAD_CLOUD_DEV_API_URL : resolveCloudProdApiUrl(env);
+}
+
+export const FLUENTREAD_CLOUD_PROD_API_URL = resolveCloudProdApiUrl(import.meta.env);
+export const FLUENTREAD_CLOUD_DEFAULT_API_URL = resolveCloudDefaultApiUrl(import.meta.env);
 
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 10 * 1024 * 1024;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 2_621_440;
@@ -25,6 +44,16 @@ export type CloudAuthState = 'logged-out' | 'needs-setup' | 'locked' | 'unlocked
 export type CloudSyncPhase = 'idle' | 'syncing' | 'synced' | 'conflict' | 'quota-exceeded' | 'vault-reset' | 'error';
 export type CloudConflictResolutionStrategy = 'merge' | 'use-cloud' | 'use-local';
 
+export type CloudStepUpPurpose = 'vault_reset' | 'account_delete';
+export type CloudPassphraseStrengthLevel = 'too-short' | 'weak' | 'fair' | 'strong';
+
+export interface CloudPassphraseStrengthResult {
+    level: CloudPassphraseStrengthLevel;
+    score: number;
+    minLength: typeof FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH;
+    isWeakPattern: boolean;
+}
+
 export const FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH = 12;
 export const FLUENTREAD_CLOUD_MAX_PASSPHRASE_LENGTH = 1024;
 export const FLUENTREAD_CLOUD_PBKDF2_ITERATIONS = 600_000;
@@ -36,11 +65,13 @@ export const FLUENTREAD_CLOUD_CIPHER = 'AES-256-GCM' as const;
 export const FLUENTREAD_CLOUD_AUTO_SYNC_ALARM = 'fluentread-cloud-sync-auto' as const;
 export const FLUENTREAD_CLOUD_DEFAULT_AUTO_SYNC_MINUTES = 15;
 export const FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN = 'RESET_VAULT' as const;
+export const FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN = 'DELETE_ACCOUNT' as const;
 
 export type CloudErrorCode =
     | 'VAULT_NOT_INITIALIZED'
     | 'VAULT_VERSION_MISMATCH'
     | 'PRECONDITION_FAILED'
+    | 'IDEMPOTENCY_CONFLICT'
     | 'QUOTA_EXCEEDED'
     | 'PAYLOAD_TOO_LARGE'
     | 'RATE_LIMITED'
@@ -51,8 +82,11 @@ export type CloudErrorCode =
     | 'WRONG_PASSPHRASE'
     | 'CORRUPTED_ENVELOPE'
     | 'UNSUPPORTED_ENVELOPE'
+    | 'ROLLBACK_DETECTED'
     | 'VAULT_LOCKED'
     | 'CONFLICT_PENDING'
+    | 'INVALID_API_URL'
+    | 'INSECURE_API_URL'
     | 'INVALID_INPUT'
     | 'NETWORK_ERROR'
     | 'SERVER_ERROR'
@@ -139,6 +173,7 @@ export interface CloudSyncPreferences {
     autoSyncIntervalMinutes: number;
     includeCredentials: boolean;
     syncVocabulary: boolean;
+    includeVocabularyContext: boolean;
 }
 
 export interface CloudSyncPreferencesPatch {
@@ -146,6 +181,7 @@ export interface CloudSyncPreferencesPatch {
     autoSyncIntervalMinutes?: number;
     includeCredentials?: boolean;
     syncVocabulary?: boolean;
+    includeVocabularyContext?: boolean;
     apiBaseUrl?: string;
     retentionMode?: CloudKeyRetentionMode;
 }
@@ -204,9 +240,11 @@ export interface CloudHealthResult {
 
 export type FluentReadCloudBridgeAction =
     | 'getStatus'
+    | 'refreshQuota'
     | 'checkHealth'
     | 'requestOtp'
     | 'verifyOtp'
+    | 'requestStepUpOtp'
     | 'logout'
     | 'setupVault'
     | 'unlockVault'
@@ -214,6 +252,7 @@ export type FluentReadCloudBridgeAction =
     | 'resolveConflict'
     | 'rotatePassphrase'
     | 'resetVault'
+    | 'deleteAccount'
     | 'lockDevice'
     | 'updatePreferences';
 
@@ -222,6 +261,8 @@ export interface FluentReadCloudMessage {
     action: FluentReadCloudBridgeAction;
     email?: string;
     code?: string;
+    purpose?: CloudStepUpPurpose;
+    otpCode?: string;
     apiBaseUrl?: string;
     passphrase?: string;
     currentPassphrase?: string;
@@ -268,6 +309,10 @@ export function isCloudKeyRetentionMode(value: unknown): value is CloudKeyRetent
 
 export function isCloudConflictResolutionStrategy(value: unknown): value is CloudConflictResolutionStrategy {
     return value === 'merge' || value === 'use-cloud' || value === 'use-local';
+}
+
+export function isCloudStepUpPurpose(value: unknown): value is CloudStepUpPurpose {
+    return value === 'vault_reset' || value === 'account_delete';
 }
 
 export function mapWireQuotaToStatus(wire: CloudQuotaWirePayload): CloudQuotaStatus {

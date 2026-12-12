@@ -16,9 +16,9 @@
           <div class="cloud-privacy-help" data-testid="cloud-privacy-content">
             <strong>{{ t('settings.drive.privacyTitle') }}</strong>
             <ul v-if="selected === 'fluentread-cloud'">
-              <li>{{ tc('privacy.storage') }}</li>
-              <li>{{ tc('privacy.zeroKnowledge') }}</li>
-              <li>{{ t('settings.drive.privacyExcluded') }}</li>
+              <li>{{ tc('privacy.e2ee') }}</li>
+              <li>{{ tc('privacy.scope') }}</li>
+              <li>{{ tc('privacy.metadata') }}</li>
             </ul>
             <ul v-else>
               <li>{{ t('settings.cloud.privacyEncryption') }}</li>
@@ -318,7 +318,7 @@ function providerCaption(providerId: CloudHubProviderId): {label: string; toneCl
     if (cloud && cloud.authState !== 'logged-out') {
       return {label: t('settings.cloudHub.pill.setupNeeded'), toneClass: ''};
     }
-    return {label: t('settings.cloudHub.provider.statusReady'), toneClass: ''};
+    return {label: tc('provider.signedOut'), toneClass: ''};
   }
   const state = observedStatuses[providerId];
   if (state) {

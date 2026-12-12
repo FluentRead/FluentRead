@@ -17,6 +17,8 @@ import {
     FLUENTREAD_CLOUD_VAULT_META_FORMAT,
     FluentReadCloudError,
     isFluentReadCloudSlot,
+    type CloudPassphraseStrengthLevel,
+    type CloudPassphraseStrengthResult,
     type CloudSlotEncoding,
     type EncryptedSlotEnvelope,
     type FluentReadCloudSlot,
@@ -28,9 +30,120 @@ export const VAULT_VMK_BYTES = 32;
 export const VAULT_GCM_IV_BYTES = 12;
 export const VAULT_GCM_TAG_BYTES = 16;
 export const VAULT_DEFAULT_MAX_PLAINTEXT_BYTES = 10 * 1024 * 1024;
+const CLOUD_IDENTIFIER_RE = /^[A-Za-z0-9._-]{1,128}$/u;
+
+const COMMON_WEAK_PASSPHRASE_ROOTS = new Set([
+    'password',
+    'passphrase',
+    'fluentread',
+    'qwerty',
+    'qwertyuiop',
+    'asdfghjkl',
+    'zxcvbnm',
+    'admin',
+    'administrator',
+    'welcome',
+    'letmein',
+    'iloveyou',
+    'changeme',
+    'default',
+    'secret',
+]);
+
+const KEYBOARD_AND_ALPHA_SEQUENCES = [
+    'abcdefghijklmnopqrstuvwxyz',
+    'zyxwvutsrqponmlkjihgfedcba',
+    '01234567890123456789',
+    '98765432109876543210',
+    'qwertyuiopasdfghjklzxcvbnm',
+    'mnbvcxzlkjhgfdsapoiuytrewq',
+];
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
+
+export function isValidCloudIdentifier(value: unknown): value is string {
+    return typeof value === 'string' && CLOUD_IDENTIFIER_RE.test(value);
+}
+
+function assertValidCloudIdentifier(value: string, label: string): string {
+    if (!isValidCloudIdentifier(value)) {
+        throw new FluentReadCloudError('CORRUPTED_ENVELOPE', `${label}格式不合法。`);
+    }
+    return value;
+}
+
+function isSequentialWeakPattern(lower: string): boolean {
+    if (KEYBOARD_AND_ALPHA_SEQUENCES.some(seq => seq.includes(lower))) {
+        return true;
+    }
+    let ascending = true;
+    let descending = true;
+    for (let i = 1; i < lower.length; i += 1) {
+        const diff = lower.charCodeAt(i) - lower.charCodeAt(i - 1);
+        if (diff !== 1) ascending = false;
+        if (diff !== -1) descending = false;
+        if (!ascending && !descending) return false;
+    }
+    return true;
+}
+
+function isWeakPassphrasePattern(trimmed: string): boolean {
+    const lower = trimmed.toLowerCase();
+    if (new Set(lower).size < 4) return true;
+    if (/^\d+$/u.test(trimmed)) return true;
+    if (/^(.{1,4})\1+$/u.test(lower)) return true;
+    if (isSequentialWeakPattern(lower)) return true;
+    const lettersOnly = lower.replace(/[^a-z]+/gu, '');
+    if (
+        lettersOnly.length > 0
+        && COMMON_WEAK_PASSPHRASE_ROOTS.has(lettersOnly)
+        && /^[a-z0-9!@#$%^&*._-]+$/u.test(lower)
+        && trimmed.length < 18
+    ) {
+        return true;
+    }
+    return false;
+}
+
+export function evaluateCloudPassphraseStrength(passphrase: string): CloudPassphraseStrengthResult {
+    const normalized = typeof passphrase === 'string' ? passphrase.normalize('NFC') : '';
+    const trimmed = normalized.trim();
+    if (trimmed.length < FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH) {
+        return {
+            level: 'too-short',
+            score: 0,
+            minLength: FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH,
+            isWeakPattern: false,
+        };
+    }
+    if (isWeakPassphrasePattern(trimmed)) {
+        return {
+            level: 'weak',
+            score: 1,
+            minLength: FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH,
+            isWeakPattern: true,
+        };
+    }
+    let classes = 0;
+    if (/[a-z]/u.test(trimmed)) classes += 1;
+    if (/[A-Z]/u.test(trimmed)) classes += 1;
+    if (/\d/u.test(trimmed)) classes += 1;
+    if (/[^A-Za-z0-9]/u.test(trimmed)) classes += 1;
+
+    let score = classes >= 2 ? 2 : 1;
+    if (trimmed.length >= 16) score += 1;
+    if (classes >= 3 || (trimmed.length >= 16 && classes >= 2)) score += 1;
+    if (classes >= 4 && score < 4) score = 4;
+
+    const level: CloudPassphraseStrengthLevel = score >= 4 ? 'strong' : score >= 2 ? 'fair' : 'weak';
+    return {
+        level,
+        score,
+        minLength: FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH,
+        isWeakPattern: false,
+    };
+}
 
 export interface VaultCryptoRuntime {
     crypto?: Crypto;
@@ -46,7 +159,7 @@ function getCrypto(runtime?: VaultCryptoRuntime): Crypto {
     return target;
 }
 
-export function normalizeCloudPassphrase(value: unknown): string {
+export function normalizeCloudPassphrase(value: unknown, options?: {rejectWeakPattern?: boolean}): string {
     if (typeof value !== 'string') {
         throw new FluentReadCloudError('INVALID_PASSPHRASE', '加密密钥至少需要 12 个字符。');
     }
@@ -56,6 +169,9 @@ export function normalizeCloudPassphrase(value: unknown): string {
         || normalized.length > FLUENTREAD_CLOUD_MAX_PASSPHRASE_LENGTH
     ) {
         throw new FluentReadCloudError('INVALID_PASSPHRASE', '加密密钥长度须在 12 至 1024 个字符之间。');
+    }
+    if (options?.rejectWeakPattern && evaluateCloudPassphraseStrength(normalized).isWeakPattern) {
+        throw new FluentReadCloudError('INVALID_PASSPHRASE', '加密密钥过于简单（请避免纯数字、重复字符、连续序列或常见弱口令）。');
     }
     return normalized;
 }
@@ -96,9 +212,11 @@ export function buildWrapAad(params: {
     kdfAlg?: string;
     kdfIterations?: number;
 }): Uint8Array<ArrayBuffer> {
+    const userId = assertValidCloudIdentifier(params.userId, '用户标识');
+    const vaultId = assertValidCloudIdentifier(params.vaultId, '保险库标识');
     const alg = params.kdfAlg ?? FLUENTREAD_CLOUD_KDF_ALG;
     const iterations = params.kdfIterations ?? FLUENTREAD_CLOUD_PBKDF2_ITERATIONS;
-    const text = `fr-vault-wrap|v1|${params.userId}|${params.vaultId}|${params.vaultVersion}|${params.keyWrapVersion}|${alg}|${iterations}`;
+    const text = `fr-vault-wrap|v1|${userId}|${vaultId}|${params.vaultVersion}|${params.keyWrapVersion}|${alg}|${iterations}`;
     const encoded = encoder.encode(text);
     const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
     out.set(encoded);
@@ -118,7 +236,9 @@ export function buildSlotAad(params: {
     revision: number;
     encoding: CloudSlotEncoding;
 }): Uint8Array<ArrayBuffer> {
-    const text = `fr-slot-env|v1|${params.userId}|${params.vaultId}|${params.vaultVersion}|${params.slot}|${params.schemaVersion}|${params.revision}|${params.encoding}`;
+    const userId = assertValidCloudIdentifier(params.userId, '用户标识');
+    const vaultId = assertValidCloudIdentifier(params.vaultId, '保险库标识');
+    const text = `fr-slot-env|v1|${userId}|${vaultId}|${params.vaultVersion}|${params.slot}|${params.schemaVersion}|${params.revision}|${params.encoding}`;
     const encoded = encoder.encode(text);
     const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
     out.set(encoded);
@@ -176,9 +296,7 @@ export function parseVaultMetaPayload(raw: unknown): VaultMetaPayload {
     if (
         candidate.format !== FLUENTREAD_CLOUD_VAULT_META_FORMAT
         || candidate.version !== 1
-        || typeof candidate.vault_id !== 'string'
-        || candidate.vault_id.trim().length === 0
-        || candidate.vault_id.length > 128
+        || !isValidCloudIdentifier(candidate.vault_id)
         || typeof candidate.vault_version !== 'number'
         || !Number.isSafeInteger(candidate.vault_version)
         || candidate.vault_version < 1
@@ -217,7 +335,7 @@ export async function createVaultMetaPayload(params: {
     rawVmk?: Uint8Array;
     runtime?: VaultCryptoRuntime;
 }): Promise<{meta: VaultMetaPayload; vmkKey: CryptoKey; rawVmk: Uint8Array<ArrayBuffer>}> {
-    const normalizedPassphrase = normalizeCloudPassphrase(params.passphrase);
+    const normalizedPassphrase = normalizeCloudPassphrase(params.passphrase, {rejectWeakPattern: true});
     const cryptoApi = getCrypto(params.runtime);
     const vaultId = params.vaultId ?? cryptoApi.randomUUID();
     const vaultVersion = params.vaultVersion ?? 1;
@@ -301,7 +419,11 @@ export async function unwrapVaultMasterKey(params: {
         throw new FluentReadCloudError('WRONG_PASSPHRASE', '加密密钥不正确，无法解锁云端保险库。');
     }
     const rawVmk = new Uint8Array(new ArrayBuffer(decrypted.byteLength));
-    rawVmk.set(new Uint8Array(decrypted));
+    try {
+        rawVmk.set(new Uint8Array(decrypted));
+    } finally {
+        new Uint8Array(decrypted).fill(0);
+    }
     const vmkKey = await importVmkCryptoKey(rawVmk, params.runtime);
     return {meta, vmkKey, rawVmk};
 }
@@ -398,6 +520,7 @@ export async function decompressGzipBytesBounded(
                 if (done) break;
                 total += value.byteLength;
                 if (total > maxBytes) {
+                    void writer.abort().catch(() => undefined);
                     await reader.cancel();
                     throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云端解压数据超过安全上限。');
                 }
@@ -414,19 +537,14 @@ export async function decompressGzipBytesBounded(
     const inflater = new PakoInflate();
     const chunks: Uint8Array[] = [];
     let total = 0;
-    let overflowed = false;
     inflater.onData = (chunk: Uint8Array) => {
         total += chunk.byteLength;
         if (total > maxBytes) {
-            overflowed = true;
-            return;
+            throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云端解压数据超过安全上限。');
         }
         chunks.push(chunk.slice());
     };
     inflater.push(input, true);
-    if (overflowed) {
-        throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云端解压数据超过安全上限。');
-    }
     if (inflater.err !== 0 || !inflater.ended) {
         throw new FluentReadCloudError('CORRUPTED_ENVELOPE', '云端压缩数据已损坏。');
     }
@@ -449,8 +567,7 @@ export function parseEncryptedSlotEnvelope(
     if (
         candidate.format !== FLUENTREAD_CLOUD_SLOT_ENVELOPE_FORMAT
         || candidate.version !== 1
-        || typeof candidate.vault_id !== 'string'
-        || candidate.vault_id.trim().length === 0
+        || !isValidCloudIdentifier(candidate.vault_id)
         || typeof candidate.vault_version !== 'number'
         || !Number.isSafeInteger(candidate.vault_version)
         || candidate.vault_version < 1

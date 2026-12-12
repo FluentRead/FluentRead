@@ -1,10 +1,10 @@
 # Privacy policy
 
-Updated: December 5, 2026.
+Updated: December 12, 2026.
 
-This policy explains how the FluentRead browser extension handles translation content, local records, service credentials, and optional cloud backup & sync (Google Drive, Microsoft OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and WebDAV). FluentRead is maintained by its open-source contributors. The website and policy require no sign-in, and translation does not require connecting any third-party cloud account.
+This policy explains how the FluentRead browser extension handles translation content, local records, service credentials, and optional cloud backup & sync (FluentRead Cloud, Google Drive, Microsoft OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and WebDAV). FluentRead is maintained by its open-source contributors, follows a **local-first** architecture, and requires **no account** for the website, this policy, or any core translation and learning features.
 
-FluentRead does not run its own translation server or configuration sync server. The features you enable and providers you choose determine what leaves the browser.
+FluentRead does not run its own translation server, and makes **zero network requests to FluentRead Cloud** when the optional sync feature is unused. The optional FluentRead Cloud backend is also open-source and self-hostable via a custom HTTPS URL, and all synced payloads are end-to-end encrypted in your browser before upload. The features you enable and providers you choose determine what leaves the browser.
 
 <LiveDemo kind="privacy-live" en />
 
@@ -29,6 +29,7 @@ Custom secret phrases stay in local credential storage, and protected requests b
 | Hypothesis collaboration | After enabling Hypothesis in the PDF reader, the official service receives the PDF fingerprint, document title, selected text, and annotations (or an eligible public PDF URL when no fingerprint exists). The official sidebar handles accounts; PDFs are not uploaded, and local paths, local hosts, and URLs with query parameters are withheld |
 | Video subtitles | Caption text sent to the subtitle provider; X local AI audio recognition runs on your device |
 | Dictionary and read-aloud | Queried words or spoken text sent to the corresponding dictionary or voice provider |
+| FluentRead Cloud sync (optional · self-hostable) | Only after explicit sign-in and opt-in sync, sends client-side end-to-end encrypted ciphertext and minimal account/sync metadata over HTTPS to your chosen hosted or self-hosted endpoint; zero requests when unused, as explained below |
 | Google Drive backup | Deliberate operations read or write your hidden application data within the confirmed scope, as explained below |
 | Microsoft OneDrive backup | Deliberate operations read or write your visible `Apps/FluentRead` app folder within the confirmed scope, as explained below |
 | Dropbox backup | Deliberate operations read or write your Scoped App Folder within the confirmed scope, as explained below |
@@ -59,7 +60,7 @@ Delete individual or all recent documents from the document home page; they neve
 
 ## Cloud backup scope, key encryption & protection boundaries
 
-All 6 cloud sync options (Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and WebDAV) keep separate remote files, account records, merge baselines, and optional personal key settings. FluentRead never automatically copies backups from one provider to another.
+All 7 cloud sync options (FluentRead Cloud, Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and WebDAV) keep separate remote files, account records, merge baselines, and optional personal key settings. FluentRead never automatically copies backups from one provider to another.
 
 - **Basic settings (always on):** Language, appearance, shortcuts, website rules, and general UI preferences. Excludes the entire sensitive connection configuration (API keys, configured service OAuth tokens, authentication headers, service URLs, provider/model selections, custom request bodies, URL auth parameters, private prompts, and unknown fields). Restoring or merging basic settings preserves local keys, services, URLs, and custom connections.
 - **Sensitive settings (off by default, opt-in consent):** Included only after you enable **Sensitive settings**, review the risk, and confirm consent. Consent stays saved per browser until disabled; other devices require separate confirmation. **For Browser Native Sync (`browser.storage.sync`), a Personal encryption key is also strictly required—uploads of sensitive settings are blocked otherwise.**
@@ -69,7 +70,32 @@ All 6 cloud sync options (Google Drive, OneDrive, Dropbox, GitHub Gist, Browser 
   - **Default key (no password to remember, v1 envelope):** Encrypts locally with the built-in public application key so no extra password is needed across devices, but **anyone obtaining the file can decrypt it using the default method**. It is not zero-knowledge (E2EE) protection; security relies on your cloud account, folder permissions, and device security.
   - **Personal key (zero-knowledge E2EE, v3 envelope):** Uses your own encryption key of **at least 6 characters** (6–1024 characters), combined with FluentRead’s app-scoped identifier before `PBKDF2-SHA256` (600,000 iterations) derivation into `AES-256-GCM` (v3 envelope binding `keyMode: "custom"` and `app-bound` into AAD). Only ciphertext is uploaded; neither cloud providers, FluentRead maintainers, nor anyone obtaining a file copy can read the plaintext without your personal key. Longer mixed keys resist offline brute-force attacks better, and **your key is never uploaded—forgotten keys cannot be recovered**. Personal keys are never written to `browser.storage.sync`, exports, logs, or cloud files. If you choose “Keep on this device” to support scheduled auto-sync, the key is stored in the extension’s encrypted background IndexedDB (the same local boundary as `local:credentials`; an attacker with full access to your local browser profile could still reach it—use per-sync or session-only retention for maximum isolation).
 - **Compatibility & scrubbing older files:** Turning off Sensitive settings or restoring Basic settings does not scrub keys from an older cloud file; perform a confirmed Basic save/merge to rewrite the current file and manage provider version history separately. Existing v1 (Default key) and legacy v2 (Personal key) backups are decrypted seamlessly on read and upgraded automatically to the app-bound v3 envelope on your next confirmed save or merge.
-- **Optional scheduled auto-sync:** Available only on non-interactive providers (**GitHub Gist**, **Browser Native Sync**, and **WebDAV**; off by default). Runs safe three-way merges only and pauses cleanly on conflicts, missing baselines, or locked personal encryption keys.
+- **Optional scheduled auto-sync:** Available only on non-interactive providers (**FluentRead Cloud**, **GitHub Gist**, **Browser Native Sync**, and **WebDAV**; all off by default). Runs safe three-way merges only and pauses cleanly on conflicts, missing baselines, or locked personal encryption keys.
+
+## FluentRead Cloud sync (optional · open-source & self-hostable) {#fluentread-cloud-sync}
+
+FluentRead Cloud is an optional, open-source, and self-hostable end-to-end encrypted sync option. When signed out or unused, the extension makes **zero network calls** to FluentRead Cloud; all translation, reading, and learning features work fully offline or with your chosen third-party providers without an account.
+
+### Zero-knowledge client-side encryption
+
+- **Cryptography:** Your encryption passphrase (minimum 12 characters) never leaves your device. The browser derives a key-wrapping key using **`PBKDF2-SHA256` (600,000 iterations + random 32-byte salt)** to wrap a random 256-bit Vault Master Key (VMK). Each slot upload derives a fresh per-upload key via **`HKDF-SHA256` (random 32-byte salt)** and encrypts payloads locally with **`AES-256-GCM` (random 12-byte IV + strict authenticated additional data / AAD)**.
+- **Safe-by-default scope:** Basic settings sync once enabled; **Wordbook** is off by default (with a separate opt-in toggle for webpage source context, also off by default), and **API keys** are off by default with explicit opt-in confirmation. Reading chat history, translation cache, usage statistics, and recent documents are excluded.
+- **Security boundaries:** Rotating your passphrase re-wraps the existing VMK locally (it does not revoke an already-leaked VMK or already-unlocked devices—use **Reset cloud vault** to rotate the VMK). Choosing "Remember" stores the non-extractable VMK in the extension's local browser IndexedDB; you can choose "Session" or "Ask every time" during setup or anytime under **More** for stricter local isolation.
+- **Transport security:** Remote hosted and self-hosted endpoints strictly require **`HTTPS`** (`http://` is permitted only for local loopback testing on `localhost`, `127.0.0.1`, or `[::1]`).
+
+### Transparency: what the server cannot read vs. minimal metadata stored
+
+| Category | Exact data |
+| --- | --- |
+| **Cannot be read** by the server (E2EE ciphertext) | Settings, site rules, glossaries, optional API keys & service credentials, optional wordbook entries & webpage source contexts, and your encryption passphrase (never uploaded) |
+| **Minimal metadata stored** by the server (plaintext) | Sign-in email address, device/browser name & platform, slot names (e.g., `settings`, `vocabulary`), ciphertext sizes, quota counters, revision numbers, and session/sync timestamps |
+
+### Email delivery, retention & 1-click self-serve deletion
+
+- **Email delivery sub-processor:** The hosted service uses **[Resend](https://resend.com/legal/privacy-policy)** (`api.resend.com`) solely to send 6-digit login and step-up verification OTP emails (never marketing). Self-hosted instances can use standard SMTP with no Resend dependency.
+- **Retention:** Encrypted slots, bounded per-slot history snapshots, and active session records are kept until you reset your vault or delete your account. Expired OTP challenges, revoked sessions/refresh tokens, and stale idempotency records are periodically purged.
+- **Reset cloud vault:** Available under **More → Reset cloud** or **Forgot key?** on the unlock screen (requires step-up email OTP + typed confirmation). Erases all remote ciphertext slots and snapshots while keeping local data intact.
+- **1-click self-serve account deletion (`DELETE /v1/account`):** Available under **More → Delete cloud account** (requires step-up email OTP + typed confirmation). Permanently deletes your cloud email record, sessions, refresh tokens, OTP challenge records, and all encrypted vault data immediately while keeping local extension settings and wordbooks intact.
 
 ## Google Drive configuration sync {#google-drive-configuration-sync}
 

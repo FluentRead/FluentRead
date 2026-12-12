@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/FluentReadCloudSync.vue
-文件职责：提供遵循极简信息密度与图标优先原则的 FluentRead 零知识端到端加密云备份面板，完整覆盖未登录、邮箱 OTP、首次密钥设置、已解锁仪表盘、设备锁定、冲突与重置全状态。
-主要内容：未登录态仅展示三步零知识图示、单句提示与帮助浮层，将开发/测试服务地址收拢进左下角齿轮弹层；待初始化（needs-setup）与锁定（locked）态隐藏下游仪表盘，仅呈现单一聚焦卡片；首次设密默认长期记住并消除重复警告；已解锁仪表盘整合顶部状态与唯一同步/锁定按钮、紧凑三联范围胶囊、双列工具卡及默认收起且无副标题的「更多」折叠区，图标与悬停提示承载全部细节；全程消费语义 CSS 变量并遵守降动效与焦点规范。
+文件职责：提供遵循极简信息密度与图标优先原则的 FluentRead 零知识端到端加密云备份面板，完整覆盖未登录、邮箱 OTP、首次密钥设置、已解锁仪表盘、设备锁定、冲突、二次验证重置与自助删号全状态。
+主要内容：未登录态仅展示三步零知识图示、单句提示与诚实透明的帮助浮层，生产构建隐藏本地开发/测试预设并对远程自建地址强制 HTTPS；待初始化（needs-setup）与锁定（locked）态隐藏下游仪表盘，仅呈现单一聚焦卡片；首次设密提供 12 位弱口令检测与紧凑本机留存选项；已解锁仪表盘支持按需开启词本及二级网页语境开关、API 密钥显式二次确认、独立配额刷新，以及收拢在「更多」中的二次验证码保险库重置与永久删除云端账号流程；全程消费语义 CSS 变量并遵守降动效与焦点规范。
 模块边界：只通过注入或默认的 fluentReadCloudBridge 与后台通信，不直接发起 fetch、读写令牌或接触底层密钥存储；组件卸载或弹窗关闭时立即清空内存口令草稿与计时器。
 -->
 <template>
@@ -254,9 +254,25 @@
             :checked="status.preferences.includeCredentials"
             :disabled="busy"
             data-testid="fr-cloud-scope-creds"
-            @change="toggleScope('includeCredentials', ($event.target as HTMLInputElement).checked)"
+            @change="handleCredentialsToggle($event)"
           />
         </label>
+      </div>
+
+      <div v-if="status.preferences.syncVocabulary" class="fr-cloud-sub-scope" data-testid="fr-cloud-vocab-context-row">
+        <el-tooltip effect="light" placement="top" :show-after="150" :content="tc('dashboard.scopeVocabContextTooltip')">
+          <label class="fr-cloud-sub-chip" :class="{'is-active': status.preferences.includeVocabularyContext}">
+            <input
+              type="checkbox"
+              class="fr-cloud-scope-check"
+              :checked="status.preferences.includeVocabularyContext"
+              :disabled="busy"
+              data-testid="fr-cloud-scope-vocab-context"
+              @change="toggleScope('includeVocabularyContext', ($event.target as HTMLInputElement).checked)"
+            />
+            <span>{{ tc('dashboard.scopeVocabContext') }}</span>
+          </label>
+        </el-tooltip>
       </div>
 
       <div class="cloud-utility-grid fr-cloud-utility-grid">
@@ -386,6 +402,9 @@
           </el-button>
           <el-button size="small" class="fr-cloud-danger-btn" :disabled="busy" data-testid="fr-cloud-open-reset" @click="openResetDialog">
             <UiIcon name="trash" :size="14" class="fr-btn-icon" />{{ tc('advanced.resetVault') }}
+          </el-button>
+          <el-button size="small" class="fr-cloud-danger-btn" :disabled="busy" data-testid="fr-cloud-open-delete-account" @click="openDeleteAccountDialog">
+            <UiIcon name="alert-circle" :size="14" class="fr-btn-icon" />{{ tc('advanced.deleteAccount') }}
           </el-button>
           <el-button size="small" link class="fr-cloud-adv-logout" :disabled="busy" data-testid="fr-cloud-logout" @click="handleLogout">
             {{ tc('dashboard.logoutFull') }}
@@ -558,6 +577,7 @@
             <span class="fr-cloud-strength-label" :class="`is-${setupStrength}`" data-testid="fr-cloud-setup-strength">{{ setupStrengthText }}</span>
             <span v-if="!setupLengthValid" class="fr-cloud-muted fr-tabular">{{ setupPassphrase.trim().length }}/{{ FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH }}</span>
           </div>
+          <p v-if="setupLengthValid && setupWeakPattern" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-weak-pattern">{{ tc('strength.weakPattern') }}</p>
         </div>
         <div class="fr-cloud-field">
           <el-input
@@ -573,6 +593,20 @@
             @keydown.enter.prevent="submitSetupVault"
           />
           <p v-if="setupMismatch" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-mismatch">{{ tc('setup.mismatch') }}</p>
+        </div>
+        <div class="fr-cloud-adv-row fr-cloud-setup-retention" data-testid="fr-cloud-setup-retention">
+          <span class="fr-cloud-adv-label-row">
+            <span class="fr-cloud-adv-label">{{ tc('advanced.retention') }}</span>
+            <FieldHelp :content="tc('setup.retentionTooltip')" />
+          </span>
+          <SegmentedControl
+            :model-value="setupRetentionMode"
+            :options="setupRetentionOptions"
+            :label="tc('advanced.retention')"
+            :disabled="busy"
+            compact
+            @update:model-value="setupRetentionMode = $event as CloudKeyRetentionMode"
+          />
         </div>
         <label class="fr-cloud-ack">
           <input v-model="setupAck" type="checkbox" :disabled="busy" data-testid="fr-cloud-setup-ack" />
@@ -636,6 +670,7 @@
             <span class="fr-cloud-strength-bars" :class="`is-${rotateStrength}`" aria-hidden="true"><i /><i /><i /></span>
             <span class="fr-cloud-strength-label" :class="`is-${rotateStrength}`">{{ strengthLabel(rotateStrength) }}</span>
           </div>
+          <p v-if="rotateLengthValid && rotateWeakPattern" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-rotate-weak-pattern">{{ tc('strength.weakPattern') }}</p>
         </div>
         <div class="fr-cloud-field">
           <el-input
@@ -664,7 +699,35 @@
       </template>
     </el-dialog>
 
-    <!-- 遗忘密钥 / 重置云端保险库危险弹窗 -->
+    <!-- API 密钥同步显式确认弹窗 -->
+    <el-dialog
+      v-model="credsConsentVisible"
+      class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
+      :title="tc('credsConsent.title')"
+      width="min(400px, calc(100vw - 24px))"
+      :close-on-click-modal="!busy"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
+      destroy-on-close
+      data-testid="fr-cloud-creds-consent-dialog"
+    >
+      <div class="fr-cloud-form">
+        <div class="fr-cloud-callout is-warning">
+          <UiIcon name="key" :size="16" />
+          <p>{{ tc('credsConsent.desc') }}</p>
+        </div>
+      </div>
+      <template #footer>
+        <div class="fr-cloud-dialog-footer">
+          <el-button :disabled="busy" data-testid="fr-cloud-creds-consent-cancel" @click="credsConsentVisible = false">{{ tc('common.cancel') }}</el-button>
+          <el-button type="primary" :loading="busy" :disabled="busy" data-testid="fr-cloud-creds-consent-confirm" @click="confirmEnableCredentials">
+            {{ tc('credsConsent.confirm') }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 遗忘密钥 / 重置云端保险库危险弹窗（需二次邮箱验证码 + 手动输入确认） -->
     <el-dialog
       v-model="resetVisible"
       class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
@@ -682,6 +745,29 @@
           <UiIcon name="alert-circle" :size="16" />
           <p>{{ tc('reset.warning') }}</p>
         </div>
+        <div class="fr-cloud-stepup-row">
+          <el-input
+            id="fr-cloud-reset-otp-input"
+            v-model="resetOtpCode"
+            maxlength="6"
+            inputmode="numeric"
+            :placeholder="tc('stepUp.codePlaceholder')"
+            :aria-label="tc('stepUp.codePlaceholder')"
+            :disabled="busy"
+            autocomplete="one-time-code"
+            data-testid="fr-cloud-reset-otp-input"
+          />
+          <el-button
+            size="small"
+            :loading="sendingStepUpOtp"
+            :disabled="busy || sendingStepUpOtp || resetOtpCountdown > 0"
+            data-testid="fr-cloud-reset-send-otp"
+            @click="requestStepUpCode('vault_reset')"
+          >
+            {{ resetOtpCountdown > 0 ? tc('otp.resendIn', {seconds: resetOtpCountdown}) : tc('stepUp.sendCode') }}
+          </el-button>
+        </div>
+        <p v-if="resetOtpSent && status?.user?.email" class="fr-cloud-muted" data-testid="fr-cloud-reset-otp-sent">{{ tc('stepUp.codeSent', {email: status.user.email}) }}</p>
         <el-input
           id="fr-cloud-reset-input"
           v-model="resetConfirmInput"
@@ -703,11 +789,74 @@
         </div>
       </template>
     </el-dialog>
+
+    <!-- 永久删除云端账号危险弹窗（需二次邮箱验证码 + 手动输入确认） -->
+    <el-dialog
+      v-model="deleteAccountVisible"
+      class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
+      :title="tc('deleteAccount.title')"
+      width="min(400px, calc(100vw - 24px))"
+      :close-on-click-modal="!busy"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
+      destroy-on-close
+      data-testid="fr-cloud-delete-account-dialog"
+      @closed="resetDeleteAccountDialog"
+    >
+      <div class="fr-cloud-form">
+        <div class="fr-cloud-callout is-danger">
+          <UiIcon name="alert-circle" :size="16" />
+          <p>{{ tc('deleteAccount.warning') }}</p>
+        </div>
+        <div class="fr-cloud-stepup-row">
+          <el-input
+            id="fr-cloud-delete-otp-input"
+            v-model="deleteOtpCode"
+            maxlength="6"
+            inputmode="numeric"
+            :placeholder="tc('stepUp.codePlaceholder')"
+            :aria-label="tc('stepUp.codePlaceholder')"
+            :disabled="busy"
+            autocomplete="one-time-code"
+            data-testid="fr-cloud-delete-otp-input"
+          />
+          <el-button
+            size="small"
+            :loading="sendingStepUpOtp"
+            :disabled="busy || sendingStepUpOtp || deleteOtpCountdown > 0"
+            data-testid="fr-cloud-delete-send-otp"
+            @click="requestStepUpCode('account_delete')"
+          >
+            {{ deleteOtpCountdown > 0 ? tc('otp.resendIn', {seconds: deleteOtpCountdown}) : tc('stepUp.sendCode') }}
+          </el-button>
+        </div>
+        <p v-if="deleteOtpSent && status?.user?.email" class="fr-cloud-muted" data-testid="fr-cloud-delete-otp-sent">{{ tc('stepUp.codeSent', {email: status.user.email}) }}</p>
+        <el-input
+          id="fr-cloud-delete-input"
+          v-model="deleteConfirmInput"
+          :placeholder="tc('deleteAccount.placeholder', {token: tc('deleteAccount.token')})"
+          :aria-label="tc('deleteAccount.placeholder', {token: tc('deleteAccount.token')})"
+          :disabled="busy"
+          autocomplete="off"
+          data-testid="fr-cloud-delete-input"
+          @keydown.enter.prevent="submitDeleteAccount"
+        />
+        <p v-if="deleteError" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-delete-error">{{ deleteError }}</p>
+      </div>
+      <template #footer>
+        <div class="fr-cloud-dialog-footer">
+          <el-button :disabled="busy" data-testid="fr-cloud-delete-cancel" @click="deleteAccountVisible = false">{{ tc('common.cancel') }}</el-button>
+          <el-button class="fr-cloud-danger-btn is-emphasized" :loading="busy" :disabled="busy || !canSubmitDeleteAccount" data-testid="fr-cloud-delete-submit" @click="submitDeleteAccount">
+            {{ tc('deleteAccount.submit') }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {ElAlert, ElInput, ElSwitch, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/input/style/css';
@@ -718,20 +867,25 @@ import {useUiI18n} from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import {formatFluentReadCloudMessage, type FluentReadCloudMessageKey} from '@/src/core/i18n/messages/fluentreadCloud';
 import {
-  evaluatePassphraseStrength,
+  evaluateCloudPassphraseStrength,
+  FLUENTREAD_CLOUD_DEFAULT_API_URL,
   FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
   FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES,
+  FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN,
   FLUENTREAD_CLOUD_DEV_API_URL,
   FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH,
+  FLUENTREAD_CLOUD_PROD_API_URL,
+  FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN,
   FLUENTREAD_CLOUD_TEST_API_URL,
   fluentReadCloudBridge,
   FluentReadCloudError,
   type CloudConflictResolutionStrategy,
   type CloudErrorCode,
   type CloudKeyRetentionMode,
+  type CloudPassphraseStrengthLevel,
+  type CloudStepUpPurpose,
   type CloudSyncStatusSnapshot,
   type FluentReadCloudBridge,
-  type PassphraseStrength,
 } from '@/src/services/config/fluentReadCloudBridge';
 import SettingsDisclosure from './components/SettingsDisclosure.vue';
 import SegmentedControl, {type SegmentedOption} from './components/SegmentedControl.vue';
@@ -740,14 +894,16 @@ import ZkPipelineGraphic from './cloud/ZkPipelineGraphic.vue';
 import PassphraseFuseIcon from './cloud/PassphraseFuseIcon.vue';
 import SyncStateBadge, {type SyncBadgeState} from './cloud/SyncStateBadge.vue';
 
-type EnvPreset = 'dev' | 'test' | 'custom';
+type EnvPreset = 'default' | 'dev' | 'test' | 'custom';
 
 const props = withDefaults(defineProps<{
   bridge?: FluentReadCloudBridge;
   animated?: boolean;
+  devPresetsEnabled?: boolean;
 }>(), {
   bridge: () => fluentReadCloudBridge,
   animated: true,
+  devPresetsEnabled: () => Boolean(import.meta.env.DEV),
 });
 
 const emit = defineEmits<{
@@ -757,6 +913,7 @@ const emit = defineEmits<{
 const i18n = useUiI18n();
 const language = computed(() => i18n.language?.value ?? 'zh-CN');
 const client = props.bridge;
+const showDevPresets = computed(() => props.devPresetsEnabled);
 
 function tc(key: FluentReadCloudMessageKey, params?: Record<string, string | number>): string {
   return formatFluentReadCloudMessage(key, language.value, params);
@@ -769,11 +926,13 @@ const busy = ref(false);
 const syncing = ref(false);
 const errorMessage = ref('');
 
-// 服务环境地址（收拢在弹层与「更多」内）
+// 服务环境地址（收拢在弹层与「更多」内，开发/测试预设仅在 DEV 构建展示）
 const envDialogVisible = ref(false);
-const envPreset = ref<EnvPreset>('dev');
+const envPreset = ref<EnvPreset>(
+  props.devPresetsEnabled && FLUENTREAD_CLOUD_DEFAULT_API_URL === FLUENTREAD_CLOUD_DEV_API_URL ? 'dev' : 'default',
+);
 const customApiUrl = ref('');
-const activeApiBaseUrl = ref<string>(FLUENTREAD_CLOUD_DEV_API_URL);
+const activeApiBaseUrl = ref<string>(props.devPresetsEnabled ? FLUENTREAD_CLOUD_DEFAULT_API_URL : FLUENTREAD_CLOUD_PROD_API_URL);
 const checkingHealth = ref(false);
 const healthMessage = ref('');
 const healthTone = ref<'success' | 'danger'>('success');
@@ -788,10 +947,11 @@ const otpCountdown = ref(0);
 const otpCellRefs = ref<Array<HTMLInputElement | null>>([null, null, null, null, null, null]);
 let otpTimer: ReturnType<typeof setInterval> | null = null;
 
-// 首次加密密钥设置弹窗（默认静默长期记住，无决策疲劳）
+// 首次加密密钥设置弹窗（含 12 位弱口令校验与紧凑本机留存选择）
 const setupVisible = ref(false);
 const setupPassphrase = ref('');
 const setupConfirm = ref('');
+const setupRetentionMode = ref<CloudKeyRetentionMode>('device');
 const setupAck = ref(false);
 const setupError = ref('');
 
@@ -807,10 +967,26 @@ const rotateNew = ref('');
 const rotateConfirm = ref('');
 const rotateError = ref('');
 
-// 重置云端保险库弹窗
+// API 密钥显式确认弹窗
+const credsConsentVisible = ref(false);
+
+// 二次验证码（重置保险库 / 永久删除账号）
+const sendingStepUpOtp = ref(false);
 const resetVisible = ref(false);
 const resetConfirmInput = ref('');
+const resetOtpCode = ref('');
+const resetOtpSent = ref(false);
+const resetOtpCountdown = ref(0);
 const resetError = ref('');
+let resetOtpTimer: ReturnType<typeof setInterval> | null = null;
+
+const deleteAccountVisible = ref(false);
+const deleteConfirmInput = ref('');
+const deleteOtpCode = ref('');
+const deleteOtpSent = ref(false);
+const deleteOtpCountdown = ref(0);
+const deleteError = ref('');
+let deleteOtpTimer: ReturnType<typeof setInterval> | null = null;
 
 watch(busy, value => emit('busy', value));
 
@@ -825,11 +1001,19 @@ const loggedOutQuotaTooltip = computed(() => tc('loggedOut.quotaTooltip', {
   snapshots: FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
 }));
 
-const envOptions = computed<SegmentedOption[]>(() => [
-  {label: tc('env.dev'), value: 'dev', testId: 'fr-cloud-env-dev'},
-  {label: tc('env.test'), value: 'test', testId: 'fr-cloud-env-test'},
-  {label: tc('env.custom'), value: 'custom', testId: 'fr-cloud-env-custom'},
-]);
+const envOptions = computed<SegmentedOption[]>(() => {
+  const options: SegmentedOption[] = [
+    {label: tc('env.default'), value: 'default', testId: 'fr-cloud-env-default'},
+  ];
+  if (showDevPresets.value) {
+    options.push(
+      {label: tc('env.dev'), value: 'dev', testId: 'fr-cloud-env-dev'},
+      {label: tc('env.test'), value: 'test', testId: 'fr-cloud-env-test'},
+    );
+  }
+  options.push({label: tc('env.custom'), value: 'custom', testId: 'fr-cloud-env-custom'});
+  return options;
+});
 
 const retentionOptions = computed<SegmentedOption[]>(() => [
   {label: tc('advanced.retentionDevice'), value: 'device', testId: 'fr-cloud-retention-device'},
@@ -837,19 +1021,32 @@ const retentionOptions = computed<SegmentedOption[]>(() => [
   {label: tc('advanced.retentionNone'), value: 'none', testId: 'fr-cloud-retention-none'},
 ]);
 
+const setupRetentionOptions = computed<SegmentedOption[]>(() => [
+  {label: tc('advanced.retentionDevice'), value: 'device', testId: 'fr-cloud-setup-retention-device'},
+  {label: tc('advanced.retentionSession'), value: 'session', testId: 'fr-cloud-setup-retention-session'},
+  {label: tc('advanced.retentionNone'), value: 'none', testId: 'fr-cloud-setup-retention-none'},
+]);
+
 const emailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(otpEmail.value.trim()));
 const otpCode = computed(() => otpDigits.value.join(''));
 const otpComplete = computed(() => /^\d{6}$/.test(otpCode.value));
 
 const setupLengthValid = computed(() => setupPassphrase.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH);
-const setupStrength = computed(() => evaluatePassphraseStrength(setupPassphrase.value));
+const setupStrengthResult = computed(() => evaluateCloudPassphraseStrength(setupPassphrase.value));
+const setupStrength = computed(() => setupStrengthResult.value.level);
+const setupWeakPattern = computed(() => setupStrengthResult.value.isWeakPattern);
 const setupStrengthText = computed(() => strengthLabel(setupStrength.value));
 const setupMismatch = computed(() => Boolean(setupConfirm.value && setupPassphrase.value !== setupConfirm.value));
-const canSubmitSetup = computed(() => setupLengthValid.value && setupPassphrase.value === setupConfirm.value && setupAck.value);
+const canSubmitSetup = computed(() => (
+  setupLengthValid.value
+  && !setupWeakPattern.value
+  && setupPassphrase.value === setupConfirm.value
+  && setupAck.value
+));
 const setupProgress = computed(() => Math.min(1, setupPassphrase.value.trim().length / FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH));
 const setupFuseState = computed<'idle' | 'typing' | 'locked' | 'error'>(() => {
-  if (setupError.value || setupMismatch.value) return 'error';
-  if (setupLengthValid.value && setupPassphrase.value === setupConfirm.value) return 'locked';
+  if (setupError.value || setupMismatch.value || (setupLengthValid.value && setupWeakPattern.value)) return 'error';
+  if (setupLengthValid.value && !setupWeakPattern.value && setupPassphrase.value === setupConfirm.value) return 'locked';
   return setupPassphrase.value ? 'typing' : 'idle';
 });
 
@@ -862,19 +1059,39 @@ const unlockFuseState = computed<'idle' | 'typing' | 'locked' | 'error'>(() => {
 });
 
 const rotateLengthValid = computed(() => rotateNew.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH);
-const rotateStrength = computed(() => evaluatePassphraseStrength(rotateNew.value));
+const rotateStrengthResult = computed(() => evaluateCloudPassphraseStrength(rotateNew.value));
+const rotateStrength = computed(() => rotateStrengthResult.value.level);
+const rotateWeakPattern = computed(() => rotateStrengthResult.value.isWeakPattern);
 const rotateMismatch = computed(() => Boolean(rotateConfirm.value && rotateNew.value !== rotateConfirm.value));
-const canSubmitRotate = computed(() => rotateCurrent.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH && rotateLengthValid.value && rotateNew.value === rotateConfirm.value);
+const canSubmitRotate = computed(() => (
+  rotateCurrent.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH
+  && rotateLengthValid.value
+  && !rotateWeakPattern.value
+  && rotateNew.value === rotateConfirm.value
+));
 const rotateProgress = computed(() => Math.min(1, rotateNew.value.trim().length / FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH));
 const rotateFuseState = computed<'idle' | 'typing' | 'locked' | 'error'>(() => {
-  if (rotateError.value || rotateMismatch.value) return 'error';
+  if (rotateError.value || rotateMismatch.value || (rotateLengthValid.value && rotateWeakPattern.value)) return 'error';
   if (canSubmitRotate.value) return 'locked';
   return rotateNew.value ? 'typing' : 'idle';
 });
 
 const canSubmitReset = computed(() => {
   const normalized = resetConfirmInput.value.trim();
-  return normalized === '清空' || normalized.toUpperCase() === 'RESET' || normalized === tc('reset.token');
+  const tokenOk = normalized === '清空'
+    || normalized.toUpperCase() === 'RESET'
+    || normalized.toUpperCase() === FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN
+    || normalized === tc('reset.token');
+  return tokenOk && /^\d{6}$/.test(resetOtpCode.value.trim());
+});
+
+const canSubmitDeleteAccount = computed(() => {
+  const normalized = deleteConfirmInput.value.trim();
+  const tokenOk = normalized === '删除'
+    || normalized.toUpperCase() === 'DELETE'
+    || normalized.toUpperCase() === FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN
+    || normalized === tc('deleteAccount.token');
+  return tokenOk && /^\d{6}$/.test(deleteOtpCode.value.trim());
 });
 
 const badgeState = computed<SyncBadgeState>(() => {
@@ -963,7 +1180,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
 }
 
-function strengthLabel(strength: PassphraseStrength): string {
+function strengthLabel(strength: CloudPassphraseStrengthLevel): string {
   if (strength === 'strong') return tc('strength.strong');
   if (strength === 'fair') return tc('strength.fair');
   if (strength === 'weak') return tc('strength.weak');
@@ -982,9 +1199,41 @@ const ERROR_CODE_KEYS: Partial<Record<CloudErrorCode, FluentReadCloudMessageKey>
   QUOTA_EXCEEDED: 'error.QUOTA_EXCEEDED',
   PAYLOAD_TOO_LARGE: 'error.PAYLOAD_TOO_LARGE',
   NETWORK_ERROR: 'error.NETWORK_ERROR',
+  INVALID_API_URL: 'error.INVALID_API_URL',
+  INSECURE_API_URL: 'error.INSECURE_API_URL',
+  ROLLBACK_DETECTED: 'error.ROLLBACK_DETECTED',
+  IDEMPOTENCY_CONFLICT: 'error.IDEMPOTENCY_CONFLICT',
   UNAVAILABLE: 'error.UNAVAILABLE',
   SERVER_ERROR: 'error.SERVER_ERROR',
 };
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+}
+
+function validateCustomApiUrl(input: string): {ok: true; url: string} | {ok: false; reason: 'invalid' | 'https-required'} {
+  const trimmed = input.trim().replace(/\/+$/, '');
+  if (!trimmed) return {ok: false, reason: 'invalid'};
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {ok: false, reason: 'invalid'};
+  }
+  if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return {ok: false, reason: 'invalid'};
+  }
+  if (parsed.protocol === 'https:') {
+    return {ok: true, url: trimmed};
+  }
+  if (parsed.protocol === 'http:') {
+    return isLoopbackHost(parsed.hostname)
+      ? {ok: true, url: trimmed}
+      : {ok: false, reason: 'https-required'};
+  }
+  return {ok: false, reason: 'invalid'};
+}
 
 function describeError(error: unknown): string {
   if (error instanceof FluentReadCloudError) {
@@ -997,11 +1246,14 @@ function describeError(error: unknown): string {
 
 function syncEnvFromUrl(url: string) {
   const normalized = url.trim().replace(/\/+$/, '');
-  activeApiBaseUrl.value = normalized || FLUENTREAD_CLOUD_DEV_API_URL;
-  if (activeApiBaseUrl.value === FLUENTREAD_CLOUD_DEV_API_URL) {
+  const fallbackUrl = showDevPresets.value ? FLUENTREAD_CLOUD_DEFAULT_API_URL : FLUENTREAD_CLOUD_PROD_API_URL;
+  activeApiBaseUrl.value = normalized || fallbackUrl;
+  if (showDevPresets.value && activeApiBaseUrl.value === FLUENTREAD_CLOUD_DEV_API_URL) {
     envPreset.value = 'dev';
-  } else if (activeApiBaseUrl.value === FLUENTREAD_CLOUD_TEST_API_URL) {
+  } else if (showDevPresets.value && activeApiBaseUrl.value === FLUENTREAD_CLOUD_TEST_API_URL) {
     envPreset.value = 'test';
+  } else if (activeApiBaseUrl.value === FLUENTREAD_CLOUD_PROD_API_URL) {
+    envPreset.value = 'default';
   } else {
     envPreset.value = 'custom';
     customApiUrl.value = activeApiBaseUrl.value;
@@ -1020,6 +1272,13 @@ function applySnapshot(snapshot: CloudSyncStatusSnapshot) {
   }
 }
 
+async function refreshQuotaIfActiveAndUnlocked() {
+  if (status.value?.authState !== 'unlocked') return;
+  try {
+    applySnapshot(await client.refreshQuota());
+  } catch { /* 离线或配额刷新失败时不阻塞主界面。 */ }
+}
+
 async function refreshStatus() {
   busy.value = true;
   try {
@@ -1029,6 +1288,7 @@ async function refreshStatus() {
   } finally {
     busy.value = false;
   }
+  await refreshQuotaIfActiveAndUnlocked();
 }
 
 function openEnvDialog() {
@@ -1039,19 +1299,20 @@ function openEnvDialog() {
 async function selectEnvPreset(preset: EnvPreset) {
   envPreset.value = preset;
   healthMessage.value = '';
-  if (preset === 'dev') await persistApiBaseUrl(FLUENTREAD_CLOUD_DEV_API_URL);
-  else if (preset === 'test') await persistApiBaseUrl(FLUENTREAD_CLOUD_TEST_API_URL);
+  if (preset === 'default') await persistApiBaseUrl(FLUENTREAD_CLOUD_PROD_API_URL);
+  else if (preset === 'dev' && showDevPresets.value) await persistApiBaseUrl(FLUENTREAD_CLOUD_DEV_API_URL);
+  else if (preset === 'test' && showDevPresets.value) await persistApiBaseUrl(FLUENTREAD_CLOUD_TEST_API_URL);
 }
 
 async function applyCustomApiUrl() {
-  const raw = customApiUrl.value.trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^/\s]+/i.test(raw)) {
+  const checked = validateCustomApiUrl(customApiUrl.value);
+  if (!checked.ok) {
     healthTone.value = 'danger';
-    healthMessage.value = tc('env.invalidUrl');
+    healthMessage.value = checked.reason === 'https-required' ? tc('env.httpsRequired') : tc('env.invalidUrl');
     return;
   }
   healthMessage.value = '';
-  await persistApiBaseUrl(raw);
+  await persistApiBaseUrl(checked.url);
 }
 
 async function persistApiBaseUrl(url: string) {
@@ -1070,7 +1331,16 @@ async function checkEndpointHealth() {
   checkingHealth.value = true;
   healthMessage.value = '';
   try {
-    const target = envPreset.value === 'custom' && customApiUrl.value.trim() ? customApiUrl.value.trim() : activeApiBaseUrl.value;
+    let target = activeApiBaseUrl.value;
+    if (envPreset.value === 'custom' && customApiUrl.value.trim()) {
+      const checked = validateCustomApiUrl(customApiUrl.value);
+      if (!checked.ok) {
+        healthTone.value = 'danger';
+        healthMessage.value = checked.reason === 'https-required' ? tc('env.httpsRequired') : tc('env.invalidUrl');
+        return;
+      }
+      target = checked.url;
+    }
     const res = await client.checkHealth(target);
     if (res.ok) {
       healthTone.value = 'success';
@@ -1210,6 +1480,7 @@ async function submitVerifyOtp() {
 function openSetupDialog() {
   setupPassphrase.value = '';
   setupConfirm.value = '';
+  setupRetentionMode.value = 'device';
   setupAck.value = false;
   setupError.value = '';
   setupVisible.value = true;
@@ -1218,6 +1489,7 @@ function openSetupDialog() {
 function resetSetupDialog() {
   setupPassphrase.value = '';
   setupConfirm.value = '';
+  setupRetentionMode.value = 'device';
   setupAck.value = false;
   setupError.value = '';
 }
@@ -1228,7 +1500,7 @@ async function submitSetupVault() {
   busy.value = true;
   syncing.value = true;
   try {
-    const nextSnapshot = await client.setupVault(setupPassphrase.value, 'device');
+    const nextSnapshot = await client.setupVault(setupPassphrase.value, setupRetentionMode.value);
     applySnapshot(nextSnapshot);
     setupVisible.value = false;
     resetSetupDialog();
@@ -1313,7 +1585,10 @@ async function toggleAutoSync(value: boolean | string | number) {
   }
 }
 
-async function toggleScope(field: 'syncVocabulary' | 'includeCredentials', checked: boolean) {
+async function toggleScope(
+  field: 'syncVocabulary' | 'includeVocabularyContext' | 'includeCredentials',
+  checked: boolean,
+) {
   busy.value = true;
   try {
     applySnapshot(await client.updatePreferences({[field]: checked}));
@@ -1322,6 +1597,21 @@ async function toggleScope(field: 'syncVocabulary' | 'includeCredentials', check
   } finally {
     busy.value = false;
   }
+}
+
+function handleCredentialsToggle(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (input.checked && !status.value?.preferences.includeCredentials) {
+    input.checked = false;
+    credsConsentVisible.value = true;
+    return;
+  }
+  void toggleScope('includeCredentials', input.checked);
+}
+
+async function confirmEnableCredentials() {
+  await toggleScope('includeCredentials', true);
+  credsConsentVisible.value = false;
 }
 
 async function changeRetention(mode: CloudKeyRetentionMode) {
@@ -1390,14 +1680,73 @@ async function submitRotatePassphrase() {
   }
 }
 
+function clearStepUpTimer(purpose: CloudStepUpPurpose) {
+  if (purpose === 'vault_reset') {
+    if (resetOtpTimer !== null) {
+      clearInterval(resetOtpTimer);
+      resetOtpTimer = null;
+    }
+  } else if (deleteOtpTimer !== null) {
+    clearInterval(deleteOtpTimer);
+    deleteOtpTimer = null;
+  }
+}
+
+function startStepUpCountdown(purpose: CloudStepUpPurpose, seconds = 60) {
+  clearStepUpTimer(purpose);
+  const clamped = Math.max(0, Math.floor(seconds));
+  if (purpose === 'vault_reset') {
+    resetOtpCountdown.value = clamped;
+    if (clamped <= 0) return;
+    resetOtpTimer = setInterval(() => {
+      resetOtpCountdown.value = Math.max(0, resetOtpCountdown.value - 1);
+      if (resetOtpCountdown.value <= 0) clearStepUpTimer('vault_reset');
+    }, 1000);
+  } else {
+    deleteOtpCountdown.value = clamped;
+    if (clamped <= 0) return;
+    deleteOtpTimer = setInterval(() => {
+      deleteOtpCountdown.value = Math.max(0, deleteOtpCountdown.value - 1);
+      if (deleteOtpCountdown.value <= 0) clearStepUpTimer('account_delete');
+    }, 1000);
+  }
+}
+
+async function requestStepUpCode(purpose: CloudStepUpPurpose) {
+  if (busy.value || sendingStepUpOtp.value) return;
+  if (purpose === 'vault_reset') resetError.value = '';
+  else deleteError.value = '';
+  sendingStepUpOtp.value = true;
+  try {
+    const res = await client.requestStepUpOtp(purpose);
+    if (purpose === 'vault_reset') resetOtpSent.value = true;
+    else deleteOtpSent.value = true;
+    startStepUpCountdown(purpose, Math.min(60, res.expiresInSec || 60));
+  } catch (error) {
+    const message = describeError(error);
+    if (purpose === 'vault_reset') resetError.value = message;
+    else deleteError.value = message;
+  } finally {
+    sendingStepUpOtp.value = false;
+  }
+}
+
 function openResetDialog() {
   resetConfirmInput.value = '';
+  resetOtpCode.value = '';
+  resetOtpSent.value = false;
+  resetOtpCountdown.value = 0;
+  clearStepUpTimer('vault_reset');
   resetError.value = '';
   resetVisible.value = true;
 }
 
 function resetResetDialog() {
+  clearStepUpTimer('vault_reset');
   resetConfirmInput.value = '';
+  resetOtpCode.value = '';
+  resetOtpSent.value = false;
+  resetOtpCountdown.value = 0;
   resetError.value = '';
 }
 
@@ -1406,7 +1755,7 @@ async function submitResetVault() {
   resetError.value = '';
   busy.value = true;
   try {
-    const nextSnapshot = await client.resetVault(resetConfirmInput.value.trim());
+    const nextSnapshot = await client.resetVault(resetConfirmInput.value.trim(), resetOtpCode.value.trim());
     applySnapshot(nextSnapshot);
     resetVisible.value = false;
     resetResetDialog();
@@ -1420,18 +1769,64 @@ async function submitResetVault() {
   }
 }
 
+function openDeleteAccountDialog() {
+  deleteConfirmInput.value = '';
+  deleteOtpCode.value = '';
+  deleteOtpSent.value = false;
+  deleteOtpCountdown.value = 0;
+  clearStepUpTimer('account_delete');
+  deleteError.value = '';
+  deleteAccountVisible.value = true;
+}
+
+function resetDeleteAccountDialog() {
+  clearStepUpTimer('account_delete');
+  deleteConfirmInput.value = '';
+  deleteOtpCode.value = '';
+  deleteOtpSent.value = false;
+  deleteOtpCountdown.value = 0;
+  deleteError.value = '';
+}
+
+async function submitDeleteAccount() {
+  if (!canSubmitDeleteAccount.value || busy.value) return;
+  deleteError.value = '';
+  busy.value = true;
+  try {
+    const nextSnapshot = await client.deleteAccount(deleteConfirmInput.value.trim(), deleteOtpCode.value.trim());
+    applySnapshot(nextSnapshot);
+    deleteAccountVisible.value = false;
+    resetDeleteAccountDialog();
+    unlockPassphrase.value = '';
+    unlockError.value = '';
+    unlockWrongKey.value = false;
+  } catch (error) {
+    deleteError.value = describeError(error);
+  } finally {
+    busy.value = false;
+  }
+}
+
 onMounted(() => {
   void refreshStatus();
 });
 
+onActivated(() => {
+  void refreshQuotaIfActiveAndUnlocked();
+});
+
 onBeforeUnmount(() => {
   clearOtpTimer();
+  clearStepUpTimer('vault_reset');
+  clearStepUpTimer('account_delete');
   setupPassphrase.value = '';
   setupConfirm.value = '';
   unlockPassphrase.value = '';
   rotateCurrent.value = '';
   rotateNew.value = '';
   rotateConfirm.value = '';
+  resetOtpCode.value = '';
+  deleteOtpCode.value = '';
 });
 </script>
 
@@ -1613,6 +2008,52 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .fr-cloud-scope-pill.is-locked .fr-cloud-scope-check { cursor: default; }
+.fr-cloud-sub-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fr-cloud-sub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line, var(--fr-color-line));
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--surface-soft, var(--fr-color-surface-soft));
+  color: var(--muted, var(--fr-color-muted));
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+}
+.fr-cloud-sub-chip.is-active {
+  border-color: var(--fr-color-brand-border, var(--brand-strong));
+  background: var(--brand-soft, var(--fr-color-brand-soft));
+  color: var(--ink, var(--fr-color-ink));
+}
+.fr-cloud-sub-chip:focus-within {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: 2px;
+}
+.fr-cloud-adv-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fr-cloud-setup-retention {
+  padding-top: 2px;
+}
+.fr-cloud-stepup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fr-cloud-stepup-row :deep(.el-input) {
+  flex: 1 1 0;
+  min-width: 0;
+}
 
 .fr-cloud-utility-grid { margin-top: 0; }
 .fr-cloud-compact-card { min-height: 0; padding: 10px 12px; justify-content: center; gap: 8px; }
@@ -1788,6 +2229,11 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 .fr-cloud-callout p { margin: 0; }
+.fr-cloud-callout.is-warning {
+  background: var(--fr-warning-soft);
+  border-color: color-mix(in srgb, var(--fr-warning) 35%, transparent);
+  color: var(--ink, var(--fr-color-ink));
+}
 .fr-cloud-callout.is-danger {
   background: var(--fr-danger-soft);
   border-color: color-mix(in srgb, var(--fr-danger) 35%, transparent);
@@ -1825,6 +2271,6 @@ onBeforeUnmount(() => {
   .fr-cloud-focus-body { flex-direction: column; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fr-cloud-quota-fill, .fr-cloud-otp-cell, .fr-cloud-danger-link, .fr-cloud-icon-btn { transition: none; }
+  .fr-cloud-quota-fill, .fr-cloud-otp-cell, .fr-cloud-danger-link, .fr-cloud-icon-btn, .fr-cloud-sub-chip { transition: none; }
 }
 </style>

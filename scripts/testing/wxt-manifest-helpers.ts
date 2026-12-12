@@ -208,8 +208,10 @@ export function createFirefoxManifest(env: Pick<ConfigEnv, 'browser'>): Partial<
                 // Firefox taxonomy counts any transmission outside the add-on/browser.
                 // FluentRead sends page/image/subtitle text, user-supplied provider credentials,
                 // and may translate text/chat/social content through the selected provider.
+                // Optional FluentRead Cloud sync collects the user's email address for OTP auth.
                 data_collection_permissions: {
                     required: ['websiteContent', 'authenticationInfo', 'personalCommunications'],
+                    optional: ['personallyIdentifyingInfo'],
                 },
             },
         },

@@ -5,15 +5,18 @@
  * 模块边界：仅通过 browser.runtime.sendMessage 与后台 handler 通信，不直接调用 fetch、读写令牌或访问 IndexedDB。
  */
 import browser from 'webextension-polyfill';
-import {evaluatePassphraseStrength, type PassphraseStrength} from '@/src/platform/google-drive/encryption';
+import {evaluateCloudPassphraseStrength} from '@/src/platform/fluentread-cloud/vaultCrypto';
 import {
     FLUENTREAD_CLOUD_DEFAULT_API_URL,
     FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES,
     FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
     FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES,
+    FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN,
     FLUENTREAD_CLOUD_DEV_API_URL,
     FLUENTREAD_CLOUD_MESSAGE_TYPE,
     FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH,
+    FLUENTREAD_CLOUD_PROD_API_URL,
+    FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN,
     FLUENTREAD_CLOUD_TEST_API_URL,
     FluentReadCloudError,
     type CloudConflictResolutionStrategy,
@@ -22,9 +25,12 @@ import {
     type CloudHealthResult,
     type CloudKeyRetentionMode,
     type CloudOtpRequestResult,
+    type CloudPassphraseStrengthLevel,
+    type CloudPassphraseStrengthResult,
     type CloudQuotaStatus,
     type CloudSlotStatus,
     type CloudStatusError,
+    type CloudStepUpPurpose,
     type CloudSyncPhase,
     type CloudSyncPreferences,
     type CloudSyncPreferencesPatch,
@@ -37,14 +43,17 @@ import {
 } from '@/src/platform/fluentread-cloud/types';
 
 export {
-    evaluatePassphraseStrength,
+    evaluateCloudPassphraseStrength,
     FLUENTREAD_CLOUD_DEFAULT_API_URL,
     FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES,
     FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
     FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES,
+    FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN,
     FLUENTREAD_CLOUD_DEV_API_URL,
     FLUENTREAD_CLOUD_MESSAGE_TYPE,
     FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH,
+    FLUENTREAD_CLOUD_PROD_API_URL,
+    FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN,
     FLUENTREAD_CLOUD_TEST_API_URL,
     FluentReadCloudError,
 };
@@ -56,16 +65,18 @@ export type {
     CloudHealthResult,
     CloudKeyRetentionMode,
     CloudOtpRequestResult,
+    CloudPassphraseStrengthLevel,
+    CloudPassphraseStrengthResult,
     CloudQuotaStatus,
     CloudSlotStatus,
     CloudStatusError,
+    CloudStepUpPurpose,
     CloudSyncPhase,
     CloudSyncPreferences,
     CloudSyncPreferencesPatch,
     CloudSyncStatusSnapshot,
     CloudUserProfile,
     FluentReadCloudSlot,
-    PassphraseStrength,
 };
 
 export interface FluentReadCloudBridgeTransport {
@@ -74,9 +85,11 @@ export interface FluentReadCloudBridgeTransport {
 
 export interface FluentReadCloudBridge {
     getStatus(): Promise<CloudSyncStatusSnapshot>;
+    refreshQuota(): Promise<CloudSyncStatusSnapshot>;
     checkHealth(apiBaseUrl?: string): Promise<CloudHealthResult>;
     requestOtp(email: string, apiBaseUrl?: string): Promise<CloudOtpRequestResult>;
     verifyOtp(email: string, code: string, apiBaseUrl?: string): Promise<CloudSyncStatusSnapshot>;
+    requestStepUpOtp(purpose: CloudStepUpPurpose): Promise<CloudOtpRequestResult>;
     logout(): Promise<CloudSyncStatusSnapshot>;
     setupVault(passphrase: string, retentionMode: CloudKeyRetentionMode): Promise<CloudSyncStatusSnapshot>;
     unlockVault(passphrase: string, retentionMode?: CloudKeyRetentionMode): Promise<CloudSyncStatusSnapshot>;
@@ -87,7 +100,8 @@ export interface FluentReadCloudBridge {
         newPassphrase: string,
         retentionMode?: CloudKeyRetentionMode,
     ): Promise<CloudSyncStatusSnapshot>;
-    resetVault(confirmText: string): Promise<CloudSyncStatusSnapshot>;
+    resetVault(confirmText: string, otpCode: string): Promise<CloudSyncStatusSnapshot>;
+    deleteAccount(confirmText: string, otpCode: string): Promise<CloudSyncStatusSnapshot>;
     lockDevice(): Promise<CloudSyncStatusSnapshot>;
     updatePreferences(preferences: CloudSyncPreferencesPatch): Promise<CloudSyncStatusSnapshot>;
 }
@@ -126,6 +140,7 @@ export function createFluentReadCloudBridge(
 
     return {
         getStatus: () => invoke<CloudSyncStatusSnapshot>('getStatus'),
+        refreshQuota: () => invoke<CloudSyncStatusSnapshot>('refreshQuota'),
         checkHealth: (apiBaseUrl?: string) => invoke<CloudHealthResult>(
             'checkHealth',
             apiBaseUrl !== undefined ? {apiBaseUrl} : {},
@@ -138,6 +153,9 @@ export function createFluentReadCloudBridge(
             email,
             code,
             ...(apiBaseUrl !== undefined ? {apiBaseUrl} : {}),
+        }),
+        requestStepUpOtp: (purpose: CloudStepUpPurpose) => invoke<CloudOtpRequestResult>('requestStepUpOtp', {
+            purpose,
         }),
         logout: () => invoke<CloudSyncStatusSnapshot>('logout'),
         setupVault: (passphrase: string, retentionMode: CloudKeyRetentionMode) => invoke<CloudSyncStatusSnapshot>('setupVault', {
@@ -161,7 +179,14 @@ export function createFluentReadCloudBridge(
             newPassphrase,
             ...(retentionMode !== undefined ? {retentionMode} : {}),
         }),
-        resetVault: (confirmText: string) => invoke<CloudSyncStatusSnapshot>('resetVault', {confirmText}),
+        resetVault: (confirmText: string, otpCode: string) => invoke<CloudSyncStatusSnapshot>('resetVault', {
+            confirmText,
+            otpCode,
+        }),
+        deleteAccount: (confirmText: string, otpCode: string) => invoke<CloudSyncStatusSnapshot>('deleteAccount', {
+            confirmText,
+            otpCode,
+        }),
         lockDevice: () => invoke<CloudSyncStatusSnapshot>('lockDevice'),
         updatePreferences: (preferences: CloudSyncPreferencesPatch) => invoke<CloudSyncStatusSnapshot>('updatePreferences', {
             preferences,

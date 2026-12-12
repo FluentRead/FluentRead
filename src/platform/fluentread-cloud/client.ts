@@ -6,6 +6,7 @@
  */
 import {
     FLUENTREAD_CLOUD_DEFAULT_API_URL,
+    FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN,
     FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN,
     FluentReadCloudError,
     mapWireQuotaToStatus,
@@ -14,11 +15,18 @@ import {
     type CloudOtpRequestResult,
     type CloudQuotaStatus,
     type CloudQuotaWirePayload,
+    type CloudStepUpPurpose,
     type CloudUserProfile,
     type EncryptedSlotEnvelope,
     type FluentReadCloudSlot,
     type VaultMetaPayload,
 } from './types';
+import {parseVaultMetaPayload} from './vaultCrypto';
+
+export const FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8');
 
 export interface CloudAuthTokens {
     accessToken: string;
@@ -73,6 +81,7 @@ const KNOWN_SERVER_ERROR_CODES = new Set<CloudErrorCode>([
     'VAULT_NOT_INITIALIZED',
     'VAULT_VERSION_MISMATCH',
     'PRECONDITION_FAILED',
+    'IDEMPOTENCY_CONFLICT',
     'QUOTA_EXCEEDED',
     'PAYLOAD_TOO_LARGE',
     'RATE_LIMITED',
@@ -83,9 +92,13 @@ const KNOWN_SERVER_ERROR_CODES = new Set<CloudErrorCode>([
     'SERVER_ERROR',
 ]);
 
+export function isLoopbackCloudHost(hostname: string): boolean {
+    return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+}
+
 export function normalizeCloudApiBaseUrl(raw: unknown): string {
     if (typeof raw !== 'string') {
-        throw new FluentReadCloudError('INVALID_INPUT', '服务地址格式无效。');
+        throw new FluentReadCloudError('INVALID_API_URL', '服务地址格式无效。');
     }
     const trimmed = raw.trim();
     if (!trimmed) return FLUENTREAD_CLOUD_DEFAULT_API_URL;
@@ -93,13 +106,16 @@ export function normalizeCloudApiBaseUrl(raw: unknown): string {
     try {
         parsed = new URL(trimmed);
     } catch {
-        throw new FluentReadCloudError('INVALID_INPUT', '服务地址不是有效的 URL。');
+        throw new FluentReadCloudError('INVALID_API_URL', '服务地址不是有效的 URL。');
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        throw new FluentReadCloudError('INVALID_INPUT', '服务地址仅支持 http 或 https 协议。');
+        throw new FluentReadCloudError('INVALID_API_URL', '服务地址仅支持 HTTPS 协议（本地开发支持回环 HTTP）。');
     }
     if (parsed.username || parsed.password) {
-        throw new FluentReadCloudError('INVALID_INPUT', '服务地址不能包含内嵌凭据。');
+        throw new FluentReadCloudError('INVALID_API_URL', '服务地址不能包含内嵌凭据。');
+    }
+    if (parsed.protocol === 'http:' && !isLoopbackCloudHost(parsed.hostname)) {
+        throw new FluentReadCloudError('INSECURE_API_URL', '远程云同步服务必须使用 HTTPS 安全连接。');
     }
     return parsed.origin + parsed.pathname.replace(/\/+$/u, '');
 }
@@ -116,10 +132,55 @@ function mapStatusToErrorCode(status: number): CloudErrorCode {
     return 'SERVER_ERROR';
 }
 
+async function readResponseTextBounded(
+    response: Response,
+    maxBytes = FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES,
+): Promise<string> {
+    const contentLengthHeader = response.headers.get('Content-Length');
+    if (contentLengthHeader !== null) {
+        const declared = Number(contentLengthHeader);
+        if (Number.isFinite(declared) && declared > maxBytes) {
+            throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
+        }
+    }
+    if (response.body && typeof response.body.getReader === 'function') {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                try {
+                    await reader.cancel();
+                } catch {
+                    // 忽略取消底层流时的二次异常，优先报告体积超限错误。
+                }
+                throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
+            }
+            chunks.push(value);
+        }
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+            merged.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        return textDecoder.decode(merged);
+    }
+    const text = await response.text();
+    if (textEncoder.encode(text).byteLength > maxBytes) {
+        throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
+    }
+    return text;
+}
+
 async function parseErrorResponse(response: Response): Promise<FluentReadCloudError> {
     let payload: {error?: {code?: unknown; message?: unknown; details?: unknown}} | null = null;
     try {
-        payload = await response.json() as {error?: {code?: unknown; message?: unknown; details?: unknown}};
+        const rawText = await readResponseTextBounded(response);
+        payload = JSON.parse(rawText) as {error?: {code?: unknown; message?: unknown; details?: unknown}};
     } catch {
         payload = null;
     }
@@ -137,8 +198,9 @@ async function parseErrorResponse(response: Response): Promise<FluentReadCloudEr
 }
 
 async function parseJsonBody<T>(response: Response): Promise<T> {
+    const rawText = await readResponseTextBounded(response);
     try {
-        return await response.json() as T;
+        return JSON.parse(rawText) as T;
     } catch {
         throw new FluentReadCloudError('SERVER_ERROR', '云服务返回了无效的 JSON 响应。', {status: response.status});
     }
@@ -154,13 +216,15 @@ export interface FluentReadCloudClient {
         platform: string;
         overrideBaseUrl?: string;
     }): Promise<CloudVerifyOtpResponse>;
+    requestStepUpOtp(purpose: CloudStepUpPurpose): Promise<CloudOtpRequestResult>;
     logout(): Promise<void>;
     getVaultMeta(): Promise<CloudVaultMetaResponse>;
     putVaultMeta(
         meta: VaultMetaPayload,
         precondition: {ifNoneMatch?: '*'; ifMatch?: string},
     ): Promise<CloudVaultMetaResponse>;
-    resetVault(expectedVaultVersion: number): Promise<{nextVaultVersion: number}>;
+    resetVault(expectedVaultVersion: number, otpCode: string): Promise<{nextVaultVersion: number}>;
+    deleteAccount(otpCode: string): Promise<void>;
     getSlot(slot: FluentReadCloudSlot, ifNoneMatch?: string): Promise<CloudGetSlotResponse>;
     putSlot(slot: FluentReadCloudSlot, params: {
         envelope: EncryptedSlotEnvelope;
@@ -184,7 +248,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
 
     async function doFetch(url: string, init: RequestInit): Promise<Response> {
         try {
-            return await ports.fetch(url, init);
+            return await ports.fetch(url, {...init, redirect: 'error'});
         } catch {
             throw new FluentReadCloudError('NETWORK_ERROR', '无法连接到 FluentRead 云同步服务，请检查网络或服务地址。');
         }
@@ -256,6 +320,10 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         const first = await doFetch(buildUrl(path), {...init, headers});
         if (first.status !== 401) return first;
 
+        // 二次验证 OTP 错误可能返回 401 INVALID_OTP，绝不触发令牌刷新、重试消费 OTP 或强制登出。
+        const firstErr = await parseErrorResponse(first.clone());
+        if (firstErr.code === 'INVALID_OTP') return first;
+
         const refreshed = await refreshTokensSingleflight();
         const retryHeaders = new Headers(init.headers);
         retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
@@ -271,7 +339,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
             const response = await doFetch(buildUrl('/healthz', overrideBaseUrl), {method: 'GET'});
             if (!response.ok) return {ok: false};
             try {
-                const body = await response.json() as {status?: string; env?: string};
+                const body = await parseJsonBody<{status?: string; env?: string}>(response);
                 return {ok: body.status === 'ok', env: typeof body.env === 'string' ? body.env : undefined};
             } catch {
                 return {ok: false};
@@ -324,6 +392,17 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
             };
         },
 
+        async requestStepUpOtp(purpose: CloudStepUpPurpose): Promise<CloudOtpRequestResult> {
+            const response = await authedFetch('/v1/auth/step-up/request', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({purpose}),
+            });
+            if (!response.ok) throw await parseErrorResponse(response);
+            const body = await parseJsonBody<{expires_in_sec: number}>(response);
+            return {expiresInSec: body.expires_in_sec};
+        },
+
         async logout(): Promise<void> {
             const current = ports.getTokens();
             if (!current?.accessToken) return;
@@ -340,7 +419,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         async getVaultMeta(): Promise<CloudVaultMetaResponse> {
             const response = await authedFetch('/v1/vault/meta', {method: 'GET'});
             if (!response.ok) throw await parseErrorResponse(response);
-            const meta = await parseJsonBody<VaultMetaPayload>(response);
+            const rawMeta = await parseJsonBody<unknown>(response);
+            const meta = parseVaultMetaPayload(rawMeta);
             const etag = response.headers.get('ETag') ?? `"vv-${meta.vault_version}-kw-${meta.key_wrap_version}"`;
             return {meta, etag};
         },
@@ -355,23 +435,37 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 body: JSON.stringify(meta),
             });
             if (!response.ok) throw await parseErrorResponse(response);
-            const saved = await parseJsonBody<VaultMetaPayload>(response);
+            const rawSaved = await parseJsonBody<unknown>(response);
+            const saved = parseVaultMetaPayload(rawSaved);
             const etag = response.headers.get('ETag') ?? `"vv-${saved.vault_version}-kw-${saved.key_wrap_version}"`;
             return {meta: saved, etag};
         },
 
-        async resetVault(expectedVaultVersion: number): Promise<{nextVaultVersion: number}> {
+        async resetVault(expectedVaultVersion: number, otpCode: string): Promise<{nextVaultVersion: number}> {
             const response = await authedFetch('/v1/vault/reset', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
                     confirm: FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN,
                     expected_vault_version: expectedVaultVersion,
+                    otp_code: otpCode,
                 }),
             });
             if (!response.ok) throw await parseErrorResponse(response);
             const body = await parseJsonBody<{next_vault_version: number}>(response);
             return {nextVaultVersion: body.next_vault_version};
+        },
+
+        async deleteAccount(otpCode: string): Promise<void> {
+            const response = await authedFetch('/v1/account', {
+                method: 'DELETE',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    confirm: FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN,
+                    otp_code: otpCode,
+                }),
+            });
+            if (!response.ok) throw await parseErrorResponse(response);
         },
 
         async getSlot(slot, ifNoneMatch): Promise<CloudGetSlotResponse> {

@@ -1799,7 +1799,7 @@ describe('video player menu composition', () => {
     expect(css).toContain('#ab[data-platform="x"]:not([data-presentation="viewport"])');
     expect(css).toContain('width: min(224px, calc(100% - 12px))');
     expect(css).toContain('#ab[data-platform="x"]:is([data-view="model-prompt"], [data-view="export-prompt"]):not([data-presentation="viewport"])');
-    expect(css).toContain('width: min(260px, calc(100% - 12px))');
+    expect(css).toContain('width: min(276px, calc(100% - 12px))');
     expect(css).toContain('#ab[data-platform="x"][data-layout="wide"]:not([data-presentation="viewport"])');
     expect(css).toContain('width: min(352px, calc(100% - 12px))');
     expect(css).toContain('grid-template-columns: repeat(3, minmax(0, 1fr)) !important;');

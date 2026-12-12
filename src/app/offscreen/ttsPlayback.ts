@@ -28,13 +28,98 @@ import type {
     ReadAlongEnqueueCommand,
     ReadAlongPortEvent,
 } from '@/src/core/messaging/offscreen';
-import {localTtsErrorCode, type LocalTtsStreamChunkPacket} from '@/src/features/local-tts/protocol';
+import {
+    isOffscreenTtsAudioHandle,
+    localTtsErrorCode,
+    OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX,
+    type LocalTtsStreamChunkPacket,
+} from '@/src/features/local-tts/protocol';
 import type {LocalTtsStreamRequest} from '@/src/features/local-tts/offscreen/tts';
 
 export type {
     SelectionTtsPlaybackRequest,
     SelectionTtsPlaybackState,
 } from '@/src/features/selection-translation/protocol';
+export {isOffscreenTtsAudioHandle, OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX};
+
+export const OFFSCREEN_TTS_HANDLE_MIN_BYTES = 4096;
+export const OFFSCREEN_TTS_HANDLE_MAX_ENTRIES = 8;
+export const OFFSCREEN_TTS_HANDLE_MAX_BYTES = 16 * 1024 * 1024;
+export const OFFSCREEN_TTS_HANDLE_TTL_MS = 5 * 60 * 1000;
+
+interface StoredOffscreenAudioHandle {
+    readonly bytes: Uint8Array;
+    readonly contentType?: string;
+    readonly expiresAt: number;
+}
+
+const offscreenAudioHandles = new Map<string, StoredOffscreenAudioHandle>();
+let offscreenAudioHandleBytes = 0;
+let offscreenAudioHandleCounter = 0;
+
+function deleteOffscreenAudioHandle(id: string, entry: StoredOffscreenAudioHandle): void {
+    offscreenAudioHandles.delete(id);
+    offscreenAudioHandleBytes = Math.max(0, offscreenAudioHandleBytes - entry.bytes.byteLength);
+}
+
+function pruneExpiredOffscreenAudioHandles(now: number): void {
+    for (const [id, entry] of offscreenAudioHandles) {
+        if (now >= entry.expiresAt) deleteOffscreenAudioHandle(id, entry);
+    }
+}
+
+export function registerOffscreenTtsAudioHandle(
+    audio: ArrayBuffer | Uint8Array,
+    contentType?: string,
+    now: number = Date.now(),
+): string | null {
+    const bytes = audio instanceof Uint8Array ? audio : new Uint8Array(audio);
+    if (bytes.byteLength < OFFSCREEN_TTS_HANDLE_MIN_BYTES || bytes.byteLength > OFFSCREEN_TTS_HANDLE_MAX_BYTES) {
+        return null;
+    }
+    pruneExpiredOffscreenAudioHandles(now);
+    while (
+        offscreenAudioHandles.size > 0
+        && (offscreenAudioHandles.size >= OFFSCREEN_TTS_HANDLE_MAX_ENTRIES
+            || offscreenAudioHandleBytes + bytes.byteLength > OFFSCREEN_TTS_HANDLE_MAX_BYTES)
+    ) {
+        const oldest = offscreenAudioHandles.entries().next().value!;
+        deleteOffscreenAudioHandle(oldest[0], oldest[1]);
+    }
+    const id = `${now.toString(36)}-${(++offscreenAudioHandleCounter).toString(36)}`;
+    offscreenAudioHandles.set(id, {
+        bytes,
+        ...(contentType === undefined ? {} : {contentType}),
+        expiresAt: now + OFFSCREEN_TTS_HANDLE_TTL_MS,
+    });
+    offscreenAudioHandleBytes += bytes.byteLength;
+    return `${OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX}${id}`;
+}
+
+export function resolveOffscreenTtsAudioHandle(
+    handle: string,
+    now: number = Date.now(),
+): {bytes: Uint8Array; contentType?: string} | null {
+    if (!isOffscreenTtsAudioHandle(handle)) return null;
+    const id = handle.slice(OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX.length);
+    const entry = offscreenAudioHandles.get(id);
+    if (!entry) return null;
+    if (now >= entry.expiresAt) {
+        deleteOffscreenAudioHandle(id, entry);
+        return null;
+    }
+    offscreenAudioHandles.delete(id);
+    offscreenAudioHandles.set(id, entry);
+    return {
+        bytes: entry.bytes,
+        ...(entry.contentType === undefined ? {} : {contentType: entry.contentType}),
+    };
+}
+
+export function clearOffscreenTtsAudioHandles(): void {
+    offscreenAudioHandles.clear();
+    offscreenAudioHandleBytes = 0;
+}
 
 export interface SelectionAudioPort {
     currentTime?: number;
@@ -222,8 +307,18 @@ export class SelectionTtsPlayer {
             if (request.sourceUrl) {
                 audio.src = request.sourceUrl;
             } else {
-                const bytes = this.dependencies.decodeBase64(request.audioBase64 as string);
-                objectUrl = this.dependencies.createObjectUrl(bytes, request.contentType ?? 'audio/mpeg');
+                const audioRef = request.audioBase64 as string;
+                let bytes: Uint8Array;
+                let contentType = request.contentType;
+                if (isOffscreenTtsAudioHandle(audioRef)) {
+                    const resolved = resolveOffscreenTtsAudioHandle(audioRef);
+                    if (!resolved) throw new Error('Offscreen 音频句柄已失效');
+                    bytes = resolved.bytes;
+                    contentType = contentType ?? resolved.contentType;
+                } else {
+                    bytes = this.dependencies.decodeBase64(audioRef);
+                }
+                objectUrl = this.dependencies.createObjectUrl(bytes, contentType ?? 'audio/mpeg');
                 audio.src = objectUrl;
             }
         } catch (error) {

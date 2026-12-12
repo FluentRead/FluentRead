@@ -23,7 +23,7 @@ interface CachedParagraph {
     selections: Map<string, Array<InformationHighlightSpan & {level?: number}>>;
 }
 interface PaintedRange {paint: Set<Range>; range: Range; span: InformationHighlightSpan; startContainer: Node; startOffset: number; endContainer: Node; endOffset: number}
-interface PaintedParagraph {paragraph: InformationParagraph; signature: string; spans: number; ranges: PaintedRange[]}
+interface PaintedParagraph {paragraph: InformationParagraph; signature: string; spans: number; ranges: PaintedRange[]; indexedElements: Element[]}
 export interface InformationHighlightController {
     getState(): InformationHighlightState;
     setEnabled(enabled: boolean): InformationHighlightState;
@@ -57,6 +57,7 @@ export function installInformationHighlight(document: Document, initial: Informa
     const paints = new Map<string, Set<Range>>();
     const painted = new Map<Text, Map<number, PaintedParagraph>>(), seen = new Set<PaintedParagraph>();
     const runOwners = new Map<Text, Set<PaintedParagraph>>();
+    const elementOwners = new Map<Element, Set<PaintedParagraph>>();
     const corpus = createInformationDocumentCorpus();
     let seeded = false;
     let paintedRanges = 0;
@@ -92,9 +93,21 @@ export function installInformationHighlight(document: Document, initial: Informa
             && x >= rect.left - pad && x < rect.right + pad
             && y >= rect.top - pad && y < rect.bottom + pad);
     const indexOwners = (entry: PaintedParagraph) => {
+        const elements = new Set<Element>();
         for (const run of entry.paragraph.runs) {
             let set = runOwners.get(run.node);
             if (!set) {set = new Set(); runOwners.set(run.node, set);}
+            set.add(entry);
+            let current = run.node.parentElement;
+            while (current && !elements.has(current)) {
+                elements.add(current);
+                current = current.parentElement;
+            }
+        }
+        entry.indexedElements = [...elements];
+        for (const element of entry.indexedElements) {
+            let set = elementOwners.get(element);
+            if (!set) {set = new Set(); elementOwners.set(element, set);}
             set.add(entry);
         }
     };
@@ -103,20 +116,24 @@ export function installInformationHighlight(document: Document, initial: Informa
             const set = runOwners.get(run.node)!;
             set.delete(entry); if (!set.size) runOwners.delete(run.node);
         }
+        for (const element of entry.indexedElements) {
+            const set = elementOwners.get(element)!;
+            set.delete(entry);
+            if (!set.size) elementOwners.delete(element);
+        }
+        entry.indexedElements = [];
     };
-    function* allPainted(): Generator<PaintedParagraph> {
-        for (const entries of painted.values()) for (const entry of entries.values()) yield entry;
-    }
     const translateClickedHighlight = (event: MouseEvent) => {
         if (!current() || !preferences.clickToTranslate || !event.isTrusted || event.defaultPrevented
             || event.button !== 0 || event.detail !== 1 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
             || document.getSelection?.()?.isCollapsed === false) return;
         const target = event.composedPath().find(node => node instanceof view.Element) as Element | undefined;
         if (!target || target.closest('a, button, summary, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [contenteditable]:not([contenteditable="false"]), [data-fluent-read-ui], [id^="fluent-read-"]')) return;
-        const root = target.getRootNode();
+        // 无高亮后代的元素 O(1) 短路，普通点击不再全页双遍扫描最多 4096 个高亮 Range。
+        const scoped = elementOwners.get(target);
+        if (!scoped) return;
         const findHit = (paragraphs: Iterable<PaintedParagraph>, pad: number) => {
             for (const {paragraph, ranges} of paragraphs) {
-                if (paragraph.root !== root) continue;
                 for (const entry of ranges) {
                     if (!target.contains(entry.startContainer) || !rangeIsCurrent(entry)) continue;
                     if (hitRect(entry.range, event.clientX, event.clientY, pad)) return {paragraph, entry, ranges};
@@ -127,8 +144,8 @@ export function installInformationHighlight(document: Document, initial: Informa
         const caretNode = caretNodeAtPoint(document, event.clientX, event.clientY);
         const fast = caretNode?.nodeType === 3 ? runOwners.get(caretNode as Text) : undefined;
         const match = (fast && (findHit(fast, 0) ?? findHit(fast, 1.5)))
-            ?? findHit(allPainted(), 0)
-            ?? findHit(allPainted(), 1.5);
+            ?? findHit(scoped, 0)
+            ?? findHit(scoped, 1.5);
         if (!match || !isInformationParagraphCurrent(match.paragraph)) return;
         const fragments = match.ranges.filter(fragment => fragment.span === match.entry.span);
         const first = fragments[0]!, last = fragments.at(-1)!;
@@ -163,7 +180,7 @@ export function installInformationHighlight(document: Document, initial: Informa
     };
     const clearPaint = () => {
         for (const paint of paints.values()) paint.clear();
-        painted.clear(); runOwners.clear(); seen.clear(); paintedRanges = 0; notify({highlightedSpans: 0});
+        painted.clear(); runOwners.clear(); elementOwners.clear(); seen.clear(); paintedRanges = 0; notify({highlightedSpans: 0});
     };
     /** 回收本轮扫描未再遇到的段落；仍在阅读区域内的绘制对象保持不动。 */
     const sweep = () => {
@@ -307,7 +324,7 @@ export function installInformationHighlight(document: Document, initial: Informa
                     notify({phase: 'error', processedParagraphs: processed, queuedParagraphs: queued, highlightedSpans: totalSpans, errorCode: 'INFORMATION_HIGHLIGHT_PAGE_LIMIT'});
                     return;
                 }
-                const entry: PaintedParagraph = {paragraph, signature, spans: spans.length,
+                const entry: PaintedParagraph = {paragraph, signature, spans: spans.length, indexedElements: [],
                     ranges: ranges.map(({span, range}) => {
                         const paint = bucket(heat ? `${INFORMATION_HIGHLIGHT_NAME}-${span.level}` : INFORMATION_HIGHLIGHT_NAME);
                         paint.add(range);

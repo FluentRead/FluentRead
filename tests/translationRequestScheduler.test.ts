@@ -46,7 +46,7 @@ describe('translation request scheduler', () => {
             modelRequestLimits: {svc: {old: {enabled: true, limits}}},
         };
         const identity = {service: 'svc', model: 'old'};
-        const key = JSON.stringify(['model', 'svc', 'old']);
+        const key = 'm\u00003:svc\u0000old';
         const scheduler = createTranslationRequestScheduler(() => config);
         const setSpy = vi.spyOn(Map.prototype, 'set');
         let buckets!: Map<string, unknown>;
@@ -87,7 +87,7 @@ describe('translation request scheduler', () => {
         const config: TranslationRequestSchedulerConfig = {modelRequestLimits: {svc: {active: {enabled: true, limits}}}};
         const scheduler = createTranslationRequestScheduler(() => config);
         const identity = {service: 'svc', model: 'active'};
-        const key = JSON.stringify(['model', 'svc', 'active']);
+        const key = 'm\u00003:svc\u0000active';
         const hold = deferred<void>();
         const setSpy = vi.spyOn(Map.prototype, 'set');
         let buckets!: Map<string, unknown>;

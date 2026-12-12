@@ -106,11 +106,11 @@ describe('translation cache persistence policy', () => {
     await expect(translationCache.set('hot', '热译文', 1_000)).resolves.toBe(true);
     const getSpy = vi.spyOn(translationCacheDb.entries, 'get');
 
-    await expect(translationCache.get('hot', 2_000)).resolves.toBe('热译文');
+    await expect(translationCache.get('hot', 62_000)).resolves.toBe('热译文');
 
     expect(getSpy).not.toHaveBeenCalled();
     await vi.waitFor(async () => {
-      await expect(translationCacheDb.entries.get('hot')).resolves.toMatchObject({ lastAccessedAt: 2_000 });
+      await expect(translationCacheDb.entries.get('hot')).resolves.toMatchObject({ lastAccessedAt: 62_000 });
     });
   });
 
@@ -120,19 +120,19 @@ describe('translation cache persistence policy', () => {
     const update = vi.spyOn(translationCacheDb.entries, 'update');
 
     await expect(Promise.all([
-      translationCache.get('cold', 5_000),
-      translationCache.get('cold-2', 5_500),
+      translationCache.get('cold', 65_000),
+      translationCache.get('cold-2', 65_500),
     ])).resolves.toEqual(['译文-cold', '译文-cold-2']);
     await vi.waitFor(async () => {
-      await expect(translationCacheDb.entries.get('cold')).resolves.toMatchObject({ lastAccessedAt: 5_000 });
-      await expect(translationCacheDb.entries.get('cold-2')).resolves.toMatchObject({ lastAccessedAt: 5_500 });
+      await expect(translationCacheDb.entries.get('cold')).resolves.toMatchObject({ lastAccessedAt: 65_000 });
+      await expect(translationCacheDb.entries.get('cold-2')).resolves.toMatchObject({ lastAccessedAt: 65_500 });
     });
     // 同一时间窗内的命中只写一次库，不再逐条排队读写事务。
     expect(bulkPut).toHaveBeenCalledOnce();
     expect(update).not.toHaveBeenCalled();
 
     const getSpy = vi.spyOn(translationCacheDb.entries, 'get');
-    await expect(translationCache.get('cold', 6_000)).resolves.toBe('译文-cold');
+    await expect(translationCache.get('cold', 66_000)).resolves.toBe('译文-cold');
     expect(getSpy).not.toHaveBeenCalled();
   });
 
@@ -142,12 +142,12 @@ describe('translation cache persistence policy', () => {
     await translationCacheDb.entries.put(record('cold-touch-failure'));
     vi.spyOn(translationCacheDb.entries, 'bulkPut').mockRejectedValueOnce(failure);
 
-    await expect(translationCache.get('cold-touch-failure', 5_000)).resolves.toBe('译文-cold-touch-failure');
+    await expect(translationCache.get('cold-touch-failure', 65_000)).resolves.toBe('译文-cold-touch-failure');
     await vi.waitFor(() => {
       expect(warn).toHaveBeenCalledWith('[FluentRead] translation cache read failed:', failure);
     });
     const getSpy = vi.spyOn(translationCacheDb.entries, 'get');
-    await expect(translationCache.get('cold-touch-failure', 6_000)).resolves.toBe('译文-cold-touch-failure');
+    await expect(translationCache.get('cold-touch-failure', 66_000)).resolves.toBe('译文-cold-touch-failure');
     expect(getSpy).not.toHaveBeenCalled();
   });
 
@@ -176,9 +176,12 @@ describe('translation cache persistence policy', () => {
   });
 
   it('evicts the oldest hot-memory entry while keeping its IndexedDB copy readable', async () => {
-    for (let index = 0; index <= TRANSLATION_CACHE_MEMORY_ENTRIES; index += 1) {
-      await translationCache.set(`memory-${index}`, `译文-${index}`, 1_000 + index);
-    }
+    await translationCache.setLimits({ maxBytes: TRANSLATION_CACHE_MAX_BYTES, maxEntries: Math.max(TRANSLATION_CACHE_MAX_ENTRIES, TRANSLATION_CACHE_MEMORY_ENTRIES + 10) }, 1_000);
+    const batch = Array.from({ length: TRANSLATION_CACHE_MEMORY_ENTRIES + 1 }, (_, index) => ({
+      key: `memory-${index}`,
+      value: `译文-${index}`,
+    }));
+    await translationCache.setMany(batch, 1_000);
 
     const getSpy = vi.spyOn(translationCacheDb.entries, 'get');
     await expect(translationCache.get('memory-0', 5_000)).resolves.toBe('译文-0');
@@ -381,15 +384,15 @@ describe('translation cache configurable storage limits', () => {
       lastAccessedAt: 1_000 + index,
     }));
     await translationCacheDb.entries.bulkPut(items);
-    await translationCache.get('limit-0', 2_000);
-    await translationCache.get('limit-0', 3_000);
+    await translationCache.get('limit-0', 62_000);
+    await translationCache.get('limit-0', 123_000);
     // 真实重开同一个数据库，确认热读顺序已写入磁盘，后续淘汰不依赖进程内 Map。
     await vi.waitFor(async () => {
-      await translationCacheDb.entries.get('limit-0').then((item) => expect(item?.lastAccessedAt).toBe(3_000));
+      await translationCacheDb.entries.get('limit-0').then((item) => expect(item?.lastAccessedAt).toBe(123_000));
     });
     translationCacheDb.close();
     await translationCacheDb.open();
-    await translationCache.setLimits({ maxBytes: TRANSLATION_CACHE_MAX_BYTES, maxEntries: 100 }, 4_000);
+    await translationCache.setLimits({ maxBytes: TRANSLATION_CACHE_MAX_BYTES, maxEntries: 100 }, 124_000);
     await expect(translationCacheDb.entries.count()).resolves.toBe(100);
     await expect(translationCacheDb.entries.get('limit-0')).resolves.toBeDefined();
     await expect(translationCacheDb.entries.get('limit-1')).resolves.toBeUndefined();
@@ -547,12 +550,12 @@ describe('translation cache delayed operation races', () => {
     vi.spyOn(translationCacheDb.entries, 'bulkGet').mockReturnValueOnce(new Promise((resolve) => {
       resolveRead = resolve;
     }) as never);
-    const pending = translationCache.getMany(['batch-a', 'batch-b', 'missing'], 2_000);
-    await translationCache.set('unrelated', 'value', 2_000);
+    const pending = translationCache.getMany(['batch-a', 'batch-b', 'missing'], 62_000);
+    await translationCache.set('unrelated', 'value', 62_000);
     resolveRead([record('batch-a'), record('batch-b'), undefined]);
     await expect(pending).resolves.toEqual([record('batch-a').translation, record('batch-b').translation, null]);
-    await translationCache.getStats(2_000);
-    await expect(translationCacheDb.entries.get('batch-a')).resolves.toMatchObject({ lastAccessedAt: 2_000 });
+    await translationCache.getStats(62_000);
+    await expect(translationCacheDb.entries.get('batch-a')).resolves.toMatchObject({ lastAccessedAt: 62_000 });
   });
 
   it.each(['evicted', 'replaced', 'cleared'])('does not revive a committed write whose return is delayed until it is %s', async (state) => {
@@ -583,20 +586,20 @@ describe('translation cache delayed operation races', () => {
 
   it('keeps persistent LRU time monotonic when touches arrive out of order', async () => {
     await translationCache.set('touch-order', 'value', 1_000);
-    await expect(translationCache.get('touch-order', 6_000)).resolves.toBe('value');
-    await expect(translationCache.get('touch-order', 5_000)).resolves.toBe('value');
+    await expect(translationCache.get('touch-order', 66_000)).resolves.toBe('value');
+    await expect(translationCache.get('touch-order', 65_000)).resolves.toBe('value');
     await vi.waitFor(async () => {
-      await expect(translationCacheDb.entries.get('touch-order')).resolves.toMatchObject({ lastAccessedAt: 6_000 });
+      await expect(translationCacheDb.entries.get('touch-order')).resolves.toMatchObject({ lastAccessedAt: 66_000 });
     });
 
     // 库内已有更晚的访问时间（例如其他写入路径）时，迟到的旧访问不能回拨。
     const stored = await translationCacheDb.entries.get('touch-order');
-    await translationCacheDb.entries.put({ ...stored!, lastAccessedAt: 9_000 });
-    await expect(translationCache.get('touch-order', 7_000)).resolves.toBe('value');
+    await translationCacheDb.entries.put({ ...stored!, lastAccessedAt: 200_000 });
+    await expect(translationCache.get('touch-order', 130_000)).resolves.toBe('value');
     const bulkPut = vi.spyOn(translationCacheDb.entries, 'bulkPut');
-    await translationCache.getStats(7_000);
+    await translationCache.getStats(130_000);
     expect(bulkPut).not.toHaveBeenCalled();
-    await expect(translationCacheDb.entries.get('touch-order')).resolves.toMatchObject({ lastAccessedAt: 9_000 });
+    await expect(translationCacheDb.entries.get('touch-order')).resolves.toMatchObject({ lastAccessedAt: 200_000 });
   });
 
   it('drops an old hot value when a replacement returns after an unrelated write changed the revision', async () => {
@@ -660,7 +663,7 @@ describe('translation cache delayed operation races', () => {
       clearing = Dexie.ignoreTransaction(() => translationCache.clear());
       return records;
     }) as never);
-    await translationCache.get('touch-clear-race', 9_000);
+    await translationCache.get('touch-clear-race', 69_000);
     await vi.waitFor(() => expect(clearing).toBeDefined());
     await clearing;
     await expect(translationCacheDb.entries.count()).resolves.toBe(0);
@@ -741,7 +744,7 @@ describe('translation cache definite oversize rejection', () => {
       const transaction = vi.spyOn(translationCacheDb, 'transaction');
       const bulkPut = vi.spyOn(translationCacheDb.entries, 'bulkPut');
       const encode = vi.spyOn(TextEncoder.prototype, 'encode');
-      await expect(translationCache.get(key, 2_000)).resolves.toBe('old value');
+      await expect(translationCache.get(key, 62_000)).resolves.toBe('old value');
       expect(get).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(1);
 
@@ -749,7 +752,7 @@ describe('translation cache definite oversize rejection', () => {
         'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES - key.length + 1),
         1_000 + TRANSLATION_CACHE_TTL_MS + 1)).resolves.toBe(false);
       expect(transaction).not.toHaveBeenCalled();
-      await expect(translationCache.get(key, 2_000)).resolves.toBe('old value');
+      await expect(translationCache.get(key, 62_000)).resolves.toBe('old value');
       expect(get).not.toHaveBeenCalled();
       await expect(translationCacheDb.entries.get(key)).resolves.toEqual(before);
       await expect(translationCacheDb.totals.get('totals')).resolves.toEqual(totals);
@@ -760,7 +763,7 @@ describe('translation cache definite oversize rejection', () => {
       await expect(translationCacheDb.entries.get(key)).resolves.toEqual(before);
       await vi.advanceTimersByTimeAsync(1);
       await vi.waitFor(async () => {
-        await expect(translationCacheDb.entries.get(key)).resolves.toEqual({...before, lastAccessedAt: 2_000});
+        await expect(translationCacheDb.entries.get(key)).resolves.toEqual({...before, lastAccessedAt: 62_000});
       });
       expect(bulkPut).toHaveBeenCalledOnce();
       await expect(translationCacheDb.totals.get('totals')).resolves.toEqual(totals);
@@ -865,13 +868,13 @@ describe('translation cache definite oversize rejection', () => {
       return actualBulkGet(keys);
     }) as never);
 
-    await translationCache.get('in-flight-touch', 9_000);
+    await translationCache.get('in-flight-touch', 69_000);
     await flushStarted;
     // 在首次 flush 仍阻塞在 bulkGet 期间再次命中缓存，会产生新的待刷 touch 与 timer；
     // getStats 必须把两轮 touch 全部刷完后再返回。
-    await translationCache.get('in-flight-touch', 10_500);
+    await translationCache.get('in-flight-touch', 130_500);
     let statsResolved = false;
-    const statsPromise = translationCache.getStats(10_500).then((stats) => {
+    const statsPromise = translationCache.getStats(130_500).then((stats) => {
       statsResolved = true;
       return stats;
     });
@@ -879,6 +882,6 @@ describe('translation cache definite oversize rejection', () => {
     expect(statsResolved).toBe(false);
     releaseFlush();
     await statsPromise;
-    await expect(translationCacheDb.entries.get('in-flight-touch')).resolves.toMatchObject({lastAccessedAt: 10_500});
+    await expect(translationCacheDb.entries.get('in-flight-touch')).resolves.toMatchObject({lastAccessedAt: 130_500});
   });
 });

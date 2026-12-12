@@ -46,6 +46,8 @@ export interface FullPageQueueSelectionOptions {
     viewportHeight: number;
     /** 滚动中的阅读派发不预取，也不消耗后台公平配额。 */
     visibleOnly?: boolean;
+    /** 可选布局代次：同一代次内复用已测几何与三带持久化优先队列，仅增量测量新入队候选。 */
+    layoutEpoch?: number;
     isEligible: (candidate: TranslationCandidate) => boolean;
     resolveSource: (candidate: TranslationCandidate) => string;
 }
@@ -98,6 +100,7 @@ export function clearFullPageQueueState(state: FullPageQueueState): void {
     state.pendingMetadata.clear();
     state.candidateAnchors.clear();
     state.surfaceScrollPositions = new WeakMap();
+    persistentQueueCaches.delete(state);
 }
 
 export function noteFullPageScroll(
@@ -129,6 +132,7 @@ export function noteFullPageScroll(
             noteViewportScrollDirection(surface, 'backward');
         }
     }
+    persistentQueueCaches.delete(state);
     onScroll();
 }
 
@@ -150,6 +154,7 @@ export function queueFullPageCandidate(
     }
     if (forceFailedRequest) state.pendingMetadata.get(key)!.forceFailedRequest = true;
     state.pending.set(key, candidate);
+    markPersistentQueueDirty(state, key);
 }
 
 interface FullPageFailureQueueState extends FullPageQueueState {
@@ -282,15 +287,237 @@ function createPendingHeap(candidates: readonly FullPagePendingSelection[], heap
     };
 }
 
+interface PersistentHeapEntry {
+    readonly key: Node;
+    readonly candidate: TranslationCandidate;
+    readonly priority: FullPageCandidatePriority;
+    readonly queuedAt: number;
+    readonly order: number;
+}
+
+interface PersistentBandCache {
+    epoch: number;
+    viewportHeight: number;
+    scrollDirection: FullPageScrollDirection;
+    maxQueuedAt: number;
+    nextOrder: number;
+    rects: Map<HTMLElement, {top: number; bottom: number}>;
+    liveEntries: Map<Node, PersistentHeapEntry>;
+    dirtyKeys: Set<Node>;
+    deferred: PersistentHeapEntry[];
+    visibleHeap: PersistentHeapEntry[];
+    nearHeap: PersistentHeapEntry[];
+    bgDirectionalHeap: PersistentHeapEntry[];
+    bgOtherHeap: PersistentHeapEntry[];
+}
+
+const persistentQueueCaches = new WeakMap<FullPageQueueState, PersistentBandCache>();
+
+function markPersistentQueueDirty(state: FullPageQueueState, key: Node): void {
+    persistentQueueCaches.get(state)?.dirtyKeys.add(key);
+}
+
+function comparePersistentEntries(left: PersistentHeapEntry, right: PersistentHeapEntry): number {
+    if (left.priority.directional !== right.priority.directional) {
+        return left.priority.directional ? -1 : 1;
+    }
+    // 同代次内所有 queuedAt <= now 时，queuedAt 差值与 ageMs 差值等价且与 now 无关。
+    if (left.priority.band === 'background' && left.queuedAt !== right.queuedAt) {
+        return left.queuedAt - right.queuedAt;
+    }
+    if (left.priority.distance !== right.priority.distance) {
+        return left.priority.distance - right.priority.distance;
+    }
+    if (left.queuedAt !== right.queuedAt) {
+        return left.queuedAt - right.queuedAt;
+    }
+    return (left.priority.sequence - right.priority.sequence) || (left.order - right.order);
+}
+
+function heapPush(heap: PersistentHeapEntry[], entry: PersistentHeapEntry): void {
+    let cursor = heap.length;
+    heap.push(entry);
+    while (cursor > 0) {
+        const parent = (cursor - 1) >> 1;
+        if (comparePersistentEntries(heap[parent]!, entry) <= 0) break;
+        heap[cursor] = heap[parent]!;
+        cursor = parent;
+    }
+    heap[cursor] = entry;
+}
+
+function heapPop(heap: PersistentHeapEntry[]): PersistentHeapEntry | undefined {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length > 0 && last) {
+        let cursor = 0;
+        while (cursor * 2 + 1 < heap.length) {
+            let child = cursor * 2 + 1;
+            if (child + 1 < heap.length && comparePersistentEntries(heap[child + 1]!, heap[child]!) < 0) child += 1;
+            if (comparePersistentEntries(last, heap[child]!) <= 0) break;
+            heap[cursor] = heap[child]!;
+            cursor = child;
+        }
+        heap[cursor] = last;
+    }
+    return top;
+}
+
+function pushEntryToBandHeap(cache: PersistentBandCache, entry: PersistentHeapEntry): void {
+    if (entry.priority.band === 'visible') heapPush(cache.visibleHeap, entry);
+    else if (entry.priority.band === 'near') heapPush(cache.nearHeap, entry);
+    else if (entry.priority.directional) heapPush(cache.bgDirectionalHeap, entry);
+    else heapPush(cache.bgOtherHeap, entry);
+}
+
+function createPersistentBandCache(
+    state: FullPageQueueState,
+    options: FullPageQueueSelectionOptions,
+    epoch: number,
+    viewportHeight: number,
+): PersistentBandCache {
+    const cache: PersistentBandCache = {
+        epoch,
+        viewportHeight,
+        scrollDirection: state.scrollDirection,
+        maxQueuedAt: -Infinity,
+        nextOrder: 0,
+        rects: new Map(),
+        liveEntries: new Map(),
+        dirtyKeys: new Set(),
+        deferred: [],
+        visibleHeap: [],
+        nearHeap: [],
+        bgDirectionalHeap: [],
+        bgOtherHeap: [],
+    };
+    for (const [key, candidate] of state.pending) {
+        indexPersistentCandidate(state, cache, key, candidate, options);
+    }
+    persistentQueueCaches.set(state, cache);
+    return cache;
+}
+
+function indexPersistentCandidate(
+    state: FullPageQueueState,
+    cache: PersistentBandCache,
+    key: Node,
+    candidate: TranslationCandidate,
+    options: FullPageQueueSelectionOptions,
+): void {
+    const priority = getCandidatePriority(state, key, candidate, options, cache.rects);
+    const meta = state.pendingMetadata.get(key)!;
+    const queuedAt = meta.queuedAt;
+    if (queuedAt > cache.maxQueuedAt) cache.maxQueuedAt = queuedAt;
+    const entry: PersistentHeapEntry = {
+        key,
+        candidate,
+        priority,
+        queuedAt,
+        order: cache.nextOrder++,
+    };
+    cache.liveEntries.set(key, entry);
+    pushEntryToBandHeap(cache, entry);
+}
+
+function createEpochDispatchPlan(
+    state: FullPageQueueState,
+    options: FullPageQueueSelectionOptions,
+    epoch: number,
+): FullPageDispatchPlan {
+    const viewportHeight = Math.max(0, Number.isFinite(options.viewportHeight) ? options.viewportHeight : 0);
+    const finiteNow = Number.isFinite(options.now) ? options.now : 0;
+    const existing = persistentQueueCaches.get(state);
+    let activeCache: PersistentBandCache;
+    if (
+        !existing
+        || existing.epoch !== epoch
+        || existing.viewportHeight !== viewportHeight
+        || existing.scrollDirection !== state.scrollDirection
+        || existing.maxQueuedAt > finiteNow
+    ) {
+        activeCache = createPersistentBandCache(state, options, epoch, viewportHeight);
+    } else {
+        activeCache = existing;
+        // 归还上一轮因临时资格检查（如模态框）暂缓的存活条目。
+        if (activeCache.deferred.length > 0) {
+            const deferred = activeCache.deferred;
+            activeCache.deferred = [];
+            for (const entry of deferred) {
+                if (activeCache.liveEntries.get(entry.key) === entry && state.pending.get(entry.key) === entry.candidate) {
+                    pushEntryToBandHeap(activeCache, entry);
+                }
+            }
+        }
+        // 仅增量测量并插入本代次内新增或变更的候选，避免重复测量整个队列。
+        if (activeCache.dirtyKeys.size > 0) {
+            for (const key of activeCache.dirtyKeys) {
+                const candidate = state.pending.get(key);
+                if (candidate) indexPersistentCandidate(state, activeCache, key, candidate, options);
+                else activeCache.liveEntries.delete(key);
+            }
+            activeCache.dirtyKeys.clear();
+        }
+    }
+    const peekValid = (heap: PersistentHeapEntry[]): PersistentHeapEntry | undefined => {
+        while (heap.length > 0) {
+            const top = heap[0]!;
+            if (activeCache.liveEntries.get(top.key) !== top || state.pending.get(top.key) !== top.candidate) {
+                heapPop(heap);
+                continue;
+            }
+            if (state.inFlightCandidates.has(top.key) || !options.isEligible(top.candidate)) {
+                heapPop(heap);
+                activeCache.deferred.push(top);
+                continue;
+            }
+            return top;
+        }
+        return undefined;
+    };
+
+    const materialize = (entry: PersistentHeapEntry): FullPagePendingSelection => {
+        const ageMs = Math.max(0, finiteNow - entry.queuedAt);
+        const priority = ageMs === entry.priority.ageMs ? entry.priority : {...entry.priority, ageMs};
+        return {key: entry.key, candidate: entry.candidate, priority};
+    };
+
+    return {
+        next(): FullPagePendingSelection | undefined {
+            const primary = peekValid(activeCache.visibleHeap)
+                ?? (options.visibleOnly ? undefined : (
+                    peekValid(activeCache.nearHeap)
+                    ?? peekValid(activeCache.bgDirectionalHeap)
+                    ?? peekValid(activeCache.bgOtherHeap)
+                ));
+            if (!primary) return undefined;
+            if (!options.visibleOnly && state.foregroundDispatchesSinceBackground >= FULL_PAGE_FOREGROUND_DISPATCH_QUOTA) {
+                const agedDirectional = peekValid(activeCache.bgDirectionalHeap);
+                if (agedDirectional && Math.max(0, finiteNow - agedDirectional.queuedAt) >= FULL_PAGE_BACKGROUND_MAX_WAIT_MS) {
+                    return materialize(agedDirectional);
+                }
+                const agedOther = peekValid(activeCache.bgOtherHeap);
+                if (agedOther && Math.max(0, finiteNow - agedOther.queuedAt) >= FULL_PAGE_BACKGROUND_MAX_WAIT_MS) {
+                    return materialize(agedOther);
+                }
+            }
+            return materialize(primary);
+        },
+    };
+}
+
 /**
  * 创建一次派发计划。drain 写入 loading 前仍在同一只读批次测量全部锚点；
- * 线性建堆只排列当前最优项，避免仅有少量空闲槽时同步排序整篇文档。
- * 后续 next() 只释放已失效的堆顶，不再读取布局，保持后台公平与即时资格复验。
+ * 传入 layoutEpoch 时复用三带持久化最小堆与同代次布局缓存，仅增量测量新入队候选；
+ * 未传入 layoutEpoch 时按单轮只读收集线性建堆，保持后台公平与即时资格复验。
  */
 export function createFullPageDispatchPlan(
     state: FullPageQueueState,
     options: FullPageQueueSelectionOptions,
 ): FullPageDispatchPlan {
+    if (options.layoutEpoch !== undefined) {
+        return createEpochDispatchPlan(state, options, options.layoutEpoch);
+    }
     const candidates = collectPrioritizedCandidates(state, options);
     const ordered = candidates.map((_entry, index) => index);
 
@@ -321,4 +548,14 @@ export function createFullPageDispatchPlan(
             return entry;
         },
     };
+}
+
+const queueLayoutEpochs = new WeakMap<object, number>();
+
+export function getFullPageQueueLayoutEpoch(state: object): number {
+    return queueLayoutEpochs.get(state) ?? 0;
+}
+
+export function bumpFullPageQueueLayoutEpoch(state: object): void {
+    queueLayoutEpochs.set(state, (queueLayoutEpochs.get(state) ?? 0) + 1);
 }

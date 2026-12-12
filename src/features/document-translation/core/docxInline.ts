@@ -83,7 +83,18 @@ function encodeRuns(runs: readonly StyledText[], base: string, mark: (span: Inli
     return groups.map(({properties, text}) => properties === base || !text.trim() ? text : mark({kind: 'style', properties}, text)).join('');
 }
 
+const SIMPLE_SINGLE_RUN_PARAGRAPH = /^(<w:p(?:\s[^<>]*)?>(?:<w:pPr(?:\s[^<>]*)?>[\s\S]*?<\/w:pPr>|<w:pPr(?:\s[^<>]*)?\/>)?)<w:r(?:\s[^<>]*)?>(<w:rPr(?:\s[^<>]*)?>[\s\S]*?<\/w:rPr>|<w:rPr(?:\s[^<>]*)?\/>)?<w:t(?:\s[^<>]*)?>([^<&]*)<\/w:t><\/w:r><\/w:p>$/u;
+
 export function analyzeDocxInlineParagraph(xml: string): DocxInlineParagraph {
+    // 常见单 run 纯文本段落跳过 SaxesParser 实例化与全树构建。
+    const simple = SIMPLE_SINGLE_RUN_PARAGRAPH.exec(xml);
+    if (simple) {
+        const properties = simple[2] ?? '';
+        const text = simple[3]!;
+        if (!/<w:rPrChange\b/u.test(properties) && stripDocumentInlineMarkers(text) === text) {
+            return {kind: 'free', source: text.trim(), prefix: simple[1]!, properties, spans: []};
+        }
+    }
     const paragraph = readParagraph(xml);
     if (!paragraph) return {kind: 'invalid'};
     if (paragraph.text.trim()) return {kind: 'preserve'};

@@ -7,6 +7,7 @@
 import 'pako';
 declare module 'pako' {
     export function deflate(data: Uint8Array): Uint8Array;
+    export function deflateRaw(data: Uint8Array, options?: {level?: number}): Uint8Array;
     export function gzip(data: Uint8Array): Uint8Array;
     export class Inflate {
         err: number;

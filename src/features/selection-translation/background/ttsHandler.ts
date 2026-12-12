@@ -17,6 +17,15 @@ import {
     type SelectionTtsRoute,
 } from '@/src/features/selection-translation/protocol';
 
+const OFFSCREEN_TTS_HANDLE_SYMBOL = Symbol.for('fluentread.offscreenTtsAudioHandle');
+interface OffscreenTtsAudioHandleRef {
+    readonly handle: string;
+    readonly readBase64: () => Promise<string>;
+}
+function readOffscreenTtsAudioHandle(buffer: ArrayBuffer): OffscreenTtsAudioHandleRef | undefined {
+    return (buffer as ArrayBuffer & {[OFFSCREEN_TTS_HANDLE_SYMBOL]?: OffscreenTtsAudioHandleRef})[OFFSCREEN_TTS_HANDLE_SYMBOL];
+}
+
 export const SELECTION_TTS_PLAYBACK_STATE_MESSAGE_TYPE = 'selectionTtsPlaybackState' as const;
 export const SELECTION_TTS_STOP_MESSAGE_TYPE = 'selectionTtsStop' as const;
 export const SELECTION_TTS_SEEK_MESSAGE_TYPE = 'selectionTtsSeek' as const;
@@ -473,8 +482,16 @@ export function createSelectionTtsBackgroundHandlers(
                     return {success: false, error: '语音合成已取消'};
                 }
 
-                // 仅编码一次 Base64，若 Offscreen 播放失败回退到 page 时直接复用。
-                const audioBase64 = arrayBufferToBase64(result.audio);
+                // Offscreen 零拷贝句柄路径跳过后台 Base64 编解码；普通音频按需仅编码一次并供回退复用。
+                const offscreenHandle = readOffscreenTtsAudioHandle(result.audio);
+                let encodedBase64: string | undefined;
+                const resolveBase64 = async (): Promise<string> => {
+                    if (encodedBase64 !== undefined) return encodedBase64;
+                    encodedBase64 = offscreenHandle
+                        ? await offscreenHandle.readBase64()
+                        : arrayBufferToBase64(result.audio);
+                    return encodedBase64;
+                };
                 const effectiveRate = requestedRate ?? (
                     dependencies.getDefaultRate !== undefined
                         ? normalizeSelectionTtsRate(dependencies.getDefaultRate())
@@ -491,7 +508,7 @@ export function createSelectionTtsBackgroundHandlers(
                     active.playbackStarted = true;
                     try {
                         await dependencies.playWithOffscreen({
-                            audioBase64,
+                            audioBase64: offscreenHandle ? offscreenHandle.handle : await resolveBase64(),
                             text,
                             ...(result.timings === undefined ? {} : {timings: result.timings}),
                             ...(playbackRate === undefined ? {} : {rate: playbackRate}),
@@ -517,7 +534,7 @@ export function createSelectionTtsBackgroundHandlers(
 
                 return {
                     success: true,
-                    audioBase64,
+                    audioBase64: await resolveBase64(),
                     contentType: result.contentType,
                     voice: result.voice,
                     transport: 'page',

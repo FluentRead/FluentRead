@@ -4,7 +4,7 @@
  * 主要内容：以可关闭的工作迭代器按可选 scopeRoot（默认 document.body，未挂载时立即短路）收集正文、外提视口高度并按需匹配，用二分定位相交文本段；保留块、换行、Shadow 与保护边界，空索引不读取页面，几何在首个有效矩形停止。
  * 模块边界：不包裹或替换原文，不注册监听、不调用模型、不持久化遇见；调用方拥有范围、绘制样式与观察器生命周期。
  */
-import {iterateExpressionMatches, reencounterSentence, type ExpressionIndex, type ReencounterEntry} from '../domain/reencounter';
+import {iterateExpressionMatches, matchExpressions, reencounterSentence, type ExpressionIndex, type ExpressionMatch, type ReencounterEntry} from '../domain/reencounter';
 
 interface TextRun {node: Text; start: number; end: number}
 interface TextGroup {text: string; runs: TextRun[]; root: Document | ShadowRoot}
@@ -75,6 +75,9 @@ function* collectReadingGroupsWork(document: Document, onRoot?: (root: ShadowRoo
   return {groups, roots};
 }
 
+const NON_ASCII_PATTERN = /[^\x00-\x7f]/;
+const ASCII_SYNC_GROUP_LIMIT = 4096;
+
 /** 每个检查点允许调用方让出执行权；结果全部完成后才交付，关闭迭代器会释放未绘制的分组与范围。 */
 export function* scanReadingExpressionsWork(document: Document, entries: readonly ReencounterEntry[], index: ExpressionIndex, onRoot?: (root: ShadowRoot) => void, scopeRoot?: Element): Generator<undefined, ReadingScan> {
   if (!entries.length || index.nodes.length === 1) return {occurrences: [], roots: [document]};
@@ -83,7 +86,12 @@ export function* scanReadingExpressionsWork(document: Document, entries: readonl
   const occurrences: ReencounterOccurrence[] = [];
   const height = document.defaultView!.innerHeight;
   for (const group of groups) {
-    for (const match of iterateExpressionMatches(group.text, index)) {
+    // 纯 ASCII 段落（<=4 KiB）直接走无生成器、无正则的扁平环形缓冲快路径，避免逐字符对象分配与生成器调度开销。
+    const source: Iterable<ExpressionMatch | undefined> = group.text.length <= ASCII_SYNC_GROUP_LIMIT && !NON_ASCII_PATTERN.test(group.text)
+      ? matchExpressions(group.text, index, Infinity)
+      : iterateExpressionMatches(group.text, index);
+    yield undefined;
+    for (const match of source) {
       yield undefined;
       if (!match) continue;
       const ranges: Range[] = [];

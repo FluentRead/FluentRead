@@ -22,13 +22,17 @@ import {
 } from '@/src/core/config/credentials';
 import {getStoredConfigRevision, isConfigRecord, parseStoredConfig, serializeConfig} from './schema';
 import {
+    CONFIG_COUNT_STORAGE_KEY,
+    CONFIG_HISTORY_SANITIZED_MARKER_KEY,
     applyConfig,
     createStoredConfigRecord,
-    notifyListeners,
+    mergeCompletedCountOperations,
     parsePersistedCountOperations,
+    parsePersistedCountRecord,
     rememberCommittedConfig,
     replaceCompletedCountOperations,
     type ConfigAuthorityState,
+    type PersistedCountRecord,
 } from './authorityState';
 import {sanitizeStoredHistory, writeAndVerifyCredentials} from './authorityPersistence';
 
@@ -43,19 +47,6 @@ export function handleStoredConfigChange(
 
     const storedRevision = getStoredConfigRevision(parsed);
     if (storedRevision && storedRevision < state.persistedConfigRevision) return;
-    // 后台自身 incrementConfigCount 触发的同步存储回声：跳过全量 normalizeConfig 与多次序列化。
-    if (state.pendingSelfCountEcho
-        && storedRevision === state.pendingSelfCountEcho.revision
-        && parsed.count === state.pendingSelfCountEcho.count) {
-        const echo = state.pendingSelfCountEcho;
-        state.pendingSelfCountEcho = null;
-        echo.appliedStorageRevision = state.storageRevision;
-        state.config.count = echo.count;
-        state.lastPersistedSerialized = echo.serialized;
-        rememberCommittedConfig(state, state.config, storedRevision);
-        notifyListeners(state, state.config);
-        return;
-    }
     if (!state.initialized) state.initializationStoredConfig = sanitizeConfigCredentials(parsed);
     const revisionAdvanced = storedRevision > state.persistedConfigRevision;
     const isConfirmedRequestEcho = options.confirmedRequestRevision === storedRevision
@@ -176,13 +167,20 @@ function settleConcurrentConfigInitialization(
 
 async function readInitialStoredConfig(
     state: ConfigAuthorityState,
-): Promise<{storedValue: unknown; storedValueRevision: number}> {
+): Promise<{storedValue: unknown; storedCount: PersistedCountRecord | null; storedValueRevision: number}> {
     let storedValue: unknown = null;
+    let storedCountValue: unknown = null;
     let storedValueRevision = state.storageRevision;
+    const shouldReadDedicatedCount = state.trustedCredentialStorageContext && state.configStorageWriteOwner;
     // 读取过程中若收到 storage.onChanged，重新读取一次，避免旧读结果覆盖新配置。
+    // 可信写所有者并发读取 local:config 与轻量的 local:translationCount，保证在任何凭据 I/O 之前恢复计数与幂等日志。
     for (let readAttempt = 0; readAttempt < 2; readAttempt += 1) {
         const revisionAtRead = state.storageRevision;
-        storedValue = await state.storage.getItem<unknown>(CONFIG_STORAGE_KEY);
+        const primaryRead = state.storage.getItem<unknown>(CONFIG_STORAGE_KEY);
+        const countRead = shouldReadDedicatedCount
+            ? state.storage.getItem<unknown>(CONFIG_COUNT_STORAGE_KEY).catch(() => null)
+            : Promise.resolve(null);
+        [storedValue, storedCountValue] = await Promise.all([primaryRead, countRead]);
         storedValueRevision = revisionAtRead;
         if (revisionAtRead === state.storageRevision) break;
     }
@@ -191,7 +189,7 @@ async function readInitialStoredConfig(
         && getStoredConfigRevision(state.initializationStoredConfig) >= getStoredConfigRevision(storedValue)) {
         storedValue = state.initializationStoredConfig;
     }
-    return {storedValue, storedValueRevision};
+    return {storedValue, storedCount: parsePersistedCountRecord(storedCountValue), storedValueRevision};
 }
 
 interface TrustedMigrationPayload {
@@ -247,7 +245,10 @@ async function migrateTrustedConfigStorage(
     // 先建立并验证持久凭据，再清理旧历史与旧会话；最后才移除公开配置中的
     // 旧策略字段。这样任一步中断时，下次启动仍能从字段存在判断 session
     // 是否应该优先，避免非原子旧写入中的新 Key 被较旧 local 副本覆盖。
-    if (historyNeedsSanitizing) await sanitizeStoredHistory(state, rawHistory);
+    if (historyNeedsSanitizing) {
+        await sanitizeStoredHistory(state, rawHistory);
+        await state.storage.setItem(CONFIG_HISTORY_SANITIZED_MARKER_KEY, true);
+    }
     if (sessionCredentials !== null) await state.storage.removeItem(SESSION_CREDENTIALS_STORAGE_KEY);
 
     const nextStoredConfig = createStoredConfigRecord(state, normalized, state.persistedConfigRevision);
@@ -272,10 +273,12 @@ async function readTrustedStorageArtifacts(
     const shouldReadSession = state.configStorageWriteOwner
         || Boolean(parsed && Object.prototype.hasOwnProperty.call(parsed, 'persistCredentials'));
     let sessionReadError: unknown;
-    // 并发读取凭据、历史与旧会话，消除冷启动水合期间的串行 IndexedDB 往返。
-    const [localCredentialsValue, rawHistory, sessionCredentialsValue] = await Promise.all([
+    // 并发读取凭据、历史脱敏标记与旧会话；已有 meta:historySanitizedV1 标记时完全跳过 1.85MB local:configHistory 的冷启动解密与双序列化。
+    const [localCredentialsValue, historySanitizedMarker, sessionCredentialsValue] = await Promise.all([
         state.storage.getItem<unknown>(LOCAL_CREDENTIALS_STORAGE_KEY),
-        state.configStorageWriteOwner ? state.storage.getItem<unknown>(CONFIG_HISTORY_STORAGE_KEY) : Promise.resolve(null),
+        state.configStorageWriteOwner
+            ? state.storage.getItem<unknown>(CONFIG_HISTORY_SANITIZED_MARKER_KEY).catch(() => null)
+            : Promise.resolve(null),
         shouldReadSession
             ? state.storage.getItem<unknown>(SESSION_CREDENTIALS_STORAGE_KEY).catch((error) => {
                 sessionReadError = error;
@@ -284,10 +287,15 @@ async function readTrustedStorageArtifacts(
             : Promise.resolve(null),
     ]);
     const localCredentials = parseStoredCredentials(localCredentialsValue);
-    const sanitizedRawHistory = sanitizeConfigHistoryCredentials(rawHistory);
-    const historyNeedsSanitizing = rawHistory !== null
-        && rawHistory !== undefined
-        && serializeConfig(rawHistory) !== serializeConfig(sanitizedRawHistory);
+    let rawHistory: unknown = null;
+    let historyNeedsSanitizing = false;
+    if (state.configStorageWriteOwner && historySanitizedMarker !== true) {
+        rawHistory = await state.storage.getItem<unknown>(CONFIG_HISTORY_STORAGE_KEY);
+        const sanitizedRawHistory = sanitizeConfigHistoryCredentials(rawHistory);
+        historyNeedsSanitizing = rawHistory !== null
+            && rawHistory !== undefined
+            && serializeConfig(rawHistory) !== serializeConfig(sanitizedRawHistory);
+    }
     const sessionCredentials = parseStoredCredentials(sessionCredentialsValue);
     return {localCredentials, rawHistory, historyNeedsSanitizing, sessionCredentials, sessionReadError};
 }
@@ -337,6 +345,7 @@ async function hydrateTrustedContext(
     const normalized = parsed
         ? normalizeConfig(mergeConfigCredentials(parsed, activeCredentials))
         : normalizeConfig(mergeConfigCredentials(new Config(), activeCredentials));
+    if (normalized.count < safePublicConfig.count) normalized.count = safePublicConfig.count;
     const serialized = serializeConfig(normalized);
 
     state.initialized = true;
@@ -405,6 +414,7 @@ export async function initializeConfig(state: ConfigAuthorityState, attempt = 0)
         registerCredentialWatch(state);
         const initialRead = await readInitialStoredConfig(state);
         const storedValue = initialRead.storedValue;
+        const storedCount = initialRead.storedCount;
         storedValueRevision = initialRead.storedValueRevision;
 
         const parsed = parseStoredConfig(storedValue);
@@ -412,13 +422,19 @@ export async function initializeConfig(state: ConfigAuthorityState, attempt = 0)
         const publicConfig = parsed
             ? normalizeConfig(sanitizeConfigCredentials(parsed))
             : new Config();
+        if (storedCount && storedCount.count > publicConfig.count) {
+            publicConfig.count = storedCount.count;
+        }
         safePublicConfig = publicConfig;
 
-        // 计数操作日志与公开配置同属 local:config，必须在任何凭据 I/O 前恢复。
+        // 计数操作日志来自 local:config 与独立的 local:translationCount，必须在任何凭据 I/O 前恢复。
         // 即使 session 读取、迁移或检查点失败，同一 operationId 的重试仍能保持幂等。
         const persistedCountOperations = parsePersistedCountOperations(storedValue);
         if (persistedCountOperations) {
             replaceCompletedCountOperations(state, persistedCountOperations, publicConfig.count);
+        }
+        if (storedCount?.operations.length) {
+            mergeCompletedCountOperations(state, storedCount.operations, publicConfig.count);
         }
 
         if (!state.trustedCredentialStorageContext) {

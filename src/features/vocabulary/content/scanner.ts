@@ -36,6 +36,8 @@ export function installReencounterScanner(document: Document, callbacks: {
   let indexedTerms: readonly string[] = [];
   const empty: ReencounterOccurrence[] = [];
   let occurrences = empty;
+  const occurrencesByElement = new Map<Element, ReencounterOccurrence[]>();
+  const directRootOccurrences = new Map<Document | ShadowRoot, ReencounterOccurrence[]>();
   let notifying = false;
   let timer: number | undefined;
   let frame: number | undefined;
@@ -59,7 +61,13 @@ export function installReencounterScanner(document: Document, callbacks: {
       }
     } finally {notifying = false;}
   }
-  function clear(): void { paint?.clear(); occurrences = empty; notify(); }
+  function clear(): void {
+    paint?.clear();
+    occurrences = empty;
+    occurrencesByElement.clear();
+    directRootOccurrences.clear();
+    notify();
+  }
   function cancelWork(): void {
     generation += 1;
     if (frame !== undefined) view.cancelAnimationFrame(frame);
@@ -106,6 +114,27 @@ export function installReencounterScanner(document: Document, callbacks: {
   function commit(result: ReadingScan): void {
     paint?.clear();
     occurrences = result.occurrences.length ? result.occurrences : empty;
+    occurrencesByElement.clear();
+    directRootOccurrences.clear();
+    for (const occurrence of occurrences) {
+      const elements = new Set<Element>();
+      let hasDirectRootRange = false;
+      for (const range of occurrence.ranges) {
+        const parent = range.startContainer.parentElement;
+        if (parent) elements.add(parent);
+        else hasDirectRootRange = true;
+      }
+      for (const element of elements) {
+        const list = occurrencesByElement.get(element);
+        if (list) list.push(occurrence);
+        else occurrencesByElement.set(element, [occurrence]);
+      }
+      if (hasDirectRootRange) {
+        const list = directRootOccurrences.get(occurrence.root);
+        if (list) list.push(occurrence);
+        else directRootOccurrences.set(occurrence.root, [occurrence]);
+      }
+    }
     const roots = new Set(result.roots);
     const observedRoots = new Set<Node>();
     for (const root of roots) observedRoots.add(root === document ? primaryObserveRoot : root);
@@ -130,18 +159,29 @@ export function installReencounterScanner(document: Document, callbacks: {
     }
     notify();
   }
+  function matchClickedOccurrence(
+    list: readonly ReencounterOccurrence[] | undefined,
+    root: Node,
+    clientX: number,
+    clientY: number,
+  ): ReencounterOccurrence | undefined {
+    if (!list) return undefined;
+    return list.find(occurrence => occurrence.root === root && occurrence.ranges.some(range => {
+      if (!range.startContainer.isConnected) return false;
+      for (const rect of range.getClientRects()) if (rect.width > 0 && rect.height > 0
+        && clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) return true;
+      return false;
+    }));
+  }
   function click(event: MouseEvent): void {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
       || document.getSelection()?.isCollapsed === false) return;
     const target = event.composedPath().find(node => node instanceof view.Element) as Element | undefined;
     if (!target || owned(target) || target.closest('a,button,input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
     const root = target.getRootNode();
-    const hit = occurrences.find(occurrence => occurrence.root === root && occurrence.ranges.some(range => {
-      if (!range.startContainer.isConnected) return false;
-      for (const rect of range.getClientRects()) if (rect.width > 0 && rect.height > 0
-        && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom) return true;
-      return false;
-    }));
+    // 优先按命中元素 O(1) 定位局部高亮，避免每次点击对整页至多 300 个 Range 触发同步 getClientRects 回流。
+    const hit = matchClickedOccurrence(occurrencesByElement.get(target), root, event.clientX, event.clientY)
+      ?? matchClickedOccurrence(directRootOccurrences.get(root as Document | ShadowRoot), root, event.clientX, event.clientY);
     if (hit) {try {callbacks.open(hit);} catch { /* 保留宿主点击交付。 */ }}
   }
   function onScroll(event: Event): void {

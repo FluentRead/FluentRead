@@ -5,6 +5,7 @@
  * 模块边界：本文件不发起翻译请求、不发现候选也不持有页面会话；同步准备批次复验 owner、自动应用外壳许可和语义来源，移交状态保留策略来源，runtime 提供会话索引收尾。
  */
 import {asHTMLElement, matchBilingualRemountOwners, nodeAtPath, nodePathWithin} from './bilingualRemountMatching';
+import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import {disableBilingualRenderingContainment} from './renderingContainment';
 import {
     beginTranslation,
@@ -302,7 +303,10 @@ export function blocksBilingualRemountCandidate(
     if (!registryHasEntries && !hasBilingualArtifactHostWriteBudget(owner)) return false;
     const sourceStructureSignature = sourceNodes?.length
         ? syntheticCandidateStructureSignature(owner, sourceNodes, allowTopLevelApplicationShell, scope)
-        : getTranslationSourceStructureSignature(owner, allowTopLevelApplicationShell, undefined, scope);
+        : withSynchronousDomReadCache(
+            getActiveDomReadCache() ?? createSynchronousDomReadCache(true),
+            () => getTranslationSourceStructureSignature(owner, allowTopLevelApplicationShell, undefined, scope),
+        );
     if (!sourceStructureSignature) return false;
     return isBilingualArtifactHostWriteBudgetCapitulated(
         owner,
@@ -334,7 +338,10 @@ export function forgetBilingualRemountCandidate(
         sourceText,
         sourceNodes?.length
             ? syntheticCandidateStructureSignature(owner, sourceNodes, allowTopLevelApplicationShell, scope) ?? ''
-            : getTranslationSourceStructureSignature(owner, allowTopLevelApplicationShell, undefined, scope),
+            : withSynchronousDomReadCache(
+                getActiveDomReadCache() ?? createSynchronousDomReadCache(true),
+                () => getTranslationSourceStructureSignature(owner, allowTopLevelApplicationShell, undefined, scope),
+            ),
         translationInvocationIdentity,
         scope,
     );

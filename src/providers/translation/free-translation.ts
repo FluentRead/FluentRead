@@ -86,8 +86,9 @@ type PreparedRequest = FrozenRequest & {readonly [FREE_TRANSLATION_ACCESS]?: Fre
 type FreeProviderId = typeof FREE_TRANSLATION_PROVIDERS[number]['id'];
 
 export const FREE_TRANSLATION_BATCH_CONCURRENCY = 6;
-const FREE_TRANSLATION_GROUP_MAX_SLOTS = 8;
-const FREE_TRANSLATION_GROUP_MAX_CHARACTERS = 2_000;
+const FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS = 8;
+const FREE_TRANSLATION_GROUP_MAX_SLOTS = 16;
+const FREE_TRANSLATION_GROUP_MAX_CHARACTERS = 4_000;
 const FREE_TRANSLATION_REDUCED_NATIVE_SLOTS = 4;
 const FREE_TRANSLATION_REDUCED_NATIVE_CHARACTERS = 1_000;
 const FREE_TRANSLATION_IMAGE_BACKUP_TIMEOUT_MS = 45_000;
@@ -323,7 +324,7 @@ async function translateCoherentImageProvider(
         if (isNativeFreeBatchEnabledFor(id, current) && effectiveMode !== 'disabled') {
             const chunks = effectiveMode === 'reduced'
                 ? groupFreeSlots(sources, FREE_TRANSLATION_REDUCED_NATIVE_SLOTS, FREE_TRANSLATION_REDUCED_NATIVE_CHARACTERS)
-                : groupFreeSlots(sources);
+                : groupFreeSlots(sources, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS, 2_000);
             const concurrency = effectiveMode === 'reduced' ? 1 : baseConcurrency;
             try {
                 const translations = await runProbedBoundedChunks(chunks, concurrency, signal, async (chunk, _index, chunkSignal) => {
@@ -489,6 +490,7 @@ function isKnownUnsupportedFreeDirection(id: string, sourceLanguage: string, tar
 function candidatesFor(
     text: string, message: PreparedRequest, attemptTimeoutMs: number, groupSources?: readonly string[],
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
+    mixedGroupBatch = false,
 ): {
     candidates: FreeFallbackCandidate[];
     routeByIdentity: Map<string, string>;
@@ -530,14 +532,18 @@ function candidatesFor(
                         provider.id, request, groupSources, signal, attemptDeadline, message.abortSignal, lease, scalarProviders!, salvaged!,
                     );
                 }
-                if (groupSources && isNativeFreeBatchProvider(provider.id)
-                    && !(import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true && scalarProviders?.has(provider.id))) {
-                    const nativeId = provider.id;
+                const isDocumentBatch = import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true;
+                const canUseNativeGroup = isDocumentBatch
+                    ? isNativeFreeBatchProvider(provider.id)
+                    : isNativeFreeBatchEnabledFor(provider.id, current);
+                if (groupSources && canUseNativeGroup
+                    && !(mixedGroupBatch && scalarProviders?.has(provider.id))) {
+                    const nativeId = provider.id as NativeFreeBatchProviderId;
                     const translate = () => translateNativeProviderGroup(nativeId, request, groupSources, lease);
-                    return import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true
+                    return mixedGroupBatch
                         ? runDocumentFreeNativeCandidate(nativeId, signal, scalarProviders!, translate) : translate();
                 }
-                if (import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true && groupSources) {
+                if (mixedGroupBatch && groupSources) {
                     return translateProviderText(provider.id, {...request, origin: groupSources[0]!, enableNativeBatch: false}, lease).then(result => {
                         if (signal.aborted) throw abortErrorFromSignal(signal);
                         return serializeDocumentFreeFirstSlot(groupSources, result);
@@ -553,15 +559,16 @@ function candidatesFor(
 async function translatePreparedText(
     text: string, message: PreparedRequest, groupSources?: readonly string[],
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
+    mixedGroupBatch = false,
 ): Promise<string> {
     const current = requireTranslationProviderConfig(message);
-    const scalarBeforeAttempt = import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true ? new Set(scalarProviders) : undefined;
+    const scalarBeforeAttempt = mixedGroupBatch ? new Set(scalarProviders) : undefined;
     const baseTimeoutMs = normalizeFreeTranslationTimeoutMs(current.freeTranslationTimeoutMs);
     const maxCoherentImageTimeoutMs = Math.floor(FREE_TRANSLATION_TOTAL_TIMEOUT_MS / 2);
     const timeoutMs = coherentImageBatch && groupSources
         ? Math.min(maxCoherentImageTimeoutMs, baseTimeoutMs * Math.min(2, Math.ceil(groupSources.length / 6)))
         : baseTimeoutMs;
-    const {candidates, routeByIdentity} = candidatesFor(text, message, timeoutMs, groupSources, scalarProviders, coherentImageBatch, salvaged);
+    const {candidates, routeByIdentity} = candidatesFor(text, message, timeoutMs, groupSources, scalarProviders, coherentImageBatch, salvaged, mixedGroupBatch);
     return runFallback(candidates, {
         signal: message.abortSignal,
         lease: getTranslationRequestScheduler(message)?.lease,
@@ -570,7 +577,7 @@ async function translatePreparedText(
             route: routeByIdentity.get(attempt.identity)!,
             outcome: attempt.outcome,
             durationMs: attempt.durationMs,
-            chars: import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true && groupSources
+            chars: mixedGroupBatch && groupSources
                 ? documentFreeAttemptCharacters(routeByIdentity.get(attempt.identity)!, groupSources, scalarBeforeAttempt!)
                 : groupSources ? groupSources.reduce((total, source) => total + source.length, 0) : text.length,
         }),
@@ -583,18 +590,22 @@ async function translatePreparedText(
 
 interface FreeSlotGroup { indexes: number[]; sources: string[]; characters: number; }
 
-/** 合批只由冻结的完整启用池决定，不用临时权限或健康过滤提升混合池。 */
-function usesNativeFreeGroups(length: number, message: FrozenRequest): boolean {
+/** 判断免费池批量策略：高槽位批次（>8 槽）全原生池直走原生组，含原生线路的混合池启用原生合批+标量自动回退；小批（<=8 槽）保留多线路并行标量路径。 */
+function resolveFreeBatchGroupMode(length: number, message: FrozenRequest): 'native-only' | 'mixed-native' | 'scalar' {
+    if (length <= FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS) return 'scalar';
     const current = requireTranslationProviderConfig(message);
     const enabled = enabledFreeProviders(current);
-    return length > FREE_TRANSLATION_GROUP_MAX_SLOTS
-        && enabled.every(id => isNativeFreeBatchEnabledFor(id, current));
+    const nativeCount = enabled.filter(id => isNativeFreeBatchEnabledFor(id, current)).length;
+    if (nativeCount === 0) return 'scalar';
+    if (nativeCount === enabled.length) return 'native-only';
+    return 'mixed-native';
 }
 
 function groupFreeSlots(
     texts: readonly string[],
     maxSlots = FREE_TRANSLATION_GROUP_MAX_SLOTS,
     maxCharacters = FREE_TRANSLATION_GROUP_MAX_CHARACTERS,
+    firstGroupMaxSlots = FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS,
 ): FreeSlotGroup[] {
     const groups: FreeSlotGroup[] = [];
     texts.forEach((text, index) => {
@@ -602,7 +613,8 @@ function groupFreeSlots(
         // 按最坏 HTML 实体长度计量，含已有 Google <pre> 的固定成本，不另造协议包装。
         const characters = text.replace(/[&<>"']/gu, '&quot;').length + 11;
         let group = groups[groups.length - 1];
-        if (!group || group.sources.length >= maxSlots
+        const groupLimit = groups.length === 1 ? Math.min(firstGroupMaxSlots, maxSlots) : maxSlots;
+        if (!group || group.sources.length >= groupLimit
             || group.characters + characters > maxCharacters) {
             group = {indexes: [], sources: [], characters: 0};
             groups.push(group);
@@ -720,23 +732,32 @@ async function translateImageBackupSlots(
     }
 }
 
+async function translateFreeSlotGroupWithFallback(
+    message: PreparedRequest,
+    sources: readonly string[],
+    signal: AbortSignal,
+    scalarProviders: Set<string>,
+): Promise<string> {
+    const previousFailures = scalarProviders.size;
+    const translate = () => translatePreparedText(
+        serializeTranslationSlots(sources).payload, {...message, abortSignal: signal}, sources, scalarProviders, false, undefined, true,
+    );
+    try {
+        return await translate();
+    } catch (error) {
+        // 本轮全池失败且新发现原生协议不兼容时，重入一次原调度器实施已记录的逐段降级。
+        // 第二轮直接传播失败，不延长预算、不绕过线路间隔，也不重跑没有新标记的 HTTP 错误。
+        if (signal.aborted || scalarProviders.size <= previousFailures
+            || Date.now() >= message[FREE_TRANSLATION_DEADLINE]) throw error;
+        return translate();
+    }
+}
+
 async function translateFreeBatch(texts: string[], message: PreparedRequest, imageBatch: boolean): Promise<string[]> {
     if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
     if (import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true) {
-        return translateDocumentFreeGroups(texts, groupFreeSlots(texts), FREE_TRANSLATION_BATCH_CONCURRENCY, message.abortSignal,
-            async (sources, signal, scalarProviders) => {
-                const previousFailures = scalarProviders.size;
-                const translate = () => translatePreparedText(serializeTranslationSlots(sources).payload, {...message, abortSignal: signal}, sources, scalarProviders);
-                try {
-                    return await translate();
-                } catch (error) {
-                    // 本轮全池失败且新发现原生协议不兼容时，重入一次原调度器实施已记录的逐段降级。
-                    // 第二轮直接传播失败，不延长预算、不绕过线路间隔，也不重跑没有新标记的 HTTP 错误。
-                    if (signal.aborted || scalarProviders.size <= previousFailures
-                        || Date.now() >= message[FREE_TRANSLATION_DEADLINE]) throw error;
-                    return translate();
-                }
-            });
+        return translateDocumentFreeGroups(texts, groupFreeSlots(texts, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS, 2_000, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS), FREE_TRANSLATION_BATCH_CONCURRENCY, message.abortSignal,
+            (sources, signal, scalarProviders) => translateFreeSlotGroupWithFallback(message, sources, signal, scalarProviders));
     }
     if (import.meta.env.BROWSER !== 'userscript' && imageBatch && texts.length > 1) {
         await getStrategyMemory().ensureLoaded(message.abortSignal);
@@ -776,8 +797,12 @@ async function translateFreeBatch(texts: string[], message: PreparedRequest, ima
             }
         }
     }
-    // 按冻结的完整启用池决定；不能借健康/方向过滤把混合池提升为原生分组池。
-    const grouped = usesNativeFreeGroups(texts.length, message);
+    const groupMode = resolveFreeBatchGroupMode(texts.length, message);
+    if (groupMode === 'mixed-native') {
+        return translateDocumentFreeGroups(texts, groupFreeSlots(texts), FREE_TRANSLATION_BATCH_CONCURRENCY, message.abortSignal,
+            (sources, signal, scalarProviders) => translateFreeSlotGroupWithFallback(message, sources, signal, scalarProviders));
+    }
+    const grouped = groupMode === 'native-only';
     const translations = [...texts];
     const groups = grouped ? groupFreeSlots(texts)
         : texts.map((source, index) => ({indexes: [index], sources: [source], characters: 0}));
@@ -830,7 +855,7 @@ export default async function freeTranslation(message: TranslationProviderReques
     if (Array.isArray(origin)) {
         // 只提前返回原本没有候选工作的路径；普通小批次/混合池的逐段策略保持原样。
         if (origin.length === 0 || ((import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true || imageBatch
-            || usesNativeFreeGroups(origin.length, frozen)) && origin.every(text => !text.trim()))) return origin;
+            || resolveFreeBatchGroupMode(origin.length, frozen) !== 'scalar') && origin.every(text => !text.trim()))) return origin;
     }
     const prepared = import.meta.env.BROWSER === 'safari'
         ? await prepareAuthorizedRequest(frozen, enabledFreeProviders(requireTranslationProviderConfig(frozen))) : frozen;

@@ -1,8 +1,8 @@
 /**
  * @file src/services/translation/requestScheduler.ts
  *
- * 文件职责：统一执行翻译任务的并发和请求启动速率限制，支持取消、截止时间、服务/模型 bucket 与真实 HTTP attempt；复用未解锁等待前沿，避免同批入队与取消反复扫描整队。
- * 主要内容：保留 global/服务/模型动态 bucket、FIFO、取消、deadline 与真实 transport lease；同一可信额度范围共享冷却，恢复时先放行一个真实请求，持续限流则延长退避。
+ * 文件职责：统一执行翻译任务的并发和请求启动速率限制，支持取消、截止时间、服务/模型 bucket 与真实 HTTP attempt；通过按 bucket 分区的 FIFO 队列与截止时间最小堆避免每次完成/取消重扫全队。
+ * 主要内容：保留 global/服务/模型动态 bucket、FIFO、取消、deadline 与真实 transport lease；结构化 `\0` bucket 键与配置引用备忘消除 JSON 编解码；同一可信额度范围共享冷却，恢复时先放行一个真实请求，持续限流则延长退避。
  * 模块边界：本模块只管理调度时序，不选择服务、不实现重试、不读取或写入配置；配置由调用方通过 getConfig 提供。
  */
 
@@ -103,25 +103,43 @@ interface BucketLimit {
     perSecond: number;
     perMinute: number;
 }
+
+interface BucketMeta {
+    readonly kind: 'global' | 'service' | 'model';
+    readonly service?: string;
+    readonly model?: string;
+}
+
 interface BucketState {
     active: number;
     starts: number[];
+    startsHead: number;
 }
+
+interface BucketDeque {
+    readonly key: string;
+    items: Array<PendingRequest<unknown> | undefined>;
+    head: number;
+}
+
 interface PendingRequest<T> {
     readonly task: (lease: TranslationRequestLease) => Promise<T>;
     readonly signal?: AbortSignal;
     readonly deadlineAt?: number;
     readonly identity?: TranslationRequestIdentity;
+    readonly scope: string;
     readonly attemptOnly: boolean;
     readonly countRate: boolean;
     readonly countConcurrency: boolean;
+    readonly laneFlag: number;
+    readonly order: number;
     readonly resolve: (value: T | PromiseLike<T>) => void;
     readonly reject: (reason?: unknown) => void;
     settled: boolean;
-    /** 仅等待项拥有槽位，便于取消时直接摘除；压缩时统一更新。 */
-    slot?: number;
-    waitingKeys?: readonly string[];
-    wakeAt?: number;
+    inQueue: boolean;
+    deque?: BucketDeque;
+    dequeSlot?: number;
+    activeKeys?: readonly string[];
     removeAbortListener?: () => void;
     lease?: TranslationRequestLease;
     recoveryFailed?: boolean;
@@ -136,8 +154,65 @@ function finiteNow(now: () => number): number {
     const value = now();
     return Number.isFinite(value) ? value : Date.now();
 }
+
 function clean(value: unknown): string {
     return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 仅存储带 deadlineAt 的等待项，支持 O(log H) 入堆、O(1) 偷看最早期限与惰性跳过已取消/已启动条目。 */
+class DeadlineMinHeap {
+    private readonly heap: PendingRequest<unknown>[] = [];
+
+    push(entry: PendingRequest<unknown>): void {
+        const heap = this.heap;
+        let idx = heap.length;
+        heap.push(entry);
+        const deadline = entry.deadlineAt!;
+        while (idx > 0) {
+            const parentIdx = (idx - 1) >> 1;
+            const parent = heap[parentIdx]!;
+            if (parent.deadlineAt! <= deadline) break;
+            heap[idx] = parent;
+            idx = parentIdx;
+        }
+        heap[idx] = entry;
+    }
+
+    peekLive(): PendingRequest<unknown> | undefined {
+        const heap = this.heap;
+        while (heap.length > 0) {
+            const top = heap[0]!;
+            if (!top.settled && top.inQueue) return top;
+            this.popRaw();
+        }
+        return undefined;
+    }
+
+    popRaw(): PendingRequest<unknown> {
+        const heap = this.heap;
+        const len = heap.length;
+        const top = heap[0]!;
+        const last = heap.pop()!;
+        if (len > 1) {
+            const lastDeadline = last.deadlineAt!;
+            let idx = 0;
+            const half = (len - 1) >> 1;
+            while (idx < half) {
+                let childIdx = (idx << 1) + 1;
+                let child = heap[childIdx]!;
+                const rightIdx = childIdx + 1;
+                if (rightIdx < len - 1 && heap[rightIdx]!.deadlineAt! < child.deadlineAt!) {
+                    childIdx = rightIdx;
+                    child = heap[rightIdx]!;
+                }
+                if (lastDeadline <= child.deadlineAt!) break;
+                heap[idx] = child;
+                idx = childIdx;
+            }
+            heap[idx] = last;
+        }
+        return top;
+    }
 }
 
 export function createTranslationRequestScheduler(
@@ -147,26 +222,34 @@ export function createTranslationRequestScheduler(
     const now = dependencies.now ?? (() => Date.now());
     const random = dependencies.random ?? Math.random;
     const buckets = new Map<string, BucketState>();
+    const bucketMeta = new Map<string, BucketMeta>([['global', {kind: 'global'}]]);
     const cooldowns = new Map<string, Cooldown>();
     const activeRequests = new Set<PendingRequest<unknown>>();
-    let pending: Array<PendingRequest<unknown> | undefined> = [];
-    let head = 0;
-    let pendingCount = 0;
-    /** 资源未释放、配置未变且未到下次唤醒时，旧等待项不可能自行变为可执行。 */
-    let frontier: {signature: string; at: number; wakeAt: number; fairnessReadyAt: number;
-        waitingKeys: Map<string, number>; waitingAttemptKeys: Map<string, number>;
-        readyBehindEarlier: Set<PendingRequest<unknown>>} | undefined;
+    const deques = new Map<string, BucketDeque>();
+    const unbucketed: PendingRequest<unknown>[] = [];
+    const deadlineHeap = new DeadlineMinHeap();
+    /** 仅登记同时携带 quotaScope 与 deadlineAt 的等待项，避免冷却检查扫描普通条目。 */
+    const scopedDeadlines = new Map<string, Set<PendingRequest<unknown>>>();
+    let nextOrder = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let draining = false;
     let drainRequested = false;
     let lastNow: number | undefined;
+    let lastSignature: string | undefined;
+    let lastFrozenConfig: TranslationRequestSchedulerConfig | undefined;
+    let lastFrozenSignature = '';
+
+    const GLOBAL_KEYS: readonly string[] = ['global'];
+    let keyMemo = new Map<string, readonly string[]>();
+    let limitMemo = new Map<string, BucketLimit>();
 
     function readNow(): number {
         const current = finiteNow(now);
         if (lastNow !== undefined && current < lastNow) {
-            // observeResponse 也会读取时钟而不一定 drain；回退须直接撤销旧前沿。
-            frontier = undefined;
-            for (const state of buckets.values()) state.starts.length = 0;
+            for (const state of buckets.values()) {
+                state.starts.length = 0;
+                state.startsHead = 0;
+            }
             cooldowns.clear();
         }
         for (const [scope, cooldown] of cooldowns) {
@@ -184,8 +267,9 @@ export function createTranslationRequestScheduler(
         }
     }
 
-    /** 只比较调度字段，避免序列化整份应用配置；未启用独立限流时直接返回紧凑签名，减少每次入队分配。 */
+    /** 冻结配置直接按引用 O(1) 复用签名；可变配置仅扫描调度字段并生成无 JSON 分配的紧凑签名。 */
     function configSignature(config: TranslationRequestSchedulerConfig): string {
+        if (config === lastFrozenConfig) return lastFrozenSignature;
         const globalConcurrency = normalizeMaxConcurrentTranslations(config.maxConcurrentTranslations);
         const globalRps = normalizeTranslationRequestsPerSecond(config.translationRequestsPerSecond);
         const globalRpm = normalizeTranslationRequestsPerMinute(config.translationRequestsPerMinute);
@@ -206,52 +290,68 @@ export function createTranslationRequestScheduler(
                 }
             }
         }
-        if (!hasCustom) return `${globalConcurrency}|${globalRps}|${globalRpm}`;
-        const limits = (value: TranslationRequestLimits | undefined) => [
-            normalizeMaxConcurrentTranslations(value?.maxConcurrentTranslations),
-            normalizeTranslationRequestsPerSecond(value?.translationRequestsPerSecond),
-            normalizeTranslationRequestsPerMinute(value?.translationRequestsPerMinute),
-        ];
-        return JSON.stringify([
-            [globalConcurrency, globalRps, globalRpm],
-            Object.entries(serviceLimits ?? {}).flatMap(([service, setting]) =>
-                setting?.enabled === true ? [[service, limits(setting.limits)]] : []),
-            Object.entries(modelLimits ?? {}).flatMap(([service, models]) =>
-                Object.entries(models ?? {}).flatMap(([model, setting]) =>
-                    setting?.enabled === true ? [[service, model, limits(setting.limits)]] : [])),
-        ]);
+        let signature: string;
+        if (!hasCustom) {
+            signature = `${globalConcurrency}|${globalRps}|${globalRpm}`;
+        } else {
+            const parts: string[] = [`${globalConcurrency}|${globalRps}|${globalRpm}`];
+            if (serviceLimits) {
+                for (const service in serviceLimits) {
+                    const setting = serviceLimits[service];
+                    if (setting?.enabled !== true) continue;
+                    const l = normalizeTranslationRequestLimits(setting.limits);
+                    parts.push(`s\u0000${service.length}:${service}\u0000${l.maxConcurrentTranslations}|${l.translationRequestsPerSecond}|${l.translationRequestsPerMinute}`);
+                }
+            }
+            if (modelLimits) {
+                for (const service in modelLimits) {
+                    const models = modelLimits[service];
+                    if (!models) continue;
+                    for (const model in models) {
+                        const setting = models[model];
+                        if (setting?.enabled !== true) continue;
+                        const l = normalizeTranslationRequestLimits(setting.limits);
+                        parts.push(`m\u0000${service.length}:${service}\u0000${model.length}:${model}\u0000${l.maxConcurrentTranslations}|${l.translationRequestsPerSecond}|${l.translationRequestsPerMinute}`);
+                    }
+                }
+            }
+            signature = parts.join('\u0001');
+        }
+        if (Object.isFrozen(config)) {
+            lastFrozenConfig = config;
+            lastFrozenSignature = signature;
+        }
+        return signature;
     }
 
-    const GLOBAL_KEYS: readonly string[] = ['global'];
-    /**
-     * 一次 drain 内配置是固定的，而 bucket key 与限额原本要为每个待处理任务
-     * （并在公平性检查里为每个更早的任务）重新做 JSON.stringify / JSON.parse。
-     * 这两张表把同一次 drain 内的重复计算折叠成一次。
-     */
-    let keyMemo = new Map<string, readonly string[]>();
-    let limitMemo = new Map<string, BucketLimit>();
+    function serviceBucketKey(service: string): string {
+        const key = `s\u0000${service}`;
+        if (!bucketMeta.has(key)) bucketMeta.set(key, {kind: 'service', service});
+        return key;
+    }
 
-    function resetDrainMemo(): void {
-        keyMemo = new Map();
-        limitMemo = new Map();
+    function modelBucketKey(service: string, model: string): string {
+        const key = `m\u0000${service.length}:${service}\u0000${model}`;
+        if (!bucketMeta.has(key)) bucketMeta.set(key, {kind: 'model', service, model});
+        return key;
     }
 
     function keysFor(identity: TranslationRequestIdentity | undefined, config: TranslationRequestSchedulerConfig): readonly string[] {
         const service = clean(identity?.service);
         if (!service) return GLOBAL_KEYS;
         const model = clean(identity?.model);
-        const memoKey = `${service}\u0000${model}`;
+        const memoKey = `${service.length}:${service}\u0000${model}`;
         const cached = keyMemo.get(memoKey);
         if (cached) return cached;
         const serviceSetting = config.serviceRequestLimits?.[service];
         const modelSetting = model ? config.modelRequestLimits?.[service]?.[model] : undefined;
         let result: readonly string[];
         if (modelSetting?.enabled === true) {
-            const keys = [JSON.stringify(['model', service, model])];
-            if (serviceSetting?.enabled === true) keys.push(JSON.stringify(['service', service]));
+            const keys = [modelBucketKey(service, model)];
+            if (serviceSetting?.enabled === true) keys.push(serviceBucketKey(service));
             result = keys;
         } else {
-            result = serviceSetting?.enabled === true ? [JSON.stringify(['service', service])] : GLOBAL_KEYS;
+            result = serviceSetting?.enabled === true ? [serviceBucketKey(service)] : GLOBAL_KEYS;
         }
         keyMemo.set(memoKey, result);
         return result;
@@ -260,18 +360,30 @@ export function createTranslationRequestScheduler(
     function stateFor(key: string): BucketState {
         let state = buckets.get(key);
         if (!state) {
-            state = {active: 0, starts: []};
+            state = {active: 0, starts: [], startsHead: 0};
             buckets.set(key, state);
         }
         return state;
     }
 
+    function prune(state: BucketState, current: number): void {
+        const cutoff = current - 60_000;
+        const starts = state.starts;
+        let head = state.startsHead;
+        while (head < starts.length && starts[head]! <= cutoff) head += 1;
+        if (head >= starts.length) {
+            starts.length = 0;
+            state.startsHead = 0;
+        } else if (head >= 64 && head * 2 >= starts.length) {
+            state.starts = starts.slice(head);
+            state.startsHead = 0;
+        } else {
+            state.startsHead = head;
+        }
+    }
+
     function refreshActiveBuckets(config: TranslationRequestSchedulerConfig, current: number): void {
-        // 用户可在请求仍运行时切换沿用/自定义。启动时的 bucket 已不是当前约束，
-        // 因此按稳定请求身份重新投影所有在途任务；starts 继续保留窗口内速率历史。
-        // settled 仅表示调用方收到结果，holdUntil 未结束的 transport 仍在集合里。
-        // 失效的模型配置不会再访问对应 bucket；在完整扫描时清理其过期历史，
-        // 避免后台生命周期内模型不断切换导致状态和每次扫描成本持续增长。
+        // 用户可在请求仍运行时切换沿用/自定义。按稳定身份重新投影全部在途任务并清理失效 bucket。
         const emptyKeys: string[] = [];
         for (const [key, state] of buckets) {
             state.active = 0;
@@ -279,7 +391,9 @@ export function createTranslationRequestScheduler(
             if (state.starts.length === 0) emptyKeys.push(key);
         }
         for (const entry of activeRequests) {
-            for (const key of keysFor(entry.identity, config)) stateFor(key).active += 1;
+            const keys = keysFor(entry.identity, config);
+            entry.activeKeys = keys;
+            for (const key of keys) stateFor(key).active += 1;
         }
         for (const key of emptyKeys) {
             if (buckets.get(key)?.active === 0) buckets.delete(key);
@@ -297,8 +411,10 @@ export function createTranslationRequestScheduler(
                 perMinute: normalizeTranslationRequestsPerMinute(config.translationRequestsPerMinute),
             };
         } else {
-            const [kind, service, model] = JSON.parse(key) as string[];
-            const setting = kind === 'service' ? config.serviceRequestLimits?.[service!] : config.modelRequestLimits?.[service!]?.[model!];
+            const meta = bucketMeta.get(key)!;
+            const setting = meta.kind === 'service'
+                ? config.serviceRequestLimits?.[meta.service!]
+                : config.modelRequestLimits?.[meta.service!]?.[meta.model!];
             const limits = normalizeTranslationRequestLimits(setting?.limits);
             limit = {
                 concurrency: limits.maxConcurrentTranslations,
@@ -310,47 +426,99 @@ export function createTranslationRequestScheduler(
         return limit;
     }
 
-    function prune(state: BucketState, current: number): void {
-        const cutoff = current - 60_000;
-        let index = 0;
-        while (index < state.starts.length && state.starts[index]! <= cutoff) index += 1;
-        if (index) state.starts.splice(0, index);
-    }
-
     function waitFor(key: string, current: number, config: TranslationRequestSchedulerConfig, concurrency: boolean, countRate: boolean): number {
         const state = stateFor(key);
         const limits = limitFor(key, config);
         prune(state, current);
         if (concurrency && state.active >= limits.concurrency) return Number.POSITIVE_INFINITY;
         if (!countRate) return 0;
+        const count = state.starts.length - state.startsHead;
         let wait = 0;
-        if (limits.perSecond > 0 && state.starts.length >= limits.perSecond) {
-            // 启动时间单调递增：只需检查倒数第 N 条何时离开窗口，不必逐条数最近一秒的记录。
-            // 配置动态降低上限时也使用同一位置，恰好满一秒的记录不再占用速率额度。
+        if (limits.perSecond > 0 && count >= limits.perSecond) {
             wait = Math.max(wait, state.starts[state.starts.length - limits.perSecond]! + 1_000 - current);
         }
-        if (limits.perMinute > 0 && state.starts.length >= limits.perMinute) {
+        if (limits.perMinute > 0 && count >= limits.perMinute) {
             wait = Math.max(wait, state.starts[state.starts.length - limits.perMinute]! + 60_000 - current);
         }
         return wait;
     }
 
-    function detach(entry: PendingRequest<unknown>): void {
-        if (entry.slot === undefined) return;
-        pending[entry.slot] = undefined;
-        entry.slot = undefined;
-        pendingCount -= 1;
+    function dequeKeyFor(entry: PendingRequest<unknown>, keys: readonly string[]): string {
+        const primary = keys.length === 1 ? keys[0]! : `${keys[0]!}\u0002${keys[1]!}`;
+        return `${primary}\u0001${entry.scope}\u0001${entry.laneFlag}`;
     }
 
-    function compact(): void {
-        while (head < pending.length && !pending[head]) head += 1;
-        if (head >= pending.length) {
-            pending = [];
-            head = 0;
-        } else if (head >= 1024 && head * 2 >= pending.length) {
-            pending = pending.slice(head);
-            head = 0;
-            pending.forEach((entry, index) => { if (entry) entry.slot = index; });
+    function pushToDeque(entry: PendingRequest<unknown>, key: string): void {
+        let deque = deques.get(key);
+        if (!deque) {
+            deque = {key, items: [], head: 0};
+            deques.set(key, deque);
+        }
+        entry.deque = deque;
+        entry.dequeSlot = deque.items.length;
+        entry.inQueue = true;
+        deque.items.push(entry);
+    }
+
+    function compactDeque(deque: BucketDeque): PendingRequest<unknown> | undefined {
+        const items = deque.items;
+        let h = deque.head;
+        while (h < items.length) {
+            const item = items[h];
+            if (item && !item.settled && item.inQueue) break;
+            h += 1;
+        }
+        if (h >= items.length) {
+            deque.items.length = 0;
+            deque.head = 0;
+            deques.delete(deque.key);
+            return undefined;
+        }
+        if (h >= 256 && h * 2 >= items.length) {
+            const next = items.slice(h);
+            deque.items = next;
+            deque.head = 0;
+            for (let i = 0; i < next.length; i += 1) {
+                const entry = next[i];
+                if (entry) entry.dequeSlot = i;
+            }
+            return next[0];
+        }
+        deque.head = h;
+        return items[h];
+    }
+
+    function detach(entry: PendingRequest<unknown>): void {
+        if (!entry.inQueue) return;
+        entry.inQueue = false;
+        const deque = entry.deque;
+        if (deque && entry.dequeSlot !== undefined) {
+            deque.items[entry.dequeSlot] = undefined;
+        }
+        entry.deque = undefined;
+        entry.dequeSlot = undefined;
+        if (entry.scope && entry.deadlineAt !== undefined) {
+            const set = scopedDeadlines.get(entry.scope)!;
+            set.delete(entry);
+            if (set.size === 0) scopedDeadlines.delete(entry.scope);
+        }
+    }
+
+    function rebucketAllPending(config: TranslationRequestSchedulerConfig): void {
+        const live: PendingRequest<unknown>[] = [];
+        for (const deque of deques.values()) {
+            const items = deque.items;
+            for (let i = deque.head; i < items.length; i += 1) {
+                const entry = items[i];
+                if (entry && !entry.settled && entry.inQueue) live.push(entry);
+            }
+        }
+        deques.clear();
+        if (live.length === 0) return;
+        live.sort((a, b) => a.order - b.order);
+        for (const entry of live) {
+            const keys = keysFor(entry.identity, config);
+            pushToDeque(entry, dequeKeyFor(entry, keys));
         }
     }
 
@@ -360,17 +528,30 @@ export function createTranslationRequestScheduler(
         entry.reject(error);
     }
 
-    function rejectInactive(current: number): void {
-        for (let index = head; index < pending.length; index += 1) {
-            const entry = pending[index];
-            if (!entry) continue;
-            // 取消和执行均先摘除等待槽；仍在 pending 的条目只需检查期限。
-            if (entry.deadlineAt !== undefined && entry.deadlineAt <= current) {
-                detach(entry);
-                rejectPending(entry, new TranslationRequestSchedulerDeadlineError());
+    function rejectExpiredDeadlines(current: number): void {
+        for (;;) {
+            const top = deadlineHeap.peekLive();
+            if (!top || top.deadlineAt! > current) break;
+            deadlineHeap.popRaw();
+            detach(top);
+            rejectPending(top, new TranslationRequestSchedulerDeadlineError());
+        }
+    }
+
+    function rejectCooldownExceededDeadlines(current: number): void {
+        if (cooldowns.size === 0 || scopedDeadlines.size === 0) return;
+        for (const [scope, cooldown] of cooldowns) {
+            const remaining = cooldown.until - current;
+            if (remaining <= 0) continue;
+            const set = scopedDeadlines.get(scope);
+            if (!set) continue;
+            for (const entry of [...set]) {
+                if (entry.deadlineAt! <= cooldown.until) {
+                    detach(entry);
+                    rejectPending(entry, new TranslationRequestCooldownError(cooldown.status, remaining));
+                }
             }
         }
-        compact();
     }
 
     function arm(delay: number): void {
@@ -417,7 +598,16 @@ export function createTranslationRequestScheduler(
             // 调用方可以先收到取消/超时；真实传输结束后才归还并发槽。
             leaseState.close();
             await Promise.all(leaseState.waits);
-            activeRequests.delete(entry);
+            if (activeRequests.delete(entry) && entry.activeKeys) {
+                const current = readNow();
+                for (const key of entry.activeKeys) {
+                    const state = buckets.get(key)!;
+                    state.active -= 1;
+                    prune(state, current);
+                    if (state.active === 0 && state.starts.length === 0) buckets.delete(key);
+                }
+            }
+            entry.activeKeys = undefined;
             // 只有恢复请求能解除自己的冷却。旧请求迟到或收到新一轮限流时，状态归属不同。
             const cooldown = cooldowns.get(scope);
             if (cooldown?.probe === entry) {
@@ -429,93 +619,73 @@ export function createTranslationRequestScheduler(
         }
     }
 
-    function drain(trigger: 'full' | 'append' | 'cancel' = 'full', cancelledWakeAt?: number): void {
+    function insertCandidate(candidates: PendingRequest<unknown>[], entry: PendingRequest<unknown>): void {
+        // 按 order 降序插入，pop() O(1) 取出最小 order；活跃 deque 数通常为 1~5。
+        let i = candidates.length;
+        candidates.push(entry);
+        const order = entry.order;
+        while (i > 0 && candidates[i - 1]!.order < order) {
+            candidates[i] = candidates[i - 1]!;
+            i -= 1;
+        }
+        candidates[i] = entry;
+    }
+
+    function drain(): void {
         if (draining) {
             drainRequested = true;
             return;
         }
         draining = true;
         try {
-            // task 可以同步取消较早的等待请求；重入只标记重扫，外层迭代接续，
-            // 不递归增长调用栈，也不等无关的活动请求结束后才释放公平性阻塞。
             do {
                 drainRequested = false;
                 const config = currentConfig();
                 const signature = configSignature(config);
                 const current = readNow();
-                const previous = frontier;
-                // 注入的配置/时钟读取也可同步入队或取消；这类重入必须重扫全部等待项。
-                const reusable = !drainRequested && trigger !== 'full' && previous?.signature === signature
-                    && current >= previous.at && current < previous.wakeAt && current < previous.fairnessReadyAt
-                    ? previous : undefined;
-                // 取消不会释放真实 transport 槽位。没有被 FIFO 单独挡住的就绪项时，
-                // 且没有被 FIFO 隐藏的未来速率唤醒时，只摘除该条目即可；否则立即重扫，
-                // 解锁其它模型/服务，或为解除 FIFO 后仍需等待的速率重新设置 timer。
-                if (trigger === 'cancel' && reusable && reusable.readyBehindEarlier.size === 0
-                    && !Number.isFinite(reusable.fairnessReadyAt)
-                    && (!Number.isFinite(cancelledWakeAt) || cancelledWakeAt !== reusable.wakeAt)) {
-                    compact();
-                    if (pendingCount === 0) {
-                        // 最后一个有限唤醒项的取消必走完整扫描；此处不可能残留 timer。
-                        timer = undefined;
-                        frontier = undefined;
-                    }
-                    return;
-                }
-                const incremental = trigger === 'append' ? reusable : undefined;
-                const start = incremental ? pending.length - 1 : head;
                 if (timer !== undefined) {
                     clearTimeout(timer);
                     timer = undefined;
                 }
-                if (!incremental) {
-                    resetDrainMemo();
+                if (signature !== lastSignature) {
+                    keyMemo = new Map();
+                    limitMemo = new Map();
                     refreshActiveBuckets(config, current);
-                    rejectInactive(current);
+                    rebucketAllPending(config);
+                    lastSignature = signature;
                 }
-                let earliest = incremental ? incremental.wakeAt - current : Number.POSITIVE_INFINITY;
-                // 启动一个任务只会让 bucket 更满，不可能解锁更早被阻塞的任务，因此
-                // 单次前向扫描即可启动本轮全部可启动任务。公平性要求同 bucket 中更早
-                // 仍在等待的任务先行：扫描时累积这些 bucket key，每项判定只看自身 1~2 个 key，
-                // 避免对每个等待项回扫全部更早项造成 O(待处理数²)。
-                const waitingKeys = incremental ? incremental.waitingKeys : new Map<string, number>();
-                // 旧直调重试复用外层槽；真正独立计并发的 attempt 进入普通 FIFO。
-                const waitingAttemptKeys = incremental ? incremental.waitingAttemptKeys : new Map<string, number>();
-                const readyBehindEarlier = incremental ? incremental.readyBehindEarlier : new Set<PendingRequest<unknown>>();
-                let fairnessReadyAt = incremental ? incremental.fairnessReadyAt : Number.POSITIVE_INFINITY;
-                const keepWaiting = (entry: PendingRequest<unknown>, keys: readonly string[]) => {
-                    entry.waitingKeys = keys;
-                    for (const key of keys) {
-                        waitingKeys.set(key, (waitingKeys.get(key) ?? 0) + 1);
-                        if (entry.attemptOnly && !entry.countConcurrency) {
-                            waitingAttemptKeys.set(key, (waitingAttemptKeys.get(key) ?? 0) + 1);
-                        }
+                if (unbucketed.length > 0) {
+                    const incoming = unbucketed.splice(0);
+                    for (const entry of incoming) {
+                        if (entry.settled || !entry.inQueue) continue;
+                        const keys = keysFor(entry.identity, config);
+                        pushToDeque(entry, dequeKeyFor(entry, keys));
                     }
-                };
-                for (let index = incremental ? start : head; index < pending.length; index += 1) {
-                    const entry = pending[index];
-                    if (!entry || entry.settled) continue;
-                    entry.waitingKeys = undefined;
-                    entry.wakeAt = entry.deadlineAt;
-                    if (entry.deadlineAt !== undefined && entry.deadlineAt <= current) {
-                        detach(entry);
-                        rejectPending(entry, new TranslationRequestSchedulerDeadlineError());
-                        continue;
-                    }
-                    const scope = clean(entry.identity?.quotaScope);
+                }
+                rejectExpiredDeadlines(current);
+                rejectCooldownExceededDeadlines(current);
+
+                let earliest = Number.POSITIVE_INFINITY;
+                const waitingKeys = new Set<string>();
+                const waitingAttemptKeys = new Set<string>();
+
+                // 每个 (keys, scope, lane) 分区仅需考察队首：同分区后续项共享完全相同的约束与 FIFO 阻塞。
+                const candidates: PendingRequest<unknown>[] = [];
+                for (const deque of [...deques.values()]) {
+                    const headEntry = compactDeque(deque);
+                    if (headEntry) insertCandidate(candidates, headEntry);
+                }
+
+                while (candidates.length > 0) {
+                    const entry = candidates.pop()!;
+                    if (entry.settled || !entry.inQueue) continue;
+                    const deque = entry.deque!;
+                    const scope = entry.scope;
                     const cooldown = cooldowns.get(scope);
                     if (cooldown) {
                         const remaining = cooldown.until - current;
-                        if (remaining > 0 && entry.deadlineAt !== undefined && cooldown.until >= entry.deadlineAt) {
-                            detach(entry);
-                            rejectPending(entry, new TranslationRequestCooldownError(cooldown.status, remaining));
-                            continue;
-                        }
                         if (remaining > 0 || cooldown.probe) {
-                            if (remaining > 0) {
-                                earliest = Math.min(earliest, remaining);
-                                entry.wakeAt = Math.min(entry.wakeAt ?? Infinity, cooldown.until);
-                            }
+                            if (remaining > 0 && remaining < earliest) earliest = remaining;
                             // 暂停的线路不参与 FIFO 阻塞，健康线路可继续请求。
                             continue;
                         }
@@ -529,44 +699,35 @@ export function createTranslationRequestScheduler(
                         wait = Math.max(wait, waitFor(key, current, config, entry.countConcurrency, entry.countRate));
                     }
                     if (wait > 0 || blockedByEarlier) {
-                        // FIFO 挡住的条目沿用更早条目的唤醒，不引入额外的提前 timer。
-                        if (!blockedByEarlier && wait > 0) {
-                            if (wait < earliest) earliest = wait;
-                            entry.wakeAt = Math.min(entry.wakeAt ?? Number.POSITIVE_INFINITY, current + wait);
+                        if (!blockedByEarlier && wait > 0 && wait < earliest) earliest = wait;
+                        for (const key of keys) {
+                            waitingKeys.add(key);
+                            if (entry.attemptOnly && !entry.countConcurrency) waitingAttemptKeys.add(key);
                         }
-                        if (blockedByEarlier) {
-                            if (wait <= 0) readyBehindEarlier.add(entry);
-                            // 不额外排 timer，但速率自行恢复后取消/入队必须重新复核 FIFO。
-                            else fairnessReadyAt = Math.min(fairnessReadyAt, current + wait);
-                        }
-                        keepWaiting(entry, keys);
                         continue;
                     }
                     detach(entry);
                     if (cooldown && entry.countRate) cooldown.probe = entry;
-                    if (entry.countConcurrency) activeRequests.add(entry);
+                    if (entry.countConcurrency) {
+                        entry.activeKeys = keys;
+                        activeRequests.add(entry);
+                    }
                     for (const key of keys) {
                         const state = stateFor(key);
                         if (entry.countConcurrency) state.active += 1;
                         if (entry.countRate) state.starts.push(current);
                     }
                     void execute(entry, scope);
+                    const nextHead = compactDeque(deque);
+                    if (nextHead) insertCandidate(candidates, nextHead);
                 }
-                let nextDeadline = Number.POSITIVE_INFINITY;
-                for (let index = incremental ? start : head; index < pending.length; index += 1) {
-                    const deadlineAt = pending[index]?.deadlineAt;
-                    if (deadlineAt !== undefined && deadlineAt < nextDeadline) nextDeadline = deadlineAt;
-                }
-                const deadlineWait = nextDeadline === Number.POSITIVE_INFINITY
+
+                const soonestDeadline = deadlineHeap.peekLive();
+                const deadlineWait = soonestDeadline === undefined
                     ? Number.POSITIVE_INFINITY
-                    : Math.max(0, nextDeadline - current);
+                    : Math.max(0, soonestDeadline.deadlineAt! - current);
                 const nextWait = Math.min(earliest, deadlineWait);
-                compact();
-                frontier = {signature, at: current, wakeAt: current + nextWait, fairnessReadyAt,
-                    waitingKeys, waitingAttemptKeys, readyBehindEarlier};
                 if (nextWait < Number.POSITIVE_INFINITY) arm(nextWait);
-                // 任务同步入队/取消只标记重扫；后续轮必须重建完整前沿。
-                trigger = 'full';
             } while (drainRequested);
         } finally {
             draining = false;
@@ -578,35 +739,38 @@ export function createTranslationRequestScheduler(
         return new Promise<T>((resolve, reject) => {
             (entry as {resolve: typeof resolve; reject: typeof reject}).resolve = resolve;
             (entry as {resolve: typeof resolve; reject: typeof reject}).reject = reject;
+            const rawEntry = entry as PendingRequest<unknown>;
             if (entry.signal) {
                 const onAbort = () => {
                     entry.settled = true;
-                    const cancelledWakeAt = entry.slot === undefined ? undefined : entry.wakeAt;
-                    if (entry.slot !== undefined && frontier && entry.waitingKeys) {
-                        const remove = (counts: Map<string, number>, key: string): void => {
-                            const count = counts.get(key) ?? 0;
-                            if (count <= 1) counts.delete(key);
-                            else counts.set(key, count - 1);
-                        };
-                        for (const key of entry.waitingKeys) {
-                            remove(frontier.waitingKeys, key);
-                            if (entry.attemptOnly && !entry.countConcurrency) remove(frontier.waitingAttemptKeys, key);
-                        }
-                    }
-                    entry.waitingKeys = undefined;
-                    detach(entry as PendingRequest<unknown>);
-                    frontier?.readyBehindEarlier.delete(entry as PendingRequest<unknown>);
+                    const deque = rawEntry.deque;
+                    detach(rawEntry);
+                    if (deque) compactDeque(deque);
                     entry.reject(createAbortError());
-                    drain('cancel', cancelledWakeAt);
+                    drain();
                 };
                 entry.signal.addEventListener('abort', onAbort, {once: true});
                 entry.removeAbortListener = () => entry.signal?.removeEventListener('abort', onAbort);
             }
-            entry.slot = pending.length;
-            pending.push(entry as PendingRequest<unknown>);
-            pendingCount += 1;
-            drain('append');
+            rawEntry.inQueue = true;
+            unbucketed.push(rawEntry);
+            if (rawEntry.deadlineAt !== undefined) {
+                deadlineHeap.push(rawEntry);
+                if (rawEntry.scope) {
+                    let set = scopedDeadlines.get(rawEntry.scope);
+                    if (!set) {
+                        set = new Set();
+                        scopedDeadlines.set(rawEntry.scope, set);
+                    }
+                    set.add(rawEntry);
+                }
+            }
+            drain();
         });
+    }
+
+    function makeLaneFlag(attemptOnly: boolean, countConcurrency: boolean, countRate: boolean): number {
+        return (attemptOnly ? 4 : 0) | (countConcurrency ? 2 : 0) | (countRate ? 1 : 0);
     }
 
     return {
@@ -633,29 +797,44 @@ export function createTranslationRequestScheduler(
                 return new TranslationRequestCooldownError(response.status, until - current);
             }
         },
-        schedule: <T>(task: (lease: TranslationRequestLease) => Promise<T>, options: TranslationRequestSchedulerTaskOptions = {}) => enqueue({
-            task,
-            signal: options.signal,
-            deadlineAt: options.deadlineAt,
-            identity: options.identity,
-            attemptOnly: false,
-            countConcurrency: options.countConcurrency !== false,
-            countRate: options.countRate !== false,
-            resolve: undefined as never,
-            reject: undefined as never,
-            settled: false,
-        }),
-        scheduleAttempt: <T>(task: (lease: TranslationRequestLease) => Promise<T>, options: TranslationRequestAttemptOptions = {}) => enqueue({
-            task: async lease => task(lease),
-            signal: options.signal,
-            deadlineAt: options.deadlineAt,
-            identity: options.identity,
-            attemptOnly: true,
-            countConcurrency: options.countConcurrency === true,
-            countRate: true,
-            resolve: undefined as never,
-            reject: undefined as never,
-            settled: false,
-        }),
+        schedule: <T>(task: (lease: TranslationRequestLease) => Promise<T>, options: TranslationRequestSchedulerTaskOptions = {}) => {
+            const countConcurrency = options.countConcurrency !== false;
+            const countRate = options.countRate !== false;
+            return enqueue({
+                task,
+                signal: options.signal,
+                deadlineAt: options.deadlineAt,
+                identity: options.identity,
+                scope: clean(options.identity?.quotaScope),
+                attemptOnly: false,
+                countConcurrency,
+                countRate,
+                laneFlag: makeLaneFlag(false, countConcurrency, countRate),
+                order: ++nextOrder,
+                resolve: undefined as never,
+                reject: undefined as never,
+                settled: false,
+                inQueue: false,
+            });
+        },
+        scheduleAttempt: <T>(task: (lease: TranslationRequestLease) => Promise<T>, options: TranslationRequestAttemptOptions = {}) => {
+            const countConcurrency = options.countConcurrency === true;
+            return enqueue({
+                task: async lease => task(lease),
+                signal: options.signal,
+                deadlineAt: options.deadlineAt,
+                identity: options.identity,
+                scope: clean(options.identity?.quotaScope),
+                attemptOnly: true,
+                countConcurrency,
+                countRate: true,
+                laneFlag: makeLaneFlag(true, countConcurrency, true),
+                order: ++nextOrder,
+                resolve: undefined as never,
+                reject: undefined as never,
+                settled: false,
+                inQueue: false,
+            });
+        },
     };
 }

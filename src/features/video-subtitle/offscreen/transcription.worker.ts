@@ -374,6 +374,57 @@ function cleanTranscriptText(value: unknown): string {
   return /^\[(?:blank_audio|silence)\]$/i.test(text) ? '' : text;
 }
 
+export interface WhisperAutoLanguageLock {
+  resolve(sessionKey: string | undefined): {language: string; confidence: number} | null;
+  observe(sessionKey: string | undefined, language: string, confidence: number): void;
+  reset(sessionKey?: string): void;
+}
+
+/** 可选流级语种锁：连续 2 窗高置信度 (>=0.90) 后锁定语种，每 10 窗周期复检，异常/切换/释放即重置。 */
+export function createWhisperAutoLanguageLock(options?: {
+  minConsecutive?: number;
+  minConfidence?: number;
+  recheckInterval?: number;
+}): WhisperAutoLanguageLock {
+  const minConsecutive = Math.max(1, options?.minConsecutive ?? 2);
+  const minConfidence = options?.minConfidence ?? 0.9;
+  const recheckInterval = Math.max(1, options?.recheckInterval ?? 10);
+  const states = new Map<string, {language: string; confidence: number; streak: number; locked: boolean; windowsSinceCheck: number}>();
+  return {
+    resolve(sessionKey) {
+      if (!sessionKey) return null;
+      const state = states.get(sessionKey);
+      if (!state || !state.locked) return null;
+      state.windowsSinceCheck += 1;
+      if (state.windowsSinceCheck >= recheckInterval) {
+        state.windowsSinceCheck = 0;
+        return null;
+      }
+      return {language: state.language, confidence: state.confidence};
+    },
+    observe(sessionKey, language, confidence) {
+      if (!sessionKey) return;
+      if (!Number.isFinite(confidence) || confidence < minConfidence) {
+        states.delete(sessionKey);
+        return;
+      }
+      const prev = states.get(sessionKey);
+      const streak = prev && prev.language === language ? prev.streak + 1 : 1;
+      states.set(sessionKey, {
+        language,
+        confidence,
+        streak,
+        locked: streak >= minConsecutive,
+        windowsSinceCheck: 0,
+      });
+    },
+    reset(sessionKey) {
+      if (sessionKey) states.delete(sessionKey);
+      else states.clear();
+    },
+  };
+}
+
 interface ReusedLanguageDetection {
   language: string;
   confidence: number;

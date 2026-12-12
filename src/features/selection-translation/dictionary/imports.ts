@@ -88,9 +88,19 @@ class Reader {
     }
     zero(unit = 1): Uint8Array {
         const start = this.position;
-        while (this.position + unit <= this.bytes.length) {
-            const next = this.take(unit);
-            if (next.every(byte => byte === 0)) return this.bytes.subarray(start, this.position - unit);
+        if (unit === 1) {
+            const end = this.bytes.indexOf(0, start);
+            if (end < 0) throw new Error('Unterminated dictionary key');
+            this.position = end + 1;
+            return this.bytes.subarray(start, end);
+        }
+        const bytes = this.bytes;
+        const limit = bytes.length - 1;
+        for (let pos = start; pos < limit; pos += 2) {
+            if (bytes[pos] === 0 && bytes[pos + 1] === 0) {
+                this.position = pos + 2;
+                return bytes.subarray(start, pos);
+            }
         }
         throw new Error('Unterminated dictionary key');
     }
@@ -188,7 +198,7 @@ function parseMdict(bytes: Uint8Array, media: boolean, limit = DICTIONARY_EXPAND
     const records = offsets.map((offset, index) => {
         const end = offsets[index + 1] ?? total;
         if (offset > end || end > total) throw new Error('Invalid MDict record offset');
-        return all.slice(offset, end);
+        return all.subarray(offset, end);
     });
     return {keys, records, encoding, expanded};
 }
@@ -240,12 +250,33 @@ async function parseYomitan(bytes: Uint8Array): Promise<ImportedDictionary> {
     }
     return checkImportedDictionary({name: typeof metadata.title === 'string' ? metadata.title : 'Yomitan', format: 'Yomitan', entries, resources, css});
 }
+function utf8ByteLength(value: string): number {
+    let bytes = 0;
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code <= 0x7f) {
+            bytes += 1;
+        } else if (code <= 0x7ff) {
+            bytes += 2;
+        } else if (
+            code >= 0xd800 && code <= 0xdbff
+            && index + 1 < value.length
+            && value.charCodeAt(index + 1) >= 0xdc00
+            && value.charCodeAt(index + 1) <= 0xdfff
+        ) {
+            bytes += 4;
+            index += 1;
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
 function checkImportedDictionary(dictionary: ImportedDictionary): ImportedDictionary {
     if (!dictionary.entries.length) throw new Error('No supported dictionary entries found');
     let bytes = dictionary.resources.reduce((sum, resource) => sum + resource.bytes.length, 0);
-    const encoder = new TextEncoder();
     for (const item of dictionary.entries) {
-        bytes += encoder.encode(item.html).length + encoder.encode(item.definition).length + encoder.encode(item.word).length;
+        bytes += utf8ByteLength(item.html) + utf8ByteLength(item.definition) + utf8ByteLength(item.word);
         if (bytes > DICTIONARY_EXPANDED_BYTES) throw new Error('Dictionary index size limit exceeded');
     }
     return dictionary;

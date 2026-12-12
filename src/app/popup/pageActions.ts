@@ -6,7 +6,6 @@
  */
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic} from '@/src/services/diagnostics'
 import type {Config} from '@/src/core/config/model'
-import {getSiteBaseDomain} from '@/src/core/site-rules/domain'
 import {isBrowserTabId} from '@/src/platform/browser/ids'
 import {getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource'
 import type {PopupActiveTab} from './pageContracts'
@@ -47,6 +46,13 @@ export interface PopupPagePorts {
 
 const THUNDERBIRD_MAIL_URL_PATTERN = /^(?:about:(?:3pane|message)$|(?:imap|mailbox|imap-message|mailbox-message|news|snews|nntp):)/iu
 const THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE = 'thunderbirdTranslateMessageTab'
+let siteBaseDomainLoader: Promise<(input: string | URL) => string | null> | undefined
+
+async function resolveSiteBaseDomain(url: string): Promise<string> {
+  if (!/^https?:/iu.test(url.trim())) return ''
+  siteBaseDomainLoader ??= import('@/src/core/site-rules/domain').then(mod => mod.getSiteBaseDomain)
+  return (await siteBaseDomainLoader)(url) || ''
+}
 
 function defaultThunderbirdRuntimeSender(): PopupPagePorts['sendRuntime'] {
   const runtime = (globalThis as {browser?: {runtime?: {sendMessage?: (message: unknown) => Promise<unknown>}}}).browser?.runtime
@@ -109,21 +115,26 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!ports.active()) {ruleOperation = null;state.savingRule = false}
   }
   function capture() {const captured = revision;return () => ports.active() && captured === revision}
-  function bindTab(tab: PopupActiveTab & {id: number}) {
-    state.tabId = tab.id;state.windowId = tab.windowId;state.url = tab.pendingUrl || tab.url || '';state.domain = getSiteBaseDomain(state.url) || ''
+  async function bindTab(tab: PopupActiveTab & {id: number}, isStillCurrent: () => boolean): Promise<boolean> {
+    const url = tab.pendingUrl || tab.url || ''
+    const domain = await resolveSiteBaseDomain(url)
+    if (!isStillCurrent()) return false
+    state.tabId = tab.id;state.windowId = tab.windowId;state.url = url;state.domain = domain
+    return true
   }
   async function hydrate() {
     if (!ports.active()) return
     ruleOperation = null;state.savingRule = false
     invalidate();const current = capture(), sequence = ++readSequence, statusVersion = stateSequence
+    const stillHydrating = () => current() && sequence === readSequence && statusVersion === stateSequence
     documentToken = undefined;ports.onStatus?.(undefined)
     state.tabId = null;state.url = '';state.domain = '';state.translated = false
     state.highlightEnabled = false;state.highlightSupported = true;state.highlightKnown = false;state.highlightBusy = false
     try {
       const tab = await ports.getTab()
-      if (!current() || sequence !== readSequence || statusVersion !== stateSequence) return
+      if (!stillHydrating()) return
       if (!isBrowserTabId(tab?.id)) {ports.onFailure?.(diagnoseFailure(undefined, {reason: 'source-closed'}));return}
-      bindTab(tab as PopupActiveTab & {id: number})
+      if (!await bindTab(tab as PopupActiveTab & {id: number}, stillHydrating)) return
       if (ports.openPdf && getPdfSourceUrl(state.url)) return
       try {
         const response = await ports.send(tab.id, {type: 'getFullPageTranslationState'}) as {
@@ -150,11 +161,14 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     const tab = await ports.getTab()
     if (!current()) return
     if (!isBrowserTabId(tab?.id)) throw new Error('No active tab')
-    if (state.tabId !== null && (state.tabId !== tab.id || state.url !== (tab.pendingUrl || tab.url || ''))) {
+    const nextUrl = tab.pendingUrl || tab.url || ''
+    if (state.tabId !== null && (state.tabId !== tab.id || state.url !== nextUrl)) {
       // 新页面先读取自己的真值，旧页面的 restore/fullPage 意图不能移交给它。
       await hydrate();return
     }
-    bindTab(tab as PopupActiveTab & {id: number});return tab.id
+    if (state.tabId === tab.id && state.url === nextUrl) {state.windowId = tab.windowId;return tab.id}
+    if (!await bindTab(tab as PopupActiveTab & {id: number}, current)) return
+    return tab.id
   }
   async function translate(action: 'fullPage' | 'restore' | 'section', success: (response: {isTranslated?: unknown}) => void, failure: string, allowPdf = false) {
     const task = begin();if (!task) return

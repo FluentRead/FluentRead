@@ -5,6 +5,7 @@
  * 模块边界：本文件只管理可逆的浏览器视口状态与延迟回调，具体重启目标仍由全文 runtime 决定。
  */
 import {getComposedParent, maxComposedAncestorDepth} from '@/src/core/translation/public';
+import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import type {FullPageScrollDirection} from './fullPagePriority';
 import {asHTMLElement, isElementNode} from './mutationObservation';
 
@@ -313,8 +314,14 @@ export function withFullPageViewportAnchor<T>(callback: () => T, excludedNodes: 
 
 interface QueuedFullPageCommit {
     readonly node: Node;
+    readonly prepare?: () => void;
     readonly run: () => void;
     readonly wrapBatch?: <T>(run: () => T) => T;
+}
+
+export interface FullPageTwoPhaseCommit<P, T> {
+    readonly prepare: () => P;
+    readonly apply: (prepared: P) => T;
 }
 
 let queuedFullPageCommits: QueuedFullPageCommit[] = [];
@@ -347,6 +354,14 @@ function flushFullPageCommitBatch(): void {
     const wrapBatch = batch.find((item) => item.wrapBatch)?.wrapBatch;
     withFullPageViewportAnchor(() => {
         const execute = () => {
+            // 阶段 1：集中完成本批所有两阶段提交的纯只读快照与样式准备，杜绝读写交错触发逐项同步重排。
+            const hasPrepare = batch.some((item) => item.prepare);
+            if (hasPrepare) {
+                withSynchronousDomReadCache(getActiveDomReadCache() ?? createSynchronousDomReadCache(true), () => {
+                    for (const item of batch) item.prepare?.();
+                });
+            }
+            // 阶段 2：集中写入 DOM，再由 wrapBatch 统一执行截断复核与渲染隔离。
             for (const item of batch) item.run();
         };
         if (wrapBatch) wrapBatch(execute);
@@ -355,21 +370,42 @@ function flushFullPageCommitBatch(): void {
     if (queuedFullPageCommits.length > 0) scheduleFullPageCommitFlush();
 }
 
-/** 合并同帧就绪的全文译文提交到单次锚点事务中，减少 Safari WebKit 同步重排，同时按批上限让出渲染帧。 */
-export function runInFullPageCommitBatch<T>(
+/** 合并同帧就绪的全文译文提交到单次锚点事务中，支持纯读准备 + 批量写入两阶段消除同步重排，同时按批上限让出渲染帧。 */
+export function runInFullPageCommitBatch<T, P = undefined>(
     node: Node,
-    run: () => T,
+    run: (() => T) | FullPageTwoPhaseCommit<P, T>,
     wrapBatch?: <R>(execute: () => R) => R,
 ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-        queuedFullPageCommits.push({
-            node,
-            ...(wrapBatch ? {wrapBatch} : {}),
-            run: () => {
-                try { resolve(run()); }
-                catch (error) { reject(error); }
-            },
-        });
+        if (typeof run === 'function') {
+            queuedFullPageCommits.push({
+                node,
+                ...(wrapBatch ? {wrapBatch} : {}),
+                run: () => {
+                    try { resolve(run()); }
+                    catch (error) { reject(error); }
+                },
+            });
+        } else {
+            let prepared!: P;
+            let failed = false;
+            queuedFullPageCommits.push({
+                node,
+                ...(wrapBatch ? {wrapBatch} : {}),
+                prepare: () => {
+                    try { prepared = run.prepare(); }
+                    catch (error) {
+                        failed = true;
+                        reject(error);
+                    }
+                },
+                run: () => {
+                    if (failed) return;
+                    try { resolve(run.apply(prepared)); }
+                    catch (error) { reject(error); }
+                },
+            });
+        }
         scheduleFullPageCommitFlush();
     });
 }

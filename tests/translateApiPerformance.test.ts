@@ -385,10 +385,10 @@ describe('translation API request lifecycle performance', () => {
       translateText(`Readable source ${index}`, 'Context'));
     await expect(Promise.all(requests)).resolves.toHaveLength(24);
 
-    // 所有 45 秒请求计时器均已清除，只剩共享的 500 毫秒计数持久化计时器。
+    // 所有 45 秒请求计时器均已清除，只剩共享的 5 秒计数持久化计时器。
     expect(vi.getTimerCount()).toBe(1);
     expect(mocks.persistCountIncrement).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(mocks.persistCountIncrement).toHaveBeenCalledTimes(1);
     expect(mocks.persistCountIncrement).toHaveBeenCalledWith(
       24,
@@ -407,7 +407,7 @@ describe('translation API request lifecycle performance', () => {
       .mockResolvedValueOnce(1);
 
     await expect(translateText('Retryable count source', 'Context', {maxRetries: 0})).resolves.toBe('译文');
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(mocks.persistCountIncrement).toHaveBeenCalledTimes(1);
     const firstOperationId = mocks.persistCountIncrement.mock.calls[0]?.[2];
 
@@ -1268,7 +1268,7 @@ describe('translation API request lifecycle performance', () => {
     await expect(second).resolves.toBe('第二段译文');
     // 第一条已取消请求不计数，第二条成功请求仍保留共享的延迟持久化任务。
     expect(vi.getTimerCount()).toBe(1);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(mocks.persistCountIncrement).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -1487,7 +1487,7 @@ describe('translation API request lifecycle performance', () => {
     transport.resolve('迟到译文');
     await expect(next).resolves.toBe('下一个译文');
     expect(mocks.sendMessage).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(mocks.persistCountIncrement).toHaveBeenCalledWith(1, expect.any(Function), expect.any(String));
   });
 

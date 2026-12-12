@@ -152,9 +152,13 @@ export function extendRemoteConfigBuildConfig(
     viteConfig: {plugins?: unknown[]},
 ): void {
     const remoteOnlyTypes = new Set(['content-script', 'popup', 'options', 'unlisted-page', 'sidepanel']);
+    const isRemoteOrModuleWorker = (entrypoint: {type: string; name?: string}): boolean =>
+        remoteOnlyTypes.has(entrypoint.type)
+        || (entrypoint.type === 'unlisted-script' && typeof entrypoint.name === 'string' && MODULE_WORKER_NAMES.has(entrypoint.name));
     if (entrypoints.length === 0
         || isAllBridgesOrWorklet(entrypoints)
-        || !entrypoints.every((entrypoint) => remoteOnlyTypes.has(entrypoint.type))) return;
+        || !entrypoints.some((entrypoint) => remoteOnlyTypes.has(entrypoint.type))
+        || !entrypoints.every(isRemoteOrModuleWorker)) return;
     viteConfig.plugins = [...(viteConfig.plugins ?? []), remoteConfigStorageBuildPlugin()];
 }
 
@@ -656,8 +660,8 @@ function isModuleBackgroundEntrypoint(entry: {type: string; options?: unknown}):
 }
 
 /**
- * 将同属扩展源的模块 Worker（以及 Chrome/Edge MV3 的 ESM background service worker）合并入扩展 UI 页面多页构建组，
- * 使后台、词典与离屏 Worker 直接复用 UI 页面已有的 Dexie、tldts、JSZip、pako、ONNX 工具与共享逻辑块，消除跨组重复打包。
+ * 将同属扩展源的模块 Worker 合并入扩展 UI 页面多页构建组，使词典与离屏 Worker 复用 UI 页面共享块；
+ * MV3 ESM background 保持独立构建组，确保后台继续获得 scoped zh-CN 裁剪且不导致扩展 UI 页面跳过 remoteConfigStorageBuildPlugin。
  */
 export function mergeModuleWorkersIntoExtensionPages(groups: EntrypointGroup[]): void {
     const pagesIndex = groups.findIndex((group) => Array.isArray(group) && hasExtensionUiPages(group));
@@ -671,16 +675,6 @@ export function mergeModuleWorkersIntoExtensionPages(groups: EntrypointGroup[]):
         pagesGroup.push(...workersGroup);
         groups.splice(workersIndex, 1);
     }
-    for (let index = groups.length - 1; index >= 0; index -= 1) {
-        const group = groups[index];
-        if (!Array.isArray(group) && isModuleBackgroundEntrypoint(group)) {
-            pagesGroup.push(group);
-            groups.splice(index, 1);
-        } else if (Array.isArray(group) && group.length === 1 && isModuleBackgroundEntrypoint(group[0])) {
-            pagesGroup.push(group[0]);
-            groups.splice(index, 1);
-        }
-    }
 }
 
 /** 判断当前构建组是否为共享 ESM 依赖块的内容脚本组合。 */
@@ -691,13 +685,12 @@ export function isSharedContentScriptGroup(entrypoints: readonly {type: string; 
         && SHARED_CONTENT_SCRIPT_NAMES.has(entrypoint.name));
 }
 
-/** 判断构建组是否包含扩展 UI 页面（允许同时合并模块 Worker 及 MV3 ESM background）。 */
+/** 判断构建组是否包含扩展 UI 页面（允许同时合并模块 Worker）。 */
 export function hasExtensionUiPages(entrypoints: readonly {type: string; name?: string; options?: unknown}[]): boolean {
     return entrypoints.length > 0
         && entrypoints.some((entrypoint) => EXTENSION_UI_PAGE_TYPES.has(entrypoint.type))
         && entrypoints.every((entrypoint) => EXTENSION_UI_PAGE_TYPES.has(entrypoint.type)
-            || (entrypoint.type === 'unlisted-script' && typeof entrypoint.name === 'string' && MODULE_WORKER_NAMES.has(entrypoint.name))
-            || isModuleBackgroundEntrypoint(entrypoint));
+            || (entrypoint.type === 'unlisted-script' && typeof entrypoint.name === 'string' && MODULE_WORKER_NAMES.has(entrypoint.name)));
 }
 
 /**
@@ -924,13 +917,37 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/personal-corrections/matching.ts',
             'src/core/personal-corrections/model.ts',
             'src/core/personal-corrections/store.ts',
-            // Lightweight core & service translation pure modules
+            // Lightweight core translation pure modules
             'src/core/translation/documentLiterals.ts',
             'src/core/translation/nativeBatch.ts',
             'src/core/translation/emojiLiterals.ts',
             'src/core/translation/subtitleContext.ts',
             'src/core/translation/languages.ts',
             'src/core/translation/result.ts',
+            // Pure worker-clean platform & shared utilities (never include webextension-polyfill / WXT browser APIs)
+            'src/platform/http/errors.ts',
+            'src/platform/http/runtime.ts',
+            'src/platform/dom/visualViewport.ts',
+            'src/platform/browser/capabilities.ts',
+            'src/platform/storage/credentialContext.ts',
+            'src/platform/storage/configEncryption.ts',
+            'src/platform/assets/verifiedAssetCache.ts',
+            'src/platform/chatgpt-plan/buildMode.ts',
+            'src/shared/dom/editingTarget.ts',
+            'src/shared/dom/downloadTextFile.ts',
+            'src/shared/function/throttle.ts',
+            'src/shared/function/truncateUtf16.ts',
+            'src/shared/function/sha256.ts',
+            'src/ui/translationLoadingIndicator.ts',
+        ],
+        aliasLocalFiles: [
+            'src/core/config/model.ts',
+            'src/core/config/sensitiveKeys.ts',
+            'src/core/personal-corrections/public.ts',
+        ],
+    }),
+    defineBridgeBundle('services-core', {
+        localFiles: [
             'src/services/translation/requestSnapshot.ts',
             'src/services/translation/context/discourse.ts',
             'src/services/translation/context/pageDiscourse.ts',
@@ -939,7 +956,19 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/services/translation/errors.ts',
             'src/services/translation/capabilities.ts',
             'src/services/translation/requestScheduler.ts',
-            // Pure worker-clean feature, platform & service utilities (never include webextension-polyfill / WXT browser APIs)
+            'src/services/config/application.ts',
+            'src/services/config/authority.ts',
+            'src/services/config/mutationClient.ts',
+            'src/services/config/historyRuntime.ts',
+            'src/services/config/history.ts',
+            'src/services/config/count.ts',
+            'src/services/config/protocol.ts',
+            'src/services/config/schema.ts',
+            'src/services/personal-corrections/protocol.ts',
+        ],
+    }),
+    defineBridgeBundle('feature-domains', {
+        localFiles: [
             'src/features/video-subtitle/frameProtocol.ts',
             'src/features/video-subtitle/transcription.ts',
             'src/features/image-translation/core.ts',
@@ -975,34 +1004,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/document-translation/core/paperPdfSites.ts',
             'src/features/hypothesis/selection.ts',
             'src/features/share-card/export.ts',
-            'src/platform/http/errors.ts',
-            'src/platform/http/runtime.ts',
-            'src/platform/dom/visualViewport.ts',
-            'src/platform/browser/capabilities.ts',
-            'src/platform/storage/credentialContext.ts',
-            'src/platform/storage/configEncryption.ts',
-            'src/platform/assets/verifiedAssetCache.ts',
-            'src/platform/chatgpt-plan/buildMode.ts',
-            'src/services/config/application.ts',
-            'src/services/config/authority.ts',
-            'src/services/config/mutationClient.ts',
-            'src/services/config/historyRuntime.ts',
-            'src/services/config/history.ts',
-            'src/services/config/count.ts',
-            'src/services/config/protocol.ts',
-            'src/services/config/schema.ts',
-            'src/services/personal-corrections/protocol.ts',
-            'src/shared/dom/editingTarget.ts',
-            'src/shared/dom/downloadTextFile.ts',
-            'src/shared/function/throttle.ts',
-            'src/shared/function/truncateUtf16.ts',
-            'src/shared/function/sha256.ts',
-            'src/ui/translationLoadingIndicator.ts',
-        ],
-        aliasLocalFiles: [
-            'src/core/config/model.ts',
-            'src/core/config/sensitiveKeys.ts',
-            'src/core/personal-corrections/public.ts',
         ],
     }),
 ];
@@ -1063,6 +1064,20 @@ const SHARED_LANG_DETECT_CHUNK_PATTERN = buildChunkModulePattern(
 
 const SHARED_HIGHLIGHT_CHUNK_PATTERN = /[\\/]src[\\/]features[\\/]information-highlight[\\/]domain[\\/]/u;
 
+const SHARED_FEATURE_DOMAINS_CHUNK_PATTERN = buildChunkModulePattern([
+    ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-feature-domains')?.localFiles ?? []),
+    'src/features/document-translation/core/arxivPaperUrl.ts',
+]);
+
+const SHARED_SERVICES_CORE_CHUNK_PATTERN = buildChunkModulePattern([
+    ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-services-core')?.localFiles ?? []),
+    'src/services/config/authorityState.ts',
+    'src/services/config/authorityPersistence.ts',
+    'src/services/config/authoritySync.ts',
+    'src/services/config/mutationClientState.ts',
+    'src/services/config/mutationClientExecution.ts',
+]);
+
 const SHARED_CORE_CHUNK_MODULE_PATHS: readonly string[] = [
     ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-core')?.localFiles ?? []),
     'src/core/config/sensitiveKeys.ts',
@@ -1080,12 +1095,6 @@ const SHARED_CORE_CHUNK_MODULE_PATHS: readonly string[] = [
     'src/core/translation/slotProtocol.ts',
     'src/core/translation/documentMathProtection.ts',
     'src/core/xml/safeXml.ts',
-    'src/features/document-translation/core/arxivPaperUrl.ts',
-    'src/services/config/authorityState.ts',
-    'src/services/config/authorityPersistence.ts',
-    'src/services/config/authoritySync.ts',
-    'src/services/config/mutationClientState.ts',
-    'src/services/config/mutationClientExecution.ts',
 ];
 
 const SHARED_CORE_CHUNK_PATTERN = new RegExp(
@@ -1181,10 +1190,11 @@ export function extensionSharedContentBridgePlugin(projectRoot = PROJECT_ROOT) {
 }
 
 export function extendExtensionSharedContentBridgeConfig(
-    entrypoints: readonly {type: string; name?: string}[],
+    entrypoints: readonly {type: string; name?: string; options?: unknown}[],
     viteConfig: {plugins?: unknown[]},
 ): void {
-    if (!hasExtensionUiPages(entrypoints)) return;
+    const isModuleBackgroundOnly = entrypoints.length > 0 && entrypoints.every(isModuleBackgroundEntrypoint);
+    if (!hasExtensionUiPages(entrypoints) && !isModuleBackgroundOnly) return;
     viteConfig.plugins = [extensionSharedContentBridgePlugin(), ...(viteConfig.plugins ?? [])];
 }
 
@@ -1587,6 +1597,8 @@ export function configureSharedContentScriptBuild(
                         {name: 'cs-translation-dom', priority: 41, includeDependenciesRecursively: false, test: SHARED_TRANSLATION_DOM_CHUNK_PATTERN},
                         {name: 'cs-lang-detect', priority: 40, includeDependenciesRecursively: false, test: SHARED_LANG_DETECT_CHUNK_PATTERN},
                         {name: 'cs-highlight', priority: 40, includeDependenciesRecursively: false, test: SHARED_HIGHLIGHT_CHUNK_PATTERN},
+                        {name: 'cs-feature-domains', priority: 39, includeDependenciesRecursively: false, test: SHARED_FEATURE_DOMAINS_CHUNK_PATTERN},
+                        {name: 'cs-services-core', priority: 38, includeDependenciesRecursively: false, test: SHARED_SERVICES_CORE_CHUNK_PATTERN},
                         {name: 'cs-shared-core', priority: 35, includeDependenciesRecursively: false, test: SHARED_CORE_CHUNK_PATTERN},
                         {name: 'vue-runtime', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]|[\\/]src[\\/]ui[\\/]i18n[\\/]legacyDom(?:\.[jt]s)?$)/u},
                         {name: 'cs-html-entities', priority: 30, test: /(?:[\\/]node_modules[\\/]entities[\\/]|fluentread-entities-slim|[\\/]src[\\/]shared[\\/]text[\\/]htmlEntities(?:\.[jt]s)?$)/u},
@@ -1604,9 +1616,53 @@ export function configureSharedContentScriptBuild(
     config.plugins = [...(config.plugins ?? []), sharedContentScriptBuildPlugin(entrypoints, isProduction)];
 }
 
+const POPUP_CRAFT_SKIN_SECTION_HEADER = /\/\*\s*={10,}\r?\n\s*\d+\.\s+[^\r\n]*?\(([a-z0-9-]+)\)[^\r\n]*\r?\n\s*={10,}\s*\*\//gu;
+
+/** 从单一真相源 popup-skins-themes.css 按皮肤 ID 精确切片单套 craft 皮肤 CSS，供 Popup 按需动态加载。 */
+export function extractPopupCraftSkinCss(themesCss: string, skinId: string): string | null {
+    const matches = [...themesCss.matchAll(POPUP_CRAFT_SKIN_SECTION_HEADER)];
+    for (let i = 0; i < matches.length; i += 1) {
+        const match = matches[i]!;
+        if (match[1] !== skinId) continue;
+        const start = match.index!;
+        const end = i + 1 < matches.length ? matches[i + 1]!.index! : themesCss.length;
+        return themesCss.slice(start, end).trim();
+    }
+    return null;
+}
+
+/** 将 popup-skins-themes.css?skin=<id> 拆分为独立虚拟 CSS 模块，确保 Popup 默认皮肤 0 B、工艺皮肤仅加载单套 ~3–4 KiB。 */
+export function popupCraftSkinSplitBuildPlugin(projectRoot = PROJECT_ROOT) {
+    const themesPath = normalizeModulePath(resolve(projectRoot, 'src/ui/styles/interface-skins/popup-skins-themes.css'));
+    const virtualPrefix = '\0fluentread-popup-craft-skin:';
+    let cachedThemesCss: string | null = null;
+    const readThemesCss = () => (cachedThemesCss ??= fs.readFileSync(themesPath, 'utf8'));
+    return {
+        name: 'fluentread-popup-craft-skin-split',
+        enforce: 'pre' as const,
+        resolveId(source: string) {
+            const queryIndex = source.indexOf('?skin=');
+            if (queryIndex < 0) return null;
+            const filePart = normalizeModulePath(source.slice(0, queryIndex));
+            if (!filePart.endsWith('src/ui/styles/interface-skins/popup-skins-themes.css')) return null;
+            const skinId = source.slice(queryIndex + '?skin='.length).split('&', 1)[0] ?? '';
+            if (!/^[a-z0-9-]+$/u.test(skinId)) return null;
+            return `${virtualPrefix}${skinId}.css`;
+        },
+        load(id: string) {
+            if (!id.startsWith(virtualPrefix) || !id.endsWith('.css')) return null;
+            const skinId = id.slice(virtualPrefix.length, -'.css'.length);
+            const slice = extractPopupCraftSkinCss(readThemesCss(), skinId);
+            if (!slice) throw new Error(`Unknown popup craft skin CSS slice: ${skinId}`);
+            return slice;
+        },
+    };
+}
+
 /** 页面与合并后的模块 Worker 共用的框架、域名数据、简体中文目录与按域合并块，大幅减少碎片 chunk 与 ZIP 目录开销。 */
 export function configureExtensionUiChunks(entrypoints: readonly {type: string; name?: string}[], config: InlineConfig): void {
     if (!hasExtensionUiPages(entrypoints) || config.build?.lib) return;
+    config.plugins = [popupCraftSkinSplitBuildPlugin(), ...(config.plugins ?? [])];
     const build = config.build ??= {};
     const rolldown = build.rolldownOptions ??= {};
     const output = rolldown.output ??= {};
@@ -1616,8 +1672,10 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
             groups: [
                 // 将极小的 Vite 异步预加载辅助函数独立成块，防止 Rolldown 将其塞进重型功能块导致 popup/options 冷启动连带拉入 AI/OCR/PDF 运行时。
                 {name: 'vite-preload', priority: 50, test: /vite[\\/]preload-helper\.js$/u},
-                {name: 'vendor-storage', priority: 35, test: /[\\/]node_modules[\\/](?:dexie|@noble[\\/][^\\/]+)[\\/]/u},
-                {name: 'vendor-archive', priority: 35, test: /[\\/]node_modules[\\/](?:jszip|pako)[\\/]/u},
+                {name: 'vendor-dexie', priority: 35, test: /[\\/]node_modules[\\/]dexie[\\/]/u},
+                {name: 'vendor-jszip', priority: 35, test: /[\\/]node_modules[\\/]jszip[\\/]/u},
+                {name: 'vendor-pako', priority: 35, test: /[\\/]node_modules[\\/]pako[\\/]/u},
+                {name: 'vendor-noble', priority: 35, test: /[\\/]node_modules[\\/]@noble[\\/][^\\/]+[\\/]/u},
                 {name: 'vue-runtime', priority: 30, test: /[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]/u},
                 {name: 'domain-parser', priority: 30, test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
                 {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!pdfWorkspace(?:\.[jt]s)?$)|fluentread-compact-zh-cn)/u},

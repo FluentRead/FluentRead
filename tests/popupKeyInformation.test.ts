@@ -62,7 +62,7 @@ vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language, bundleRevision,
 vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceFont() {}, applyInterfaceSkin() {}, persistPopupStartupAppearance() {}, resolveRuntimeInterfaceSkin: (skin: unknown) => skin || 'default'}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', areaTranslation: true, imageTranslation: true}}));
 vi.mock('@element-plus/icons-vue', () => ({Setting: {render: () => null}}));
-vi.mock('element-plus/es/components/tooltip/index', () => ({ElTooltip: {inheritAttrs: false,
+vi.mock('@/src/ui/components/UiTooltip.vue', () => ({__esModule: true, default: {inheritAttrs: false,
   setup(_: unknown, {attrs, slots, expose}: any) {expose({onClose() {}, hide() {}});return () => [slots.default?.(),
     slots.content ? runtime.h('span', {'data-tooltip-content': 'true', 'data-tooltip-disabled': String(Boolean(attrs.disabled)), hidden: true}, slots.content()) : null];}}}));
 vi.mock('@/src/app/popup/PopupDrawer', () => ({__esModule: true, default: {setup(_: unknown, {attrs, slots}: any) {

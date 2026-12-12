@@ -96,6 +96,7 @@ interface OpenAICompatibleResponseBody {
 }
 
 const PRE_NORMALIZED_TEXT_RESPONSES = new WeakMap<Response, string>();
+const NORMALIZED_RESPONSE_ENCODER = new TextEncoder();
 
 /** 读取并释放由 normalizeSuccessfulTextResponse 预校验提取的文本，避免 standalone 执行器二次流式解析。 */
 function consumePreNormalizedOpenAIText(response: Response): string | undefined {
@@ -174,7 +175,15 @@ async function normalizeSuccessfulTextResponse(
     headers.set('content-type', 'application/json');
     // 克隆已读完且下游改读重建响应，原始 tee 分支不会再被消费；立即丢弃其缓存。
     cancelUnreadResponseBody(response);
-    const normalizedResponse = new Response(JSON.stringify(normalizedBody), {
+    // 生产路径经 PRE_NORMALIZED_TEXT_RESPONSES 直接消费文本并 cancel body；
+    // highWaterMark: 0 的惰性 ReadableStream 仅在调用方真实读取 body 时才执行 JSON.stringify。
+    const lazyBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(NORMALIZED_RESPONSE_ENCODER.encode(JSON.stringify(normalizedBody)));
+        controller.close();
+      },
+    }, {highWaterMark: 0});
+    const normalizedResponse = new Response(lazyBody, {
       status: response.status,
       statusText: response.statusText,
       headers,

@@ -324,6 +324,7 @@ describe('统计库没有给出候选时', () => {
         const isolatedIdentify = await import('@/src/core/language/identify');
         expect(isolatedIdentify.identifyTextLanguage('Welcome to the settings page.')).toEqual({status: 'unknown', languages: []});
         expect(isolated.detectlang('Welcome to the settings page.')).toBe('und');
+        expect(isolated.detectlang('Hallo Welt.')).toBe('und');
         expect(isolated.shouldSkipTranslationForTarget('Welcome to the settings page.', 'en')).toBe(false);
         vi.doUnmock('franc-min');
         vi.resetModules();

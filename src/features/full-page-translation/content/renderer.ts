@@ -6,6 +6,11 @@
  */
 import type {TranslationCandidate} from "@/src/core/translation/types";
 import {
+    buildWholeBlockTranslationSource,
+    normalizeTranslationText,
+    type TranslationSourceSnapshot,
+} from "@/src/core/translation/public";
+import {
     createSynchronousDomReadCache,
     getActiveDomReadCache,
     getCachedComputedStyle,
@@ -379,6 +384,11 @@ function createBilingualTranslationContent(
     return content;
 }
 
+function syncListViewHeadingBilingualMarker(node: HTMLElement): void {
+    const heading = node.closest?.('[data-listview-item-title-container="true"] > h3');
+    if (heading) heading.setAttribute('data-fr-listview-bilingual', 'true');
+}
+
 function insertPreparedBilingualTranslationContent(
     node: HTMLElement,
     content: HTMLElement,
@@ -400,6 +410,51 @@ function insertPreparedBilingualTranslationContent(
     } else {
         node.appendChild(content);
     }
+    syncListViewHeadingBilingualMarker(node);
+}
+
+/** 直接把译文写入脱离文档的快照克隆，避免为 sourceSkeleton 路径执行无用的 innerHTML 序列化。 */
+export function populateBilingualSnapshotClone(
+    snapshot: TranslationSourceSnapshot,
+    translations: readonly string[],
+): string {
+    if (!snapshot.clone) return translations.join('');
+    const slotCount = snapshot.slots.length;
+    const isWholeBlock = slotCount > 1
+        && translations.length === slotCount
+        && Boolean(normalizeTranslationText(translations[0]!))
+        && translations.slice(1).every((translation) => !normalizeTranslationText(translation))
+        && buildWholeBlockTranslationSource(snapshot) !== null;
+    if (isWholeBlock) {
+        const doc = snapshot.clone.ownerDocument;
+        const nodes: Node[] = [];
+        translations[0]!.trim().split(/\r?\n/u).forEach((line, index) => {
+            if (index > 0) nodes.push(doc.createElement('br'));
+            if (line) nodes.push(doc.createTextNode(line));
+        });
+        snapshot.clone.replaceChildren(...nodes);
+        return translations[0]!;
+    }
+    snapshot.slots.forEach((slot, index) => {
+        const translation = translations[index];
+        if (translation !== undefined) slot.node.nodeValue = `${slot.prefix}${translation}${slot.suffix}`;
+    });
+    return translations.join('');
+}
+
+const preparedBilingualBySkeleton = new WeakMap<HTMLElement, {readonly node: HTMLElement; readonly content: HTMLElement}>();
+
+/** 阶段 1 纯只读构建双语译文包装器并按 sourceSkeleton 登记，供阶段 2 appendBilingualTranslation 零重排复用。 */
+export function prepareBilingualTranslationContent(
+    node: HTMLElement,
+    text: string,
+    renderOptions: BilingualTranslationRenderOptions = {},
+): HTMLElement {
+    const content = createBilingualTranslationContent(node, text, renderOptions);
+    if (renderOptions.sourceSkeleton) {
+        preparedBilingualBySkeleton.set(renderOptions.sourceSkeleton, {node, content});
+    }
+    return content;
 }
 
 function insertBilingualTranslationContent(
@@ -407,9 +462,12 @@ function insertBilingualTranslationContent(
     text: string,
     renderOptions: BilingualTranslationRenderOptions = {},
 ): HTMLElement {
-    const content = createBilingualTranslationContent(node, text, renderOptions);
+    const prebuilt = renderOptions.sourceSkeleton ? preparedBilingualBySkeleton.get(renderOptions.sourceSkeleton) : undefined;
+    const content = prebuilt && prebuilt.node === node
+        ? (preparedBilingualBySkeleton.delete(renderOptions.sourceSkeleton!), prebuilt.content)
+        : createBilingualTranslationContent(node, text, renderOptions);
     insertPreparedBilingualTranslationContent(node, content, renderOptions);
-    alignManpageTranslation(node, content);
+    if (!activeBilingualRenderBatch) alignManpageTranslation(node, content);
     return content;
 }
 
@@ -438,6 +496,7 @@ export function withBilingualRenderCommitBatch<T>(callback: () => T): T {
         if (pending.length > 0) {
             const connected = pending.filter((entry) => entry.node.isConnected && entry.content.isConnected);
             if (connected.length > 0) {
+                for (const entry of connected) alignManpageTranslation(entry.node, entry.content);
                 const ensureTruncation = createTranslationTruncationLayoutBatch();
                 for (const entry of connected) ensureTruncation(entry.node);
                 const contained = enableBilingualRenderingContainmentBatch(connected.map((entry) => entry.content));
@@ -470,6 +529,13 @@ export function appendBilingualTranslationsBatch(
     return prepared;
 }
 
+const REAL_BILINGUAL_APPENDER = Symbol('fluentread-real-bilingual-appender');
+
+/** 区分真实双语渲染器与单测替身，避免仅替换 appendBilingualTranslation 的测试误触发阶段 1 真实字体渲染。 */
+export function isNativeBilingualAppender(fn: unknown): boolean {
+    return Boolean(fn && (fn as Record<symbol, boolean>)[REAL_BILINGUAL_APPENDER]);
+}
+
 export function appendBilingualTranslation(
     node: HTMLElement,
     text: string,
@@ -487,6 +553,7 @@ export function appendBilingualTranslation(
     enableBilingualRenderingContainment(content);
     return content;
 }
+(appendBilingualTranslation as unknown as Record<symbol, boolean>)[REAL_BILINGUAL_APPENDER] = true;
 
 /** 来源骨架变化但 provider 槽未变时，就地更新 wrapper，避免原文帧和重复请求。 */
 export function refreshBilingualTranslation(

@@ -31,6 +31,7 @@ import {
   buildModifiedSettingsOverview,
   buildSingleFieldResetPatch,
   buildSingleFieldRestorePatch,
+  countModifiedSettings,
   filterModifiedSettingsGroups,
   isSafeResettableDiffKey,
   resolveModifiedSettingDestination,
@@ -189,6 +190,7 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
   it('returns zero changes for default config and never leaks raw credentials/tokens', () => {
     const defaults = new Config();
     expect(buildModifiedSettingsOverview(defaults)).toEqual({count: 0, groups: []});
+    expect(countModifiedSettings(defaults)).toBe(0);
 
     const withSecrets = new Config();
     withSecrets.token.deepseek = 'sk-secret-raw-token-12345';

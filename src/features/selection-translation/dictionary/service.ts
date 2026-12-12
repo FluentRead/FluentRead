@@ -41,35 +41,88 @@ function toCard(entry: DictionaryEntry, recipe: DictionaryRecipe): WordCardData 
         origin: entry.etymology || undefined, sources: [{id: `recipe:${recipe.id}`, label: recipe.name, url: entry.sourceUrl}], dictionaryEntry: entry};
 }
 const mediaTypes: Record<string, string> = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', woff: 'font/woff', woff2: 'font/woff2'};
+const LOCAL_CACHE_MAX_ENTRIES = 64;
+const localEntryCache = new Map<string, DictionaryEntry | null>();
+const UTF8_DECODER = new TextDecoder();
+let sharedLocalRepository: DictionaryRepository | null = null;
+
+function getLocalRepository(): DictionaryRepository {
+    if (!sharedLocalRepository) {
+        sharedLocalRepository = new DictionaryRepository();
+    }
+    return sharedLocalRepository;
+}
+
+function cacheLocalEntry(key: string, value: DictionaryEntry | null): void {
+    if (localEntryCache.size >= LOCAL_CACHE_MAX_ENTRIES) {
+        localEntryCache.delete(localEntryCache.keys().next().value!);
+    }
+    localEntryCache.set(key, value);
+}
+
+export function invalidateLocalDictionaryCache(localId?: string): void {
+    if (!localId) {
+        localEntryCache.clear();
+        return;
+    }
+    const prefix = `${localId}\0`;
+    for (const key of localEntryCache.keys()) {
+        if (key.startsWith(prefix)) localEntryCache.delete(key);
+    }
+}
+
 async function localEntry(recipe: DictionaryRecipe, word: string): Promise<DictionaryEntry | null> {
-    const database = new DictionaryRepository();
-    try {
-        let {metadata, entries} = await database.lookup(recipe.localId, word);
-        const aliases = new Set([word]);
-        for (let depth = 0; entries.length === 1 && entries[0].html.startsWith('@@@LINK='); depth++) {
-            const target = normalizeDictionaryWord(entries[0].html.slice(8).trim());
-            if (!target || aliases.has(target) || depth >= 8) throw new Error('Invalid local dictionary alias');
-            aliases.add(target);
-            ({metadata, entries} = await database.lookup(recipe.localId, target));
-        }
-        if (!entries.length) return null;
-        let html = entries.map(item => item.html).join('<hr>'), css = metadata.css;
-        const paths = [...new Set([...html.matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi), ...css.matchAll(/url\(\s*["']?([^\s"')]+)["']?\s*\)/gi)].map(match => match[1]))].slice(0, 32);
-        let total = 0;
-        for (const path of paths) {
-            const clean = path.replace(/^(?:sound|file):\/\//i, '').replaceAll('\\', '/').replace(/^\/+/, '');
-            if (clean.split('/').includes('..')) continue;
-            const resource = await database.resources.get([recipe.localId, clean]);
-            if (resource && /\.css$/i.test(clean) && resource.bytes.length <= 262144) {css += `\n${new TextDecoder().decode(resource.bytes)}`; continue;}
-            const mime = mediaTypes[clean.slice(clean.lastIndexOf('.') + 1).toLowerCase()];
-            if (!resource || !mime || resource.bytes.length > 1024 * 1024 || total + resource.bytes.length > 2 * 1024 * 1024) continue;
-            total += resource.bytes.length;
-            const url = `data:${mime};base64,${encodeBytesToBase64(resource.bytes)}`;
-            html = html.replaceAll(path, url); css = css.replaceAll(path, url);
-        }
-        return {...EMPTY_DICTIONARY_FIELDS, word: entries[0].word, phonetic: entries[0].phonetic,
-            definition: entries.map(item => item.definition).join('\n'), html, css, source: recipe.name, sourceUrl: ''};
-    } finally {database.close();}
+    const database = getLocalRepository();
+    const currentMetadata = await database.dictionaries.get(recipe.localId);
+    if (!currentMetadata) {
+        invalidateLocalDictionaryCache(recipe.localId);
+        throw new Error('Local dictionary is not installed on this device');
+    }
+    const cacheKey = `${recipe.localId}\0${currentMetadata.created}\0${recipe.name}\0${word}`;
+    if (localEntryCache.has(cacheKey)) {
+        const cached = localEntryCache.get(cacheKey)!;
+        localEntryCache.delete(cacheKey);
+        localEntryCache.set(cacheKey, cached);
+        return cached;
+    }
+    let metadata = currentMetadata;
+    let entries = await database.entries.where('[dictionaryId+key]').equals([recipe.localId, word]).limit(8).toArray();
+    const aliases = new Set([word]);
+    for (let depth = 0; entries.length === 1 && entries[0].html.startsWith('@@@LINK='); depth++) {
+        const target = normalizeDictionaryWord(entries[0].html.slice(8).trim());
+        if (!target || aliases.has(target) || depth >= 8) throw new Error('Invalid local dictionary alias');
+        aliases.add(target);
+        ({metadata, entries} = await database.lookup(recipe.localId, target));
+    }
+    if (!entries.length) {
+        cacheLocalEntry(cacheKey, null);
+        return null;
+    }
+    let html = entries.map(item => item.html).join('<hr>'), css = metadata.css;
+    const paths = [...new Set([...html.matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi), ...css.matchAll(/url\(\s*["']?([^\s"')]+)["']?\s*\)/gi)].map(match => match[1]))].slice(0, 32);
+    const validPaths: Array<{path: string; clean: string}> = [];
+    for (const path of paths) {
+        const clean = path.replace(/^(?:sound|file):\/\//i, '').replaceAll('\\', '/').replace(/^\/+/, '');
+        if (!clean.split('/').includes('..')) validPaths.push({path, clean});
+    }
+    const resources = validPaths.length
+        ? await database.resources.bulkGet(validPaths.map(({clean}) => [recipe.localId, clean] as [string, string]))
+        : [];
+    let total = 0;
+    for (let index = 0; index < validPaths.length; index++) {
+        const {path, clean} = validPaths[index]!;
+        const resource = resources[index];
+        if (resource && /\.css$/i.test(clean) && resource.bytes.length <= 262144) {css += `\n${UTF8_DECODER.decode(resource.bytes)}`; continue;}
+        const mime = mediaTypes[clean.slice(clean.lastIndexOf('.') + 1).toLowerCase()];
+        if (!resource || !mime || resource.bytes.length > 1024 * 1024 || total + resource.bytes.length > 2 * 1024 * 1024) continue;
+        total += resource.bytes.length;
+        const url = `data:${mime};base64,${encodeBytesToBase64(resource.bytes)}`;
+        html = html.replaceAll(path, url); css = css.replaceAll(path, url);
+    }
+    const result: DictionaryEntry = {...EMPTY_DICTIONARY_FIELDS, word: entries[0].word, phonetic: entries[0].phonetic,
+        definition: entries.map(item => item.definition).join('\n'), html, css, source: recipe.name, sourceUrl: ''};
+    cacheLocalEntry(cacheKey, result);
+    return result;
 }
 function encodeBytesToBase64(bytes: Uint8Array): string {
     const chunks: string[] = [];

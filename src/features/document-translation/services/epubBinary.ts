@@ -6,7 +6,7 @@
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import type JSZip from 'jszip';
-import {generateDocumentArchive, preserveStoredDocumentEntries} from './archive';
+import {generateDocumentArchive, preserveStoredDocumentEntries, spliceDocumentArchive, type SpliceArchiveEntry} from './archive';
 import type {EpubNavigationEntry, EpubNavigationKind, EpubNavigationTarget} from '../core/epubNavigation';
 import {
     getDocumentFormatLabel,
@@ -27,6 +27,9 @@ import {
     xmlDecode,
     type CreateDocumentDownloadOptions,
 } from './binaryShared';
+
+const epubParsedChapterCache = new WeakMap<EpubDocumentChapter, ParsedDocument>();
+const HTML_HEADING_TAG_PATTERN = /<h[1-6](?=[\s>/])/iu;
 
 export function chapterTitle(source: string, fallback: string): string {
     const rawTitle = source.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu)?.[1];
@@ -122,7 +125,9 @@ export async function parseEpub(fileName: string, bytes: Uint8Array, signal?: Ab
                 contextLabel: segmentIndex === 0 ? title : undefined,
             });
         });
-        chapters.push({path, source, segmentOffset, segmentCount: parsed.segments.length, title, mediaType});
+        const chapter: EpubDocumentChapter = {path, source, segmentOffset, segmentCount: parsed.segments.length, title, mediaType};
+        epubParsedChapterCache.set(chapter, parsed);
+        chapters.push(chapter);
         await yieldIfNeeded();
     }
 
@@ -181,12 +186,12 @@ export async function renderEpub(
     }
     const destinations = new Set([...navigation.values()].flatMap(file => file.targets.map(target => target?.path)));
     const headings = new Map<string, Map<string, string>>();
-    const changedPaths = new Set<string>();
+    const replacements = new Map<string, SpliceArchiveEntry>();
     const yieldIfNeeded = createTimeSlicer();
     for (const chapter of document.binary.chapters) {
         await yieldIfNeeded();
         options.signal?.throwIfAborted();
-        const parsedChapter = parseDocument('chapter.html', chapter.source);
+        const parsedChapter = epubParsedChapterCache.get(chapter) ?? parseDocument('chapter.html', chapter.source);
         const chapterTranslations = translations.slice(chapter.segmentOffset, chapter.segmentOffset + chapter.segmentCount);
         // XHTML chapters must remain XML; do not rewrite literal source/script text while fixing generated line breaks.
         const xhtml = chapter.mediaType === 'application/xhtml+xml' || !chapter.mediaType && /xmlns\s*=\s*["']http:\/\/www\.w3\.org\/1999\/xhtml["']/iu.test(chapter.source);
@@ -195,24 +200,37 @@ export async function renderEpub(
         const nav = navigation.get(chapter.path);
         if (nav) nav.rendered = rendered;
         headings.delete(chapter.path);
-        if (destinations.has(chapter.path) && parsedChapter.segments.some(({id, source}) => hasDistinctTranslation(source, chapterTranslations[id]))) {
+        if (
+            destinations.has(chapter.path)
+            && HTML_HEADING_TAG_PATTERN.test(chapter.source)
+            && parsedChapter.segments.some(({id, source}) => hasDistinctTranslation(source, chapterTranslations[id]))
+        ) {
             const localized = mode === 'translated' ? rendered : renderDocument(parsedChapter, chapterTranslations, 'translated', Infinity, renderOptions);
             headings.set(chapter.path, readEpubHeadingTranslations(chapter.source, localized));
         }
-        zip.file(chapter.path, rendered);
-        changedPaths.add(chapter.path);
+        replacements.set(chapter.path, {data: rendered, compression: 'DEFLATE'});
     }
     for (const [path, {source, kind, links, targets, rendered = source}] of navigation) {
         options.signal?.throwIfAborted();
         const labels = targets.map(target => target && headings.get(target.path)?.get(target.fragment));
         const updated = renderEpubNavigation(source, links, rendered, kind, mode, labels);
         if (updated !== rendered) {
-            zip.file(path, updated);
-            changedPaths.add(path);
+            replacements.set(path, {data: updated, compression: 'DEFLATE'});
         }
     }
+    replacements.set('mimetype', {data: 'application/epub+zip', compression: 'STORE'});
+    const spliced = spliceDocumentArchive(document.binary.bytes, replacements, {
+        mimeType: 'application/epub+zip',
+        compressionLevel: 3,
+        firstEntryName: 'mimetype',
+    }, {signal: options.signal, onProgress: options.onArchiveProgress});
+    if (spliced) return spliced;
+
+    const changedPaths = new Set(replacements.keys());
+    for (const [path, entry] of replacements) {
+        zip.file(path, entry.data, entry.compression === 'STORE' ? {compression: 'STORE'} : undefined);
+    }
     preserveStoredDocumentEntries(zip, document.binary.bytes, changedPaths);
-    zip.file('mimetype', 'application/epub+zip', {compression: 'STORE'});
     // 更新文件不会改变 JSZip 的键顺序；EPUB 要求 mimetype 是第一条本地记录。
     const {mimetype, ...resources} = zip.files;
     // 整数形资源名也会被普通对象枚举提前；显式枚举顺序保证 mimetype 始终第一。

@@ -34,9 +34,18 @@ const EXCLUDED = 'script,style,noscript,template,textarea,input,select,button,co
 const HIDDEN = '[hidden],[aria-hidden="true"]';
 const MAX_NODES = 2000;
 const MAX_TEXT = 64_000;
+const INITIAL_POLL_MS = 250;
+const MAX_POLL_MS = 2000;
 let nextAnchorId = 0;
-interface Point {node: Text; start: number; end: number}
-interface TextMap {text: string; points: Point[]}
+interface TextSegment {
+    readonly node: Text;
+    readonly rawStart: number;
+    readonly rawEnd: number;
+    readonly normStart: number;
+    readonly normEnd: number;
+    readonly isSpace: boolean;
+}
+interface TextMap {text: string; segments: TextSegment[]}
 type EvidenceWindow = Omit<Window, 'CSS' | 'Highlight'> & {
     MutationObserver?: typeof MutationObserver;
     Highlight?: new (...ranges: Range[]) => Set<Range>;
@@ -51,11 +60,19 @@ function hidden(element: Element): boolean {
     return style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse';
 }
 
-/** 限定一个最小正文块；按 UTF-16 偏移保留每个规范化字符对应的真实文字节点。 */
-function collect(root: Element, includeHidden = false, mapPoints = true): TextMap | null {
-    const points: Point[] = [];
-    let text = '';
-    let space: Point | undefined;
+function isWhitespaceChar(text: string, index: number): boolean {
+    const code = text.charCodeAt(index);
+    if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0D);
+    if (code < 0x80) return false;
+    return /\s/u.test(text[index]!);
+}
+
+/** 限定一个最小正文块；用紧凑游程段替代逐字符对象，保留每个规范化片段对应的真实文字节点偏移。 */
+function collect(root: Element, includeHidden = false, mapSegments = true): TextMap | null {
+    const segments: TextSegment[] = [];
+    const parts: string[] = [];
+    let normLength = 0;
+    let pendingSpace: {node: Text; rawStart: number; rawEnd: number} | undefined;
     let visited = 0;
     let rawLength = 0;
     const stack: Node[] = [root];
@@ -66,22 +83,65 @@ function collect(root: Element, includeHidden = false, mapPoints = true): TextMa
             const element = node as Element;
             if (element.matches(EXCLUDED) || (!includeHidden && hidden(element))) continue;
             if (node.childNodes.length + visited > MAX_NODES) return null;
-            stack.push(...Array.from(node.childNodes).reverse());
+            for (let index = node.childNodes.length - 1; index >= 0; index -= 1) {
+                stack.push(node.childNodes[index]!);
+            }
         } else if (node.nodeType === 3) {
-            const raw = node.textContent!;
+            const textNode = node as Text;
+            const raw = textNode.textContent!;
             rawLength += raw.length;
             if (rawLength > MAX_TEXT) return null;
-            if (!mapPoints) {text += raw; continue;}
-            for (let index = 0; index < raw.length; index++) {
-                const point = {node: node as Text, start: index, end: index + 1};
-                if (/\s/u.test(raw[index])) {space ??= point; continue;}
-                if (space && text) {text += ' '; points.push(space);}
-                space = undefined;
-                text += raw[index]; points.push(point);
+            if (!mapSegments) {parts.push(raw); continue;}
+            let index = 0;
+            while (index < raw.length) {
+                if (isWhitespaceChar(raw, index)) {
+                    pendingSpace ??= {node: textNode, rawStart: index, rawEnd: index + 1};
+                    index += 1;
+                    continue;
+                }
+                const runStart = index;
+                index += 1;
+                while (index < raw.length && !isWhitespaceChar(raw, index)) index += 1;
+                if (pendingSpace && normLength > 0) {
+                    parts.push(' ');
+                    segments.push({
+                        node: pendingSpace.node,
+                        rawStart: pendingSpace.rawStart,
+                        rawEnd: pendingSpace.rawEnd,
+                        normStart: normLength,
+                        normEnd: normLength + 1,
+                        isSpace: true,
+                    });
+                    normLength += 1;
+                }
+                pendingSpace = undefined;
+                const chunk = raw.slice(runStart, index);
+                parts.push(chunk);
+                segments.push({
+                    node: textNode,
+                    rawStart: runStart,
+                    rawEnd: index,
+                    normStart: normLength,
+                    normEnd: normLength + chunk.length,
+                    isSpace: false,
+                });
+                normLength += chunk.length;
             }
         }
     }
-    return {text: mapPoints ? text : normalize(text), points};
+    const joined = parts.join('');
+    return {text: mapSegments ? joined : normalize(joined), segments};
+}
+
+function findSegmentIndexAt(segments: readonly TextSegment[], normOffset: number): number {
+    let low = 0;
+    let high = segments.length - 1;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (segments[mid]!.normEnd <= normOffset) low = mid + 1;
+        else high = mid;
+    }
+    return low;
 }
 
 function occurrences(text: string, value: string): number[] {
@@ -93,10 +153,18 @@ function occurrences(text: string, value: string): number[] {
 function selectionStart(map: TextMap, range: Range): number {
     const container = range.startContainer;
     const boundary = container.nodeType === 1 ? container.childNodes[range.startOffset] : undefined;
-    const offset = map.points.findIndex(point => container.nodeType === 3
-        ? point.node === container && point.start >= range.startOffset
-        : !!boundary && (point.node === boundary || boundary.contains(point.node)));
-    let start = offset;
+    let start = -1;
+    for (const seg of map.segments) {
+        if (container.nodeType === 3) {
+            if (seg.node === container && seg.rawEnd > range.startOffset) {
+                start = seg.isSpace ? seg.normStart : seg.normStart + Math.max(0, range.startOffset - seg.rawStart);
+                break;
+            }
+        } else if (boundary && (seg.node === boundary || boundary.contains(seg.node))) {
+            start = seg.normStart;
+            break;
+        }
+    }
     while (start >= 0 && map.text[start] === ' ') start++;
     return start;
 }
@@ -148,7 +216,8 @@ export function createReadingEvidenceAnchor(range: Range, selection: ReadingSele
     let state: 'changed' | 'navigated' | undefined;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let poll: ReturnType<typeof setInterval> | undefined;
+    let poll: ReturnType<typeof setTimeout> | undefined;
+    let pollDelay = INITIAL_POLL_MS;
     let paint: Set<Range> | undefined;
     let style: HTMLStyleElement | undefined;
     let overlay: HTMLDivElement | undefined;
@@ -164,14 +233,40 @@ export function createReadingEvidenceAnchor(range: Range, selection: ReadingSele
         style?.remove(); style = undefined;
         overlay?.remove(); overlay = undefined;
     }
+    function schedulePoll(): void {
+        if (poll !== undefined) clearTimeout(poll);
+        poll = undefined;
+        if (!listening || disposed || state || document?.visibilityState === 'hidden') return;
+        const delay = pollDelay;
+        poll = setTimeout(() => {
+            poll = undefined;
+            navigation();
+            if (listening && !disposed && !state) {
+                pollDelay = Math.min(MAX_POLL_MS, delay * 2);
+                schedulePoll();
+            }
+        }, delay);
+    }
+    function onVisibilityChange(): void {
+        if (document?.visibilityState === 'hidden') {
+            if (poll !== undefined) clearTimeout(poll);
+            poll = undefined;
+            return;
+        }
+        navigation();
+        pollDelay = INITIAL_POLL_MS;
+        schedulePoll();
+    }
     function stopListening(): void {
         listening = false;
         observer?.disconnect(); observer = undefined;
-        if (poll !== undefined) clearInterval(poll);
+        if (poll !== undefined) clearTimeout(poll);
         poll = undefined;
         view?.removeEventListener('popstate', navigation);
         view?.removeEventListener('hashchange', navigation);
         view?.removeEventListener('pagehide', pagehide);
+        view?.removeEventListener('fluentread-route-change', navigation);
+        document?.removeEventListener('visibilitychange', onVisibilityChange);
         view?.removeEventListener('scroll', scroll, true);
         view?.removeEventListener('resize', clear);
         options.signal?.removeEventListener('abort', dispose);
@@ -225,11 +320,29 @@ export function createReadingEvidenceAnchor(range: Range, selection: ReadingSele
         if (offset === undefined || map.text.slice(offset, offset + quote.length) !== quote) return 'unavailable';
         try {
             const citationRanges: Range[] = [];
-            for (let index = offset; index < offset + quote.length;) {
-                const first = map.points[index]; let last = first;
-                while (++index < offset + quote.length && map.points[index].node === first.node) last = map.points[index];
+            const endNorm = offset + quote.length;
+            let segIndex = findSegmentIndexAt(map.segments, offset);
+            while (segIndex >= 0 && segIndex < map.segments.length) {
+                const firstSeg = map.segments[segIndex]!;
+                if (firstSeg.normStart >= endNorm) break;
+                const node = firstSeg.node;
+                const startRaw = firstSeg.isSpace
+                    ? firstSeg.rawStart
+                    : firstSeg.rawStart + Math.max(0, offset - firstSeg.normStart);
+                let lastSeg = firstSeg;
+                segIndex += 1;
+                while (segIndex < map.segments.length) {
+                    const nextSeg = map.segments[segIndex]!;
+                    if (nextSeg.normStart >= endNorm || nextSeg.node !== node) break;
+                    lastSeg = nextSeg;
+                    segIndex += 1;
+                }
+                const endRaw = lastSeg.isSpace
+                    ? lastSeg.rawEnd
+                    : lastSeg.rawStart + Math.min(lastSeg.rawEnd - lastSeg.rawStart, endNorm - lastSeg.normStart);
                 const citationRange = document!.createRange();
-                citationRange.setStart(first.node, first.start); citationRange.setEnd(last.node, last.end);
+                citationRange.setStart(node, startRaw);
+                citationRange.setEnd(node, endRaw);
                 citationRanges.push(citationRange);
             }
             clear();
@@ -272,8 +385,11 @@ export function createReadingEvidenceAnchor(range: Range, selection: ReadingSele
             observer.observe(parent, {subtree: true, childList: true, characterData: true, attributes: true});
         }
         view.addEventListener('popstate', navigation); view.addEventListener('hashchange', navigation); view.addEventListener('pagehide', pagehide);
+        view.addEventListener('fluentread-route-change', navigation);
+        document?.addEventListener('visibilitychange', onVisibilityChange);
         view.addEventListener('scroll', scroll, true); view.addEventListener('resize', clear);
-        poll = setInterval(navigation, 250);
+        pollDelay = INITIAL_POLL_MS;
+        schedulePoll();
         options.signal?.addEventListener('abort', dispose, {once: true});
     }
     function scroll(): void {if (overlay) clear();}

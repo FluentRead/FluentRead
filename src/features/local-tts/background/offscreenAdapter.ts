@@ -11,7 +11,26 @@ import {parseSpeechCues} from '@/src/core/tts/speechProgress';
 import type {OffscreenClient} from '@/src/platform/offscreen/client';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
-import type {LocalTtsAudio} from '../protocol';
+import {isOffscreenTtsAudioHandle, type LocalTtsAudio} from '../protocol';
+
+export interface OffscreenTtsAudioHandleRef {
+    readonly handle: string;
+    readonly readBase64: () => Promise<string>;
+}
+
+const OFFSCREEN_TTS_HANDLE_SYMBOL = Symbol.for('fluentread.offscreenTtsAudioHandle');
+
+export function getOffscreenTtsAudioHandle(buffer: ArrayBuffer): OffscreenTtsAudioHandleRef | undefined {
+    return (buffer as ArrayBuffer & {[OFFSCREEN_TTS_HANDLE_SYMBOL]?: OffscreenTtsAudioHandleRef})[OFFSCREEN_TTS_HANDLE_SYMBOL];
+}
+
+function isReadHandleSuccess(value: unknown): value is {success: true; audioBase64: string} {
+    return typeof value === 'object'
+        && value !== null
+        && (value as {success?: unknown}).success === true
+        && typeof (value as {audioBase64?: unknown}).audioBase64 === 'string'
+        && (value as {audioBase64: string}).audioBase64.length > 0;
+}
 
 function requestId(): string {
     return crypto.randomUUID();
@@ -40,14 +59,16 @@ export function createLocalTtsOffscreenAdapter(client: OffscreenClient = extensi
             speed?: number,
         ): Promise<LocalTtsAudio> {
             const id = requestId();
-            const response = await sendOffscreenRequest(client, {
-                type: 'LOCAL_TTS_SYNTHESIZE',
+            const requestPayload = {
+                type: 'LOCAL_TTS_SYNTHESIZE' as const,
                 requestId: id,
                 text,
                 language,
                 voice,
                 ...(speed !== undefined ? {speed} : {}),
-            }, {
+                preferHandle: true as const,
+            };
+            const response = await sendOffscreenRequest(client, requestPayload, {
                 signal,
                 timeoutMs: 120_000,
                 cancelMessage: {type: OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE, requestId: id},
@@ -55,8 +76,27 @@ export function createLocalTtsOffscreenAdapter(client: OffscreenClient = extensi
             if (!response.success) {
                 throw errorMessage(response, '本地 TTS 合成失败');
             }
+            let audio: ArrayBuffer;
+            if (isOffscreenTtsAudioHandle(response.audioBase64)) {
+                const handle = response.audioBase64;
+                audio = new ArrayBuffer(0);
+                Object.defineProperty(audio, OFFSCREEN_TTS_HANDLE_SYMBOL, {
+                    value: {
+                        handle,
+                        readBase64: async () => {
+                            const raw = await client.send({type: 'READ_LOCAL_TTS_HANDLE', handleId: handle}, {timeoutMs: 30_000});
+                            if (isReadHandleSuccess(raw)) return raw.audioBase64;
+                            const failure = typeof raw === 'object' && raw !== null ? raw as InferenceFailure : undefined;
+                            throw new Error(failure?.error || 'Offscreen 音频句柄读取失败');
+                        },
+                    } satisfies OffscreenTtsAudioHandleRef,
+                    configurable: true,
+                });
+            } else {
+                audio = base64ToArrayBuffer(response.audioBase64);
+            }
             return {
-                audio: base64ToArrayBuffer(response.audioBase64),
+                audio,
                 ...(response.timings === undefined ? {} : {timings: parseSpeechCues(response.timings)}),
                 contentType: 'audio/wav',
                 voice: typeof response.voice === 'string' && response.voice ? response.voice : voice,

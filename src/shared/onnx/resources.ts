@@ -5,6 +5,7 @@
  * 模块边界：不加载模型、不配置跨源隔离、不创建 Worker；预算按运行上下文持有，Offscreen 共享并行闸门，Worker 持有自己的计算间歇。不能保证不可中断的原生算子瞬时 CPU 低于 80%。
  */
 const DEFAULT_MAX_PACER_REST_MS = 1_500;
+const MULTICORE_COOPERATIVE_YIELD_MS = 16;
 
 export interface InferencePacerOptions {
     /** 跳过本次执行前后的计算间歇，适用于 WebGPU 硬件加速等非 CPU 占满路径。 */
@@ -30,6 +31,29 @@ export function forceSingleThreadInference(): void { singleThread = true; }
 export function localWasmThreads(): number {
     return !singleThread && globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined'
         ? localInferenceLimits().threads : 1;
+}
+
+/** 高吞吐推理（如 WASM LLM）在 8GB+ 多核且具备 COI+SAB 时使用更高线程上限（最多 6 线程）。 */
+export function localHighThroughputWasmThreads(
+    cores: number = globalThis.navigator?.hardwareConcurrency ?? 1,
+    memory: number = (globalThis.navigator as {deviceMemory?: number})?.deviceMemory ?? 8,
+): number {
+    if (singleThread || globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined') {
+        return 1;
+    }
+    const hardware = Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 1;
+    if (memory < 8 || hardware < 4) return localInferenceLimits(hardware, memory).threads;
+    return Math.min(6, Math.max(2, Math.floor(hardware * 0.5)));
+}
+
+/** WebGPU 跳过人工休眠；6 核及以上 CPU 使用轻量 16ms 协作让出上限，低核设备保持保守节流。 */
+export function localCooperativePacerOptions(
+    isWebGpu: boolean,
+    cores: number = globalThis.navigator?.hardwareConcurrency ?? 1,
+): InferencePacerOptions {
+    if (isWebGpu) return {skipRest: true};
+    const hardware = Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 1;
+    return hardware >= 6 ? {maxRestMs: MULTICORE_COOPERATIVE_YIELD_MS} : {};
 }
 
 export function createLocalInferenceBudget(limit: number) {

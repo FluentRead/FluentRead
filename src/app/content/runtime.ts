@@ -109,8 +109,11 @@ export async function startContentApp(ctx: ContentScriptContext,
         readConfigGeneration: () => inputBoxConfigGeneration, sendMessage: (message) => browser.runtime.sendMessage(message),
         createUi: createShadowRootUi, logger: console,
     });
-    const reportSiteDisabledState = async (): Promise<void> => {
-        try { await browser.runtime.sendMessage({type: 'siteExtensionDisabledState', isDisabled: currentPageSiteDisabled}); } catch { /* 站点状态广播不能阻断失效后的页面清理。 */ }
+    let hasReportedSiteDisabled = false;
+    const syncSiteDisabledReport = (): void => {
+        if (!currentPageSiteDisabled && !hasReportedSiteDisabled) return;
+        hasReportedSiteDisabled = currentPageSiteDisabled;
+        try { void Promise.resolve(browser.runtime.sendMessage({type: 'siteExtensionDisabledState', isDisabled: currentPageSiteDisabled})).catch(() => undefined); } catch { /* 站点状态广播不能阻断失效后的页面清理。 */ }
     };
     const isPageRuntimeEnabled = (): boolean => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled && config.on !== false;
     const mailFullPageToggle = import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript'
@@ -210,7 +213,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     const applySiteDisabledState = async (disabled: boolean): Promise<void> => {
         if (cleanedUp) return;
         currentPageSiteDisabled = disabled;
-        void reportSiteDisabledState();
+        syncSiteDisabledReport();
         await pageAvailability!.reconcile();
     };
     document.addEventListener('fluentread-route-change', routeChangeHandler = createContentRouteChangeHandler({
@@ -242,7 +245,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         unsubscribeContentConfig?.(); unsubscribeContentConfig = null;
     };
     runtimeMessages.addListener(runtimeMessageListener);
-    void reportSiteDisabledState();
+    syncSiteDisabledReport();
     unsubscribeContentConfig = subscribeConfig(createPageTranslationDisplayModeSync(config, (nextConfig) => {
         siteRules.update(nextConfig);
         void ensureUiLanguageBundle(nextConfig.uiLanguage); applyCoreTranslationPreferences(nextConfig);

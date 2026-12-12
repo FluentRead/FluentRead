@@ -18,6 +18,7 @@ import {
   prepareInterfaceFont,
   resolveRuntimeInterfaceSkin,
 } from '@/src/ui/interfaceAppearance'
+import {ensureInterfaceSkinStyles} from '@/src/ui/interfaceSkinStyles'
 
 /** Popup 的唯一组装入口：配置就绪后才创建界面，避免默认布局先绘制。 */
 export async function mountPreparedPopupApp(selector: string): Promise<void> {
@@ -132,29 +133,35 @@ export async function mountPreparedPopupApp(selector: string): Promise<void> {
       delete root.dataset.fluentreadStartupTheme;
       root.style.removeProperty('--popup-startup-bg');
       persistPopupStartupAppearance(resolvedSkin, config.theme, config.interfaceSkinMode);
+      return resolvedSkin;
     };
-    applyPreMountAppearance();
+    let activeSkin = applyPreMountAppearance();
     let preparedLanguage: typeof config.uiLanguage | undefined;
     let preparedFont: typeof config.interfaceFont | undefined;
+    let preparedSkin: typeof activeSkin | undefined;
     let onboarding: boolean;
     let App: Component;
     do {
       onboarding = !config.uiLanguageSetupCompleted;
-      const language = config.uiLanguage, font = config.interfaceFont;
+      const language = config.uiLanguage, font = config.interfaceFont, skin = activeSkin;
       const [root] = await Promise.all([
         onboarding ? import('./PopupOnboarding.vue') : import('./PopupApp.vue'),
         onboarding || language === preparedLanguage ? undefined : prepareUiLanguageBundleForBoot(language),
         font === preparedFont ? undefined : prepareInterfaceFont(font),
+        skin === preparedSkin ? undefined : ensureInterfaceSkinStyles(skin),
       ]);
       if (exited) return;
       if (getConfigHydrationStatus() !== 'ready') throw new Error('Popup configuration is not ready');
       App = root.default;
       if (!onboarding) preparedLanguage = language;
       preparedFont = font;
+      preparedSkin = skin;
+      activeSkin = resolveRuntimeInterfaceSkin(config.interfaceSkin, config.interfaceSkinMode);
       // 模块由浏览器缓存；只补齐加载期间变化的配置，避免首帧先使用旧资源。
     } while (onboarding !== !config.uiLanguageSetupCompleted
       || (!onboarding && preparedLanguage !== config.uiLanguage)
-      || preparedFont !== config.interfaceFont);
+      || preparedFont !== config.interfaceFont
+      || preparedSkin !== activeSkin);
     applyPreMountAppearance();
     const app = createApp(App)
     app.use(createUiI18nPlugin({documentRoot: document.body, documentTitleKey: 'metadata.popupTitle'}))

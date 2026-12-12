@@ -27,9 +27,32 @@ import {
 } from './requestCache';
 import {translateSlotsIndividually, translateTextSlotsDirectly} from './slotExecution';
 
-const NATIVE_BATCH_MAX_TEXT_SLOTS = 4;
-const NATIVE_BATCH_MAX_CHARACTERS = 2_000;
+const NATIVE_BATCH_ADAPTIVE_SLOT_CAPS = [8, 16, 32] as const;
+const NATIVE_BATCH_MAX_CHARACTERS = 4_000;
 const AI_BATCH_COLLECTION_MS = 32;
+const NON_TEXT_SEPARATOR_TAGS = new Set([
+    'HR', 'BR', 'IMG', 'PICTURE', 'SVG', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META',
+]);
+const MAX_SKIPPABLE_SIBLINGS = 8;
+
+function isSkippableReadingSeparator(element: Element): boolean {
+    const tag = element.tagName.toUpperCase();
+    if (NON_TEXT_SEPARATOR_TAGS.has(tag)) return true;
+    if (/^H[1-6]$/u.test(tag)) return false;
+    return !(element.textContent?.trim());
+}
+
+/** 同阅读容器内允许跨非文本视觉分隔（hr/img/空包装）合批，但遇到标题或任何有正文文本的兄弟节点立即断开。 */
+function areAdjacentReadingSiblings(previous: Element, next: Element): boolean {
+    if (previous.parentElement !== next.parentElement) return false;
+    let cursor = previous.nextElementSibling;
+    let skipped = 0;
+    while (cursor && cursor !== next) {
+        if (++skipped > MAX_SKIPPABLE_SIBLINGS || !isSkippableReadingSeparator(cursor)) return false;
+        cursor = cursor.nextElementSibling;
+    }
+    return cursor === next;
+}
 
 interface TranslationBatchTask {
     batchKey: string;
@@ -55,6 +78,7 @@ interface TranslationBatchQueue {
     flushScheduled: boolean;
     flushTimer?: ReturnType<typeof setTimeout>;
     disabledAIKeys: Set<string>;
+    nativeBatchWave: number;
 }
 
 const translationBatchQueues = new WeakMap<FullPageTranslationSessionCache, TranslationBatchQueue>();
@@ -137,10 +161,15 @@ function createInvalidAIResponse(): Error {
     });
 }
 
+function getNativeBatchSlotCap(wave: number): number {
+    return NATIVE_BATCH_ADAPTIVE_SLOT_CAPS[Math.min(wave, NATIVE_BATCH_ADAPTIVE_SLOT_CAPS.length - 1)]!;
+}
+
 function takeTranslationBatch(
     pending: readonly TranslationBatchTask[],
     startIndex: number,
     native: boolean,
+    nativeMaxSlots: number = NATIVE_BATCH_ADAPTIVE_SLOT_CAPS[0],
 ): {batch: TranslationBatchTask[]; nextIndex: number} {
     const batch: TranslationBatchTask[] = [];
     let characters = 0;
@@ -156,14 +185,13 @@ function takeTranslationBatch(
         const nextSnapshotKey = next.batchKey;
         if (batch.length > 0 && nextSnapshotKey !== snapshotKey) break;
         const previous = batch.at(-1);
-        // 只有真实 DOM 相邻候选才共享 AI 上下文；数组接口的各项由 provider 独立翻译。
+        // 只有同阅读容器内相邻（允许跳过非文本视觉分隔节点）的候选才共享 AI 上下文；数组接口的各项由 provider 独立翻译。
         if (previous && !native
             && (previous.owner || next.owner)
-            && (!previous.owner || !next.owner || previous.owner.parentElement !== next.owner.parentElement
-                || next.owner.previousElementSibling !== previous.owner)) break;
+            && (!previous.owner || !next.owner || !areAdjacentReadingSiblings(previous.owner, next.owner))) break;
         const nextCharacters = next.origins.reduce((total, origin) => total + (origin?.length ?? 0), 0);
         const nextTextSlots = next.origins.length;
-        const maxTextSlots = native ? NATIVE_BATCH_MAX_TEXT_SLOTS
+        const maxTextSlots = native ? nativeMaxSlots
             : normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
         const maxCharacters = native ? NATIVE_BATCH_MAX_CHARACTERS
             : normalizeAiMultiSegmentMaxCharacters(next.snapshot.aiMultiSegmentMaxCharacters);
@@ -313,9 +341,11 @@ function flushTranslationBatchQueue(queue: TranslationBatchQueue, native: boolea
     const pending = native ? rawPending : orderAITranslationBatchTasks(rawPending);
     let index = 0;
     while (index < pending.length) {
-        const {batch, nextIndex} = takeTranslationBatch(pending, index, native);
+        const nativeMaxSlots = native ? getNativeBatchSlotCap(queue.nativeBatchWave) : 0;
+        const {batch, nextIndex} = takeTranslationBatch(pending, index, native, nativeMaxSlots);
         index = nextIndex;
         if (batch.length === 0) continue;
+        if (native) queue.nativeBatchWave += 1;
         void executeTranslationBatch(batch, queue);
     }
 }
@@ -334,7 +364,7 @@ export function enqueueTranslationBatchTask(
     const queues = native ? nativeTranslationBatchQueues : translationBatchQueues;
     let queue = queues.get(session);
     if (!queue) {
-        queue = {pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set()};
+        queue = {pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set(), nativeBatchWave: 0};
         queues.set(session, queue);
     }
 
@@ -383,6 +413,7 @@ export function enqueueTranslationBatchTask(
         if (!queue!.flushScheduled) {
             queue!.flushScheduled = true;
             if (native) {
+                // 微任务冲刷把同一同步分片/调度轮次的原生候选零延迟打成自适应 [8, 16, 32] 批次。
                 const schedule = globalThis.queueMicrotask
                     ?? ((callback: VoidFunction) => void Promise.resolve().then(callback));
                 schedule(() => flushTranslationBatchQueue(queue!, true));

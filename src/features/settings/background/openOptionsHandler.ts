@@ -7,7 +7,12 @@
 import {services} from '@/src/core/config/catalog';
 import {isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
 import {isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
-import {NAVIGATION_SECTION_ALIASES, NAVIGATION_SECTION_IDS, settingsSearchTargets, type NavigationSectionId} from '@/src/features/settings/model/navigation';
+import {
+    isAllowedSettingsTarget,
+    NAVIGATION_SECTION_ALIASES,
+    NAVIGATION_SECTION_IDS,
+    type NavigationSectionId,
+} from '@/src/features/settings/model/sectionWhitelist';
 
 export const OPEN_OPTIONS_PAGE_MESSAGE_TYPE = 'openOptionsPage' as const;
 
@@ -69,7 +74,7 @@ export function createOpenOptionsPageHandler(
                     || isCustomOpenAIProviderId(service) || isCompositeTranslationProviderId(service)))) throw new TypeError('无效的翻译服务设置');
             const target = message.target;
             if (target !== undefined && (typeof target !== 'string'
-                || !settingsSearchTargets.some(item => item.sectionId === section && item.targetId === target))) throw new TypeError('无效的设置目标');
+                || !isAllowedSettingsTarget(section, target))) throw new TypeError('无效的设置目标');
             if (section === undefined) {
                 await dependencies.openDefaultPage();
             } else {

@@ -1694,8 +1694,10 @@ describe('extension manifest capability contract', () => {
         const groups = (output as {codeSplitting: {groups: {name: string; test: RegExp}[]}}).codeSplitting.groups;
         expect(groups.map(group => group.name)).toEqual([
             'vite-preload',
-            'vendor-storage',
-            'vendor-archive',
+            'vendor-dexie',
+            'vendor-jszip',
+            'vendor-pako',
+            'vendor-noble',
             'vue-runtime',
             'domain-parser',
             'zh-cn-catalog',

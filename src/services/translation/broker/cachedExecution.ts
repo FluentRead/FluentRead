@@ -42,6 +42,8 @@ import type {createBrokerRecoveryPipeline} from './recoveryPipeline';
 const PAGE_SUMMARY_LIMIT = 1200;
 // 仅一至两句短参考直接发送；不能使用摘要输出上限作阈值，否则长页逐段重复输入反而更贵。
 const DIRECT_PAGE_CONTEXT_LIMIT = 240;
+/** AI 多段中短于此阈值的片段（如单词/短标签）仍绑定局部邻段摘要，避免多义词跨语境误复用。 */
+const AI_STANDALONE_PARAGRAPH_MIN_CHARS = 32;
 
 export interface BrokerCachedExecutionDependencies {
     deps: TranslationBrokerDependencies;
@@ -308,8 +310,8 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             message.subtitleContext,
             imageContext ? getImageLabelSlots(message) : undefined,
         );
-        // 完整批次身份只计算一次；有语境的分项用定长摘要保留邻段和槽位语义，避免逐项携带整个批次。
-        const batchFingerprint = cacheMode !== 'batch' ? sha256Hex(batchKey) : '';
+        // 完整批次指纹仅用于 image-context-v1；AI 多段改为单段/邻段摘要缓存，不把整批结构绑死在每一段上。
+        const batchFingerprint = cacheMode === 'image-context-v1' ? sha256Hex(batchKey) : '';
         const pendingKey = `${buildPendingRequestKey(batchKey, pendingBudgetMs, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix(execution, message.modelOverride)}${cacheStore.pendingAnonymousConfigSuffix(execution)}${cacheStore.pendingCloudConfigSuffix(execution)}${import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true ? ':document-batch' : ''}${recoverSharedDeadline ? '' : `:recovery-deadline:${requestDeadline}ms`}`;
         const existing = cacheStore.pendingBatches.get(pendingKey);
         if (existing) {
@@ -328,14 +330,37 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
 
         const request = useCache ? (async () => {
             const keyByOrigin = cacheMode === 'batch' ? new Map<string, string>() : undefined;
+            const originCounts = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
+            if (originCounts) {
+                for (const origin of message.origin) {
+                    originCounts.set(origin, (originCounts.get(origin) ?? 0) + 1);
+                }
+            }
+            const neighborDependentIndexes = new Set<number>();
+            const seenNeighborIdentities = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
             const itemKeys = message.origin.map((origin, index) => {
                 if (keyByOrigin) {
                     const existingKey = keyByOrigin.get(origin);
                     if (existingKey !== undefined) return existingKey;
                 }
+                let neighborIdentity: string | undefined;
+                if (cacheMode === 'ai-multi-segment') {
+                    const isShort = origin.trim().length < AI_STANDALONE_PARAGRAPH_MIN_CHARS;
+                    const isDuplicate = originCounts!.get(origin)! > 1;
+                    if (isShort || isDuplicate) {
+                        neighborDependentIndexes.add(index);
+                        const prevTail = (message.origin[index - 1] ?? '').slice(-120);
+                        const nextHead = (message.origin[index + 1] ?? '').slice(0, 120);
+                        const baseNeighbor = `neighbor:${sha256Hex(`${prevTail}\0${nextHead}`)}`;
+                        const dedupKey = `${origin}\0${baseNeighbor}`;
+                        const occurrence = seenNeighborIdentities!.get(dedupKey) ?? 0;
+                        seenNeighborIdentities!.set(dedupKey, occurrence + 1);
+                        neighborIdentity = occurrence > 0 ? `${baseNeighbor}:${occurrence}` : baseNeighbor;
+                    }
+                }
                 const built = cacheStore.buildBatchItemCacheKey(
                     execution, origin, index, batchFingerprint, context, cachePageContext, cacheMode, message.modelOverride,
-                    message.subtitleContext,
+                    message.subtitleContext, neighborIdentity,
                 );
                 keyByOrigin?.set(origin, built);
                 return built;
@@ -373,9 +398,12 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
 
             const missingEntries = missingIndexes.map((index) => ({index, origin: message.origin[index]}));
             const normalMissingIndexes = missingIndexes.filter((index) => !leakedCachedIndexes.has(index));
-            if (cacheMode !== 'batch' && normalMissingIndexes.length > 0) {
-                // 有语境批次的邻段本身就是翻译输入。只要有普通 miss，必须用完整原批次重算，
-                // 否则“完整批次指纹”会缓存一份实际没看到邻段的结果。
+            const needsFullContextBatch = normalMissingIndexes.length > 0 && (
+                cacheMode === 'image-context-v1'
+                || (cacheMode === 'ai-multi-segment' && normalMissingIndexes.some((index) => neighborDependentIndexes.has(index)))
+            );
+            if (needsFullContextBatch) {
+                // 同图语境与短/重复多义片段的邻段本身就是翻译输入，命中缺失时仍按完整原批次重算。
                 const translated = await recoveryPipeline.callBatchProviderWithContextRecovery(
                     execution,
                     message,
@@ -453,6 +481,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             // 步骤 2：按原请求顺序回填结果，并合并单次事务写入有效译文。
             const result = [...validatedCached] as Array<string | null>;
             const entriesToWrite: Array<{key: string; value: string}> = [];
+            const singleMirrors: Array<{origin: string; value: string}> = [];
             const writtenKeys = new Set<string>();
             missingEntries.forEach(({index, origin}) => {
                 const itemKey = itemKeys[index]!;
@@ -461,8 +490,24 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                 if (!writtenKeys.has(itemKey) && isCacheableResult(origin, value, execution)) {
                     writtenKeys.add(itemKey);
                     entriesToWrite.push({key: itemKey, value});
+                    if (cacheMode === 'ai-multi-segment') singleMirrors.push({origin, value});
                 }
             });
+            for (const {origin, value} of singleMirrors) {
+                entriesToWrite.push({
+                    key: buildCacheKey(
+                        execution,
+                        origin,
+                        context,
+                        resolveSingleCachePageContext(origin),
+                        'single',
+                        message.modelOverride,
+                        undefined,
+                        message.subtitleContext,
+                    ),
+                    value,
+                });
+            }
 
             await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
             return result as string[];

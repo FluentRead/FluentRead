@@ -46,8 +46,19 @@ describe('reading UI registry bindings', () => {
         });
     }
 
-    it('keeps activation order, browser capability gates and mount ownership', () => {
-        const features = createReaderContentFeatures(ctx, preferences());
+    it('keeps activation order, browser capability gates and lazy mount ownership on extensions', () => {
+        const target = new EventTarget();
+        const getElementById = vi.fn(() => ({}));
+        vi.stubGlobal('window', {
+            getSelection: () => ({toString: () => '', rangeCount: 0, getRangeAt: () => ({cloneRange: () => ({})})}),
+        });
+        vi.stubGlobal('document', Object.assign(target, {getElementById}));
+        mocks.isFullPageTranslationActive.mockReturnValue(false);
+        const unsubscribeProgress = vi.fn();
+        mocks.subscribeFullPageTranslationProgress.mockReturnValue(unsubscribeProgress);
+
+        const config = preferences();
+        const features = createReaderContentFeatures(ctx, config);
         expect(features.map(({id, requiredCapability}) => [id, requiredCapability])).toEqual([
             ['floating-ball', undefined], ['selection-translator', undefined],
             ['selection-area-translator', 'areaTranslation'], ['image-translator', 'imageTranslation'],
@@ -55,26 +66,30 @@ describe('reading UI registry bindings', () => {
             ['whole-page-translate-bar', undefined],
         ]);
         const runtime = {ctx, signal: new AbortController().signal, isCurrent: () => true};
-        features.forEach(feature => {feature.mount(runtime); feature.unmount?.();});
+        features.forEach(feature => {feature.mount(runtime);});
         expect(mocks.mountFloatingBall).toHaveBeenCalledWith(ctx);
-        expect(mocks.mountSelectionTranslator).toHaveBeenCalledWith(ctx);
+        // Extensions now lazily arm selection-translator & translation-progress-panel on idle tabs
+        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
         expect(mocks.mountAreaTranslator).toHaveBeenCalledWith(ctx);
         expect(mocks.mountImageTranslator).toHaveBeenCalledWith();
         expect(mocks.mountMangaEntry).toHaveBeenCalledWith(ctx, {startAreaTranslation: mocks.startAreaTranslationFromContextMenu, onPeekOriginal: mocks.setMangaPeekOriginal});
-        expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledWith(ctx);
+        expect(mocks.mountTranslationProgressPanel).not.toHaveBeenCalled();
         expect(mocks.mountWholePageTranslateBar).toHaveBeenCalledWith(ctx);
+        mocks.isAreaTranslatorMounted.mockReturnValue(true);
+        mocks.isImageTranslatorMounted.mockReturnValue(true);
+        mocks.isTranslationProgressPanelMounted.mockReturnValue(false);
+        mocks.isWholePageTranslateBarMounted.mockReturnValue(true);
+        expect(features.map(feature => feature.isMounted?.())).toEqual([true, true, true, true, undefined, true, true]);
+        features.forEach(feature => {feature.unmount?.();});
+        expect(unsubscribeProgress).toHaveBeenCalledOnce();
         for (const unmount of [mocks.unmountFloatingBall, mocks.unmountSelectionTranslator, mocks.unmountAreaTranslator,
             mocks.unmountImageTranslator, mocks.unmountMangaEntry, mocks.unmountTranslationProgressPanel, mocks.unmountWholePageTranslateBar]) {
             expect(unmount).toHaveBeenCalledOnce();
         }
-        const getElementById = vi.fn(() => ({}));
-        vi.stubGlobal('document', {getElementById});
-        mocks.isAreaTranslatorMounted.mockReturnValue(true);
-        mocks.isImageTranslatorMounted.mockReturnValue(true);
         mocks.isTranslationProgressPanelMounted.mockReturnValue(true);
-        mocks.isWholePageTranslateBarMounted.mockReturnValue(true);
         expect(features.map(feature => feature.isMounted?.())).toEqual([true, true, true, true, undefined, true, true]);
         expect(getElementById.mock.calls).toEqual([
+            ['fluent-read-floating-ball-container'],
             ['fluent-read-floating-ball-container'], ['fluent-read-selection-translator-container'],
         ]);
     });
@@ -128,7 +143,8 @@ describe('reading UI registry bindings', () => {
             return unsubscribeProgress;
         });
 
-        const features = createReaderContentFeatures(ctx, preferences());
+        const config = preferences();
+        const features = createReaderContentFeatures(ctx, config);
         const selectionFeature = features.find((f) => f.id === 'selection-translator')!;
         const progressFeature = features.find((f) => f.id === 'translation-progress-panel')!;
         const runtime = {ctx, signal: new AbortController().signal, isCurrent: () => true};
@@ -182,6 +198,22 @@ describe('reading UI registry bindings', () => {
         selectedText = 'already selected';
         selectionFeature.mount(runtime);
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(3);
+
+        // pointerup also triggers lazy selection-translator mount
+        selectionFeature.unmount?.();
+        selectedText = '';
+        selectionFeature.mount(runtime);
+        selectedText = 'pointer selected';
+        target.dispatchEvent(new Event('pointerup'));
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(4);
+
+        // selectionClickSelectEnabled eagerly mounts even with empty selection
+        selectionFeature.unmount?.();
+        selectedText = '';
+        config.selectionClickSelectEnabled = true;
+        selectionFeature.mount(runtime);
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(5);
+        config.selectionClickSelectEnabled = false;
 
         // Active full-page translation triggers progress panel mount and unsubscribes trigger
         progressListener?.({active: true});

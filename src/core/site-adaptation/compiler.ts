@@ -20,7 +20,7 @@ import {withFacebookPublicPostDialogLabelProtection} from './facebookPublicPostD
 import {withFacebookPublicPostReplySummaryProtection} from './facebookPublicPostReplySummary';
 import {withFacebookPublicPostControlsProtection} from './facebookPublicPostControls';
 import {createDeclarativeAdapter} from '@/src/core/translation/adapters/declarative';
-import {hasContentEditableMarker, isHiddenTranslationElement} from '@/src/core/translation/dom';
+import {getComposedParent, hasContentEditableMarker, isHiddenTranslationElement} from '@/src/core/translation/dom';
 import type {AdapterContext, TranslationSiteAdapter} from '@/src/core/translation/types';
 import type {SiteAdaptationSettings, SiteContentRule, SiteRecipe, SiteRule, SiteRulePack} from './types';
 
@@ -95,6 +95,189 @@ export function getSiteAdapterAttributeFilter(
         observed?.forEach((attribute) => attributes.add(attribute));
     }
     return [...attributes];
+}
+
+function splitTopLevelSelectors(selector: string): string[] {
+    const parts: string[] = [];
+    let start = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let quote: string | null = null;
+    for (let i = 0; i < selector.length; i += 1) {
+        const ch = selector[i]!;
+        if (quote) {
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch;
+        } else if (ch === '(') {
+            parenDepth += 1;
+        } else if (ch === ')') {
+            parenDepth = Math.max(0, parenDepth - 1);
+        } else if (ch === '[') {
+            bracketDepth += 1;
+        } else if (ch === ']') {
+            bracketDepth = Math.max(0, bracketDepth - 1);
+        } else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+            parts.push(selector.slice(start, i));
+            start = i + 1;
+        }
+    }
+    parts.push(selector.slice(start));
+    return parts;
+}
+
+function findMatchingCloseParen(text: string, openIndex: number): number {
+    let depth = 0;
+    let quote: string | null = null;
+    for (let i = openIndex; i < text.length; i += 1) {
+        const ch = text[i]!;
+        if (quote) {
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '(') depth += 1;
+        else if (ch === ')') {
+            depth -= 1;
+            if (depth === 0) return i;
+        }
+    }
+    return -1;
+}
+
+/** 提取 compound 开头不含伪类的基础锚点（标签、ID、类名与属性），无法安全限定范围时返回空串。 */
+function extractCompoundBaseAnchor(compound: string): string {
+    let end = compound.length;
+    let bracketDepth = 0;
+    let quote: string | null = null;
+    for (let i = 0; i < compound.length; i += 1) {
+        const ch = compound[i]!;
+        if (quote) {
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '[') bracketDepth += 1;
+        else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+        else if (ch === ':' && bracketDepth === 0) {
+            end = i;
+            break;
+        }
+    }
+    const base = compound.slice(0, end).trim();
+    return base && base !== '*' ? base : '';
+}
+
+/** 扫描单个 complex selector 内顶层复合片段中的 :has(...) 锚点；兄弟关系或裸 :has 均 fail-closed 返回 false。 */
+function collectComplexSelectorHasAnchors(complex: string, anchors: Set<string>): boolean {
+    const trimmed = complex.trim();
+    if (!trimmed) return true;
+    // 按顶层组合器切分复合段，并记录每个复合段紧随其后的组合器。
+    const compounds: Array<{text: string; nextCombinator: string}> = [];
+    let start = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let quote: string | null = null;
+    for (let i = 0; i < trimmed.length; i += 1) {
+        const ch = trimmed[i]!;
+        if (quote) {
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '(') parenDepth += 1;
+        else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+        else if (ch === '[') bracketDepth += 1;
+        else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+        else if (parenDepth === 0 && bracketDepth === 0 && (ch === ' ' || ch === '\t' || ch === '\n' || ch === '>' || ch === '+' || ch === '~')) {
+            const text = trimmed.slice(start, i).trim();
+            let combinator = ch;
+            let cursor = i + 1;
+            while (cursor < trimmed.length) {
+                const next = trimmed[cursor]!;
+                if (next === ' ' || next === '\t' || next === '\n') {
+                    cursor += 1;
+                } else if (next === '>' || next === '+' || next === '~') {
+                    combinator = next;
+                    cursor += 1;
+                } else {
+                    break;
+                }
+            }
+            compounds.push({text, nextCombinator: combinator});
+            start = cursor;
+            i = cursor - 1;
+        }
+    }
+    compounds.push({text: trimmed.slice(start).trim(), nextCombinator: ''});
+
+    for (let idx = 0; idx < compounds.length; idx += 1) {
+        const {text, nextCombinator} = compounds[idx]!;
+        let hasPos = text.toLowerCase().indexOf(':has(');
+        if (hasPos < 0) continue;
+        // :has(...) 后紧跟兄弟组合器（+ / ~）会向后影响兄弟节点，保守回退整文档。
+        if (nextCombinator === '+' || nextCombinator === '~') return false;
+        const base = extractCompoundBaseAnchor(text);
+        if (!base) return false;
+        while (hasPos >= 0) {
+            const openParen = hasPos + 4;
+            const closeParen = findMatchingCloseParen(text, openParen);
+            if (closeParen < 0) return false;
+            const inner = text.slice(openParen + 1, closeParen).trim();
+            // 相对兄弟 :has(+ ...) / :has(~ ...) 会反向影响前驱兄弟，保守回退整文档。
+            for (const branch of splitTopLevelSelectors(inner)) {
+                const trimmedBranch = branch.trim();
+                if (trimmedBranch.startsWith('+') || trimmedBranch.startsWith('~')) return false;
+            }
+            hasPos = text.toLowerCase().indexOf(':has(', closeParen + 1);
+        }
+        anchors.add(base);
+    }
+    return true;
+}
+
+/**
+ * 保守提取规则中所有 :has(...) 的祖先范围锚点；
+ * 若规则属性依赖不可穷举（如 :checked、转义、注释、动态伪类），或任一 :has(...) 涉及兄弟组合器/裸 :has，返回 null（回退整文档）。
+ */
+export function getSiteRuleHasScopeAnchors(recipe: SiteRecipe): string[] | null {
+    if (getSiteRuleObservedAttributes(recipe, true) === null) return null;
+    const selectors = [
+        ...(recipe.content ?? []).flatMap((content) => content.css),
+        ...(recipe.protect ?? []), ...(recipe.exclude ?? []), ...(recipe.watchIgnore ?? []),
+        ...(recipe.forceTranslate ?? []), ...(recipe.omit ?? []), ...(recipe.literalLabels ?? []), ...(recipe.literalTokens ?? []),
+    ];
+    const anchors = new Set<string>();
+    for (const selector of selectors) {
+        if (!selector.toLowerCase().includes(':has(')) continue;
+        for (const complex of splitTopLevelSelectors(selector)) {
+            if (!collectComplexSelectorHasAnchors(complex, anchors)) return null;
+        }
+    }
+    return [...anchors];
+}
+
+const adapterHasScopeAnchorsResolver = new WeakMap<TranslationSiteAdapter, () => readonly string[] | null>();
+
+/**
+ * 合并适配器的 :has(...) 范围锚点：
+ * - 不存在广域规则（observedAttributes 均非 null）时返回空数组；
+ * - 任一广域适配器属性依赖不可穷举（attributeDependencies === null）或无法提取安全锚点时 fail-closed 返回 null。
+ */
+export function getSiteAdapterHasScopeAnchors(adapters: readonly TranslationSiteAdapter[]): string[] | null {
+    const anchors = new Set<string>();
+    for (const adapter of adapters) {
+        if (adapter.observedAttributes !== null) continue;
+        if (adapter.attributeDependencies === null) return null;
+        const resolver = adapterHasScopeAnchorsResolver.get(adapter);
+        if (!resolver) return null;
+        const resolved = resolver();
+        if (resolved === null) return null;
+        for (const anchor of resolved) anchors.add(anchor);
+    }
+    return [...anchors];
 }
 
 function unique<T>(items: readonly T[], key: (item: T) => string): T[] {
@@ -309,7 +492,8 @@ export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): Translation
     };
     let observedAttributes: string[] | null | undefined;
     let attributeDependencies: string[] | null | undefined;
-    return {
+    let hasScopeAnchors: string[] | null | undefined;
+    const siteAdapter: TranslationSiteAdapter = {
         id: rule.id,
         priority: rule.priority,
         genericCandidatePolicy: mode === 'focus' ? 'targets-only' : 'allow',
@@ -351,6 +535,11 @@ export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): Translation
                 && matchesRulePaths(url.pathname, includePaths, excludePaths);
         },
     };
+    adapterHasScopeAnchorsResolver.set(siteAdapter, () => {
+        if (hasScopeAnchors === undefined) hasScopeAnchors = getSiteRuleHasScopeAnchors(ensureCompiled().recipe);
+        return hasScopeAnchors;
+    });
+    return siteAdapter;
 }
 
 export function compileSiteRulePack(pack: SiteRulePack): TranslationSiteAdapter[] {
@@ -512,4 +701,41 @@ export function composeSiteAdaptersForUrl(
 export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAdaptationSettings): TranslationSiteAdapter[] {
     const index = createComposedSiteRuleIndex(builtinPack, settings);
     return index.getEntries().map((entry) => index.getOrCompile(entry));
+}
+
+function outermostClosestAnchor(element: Element, selector: string): Element | null {
+    let top: Element | null = null;
+    try {
+        top = element.closest(selector);
+        while (top?.parentElement) {
+            const higher = top.parentElement.closest(selector);
+            if (!higher) break;
+            top = higher;
+        }
+    } catch {
+        return null;
+    }
+    return top;
+}
+
+/** 将 :has() 关系选择器的属性变更复验收敛到最外层匹配锚点；未命中时回退至父元素或自身。 */
+export function resolveSiteAdapterHasScopeRoots(mutationElement: Element, anchors: readonly string[]): Element[] {
+    const roots: Element[] = [];
+    for (const anchor of anchors) {
+        const matched = outermostClosestAnchor(mutationElement, anchor);
+        if (matched && !roots.includes(matched)) roots.push(matched);
+    }
+    return roots.length > 0 ? roots : [getComposedParent(mutationElement) ?? mutationElement];
+}
+
+/** 计算站点属性变更后需要复验的最小安全子树根集合。 */
+export function resolveSiteAttributeMutationRoots(
+    mutationElement: Element,
+    siteAttributes: readonly string[] | null,
+    hasScopeAnchors: readonly string[] | null,
+    fallbackDocumentRoot: Element,
+): Element[] {
+    if (siteAttributes !== null) return [getComposedParent(mutationElement) ?? mutationElement];
+    if (hasScopeAnchors === null) return [fallbackDocumentRoot];
+    return resolveSiteAdapterHasScopeRoots(mutationElement, hasScopeAnchors);
 }

@@ -241,7 +241,7 @@ import {
   resolveSettingsSearchTargetDefaultLabel,
 } from '@/src/features/settings/model/navigation';
 import {scoreSearchFields} from '@/src/features/settings/model/searchScoring';
-import {buildModifiedSettingsOverview, type ModifiedSettingDestination} from '@/src/features/settings/model/modifiedSettings';
+import {countModifiedSettings, type ModifiedSettingDestination} from '@/src/features/settings/model/modifiedSettings';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import SettingsNavigationIcon from '@/src/features/settings/ui/SettingsNavigationIcon.vue'
 import SettingsSectionNavigation from '@/src/features/settings/ui/components/SettingsSectionNavigation.vue'
@@ -450,7 +450,7 @@ function applySearchTargetHighlight(target: HTMLElement): void {
 const configSnapshot = shallowRef<unknown>({...runtimeConfig})
 const modifiedSummaryRequested = ref(false)
 const modifiedSummaryVisible = ref(false)
-const modifiedSettingsCount = computed(() => buildModifiedSettingsOverview(configSnapshot.value).count)
+const modifiedSettingsCount = computed(() => countModifiedSettings(configSnapshot.value))
 
 function openModifiedSettingsSummary(): void {
   modifiedSummaryRequested.value = true

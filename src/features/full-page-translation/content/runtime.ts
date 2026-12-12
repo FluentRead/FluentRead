@@ -19,7 +19,6 @@ import {FULL_PAGE_LOADING_DELAY_MS, HOVER_LOADING_DELAY_MS, scheduleTranslationL
 import {syncModalTranslationHint} from '../ui/modalProgressHint';
 import { styles } from "@/src/core/config/constants";
 import {
-    applyTranslationsToSnapshot,
     collectLiveTranslationTextSlots,
     createTranslationSourceSnapshot,
     getComposedParent,
@@ -46,9 +45,8 @@ import {
 } from '@/src/features/full-page-translation/progress';
 import {bindFullPageOutcomeRecovery, registerFullPageOutcomeTarget} from './outcomeSession';
 import {
-    appendBilingualTranslation,
-    materializeCandidate,
-    materializeVisualTranslationCandidate, withBilingualRenderCommitBatch,
+    appendBilingualTranslation, isNativeBilingualAppender, materializeCandidate, materializeVisualTranslationCandidate,
+    populateBilingualSnapshotClone, prepareBilingualTranslationContent, withBilingualRenderCommitBatch, type BilingualTranslationRenderOptions,
 } from "@/src/features/full-page-translation/content/renderer";
 import {renderLiveTextResult} from "@/src/features/full-page-translation/content/liveTextRender";
 import {ensureTranslationTruncationLayout} from "@/src/features/full-page-translation/content/layout";
@@ -100,7 +98,7 @@ import {
     runInFullPageCommitBatch,
     withFullPageViewportAnchor,
 } from '@/src/features/full-page-translation/content/viewportStability';
-import {queueFullPageCandidate, queueFullPageFailedCandidate, removeFullPagePending, createFullPageDispatchPlan, type FullPageDispatchPlan} from '@/src/features/full-page-translation/content/fullPageQueue';
+import {bumpFullPageQueueLayoutEpoch, createFullPageDispatchPlan, getFullPageQueueLayoutEpoch, queueFullPageCandidate, queueFullPageFailedCandidate, removeFullPagePending, type FullPageDispatchPlan} from '@/src/features/full-page-translation/content/fullPageQueue';
 import {FULL_PAGE_PREFETCH_MARGIN_PX} from '@/src/features/full-page-translation/content/fullPagePriority';
 import {
     createLifecycleRetry, sameLifecycleRetry, createAcceptedUnchangedCompletion, readAcceptedUnchangedCompletion,
@@ -128,11 +126,11 @@ import {restorePageTranslationContent, isTextEquivalentHostReplacement, normaliz
 import {bindFullPageRequestSessionAttempt, createAbortError, getHoverTranslationRequestSession, invalidateContextSensitiveRequestCache, invalidateFullPageRequestSessionCache, invalidateHoverTranslationRequestSession, resetHoverTranslationRequestSession} from '@/src/features/full-page-translation/content/requestSession';
 import {resetFullPageRouteSession} from './routeLifecycle';
 import type {HoverTranslationInvocation} from './hoverScheduler';
-import {resolveFullPageVisibilityAnchor} from './visibilityAnchor';
+import {enqueueDeferredVisibilityBinding, flushDeferredVisibilityBindingForKey, getSessionDiscoveryReadCache, invalidateSessionDiscoveryReadCache, releaseSessionDiscoveryReadCache, resolveFullPageVisibilityAnchor, runDeferredVisibilityDiscovery} from './visibilityAnchor';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {createHoverRemountDispatch} from './hoverRemountDispatch';
 import {personalCorrectionIsCurrent, registerPersonalCorrectionResult} from './personalCorrections';
-import {getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
+import {getSiteAdapterAttributeFilter, getSiteAdapterHasScopeAnchors, resolveSiteAttributeMutationRoots} from '@/src/core/site-adaptation/compiler';
 import {createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, createTranslationMutationObserverOptions, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
 import {isWithinTranslationModal, mayChangeTranslationModal} from './modalPriority';
 import {refreshModalSession} from './modalSession';
@@ -143,6 +141,7 @@ import {runFullPageFallbackRetry} from './failureRecovery';
 import {createFullPageDiagnosticTracker, scheduleFullPageProgressPublish as publishFullPageProgress} from './runtimeDiagnostics';
 import {addCandidateOwnerKey, candidateLifecycleSource, forgetScheduledCandidate, isOwnTranslationMutation, isUserCancelledCandidate, rememberUserCancelledCandidate, removeCandidateObservation, removeCandidateOwnerKey, removeScheduledForStateTarget as removeScheduledForTarget, resolveFullPageRetryCandidate, resolveStatefulMutationTarget} from './runtimeMutationOwnership';
 import {attachFullPageSessionEvents} from './runtimeSessionEvents';
+
 const translationSourceStability = new TranslationSourceStabilityGate<FullPageSession>({
     isCurrent: session => session.active && fullPageSession === session,
     resolve: resolveFullPageRetryCandidate, discover: scheduleDiscoveredCandidate, source: candidateLifecycleSource,
@@ -347,107 +346,97 @@ async function renderTranslation(
                 (state.layoutDetachedDiscard === true || (!state.controller.signal.aborted && getTranslationState(node) === state));
             return staleOutcome(detached);
         }
-        // 缓存命中/批量响应会在同一帧完成多段；全文提交按帧合并到单次锚点事务中，减少 WebKit 同步重排。
-        const commit = (): TranslationTargetOutcome => {
-        if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return staleOutcome(
-            detachedLayoutAttempt());
-        if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return staleOutcome();
-        const spinner = state.spinner;
+        // 缓存命中/批量响应会在同一帧完成多段；全文提交按帧拆成纯读准备 + 批量写入两阶段，消除逐项同步重排。
+        type PreparedCommit =
+            | {kind: 'outcome'; outcome: TranslationTargetOutcome} | {kind: 'live-text'} | {kind: 'discard-empty'}
+            | {kind: 'discard-unchanged'; completion?: AcceptedUnchangedCompletion}
+            | {kind: 'bilingual-ready'; spinner: HTMLElement | undefined; translatedText: string; renderOptions: BilingualTranslationRenderOptions; nextSourceTextNodes: Text[]; sameTextNodes: boolean};
 
-        const core = getCurrentTranslationCore(candidate.scope);
-        // 目标文本即使不变，class/role/可见性变化也可能把所有权移到另一语义块。
-        // 提交前必须复验原 owner；行内段及纯文本 flex/grid 已物化到自有 owner，
-        // 此时复核自有段的受保护来源和下方新骨架槽，不再把旧父元素当作同一候选。
-        if (!node.isConnected) return staleOutcome(!owner);
-        const stillCurrent = withCoreReadCache(core, () =>
-            attemptSourceIsCurrent(node, state) &&
-            !(node === candidate.element && !candidate.nodes?.length && !candidateIsCurrent(candidate)) &&
-            !((result.kind === 'snapshot' || result.kind === 'live-text') && (result.staleInlineCode ||
-                (result.inlineCodePacket && !result.inlineCodePacket.isCurrent()))),
-        );
-        if (!stillCurrent) return staleOutcome();
-
-        // 交互控件、仅译文正文和按钮属性共用替换式渲染；提交细节由渲染模块负责。
-        if (result.kind === "control-value" || result.kind === "live-text") {
-            const commit = renderLiveTextResult(node, state, generation, result,
-                candidate.scope, snapshot.targetLanguage);
-            if (commit === "committed") {
-                if (state.kind === 'content') {
-                    const inlineCodePacket = result.kind === 'live-text' ? result.inlineCodePacket : undefined;
-                    state.bilingualReplay = createBilingualTranslationReplay(result.sources, result.translations, {
-                        ...snapshot,
-                        inlineCodeTexts: inlineCodePacket?.codeTexts,
-                        inlineCodeClasses: inlineCodePacket?.codeClasses,
-                        inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
-                    });
-                    syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
-                }
-                return {status: "committed"};
+        const prepare = (): PreparedCommit => {
+            if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return {kind: 'outcome', outcome: staleOutcome(detachedLayoutAttempt())};
+            if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return {kind: 'outcome', outcome: staleOutcome()};
+            const core = getCurrentTranslationCore(candidate.scope);
+            if (!node.isConnected) return {kind: 'outcome', outcome: staleOutcome(!owner)};
+            const stillCurrent = withCoreReadCache(core, () =>
+                attemptSourceIsCurrent(node, state) &&
+                !(node === candidate.element && !candidate.nodes?.length && !candidateIsCurrent(candidate)) &&
+                !((result.kind === 'snapshot' || result.kind === 'live-text') && (result.staleInlineCode || (result.inlineCodePacket && !result.inlineCodePacket.isCurrent()))),
+            );
+            if (!stillCurrent) return {kind: 'outcome', outcome: staleOutcome()};
+            if (result.kind === "control-value" || result.kind === "live-text") return {kind: 'live-text'};
+            if (result.sources.length === 0 || result.translations.length !== result.sources.length) return {kind: 'discard-empty'};
+            if (!result.translations.some((translation, index) => hasDistinctTranslation(result.sources[index] ?? '', translation, snapshot.targetLanguage, snapshot.excludedLanguages))) {
+                const completion = owner && fullPageSession === owner && owner.scheduled.get(getTranslationCandidateKey(candidate)) === candidate
+                    ? createAcceptedUnchangedCompletion(node, candidate, state, generation, result.sources, result.translations,
+                        {...snapshot, sessionId: owner.progressSessionId, renderCommitGeneration: requestCommitGeneration, configIdentity: getTranslationInvocationIdentity(snapshot)}) : undefined;
+                return {kind: 'discard-unchanged', completion};
             }
-            if (commit === "stale") return staleOutcome();
-            if (commit === "unchanged") {
-                return {status: "unchanged", source: state.sourceText, attemptNode: node};
-            }
-            return {status: "empty", retryRoot: node.isConnected ? node : undefined, attemptNode: node};
-        }
-
-        if (result.sources.length === 0 || result.translations.length !== result.sources.length) {
-            withFullPageViewportAnchor(() => discardTranslation(node, state), [node]);
-            return {status: "empty", retryRoot: node.isConnected ? node : undefined, attemptNode: node};
-        }
-        if (!result.translations.some((translation, index) =>
-            hasDistinctTranslation(result.sources[index] ?? '', translation, snapshot.targetLanguage, snapshot.excludedLanguages))) {
-            const completion = owner && fullPageSession === owner && owner.scheduled.get(getTranslationCandidateKey(candidate)) === candidate
-                ? createAcceptedUnchangedCompletion(node, candidate, state, generation, result.sources, result.translations,
-                    {...snapshot, sessionId: owner.progressSessionId, renderCommitGeneration: requestCommitGeneration,
-                        configIdentity: getTranslationInvocationIdentity(snapshot)}) : undefined;
-            const discarded = withFullPageViewportAnchor(() => discardTranslation(node, state), [node]);
-            return {status: "unchanged", source: state.sourceText, attemptNode: node, completion: discarded ? completion : undefined};
-        }
-
-        // 在提交时才构建输出骨架，因此宿主属性和安全结构（例如链接 href 从 /a
-        // 变为 /b）来自当前 DOM；provider 译文仍绑定请求创建时捕获的精确有序原文。
-        const freshSnapshot = withCoreReadCache(core, () => createTranslationSourceSnapshot(
-            node, core.shouldStayOriginal,
-            getTranslationStateProtectionBoundary(node, state),
-            getTranslationTextProtectionOptions(state.allowTopLevelApplicationShell, node, state.scope),
-            core.shouldOmitFromTranslation,
-        ));
-        const freshSources = freshSnapshot.slots.map((slot) => slot.source);
-        if (freshSources.length !== result.sources.length ||
-            freshSources.some((source, index) => source !== result.sources[index])) {
-            return staleOutcome();
-        }
-        const translatedText = applyTranslationsToSnapshot(freshSnapshot, result.translations);
-        if (!markTranslationComplete(node, state, generation, false)) {
-            return staleOutcome();
-        }
-        // The host may have rebuilt equivalent source nodes while the provider
-        // was loading. Rebase the committed generation to the live snapshot so
-        // a deferred layout reevaluation does not mistake that harmless remount
-        // for a second source edit.
-        state.sourceTextNodes = getCurrentTranslationStateTextNodes(node, state);
-        // 原文和输出骨架的只读校验完成后才撤下 loading；避免“先删 spinner → 强制
-        // 重排校验 → 插译文 → 再重排”。两项 DOM 写入共用一次锚点事务。
-        const content = withFullPageViewportAnchor(() => {
-            spinner?.remove();
-            state.sourceHTML = node.innerHTML;
-            return appendBilingualTranslation(node, translatedText, {
-                sourceSkeleton: freshSnapshot.clone, targetLanguage: snapshot.targetLanguage,
-                style: snapshot.style, sourceText: result.sources.join('\n'),
-                longParagraphLineBreak: snapshot.longParagraphLineBreak, translationBeforeOriginal: snapshot.translationBeforeOriginal,
-            });
-        }, [node]);
-        setBilingualContent(node, content, createBilingualTranslationReplay(result.sources, result.translations,
-            {...snapshot, inlineCodeTexts: result.inlineCodePacket?.codeTexts,
-                inlineCodeClasses: result.inlineCodePacket?.codeClasses,
-                inlineCodeSourceTexts: result.inlineCodePacket?.sourceTexts}));
-        setRenderedStyleAttribute(node);
-        if (import.meta.env.BROWSER !== 'userscript') registerPersonalCorrectionResult(node, state, result.personalCorrection);
-        syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
-        return {status: "committed"};
+            // 在提交前统一纯读构建输出骨架与译文节点，避免与 spinner 移除 / appendChild 交错触发同步重排。
+            const freshSnapshot = withCoreReadCache(core, () => createTranslationSourceSnapshot(
+                node, core.shouldStayOriginal, getTranslationStateProtectionBoundary(node, state),
+                getTranslationTextProtectionOptions(state.allowTopLevelApplicationShell, node, state.scope), core.shouldOmitFromTranslation,
+            ));
+            const freshSources = freshSnapshot.slots.map((slot) => slot.source);
+            if (freshSources.length !== result.sources.length || freshSources.some((source, index) => source !== result.sources[index])) return {kind: 'outcome', outcome: staleOutcome()};
+            const translatedText = populateBilingualSnapshotClone(freshSnapshot, result.translations);
+            const nextSourceTextNodes = getCurrentTranslationStateTextNodes(node, state);
+            const sameTextNodes = state.sourceTextNodes?.length === nextSourceTextNodes.length && state.sourceTextNodes.every((item, index) => item === nextSourceTextNodes[index]);
+            const renderOptions: BilingualTranslationRenderOptions = {
+                sourceSkeleton: freshSnapshot.clone, targetLanguage: snapshot.targetLanguage, style: snapshot.style,
+                sourceText: result.sources.join('\n'), longParagraphLineBreak: snapshot.longParagraphLineBreak, translationBeforeOriginal: snapshot.translationBeforeOriginal,
+            };
+            if (freshSnapshot.clone && isNativeBilingualAppender(appendBilingualTranslation)) prepareBilingualTranslationContent(node, translatedText, renderOptions);
+            return {kind: 'bilingual-ready', spinner: state.spinner, translatedText, renderOptions, nextSourceTextNodes, sameTextNodes};
         };
-        return owner ? await runInFullPageCommitBatch(node, commit, withBilingualRenderCommitBatch) : commit();
+
+        const apply = (prepared: PreparedCommit): TranslationTargetOutcome => {
+            if (prepared.kind === 'outcome') return prepared.outcome;
+            invalidateSessionDiscoveryReadCache(owner ?? (fullPageSession?.active ? fullPageSession : undefined));
+            if (prepared.kind === 'live-text') {
+                const commitStatus = renderLiveTextResult(node, state, generation, result as Exclude<TranslationResult, {kind: 'snapshot'}>, candidate.scope, snapshot.targetLanguage);
+                if (commitStatus === "committed") {
+                    if (state.kind === 'content') {
+                        const inlineCodePacket = result.kind === 'live-text' ? result.inlineCodePacket : undefined;
+                        state.bilingualReplay = createBilingualTranslationReplay(result.sources, result.translations, {
+                            ...snapshot, inlineCodeTexts: inlineCodePacket?.codeTexts, inlineCodeClasses: inlineCodePacket?.codeClasses, inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
+                        });
+                        syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
+                    }
+                    return {status: "committed"};
+                }
+                if (commitStatus === "stale") return staleOutcome();
+                if (commitStatus === "unchanged") return {status: "unchanged", source: state.sourceText, attemptNode: node};
+                return {status: "empty", retryRoot: node.isConnected ? node : undefined, attemptNode: node};
+            }
+            if (prepared.kind === 'discard-empty') {
+                withFullPageViewportAnchor(() => discardTranslation(node, state), [node]);
+                return {status: "empty", retryRoot: node.isConnected ? node : undefined, attemptNode: node};
+            }
+            if (prepared.kind === 'discard-unchanged') {
+                const discarded = withFullPageViewportAnchor(() => discardTranslation(node, state), [node]);
+                return {status: "unchanged", source: state.sourceText, attemptNode: node, completion: discarded ? prepared.completion : undefined};
+            }
+            if (!markTranslationComplete(node, state, generation, false)) return staleOutcome();
+            const previousSourceHTML = state.sourceHTML;
+            state.sourceTextNodes = prepared.nextSourceTextNodes;
+            // 原文和译文节点已全部纯读准备完毕，本阶段只执行写入；两项 DOM 写入共用一次锚点事务。
+            let liveSourceHTML = previousSourceHTML;
+            const content = withFullPageViewportAnchor(() => {
+                prepared.spinner?.remove();
+                liveSourceHTML = node.innerHTML;
+                state.sourceHTML = liveSourceHTML;
+                return appendBilingualTranslation(node, prepared.translatedText, prepared.renderOptions);
+            }, [node]);
+            const skipSourceSignature = prepared.sameTextNodes && liveSourceHTML === previousSourceHTML;
+            const snapshotInlineCode = result.kind === 'snapshot' ? result.inlineCodePacket : undefined;
+            setBilingualContent(node, content, createBilingualTranslationReplay(result.sources, result.translations,
+                {...snapshot, inlineCodeTexts: snapshotInlineCode?.codeTexts, inlineCodeClasses: snapshotInlineCode?.codeClasses, inlineCodeSourceTexts: snapshotInlineCode?.sourceTexts}), undefined, skipSourceSignature);
+            setRenderedStyleAttribute(node);
+            if (import.meta.env.BROWSER !== 'userscript') registerPersonalCorrectionResult(node, state, result.personalCorrection);
+            syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
+            return {status: "committed"};
+        };
+        return owner ? await runInFullPageCommitBatch(node, {prepare, apply}, withBilingualRenderCommitBatch) : apply(prepare());
     } catch (error) {
         if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return staleOutcome(detachedLayoutAttempt());
         if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return staleOutcome();
@@ -498,7 +487,9 @@ function refreshCandidateVisibilityBinding(
     session: FullPageSession,
     key: Node,
     candidate: TranslationCandidate,
+    boxCache?: WeakMap<HTMLElement, boolean>,
 ): void {
+    if (enqueueDeferredVisibilityBinding(key, candidate)) return;
     if (session.translationMode === "all" || (session.modal && isWithinTranslationModal(session.modal, candidate.element)) || consumeEagerTranslationBudget(session, key, candidate)) {
         // “翻译到网页底部”和免滚动预翻译都只绕过视口门禁，不操纵页面滚动位置；初次扫描和后续 mutation 发现的内容都进入同一受限队列。
         removeCandidateObservation(session, key);
@@ -508,7 +499,7 @@ function refreshCandidateVisibilityBinding(
     }
 
     const target = asHTMLElement(candidate.element);
-    const nextAnchor = target?.isConnected ? resolveFullPageVisibilityAnchor(target) : null;
+    const nextAnchor = target?.isConnected ? resolveFullPageVisibilityAnchor(target, boxCache) : null;
     const currentAnchor = session.candidateAnchors.get(key) ?? null;
 
     if (currentAnchor === nextAnchor && (nextAnchor !== null || session.pending.has(key))) return;
@@ -738,12 +729,14 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
     // MathJax/KaTeX 子节点；仅比较原文无法区分这种无害事务与同文本宿主/链接替换，
     // 后者会使已渲染快照失效。
     const preparedRequest = withCoreReadCache(core, () => {
-        const sourceTextNodes = collectLiveTranslationTextSlots(
+        const requestProtectionOptions = getTranslationTextProtectionOptions(candidate.allowTopLevelApplicationShell, node, candidate.scope);
+        const sourceSlots = collectLiveTranslationTextSlots(
             node,
             core.shouldStayOriginal,
             synthetic ? node : undefined,
-            getTranslationTextProtectionOptions(candidate.allowTopLevelApplicationShell, node, candidate.scope),
-        ).map((slot) => slot.node);
+            requestProtectionOptions,
+        );
+        const sourceTextNodes = sourceSlots.map((slot) => slot.node);
         const attempt = beginTranslation(
             node,
             displayMode,
@@ -758,8 +751,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         );
         if (!attempt) return null;
         // 请求必须在 spinner 插入前创建；微软 HTML 克隆和文本节点快照不能把
-        // 插件自己的 loading 元素送到服务端。
-        const requestProtectionOptions = getTranslationTextProtectionOptions(candidate.allowTopLevelApplicationShell, node, candidate.scope);
+        // 插件自己的 loading 元素送到服务端。复用刚收集的文本槽，避免重复 TreeWalker 遍历。
         const queueSession = createTranslationQueueSession();
         const signal = attempt.state.controller.signal;
         const releaseRequestSession = bindFullPageRequestSessionAttempt(requestSession, attempt.state.controller);
@@ -778,6 +770,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             candidate.scope,
             () => getTranslationState(node) === attempt.state ? attempt.state.spinner : undefined,
             getTranslationStateProtectionBoundary(node, attempt.state),
+            sourceSlots,
         ), signal)
             .finally(() => { signal.removeEventListener('abort', cancelQueuedRequest); });
         return {attempt, releaseRequestSession, request};
@@ -912,6 +905,7 @@ function scheduleFullPageDrain(session: FullPageSession): void {
 }
 
 function refreshFullPageModal(session: FullPageSession): void {
+    const wasDirty = session.modalDirty;
     refreshModalSession(session, {
         forget: candidate => forgetCandidate(session, candidate),
         unregister: target => unregisterSessionStatefulTarget(session, target),
@@ -921,6 +915,7 @@ function refreshFullPageModal(session: FullPageSession): void {
         publish: () => scheduleFullPageProgressPublish(session),
         drain: () => scheduleFullPageDrain(session),
     });
+    if (wasDirty) bumpFullPageQueueLayoutEpoch(session);
 }
 
 function drainFullPage(session: FullPageSession): void {
@@ -933,10 +928,11 @@ function drainFullPage(session: FullPageSession): void {
     let scrollingDispatches = 0;
     let needsAnotherSlice = false;
 
-    // 有空闲槽时才集中测量锚点；一轮派发内复用，避免 loading 写入后重复读取布局。
+    // 有空闲槽时复用同布局代次的持久化三带优先队列，避免每完成一条就全量重测剩余候选。
     let plan: FullPageDispatchPlan | undefined;
     while (session.active && session.inFlightCandidates.size < maxConcurrent && session.pending.size > 0) {
         plan ??= createFullPageDispatchPlan(session, {now: Date.now(), viewportHeight: window.innerHeight, visibleOnly: scrolling,
+            layoutEpoch: getFullPageQueueLayoutEpoch(session),
             isEligible: candidate => !session.modal || isWithinTranslationModal(session.modal, candidate.element),
             resolveSource: candidateLifecycleSource});
         const selection = plan.next();
@@ -1065,6 +1061,7 @@ function scheduleDiscoveredCandidate(session: FullPageSession, candidate: Transl
             refreshCandidateVisibilityBinding(session, key, existing);
             return;
         }
+        flushDeferredVisibilityBindingForKey<Node, TranslationCandidate>(key, (pendingKey, pendingCandidate) => refreshCandidateVisibilityBinding(session, pendingKey, pendingCandidate));
         removeCandidateObservation(session, key);
         removeCandidateOwnerKey(session, existing.element, key);
         if (session.pending.has(key)) {
@@ -1154,69 +1151,49 @@ function flushMutationRescans(session: FullPageSession): void {
     mutationRescanWakeTimes.delete(session);
     if (!session.active) return;
     const selection = createMutationRescanSelector(session, () => performance.now(), session.activeDiscovery !== null);
-    const sliceCore = getCurrentTranslationCore(session.scope);
-
-    withCoreReadCache(sliceCore, (invalidateReadCache) => {
+    const pinnedReadCache = getSessionDiscoveryReadCache(session, getCurrentTranslationCore(session.scope));
+    runDeferredVisibilityDiscovery<Node, TranslationCandidate>(() => pinnedReadCache.run(() => {
         while (session.activeDiscovery || session.dirtyRoots.size > 0) {
             if (!session.activeDiscovery) {
                 const root = selection.take();
                 if (!root) break;
                 normalizeOrphanedTranslationArtifacts(root);
                 normalizeOrphanedSingleSlots(root);
-                if (!isConnectedMutationRoot(root)) {
-                    invalidateReadCache();
-                    continue;
-                }
+                if (!isConnectedMutationRoot(root)) { pinnedReadCache.invalidate(); continue; }
                 const core = getCurrentTranslationCore(session.scope);
                 prepareManpageContent(root, core.url, core.adapters);
-                invalidateReadCache();
-                session.activeDiscovery = {
-                    root,
-                    steps: core.discoverSteps(root),
-                };
+                pinnedReadCache.invalidate();
+                session.activeDiscovery = {root, steps: core.discoverSteps(root)};
             }
-
             const active = session.activeDiscovery;
-            if (!isConnectedMutationRoot(active.root)) {
-                session.activeDiscovery = null;
-                continue;
-            }
+            if (!isConnectedMutationRoot(active.root)) { session.activeDiscovery = null; continue; }
             const step = active.steps.next();
             if (step.done) {
-                if (active.root === document.documentElement && document.readyState !== 'loading') {
-                    diagnosticTracker.notifyNoContentIfEmpty(session);
-                }
-                if (session.broadRescanRoots.has(active.root)) {
-                    session.broadRescanCooldowns.set(active.root, performance.now() + BROAD_RESCAN_COOLDOWN_MS);
-                }
+                if (active.root === document.documentElement && document.readyState !== 'loading') diagnosticTracker.notifyNoContentIfEmpty(session);
+                if (session.broadRescanRoots.has(active.root)) session.broadRescanCooldowns.set(active.root, performance.now() + BROAD_RESCAN_COOLDOWN_MS);
                 session.activeDiscovery = null;
                 continue;
             }
             if (step.value.element.shadowRoot) observeFullPageRoot(session, step.value.element.shadowRoot);
             if (step.value.phase === "enter") {
                 const statefulStepTarget = asHTMLElement(step.value.element);
-                const statefulStepState = statefulStepTarget
-                    ? getTranslationState(statefulStepTarget)
-                    : undefined;
+                const statefulStepState = statefulStepTarget ? getTranslationState(statefulStepTarget) : undefined;
                 if (statefulStepTarget && statefulStepState) {
-                    if (upgradeFullPageTargetScope(session, statefulStepTarget, statefulStepState)) {
-                        invalidateReadCache();
-                        continue;
-                    }
-                    const candidateOwner = statefulStepState.syntheticSegment
-                        ? asHTMLElement(statefulStepTarget.parentElement) ?? statefulStepTarget
-                        : statefulStepTarget;
+                    if (upgradeFullPageTargetScope(session, statefulStepTarget, statefulStepState)) { pinnedReadCache.invalidate(); continue; }
+                    const candidateOwner = statefulStepState.syntheticSegment ? asHTMLElement(statefulStepTarget.parentElement) ?? statefulStepTarget : statefulStepTarget;
                     registerSessionStatefulTarget(session, candidateOwner, statefulStepTarget);
-                    // 合成 owner 会被普通候选发现刻意硬剪枝；祖先 class/style 重扫时仍需
-                    // 复验其实时原文，避免标签可见性变化后长期漏译。
+                    // 合成 owner 会被普通候选发现刻意硬剪枝；祖先 class/style 重扫时仍需复验其实时原文，避免标签可见性变化后长期漏译。
                     scheduleStatefulAttributeReevaluation(session, statefulStepTarget);
                 }
             }
             if (step.value.candidate) scheduleDiscoveredCandidate(session, step.value.candidate);
-
-            // 每一步最多代表一个已访问元素；即使脏根覆盖整个 Reddit/Wikipedia DOM，
-            // 也要在很小的帧预算后让出执行权。
+            // 每一步最多代表一个已访问元素；即使脏根覆盖整个 Reddit/Wikipedia DOM，也要在很小的帧预算后让出执行权。
             if (selection.shouldYield()) break;
+        }
+    }), (deferredBindings, boxCache) => {
+        if (!session.active) return;
+        for (const {key, candidate} of deferredBindings) {
+            if (session.scheduled.get(key) === candidate) refreshCandidateVisibilityBinding(session, key, candidate, boxCache);
         }
     });
 
@@ -1224,6 +1201,7 @@ function flushMutationRescans(session: FullPageSession): void {
         scheduleMutationRescan(session, selection.delay());
     } else {
         session.dirtyRootsBroadMode = false;
+        releaseSessionDiscoveryReadCache(session);
     }
     scheduleFullPageDrain(session);
 }
@@ -1526,9 +1504,10 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
     if (!session.active || fullPageSession !== session) return;
     const core = getCurrentTranslationCore(session.scope);
     const siteAttributes = getSiteAdapterAttributeFilter(core.adapters);
-    // :has 等关系选择器需要广域复验，但菜单展开/焦点属性不因此成为规则依赖。
+    // :has 等关系选择器优先收敛到提取出的安全祖先锚点；不可穷举或涉及兄弟组合器时保守回退整文档。
     const siteDependencies = getSiteAdapterAttributeFilter(core.adapters, [], true);
     const siteDependencySet = siteDependencies ? new Set(siteDependencies) : null;
+    const hasScopeAnchors = siteAttributes === null ? getSiteAdapterHasScopeAnchors(core.adapters) : null;
     // materialize 较宽行内段时，每个被移动来源节点都可能排入一条 childList 记录。
     // 精确快照在本次回调内稳定，因此每个 loading generation 只校验一次，
     // 避免进行 O(records) 次克隆。
@@ -1537,8 +1516,9 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
     // 最终状态，因此每个有状态来源/文本槽快照只比较一次，不为每条
     // Preview <-> staging-span 记录反复遍历很长的 P。
     const shouldCheckAttribute = createTranslationAttributeMutationFilter();
-    const resolveRemovedOwners = transferEquivalentBilingualOwners(session, mutations);
+    let sawExternalMutation = false;
     withCoreReadCache(core, (invalidateReadCache) => {
+    const resolveRemovedOwners = transferEquivalentBilingualOwners(session, mutations);
     const stabilityReads = createTranslationMutationStabilityChecks();
     const attributeBatch = createAttributeMutationBatch({
         resolveTargets: root => resolveStatefulMutationTargets(session, root),
@@ -1572,6 +1552,11 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
     for (const mutation of mutations) {
         if (isNoopMutationRecord(mutation)) continue;
         if (isOwnTranslationMutation(mutation, loadingSyntheticChecks)) continue;
+        if (!sawExternalMutation) {
+            sawExternalMutation = true;
+            invalidateSessionDiscoveryReadCache(session);
+            bumpFullPageQueueLayoutEpoch(session);
+        }
         const mutationElement = mutationTargetElement(mutation.target);
         if (mutation.type === 'attributes' && mutationElement && mutation.attributeName &&
             !shouldCheckAttribute(mutationElement, mutation.attributeName)) continue;
@@ -1607,7 +1592,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
                 }
             }
             if (core.adapters.length && mutationElement) {
-                adapterScopeRoots.add(siteAttributes === null ? document.documentElement : getComposedParent(mutationElement) ?? mutationElement); // 循环后每根只扫一次，避免 O(记录数 × 条目数)
+                for (const scopedRoot of resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, document.documentElement)) adapterScopeRoots.add(scopedRoot);
             }
             const changedTarget = statefulTarget !== undefined ? statefulTarget : (mutationElement ? resolveStatefulMutationTarget(mutationElement) : false);
             const changedState = changedTarget ? getTranslationState(changedTarget) : undefined;
@@ -1679,12 +1664,11 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
                 }
             }
 
-            // 相邻选择器可能影响兄弟正文；不能穷举的关系选择器保守重扫文档，
-            // 后续发现仍受既有帧预算、去重与广域重扫冷却约束。
-            const affectedRoot = siteAttributeMutation
-                ? siteAttributes === null ? document.documentElement : getComposedParent(mutationElement) ?? mutationElement
-                : mutationElement;
-            attributeBatch.process(affectedRoot, mutationElement, mutation.target, mutation.attributeName, siteAttributeMutation);
+            // 相邻选择器可能影响兄弟正文；提取到 :has 祖先锚点时仅复验对应锚点子树，不能穷举的关系选择器保守重扫文档。
+            const affectedRoots = siteAttributeMutation
+                ? resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, document.documentElement)
+                : [mutationElement];
+            for (const affectedRoot of affectedRoots) attributeBatch.process(affectedRoot, mutationElement, mutation.target, mutation.attributeName, siteAttributeMutation);
         }
     }
     if (adapterScopeRoots.size) {
@@ -1722,6 +1706,7 @@ function createFullPageSession(
                 }
             });
         }
+        bumpFullPageQueueLayoutEpoch(session);
         scheduleFullPageProgressPublish(session);
         scheduleFullPageDrain(session);
     }, {
@@ -1764,6 +1749,7 @@ function stopFullPageSession(): void {
     const session = fullPageSession;
     if (!session) return;
     fullPageSession = null;
+    releaseSessionDiscoveryReadCache(session);
     session.dispose();
 }
 export function invalidateFullPageTranslationSessionCache(): void { if (fullPageSession?.active) invalidateFullPageRequestSessionCache(fullPageSession); }

@@ -40,6 +40,8 @@ export class VideoAiStreamingResampler {
   private previousSample = 0;
   private filterHistory = new Float32Array(0);
   private filterHistoryCount = 0;
+  private monoScratch = new Float32Array(0);
+  private smoothedScratch = new Float32Array(0);
 
   reset(): void {
     this.sourceSampleRate = 0;
@@ -48,6 +50,8 @@ export class VideoAiStreamingResampler {
     this.previousSample = 0;
     this.filterHistory = new Float32Array(0);
     this.filterHistoryCount = 0;
+    this.monoScratch = new Float32Array(0);
+    this.smoothedScratch = new Float32Array(0);
   }
 
   process(
@@ -65,26 +69,33 @@ export class VideoAiStreamingResampler {
       this.sourceSampleRate = normalizedSourceRate;
     }
 
+    const willResample = normalizedSourceRate !== targetSampleRate;
     let mono: Float32Array;
     if (channels.length === 1) {
       mono = channels[0];
-    } else if (channels.length === 2 && channels[0].length === sourceLength && channels[1].length === sourceLength) {
-      mono = new Float32Array(sourceLength);
-      const left = channels[0];
-      const right = channels[1];
-      for (let index = 0; index < sourceLength; index += 1) {
-        mono[index] = ((left[index] || 0) + (right[index] || 0)) * 0.5;
-      }
     } else {
-      mono = new Float32Array(sourceLength);
-      for (let index = 0; index < sourceLength; index += 1) {
-        let sample = 0;
-        for (const channel of channels) sample += channel[index] || 0;
-        mono[index] = sample / channels.length;
+      if (willResample) {
+        if (this.monoScratch.length < sourceLength) this.monoScratch = new Float32Array(sourceLength);
+        mono = this.monoScratch.subarray(0, sourceLength);
+      } else {
+        mono = new Float32Array(sourceLength);
+      }
+      if (channels.length === 2 && channels[0].length === sourceLength && channels[1].length === sourceLength) {
+        const left = channels[0];
+        const right = channels[1];
+        for (let index = 0; index < sourceLength; index += 1) {
+          mono[index] = ((left[index] || 0) + (right[index] || 0)) * 0.5;
+        }
+      } else {
+        for (let index = 0; index < sourceLength; index += 1) {
+          let sample = 0;
+          for (const channel of channels) sample += channel[index] || 0;
+          mono[index] = sample / channels.length;
+        }
       }
     }
 
-    if (normalizedSourceRate === targetSampleRate) {
+    if (!willResample) {
       this.totalInputSamples += sourceLength;
       this.previousSample = mono[sourceLength - 1];
       this.nextOutputSourcePosition = this.totalInputSamples;
@@ -102,7 +113,8 @@ export class VideoAiStreamingResampler {
       }
       const history = this.filterHistory;
       const historyCount = this.filterHistoryCount;
-      const smoothed = new Float32Array(sourceLength);
+      if (this.smoothedScratch.length < sourceLength) this.smoothedScratch = new Float32Array(sourceLength);
+      const smoothed = this.smoothedScratch.subarray(0, sourceLength);
       const boundaryEnd = Math.min(sourceLength, prevCount);
       for (let index = 0; index < boundaryEnd; index += 1) {
         const windowCount = Math.min(taps, historyCount + index + 1);

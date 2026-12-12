@@ -134,8 +134,17 @@ const siteCatalogFiles = new Set(['established.json', 'websites.json', 'profiles
 const compressedCatalogPrefix = '\0fluentread-userscript-site-catalog:';
 const externalChineseMessagesId = '\0fluentread-userscript-zh-cn.js';
 
-/** 只压缩站点规则与中文文案数据；产品逻辑仍留在可审查的 userscript 主文件中。 */
+/** 只压缩站点规则与中文文案数据；产品逻辑仍留在可审查的 userscript 主文件中，并惰性解压避免每张网页同步执行 pako.inflate。 */
 export function createUserscriptCatalogCompressionPlugin(compressStandalone = gzipLargeStandaloneUserscriptData): Plugin {
+    const siteCatalogIndexPath = normalizePath(resolve(root, 'src/core/site-adaptation/catalog.ts'));
+    const buildLazyProxy = (targetExpr: string, loaderName: string): string => [
+        `new Proxy(${targetExpr}, {`,
+        `  get(_t, p, r) { const target = ${loaderName}(); const v = Reflect.get(target, p, target); return typeof v === 'function' ? v.bind(target) : v; },`,
+        `  has(_t, p) { return Reflect.has(${loaderName}(), p); },`,
+        `  ownKeys() { return Reflect.ownKeys(${loaderName}()); },`,
+        `  getOwnPropertyDescriptor(t, p) { const d = Reflect.getOwnPropertyDescriptor(${loaderName}(), p); if (!d) return undefined; return p === 'length' && Array.isArray(t) ? {configurable: false, enumerable: false, writable: true, value: d.value} : {configurable: true, enumerable: d.enumerable, writable: true, value: d.value}; },`,
+        '})',
+    ].join('\n');
     return {
         name: 'compress-userscript-site-catalog',
         enforce: 'pre',
@@ -157,9 +166,11 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
                         `/* Non-code Chinese UI messages; sha256 ${createHash('sha256').update(contents).digest('hex')}. */`,
                         "import {inflateWithPako} from '@/userscript/pakoRuntime';",
                         "import {decodeUserscriptData} from '@/userscript/dataEncoding';",
-                        "import {restoreDefaultMessageColumns} from '@/userscript/defaultMessageData';",
-                        `const bytes = decodeUserscriptData(${JSON.stringify(compressed)});`,
-                        'export const zhCNMessages = restoreDefaultMessageColumns(JSON.parse(inflateWithPako(bytes)));',
+                        "import {registerDefaultMessageKeysLoader, restoreDefaultMessageColumns} from '@/userscript/defaultMessageData';",
+                        `let cached;`,
+                        `function load() { return cached ?? (cached = restoreDefaultMessageColumns(JSON.parse(inflateWithPako(decodeUserscriptData(${JSON.stringify(compressed)}))))); }`,
+                        'registerDefaultMessageKeysLoader(load);',
+                        `export const zhCNMessages = ${buildLazyProxy('{}', 'load')};`,
                     ].join('\n');
                 };
                 return gzipStandaloneUiMessages(input, compressStandalone).then(emit);
@@ -167,7 +178,9 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
             if (!id.startsWith(compressedCatalogPrefix)) return null;
             const sourcePath = id.slice(compressedCatalogPrefix.length, -'.js'.length);
             if (!siteCatalogFiles.has(sourcePath)) throw new Error(`Unexpected userscript site catalog: ${sourcePath}`);
-            const contents = JSON.stringify(JSON.parse(fs.readFileSync(sourcePath, 'utf8')));
+            const parsedJson = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
+            const isArrayPayload = Array.isArray(parsedJson);
+            const contents = JSON.stringify(parsedJson);
             const data = Buffer.from(contents);
             const baseline = gzipUserscriptBuildData(data, undefined, true);
             const digest = createHash('sha256').update(contents).digest('hex');
@@ -177,13 +190,39 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
                     `/* Non-code site rules: ${normalizePath(sourcePath).slice(projectRoot.length)}; sha256 ${digest}. */`,
                     "import {inflateWithPako} from '@/userscript/pakoRuntime';",
                     "import {decodeUserscriptData} from '@/userscript/dataEncoding';",
-                    `const bytes = decodeUserscriptData(${JSON.stringify(compressed)});`,
-                    'export default JSON.parse(inflateWithPako(bytes));',
+                    'let cached;',
+                    `function load() { return cached ?? (cached = JSON.parse(inflateWithPako(decodeUserscriptData(${JSON.stringify(compressed)})))); }`,
+                    `export default ${buildLazyProxy(isArrayPayload ? '[]' : '{}', 'load')};`,
                 ].join('\n');
             };
             // 站点目录使用构建期 worker；较大结果保留现有紧凑 gzip。
             return compressStandalone(data, root, 0)
                 .then(candidate => emit(candidate.byteLength < baseline.byteLength ? candidate : baseline));
+        },
+        transform(code, id) {
+            if (normalizePath(id.split('?')[0] ?? id) !== siteCatalogIndexPath) return null;
+            const eagerPack = 'export const builtinSiteRulePack = Object.freeze({\n    version: 1,\n    profiles,\n    rules: [...established, ...websites],\n}) as SiteRulePack;';
+            const eagerProtected = 'export const builtinProtectedRuleIds: ReadonlySet<string> = new Set(\n    (established as ReadonlyArray<{id: string}>).map((rule) => rule.id),\n);';
+            if (!code.includes(eagerPack) || !code.includes(eagerProtected)) return null;
+            const lazyPack = [
+                'let cachedBuiltinRules: SiteRulePack["rules"] | undefined;',
+                'export const builtinSiteRulePack = Object.freeze({',
+                '    version: 1,',
+                '    profiles,',
+                '    get rules() { return cachedBuiltinRules ?? (cachedBuiltinRules = [...established, ...websites]); },',
+                '}) as SiteRulePack;',
+            ].join('\n');
+            const lazyProtected = [
+                'let cachedProtectedIds: ReadonlySet<string> | undefined;',
+                'const getProtectedIds = () => cachedProtectedIds ?? (cachedProtectedIds = new Set((established as ReadonlyArray<{id: string}>).map((rule) => rule.id)));',
+                'export const builtinProtectedRuleIds: ReadonlySet<string> = new Proxy(new Set<string>(), {',
+                '    get(_t, p) { const s = getProtectedIds(); const v = Reflect.get(s, p, s); return typeof v === "function" ? v.bind(s) : v; },',
+                '});',
+            ].join('\n');
+            return {
+                code: code.replace(eagerPack, lazyPack).replace(eagerProtected, lazyProtected),
+                map: null,
+            };
         },
     };
 }

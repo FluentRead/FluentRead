@@ -37,7 +37,7 @@
     <div v-show="!showLanguageOnboarding" class="popup-content" :inert="showLanguageOnboarding">
     <header class="popup-header">
       <div class="brand">
-        <ElTooltip
+        <UiTooltip
           ref="brandTooltip"
           :trigger="['hover', 'focus']"
           :trigger-keys="[]"
@@ -67,7 +67,7 @@
             </span>
             <PopupBrandIcon v-else :skin="activeInterfaceSkin" src="/icon/128.png" />
           </a>
-        </ElTooltip>
+        </UiTooltip>
         <div class="brand-copy">
           <strong>流畅阅读</strong>
           <small
@@ -79,7 +79,7 @@
         </div>
       </div>
       <div class="header-actions">
-        <ElTooltip v-if="sidepanelAvailable" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+        <UiTooltip v-if="sidepanelAvailable" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
           :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible || sidepanelOpening || !sidepanelTargetReady" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy">{{ t('sidepanel.title') }}</span></template>
           <button class="sidebar-translation-entry" type="button" data-testid="sidebar-translation"
@@ -87,15 +87,15 @@
             :disabled="sidepanelOpening || !sidepanelTargetReady" :onClick="popupActions.sidebar">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12.5 3.5v13M5.5 8h4M5.5 11h4"/></svg>
           </button>
-        </ElTooltip>
-        <ElTooltip v-if="sponsorEnabled" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+        </UiTooltip>
+        <UiTooltip v-if="sponsorEnabled" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
           :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy">{{ t('popup.donationTitle') }}</span></template>
           <button ref="donationTrigger" class="donation-button" type="button" :aria-label="t('popup.donationTitle')" :onClick="donationActions.open">
             <Coffee />
             <span>{{ t('popup.sponsorLabel') }}</span>
           </button>
-        </ElTooltip>
+        </UiTooltip>
         <button class="settings-button" type="button" title="完整设置" aria-label="打开完整设置" :onClick="popupActions.settings">
           <Setting />
           <span>设置</span>
@@ -121,7 +121,7 @@
           <span>源语言</span>
           <PopupLanguageSelect aria-label="源语言" source v-model="config.from" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
         </label>
-        <ElTooltip
+        <UiTooltip
           :ref="setLanguageSwapTooltip"
           :trigger="['hover', 'focus']"
           :trigger-keys="[]"
@@ -150,7 +150,7 @@
               <path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13" />
             </svg>
           </button>
-        </ElTooltip>
+        </UiTooltip>
         <label>
           <span>目标语言</span>
           <PopupLanguageSelect aria-label="目标语言" v-model="config.to" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
@@ -158,7 +158,7 @@
       </div>
 
       <div class="provider-strip" :class="{'needs-credentials': Boolean(credentialWarning)}">
-        <ElTooltip :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
+        <UiTooltip :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
           :persistent="false" :show-arrow="false" :enterable="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible"
           placement="top" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ providerSummaryTitle }}</span></template>
@@ -177,7 +177,7 @@
               <span class="provider-summary-chevron">›</span>
             </span>
           </button>
-        </ElTooltip>
+        </UiTooltip>
         <div v-if="credentialWarning" class="credential-warning" role="alert">
           <span><strong>配置提醒</strong>{{ credentialWarning }}</span>
           <button type="button" :title="translateLegacy(credentialWarning)"
@@ -189,7 +189,7 @@
         {{ t('safari.freePool.policy') }} · {{ freePoolStatus }}
       </p>
 
-      <ElTooltip
+      <UiTooltip
         :ref="setDisabledStatusTooltip"
         :trigger="['hover', 'focus']"
         :trigger-keys="[]"
@@ -228,7 +228,7 @@
             <span v-if="translationInProgress" class="spinner" aria-hidden="true" />
             <span class="translate-label">{{ pageTranslationButtonLabel }}</span>
           </button>
-          <ElTooltip v-if="!isThunderbird && !currentPdfSource" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
+          <UiTooltip v-if="!isThunderbird && !currentPdfSource" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
             :persistent="false" :show-arrow="false" :enterable="false" :disabled="!popupContext.active.value || !config.on || currentSiteExtensionDisabled || drawerVisible || donationVisible"
             placement="top" effect="light" popper-class="translation-tool-tooltip">
             <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ sectionTranslationLabel }}</span></template>
@@ -238,10 +238,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M10 10l7 2.6-3 1.1-1.1 3z" /></svg>
               <span>{{ t('popup.sectionTranslation') }}</span>
             </button>
-          </ElTooltip>
+          </UiTooltip>
           <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice && !safariSiteAccessPromptVisible" :ref="setDiagnosticNoticeRef" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" :auto-expand="pageDiagnosticAutoExpand" :animated="config.animations" @action="diagnosticAction" />
         </div>
-      </ElTooltip>
+      </UiTooltip>
       <div v-if="!config.on" class="plugin-disabled-banner" data-testid="popup-disabled-banner" role="status" data-i18n-ignore>
         <span class="plugin-disabled-banner-copy">
           <svg class="plugin-disabled-banner-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -292,7 +292,7 @@
         </div>
         <div :ref="setPageFontFocusAnchor" class="translation-tools" tabindex="-1">
           <span class="display-mode-slot" :class="{'with-page-font': pageFontEntryVisible, 'with-highlight': informationHighlightEntryVisible}" :data-tool-count="translationToolCount" data-i18n-ignore>
-            <ElTooltip v-if="informationHighlightEntryVisible" :ref="setInformationHighlightTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+            <UiTooltip v-if="informationHighlightEntryVisible" :ref="setInformationHighlightTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || !config.on || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip">
               <template #content>
                 <span class="translation-tool-tooltip-copy" data-testid="information-highlight-tooltip"><span>{{ t('informationHighlight.currentPage') }}</span><small>{{ informationHighlightButton.statusLabel }}</small></span>
@@ -316,8 +316,8 @@
                   <path d="m9 11-6 6v3h9l3-3m-6-6 7.5-7.5a2.12 2.12 0 1 1 3 3L12 14m-3-3 3 3" />
                 </svg>
               </button>
-            </ElTooltip>
-            <ElTooltip v-if="pageFontEntryVisible" :ref="setPageFontTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+            </UiTooltip>
+            <UiTooltip v-if="pageFontEntryVisible" :ref="setPageFontTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!pageFontContext.active.value || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip page-font-tooltip">
               <template #content>
                 <span class="translation-tool-tooltip-copy" data-testid="page-font-tooltip"><span>{{ pageFontButton.label }}</span><small>{{ t('popup.pageFont.hint') }}</small></span>
@@ -332,8 +332,8 @@
                   <path v-else d="m3 18 4.5-12L12 18M2 18h3M10.5 18h3M4.5 14h6M14.5 11c1-2 6.5-2 6.5 1v6h1M21 13c-8-1-8 7-2 4l2-2" />
                 </svg>
               </button>
-            </ElTooltip>
-            <ElTooltip :ref="setDisplayModeTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+            </UiTooltip>
+            <UiTooltip :ref="setDisplayModeTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || !config.on || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip">
               <template #content><span class="translation-tool-tooltip-copy" data-testid="display-mode-tooltip">{{ displayModeButton.label }}</span></template>
               <button class="display-mode-button" type="button" data-testid="popup-display-mode"
@@ -351,7 +351,7 @@
                   <path d="M12 7v2M8 9h8M9 9c.5 3.5 2.7 6.5 7 8M15 9c-.5 3.5-2.7 6.5-7 8"/>
                 </svg>
               </button>
-            </ElTooltip>
+            </UiTooltip>
           </span>
         </div>
       </div>
@@ -494,7 +494,7 @@
 </template>
 
 <script lang="ts" setup>
-import {ElTooltip, type TooltipInstance} from 'element-plus/es/components/tooltip/index';
+import UiTooltip, {type UiTooltipInstance} from '@/src/ui/components/UiTooltip.vue';
 import PopupLanguageSelect from './PopupLanguageSelect.vue';
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic, type DiagnosticAction} from '@/src/services/diagnostics';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
@@ -541,7 +541,7 @@ import {
   type InterfaceSkin,
   type PopupQuickFeatureId,
 } from '@/src/core/config/interfaceAppearance';
-import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
+import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/subframeDomain';
 import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
 import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
@@ -550,6 +550,7 @@ import {useSettingsActionContext} from '@/src/features/settings/model/useSetting
 import {useSafariFreePool} from './useSafariFreePool';
 import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
 import {applyInterfaceFont, applyInterfaceSkin, persistPopupStartupAppearance, resolveRuntimeInterfaceSkin} from '@/src/ui/interfaceAppearance';
+import {ensureInterfaceSkinStyles} from '@/src/ui/interfaceSkinStyles';
 import { requestTranslationCacheClear } from './cache';
 import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/cacheRequest';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
@@ -588,23 +589,23 @@ const loadDonationOverlay = () => (donationOverlayPromise ??= import('./PopupDon
 const PopupDonationOverlay = defineAsyncComponent(loadDonationOverlay);
 const PopupSafariSiteAccessCard = defineAsyncComponent(() => import('./PopupSafariSiteAccessCard.vue'));
 const PopupSecondaryDrawerContent = defineAsyncComponent(() => import('./PopupSecondaryDrawerContent.vue'));
-const brandTooltip = ref<TooltipInstance>();
-const disabledStatusTooltip = ref<TooltipInstance>();
-const languageSwapTooltip = ref<TooltipInstance>();
-const informationHighlightTooltip = ref<TooltipInstance>();
-const pageFontTooltip = ref<TooltipInstance>();
+const brandTooltip = ref<UiTooltipInstance>();
+const disabledStatusTooltip = ref<UiTooltipInstance>();
+const languageSwapTooltip = ref<UiTooltipInstance>();
+const informationHighlightTooltip = ref<UiTooltipInstance>();
+const pageFontTooltip = ref<UiTooltipInstance>();
 const pageFontEntry = shallowRef<HTMLButtonElement>();
 const pageFontFocusAnchor = shallowRef<HTMLElement>();
-const displayModeTooltip = ref<TooltipInstance>();
+const displayModeTooltip = ref<UiTooltipInstance>();
 const diagnosticNoticeRef = shallowRef<{closeDetails?: (event?: Event) => boolean}>();
 // 翻译卡片在模块顺序的 v-for 中，函数 ref 保留唯一实例，避免 Vue 将普通 ref 收集为数组。
-const setDisabledStatusTooltip = (tooltip: unknown) => {disabledStatusTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
-const setLanguageSwapTooltip = (tooltip: unknown) => {languageSwapTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
-const setInformationHighlightTooltip = (tooltip: unknown) => {informationHighlightTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
-const setPageFontTooltip = (tooltip: unknown) => {pageFontTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
+const setDisabledStatusTooltip = (tooltip: unknown) => {disabledStatusTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
+const setLanguageSwapTooltip = (tooltip: unknown) => {languageSwapTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
+const setInformationHighlightTooltip = (tooltip: unknown) => {informationHighlightTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
+const setPageFontTooltip = (tooltip: unknown) => {pageFontTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setPageFontEntry = (element: unknown) => {pageFontEntry.value = element ? element as HTMLButtonElement : undefined;};
 const setPageFontFocusAnchor = (element: unknown) => {pageFontFocusAnchor.value = element ? element as HTMLElement : undefined;};
-const setDisplayModeTooltip = (tooltip: unknown) => {displayModeTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
+const setDisplayModeTooltip = (tooltip: unknown) => {displayModeTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setDiagnosticNoticeRef = (instance: unknown) => {diagnosticNoticeRef.value = instance ? instance as {closeDetails?: (event?: Event) => boolean} : undefined;};
 const ElDrawer = defineAsyncComponent(() => import('./PopupDrawer'));
 const defaultBrandIconFallback = {
@@ -1375,6 +1376,7 @@ watch(() => config.value.theme, theme => { applyTheme(theme || 'auto'); persistP
 watch([() => config.value.interfaceSkin, () => config.value.interfaceSkinMode], ([skin, mode]) => {
   const resolved = resolveRuntimeInterfaceSkin(skin, mode);
   activeInterfaceSkin.value = resolved;
+  void ensureInterfaceSkinStyles(resolved);
   applyInterfaceSkin(resolved);
   persistPopupStartupAppearance(resolved, config.value.theme, mode);
 });

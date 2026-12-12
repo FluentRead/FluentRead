@@ -8,7 +8,7 @@ import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 import {analyzeDocxInlineParagraph, renderDocxInlineRuns} from '../core/docxInline';
 import type JSZip from 'jszip';
-import {generateDocumentArchive, preserveStoredDocumentEntries} from './archive';
+import {generateDocumentArchive, preserveStoredDocumentEntries, spliceDocumentArchive, type SpliceArchiveEntry} from './archive';
 import {
     getDocumentFormatLabel,
     getDocxPartLabel as docxPartTitle,
@@ -34,6 +34,7 @@ const DOCX_PARAGRAPH_PATTERN = /<w:p(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*?(?:\/
 const DOCX_TEXT_TOKEN_PATTERN = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>/gu;
 const DOCX_TRANSLATED_PROPERTIES = '<w:rPr><w:color w:val="E83B6B"/></w:rPr>';
 const DOCX_TRANSLATED_PARAGRAPH = '<w:p><w:pPr><w:spacing w:before="0" w:after="120"/></w:pPr>';
+const docxPartInlineCache = new WeakMap<DocxDocumentPart, Map<number, ReturnType<typeof analyzeDocxInlineParagraph>>>();
 
 /**
  * 按文档顺序回答“这个位置在哪个表格的第几行第几格”。位置必须递增地询问；嵌套表格里的段落归到外层表格的那一格。
@@ -117,6 +118,7 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
         signal?.throwIfAborted();
         const source = await readArchiveText(zip.file(path)!, signal);
         const paragraphSegments: DocxDocumentPart['paragraphSegments'] = [];
+        const inlineCache = new Map<number, ReturnType<typeof analyzeDocxInlineParagraph>>();
         const tableAt = docxTableLocator(source);
         let paragraphIndex = 0;
         let partSegmentIndex = 0;
@@ -137,6 +139,7 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
                 });
                 const table = tableAt(paragraphMatch.index);
                 paragraphSegments.push({paragraphIndex, segmentIndex, ...(table ? {table} : {})});
+                inlineCache.set(paragraphIndex, inline);
                 partSegmentIndex += 1;
             }
             paragraphIndex += 1;
@@ -146,7 +149,11 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
             }
             paragraphMatch = DOCX_PARAGRAPH_PATTERN.exec(source);
         }
-        if (paragraphSegments.length > 0) parts.push({path, source, paragraphSegments});
+        if (paragraphSegments.length > 0) {
+            const part: DocxDocumentPart = {path, source, paragraphSegments};
+            docxPartInlineCache.set(part, inlineCache);
+            parts.push(part);
+        }
         await yieldIfNeeded();
     }
 
@@ -178,16 +185,18 @@ export async function renderDocxPart(
     mode: DocumentRenderMode,
 ): Promise<string> {
     const segmentByParagraph = new Map(part.paragraphSegments.map((entry) => [entry.paragraphIndex, entry.segmentIndex]));
+    const cachedInline = docxPartInlineCache.get(part);
     let paragraphIndex = 0;
     DOCX_PARAGRAPH_PATTERN.lastIndex = 0;
     return part.source.replace(DOCX_PARAGRAPH_PATTERN, (paragraph) => {
-        const segmentIndex = segmentByParagraph.get(paragraphIndex);
+        const currentIndex = paragraphIndex;
+        const segmentIndex = segmentByParagraph.get(currentIndex);
         paragraphIndex += 1;
         if (segmentIndex === undefined) return paragraph;
         const segment = document.segments[segmentIndex];
         const translation = translations[segmentIndex] ?? '';
         if (!segment || !hasDistinctTranslation(segment.source, translation)) return paragraph;
-        const inline = analyzeDocxInlineParagraph(paragraph);
+        const inline = cachedInline?.get(currentIndex) ?? analyzeDocxInlineParagraph(paragraph);
         if (inline.kind === 'invalid') return paragraph;
         const isBilingual = mode === 'bilingual';
         if (inline.kind === 'free') {
@@ -215,12 +224,22 @@ export async function renderDocx(
     const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
     options.signal?.throwIfAborted();
     assertArchiveSafety(zip, 'DOCX', document.binary.bytes.byteLength);
-    preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(document.binary.parts.map(part => part.path)));
     const yieldIfNeeded = createTimeSlicer();
+    const replacements = new Map<string, SpliceArchiveEntry>();
     for (const part of document.binary.parts) {
         await yieldIfNeeded();
         options.signal?.throwIfAborted();
-        zip.file(part.path, await renderDocxPart(document, part, translations, mode), {createFolders: false});
+        replacements.set(part.path, {data: await renderDocxPart(document, part, translations, mode), compression: 'DEFLATE'});
+    }
+    const spliced = spliceDocumentArchive(document.binary.bytes, replacements, {
+        mimeType: getDocumentMimeType('docx'),
+        compressionLevel: 3,
+    }, {signal: options.signal, onProgress: options.onArchiveProgress});
+    if (spliced) return spliced;
+
+    preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(replacements.keys()));
+    for (const [path, entry] of replacements) {
+        zip.file(path, entry.data, {createFolders: false});
     }
     return generateDocumentArchive(zip, {
         mimeType: getDocumentMimeType('docx'),

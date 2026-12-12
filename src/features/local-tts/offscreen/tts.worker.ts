@@ -190,12 +190,18 @@ function concatAudio(chunks: readonly Float32Array[]): Float32Array {
     return output;
 }
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 function floatToPcm16(value: number): number {
-    const clamped = Math.max(-1, Math.min(1, value));
+    const clamped = value < -1 ? -1 : value > 1 ? 1 : value;
     return clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
 }
 
-function validateAndEncodeWav(chunks: readonly Float32Array[], sampleRate: number | undefined): ArrayBuffer {
+export function validateAndEncodeWav(
+    chunks: readonly Float32Array[],
+    sampleRate: number | undefined,
+    littleEndian: boolean = IS_LITTLE_ENDIAN,
+): ArrayBuffer {
     let totalSamples = 0;
     for (const chunk of chunks) totalSamples += chunk.length;
     if (totalSamples === 0) throw new Error('本地 TTS 生成了静音音频');
@@ -204,19 +210,37 @@ function validateAndEncodeWav(chunks: readonly Float32Array[], sampleRate: numbe
     const view = new DataView(buffer);
     let hasSignal = false;
     let invalidSamples = 0;
-    let offset = 44;
-    for (const chunk of chunks) {
-        for (let index = 0; index < chunk.length; index += 1) {
-            const sample = chunk[index];
-            if (!Number.isFinite(sample)) {
-                invalidSamples += 1;
-                offset += 2;
-                continue;
+    if (littleEndian) {
+        const pcm16 = new Int16Array(buffer, 44, totalSamples);
+        let writeIndex = 0;
+        for (const chunk of chunks) {
+            for (let index = 0; index < chunk.length; index += 1) {
+                const sample = chunk[index]!;
+                if (!Number.isFinite(sample)) {
+                    invalidSamples += 1;
+                    writeIndex += 1;
+                    continue;
+                }
+                const pcm = floatToPcm16(sample);
+                if (pcm !== 0) hasSignal = true;
+                pcm16[writeIndex++] = pcm;
             }
-            const pcm = floatToPcm16(sample);
-            if (pcm !== 0) hasSignal = true;
-            view.setInt16(offset, pcm, true);
-            offset += 2;
+        }
+    } else {
+        let offset = 44;
+        for (const chunk of chunks) {
+            for (let index = 0; index < chunk.length; index += 1) {
+                const sample = chunk[index]!;
+                if (!Number.isFinite(sample)) {
+                    invalidSamples += 1;
+                    offset += 2;
+                    continue;
+                }
+                const pcm = floatToPcm16(sample);
+                if (pcm !== 0) hasSignal = true;
+                view.setInt16(offset, pcm, true);
+                offset += 2;
+            }
         }
     }
     if (invalidSamples) throw new Error(`本地 TTS 生成了无效音频（${invalidSamples}/${totalSamples} 个采样）`);

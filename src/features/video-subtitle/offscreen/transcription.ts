@@ -293,8 +293,9 @@ async function decodeAudioToWhisperAudio(
   let decodeTimeout: number | undefined;
   let decodeError: Error | undefined;
   try {
+    // decodeBase64 每次创建独占 ArrayBuffer，直接移交 decodeAudioData 避免整段音频二次拷贝。
     const decoded = await Promise.race([
-      decodeAudioContext.decodeAudioData(audio.slice(0)),
+      decodeAudioContext.decodeAudioData(audio),
       new Promise<never>((_, reject) => {
         decodeTimeout = window.setTimeout(
           () => reject(new Error(`音频解码超过 ${AUDIO_DECODE_TIMEOUT_MS / 1000} 秒`)),

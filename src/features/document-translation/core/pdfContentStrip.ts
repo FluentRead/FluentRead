@@ -146,8 +146,16 @@ function isDelimiter(byte: number): boolean {
 }
 
 function asciiSlice(bytes: Uint8Array, start: number, end: number): string {
+    const length = end - start;
+    if (length <= 16) {
+        let out = '';
+        for (let index = start; index < end; index += 1) out += String.fromCharCode(bytes[index]!);
+        return out;
+    }
     let out = '';
-    for (let index = start; index < end; index += 1) out += String.fromCharCode(bytes[index]);
+    for (let offset = start; offset < end; offset += 8192) {
+        out += String.fromCharCode.apply(null, bytes.subarray(offset, Math.min(end, offset + 8192)) as unknown as number[]);
+    }
     return out;
 }
 

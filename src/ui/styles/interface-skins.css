@@ -5,36 +5,6 @@
  * 模块边界：所有皮肤选择器均严格限定在 Popup 根节点（:root[data-popup-root]）与局部预览容器（.popup-skin-scope）内，绝不修改 Options 页面自身样式。
  */
 
-@import './interface-font.css';
+@import './popup-interface-core.css';
 @import './interface-skins/popup-skins-base.css';
 @import './interface-skins/popup-skins-themes.css';
-
-/* 所有内置 Popup 皮肤均使用内容高度，栏目显隐或文字换行后自然收缩与伸展。 */
-:root[data-popup-root][data-popup-height="content"] {
-  min-height: 0;
-  height: auto;
-}
-
-:root[data-popup-root][data-popup-height="content"] body.popup-page,
-:root[data-popup-root][data-popup-height="content"] body.popup-page #app,
-:root[data-popup-root][data-popup-height="content"] body.popup-page .popup-shell {
-  min-height: 0;
-  height: auto;
-}
-
-/* 所有 Popup 皮肤共享多语言安全边界；正常短文案外观不变，长文案可自然换行。 */
-:root[data-popup-root] .popup-shell .translate-label {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
-  text-align: center;
-  white-space: normal;
-}
-
-:root[data-popup-root] .popup-shell .feature-card > span:nth-child(2) {
-  min-width: 0;
-}
-
-:root[data-popup-root] .popup-shell .feature-card strong {
-  overflow-wrap: anywhere;
-}

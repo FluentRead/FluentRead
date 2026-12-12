@@ -134,7 +134,17 @@ describe('YouTube 内嵌字幕组合根', () => {
         const bridge = (await import('../entrypoints/youtubeEmbedBridge.content')).default;
         const topBridge = (await import('../entrypoints/youtubeBridge.content')).default;
         const matches = ['*://*.youtube.com/embed/*', '*://youtube.com/embed/*'];
-        expect(bootstrapEntry.matches).toEqual(['http://*/*', 'https://*/*']); expect(bridge.matches).toEqual(matches);
+        expect(bootstrapEntry.matches).toEqual([
+            '*://*.youtube.com/embed/*',
+            '*://youtube.com/embed/*',
+            '*://*.youtube-nocookie.com/embed/*',
+            '*://youtube-nocookie.com/embed/*',
+            '*://coursera.org/learn/*/lecture/*',
+            '*://www.coursera.org/learn/*/lecture/*',
+            '*://vimeo.com/*',
+            '*://www.vimeo.com/*',
+            '*://player.vimeo.com/*',
+        ]); expect(bridge.matches).toEqual(matches);
         expect(topBridge.matches).toEqual(['*://*.youtube.com/*', '*://youtube.com/*']); expect(topBridge.allFrames).not.toBe(true);
         expect(bootstrapEntry.allFrames).toBe(true); expect(bridge.allFrames).toBe(true);
         expect(bootstrapEntry.runAt).toBe('document_start'); expect(bridge.runAt).toBe('document_start');

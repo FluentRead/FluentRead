@@ -198,7 +198,7 @@ const styleChoices = computed(() => {const current = context.capture(); return s
 .highlight-enable-copy { display: grid; gap: 4px; min-width: 0; }
 .highlight-enable-copy strong { font-size: 14px; font-weight: 600; }
 .highlight-enable-copy small { color: var(--muted, #637184); font-size: 12px; line-height: 1.6; }
-.highlight-enable-copy .highlight-inline-hint { color: var(--warning, rgb(180 83 9)); }
+.highlight-enable-copy .highlight-inline-hint { color: var(--fr-warning, rgb(143 95 22)); }
 .highlight-field { display: grid; gap: 9px; min-width: 0; color: var(--ink, #25354b); font-size: 12px; font-weight: 600; }
 .highlight-field small { color: var(--muted, #637184); font-weight: 400; line-height: 1.6; }
 .highlight-segments, .highlight-styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }

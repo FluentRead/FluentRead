@@ -10,6 +10,11 @@ export interface UserscriptInterfaceFontPreviewMount {
     dispose(): void;
 }
 
+/** 油猴独立版复用扩展设置页时跳过远程 WOFF2 拉取，避免 text-only GM_xmlhttpRequest 损坏二进制字体或污染宿主 CacheStorage / document.fonts。 */
+export function ensureInterfaceFontPreviewsLoaded(): Promise<void> {
+    return Promise.resolve();
+}
+
 function declaration(rule: string, name: string): string | undefined {
     // data URL 自带分号，只有后接 CSS 属性或规则结尾的分号才分隔声明。
     return new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([\\s\\S]*?)(?=;\\s*[-\\w]+\\s*:|;?\\s*$)`, 'i')

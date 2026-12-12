@@ -134,11 +134,13 @@ describe('Google Drive 完整快照和安全合并', () => {
     });
     it('普通设置可辨认名称和值；伪装成普通字段的复杂私密对象仍掩码', () => {
         const diff = buildDriveSyncDiff(null,
-            {mouseHoverTranslationDelay: 100, selectionTranslatorDelay: 200, disableFloatingBall: false},
-            {mouseHoverTranslationDelay: 300, selectionTranslatorDelay: 400, disableFloatingBall: true});
-        expect(diff.changes.map(change => change.label)).toEqual(['悬停翻译延迟（毫秒）', '划词翻译延迟（毫秒）', '禁用悬浮球']);
+            {mouseHoverTranslationDelay: 100, selectionTranslatorDelay: 200, disableFloatingBall: false, documentTranslateImages: false, style: 0},
+            {mouseHoverTranslationDelay: 300, selectionTranslatorDelay: 400, disableFloatingBall: true, documentTranslateImages: true, style: 9999});
+        expect(diff.changes.map(change => change.label)).toEqual(['悬停翻译延迟（毫秒）', '划词翻译延迟（毫秒）', '禁用悬浮球', '翻译文档插图', '译文样式']);
         expect(diff.changes[0]).toMatchObject({local: '100 ms', remote: '300 ms', sensitive: false});
         expect(diff.changes[2]).toMatchObject({local: '关闭', remote: '开启'});
+        expect(diff.changes[3]).toMatchObject({local: '关闭', remote: '开启', sensitive: false});
+        expect(diff.changes[4]).toMatchObject({local: '朴素模式', remote: '9999', sensitive: false});
         expect(JSON.stringify(buildDriveSyncDiff(null, {theme: {private: 'fixture-secret'}}, {theme: 'dark'}).changes)).not.toContain('fixture-secret');
     });
     it('兼容缺省嵌套偏好并隐藏空连接、未知结构及伪装的普通字段', () => {

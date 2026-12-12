@@ -60,8 +60,8 @@
               <div class="fr-word-hero">
                 <div class="fr-word-heading">
                   <div>
-                    <h3><SpeechFollowText :text="selectedText" :offset="0" :progress="audioProgressFor('word')" /></h3>
-                    <span class="fr-word-normalized" v-if="selectedText.toLowerCase() !== wordCard.normalizedWord">词典词形：{{ wordCard.word }}</span>
+                    <h3 data-i18n-ignore><SpeechFollowText :text="selectedText" :offset="0" :progress="audioProgressFor('word')" /></h3>
+                    <span class="fr-word-normalized" v-if="selectedText.toLowerCase() !== wordCard.normalizedWord">词典词形：<span data-i18n-ignore>{{ wordCard.word }}</span></span>
                   </div>
                   <div class="fr-word-heading-actions">
                     <button class="fr-text-copy-btn" :class="{ 'fr-copied': isCopied('source') }" data-copy-kind="source" type="button" :title="copyButtonTitle('source')" :aria-label="copyButtonTitle('source')" @click="copyText(selectedText, 'source')">
@@ -115,11 +115,11 @@
                   <strong v-if="meaning.partOfSpeech" class="fr-pos-label" :title="translateLegacy(describePartOfSpeech(meaning.partOfSpeech).description)">{{ translateLegacy(meaning.partOfSpeech) }}</strong>
                   <ol>
                     <li v-for="definition in meaning.definitions.slice(0, 4)" :key="`${meaning.partOfSpeech}-${definition.definition}`">
-                      <span class="fr-word-definition-en">{{ definition.definition }}</span>
-                      <span v-if="showChineseSupport && definition.translatedDefinition && definition.translatedDefinition !== definition.definition" class="fr-word-definition-zh">{{ definition.translatedDefinition }}</span>
+                      <span class="fr-word-definition-en" data-i18n-ignore>{{ definition.definition }}</span>
+                      <span v-if="showChineseSupport && definition.translatedDefinition && definition.translatedDefinition !== definition.definition" class="fr-word-definition-zh" data-i18n-ignore>{{ definition.translatedDefinition }}</span>
                       <em v-if="definition.example">
-                        <span class="fr-word-example-en">例句：{{ definition.example }}</span>
-                        <span v-if="showChineseSupport && definition.translatedExample && definition.translatedExample !== definition.example" class="fr-word-example-zh">译：{{ definition.translatedExample }}</span>
+                        <span class="fr-word-example-en">例句：<span data-i18n-ignore>{{ definition.example }}</span></span>
+                        <span v-if="showChineseSupport && definition.translatedExample && definition.translatedExample !== definition.example" class="fr-word-example-zh">译：<span data-i18n-ignore>{{ definition.translatedExample }}</span></span>
                       </em>
                     </li>
                   </ol>

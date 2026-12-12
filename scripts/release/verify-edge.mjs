@@ -9,7 +9,13 @@ import {lstat, readFile, readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import JSZip from 'jszip';
-import {verifyFrameUiStyles, verifyLocalizedExtensionMetadata, verifySharedContentScriptChunks} from '../testing/verify-extension-manifests.mjs';
+import {
+  verifyDedicatedWorkersIsolation,
+  verifyFrameUiStyles,
+  verifyLocalizedExtensionMetadata,
+  verifyServiceWorkerNoDynamicImport,
+  verifySharedContentScriptChunks,
+} from '../testing/verify-extension-manifests.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const marker = '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:edge:mv3__';
@@ -132,6 +138,8 @@ export async function verifyEdgeBuild({directory = path.join(root, '.output/edge
   const manifest = verifyEdgeManifest(JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')), version);
   assert(files.includes(manifest.background.service_worker), 'Edge 产物缺少清单声明的后台脚本');
   verifyEdgeBackground(await readEdgeBackgroundBundle(directory, manifest), {module: manifest.background?.type === 'module'});
+  await verifyServiceWorkerNoDynamicImport(directory, manifest, 'Edge');
+  await verifyDedicatedWorkersIsolation(directory, 'Edge');
   const locales = await verifyLocalizedExtensionMetadata(directory, manifest);
   const scripts = Object.fromEntries(await Promise.all(files.filter(file => file.startsWith('content-scripts/') && file.endsWith('.js'))
     .map(async file => [file, await readFile(path.join(directory, file), 'utf8')])));

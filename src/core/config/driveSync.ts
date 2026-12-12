@@ -13,6 +13,7 @@ import {isCompositeTranslationProviderId, isConfiguredCompositeTranslationProvid
 import {isConfigImportValid, prepareConfigForExport} from './transfer';
 import {hasLearningBundleContent, validateLearningSyncBundle, type LearningSyncBundle} from './learningSync';
 import {translationLanguageOptions} from '../language/catalog';
+import {TRANSLATION_STYLE_PRESETS} from './translationAppearance';
 import {parseSiteRulePack} from '@/src/core/site-adaptation/schema';
 export class DriveConfigError extends Error {}
 
@@ -322,7 +323,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     serviceRequestLimits: '服务请求限制', modelRequestLimits: '模型请求限制',
     freeTranslationOrder: '免费翻译顺序', freeTranslationMode: '免费翻译分配方式', myMemoryEmail: 'MyMemory 邮箱',
     translationScope: '识别全部节点', translationLoadingStyle: '段落加载样式',
-    documentService: '文档翻译服务', documentGlossaryIds: '文档术语库', documentModel: '文档翻译模型', documentCustomModel: '文档自定义模型',
+    documentService: '文档翻译服务', documentGlossaryIds: '文档术语库', documentModel: '文档翻译模型', documentCustomModel: '文档自定义模型', documentTranslateImages: '翻译文档插图',
     translationCenterServices: '翻译中心服务', translationCenterSourceLanguage: '翻译中心源语言',
     translationCenterTargetLanguage: '翻译中心目标语言', translationCenterLayout: '翻译中心结果布局',
     personalCorrectionsEnabled: '个人校订',
@@ -393,6 +394,7 @@ const DRIVE_THEME_LABELS: Readonly<Record<string, string>> = {
     light: '亮色主题',
     dark: '暗色主题',
 };
+const DRIVE_STYLE_LABELS = new Map<number, string>(TRANSLATION_STYLE_PRESETS.map(item => [item.value, item.label]));
 const fieldLabel = (field: string): string | undefined => Object.hasOwn(VISIBLE_FIELDS, field) ? VISIBLE_FIELDS[field] : undefined;
 const CONNECTION_SUMMARIES: [string, readonly string[]][] = [
     ['settings.cloud.changed.credentials', CONFIG_CREDENTIAL_FIELDS],
@@ -427,6 +429,10 @@ function previewValue(value: unknown, sensitive: boolean, field: string): string
     if (sensitive) return '已设置（内容隐藏）';
     if (typeof value === 'boolean') return value ? '开启' : '关闭';
     if (typeof value === 'number') {
+        if (field === 'style') {
+            const styleLabel = DRIVE_STYLE_LABELS.get(value);
+            if (styleLabel) return styleLabel;
+        }
         if (field === 'translationCacheMaxBytes' && Number.isFinite(value)) return `${Number((value / 1024 / 1024).toFixed(2))} MiB`;
         if (field.endsWith('Ms') || field.endsWith('Delay') || field === 'selectionTranslatorDelay' || field === 'inputBoxTranslationInterval') return `${value} ms`;
         if (field === 'floatingBallCollapsedOpacity' || field === 'videoSubtitleFontSize') return `${value}%`;

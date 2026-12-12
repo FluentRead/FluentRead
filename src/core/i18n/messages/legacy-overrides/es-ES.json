@@ -725,5 +725,9 @@
   "流畅阅读文档翻译 · PDF / ePub / HTML / JSON / TXT / DOCX / Markdown / 字幕": "FluentRead · Traducción de documentos · PDF / ePub / HTML / JSON / TXT / DOCX / Markdown / subtítulos",
   "开源项目 ↗": "Proyecto de código abierto ↗",
   "默认关闭；仅在已适配接口生效，无法关闭时使用最低档": "Desactivado de forma predeterminada. Solo se aplica a las API compatibles y usa el nivel mínimo cuando no se puede desactivar.",
-  "当前模型是否启用 Thinking": "Activar Thinking para el modelo actual"
+  "当前模型是否启用 Thinking": "Activar Thinking para el modelo actual",
+  "翻译文档插图": "Traducir figuras del documento",
+  "词典词形：": "Forma de diccionario: ",
+  "例句：": "Ejemplo: ",
+  "译：": "Traducción: "
 }

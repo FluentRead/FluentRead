@@ -192,6 +192,8 @@ async function run() {
         try {
             const client = await context.newCDPSession(page);
             await client.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5});
+            // Touch capability enables coarse pointer media; keep mouse CDP acknowledgements independent of touch conversion.
+            await client.send('Emulation.setEmitTouchEventsForMouse', {enabled: false, configuration: 'desktop'});
         } catch {
             // Non-CDP fallback still verifies responsive CSS breakpoints and explicit Android popup marker.
         }
@@ -211,9 +213,14 @@ async function run() {
             report.cases.push({page: 'popup.html', stage: 'onboarding', viewport: VIEWPORTS[1].name, ...metrics});
             await onboardingConfirm.first().click();
             await page.waitForSelector('.popup-content, [data-testid="onboarding-scenario-apply"], .onboarding-skip', {timeout: 15_000});
-            const scenarioApply = page.locator('[data-testid="onboarding-scenario-apply"], .onboarding-skip');
-            if (await scenarioApply.count() > 0) {
+            const scenarioApply = page.locator('[data-testid="onboarding-scenario-apply"]');
+            if (await scenarioApply.count() > 0 && await scenarioApply.first().isVisible()) {
                 await scenarioApply.first().click();
+            } else {
+                const onboardingSkip = page.locator('.onboarding-skip');
+                if (await onboardingSkip.count() > 0 && await onboardingSkip.first().isVisible()) {
+                    await onboardingSkip.first().click();
+                }
             }
             await page.waitForSelector('.popup-content', {timeout: 15_000});
         } else {

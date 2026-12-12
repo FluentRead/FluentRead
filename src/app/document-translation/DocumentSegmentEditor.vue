@@ -127,13 +127,19 @@ function getStaticHaystacks(): Map<number, string> {
   }
   return cached;
 }
-const translationLowerCache = new Map<number, {raw: string; lower: string}>();
+const translationLowerCache = new WeakMap<readonly DocumentSegment[], Map<number, {raw: string; lower: string}>>();
 function cachedTranslationLower(segmentId: number, raw: string): string {
   if (!raw) return '';
-  const cached = translationLowerCache.get(segmentId);
+  const segments = props.document.segments;
+  let bySegment = translationLowerCache.get(segments);
+  if (!bySegment) {
+    bySegment = new Map();
+    translationLowerCache.set(segments, bySegment);
+  }
+  const cached = bySegment.get(segmentId);
   if (cached && cached.raw === raw) return cached.lower;
   const lower = raw.toLocaleLowerCase();
-  translationLowerCache.set(segmentId, {raw, lower});
+  bySegment.set(segmentId, {raw, lower});
   return lower;
 }
 function segmentPositionLabel(segment: DocumentSegment): string {
@@ -208,7 +214,7 @@ async function focusSegment(targetId: number): Promise<void> {
   if (field && typeof field.focus === 'function') field.focus();
 }
 watch([query, onlyPending, () => props.document, () => props.scopeIds], () => { page.value = 1; editingSameId.value = null; });
-watch(() => props.document, () => { editingId.value = null; retainedOpen.value = false; retainedLimit.value = 40; lastHandledFocusId = null; translationLowerCache.clear(); });
+watch(() => props.document, () => { editingId.value = null; retainedOpen.value = false; retainedLimit.value = 40; lastHandledFocusId = null; });
 watch([pageCount, isActive], ([count, active]) => { if (active) page.value = Math.min(page.value, count); });
 watch([() => props.focusSegmentId, isActive], async ([targetId, active]) => {
   if (targetId == null) {

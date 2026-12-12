@@ -7,9 +7,65 @@
 import {createDiscourseContext, discourseContextLimits, type DiscourseBlock} from './discourse';
 import {getPageTranslationMaterialIdentity} from './policy';
 
-const EXCLUDED = 'script,style,noscript,template,svg,math,pre,code,nav,aside,footer,form,button,input,textarea,select,[hidden],[inert],[aria-hidden="true"],[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="searchbox"],[role="combobox"],[translate="no"],[data-notranslate],[style*="display: none" i],[style*="visibility: hidden" i],.fluent-read-bilingual-content,.fluent-read-loading,.fluent-read-retry-wrapper';
-const BLOCK = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,figcaption';
+const EXCLUDED_TAGS = new Set([
+    'script', 'style', 'noscript', 'template', 'svg', 'math', 'pre', 'code',
+    'nav', 'aside', 'footer', 'form', 'button', 'input', 'textarea', 'select',
+]);
+const EXCLUDED_BOOL_ATTRS = ['hidden', 'inert', 'data-notranslate'] as const;
+const EXCLUDED_ATTR_VALUES: readonly (readonly [string, string])[] = [
+    ['aria-hidden', 'true'],
+    ['translate', 'no'],
+    ['role', 'textbox'],
+    ['role', 'searchbox'],
+    ['role', 'combobox'],
+];
+const EXCLUDED_CLASSES = ['fluent-read-bilingual-content', 'fluent-read-loading', 'fluent-read-retry-wrapper'] as const;
+const EXCLUDED_STYLE_PATTERN = /display: none|visibility: hidden/iu;
+const BLOCK_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'td', 'figcaption']);
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const MATERIAL_ROOT = 'article,main,[role="main"]';
+
+function isExcludedElement(element: Element): boolean {
+    if (EXCLUDED_TAGS.has(element.localName)) return true;
+    if (element.attributes.length === 0) return false;
+    for (let index = 0; index < EXCLUDED_BOOL_ATTRS.length; index += 1) {
+        if (element.hasAttribute(EXCLUDED_BOOL_ATTRS[index])) return true;
+    }
+    for (let index = 0; index < EXCLUDED_ATTR_VALUES.length; index += 1) {
+        if (element.getAttribute(EXCLUDED_ATTR_VALUES[index][0]) === EXCLUDED_ATTR_VALUES[index][1]) return true;
+    }
+    const editable = element.getAttribute('contenteditable');
+    if (editable !== null && editable !== 'false') return true;
+    const style = element.getAttribute('style');
+    if (style !== null && EXCLUDED_STYLE_PATTERN.test(style)) return true;
+    const classList = element.classList;
+    for (let index = 0; index < EXCLUDED_CLASSES.length; index += 1) {
+        if (classList.contains(EXCLUDED_CLASSES[index])) return true;
+    }
+    return false;
+}
+
+function hasExcludedAncestor(element: Element): boolean {
+    let current: Element | null = element;
+    while (current) {
+        if (isExcludedElement(current)) return true;
+        current = current.parentElement;
+    }
+    return false;
+}
+
+function isSkippedTreeElement(element: Element): boolean {
+    return isExcludedElement(element)
+        || (element.getAttribute('data-fr-translation-owned') === 'true'
+            && !element.classList.contains('fluent-read-single-slot'));
+}
+
+function closestBlockInRoot(start: Element | null, root: Element): Element | null {
+    for (let current = start; current; current = current === root ? null : current.parentElement) {
+        if (BLOCK_TAGS.has(current.localName)) return current;
+    }
+    return null;
+}
 const MAX_NODES = 8192;
 let discourse = createDiscourseContext();
 let elementIds = new WeakMap<Element, string>();
@@ -34,9 +90,7 @@ function ownerSource(owner: Element, budget = {nodes: 0, characters: 0}): string
     const doc = owner.ownerDocument;
     if (!doc.createTreeWalker) return null;
     const walker = doc.createTreeWalker(owner, 1 | 4, {
-        acceptNode: node => node.nodeType === 1 && ((node as Element).matches(EXCLUDED)
-            || ((node as Element).matches('[data-fr-translation-owned="true"]')
-                && !(node as Element).matches('.fluent-read-single-slot'))) ? 2 : 1,
+        acceptNode: node => node.nodeType === 1 && isSkippedTreeElement(node as Element) ? 2 : 1,
     });
     let source = '';
     let node: Node | null;
@@ -56,13 +110,10 @@ function ownerSource(owner: Element, budget = {nodes: 0, characters: 0}): string
 export function preparePageDiscourseContext(owner: Element, origins: readonly string[], languageKey: string, signal?: AbortSignal, onSourceChange?: () => void) {
     const doc = owner.ownerDocument;
     const root = owner.closest(MATERIAL_ROOT) ?? doc.body;
-    if (!root || !root.contains(owner) || !owner.isConnected || owner.closest(EXCLUDED) || owner.closest('[data-fr-translation-owned="true"]')) {
+    if (!root || !root.contains(owner) || !owner.isConnected || hasExcludedAncestor(owner) || owner.closest('[data-fr-translation-owned="true"]')) {
         return {context: '', commit(_translations: readonly string[], _confirmed = false) {}};
     }
-    const currentBlockOwner = () => {
-        const block = owner.closest(BLOCK);
-        return block && root.contains(block) ? block : owner;
-    };
+    const currentBlockOwner = () => closestBlockInRoot(owner, root) ?? owner;
     const materialId = `${getPageTranslationMaterialIdentity(doc.location?.href ?? doc.URL ?? '')}:${id(root)}`;
     const scope = JSON.stringify([materialId, languageKey]);
     if (activeScope !== scope) {
@@ -74,7 +125,7 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
     }
     const capture = () => {
         const blocks: DiscourseBlock[] = [];
-        if (root.closest(EXCLUDED) || !doc.createTreeWalker) return blocks;
+        if (hasExcludedAncestor(root) || !doc.createTreeWalker) return blocks;
         // 已译依据核对完整原文；每次总计最多8192节点/64000字符，无法核对就撤销旧依据。
         const proofBudget = {nodes: 0, characters: 0};
         let changed = false;
@@ -87,13 +138,8 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
         const texts = new Map<Element, string>();
         const walker = doc.createTreeWalker(root, 1 | 4, {
             acceptNode(node) {
-                if (node.nodeType === 1) {
-                    const element = node as Element;
-                    // 仅译文的 light DOM slot 保留的是原文；译文位于 closed shadow root。
-                    if (element.matches(EXCLUDED) || (element.matches('[data-fr-translation-owned="true"]')
-                        && !element.matches('.fluent-read-single-slot'))) return 2;
-                }
-                return 1;
+                // 仅译文的 light DOM slot 保留的是原文；译文位于 closed shadow root。
+                return node.nodeType === 1 && isSkippedTreeElement(node as Element) ? 2 : 1;
             },
         });
         let node: Node | null;
@@ -103,8 +149,8 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
             && characters < 16000) {
             if (signal?.aborted) break;
             if (node.nodeType !== 3) continue;
-            const element = node.parentElement?.closest(BLOCK);
-            if (!element || !root.contains(element)) continue;
+            const element = closestBlockInRoot(node.parentElement, root);
+            if (!element) continue;
             if (!texts.has(element) && texts.size >= 64) break;
             const previous = texts.get(element) ?? '';
             const value = (node as Text).data.slice(0, Math.min(
@@ -126,7 +172,7 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
         let anchor = currentOwner;
         for (let depth = 0; depth < 8 && anchor !== root && anchor.parentElement && anchor.parentElement !== root
             && anchor.parentElement.children.length === 1; depth++) anchor = anchor.parentElement;
-        window.push(anchor);
+        if (anchor !== currentOwner) window.push(anchor);
         let sibling = anchor.previousElementSibling;
         for (let count = 0; sibling && count < 96; count++, sibling = sibling.previousElementSibling) window.push(sibling);
         sibling = anchor.nextElementSibling;
@@ -134,13 +180,9 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
         const localElements = new Set(window);
         for (const element of window) {
             if (visited >= MAX_NODES || characters >= discourseContextLimits.sourceCharacters) break;
-            if (!root.contains(element) || element.closest(EXCLUDED)) continue;
+            if (!root.contains(element) || hasExcludedAncestor(element)) continue;
             const localWalker = doc.createTreeWalker(element, 1 | 4, {
-                acceptNode(node) {
-                    return node.nodeType === 1 && ((node as Element).matches(EXCLUDED)
-                        || ((node as Element).matches('[data-fr-translation-owned="true"]')
-                            && !(node as Element).matches('.fluent-read-single-slot'))) ? 2 : 1;
-                },
+                acceptNode: node => node.nodeType === 1 && isSkippedTreeElement(node as Element) ? 2 : 1,
             });
             let local: Node | null;
             const localTexts = new Map<Element, string>();
@@ -148,8 +190,7 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
                 && characters < discourseContextLimits.sourceCharacters) {
                 if (signal?.aborted) break;
                 if (local.nodeType !== 3 || !root.contains(local)) continue;
-                const closestLocalBlock = local.parentElement?.closest(BLOCK);
-                const block = closestLocalBlock && root.contains(closestLocalBlock) ? closestLocalBlock : element;
+                const block = closestBlockInRoot(local.parentElement, root) ?? element;
                 localElements.add(block);
                 if (texts.has(block)) continue;
                 const old = localTexts.get(block) ?? '';
@@ -159,9 +200,8 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
                 localTexts.set(block, old + value); characters += value.length;
                 if (texts.size + localTexts.size >= discourseContextLimits.blocks - 1) break;
             }
-            if (visited >= MAX_NODES || characters >= discourseContextLimits.sourceCharacters) {
-                const incomplete = [...localTexts.keys()].at(-1);
-                if (incomplete) localTexts.delete(incomplete);
+            if (localTexts.size > 0 && (visited >= MAX_NODES || characters >= discourseContextLimits.sourceCharacters)) {
+                localTexts.delete([...localTexts.keys()].at(-1)!);
             }
             for (const [block, text] of localTexts) texts.set(block, text);
         }
@@ -182,10 +222,10 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
             }
         }
         // 当本章标题在采集范围之外时，用当前局部窗口独立作用域，不能继承远处开篇作者。
-        const localHeadings = [...localElements].filter(element => texts.has(element) && /^H[1-6]$/u.test(element.tagName));
+        const localHeadings = [...localElements].filter(element => texts.has(element) && HEADING_TAGS.has(element.localName));
         const nearestHeading = localHeadings.filter(element => element.compareDocumentPosition(currentOwner) & 4)
             .sort((a, b) => a.compareDocumentPosition(b) & 4 ? 1 : -1)[0];
-        const hasHeading = [...texts.keys()].some(element => /^H[1-6]$/u.test(element.tagName));
+        const hasHeading = [...texts.keys()].some(element => HEADING_TAGS.has(element.localName));
         const unknownSection = `unresolved-section:${id(hasHeading ? currentOwner.parentElement ?? root : root)}`;
         let section = hasHeading ? 'body' : unknownSection;
         let localSection = nearestHeading ? undefined : unknownSection;
@@ -193,8 +233,9 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
             const position = a.compareDocumentPosition(b);
             return (position & 2) - (position & 4);
         })) {
-            if (/^H[1-6]$/u.test(element.tagName)) section = `${id(element)}:${text.slice(0, 120)}`;
-            if (localElements.has(element) && /^H[1-6]$/u.test(element.tagName)) localSection = section;
+            const isHeading = HEADING_TAGS.has(element.localName);
+            if (isHeading) section = `${id(element)}:${text.slice(0, 120)}`;
+            if (localElements.has(element) && isHeading) localSection = section;
             blocks.push({id: id(element), section: !hasHeading ? unknownSection : localElements.has(element) ? localSection ?? section : section,
                 source: text, position: `block ${id(element)}`});
         }

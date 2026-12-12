@@ -47,7 +47,7 @@
       </div>
 
       <!-- 硬件与运行时就绪度 -->
-      <section class="edge-card" data-testid="edge-hardware-card">
+      <section v-if="snapshot" class="edge-card" data-testid="edge-hardware-card">
         <header class="edge-card-header">
           <h4>{{ t('edgeAi.hardware.title') }}</h4>
           <el-button
@@ -59,7 +59,7 @@
             {{ t('edgeAi.hardware.refresh') }}
           </el-button>
         </header>
-        <div v-if="snapshot" class="edge-hardware-grid">
+        <div class="edge-hardware-grid">
           <div
             v-for="badge in hardwareBadges"
             :key="badge.id"
@@ -462,9 +462,9 @@ function isItemTransferring(item: EdgeModelInventoryItem): boolean {
 
 const hasActiveTransfers = computed(() => Boolean(snapshot.value?.items.some(isItemTransferring)));
 
-const idleRemovableCount = computed(() => snapshot.value!.items.filter(
+const idleRemovableCount = computed(() => snapshot.value?.items.filter(
   item => item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item) && item.phase !== 'removing',
-).length);
+).length ?? 0);
 
 function effectivePhase(item: EdgeModelInventoryItem): EdgeModelPhase {
   return preparingIds.value.has(item.id) && !isTransferPhase(item.phase) ? 'downloading' : item.phase;

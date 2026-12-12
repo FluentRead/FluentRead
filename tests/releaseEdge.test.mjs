@@ -21,6 +21,8 @@ test('Edge release identity rejects Chrome OAuth fields, foreign browser targets
     `${marker};process.env.VUE_APP_VERSION`, `${marker};__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:firefox:mv2__`]) {
     assert.throws(() => verifyEdgeBackground(source));
   }
+  verifyEdgeBackground(`const url = import.meta.url; const target=${JSON.stringify(marker)};`, {module: true});
+  assert.throws(() => verifyEdgeBackground(`${marker};import.meta.env.BROWSER`, {module: true}));
 });
 
 test('Edge archive verification compares every nested byte and rejects missing, extra or stale assets', async () => {

@@ -18,7 +18,7 @@ import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_
 import {normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
 import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
 import type {ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
-import type {ChromeTranslationEnvironment} from './translation';
+import {disposeChromeTranslationModels, translateWithChromeApi, type ChromeTranslationEnvironment} from './translation';
 import {
     disposeLocalTranslationWorker,
     configureLocalTranslationDownloadNotifications,
@@ -30,7 +30,6 @@ import {
 } from '@/src/features/local-translation/offscreen/translation';
 
 type ImageTranslationModule = typeof import('./imageTranslation');
-type ChromeTranslationModule = typeof import('./translation');
 type ReadingAnnotationRuntime = ReturnType<typeof import('@/src/features/video-subtitle/offscreen/readingAnnotation').createReadingAnnotationRuntime>;
 type VideoTranscriptionModule = typeof import('@/src/features/video-subtitle/offscreen/transcription');
 type VideoModelCacheModule = typeof import('@/src/features/video-subtitle/offscreen/modelCache');
@@ -46,29 +45,34 @@ function decodeAudioBase64(audioBase64: string): Uint8Array {
 function createLazyLoader<T>(
     load: () => Promise<T>,
     disposeLoaded?: (value: T) => void,
-): {load(): Promise<T>; getLoaded(): T | null; dispose(): void} {
+): {load(): Promise<T>; getLoaded(): T | null; isLoading(): boolean; dispose(): void} {
     let loaded: T | null = null;
     let pending: Promise<T> | null = null;
     let disposed = false;
     return {
-        load: () => (pending ??= load().then(
-            (value) => {
-                if (disposed) {
+        load: () => {
+            if (disposed) return Promise.reject(new Error('Offscreen runtime disposed'));
+            return pending ??= load().then(
+                (value) => {
+                    if (disposed) {
+                        pending = null;
+                        disposeLoaded?.(value);
+                        throw new Error('Offscreen runtime disposed');
+                    }
+                    loaded = value;
+                    return value;
+                },
+                (error) => {
                     pending = null;
-                    disposeLoaded?.(value);
-                    throw new Error('Offscreen runtime disposed');
-                }
-                loaded = value;
-                return value;
-            },
-            (error) => {
-                pending = null;
-                throw error;
-            },
-        )),
+                    throw error;
+                },
+            );
+        },
         getLoaded: () => loaded,
+        isLoading: () => pending !== null && loaded === null,
         dispose: () => {
             disposed = true;
+            pending = null;
             if (loaded) {
                 const value = loaded;
                 loaded = null;
@@ -121,10 +125,11 @@ export function startOffscreenApp(): void {
             mod.disposeMangaModels();
         },
     );
-    const chromeTranslation = createLazyLoader<ChromeTranslationModule>(
-        () => import('./translation'),
-        (mod) => mod.disposeChromeTranslationModels(self as ChromeTranslationEnvironment),
-    );
+    let chromeTranslationUsed = false;
+    let localTtsPrepareLoading = false;
+    let localTtsPrepareCancelPending = false;
+    const loadingVideoPrepareModels = new Set<string>();
+    const pendingVideoPrepareCancels = new Set<string>();
     const readingAnnotation = createLazyLoader<ReadingAnnotationRuntime>(
         () => import('@/src/features/video-subtitle/offscreen/readingAnnotation').then((mod) => (
             mod.createReadingAnnotationRuntime({
@@ -144,6 +149,22 @@ export function startOffscreenApp(): void {
         () => import('@/src/features/local-tts/offscreen/tts'),
         (mod) => mod.disposeLocalTtsWorker(),
     );
+
+    const loadVideoTranscriptionForPrepare = async (model: string | undefined): Promise<VideoTranscriptionModule> => {
+        const normalizedModel = normalizeVideoLocalTranscriptionModel(model);
+        pendingVideoPrepareCancels.delete(normalizedModel);
+        loadingVideoPrepareModels.add(normalizedModel);
+        let mod: VideoTranscriptionModule;
+        try {
+            mod = await videoTranscription.load();
+        } finally {
+            loadingVideoPrepareModels.delete(normalizedModel);
+        }
+        if (pendingVideoPrepareCancels.delete(normalizedModel) || pendingVideoPrepareCancels.delete('*')) {
+            throw new DOMException('视频语音模型准备已取消', 'AbortError');
+        }
+        return mod;
+    };
 
     const ttsPlayer = createSelectionTtsPlayer({
         createAudio: () => new Audio(),
@@ -180,7 +201,10 @@ export function startOffscreenApp(): void {
         readingAnnotation: {
             annotate: async (input, signal) => (await readingAnnotation.load()).annotate(input, signal),
         },
-        translate: async (data, signal) => (await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
+        translate: async (data, signal) => {
+            chromeTranslationUsed = true;
+            return translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal);
+        },
         ttsPlayer,
         readAlongPlayer,
         translateImage: async (...args) => (await imageTranslation.load()).translateImageInOffscreen(...args),
@@ -202,17 +226,21 @@ export function startOffscreenApp(): void {
             transcribe: async (request) => (await videoTranscription.load()).transcribeLocalVideoAudio(request),
             // 预热只加载已缓存的模型；只有预下载才有网络进度可发布。
             prepare: (request) => request.keepWarm === true
-                ? videoTranscription.load().then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId}))
+                ? loadVideoTranscriptionForPrepare(request.model).then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId}))
                 : downloads.track(
                     videoModelDownloadId(normalizeVideoLocalTranscriptionModel(request.model)),
-                    async onProgress => (await videoTranscription.load()).prepareLocalVideoTranscriptionModel(request.model, {
+                    async onProgress => (await loadVideoTranscriptionForPrepare(request.model)).prepareLocalVideoTranscriptionModel(request.model, {
                         keepWarm: false,
                         onProgress,
                         preference: request.preference,
                         ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
                     }),
                 ),
-            cancel: async (streamId, reason) => (await videoTranscription.load()).cancelLocalVideoTranscription(streamId, reason),
+            cancel: async (streamId, reason) => {
+                const mod = videoTranscription.getLoaded();
+                if (!mod && !videoTranscription.isLoading()) return;
+                await (mod ?? await videoTranscription.load()).cancelLocalVideoTranscription(streamId, reason);
+            },
             removeModel: async request => (await videoTranscription.load()).removeLocalVideoTranscriptionModel(request.model),
             shareModel: request => downloads.track(
                 videoModelDownloadId(normalizeVideoLocalTranscriptionModel(request.model)),
@@ -247,7 +275,18 @@ export function startOffscreenApp(): void {
             prepare: (request) => downloads.track(
                 LOCAL_TTS_DOWNLOAD_ID,
                 async report => {
-                    const mod = await localTts.load();
+                    localTtsPrepareCancelPending = false;
+                    localTtsPrepareLoading = true;
+                    let mod: LocalTtsModule;
+                    try {
+                        mod = await localTts.load();
+                    } finally {
+                        localTtsPrepareLoading = false;
+                    }
+                    if (localTtsPrepareCancelPending) {
+                        localTtsPrepareCancelPending = false;
+                        throw new DOMException('本地 TTS 模型准备已取消', 'AbortError');
+                    }
                     return request.preference || request.customMirrorUrl
                         ? mod.prepareLocalTtsModel(request.keepWarm === true, report, undefined, {
                             ...(request.preference ? {preference: request.preference} : {}),
@@ -265,8 +304,23 @@ export function startOffscreenApp(): void {
                 const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
                 return estimate ? {quota: estimate.quota, usage: estimate.usage} : null;
             },
-            cancelLocalTtsPrepare: () => localTts.getLoaded()?.cancelLocalTtsModelPrepare() ?? false,
-            cancelVideoAiPrepare: (model) => videoTranscription.getLoaded()?.cancelVideoAiModelPrepare(model) ?? false,
+            cancelLocalTtsPrepare: () => {
+                const mod = localTts.getLoaded();
+                if (mod) return mod.cancelLocalTtsModelPrepare();
+                if (localTtsPrepareLoading) {
+                    localTtsPrepareCancelPending = true;
+                    return true;
+                }
+                return false;
+            },
+            cancelVideoAiPrepare: (model) => {
+                const mod = videoTranscription.getLoaded();
+                if (mod) return mod.cancelVideoAiModelPrepare(model);
+                const key = model ? normalizeVideoLocalTranscriptionModel(model) : '*';
+                if (loadingVideoPrepareModels.size === 0 || (key !== '*' && !loadingVideoPrepareModels.has(key))) return false;
+                pendingVideoPrepareCancels.add(key);
+                return true;
+            },
             getActiveVideoAiDownloads: () => videoTranscription.getLoaded()?.getActiveVideoAiModelDownloads() ?? [],
             removeMangaModelAsset: async (kind) => (await imageTranslation.load()).removeMangaModelAsset(kind),
             syncMirrorState: ({preference, customMirrorUrl, probes}) => {
@@ -296,7 +350,10 @@ export function startOffscreenApp(): void {
         readingAnnotation.dispose();
         ttsPlayer.dispose();
         readAlongPlayer.dispose();
-        chromeTranslation.dispose();
+        if (chromeTranslationUsed) {
+            chromeTranslationUsed = false;
+            disposeChromeTranslationModels(self as ChromeTranslationEnvironment);
+        }
         imageTranslation.dispose();
         disposeLocalTranslationWorker();
         localTts.dispose();

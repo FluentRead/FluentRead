@@ -71,7 +71,7 @@ self.addEventListener('message', function bootstrap(event) {
     return {source, code: transformed};
 }
 
-export function wllamaExtensionWorker(): Plugin {
+export function wllamaExtensionWorker(target: string | string[] = ['chrome137', 'firefox140', 'safari26']): Plugin {
     return {
         name: 'wllama-static-extension-worker',
         enforce: 'pre',
@@ -81,7 +81,7 @@ export function wllamaExtensionWorker(): Plugin {
             const minifiedWorker = transformSync(result.source, {
                 loader: 'js',
                 minify: true,
-                target: 'chrome137',
+                target,
                 legalComments: 'none',
             }).code;
             this.emitFile({type: 'asset', fileName: 'fluent-read-ai/wllama.worker.js', source: minifiedWorker});

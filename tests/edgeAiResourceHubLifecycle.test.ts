@@ -143,6 +143,7 @@ function sampleSnapshot(overrides: Partial<EdgeResourceHubSnapshot> = {}): EdgeR
 }
 
 let app: vue.App | undefined;
+let hubVm: any;
 let document: Document;
 let root: HTMLElement;
 let props: {active: boolean};
@@ -205,7 +206,10 @@ async function mountHub(active = true): Promise<void> {
         },
     });
     app = renderer.createApp({
-        setup: () => () => vue.h(EdgeAiResourceHub, props),
+        setup: () => () => vue.h(EdgeAiResourceHub, {
+            ...props,
+            ref: (vm: any) => { hubVm = vm; },
+        }),
     });
     app.component('el-button', {
         props: ['disabled', 'loading', 'type', 'size'],
@@ -344,6 +348,8 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         sendMessageMock.mockResolvedValueOnce({success: false});
         await mountHub(true);
         expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.loadFailed');
+        expect(root.querySelector('[data-testid="edge-hardware-card"]')).toBeNull();
+        expect(hubVm?.$.setupState.idleRemovableCount).toBe(0);
 
         sendMessageMock.mockRejectedValueOnce(new Error('runtime gone'));
         clickTestId('edge-hub-refresh');

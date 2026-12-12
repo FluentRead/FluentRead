@@ -14,7 +14,7 @@
     <p class="pdf-source-hint">{{ t('document.sourceEdit.hint') }}</p>
     <div class="pdf-source-columns">
       <section><h3>{{ t('document.sourceEdit.image') }}</h3><p v-if="loading" role="status">{{ t('document.sourceEdit.loading') }}</p><p v-else-if="previewError" role="alert">{{ t('document.sourceEdit.previewFailed') }} <button type="button" class="ghost-button" @click="loadPreview">{{ t('document.translationRecovery.retry') }}</button></p><div v-else class="pdf-source-image"><img v-if="previewUrl" :src="previewUrl" :alt="t('document.sourceEdit.image')" /></div></section>
-      <section><h3>{{ t('document.sourceEdit.text') }}</h3><div class="pdf-source-lines"><label v-for="(_, index) in lines" :key="index"><span>{{ index + 1 }}</span><textarea ref="lineInputs" v-model="lines[index]" rows="1" dir="auto" data-i18n-ignore @input="resizeInputs" @keydown="onLineKeydown" :maxlength="PDF_SOURCE_EDIT_MAX_CHARS" :disabled="disabled" :aria-label="t('document.sourceEdit.line', {line: index + 1})" /></label></div></section>
+      <section><h3>{{ t('document.sourceEdit.text') }}</h3><div class="pdf-source-lines"><label v-for="(_, index) in lines" :key="index"><span>{{ index + 1 }}</span><textarea ref="lineInputs" v-model="lines[index]" rows="1" dir="auto" data-i18n-ignore @input="resizeInput($event.target as HTMLTextAreaElement)" @keydown="onLineKeydown" :maxlength="PDF_SOURCE_EDIT_MAX_CHARS" :disabled="disabled" :aria-label="t('document.sourceEdit.line', {line: index + 1})" /></label></div></section>
     </div>
     <p v-if="!valid" class="notice warning" role="status">{{ t('document.sourceEdit.invalid', {limit: PDF_SOURCE_EDIT_MAX_CHARS}) }}</p>
     <footer><button v-if="target?.block.sourceCorrection" type="button" class="ghost-button" :disabled="disabled" @click="emit('restore', selected)">{{ t('document.sourceEdit.restore') }}</button><small class="pdf-source-shortcut-hint">{{ t('document.pdfReading.saveShortcutHint') }}</small><span /><button type="button" class="ghost-button" @click="emit('close')">{{ t('document.sourceEdit.cancel') }}</button><button type="button" class="translate-document-button" :disabled="disabled || !valid" @click="emit('apply', selected, [...lines])">{{ t('document.sourceEdit.save') }}</button></footer>
@@ -29,7 +29,13 @@ const props = defineProps<{document: ParsedDocument; pageNumber: number; blockIn
 const emit = defineEmits<{apply: [blockIndex: number, lines: string[]]; restore: [blockIndex: number]; close: []}>();
 const dialog = ref<HTMLDialogElement>(), selected = ref(props.blockIndex), lines = ref<string[]>([]);
 const lineInputs = ref<HTMLTextAreaElement[]>([]);
-function resizeInputs(): void {for (const field of lineInputs.value) {if (!field.scrollHeight) continue; field.style.height = 'auto'; field.style.height = `${field.scrollHeight + 2}px`;}}
+function resizeInput(field: HTMLTextAreaElement): void {if (!field.scrollHeight) return; field.style.height = 'auto'; field.style.height = `${field.scrollHeight + 2}px`;}
+function resizeInputs(): void {
+  const active = lineInputs.value.filter(field => field.scrollHeight > 0);
+  for (const field of active) field.style.height = 'auto';
+  const heights = active.map(field => field.scrollHeight);
+  for (let index = 0; index < active.length; index += 1) active[index].style.height = `${heights[index] + 2}px`;
+}
 function onLineKeydown(event: KeyboardEvent): void {
   if (event.isComposing) return;
   if (event.key === 'Escape') {

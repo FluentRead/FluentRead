@@ -7,8 +7,9 @@
 <template>
   <div
     v-if="opened"
-    class="fr-palette-backdrop"
-    :class="{ 'fr-palette-dark': isDark }"
+    class="fr-palette-backdrop fr-shadow-tokens"
+    :class="{ 'fr-palette-dark': isDark, 'fr-dark-theme': isDark }"
+    :data-theme="isDark ? 'dark' : 'light'"
     :lang="language"
     data-testid="command-palette-backdrop"
     @pointerdown.stop
@@ -217,12 +218,22 @@ function executeItem(item: CommandPaletteItem): void {
     void Promise.resolve(handler!(item.id)).catch(() => undefined);
 }
 
+function currentFocusedElement(): Element | null {
+    const root = inputRef.value!.getRootNode() as Document | ShadowRoot;
+    return root.activeElement ?? deepActiveElement(document);
+}
+
 function handleKeydown(event: KeyboardEvent): void {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Tab') {
         event.preventDefault();
-        const nextTarget = deepActiveElement(document) === inputRef.value ? closeBtnRef.value : inputRef.value;
+        const nextTarget = currentFocusedElement() === inputRef.value ? closeBtnRef.value : inputRef.value;
         nextTarget!.focus({preventScroll: true});
+        return;
+    }
+    if ((event.key === 'Enter' || event.key === ' ') && currentFocusedElement() === closeBtnRef.value) {
+        event.preventDefault();
+        close();
         return;
     }
     const action = resolvePaletteKeyAction(event.key, activeIndex.value, projection.value.flatItems.length);
@@ -284,10 +295,10 @@ defineExpose({
   flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
-  border: 1px solid var(--fr-border-subtle, #e2e8f0);
-  background: var(--fr-surface-elevated, #ffffff);
-  color: var(--fr-text-primary, #172033);
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+  border: 1px solid var(--fr-color-line, #e7eaf1);
+  background: var(--fr-color-surface, #ffffff);
+  color: var(--fr-color-ink, #172033);
+  box-shadow: var(--fr-shadow-lg, 0 24px 60px rgba(15, 23, 42, 0.22));
 }
 
 .fr-palette-header {
@@ -295,11 +306,11 @@ defineExpose({
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--fr-border-subtle, #e5e7eb);
+  border-bottom: 1px solid var(--fr-color-line, #e7eaf1);
 }
 
 .fr-palette-search-icon {
-  color: var(--fr-text-muted, #64748b);
+  color: var(--fr-color-muted, #5d6678);
   font-size: 14px;
   flex-shrink: 0;
 }
@@ -321,15 +332,21 @@ defineExpose({
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--fr-text-muted, #64748b);
+  color: var(--fr-color-muted, #5d6678);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
 
 .fr-palette-close:hover {
-  background: var(--fr-surface-soft, #f1f5f9);
-  color: var(--fr-text-primary, #172033);
+  background: var(--fr-color-surface-soft, #f7f8fb);
+  color: var(--fr-color-ink, #172033);
+}
+
+.fr-palette-close:focus-visible,
+.fr-palette-option:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong, rgb(212 35 90)));
+  outline-offset: 2px;
 }
 
 .fr-palette-list {
@@ -347,7 +364,7 @@ defineExpose({
   padding: 4px 10px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--fr-text-muted, #64748b);
+  color: var(--fr-color-muted, #5d6678);
   letter-spacing: 0.02em;
 }
 
@@ -367,8 +384,8 @@ defineExpose({
 }
 
 .fr-palette-option.is-active {
-  background: var(--fr-brand-soft, #eef4ff);
-  border-color: var(--fr-brand-border, #c7dbff);
+  background: var(--fr-color-brand-soft, #fff0f5);
+  border-color: var(--fr-color-brand-border, rgba(239, 71, 118, 0.32));
 }
 
 .fr-palette-option-main {
@@ -381,12 +398,12 @@ defineExpose({
 .fr-palette-option-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--fr-text-primary, #172033);
+  color: var(--fr-color-ink, #172033);
 }
 
 .fr-palette-option-desc {
   font-size: 12px;
-  color: var(--fr-text-muted, #64748b);
+  color: var(--fr-color-muted, #5d6678);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -402,8 +419,8 @@ defineExpose({
 .fr-palette-badge {
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--fr-surface-soft, #f1f5f9);
-  color: var(--fr-text-secondary, #475569);
+  background: var(--fr-color-surface-soft, #f7f8fb);
+  color: var(--fr-color-muted, #5d6678);
   font-size: 11px;
   font-weight: 500;
 }
@@ -411,24 +428,24 @@ defineExpose({
 .fr-palette-kbd {
   padding: 2px 6px;
   border-radius: 5px;
-  border: 1px solid var(--fr-border-subtle, #dbe2ea);
-  background: var(--fr-surface-soft, #f8fafc);
-  color: var(--fr-text-secondary, #475569);
+  border: 1px solid var(--fr-color-line, #e7eaf1);
+  background: var(--fr-color-surface-soft, #f7f8fb);
+  color: var(--fr-color-muted, #5d6678);
   font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 
 .fr-palette-empty {
   margin: 24px 12px;
   text-align: center;
-  color: var(--fr-text-muted, #64748b);
+  color: var(--fr-color-muted, #5d6678);
   font-size: 13px;
 }
 
 .fr-palette-footer {
   padding: 8px 14px;
-  border-top: 1px solid var(--fr-border-subtle, #e5e7eb);
-  color: var(--fr-text-muted, #64748b);
+  border-top: 1px solid var(--fr-color-line, #e7eaf1);
+  color: var(--fr-color-muted, #5d6678);
   font-size: 11px;
 }
 
@@ -445,35 +462,39 @@ defineExpose({
 }
 
 .fr-palette-backdrop.fr-palette-dark .fr-palette-dialog {
-  background: var(--fr-surface-elevated, #151b26);
-  border-color: var(--fr-border-subtle, #293245);
-  color: var(--fr-text-primary, #e6edf7);
+  background: var(--fr-color-surface, #1c2028);
+  border-color: var(--fr-color-line, #2f3542);
+  color: var(--fr-color-ink, #f1f3f7);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-header,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-footer {
-  border-color: var(--fr-border-subtle, #293245);
+  border-color: var(--fr-color-line, #2f3542);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-close:hover {
-  background: var(--fr-surface-soft);
-  color: var(--fr-text-primary);
+  background: var(--fr-color-surface-hover, rgb(43 49 62));
+  color: var(--fr-color-ink, rgb(241 243 247));
+}
+.fr-palette-backdrop.fr-palette-dark .fr-palette-close:focus-visible,
+.fr-palette-backdrop.fr-palette-dark .fr-palette-option:focus-visible {
+  outline-color: var(--fr-color-brand-strong, rgb(255 133 171));
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-option.is-active {
-  background: var(--fr-brand-soft, rgba(59, 130, 246, 0.18));
-  border-color: var(--fr-brand-border, rgba(96, 165, 250, 0.4));
+  background: var(--fr-color-brand-soft, rgba(244, 101, 144, 0.16));
+  border-color: var(--fr-color-brand-border, rgba(244, 101, 144, 0.36));
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-option-title {
-  color: var(--fr-text-primary, #e6edf7);
+  color: var(--fr-color-ink, #f1f3f7);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-option-desc,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-group-label,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-footer,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-empty {
-  color: var(--fr-text-muted, #94a3b8);
+  color: var(--fr-color-muted, #b0b9ca);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-badge,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-kbd {
-  background: var(--fr-surface-soft, #1f2937);
-  border-color: var(--fr-border-subtle, #334155);
-  color: var(--fr-text-secondary, #cbd5e1);
+  background: var(--fr-color-surface-soft, #232833);
+  border-color: var(--fr-color-line, #2f3542);
+  color: var(--fr-color-muted, #b0b9ca);
 }
 </style>

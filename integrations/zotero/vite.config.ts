@@ -8,8 +8,8 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
 import vue from '@vitejs/plugin-vue';
-import {createDeepLXRuntimeBuildPlugin} from '../../scripts/testing/deeplx-runtime-build';
-import {createPdfReaderBidiBuildPlugin} from '../../scripts/testing/pdfjs-bidi-build';
+import {createDeepLXRuntimeBuildPlugin} from '../../scripts/testing/deeplx-runtime-build.ts';
+import {createPdfReaderBidiBuildPlugin} from '../../scripts/testing/pdfjs-bidi-build.ts';
 
 const integrationDir = dirname(fileURLToPath(import.meta.url));
 const repositoryDir = resolve(integrationDir, '../..');
@@ -53,6 +53,7 @@ export default defineConfig(({mode}) => {
         build: {
             outDir: resolve(integrationDir, 'dist/plugin'),
             emptyOutDir: native,
+            reportCompressedSize: false,
             target: 'es2022',
             sourcemap: false,
             cssCodeSplit: false,

@@ -11,21 +11,36 @@ import {gunzipSync} from 'node:zlib';
 
 const pending = new Map<string, Promise<Buffer>>();
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const LARGE_SOURCE_MEMO_THRESHOLD = 65_536;
+const sourceDigestCache = new Map<string, {mtimeMs: number; ctimeMs: number; size: number; ino: number; digest: string}>();
 
-function optionalSource(file: string): Buffer {
-    try {return readFileSync(file);}
+function fileDigest(file: string, optional: boolean): string {
+    let info;
+    try {info = statSync(file);}
     catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Buffer.alloc(0);
+        if (optional && (error as NodeJS.ErrnoException).code === 'ENOENT') return digest(Buffer.alloc(0));
         throw error;
     }
+    if (info.size >= LARGE_SOURCE_MEMO_THRESHOLD) {
+        const cached = sourceDigestCache.get(file);
+        if (cached && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs
+            && cached.size === info.size && cached.ino === info.ino) {
+            return cached.digest;
+        }
+        const computed = digest(readFileSync(file));
+        sourceDigestCache.set(file, {mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, ino: info.ino, digest: computed});
+        return computed;
+    }
+    return digest(readFileSync(file));
 }
 
-function cachePath(input: Buffer, root: string): string {
+function cachePath(input: Buffer, root: string, variant = ''): string {
     const hash = createHash('sha256').update('fluentread-build-gzip-v1');
+    if (variant) hash.update(`\0${variant}\0`);
     // worker 必须存在；测试根可以只提供自有 worker，生产根另有实现和锁文件。
-    hash.update(digest(readFileSync(resolve(root, 'userscript/zopfliBuildWorker.cjs'))));
+    hash.update(fileDigest(resolve(root, 'userscript/zopfliBuildWorker.cjs'), false));
     for (const name of ['userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts', 'pnpm-lock.yaml']) {
-        hash.update(digest(optionalSource(resolve(root, name))));
+        hash.update(fileDigest(resolve(root, name), true));
     }
     hash.update(input);
     return resolve(root, '.wxt/cache/userscript-gzip', `${hash.digest('hex')}.gz`);
@@ -58,11 +73,11 @@ function restore(file: string, input: Buffer): Buffer | undefined {
 
 /** FLUENTREAD_BUILD_CACHE=0 用于冷构建对照；两条路径返回相同压缩器的结果。 */
 export async function cacheUserscriptBuildGzip(
-    data: Uint8Array, root: string, compress: (input: Buffer) => Promise<Buffer>,
+    data: Uint8Array, root: string, compress: (input: Buffer) => Promise<Buffer>, variant = '',
 ): Promise<Buffer> {
     const input = Buffer.from(data);
     if (process.env.FLUENTREAD_BUILD_CACHE === '0') return compress(input);
-    const file = cachePath(input, root);
+    const file = cachePath(input, root, variant);
     const previous = pending.get(file);
     if (previous) return Buffer.from(await previous);
     const task = (async () => {

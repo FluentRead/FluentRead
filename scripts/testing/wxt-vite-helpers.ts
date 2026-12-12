@@ -63,31 +63,135 @@ const NON_CONTENT_SCRIPT_PLUGIN_NAMES = new Set([
     'fluentread-ai-sdk-gateway-stub',
     'wllama-static-extension-worker',
     'fluentread-pinned-pdfjs-bidi',
-    'fluentread-dictionary-script-runtime',
+    'fluentread-dictionary-script-wasm',
     'fluentread-deeplx-runtime-fetch',
     'fluentread-non-firefox-thunderbird-stub',
 ]);
 
-type RolldownTransformFilter = {
+type RolldownIdFilter = {
     id?: RegExp | {include?: RegExp[]; exclude?: RegExp[]};
+};
+
+type RolldownTransformFilter = RolldownIdFilter & {
     code?: RegExp;
 };
 
-const ROLLDOWN_TRANSFORM_FILTERS: Readonly<Record<string, RolldownTransformFilter>> = {
+type RolldownHookFilters = {
+    resolveId?: RolldownIdFilter;
+    load?: RolldownIdFilter;
+    transform?: RolldownTransformFilter;
+};
+
+const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
     unimport: {
-        id: {
-            include: [/\.[jt]sx?$/, /\.vue(?:\?vue.*)?$/],
-            exclude: [/[\\/]node_modules[\\/]/, /[\\/]\.git[\\/]/, /[\\/]src[\\/](?:core|shared)[\\/]/],
+        transform: {
+            id: {
+                include: [/\.[jt]sx?$/, /\.vue(?:\?vue.*)?$/],
+                exclude: [/[\\/]node_modules[\\/]/, /[\\/]\.git[\\/]/, /[\\/]src[\\/](?:core|shared)[\\/]/],
+            },
+            code: /\b(?:ContentScriptContext|InvalidMatchPattern|MatchPattern|browser|createIframeUi|createIntegratedUi|createShadowRootUi|defineAppConfig|defineBackground|defineContentScript|defineUnlistedScript|defineWxtPlugin|fakeBrowser|getAppConfig|injectScript|storage|useAppConfig)\b/,
         },
-        code: /\b(?:ContentScriptContext|InvalidMatchPattern|MatchPattern|browser|createIframeUi|createIntegratedUi|createShadowRootUi|defineAppConfig|defineBackground|defineContentScript|defineUnlistedScript|defineWxtPlugin|fakeBrowser|getAppConfig|injectScript|storage|useAppConfig)\b/,
     },
     'fluentread-extension-csp-vendor': {
-        id: /(?:^|[\\/])(?:jszip[\\/]dist[\\/]jszip\.min\.js|pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs|@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js|lodash-es[\\/]_root\.js|@vue[\\/]runtime-dom[\\/]dist[\\/]runtime-dom\.esm-bundler\.js)$/,
+        load: {id: /pdfjs-dist[\\/](?:legacy[\\/])?build[\\/]pdf\.worker\.min\.mjs\?.*url/},
+        transform: {
+            id: /(?:^|[\\/])(?:jszip[\\/]dist[\\/]jszip\.min\.js|pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs|@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js|lodash-es[\\/]_root\.js|@vue[\\/]runtime-dom[\\/]dist[\\/]runtime-dom\.esm-bundler\.js)$/,
+        },
     },
-    'fluentread-fontkit-slim': {id: /(?:^|[\\/])@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js$/},
-    'fluentread-defuddle-entity-decoder': {id: /(?:^|[\\/])defuddle[\\/]dist[\\/]index\.js$/},
-    'fluentread-deferred-franc-models': {id: /(?:^|[\\/])franc-min[\\/]index\.js$/},
-    'wllama-static-extension-worker': {id: /@wllama[\\/]wllama[\\/]esm[\\/]index\.js$/},
+    'fluentread-fontkit-slim': {transform: {id: /(?:^|[\\/])@pdf-lib[\\/]fontkit[\\/]dist[\\/]fontkit\.es\.js$/}},
+    'fluentread-defuddle-entity-decoder': {transform: {id: /(?:^|[\\/])defuddle[\\/]dist[\\/]index\.js$/}},
+    'fluentread-deferred-franc-models': {transform: {id: /(?:^|[\\/])franc-min[\\/]index\.js$/}},
+    'wllama-static-extension-worker': {transform: {id: /@wllama[\\/]wllama[\\/]esm[\\/]index\.js$/}},
+    'fluentread-dictionary-script-wasm': {
+        transform: {id: /(?:quickjs-wasmfile-release-sync[\\/]dist[\\/](?:emscripten-module\.browser|index)\.mjs|quickjs-emscripten-core[\\/]dist[\\/]index\.mjs)$/},
+    },
+    'fluentread-worker-preload': {
+        resolveId: {id: /^(?:\0)?vite\/preload-helper\.js$/},
+        load: {id: /^(?:\0)?vite\/preload-helper\.js$/},
+    },
+    'fluentread-extension-shared-content-bridge': {
+        resolveId: {id: /^(?:vue|defuddle|entities|@ctrl\/tinycolor|@wxt-dev\/storage|franc-min|@\/|\.|\/|[A-Za-z]:[\\/])/},
+    },
+    'fluentread-deeplx-runtime-fetch': {
+        resolveId: {id: /^(?:x-fetch|\.\/random\.js|node-fetch-native\/proxy)$/},
+    },
+    'fluentread-pinned-pdfjs-bidi': {
+        resolveId: {id: /^virtual:fluentread-pdfjs-bidi$/},
+        load: {id: /^\0virtual:fluentread-pdfjs-bidi$/},
+    },
+    'fluentread-pdfjs-modern': {
+        resolveId: {id: /^pdfjs-dist\/legacy\/build\/pdf(?:\.worker\.min)?\.mjs(?:\?url)?$/},
+        load: {id: /^\0fluentread-pdfjs-modern-facade$/},
+    },
+    'fluentread-pdflib-standard-fonts-slim': {
+        resolveId: {id: /(?:^\.\/Font(?:\.js)?$|[\\/]@pdf-lib[\\/]standard-fonts[\\/]es[\\/]Font\.js$)/},
+        load: {id: /^\0fluentread-pdflib-standard-fonts-slim$/},
+    },
+    'fluentread-pdflib-pako-dedup': {
+        resolveId: {id: /^(?:pako|jszip|lie|readable-stream|stream|setimmediate|package\.json)$/},
+        load: {id: /^\0fluentread-jszip-(?:lie|empty|pkg)-stub$/},
+    },
+    'fluentread-entities-slim': {
+        resolveId: {id: /^entities(?:\/lib\/(?:esm\/)?(?:decode|escape)\.js)?$/},
+        load: {id: /^\0fluentread-entities-slim:entry$/},
+    },
+    'fluentread-shared-onnx': {
+        resolveId: {id: /^onnxruntime-(?:web(?:\/webgpu)?|common)$/},
+    },
+    'fluentread-kokoro-transformers': {
+        resolveId: {id: /^(?:@huggingface\/transformers(?:-kokoro)?|\.\.\/(?:generation\/(?:logits_process|configuration_utils|stopping_criteria|logits_sampler)|cache_utils)\.js|node:(?:fs|path|url|stream(?:\/promises)?)|onnxruntime-node|@huggingface\/jinja)$/},
+        load: {id: /^\0fluentread-kokoro-(?:transformers-runtime|stub:)/},
+    },
+    'fluentread-transformers-v3-slim': {
+        resolveId: {id: /(?:^(?:@huggingface\/transformers|node:(?:fs|path|url|stream(?:\/promises)?)|onnxruntime-node|sharp|@huggingface\/jinja|\.)|[\\/](?:models[\\/](?:models|registry|tokenizers)|pipelines[\\/]index)\.js$)/},
+        load: {id: /(?:^\0fluentread-transformers-v[34]-slim:|[\\/]backends[\\/]onnx\.js$)/},
+    },
+    'fluentread-kokoro-phonemizer': {
+        resolveId: {id: /^phonemizer$/},
+        load: {id: /^\0fluentread-kokoro-phonemizer$/},
+    },
+    'fluentread-ai-sdk-gateway-stub': {
+        resolveId: {id: /^@ai-sdk\/gateway$/},
+        load: {id: /^\0fluentread-ai-sdk-gateway-stub$/},
+    },
+    'fluentread-non-firefox-thunderbird-stub': {
+        resolveId: {id: /(?:[\\/]src[\\/](?:app[\\/]background[\\/]thunderbirdMessageRuntime|core[\\/]i18n[\\/]messages[\\/]thunderbirdPopup)(?:\.ts)?$|^\.)/},
+        load: {id: /^\0fluentread-thunderbird-(?:runtime|popup-messages)-stub$/},
+    },
+    'fluentread-popup-craft-skin-split': {
+        resolveId: {id: /\?skin=/},
+        load: {id: /^\0fluentread-popup-craft-skin:.*\.css$/},
+    },
+    'fluentread-safari-about-images-stub': {
+        resolveId: {id: /(?:[\\/]src[\\/]app[\\/]options[\\/]aboutImages(?:\.ts)?$|^\.\.?[\\/]aboutImages(?:\.ts)?$)/},
+        load: {id: /^\0fluentread-safari-about-images-stub$/},
+    },
+    'fluentread-compact-chinese-catalog': {
+        resolveId: {id: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]zh-CN(?:\.ts)?$|^\.\/messages\/zh-CN(?:\.ts)?$)/},
+        load: {id: /^\0fluentread-compact-zh-cn$/},
+    },
+    'fluentread-scoped-chinese-catalog': {
+        resolveId: {id: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]zh-CN(?:\.ts)?$|^\.\/messages\/zh-CN(?:\.ts)?$)/},
+        load: {id: /^\0fluentread-scoped-zh-cn$/},
+    },
+    'fluentread-remote-config-storage': {
+        resolveId: {id: /\/src\/platform\/storage\/configStorageRuntime(?:\.ts)?$/},
+    },
+    'fluentread-subframe-site-rules': {
+        resolveId: {id: /(?:[\\/]src[\\/]core[\\/]site-rules[\\/]domain(?:\.ts)?$|^\.\.\/site-rules\/domain(?:\.ts)?$)/},
+    },
+    'fluentread-subframe-page-context': {
+        resolveId: {id: /(?:[\\/]src[\\/]services[\\/]translation[\\/]context[\\/]readableExtractor(?:\.ts)?$|^\.\/readableExtractor(?:\.ts)?$)/},
+    },
+    'fluentread-subframe-site-catalog': {
+        resolveId: {id: /\.json$/},
+        load: {id: /^\0fluentread-subframe-site-catalog:/},
+    },
+    'fluentread-shared-content-scripts': {
+        resolveId: {id: /^(?:\0)?(?:vite\/preload-helper\.js|fluentread-shared-entry:)/},
+        load: {id: /^(?:\0)?(?:vite\/preload-helper\.js|fluentread-shared-entry:)/},
+        transform: {id: /(?:^\0virtual:wxt-content-script-isolated-world-entrypoint\?|[\\/]src[\\/]services[\\/]config[\\/]store\.ts|[\\/]wxt[\\/]dist[\\/]utils[\\/](?:content-script-ui[\\/]shadow-root|internal[\\/]custom-events|content-script-context|internal[\\/]location-watcher)\.mjs)/},
+    },
 };
 
 /**
@@ -555,6 +659,7 @@ export function pruneEntrypointVitePlugins(
     if (allBridgesOrWorklet) {
         removed.add('fluentread-deferred-franc-models');
         removed.add('fluentread-extension-csp-vendor');
+        removed.add('fluentread-entities-slim');
     }
     if (removed.size === 0) return;
     viteConfig.plugins = viteConfig.plugins.filter((plugin) => {
@@ -611,23 +716,32 @@ export function configureContentScriptVuePlugin(
     if (replaced) viteConfig.plugins = nextPlugins;
 }
 
-/** 为 legacy Rollup/unplugin transform 挂接 Rolldown 原生过滤器，在 Rust 侧跳过无关模块以减少跨边界调用。 */
+/** 为 legacy Rollup/unplugin 的 resolveId/load/transform 钩子挂接 Rolldown 原生过滤器，在 Rust 侧跳过无关模块以减少跨边界调用。 */
 export function attachRolldownTransformFilters(viteConfig: {plugins?: unknown[]}): void {
     if (!Array.isArray(viteConfig.plugins) || viteConfig.plugins.length === 0) return;
+    const attachHookFilter = (hook: unknown, filter: RolldownIdFilter | RolldownTransformFilter | undefined): unknown => {
+        if (!filter || !hook) return hook;
+        if (typeof hook === 'function') return {filter, handler: hook};
+        if (typeof hook === 'object' && !('filter' in hook)) return {...hook, filter};
+        return hook;
+    };
     const apply = (entry: unknown): unknown => {
         if (Array.isArray(entry)) return entry.map(apply);
         if (!entry || typeof entry !== 'object') return entry;
-        const plugin = entry as {name?: unknown; transform?: unknown};
+        const plugin = entry as {name?: unknown; resolveId?: unknown; load?: unknown; transform?: unknown};
         if (typeof plugin.name !== 'string') return entry;
-        const filter = ROLLDOWN_TRANSFORM_FILTERS[plugin.name];
-        if (!filter || !plugin.transform) return entry;
-        if (typeof plugin.transform === 'function') {
-            return {...plugin, transform: {filter, handler: plugin.transform}};
+        const filters = ROLLDOWN_HOOK_FILTERS[plugin.name];
+        if (!filters) return entry;
+        let next: Record<string, unknown> | undefined;
+        for (const hookName of ['resolveId', 'load', 'transform'] as const) {
+            const current = plugin[hookName];
+            const wrapped = attachHookFilter(current, filters[hookName]);
+            if (wrapped !== current) {
+                next ??= {...plugin};
+                next[hookName] = wrapped;
+            }
         }
-        if (typeof plugin.transform === 'object' && !('filter' in plugin.transform)) {
-            return {...plugin, transform: {...plugin.transform, filter}};
-        }
-        return entry;
+        return next ?? entry;
     };
     viteConfig.plugins = viteConfig.plugins.map(apply);
 }
@@ -1587,6 +1701,7 @@ export function configureSharedContentScriptBuild(
     if (!isSharedContentScriptGroup(entrypoints)) return;
     const build = config.build ??= {};
     build.modulePreload = false;
+    build.chunkSizeWarningLimit ??= 1250;
     const applyOutput = (container: {output?: unknown; preserveEntrySignatures?: unknown; input?: unknown}): void => {
         container.preserveEntrySignatures = 'allow-extension';
         if (container.input && typeof container.input === 'object' && !Array.isArray(container.input)) {
@@ -1678,6 +1793,7 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
     if (!hasExtensionUiPages(entrypoints) || config.build?.lib) return;
     config.plugins = [popupCraftSkinSplitBuildPlugin(), ...(config.plugins ?? [])];
     const build = config.build ??= {};
+    build.chunkSizeWarningLimit ??= 1250;
     const rolldown = build.rolldownOptions ??= {};
     const output = rolldown.output ??= {};
     for (const target of Array.isArray(output) ? output : [output]) {

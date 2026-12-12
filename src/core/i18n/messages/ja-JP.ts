@@ -55,7 +55,7 @@ import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './inte
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
-export const jaJPMessages = {
+export const jaJPMessages: Record<keyof typeof enUSMessages, string> = {
     "toolbar.click.label": "ツールバーアイコンのクリック",
     "toolbar.click.description": "翻訳に設定している場合、アイコン右クリックでパネルを開けます",
     "toolbar.click.popup": "クイックパネルを開く",
@@ -1776,7 +1776,7 @@ export const jaJPMessages = {
     "settings.experience.imageTranslated": "翻訳画像",
     "settings.experience.aiDefaultAction": "既定の学習アクション",
 
-} satisfies Record<keyof typeof enUSMessages, string>;
+};
 
 const jaJPLegacyTextBase: Readonly<Record<string, string>> = {
     "圈选识别方式": "選択範囲の文字認識",

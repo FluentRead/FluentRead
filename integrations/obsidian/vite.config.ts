@@ -2,8 +2,8 @@ import {copyFileSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, resolve} from 'node:path';
 import {defineConfig} from 'vite';
-import {createDeepLXRuntimeBuildPlugin} from '../../scripts/testing/deeplx-runtime-build';
-import {createPdfReaderBidiBuildPlugin} from '../../scripts/testing/pdfjs-bidi-build';
+import {createDeepLXRuntimeBuildPlugin} from '../../scripts/testing/deeplx-runtime-build.ts';
+import {createPdfReaderBidiBuildPlugin} from '../../scripts/testing/pdfjs-bidi-build.ts';
 
 const integrationDir = dirname(fileURLToPath(import.meta.url));
 const repositoryDir = resolve(integrationDir, '../..');
@@ -32,6 +32,7 @@ export default defineConfig({
     build: {
         outDir: outputDir,
         emptyOutDir: true,
+        reportCompressedSize: false,
         target: 'es2022',
         lib: {
             entry: resolve(integrationDir, 'main.ts'),
@@ -41,6 +42,7 @@ export default defineConfig({
         rolldownOptions: {
             external: ['obsidian', 'electron'],
             output: {
+                exports: 'named',
                 codeSplitting: false,
                 banner: `/*!
 FluentRead Translation for Obsidian is licensed under GPL-3.0; source: https://github.com/FluentRead/FluentRead

@@ -22,6 +22,7 @@ import {createUserscriptSettingsDataPlugin} from './settingsDataPlugin';
 import {createUserscriptTranslationCenterPlugin} from './translationCenterPlugin';
 import {packKeyColumn, packLanguageUpdates, packMessageCatalog, packUiLanguageBundle} from './languageData';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
+import {cacheUserscriptBuildGzip} from './buildCompressionCache';
 import {encodeUserscriptDataCompact, encodeUserscriptData} from './buildDataEncoding';
 import {UI_LANGUAGE_BUNDLES, zhCNMessages, currentUserscriptLanguageBundle, createUserscriptLanguageUpdate, userscriptPageMessages} from './languageBundles';
 import type {RegisteredUiLanguage} from '../src/core/i18n/types';
@@ -75,6 +76,13 @@ export async function gzipStandaloneUiMessages(
     input: Uint8Array,
     compress = gzipLargeStandaloneUserscriptData,
 ): Promise<Buffer> {
+    if (compress === gzipLargeStandaloneUserscriptData) {
+        return cacheUserscriptBuildGzip(input, root, async data => {
+            const baseline = gzipUserscriptBuildData(data, undefined, true);
+            const candidate = await compress(data, root);
+            return candidate.byteLength < baseline.byteLength ? candidate : baseline;
+        }, 'standalone-pako-vs-zopfli-v1');
+    }
     const baseline = gzipUserscriptBuildData(input, undefined, true);
     const candidate = await compress(input, root);
     return candidate.byteLength < baseline.byteLength ? candidate : baseline;
@@ -182,7 +190,6 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
             const isArrayPayload = Array.isArray(parsedJson);
             const contents = JSON.stringify(parsedJson);
             const data = Buffer.from(contents);
-            const baseline = gzipUserscriptBuildData(data, undefined, true);
             const digest = createHash('sha256').update(contents).digest('hex');
             const emit = (bytes: Uint8Array) => {
                 const compressed = encodeUserscriptDataCompact(bytes);
@@ -196,6 +203,14 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
                 ].join('\n');
             };
             // 站点目录使用构建期 worker；较大结果保留现有紧凑 gzip。
+            if (compressStandalone === gzipLargeStandaloneUserscriptData) {
+                return cacheUserscriptBuildGzip(data, root, async raw => {
+                    const baseline = gzipUserscriptBuildData(raw, undefined, true);
+                    const candidate = await compressStandalone(raw, root, 0);
+                    return candidate.byteLength < baseline.byteLength ? candidate : baseline;
+                }, 'standalone-catalog-pako-vs-zopfli-v1').then(emit);
+            }
+            const baseline = gzipUserscriptBuildData(data, undefined, true);
             return compressStandalone(data, root, 0)
                 .then(candidate => emit(candidate.byteLength < baseline.byteLength ? candidate : baseline));
         },
@@ -410,13 +425,46 @@ const compatibilityPrelude = `(function () {
 
 type BrowserGlobal = 'browser' | 'chrome';
 
+function hasCandidateBrowserGlobalToken(code: string): boolean {
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, code);
+    const templateBraceDepths: number[] = [];
+    let prevToken = ts.SyntaxKind.Unknown;
+    while (true) {
+        let token = scanner.scan();
+        if (token === ts.SyntaxKind.EndOfFileToken) return false;
+        if (token === ts.SyntaxKind.TemplateHead) {
+            templateBraceDepths.push(0);
+        } else if (token === ts.SyntaxKind.OpenBraceToken && templateBraceDepths.length > 0) {
+            templateBraceDepths[templateBraceDepths.length - 1] += 1;
+        } else if (token === ts.SyntaxKind.CloseBraceToken && templateBraceDepths.length > 0) {
+            const top = templateBraceDepths[templateBraceDepths.length - 1];
+            if (top === 0) {
+                token = scanner.reScanTemplateToken(false);
+                if (token === ts.SyntaxKind.TemplateTail) templateBraceDepths.pop();
+            } else {
+                templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
+            }
+        }
+        if (token === ts.SyntaxKind.Identifier) {
+            const text = scanner.getTokenValue();
+            if ((text === 'browser' || text === 'chrome')
+                && prevToken !== ts.SyntaxKind.DotToken
+                && prevToken !== ts.SyntaxKind.QuestionDotToken) {
+                return true;
+            }
+        }
+        prevToken = token;
+    }
+}
+
 /**
  * 借助 TypeScript 符号解析查找真正未绑定的 browser/chrome 标识符；属性名和类型引用
  * 不应触发注入，避免对普通业务对象产生误改写。
  */
 export function findFreeBrowserGlobals(code: string, id: string): BrowserGlobal[] {
-    // 没有候选时不建立编译器 program；反斜杠保留 Unicode 转义标识符的完整解析路径。
-    if (!code.includes('browser') && !code.includes('chrome') && !code.includes('\\')) return [];
+    // 没有候选时不建立编译器 program；仅 \u 才可能构成标识符 Unicode 转义。
+    if (!code.includes('browser') && !code.includes('chrome') && !code.includes('\\u')) return [];
+    if (!hasCandidateBrowserGlobalToken(code)) return [];
     const sourceFile = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true);
     const options: ts.CompilerOptions = {
         allowJs: true,

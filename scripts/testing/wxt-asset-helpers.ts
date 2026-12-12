@@ -14,7 +14,9 @@ import fs from 'node:fs';
 import {resolve} from 'node:path';
 import {createExtensionMetadataLocaleFiles} from '../../src/core/i18n/bundles';
 import {createExtensionUiLanguageBundleFiles} from '../i18n/extensionLanguageBundles';
-import {parseStandardZip, readStandardZipEntry, type StandardZipLayout} from '../wasm/compact-extension-zip';
+import {parseStandardZip, readStandardZipEntry, type StandardZipLayout, type VerifiedStandardZip} from '../wasm/compact-extension-zip';
+
+export type {VerifiedStandardZip};
 import {
     resolveOverrideOnnxWasmPair,
     resolveOverrideWllamaWasmPath,
@@ -111,9 +113,9 @@ export function isFastZipEnabled(env: Readonly<Record<string, string | undefined
     return env.FLUENTREAD_ZIP_FAST === '1';
 }
 
-/** Chrome 只交付保留固定身份的原 ZIP；验证成功后清理同版本旧商店包。 */
-export async function finalizeExtensionZip(browser: string, zipPath: string): Promise<void> {
-    if (browser !== 'chrome') return;
+/** Chrome 只交付保留固定身份的原 ZIP；验证成功后清理同版本旧商店包，并返回已解码的标准 ZIP 上下文供后续压缩复用。 */
+export async function finalizeAndVerifyExtensionZip(browser: string, zipPath: string): Promise<VerifiedStandardZip | undefined> {
+    if (browser !== 'chrome') return undefined;
     if (!zipPath.endsWith('.zip')) throw new Error('Chrome 安装包路径必须以 .zip 结尾');
     const bytes = fs.readFileSync(zipPath);
     let manifestText: string | undefined;
@@ -126,9 +128,12 @@ export async function finalizeExtensionZip(browser: string, zipPath: string): Pr
         if (code !== 'DATA_DESCRIPTOR' && code !== 'ZIP64') throw error;
         standardLayout = undefined;
     }
+    let decodedEntries: Map<string, Buffer> | undefined;
     if (standardLayout) {
+        decodedEntries = new Map<string, Buffer>();
         for (const entry of standardLayout.entries) {
             const content = readStandardZipEntry(bytes, entry);
+            decodedEntries.set(entry.name, content);
             if (entry.name === 'manifest.json') manifestText = content.toString('utf8');
         }
     } else {
@@ -144,6 +149,12 @@ export async function finalizeExtensionZip(browser: string, zipPath: string): Pr
     }
     // 只删除本次产物的确切旧命名，不扫描历史版本、其他浏览器或证据目录。
     fs.rmSync(`${zipPath.slice(0, -4)}-store.zip`, {force: true});
+    return standardLayout && decodedEntries ? {bytes, layout: standardLayout, decodedEntries} : undefined;
+}
+
+/** Chrome 只交付保留固定身份的原 ZIP；验证成功后清理同版本旧商店包。 */
+export async function finalizeExtensionZip(browser: string, zipPath: string): Promise<void> {
+    await finalizeAndVerifyExtensionZip(browser, zipPath);
 }
 
 /**

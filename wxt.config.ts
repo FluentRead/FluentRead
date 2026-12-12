@@ -75,6 +75,7 @@ import {
     assertNoSafariDisallowedOutputAssets,
     collectStaticExtensionPublicAssets,
     escapeExtensionNoncharacters,
+    finalizeAndVerifyExtensionZip,
     finalizeExtensionZip,
     isFastZipEnabled,
     pruneSafariDisallowedPublicAssets,
@@ -252,6 +253,9 @@ export default defineConfig({
             build: {
                 // WXT 不展示 Vite 的 gzip 统计；实际产物和安装包继续由独立体积门禁校验。
                 reportCompressedSize: false,
+                // 扩展分块体积由 resolveExtensionBuildBudget 与 checkExtensionSize 精确字节门禁守护，
+                // 提高 Vite 500 kB 默认提示阈值，避免按域合并的共享/懒加载块刷屏告警。
+                chunkSizeWarningLimit: 1250,
                 // 各目标浏览器已在 manifest 明确最低版本（Chrome/Edge 137、Firefox 140、Safari 26）。
                 target: EXTENSION_BROWSER_TARGETS[env.browser] ?? ['es2020', ...EXTENSION_DEFAULT_TARGETS],
                 // 源码层脱敏之外，生产构建也移除 console 和 debugger。
@@ -298,6 +302,18 @@ export default defineConfig({
         ],
     },
     hooks: {
+        'config:resolved': (wxt) => {
+            // consola 在任意无关 DEBUG 环境变量存在时会默认升至 debug(4)，导致每次构建刷屏打印全部入口 AST；
+            // 未显式开启 --debug 且未设置 CONSOLA_LEVEL 时钳制回 info(3)。
+            if (!wxt.config.debug && !process.env.CONSOLA_LEVEL && wxt.logger.level > 3) {
+                wxt.logger.level = 3;
+            }
+            // Chrome/Edge 发布包后续由 compactExtensionZip 无损重压全部 DEFLATE 条目（>=1 KiB Zopfli、<1 KiB 原生 L9），
+            // WXT 阶段改为 L1 可省 ~1.45s 且不损失压缩率；Firefox 需同时打包未经重压的 sources.zip，默认保持 L9。
+            if (wxt.config.browser !== 'firefox' && !isFastZipEnabled()) {
+                wxt.config.zip.compressionLevel = 1;
+            }
+        },
         'build:manifestGenerated': (wxt, manifest) => {
             configureSafariBackgroundPage(wxt.config, manifest);
             configureSafariManifest(wxt.config, manifest);
@@ -306,12 +322,12 @@ export default defineConfig({
             if (wxt.config.browser === 'chrome' || wxt.config.browser === 'edge') delete manifest.side_panel;
         },
         'zip:extension:done': async (wxt, zipPath) => {
-            await finalizeExtensionZip(wxt.config.browser, zipPath);
+            const preVerified = await finalizeAndVerifyExtensionZip(wxt.config.browser, zipPath);
             if (isFastZipEnabled()) {
                 wxt.logger.warn('FLUENTREAD_ZIP_FAST=1 已启用：使用 DEFLATE 1 级且跳过 Zopfli WASM 压缩（仅限本地验证，请勿用于商店发布）');
                 return;
             }
-            const compact = await compactExtensionZip(zipPath, __dirname);
+            const compact = await compactExtensionZip(zipPath, __dirname, {preVerified});
             wxt.logger.info(`WASM ZIP compression saved ${compact.savedBytes.toLocaleString('en-US')} bytes`);
         },
         'build:done': async (wxt) => {
@@ -339,7 +355,6 @@ export default defineConfig({
             }
             pruneEntrypointVitePlugins(entrypoints, viteConfig as {plugins?: unknown[]});
             configureContentScriptVuePlugin(entrypoints, viteConfig as {plugins?: unknown[]});
-            attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});
             configureSharedContentScriptBuild(entrypoints, viteConfig);
             configureExtensionUiChunks(entrypoints, viteConfig);
             // Vite 默认的动态导入预加载帮助器访问 window.dispatchEvent；合并了模块 Worker 与扩展 UI 页面的构建组改为双环境安全预加载器（Worker 零 DOM 透传、UI 页面按需去重注入异步 CSS）。
@@ -349,6 +364,7 @@ export default defineConfig({
                 viteConfig.build = {...viteConfig.build, modulePreload: false};
                 viteConfig.plugins = [workerPreloadBuildPlugin(), ...(viteConfig.plugins ?? [])];
             }
+            attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});
         },
         'build:publicAssets': (wxt, files) => {
             pruneSafariDisallowedPublicAssets(wxt.config.browser, files);

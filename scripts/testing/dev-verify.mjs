@@ -163,11 +163,25 @@ export async function main(argv = process.argv.slice(2)) {
     mkdirSync(artifactsDir, {recursive: true});
     const started = performance.now();
     const results = [];
-    for (const step of steps) {
-        const logPath = path.join(artifactsDir, `${step.id}.log`);
-        const result = await runCaptured(step, PROJECT_ROOT, logPath);
-        results.push(result);
-        if (result.status !== 'passed' && options.failFast) break;
+    // audit 与 declarations 均为纯只读静态检查，可并发执行并按原顺序汇总结果。
+    let startIndex = 0;
+    if (steps.length >= 2 && steps[0].id === 'audit' && steps[1].id === 'declarations') {
+        const [auditResult, declarationsResult] = await Promise.all([
+            runCaptured(steps[0], PROJECT_ROOT, path.join(artifactsDir, `${steps[0].id}.log`)),
+            runCaptured(steps[1], PROJECT_ROOT, path.join(artifactsDir, `${steps[1].id}.log`)),
+        ]);
+        results.push(auditResult, declarationsResult);
+        startIndex = 2;
+    }
+    const preflightFailed = results.some(result => result.status !== 'passed');
+    if (!preflightFailed || !options.failFast) {
+        for (let index = startIndex; index < steps.length; index++) {
+            const step = steps[index];
+            const logPath = path.join(artifactsDir, `${step.id}.log`);
+            const result = await runCaptured(step, PROJECT_ROOT, logPath);
+            results.push(result);
+            if (result.status !== 'passed' && options.failFast) break;
+        }
     }
     const totalMs = Math.round(performance.now() - started);
     const failed = results.filter(result => result.status !== 'passed');

@@ -5,4 +5,4 @@
  * 模块边界：只负责构建入口元数据，模型推理和 Worker 消息归视频 feature 管理。
  */
 import {startVideoTranscriptionWorkerApp} from '@/src/app/offscreen/videoTranscriptionWorker';
-export default defineUnlistedScript(startVideoTranscriptionWorkerApp);
+export default defineUnlistedScript(() => startVideoTranscriptionWorkerApp());

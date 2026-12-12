@@ -6,10 +6,11 @@
  */
 import {createHash, randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {availableParallelism} from 'node:os';
 import {readFile, open, mkdir, rename, rm, stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {Worker} from 'node:worker_threads';
-import {crc32 as nativeCrc32, inflateRawSync} from 'node:zlib';
+import {crc32 as nativeCrc32, deflateRawSync, inflateRawSync} from 'node:zlib';
 
 const ONNX_WASM_CANDIDATES = [
     'fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm',
@@ -28,10 +29,13 @@ function resolveTargetWasmFiles(entries: readonly {name: string}[]): readonly st
     return [presentOnnx[0]!, ...FIXED_WASM_FILES];
 }
 const COMPRESSOR_VERSION = '1.0.15';
-const CACHE_FORMAT = `sha256-zopfli-${COMPRESSOR_VERSION}-deflate-tiered-i5-i1-cap2m`;
+const CACHE_FORMAT = `sha256-zopfli-${COMPRESSOR_VERSION}-deflate-tiered-i5-i1-cap2m-ns64k`;
 /** 除两个固定 WASM 外，所有原始体积不少于 1 KiB 的 DEFLATE 条目也纳入无损 Zopfli 重压。 */
 export const MIN_COMPACT_ENTRY_BYTES = 1024;
+const HUGE_WASM_THRESHOLD_BYTES = 2 * 1024 * 1024;
+const MEDIUM_ENTRY_THRESHOLD_BYTES = 64 * 1024;
 const DEFAULT_COMPACT_CONCURRENCY = 6;
+const MAX_ADAPTIVE_CONCURRENCY = 10;
 
 function resolveCompactTargetFiles(entries: readonly StandardZipEntry[], requiredWasmFiles: readonly string[]): readonly string[] {
     const requiredSet = new Set(requiredWasmFiles);
@@ -57,6 +61,17 @@ export interface StandardZipLayout {
     centralOffset: number;
     endOffset: number;
     localStart: number;
+}
+export interface VerifiedStandardZip {
+    readonly bytes: Buffer;
+    readonly layout: StandardZipLayout;
+    readonly decodedEntries: Map<string, Buffer>;
+}
+export interface CompactExtensionZipOptions {
+    cacheDirectory?: string;
+    workerTimeoutMs?: number;
+    concurrency?: number;
+    preVerified?: VerifiedStandardZip;
 }
 interface ZipLayout extends StandardZipLayout {
     requiredWasmFiles: readonly string[];
@@ -182,39 +197,26 @@ export function verifyStandardZipCrc32(bytes: Buffer, layout: StandardZipLayout 
     return layout;
 }
 
-function parseZip(bytes: Buffer): ZipLayout {
-    const standard = parseStandardZip(bytes);
+function buildZipLayout(standard: StandardZipLayout): ZipLayout {
     const requiredWasmFiles = resolveTargetWasmFiles(standard.entries);
     const targetFiles = resolveCompactTargetFiles(standard.entries, requiredWasmFiles);
     return {...standard, requiredWasmFiles, targetFiles};
 }
 
-async function compressInWorker(data: Buffer, root: string, timeoutMs: number): Promise<Buffer> {
-    return new Promise((resolveResult, reject) => {
-        const worker = new Worker(resolve(root, 'scripts/wasm/zip-deflate-worker.cjs'), {workerData: data});
-        let settled = false;
-        const detach = () => {worker.off('message', message); worker.off('error', fail); worker.off('exit', exited);};
-        const finish = (success: boolean, value: unknown) => {
-            if (settled) return;
-            settled = true; clearTimeout(timer);
-            void worker.terminate().then(() => {
-                detach();
-                if (success) resolveResult(value as Buffer); else reject(value);
-            }, error => {detach(); reject(new AggregateError(success ? [error] : [value, error], 'WASM 压缩 worker 无法释放'));});
-        };
-        const fail = (error: unknown) => finish(false, error);
-        const exited = (code: number) => fail(new Error(`WASM 压缩 worker 提前退出：${code}`));
-        const message = (value: unknown) => {
-            if (value instanceof Uint8Array) finish(true, Buffer.from(value));
-            else fail(new Error('WASM 压缩 worker 返回了无效数据'));
-        };
-        const timer = setTimeout(() => fail(new Error('WASM 压缩 worker 超时')), timeoutMs);
-        worker.on('message', message); worker.on('error', fail); worker.on('exit', exited);
-    });
+function parseZip(bytes: Buffer): ZipLayout {
+    return buildZipLayout(parseStandardZip(bytes));
 }
+
+function estimateZopfliWeight(byteLength: number): number {
+    if (byteLength >= HUGE_WASM_THRESHOLD_BYTES) return byteLength * 10;
+    if (byteLength >= MEDIUM_ENTRY_THRESHOLD_BYTES) return byteLength * 5;
+    return byteLength;
+}
+
 function verifyDeflate(compact: Buffer, original: Buffer): void {
     requireZip(inflateRawSync(compact, {maxOutputLength: original.length + 1}).equals(original), '压缩流解压字节不一致');
 }
+
 async function atomicWrite(file: string, bytes: Buffer, validate: () => Promise<void>, mode = 0o666): Promise<void> {
     const temporary = `${file}.${randomUUID()}.tmp`;
     // 只有成功独占创建后才拥有清理权；碰撞时不能删除别的构建写下的临时文件。
@@ -229,17 +231,19 @@ async function atomicWrite(file: string, bytes: Buffer, validate: () => Promise<
         throw error;
     }
 }
-async function cachedDeflate(original: Buffer, sha256: string, root: string, cache: string, timeoutMs: number) {
+
+async function tryReadCachedDeflate(
+    original: Buffer,
+    sha256: string,
+    cache: string,
+): Promise<{compact: Buffer; sha256: string; cacheHit: true} | null> {
     const file = resolve(cache, `${sha256}.deflate-cache`);
     let cached: Buffer;
-    try {cached = await readFile(file);}
-    catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
-        const compact = await compressInWorker(original, root, timeoutMs);
-        verifyDeflate(compact, original);
-        await mkdir(cache, {recursive: true});
-        await atomicWrite(file, Buffer.concat([createHash('sha256').update(compact).digest(), compact]), async () => {});
-        return {compact, sha256, cacheHit: false};
+    try {
+        cached = await readFile(file);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+        throw error;
     }
     const compact = cached.subarray(32);
     requireZip(cached.length >= 32 && cached.subarray(0, 32).equals(createHash('sha256').update(compact).digest()), 'WASM 压缩缓存校验失败');
@@ -247,31 +251,135 @@ async function cachedDeflate(original: Buffer, sha256: string, root: string, cac
     return {compact, sha256, cacheHit: true};
 }
 
-async function mapWithConcurrency<T, R>(
-    items: readonly T[],
-    concurrency: number,
-    task: (item: T) => Promise<R>,
-): Promise<R[]> {
-    const results = new Array<R>(items.length);
-    let nextIndex = 0;
-    let failed = false;
-    let firstError: unknown;
-    const runSlot = async (): Promise<void> => {
-        while (!failed && nextIndex < items.length) {
-            const index = nextIndex;
-            nextIndex += 1;
-            try {
-                results[index] = await task(items[index]!);
-            } catch (error) {
-                if (!failed) {
-                    failed = true;
-                    firstError = error;
+async function runWorkerTask(worker: Worker, taskId: number, data: Buffer, timeoutMs: number): Promise<Buffer> {
+    return new Promise((resolveResult, reject) => {
+        let settled = false;
+        const detach = () => {
+            worker.off('message', onMessage);
+            worker.off('error', onError);
+            worker.off('exit', onExit);
+        };
+        const finish = (success: boolean, value: unknown) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            detach();
+            if (success) resolveResult(value as Buffer);
+            else reject(value);
+        };
+        const onError = (error: unknown) => finish(false, error);
+        const onExit = (code: number) => finish(false, new Error(`WASM 压缩 worker 提前退出：${code}`));
+        const onMessage = (value: unknown) => {
+            if (value && typeof value === 'object') {
+                const payload = value as {id?: unknown; bytes?: unknown; error?: unknown};
+                if (payload.id !== taskId) return;
+                if (payload.bytes instanceof Uint8Array) {
+                    finish(true, Buffer.from(payload.bytes));
+                    return;
+                }
+                if (typeof payload.error === 'string' && payload.error.length > 0) {
+                    finish(false, new Error(payload.error));
+                    return;
                 }
             }
+            finish(false, new Error('WASM 压缩 worker 返回了无效数据'));
+        };
+        const timer = setTimeout(() => finish(false, new Error('WASM 压缩 worker 超时')), timeoutMs);
+        worker.on('message', onMessage);
+        worker.on('error', onError);
+        worker.on('exit', onExit);
+        worker.postMessage({id: taskId, data});
+    });
+}
+
+interface ZopfliMissTask {
+    readonly sha256: string;
+    readonly bytes: Buffer;
+}
+
+async function compressMissesInWorkerPool(
+    misses: readonly ZopfliMissTask[],
+    root: string,
+    cache: string,
+    timeoutMs: number,
+    concurrencyOverride?: number,
+): Promise<Map<string, Buffer>> {
+    const results = new Map<string, Buffer>();
+    if (misses.length === 0) return results;
+
+    // LPT 调度：超大 WASM（>= 2 MiB）与 5 轮中型块优先启动，避免尾部拖尾。
+    const ordered = [...misses].sort((left, right) => estimateZopfliWeight(right.bytes.length) - estimateZopfliWeight(left.bytes.length));
+    const hasHugeMiss = ordered.some(item => item.bytes.length >= HUGE_WASM_THRESHOLD_BYTES);
+    const defaultConcurrency = hasHugeMiss
+        ? DEFAULT_COMPACT_CONCURRENCY
+        : Math.min(Math.max(1, availableParallelism()), MAX_ADAPTIVE_CONCURRENCY);
+    const effectiveConcurrency = concurrencyOverride ?? defaultConcurrency;
+    const poolSize = Math.min(Math.max(1, Math.floor(effectiveConcurrency)), ordered.length);
+    const workerScript = resolve(root, 'scripts/wasm/zip-deflate-worker.cjs');
+
+    const workers: Worker[] = [];
+    let failed = false;
+    let firstError: unknown;
+    let cacheDirReady: Promise<void> | undefined;
+
+    try {
+        for (let index = 0; index < poolSize; index += 1) {
+            const worker = new Worker(workerScript);
+            // 保留池生命周期内的兜底 error 监听，避免任务完成至 terminate 之间的迟到 error 触发未捕获异常。
+            worker.on('error', () => {});
+            workers.push(worker);
         }
-    };
-    const slotCount = Math.min(Math.max(1, Math.floor(concurrency)), items.length);
-    await Promise.all(Array.from({length: slotCount}, () => runSlot()));
+
+        let nextIndex = 0;
+        let nextTaskId = 1;
+        const runSlot = async (worker: Worker): Promise<void> => {
+            while (!failed && nextIndex < ordered.length) {
+                const item = ordered[nextIndex]!;
+                nextIndex += 1;
+                const taskId = nextTaskId;
+                nextTaskId += 1;
+                try {
+                    const compact = await runWorkerTask(worker, taskId, item.bytes, timeoutMs);
+                    verifyDeflate(compact, item.bytes);
+                    cacheDirReady ??= mkdir(cache, {recursive: true}).then(() => undefined);
+                    await cacheDirReady;
+                    const file = resolve(cache, `${item.sha256}.deflate-cache`);
+                    await atomicWrite(file, Buffer.concat([createHash('sha256').update(compact).digest(), compact]), async () => {});
+                    results.set(item.sha256, compact);
+                } catch (error) {
+                    if (!failed) {
+                        failed = true;
+                        firstError = error;
+                    }
+                    return;
+                }
+            }
+        };
+
+        await Promise.all(workers.map(worker => runSlot(worker)));
+    } catch (error) {
+        if (!failed) {
+            failed = true;
+            firstError = error;
+        }
+    } finally {
+        const terminateErrors: unknown[] = [];
+        await Promise.all(workers.map(async (worker) => {
+            try {
+                await worker.terminate();
+            } catch (error) {
+                terminateErrors.push(error);
+            } finally {
+                worker.removeAllListeners('message');
+                worker.removeAllListeners('error');
+                worker.removeAllListeners('exit');
+            }
+        }));
+        if (terminateErrors.length > 0) {
+            throw new AggregateError(failed ? [firstError, ...terminateErrors] : terminateErrors, 'WASM 压缩 worker 无法释放');
+        }
+    }
+
     if (failed) throw firstError;
     return results;
 }
@@ -304,7 +412,7 @@ function repack(bytes: Buffer, layout: ZipLayout, replacements: Map<string, Buff
 function verifyPreservationInternal(
     original: Buffer,
     output: Buffer,
-    verifiedOriginal?: {layout: ZipLayout; targetBuffers: Map<string, Buffer>},
+    verifiedOriginal?: {layout: ZipLayout; decodedEntries: Map<string, Buffer>; verifiedReplacements?: Map<string, Buffer>},
 ): void {
     const layout = verifiedOriginal?.layout ?? parseZip(original);
     const next = parseZip(output);
@@ -312,14 +420,14 @@ function verifyPreservationInternal(
     const end = Buffer.from(output.subarray(next.endOffset)); end.writeUInt32LE(layout.centralOffset, 16);
     requireZip(end.equals(original.subarray(layout.endOffset)), '重打包改变了 EOCD 元数据');
     requireZip(original.subarray(0, layout.localStart).equals(output.subarray(0, next.localStart)), '重打包改变了 ZIP 前缀');
-    const targetSet = new Set(layout.targetFiles);
     for (let index = 0; index < layout.entries.length; index += 1) {
         const entry = layout.entries[index]!, rebuilt = next.entries[index]!;
         const metadata = Buffer.from(rebuilt.central); metadata.writeUInt32LE(entry.compressedSize, 20); metadata.writeUInt32LE(entry.localOffset, 42);
         requireZip(metadata.equals(entry.central), '重打包改变了 ZIP 元数据');
         const local = Buffer.from(output.subarray(rebuilt.localOffset, rebuilt.dataOffset)); local.writeUInt32LE(entry.compressedSize, 18);
         requireZip(local.equals(original.subarray(entry.localOffset, entry.dataOffset)), '重打包改变了本地元数据');
-        if (!targetSet.has(entry.name)) {
+        // 非 DEFLATE（如 STORE）条目严禁发生任何本地字节变化。
+        if (entry.method !== 8) {
             requireZip(
                 original.subarray(entry.localOffset, entry.spanEnd).equals(output.subarray(rebuilt.localOffset, rebuilt.spanEnd)),
                 '重打包改变了非目标条目字节');
@@ -328,7 +436,7 @@ function verifyPreservationInternal(
         }
         requireZip(original.subarray(entry.dataOffset + entry.compressedSize, entry.spanEnd).equals(
             output.subarray(rebuilt.dataOffset + rebuilt.compressedSize, rebuilt.spanEnd)), '重打包改变了条目尾部字节');
-        const beforeBytes = verifiedOriginal?.targetBuffers.get(entry.name) ?? readStandardZipEntry(original, entry);
+        const beforeBytes = verifiedOriginal?.decodedEntries.get(entry.name) ?? readStandardZipEntry(original, entry);
         const sameStream = output === original || (
             rebuilt.compressedSize === entry.compressedSize &&
             output.subarray(rebuilt.dataOffset, rebuilt.dataOffset + rebuilt.compressedSize).equals(
@@ -336,8 +444,16 @@ function verifyPreservationInternal(
             )
         );
         if (!sameStream) {
-            const afterBytes = readStandardZipEntry(output, rebuilt);
-            requireZip(afterBytes.equals(beforeBytes), `重打包改变了解压内容：${entry.name}`);
+            const verifiedReplacement = verifiedOriginal?.verifiedReplacements?.get(entry.name);
+            if (verifiedReplacement) {
+                requireZip(
+                    rebuilt.compressedSize === verifiedReplacement.length &&
+                    output.subarray(rebuilt.dataOffset, rebuilt.dataOffset + rebuilt.compressedSize).equals(verifiedReplacement),
+                    `重打包改变了解压内容：${entry.name}`);
+            } else {
+                const afterBytes = readStandardZipEntry(output, rebuilt);
+                requireZip(afterBytes.equals(beforeBytes), `重打包改变了解压内容：${entry.name}`);
+            }
         }
     }
 }
@@ -349,8 +465,10 @@ export async function verifyExtensionZipPreservation(original: Buffer, output: B
 
 /** WXT zip:extension:done 调用；返回体积测量，不增加运行时依赖或更改任何条目的解压内容。 */
 export async function compactExtensionZip(zipPath: string, root: string,
-    options: {cacheDirectory?: string; workerTimeoutMs?: number; concurrency?: number} = {}): Promise<CompactExtensionZipResult> {
-    const original = await readFile(zipPath), layout = parseZip(original);
+    options: CompactExtensionZipOptions = {}): Promise<CompactExtensionZipResult> {
+    const preVerified = options.preVerified;
+    const original = preVerified ? preVerified.bytes : await readFile(zipPath);
+    const layout = preVerified ? buildZipLayout(preVerified.layout) : parseZip(original);
     const require = createRequire(resolve(root, 'package.json'));
     const version = JSON.parse(await readFile(require.resolve('@gfx/zopfli/package.json'), 'utf8')).version;
     requireZip(version === COMPRESSOR_VERSION, '压缩器版本与缓存格式不一致');
@@ -359,40 +477,73 @@ export async function compactExtensionZip(zipPath: string, root: string,
         const entry = entryByName.get(name)!;
         requireZip(entry.method === 8, `固定 WASM 条目不是 DEFLATE：${name}`);
     }
-    const targetSet = new Set(layout.targetFiles);
-    const targetBuffers = new Map<string, Buffer>();
+    const decodedEntries = new Map<string, Buffer>();
     for (const entry of layout.entries) {
-        const decoded = readStandardZipEntry(original, entry);
-        if (targetSet.has(entry.name)) targetBuffers.set(entry.name, decoded);
+        const existing = preVerified?.decodedEntries.get(entry.name);
+        decodedEntries.set(entry.name, existing ?? readStandardZipEntry(original, entry));
     }
+
     const cache = options.cacheDirectory ?? resolve(root, '.wxt/zip-wasm-deflate', CACHE_FORMAT);
     const timeoutMs = options.workerTimeoutMs ?? 180_000;
-    const inflightBySha256 = new Map<string, Promise<{compact: Buffer; sha256: string; cacheHit: boolean}>>();
-    const compacted = await mapWithConcurrency(
-        layout.targetFiles,
-        options.concurrency ?? DEFAULT_COMPACT_CONCURRENCY,
-        async name => {
-            const entry = entryByName.get(name)!;
-            const bytes = targetBuffers.get(name)!;
-            const sha256 = createHash('sha256').update(bytes).digest('hex');
-            let pending = inflightBySha256.get(sha256);
-            const deduplicated = pending !== undefined;
-            if (!pending) {
-                pending = cachedDeflate(bytes, sha256, root, cache, timeoutMs);
-                inflightBySha256.set(sha256, pending);
-            }
-            const result = await pending;
-            return {name, entry, bytes, compact: result.compact, sha256, cacheHit: deduplicated || result.cacheHit};
-        },
-    );
-    const replacements = new Map<string, Buffer>(), entries: CompactExtensionZipResult['entries'] = [];
-    for (const {name, entry, bytes, compact, sha256, cacheHit} of compacted) {
-        if (compact.length < entry.compressedSize) replacements.set(name, compact);
-        entries.push({name, originalBytes: bytes.length, beforeBytes: entry.compressedSize,
-            afterBytes: Math.min(compact.length, entry.compressedSize), sha256, cacheHit});
+
+    // 1) 为所有 >= 1 KiB 目标条目计算内容摘要并按 SHA-256 去重；先探测磁盘缓存，全量命中时零 worker 启动。
+    const targetRecords = layout.targetFiles.map(name => {
+        const entry = entryByName.get(name)!;
+        const bytes = decodedEntries.get(name)!;
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        return {name, entry, bytes, sha256};
+    });
+    const uniqueBySha256 = new Map<string, Buffer>();
+    const firstTargetBySha256 = new Map<string, string>();
+    for (const record of targetRecords) {
+        if (!uniqueBySha256.has(record.sha256)) {
+            uniqueBySha256.set(record.sha256, record.bytes);
+            firstTargetBySha256.set(record.sha256, record.name);
+        }
     }
+
+    const compactBySha256 = new Map<string, {compact: Buffer; cacheHit: boolean}>();
+    const misses: ZopfliMissTask[] = [];
+    for (const [sha256, bytes] of uniqueBySha256.entries()) {
+        const hit = await tryReadCachedDeflate(bytes, sha256, cache);
+        if (hit) compactBySha256.set(sha256, {compact: hit.compact, cacheHit: true});
+        else misses.push({sha256, bytes});
+    }
+
+    const compressedMisses = await compressMissesInWorkerPool(misses, root, cache, timeoutMs, options.concurrency);
+    for (const [sha256, compact] of compressedMisses.entries()) {
+        compactBySha256.set(sha256, {compact, cacheHit: false});
+    }
+
+    const replacements = new Map<string, Buffer>(), entries: CompactExtensionZipResult['entries'] = [];
+    for (const {name, entry, bytes, sha256} of targetRecords) {
+        const result = compactBySha256.get(sha256)!;
+        const deduplicated = firstTargetBySha256.get(sha256) !== name;
+        if (result.compact.length < entry.compressedSize) replacements.set(name, result.compact);
+        entries.push({
+            name,
+            originalBytes: bytes.length,
+            beforeBytes: entry.compressedSize,
+            afterBytes: Math.min(result.compact.length, entry.compressedSize),
+            sha256,
+            cacheHit: deduplicated || result.cacheHit,
+        });
+    }
+
+    // 2) 对 < 1 KiB 的小 DEFLATE 条目使用原生 zlib level 9 无损重压（~4ms），保证 WXT 降为 level 1 时 0 字节体积回退。
+    const targetSet = new Set(layout.targetFiles);
+    for (const entry of layout.entries) {
+        if (entry.method !== 8 || targetSet.has(entry.name) || entry.originalSize >= MIN_COMPACT_ENTRY_BYTES) continue;
+        const bytes = decodedEntries.get(entry.name)!;
+        const compact = deflateRawSync(bytes, {level: 9});
+        if (compact.length < entry.compressedSize) {
+            verifyDeflate(compact, bytes);
+            replacements.set(entry.name, compact);
+        }
+    }
+
     const output = replacements.size > 0 ? repack(original, layout, replacements) : original;
-    verifyPreservationInternal(original, output, {layout, targetBuffers});
+    verifyPreservationInternal(original, output, {layout, decodedEntries, verifiedReplacements: replacements});
     const validate = async () => requireZip((await readFile(zipPath)).equals(original), '压缩期间 ZIP 已被其他任务改写');
     if (output !== original) {
         const mode = (await stat(zipPath)).mode;

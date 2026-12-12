@@ -5,4 +5,4 @@
  * 模块边界：仅处理 WXT 入口声明，推理与生命周期归 app 和 feature。
  */
 import {startMangaInferenceWorkerApp} from '@/src/app/offscreen/mangaInferenceWorker';
-export default defineUnlistedScript(startMangaInferenceWorkerApp);
+export default defineUnlistedScript(() => startMangaInferenceWorkerApp());

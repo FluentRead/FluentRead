@@ -64,7 +64,7 @@ const onboardingTraditionalChineseMessages = {
     'common.loading': '載入中…',
     'common.retry': '重試',
 } as const;
-export const zhTWMessages = {
+export const zhTWMessages: MessageCatalog = {
     "toolbar.click.label": "工具列圖示點擊行為",
     "toolbar.click.description": "設為翻譯時，右鍵圖示可開啟面板",
     "toolbar.click.popup": "開啟快捷面板",
@@ -1779,7 +1779,7 @@ export const zhTWMessages = {
     "settings.experience.imageTranslated": "譯圖",
     "settings.experience.aiDefaultAction": "預設學習動作",
 
-} as const satisfies MessageCatalog;
+};
 
 export const zhTWLegacyText: Readonly<Record<string, string>> = {
     ...zhTWLegacyBase,

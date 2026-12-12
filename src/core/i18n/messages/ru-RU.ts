@@ -55,7 +55,7 @@ import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './inte
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
-export const ruRUMessages = {
+export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     "toolbar.click.label": "Нажатие на значок панели",
     "toolbar.click.description": "В режиме перевода нажмите правой кнопкой по значку, чтобы открыть панель",
     "toolbar.click.popup": "Открыть быструю панель",
@@ -1776,7 +1776,7 @@ export const ruRUMessages = {
     "settings.experience.imageTranslated": "Переведённое изображение",
     "settings.experience.aiDefaultAction": "Учебное действие по умолчанию",
 
-} satisfies Record<keyof typeof enUSMessages, string>;
+};
 
 const ruRULegacyTextBase: Readonly<Record<string, string>> = {
     "圈选识别方式": "Распознавание текста области",

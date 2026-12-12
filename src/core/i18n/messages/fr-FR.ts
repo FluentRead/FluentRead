@@ -55,7 +55,7 @@ import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './inte
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
-export const frFRMessages = {
+export const frFRMessages: Record<keyof typeof enUSMessages, string> = {
     "toolbar.click.label": "Clic sur l’icône de la barre d’outils",
     "toolbar.click.description": "En mode traduction, clic droit sur l’icône pour ouvrir le panneau",
     "toolbar.click.popup": "Ouvrir le panneau rapide",
@@ -1776,7 +1776,7 @@ export const frFRMessages = {
     "settings.experience.imageTranslated": "Image traduite",
     "settings.experience.aiDefaultAction": "Action d’apprentissage par défaut",
 
-} satisfies Record<keyof typeof enUSMessages, string>;
+};
 
 const frFRLegacyTextBase: Readonly<Record<string, string>> = {
     "圈选识别方式": "Reconnaissance du texte de la zone",

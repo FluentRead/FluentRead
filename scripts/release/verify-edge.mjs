@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {lstat, readFile, readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {crc32 as nativeCrc32, inflateRawSync} from 'node:zlib';
 import JSZip from 'jszip';
 import {
   verifyDedicatedWorkersIsolation,
@@ -78,23 +79,154 @@ export function verifyEdgeBackground(source, {module = false} = {}) {
     module ? 'Edge ESM 后台残留未替换的构建环境变量' : 'Edge classic 后台残留未替换的构建环境变量');
 }
 
+function makeZipUnsupportedError(message, code) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function inspectEdgeExtra(extra) {
+  for (let offset = 0; offset < extra.length;) {
+    assert(offset + 4 <= extra.length, 'Edge ZIP 附加字段不完整');
+    const tag = extra.readUInt16LE(offset);
+    const size = extra.readUInt16LE(offset + 2);
+    assert(offset + 4 + size <= extra.length, 'Edge ZIP 附加字段长度无效');
+    if (tag === 1) throw makeZipUnsupportedError('Edge ZIP 使用了 ZIP64', 'ZIP64');
+    offset += 4 + size;
+  }
+}
+
+function parseStandardEdgeZip(bytes) {
+  let endOffset = -1;
+  for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65_557); offset -= 1) {
+    if (bytes.readUInt32LE(offset) === 0x06054b50 && offset + 22 + bytes.readUInt16LE(offset + 20) === bytes.length) {
+      endOffset = offset;
+      break;
+    }
+  }
+  assert(endOffset >= 0, 'Edge ZIP 缺少完整的 EOCD');
+  const count = bytes.readUInt16LE(endOffset + 10);
+  const centralSize = bytes.readUInt32LE(endOffset + 12);
+  const centralOffset = bytes.readUInt32LE(endOffset + 16);
+  assert(bytes.readUInt16LE(endOffset + 4) === 0 && bytes.readUInt16LE(endOffset + 6) === 0 &&
+    bytes.readUInt16LE(endOffset + 8) === count, 'Edge ZIP 不支持多盘归档');
+  if (count === 0xffff || centralSize === 0xffffffff || centralOffset === 0xffffffff) {
+    throw makeZipUnsupportedError('Edge ZIP 使用了 ZIP64', 'ZIP64');
+  }
+  assert(centralOffset + centralSize === endOffset, 'Edge ZIP 目录位置或长度无效');
+  const entries = [];
+  const names = new Set();
+  let cursor = centralOffset;
+  for (let index = 0; index < count; index += 1) {
+    assert(cursor + 46 <= endOffset, 'Edge ZIP 目录记录不完整');
+    assert(bytes.readUInt32LE(cursor) === 0x02014b50, 'Edge ZIP 目录签名无效');
+    const versionMadeBy = bytes.readUInt16LE(cursor + 4);
+    const flags = bytes.readUInt16LE(cursor + 8);
+    const method = bytes.readUInt16LE(cursor + 10);
+    const crc32 = bytes.readUInt32LE(cursor + 16);
+    const compressedSize = bytes.readUInt32LE(cursor + 20);
+    const originalSize = bytes.readUInt32LE(cursor + 24);
+    const nameLength = bytes.readUInt16LE(cursor + 28);
+    const extraLength = bytes.readUInt16LE(cursor + 30);
+    const commentLength = bytes.readUInt16LE(cursor + 32);
+    const externalAttributes = bytes.readUInt32LE(cursor + 38);
+    const localOffset = bytes.readUInt32LE(cursor + 42);
+    const length = 46 + nameLength + extraLength + commentLength;
+    assert(cursor + length <= endOffset, 'Edge ZIP 目录可变字段不完整');
+    assert((flags & 0x41) === 0, 'Edge ZIP 不支持加密条目');
+    if ((flags & 8) !== 0) throw makeZipUnsupportedError('Edge ZIP 使用了数据描述符', 'DATA_DESCRIPTOR');
+    assert(bytes.readUInt16LE(cursor + 34) === 0, 'Edge ZIP 不支持多盘条目');
+    if (compressedSize === 0xffffffff || originalSize === 0xffffffff || localOffset === 0xffffffff) {
+      throw makeZipUnsupportedError('Edge ZIP 使用了 ZIP64', 'ZIP64');
+    }
+    const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + nameLength);
+    const name = nameBytes.toString('utf8');
+    assert(Buffer.from(name, 'utf8').equals(nameBytes) && !names.has(name), 'Edge ZIP 文件名编码无效或重复');
+    names.add(name);
+    inspectEdgeExtra(bytes.subarray(cursor + 46 + nameLength, cursor + 46 + nameLength + extraLength));
+    assert(localOffset + 30 <= centralOffset, 'Edge ZIP 本地记录位置无效');
+    assert(bytes.readUInt32LE(localOffset) === 0x04034b50, 'Edge ZIP 本地记录签名无效');
+    const localNameLength = bytes.readUInt16LE(localOffset + 26);
+    const localExtraLength = bytes.readUInt16LE(localOffset + 28);
+    const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
+    assert(dataOffset + compressedSize <= centralOffset, 'Edge ZIP 本地数据越过目录');
+    assert(bytes.readUInt16LE(localOffset + 6) === flags &&
+      bytes.readUInt16LE(localOffset + 8) === method &&
+      bytes.readUInt32LE(localOffset + 14) === crc32 &&
+      bytes.readUInt32LE(localOffset + 18) === compressedSize &&
+      bytes.readUInt32LE(localOffset + 22) === originalSize,
+    'Edge ZIP 本地记录与目录不一致');
+    assert(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength).equals(nameBytes), 'Edge ZIP 本地文件名不一致');
+    inspectEdgeExtra(bytes.subarray(localOffset + 30 + localNameLength, dataOffset));
+    const unixPermissions = (versionMadeBy >> 8) === 3 ? (externalAttributes >>> 16) : 0;
+    entries.push({name, dir: name.endsWith('/'), unixPermissions, method, crc32, dataOffset, compressedSize, originalSize});
+    cursor += length;
+  }
+  assert(cursor === endOffset, 'Edge ZIP 目录条目数量不一致');
+  return entries;
+}
+
+function readStandardEdgeZipEntry(bytes, entry) {
+  const payload = bytes.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize);
+  let data;
+  if (entry.method === 0) {
+    assert(entry.compressedSize === entry.originalSize, `Edge ZIP STORE 条目长度不一致：${entry.name}`);
+    data = payload;
+  } else if (entry.method === 8) {
+    data = inflateRawSync(payload, {maxOutputLength: entry.originalSize + 1});
+    assert(data.length === entry.originalSize, `Edge ZIP 解压长度不一致：${entry.name}`);
+  } else {
+    throw new Error(`Edge ZIP 不支持的压缩方法 ${entry.method}：${entry.name}`);
+  }
+  assert((nativeCrc32(data) >>> 0) === entry.crc32, `Edge ZIP CRC32 校验失败：${entry.name}`);
+  return data;
+}
+
 export async function verifyEdgeArchive(zipBytes, directory, expectedManifest) {
   const files = await listBuildFiles(directory);
-  const archive = await JSZip.loadAsync(zipBytes, {checkCRC32: true});
-  const entries = Object.values(archive.files);
-  for (const entry of entries) {
-    assert(validRelativePath(entry.name, entry.dir) && (!entry.unsafeOriginalName || entry.unsafeOriginalName === entry.name),
-      'Edge ZIP 不得包含越界或非规范路径');
-    const type = Number(entry.unixPermissions ?? 0) & 0o170000;
-    assert(type === 0 || type === (entry.dir ? 0o040000 : 0o100000), 'Edge ZIP 不得包含符号链接或特殊文件');
+  const buffer = Buffer.isBuffer(zipBytes) ? zipBytes : Buffer.from(zipBytes);
+  let standardEntries;
+  try {
+    standardEntries = parseStandardEdgeZip(buffer);
+  } catch (error) {
+    if (error?.code !== 'DATA_DESCRIPTOR' && error?.code !== 'ZIP64') throw error;
+    standardEntries = undefined;
   }
-  const names = entries.filter(entry => !entry.dir).map(entry => entry.name).sort();
-  assert.deepEqual(names, files, 'Edge ZIP 的文件条目必须与构建目录一致');
-  const manifestEntry = archive.file('manifest.json');
-  assert(manifestEntry, 'Edge ZIP 缺少 manifest.json');
-  assert.deepEqual(JSON.parse(await manifestEntry.async('string')), expectedManifest, 'Edge ZIP 清单与已校验清单不一致');
+
+  let readArchivedEntry;
+  if (standardEntries) {
+    const entryByName = new Map();
+    for (const entry of standardEntries) {
+      assert(validRelativePath(entry.name, entry.dir), 'Edge ZIP 不得包含越界或非规范路径');
+      const type = Number(entry.unixPermissions ?? 0) & 0o170000;
+      assert(type === 0 || type === (entry.dir ? 0o040000 : 0o100000), 'Edge ZIP 不得包含符号链接或特殊文件');
+      if (!entry.dir) entryByName.set(entry.name, entry);
+    }
+    const names = [...entryByName.keys()].sort();
+    assert.deepEqual(names, files, 'Edge ZIP 的文件条目必须与构建目录一致');
+    const manifestEntry = entryByName.get('manifest.json');
+    assert(manifestEntry, 'Edge ZIP 缺少 manifest.json');
+    assert.deepEqual(JSON.parse(readStandardEdgeZipEntry(buffer, manifestEntry).toString('utf8')), expectedManifest, 'Edge ZIP 清单与已校验清单不一致');
+    readArchivedEntry = async (name) => readStandardEdgeZipEntry(buffer, entryByName.get(name));
+  } else {
+    const archive = await JSZip.loadAsync(buffer, {checkCRC32: true});
+    const entries = Object.values(archive.files);
+    for (const entry of entries) {
+      assert(validRelativePath(entry.name, entry.dir) && (!entry.unsafeOriginalName || entry.unsafeOriginalName === entry.name),
+        'Edge ZIP 不得包含越界或非规范路径');
+      const type = Number(entry.unixPermissions ?? 0) & 0o170000;
+      assert(type === 0 || type === (entry.dir ? 0o040000 : 0o100000), 'Edge ZIP 不得包含符号链接或特殊文件');
+    }
+    const names = entries.filter(entry => !entry.dir).map(entry => entry.name).sort();
+    assert.deepEqual(names, files, 'Edge ZIP 的文件条目必须与构建目录一致');
+    const manifestEntry = archive.file('manifest.json');
+    assert(manifestEntry, 'Edge ZIP 缺少 manifest.json');
+    assert.deepEqual(JSON.parse(await manifestEntry.async('string')), expectedManifest, 'Edge ZIP 清单与已校验清单不一致');
+    readArchivedEntry = (name) => archive.file(name).async('nodebuffer');
+  }
+
   for (const name of files) {
-    const archived = await archive.file(name).async('nodebuffer');
+    const archived = await readArchivedEntry(name);
     // 按文件内容识别，改扩展名不能让嵌套压缩包通过；外层安装 ZIP 的 DEFLATE 不受影响。
     const compressed = compressedSignatures.find(signature => archived.subarray(0, signature.bytes.length).equals(signature.bytes));
     assert(!compressed, `Edge 安装包不得包含嵌套压缩文件：${name} (${compressed?.format})`);

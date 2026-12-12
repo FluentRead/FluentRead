@@ -318,6 +318,8 @@ describe('wxt.config extracted helpers', () => {
                 {name: 'vite:vue'},
                 {name: 'fluentread-deferred-franc-models'},
                 {name: 'fluentread-extension-csp-vendor'},
+                {name: 'fluentread-dictionary-script-wasm'},
+                {name: 'fluentread-entities-slim'},
                 {name: 'escape-extension-noncharacters'},
             ],
         };
@@ -327,7 +329,12 @@ describe('wxt.config extracted helpers', () => {
         const filterTarget = {
             plugins: [
                 {name: 'fluentread-defuddle-entity-decoder', transform: (code: string) => code},
-                {name: 'fluentread-extension-csp-vendor', transform: (code: string) => code},
+                {name: 'fluentread-extension-csp-vendor', load: () => null, transform: (code: string) => code},
+                {name: 'fluentread-dictionary-script-wasm', transform: (code: string) => code},
+                {name: 'fluentread-worker-preload', resolveId: () => null, load: () => null},
+                {name: 'fluentread-shared-onnx', resolveId: () => null},
+                {name: 'fluentread-popup-craft-skin-split', resolveId: () => null, load: () => null},
+                {name: 'fluentread-shared-content-scripts', resolveId: {order: 'pre', handler: () => null}, load: {order: 'pre', handler: () => null}, transform: {order: 'pre', handler: () => null}},
             ],
         };
         viteHelpers.attachRolldownTransformFilters(filterTarget);
@@ -335,12 +342,39 @@ describe('wxt.config extracted helpers', () => {
         expect(transformedDefuddle.transform.filter.id).toBeInstanceOf(RegExp);
         expect(typeof transformedDefuddle.transform.handler).toBe('function');
 
-        const transformedCsp = filterTarget.plugins[1] as unknown as {transform: {filter: {id: RegExp}; handler: unknown}};
+        const transformedCsp = filterTarget.plugins[1] as unknown as {load: {filter: {id: RegExp}; handler: unknown}; transform: {filter: {id: RegExp}; handler: unknown}};
+        expect(transformedCsp.load.filter.id.test('/app/node_modules/pdfjs-dist/build/pdf.worker.min.mjs?url')).toBe(true);
+        expect(transformedCsp.load.filter.id.test('/app/src/app/popup/main.ts')).toBe(false);
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/pdfjs-dist/legacy/build/pdf.mjs')).toBe(true);
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/jszip/dist/jszip.min.js')).toBe(true);
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/@vue/runtime-dom/dist/runtime-dom.esm-bundler.js')).toBe(true);
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/zod/v4/core/schemas.js')).toBe(false);
         expect(transformedCsp.transform.filter.id.test('/app/src/app/popup/main.ts')).toBe(false);
+
+        const transformedDict = filterTarget.plugins[2] as unknown as {transform: {filter: {id: RegExp}; handler: unknown}};
+        expect(transformedDict.transform.filter.id.test('/app/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/index.mjs')).toBe(true);
+        expect(transformedDict.transform.filter.id.test('/app/src/app/popup/main.ts')).toBe(false);
+
+        const transformedWorkerPreload = filterTarget.plugins[3] as unknown as {resolveId: {filter: {id: RegExp}}; load: {filter: {id: RegExp}}};
+        expect(transformedWorkerPreload.resolveId.filter.id.test('\0vite/preload-helper.js')).toBe(true);
+        expect(transformedWorkerPreload.resolveId.filter.id.test('./other.ts')).toBe(false);
+        expect(transformedWorkerPreload.load.filter.id.test('vite/preload-helper.js')).toBe(true);
+
+        const transformedOnnx = filterTarget.plugins[4] as unknown as {resolveId: {filter: {id: RegExp}}};
+        expect(transformedOnnx.resolveId.filter.id.test('onnxruntime-web/webgpu')).toBe(true);
+        expect(transformedOnnx.resolveId.filter.id.test('vue')).toBe(false);
+
+        const transformedSkin = filterTarget.plugins[5] as unknown as {resolveId: {filter: {id: RegExp}}; load: {filter: {id: RegExp}}};
+        expect(transformedSkin.resolveId.filter.id.test('popup-skins-themes.css?skin=linen')).toBe(true);
+        expect(transformedSkin.resolveId.filter.id.test('popup-skins-themes.css')).toBe(false);
+        expect(transformedSkin.load.filter.id.test('\0fluentread-popup-craft-skin:linen.css')).toBe(true);
+
+        const transformedSharedCs = filterTarget.plugins[6] as unknown as {resolveId: {order: string; filter: {id: RegExp}}; load: {order: string; filter: {id: RegExp}}; transform: {order: string; filter: {id: RegExp}}};
+        expect(transformedSharedCs.resolveId.order).toBe('pre');
+        expect(transformedSharedCs.resolveId.filter.id.test('\0fluentread-shared-entry:core')).toBe(true);
+        expect(transformedSharedCs.load.filter.id.test('\0vite/preload-helper.js')).toBe(true);
+        expect(transformedSharedCs.transform.filter.id.test('/repo/node_modules/wxt/dist/utils/content-script-ui/shadow-root.mjs')).toBe(true);
+        expect(transformedSharedCs.transform.filter.id.test('/repo/src/app/popup/main.ts')).toBe(false);
 
         const originalVuePlugin = {name: 'vite:vue', api: {options: {template: undefined}}};
         const contentVueCfg: {plugins?: unknown[]} = {plugins: [{name: 'keep'}, originalVuePlugin]};
@@ -358,8 +392,12 @@ describe('wxt.config extracted helpers', () => {
         viteHelpers.configureContentScriptVuePlugin([{type: 'content-script', name: 'youtubeBridge'}], prunedBridgeCfg);
         expect(prunedBridgeCfg.plugins).toEqual([{name: 'keep'}]);
 
-        const uiChunkConfig: {build?: {rolldownOptions?: {output?: {codeSplitting?: {groups: {name: string; test: RegExp}[]}}}}} = {};
+        const uiChunkConfig: {build?: {chunkSizeWarningLimit?: number; rolldownOptions?: {output?: {codeSplitting?: {groups: {name: string; test: RegExp}[]}}}}} = {};
         viteHelpers.configureExtensionUiChunks([{type: 'popup'}, {type: 'options'}], uiChunkConfig);
+        expect(uiChunkConfig.build!.chunkSizeWarningLimit).toBe(1250);
+        const explicitLimitUiConfig: {build?: {chunkSizeWarningLimit?: number}} = {build: {chunkSizeWarningLimit: 900}};
+        viteHelpers.configureExtensionUiChunks([{type: 'popup'}, {type: 'options'}], explicitLimitUiConfig);
+        expect(explicitLimitUiConfig.build!.chunkSizeWarningLimit).toBe(900);
         const groups = uiChunkConfig.build!.rolldownOptions!.output!.codeSplitting!.groups;
         expect(groups.map(group => group.name)).toEqual([
             'vite-preload',

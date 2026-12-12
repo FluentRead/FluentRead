@@ -1,6 +1,24 @@
-// 仅供构建期：将 Zopfli 的进程级监听及内存隔离在可终止 worker 内。
-// 中型条目（64 KiB ~ 2 MiB）采用 5 轮 Zopfli 充分压缩；超大 WASM（>= 2 MiB）与小条目采用 1 轮，避免冷缓存 CI 触发 180s 单任务超时。
-const {parentPort, workerData} = require('node:worker_threads');
+// 仅供构建期：将 Zopfli 的进程级监听及内存隔离在可终止 worker 内，复用单一 Emscripten WASM 实例处理多条压缩任务。
+// 中型条目（64 KiB ~ 2 MiB）采用 5 轮 Zopfli（开启 blocksplitting）充分压缩；
+// 超大 WASM（>= 2 MiB）采用 1 轮（开启 blocksplitting），避免冷缓存 CI 触发 180s 单任务超时；
+// 小条目（< 64 KiB）采用 1 轮且关闭 blocksplitting，避免小文件分块搜索带来 ~36x CPU 开销。
+const {parentPort} = require('node:worker_threads');
 const {deflateAsync} = require('@gfx/zopfli');
-const numiterations = workerData.length >= 64 * 1024 && workerData.length < 2 * 1024 * 1024 ? 5 : 1;
-deflateAsync(workerData, {numiterations}).then(bytes => parentPort.postMessage(bytes));
+
+parentPort.on('message', (message) => {
+    const id = message && message.id;
+    const data = message && message.data;
+    if (typeof id !== 'number' || !ArrayBuffer.isView(data)) {
+        parentPort.postMessage({id, error: 'WASM 压缩 worker 收到无效任务'});
+        return;
+    }
+    const options = data.length >= 64 * 1024 && data.length < 2 * 1024 * 1024
+        ? {numiterations: 5, blocksplitting: true}
+        : data.length >= 2 * 1024 * 1024
+            ? {numiterations: 1, blocksplitting: true}
+            : {numiterations: 1, blocksplitting: false};
+    deflateAsync(data, options).then(
+        (bytes) => parentPort.postMessage({id, bytes}),
+        (error) => parentPort.postMessage({id, error: error instanceof Error ? error.message : String(error)}),
+    );
+});

@@ -239,6 +239,33 @@ function assertSafeRelativeEntry(entryPath, label = 'XPI 条目') {
     }
 }
 
+async function verifyZoteroArchive({pluginDir = outputDir, xpiPath = archivePath} = {}) {
+    const xpiBytes = await readFile(xpiPath);
+    if (!xpiBytes.byteLength) throw new Error(`Zotero XPI 归档为空：${xpiPath}`);
+    const zip = await JSZip.loadAsync(xpiBytes, {checkCRC32: true});
+    const archiveEntries = [];
+    for (const [entryName, entry] of Object.entries(zip.files)) {
+        assertSafeRelativeEntry(entryName);
+        if (!entry.dir) archiveEntries.push(entryName);
+    }
+    archiveEntries.sort();
+    const diskEntries = await listFiles(pluginDir);
+    if (archiveEntries.length !== diskEntries.length || archiveEntries.some((name, index) => name !== diskEntries[index])) {
+        throw new Error('Zotero XPI 归档文件清单与 dist/plugin 不一致');
+    }
+    await Promise.all(diskEntries.map(async file => {
+        const zipEntry = zip.file(file);
+        if (!zipEntry) throw new Error(`Zotero XPI 归档缺少文件：${file}`);
+        const [zipData, diskData] = await Promise.all([
+            zipEntry.async('nodebuffer'),
+            readFile(join(pluginDir, file)),
+        ]);
+        if (Buffer.compare(zipData, diskData) !== 0) {
+            throw new Error(`Zotero XPI 归档文件内容与 dist/plugin 不一致：${file}`);
+        }
+    }));
+}
+
 export async function verifyZoteroPackage({pluginDir = outputDir, xpiPath = archivePath, checkArchive = true} = {}) {
     for (const file of REQUIRED_ZOTERO_FILES) {
         let info;
@@ -326,30 +353,7 @@ export async function verifyZoteroPackage({pluginDir = outputDir, xpiPath = arch
     if (!licenseFiles.length) throw new Error('Zotero 安装包缺少第三方授权文件目录 licenses/');
 
     if (checkArchive) {
-        const xpiBytes = await readFile(xpiPath);
-        if (!xpiBytes.byteLength) throw new Error(`Zotero XPI 归档为空：${xpiPath}`);
-        const zip = await JSZip.loadAsync(xpiBytes, {checkCRC32: true});
-        const archiveEntries = [];
-        for (const [entryName, entry] of Object.entries(zip.files)) {
-            assertSafeRelativeEntry(entryName);
-            if (!entry.dir) archiveEntries.push(entryName);
-        }
-        archiveEntries.sort();
-        const diskEntries = await listFiles(pluginDir);
-        if (archiveEntries.length !== diskEntries.length || archiveEntries.some((name, index) => name !== diskEntries[index])) {
-            throw new Error('Zotero XPI 归档文件清单与 dist/plugin 不一致');
-        }
-        for (const file of diskEntries) {
-            const zipEntry = zip.file(file);
-            if (!zipEntry) throw new Error(`Zotero XPI 归档缺少文件：${file}`);
-            const [zipData, diskData] = await Promise.all([
-                zipEntry.async('nodebuffer'),
-                readFile(join(pluginDir, file)),
-            ]);
-            if (Buffer.compare(zipData, diskData) !== 0) {
-                throw new Error(`Zotero XPI 归档文件内容与 dist/plugin 不一致：${file}`);
-            }
-        }
+        await verifyZoteroArchive({pluginDir, xpiPath});
     }
     return manifest;
 }
@@ -364,7 +368,7 @@ async function main() {
     }
     const manifest = await verifyZoteroPackage({pluginDir: outputDir, xpiPath: archivePath, checkArchive: false});
     const bytes = await packageZoteroArchive(outputDir, archivePath);
-    await verifyZoteroPackage({pluginDir: outputDir, xpiPath: archivePath, checkArchive: true});
+    await verifyZoteroArchive({pluginDir: outputDir, xpiPath: archivePath});
     console.log(JSON.stringify({
         archive: archivePath, bytes: bytes.byteLength,
         sha256: createHash('sha256').update(bytes).digest('hex'), version: manifest.version,

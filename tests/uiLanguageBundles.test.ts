@@ -1,7 +1,10 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
 import {createExtensionSiteActionText} from '@/src/core/i18n/messages/siteRules';
+import {createExtensionUiLanguageBundleFiles} from '@/scripts/i18n/extensionLanguageBundles';
+import {REMOTE_LANGUAGE_BASE_ASSETS} from '@/src/core/i18n/remoteLanguagePacks';
 
 type I18nModule = typeof import('@/src/core/i18n');
 type BundlesModule = typeof import('./helpers/uiLanguageBundles');
@@ -425,5 +428,33 @@ describe('界面语言资源按需加载', () => {
         expect(afterClear).not.toBe(stalePromise);
         await afterClear;
         expect(readCalls).toBe(3);
+    });
+
+    it('createExtensionUiLanguageBundleFiles 按输入摘要读写磁盘缓存并在缓存损坏时自动重建', () => {
+        const tempRoot = mkdtempSync(join(tmpdir(), 'fluentread-ui-lang-cache-'));
+        try {
+            for (const asset of Object.values(REMOTE_LANGUAGE_BASE_ASSETS)) {
+                const target = resolve(tempRoot, asset.path);
+                mkdirSync(dirname(target), {recursive: true});
+                copyFileSync(resolve(process.cwd(), asset.path), target);
+            }
+            const first = createExtensionUiLanguageBundleFiles(tempRoot);
+            const cacheDir = resolve(tempRoot, '.wxt/cache/ui-language-bundles');
+            const cacheFiles = readdirSync(cacheDir).filter(name => name.endsWith('.json'));
+            expect(cacheFiles).toHaveLength(1);
+
+            // Warm cache hit returns byte-identical bundles
+            const second = createExtensionUiLanguageBundleFiles(tempRoot);
+            expect(second).toEqual(first);
+
+            // Corrupted cache file is safely ignored and regenerated
+            const cachePath = resolve(cacheDir, cacheFiles[0]!);
+            writeFileSync(cachePath, '{corrupted-json', 'utf8');
+            const third = createExtensionUiLanguageBundleFiles(tempRoot);
+            expect(third).toEqual(first);
+            expect(() => JSON.parse(readFileSync(cachePath, 'utf8'))).not.toThrow();
+        } finally {
+            rmSync(tempRoot, {recursive: true, force: true});
+        }
     });
 });

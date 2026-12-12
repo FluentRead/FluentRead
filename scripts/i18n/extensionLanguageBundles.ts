@@ -6,8 +6,9 @@
  */
 
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createUiLanguageBundleFiles} from '../../src/core/i18n/bundles';
 import {
     createDeltaUiLanguageBundle,
@@ -321,9 +322,96 @@ function encodeOfflineCompactBundle(language: string, full: UiLanguageBundle): C
     return compact;
 }
 
+const UI_LANGUAGE_BUNDLE_CACHE_VERSION = 'ui-lang-bundles-cache-v1';
+const SELF_SOURCE_DIGEST = (() => {
+    try {
+        return createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex');
+    } catch {
+        return UI_LANGUAGE_BUNDLE_CACHE_VERSION;
+    }
+})();
+
+function readCachedUiLanguageBundleFiles(
+    cacheFile: string,
+    expectedKey: string,
+    expectedDests: readonly string[],
+): Array<{relativeDest: string; contents: string}> | null {
+    try {
+        const parsed = JSON.parse(readFileSync(cacheFile, 'utf8')) as {
+            cacheKey?: unknown;
+            files?: unknown;
+        };
+        if (!parsed || typeof parsed !== 'object' || parsed.cacheKey !== expectedKey || !Array.isArray(parsed.files)) {
+            return null;
+        }
+        if (parsed.files.length !== expectedDests.length) return null;
+        const result: Array<{relativeDest: string; contents: string}> = [];
+        for (let i = 0; i < parsed.files.length; i += 1) {
+            const item = parsed.files[i] as {relativeDest?: unknown; contents?: unknown} | null;
+            if (!item || item.relativeDest !== expectedDests[i] || typeof item.contents !== 'string' || item.contents.length === 0) {
+                return null;
+            }
+            const decoded = JSON.parse(item.contents) as unknown;
+            if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return null;
+            result.push({relativeDest: item.relativeDest, contents: item.contents});
+        }
+        return result;
+    } catch {
+        return null;
+    }
+}
+
+function writeCachedUiLanguageBundleFiles(
+    cacheDir: string,
+    cacheFile: string,
+    cacheKey: string,
+    files: ReadonlyArray<{relativeDest: string; contents: string}>,
+): void {
+    const tempPath = `${cacheFile}.${process.pid}.${Date.now()}.tmp`;
+    try {
+        mkdirSync(cacheDir, {recursive: true});
+        writeFileSync(tempPath, JSON.stringify({cacheKey, files}), 'utf8');
+        renameSync(tempPath, cacheFile);
+    } catch {
+        try {
+            rmSync(tempPath, {force: true});
+        } catch {
+            // Ignore cleanup failure for non-writable cache directories.
+        }
+    }
+}
+
 /** 生成扩展产物中的 i18n/*.json：en-US/zh-TW 输出离线无损 compact-v1，其余五语输出带固定基线摘要的嵌套键 delta-v1 增量文件。 */
 export function createExtensionUiLanguageBundleFiles(root: string): Array<{relativeDest: string; contents: string}> {
-    return createUiLanguageBundleFiles().map(({relativeDest, contents}) => {
+    const rawFiles = createUiLanguageBundleFiles();
+    const verifiedBaselines = new Map<string, Buffer>();
+    const hasher = createHash('sha256')
+        .update(UI_LANGUAGE_BUNDLE_CACHE_VERSION)
+        .update('\0')
+        .update(SELF_SOURCE_DIGEST);
+
+    for (const {relativeDest, contents} of rawFiles) {
+        const language = relativeDest.slice('i18n/'.length, -'.json'.length);
+        hasher.update('\0').update(relativeDest).update('\0').update(contents);
+        if (isRemoteDeltaUiLanguage(language)) {
+            const asset = REMOTE_LANGUAGE_BASE_ASSETS[language];
+            const baselineRaw = readFileSync(resolve(root, asset.path));
+            const actualSha256 = createHash('sha256').update(baselineRaw).digest('hex');
+            if (baselineRaw.byteLength !== asset.bytes || actualSha256 !== asset.sha256) {
+                throw new Error(`Pinned language base mismatch for ${language}: expected ${asset.bytes}/${asset.sha256}, got ${baselineRaw.byteLength}/${actualSha256}`);
+            }
+            verifiedBaselines.set(language, baselineRaw);
+            hasher.update('\0').update(String(asset.bytes)).update('\0').update(actualSha256);
+        }
+    }
+
+    const cacheKey = hasher.digest('hex');
+    const cacheDir = resolve(root, '.wxt/cache/ui-language-bundles');
+    const cacheFile = resolve(cacheDir, `${cacheKey.slice(0, 24)}.json`);
+    const cached = readCachedUiLanguageBundleFiles(cacheFile, cacheKey, rawFiles.map(file => file.relativeDest));
+    if (cached) return cached;
+
+    const generated = rawFiles.map(({relativeDest, contents}) => {
         const language = relativeDest.slice('i18n/'.length, -'.json'.length);
         const full = JSON.parse(contents) as UiLanguageBundle;
         if (!isRemoteDeltaUiLanguage(language)) {
@@ -332,13 +420,7 @@ export function createExtensionUiLanguageBundleFiles(root: string): Array<{relat
                 contents: JSON.stringify(encodeOfflineCompactBundle(language, full)),
             };
         }
-        const asset = REMOTE_LANGUAGE_BASE_ASSETS[language];
-        const baselineRaw = readFileSync(resolve(root, asset.path));
-        const actualSha256 = createHash('sha256').update(baselineRaw).digest('hex');
-        if (baselineRaw.byteLength !== asset.bytes || actualSha256 !== asset.sha256) {
-            throw new Error(`Pinned language base mismatch for ${language}: expected ${asset.bytes}/${asset.sha256}, got ${baselineRaw.byteLength}/${actualSha256}`);
-        }
-        const baseline = JSON.parse(baselineRaw.toString('utf8')) as UiLanguageBundle;
+        const baseline = JSON.parse(verifiedBaselines.get(language)!.toString('utf8')) as UiLanguageBundle;
         const delta = createDeltaUiLanguageBundle(language, full, baseline);
         const nestedDelta = {
             ...delta,
@@ -350,4 +432,7 @@ export function createExtensionUiLanguageBundleFiles(root: string): Array<{relat
             contents: JSON.stringify(nestedDelta),
         };
     });
+
+    writeCachedUiLanguageBundleFiles(cacheDir, cacheFile, cacheKey, generated);
+    return generated;
 }

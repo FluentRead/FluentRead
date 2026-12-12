@@ -4,4 +4,4 @@
  */
 import {startLocalTranslationWorkerApp} from '@/src/app/offscreen/localTranslationWorker';
 
-export default defineUnlistedScript(startLocalTranslationWorkerApp);
+export default defineUnlistedScript(() => startLocalTranslationWorkerApp());

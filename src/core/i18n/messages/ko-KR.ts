@@ -55,7 +55,7 @@ import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './inte
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
-export const koKRMessages = {
+export const koKRMessages: Record<keyof typeof enUSMessages, string> = {
     "toolbar.click.label": "도구 모음 아이콘 클릭",
     "toolbar.click.description": "번역으로 설정한 경우 아이콘 우클릭으로 패널을 열 수 있습니다",
     "toolbar.click.popup": "빠른 패널 열기",
@@ -1776,7 +1776,7 @@ export const koKRMessages = {
     "settings.experience.imageTranslated": "번역 이미지",
     "settings.experience.aiDefaultAction": "기본 학습 작업",
 
-} satisfies Record<keyof typeof enUSMessages, string>;
+};
 
 const koKRLegacyTextBase: Readonly<Record<string, string>> = {
     "圈选识别方式": "영역 문자 인식",

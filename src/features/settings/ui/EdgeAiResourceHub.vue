@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/EdgeAiResourceHub.vue
- * 文件职责：在高级设置中提供统一端侧 AI 资源中心界面，以任务优先的信息层级呈现本地模型管理、紧凑运行环境与存储概览以及下载源配置。
- * 主要内容：通过受信任后台消息读写 EdgeResourceHubSnapshot，提供初始加载骨架与失败内联重试、传输中静默轮询与脏草稿保护、面板切换 3 秒防抖缓存；顶部双栏概览区展示通俗硬件就绪结论（硬件详情与重新探测收拢于折叠区）与按本地已用占比渲染的堆叠存储条及带 Escape 与 8 秒自动复位的两步确认空闲模型清理；主工作区直出四大端侧引擎（本地翻译、图像识别、Kokoro TTS、Whisper ASR）模型清单与下载/暂停/取消/移除操作（主动取消时抑制误报错误横幅）；次级下载源卡片收拢于清单下方，提供紧凑策略切换、延迟状态徽章与默认折叠的自定义 HTTPS 镜像输入。
+ * 文件职责：在高级设置中提供现代化的统一端侧 AI 资源中心界面，以清晰图标层级、轻盈卡片与分类筛选呈现运行环境、本地存储、硬件详情抽屉以及多列本地模型目录。
+ * 主要内容：通过受信任后台消息读写 EdgeResourceHubSnapshot，提供初始加载骨架与失败内联重试、传输中静默轮询与面板切换 3 秒防抖缓存；顶部等高双栏 Bento 概览区以语义圆角图标与紧凑参数胶囊呈现硬件加速就绪度与堆叠本地存储（含带 Escape 与 8 秒自动复位的两步确认空闲模型清理），展开硬件详情时在双栏下方全宽铺开四列能力芯片与重新探测按钮；主工作区去除多余重边框套娃，提供分类筛选胶囊栏与四大端侧引擎（本地翻译、图像识别、Kokoro TTS、Whisper ASR）现代化卡片网格，按模型类别配语义图标与克制底部操作栏（支持下载/暂停/取消/移除与按需加载提示），下载源优选由后台自动完成而不向用户暴露镜像配置。
  * 模块边界：本组件属于设置 UI 展示与交互层，仅消费 tokens.css 语义变量与 edgeAi 模块化多语言文案，通过 browser.runtime.sendMessage 与后台 handler 通信，不直接访问 CacheStorage、IndexedDB、Worker 或离屏文档；在 userscript 构建中被完全排除。
  -->
 <template>
@@ -19,9 +19,18 @@
         :loading="loading"
         @click="loadSnapshot(false)"
       >
-        {{ t('edgeAi.refresh') }}
+        <span class="edge-btn-content">
+          <svg class="edge-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+          <span>{{ t('edgeAi.refresh') }}</span>
+        </span>
       </el-button>
     </template>
+
     <div class="edge-hub">
       <div v-if="errorKey" class="edge-hub-feedback is-error" role="alert" data-testid="edge-hub-error">
         <span>{{ t(errorKey) }}</span>
@@ -45,56 +54,70 @@
         <span class="edge-skeleton-line is-short" />
       </div>
 
-      <!-- 顶部紧凑概览条：运行环境就绪度 + 本地存储 -->
+      <!-- 顶部等高双栏 Bento 概览条 + 下方全宽硬件详情抽屉 -->
       <div v-if="snapshot" class="edge-overview-strip">
         <section class="edge-card edge-overview-card" data-testid="edge-hardware-card" :aria-label="t('edgeAi.hardware.title')">
           <header class="edge-card-header">
-            <div class="edge-hw-verdict">
-              <span class="edge-status-dot" :class="`is-${hardwareReadiness.level}`" aria-hidden="true" />
-              <h4 data-testid="edge-hardware-verdict">{{ hardwareReadiness.label }}</h4>
+            <div class="edge-bento-identity">
+              <span class="edge-bento-icon" :class="`is-${hardwareReadiness.level}`" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="5" y="5" width="14" height="14" rx="2" />
+                  <rect x="9" y="9" width="6" height="6" rx="1" />
+                  <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+                </svg>
+              </span>
+              <div class="edge-hw-verdict">
+                <span class="edge-status-dot" :class="`is-${hardwareReadiness.level}`" aria-hidden="true" />
+                <h4 data-testid="edge-hardware-verdict">{{ hardwareReadiness.label }}</h4>
+              </div>
             </div>
             <span class="edge-eyebrow-pill">{{ t('edgeAi.hardware.title') }}</span>
           </header>
 
-          <p class="edge-hw-facts" data-testid="edge-hardware-facts">
-            {{ hardwareSummaryFacts.join(' · ') }}
-          </p>
+          <div class="edge-hw-facts" data-testid="edge-hardware-facts">
+            <span v-for="fact in hardwareSummaryFacts" :key="fact" class="edge-fact-chip">{{ fact }}</span>
+          </div>
 
-          <details class="edge-disclosure edge-hw-details" data-testid="edge-hw-details">
-            <summary class="edge-disclosure-summary">
+          <div class="edge-hw-footer">
+            <button
+              type="button"
+              class="edge-hw-toggle"
+              data-testid="edge-hw-details-toggle"
+              :aria-expanded="hwDetailsOpen"
+              aria-controls="edge-hw-details-drawer"
+              @click="hwDetailsOpen = !hwDetailsOpen"
+            >
               <span>{{ t('edgeAi.hardware.details') }}</span>
-              <span class="edge-disclosure-chevron" aria-hidden="true" />
-            </summary>
-            <div class="edge-hw-details-body">
-              <div class="edge-hardware-grid">
-                <div
-                  v-for="badge in hardwareBadges"
-                  :key="badge.id"
-                  class="edge-hw-chip"
-                  :class="badge.ready ? 'is-ready' : 'is-off'"
-                  :data-hw-badge="badge.id"
-                >
-                  <span class="edge-hw-label">{{ badge.label }}</span>
-                  <strong class="edge-hw-value">{{ badge.value }}</strong>
-                </div>
-              </div>
-              <div class="edge-hw-details-footer">
-                <el-button
-                  size="small"
-                  data-testid="edge-hardware-refresh"
-                  :disabled="busy"
-                  @click="loadSnapshot(true)"
-                >
-                  {{ t('edgeAi.hardware.refresh') }}
-                </el-button>
-              </div>
-            </div>
-          </details>
+              <svg
+                class="edge-hw-chevron"
+                :class="{ 'is-open': hwDetailsOpen }"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+          </div>
         </section>
 
         <section class="edge-card edge-overview-card" data-testid="edge-storage-card">
           <header class="edge-card-header">
-            <h4>{{ t('edgeAi.storage.title') }}</h4>
+            <div class="edge-bento-identity">
+              <span class="edge-bento-icon is-info" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="22" y1="12" x2="2" y2="12" />
+                  <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+                  <line x1="6" y1="16" x2="6.01" y2="16" />
+                  <line x1="10" y1="16" x2="10.01" y2="16" />
+                </svg>
+              </span>
+              <h4>{{ t('edgeAi.storage.title') }}</h4>
+            </div>
             <div class="edge-clear-controls" @keydown.escape="resetClearConfirm">
               <template v-if="confirmingClear">
                 <el-button
@@ -124,7 +147,14 @@
                 :disabled="busy || idleRemovableCount === 0"
                 @click="startClearConfirm"
               >
-                {{ t('edgeAi.storage.clearIdle') }}
+                <span class="edge-btn-content">
+                  <svg class="edge-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6h18" />
+                    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                    <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                  </svg>
+                  <span>{{ t('edgeAi.storage.clearIdle') }}</span>
+                </span>
               </el-button>
             </div>
           </header>
@@ -144,30 +174,150 @@
             />
           </div>
 
-          <div v-if="storageSegments.length > 0" class="edge-quota-legend">
-            <span v-for="segment in storageSegments" :key="segment.engine" class="edge-legend-item">
-              <i class="edge-legend-dot" :data-engine-dot="segment.engine" aria-hidden="true" />
-              <span>{{ t(`edgeAi.engine.${segment.engine}`) }}</span>
-              <strong>{{ formatBytes(segment.bytes) }}</strong>
-            </span>
-          </div>
-          <p v-else class="edge-muted-note" data-testid="edge-storage-empty">
-            {{ t('edgeAi.storage.empty') }}
-          </p>
+          <div class="edge-storage-footer">
+            <div v-if="storageSegments.length > 0" class="edge-quota-legend">
+              <span v-for="segment in storageSegments" :key="segment.engine" class="edge-legend-item">
+                <i class="edge-legend-dot" :data-engine-dot="segment.engine" aria-hidden="true" />
+                <span>{{ t(`edgeAi.engine.${segment.engine}`) }}</span>
+                <strong>{{ formatBytes(segment.bytes) }}</strong>
+              </span>
+            </div>
+            <p v-else class="edge-muted-note" data-testid="edge-storage-empty">
+              {{ t('edgeAi.storage.empty') }}
+            </p>
 
-          <p v-if="confirmingClear" class="edge-muted-note" data-testid="edge-clear-hint">
-            {{ t('edgeAi.storage.clearHint') }}
-          </p>
+            <p v-if="confirmingClear" class="edge-muted-note" data-testid="edge-clear-hint">
+              {{ t('edgeAi.storage.clearHint') }}
+            </p>
+          </div>
+        </section>
+
+        <section
+          id="edge-hw-details-drawer"
+          class="edge-card edge-hw-drawer"
+          data-testid="edge-hw-details"
+          :hidden="!hwDetailsOpen"
+          :aria-label="t('edgeAi.hardware.details')"
+        >
+          <header class="edge-card-header">
+            <h4>{{ t('edgeAi.hardware.details') }}</h4>
+            <el-button
+              size="small"
+              data-testid="edge-hardware-refresh"
+              :disabled="busy"
+              @click="loadSnapshot(true)"
+            >
+              <span class="edge-btn-content">
+                <svg class="edge-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+                <span>{{ t('edgeAi.hardware.refresh') }}</span>
+              </span>
+            </el-button>
+          </header>
+          <div class="edge-hardware-grid">
+            <div
+              v-for="badge in hardwareBadges"
+              :key="badge.id"
+              class="edge-hw-chip"
+              :class="badge.ready ? 'is-ready' : 'is-off'"
+              :data-hw-badge="badge.id"
+            >
+              <span class="edge-hw-chip-main">
+                <svg v-if="badge.ready" class="edge-hw-chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                <svg v-else class="edge-hw-chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12h14" />
+                </svg>
+                <span class="edge-hw-label">{{ badge.label }}</span>
+              </span>
+              <strong class="edge-hw-value">{{ badge.value }}</strong>
+            </div>
+          </div>
         </section>
       </div>
 
-      <!-- 主工作区：统一端侧引擎与模型清单 -->
-      <section v-if="snapshot" class="edge-card edge-inventory-card" data-testid="edge-inventory-card">
-        <header class="edge-card-header">
-          <h4>{{ t('edgeAi.inventory.title') }}</h4>
-          <span v-if="snapshot.items.length > 0" class="edge-count-pill" data-testid="edge-inventory-count">
-            {{ t('edgeAi.inventory.readyCount', {ready: readyModelCount, total: snapshot.items.length}) }}
-          </span>
+      <!-- 主工作区：去套娃的现代化模型目录 + 分类筛选胶囊栏 -->
+      <section v-if="snapshot" class="edge-inventory-section" data-testid="edge-inventory-card">
+        <header class="edge-inventory-head">
+          <div class="edge-inventory-title-row">
+            <h4>{{ t('edgeAi.inventory.title') }}</h4>
+            <span v-if="snapshot.items.length > 0" class="edge-count-pill" data-testid="edge-inventory-count">
+              {{ t('edgeAi.inventory.readyCount', {ready: readyModelCount, total: snapshot.items.length}) }}
+            </span>
+          </div>
+
+          <div
+            v-if="groupedInventory.length > 0"
+            class="edge-filter-bar"
+            data-testid="edge-engine-filter"
+            role="tablist"
+            :aria-label="t('edgeAi.inventory.title')"
+          >
+            <button
+              type="button"
+              role="tab"
+              class="edge-filter-pill"
+              :class="{ 'is-active': selectedEngine === 'all' }"
+              :aria-selected="selectedEngine === 'all'"
+              data-filter="all"
+              @click="selectedEngine = 'all'"
+            >
+              <svg class="edge-filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <span>{{ t('edgeAi.filter.all') }}</span>
+              <span class="edge-filter-count">{{ snapshot.items.length }}</span>
+            </button>
+            <button
+              v-for="group in groupedInventory"
+              :key="group.engine"
+              type="button"
+              role="tab"
+              class="edge-filter-pill"
+              :class="{ 'is-active': selectedEngine === group.engine }"
+              :aria-selected="selectedEngine === group.engine"
+              :data-filter="group.engine"
+              @click="selectedEngine = group.engine"
+            >
+              <svg v-if="group.engine === 'local-translation'" class="edge-filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m5 8 6 6" />
+                <path d="m4 14 6-6 2-3" />
+                <path d="M2 5h12" />
+                <path d="M7 2h1" />
+                <path d="m22 22-5-10-5 10" />
+                <path d="M14 18h6" />
+              </svg>
+              <svg v-else-if="group.engine === 'local-ocr'" class="edge-filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                <path d="M7 8h8" />
+                <path d="M7 12h10" />
+                <path d="M7 16h6" />
+              </svg>
+              <svg v-else-if="group.engine === 'local-tts'" class="edge-filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" />
+                <path d="M16 9a5 5 0 0 1 0 6" />
+                <path d="M19.364 18.364a9 9 0 0 0 0-12.728" />
+              </svg>
+              <svg v-else class="edge-filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="22" />
+              </svg>
+              <span>{{ t(`edgeAi.engine.${group.engine}`) }}</span>
+              <span class="edge-filter-count">{{ group.items.length }}</span>
+            </button>
+          </div>
         </header>
 
         <p v-if="snapshot.items.length === 0" class="edge-muted-note" data-testid="edge-inventory-empty">
@@ -175,26 +325,95 @@
         </p>
 
         <div v-else class="edge-inventory-groups">
-          <div v-for="group in groupedInventory" :key="group.engine" class="edge-engine-group" :data-engine-group="group.engine">
+          <div v-for="group in visibleGroups" :key="group.engine" class="edge-engine-group" :data-engine-group="group.engine">
             <div class="edge-engine-header">
               <h5 class="edge-engine-title">
-                <i class="edge-legend-dot" :data-engine-dot="group.engine" aria-hidden="true" />
+                <span class="edge-engine-icon" :data-engine-icon="group.engine" aria-hidden="true">
+                  <svg v-if="group.engine === 'local-translation'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m5 8 6 6" />
+                    <path d="m4 14 6-6 2-3" />
+                    <path d="M2 5h12" />
+                    <path d="M7 2h1" />
+                    <path d="m22 22-5-10-5 10" />
+                    <path d="M14 18h6" />
+                  </svg>
+                  <svg v-else-if="group.engine === 'local-ocr'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                    <path d="M7 8h8" />
+                    <path d="M7 12h10" />
+                    <path d="M7 16h6" />
+                  </svg>
+                  <svg v-else-if="group.engine === 'local-tts'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" />
+                    <path d="M16 9a5 5 0 0 1 0 6" />
+                    <path d="M19.364 18.364a9 9 0 0 0 0-12.728" />
+                  </svg>
+                  <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="22" />
+                  </svg>
+                </span>
                 <span>{{ t(`edgeAi.engine.${group.engine}`) }}</span>
               </h5>
               <span class="edge-engine-count">
                 {{ t('edgeAi.inventory.readyCount', {ready: group.readyCount, total: group.items.length}) }}
               </span>
             </div>
-            <ul class="edge-model-list">
-              <li v-for="item in group.items" :key="item.id" class="edge-model-row" :data-model-row="item.id">
-                <div class="edge-model-meta">
-                  <div class="edge-model-heading">
-                    <strong>{{ item.label }}</strong>
-                    <span class="edge-phase-pill" :data-phase="effectivePhase(item)">{{ t(`edgeAi.phase.${effectivePhase(item)}`) }}</span>
-                  </div>
-                  <div class="edge-model-stats">
-                    <span>{{ formatModelSize(item) }}</span>
-                    <span v-if="isItemTransferring(item)">{{ progressPercent(item) }}%</span>
+
+            <ul class="edge-model-grid">
+              <li
+                v-for="item in group.items"
+                :key="item.id"
+                class="edge-model-tile"
+                :data-model-row="item.id"
+                :data-tile-phase="effectivePhase(item)"
+              >
+                <div class="edge-tile-top">
+                  <span class="edge-model-icon" :data-icon-kind="modelIconKind(item)" aria-hidden="true">
+                    <svg v-if="modelIconKind(item) === 'llm'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+                    </svg>
+                    <svg v-else-if="modelIconKind(item) === 'translate'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m5 8 6 6" />
+                      <path d="m4 14 6-6 2-3" />
+                      <path d="M2 5h12" />
+                      <path d="M7 2h1" />
+                      <path d="m22 22-5-10-5 10" />
+                      <path d="M14 18h6" />
+                    </svg>
+                    <svg v-else-if="modelIconKind(item) === 'ocr'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                      <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                      <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                      <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                      <path d="M7 8h8" />
+                      <path d="M7 12h10" />
+                      <path d="M7 16h6" />
+                    </svg>
+                    <svg v-else-if="modelIconKind(item) === 'tts'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" />
+                      <path d="M16 9a5 5 0 0 1 0 6" />
+                      <path d="M19.364 18.364a9 9 0 0 0 0-12.728" />
+                    </svg>
+                    <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                      <line x1="12" y1="19" x2="12" y2="22" />
+                    </svg>
+                  </span>
+                  <span class="edge-tile-metric">
+                    {{ isItemTransferring(item) ? `${progressPercent(item)}%` : formatBytes(item.totalBytes) }}
+                  </span>
+                </div>
+
+                <div class="edge-tile-body">
+                  <strong class="edge-tile-name" :title="item.label">{{ item.label }}</strong>
+                  <div v-if="showTransferStats(item)" class="edge-model-stats">
+                    <span>{{ formatTransferBytes(item) }}</span>
                     <span v-if="item.bytesPerSecond">{{ formatBytes(item.bytesPerSecond) }}/s</span>
                   </div>
                   <div
@@ -210,122 +429,92 @@
                   </div>
                 </div>
 
-                <div class="edge-model-actions">
-                  <el-button
-                    v-if="canPrepareItem(item)"
-                    size="small"
-                    type="primary"
-                    :data-action="`prepare:${item.id}`"
-                    :disabled="busy || isItemBusy(item)"
-                    @click="triggerAction(item, 'prepare')"
-                  >
-                    {{ t('edgeAi.action.prepare') }}
-                  </el-button>
-                  <el-button
-                    v-if="item.canPause && isItemTransferring(item)"
-                    size="small"
-                    :data-action="`pause:${item.id}`"
-                    :disabled="!actionContext.active.value || isItemBusy(item)"
-                    @click="triggerAction(item, 'pause')"
-                  >
-                    {{ t('edgeAi.action.pause') }}
-                  </el-button>
-                  <el-button
-                    v-if="item.canCancel && isItemTransferring(item)"
-                    size="small"
-                    :data-action="`cancel:${item.id}`"
-                    :disabled="!actionContext.active.value || isItemBusy(item)"
-                    @click="triggerAction(item, 'cancel')"
-                  >
-                    {{ t('edgeAi.action.cancel') }}
-                  </el-button>
-                  <el-button
-                    v-if="item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item)"
-                    size="small"
-                    :data-action="`remove:${item.id}`"
-                    :disabled="busy || isItemBusy(item) || item.phase === 'removing'"
-                    @click="triggerAction(item, 'remove')"
-                  >
-                    {{ t('edgeAi.action.remove') }}
-                  </el-button>
+                <div class="edge-tile-footer">
+                  <span class="edge-phase-pill" :data-phase="effectivePhase(item)">
+                    <i class="edge-phase-dot" aria-hidden="true" />
+                    <span>{{ t(`edgeAi.phase.${effectivePhase(item)}`) }}</span>
+                  </span>
+
+                  <span v-if="isOnDemandItem(item)" class="edge-ondemand-tag" data-testid="edge-ondemand-tag">
+                    <svg class="edge-ondemand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+                    </svg>
+                    <span>{{ t('edgeAi.phase.onDemand') }}</span>
+                  </span>
+
+                  <div v-else class="edge-model-actions">
+                    <el-button
+                      v-if="canPrepareItem(item)"
+                      size="small"
+                      class="edge-tile-btn is-download"
+                      :data-action="`prepare:${item.id}`"
+                      :disabled="busy || isItemBusy(item)"
+                      @click="triggerAction(item, 'prepare')"
+                    >
+                      <span class="edge-btn-content">
+                        <svg class="edge-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="7 10 12 15 17 10" />
+                          <line x1="12" y1="15" x2="12" y2="3" />
+                        </svg>
+                        <span>{{ t('edgeAi.action.prepare') }}</span>
+                      </span>
+                    </el-button>
+                    <el-button
+                      v-if="item.canPause && isItemTransferring(item)"
+                      size="small"
+                      class="edge-tile-btn"
+                      :data-action="`pause:${item.id}`"
+                      :disabled="!actionContext.active.value || isItemBusy(item)"
+                      @click="triggerAction(item, 'pause')"
+                    >
+                      <span class="edge-btn-content">
+                        <svg class="edge-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="14" y="4" width="4" height="16" rx="1" />
+                          <rect x="6" y="4" width="4" height="16" rx="1" />
+                        </svg>
+                        <span>{{ t('edgeAi.action.pause') }}</span>
+                      </span>
+                    </el-button>
+                    <el-button
+                      v-if="item.canCancel && isItemTransferring(item)"
+                      size="small"
+                      class="edge-tile-btn"
+                      :data-action="`cancel:${item.id}`"
+                      :disabled="!actionContext.active.value || isItemBusy(item)"
+                      @click="triggerAction(item, 'cancel')"
+                    >
+                      <span class="edge-btn-content">
+                        <svg class="edge-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M18 6 6 18" />
+                          <path d="m6 6 12 12" />
+                        </svg>
+                        <span>{{ t('edgeAi.action.cancel') }}</span>
+                      </span>
+                    </el-button>
+                    <el-button
+                      v-if="canRemoveItem(item)"
+                      size="small"
+                      class="edge-tile-btn is-remove"
+                      :data-action="`remove:${item.id}`"
+                      :disabled="busy || isItemBusy(item) || item.phase === 'removing'"
+                      @click="triggerAction(item, 'remove')"
+                    >
+                      <span class="edge-btn-content">
+                        <svg class="edge-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3 6h18" />
+                          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                        </svg>
+                        <span>{{ t('edgeAi.action.remove') }}</span>
+                      </span>
+                    </el-button>
+                  </div>
                 </div>
               </li>
             </ul>
           </div>
         </div>
-      </section>
-
-      <!-- 次级设置：下载源与镜像测速 -->
-      <section v-if="snapshot" class="edge-card edge-mirror-card" data-testid="edge-mirror-card">
-        <header class="edge-card-header">
-          <h4>{{ t('edgeAi.mirror.title') }}</h4>
-          <el-button
-            size="small"
-            data-testid="edge-mirror-probe"
-            :disabled="busy || !customMirrorValid"
-            :loading="probing"
-            @click="runMirrorProbe"
-          >
-            {{ probing ? t('edgeAi.mirror.probing') : t('edgeAi.mirror.probe') }}
-          </el-button>
-        </header>
-
-        <div class="edge-mirror-bar">
-          <div class="edge-mirror-segmented">
-            <SegmentedControl
-              compact
-              :model-value="preferenceDraft"
-              :options="mirrorPreferenceOptions"
-              :label="t('edgeAi.mirror.preference')"
-              :disabled="busy"
-              @update:model-value="onPreferenceInput($event as EdgeMirrorSourcePreference)"
-            />
-          </div>
-
-          <div class="edge-mirror-badges" data-testid="edge-mirror-badges">
-            <div
-              v-for="mirror in displayedMirrors"
-              :key="mirror.origin"
-              class="edge-mirror-pill"
-              :class="{ 'is-reachable': mirror.reachable, 'is-unreachable': mirror.probed && !mirror.reachable }"
-              :data-mirror-id="mirror.id"
-            >
-              <span class="edge-mirror-host">{{ mirror.host }}</span>
-              <strong class="edge-mirror-latency">{{ mirror.badgeText }}</strong>
-            </div>
-          </div>
-        </div>
-
-        <details
-          class="edge-disclosure edge-custom-mirror-disclosure"
-          data-testid="edge-custom-mirror-disclosure"
-          :open="customMirrorExpanded"
-          @toggle="onCustomMirrorToggle"
-        >
-          <summary class="edge-disclosure-summary">
-            <span>{{ t('edgeAi.mirror.customSummary') }}</span>
-            <span class="edge-disclosure-chevron" aria-hidden="true" />
-          </summary>
-          <div class="edge-custom-mirror-body">
-            <label class="edge-custom-mirror">
-              <span>{{ t('edgeAi.mirror.customLabel') }}</span>
-              <input
-                :value="customMirrorDraft"
-                type="url"
-                class="edge-text-input"
-                data-testid="edge-custom-mirror-input"
-                placeholder="https://mirror.example.com"
-                :disabled="busy"
-                :aria-invalid="!customMirrorValid ? 'true' : undefined"
-                :aria-describedby="!customMirrorValid ? 'edge-custom-mirror-error' : undefined"
-                @input="onCustomMirrorInput(($event.target as HTMLInputElement).value)"
-              >
-            </label>
-            <p v-if="!customMirrorValid" id="edge-custom-mirror-error" class="edge-inline-error" role="alert" data-testid="edge-custom-mirror-error">
-              {{ t('edgeAi.mirror.customInvalid') }}
-            </p>
-          </div>
-        </details>
       </section>
     </div>
   </SettingsGroup>
@@ -334,17 +523,13 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
-import {EDGE_MIRROR_ORIGINS, normalizeCustomMirrorUrl} from '@/src/core/edge-ai/mirrorPolicy';
 import {
   EDGE_AI_CLEAR_ALL_MESSAGE,
   EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
   EDGE_AI_HUB_SNAPSHOT_MESSAGE,
-  EDGE_AI_PROBE_MIRRORS_MESSAGE,
   EDGE_ENGINE_IDS,
   type EdgeDownloadAction,
   type EdgeEngineId,
-  type EdgeMirrorId,
-  type EdgeMirrorSourcePreference,
   type EdgeModelInventoryItem,
   type EdgeModelPhase,
   type EdgeResourceHubSnapshot,
@@ -352,8 +537,9 @@ import {
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {useUiI18n} from '@/src/ui/i18n';
-import SegmentedControl from './components/SegmentedControl.vue';
 import SettingsGroup from './components/SettingsGroup.vue';
+
+type ModelIconKind = 'llm' | 'translate' | 'ocr' | 'tts' | 'asr';
 
 const POLL_INTERVAL_MS = 1200;
 const TAB_REFRESH_STALE_MS = 3000;
@@ -364,20 +550,16 @@ const {t} = useUiI18n();
 
 const snapshot = ref<EdgeResourceHubSnapshot | null>(null);
 const loading = ref(false);
-const probing = ref(false);
 const clearing = ref(false);
+const hwDetailsOpen = ref(false);
+const selectedEngine = ref<'all' | EdgeEngineId>('all');
 const preparingIds = ref<Set<string>>(new Set());
 const busyItemIds = ref<Set<string>>(new Set());
 const confirmingClear = ref(false);
-const customMirrorExpanded = ref(false);
 const errorKey = ref('');
 const statusText = ref('');
-const preferenceDraft = ref<EdgeMirrorSourcePreference>('auto');
-const customMirrorDraft = ref('');
 const stoppingActions = new Map<string, 'cancel' | 'pause'>();
 const prepareSeq = new Map<string, number>();
-let preferenceDirty = false;
-let customMirrorDirty = false;
 let lastSnapshotAt = 0;
 let snapshotEpoch = 0;
 let pollInFlight = false;
@@ -385,18 +567,7 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let clearConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 
 const actionContext = useSettingsActionContext(() => props.active !== false, () => []);
-const busy = computed(() => loading.value || probing.value || clearing.value || !actionContext.active.value);
-
-const customMirrorValid = computed(() => {
-  const trimmed = customMirrorDraft.value.trim();
-  return !trimmed || normalizeCustomMirrorUrl(trimmed) !== undefined;
-});
-
-const mirrorPreferenceOptions = computed(() => [
-  {value: 'auto', label: t('edgeAi.mirror.auto')},
-  {value: 'mirror', label: t('edgeAi.mirror.mirror')},
-  {value: 'official', label: t('edgeAi.mirror.official')},
-]);
+const busy = computed(() => loading.value || clearing.value || !actionContext.active.value);
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -460,36 +631,6 @@ const hardwareBadges = computed(() => {
   return badges;
 });
 
-const displayedMirrors = computed(() => {
-  const probed = snapshot.value!.mirrors;
-  const byOrigin = new Map(probed.map(item => [item.origin, item]));
-  const origins: Array<{id: EdgeMirrorId; origin: string}> = [
-    {id: 'huggingface', origin: EDGE_MIRROR_ORIGINS.huggingface},
-    {id: 'hf-mirror', origin: EDGE_MIRROR_ORIGINS['hf-mirror']},
-    {id: 'modelscope', origin: EDGE_MIRROR_ORIGINS.modelscope},
-  ];
-  const custom = normalizeCustomMirrorUrl(customMirrorDraft.value);
-  if (custom && !origins.some(item => item.origin === custom)) {
-    origins.push({id: 'custom', origin: custom});
-  }
-  return origins.map(entry => {
-    const result = byOrigin.get(entry.origin);
-    const host = new URL(entry.origin).host;
-    if (!result) {
-      return {...entry, host, probed: false, reachable: false, badgeText: t('edgeAi.mirror.unprobed')};
-    }
-    return {
-      ...entry,
-      host,
-      probed: true,
-      reachable: result.reachable,
-      badgeText: result.reachable && result.latencyMs !== null
-        ? `${result.latencyMs} ms`
-        : t('edgeAi.mirror.unreachable'),
-    };
-  });
-});
-
 const storageSummaryText = computed(() => {
   const storage = snapshot.value!.storage;
   if (storage.availableBytes !== null) {
@@ -531,7 +672,20 @@ const groupedInventory = computed(() => {
     .filter(group => group.items.length > 0);
 });
 
+const visibleGroups = computed(() => (
+  selectedEngine.value === 'all'
+    ? groupedInventory.value
+    : groupedInventory.value.filter(group => group.engine === selectedEngine.value)
+));
+
 const readyModelCount = computed(() => snapshot.value!.items.filter(item => item.downloaded).length);
+
+function modelIconKind(item: EdgeModelInventoryItem): ModelIconKind {
+  if (item.engine === 'local-ocr') return 'ocr';
+  if (item.engine === 'local-tts') return 'tts';
+  if (item.engine === 'local-asr') return 'asr';
+  return /hy-mt/iu.test(item.modelId) ? 'llm' : 'translate';
+}
 
 function isTransferPhase(phase: EdgeModelPhase): boolean {
   return phase === 'queued' || phase === 'downloading' || phase === 'verifying';
@@ -544,7 +698,7 @@ function isItemTransferring(item: EdgeModelInventoryItem): boolean {
 const hasActiveTransfers = computed(() => Boolean(snapshot.value?.items.some(isItemTransferring)));
 
 const idleRemovableCount = computed(() => snapshot.value?.items.filter(
-  item => item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item) && item.phase !== 'removing',
+  item => canRemoveItem(item) && item.phase !== 'removing',
 ).length ?? 0);
 
 function effectivePhase(item: EdgeModelInventoryItem): EdgeModelPhase {
@@ -559,11 +713,20 @@ function canPrepareItem(item: EdgeModelInventoryItem): boolean {
   return item.engine !== 'local-ocr' && !item.downloaded && !isItemTransferring(item) && item.phase !== 'removing';
 }
 
-function formatModelSize(item: EdgeModelInventoryItem): string {
-  if (isItemTransferring(item) || (item.downloadedBytes > 0 && item.downloadedBytes !== item.totalBytes)) {
-    return `${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}`;
-  }
-  return formatBytes(item.totalBytes);
+function canRemoveItem(item: EdgeModelInventoryItem): boolean {
+  return item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item);
+}
+
+function isOnDemandItem(item: EdgeModelInventoryItem): boolean {
+  return !canPrepareItem(item) && !canRemoveItem(item) && !isItemTransferring(item);
+}
+
+function showTransferStats(item: EdgeModelInventoryItem): boolean {
+  return isItemTransferring(item) || (item.downloadedBytes > 0 && item.downloadedBytes !== item.totalBytes);
+}
+
+function formatTransferBytes(item: EdgeModelInventoryItem): string {
+  return `${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}`;
 }
 
 function updateItemSet(target: {value: Set<string>}, id: string, active: boolean): void {
@@ -576,21 +739,6 @@ function updateItemSet(target: {value: Set<string>}, id: string, active: boolean
 function progressPercent(item: EdgeModelInventoryItem): number {
   if (!item.totalBytes || item.totalBytes <= 0) return 0;
   return Math.min(100, Math.max(0, Math.round((item.downloadedBytes / item.totalBytes) * 100)));
-}
-
-function onPreferenceInput(value: EdgeMirrorSourcePreference): void {
-  preferenceDirty = true;
-  preferenceDraft.value = value;
-}
-
-function onCustomMirrorInput(value: string): void {
-  customMirrorDirty = true;
-  customMirrorDraft.value = value;
-  if (value.trim()) customMirrorExpanded.value = true;
-}
-
-function onCustomMirrorToggle(event: Event): void {
-  customMirrorExpanded.value = (event.target as HTMLDetailsElement).open;
 }
 
 function stopPolling(): void {
@@ -619,18 +767,9 @@ function startClearConfirm(): void {
   clearConfirmTimer = setTimeout(resetClearConfirm, CLEAR_CONFIRM_TIMEOUT_MS);
 }
 
-function applySnapshot(next: EdgeResourceHubSnapshot, syncDrafts: boolean): void {
+function applySnapshot(next: EdgeResourceHubSnapshot): void {
   snapshot.value = next;
   lastSnapshotAt = Date.now();
-  if (syncDrafts || !preferenceDirty) {
-    preferenceDraft.value = next.preference;
-    preferenceDirty = false;
-  }
-  if (syncDrafts || !customMirrorDirty) {
-    customMirrorDraft.value = next.customMirrorUrl;
-    customMirrorDirty = false;
-    if (next.customMirrorUrl.trim()) customMirrorExpanded.value = true;
-  }
 }
 
 function schedulePolling(): void {
@@ -653,7 +792,7 @@ async function pollSnapshot(): Promise<void> {
     }) as {success?: boolean; snapshot?: EdgeResourceHubSnapshot};
     if (!owns() || epoch !== snapshotEpoch) return;
     if (response?.success && response.snapshot) {
-      applySnapshot(response.snapshot, false);
+      applySnapshot(response.snapshot);
     }
   } catch {
     // 静默轮询异常不弹出错误横幅，保留当前快照并等待下一次轮询。
@@ -668,7 +807,6 @@ async function runHubRequest<TResponse extends {success?: boolean; snapshot?: Ed
   payload: Record<string, unknown>;
   errorMessageKey: string;
   clearStatus?: boolean;
-  syncDrafts?: boolean;
   isCurrent?: () => boolean;
   onSuccess?: (response: TResponse) => void;
   onError?: () => boolean;
@@ -688,7 +826,7 @@ async function runHubRequest<TResponse extends {success?: boolean; snapshot?: Ed
       return;
     }
     options.onSuccess?.(response);
-    applySnapshot(response.snapshot, options.syncDrafts === true);
+    applySnapshot(response.snapshot);
   } catch {
     if (owns() && !options.onError?.()) errorKey.value = options.errorMessageKey;
   } finally {
@@ -704,20 +842,6 @@ async function loadSnapshot(forceHardwareRefresh: boolean): Promise<void> {
     setBusy: (active) => { loading.value = active; },
     payload: {type: EDGE_AI_HUB_SNAPSHOT_MESSAGE, forceHardwareRefresh},
     errorMessageKey: 'edgeAi.error.loadFailed',
-  });
-}
-
-async function runMirrorProbe(): Promise<void> {
-  await runHubRequest({
-    setBusy: (active) => { probing.value = active; },
-    payload: {
-      type: EDGE_AI_PROBE_MIRRORS_MESSAGE,
-      preference: preferenceDraft.value,
-      customMirrorUrl: normalizeCustomMirrorUrl(customMirrorDraft.value) ?? '',
-    },
-    errorMessageKey: 'edgeAi.error.probeFailed',
-    clearStatus: true,
-    syncDrafts: true,
   });
 }
 
@@ -740,18 +864,11 @@ async function triggerAction(item: EdgeModelInventoryItem, action: EdgeDownloadA
       engine: item.engine,
       modelId: item.modelId,
       action,
-      ...(isPrepare ? {
-        preference: preferenceDraft.value,
-        customMirrorUrl: normalizeCustomMirrorUrl(customMirrorDraft.value) ?? '',
-      } : {}),
     },
     errorMessageKey: 'edgeAi.error.actionFailed',
     clearStatus: true,
     onSuccess: () => {
-      if (isPrepare) {
-        preferenceDirty = false;
-        if (customMirrorValid.value) customMirrorDirty = false;
-      } else if (action === 'cancel' || action === 'pause') {
+      if (action === 'cancel' || action === 'pause') {
         updateItemSet(preparingIds, item.id, false);
         if (action === 'cancel') statusText.value = t('edgeAi.status.cancelled');
       }
@@ -806,7 +923,6 @@ watch(actionContext.active, (active) => {
   stoppingActions.clear();
   prepareSeq.clear();
   loading.value = false;
-  probing.value = false;
   clearing.value = false;
   resetClearConfirm();
   preparingIds.value = new Set();
@@ -827,8 +943,23 @@ onBeforeUnmount(() => {
 .edge-hub {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-4);
-  padding: var(--fr-space-4) var(--fr-card-padding-inline, var(--fr-space-5));
+  gap: var(--fr-space-5);
+  padding: var(--fr-space-4) var(--fr-card-padding-inline, var(--fr-space-5)) var(--fr-space-5);
+  box-sizing: border-box;
+  min-width: 0;
+}
+.edge-btn-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.edge-btn-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+:deep(.el-button.is-loading) .edge-btn-icon {
+  display: none;
 }
 .edge-skeleton {
   display: flex;
@@ -837,7 +968,7 @@ onBeforeUnmount(() => {
   padding: var(--fr-space-4);
   background: var(--fr-color-surface-soft);
   border: 1px solid var(--fr-color-line);
-  border-radius: var(--fr-radius-md);
+  border-radius: var(--fr-radius-lg);
 }
 .edge-skeleton-line {
   display: block;
@@ -865,7 +996,8 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--fr-space-3);
-  align-items: start;
+  align-items: stretch;
+  min-width: 0;
 }
 .edge-card {
   display: flex;
@@ -874,16 +1006,24 @@ onBeforeUnmount(() => {
   padding: var(--fr-space-4);
   background: var(--fr-color-surface-soft);
   border: 1px solid var(--fr-color-line);
-  border-radius: var(--fr-radius-md);
+  border-radius: var(--fr-radius-lg);
+  box-sizing: border-box;
   min-width: 0;
 }
 .edge-overview-card {
-  gap: var(--fr-space-2);
+  gap: var(--fr-space-3);
+  padding: var(--fr-space-4);
+}
+.edge-overview-card .edge-card-header {
+  min-height: 36px;
+}
+.edge-hw-drawer {
+  grid-column: 1 / -1;
+  gap: var(--fr-space-3);
   padding: var(--fr-space-3) var(--fr-space-4);
 }
-.edge-inventory-card {
-  background: var(--fr-color-surface);
-  border-color: var(--fr-color-line);
+.edge-hw-drawer[hidden] {
+  display: none;
 }
 .edge-card-header {
   display: flex;
@@ -891,12 +1031,45 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: var(--fr-space-2);
   flex-wrap: wrap;
+  min-width: 0;
 }
-.edge-card-header h4 {
+.edge-card-header h4,
+.edge-inventory-title-row h4 {
   margin: 0;
   font-size: var(--fr-text-md);
   font-weight: 600;
+  line-height: 1.4;
   color: var(--fr-color-ink);
+}
+.edge-bento-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fr-space-3);
+  min-width: 0;
+}
+.edge-bento-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--fr-radius-md);
+  flex: none;
+  background: var(--fr-neutral-badge-bg);
+  color: var(--fr-neutral-badge-ink);
+}
+.edge-bento-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.edge-bento-icon.is-gpu {
+  background: var(--fr-success-soft);
+  color: var(--fr-success);
+}
+.edge-bento-icon.is-cpu,
+.edge-bento-icon.is-info {
+  background: var(--fr-info-soft);
+  color: var(--fr-info);
 }
 .edge-hw-verdict {
   display: inline-flex;
@@ -928,81 +1101,72 @@ onBeforeUnmount(() => {
   color: var(--fr-neutral-badge-ink);
   font-size: var(--fr-text-xs);
   font-weight: 500;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .edge-hw-facts {
-  margin: 0;
-  font-size: var(--fr-text-sm);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.edge-fact-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px var(--fr-space-2);
+  border-radius: var(--fr-radius-xs);
+  background: var(--fr-color-surface);
+  border: 1px solid var(--fr-border-subtle);
+  font-size: var(--fr-text-xs);
+  font-weight: 500;
   color: var(--fr-color-muted);
-  line-height: 1.5;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
-.edge-disclosure {
-  border-top: 1px solid var(--fr-border-subtle);
+.edge-hw-footer {
+  margin-top: auto;
   padding-top: var(--fr-space-2);
+  border-top: 1px solid var(--fr-border-subtle);
+  display: flex;
+  align-items: center;
 }
-.edge-disclosure-summary {
+.edge-hw-toggle {
   display: inline-flex;
   align-items: center;
   gap: var(--fr-space-1);
-  list-style: none;
-  min-height: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
+  font-family: inherit;
   font-size: var(--fr-text-xs);
   font-weight: 500;
   line-height: 1.4;
   color: var(--fr-color-muted);
   border-radius: var(--fr-radius-xs);
   padding: 2px var(--fr-space-1);
-  margin: 0 0 0 calc(var(--fr-space-1) * -1);
+  margin-inline-start: calc(var(--fr-space-1) * -1);
   user-select: none;
   transition: color var(--fr-duration-instant) var(--fr-ease-out);
 }
-.edge-disclosure-summary::-webkit-details-marker {
-  display: none;
-}
-.edge-disclosure-summary::marker {
-  content: '';
-}
-.edge-disclosure-summary::after {
-  content: none;
-  display: none;
-}
-.edge-disclosure-summary:hover {
+.edge-hw-toggle:hover {
   color: var(--fr-color-ink);
-  background: transparent;
 }
-.edge-disclosure[open] > .edge-disclosure-summary {
-  margin-bottom: 0;
-}
-.edge-disclosure-summary:focus-visible {
+.edge-hw-toggle:focus-visible {
   outline: var(--fr-focus-width) solid var(--fr-focus-color);
   outline-offset: 2px;
 }
-.edge-disclosure-chevron {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
+.edge-hw-chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
   transition: transform var(--fr-duration-instant) var(--fr-ease-out);
 }
-.edge-disclosure[open] > .edge-disclosure-summary .edge-disclosure-chevron {
-  transform: rotate(45deg);
-}
-.edge-hw-details-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fr-space-2);
-  padding-top: var(--fr-space-2);
+.edge-hw-chevron.is-open {
+  transform: rotate(90deg);
 }
 .edge-hardware-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--fr-space-2);
 }
 .edge-hw-chip {
@@ -1010,15 +1174,31 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--fr-space-2);
-  padding: var(--fr-space-1) var(--fr-space-2);
+  padding: var(--fr-space-2) var(--fr-space-3);
   background: var(--fr-color-surface);
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-sm);
+  box-sizing: border-box;
   min-width: 0;
 }
 .edge-hw-chip.is-ready {
-  border-color: var(--fr-color-line);
+  border-color: color-mix(in srgb, var(--fr-success) 24%, var(--fr-color-line));
   background: var(--fr-success-soft);
+}
+.edge-hw-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.edge-hw-chip-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--fr-color-muted);
+}
+.edge-hw-chip.is-ready .edge-hw-chip-icon {
+  color: var(--fr-success);
 }
 .edge-hw-label {
   font-size: var(--fr-text-xs);
@@ -1033,13 +1213,10 @@ onBeforeUnmount(() => {
   color: var(--fr-color-ink);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .edge-hw-chip.is-ready .edge-hw-value {
   color: var(--fr-success);
-}
-.edge-hw-details-footer {
-  display: flex;
-  justify-content: flex-end;
 }
 .edge-storage-summary {
   margin: 0;
@@ -1051,7 +1228,7 @@ onBeforeUnmount(() => {
 .edge-quota-bar {
   display: flex;
   gap: 2px;
-  height: 8px;
+  height: 6px;
   border-radius: var(--fr-radius-full);
   overflow: hidden;
   background: var(--fr-color-line);
@@ -1077,12 +1254,19 @@ onBeforeUnmount(() => {
 .edge-legend-dot[data-engine-dot="local-asr"] {
   background: var(--fr-warning);
 }
+.edge-storage-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-1);
+}
 .edge-quota-legend {
   display: flex;
   flex-wrap: wrap;
   gap: var(--fr-space-1) var(--fr-space-3);
   font-size: var(--fr-text-xs);
   color: var(--fr-color-muted);
+  line-height: 1.4;
 }
 .edge-legend-item {
   display: inline-flex;
@@ -1095,8 +1279,8 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 .edge-legend-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--fr-radius-full);
   display: inline-block;
   flex: none;
@@ -1104,120 +1288,290 @@ onBeforeUnmount(() => {
 .edge-clear-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--fr-action-gap);
 }
 .edge-clear-controls :deep(.el-button + .el-button),
 .edge-model-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
-.edge-inventory-groups {
+
+/* 去套娃主模型目录区 */
+.edge-inventory-section {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-4);
+  padding-top: var(--fr-space-1);
+  min-width: 0;
+}
+.edge-inventory-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-3);
+  min-width: 0;
+}
+.edge-inventory-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fr-space-2);
+  flex-wrap: wrap;
+}
+.edge-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fr-space-2);
+}
+.edge-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--fr-radius-full);
+  border: 1px solid var(--fr-color-line);
+  background: var(--fr-color-surface-soft);
+  color: var(--fr-color-muted);
+  font-family: inherit;
+  font-size: var(--fr-text-sm);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--fr-duration-instant) var(--fr-ease-out),
+    border-color var(--fr-duration-instant) var(--fr-ease-out),
+    color var(--fr-duration-instant) var(--fr-ease-out);
+}
+.edge-filter-pill:hover {
+  background: var(--fr-color-surface-hover);
+  color: var(--fr-color-ink);
+  border-color: var(--fr-color-line-strong);
+}
+.edge-filter-pill.is-active {
+  background: var(--fr-color-brand-soft);
+  border-color: var(--fr-color-brand-border);
+  color: var(--fr-color-brand-on-soft);
+  font-weight: 600;
+}
+.edge-filter-pill:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: 2px;
+}
+.edge-filter-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.edge-filter-count {
+  font-size: var(--fr-text-xs);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+.edge-inventory-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-5);
 }
 .edge-engine-group {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-2);
+  gap: var(--fr-space-3);
+  min-width: 0;
+}
+.edge-engine-group + .edge-engine-group {
+  padding-top: var(--fr-space-4);
+  border-top: 1px solid var(--fr-border-subtle);
 }
 .edge-engine-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--fr-space-2);
+  min-height: 26px;
 }
 .edge-engine-title {
   display: inline-flex;
   align-items: center;
   gap: var(--fr-space-2);
   margin: 0;
-  font-size: var(--fr-text-sm);
+  font-size: var(--fr-text-base);
   font-weight: 600;
+  line-height: 1.4;
   color: var(--fr-color-ink);
+  min-width: 0;
+}
+.edge-engine-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--fr-radius-xs);
+  flex: none;
+}
+.edge-engine-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.edge-engine-icon[data-engine-icon="local-translation"] {
+  background: var(--fr-color-brand-soft);
+  color: var(--fr-color-brand-strong);
+}
+.edge-engine-icon[data-engine-icon="local-ocr"] {
+  background: var(--fr-info-soft);
+  color: var(--fr-info);
+}
+.edge-engine-icon[data-engine-icon="local-tts"] {
+  background: var(--fr-success-soft);
+  color: var(--fr-success);
+}
+.edge-engine-icon[data-engine-icon="local-asr"] {
+  background: var(--fr-warning-soft);
+  color: var(--fr-warning);
 }
 .edge-engine-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--fr-space-2);
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-neutral-badge-bg);
+  color: var(--fr-neutral-badge-ink);
   font-size: var(--fr-text-xs);
-  color: var(--fr-color-muted);
+  font-weight: 500;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.edge-model-list {
+.edge-model-grid {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: var(--fr-space-3);
+  align-items: stretch;
+}
+.edge-model-tile {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-2);
-}
-.edge-model-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--fr-space-3);
-  padding: var(--fr-space-3);
-  background: var(--fr-color-surface-soft);
+  min-height: 142px;
+  padding: 14px;
+  background: var(--fr-color-surface);
   border: 1px solid var(--fr-color-line);
-  border-radius: var(--fr-radius-sm);
-  flex-wrap: wrap;
-  transition: border-color var(--fr-duration-instant) var(--fr-ease-out);
+  border-radius: var(--fr-radius-lg);
+  box-shadow: var(--fr-shadow-xs);
+  box-sizing: border-box;
+  min-width: 0;
+  transition:
+    border-color var(--fr-duration-instant) var(--fr-ease-out),
+    box-shadow var(--fr-duration-fast) var(--fr-ease-out),
+    transform var(--fr-duration-fast) var(--fr-ease-out);
 }
-.edge-model-row:hover {
-  border-color: var(--fr-color-line-strong);
+.edge-model-tile:hover {
+  border-color: var(--fr-color-brand-border);
+  box-shadow: var(--fr-shadow-md);
+  transform: translateY(-1px);
 }
-.edge-model-meta {
+.edge-model-tile[data-tile-phase="ready"] {
+  border-color: color-mix(in srgb, var(--fr-success) 30%, var(--fr-color-line));
+}
+.edge-model-tile[data-tile-phase="downloading"],
+.edge-model-tile[data-tile-phase="verifying"],
+.edge-model-tile[data-tile-phase="queued"] {
+  border-color: color-mix(in srgb, var(--fr-info) 42%, var(--fr-color-line));
+}
+.edge-model-tile[data-tile-phase="paused"] {
+  border-color: color-mix(in srgb, var(--fr-warning) 38%, var(--fr-color-line));
+}
+.edge-model-tile[data-tile-phase="error"] {
+  border-color: color-mix(in srgb, var(--fr-danger) 42%, var(--fr-color-line));
+}
+.edge-tile-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--fr-space-2);
+  min-width: 0;
+}
+.edge-model-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--fr-radius-md);
+  flex: none;
+}
+.edge-model-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.edge-model-icon[data-icon-kind="llm"],
+.edge-model-icon[data-icon-kind="translate"] {
+  background: var(--fr-color-brand-soft);
+  color: var(--fr-color-brand-strong);
+}
+.edge-model-icon[data-icon-kind="ocr"] {
+  background: var(--fr-info-soft);
+  color: var(--fr-info);
+}
+.edge-model-icon[data-icon-kind="tts"] {
+  background: var(--fr-success-soft);
+  color: var(--fr-success);
+}
+.edge-model-icon[data-icon-kind="asr"] {
+  background: var(--fr-warning-soft);
+  color: var(--fr-warning);
+}
+.edge-tile-metric {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--fr-radius-xs);
+  background: var(--fr-color-surface-soft);
+  font-size: var(--fr-text-xs);
+  font-family: var(--fr-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--fr-color-muted);
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.edge-tile-body {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-1);
   min-width: 0;
-  flex: 1 1 220px;
 }
-.edge-model-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--fr-space-2);
-  flex-wrap: wrap;
-}
-.edge-model-heading strong {
-  font-size: var(--fr-text-base);
+.edge-tile-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 13.5px;
   font-weight: 600;
+  line-height: 1.38;
   color: var(--fr-color-ink);
-}
-.edge-phase-pill {
-  padding: 2px var(--fr-space-2);
-  border-radius: var(--fr-radius-full);
-  font-size: var(--fr-text-xs);
-  font-weight: 500;
-  background: var(--fr-neutral-badge-bg);
-  color: var(--fr-neutral-badge-ink);
-}
-.edge-phase-pill[data-phase="ready"] {
-  background: var(--fr-success-soft);
-  color: var(--fr-success);
-}
-.edge-phase-pill[data-phase="downloading"],
-.edge-phase-pill[data-phase="verifying"],
-.edge-phase-pill[data-phase="queued"] {
-  background: var(--fr-info-soft);
-  color: var(--fr-info);
-}
-.edge-phase-pill[data-phase="paused"] {
-  background: var(--fr-warning-soft);
-  color: var(--fr-warning);
-}
-.edge-phase-pill[data-phase="error"] {
-  background: var(--fr-danger-soft);
-  color: var(--fr-danger);
+  overflow-wrap: anywhere;
 }
 .edge-model-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--fr-space-2);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fr-space-1) var(--fr-space-2);
   font-size: var(--fr-text-xs);
   color: var(--fr-color-muted);
   font-family: var(--fr-font-mono);
   font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 .edge-progress-track {
-  height: 6px;
+  height: 4px;
   border-radius: var(--fr-radius-full);
   background: var(--fr-color-line);
   overflow: hidden;
@@ -1225,92 +1579,117 @@ onBeforeUnmount(() => {
 }
 .edge-progress-fill {
   height: 100%;
+  border-radius: var(--fr-radius-full);
   background: var(--fr-color-brand);
   transition: width var(--fr-duration-fast) var(--fr-ease-out);
 }
-.edge-model-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--fr-action-gap);
-}
-.edge-mirror-bar {
+.edge-tile-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--fr-border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--fr-space-3);
-  flex-wrap: wrap;
-}
-.edge-mirror-segmented {
-  flex: 0 1 320px;
-  min-width: 220px;
-}
-.edge-mirror-badges {
-  display: flex;
-  flex-wrap: wrap;
   gap: var(--fr-space-2);
+  min-height: 28px;
+  min-width: 0;
 }
-.edge-mirror-pill {
+.edge-phase-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--fr-space-2);
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  padding: var(--fr-space-1) var(--fr-space-2);
-  border-radius: var(--fr-radius-full);
-  background: var(--fr-color-surface);
-  border: 1px solid var(--fr-color-line);
-  color: var(--fr-color-muted);
+  gap: 6px;
   font-size: var(--fr-text-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--fr-color-muted);
 }
-.edge-mirror-pill.is-reachable {
-  background: var(--fr-success-soft);
-  border-color: var(--fr-color-line);
+.edge-phase-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--fr-radius-full);
+  flex: none;
+  background: var(--fr-color-line-strong);
+}
+.edge-phase-pill[data-phase="ready"] {
   color: var(--fr-success);
 }
-.edge-mirror-pill.is-unreachable {
-  background: var(--fr-danger-soft);
-  border-color: var(--fr-color-line);
+.edge-phase-pill[data-phase="ready"] .edge-phase-dot {
+  background: var(--fr-success-indicator);
+}
+.edge-phase-pill[data-phase="downloading"],
+.edge-phase-pill[data-phase="verifying"],
+.edge-phase-pill[data-phase="queued"] {
+  color: var(--fr-info);
+}
+.edge-phase-pill[data-phase="downloading"] .edge-phase-dot,
+.edge-phase-pill[data-phase="verifying"] .edge-phase-dot,
+.edge-phase-pill[data-phase="queued"] .edge-phase-dot {
+  background: var(--fr-info);
+}
+.edge-phase-pill[data-phase="paused"] {
+  color: var(--fr-warning);
+}
+.edge-phase-pill[data-phase="paused"] .edge-phase-dot {
+  background: var(--fr-warning);
+}
+.edge-phase-pill[data-phase="error"] {
   color: var(--fr-danger);
 }
-.edge-mirror-host {
-  font-family: var(--fr-font-mono);
+.edge-phase-pill[data-phase="error"] .edge-phase-dot {
+  background: var(--fr-danger);
+}
+.edge-ondemand-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-info-soft);
+  color: var(--fr-info);
   font-size: var(--fr-text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.edge-mirror-latency {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.edge-ondemand-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
 }
-.edge-custom-mirror-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fr-space-2);
-  padding-top: var(--fr-space-2);
+.edge-model-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
-.edge-custom-mirror {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fr-space-1);
-  font-size: var(--fr-text-sm);
+.edge-model-actions :deep(.edge-tile-btn.el-button) {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--fr-radius-sm);
+  font-size: var(--fr-text-xs);
+  font-weight: 500;
+  border: 1px solid var(--fr-color-line);
+  background: var(--fr-color-surface-soft);
+  color: var(--fr-color-ink);
+  box-shadow: none;
+}
+.edge-model-actions :deep(.edge-tile-btn.is-download.el-button:not(.is-disabled):hover) {
+  background: var(--fr-color-brand-soft);
+  border-color: var(--fr-color-brand-border);
+  color: var(--fr-color-brand-on-soft);
+}
+.edge-model-actions :deep(.edge-tile-btn.is-remove.el-button) {
+  background: transparent;
   color: var(--fr-color-muted);
 }
-.edge-text-input {
-  height: var(--fr-control-min-height);
-  padding: 0 var(--fr-space-3);
-  background: var(--fr-color-surface);
-  color: var(--fr-color-ink);
-  border: 1px solid var(--fr-color-line-strong);
-  border-radius: var(--fr-control-radius);
-  font-size: var(--fr-text-base);
-  font-family: var(--fr-font-mono);
-}
-.edge-text-input:focus {
-  outline: 2px solid transparent;
-  border-color: var(--fr-color-brand);
-  box-shadow: var(--fr-focus-ring);
-}
-.edge-text-input:focus-visible {
-  outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: 2px;
+.edge-model-actions :deep(.edge-tile-btn.is-remove.el-button:not(.is-disabled):hover) {
+  background: var(--fr-danger-soft);
+  border-color: color-mix(in srgb, var(--fr-danger) 35%, var(--fr-color-line));
+  color: var(--fr-danger);
 }
 .edge-muted-note {
   margin: 0;
@@ -1318,11 +1697,12 @@ onBeforeUnmount(() => {
   color: var(--fr-color-muted);
   line-height: 1.5;
 }
-.edge-inline-error,
-.edge-hub-feedback.is-error {
+.edge-hub-feedback {
   margin: 0;
+  padding: var(--fr-space-2) var(--fr-space-3);
+  border-radius: var(--fr-radius-sm);
   font-size: var(--fr-text-sm);
-  color: var(--fr-danger);
+  line-height: 1.5;
 }
 .edge-hub-feedback.is-error {
   display: flex;
@@ -1330,28 +1710,37 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--fr-space-2);
+  background: var(--fr-danger-soft);
+  color: var(--fr-danger);
 }
 .edge-hub-feedback.is-status {
-  margin: 0;
-  font-size: var(--fr-text-sm);
+  background: var(--fr-success-soft);
   color: var(--fr-success);
 }
 @media (max-width: 760px) {
   .edge-overview-strip {
     grid-template-columns: minmax(0, 1fr);
   }
-  .edge-mirror-segmented {
-    flex: 1 1 100%;
-    min-width: 0;
+  .edge-hardware-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  .edge-hardware-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .edge-quota-segment,
   .edge-progress-fill,
-  .edge-disclosure-summary,
-  .edge-disclosure-chevron,
-  .edge-model-row {
+  .edge-hw-toggle,
+  .edge-hw-chevron,
+  .edge-filter-pill,
+  .edge-model-tile {
     transition: none;
+  }
+  .edge-model-tile:hover {
+    transform: none;
   }
   .edge-skeleton-line {
     animation: none;

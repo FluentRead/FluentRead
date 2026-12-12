@@ -33,6 +33,7 @@ vi.mock('element-plus/es/components/message-box/style/css', () => ({}));
 let app: App | undefined;
 let disposeBroadcast: (() => void) | undefined;
 const cleanups: Array<() => void> = [];
+const rawSetTimeout = globalThis.setTimeout;
 async function settle() {for (let i = 0; i < 16; i++) {await Promise.resolve(); await nextTick();}}
 afterEach(async () => {
     app?.unmount(); app = undefined; disposeBroadcast?.(); disposeBroadcast = undefined;
@@ -258,7 +259,11 @@ async function mountReading(service = 'openai') {
         const fn = handlers.get(target)?.onClick; expect(fn).toBeTypeOf('function');
         fn({target, currentTarget: target, stopPropagation() {}, preventDefault() {}});
     }
-    click('.fr-study-toolbar button', '读懂'); await settle();
+    click('.fr-study-toolbar button', '读懂');
+    for (let i = 0; i < 200 && !doc.querySelector('[data-reading-panel]'); i++) {
+        await new Promise<void>(resolve => rawSetTimeout(resolve, 5));
+        await settle();
+    }
     expect(doc.querySelector('[data-reading-panel]')).not.toBeNull(); expect(streams).toHaveLength(1);
     function finish(answer: string, stream = streams.at(-1)!) {
         for (const fn of stream.messages) fn({type: 'result', requestId: stream.request.requestId,

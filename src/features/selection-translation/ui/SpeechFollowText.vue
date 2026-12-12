@@ -5,7 +5,8 @@
 模块边界：不修改宿主页、不加载模型、不使用 HTML 字符串渲染；播放位置与生命周期由 SelectionTranslator 提供。
 -->
 <template>
-    <span><template v-for="token in tokens" :key="token.start"><span v-if="token.word" class="fr-speech-word" :class="{'fr-speech-current': isCurrent(token)}" :title="isCurrent(token) ? translateLegacy(progress?.estimated ? '跟读进度按句段时长估算' : '跟随语音词边界') : undefined">{{ token.text }}</span><template v-else>{{ token.text }}</template></template></span>
+    <span v-if="!progress">{{ text }}</span>
+    <span v-else><template v-for="token in tokens" :key="token.start"><span v-if="token.word" class="fr-speech-word" :class="{'fr-speech-current': isCurrent(token)}" :title="isCurrent(token) ? translateLegacy(progress.estimated ? '跟读进度按句段时长估算' : '跟随语音词边界') : undefined">{{ token.text }}</span><template v-else>{{ token.text }}</template></template></span>
 </template>
 <script setup lang="ts">
 import {computed} from 'vue';
@@ -15,7 +16,8 @@ const {translateLegacy}=useUiI18n();
 const props=defineProps<{text:string; offset:number; progress:SpeechProgress|null}>();
 const tokens=computed(()=>speechTextTokens(props.text));
 function isCurrent(token: SpeechTextToken): boolean {
-    return props.progress !== null && token.start + props.offset < props.progress.end && token.end + props.offset > props.progress.start;
+    const progress = props.progress!;
+    return token.start + props.offset < progress.end && token.end + props.offset > progress.start;
 }
 </script>
 <style scoped>

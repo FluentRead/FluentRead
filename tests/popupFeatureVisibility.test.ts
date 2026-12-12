@@ -541,6 +541,16 @@ describe('popup feature visibility', () => {
         expect(popup).not.toContain('class="service-tools"');
     });
 
+    it('lazy-loads diagnostic notices and non-default brand charms off the default popup cold-start path', () => {
+        const popup = source('src/app/popup/PopupApp.vue');
+        expect(popup).toContain("loader: () => import('@/src/features/self-help/ui/DiagnosticNotice.vue').then(mod => mod.default)");
+        expect(popup).toContain("loader: () => import('@/src/ui/components/PopupBrandIcon.vue').then(mod => mod.default)");
+        expect(popup).toContain('errorComponent:');
+        expect(popup).not.toMatch(/^import\s+DiagnosticNotice\s+from\b/m);
+        expect(popup).not.toMatch(/^import\s+PopupBrandIcon\s+from\b/m);
+        expect(popup).toContain('v-if="activeInterfaceSkin === \'default\'"');
+    });
+
     it('keeps two compact site switches without a visible domain and frames the service entry', () => {
         const site = source('src/app/popup/PopupSiteRule.vue');
         const preview = source('src/features/settings/ui/components/PopupPreview.vue');

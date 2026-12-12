@@ -475,27 +475,24 @@ function unregisterSessionStatefulTarget(session: FullPageSession | undefined, t
     }
 }
 
-function registerSessionStatefulTarget(
-    session: FullPageSession | undefined,
-    candidateOwner: HTMLElement,
-    target: HTMLElement,
-): void {
+function registerSessionStatefulTarget(session: FullPageSession | undefined, candidateOwner: HTMLElement, target: HTMLElement): void {
     prepareTranslationStyleRoot(target);
     if (!session?.active) return;
-    unregisterSessionStatefulTarget(session, target, true);
+    const existing = session.statefulAncestorsByTarget.get(target);
     const ancestors: Element[] = [];
-    let current: Element | null = candidateOwner;
-    let depth = 0;
-    while (current && depth < 512) {
-        depth += 1;
+    let sameChain = Boolean(existing);
+    for (let current: Element | null = candidateOwner, depth = 0; current && depth < 512; current = getComposedParent(current), depth += 1) {
+        if (sameChain && existing![depth] !== current) sameChain = false;
         ancestors.push(current);
-        let targets = session.statefulTargetsByAncestor.get(current);
-        if (!targets) {
-            targets = new Set();
-            session.statefulTargetsByAncestor.set(current, targets);
-        }
+    }
+    if (sameChain && existing!.length === ancestors.length) {
+        registerFullPageOutcomeTarget(session, target, getTranslationInvocationIdentity(session.translationConfig)); return;
+    }
+    unregisterSessionStatefulTarget(session, target, true);
+    for (const ancestor of ancestors) {
+        let targets = session.statefulTargetsByAncestor.get(ancestor);
+        if (!targets) session.statefulTargetsByAncestor.set(ancestor, targets = new Set());
         targets.add(target);
-        current = getComposedParent(current);
     }
     session.statefulAncestorsByTarget.set(target, ancestors);
     registerFullPageOutcomeTarget(session, target, getTranslationInvocationIdentity(session.translationConfig));
@@ -1309,24 +1306,22 @@ function scheduleDisconnectedCandidatePrune(session: FullPageSession): void {
     session.pruneTimer = window.setTimeout(() => runDisconnectedCandidatePrune(session), 0);
 }
 
-function discardOwnersRemovedByHost(
-    session: FullPageSession,
-    removedNodes: readonly Node[],
+function discardOwnersRemovedByHost(session: FullPageSession, removedNodes: ArrayLike<Node>,
     resolveRemovedOwners: RemovedTranslationOwnerResolver = getTranslationOwnersForRemovedNode,
-    beforeHostWrite?: () => void,
-): {removedAny: boolean; shouldRescan: boolean} {
+    beforeHostWrite?: () => void): {removedAny: boolean; shouldRescan: boolean} {
     const owners = new Set<HTMLElement>();
     let shouldRescan = false;
-    removedNodes.forEach((removed) => {
+    for (let index = 0; index < removedNodes.length; index += 1) {
+        const removed = removedNodes[index]!;
         const syntheticParent = removed.parentElement;
         const syntheticState = syntheticParent?.matches('[data-fr-translation-segment="true"]')
             ? getTranslationState(syntheticParent as HTMLElement)
             : undefined;
         // materializeCandidate 会在 MutationObserver 送达前把直属行内段移入自有片段；
         // 后代翻译 owner 仍存活于该精确片段中，不能当作宿主删除。
-        if (removed.isConnected && syntheticState?.syntheticSegment === true) return;
+        if (removed.isConnected && syntheticState?.syntheticSegment === true) continue;
         resolveRemovedOwners(removed).forEach((owner) => owners.add(owner));
-    });
+    }
     if (owners.size > 0) beforeHostWrite?.();
     owners.forEach((owner) => {
         const state = getTranslationState(owner);
@@ -1540,6 +1535,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
     if (!session.active || fullPageSession !== session) return;
     const core = getCurrentTranslationCore(session.scope);
     const siteAttributes = getSiteAdapterAttributeFilter(core.adapters);
+    const siteAttributeSet = siteAttributes ? new Set(siteAttributes) : null;
     // materialize 较宽行内段时，每个被移动来源节点都可能排入一条 childList 记录。
     // 精确快照在本次回调内稳定，因此每个 loading generation 只校验一次，
     // 避免进行 O(records) 次克隆。
@@ -1591,7 +1587,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
         }
         if (mayChangeTranslationModal(mutation, session.modal)) session.modalDirty = true;
         const siteAttributeMutation = mutation.type === 'attributes' && mutation.attributeName !== null &&
-            (siteAttributes === null || siteAttributes.includes(mutation.attributeName));
+            (siteAttributeSet === null || siteAttributeSet.has(mutation.attributeName));
         const controlAttributeMutation = mutation.type === 'attributes' &&
             (mutation.attributeName === 'value' || mutation.attributeName === 'type' || mutation.attributeName === 'name');
         // 默认新增观察的三个属性只影响 input；站点显式声明的依赖仍按其规则处理。
@@ -1601,26 +1597,24 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
             enqueueFullPageRescan(session, mutation.target); continue;
         }
         const preservesContext = isTextEquivalentHostReplacement(mutation);
-        const removedOwners = mutation.type === "childList"
-            ? discardOwnersRemovedByHost(session, Array.from(mutation.removedNodes), resolveRemovedOwners, reads.invalidate)
+        const removedOwners = mutation.type === "childList" && mutation.removedNodes.length > 0
+            ? discardOwnersRemovedByHost(session, mutation.removedNodes, resolveRemovedOwners, reads.invalidate)
             : {removedAny: false, shouldRescan: false};
         if (removedOwners.shouldRescan && mutationElement) enqueueFullPageRescan(session, mutationElement);
-        if (!siteAttributeMutation && mutationElement &&
-            !resolveStatefulMutationTarget(mutationElement) &&
-            core.shouldIgnoreMutation(mutationElement)) continue;
+        let statefulTarget: HTMLElement | false | undefined;
+        if (!siteAttributeMutation && mutationElement && !(statefulTarget = resolveStatefulMutationTarget(mutationElement)) && core.shouldIgnoreMutation(mutationElement)) continue;
         if (!preservesContext) invalidateContextSensitiveRequestCache(session);
         if (mutation.type === "childList") {
             for (const adapter of siteChildListAdapters) {
                 const root = adapter.childListRescanRoot?.(mutation, {url: core.url});
                 if (root && root.ownerDocument === document && root.isConnected && !siteChildListRoots!.has(root)) {
-                    siteChildListRoots!.add(root);
-                    enqueueFullPageRescan(session, root);
+                    siteChildListRoots!.add(root); enqueueFullPageRescan(session, root);
                 }
             }
             if (core.adapters.length && mutationElement) {
                 adapterScopeRoots.add(siteAttributes === null ? document.documentElement : getComposedParent(mutationElement) ?? mutationElement); // 循环后每根只扫一次，避免 O(记录数 × 条目数)
             }
-            const changedTarget = mutationElement ? resolveStatefulMutationTarget(mutationElement) : false;
+            const changedTarget = statefulTarget !== undefined ? statefulTarget : (mutationElement ? resolveStatefulMutationTarget(mutationElement) : false);
             const changedState = changedTarget ? getTranslationState(changedTarget) : undefined;
 
             // 宿主直属 childList 可能只是受保护 renderer 事务。可翻译来源与精确
@@ -1698,8 +1692,9 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
             attributeBatch.process(affectedRoot, mutationElement, mutation.target, mutation.attributeName, siteAttributeMutation);
         }
     }
+    const checkedAdapterTargets = new Set<HTMLElement>();
     for (const root of adapterScopeRoots.has(document.documentElement) ? [document.documentElement] : adapterScopeRoots) {
-        for (const target of resolveStatefulMutationTargets(session, root)) restoreStatefulTargetOutsideScope(session, target, reads);
+        for (const target of resolveStatefulMutationTargets(session, root)) if (!checkedAdapterTargets.has(target)) { checkedAdapterTargets.add(target); restoreStatefulTargetOutsideScope(session, target, reads); }
     }
     refreshFullPageModal(session);
     attributeBatch.flush();
@@ -1778,7 +1773,7 @@ export function invalidateFullPageTranslationSessionCache(): void { if (fullPage
 /** 新路由取消旧请求并重扫当前 DOM；旧页面的熔断和无需变更判定不能压住新页面。 */
 export function resetFullPageTranslationRouteState(): void {
     notifyFullPageTranslationDiagnostic(undefined);
-    if (fullPageSession) diagnosticTracker.clearSession(fullPageSession);
+    if (fullPageSession) { diagnosticTracker.clearSession(fullPageSession); scheduleDisconnectedCandidatePrune(fullPageSession); }
     cancelPendingHoverTranslation();
     translationSourceStability.reset();
     hoverBilingualRemountCapitulations = createBilingualRemountCapitulationRegistry();

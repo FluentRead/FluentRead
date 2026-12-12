@@ -336,37 +336,43 @@ function createBilingualTranslationContent(
     if (style?.class) content.classList.add(style.class);
 
     if (import.meta.env.BROWSER !== 'userscript' && renderOptions.personalCorrectionId) content.setAttribute('data-fr-personal-correction', 'true');
-    applyTranslationFontFamily(
-        content,
-        node,
-        renderOptions.sourceText,
-        renderOptions.matchSourceFont ?? (config.matchSourceFont !== false),
-        style?.usesFont === true,
-    );
+    // 纯只读构建阶段共用单次计算样式缓存，避免字体对齐、流动布局与 inside 列表重复触发 getComputedStyle。
+    withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            applyTranslationFontFamily(
+                content,
+                node,
+                renderOptions.sourceText,
+                renderOptions.matchSourceFont ?? (config.matchSourceFont !== false),
+                style?.usesFont === true,
+            );
 
-    // 本地骨架已把 provider 输出写为文本节点，直接做白名单迁移以保留公式命名空间。
-    // 其他调用方传入的 HTML 仍经过 DOMParser，并使用更严格的普通内联白名单。
-    const fragment = renderOptions.sourceSkeleton
-        ? document.createDocumentFragment()
-        : createSafeTranslationFragment(text);
-    if (renderOptions.sourceSkeleton) {
-        sanitizeChildren(renderOptions.sourceSkeleton, fragment, true);
-    }
-    content.appendChild(fragment);
-    prepareManpageTranslation(node, content);
-    // 换行只作用于本次渲染出的译文容器，原文 DOM 不受影响。
-    if (renderOptions.longParagraphLineBreak ?? config.longParagraphLineBreakEnabled) {
-        applyLongParagraphLineBreaks(content);
-    }
-    if (style?.inlineText) {
-        // 块容器负责换行，行内副本负责逐行标记；避免渐变覆盖整个段落底部和行尾留白。
-        const markedText = node.ownerDocument.createElement('span');
-        markedText.className = 'fluent-read-translation-text';
-        while (content.firstChild) markedText.appendChild(content.firstChild);
-        content.appendChild(markedText);
-    }
-    prepareBilingualFlowLayout(node, content);
-    prepareInsideListTranslation(node, content, renderOptions.translationBeforeOriginal ?? config.translationBeforeOriginal ?? false);
+            // 本地骨架已把 provider 输出写为文本节点，直接做白名单迁移以保留公式命名空间。
+            // 其他调用方传入的 HTML 仍经过 DOMParser，并使用更严格的普通内联白名单。
+            const fragment = renderOptions.sourceSkeleton
+                ? document.createDocumentFragment()
+                : createSafeTranslationFragment(text);
+            if (renderOptions.sourceSkeleton) {
+                sanitizeChildren(renderOptions.sourceSkeleton, fragment, true);
+            }
+            content.appendChild(fragment);
+            prepareManpageTranslation(node, content);
+            // 换行只作用于本次渲染出的译文容器，原文 DOM 不受影响。
+            if (renderOptions.longParagraphLineBreak ?? config.longParagraphLineBreakEnabled) {
+                applyLongParagraphLineBreaks(content);
+            }
+            if (style?.inlineText) {
+                // 块容器负责换行，行内副本负责逐行标记；避免渐变覆盖整个段落底部和行尾留白。
+                const markedText = node.ownerDocument.createElement('span');
+                markedText.className = 'fluent-read-translation-text';
+                while (content.firstChild) markedText.appendChild(content.firstChild);
+                content.appendChild(markedText);
+            }
+            prepareBilingualFlowLayout(node, content);
+            prepareInsideListTranslation(node, content, renderOptions.translationBeforeOriginal ?? config.translationBeforeOriginal ?? false);
+        },
+    );
     return content;
 }
 

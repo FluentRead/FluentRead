@@ -75,7 +75,8 @@ button:focus-visible, select:focus-visible { outline: var(--fr-focus-width, 2px)
 .brand-icon-link { display: inline-flex; flex: none; border-radius: var(--fr-radius-sm, 8px); }
 .brand-icon-link:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
 /* Logo 的圆角由图片透明轮廓提供；去除旧版粉色光晕投影，保持界面克制洁净。 */
-.brand img { display: block; width: 32px; height: 32px; border-radius: 0; box-shadow: none; }
+.brand-icon-link > .popup-brand-wrap { position: relative; display: inline-flex; flex: none; width: 32px; height: 32px; align-items: center; justify-content: center; }
+.brand img { display: block; width: 32px; height: 32px; border-radius: 0; box-shadow: none; object-fit: contain; }
 /* 只摇摆内部图像，点击区域和焦点框保持稳定；移开再进入可重播。 */
 .brand-icon-link[data-animated="true"]:is(:hover, :focus-visible) > :is(img, svg, .popup-brand-wrap) { animation: popup-brand-wiggle 1s ease-in-out; transform-origin: 50% 65%; }
 .popup-brand-tooltip.el-popper { max-width: min(240px, calc(100vw - 24px)); padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--fr-radius-sm, 8px); color: var(--ink); background: var(--surface); box-shadow: var(--fr-shadow-md); font-size: var(--fr-text-xs, 11px); line-height: 1.5; overflow-wrap: anywhere; }

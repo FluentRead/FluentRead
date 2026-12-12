@@ -62,7 +62,10 @@
             :aria-label="t('options.aboutWebsite')"
             :data-animated="config.animations"
           >
-            <PopupBrandIcon :skin="activeInterfaceSkin" src="/icon/128.png" />
+            <span v-if="activeInterfaceSkin === 'default'" class="popup-brand-wrap" data-brand-skin="default">
+              <img class="popup-brand-img" src="/icon/128.png" alt="" width="32" height="32" />
+            </span>
+            <PopupBrandIcon v-else :skin="activeInterfaceSkin" src="/icon/128.png" />
           </a>
         </ElTooltip>
         <div class="brand-copy">
@@ -549,11 +552,10 @@
 <script lang="ts" setup>
 import {ElTooltip, type TooltipInstance} from 'element-plus/es/components/tooltip/index';
 import PopupLanguageSelect from './PopupLanguageSelect.vue';
-import DiagnosticNotice from '@/src/features/self-help/ui/DiagnosticNotice.vue';
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic, type DiagnosticAction} from '@/src/services/diagnostics';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
 
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRefs, watch } from 'vue';
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRefs, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import type {Tabs} from 'webextension-polyfill';
 import {
@@ -564,7 +566,6 @@ import {
   subscribeConfig,
 } from '@/src/services/config/store';
 import { Setting } from '@element-plus/icons-vue';
-import PopupBrandIcon from '@/src/ui/components/PopupBrandIcon.vue';
 import {getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 import {normalizeConfig, type Config} from '@/src/core/config/model';
 import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
@@ -651,8 +652,40 @@ const setPageFontEntry = (element: unknown) => {pageFontEntry.value = element ? 
 const setPageFontFocusAnchor = (element: unknown) => {pageFontFocusAnchor.value = element ? element as HTMLElement : undefined;};
 const setDisplayModeTooltip = (tooltip: unknown) => {displayModeTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const ElDrawer = defineAsyncComponent(() => import('./PopupDrawer'));
+const defaultBrandIconFallback = {
+  render() {
+    return h('span', {class: 'popup-brand-wrap', 'data-brand-skin': 'default'}, [
+      h('img', {class: 'popup-brand-img', src: '/icon/128.png', alt: '', width: 32, height: 32}),
+    ]);
+  },
+};
+const PopupBrandIcon = defineAsyncComponent({
+  loader: () => import('@/src/ui/components/PopupBrandIcon.vue').then(mod => mod.default).catch(() => defaultBrandIconFallback),
+  delay: 0,
+  loadingComponent: defaultBrandIconFallback,
+  errorComponent: defaultBrandIconFallback,
+  onError(_error, _retry, fail) { fail(); },
+});
 const UiLanguageOnboarding = defineAsyncComponent(() => import('@/src/ui/components/UiLanguageOnboarding.vue'));
 const {language, t, translateLegacy} = useUiI18n();
+const diagnosticNoticeFallback = {
+  setup() {
+    return () => {
+      const code = pageDiagnostic.value?.code;
+      return h('span', {
+        class: 'fluentread-diagnostic-fallback',
+        'data-async-load-error': 'diagnostic',
+        'data-i18n-ignore': '',
+        role: 'alert',
+      }, t(code ? `diagnostics.${code}.summary` : 'diagnostics.context-invalid.summary'));
+    };
+  },
+};
+const DiagnosticNotice = defineAsyncComponent({
+  loader: () => import('@/src/features/self-help/ui/DiagnosticNotice.vue').then(mod => mod.default).catch(() => diagnosticNoticeFallback),
+  onError(_error, _retry, fail) { fail(); },
+  errorComponent: diagnosticNoticeFallback,
+});
 const version = browser.runtime.getManifest().version;
 // composition root 已等待配置服务；首次渲染直接使用完整快照，不能先暴露默认布局。
 const config = ref(normalizeConfig(runtimeConfig));
@@ -1265,7 +1298,6 @@ async function hydrate() {
   activeInterfaceSkin.value = resolveRuntimeInterfaceSkin(config.value.interfaceSkin, config.value.interfaceSkinMode);
   applyInterfaceSkin(activeInterfaceSkin.value);
   applyInterfaceFont(config.value.interfaceFont);
-  applyPopupHeightMode(popupUsesContentHeight.value);
   hydrated.value = true;
   if (isSafari.value && !showLanguageOnboarding.value) {
     await nextTick();

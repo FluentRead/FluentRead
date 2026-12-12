@@ -122,6 +122,7 @@ import {
     DROPBOX_DEFAULT_APP_KEY,
     DROPBOX_SCOPES,
     DROPBOX_SYNC_MESSAGE_TYPE,
+    DROPBOX_SYNC_STATE_KEY,
     DROPBOX_TOKEN_ENDPOINT,
 } from '@/src/platform/dropbox/constants';
 import {encryptDriveConfig} from '@/src/platform/google-drive/encryption';
@@ -367,5 +368,142 @@ describe('Dropbox sync service and background runtime', () => {
         mocks.tabUpdatedListeners.forEach(fn => fn(77, {status: 'loading'}));
         mocks.tabUpdatedListeners.forEach(fn => fn(77, {status: 'complete'}));
         await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalled());
+    });
+
+    it('defers service initialization, caches idle probes, recovers persisted MV3 previews, and handles pre-init probe races cleanly', async () => {
+        const mutations: ConfigMutationCoordinator = {run: vi.fn(async <T>(task: () => Promise<T>) => task()) as ConfigMutationCoordinator['run']};
+        const {configStorage} = await import('@/src/platform/storage/configStorageRuntime');
+
+        // 1. Idle single-probe caching: first tab event probes once & caches null; subsequent events are O(1) no-ops
+        vi.mocked(configStorage.getItem).mockClear();
+        const idleHandler = createDropboxSyncRuntime(mutations, {appKey: validAppKey});
+        expect(idleHandler.type).toBe(DROPBOX_SYNC_MESSAGE_TYPE);
+        const idleRemoved = mocks.tabRemovedListeners[mocks.tabRemovedListeners.length - 1]!;
+        const idleUpdated = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+        idleRemoved(99);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        idleRemoved(100);
+        idleUpdated(101, {status: 'loading'});
+        await Promise.resolve();
+        expect(configStorage.getItem).toHaveBeenCalledTimes(1);
+
+        // 2. Storage error during pre-init probe is swallowed without poisoning cache; concurrent probes dedupe
+        vi.mocked(configStorage.getItem).mockClear();
+        const errHandler = createDropboxSyncRuntime(mutations, {appKey: validAppKey});
+        expect(errHandler.type).toBe(DROPBOX_SYNC_MESSAGE_TYPE);
+        const errRemoved = mocks.tabRemovedListeners[mocks.tabRemovedListeners.length - 1]!;
+        let rejectFirst!: (err: Error) => void;
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(new Promise((_, reject) => {rejectFirst = reject;}));
+        errRemoved(11);
+        errRemoved(12);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        rejectFirst(new Error('transient read error'));
+        await Promise.resolve();
+        await Promise.resolve();
+        errRemoved(13);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(2));
+
+        // 3. MV3 restart recovery: unrelated tab probes & caches owner, second unrelated tab hits cached mismatch fast-path, owning tab clears state.prepared
+        await configStorage.setItem(DROPBOX_SYNC_STATE_KEY, {
+            version: 1,
+            connected: true,
+            accountId: 'dbid:1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {id: 'db-preview', expiresAt: Date.now() + 60_000, content: 'cipher', tabId: 77, clientId: 'db-client-77', format: 2, scope: 'settings'},
+        });
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+        const restarted = createDropboxSyncRuntime(mutations, {appKey: validAppKey});
+        expect(restarted.type).toBe(DROPBOX_SYNC_MESSAGE_TYPE);
+        const restartedRemoved = mocks.tabRemovedListeners[mocks.tabRemovedListeners.length - 1]!;
+        const restartedUpdated = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+        restartedRemoved(88);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        restartedRemoved(89);
+        await Promise.resolve();
+        expect(configStorage.getItem).toHaveBeenCalledTimes(1);
+        expect(configStorage.setItem).not.toHaveBeenCalled();
+        restartedUpdated(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.setItem).toHaveBeenCalled());
+        expect((await configStorage.getItem(DROPBOX_SYNC_STATE_KEY) as {prepared?: unknown})?.prepared).toBeUndefined();
+
+        // 4. Owning tab cancelTab rejection is swallowed
+        await configStorage.setItem(DROPBOX_SYNC_STATE_KEY, {
+            version: 1,
+            connected: true,
+            accountId: 'dbid:1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {id: 'db-err', expiresAt: Date.now() + 60_000, content: 'cipher', tabId: 77, clientId: 'db-client-77', format: 2, scope: 'settings'},
+        });
+        vi.mocked(configStorage.getItem).mockClear();
+        const swallow = createDropboxSyncRuntime(mutations, {appKey: validAppKey});
+        expect(swallow.type).toBe(DROPBOX_SYNC_MESSAGE_TYPE);
+        const swallowRemoved = mocks.tabRemovedListeners[mocks.tabRemovedListeners.length - 1]!;
+        swallowRemoved(88);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        vi.mocked(configStorage.getItem).mockRejectedValueOnce(new Error('cancelTab read failure'));
+        swallowRemoved(77);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(2));
+
+        // 5. Mid-probe init race with null probe -> does not cancel newly started prepare
+        vi.mocked(configStorage.getItem).mockClear();
+        const raceNull = createDropboxSyncRuntime(mutations, {appKey: validAppKey});
+        const raceNullUpdated = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+        let resolveNullProbe!: (v: unknown) => void;
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(new Promise(r => {resolveNullProbe = r;}));
+        raceNullUpdated(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        await raceNull.handle({type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'status'}, trustedContext);
+        resolveNullProbe(null);
+        await Promise.resolve();
+
+        // 6. Mid-probe init race WITH owner.clientId -> clears stale persisted preview
+        const staleWithClient = {
+            version: 1,
+            connected: true,
+            accountId: 'dbid:1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {id: 'db-stale-1', expiresAt: Date.now() + 60_000, content: 'c', tabId: 77, clientId: 'old-client', format: 2, scope: 'settings'},
+        };
+        await configStorage.setItem(DROPBOX_SYNC_STATE_KEY, staleWithClient);
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+        const raceWithClient = createDropboxSyncRuntime(mutations, {appKey: validAppKey});
+        const raceUpdated1 = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+        let resolveStale1!: (v: unknown) => void;
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(new Promise(r => {resolveStale1 = r;}));
+        raceUpdated1(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        await raceWithClient.handle({type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'status'}, trustedContext);
+        resolveStale1(staleWithClient);
+        await vi.waitFor(() => expect(configStorage.setItem).toHaveBeenCalled());
+        expect((await configStorage.getItem(DROPBOX_SYNC_STATE_KEY) as {prepared?: unknown})?.prepared).toBeUndefined();
+
+        // 7. Mid-probe init race WITHOUT owner.clientId -> safely returns undefined without touching persisted state
+        const staleNoClient = {
+            version: 1,
+            connected: true,
+            accountId: 'dbid:1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {id: 'db-stale-2', expiresAt: Date.now() + 60_000, content: 'c', tabId: 77, format: 2, scope: 'settings'},
+        };
+        await configStorage.setItem(DROPBOX_SYNC_STATE_KEY, staleNoClient);
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+        const raceNoClient = createDropboxSyncRuntime(mutations, {appKey: validAppKey});
+        const raceUpdated2 = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+        let resolveStale2!: (v: unknown) => void;
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(new Promise(r => {resolveStale2 = r;}));
+        raceUpdated2(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        await raceNoClient.handle({type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'status'}, trustedContext);
+        resolveStale2(staleNoClient);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(configStorage.setItem).not.toHaveBeenCalled();
     });
 });

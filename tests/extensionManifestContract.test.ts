@@ -1688,6 +1688,7 @@ describe('extension manifest capability contract', () => {
         expect(groups.map(group => group.name)).toEqual([
             'vite-preload',
             'vendor-storage',
+            'vendor-archive',
             'vue-runtime',
             'domain-parser',
             'zh-cn-catalog',

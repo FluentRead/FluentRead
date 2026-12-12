@@ -5,6 +5,8 @@
  * 模块边界：不复制序号、不重挂原文、不改宿主样式，不创建观察器；渲染工厂与状态层显式调用，移除译文即撤下全部布局影响。
  */
 
+import {getCachedComputedStyle} from '@/src/core/translation/dom';
+
 interface Inset {insetPx: number; sourceFontSize: number}
 interface ListContext {style: CSSStyleDeclaration; left: number; right: number; width: number; fontSize: number}
 const insets = new WeakMap<HTMLElement, Inset>();
@@ -15,7 +17,7 @@ const fontAttribute = 'data-fr-inside-list-source-size';
 
 function context(node: HTMLElement): ListContext | null {
     if (node.localName !== 'li') return null;
-    const style = node.ownerDocument.defaultView?.getComputedStyle(node);
+    const style = getCachedComputedStyle(node);
     if (!style || style.display !== 'list-item' || style.listStylePosition !== 'inside') return null;
     const box = node.getBoundingClientRect();
     const left = box.left + (Number.parseFloat(style.borderLeftWidth) || 0) + (Number.parseFloat(style.paddingLeft) || 0);

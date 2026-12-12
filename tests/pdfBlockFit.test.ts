@@ -217,6 +217,29 @@ describe('PDF layout overlay text fitting', () => {
         expect(fit.lines.length).toBeGreaterThanOrEqual(2);
         expect(fit.lineHeight / fit.fontSize).toBeGreaterThanOrEqual(1.24);
     });
+    it('handles dense multi-line and protected blocks with right-column heading expansion consistently', () => {
+        const blocks = [
+            // 左栏多行正文 + 右侧保留公式符号
+            {segmentIndex: 0, kind: 'text' as const, x: 40, y: 60, width: 220, height: 48, fontSize: 10, lineHeight: 14, lineCount: 3, fontWeight: 400 as const, fontFamily: 'Times', textAlign: 'left' as const},
+            {segmentIndex: -1, kind: 'formula' as const, preserveSource: true, x: 235, y: 72, width: 20, height: 14, fontSize: 10, lineHeight: 14, lineCount: 1, fontWeight: 400 as const, fontFamily: 'Times', textAlign: 'left' as const},
+            // 右栏单行短标题 + 同栏多行正文（单行标题可借用同栏右边界，同时仍受下方正文约束）
+            {segmentIndex: 1, kind: 'heading' as const, x: 310, y: 60, width: 80, height: 14, fontSize: 11, lineHeight: 14, lineCount: 1, fontWeight: 700 as const, fontFamily: 'Times', textAlign: 'left' as const},
+            {segmentIndex: 2, kind: 'text' as const, x: 310, y: 90, width: 220, height: 48, fontSize: 10, lineHeight: 14, lineCount: 3, fontWeight: 400 as const, fontFamily: 'Times', textAlign: 'left' as const},
+            // 位于标题延展区下方偏右的邻接块，验证 spaceRight > 0 时的二次下方扫描仍然精准生效
+            {segmentIndex: 3, kind: 'text' as const, x: 420, y: 80, width: 100, height: 10, fontSize: 10, lineHeight: 12, lineCount: 1, fontWeight: 400 as const, fontFamily: 'Times', textAlign: 'left' as const},
+        ];
+        const page = {pageNumber: 1, width: 600, height: 800, blocks, segmentIndexes: [0, 1, 2, 3]};
+        const overlays = pdfOverlayBlocks(page);
+        expect(overlays).toHaveLength(4);
+        const leftParagraph = overlays.find(entry => entry.block.segmentIndex === 0)!;
+        const rightHeading = overlays.find(entry => entry.block.segmentIndex === 1)!;
+        expect(leftParagraph.block.width).toBeCloseTo(193.5, 1);
+        expect(leftParagraph.spaceRight).toBe(0);
+        expect(rightHeading.spaceRight).toBeGreaterThan(100);
+        // 标题向右扩展覆盖 x=420 的下方块（y=80），spaceBelow 被准确限制在 80 - (60 + 14) - 1.5 = 4.5
+        expect(rightHeading.spaceBelow).toBeCloseTo(4.5, 1);
+    });
+
     it('resolves same-column right bounds across multiple multi-line blocks and stops right-neighbour scans beyond edge', () => {
         const heading = block(0, 320, 40, 80, 12, {lineCount: 1});
         const wideCol = block(1, 320, 70, 220, 30, {lineCount: 3});

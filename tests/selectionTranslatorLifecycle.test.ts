@@ -24,7 +24,7 @@ import * as modalDialogHost from '@/src/features/selection-translation/content/m
 import {beginMaterialCapture as beginCapture, completeMaterialCapture as completeCapture, type MaterialSelection} from '@/src/features/vocabulary/materialCapture';
 import {observeNativePdfSelectionCard} from '@/src/app/selection/cardVisibility';
 
-const selectionPorts = vi.hoisted(() => ({modules: {} as Record<string, any>, readingControls:false, evidence:undefined as any, shareMounted:false, share:vi.fn()}));
+const selectionPorts = vi.hoisted(() => ({modules: {} as Record<string, any>, readingControls:false, readingLoadError:null as Error | null, dictionaryLoadError:null as Error | null, evidence:undefined as any, shareMounted:false, share:vi.fn()}));
 vi.mock('webextension-polyfill', () => ({default: {
     get runtime() {return selectionPorts.modules['webextension-polyfill']?.runtime;},
     get extension() {return selectionPorts.modules['webextension-polyfill']?.extension;},
@@ -41,17 +41,31 @@ vi.mock('@/src/services/translation/client', () => ({
     translateTextBatch: (...args: unknown[]) => selectionPorts.modules['@/src/services/translation/client'].translateTextBatch(...args),
 }));
 vi.mock('@/src/features/reading-assistant/public', () => ({createReadingEvidenceAnchor: (_range:unknown,_selection:unknown,options:any) => {const anchor={locate:vi.fn(()=>'located'),check:vi.fn(()=>'available'),suspend:vi.fn(),clear:vi.fn(),dispose:vi.fn(),invalidate:options.onInvalidate};selectionPorts.evidence=anchor;return anchor}, captureReadingSelection: () => undefined}));
-vi.mock('@/src/features/reading-assistant/ui/panel/public', () => ({ReadingPanel: {
-    props:['initialAction','historyOnly','sourceTranslation','clearEvidence','checkEvidence','locateEvidence','sourceRevision'],emits:['view-change','play-source','source-change'],
-    setup:(props:any,{emit}:any)=>()=>selectionPorts.readingControls?Vue.h('div',{'data-reading-port':'','data-history':String(props.historyOnly),'data-revision':props.sourceRevision},[
-        Vue.h('button',{'data-reading-check':'',onClick:()=>props.checkEvidence()},'Check source'),
-        Vue.h('button',{'data-reading-locate':'',onClick:()=>props.locateEvidence('source quote')},'Locate source'),
-        Vue.h('button',{'data-reading-clear':'',onClick:()=>props.clearEvidence()},'Clear source'),
-        Vue.h('button',{'data-reading-view':'',onClick:()=>emit('view-change',{action:'grammar',history:false})},'Grammar view'),
-        Vue.h('button',{'data-reading-play':'',onClick:()=>emit('play-source',props.sourceTranslation.source)},'Play source'),
-        Vue.h('button',{'data-reading-change':'',onClick:()=>emit('source-change')},'Source changed'),
-    ]):null,
-}}));
+vi.mock('@/src/features/reading-assistant/ui/panel/public', () => ({
+    get ReadingPanel() {
+        if (selectionPorts.readingLoadError) throw selectionPorts.readingLoadError;
+        return {
+            props:['initialAction','historyOnly','sourceTranslation','clearEvidence','checkEvidence','locateEvidence','sourceRevision'],emits:['view-change','play-source','source-change'],
+            setup:(props:any,{emit}:any)=>()=>selectionPorts.readingControls?Vue.h('div',{'data-reading-port':'','data-history':String(props.historyOnly),'data-revision':props.sourceRevision},[
+                Vue.h('button',{'data-reading-check':'',onClick:()=>props.checkEvidence()},'Check source'),
+                Vue.h('button',{'data-reading-locate':'',onClick:()=>props.locateEvidence('source quote')},'Locate source'),
+                Vue.h('button',{'data-reading-clear':'',onClick:()=>props.clearEvidence()},'Clear source'),
+                Vue.h('button',{'data-reading-view':'',onClick:()=>emit('view-change',{action:'grammar',history:false})},'Grammar view'),
+                Vue.h('button',{'data-reading-play':'',onClick:()=>emit('play-source',props.sourceTranslation.source)},'Play source'),
+                Vue.h('button',{'data-reading-change':'',onClick:()=>emit('source-change')},'Source changed'),
+            ]):null,
+        };
+    },
+}));
+vi.mock('@/src/features/selection-translation/ui/DictionaryCardTools.vue', async original => {
+    const actual = await original<typeof import('@/src/features/selection-translation/ui/DictionaryCardTools.vue')>();
+    return {
+        get default() {
+            if (selectionPorts.dictionaryLoadError) throw selectionPorts.dictionaryLoadError;
+            return actual.default;
+        },
+    };
+});
 vi.mock('@/src/features/selection-translation/ui/SpeechFollowText.vue', () => ({default: {props: ['text'], setup: (props: {text: string}) => () => Vue.h('span', props.text)}}));
 vi.mock('@/src/features/vocabulary/material/public', () => ({
     captureMaterialSelection: (...args: unknown[]) => selectionPorts.modules['@/src/features/vocabulary/material/public'].captureMaterialSelection(...args),
@@ -127,8 +141,10 @@ function createSelectionTemplatePort() {
         }};
 }
 
+const rawSetImmediate = globalThis.setImmediate;
+const rawSetTimeout = globalThis.setTimeout;
 let app: Vue.App | undefined;
-afterEach(() => { app?.unmount(); app = undefined; selectionPorts.readingControls=false;selectionPorts.shareMounted=false;selectionPorts.share.mockClear();vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+afterEach(() => { app?.unmount(); app = undefined; selectionPorts.readingControls=false;selectionPorts.readingLoadError=null;selectionPorts.dictionaryLoadError=null;selectionPorts.shareMounted=false;selectionPorts.share.mockClear();vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 function mountSelection(privateContext = false, selectionAdapter?: Record<string, unknown>,
     targetOrProps: SelectionBuildTarget | Record<string, unknown> = 'chrome', readyOrTemplate: Promise<void> | boolean = Promise.resolve(),
@@ -5921,7 +5937,9 @@ it('connects rendered reading navigation, evidence and source playback to the cu
     fixture.state.selectionConfigVersion+=1;fixture.notifyConfig();await Vue.nextTick();await Promise.resolve();await Vue.nextTick();
     Object.assign(fixture.state,{snapshot:fixture.selectedSnapshot(text),selectedText:text,translationResult:'完整译文',showTooltip:true});await Vue.nextTick();
     const port=fixture.renderPort!;const history=[...port.root.querySelectorAll('button')].find(button=>button.textContent==='记录')!;
-    await port.click(history);await Vue.nextTick();expect(captureReading).toHaveBeenCalledOnce();expect(port.root.querySelector('[data-reading-port]')!.getAttribute('data-history')).toBe('true');
+    await port.click(history);
+    for (let i = 0; i < 200 && !port.root.querySelector('[data-reading-port]'); i++) {await new Promise<void>(resolve => rawSetImmediate(resolve)); await Vue.nextTick();}
+    expect(captureReading).toHaveBeenCalledOnce();expect(port.root.querySelector('[data-reading-port]')!.getAttribute('data-history')).toBe('true');
     const anchor=selectionPorts.evidence;
     await port.click(port.root.querySelector('[data-reading-check]')!);await port.click(port.root.querySelector('[data-reading-locate]')!);await port.click(port.root.querySelector('[data-reading-clear]')!);
     expect(anchor.check).toHaveBeenCalledOnce();expect(anchor.locate).toHaveBeenCalledWith('source quote');expect(anchor.suspend).toHaveBeenCalledOnce();
@@ -6292,5 +6310,89 @@ describe('Safari WebKit selection positioning, gesture recovery and CSS contract
         expect(css).toMatch(/\.fr-selection-indicator\s*\{[^}]*-webkit-appearance:\s*none;\s*appearance:\s*none;[^}]*background-color:\s*var\(--fr-color-surface\)/u);
         expect(css).toMatch(/\.fr-error-state button\s*\{[^}]*-webkit-appearance:\s*none;\s*appearance:\s*none;/u);
         expect(css).toMatch(/\.fr-error-state \.fr-recovery-primary\s*\{[^}]*background-color:\s*var\(--fr-color-brand-action\);\s*background-image:\s*var\(--fr-color-brand-action-gradient\)/u);
+    });
+
+    it('defers ReadingPanel, DictionaryCardTools, safe-area DOM probes, target menu filtering, and idle speech tokenization on cold start', async () => {
+        const {resolve} = await import('node:path');
+        const source = readFileSync(resolve(__dirname, '../src/features/selection-translation/ui/SelectionTranslator.vue'), 'utf8');
+        expect(source).toContain("loader: () => import('@/src/features/reading-assistant/ui/panel/public').then(mod => mod.ReadingPanel)");
+        expect(source).toContain("loader: () => import('./DictionaryCardTools.vue').then(mod => mod.default)");
+        expect(source).toContain('errorComponent:');
+        expect(source).not.toMatch(/^import\s+DictionaryCardTools\s+from\b/m);
+
+        const safeRect = {left: 44, top: 47, right: 956, bottom: 766, width: 912, height: 719};
+        const safeProbe = vi.spyOn(visualViewport, 'getSafeVisualViewportRect').mockReturnValue(safeRect);
+        const fixture = mountSelection();
+        expect(safeProbe).not.toHaveBeenCalled();
+        expect(fixture.state.filteredTargetOptions).toEqual([]);
+        // Cold-start first open with NO prior handleViewportResize() must apply safe-area insets despite ref() Proxy wrapping.
+        fixture.state.snapshot = {text: 'Cold start.', anchor: {left: 40, right: 140, top: 80, bottom: 100}, isForward: true};
+        fixture.state.updatePosition(false);
+        expect(safeProbe).toHaveBeenCalledOnce();
+        expect(fixture.state.viewportSize).toEqual(safeRect);
+        expect(Number.parseFloat(fixture.state.indicatorStyle.left)).toBeGreaterThanOrEqual(44);
+        expect(Number.parseFloat(fixture.state.indicatorStyle.top)).toBeGreaterThanOrEqual(47);
+
+        // Idle resize must not trigger a DOM safe-area probe.
+        fixture.state.snapshot = null;
+        fixture.state.showTooltip = false;
+        fixture.state.showIndicator = false;
+        fixture.state.handleViewportResize();
+        expect(safeProbe).toHaveBeenCalledOnce();
+
+        const {default: ActualSpeechFollowText} = await vi.importActual<{default: Vue.Component}>('@/src/features/selection-translation/ui/SpeechFollowText.vue');
+        const port = createSelectionTemplatePort();
+        const progress = Vue.ref<null | {start: number; end: number; estimated: boolean}>(null);
+        const speechApp = port.renderer.createApp({
+            setup: () => () => Vue.h(ActualSpeechFollowText, {text: 'Hello cold start world', offset: 0, progress: progress.value}),
+        });
+        speechApp.mount(port.root);
+        expect(port.root.textContent).toBe('Hello cold start world');
+        expect(port.root.querySelectorAll('.fr-speech-word')).toHaveLength(0);
+        progress.value = {start: 6, end: 10, estimated: false};
+        await Vue.nextTick();
+        expect(port.root.querySelectorAll('.fr-speech-word').length).toBeGreaterThan(0);
+        expect(port.root.querySelector('.fr-speech-current')?.textContent).toBe('cold');
+        speechApp.unmount();
+    });
+
+    it('renders accessible localized fallback instead of unhandled errors when async ReadingPanel or DictionaryCardTools fails to load', async () => {
+        selectionPorts.readingLoadError = new Error('Extension context invalidated');
+        selectionPorts.dictionaryLoadError = new Error('Extension context invalidated');
+        const text = 'curious';
+        const fixture = mountSelection(false, {acceptsRange: () => true, captureReading: () => ({text, context: text, sentence: text})}, {}, true);
+        fixture.config.harness = {...fixture.config.harness, enabled: true, service: services.openai, actions: ['meaning'], defaultAction: 'meaning'};
+        fixture.state.selectionConfigVersion += 1;
+        fixture.notifyConfig();
+        await Vue.nextTick();
+        Object.assign(fixture.state, {
+            snapshot: fixture.selectedSnapshot(text),
+            selectedText: text,
+            translationResult: '好奇的',
+            wordCard: {word: 'curious', normalizedWord: 'curious', phonetics: [], meanings: [{partOfSpeech: 'adjective', definitions: [{definition: 'eager to know'}]}], sources: []},
+            showTooltip: true,
+        });
+        await Vue.nextTick();
+        const port = fixture.renderPort!;
+        for (let i = 0; i < 100 && !port.root.querySelector('[data-async-load-error="dictionary"]'); i++) {
+            await new Promise<void>(resolve => rawSetTimeout(resolve, 2));
+            await Vue.nextTick();
+        }
+        const dictFallback = port.root.querySelector('[data-async-load-error="dictionary"]');
+        expect(dictFallback).not.toBeNull();
+        expect(dictFallback?.textContent).toContain('diagnostics.context-invalid.title');
+
+        const meaningBtn = [...port.root.querySelectorAll('.fr-study-toolbar button')].find(btn => btn.textContent?.trim() === '读懂')!;
+        await port.click(meaningBtn);
+        for (let i = 0; i < 100 && !port.root.querySelector('[data-async-load-error="reading"]'); i++) {
+            await new Promise<void>(resolve => rawSetTimeout(resolve, 2));
+            await Vue.nextTick();
+        }
+        const readingFallback = port.root.querySelector('[data-async-load-error="reading"]');
+        expect(readingFallback).not.toBeNull();
+        expect(readingFallback?.textContent).toContain('diagnostics.context-invalid.title');
+        expect(readingFallback?.textContent).toContain('diagnostics.context-invalid.detail');
+        expect(readingFallback?.querySelector('[role="alert"]')).not.toBeNull();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 });

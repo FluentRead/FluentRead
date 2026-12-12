@@ -5,13 +5,20 @@
  * 模块边界：该模块不发现候选、不请求翻译也不生成译文 HTML；来源指纹、合成段归档及漂移比对使用惰性文档副本，实际重挂仍保持真实页面节点；自动应用外壳许可随状态保存并在提交、修复和独立观察时向核心复验；runtime 负责会话编排，renderer 负责内容创建，本文件仅拥有 DOM 状态与可逆样式资源，重挂时撤下旧译文尺寸隔离并同步可信模板，避免跨 session 误删新结果。
  * 可信比较：忽略句子高亮写入公式的展示标记。
  */
-import {getTranslatableControlValueAttribute, isTranslationTooltip} from "@/src/core/translation/dom";
+import {
+    createSynchronousDomReadCache,
+    getTranslatableControlValueAttribute,
+    isTranslationTooltip,
+    setActiveDomReadCache,
+    withSynchronousDomReadCache,
+} from "@/src/core/translation/dom";
 import {getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
 import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
 import {getInlineCodeClass, inlineCodeNodesAreAllowed} from '@/src/core/translation/inlineCodeProtocol';
 import {isIdentifierLikeText, isTranslationTextNodeProtected} from "@/src/core/translation/text";
 import {clearTranslationFailedHost} from "@/src/features/full-page-translation/core/hostMarkers";
 import {withFullPageRestorationAnchors} from './viewportStability';
+import {allMutationNodesMatch} from './mutationObservation';
 import {disableBilingualRenderingContainment} from './renderingContainment';
 import {isPreparedManpageParagraph} from '@/src/core/translation/manpage';
 import {alignManpageTranslation} from './manpageLayout';
@@ -282,7 +289,8 @@ function synchronizeTranslationLayoutMeasurements(measurements: TranslationLayou
     layoutMeasurementVersions.set(measurements, layoutStyleVersion);
 }
 const layoutObserversByRoot = new WeakMap<TranslationLayoutObserverRoot, TranslationLayoutRootObserver>();
-const pendingLayoutRefreshes = new WeakSet<HTMLElement>();
+const pendingLayoutRefreshes = new Set<HTMLElement>();
+let layoutRefreshBatchScheduled = false;
 let bilingualOwnerRemountHandler: ((mutations: readonly MutationRecord[]) => void) | undefined;
 let bilingualArtifactCapitulationHandler:
     ((owner: HTMLElement, state: TranslationState) => void) | undefined;
@@ -1371,10 +1379,8 @@ function dirtyOverflowOwnerForMutation(
     if (state.phase !== 'translated' || state.mode !== 'bilingual' || state.kind !== 'content' ||
         !isTranslationSourceStructureOverflow(state.sourceStructureSignature)) return;
     if (isWithinTranslationArtifact(mutation.target, state)) return false;
-    if (mutation.type === 'childList') {
-        const changed = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
-        if (changed.length > 0 && changed.every((node) => isWithinTranslationArtifact(node, state))) return false;
-    }
+    if (mutation.type === 'childList' &&
+        allMutationNodesMatch(mutation, (node) => isWithinTranslationArtifact(node, state))) return false;
     if (mutation.type === 'attributes' && mutation.attributeName === 'style' &&
         semanticVisibilityStyle(mutation.target as Element, mutation.oldValue) ===
             semanticVisibilityStyle(mutation.target as Element,
@@ -1447,10 +1453,13 @@ function currentTranslationOwnerIsProtected(
     return current !== null;
 }
 
-function mutationChangesDescendantEligibility(mutation: MutationRecord): boolean {
+function mutationChangesDescendantEligibility(
+    mutation: MutationRecord,
+    hasForceTranslateAdapters = getCurrentTranslationCore().adapters.some(adapter => adapter.forceTranslate?.length),
+): boolean {
     if (mutation.type !== 'attributes' || mutation.target.nodeType !== 1) return false;
     // 站点覆盖选择器也可依赖普通 class/style；不能只比较通用语义类名。
-    if (getCurrentTranslationCore().adapters.some(adapter => adapter.forceTranslate?.length)) return true;
+    if (hasForceTranslateAdapters) return true;
     if (mutation.attributeName === 'class') {
         return semanticStructureClasses(mutation.oldValue) !==
             semanticStructureClasses((mutation.target as Element).getAttribute('class'));
@@ -1465,76 +1474,120 @@ function mutationChangesDescendantEligibility(mutation: MutationRecord): boolean
     return true;
 }
 
+function flushTranslationLayoutRefreshOwner(
+    owner: HTMLElement,
+    ensureTruncation: (target: HTMLElement) => boolean,
+    invalidateBatchCaches: () => void,
+): void {
+    const state = states.get(owner);
+    if (!state) return;
+    // 外部管理器拥有来源/工件生命周期；独立状态仍拥有布局租约。resize 可只
+    // 改变媒体查询而不产生 mutation，此时只复核在位的已提交工件，不恢复/中止。
+    if (bilingualLifecycleExternallyManaged?.()) {
+        if (owner.isConnected && state.phase === 'translated' && state.mode === 'bilingual' &&
+            state.kind === 'content' && state.bilingualContent?.parentNode === owner) {
+            ensureTruncation(owner);
+        }
+        return;
+    }
+
+    // 从当前检查点起，在所有 MutationObserver 回调之后执行；这样全文观察器可以先
+    // 注销自己的索引，再由独立悬浮翻译释放共享状态。
+    if (!owner.isConnected) {
+        if (state.phase === 'loading' && !state.controller.signal.aborted) state.layoutDetachedDiscard = true;
+        discardTranslation(owner, state);
+        invalidateBatchCaches();
+        return;
+    }
+    if (state.kind === 'content' && currentTranslationOwnerIsProtected(owner, state)) {
+        restoreTranslation(owner);
+        invalidateBatchCaches();
+        return;
+    }
+    if (state.phase === 'translated' && state.mode === 'bilingual' && state.kind === 'content') {
+        if (!currentBilingualSourceStructureMatches(owner, state)) {
+            // 结构签名包含 title/href 等会写入骨架的属性。宿主只改写这些属性时
+            // 可译文本未变，重建骨架并复用已提交译文，不能直接把译文撕下来：
+            // 悬停预览会反复增删链接 title，否则每次划过都会丢译文并重新请求。
+            if (bilingualSkeletonRefreshHandler?.(owner, state)) {
+                invalidateBatchCaches();
+                return;
+            }
+            restoreTranslation(owner);
+            invalidateBatchCaches();
+            return;
+        }
+        const previousWrapper = state.bilingualContent;
+        const wasAttached = previousWrapper?.parentNode === owner;
+        const repair = tryRepairBilingualTranslationArtifact(owner, state);
+        if ((repair === 'repaired' || repair === 'tolerated') && !(wasAttached && state.bilingualContent === previousWrapper)) {
+            // 译文节点插入/重挂会改变共享祖先几何；在同 owner 的 ensureTruncation 前先失效读数与布局缓存。
+            invalidateBatchCaches();
+        }
+        if (repair !== 'repaired' && repair !== 'tolerated') {
+            if (repair === 'capitulated') bilingualArtifactCapitulationHandler?.(owner, state);
+            restoreTranslation(owner);
+            invalidateBatchCaches();
+            return;
+        }
+    }
+    if (state.sourceStructureDirty) {
+        restoreTranslation(owner);
+        invalidateBatchCaches();
+        return;
+    }
+
+    const expectedArtifact = state.phase === "translated" && state.mode === "bilingual"
+        ? state.bilingualContent
+        : state.phase === "loading"
+            ? state.spinner
+            : state.phase === "error"
+                ? state.retryWrapper
+                : undefined;
+    if (expectedArtifact && expectedArtifact.parentNode !== owner) {
+        // 双语正文已在上方修复；加载、失败和控制元素不支持工件重挂。
+        restoreTranslation(owner);
+        invalidateBatchCaches();
+        return;
+    }
+
+    if (state.phase === "translated" && state.mode === "bilingual" &&
+        state.kind === "content" && state.bilingualContent?.parentNode === owner &&
+        !ensureTruncation(owner)) {
+        restoreTranslation(owner);
+        invalidateBatchCaches();
+    }
+}
+
+function flushPendingLayoutRefreshes(): void {
+    layoutRefreshBatchScheduled = false;
+    if (pendingLayoutRefreshes.size === 0) return;
+    const batch = Array.from(pendingLayoutRefreshes);
+    pendingLayoutRefreshes.clear();
+    // 同微任务内合并所有待复核 owner，共享祖先保护判定与布局读数并在任何 DOM/样式写入后立即失效。
+    const ensureTruncation = createTranslationTruncationLayoutBatch();
+    let readCache = createSynchronousDomReadCache();
+    const invalidateBatchCaches = () => {
+        layoutStyleVersion += 1;
+        readCache = createSynchronousDomReadCache();
+        setActiveDomReadCache(readCache);
+    };
+    for (const owner of batch) {
+        const versionBefore = layoutStyleVersion;
+        withSynchronousDomReadCache(readCache, () =>
+            flushTranslationLayoutRefreshOwner(owner, ensureTruncation, invalidateBatchCaches),
+        );
+        if (layoutStyleVersion !== versionBefore) readCache = createSynchronousDomReadCache();
+    }
+}
+
 function scheduleTranslationLayoutRefresh(owner: HTMLElement): void {
     if (pendingLayoutRefreshes.has(owner)) return;
     pendingLayoutRefreshes.add(owner);
-    const flush = () => {
-        pendingLayoutRefreshes.delete(owner);
-        const state = states.get(owner);
-        if (!state) return;
-        // 外部管理器拥有来源/工件生命周期；独立状态仍拥有布局租约。resize 可只
-        // 改变媒体查询而不产生 mutation，此时只复核在位的已提交工件，不恢复/中止。
-        if (bilingualLifecycleExternallyManaged?.()) {
-            if (owner.isConnected && state.phase === 'translated' && state.mode === 'bilingual' &&
-                state.kind === 'content' && state.bilingualContent?.parentNode === owner) {
-                ensureTranslationTruncationLayout(owner);
-            }
-            return;
-        }
-
-        // 从当前检查点起，在所有 MutationObserver 回调之后执行；这样全文观察器可以先
-        // 注销自己的索引，再由独立悬浮翻译释放共享状态。
-        if (!owner.isConnected) {
-            if (state.phase === 'loading' && !state.controller.signal.aborted) state.layoutDetachedDiscard = true;
-            discardTranslation(owner, state);
-            return;
-        }
-        if (state.kind === 'content' && currentTranslationOwnerIsProtected(owner, state)) {
-            restoreTranslation(owner);
-            return;
-        }
-        if (state.phase === 'translated' && state.mode === 'bilingual' && state.kind === 'content') {
-            if (!currentBilingualSourceStructureMatches(owner, state)) {
-                // 结构签名包含 title/href 等会写入骨架的属性。宿主只改写这些属性时
-                // 可译文本未变，重建骨架并复用已提交译文，不能直接把译文撕下来：
-                // 悬停预览会反复增删链接 title，否则每次划过都会丢译文并重新请求。
-                if (bilingualSkeletonRefreshHandler?.(owner, state)) return;
-                restoreTranslation(owner);
-                return;
-            }
-            const repair = tryRepairBilingualTranslationArtifact(owner, state);
-            if (repair !== 'repaired' && repair !== 'tolerated') {
-                if (repair === 'capitulated') bilingualArtifactCapitulationHandler?.(owner, state);
-                restoreTranslation(owner);
-                return;
-            }
-        }
-        if (state.sourceStructureDirty) {
-            restoreTranslation(owner);
-            return;
-        }
-
-        const expectedArtifact = state.phase === "translated" && state.mode === "bilingual"
-            ? state.bilingualContent
-            : state.phase === "loading"
-                ? state.spinner
-                : state.phase === "error"
-                    ? state.retryWrapper
-                    : undefined;
-        if (expectedArtifact && expectedArtifact.parentNode !== owner) {
-            // 双语正文已在上方修复；加载、失败和控制元素不支持工件重挂。
-            restoreTranslation(owner);
-            return;
-        }
-
-        if (state.phase === "translated" && state.mode === "bilingual" &&
-            state.kind === "content" && state.bilingualContent?.parentNode === owner &&
-            !ensureTranslationTruncationLayout(owner)) {
-            restoreTranslation(owner);
-        }
-    };
+    if (layoutRefreshBatchScheduled) return;
+    layoutRefreshBatchScheduled = true;
     const enqueue = globalThis.queueMicrotask ?? ((callback: VoidFunction) => Promise.resolve().then(callback));
-    enqueue(flush);
+    enqueue(flushPendingLayoutRefreshes);
 }
 
 function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot): TranslationLayoutRootObserver | undefined {
@@ -1547,6 +1600,8 @@ function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot
     const observer = new Observer((mutations) => {
         if (bilingualLifecycleExternallyManaged?.()) return;
         bilingualOwnerRemountHandler?.(mutations);
+        const checkedEligibilityElements = new Set<Element>();
+        let hasForceTranslateAdapters: boolean | undefined;
         mutations.forEach((mutation) => {
             const mutationOwner = stateOwnerForMutation(mutation, owners);
             if (mutationOwner) {
@@ -1574,19 +1629,24 @@ function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot
                     scheduleTranslationLayoutRefresh(owner);
                 }
             });
-            if (mutationChangesDescendantEligibility(mutation)) {
-                owners.forEach((ref) => {
-                    const owner = ref.deref();
-                    const state = owner ? states.get(owner) : undefined;
-                    if (!owner || !state) {
-                        owners.delete(ref);
-                        return;
-                    }
-                    const identityOwner = state.syntheticSegment ? state.syntheticHost : owner;
-                    if (identityOwner && element.contains(identityOwner)) {
-                        scheduleTranslationLayoutRefresh(owner);
-                    }
-                });
+            if (!checkedEligibilityElements.has(element)) {
+                hasForceTranslateAdapters ??= getCurrentTranslationCore().adapters.some(adapter => adapter.forceTranslate?.length);
+                if (mutationChangesDescendantEligibility(mutation, hasForceTranslateAdapters)) {
+                    checkedEligibilityElements.add(element);
+                    owners.forEach((ref) => {
+                        const owner = ref.deref();
+                        const state = owner ? states.get(owner) : undefined;
+                        if (!owner || !state) {
+                            owners.delete(ref);
+                            return;
+                        }
+                        if (pendingLayoutRefreshes.has(owner)) return;
+                        const identityOwner = state.syntheticSegment ? state.syntheticHost : owner;
+                        if (identityOwner && element.contains(identityOwner)) {
+                            scheduleTranslationLayoutRefresh(owner);
+                        }
+                    });
+                }
             }
         });
     });
@@ -1916,20 +1976,45 @@ export function ensureTranslationTruncationLayout(
     synchronizeTranslationLayoutMeasurements(measurements);
 
     const ancestors = translationLayoutAncestorChain(owner);
-    const watchElements = new Set(ancestors);
-    state.layoutWatchElements = watchElements;
+    const previousWatch = state.layoutWatchElements;
+    let watchChanged = !previousWatch || previousWatch.size !== ancestors.length;
+    if (!watchChanged) {
+        for (const ancestor of ancestors) {
+            if (!previousWatch!.has(ancestor)) { watchChanged = true; break; }
+        }
+    }
+    const watchElements = watchChanged ? new Set(ancestors) : previousWatch!;
+    if (watchChanged) state.layoutWatchElements = watchElements;
     refreshOwnershipIndex(owner, state);
-    updateTranslationLayoutObservers(owner, state, watchElements);
+    const ownerRootNode = owner.getRootNode();
+    const ownerObserverRoot = ownerRootNode.nodeType === 9
+        ? ownerRootNode as Document
+        : ownerRootNode.nodeType === 11 && "host" in ownerRootNode
+            ? ownerRootNode as ShadowRoot
+            : undefined;
+    if (watchChanged || !state.layoutObserverRoots?.size ||
+        (ownerObserverRoot && !state.layoutObserverRoots.has(ownerObserverRoot))) {
+        updateTranslationLayoutObservers(owner, state, watchElements);
+    }
 
     const chain = [owner, ...ancestors];
+    let releasedAnyOverride = false;
     for (const element of Array.from(state.layoutOverrideElements ?? [])) {
-        if (!chain.includes(element)) releaseTranslationLayoutOverride(owner, state, element);
+        if (!chain.includes(element)) {
+            releaseTranslationLayoutOverride(owner, state, element);
+            releasedAnyOverride = true;
+        }
     }
     // 先吸收宿主对已租用属性的改写；新增属性不能掩盖这些新的恢复基线。
     if (!reconcileTranslationLayoutOverrides(owner)) return false;
     synchronizeTranslationLayoutMeasurements(measurements);
-    const hasBilingualContent = state.mode === "bilingual" && state.kind === "content" &&
-        Boolean(owner.querySelector(BILINGUAL_ARTIFACT_SELECTOR));
+    const hasBilingualContent = state.mode === "bilingual" && state.kind === "content" && (
+        (Boolean(state.bilingualContent?.isConnected) &&
+            state.bilingualContent!.classList.contains('fluent-read-bilingual-content') &&
+            state.bilingualContent!.getAttribute('data-fr-translation-owned') === 'true' &&
+            owner.contains(state.bilingualContent!)) ||
+        Boolean(owner.querySelector(BILINGUAL_ARTIFACT_SELECTOR))
+    );
     let heightBoundary = !hasBilingualContent;
     let branch = owner;
     for (const element of chain) {
@@ -1961,7 +2046,7 @@ export function ensureTranslationTruncationLayout(
         }
         branch = element;
     }
-    refreshOwnershipIndex(owner, state);
+    if (releasedAnyOverride) refreshOwnershipIndex(owner, state);
     const reconciled = reconcileTranslationLayoutOverrides(owner);
     synchronizeTranslationLayoutMeasurements(measurements);
     return reconciled;
@@ -1975,11 +2060,11 @@ export function createTranslationTruncationLayoutBatch(): (owner: HTMLElement) =
 
 function releaseTranslationLayoutOverrides(owner: HTMLElement, state: TranslationState): void {
     state.layoutObserverRoots?.forEach((root) => releaseTranslationLayoutRoot(owner, root));
-    state.layoutObserverRoots?.clear();
+    state.layoutObserverRoots = undefined;
     Array.from(state.layoutOverrideElements ?? [])
         .forEach((element) => releaseTranslationLayoutOverride(owner, state, element));
     state.layoutOverrideElements?.clear();
-    state.layoutWatchElements?.clear();
+    state.layoutWatchElements = undefined;
 }
 
 function removeExtensionNode(node: Node | undefined): void {

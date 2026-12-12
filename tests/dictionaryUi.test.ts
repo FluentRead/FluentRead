@@ -69,6 +69,24 @@ describe('dictionary settings and card surfaces',()=>{
         await mount(Tools,{entry:{...EMPTY_DICTIONARY_FIELDS,word:'word',webUrl:'https://example.test/word',source:'Fixture',sourceUrl:'https://example.test/word'},workspace:defaultDictionaryWorkspace(),context:'',explanation:'',dark:true});
         expect(root.querySelector('iframe')).toBeNull();button('dictionary.openWeb').click();await settle();expect(root.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');expect(root.querySelector('a')?.getAttribute('rel')).toContain('noreferrer');button('dictionary.closeWeb').click();await settle();expect(root.querySelector('iframe')).toBeNull();
     });
+    it('defers offline original-layout iframe creation until its disclosure is toggled open and resets when html changes',async()=>{
+        const entry=reactive({...EMPTY_DICTIONARY_FIELDS,word:'word',html:'<p>Offline layout</p>',css:'p{color:inherit}',source:'Local',sourceUrl:''});
+        await mount(Tools,{entry,workspace:defaultDictionaryWorkspace(),context:'',explanation:'',dark:false});
+        const details=()=>root.querySelector<HTMLDetailsElement>('.fr-dictionary-original')!;
+        expect(details()).toBeTruthy();
+        expect(details().querySelector('iframe')).toBeNull();
+        details().open=true;details().dispatchEvent(new Event('toggle'));await settle();
+        expect(details().querySelector('iframe')?.getAttribute('srcdoc')).toContain('Offline layout');
+        // Clearing and restoring entry.html without remounting must reset originalOpen so the new closed disclosure stays lazy.
+        entry.html='';await settle();
+        expect(root.querySelector('.fr-dictionary-original')).toBeNull();
+        entry.html='<p>Updated offline layout</p>';await settle();
+        expect(details().querySelector('iframe')).toBeNull();
+        details().open=true;details().dispatchEvent(new Event('toggle'));await settle();
+        expect(details().querySelector('iframe')?.getAttribute('srcdoc')).toContain('Updated offline layout');
+        details().open=false;details().dispatchEvent(new Event('toggle'));await settle();
+        expect(details().querySelector('iframe')).toBeNull();
+    });
     it('places offline markup in a non-executable, network-isolated document',()=>{
         const result=dictionaryDocument('<script>bad()</script><iframe src="https://evil.test"></iframe><b onclick="bad()" style="color:red;background:url(https://evil.test/a)">safe</b><img src="https://evil.test/a"><img src="data:image/png;base64,AQI="><form><input value="a"></form><svg onload="bad()"></svg><style>@import "https://evil.test";p{color:blue}</style>','@import "evil";b{color:navy}',true);
         expect(result).not.toContain('<script');expect(result).not.toContain('onclick');expect(result).not.toContain('https://evil.test');expect(result).toContain("default-src 'none'");expect(result).toContain('data:image/png;base64,AQI=');expect(result).toContain('color-scheme:dark');

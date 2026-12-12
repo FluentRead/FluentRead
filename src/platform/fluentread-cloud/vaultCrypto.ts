@@ -265,7 +265,12 @@ async function deriveKek(
     iterations: number,
 ): Promise<CryptoKey> {
     const encoded = encoder.encode(passphrase);
-    const material = await cryptoApi.subtle.importKey('raw', encoded, 'PBKDF2', false, ['deriveKey']);
+    let material: CryptoKey;
+    try {
+        material = await cryptoApi.subtle.importKey('raw', encoded, 'PBKDF2', false, ['deriveKey']);
+    } finally {
+        encoded.fill(0);
+    }
     return cryptoApi.subtle.deriveKey(
         {name: 'PBKDF2', hash: 'SHA-256', iterations, salt},
         material,
@@ -285,7 +290,11 @@ export async function importVmkCryptoKey(
     const cryptoApi = getCrypto(runtime);
     const copy = new Uint8Array(new ArrayBuffer(rawVmk.byteLength));
     copy.set(rawVmk);
-    return cryptoApi.subtle.importKey('raw', copy, 'HKDF', false, ['deriveKey']);
+    try {
+        return await cryptoApi.subtle.importKey('raw', copy, 'HKDF', false, ['deriveKey']);
+    } finally {
+        copy.fill(0);
+    }
 }
 
 export function parseVaultMetaPayload(raw: unknown): VaultMetaPayload {

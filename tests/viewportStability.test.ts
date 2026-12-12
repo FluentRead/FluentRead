@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {
+    consumeSelfCompensatedScroll,
     createFullPageScrollController,
     noteViewportScrollDirection,
     resetViewportScrollDirections,
@@ -8,6 +9,7 @@ import {
     withFullPageViewportAnchor,
     withFullPageRestorationAnchors,
 } from '@/src/features/full-page-translation/content/viewportStability';
+import {createFullPageQueueState, noteFullPageScroll, type FullPageQueueState} from '@/src/features/full-page-translation/content/fullPageQueue';
 import {beginTranslation, markTranslationComplete, restoreAllTranslations, setBilingualContent}
     from '@/src/features/full-page-translation/content/state';
 
@@ -1044,6 +1046,41 @@ describe('全文翻译视口稳定性', () => {
         withFullPageViewportAnchor(() => { docDelta = 120; }, [docUpper]);
         expect(docY).toBe(420);
         expect(docAnchor.getBoundingClientRect().top).toBe(620);
+        // 文档自补偿产生的异步 scroll 事件应被消费，不翻转滚动方向、不误触发 onScroll。
+        const docQueue: FullPageQueueState = {...createFullPageQueueState(), inFlightCandidates: new Map(), scrollDirection: 'backward', lastScrollPosition: 300};
+        const onDocScroll = vi.fn();
+        noteFullPageScroll(docQueue, () => true, onDocScroll);
+        expect(docQueue.scrollDirection).toBe('backward');
+        expect(docQueue.lastScrollPosition).toBe(420);
+        expect(onDocScroll).not.toHaveBeenCalled();
+        // 第二批译文紧接着提交时，文档仍维持 backward 方向并继续补偿。
+        withFullPageViewportAnchor(() => { docDelta += 80; }, [docUpper]);
+        expect(docY).toBe(500);
+        expect(consumeSelfCompensatedScroll(null, 500)).toBe(true);
+        expect(consumeSelfCompensatedScroll(null, 500)).toBe(false);
+
+        // 容器自补偿同样在 noteFullPageScroll 中消费，不破坏连续批次的向上滚动保护；真实向下滚动则正常翻转。
+        const scrollerQueue: FullPageQueueState = {...createFullPageQueueState(), inFlightCandidates: new Map(), scrollDirection: 'backward'};
+        scrollTop = 600;
+        insertedDelta = 0;
+        scrollerQueue.surfaceScrollPositions.set(scroller, 600);
+        Object.defineProperty(document, 'elementFromPoint', {configurable: true, value: () => readingAnchor});
+        noteViewportScrollDirection(scroller, 'backward');
+        withFullPageViewportAnchor(() => { insertedDelta = 100; }, [upperMessages[1]!]);
+        expect(scrollTop).toBe(700);
+        const onScrollerScroll = vi.fn();
+        noteFullPageScroll(scrollerQueue, () => true, onScrollerScroll, scroller);
+        expect(scrollerQueue.scrollDirection).toBe('backward');
+        expect(scrollerQueue.surfaceScrollPositions.get(scroller)).toBe(700);
+        expect(onScrollerScroll).not.toHaveBeenCalled();
+        // 连续第二批仍命中 backward 锚点，避免向上滚动回弹。
+        withFullPageViewportAnchor(() => { insertedDelta += 90; }, [upperMessages[1]!]);
+        expect(scrollTop).toBe(790);
+        // 若用户随后主动向下滚动到远离补偿目标的位置，立即恢复 forward 方向并通知滚动。
+        scrollTop = 920;
+        noteFullPageScroll(scrollerQueue, () => true, onScrollerScroll, scroller);
+        expect(scrollerQueue.scrollDirection).toBe('forward');
+        expect(onScrollerScroll).toHaveBeenCalledTimes(1);
         resetViewportScrollDirections();
     });
 });

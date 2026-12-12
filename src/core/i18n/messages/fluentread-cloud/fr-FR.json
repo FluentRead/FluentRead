@@ -146,6 +146,8 @@
   "error.INSECURE_API_URL": "Les serveurs distants auto-hébergés doivent utiliser HTTPS.",
   "error.ROLLBACK_DETECTED": "Retour arrière cloud détecté ; synchronisation annulée.",
   "error.IDEMPOTENCY_CONFLICT": "Conflit de requête dupliquée. Réessayez.",
+  "error.INVALID_INPUT": "Saisie invalide. Vérifiez et réessayez.",
+  "error.PRIVACY_CONSENT_REQUIRED": "L’autorisation de collecte de l’adresse e-mail est requise pour vous connecter par e-mail.",
   "error.UNAVAILABLE": "Arrière-plan indisponible. Rechargez.",
   "error.SERVER_ERROR": "Erreur du service cloud. Réessayez."
 }

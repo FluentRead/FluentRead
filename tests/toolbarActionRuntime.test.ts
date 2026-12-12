@@ -107,6 +107,14 @@ describe('favorite translation service command (#1316)', () => {
         press();
         await settle();
         expect(api.tabs.sendMessage).not.toHaveBeenCalled();
+
+        // file:// 本地页面与 http(s) 一致支持常用服务快捷键循环（#1532 + #1396）
+        press({...tab, url: 'file:///Users/dev/docs/index.html'});
+        await settle();
+        expect(api.tabs.sendMessage).toHaveBeenCalledExactlyOnceWith(9,
+            {type: 'defaultServiceShortcutNotice', choices: ['免费翻译服务组合'], selectedIndex: 0}, {frameId: 0});
+        api.tabs.sendMessage.mockClear();
+        expect(api.tabs.sendMessage).not.toHaveBeenCalled();
         api.tabs.sendMessage.mockRejectedValueOnce(new Error('No receiving content script'));
         press(tab);
         await settle();

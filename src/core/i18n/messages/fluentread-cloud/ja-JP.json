@@ -146,6 +146,8 @@
   "error.INSECURE_API_URL": "リモートのセルフホスト接続先は HTTPS が必須です。",
   "error.ROLLBACK_DETECTED": "クラウドバージョンの巻き戻りを検出したため同期を中止しました。",
   "error.IDEMPOTENCY_CONFLICT": "重複リクエストが競合しました。再試行してください。",
+  "error.INVALID_INPUT": "入力内容が無効です。確認してもう一度お試しください。",
+  "error.PRIVACY_CONSENT_REQUIRED": "メールでログインするには、メールアドレスのデータ収集権限の許可が必要です。",
   "error.UNAVAILABLE": "バックグラウンドに接続できません。再読み込みしてください。",
   "error.SERVER_ERROR": "クラウドサービスエラー。時間をおいて再試行してください。"
 }

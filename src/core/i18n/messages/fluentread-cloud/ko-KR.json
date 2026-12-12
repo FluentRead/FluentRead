@@ -146,6 +146,8 @@
   "error.INSECURE_API_URL": "원격 셀프호스팅 서버는 HTTPS를 사용해야 합니다.",
   "error.ROLLBACK_DETECTED": "클라우드 버전 롤백이 감지되어 동기화를 중단했습니다.",
   "error.IDEMPOTENCY_CONFLICT": "중복 요청 충돌이 발생했습니다. 다시 시도하세요.",
+  "error.INVALID_INPUT": "입력이 올바르지 않습니다. 확인 후 다시 시도하세요.",
+  "error.PRIVACY_CONSENT_REQUIRED": "이메일로 로그인하려면 이메일 데이터 수집 권한을 허용해야 합니다.",
   "error.UNAVAILABLE": "백그라운드를 사용할 수 없습니다. 새로 고치세요.",
   "error.SERVER_ERROR": "클라우드 서비스 오류. 잠시 후 다시 시도하세요."
 }

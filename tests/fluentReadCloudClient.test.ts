@@ -228,6 +228,23 @@ describe('fluentread-cloud HTTP client', () => {
         fetchMock.mockResolvedValueOnce(new Response('oops', {status: 500}));
         await expect(client.getQuota()).rejects.toMatchObject({code: 'SERVER_ERROR'});
         expect(invalidated).toHaveBeenCalledTimes(3);
+
+        // RSEC-5: Retried 401 with INVALID_OTP (e.g. step-up deleteAccount with wrong OTP after token refresh) must NOT invalidate session
+        tokens = {accessToken: 'expired-acc', accessExpiresAt: nowMs + 600_000, refreshToken: 'ref-ok', refreshExpiresAt: nowMs + 600_000, sessionId: 's1'};
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'UNAUTHORIZED', message: 'expired'}}, 401));
+        fetchMock.mockResolvedValueOnce(jsonResponse({access_token: 'acc-stepup', access_expires_in: 900, refresh_token: 'ref-stepup', refresh_expires_in: 86400, session_id: 's1'}));
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'INVALID_OTP', message: 'wrong otp'}}, 401));
+        await expect(client.deleteAccount('000000')).rejects.toMatchObject({code: 'INVALID_OTP'});
+        expect(invalidated).toHaveBeenCalledTimes(3);
+
+        // RSEC-10: logout() refreshes an expired access token before revoking the session on the server
+        tokens = {accessToken: 'expired-acc', accessExpiresAt: nowMs - 1_000, refreshToken: 'ref-logout', refreshExpiresAt: nowMs + 600_000, sessionId: 's1'};
+        fetchMock.mockResolvedValueOnce(jsonResponse({access_token: 'acc-logout-fresh', access_expires_in: 900, refresh_token: 'ref-logout-2', refresh_expires_in: 86400, session_id: 's1'}));
+        fetchMock.mockResolvedValueOnce(new Response(null, {status: 204}));
+        await client.logout();
+        const logoutCall = fetchMock.mock.calls.at(-1)!;
+        expect(String(logoutCall[0])).toContain('/v1/auth/logout');
+        expect(new Headers(logoutCall[1]?.headers).get('Authorization')).toBe('Bearer acc-logout-fresh');
     });
 
     it('covers vault meta, slots, delete, reset, and HTTP status error mappings', async () => {

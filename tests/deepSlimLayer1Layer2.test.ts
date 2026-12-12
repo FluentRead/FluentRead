@@ -951,6 +951,60 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
         expect(subframeDomain.shouldAutoTranslatePage('https://a.com', {on: true, autoTranslate: true, alwaysTranslateDomains: []})).toBe(true);
         expect(subframeDomain.shouldAutoTranslatePage('https://a.com', {on: true, autoTranslate: false, alwaysTranslateDomains: ['a.com']})).toBe(true);
 
+        // API 1:1 契约守卫：内容脚本别名 subframeDomain 必须与 domain.ts 导出及 matcher 方法完全一致，防止生产构建缺失方法崩溃（RUX-7）。
+        expect(Object.keys(subframeDomain).sort()).toEqual(Object.keys(fullDomain).sort());
+
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://sub.example.com', {
+            on: false,
+            informationHighlight: {enabled: true},
+        })).toBe(false);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://sub.example.com', {
+            on: true,
+            disabledExtensionDomains: ['example.com'],
+            informationHighlight: {enabled: true},
+        })).toBe(false);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://sub.example.com', {
+            on: true,
+            informationHighlightEnabledDomains: ['example.com'],
+            informationHighlightDisabledDomains: ['example.com'],
+            informationHighlight: {enabled: true},
+        })).toBe(false);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://sub.example.com', {
+            on: true,
+            informationHighlightEnabledDomains: ['example.com'],
+            informationHighlight: {enabled: false},
+        })).toBe(true);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://other.org', {
+            on: true,
+            informationHighlightEnabledDomains: ['example.com'],
+            informationHighlight: {enabled: true},
+        })).toBe(true);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://other.org', {
+            on: true,
+        })).toBe(false);
+
+        const highlightConfig = {
+            on: true,
+            autoTranslate: false,
+            alwaysTranslateDomains: ['example.com'],
+            disabledExtensionDomains: ['blocked.test'],
+            informationHighlight: {enabled: false},
+            informationHighlightEnabledDomains: ['example.com'],
+            informationHighlightDisabledDomains: ['muted.example'],
+        };
+        const fullMatcher = fullDomain.createSiteRuleMatcher(highlightConfig);
+        const subframeHighlightMatcher = subframeDomain.createSiteRuleMatcher(highlightConfig);
+        expect(Object.keys(subframeHighlightMatcher).sort()).toEqual(Object.keys(fullMatcher).sort());
+        for (const url of ['https://sub.example.com/a', 'https://muted.example/b', 'https://blocked.test/c', 'https://neutral.org/d']) {
+            expect(subframeHighlightMatcher.shouldAutoEnableInformationHighlight(url), url)
+                .toBe(fullMatcher.shouldAutoEnableInformationHighlight(url));
+        }
+        subframeHighlightMatcher.update({...highlightConfig, on: false});
+        expect(subframeHighlightMatcher.shouldAutoEnableInformationHighlight('https://sub.example.com/a')).toBe(false);
+        subframeHighlightMatcher.update({...highlightConfig, informationHighlight: {enabled: true}});
+        expect(subframeHighlightMatcher.shouldAutoEnableInformationHighlight('https://neutral.org/d')).toBe(true);
+        expect(subframeHighlightMatcher.shouldAutoEnableInformationHighlight('https://muted.example/b')).toBe(false);
+
         const matcher = subframeDomain.createSiteRuleMatcher({
             on: true,
             autoTranslate: false,

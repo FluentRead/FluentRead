@@ -262,6 +262,19 @@ describe('runtimeMutationOwnership 边界与变更归属判定', () => {
         const p1 = document.getElementById('p1') as HTMLElement;
         const checks = new WeakMap<TranslationState, boolean>();
 
+        // 0. 同值属性复写（oldValue === getAttribute(attributeName)）直接视为无变化自有/噪声记录 -> true
+        const unchangedAttr = document.createElement('div');
+        unchangedAttr.setAttribute('data-state', 'open');
+        root.appendChild(unchangedAttr);
+        expect(isOwnTranslationMutation({
+            type: 'attributes',
+            target: unchangedAttr,
+            attributeName: 'data-state',
+            oldValue: 'open',
+            addedNodes: [],
+            removedNodes: [],
+        } as unknown as MutationRecord, checks)).toBe(true);
+
         // 1. 孤儿 owner class mutation 消费返回 true
         const orphanOwner = document.createElement('div');
         orphanOwner.className = 'keep fluent-read-bilingual';

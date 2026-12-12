@@ -247,17 +247,26 @@ export function convertHypothesisAnnotationsToPdfAnnotations(
 
     const indexedBlocks = indexPdfBlocks(pages, segments);
     const candidates: PdfAnnotation[] = [];
+    const seenIds = new Set<string>();
     let skipped = 0;
 
     const rawItems = parseHypothesisJsonPayload(input);
     for (let index = 0; index < rawItems.length; index += 1) {
+        if (candidates.length >= PDF_ANNOTATION_LIMIT) {
+            skipped += rawItems.length - index;
+            break;
+        }
         const item = rawItems[index];
         if (!isObjectRecord(item)) {
             skipped += 1;
             continue;
         }
-        const selector = readSelectorInfo(item);
         const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 100) : `hypothesis-${index + 1}`;
+        if (seenIds.has(id)) {
+            skipped += 1;
+            continue;
+        }
+        const selector = readSelectorInfo(item);
         const note = typeof item.text === 'string' ? item.text.trim() : '';
         const tags = Array.isArray(item.tags) ? item.tags : undefined;
         const color = resolveHypothesisColorTag(tags);
@@ -292,12 +301,21 @@ export function convertHypothesisAnnotationsToPdfAnnotations(
             skipped += 1;
             continue;
         }
+        seenIds.add(normalized.id);
         candidates.push(normalized);
     }
 
     for (let index = 0; index < domHighlights.length; index += 1) {
+        if (candidates.length >= PDF_ANNOTATION_LIMIT) {
+            skipped += domHighlights.length - index;
+            break;
+        }
         const highlight = domHighlights[index]!;
         const id = highlight.id?.trim() ? highlight.id.trim().slice(0, 100) : `hypothesis-dom-${index + 1}`;
+        if (seenIds.has(id)) {
+            skipped += 1;
+            continue;
+        }
         const normalized = normalizePdfAnnotations([{
             id,
             page: highlight.page,
@@ -311,12 +329,11 @@ export function convertHypothesisAnnotationsToPdfAnnotations(
             skipped += 1;
             continue;
         }
+        seenIds.add(normalized.id);
         candidates.push(normalized);
     }
 
-    const deduped = normalizePdfAnnotations(candidates, pages.length);
-    skipped += candidates.length - deduped.length;
-    return {annotations: deduped, skipped};
+    return {annotations: candidates, skipped};
 }
 
 /** 从已挂载的 PDF 阅读器 DOM 读取 Hypothesis 渲染的 `<hypothesis-highlight>` 矩形（零凭据、零网络请求）。 */
@@ -327,8 +344,16 @@ export function captureHypothesisDomHighlights(
     if (!root || !pages.length) return [];
     const validPages = new Set(pages.map(page => page.pageNumber));
     const elements = Array.from(root.querySelectorAll('hypothesis-highlight'));
-    const highlights: HypothesisDomHighlight[] = [];
-    for (let index = 0; index < elements.length && highlights.length < PDF_ANNOTATION_LIMIT; index += 1) {
+    type MutableDomHighlight = {
+        id: string;
+        page: number;
+        quote: string;
+        tags?: string[];
+        rects: PdfAnnotationRect[];
+    };
+    const highlights: MutableDomHighlight[] = [];
+    const grouped = new Map<string, MutableDomHighlight>();
+    for (let index = 0; index < elements.length; index += 1) {
         const element = elements[index]!;
         const layer = element.closest('[data-fluentread-pdf-text]');
         const frame = layer?.closest('.pdf-page-frame')?.getBoundingClientRect();
@@ -345,8 +370,32 @@ export function captureHypothesisDomHighlights(
         }));
         const rawTags = element.getAttribute('data-hypothesis-tags');
         const tags = rawTags ? rawTags.split(',').map(tag => tag.trim()).filter(Boolean) : undefined;
+        const explicitId = element.getAttribute('data-hypothesis-id')?.trim();
+        if (explicitId) {
+            const key = `${page}\0${explicitId}`;
+            const existing = grouped.get(key);
+            if (existing) {
+                existing.quote = `${existing.quote} ${quote}`.slice(0, 4000);
+                const remaining = 128 - existing.rects.length;
+                if (remaining > 0) existing.rects.push(...rects.slice(0, remaining));
+                if (!existing.tags && tags?.length) existing.tags = tags;
+                continue;
+            }
+            if (highlights.length >= PDF_ANNOTATION_LIMIT) break;
+            const entry: MutableDomHighlight = {
+                id: explicitId,
+                page,
+                quote,
+                ...(tags?.length ? {tags} : {}),
+                rects,
+            };
+            grouped.set(key, entry);
+            highlights.push(entry);
+            continue;
+        }
+        if (highlights.length >= PDF_ANNOTATION_LIMIT) break;
         highlights.push({
-            id: element.getAttribute('data-hypothesis-id') || `hypothesis-dom-${index + 1}`,
+            id: `hypothesis-dom-${index + 1}`,
             page,
             quote,
             ...(tags?.length ? {tags} : {}),

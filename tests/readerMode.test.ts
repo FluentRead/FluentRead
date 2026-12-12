@@ -78,16 +78,69 @@ describe('当前页正文提取与安全清洗', () => {
     it('sanitizes scripts, event handlers and script URLs while keeping text, images and links', () => {
         const html = sanitizeReaderArticleHtml(
             '<p>Text <img src="https://example.com/a.png" onerror="evil()" srcset="x 1x"> <script>evil()</script>'
-            + '<a href="javascript:evil()">link</a><a href="https://example.com/next" target="_blank">next</a>'
+            + '<a href="javascript:evil()" target="_top" rel="opener">link</a><a href="https://example.com/next" target="_blank">next</a>'
             + '<a href="mailto:reader@example.com">mail</a>'
             + '<iframe src="https://evil.example"></iframe><svg onload="evil()"></svg></p>',
-            page(''),
+            page('', 'https://example.com/dir/page'),
         );
         expect(html).not.toMatch(/script|iframe|svg|onerror|onload|javascript:/u);
-        expect(html).toContain('<img src="https://example.com/a.png" srcset="x 1x">');
-        expect(html).toContain('<a href="https://example.com/next" target="_blank">next</a>');
-        expect(html).toContain('<a href="mailto:reader@example.com">mail</a>');
+        expect(html).toContain('<img src="https://example.com/a.png" srcset="https://example.com/dir/x 1x">');
+        expect(html).toContain('<a>link</a>');
+        const parsed = parseHTML(`<div>${html}</div>`).document;
+        const links = Array.from(parsed.querySelectorAll('a'));
+        expect(links[1]!.getAttribute('href')).toBe('https://example.com/next');
+        expect(links[1]!.getAttribute('target')).toBe('_blank');
+        expect(links[1]!.getAttribute('rel')).toBe('noopener noreferrer');
+        expect(links[2]!.getAttribute('href')).toBe('mailto:reader@example.com');
+        expect(links[2]!.getAttribute('target')).toBe('_blank');
+        expect(links[2]!.getAttribute('rel')).toBe('noopener noreferrer');
         expect(html).toContain('Text');
+    });
+
+    it('enforces strict element/attribute allowlist, resolves relative URLs, and blocks srcset/RAWTEXT/CSS smuggling', () => {
+        const doc = page('', 'https://example.com/blog/post/');
+        const html = sanitizeReaderArticleHtml(
+            '<article style="background:url(https://tracker.example/x)" ping="https://evil.example" background="https://evil.example/bg.png">'
+            + '<noembed><img src="https://evil.example/x" onerror="alert(1)"></noembed>'
+            + '<noframes><p>legacy</p></noframes>'
+            + '<xmp>raw</xmp>'
+            + '<title>fake-title</title>'
+            + '<audio src="https://evil.example/a.mp3" autoplay></audio>'
+            + '<video poster="https://evil.example/p.png"></video>'
+            + '<marquee>scroll</marquee>'
+            + '<a href="./sub" name="clobber" id="sec1">RelLink</a>'
+            + '<img src="../img/pic.png" alt="Pic" width="100" height="50" srcset="https://example.com/a.png,javascript:alert(1) 2x, ./b.png 2x, ./c.png 100w, ./bad.png (2x), ./bad2.png 2z, ./extra.png 1x 2x, , https://example.com/e.png, https://example.com/d.png">'
+            + '<p><a href="#section">Anchor</a></p>'
+            + '</article>',
+            doc,
+        );
+        expect(html).not.toMatch(/style=|ping=|background=|<noembed|<noframes|<xmp|<title|<audio|<video|<marquee|name=|javascript:|tracker\.example|evil\.example|\(2x\)|2z|extra\.png/iu);
+        const parsed = parseHTML(`<div>${html}</div>`).document;
+        const relLink = parsed.querySelector('#sec1')!;
+        expect(relLink.getAttribute('href')).toBe('https://example.com/blog/post/sub');
+        expect(relLink.getAttribute('target')).toBe('_blank');
+        expect(relLink.getAttribute('rel')).toBe('noopener noreferrer');
+        expect(relLink.hasAttribute('name')).toBe(false);
+        expect(html).toContain('src="https://example.com/blog/img/pic.png"');
+        expect(html).toContain('srcset="https://example.com/blog/post/b.png 2x, https://example.com/blog/post/c.png 100w, https://example.com/e.png, https://example.com/d.png"');
+        const anchor = parsed.querySelector('p a')!;
+        expect(anchor.getAttribute('href')).toBe('https://example.com/blog/post/#section');
+        expect(anchor.getAttribute('target')).toBe('_blank');
+        expect(anchor.getAttribute('rel')).toBe('noopener noreferrer');
+
+        // Fallback base URL when document has no location/baseURI
+        const bareDoc = parseHTML('<html><body></body></html>').document as unknown as Document;
+        expect(sanitizeReaderArticleHtml('<img src="/relative.png" srcset="a.png 1x">', bareDoc))
+            .toContain('<img src="https://invalid.local/relative.png" srcset="https://invalid.local/a.png 1x">');
+        // Unparseable baseURI falls back safely
+        const badBase = page('', 'not a valid url');
+        const badBaseLink = parseHTML(`<div>${sanitizeReaderArticleHtml('<a href="https://example.com/ok">ok</a>', badBase)}</div>`).document.querySelector('a')!;
+        expect(badBaseLink.getAttribute('href')).toBe('https://example.com/ok');
+        expect(badBaseLink.getAttribute('target')).toBe('_blank');
+        expect(badBaseLink.getAttribute('rel')).toBe('noopener noreferrer');
+        // Empty srcset / trailing comma only -> stripped cleanly
+        expect(sanitizeReaderArticleHtml('<img src="https://example.com/x.png" srcset=" , , ">', doc))
+            .toBe('<img src="https://example.com/x.png">');
     });
 
     it('strips <base>, nested <template><script>, <math>, obfuscated/non-allowlisted schemes, and poisoned srcset', () => {
@@ -144,13 +197,21 @@ describe('当前页正文提取与安全清洗', () => {
         extractor.mockResolvedValueOnce({Defuddle: class {parse = () => ({title: '', content: '<p>Fallback body</p>'});}, createReadablePageMarkdown: vi.fn()} as never);
         expect(await captureReaderArticle(page('<p>x</p>'))).toEqual({title: 'Fallback title', html: '<p>Fallback body</p>'});
 
-        // 页面没有地址也没有标题时标题为空字符串，提取仍按正文完成。
+        // 页面没有标题时回退为域名，既无地址也无标题时回退为 'Article'（RSEC-11）。
         extractor.mockResolvedValueOnce({Defuddle: class {parse = () => ({title: '', content: '<p>Untitled body</p>'});}, createReadablePageMarkdown: vi.fn()} as never);
         const untitled = page('<p>x</p>');
         expect(await captureReaderArticle(untitled)).toEqual({title: 'Fallback title', html: '<p>Untitled body</p>'});
+        const bareWithUrl = parseHTML('<html><body><p>x</p></body></html>').document as unknown as Document;
+        Object.defineProperty(bareWithUrl, 'location', {value: {href: 'https://news.example.org/story/1'}, configurable: true});
+        extractor.mockResolvedValueOnce({Defuddle: class {parse = () => ({title: '', content: '<p>Host fallback</p>'});}, createReadablePageMarkdown: vi.fn()} as never);
+        expect(await captureReaderArticle(bareWithUrl)).toEqual({title: 'news.example.org', html: '<p>Host fallback</p>'});
+        const bareBadUrl = parseHTML('<html><body><p>x</p></body></html>').document as unknown as Document;
+        Object.defineProperty(bareBadUrl, 'location', {value: {href: '://bad'}, configurable: true});
+        extractor.mockResolvedValueOnce({Defuddle: class {parse = () => ({title: '', content: '<p>Bad url</p>'});}, createReadablePageMarkdown: vi.fn()} as never);
+        expect(await captureReaderArticle(bareBadUrl)).toEqual({title: 'Article', html: '<p>Bad url</p>'});
         const bare = parseHTML('<html><body><p>x</p></body></html>').document as unknown as Document;
         extractor.mockResolvedValueOnce({Defuddle: class {parse = () => ({title: '', content: '<p>Bare body</p>'});}, createReadablePageMarkdown: vi.fn()} as never);
-        expect(await captureReaderArticle(bare)).toEqual({title: '', html: '<p>Bare body</p>'});
+        expect(await captureReaderArticle(bare)).toEqual({title: 'Article', html: '<p>Bare body</p>'});
 
         extractor.mockRejectedValueOnce(new Error('load failed'));
         await expect(captureReaderArticle(page('<p>x</p>'))).rejects.toThrow('load failed');
@@ -209,6 +270,25 @@ describe('阅读器模式后台握手', () => {
         const malformed = setup({randomId: () => 'not-hex'});
         await expect(malformed.open.handle({type: 'openReaderArticle', ...payload}, malformed.context)).resolves.toEqual({status: 'failed', success: false});
         expect(malformed.ports.write).not.toHaveBeenCalled();
+
+        // Opening workspace failure rolls back the stashed article so it is not orphaned
+        const openFails = setup({openWorkspace: vi.fn(async () => {throw new Error('tab blocked');})});
+        await expect(openFails.open.handle({type: 'openReaderArticle', ...payload}, openFails.context)).resolves.toEqual({status: 'failed', success: false});
+        expect(openFails.ports.remove).toHaveBeenCalledWith(`readerArticle:${validId}`);
+        expect(openFails.store.has(`readerArticle:${validId}`)).toBe(false);
+
+        // Rollback remove failure is swallowed cleanly without breaking failed status
+        const doubleFail = setup({
+            openWorkspace: vi.fn(async () => {throw new Error('tab blocked');}),
+            remove: vi.fn(async () => {throw new Error('remove failed');}),
+        });
+        await expect(doubleFail.open.handle({type: 'openReaderArticle', ...payload}, doubleFail.context)).resolves.toEqual({status: 'failed', success: false});
+
+        // sweepExpired is called opportunistically and failures do not block stash/open
+        const sweepSpy = vi.fn(async () => {throw new Error('sweep error');});
+        const withSweep = setup({sweepExpired: sweepSpy});
+        await expect(withSweep.open.handle({type: 'openReaderArticle', ...payload}, withSweep.context)).resolves.toEqual({status: 'success', success: true});
+        expect(sweepSpy).toHaveBeenCalledWith('readerArticle:', 400_000);
     });
 
     it('lets only the workspace page take a fresh stash once and removes it', async () => {
@@ -249,22 +329,33 @@ describe('命令面板中的阅读器命令', () => {
 
 describe('阅读器模式在后台消息路由中的完整握手', () => {
     it('stashes through the router, opens the workspace and hands the article back once', async () => {
-        const store: Record<string, unknown> = {};
+        const store: Record<string, unknown> = {
+            'readerArticle:expired0000000000000000000000000': {payload, createdAt: 1},
+            'readerArticle:malformed00000000000000000000000': 'not-an-object',
+            'readerArticle:fresh000000000000000000000000000': {payload, createdAt: Date.now()},
+            'unrelatedKey': {keep: true},
+        };
         const create = vi.fn(async (_options: {url: string; windowId?: number}) => undefined);
         vi.stubGlobal('browser', {
             runtime: {id: 'fluentread', getURL: (path: string) => `chrome-extension://fluentread${path}`},
             tabs: {create},
             storage: {local: {
-                get: async (key: string) => ({[key]: store[key]}),
+                get: async (key: string | null) => (key === null ? {...store} : {[key]: store[key]}),
                 set: async (value: Record<string, unknown>) => {Object.assign(store, value);},
-                remove: async (key: string) => {delete store[key];},
+                remove: async (keys: string | string[]) => {
+                    for (const k of Array.isArray(keys) ? keys : [keys]) delete store[k];
+                },
             }},
         });
         const router = createBackgroundMessageRouter(createDocumentNavigationHandlers());
         const request = {type: 'openReaderArticle', ...payload};
-        // 标签页没有窗口编号时按浏览器默认窗口打开。
+        // 标签页没有窗口编号时按浏览器默认窗口打开，同时清理过期/损坏的旧暂存并保留有效项与无关键。
         await expect(router.dispatch(request, {sender: {...pageSender, tab: {id: 7}}})).resolves.toEqual({handled: true, response: {status: 'success', success: true}});
         expect(create.mock.calls[0]![0]).not.toHaveProperty('windowId');
+        expect(store['readerArticle:expired0000000000000000000000000']).toBeUndefined();
+        expect(store['readerArticle:malformed00000000000000000000000']).toBeUndefined();
+        expect(store['readerArticle:fresh000000000000000000000000000']).toBeDefined();
+        expect(store['unrelatedKey']).toEqual({keep: true});
         create.mockClear();
         // 上面这次握手留下的暂存不属于后续断言，先清空。
         for (const key of Object.keys(store)) delete store[key];
@@ -283,5 +374,37 @@ describe('阅读器模式在后台消息路由中的完整握手', () => {
         expect(Object.keys(store)).toHaveLength(0);
         await expect(router.dispatch({type: 'takeReaderArticle', id}, {sender: workspace}))
             .resolves.toEqual({handled: true, response: {status: 'missing'}});
+    });
+
+    it('prefers browser.storage.session over browser.storage.local when available', async () => {
+        const sessionStore: Record<string, unknown> = {};
+        const localStore: Record<string, unknown> = {};
+        const create = vi.fn(async (_options: {url: string; windowId?: number}) => undefined);
+        vi.stubGlobal('browser', {
+            runtime: {id: 'fluentread', getURL: (path: string) => `chrome-extension://fluentread${path}`},
+            tabs: {create},
+            storage: {
+                session: {
+                    get: async (key: string | null) => (key === null ? {...sessionStore} : {[key]: sessionStore[key]}),
+                    set: async (value: Record<string, unknown>) => {Object.assign(sessionStore, value);},
+                    remove: async (keys: string | string[]) => {for (const k of Array.isArray(keys) ? keys : [keys]) delete sessionStore[k];},
+                },
+                local: {
+                    get: async (key: string | null) => (key === null ? {...localStore} : {[key]: localStore[key]}),
+                    set: async (value: Record<string, unknown>) => {Object.assign(localStore, value);},
+                    remove: async (keys: string | string[]) => {for (const k of Array.isArray(keys) ? keys : [keys]) delete localStore[k];},
+                },
+            },
+        });
+        const router = createBackgroundMessageRouter(createDocumentNavigationHandlers());
+        await expect(router.dispatch({type: 'openReaderArticle', ...payload}, {sender: pageSender}))
+            .resolves.toEqual({handled: true, response: {status: 'success', success: true}});
+        expect(Object.keys(localStore)).toHaveLength(0);
+        expect(Object.keys(sessionStore)).toHaveLength(1);
+        const url = new URL(create.mock.calls[0]![0].url);
+        const id = url.searchParams.get(READER_ARTICLE_PARAMETER)!;
+        await expect(router.dispatch({type: 'takeReaderArticle', id}, {sender: {id: 'fluentread', url: url.href}}))
+            .resolves.toEqual({handled: true, response: {status: 'success', payload}});
+        expect(Object.keys(sessionStore)).toHaveLength(0);
     });
 });

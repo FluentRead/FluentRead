@@ -3599,3 +3599,40 @@ it('wires PDF split-button menus: retranslate-from-scratch preserves OCR text, P
     expect(state.parsedDocument).toBe(multiPdf);
     expect(state.translatedSegments).toEqual(['译 OCR line one', '译 Native line two']);
 });
+
+it('enables remote images only for web-article reader previews and intercepts non-EPUB iframe links safely (RSEC-2)', async () => {
+    const browserMod = (await import('webextension-polyfill')).default;
+    vi.mocked(browserMod.tabs.create).mockClear().mockResolvedValue({} as never);
+
+    // Local HTML preview keeps strict img-src data: blob: (no remote images)
+    await state.loadFiles([file('local.html', '<html><body><p>Hello <a href="https://example.org/ref">Ref</a> <a href="#sec1">Jump</a></p><h2 id="sec1">Sec</h2><img src="https://cdn.example.org/pic.png"></body></html>')]);
+    await flush();
+    const localPreview = state.buildRichPreview();
+    expect(localPreview).toContain('img-src data: blob:');
+    expect(localPreview).not.toContain('no-referrer');
+
+    // Web-article reader preview (sourceUrl set) allows remote images with no-referrer
+    state.activeTask.sourceUrl = 'https://example.org/article';
+    state.activeTask.historyId = undefined;
+    await flush();
+    const readerPreview = state.buildRichPreview();
+    expect(readerPreview).toContain('img-src https: http: data: blob:');
+    expect(readerPreview).toContain('<meta name="referrer" content="no-referrer">');
+
+    // Non-EPUB iframe link clicks are intercepted: #fragment scrolls, external https opens via browser.tabs.create
+    const {document: frameDoc} = parseHTML('<html><body><a id="ext" href="https://example.org/ref">Ref</a><a id="frag" href="#sec%201">Jump</a><h2 id="sec 1">Sec</h2></body></html>');
+    const scrollIntoView = vi.fn();
+    frameDoc.getElementById('sec 1')!.scrollIntoView = scrollIntoView;
+    state.richFrame = markRaw({contentDocument: frameDoc, contentWindow: Object.assign(new EventTarget(), {document: frameDoc})});
+    state.handleRichFrameLoad();
+
+    const fragEvent = new frameDoc.defaultView!.Event('click', {bubbles: true, cancelable: true});
+    frameDoc.getElementById('frag')!.dispatchEvent(fragEvent);
+    expect(fragEvent.defaultPrevented).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+
+    const extEvent = new frameDoc.defaultView!.Event('click', {bubbles: true, cancelable: true});
+    frameDoc.getElementById('ext')!.dispatchEvent(extEvent);
+    expect(extEvent.defaultPrevented).toBe(true);
+    expect(browserMod.tabs.create).toHaveBeenCalledWith({url: 'https://example.org/ref'});
+});

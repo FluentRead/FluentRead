@@ -164,6 +164,7 @@
             type="button"
             class="input-translation-text-button"
             data-testid="input-translation-delimiter-reset"
+            :aria-label="`${t('inputWriting.input.delimiterCharLabel')} · ${t('inputWriting.input.intervalReset')}`"
             :disabled="delimiterValue === DEFAULT_INPUT_BOX_TRANSLATION_DELIMITER"
             :onClick="actions.resetDelimiter"
           >

@@ -653,7 +653,7 @@ export const userscriptAliases = [
     {find: /^\.\/DictionaryCardTools\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/EdgeAiResourceHub\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/CloudConfigBackup\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
-    {find: /^\.\/(?:GoogleDriveSync|WebDavBackup|OneDriveSync|DropboxSync|GitHubGistSync|BrowserSyncBackup)\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^\.\/(?:FluentReadCloudSync|GoogleDriveSync|WebDavBackup|OneDriveSync|DropboxSync|GitHubGistSync|BrowserSyncBackup)\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/components\/PopupLayoutPreview\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/PopupLayoutEditor\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/interfaceFontPreviews$/u, replacement: resolve(root, 'userscript/interfaceFontPreviews.ts')},

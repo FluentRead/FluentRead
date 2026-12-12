@@ -393,8 +393,11 @@ describe('本地 file:// 页面始终支持并按浏览器文件权限诊断引�
     }))
     expect(notice).toHaveBeenLastCalledWith('diagnostics.local-file-access-required.title', 'error')
 
-    // 2. 端口抛错 -> 回退 local-file-access-required
+    // 2. 端口抛错或返回 undefined（不支持该 API）-> 回退 local-file-access-required
     isAllowed.mockRejectedValueOnce(new Error('unsupported'))
+    await actions.toggle()
+    expect(failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
+    isAllowed.mockResolvedValueOnce(undefined as unknown as boolean)
     await actions.toggle()
     expect(failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
 

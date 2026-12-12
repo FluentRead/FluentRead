@@ -41,7 +41,7 @@ export interface PopupPagePorts {
   translate: (key: string) => string
   onStatus?: (response: unknown) => void
   onFailure?: (diagnostic: Diagnostic) => void
-  isAllowedFileSchemeAccess?: () => boolean | Promise<boolean>
+  isAllowedFileSchemeAccess?: () => boolean | undefined | Promise<boolean | undefined>
   thunderbird: boolean
 }
 
@@ -54,7 +54,7 @@ function defaultThunderbirdRuntimeSender(): PopupPagePorts['sendRuntime'] {
 }
 
 function isSupportedTargetUrl(url: string, thunderbird: boolean): boolean {
-  if (url === '' || /^(?:https?|file):/u.test(url)) return true
+  if (url === '' || /^(?:https?|file):/iu.test(url)) return true
   return thunderbird && THUNDERBIRD_MAIL_URL_PATTERN.test(url)
 }
 
@@ -64,9 +64,12 @@ function isLocalFileUrl(url: string): boolean {
 
 async function isFileSchemeAccessAllowed(ports: PopupPagePorts): Promise<boolean | undefined> {
   const check = ports.isAllowedFileSchemeAccess
-    ?? (globalThis as {browser?: {extension?: {isAllowedFileSchemeAccess?: () => boolean | Promise<boolean>}}}).browser?.extension?.isAllowedFileSchemeAccess
+    ?? (globalThis as {browser?: {extension?: {isAllowedFileSchemeAccess?: () => boolean | undefined | Promise<boolean | undefined>}}}).browser?.extension?.isAllowedFileSchemeAccess
   if (typeof check !== 'function') return undefined
-  try { return Boolean(await check()) } catch { return undefined }
+  try {
+    const result = await check()
+    return typeof result === 'boolean' ? result : undefined
+  } catch { return undefined }
 }
 
 /** Safari 在默认“询问”权限下未注入内容脚本或遮蔽 tab.url 时，普通网页会命中 page-unavailable。 */

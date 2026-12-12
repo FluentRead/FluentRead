@@ -4,12 +4,33 @@
  * 主要内容：导出 installFullPagePointerGesture；仅响应可信无修饰鼠标事件，自动排除输入场景、交互元素、链接、扩展自身 UI 与非空文字选区，并在移动超阈、松手、失焦、切页、路由变化与信号中止时清理长按计时器。
  * 模块边界：只做内容页指针手势判定与事件绑定，不读写配置存储、不实现翻译逻辑；手势配置解析与全文切换回调由 hotkeyRuntime.ts 注入。
  */
-import {isEditingInPage} from '@/src/shared/dom/editingTarget';
 import type {PointerGestureShortcut} from '@/src/core/hotkey';
 
 const FULL_PAGE_LONG_PRESS_DELAY_MS = 500;
 const FULL_PAGE_LONG_PRESS_MOVE_THRESHOLD_PX = 10;
-const POINTER_INTERACTIVE_SELECTOR = '[data-fluent-read-ui],a[href],button,input,textarea,select,video,audio,summary,label,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[contenteditable]';
+const POINTER_INTERACTIVE_SELECTOR = [
+    '[data-fluent-read-ui]',
+    'a[href]',
+    'button',
+    'input',
+    'textarea',
+    'select',
+    'video',
+    'audio',
+    'summary',
+    'label',
+    '[role="button"]',
+    '[role="link"]',
+    '[role="menuitem"]',
+    '[role="tab"]',
+    '[role="textbox"]',
+    '[role="searchbox"]',
+    '[role="combobox"]',
+    '[role="spinbutton"]',
+    '[contenteditable=""]',
+    '[contenteditable="true"]',
+    '[contenteditable="plaintext-only"]',
+].join(',');
 
 function hasNonEmptySelection(): boolean {
     return Boolean(window.getSelection?.()?.toString().trim());
@@ -19,13 +40,17 @@ function hasPointerModifier(event: MouseEvent): boolean {
     return Boolean(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey);
 }
 
+/** 指针手势仅审查当前点击路径，不因先前聚焦的输入框阻断空白区中键或长按，并放行 contenteditable="false" 只读容器。 */
 function isBlockedPointerTarget(event: MouseEvent): boolean {
-    if (isEditingInPage(event, document)) return true;
     const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
     for (const node of path) {
-        const element = node as Element | null;
+        const element = node as Partial<HTMLElement> | null;
         if (!element || typeof element.matches !== 'function') continue;
-        if (element.id?.startsWith('fluent-read-') || element.matches(POINTER_INTERACTIVE_SELECTOR)) return true;
+        if (element.isContentEditable
+            || element.id?.startsWith('fluent-read-')
+            || element.matches(POINTER_INTERACTIVE_SELECTOR)) {
+            return true;
+        }
     }
     return false;
 }

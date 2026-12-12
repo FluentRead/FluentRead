@@ -61,11 +61,11 @@
       </ol>
       <p v-else-if="!candidate && !noteEditor" class="pdf-annotation-hint">{{ t('document.pdfReading.annotationEmpty') }}</p>
       <div v-if="!noteEditor && (annotations.length || $slots.collaboration || document.binary?.kind === 'pdf')" class="pdf-annotation-footer">
-        <button v-if="annotations.length" class="pdf-annotation-download" type="button" :disabled="downloading"
+        <button v-if="annotations.length" class="pdf-annotation-download" type="button" :disabled="downloading || importing"
           :aria-label="t('document.pdfReading.annotationDownload')" :title="t('document.pdfReading.annotationDownload')" @click="download">
           {{ t(downloading ? 'document.pdfReading.annotationSaving' : 'document.pdfReading.annotationExport') }}
         </button>
-        <button v-if="document.binary?.kind === 'pdf'" class="pdf-hypothesis-import" data-testid="pdf-hypothesis-import" type="button" :disabled="downloading"
+        <button v-if="document.binary?.kind === 'pdf'" class="pdf-hypothesis-import" data-testid="pdf-hypothesis-import" type="button" :disabled="downloading || importing"
           :aria-label="t('document.pdfReading.hypothesisImportTitle')" :title="t('document.pdfReading.hypothesisImportTitle')" @click="triggerHypothesisImport">
           {{ t('document.pdfReading.hypothesisImportJson') }}
         </button>
@@ -116,7 +116,7 @@ const selectionTranslation = computed(() => {
   const index = selectionSegment.value;
   return index === undefined ? '' : props.translations[index]?.trim() ?? '';
 });
-const downloading = ref(false), downloaded = ref(false), exportFailed = ref(false);
+const downloading = ref(false), importing = ref(false), downloaded = ref(false), exportFailed = ref(false);
 const hypothesisFileInput = ref<HTMLInputElement | null>(null);
 const hypothesisImportEmpty = ref(false), hypothesisImportFailed = ref(false);
 type SelectionBounds = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
@@ -267,11 +267,11 @@ function markSelection(range: Range, kind: PdfAnnotation['kind']): boolean {
 defineExpose({markSelection});
 function clearUrls(): void {for (const [url, timer] of urls) {clearTimeout(timer); URL.revokeObjectURL(url);} urls.clear();}
 function triggerHypothesisImport(): void {
-  if (!downloading.value) hypothesisFileInput.value?.click();
+  if (!downloading.value && !importing.value) hypothesisFileInput.value?.click();
 }
 async function exportAnnotationsSnapshot(list: readonly PdfAnnotation[]): Promise<void> {
   const binary = props.document.binary;
-  if (downloading.value || !list.length || binary?.kind !== 'pdf') return;
+  if (downloading.value || importing.value || !list.length || binary?.kind !== 'pdf') return;
   const request = ++generation, document = props.document, annotations = [...list];
   downloading.value = true; downloaded.value = false; exportFailed.value = false;
   try {
@@ -279,7 +279,7 @@ async function exportAnnotationsSnapshot(list: readonly PdfAnnotation[]): Promis
     const output = await exportPdfAnnotations(binary.bytes, annotations);
     if (disposed || request !== generation || document.binary !== props.document.binary) return;
     const url = URL.createObjectURL(new Blob([asArrayBufferBytes(output)], {type: 'application/pdf'}));
-    const timer = setTimeout(() => {urls.delete(url); URL.revokeObjectURL(url);}, 1000); urls.set(url, timer);
+    const timer = setTimeout(() => {urls.delete(url); URL.revokeObjectURL(url);}, 60_000); urls.set(url, timer);
     const anchor = globalThis.document.createElement('a'); anchor.href = url; anchor.download = document.fileName.replace(/\.pdf$/iu, '') + '.annotated.pdf'; anchor.click();
     downloaded.value = true;
   } catch {
@@ -296,7 +296,7 @@ async function importHypothesisJson(event: Event): Promise<void> {
   const file = input?.files?.[0];
   if (input) input.value = '';
   const binary = props.document.binary;
-  if (!file || downloading.value || binary?.kind !== 'pdf') return;
+  if (!file || downloading.value || importing.value || binary?.kind !== 'pdf') return;
   hypothesisImportEmpty.value = false;
   hypothesisImportFailed.value = false;
   exportFailed.value = false;
@@ -305,12 +305,15 @@ async function importHypothesisJson(event: Event): Promise<void> {
     return;
   }
   const request = ++generation, document = props.document;
+  importing.value = true;
   let rawText: string;
   try {
     rawText = await file.text();
   } catch {
     if (!disposed && request === generation) hypothesisImportFailed.value = true;
     return;
+  } finally {
+    if (request === generation) importing.value = false;
   }
   if (disposed || request !== generation || document.binary !== props.document.binary) return;
   let parsed: unknown;
@@ -335,7 +338,7 @@ async function importHypothesisJson(event: Event): Promise<void> {
   await exportAnnotationsSnapshot(merged);
 }
 watch(() => props.document.binary?.bytes, () => {
-  generation += 1; clearUrls(); downloading.value = false; downloaded.value = false; exportFailed.value = false;
+  generation += 1; clearUrls(); downloading.value = false; importing.value = false; downloaded.value = false; exportFailed.value = false;
   hypothesisImportEmpty.value = false; hypothesisImportFailed.value = false;
   rowActions.value = undefined;
   resetSelection();

@@ -328,6 +328,18 @@ describe('全文翻译的中文目标段落预检', () => {
         ['今日は良い天気です。', 'zh-Hans'],
         ['한국어 설명입니다.', 'zh-Hans'],
         ['この文章には漢字が含まれていますが、かな文字があるため翻訳を続けます。', 'zh-Hans'],
+        // 其他非拉丁语系外语（俄/阿/泰/希/印地等）引用大段或短词汉字时保持 fail-open，绝不跳过翻译。
+        ['Китайская Народная Республика (中华人民共和国中央人民政府) — крупнейшее государство.', 'zh-Hans'],
+        ['Что означает слово 汉字?', 'zh-Hans'],
+        ['جمهورية الصين الشعبية (中华人民共和国中央人民政府)', 'zh-Hans'],
+        ['บทความเกี่ยวกับ 中华人民共和国中央人民政府 ในวันนี้', 'zh-Hans'],
+        // 含拉丁外语词的短问句与欧洲语系段落引用汉字时保持 fail-open，不再被两字标点或英文词表漏判。
+        ['Why study 中国?', 'zh-Hans'],
+        ['Comment prononcer 汉字?', 'zh-Hans'],
+        ['Le livre 红楼梦（中国古典四大名著） raconte une histoire émouvante', 'zh-Hans'],
+        ['Übersicht über 中华人民共和国中央人民政府 mit neuen Daten', 'zh-Hans'],
+        ['El libro 红楼梦（中国古典四大名著） cuenta una historia conmovedora', 'zh-Hans'],
+        ['Exploring 人工智能大模型训练技术 fast local model benchmarks', 'zh-Hans'],
         // 夹有独立英文句子的段落仍需翻译：整段重译只会得到近乎重复的中文，却丢掉句子的译文。
         ['这是中文段落。This is a full English sentence embedded in it. 这句又是中文。', 'zh-Hans'],
         ['这些算法使用 AI，可以降低成本，但是 Please translate this sentence.', 'zh-Hans'],

@@ -168,29 +168,42 @@ export function normalizeLanguageEvidenceText(value: string): string {
 
 const LATIN_RUN_PATTERN = /[\p{Script=Latin}\p{M}\p{N}\s'’.:/\-_&+;,!?()]+/gu;
 const LATIN_WORD_PATTERN = /[\p{Script=Latin}\p{M}]+(?:[.'’\-][\p{Script=Latin}\p{M}\p{N}]+)*/gu;
-/** 英语句架依赖的功能词、代名词与祈使标记；命令、版本、产品名与术语不依赖它们。 */
-const ENGLISH_STRUCTURE_WORDS = new Set(('a an the is are was were be been being to of in on at for and or but not this that these those it its as by with from into '
-    + 'can will do does did have has had you your we our please if then than when what which how why').split(' '));
+/** 英语及常见拉丁语系正文句架依赖的功能词与助词；命令、版本、产品名与术语不依赖它们。 */
+const LATIN_PROSE_STRUCTURE_WORDS = new Set(('a an the is are was were be been being to of in on at for and or but not this that these those it its as by with from into '
+    + 'can will do does did have has had you your we our please if then than when what which how why '
+    + 'le la les des une un est sont pour dans avec sur pas qui que mais cette '
+    + 'der die das den dem ein eine und oder ist sind mit von für über nicht einer einem durch wird '
+    + 'el los las una por para con del pero como más también esta este '
+    + 'sono della nella questo questa untuk dengan yang adalah tidak').split(' '));
+/** 常见命令行工具前缀；避免把 `npm install -g pkg` 这类技术命令误判为自然语言正文。 */
+const CLI_COMMAND_HEADS = new Set('npm pnpm yarn npx bun pip pip3 uv cargo git brew apt sudo docker kubectl curl wget python python3 node go make cmake chmod chown export set'.split(' '));
 /** 复合名称内部的小写连接词；它们不能证明出现了英文正文。 */
 const NAME_CONNECTORS = new Set('and of the for de von van la le di da del den der dos das el al bin ibn abu y et'.split(' '));
 
+const INLINE_URL_PATTERN = /\bhttps?:\/\/[^\s\p{Script=Han}]+/giu;
+
 /**
- * 段落是否夹有独立的英文句子。只看被汉字或中文标点隔开的 Latin 连续段：出现两个及以上英文
- * 功能词、以大写开头并以句末标点结束的完整词组，或夹在两个大写词之间的小写正文词，都视为句子；
- * 命令、版本号、网址、产品名、并列工具名与括号术语不构成句子。本函数只服务中文目标的段落
- * 预检，不是语言识别结论，也不覆盖英文以外的外语句子。
+ * 段落是否夹有独立的拉丁语系句子。先剥离网址再审查被汉字或中文标点隔开的 Latin 连续段：
+ * 出现两个及以上常见拉丁语系功能词（可跨被汉字隔开的前后子句累计）、以大写开头并以句末标点
+ * 结束的完整词组、夹在两个大写词之间的小写正文词，或非命令行中连续三个及以上空格分隔纯小写
+ * 字母词，都视为独立外语正文；命令、版本号、网址、产品名、并列工具名与二词英文术语不构成句子。
  */
 export function hasStandaloneLatinProse(text: string): boolean {
-    for (const run of text.match(LATIN_RUN_PATTERN) ?? []) {
+    const cleaned = text.replace(INLINE_URL_PATTERN, ' ');
+    const seenMarkers = new Set<string>();
+    for (const run of cleaned.match(LATIN_RUN_PATTERN) ?? []) {
         if (!/\p{Script=Latin}/u.test(run)) continue;
         // 上一行已确认 run 含拉丁字母，LATIN_WORD_PATTERN 必然命中至少一项。
         const words = run.match(LATIN_WORD_PATTERN)!;
-        if (words.length < 2) continue;
-        let markers = 0;
-        for (const word of new Set(words.map(word => word.toLowerCase()))) {
-            if (ENGLISH_STRUCTURE_WORDS.has(word)) markers += 1;
+        const isCliRun = CLI_COMMAND_HEADS.has(words[0]!.toLowerCase());
+        if (!isCliRun) {
+            for (const word of words) {
+                const lower = word.toLowerCase();
+                if (LATIN_PROSE_STRUCTURE_WORDS.has(lower)) seenMarkers.add(lower);
+            }
+            if (seenMarkers.size >= 2) return true;
         }
-        if (markers >= 2) return true;
+        if (words.length < 2) continue;
         const trimmed = run.trim();
         if (/^\p{Lu}/u.test(trimmed) && /[.!?]$/u.test(trimmed)) return true;
         for (let index = 1; index < words.length - 1; index += 1) {
@@ -198,6 +211,17 @@ export function hasStandaloneLatinProse(text: string): boolean {
             // 全小写词才是正文词；macOS、iPhone 等驼峰名称以小写开头但不是正文。
             if (/^\p{Ll}+$/u.test(word) && !NAME_CONNECTORS.has(word.toLowerCase())
                 && /^\p{Lu}/u.test(words[index - 1]!) && /^\p{Lu}/u.test(words[index + 1]!)) return true;
+        }
+        if (!isCliRun) {
+            let consecutiveLower = 0;
+            for (const token of trimmed.split(/\s+/u)) {
+                if (/^\p{Ll}{2,}$/u.test(token)) {
+                    consecutiveLower += 1;
+                    if (consecutiveLower >= 3) return true;
+                } else {
+                    consecutiveLower = 0;
+                }
+            }
         }
     }
     return false;

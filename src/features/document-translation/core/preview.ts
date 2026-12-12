@@ -36,6 +36,8 @@ export interface DocumentPreviewOptions {
     fontFamily?: DocumentReadingFontFamily;
     lineHeight?: number;
     segmentRange?: DocumentPreviewSegmentRange;
+    /** 仅限已净化的网页阅读器文章开启，允许经 no-referrer 加载 http(s) 配图。 */
+    allowRemoteImages?: boolean;
 }
 
 const PREVIEW_SOFT_BREAK = '\u2028';
@@ -146,7 +148,7 @@ function stripActiveHtml(value: string): string {
         .replace(/<!doctype[\s\S]*?>/giu, '')
         .replace(/<(?:script|iframe|object|embed|form)\b[\s\S]*?<\/(?:script|iframe|object|embed|form)\s*>/giu, '')
         .replace(/<(?:script|iframe|object|embed|form|base)\b[^>]*\/?\s*>/giu, '')
-        .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:["']?)(?:refresh|content-security-policy)[^>]*>/giu, '')
+        .replace(/<meta\b[^>]*\bhttp-equiv\b[^>]*>/giu, '')
         .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, '');
 }
 
@@ -171,7 +173,9 @@ function openingHtmlTagEnd(value: string, tag: 'html' | 'head', offset = 0): num
 function readerShell(content: string, options?: DocumentPreviewOptions, isHtmlDocument = false): string {
     const extraCss = buildAppearanceCss(options, isHtmlDocument);
     const style = extraCss ? `${PREVIEW_STYLE}\n${extraCss}` : PREVIEW_STYLE;
-    const security = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${style}</style>`;
+    const imgSrc = options?.allowRemoteImages ? 'https: http: data: blob:' : 'data: blob:';
+    const referrer = options?.allowRemoteImages ? '<meta name="referrer" content="no-referrer">' : '';
+    const security = `<meta charset="utf-8">${referrer}<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imgSrc}; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${style}</style>`;
     const safeContent = stripActiveHtml(content);
     const rootEnd = openingHtmlTagEnd(safeContent, 'html');
     if (rootEnd !== null) {

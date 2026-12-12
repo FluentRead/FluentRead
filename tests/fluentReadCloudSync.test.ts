@@ -14,6 +14,7 @@ import {
     type VaultMetaPayload,
 } from '@/src/platform/fluentread-cloud';
 import {
+    checkFirefoxPiiDataCollectionConsent,
     createFluentReadCloudSync,
     FLUENTREAD_CLOUD_STATE_KEY,
     type FluentReadCloudAlarmApi,
@@ -1250,5 +1251,210 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         const projectedWithCreds = projectDriveSyncConfig(cfgWithDict, true);
         expect((projectedWithCreds.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.headers).toEqual(workspace.recipes[0]!.headers);
         expect((projectedWithCreds.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.url).toBe(workspace.recipes[0]!.url);
+    });
+
+    it('enforces RSEC-3/6/8/10 & RUX-2: Firefox PII consent, Traditional Chinese delete, partial-failure persistence, restart conflict recovery, vault-version rollback, quota cap, and endpoint-switch logout', async () => {
+        // RSEC-3: checkFirefoxPiiDataCollectionConsent helper matrix
+        expect(await checkFirefoxPiiDataCollectionConsent(undefined, false)).toBe(true);
+        expect(await checkFirefoxPiiDataCollectionConsent(undefined, true)).toBe(true);
+        expect(await checkFirefoxPiiDataCollectionConsent({}, true)).toBe(true);
+        expect(await checkFirefoxPiiDataCollectionConsent({contains: async () => true}, true)).toBe(true);
+        expect(await checkFirefoxPiiDataCollectionConsent({contains: async () => false}, true)).toBe(false);
+        expect(await checkFirefoxPiiDataCollectionConsent({contains: async () => {throw new Error('unsupported');}}, true)).toBe(true);
+
+        const server = createFakeCloudServer();
+        let configA = makeConfig({theme: 'light'});
+        const learningA = createFakeLearning(['alpha']);
+        const storageA = createMemoryStorage();
+        const keyStoreA = createVaultKeyStore({indexedDB: undefined});
+        let consentGranted = false;
+        let logoutCount = 0;
+
+        // Pre-seed valid & invalid maxSeenVaultVersions to verify normalization
+        await storageA.setItem(FLUENTREAD_CLOUD_STATE_KEY, {
+            version: 1,
+            apiBaseUrl: 'http://127.0.0.1:8787',
+            maxSeenVaultVersions: {
+                'http://127.0.0.1:8787\0user-old': 3,
+                'bad-zero': 0,
+                'bad-float': 1.5,
+                'bad-type': '2',
+            },
+        });
+
+        const trackedFetch: typeof fetch = async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/auth/logout' && init?.method === 'POST') {
+                logoutCount += 1;
+            }
+            return server.fetch(input, init);
+        };
+
+        const serviceA = createFluentReadCloudSync({
+            storage: storageA,
+            keyStore: keyStoreA,
+            fetch: trackedFetch,
+            snapshotConfig: async () => structuredClone(configA),
+            applyConfig: async next => {configA = structuredClone(next);},
+            learning: learningA,
+            hasPrivacyConsent: async () => consentGranted,
+            now: () => 120_000,
+        });
+
+        // RSEC-3: requestOtp & verifyOtp reject with PRIVACY_CONSENT_REQUIRED until consent is granted
+        await expect(serviceA.requestOtp('consent@example.com')).rejects.toMatchObject({code: 'PRIVACY_CONSENT_REQUIRED'});
+        await expect(serviceA.verifyOtp('consent@example.com', '123456')).rejects.toMatchObject({code: 'PRIVACY_CONSENT_REQUIRED'});
+        consentGranted = true;
+
+        await serviceA.verifyOtp('consent@example.com', '123456');
+        await serviceA.updatePreferences({syncVocabulary: true});
+        await serviceA.setupVault('rescan-strong-passphrase-1', 'device');
+
+        // RSEC-6: Partial failure (settings succeeds, vocabulary fails with 507) still persists updated settings slot
+        configA.theme = 'dark';
+        learningA.setTerms(['alpha', 'beta']);
+        let failVocabPutOnce = true;
+        const partialFailSvc = createFluentReadCloudSync({
+            storage: storageA,
+            keyStore: keyStoreA,
+            fetch: async (input, init) => {
+                if (failVocabPutOnce && String(input).includes('/v1/vault/slots/vocabulary') && init?.method === 'PUT') {
+                    failVocabPutOnce = false;
+                    return new Response(JSON.stringify({error: {code: 'QUOTA_EXCEEDED', message: 'vocab over quota'}}), {status: 507});
+                }
+                return trackedFetch(input, init);
+            },
+            snapshotConfig: async () => structuredClone(configA),
+            applyConfig: async next => {configA = structuredClone(next);},
+            learning: learningA,
+            hasPrivacyConsent: async () => true,
+            now: () => 120_000,
+        });
+        await expect(partialFailSvc.syncNow()).rejects.toMatchObject({code: 'QUOTA_EXCEEDED'});
+        const afterPartial = await partialFailSvc.getStatus();
+        expect(afterPartial.slots.settings?.revision).toBe(2);
+        expect(afterPartial.slots.vocabulary?.revision).toBe(1);
+        // Next sync only uploads vocabulary (settings is already converged)
+        const afterRecovery = await partialFailSvc.syncNow();
+        expect(afterRecovery.slots.settings?.revision).toBe(2);
+        expect(afterRecovery.slots.vocabulary?.revision).toBe(2);
+
+        // RSEC-6: MV3 service worker restart clears in-memory pendingConflict; resolveConflict re-probes & resolves cleanly
+        let configB = makeConfig({theme: 'light'});
+        const storageB = createMemoryStorage();
+        const keyStoreB = createVaultKeyStore({indexedDB: undefined});
+        const deviceB1 = createFluentReadCloudSync({
+            storage: storageB,
+            keyStore: keyStoreB,
+            fetch: trackedFetch,
+            snapshotConfig: async () => structuredClone(configB),
+            applyConfig: async next => {configB = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 120_000,
+        });
+        await deviceB1.verifyOtp('consent@example.com', '123456');
+        const unlockedB1 = await deviceB1.unlockVault('rescan-strong-passphrase-1', 'device');
+        expect(unlockedB1.syncState).toBe('conflict');
+
+        // Simulate SW restart: brand-new service instance on same storageB + keyStoreB has pendingConflict === null!
+        const deviceB2 = createFluentReadCloudSync({
+            storage: storageB,
+            keyStore: keyStoreB,
+            fetch: trackedFetch,
+            snapshotConfig: async () => structuredClone(configB),
+            applyConfig: async next => {configB = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 120_000,
+        });
+        const resolvedAfterRestart = await deviceB2.resolveConflict('use-cloud');
+        expect(resolvedAfterRestart.syncState).toBe('synced');
+        expect(configB.theme).toBe('dark');
+
+        // Calling resolveConflict after restart when already converged (no conflict on re-probe) commits cleanly
+        const deviceB3 = createFluentReadCloudSync({
+            storage: storageB,
+            keyStore: keyStoreB,
+            fetch: trackedFetch,
+            snapshotConfig: async () => structuredClone(configB),
+            applyConfig: async next => {configB = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 120_000,
+        });
+        expect((await deviceB3.resolveConflict('use-local')).syncState).toBe('synced');
+
+        // Calling resolveConflict after restart when vault was deleted remotely -> rejects with VAULT_NOT_INITIALIZED
+        const deviceB4 = createFluentReadCloudSync({
+            storage: storageB,
+            keyStore: keyStoreB,
+            fetch: async (input, init) => {
+                if (String(input).includes('/v1/vault/meta')) {
+                    return new Response(JSON.stringify({error: {code: 'VAULT_NOT_INITIALIZED', message: 'gone'}}), {status: 404});
+                }
+                return trackedFetch(input, init);
+            },
+            snapshotConfig: async () => structuredClone(configB),
+            applyConfig: async next => {configB = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 120_000,
+        });
+        await expect(deviceB4.resolveConflict('merge')).rejects.toMatchObject({code: 'VAULT_NOT_INITIALIZED'});
+
+        // RSEC-10: Self-hosted maxPayloadBytes from quota is enforced before upload
+        const persistedBeforeCap = await storageA.getItem<Record<string, unknown>>(FLUENTREAD_CLOUD_STATE_KEY);
+        await storageA.setItem(FLUENTREAD_CLOUD_STATE_KEY, {
+            ...persistedBeforeCap,
+            quota: {
+                activeBytes: 0,
+                snapshotBytes: 0,
+                totalBytes: 0,
+                maxStorageBytes: 1024,
+                maxPayloadBytes: 64,
+                slotCount: 0,
+                maxSlots: 4,
+                snapshotCount: 0,
+                maxSnapshotsPerSlot: 5,
+            },
+        });
+        const tinyCapSvc = createFluentReadCloudSync({
+            storage: storageA,
+            keyStore: keyStoreA,
+            fetch: trackedFetch,
+            snapshotConfig: async () => structuredClone({...configA, theme: 'auto'}),
+            applyConfig: async next => {configA = structuredClone(next);},
+            learning: learningA,
+            hasPrivacyConsent: async () => true,
+            now: () => 120_000,
+        });
+        await expect(tinyCapSvc.syncNow()).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
+        // Restore quota on storageA
+        await storageA.setItem(FLUENTREAD_CLOUD_STATE_KEY, persistedBeforeCap);
+
+        // RSEC-8: Vault-version downgrade (2 -> 1) throws ROLLBACK_DETECTED even after logout/re-login!
+        const metaV1 = structuredClone(server.getVaultMetaRaw()!);
+        await serviceA.resetVault('RESET', '111111');
+        const setupV2 = await serviceA.setupVault('rescan-strong-passphrase-2', 'device');
+        expect(setupV2.vaultVersion).toBe(2);
+        // Logout preserves maxSeenVaultVersions so re-logging in against a rolled-back v1 meta still detects rollback!
+        await serviceA.logout();
+        server.setVaultMetaRaw(metaV1);
+        await serviceA.verifyOtp('consent@example.com', '123456');
+        await expect(serviceA.unlockVault('rescan-strong-passphrase-1')).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+        await expect(serviceA.syncNow('rescan-strong-passphrase-1')).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+        await expect(serviceA.resolveConflict('use-cloud', 'rescan-strong-passphrase-1')).rejects.toMatchObject({code: 'ROLLBACK_DETECTED'});
+
+        // RSEC-10: Endpoint switch via updatePreferences and requestOtp revokes old server session via client.logout()
+        logoutCount = 0;
+        await serviceA.updatePreferences({apiBaseUrl: 'http://127.0.0.1:8788'});
+        expect(logoutCount).toBe(1);
+        await serviceA.verifyOtp('consent@example.com', '123456', 'http://127.0.0.1:8787');
+        logoutCount = 0;
+        await serviceA.requestOtp('consent@example.com', 'http://127.0.0.1:8788');
+        expect(logoutCount).toBe(1);
+
+        // RUX-2: Traditional Chinese '刪除' is accepted by deleteAccount
+        await serviceA.verifyOtp('consent@example.com', '123456', 'http://127.0.0.1:8787');
+        const deletedHant = await serviceA.deleteAccount('刪除', '654321');
+        expect(deletedHant.authState).toBe('logged-out');
+        expect(server.getCounts().accountDeletedCount).toBe(1);
     });
 });

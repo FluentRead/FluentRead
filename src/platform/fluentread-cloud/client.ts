@@ -329,7 +329,10 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
         const retried = await doFetch(buildUrl(path), {...init, headers: retryHeaders});
         if (retried.status === 401) {
-            await ports.onAuthInvalidated();
+            const retriedErr = await parseErrorResponse(retried.clone());
+            if (retriedErr.code !== 'INVALID_OTP') {
+                await ports.onAuthInvalidated();
+            }
         }
         return retried;
     }
@@ -407,12 +410,13 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
             const current = ports.getTokens();
             if (!current?.accessToken) return;
             try {
+                const token = await getUsableAccessToken();
                 await doFetch(buildUrl('/v1/auth/logout'), {
                     method: 'POST',
-                    headers: {Authorization: `Bearer ${current.accessToken}`},
+                    headers: {Authorization: `Bearer ${token}`},
                 });
             } catch {
-                // 登出以清理本机凭据为先，网络失败不阻塞退出。
+                // 登出以清理本机凭据为先，网络或刷新失败不阻塞退出。
             }
         },
 

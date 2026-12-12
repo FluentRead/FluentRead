@@ -1447,10 +1447,18 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         config.selectionAreaEnabled = true;
         config.informationHighlight = {...config.informationHighlight, hotkeyEnabled: true, hotkey: 'Alt+H'};
 
-        const infoHighlightState = {enabled: false};
+        const infoHighlightState: {enabled: boolean; phase: 'idle' | 'ready' | 'unsupported'} = {enabled: false, phase: 'idle'};
         const infoHighlight = {
             getState: vi.fn(() => infoHighlightState),
-            setEnabled: vi.fn((val: boolean) => { infoHighlightState.enabled = val; }),
+            setEnabled: vi.fn((val: boolean) => {
+                if (infoHighlightState.phase === 'unsupported') {
+                    infoHighlightState.enabled = false;
+                    return {...infoHighlightState};
+                }
+                infoHighlightState.enabled = val;
+                infoHighlightState.phase = val ? 'ready' : 'idle';
+                return {...infoHighlightState};
+            }),
         };
 
         const capabilities = {browser: 'chrome', areaTranslation: true} as any;
@@ -1769,6 +1777,15 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(openedPayload.commands.find((c: any) => c.id === 'open-writing-assistant')?.shortcut).toBeUndefined();
         await openedPayload.onExecute('toggle-writing-assistant');
         expect(config.writing.enabled).toBe(false);
+
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-writing-assistant')).toBeTruthy();
+        // 浏览器不支持 CSS Highlight API 时，命令面板切换必须给出 unsupported 错误提示而非虚假成功
+        infoHighlightState.enabled = false;
+        infoHighlightState.phase = 'unsupported';
+        showPageNoticeMock.mockClear();
+        await openedPayload.onExecute('toggle-smart-highlight');
+        expect(showPageNoticeMock).toHaveBeenCalledWith(expect.any(String), 'error', {key: 'information-highlight'});
+        infoHighlightState.phase = 'idle';
 
         feature.unmount!();
         expect(feature.isMounted!()).toBe(false);

@@ -178,6 +178,9 @@ export async function verifyThunderbirdOutput(options = {}) {
     if (manifest.commands?.['open-translation-window'] !== undefined) {
         throw new Error('Thunderbird 清单不得包含浏览器 open-translation-window 命令');
     }
+    if (manifest.commands?.['cycle-favorite-translation-services'] !== undefined) {
+        throw new Error('Thunderbird 清单不得包含浏览器 cycle-favorite-translation-services 命令');
+    }
     if (!Array.isArray(manifest.permissions)) {
         throw new Error('Thunderbird 清单缺少 permissions 数组');
     }

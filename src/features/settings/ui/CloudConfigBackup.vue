@@ -669,7 +669,7 @@ onUnmounted(() => {
 .cloud-workspace {
   min-height: 240px;
 }
-@media (max-width: 820px) {
+@media (max-width: 1120px) {
   .cloud-methods,
   .cloud-provider-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

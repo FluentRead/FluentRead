@@ -16,7 +16,7 @@ import {
     type FullPageCandidatePriority,
     type FullPageScrollDirection,
 } from './fullPagePriority';
-import {noteViewportScrollDirection} from './viewportStability';
+import {consumeSelfCompensatedScroll, noteViewportScrollDirection} from './viewportStability';
 
 export interface FullPagePendingMetadata {
     source: string;
@@ -119,6 +119,7 @@ export function noteFullPageScroll(
         previousPosition = state.lastScrollPosition;
         if (nextPosition !== undefined) state.lastScrollPosition = nextPosition;
     }
+    if (nextPosition !== undefined && consumeSelfCompensatedScroll(surface, nextPosition)) return;
     if (nextPosition !== undefined && previousPosition !== undefined) {
         if (nextPosition > previousPosition) {
             state.scrollDirection = 'forward';

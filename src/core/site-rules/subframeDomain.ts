@@ -145,6 +145,10 @@ export function resolveSiteTranslationDisplay(config: SiteTranslationDisplayConf
         ? 0 : config.display;
 }
 
+/**
+ * 解析当前页面是否应自动开启智能高亮。
+ * 优先级：扩展关闭/站点禁用扩展 > 站点自动关闭高亮 > 站点自动开启高亮 > 全局自动高亮。
+ */
 export function resolveSiteInformationHighlightAutoEnabled(
     input: string | URL,
     config: InformationHighlightSiteConfig,

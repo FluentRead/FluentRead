@@ -61,6 +61,7 @@ export function createPaperPdfHandler(
 }
 
 export function createDocumentNavigationHandlers<Context extends DocumentNavigationContext>(): readonly BackgroundMessageHandler<Context>[] {
+    const getStashArea = () => (browser.storage as {session?: typeof browser.storage.local}).session ?? browser.storage.local;
     return [createNativePdfSelectionHandler<Context>(), createPaperPdfHandler({
         ready: configReady,
         extensionId: browser.runtime.id,
@@ -74,9 +75,17 @@ export function createDocumentNavigationHandlers<Context extends DocumentNavigat
         documentUrl: browser.runtime.getURL('/document.html'),
         ready: configReady,
         isDisabled: url => config.on === false || isExtensionDisabledOnSite(url, config.disabledExtensionDomains),
-        read: async key => (await browser.storage.local.get(key))[key],
-        write: async (key, value) => {await browser.storage.local.set({[key]: value});},
-        remove: async key => {await browser.storage.local.remove(key);},
+        read: async key => (await getStashArea().get(key))[key],
+        write: async (key, value) => {await getStashArea().set({[key]: value});},
+        remove: async key => {await getStashArea().remove(key);},
+        sweepExpired: async (prefix, cutoff) => {
+            const area = getStashArea();
+            const all = await area.get(null);
+            const expired = Object.entries(all)
+                .filter(([key, value]) => key.startsWith(prefix) && (!(value && typeof value === 'object' && typeof (value as {createdAt?: unknown}).createdAt === 'number') || (value as {createdAt: number}).createdAt < cutoff))
+                .map(([key]) => key);
+            if (expired.length) await area.remove(expired);
+        },
         openWorkspace: (url, windowId) => browser.tabs.create({url, ...(windowId === undefined ? {} : {windowId})}),
         now: Date.now,
         randomId: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''),
@@ -101,6 +110,7 @@ export interface ReaderArticlePorts {
     read(key: string): Promise<unknown>;
     write(key: string, value: unknown): Promise<void>;
     remove(key: string): Promise<void>;
+    sweepExpired?(prefix: string, cutoff: number): Promise<void>;
     openWorkspace(url: string, windowId?: number): Promise<unknown>;
     now(): number;
     randomId(): string;
@@ -137,8 +147,18 @@ export function createReaderArticleHandlers<Context extends DocumentNavigationCo
                 if (ports.isDisabled(sender.url)) return {status: 'disabled', success: false};
                 const id = ports.randomId();
                 if (!isReaderArticleId(id)) return {status: 'failed', success: false};
-                await ports.write(storageKey(id), {payload, createdAt: ports.now()} satisfies StoredReaderArticle);
-                await ports.openWorkspace(`${ports.documentUrl}?${READER_ARTICLE_PARAMETER}=${id}`, tab.windowId);
+                const now = ports.now();
+                if (ports.sweepExpired) {
+                    await ports.sweepExpired(READER_ARTICLE_STORAGE_PREFIX, now - READER_ARTICLE_TTL_MS).catch(() => undefined);
+                }
+                const key = storageKey(id);
+                await ports.write(key, {payload, createdAt: now} satisfies StoredReaderArticle);
+                try {
+                    await ports.openWorkspace(`${ports.documentUrl}?${READER_ARTICLE_PARAMETER}=${id}`, tab.windowId);
+                } catch (error) {
+                    await ports.remove(key).catch(() => undefined);
+                    throw error;
+                }
                 return {status: 'success', success: true};
             } catch {
                 return {status: 'failed', success: false};

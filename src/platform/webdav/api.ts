@@ -63,9 +63,10 @@ export function createWebDavApi(fetcher: typeof fetch, options: {timeoutMs?: num
                     response = await fetcher(url, {...init, headers: {...init.headers, Authorization: authorization}, signal: context.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'});
                     return await consume(response);
                 } catch (error) {
+                    if (init.signal?.aborted) throw init.signal.reason;
                     requestError = error instanceof WebDavError
                         ? error
-                        : new WebDavError(context.signal.aborted ? 'timeout' : 'network');
+                        : new WebDavError(context.didTimeout() ? 'timeout' : 'network');
                 } finally {
                     if (response) cancelUnreadResponseBody(response);
                 }
@@ -158,6 +159,7 @@ export function createWebDavApi(fetcher: typeof fetch, options: {timeoutMs?: num
             let parent = session.connection.url;
             for (const part of backupPath(session).split('/').filter(Boolean)) {
                 parent = new URL(part + '/', parent).href;
+                if (await checkDirectory(session, parent, true)) continue;
                 await request(session, parent, {method: 'MKCOL'}, async response => {
                     if (![201, 405].includes(response.status)) throw failure(response.status);
                 });

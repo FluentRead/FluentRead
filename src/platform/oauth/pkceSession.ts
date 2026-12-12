@@ -110,7 +110,7 @@ export interface PkceOAuthClientPorts {
 
 const DEFAULT_TOKEN_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_EXPIRES_IN_SECONDS = 86_400;
-const DEFAULT_MAX_SESSION_LIFETIME_MS = 10 * 60_000;
+const DEFAULT_MAX_SESSION_LIFETIME_MS = 11 * 60_000;
 const MAX_TOKEN_RESPONSE_BYTES = 64 * 1024;
 const MAX_AUTH_CODE_LENGTH = 2048;
 
@@ -336,9 +336,10 @@ export async function exchangePkceAuthorizationCode(input: PkceTokenExchangeInpu
 }
 
 export function computeSafeTokenExpiry(nowMs: number, expiresInSeconds: number, maxLifetimeMs = DEFAULT_MAX_SESSION_LIFETIME_MS): number {
-    const rawLifetimeMs = Math.min(expiresInSeconds * 1000, maxLifetimeMs);
+    const rawLifetimeMs = expiresInSeconds * 1000;
     const safetyMarginMs = Math.min(60_000, Math.floor(rawLifetimeMs / 4));
-    return nowMs + Math.max(1_000, rawLifetimeMs - safetyMarginMs);
+    const safeLifetimeMs = Math.min(Math.max(1_000, rawLifetimeMs - safetyMarginMs), maxLifetimeMs);
+    return nowMs + safeLifetimeMs;
 }
 
 export function createPkceSessionStore(options: PkceSessionStoreOptions) {

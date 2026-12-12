@@ -85,6 +85,12 @@ export function createWebDavConnectionStore(storage: Pick<ConfigStoragePort, 'ge
         remove: () => storage.removeItem(WEBDAV_CONNECTION_KEY),
     };
 }
+export function webDavAccountId(connection: Pick<WebDavConnection, 'url' | 'backupPath' | 'username'>): string {
+    return `webdav:${connection.url}${connection.backupPath ?? WEBDAV_DEFAULT_BACKUP_PATH}:${connection.username}`;
+}
+export function isLegacyWebDavAccountId(storedAccountId: string, connection: Pick<WebDavConnection, 'revision'>): boolean {
+    return storedAccountId === `webdav:${connection.revision}`;
+}
 export interface WebDavSession extends CloudSyncSession {connection: WebDavConnection}
 export function createWebDavSession(connection: WebDavConnection, current: () => Promise<WebDavConnection | null>): WebDavSession {
     const bytes = new TextEncoder().encode(`${connection.username}:${connection.password}`);
@@ -93,7 +99,7 @@ export function createWebDavSession(connection: WebDavConnection, current: () =>
     const authorization = `Basic ${btoa(binary)}`;
     return {
         connection,
-        account: {id: `webdav:${connection.revision}`, email: `${connection.username} · ${new URL(connection.url).host}`},
+        account: {id: webDavAccountId(connection), email: `${connection.username} · ${new URL(connection.url).host}`},
         async request(operation) {
             if ((await current())?.revision !== connection.revision) throw new WebDavError('changed');
             return operation(authorization);

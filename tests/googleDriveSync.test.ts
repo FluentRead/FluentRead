@@ -289,8 +289,14 @@ describe('Google Drive 同步事务', () => {
         expect((await f.service.prepare(password, undefined, undefined, true)).hasBaseline).toBe(true);
         f.account = {id: 'fixture-account-b', email: 'other@fixture.invalid'};
         expect(await f.service.status()).toMatchObject({account: owner, lastSyncedAt: 1000});
-        expect((await f.service.prepare(password, undefined, undefined, true)).hasBaseline).toBe(false);
-        expect(f.state).toMatchObject({accountId: 'fixture-account-b', baseline: '', lastSyncedAt: 1000});
+        const previewB = await f.service.prepare(password, undefined, undefined, true);
+        expect(previewB.hasBaseline).toBe(false);
+        // 换账号仅生成预览尚未确认时，必须保留原账号 A 的基线，取消后仍可恢复三方合并。
+        expect(f.state).toMatchObject({accountId: owner.id, lastSyncedAt: 1000});
+        expect((f.state as DriveSyncState).baseline).not.toBe('');
+        await f.service.cancel(previewB.id);
+        f.account = owner;
+        expect((await f.service.prepare(password, undefined, undefined, true)).hasBaseline).toBe(true);
     });
     it('升级为 Drive 账号标识时不能按同邮箱复用旧 OAuth 基线，确认前保留两端配置', async () => {
         const f = await synced();
@@ -757,6 +763,48 @@ describe('单次敏感范围事务', () => {
         for (const consent of [null, 1, 'true', {}, []]) await expect(f.service.prepare(password, undefined, undefined, consent as boolean)).rejects.toThrow('布尔值');
         expect(f.ports.auth.open).not.toHaveBeenCalled();
         expect(f.ports.api.write).not.toHaveBeenCalled();
+    });
+    it('runLocalMutation 仅包住本地配置落盘与回滚，cancelTab 对无关页签零 IDB 读取，且恢复预览复用一致基线', async () => {
+        const f = await synced();
+        const mutationCalls: string[] = [];
+        f.ports.runLocalMutation = vi.fn(async op => {
+            mutationCalls.push('enter');
+            return op();
+        });
+        const service = createGoogleDriveSync(f.ports);
+        // 1. status() 后 preparedTabId 已知为 null，普通网页加载/关闭触发 cancelTab(999) 不读取存储
+        await service.status();
+        const readsBeforeTabNoise = vi.mocked(f.ports.readState).mock.calls.length;
+        await service.cancelTab(999);
+        expect(vi.mocked(f.ports.readState).mock.calls.length).toBe(readsBeforeTabNoise);
+
+        // 2. MV3 重启恢复预览时若 state.baseline === remote.content 直接复用解密结果，且本地在 runLocalMutation 前变化会被拒绝
+        f.local = config({...f.local, to: 'fr'});
+        const preview = await service.prepare(password, 7, 'tab-7', true);
+        // 无关页签 88 触发 cancelTab 时跳过 IDB 读取，仅 7 触发清理
+        const readsWithPrepared = vi.mocked(f.ports.readState).mock.calls.length;
+        await service.cancelTab(88);
+        expect(vi.mocked(f.ports.readState).mock.calls.length).toBe(readsWithPrepared);
+
+        // 模拟 MV3 重启：新实例从 state.prepared 恢复（baseline === remote.content），下载变更经 runLocalMutation 落盘
+        const restarted = createGoogleDriveSync(f.ports);
+        const snapOrig = f.local;
+        let firstSnapInCommit = true;
+        vi.mocked(f.ports.snapshot).mockImplementation(async () => {
+            if (firstSnapInCommit) {
+                firstSnapInCommit = false;
+                return structuredClone(snapOrig);
+            }
+            return config({...snapOrig, to: 'es'});
+        });
+        await expect(restarted.commit(preview.id, password, 'download', {}, 7, 'tab-7')).rejects.toThrow('本机配置已变化');
+        expect(mutationCalls).toEqual(['enter']);
+
+        // 正常下载走 runLocalMutation 成功落盘
+        vi.mocked(f.ports.snapshot).mockImplementation(async () => structuredClone(f.local));
+        const previewOk = await service.prepare(password, 7, 'tab-7', true);
+        await createGoogleDriveSync(f.ports).commit(previewOk.id, password, 'download', {}, 7, 'tab-7');
+        expect(mutationCalls).toHaveLength(2);
     });
 });
 

@@ -299,7 +299,7 @@ describe('浏览器原生同步服务、客户端与后台运行时', () => {
             choices: {},
         }, {sender: trustedSender}) as {success: boolean};
         expect(committed.success).toBe(true);
-        expect(runSpy).toHaveBeenCalled();
+        expect(runSpy).not.toHaveBeenCalled();
 
         // 修改本地配置再触发下载，确保进入 apply() 并覆盖导入失败与成功分支
         mockPrepareHydratedConfigForExport.mockResolvedValue({from: 'en', to: 'ja'});
@@ -335,6 +335,7 @@ describe('浏览器原生同步服务、客户端与后台运行时', () => {
             choices: {},
         }, {sender: trustedSender}) as {success: boolean};
         expect(okDown.success).toBe(true);
+        expect(runSpy).toHaveBeenCalled();
         expect(mockSaveConfig).toHaveBeenCalled();
 
         // 触发 autoSync runAutoSyncNow 覆盖自动同步回调（prepare/commit/cancel/isAvailable/isOnline）
@@ -357,10 +358,20 @@ describe('浏览器原生同步服务、客户端与后台运行时', () => {
         expect(autoRunConflict.data.state).toBe('conflict');
 
         // 触发页签关闭和刷新监听（包括存储报错时的 ignoreAsyncError 分支）
-        mockConfigStorage.getItem.mockRejectedValueOnce(new Error('storage busy'));
+        const pendingTabPreview = await runtimeHandler.handle({
+            type: BROWSER_SYNC_MESSAGE_TYPE,
+            clientId: 'rt-1',
+            action: 'prepare',
+            includeSensitive: false,
+        }, {sender: trustedSender});
+        expect(pendingTabPreview).toMatchObject({success: true});
+        const callsBeforeTabCancel = mockConfigStorage.getItem.mock.calls.length;
+        mockConfigStorage.getItem
+            .mockRejectedValueOnce(new Error('storage busy'))
+            .mockRejectedValueOnce(new Error('storage busy'));
         removedListeners[0]?.(9);
         updatedListeners[0]?.(9, {status: 'complete'});
         updatedListeners[0]?.(9, {status: 'loading'});
-        await Promise.resolve();
+        await vi.waitFor(() => expect(mockConfigStorage.getItem.mock.calls.length).toBeGreaterThanOrEqual(callsBeforeTabCancel + 2));
     });
 });

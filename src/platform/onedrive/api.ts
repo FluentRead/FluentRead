@@ -18,6 +18,11 @@ import {OneDriveError} from './auth';
 import {ONEDRIVE_CONFIG_FILE, ONEDRIVE_GRAPH, ONEDRIVE_TRANSFER_DOMAINS} from './constants';
 
 const FIELDS = 'id,eTag,lastModifiedDateTime,@microsoft.graph.downloadUrl';
+export const ONEDRIVE_SIMPLE_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
+
+export interface OneDriveApiOptions {
+    simpleUploadMaxBytes?: number;
+}
 
 function parseOneDriveEtag(raw: unknown): {etag: string; conditionalVersion?: true} {
     if (typeof raw !== 'string' || !raw || raw === '*' || /^W\//iu.test(raw)) {
@@ -75,7 +80,8 @@ export function validateOneDriveTransferUrl(value: unknown): string {
     return url.href;
 }
 
-export function createOneDriveApi(fetcher: typeof fetch) {
+export function createOneDriveApi(fetcher: typeof fetch, apiOptions: OneDriveApiOptions = {}) {
+    const simpleUploadMaxBytes = apiOptions.simpleUploadMaxBytes ?? ONEDRIVE_SIMPLE_UPLOAD_MAX_BYTES;
     async function request<T>(
         session: CloudSyncSession,
         url: string,
@@ -85,7 +91,7 @@ export function createOneDriveApi(fetcher: typeof fetch) {
     ): Promise<T> {
         const callerSignal = init.signal ?? undefined;
         callerSignal?.throwIfAborted();
-        return session.request(async token => {
+        const execute = async (token?: string): Promise<T> => {
             callerSignal?.throwIfAborted();
             const context = createRuntimeAbortContext(options.signed ? 60_000 : 30_000, callerSignal);
             let response: Response | undefined;
@@ -94,7 +100,7 @@ export function createOneDriveApi(fetcher: typeof fetch) {
                     ...init,
                     headers: {
                         ...init.headers,
-                        ...(options.signed ? {} : {Authorization: `Bearer ${token}`}),
+                        ...(token ? {Authorization: `Bearer ${token}`} : {}),
                     },
                     redirect: 'error',
                     credentials: 'omit',
@@ -120,7 +126,10 @@ export function createOneDriveApi(fetcher: typeof fetch) {
                 if (response) cancelUnreadResponseBody(response);
                 context.cleanup();
             }
-        }, callerSignal);
+        };
+        // 预签名传输地址不附带 OAuth 令牌，也不应经由 session.request 触发 401 令牌吊销与重登。
+        if (options.signed) return execute();
+        return session.request(token => execute(token), callerSignal);
     }
 
     const json = (session: CloudSyncSession, path: string, init: RequestInit = {}) =>
@@ -203,10 +212,37 @@ export function createOneDriveApi(fetcher: typeof fetch) {
         }
         if (bytes.length > GOOGLE_DRIVE_MAX_BYTES) throw new OneDriveError('tooLarge');
         if (previous && !hasValidOneDriveEtag(previous)) throw new OneDriveError('invalidFile');
-        const root = await folder(session);
+        if (bytes.length <= simpleUploadMaxBytes) {
+            if (previous) {
+                return await request(
+                    session,
+                    `${ONEDRIVE_GRAPH}/me/drive/items/${encodeURIComponent(previous.id)}/content`,
+                    {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json; charset=utf-8',
+                            'If-Match': previous.etag,
+                        },
+                        body: bytes,
+                    },
+                    async response => metadata(await response.json()),
+                );
+            }
+            const root = await folder(session);
+            return await request(
+                session,
+                `${ONEDRIVE_GRAPH}/me/drive/items/${encodeURIComponent(root)}:/${ONEDRIVE_CONFIG_FILE}:/content?@microsoft.graph.conflictBehavior=fail`,
+                {
+                    method: 'PUT',
+                    headers: {'Content-Type': 'application/json; charset=utf-8'},
+                    body: bytes,
+                },
+                async response => metadata(await response.json()),
+            );
+        }
         const path = previous
             ? `/me/drive/items/${encodeURIComponent(previous.id)}/createUploadSession`
-            : `/me/drive/items/${encodeURIComponent(root)}:/${ONEDRIVE_CONFIG_FILE}:/createUploadSession`;
+            : `/me/drive/items/${encodeURIComponent(await folder(session))}:/${ONEDRIVE_CONFIG_FILE}:/createUploadSession`;
         const created = await json(session, path, {
             method: 'POST',
             headers: {

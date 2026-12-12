@@ -288,7 +288,9 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
         remote: LearningSyncBundle | null,
         merged: LearningSyncBundle | null,
     ): LearningSyncBundle | null {
-        if (direction === 'download') return remote;
+        if (direction === 'download' || !hasAnyLearningSyncScope(scope)) {
+            return remote;
+        }
         if (direction === 'merge') {
             return hasLearningBundleContent(merged) ? merged : null;
         }
@@ -396,6 +398,9 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
         const source = direction === 'merge' ? merged : remote;
         if (!source) return;
         const timestamp = now();
+        if (scope.includePersonalCorrections && source.personalCorrections) {
+            await applyPersonalCorrections(source.personalCorrections);
+        }
         if (scope.includeVocabulary && source.vocabulary) {
             const includeContext = scope.includeVocabularyContext;
             const entries = source.vocabulary.entries.map(entry => ({
@@ -418,9 +423,6 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
                 entries,
                 reviewLogs: [],
             }, timestamp);
-        }
-        if (scope.includePersonalCorrections && source.personalCorrections) {
-            await applyPersonalCorrections(source.personalCorrections);
         }
         if (scope.includeReadingMaterials && source.readingMaterials) {
             const existing = await ports.materials.exportData(timestamp);

@@ -124,13 +124,21 @@ describe('Optional Scheduled Auto-Sync', () => {
         await f.autoSync.install();
         expect(f.alarms.create).toHaveBeenCalledTimes(1);
 
-        // Alarm firing triggers scheduled run; unrelated alarms ignored; alarm error is swallowed cleanly
+        // Alarm firing triggers scheduled run; no-op preview skips commit and cancels preview cleanly
         f.alarms.fire('other-alarm');
+        f.alarms.fire(CLOUD_AUTO_SYNC_ALARM);
+        await vi.waitFor(() => expect(f.ports.cancel).toHaveBeenCalledWith('auto-preview-1'));
+        expect(f.ports.commit).not.toHaveBeenCalled();
+
+        // Preview with actual changes commits via scheduled alarm
+        vi.mocked(f.ports.prepare).mockResolvedValueOnce(previewFixture({
+            changes: [{id: '0', label: 'Theme', local: 'dark', remote: 'light', sensitive: false, conflict: false, recommended: 'local'}],
+        }));
         f.alarms.fire(CLOUD_AUTO_SYNC_ALARM);
         await vi.waitFor(() => expect(f.ports.commit).toHaveBeenCalledOnce());
         vi.mocked(f.ports.resolvePassphrase).mockRejectedValueOnce(new Error('alarm unexpected failure'));
         f.alarms.fire(CLOUD_AUTO_SYNC_ALARM);
-        await vi.waitFor(() => expect(f.ports.resolvePassphrase).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(f.ports.resolvePassphrase).toHaveBeenCalledTimes(3));
 
         // Partial interval patch preserves enabled state
         expect(await f.autoSync.configure({intervalMinutes: 1440})).toMatchObject({enabled: true, intervalMinutes: 1440});
@@ -140,13 +148,32 @@ describe('Optional Scheduled Auto-Sync', () => {
         expect(disabled).toMatchObject({enabled: false, state: 'idle', consecutiveFailures: 0, nextRetryAt: null});
         expect(f.alarms.clear).toHaveBeenCalledWith(CLOUD_AUTO_SYNC_ALARM);
 
-        // Startup install clears stale alarm when disabled, recreates missing alarm, and reconciles mismatched interval
+        // Startup install clears stale alarm when disabled, cleans orphaned scheduler previews, recreates missing alarm (with overdue/partial delay), and reconciles mismatched interval
         await f.autoSync.install();
         expect(f.alarms.clear).toHaveBeenCalledTimes(2);
+        expect(f.ports.cancel).toHaveBeenCalledWith(undefined);
         await f.autoSync.configure({enabled: true, intervalMinutes: 360});
         f.alarms.active.clear();
         await f.autoSync.install();
         expect(f.alarms.create).toHaveBeenLastCalledWith(CLOUD_AUTO_SYNC_ALARM, {delayInMinutes: 360, periodInMinutes: 360});
+
+        // Partially elapsed & overdue missing alarm calculate remaining delay cleanly
+        f.alarms.active.clear();
+        f.setClock(10_000 + 60 * 60_000);
+        await f.autoSync.install();
+        expect(f.alarms.create).toHaveBeenLastCalledWith(CLOUD_AUTO_SYNC_ALARM, {delayInMinutes: 300, periodInMinutes: 360});
+        f.alarms.active.clear();
+        f.setClock(10_000 + 400 * 60_000);
+        await f.autoSync.install();
+        expect(f.alarms.create).toHaveBeenLastCalledWith(CLOUD_AUTO_SYNC_ALARM, {delayInMinutes: 1, periodInMinutes: 360});
+        f.setClock(10_000);
+
+        // Missing alarm with null lastAttemptAt uses full intervalMinutes
+        f.store.set(CLOUD_AUTO_SYNC_STATE_KEY, {enabled: true, intervalMinutes: 360, includeSensitive: false, state: 'idle', lastAttemptAt: null});
+        f.alarms.active.clear();
+        await f.autoSync.install();
+        expect(f.alarms.create).toHaveBeenLastCalledWith(CLOUD_AUTO_SYNC_ALARM, {delayInMinutes: 360, periodInMinutes: 360});
+
         f.alarms.active.set(CLOUD_AUTO_SYNC_ALARM, {delayInMinutes: 30, periodInMinutes: 30});
         await f.autoSync.install();
         expect(f.alarms.create).toHaveBeenLastCalledWith(CLOUD_AUTO_SYNC_ALARM, {delayInMinutes: 360, periodInMinutes: 360});
@@ -195,6 +222,16 @@ describe('Optional Scheduled Auto-Sync', () => {
         }));
         vi.mocked(f.ports.cancel).mockRejectedValueOnce(new Error('cancel failed'));
         expect(await f.autoSync.runNow()).toMatchObject({state: 'conflict', conflictCount: 1});
+
+        // Sensitive scope downgrade with existing baseline MUST ALSO pause in conflict and NEVER silently strip cloud credentials
+        vi.mocked(f.ports.prepare).mockResolvedValueOnce(previewFixture({
+            hasBaseline: true,
+            includeSensitive: false,
+            remoteIncludesSensitive: true,
+            changes: [],
+        }));
+        expect(await f.autoSync.runNow()).toMatchObject({state: 'conflict', conflictCount: 1});
+        expect(f.ports.commit).toHaveBeenCalledTimes(2);
 
         // 5. Read-only remote with local-only changes, learning changes, or E2EE upgrade -> conflict; read-only remote with only remote changes -> safe download
         vi.mocked(f.ports.prepare).mockResolvedValueOnce(previewFixture({
@@ -305,19 +342,35 @@ describe('Optional Scheduled Auto-Sync', () => {
         expect(await f.autoSync.runNow()).toMatchObject({consecutiveFailures: 0});
 
         // Transient failure on commit cancels preview, increments failure count, and schedules backoff
+        vi.mocked(f.ports.prepare).mockResolvedValueOnce(previewFixture({
+            changes: [{id: '0', label: 'Theme', local: 'dark', remote: 'light', sensitive: false, conflict: false, recommended: 'local'}],
+        }));
         vi.mocked(f.ports.commit).mockRejectedValueOnce(new Error('network timeout'));
         const failed = await f.autoSync.runNow();
         expect(failed).toMatchObject({state: 'error', consecutiveFailures: 1, nextRetryAt: 10_000 + 30 * 60_000});
         expect(f.ports.cancel).toHaveBeenCalledWith('auto-preview-1');
 
-        // Scheduled run before nextRetryAt skips cleanly; after nextRetryAt runs and resets backoff
+        // Scheduled run well before nextRetryAt skips cleanly; within 30s alarm jitter grace still runs and resets backoff
         f.setClock(10_000 + 10 * 60_000);
         const beforeCalls = vi.mocked(f.ports.prepare).mock.calls.length;
         await f.autoSync.runScheduled();
         expect(vi.mocked(f.ports.prepare).mock.calls.length).toBe(beforeCalls);
 
-        f.setClock(10_000 + 35 * 60_000);
+        f.setClock(10_000 + 30 * 60_000 - 10_000);
         expect(await f.autoSync.runScheduled()).toMatchObject({state: 'synced', consecutiveFailures: 0, nextRetryAt: null});
+
+        // Changing includeSensitive/learningScope while passphrase-locked or conflict resets blocked state back to idle
+        vi.mocked(f.ports.resolvePassphrase).mockRejectedValueOnce(new DriveEncryptionError('locked', 'passphrase-required'));
+        await f.autoSync.runNow();
+        expect(await f.autoSync.configure({includeSensitive: false})).toMatchObject({state: 'idle', conflictCount: 0});
+        expect(await f.autoSync.notifyCredentialsUpdated()).toMatchObject({state: 'idle'});
+        // Error backoff resets on notifyCredentialsUpdated (and non-error with nextRetryAt clears retry timer while keeping state)
+        vi.mocked(f.ports.prepare).mockRejectedValueOnce(new Error('auth failed'));
+        await f.autoSync.runNow();
+        expect(await f.autoSync.notifyCredentialsUpdated()).toMatchObject({state: 'idle', consecutiveFailures: 0, nextRetryAt: null});
+        f.store.set(CLOUD_AUTO_SYNC_STATE_KEY, {enabled: true, intervalMinutes: 30, includeSensitive: false, state: 'conflict', nextRetryAt: 99_999, consecutiveFailures: 1, conflictCount: 1});
+        expect(await f.autoSync.notifyCredentialsUpdated()).toMatchObject({state: 'conflict', nextRetryAt: null, consecutiveFailures: 0});
+        expect(await f.autoSync.resetAfterDelete()).toMatchObject({state: 'idle', conflictCount: 0, nextRetryAt: null});
 
         // Works cleanly when alarms port is omitted (e.g. non-alarm test environments)
         const noAlarmSync = createCloudAutoSync({...f.ports, alarms: undefined});
@@ -361,12 +414,29 @@ describe('Optional Scheduled Auto-Sync', () => {
         await handler.handle({type: WEBDAV_BACKUP_MESSAGE_TYPE, clientId: 'c1', action: 'configurePassphrase', passphraseConfig: {mode: 'custom', passphrase: 'StrongPassphrase!2026', rememberScope: 'device'}}, {});
         expect((await f.autoSync.status()).state).toBe('idle');
 
-        // Manual commit resets autoSync conflict/backoff state
+        // Manual commit resets autoSync conflict/backoff state; commitDelete and save also reset conflict/backoff; status works without clientId
+        expect(await handler.handle({type: WEBDAV_BACKUP_MESSAGE_TYPE, action: 'status'}, {})).toMatchObject({success: true});
         vi.mocked(f.ports.prepare).mockResolvedValueOnce(previewFixture({changes: [{id: '0', label: 'T', local: 'a', remote: 'b', sensitive: false, conflict: true, recommended: null}]}));
         await f.autoSync.runNow();
         expect((await f.autoSync.status()).state).toBe('conflict');
         await handler.handle({type: WEBDAV_BACKUP_MESSAGE_TYPE, clientId: 'c1', action: 'commit', id: 'p1', direction: 'upload', choices: {}}, {});
         expect((await f.autoSync.status()).state).toBe('synced');
+
+        vi.mocked(f.ports.prepare).mockResolvedValueOnce(previewFixture({changes: [{id: '0', label: 'T', local: 'a', remote: 'b', sensitive: false, conflict: true, recommended: null}]}));
+        await f.autoSync.runNow();
+        await handler.handle({type: WEBDAV_BACKUP_MESSAGE_TYPE, clientId: 'c1', action: 'commitDelete', id: 'del-1'}, {});
+        expect((await f.autoSync.status()).state).toBe('idle');
+
+        vi.mocked(f.ports.prepare).mockRejectedValueOnce(new Error('expired password'));
+        await f.autoSync.runNow();
+        expect((await f.autoSync.status()).state).toBe('error');
+        await handler.handle({type: WEBDAV_BACKUP_MESSAGE_TYPE, clientId: 'c1', action: 'save', connection: {url: 'https://dav.example.test/'}}, {});
+        expect((await f.autoSync.status()).state).toBe('idle');
+
+        vi.mocked(webdavService.prepare).mockRejectedValueOnce(new DriveEncryptionError('payload limit', 'too-large'));
+        expect(await handler.handle({type: WEBDAV_BACKUP_MESSAGE_TYPE, clientId: 'c1', action: 'prepare', keyMode: 'app'}, {})).toEqual({
+            success: false, errorKey: 'settings.webdav.error.tooLarge',
+        });
 
         // Clearing WebDAV connection disables autoSync, clears alarm, and wipes stored passphrase secrets!
         await handler.handle({type: WEBDAV_BACKUP_MESSAGE_TYPE, clientId: 'c1', action: 'clear', revision: 'rev-1'}, {});

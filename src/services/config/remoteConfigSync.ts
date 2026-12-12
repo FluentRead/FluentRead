@@ -54,12 +54,15 @@ function cancelPreparing<Session extends DriveSession>(
     runtime: RemoteSyncRuntime<Session>,
     tabId?: number,
     clientId?: string,
-): void {
+): boolean {
+    let aborted = false;
     for (const owner of runtime.preparations) {
         if ((tabId === undefined || owner.tabId === tabId) && (clientId === undefined || owner.clientId === clientId)) {
             owner.controller.abort();
+            aborted = true;
         }
     }
+    return aborted;
 }
 
 function runExclusivePreparation<T, Session extends DriveSession>(
@@ -119,6 +122,7 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
     const runtime: RemoteSyncRuntime<Session> = {
         ports,
         pending: null,
+        preparedTabId: 'unknown',
         preparations: new Set(),
         queue: Promise.resolve(),
     };
@@ -163,10 +167,15 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
                 await finishRemoteSyncSession(runtime);
             });
         },
+        abortTab: (tabId: number) => cancelPreparing(runtime, tabId),
         cancelTab: (tabId: number) => {
-            cancelPreparing(runtime, tabId);
+            const aborted = cancelPreparing(runtime, tabId);
+            if (!aborted && runtime.preparedTabId !== 'unknown' && runtime.preparedTabId !== tabId) {
+                return Promise.resolve();
+            }
             return runExclusive(runtime, async () => {
                 const state = readState(await ports.readState());
+                runtime.preparedTabId = state.prepared?.tabId ?? null;
                 if (state.prepared?.tabId === tabId) await finishRemoteSyncSession(runtime);
             });
         },

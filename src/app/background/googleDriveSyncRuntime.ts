@@ -67,13 +67,14 @@ export function createGoogleDriveSyncRuntime(
                 imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
                 await saveConfig(imported, {recordHistory: true, immediateHistory: true});
             },
+            runLocalMutation: operation => mutations.run(operation),
             async readState() {await configReady; return configStorage.getItem(GOOGLE_DRIVE_SYNC_STATE_KEY);},
             writeState: state => configStorage.setItem(GOOGLE_DRIVE_SYNC_STATE_KEY, state),
             now: Date.now,
             learning,
         });
         const handler = createGoogleDriveSyncHandler(
-            {...service, commit: (...args) => mutations.run(() => service.commit(...args))},
+            service,
             sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
             {passphrases},
         );

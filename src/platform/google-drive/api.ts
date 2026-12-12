@@ -53,6 +53,7 @@ export function createDriveApi(fetcher: typeof fetch) {
                 }
             })();
             return operation.catch(error => {
+                if (init.signal?.aborted) throw init.signal.reason;
                 if (error instanceof DriveError) throw error;
                 throw new DriveError('Google Drive 网络请求失败或响应无效，请检查网络后重试。');
             }).finally(context.cleanup);
@@ -134,8 +135,25 @@ export function createDriveApi(fetcher: typeof fetch) {
         } catch (error) {
             // Drive 不提供文件名唯一约束。两台设备同时首次创建时，只撤回本次
             // 创建且版本仍未变化的文件；绝不删除对方或已有备份，也不无条件删除。
-            if (!previous && error instanceof DriveError && error.status === 409 && strongCloudEtag(written.etag)) {
-                await request(session, `${BASE}/${encodeURIComponent(written.id)}`, {method: 'DELETE', headers: {'If-Match': written.etag!}}, async () => undefined).catch(() => undefined);
+            // v3 POST 通常不返回 ETag，必要时按同文件 ID + version 补查 v2 强 ETag 后再条件删除。
+            if (!previous && error instanceof DriveError && error.status === 409) {
+                let deleteEtag = strongCloudEtag(written.etag);
+                let deleteBase = BASE;
+                if (!deleteEtag) {
+                    const v2Meta = await request(
+                        session,
+                        `${V2_BASE}/${encodeURIComponent(written.id)}?fields=${V2_FIELDS}`,
+                        {},
+                        async response => v2File(await response.json()),
+                    ).catch(() => null);
+                    if (v2Meta && v2Meta.id === written.id && v2Meta.version === written.version && strongCloudEtag(v2Meta.etag)) {
+                        deleteEtag = v2Meta.etag;
+                        deleteBase = V2_BASE;
+                    }
+                }
+                if (deleteEtag) {
+                    await request(session, `${deleteBase}/${encodeURIComponent(written.id)}`, {method: 'DELETE', headers: {'If-Match': deleteEtag}}, async () => undefined).catch(() => undefined);
+                }
             }
             if (error instanceof DriveError && error.status === 409) throw error;
             throw error instanceof DriveUploadVerificationError ? error : new DriveUploadVerificationError(error instanceof DriveError ? error.status : undefined);

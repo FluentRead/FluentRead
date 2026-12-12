@@ -129,7 +129,10 @@ function createFixture() {
             };
             return remote.file;
         }),
-        remove: vi.fn(async () => {remote = null;}),
+        remove: vi.fn(async (_session, _previous, hooks) => {
+            remote = null;
+            hooks?.onGistDeleted?.();
+        }),
     };
 
     const ports: GitHubGistSyncPorts = {
@@ -148,6 +151,8 @@ function createFixture() {
         ports,
         api,
         connections,
+        get state() {return state;},
+        set state(v) {state = v;},
         get remote() {return remote;},
         set remote(v) {remote = v;},
         get clock() {return clock;},
@@ -203,11 +208,49 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
             revision: saved.revision,
         });
 
-        // 删除预览与提交删除
+        // 轮换 PAT（相同用户名 + Gist ID）保留三方合并基线；旧版 github-gist:<user>:<rev> 基线升级兼容
+        const rotatedPat = `ghp_${'b'.repeat(36)}`;
+        const rotatedSummary = await f.service.saveConnection({token: rotatedPat, gistId: GIST_ID, revision: saved.revision}, 5, 'page-1');
+        expect(rotatedSummary.revision).not.toBe(saved.revision);
+        const afterRotate = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        expect(afterRotate.hasBaseline).toBe(true);
+        await f.service.cancel(afterRotate.id, 5, 'page-1');
+
+        f.state = {...(f.state as Record<string, unknown>), accountId: `github-gist:octocat:${rotatedSummary.revision}`};
+        const afterUpgrade = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        expect(afterUpgrade.hasBaseline).toBe(true);
+        await f.service.cancel(afterUpgrade.id, 5, 'page-1');
+
+        // 删除预览与提交删除：删除整 Gist 后自动清空本地 gistId / gistUrl，后续同步不会 404 卡死
         const delPreview = await f.service.prepareDelete(5, 'page-1');
         expect(delPreview).toMatchObject({hasRemote: true, canDelete: true});
         await f.service.commitDelete(delPreview.id, 5, 'page-1');
         expect(f.remote).toBeNull();
+        expect(await f.service.getConnection()).toMatchObject({gistId: null, gistUrl: null, revision: rotatedSummary.revision});
+
+        // 删除后立即可重新同步并创建新 Gist
+        const resyncPreview = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        expect(resyncPreview.hasRemote).toBe(false);
+        await f.service.commit(resyncPreview.id, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 'upload', {}, 5, 'page-1');
+        expect(await f.service.getConnection()).toMatchObject({gistId: GIST_ID});
+
+        // 多文件 Gist 仅删备份文件时（未触发 onGistDeleted）保留本地 gistId
+        vi.mocked(f.api.remove).mockImplementationOnce(async () => {f.remote = null;});
+        const delMulti = await f.service.prepareDelete(5, 'page-1');
+        await f.service.commitDelete(delMulti.id, 5, 'page-1');
+        expect(await f.service.getConnection()).toMatchObject({gistId: GIST_ID});
+
+        // 未绑定 gistId 时删除自动发现的 Gist：onGistDeleted 触发但不重复写连接
+        const latestRevBeforeUnbound = (await f.service.getConnection())!.revision;
+        await f.service.saveConnection({token: rotatedPat, gistId: null, revision: latestRevBeforeUnbound}, 5, 'page-1');
+        f.remote = {
+            file: {id: GIST_ID, version: 'sha-unbound', modifiedTime: '2026-12-04T12:00:00Z', conditionalVersion: true},
+            content: 'cipher',
+        };
+        const delUnbound = await f.service.prepareDelete(5, 'page-1');
+        await f.service.commitDelete(delUnbound.id, 5, 'page-1');
+        expect(f.remote).toBeNull();
+        expect(await f.service.getConnection()).toMatchObject({gistId: null, gistUrl: null});
 
         // 排队中的预览可被 cancel / cancelTab 取消
         let releaseGate!: () => void;
@@ -231,8 +274,9 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
         expect(await thirdResult).toMatchObject({name: 'AbortError'});
 
         // 清除连接：修订号不匹配拒绝，匹配时清除连接与同步状态
+        const latestRev = (await f.service.getConnection())!.revision;
         await expect(f.service.clearConnection('wrong-rev', 5, 'page-1')).rejects.toMatchObject({code: 'changed'});
-        await f.service.clearConnection(saved.revision, 5, 'page-1');
+        await f.service.clearConnection(latestRev, 5, 'page-1');
         expect(await f.service.getConnection()).toBeNull();
         expect(f.ports.removeState).toHaveBeenCalled();
 
@@ -295,8 +339,20 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
             data: {username: 'octocat', hasToken: true},
         });
 
-        // 启用自动同步与自定义口令后，清除连接应联动关闭自动同步并清空口令
+        // 启用自动同步与自定义口令后，commitDelete 与 saveConnection 重置自动同步阻塞状态，清除连接联动关闭自动同步并清空口令
         await autoSync.configure({enabled: true, intervalMinutes: 60});
+        const delPrepRes = await handler.handle({
+            type: GITHUB_GIST_MESSAGE_TYPE,
+            clientId: 'c1',
+            action: 'prepareDelete',
+        }, {sender: {tab: {id: 3}}}) as {success: true; data: {id: string}};
+        expect(await handler.handle({
+            type: GITHUB_GIST_MESSAGE_TYPE,
+            clientId: 'c1',
+            action: 'commitDelete',
+            id: delPrepRes.data.id,
+        }, {sender: {tab: {id: 3}}})).toMatchObject({success: true});
+        expect((await autoSync.status()).state).toBe('idle');
         await passphrases.configure({mode: 'custom', passphrase: 'Strong-Gist-Passphrase-2026!', rememberScope: 'device'});
         expect(await handler.handle({
             type: GITHUB_GIST_MESSAGE_TYPE,
@@ -307,13 +363,20 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
         expect((await autoSync.status()).enabled).toBe(false);
         expect((await passphrases.status()).hasStoredPassphrase).toBe(false);
 
-        // 无 extras 的 handler 也支持 clearConnection，并正确映射 GitHubGistError（含 retryAfter）与未知错误
+        // 无 extras 的 handler 也支持 saveConnection / clearConnection，并正确映射 GitHubGistError（含 retryAfter）与未知错误
         const bareHandler = createGitHubGistSyncHandler(f.service, () => true);
+        const bareSaved = await bareHandler.handle({
+            type: GITHUB_GIST_MESSAGE_TYPE,
+            clientId: 'c1',
+            action: 'saveConnection',
+            connection: {token: PAT, gistId: null, revision: null},
+        }, {}) as {success: true; data: {revision: string}};
+        expect(bareSaved.success).toBe(true);
         expect(await bareHandler.handle({
             type: GITHUB_GIST_MESSAGE_TYPE,
             clientId: 'c1',
             action: 'clearConnection',
-            revision: null,
+            revision: bareSaved.data.revision,
         }, {})).toMatchObject({success: true});
 
         vi.mocked(f.api.test)
@@ -484,6 +547,23 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 action: 'runAutoSyncNow',
             }, {sender: trustedSender})).toMatchObject({success: true, data: {state: 'conflict'}});
 
+            // 触发页签关闭和刷新监听（包括存储报错时的 ignoreAsyncError 分支），再取消并清除连接
+            const pendingTabPreview = await runtimeHandler.handle({
+                type: GITHUB_GIST_MESSAGE_TYPE,
+                clientId: 'rt-1',
+                action: 'prepare',
+                includeSensitive: false,
+            }, {sender: trustedSender});
+            expect(pendingTabPreview).toMatchObject({success: true});
+            const callsBeforeTabCancel = mockConfigStorage.getItem.mock.calls.length;
+            mockConfigStorage.getItem
+                .mockRejectedValueOnce(new Error('storage busy'))
+                .mockRejectedValueOnce(new Error('storage busy'));
+            removedListeners[0]?.(4);
+            updatedListeners[0]?.(4, {status: 'complete'});
+            updatedListeners[0]?.(4, {status: 'loading'});
+            await vi.waitFor(() => expect(mockConfigStorage.getItem.mock.calls.length).toBeGreaterThanOrEqual(callsBeforeTabCancel + 2));
+
             // 清除连接走 removeState
             const connRes = await runtimeHandler.handle({
                 type: GITHUB_GIST_MESSAGE_TYPE,
@@ -496,12 +576,6 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 action: 'clearConnection',
                 revision: connRes.data.revision,
             }, {sender: trustedSender})).toMatchObject({success: true});
-
-            mockConfigStorage.getItem.mockRejectedValueOnce(new Error('storage busy'));
-            removedListeners[0]?.(4);
-            updatedListeners[0]?.(4, {status: 'complete'});
-            updatedListeners[0]?.(4, {status: 'loading'});
-            await Promise.resolve();
         } finally {
             fetchSpy.mockRestore();
         }

@@ -331,14 +331,20 @@ describe('OneDrive sync service and background runtime', () => {
         });
 
         // Tab listeners cancel pending tab operations on remove and loading update (including storage failure swallow)
+        const pendingForTab = await handler.handle(
+            {type: ONEDRIVE_MESSAGE_TYPE, action: 'prepare', clientId: 'client-1', includeSensitive: false},
+            trustedContext,
+        );
+        expect(pendingForTab).toMatchObject({success: true});
         const {configStorage} = await import('@/src/platform/storage/configStorageRuntime');
+        const getItemCallsBefore = vi.mocked(configStorage.getItem).mock.calls.length;
         vi.mocked(configStorage.getItem)
             .mockRejectedValueOnce(new Error('storage offline'))
             .mockRejectedValueOnce(new Error('storage offline'));
         mocks.tabRemovedListeners.forEach(fn => fn(42));
         mocks.tabUpdatedListeners.forEach(fn => fn(42, {status: 'loading'}));
         mocks.tabUpdatedListeners.forEach(fn => fn(42, {status: 'complete'}));
-        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalled());
+        await vi.waitFor(() => expect(vi.mocked(configStorage.getItem).mock.calls.length).toBeGreaterThanOrEqual(getItemCallsBefore + 2));
     });
 
     it('defers service initialization while caching idle tab probes and still cleans up persisted MV3 previews after restart', async () => {

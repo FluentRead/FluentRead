@@ -170,6 +170,7 @@ export function createCloudSyncHandler<M extends CloudSyncHandlerMessage = Cloud
                     data = await options.service.prepareDelete(tabId, clientId);
                 } else if (message.action === 'commitDelete' && typeof message.id === 'string' && message.id.length > 0 && message.id.length <= 64) {
                     data = await options.service.commitDelete(message.id, tabId, clientId);
+                    if (options.autoSync) await options.autoSync.resetAfterDelete();
                 } else if (message.action === 'cancel' && (message.id === undefined || (typeof message.id === 'string' && message.id.length <= 64))) {
                     data = await options.service.cancel(message.id as string | undefined, tabId, clientId);
                 } else if (message.action === 'prepare' && (message.includeSensitive === undefined || typeof message.includeSensitive === 'boolean')) {

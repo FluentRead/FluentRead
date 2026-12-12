@@ -848,6 +848,59 @@ describe('Learning Sync Core Domain & Deterministic Merge', () => {
         );
         expect(preservedUpload).toEqual(cloudPayload.learning);
 
+        // Partial-scope upload updates only enabled domains, preserves unchecked remote domains, and returns null when both sides are empty
+        const partialVocabOnly = driveLearning.service.selectCloudBundle(
+            'upload',
+            {includeVocabulary: true, includeVocabularyContext: false, includePersonalCorrections: false, includeReadingMaterials: false},
+            withCtxBundle,
+            cloudPayload.learning,
+            null,
+        );
+        expect(partialVocabOnly?.vocabulary).toEqual(withCtxBundle?.vocabulary);
+        expect(partialVocabOnly?.personalCorrections).toEqual(cloudPayload.learning?.personalCorrections);
+        expect(partialVocabOnly?.readingMaterials).toEqual(cloudPayload.learning?.readingMaterials);
+
+        const partialPreserveVocab = driveLearning.service.selectCloudBundle(
+            'upload',
+            {includeVocabulary: false, includeVocabularyContext: false, includePersonalCorrections: true, includeReadingMaterials: false},
+            null,
+            cloudPayload.learning,
+            null,
+        );
+        expect(partialPreserveVocab?.vocabulary).toEqual(cloudPayload.learning?.vocabulary);
+        expect(partialPreserveVocab?.personalCorrections).toEqual(cloudPayload.learning?.personalCorrections);
+        expect(partialPreserveVocab?.readingMaterials).toEqual(cloudPayload.learning?.readingMaterials);
+
+        expect(driveLearning.service.selectCloudBundle(
+            'upload',
+            {includeVocabulary: true, includeVocabularyContext: false, includePersonalCorrections: false, includeReadingMaterials: false},
+            null,
+            null,
+            null,
+        )).toBeNull();
+
+        // Merge with DEFAULT_LEARNING_SYNC_SCOPE (all learning toggles OFF) must preserve remote learning data verbatim and skip no-op cloud writes!
+        const preservedMerge = driveLearning.service.selectCloudBundle(
+            'merge',
+            DEFAULT_LEARNING_SYNC_SCOPE,
+            null,
+            cloudPayload.learning,
+            null,
+        );
+        expect(preservedMerge).toBe(cloudPayload.learning);
+        const writesBeforeNoOp = vi.mocked(drivePorts.api.write).mock.calls.length;
+        const noOpMergePreview = await driveSvc.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 3, 'tab-noop-learning', false);
+        await driveSvc.commit(noOpMergePreview.id, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 'merge', {}, 3, 'tab-noop-learning');
+        expect(vi.mocked(drivePorts.api.write).mock.calls.length).toBe(writesBeforeNoOp);
+        driveLocal = sampleConfig({to: 'de'});
+        const configOnlyMergePreview = await driveSvc.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 3, 'tab-cfg-only', false);
+        await driveSvc.commit(configOnlyMergePreview.id, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 'merge', Object.fromEntries(configOnlyMergePreview.changes.map(c => [c.id, 'local'])), 3, 'tab-cfg-only');
+        const currentRemoteLearning = parseDriveSyncSnapshot(await decryptDriveConfig(shared.remote!.content, GOOGLE_DRIVE_APPLICATION_PASSPHRASE)).learning;
+        const uploadedContent = vi.mocked(drivePorts.api.write).mock.calls.at(-1)![1];
+        const preservedAfterMerge = parseDriveSyncSnapshot(await decryptDriveConfig(uploadedContent, GOOGLE_DRIVE_APPLICATION_PASSPHRASE));
+        expect(preservedAfterMerge.learning).toEqual(currentRemoteLearning);
+        driveLocal = sampleConfig({to: 'ja'});
+
         const conflictService = createLearningCloudSync({
             vocabulary: {exportData: vi.fn(), importData: vi.fn()},
             personalCorrections: {

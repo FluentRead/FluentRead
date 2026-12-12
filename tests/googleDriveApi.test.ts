@@ -221,3 +221,33 @@ it('does not start a follow-up metadata request after an aborted read receives a
     expect(await read).toMatchObject({name:'AbortError'});
     expect(fetcher).toHaveBeenCalledOnce();
 });
+
+it('rolls back v3 first-create duplicates by fetching v2 strong ETag and preserves caller AbortError', async () => {
+    const content = await encryptDriveConfig({private: 'fixture-content-secret'}, 'fixture secure passphrase');
+    // v3 POST without ETag -> list returns 2 files (409) -> v2 metadata returns matching version + strong ETag -> DELETE on V2_BASE
+    const fetcher = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(json(metadata)) // v3 POST (no ETag header)
+        .mockResolvedValueOnce(json({files: [metadata, {...metadata, id: 'peer-file'}]})) // verification list -> 409
+        .mockResolvedValueOnce(json({id: metadata.id, version: metadata.version, modifiedDate: 'fixture-time', etag: '"v2-rollback-etag"'})) // v2 GET
+        .mockResolvedValueOnce(new Response(null, {status: 204})); // v2 DELETE
+    await expect(createDriveApi(fetcher).write(session, content, null)).rejects.toMatchObject({status: 409});
+    expect(fetcher.mock.calls[2]![0]).toContain('/drive/v2/files/');
+    expect(fetcher.mock.calls[3]![0]).toContain('/drive/v2/files/');
+    expect(fetcher.mock.calls[3]![1]).toMatchObject({method: 'DELETE', headers: {'If-Match': '"v2-rollback-etag"'}});
+
+    // v2 lookup failure or version mismatch skips unconditional DELETE safely
+    const fetcherMismatch = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(json(metadata))
+        .mockResolvedValueOnce(json({files: [metadata, {...metadata, id: 'peer-file'}]}))
+        .mockResolvedValueOnce(new Response('err', {status: 500}));
+    await expect(createDriveApi(fetcherMismatch).write(session, content, null)).rejects.toMatchObject({status: 409});
+    expect(fetcherMismatch).toHaveBeenCalledTimes(3);
+
+    // Caller abort during fetch rethrows AbortError instead of generic DriveError
+    const callerAbort = new AbortController();
+    const abortFetcher = vi.fn<typeof fetch>(async () => {
+        callerAbort.abort(new DOMException('User cancelled', 'AbortError'));
+        throw new Error('aborted');
+    });
+    await expect(createDriveApi(abortFetcher).read(session, callerAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+});

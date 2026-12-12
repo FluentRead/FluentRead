@@ -209,7 +209,7 @@ describe('OneDrive AppFolder API', () => {
         }
     });
 
-    it('creates conditional upload sessions for create/update and cancels session on conflict or error', async () => {
+    it('uses atomic simple PUT for <= 4 MiB, upload sessions for large payloads, and bypasses session.request on signed transfers', async () => {
         const previous: CloudSyncFile = {
             id: 'item-1',
             etag: '"v1"',
@@ -217,25 +217,70 @@ describe('OneDrive AppFolder API', () => {
             modifiedTime: '2026-12-04T12:00:00Z',
         };
 
-        for (const prev of [null, previous]) {
+        // 1. Atomic simple PUT for small payloads (create calls approot once; update skips approot and sends If-Match)
+        {
             const f = createFixture();
             f.fetcher
                 .mockResolvedValueOnce(jsonResponse({id: 'approot-1'}))
-                .mockResolvedValueOnce(jsonResponse({uploadUrl: 'https://fixture.up.1drv.com/upload'}));
-            if (prev) f.fetcher.mockResolvedValueOnce(jsonResponse(itemMeta('"v1"')));
-            f.fetcher.mockResolvedValueOnce(jsonResponse(itemMeta('"v2"'), prev ? 200 : 201));
+                .mockResolvedValueOnce(jsonResponse(itemMeta('"v1"'), 201));
+            const created = await f.api.write(session, encrypted, null);
+            expect(created.etag).toBe('"v1"');
+            expect(String(f.fetcher.mock.calls[1]![0])).toContain(`/${ONEDRIVE_CONFIG_FILE}:/content?@microsoft.graph.conflictBehavior=fail`);
+            expect(f.fetcher.mock.calls[1]![1]!.method).toBe('PUT');
+        }
+        {
+            const f = createFixture();
+            f.fetcher.mockResolvedValueOnce(jsonResponse(itemMeta('"v2"'), 200));
+            const updated = await f.api.write(session, encrypted, previous);
+            expect(updated.etag).toBe('"v2"');
+            expect(f.fetcher).toHaveBeenCalledOnce();
+            expect(String(f.fetcher.mock.calls[0]![0])).toBe(`${ONEDRIVE_GRAPH}/me/drive/items/${encodeURIComponent(previous.id)}/content`);
+            expect((f.fetcher.mock.calls[0]![1]!.headers as Record<string, string>)['If-Match']).toBe('"v1"');
+        }
 
-            const written = await f.api.write(session, encrypted, prev);
+        // 2. Signed pre-signed transfer URL returning 401 must NOT invoke session.request (never evicts Graph token)
+        {
+            const f = createFixture();
+            const sessionReqSpy = vi.fn();
+            const trackedSession: CloudSyncSession = {
+                account: session.account,
+                request: (operation, signal) => {
+                    sessionReqSpy(operation, signal);
+                    return session.request(operation, signal);
+                },
+            };
+            f.fetcher
+                .mockResolvedValueOnce(jsonResponse({id: 'approot-1'}))
+                .mockResolvedValueOnce(jsonResponse(itemMeta('"v1"')))
+                .mockResolvedValueOnce(new Response('expired signed url', {status: 401}));
+            await expect(f.api.read(trackedSession)).rejects.toMatchObject({
+                errorKey: 'settings.onedrive.error.authorizationExpired',
+                status: 401,
+            });
+            // Only the 2 Graph metadata calls used session.request; the signed downloadUrl bypassed it.
+            expect(sessionReqSpy).toHaveBeenCalledTimes(2);
+        }
+
+        // 3. Large payloads (> simpleUploadMaxBytes) use conditional upload sessions; update skips redundant folder() lookup
+        for (const prev of [null, previous]) {
+            const fetcher = vi.fn<typeof fetch>();
+            const largeApi = createOneDriveApi(fetcher, {simpleUploadMaxBytes: 10});
+            if (!prev) fetcher.mockResolvedValueOnce(jsonResponse({id: 'approot-1'}));
+            fetcher.mockResolvedValueOnce(jsonResponse({uploadUrl: 'https://fixture.up.1drv.com/upload'}));
+            if (prev) fetcher.mockResolvedValueOnce(jsonResponse(itemMeta('"v1"')));
+            fetcher.mockResolvedValueOnce(jsonResponse(itemMeta('"v2"'), prev ? 200 : 201));
+
+            const written = await largeApi.write(session, encrypted, prev);
             expect(written.etag).toBe('"v2"');
 
-            const createCall = f.fetcher.mock.calls.find(([url]) => String(url).includes('createUploadSession'))!;
+            const createCall = fetcher.mock.calls.find(([url]) => String(url).includes('createUploadSession'))!;
             expect(JSON.parse(String(createCall[1]!.body)).item).toEqual({
                 name: ONEDRIVE_CONFIG_FILE,
                 '@microsoft.graph.conflictBehavior': prev ? 'replace' : 'fail',
             });
             expect((createCall[1]!.headers as Record<string, string>)['If-Match']).toBe(prev ? '"v1"' : undefined);
 
-            const putCall = f.fetcher.mock.calls.find(([url]) => String(url) === 'https://fixture.up.1drv.com/upload')!;
+            const putCall = fetcher.mock.calls.find(([url]) => String(url) === 'https://fixture.up.1drv.com/upload')!;
             expect(putCall[1]!.headers).not.toHaveProperty('Authorization');
             expect((putCall[1]!.headers as Record<string, string>)['Content-Range'])
                 .toBe(`bytes 0-${new TextEncoder().encode(encrypted).length - 1}/${new TextEncoder().encode(encrypted).length}`);
@@ -266,16 +311,16 @@ describe('OneDrive AppFolder API', () => {
 
         // Mid-flight drift cancels upload session via DELETE
         {
-            const f = createFixture();
-            f.fetcher
-                .mockResolvedValueOnce(jsonResponse({id: 'approot-1'}))
+            const fetcher = vi.fn<typeof fetch>();
+            const largeApi = createOneDriveApi(fetcher, {simpleUploadMaxBytes: 10});
+            fetcher
                 .mockResolvedValueOnce(jsonResponse({uploadUrl: 'https://fixture.up.1drv.com/upload'}))
                 .mockResolvedValueOnce(jsonResponse(itemMeta('"v2"')))
                 .mockResolvedValueOnce(new Response(null, {status: 204}));
-            await expect(f.api.write(session, encrypted, previous)).rejects.toMatchObject({
+            await expect(largeApi.write(session, encrypted, previous)).rejects.toMatchObject({
                 errorKey: 'settings.onedrive.error.cloudChanged',
             });
-            expect(f.fetcher).toHaveBeenLastCalledWith(
+            expect(fetcher).toHaveBeenLastCalledWith(
                 'https://fixture.up.1drv.com/upload',
                 expect.objectContaining({method: 'DELETE', redirect: 'error'}),
             );
@@ -283,13 +328,14 @@ describe('OneDrive AppFolder API', () => {
 
         // Non-200/201 upload response triggers session cleanup even if cleanup fails
         {
-            const f = createFixture();
-            f.fetcher
+            const fetcher = vi.fn<typeof fetch>();
+            const largeApi = createOneDriveApi(fetcher, {simpleUploadMaxBytes: 10});
+            fetcher
                 .mockResolvedValueOnce(jsonResponse({id: 'approot-1'}))
                 .mockResolvedValueOnce(jsonResponse({uploadUrl: 'https://fixture.up.1drv.com/upload'}))
                 .mockResolvedValueOnce(jsonResponse({}, 202))
                 .mockRejectedValueOnce(new Error('cleanup network error'));
-            await expect(f.api.write(session, encrypted, null)).rejects.toMatchObject({
+            await expect(largeApi.write(session, encrypted, null)).rejects.toMatchObject({
                 errorKey: 'settings.onedrive.error.requestFailed',
                 status: 202,
             });
@@ -297,11 +343,12 @@ describe('OneDrive AppFolder API', () => {
 
         // Invalid uploadUrl or null response in createUploadSession
         for (const payload of [null, {uploadUrl: 'https://evil.invalid/upload'}]) {
-            const f = createFixture();
-            f.fetcher
+            const fetcher = vi.fn<typeof fetch>();
+            const largeApi = createOneDriveApi(fetcher, {simpleUploadMaxBytes: 10});
+            fetcher
                 .mockResolvedValueOnce(jsonResponse({id: 'approot-1'}))
                 .mockResolvedValueOnce(jsonResponse(payload));
-            await expect(f.api.write(session, encrypted, null)).rejects.toMatchObject({
+            await expect(largeApi.write(session, encrypted, null)).rejects.toMatchObject({
                 errorKey: 'settings.onedrive.error.invalidFile',
             });
         }

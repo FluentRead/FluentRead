@@ -70,7 +70,11 @@ export function createGitHubGistSyncHandler(
         extraActions: {
             getConnection: () => service.getConnection(),
             testConnection: (message) => service.testConnection(assertConnectionObject(message.connection)),
-            saveConnection: (message, ctx) => service.saveConnection(assertConnectionObject(message.connection), ctx.tabId, ctx.clientId),
+            saveConnection: async (message, ctx) => {
+                const summary = await service.saveConnection(assertConnectionObject(message.connection), ctx.tabId, ctx.clientId);
+                if (ctx.autoSync) await ctx.autoSync.notifyCredentialsUpdated();
+                return summary;
+            },
             clearConnection: async (message, ctx) => {
                 await service.clearConnection(message.revision, ctx.tabId, ctx.clientId);
                 if (ctx.autoSync) await ctx.autoSync.configure({enabled: false});
@@ -134,6 +138,7 @@ export function createGitHubGistSyncRuntime(mutations: ConfigMutationCoordinator
             imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
             await saveConfig(imported, {recordHistory: true, immediateHistory: true});
         },
+        runLocalMutation: operation => mutations.run(operation),
         readState: () => configStorage.getItem(GITHUB_GIST_SYNC_STATE_KEY),
         writeState: state => configStorage.setItem(GITHUB_GIST_SYNC_STATE_KEY, state),
         removeState: () => configStorage.removeItem(GITHUB_GIST_SYNC_STATE_KEY),
@@ -149,7 +154,7 @@ export function createGitHubGistSyncRuntime(mutations: ConfigMutationCoordinator
         isAvailable: async () => Boolean(await service.getConnection()),
         resolvePassphrase: () => passphrases.resolveForSync(),
         prepare: (passphrase, includeSensitive, options) => service.prepare(passphrase, undefined, autoSyncClientId, includeSensitive, options),
-        commit: (id, passphrase, direction, choices, options) => mutations.run(() => service.commit(id, passphrase, direction, choices, undefined, autoSyncClientId, options)),
+        commit: (id, passphrase, direction, choices, options) => service.commit(id, passphrase, direction, choices, undefined, autoSyncClientId, options),
         cancel: id => service.cancel(id, undefined, autoSyncClientId),
         isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
         now: Date.now,
@@ -159,7 +164,7 @@ export function createGitHubGistSyncRuntime(mutations: ConfigMutationCoordinator
     browser.tabs.onRemoved.addListener((tabId: number) => {void service.cancelTab(tabId).catch(ignoreAsyncError);});
     browser.tabs.onUpdated.addListener((tabId: number, change: {status?: string}) => {if (change.status === 'loading') void service.cancelTab(tabId).catch(ignoreAsyncError);});
     return createGitHubGistSyncHandler(
-        {...service, commit: (...args) => mutations.run(() => service.commit(...args))},
+        service,
         sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
         {passphrases, autoSync},
     );

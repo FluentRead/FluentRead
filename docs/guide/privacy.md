@@ -74,7 +74,7 @@
 
 ## FluentRead 云同步（可选 · 开源可自建） {#fluentread-云同步}
 
-FluentRead 云是完全可选、服务端开源且支持通过自定义 HTTPS 地址自建的端到端加密同步方案。未登录或未启用时，扩展不会向任何 FluentRead 云地址发起网络请求；所有核心翻译、阅读与本地学习功能均不依赖云账号。
+[FluentRead 云](https://github.com/FluentRead/fluentread-cloud)是完全可选、服务端开源且支持通过自定义 HTTPS 地址自建的端到端加密同步方案。未登录或未启用时，扩展不会向任何 FluentRead 云地址发起网络请求；所有核心翻译、阅读与本地学习功能均不依赖云账号。
 
 ### 端到端加密机制
 

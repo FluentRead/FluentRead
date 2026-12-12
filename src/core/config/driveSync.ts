@@ -120,52 +120,8 @@ function isValidDriveSiteAdaptation(value: unknown): boolean {
     return true;
 }
 
-const SENSITIVE_URL_QUERY_PARAMS = new Set([
-    'key',
-    'apikey',
-    'api_key',
-    'token',
-    'secret',
-    'auth',
-    'access_token',
-]);
-
-function stripSensitiveUrlQueryParams(rawUrl: string): string {
-    const queryIndex = rawUrl.indexOf('?');
-    if (queryIndex < 0) return rawUrl;
-    const hashIndex = rawUrl.indexOf('#', queryIndex);
-    const base = rawUrl.slice(0, queryIndex);
-    const query = hashIndex < 0 ? rawUrl.slice(queryIndex + 1) : rawUrl.slice(queryIndex + 1, hashIndex);
-    const hash = hashIndex < 0 ? '' : rawUrl.slice(hashIndex);
-    const kept = query.split('&').filter(part => {
-        if (!part) return false;
-        const eqIndex = part.indexOf('=');
-        const rawName = eqIndex < 0 ? part : part.slice(0, eqIndex);
-        let decodedName = rawName;
-        try {
-            decodedName = decodeURIComponent(rawName.replace(/\+/g, ' '));
-        } catch {
-            decodedName = rawName;
-        }
-        return !SENSITIVE_URL_QUERY_PARAMS.has(decodedName.trim().toLowerCase());
-    });
-    return kept.length > 0 ? `${base}?${kept.join('&')}${hash}` : `${base}${hash}`;
-}
-
-function sanitizeDictionaryWorkspaceForSync(value: unknown): unknown {
-    const cloned = structuredClone(value);
-    if (!record(cloned) || !Array.isArray(cloned.recipes)) return cloned;
-    cloned.recipes = cloned.recipes.map(recipe => ({
-        ...(recipe as Record<string, unknown>),
-        headers: {},
-        url: stripSensitiveUrlQueryParams(String((recipe as Record<string, unknown>).url ?? '')),
-    }));
-    return cloned;
-}
-
 function projectDriveSettingValue(key: string, value: unknown, normalized: DriveSyncConfig): unknown {
     if (key === 'siteAdaptation') return structuredClone(normalized.siteAdaptation);
-    if (key === 'selectionDictionaryWorkspace') return sanitizeDictionaryWorkspaceForSync(value);
     if (key === 'imageTranslationOcrEngine' && value === 'tesseract') return normalized.imageTranslationOcrEngine;
     return structuredClone(value);
 }
@@ -433,9 +389,7 @@ export function projectDriveSyncConfig(config: DriveSyncConfig, includeSensitive
         // 既兼容旧备份缺省字段，又不能把这两个字段名的例外放宽到其他配置中的凭据。
         && (key === 'siteAdaptation'
             ? isValidDriveSiteAdaptation(value)
-            : key === 'selectionDictionaryWorkspace'
-                ? !hasUnknownStructure(value, normalized[key])
-                : !containsExcludedSettings(value) && !hasUnknownStructure(value, normalized[key]))
+            : !containsExcludedSettings(value) && !hasUnknownStructure(value, normalized[key]))
         && (!(value && typeof value === 'object') || SETTINGS_SCHEMA[key] !== null && typeof SETTINGS_SCHEMA[key] === 'object'))
         .map(([key, value]) => [key, projectDriveSettingValue(key, value, normalized)]));
 }

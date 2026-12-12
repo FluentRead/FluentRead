@@ -124,7 +124,7 @@
 
 流畅阅读按 [GPL-3.0](../LICENSE) 开源发布，第三方组件的来源与许可见[第三方声明](../public/third-party-notices/)。
 
-流畅阅读坚持本机优先、无需注册账号：设置和学习记录默认保存在本机，云端翻译由所选服务处理，未启用 FluentRead 云时不会向其发起任何网络请求。可选端到端加密云同步支持 Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 与可选开源可自建的 FluentRead 云（`PBKDF2-SHA256` + `HKDF` + `AES-256-GCM`）；单词本与 API 密钥默认关闭按需开启，聊天记录、翻译缓存与用量统计不参与同步。完整元信息说明、验证码投递、加密边界与一键删除账号方式见[隐私政策](https://read.thinkstu.com/guide/privacy)。
+流畅阅读坚持本机优先、无需注册账号：设置和学习记录默认保存在本机，云端翻译由所选服务处理，未启用 FluentRead 云时不会向其发起任何网络请求。可选端到端加密云同步支持 Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 与可选开源可自建的 [FluentRead 云](https://github.com/FluentRead/fluentread-cloud)（`PBKDF2-SHA256` + `HKDF` + `AES-256-GCM`）；单词本与 API 密钥默认关闭按需开启，聊天记录、翻译缓存与用量统计不参与同步。完整元信息说明、验证码投递、加密边界与一键删除账号方式见[隐私政策](https://read.thinkstu.com/guide/privacy)。
 
 ## Star 历史
 

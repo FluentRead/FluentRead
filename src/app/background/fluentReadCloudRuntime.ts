@@ -21,7 +21,7 @@ import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import type {ConfigMutationCoordinator} from './handlers/configPersistence';
 
 export function createFluentReadCloudRuntime(mutations: ConfigMutationCoordinator) {
-    const sessionStorage = (browser.storage as unknown as {session?: VaultKeySessionStorage}).session;
+    const sessionStorage = (browser?.storage as unknown as {session?: VaultKeySessionStorage} | undefined)?.session;
     const keyStore = createVaultKeyStore({
         sessionStorage,
     });
@@ -30,7 +30,7 @@ export function createFluentReadCloudRuntime(mutations: ConfigMutationCoordinato
         personalCorrections: new PersonalCorrectionRepository(configStorage),
         materials: new MaterialRepository(),
     });
-    const alarms = (browser as unknown as {alarms?: FluentReadCloudAlarmApi}).alarms;
+    const alarms = (browser as unknown as {alarms?: FluentReadCloudAlarmApi} | undefined)?.alarms;
     const service = createFluentReadCloudSync({
         storage: configStorage,
         keyStore,

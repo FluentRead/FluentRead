@@ -1222,7 +1222,7 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         expect(configA.theme).toBe('dark');
         expect(learningA.getTerms()).toEqual(['alpha', 'beta']);
 
-        // P2: driveSync projectDriveSyncConfig strips dictionary recipe headers & sensitive URL query secrets when includeCredentials=false
+        // P2: driveSync projectDriveSyncConfig excludes private selectionDictionaryWorkspace (headers & URL secrets) when includeCredentials=false
         const workspace = defaultDictionaryWorkspace();
         workspace.recipes = [
             {
@@ -1239,66 +1239,16 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
                 script: '',
                 localId: '',
             },
-            {
-                id: 'dict-only-secret',
-                name: 'Only Secret Query',
-                kind: 'json',
-                url: 'https://dict.example.com/{{word}}?api%5Fkey=encoded-secret&%E0%A4%A=keep-bad-pct',
-                headers: {'X-Custom': 'val'},
-                fields: {...EMPTY_DICTIONARY_FIELDS},
-                script: '',
-                localId: '',
-            },
-            {
-                id: 'dict-plain',
-                name: 'Plain Dict',
-                kind: 'json',
-                url: 'https://dict.example.com/{{word}}',
-                headers: {},
-                fields: {...EMPTY_DICTIONARY_FIELDS},
-                script: '',
-                localId: '',
-            },
         ];
         const cfgWithDict = makeConfig({selectionDictionaryWorkspace: workspace});
         const projectedNoCreds = projectDriveSyncConfig(cfgWithDict, false);
-        const projectedWs = projectedNoCreds.selectionDictionaryWorkspace as typeof workspace;
-        expect(projectedWs.recipes[0]!.headers).toEqual({});
-        expect(projectedWs.recipes[0]!.url).toBe('https://dict.example.com/lookup?word={{word}}&lang=en&flag#frag');
-        expect(projectedWs.recipes[1]!.headers).toEqual({});
-        expect(projectedWs.recipes[1]!.url).toBe('https://dict.example.com/{{word}}?%E0%A4%A=keep-bad-pct');
-        expect(projectedWs.recipes[2]!.url).toBe('https://dict.example.com/{{word}}');
+        expect(projectedNoCreds).not.toHaveProperty('selectionDictionaryWorkspace');
+        expect(JSON.stringify(projectedNoCreds)).not.toContain('sk-header');
+        expect(JSON.stringify(projectedNoCreds)).not.toContain('api_key=sec1');
 
-        // Also test URL where ALL query params are stripped leaving base+hash cleanly
-        const onlySecretWs = defaultDictionaryWorkspace();
-        onlySecretWs.recipes = [{
-            id: 'dict-strip-all',
-            name: 'Strip All',
-            kind: 'json',
-            url: 'https://dict.example.com/{{word}}?api_key=sec#top',
-            headers: {'X-Custom': 'v'},
-            fields: {...EMPTY_DICTIONARY_FIELDS},
-            script: '',
-            localId: '',
-        }];
-        const projectedAllStripped = projectDriveSyncConfig(makeConfig({selectionDictionaryWorkspace: onlySecretWs}), false);
-        expect((projectedAllStripped.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.url).toBe('https://dict.example.com/{{word}}#top');
-
-        // Also cover partial selectionDictionaryWorkspace (null, no recipes array, local recipe without url)
-        expect(projectDriveSyncConfig({selectionDictionaryWorkspace: null}, false)).toEqual({selectionDictionaryWorkspace: null});
-        expect(projectDriveSyncConfig({selectionDictionaryWorkspace: {revision: 1}}, false)).toEqual({selectionDictionaryWorkspace: {revision: 1}});
-        const partialLocalWs = {
-            revision: 1,
-            recipes: [{id: 'loc-1', name: 'Local', kind: 'local', localId: 'loc-1'}],
-        };
-        const projectedLocal = projectDriveSyncConfig({selectionDictionaryWorkspace: partialLocalWs}, false);
-        expect((projectedLocal.selectionDictionaryWorkspace as {recipes: Array<{headers: unknown; url: string}>}).recipes[0]).toMatchObject({
-            headers: {},
-            url: '',
-        });
-
-        // When includeCredentials=true, headers & URL query params remain intact
+        // When includeCredentials=true, selectionDictionaryWorkspace (headers & URL query params) remains intact
         const projectedWithCreds = projectDriveSyncConfig(cfgWithDict, true);
         expect((projectedWithCreds.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.headers).toEqual(workspace.recipes[0]!.headers);
+        expect((projectedWithCreds.selectionDictionaryWorkspace as typeof workspace).recipes[0]!.url).toBe(workspace.recipes[0]!.url);
     });
 });

@@ -197,7 +197,6 @@
               <!-- 导入中用进度条代替按钮；取消是次要操作，只留一个文字链接。 -->
               <div v-if="openingFile || downloadingPdf" class="import-progress" :class="{indeterminate: !importRatio}" role="progressbar" :aria-valuenow="Math.round(importRatio * 100)" aria-valuemin="0" aria-valuemax="100"><i :style="{width: `${Math.max(4, importRatio * 100)}%`}" /></div>
               <button v-if="openingFile || downloadingPdf" class="import-cancel" type="button" @click.stop="cancelImport">{{ t('document.pdfReading.cancelImport') }}</button>
-              <small>{{ landingSizeLimitText }}</small>
             </div>
 
             <div class="online-pdf-divider" aria-hidden="true"><span>{{ t('document.landing.onlineDivider') }}</span></div>
@@ -217,7 +216,7 @@
             <p v-if="importError || errorMessage" class="notice error landing-error" role="alert">{{ importError || errorMessage }}</p>
 
             <div class="landing-capabilities">
-              <div class="format-strip">
+              <div class="format-strip" :title="landingSizeLimitText">
                 <span class="format-strip-label">{{ t('document.landing.formatsLabel') }}</span>
                 <div class="format-list" aria-label="支持的文件格式">
                   <span v-for="item in localizedFormatCards" :key="item.code" class="format-card" :title="item.title"><b :class="item.tone">{{ item.code }}</b></span>
@@ -256,11 +255,6 @@
                 <div class="history-empty-icon" aria-hidden="true"><UiIcon name="history" :size="18" /></div>
                 <strong>{{ t('document.landing.historyEmptyTitle') }}</strong>
                 <p>{{ t('document.landing.historyEmptyHint') }}</p>
-                <ul class="landing-workflow-pills" aria-hidden="true">
-                  <li>{{ t('document.landing.workflowBilingual') }}</li>
-                  <li>{{ t('document.landing.workflowProofread') }}</li>
-                  <li>{{ t('document.landing.workflowExport') }}</li>
-                </ul>
               </div>
               <div v-else-if="historyEntries.length && !visibleHistoryItems.length" class="history-filter-empty">
                 <p>{{ t('document.landing.historyNoMatch') }}</p>
@@ -290,7 +284,6 @@
                 <span class="samples-summary-meta">{{ t('document.landing.samplesBadge') }}<UiIcon name="chevron-down" :size="14" /></span>
               </summary>
               <div class="samples-body">
-                <p>导入后确认设置，再开始翻译。范例也可以校订和下载。</p>
                 <div class="sample-buttons"><button v-for="sample in DOCUMENT_QUICK_SAMPLES" :key="sample.name" type="button" :disabled="queueBusy" @click="loadSample(sample)"><strong>{{ sample.label }}<span aria-hidden="true"> ↗</span></strong><small>{{ sample.description }}</small></button></div>
               </div>
             </details>
@@ -1101,7 +1094,6 @@
         </div>
         <p v-if="credentialWarning" class="notice warning" role="alert">{{ credentialWarning }} <button type="button" @click="openSettings">去配置</button></p>
         <p v-if="parsedDocument && settingsChanged" class="notice warning">设置已更改。现有译文和下载内容仍使用之前的结果，按新设置翻译会从头开始。</p>
-        <p class="setup-privacy">文件在本地解析，文字发送至所选服务。</p>
         </section>
       <template v-if="glossaryReviewOpen">
           <div class="document-glossary-review">

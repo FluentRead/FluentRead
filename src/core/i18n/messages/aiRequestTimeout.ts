@@ -8,7 +8,7 @@ import type {UiLanguage} from '../types';
 
 export const aiRequestTimeoutChineseMessages = {
     "settings.requestLimits.aiTimeout": "AI 翻译请求超时",
-    "settings.requestLimits.aiTimeoutHelp": "每次 AI 翻译请求默认等待 120 秒，可设为 10–600 秒。慢模型或长文本可适当延长等待时间。",
+    "settings.requestLimits.aiTimeoutHelp": "慢模型或长文本可适当调大（默认 120 秒，范围 10–600 秒）",
     "settings.requestLimits.seconds": "秒",
 } as const;
 
@@ -16,37 +16,37 @@ export const aiRequestTimeoutMessages: Readonly<Record<UiLanguage, Readonly<Reco
     "zh-CN": aiRequestTimeoutChineseMessages,
     "zh-TW": {
         "settings.requestLimits.aiTimeout": "AI 翻譯要求逾時",
-        "settings.requestLimits.aiTimeoutHelp": "每次 AI 翻譯要求預設等待 120 秒，可設為 10–600 秒。慢模型或長文字可適當延長等待時間。",
+        "settings.requestLimits.aiTimeoutHelp": "慢模型或長文字可適當調大（預設 120 秒，範圍 10–600 秒）",
         "settings.requestLimits.seconds": "秒",
     },
     "en-US": {
         "settings.requestLimits.aiTimeout": "AI translation request timeout",
-        "settings.requestLimits.aiTimeoutHelp": "Each AI translation request waits up to 120 seconds by default. Range: 10–600 seconds. Allow more time for slow models or long text.",
+        "settings.requestLimits.aiTimeoutHelp": "Increase for slower models or long text (default 120 s, range 10–600 s)",
         "settings.requestLimits.seconds": "s",
     },
     "ja-JP": {
         "settings.requestLimits.aiTimeout": "AI 翻訳リクエストのタイムアウト",
-        "settings.requestLimits.aiTimeoutHelp": "AI 翻訳はリクエストごとに既定で最大 120 秒待機します。範囲は 10～600 秒です。応答の遅いモデルや長文では待機時間を延ばせます。",
+        "settings.requestLimits.aiTimeoutHelp": "遅いモデルや長文では長めに設定できます（既定 120 秒・範囲 10〜600 秒）",
         "settings.requestLimits.seconds": "秒",
     },
     "ko-KR": {
         "settings.requestLimits.aiTimeout": "AI 번역 요청 제한 시간",
-        "settings.requestLimits.aiTimeoutHelp": "AI 번역 요청은 기본적으로 최대 120초 동안 기다리며 10–600초로 설정할 수 있습니다. 느린 모델이나 긴 텍스트는 대기 시간을 늘려 주세요.",
+        "settings.requestLimits.aiTimeoutHelp": "느린 모델이나 긴 텍스트는 늘려 주세요(기본 120초, 범위 10–600초)",
         "settings.requestLimits.seconds": "초",
     },
     "fr-FR": {
         "settings.requestLimits.aiTimeout": "Délai des requêtes de traduction IA",
-        "settings.requestLimits.aiTimeoutHelp": "Chaque requête de traduction IA attend jusqu’à 120 secondes par défaut. Plage : 10–600 secondes. Prolongez l’attente pour les modèles lents ou les textes longs.",
+        "settings.requestLimits.aiTimeoutHelp": "Augmentez pour les modèles lents ou textes longs (120 s par défaut, 10–600 s)",
         "settings.requestLimits.seconds": "sec",
     },
     "ru-RU": {
         "settings.requestLimits.aiTimeout": "Тайм-аут запросов перевода ИИ",
-        "settings.requestLimits.aiTimeoutHelp": "По умолчанию каждый запрос перевода ИИ ожидает до 120 секунд. Диапазон: 10–600 секунд. Для медленных моделей или длинного текста увеличьте время ожидания.",
+        "settings.requestLimits.aiTimeoutHelp": "Увеличьте для медленных моделей и длинных текстов (по умолч. 120 с, 10–600 с)",
         "settings.requestLimits.seconds": "с",
     },
     "es-ES": {
         "settings.requestLimits.aiTimeout": "Tiempo de espera de traducción IA",
-        "settings.requestLimits.aiTimeoutHelp": "Cada solicitud de traducción IA espera hasta 120 segundos de forma predeterminada. Rango: 10–600 segundos. Amplíe la espera para modelos lentos o textos largos.",
+        "settings.requestLimits.aiTimeoutHelp": "Aumenta para modelos lentos o textos largos (120 s por defecto, 10–600 s)",
         "settings.requestLimits.seconds": "seg",
     },
 };

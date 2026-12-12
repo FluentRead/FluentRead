@@ -19,7 +19,7 @@
         <button type="button" @click="webOpen = !webOpen">{{ t(webOpen ? 'dictionary.closeWeb' : 'dictionary.openWeb') }}</button>
         <a :href="entry.webUrl" target="_blank" rel="noopener noreferrer">{{ t('dictionary.newTab') }}</a>
       </div>
-      <p>{{ t('dictionary.frameHelp') }}</p>
+      <p v-if="webOpen">{{ t('dictionary.frameHelp') }}</p>
       <iframe v-if="webOpen" :src="entry.webUrl" sandbox="allow-scripts" :title="entry.source" referrerpolicy="no-referrer" />
     </div>
     <details class="fr-dictionary-disclosure" @toggle="message = ''">

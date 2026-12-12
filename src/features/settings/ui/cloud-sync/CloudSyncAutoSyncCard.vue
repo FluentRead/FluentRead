@@ -112,8 +112,8 @@
             </button>
           </el-tooltip>
         </span>
-        <div class="cloud-utility-status-row">
-          <span class="cloud-utility-caption">{{ t(supported ? 'settings.cloud.autoSync.statusIdle' : 'settings.cloudHub.autoSync.manualTitle') }}</span>
+        <div v-if="supported" class="cloud-utility-status-row">
+          <span class="cloud-utility-caption">{{ t('settings.cloud.autoSync.statusIdle') }}</span>
         </div>
       </div>
     </div>

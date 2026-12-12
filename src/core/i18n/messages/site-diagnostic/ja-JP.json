@@ -1,6 +1,6 @@
 {
   "siteDiagnostic.title": "匿名化 DOM 診断スナップショット",
-  "siteDiagnostic.subtitle": "すべてローカルで生成・プレビューされ、ページ本文や機密情報が自動送信されることはありません。",
+  "siteDiagnostic.subtitle": "本文や機密情報は自動送信されません。書き出し前にプレビューできます。",
   "siteDiagnostic.trigger": "匿名化 DOM スナップショットを生成",
   "siteDiagnostic.close": "匿名化スナップショットのプレビューを閉じる",
   "siteDiagnostic.localOnlyBadge": "ローカル処理のみ",
@@ -18,8 +18,8 @@
   "siteDiagnostic.modeLabel": "匿名化モード",
   "siteDiagnostic.modeLorem": "ダミー文モード（推奨）",
   "siteDiagnostic.modePiiOnly": "原文構造＋機密マスク",
-  "siteDiagnostic.modeLoremHint": "本文を同じ長さの安全なダミー文に置換し、DOM 骨格とレイアウト情報のみ保持します。",
-  "siteDiagnostic.modePiiOnlyHint": "機密以外の構造テキストを残し、6種類の個人情報とカスタム保護語を不可逆マスクします。",
+  "siteDiagnostic.modeLoremHint": "本文を同じ長さのダミー文に置換し、レイアウト構造のみ残します。",
+  "siteDiagnostic.modePiiOnlyHint": "構造テキストを残し、個人情報とカスタム語を自動マスクします。",
   "siteDiagnostic.symptomLabel": "現象の種類",
   "siteDiagnostic.symptomMissing": "本文の翻訳漏れ",
   "siteDiagnostic.symptomOverTranslated": "UI の誤翻訳",

@@ -26,7 +26,6 @@
       <details :key="selected" class="fr-sentence-reference">
         <summary>{{ translateLegacy('词性说明') }}</summary>
         <p>{{ translateLegacy(active.part.description) }}</p>
-        <p>{{ translateLegacy('AI 根据原文分析；同一个词在不同句子中可能有不同词性。') }}</p>
       </details>
     </div>
   </section>

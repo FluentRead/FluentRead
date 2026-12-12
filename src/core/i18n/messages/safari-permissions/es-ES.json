@@ -1,11 +1,11 @@
 {
   "safari.permissions.siteTitle": "Se requiere acceso al sitio en Safari",
-  "safari.permissions.sitePromptKnown": "Safari aún no ha concedido a FluentRead acceso a {host}. Permite el acceso para traducir esta página.",
-  "safari.permissions.sitePromptRedacted": "Safari restringe el acceso a esta pestaña. Abre Safari «Ajustes → Extensiones → FluentRead» para permitir este sitio web (o todos los sitios) y vuelve a intentarlo.",
+  "safari.permissions.sitePromptKnown": "Permite el acceso a {host} para traducir esta página.",
+  "safari.permissions.sitePromptRedacted": "Permite el acceso a FluentRead en Ajustes de Safari → Extensiones e inténtalo de nuevo.",
   "safari.permissions.allowThisSite": "Permitir este sitio web",
   "safari.permissions.granting": "Solicitando acceso…",
-  "safari.permissions.accessDenied": "No se concedió el acceso. Puedes intentarlo de nuevo o permitirlo en Safari «Ajustes → Extensiones → FluentRead».",
-  "safari.permissions.siteGranted": "Acceso concedido para {host}. Recarga esta página si la traducción no comienza.",
+  "safari.permissions.accessDenied": "Sin permiso. Reintenta o concede acceso en los ajustes de extensiones de Safari.",
+  "safari.permissions.siteGranted": "Acceso concedido para {host}. Recarga la página si es necesario.",
   "safari.permissions.serviceAccessNeeded": "Safari aún no ha concedido acceso a {host}. Las pruebas de conexión y las traducciones pueden fallar.",
   "safari.permissions.grantServiceAccess": "Permitir {host}",
   "safari.permissions.dismiss": "Cerrar"

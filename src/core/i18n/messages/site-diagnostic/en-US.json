@@ -1,6 +1,6 @@
 {
   "siteDiagnostic.title": "Redacted DOM Diagnostic Snapshot",
-  "siteDiagnostic.subtitle": "Generated and previewed locally only. Page content and sensitive data are never uploaded automatically.",
+  "siteDiagnostic.subtitle": "Nothing is uploaded automatically; preview locally before exporting.",
   "siteDiagnostic.trigger": "Generate Redacted DOM Snapshot",
   "siteDiagnostic.close": "Close redacted snapshot preview",
   "siteDiagnostic.localOnlyBadge": "Local Only",
@@ -18,8 +18,8 @@
   "siteDiagnostic.modeLabel": "Redaction Mode",
   "siteDiagnostic.modeLorem": "Placeholder Text (Recommended)",
   "siteDiagnostic.modePiiOnly": "Structure + PII Redaction",
-  "siteDiagnostic.modeLoremHint": "Replaces prose with length-matched placeholder text while preserving DOM structure and layout styles.",
-  "siteDiagnostic.modePiiOnlyHint": "Keeps non-sensitive structural text while irreversibly masking 6 PII categories and custom terms.",
+  "siteDiagnostic.modeLoremHint": "Replaces text with equal-length placeholder text, keeping layout only.",
+  "siteDiagnostic.modePiiOnlyHint": "Keeps structural text while masking PII and custom terms.",
   "siteDiagnostic.symptomLabel": "Issue Type",
   "siteDiagnostic.symptomMissing": "Missing Content",
   "siteDiagnostic.symptomOverTranslated": "Over-translated UI",

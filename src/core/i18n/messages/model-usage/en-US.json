@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "Show details",
   "modelUsage.log.collapse": "Hide details",
   "modelUsage.log.countBadge": "{count} calls",
-  "modelUsage.log.privacyHint": "Saves only timestamp, service/model, purpose, status, duration, and token counts. Never stores text, prompts, URLs, or API keys.",
+  "modelUsage.log.privacyHint": "Logs metadata and token counts only—never source text, translations, or keys.",
   "modelUsage.log.range": "{start}–{end} of {total}",
   "modelUsage.log.purpose": "Purpose",
   "modelUsage.log.allPurposes": "All purposes",

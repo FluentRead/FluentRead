@@ -34,7 +34,7 @@
         >
           <span>
             <strong :title="selectedModel || '未选择模型'">{{ selectedModel || '未选择模型' }}</strong>
-            <small>{{ options.length }} 个模型，点击切换</small>
+            <small>{{ options.length }} 个模型</small>
           </span>
           <b aria-hidden="true">⌄</b>
         </button>

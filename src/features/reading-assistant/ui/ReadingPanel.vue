@@ -86,7 +86,6 @@
       <div v-if="answer" class="fr-reading-answer" :aria-busy="busy">
         <ReadingAnswer :text="answer" :source-text="activeText" :evidence-sources="evidenceSources" :locate-evidence="evidenceLocator" :evidence-state="evidenceState" />
       </div>
-      <p v-if="!busy && !answer && !error && !stopped" class="fr-reading-hint">选一种方式，理解这段表达。</p>
     <footer v-if="answer && !busy" class="fr-reading-footer">
       <button type="button" @click="copyAnswer">{{ copied ? '已复制' : '复制' }}</button>
       <button v-if="canSaveWord" type="button" :disabled="saving || saved" :title="t('reading.saveSourceTitle')" @click="saveWord">{{ saved ? '已收藏原文' : '收藏原文' }}</button>

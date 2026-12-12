@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "展开明细",
   "modelUsage.log.collapse": "收起明细",
   "modelUsage.log.countBadge": "{count} 条",
-  "modelUsage.log.privacyHint": "仅保存时间、服务与模型、调用场景、状态、耗时及 Token 数值；不记录任何原文、译文、提示词、网页地址或 API Key。",
+  "modelUsage.log.privacyHint": "仅记录调用元数据与 Token 数值，不保存原文、译文或密钥。",
   "modelUsage.log.range": "第 {start}–{end} 条，共 {total} 条",
   "modelUsage.log.purpose": "场景",
   "modelUsage.log.allPurposes": "全部场景",

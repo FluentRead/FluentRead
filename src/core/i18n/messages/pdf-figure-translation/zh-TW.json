@@ -1,6 +1,6 @@
 {
   "document.pdfFigures.settingLabel": "翻譯文件內嵌圖片",
-  "document.pdfFigures.settingHint": "自動辨識並原位翻譯 PDF 中的架構圖、流程圖與示意圖文字（本機 OCR 處理），並同步寫入匯出檔案。",
+  "document.pdfFigures.settingHint": "本機 OCR 辨識並原位翻譯圖表文字，匯出時保留。",
   "document.pdfFigures.progress": "正在翻譯插圖 {completed}/{total}",
   "document.pdfFigures.toolbarToggle": "插圖譯文（{translated}/{total}）",
   "document.pdfFigures.toolbarShowTranslated": "顯示譯文插圖",

@@ -1,6 +1,6 @@
 {
   "modelThinking.ariaLabel": "当前模型深度思考档位",
-  "modelThinking.help": "按“服务 + 模型”记住深度思考偏好：已适配模型仅显示支持的档位；未逐模型验证的兼容接口默认「自动」不传参，选择具体档位后按所选档位发送，自定义请求体仍拥有最高优先级。",
+  "modelThinking.help": "按模型保存；未验证接口默认「自动」不传参，自定义请求体优先",
   "modelThinking.option.auto": "自动（模型默认）",
   "modelThinking.option.autoGeneric": "自动（不传参）",
   "modelThinking.option.off": "关闭",
@@ -19,6 +19,6 @@
   "modelThinking.note.effort": "支持按档位调节（参数：{param}），并按服务与模型单独记住。",
   "modelThinking.note.toggle": "该模型仅支持开启或关闭（参数：{param}），不支持细分档位。",
   "modelThinking.note.deepseekChat": "DeepSeek Chat 仅支持开启或关闭（thinking.type）；切换到 Responses 格式可按档位调节。",
-  "modelThinking.note.generic": "未逐模型验证，默认「自动」不传参；选择具体档位后将发送 {param}，若模型不支持请改回「自动」。",
-  "modelThinking.note.unsupported": "当前模型不支持通过参数调节深度思考；如需特定参数请使用自定义请求体。"
+  "modelThinking.note.generic": "未逐模型验证，「自动」不传参",
+  "modelThinking.note.unsupported": "此模型不支持思考调节"
 }

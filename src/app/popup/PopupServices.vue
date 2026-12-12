@@ -26,7 +26,7 @@
           <span class="assignment-details">
             <span v-if="row.warning" class="assignment-warning" role="img" :aria-label="row.warning" :title="row.warning">!</span>
             <span class="assignment-value" :class="{'assignment-inherited': row.inherited}">
-              <span v-if="row.inherited" class="assignment-follow">{{ t('featureServices.followDefault') }}</span>
+              <span v-if="row.inherited" class="assignment-follow">{{ t('common.default') }}</span>
               <span class="assignment-service"><ServiceIcon :service="row.service" :label="label(row.service)" size="small" /><span>{{ label(row.service) }}</span></span>
             </span>
             <small v-if="row.showModel" :title="row.model">{{ row.modelLabel }}</small>
@@ -384,7 +384,7 @@ const panelActions = computed(() => {
 .service-assignment-item:last-child { border-bottom: 0; }
 .default-assignment-item { margin-bottom: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); overflow: hidden; }
 .default-assignment-item:hover { border-color: var(--brand); }
-.service-assignment { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr) 8px; align-items: center; gap: 4px; width: 100%; min-width: 0; min-height: 36px; padding: 6px 4px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.service-assignment { display: grid; grid-template-columns: auto minmax(0, 1fr) 8px; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 36px; padding: 6px 4px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .service-assignment:hover { border-radius: 8px; background: var(--surface-soft); }
 .default-assignment { min-height: 44px; padding: 8px; background: transparent; }
 .default-assignment:hover { border-radius: 0; background: var(--brand-soft); }
@@ -393,18 +393,18 @@ const panelActions = computed(() => {
 .service-configure-link { flex: none; padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--brand) 34%, var(--line)); border-radius: 6px; background: var(--brand-soft); color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.35; white-space: nowrap; cursor: pointer; transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
 .service-configure-link:hover { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 18%, var(--surface)); }
 .service-configure-link:focus-visible, .service-choice-configure:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
-.assignment-heading { min-width: 0; font-size: 11px; line-height: 1.4; }
+.assignment-heading { min-width: 0; font-size: 11px; line-height: 1.4; white-space: nowrap; }
 .assignment-heading strong { font-weight: 600; }
 .default-assignment .assignment-heading strong { font-weight: 650; }
-.assignment-details { display: grid; grid-template-columns: auto minmax(0, auto); align-items: center; justify-content: end; justify-items: end; gap: 1px 3px; min-width: 0; }
-/* 服务值不再套方框：图标加名称单行右对齐；空间不足时“跟随默认”折到名称上方，长名称在自己的行内换行。 */
-.assignment-value { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 3px 5px; max-width: 100%; min-width: 0; font-size: 10px; line-height: 1.4; }
+.assignment-details { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-content: end; justify-items: end; gap: 1px 5px; min-width: 0; }
+/* 服务值保持单行右对齐：继承项用紧凑“默认”微标签提示，长服务名省略号截断，避免带告警徽标时折成错位两行。 */
+.assignment-value { grid-column: 2; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 4px; max-width: 100%; min-width: 0; font-size: 10.5px; line-height: 1.4; }
 .assignment-service { display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
-.assignment-service :deep(.service-brand-icon) { width: 16px; height: 16px; border-radius: 5px; }
-.assignment-service > span:last-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.assignment-service :deep(.service-brand-icon) { width: 17px; height: 17px; border-radius: 5px; flex: none; }
+.assignment-service > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .assignment-follow {
   flex: none; padding: 1px 5px; border-radius: 4px; background: var(--surface-soft);
-  color: var(--muted); font-size: 9.5px; line-height: 1.35; white-space: nowrap;
+  color: var(--muted); font-size: 9.5px; line-height: 1.3; white-space: nowrap;
 }
 .assignment-inherited .assignment-service { color: var(--muted); }
 .assignment-details > small { grid-column: 2; max-width: 100%; overflow: hidden; color: var(--muted); font-size: 9px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }

@@ -323,20 +323,6 @@
       <div class="e2ee-field">
         <div class="e2ee-field-label-row">
           <label :for="`${kind}-e2ee-setup-passphrase`">{{ t('settings.cloud.e2ee.passphraseLabel') }}</label>
-          <el-tooltip effect="light" placement="top" :show-after="200" :content="t('settings.cloudHub.e2ee.passphraseTooltip')">
-            <button
-              type="button"
-              class="cloud-info-btn"
-              :aria-label="t('settings.cloudHub.e2ee.passphraseTooltip')"
-              data-testid="cloud-e2ee-passphrase-help"
-            >
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3" />
-                <path d="M8 7.2v3.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-                <circle cx="8" cy="4.9" r="0.75" fill="currentColor" />
-              </svg>
-            </button>
-          </el-tooltip>
         </div>
         <el-input
           :id="`${kind}-e2ee-setup-passphrase`"

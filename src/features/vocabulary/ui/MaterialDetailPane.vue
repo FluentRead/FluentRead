@@ -111,7 +111,6 @@
           @input="onDraftField('topics', ($event.target as HTMLInputElement).value)"
         />
       </label>
-      <small>主题本身包含逗号时，用双引号括起；双引号可写成两个连续引号。</small>
       <datalist id="fr-material-topic-list">
         <option v-for="item in topics" :key="item" :value="item" />
       </datalist>

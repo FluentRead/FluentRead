@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "Afficher les détails",
   "modelUsage.log.collapse": "Masquer les détails",
   "modelUsage.log.countBadge": "{count} appels",
-  "modelUsage.log.privacyHint": "Enregistre uniquement l'heure, le service/modèle, l'usage, le statut, la durée et les jetons. Aucun texte, prompt, URL ni clé API n'est stocké.",
+  "modelUsage.log.privacyHint": "Enregistre uniquement métadonnées et jetons, jamais les textes ni les clés API.",
   "modelUsage.log.range": "{start}–{end} sur {total}",
   "modelUsage.log.purpose": "Usage",
   "modelUsage.log.allPurposes": "Tous les usages",

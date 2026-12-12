@@ -50,7 +50,7 @@
           </el-select>
         </SettingsItem>
 
-        <SettingsItem :label="t('inputWriting.writing.hotkeyLabel')" :help="t('inputWriting.writing.hotkeyHelp')">
+        <SettingsItem :label="t('inputWriting.writing.hotkeyLabel')">
           <div class="writing-hotkey-controls">
             <div class="custom-hotkey-display writing-hotkey-badge" data-testid="writing-hotkey-display">
               <span v-if="hotkeyDisplay" class="hotkey-text" data-i18n-ignore>{{ hotkeyDisplay }}</span>
@@ -203,7 +203,6 @@
       >
         <div class="writing-disabled-sites" data-testid="writing-disabled-sites">
           <div class="writing-disabled-sites-header">
-            <small>{{ t('writing.entry.siteHelp') }}</small>
             <button
               type="button"
               class="writing-text-button"

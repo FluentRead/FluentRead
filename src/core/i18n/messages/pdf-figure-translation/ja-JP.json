@@ -1,6 +1,6 @@
 {
   "document.pdfFigures.settingLabel": "PDF内の埋め込み画像を翻訳",
-  "document.pdfFigures.settingHint": "PDF内の構成図・フローチャート・図版の文字をローカルOCRで認識してその場で翻訳し、書き出しPDFにも埋め込みます。",
+  "document.pdfFigures.settingHint": "ローカル OCR で図表内テキストを原位置翻訳し、書き出し時も保持します。",
   "document.pdfFigures.progress": "図版を翻訳中 {completed}/{total}",
   "document.pdfFigures.toolbarToggle": "翻訳済み図版（{translated}/{total}）",
   "document.pdfFigures.toolbarShowTranslated": "翻訳済み図版を表示",

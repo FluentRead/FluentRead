@@ -1,6 +1,6 @@
 {
   "siteDiagnostic.title": "去識別化 DOM 故障快照",
-  "siteDiagnostic.subtitle": "全程僅於本機產生與預覽，絕不自動上傳任何網頁內文或敏感資訊。",
+  "siteDiagnostic.subtitle": "不自動上傳正文或敏感資訊，匯出前可預覽。",
   "siteDiagnostic.trigger": "產生去識別化 DOM 快照",
   "siteDiagnostic.close": "關閉去識別化快照預覽",
   "siteDiagnostic.localOnlyBadge": "僅本機產生",
@@ -18,8 +18,8 @@
   "siteDiagnostic.modeLabel": "去識別化模式",
   "siteDiagnostic.modeLorem": "假文模式（推薦）",
   "siteDiagnostic.modePiiOnly": "原始結構去識別化",
-  "siteDiagnostic.modeLoremHint": "將自然語言內文替換為等長安全假文，僅保留 DOM 骨架與版面樣式。",
-  "siteDiagnostic.modePiiOnlyHint": "保留非敏感結構文字，6 類個人資訊與自訂敏感詞皆已不可逆遮蔽。",
+  "siteDiagnostic.modeLoremHint": "正文替換為等長假文，僅保留版面結構。",
+  "siteDiagnostic.modePiiOnlyHint": "保留結構文字，自動遮蔽敏感資訊與自訂詞。",
   "siteDiagnostic.symptomLabel": "問題現象",
   "siteDiagnostic.symptomMissing": "漏譯內文",
   "siteDiagnostic.symptomOverTranslated": "誤譯介面",

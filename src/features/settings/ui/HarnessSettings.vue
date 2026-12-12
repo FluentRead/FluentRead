@@ -6,7 +6,7 @@
  -->
 <template>
   <SettingsGroup data-settings-anchor="learning" data-settings-anchor-label="AI 深入讲解">
-    <FeatureEnableCard v-model="config.harness.enabled" title="AI 深入讲解" description="在划词卡片中按需读懂、拆句、学用法或练习；关闭后仍可正常翻译和查词" />
+    <FeatureEnableCard v-model="config.harness.enabled" title="AI 深入讲解" description="在划词卡片中按需读懂、拆句或学用法" />
 
     <template v-if="config.harness.enabled">
       <SettingsItem label="讲解模型" :description="modelDescription">

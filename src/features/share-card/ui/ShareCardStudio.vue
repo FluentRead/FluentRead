@@ -93,7 +93,7 @@
             </div>
           </div>
           <div class="fr-card-export-actions">
-            <button type="button" data-action="copy" :class="{'is-busy': activeAction === 'copy'}" :disabled="!ready || busy || !copyAvailable" :aria-busy="activeAction === 'copy'" :title="copyAvailable ? t('shareCard.copy') : t('shareCard.copyUnavailable')" @click="copyImage"><span class="fr-card-btn-label">{{ t('shareCard.copy') }}</span><span v-if="activeAction === 'copy'" class="fr-card-spinner fr-card-btn-spinner" aria-hidden="true" /></button>
+            <button type="button" data-action="copy" :class="{'is-busy': activeAction === 'copy'}" :disabled="!ready || busy || !copyAvailable" :aria-busy="activeAction === 'copy'" :title="copyAvailable ? t('shareCard.copy') : undefined" @click="copyImage"><span class="fr-card-btn-label">{{ t('shareCard.copy') }}</span><span v-if="activeAction === 'copy'" class="fr-card-spinner fr-card-btn-spinner" aria-hidden="true" /></button>
             <button class="fr-card-primary" type="button" :disabled="!ready || busy" @click="saveImage">{{ t('shareCard.save') }}</button>
           </div>
           <p v-if="!copyAvailable" class="fr-card-fallback">{{ t('shareCard.copyUnavailable') }}</p>

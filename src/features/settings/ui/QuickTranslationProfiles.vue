@@ -140,7 +140,6 @@
                 :value="model"
               />
             </el-select>
-            <small v-if="!row.profile.service" class="field-hint">{{ t('quickTranslation.pinServiceHint') }}</small>
           </label>
 
           <label class="editor-field">

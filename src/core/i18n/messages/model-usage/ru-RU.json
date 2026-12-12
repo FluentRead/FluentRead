@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "Показать детали",
   "modelUsage.log.collapse": "Скрыть детали",
   "modelUsage.log.countBadge": "{count} вызовов",
-  "modelUsage.log.privacyHint": "Сохраняются только время, сервис/модель, сценарий, статус, длительность и токены. Тексты, промпты, URL и API-ключи не сохраняются.",
+  "modelUsage.log.privacyHint": "Сохраняются только метаданные и токены — без исходного текста, переводов и ключей.",
   "modelUsage.log.range": "{start}–{end} из {total}",
   "modelUsage.log.purpose": "Сценарий",
   "modelUsage.log.allPurposes": "Все сценарии",

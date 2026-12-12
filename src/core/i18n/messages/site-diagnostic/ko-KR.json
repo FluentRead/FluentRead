@@ -1,6 +1,6 @@
 {
   "siteDiagnostic.title": "익명화 DOM 진단 스냅샷",
-  "siteDiagnostic.subtitle": "모든 과정은 로컬에서만 생성 및 미리 보기되며 웹 본문이나 민감 정보가 자동 업로드되지 않습니다.",
+  "siteDiagnostic.subtitle": "본문이나 민감 정보는 자동 업로드되지 않으며 내보내기 전에 미리 볼 수 있습니다.",
   "siteDiagnostic.trigger": "익명화 DOM 스냅샷 생성",
   "siteDiagnostic.close": "익명화 스냅샷 미리 보기 닫기",
   "siteDiagnostic.localOnlyBadge": "로컬 전용",
@@ -18,8 +18,8 @@
   "siteDiagnostic.modeLabel": "익명화 모드",
   "siteDiagnostic.modeLorem": "더미 텍스트 모드(권장)",
   "siteDiagnostic.modePiiOnly": "원본 구조 + 민감 정보 마스킹",
-  "siteDiagnostic.modeLoremHint": "일반 본문을 같은 길이의 안전한 더미 텍스트로 치환하고 DOM 골격과 레이아웃 스타일만 유지합니다.",
-  "siteDiagnostic.modePiiOnlyHint": "비민감 구조 텍스트는 유지하고 6종 개인정보 및 사용자 지정 민감어를 비가역 마스킹합니다.",
+  "siteDiagnostic.modeLoremHint": "본문을 같은 길이의 더미 텍스트로 바꾸고 레이아웃 구조만 남깁니다.",
+  "siteDiagnostic.modePiiOnlyHint": "구조 텍스트는 유지하고 개인정보와 사용자 지정어를 자동 마스킹합니다.",
   "siteDiagnostic.symptomLabel": "문제 유형",
   "siteDiagnostic.symptomMissing": "본문 번역 누락",
   "siteDiagnostic.symptomOverTranslated": "UI 오번역",

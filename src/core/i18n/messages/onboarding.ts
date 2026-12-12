@@ -20,7 +20,6 @@ export const onboardingProductNames = {
 
 export const onboardingChineseMessages = {
     'language.saveFailed': '未能切换界面语言，请重试。',
-    'language.onboardingWelcomeEyebrow': '欢迎使用',
     'language.onboardingWelcomeNext': '设置界面语言',
     'language.onboardingBack': '返回',
     'language.onboardingTitle': '选择界面语言',
@@ -34,7 +33,6 @@ export type OnboardingMessageKey = keyof typeof onboardingChineseMessages;
 
 export const onboardingEnglishMessages: Readonly<Record<OnboardingMessageKey, string>> = {
     'language.saveFailed': 'Could not change the interface language. Try again.',
-    'language.onboardingWelcomeEyebrow': 'Welcome',
     'language.onboardingWelcomeNext': 'Set interface language',
     'language.onboardingBack': 'Back',
     'language.onboardingTitle': 'Choose interface language',

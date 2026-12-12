@@ -1,6 +1,6 @@
 {
   "siteDiagnostic.title": "Instantánea DOM de diagnóstico anonimizada",
-  "siteDiagnostic.subtitle": "Se genera y previsualiza solo en local. Nunca se sube automáticamente texto de la página ni datos sensibles.",
+  "siteDiagnostic.subtitle": "No se sube nada automáticamente; previsualiza antes de exportar.",
   "siteDiagnostic.trigger": "Generar instantánea DOM anonimizada",
   "siteDiagnostic.close": "Cerrar vista previa de la instantánea anonimizada",
   "siteDiagnostic.localOnlyBadge": "Solo local",
@@ -18,8 +18,8 @@
   "siteDiagnostic.modeLabel": "Modo de anonimización",
   "siteDiagnostic.modeLorem": "Texto simulado (recomendado)",
   "siteDiagnostic.modePiiOnly": "Estructura original anonimizada",
-  "siteDiagnostic.modeLoremHint": "Reemplaza el texto normal por texto simulado de igual longitud conservando el esqueleto DOM y estilos de diseño.",
-  "siteDiagnostic.modePiiOnlyHint": "Conserva el texto estructural no sensible y enmascara de forma irreversible 6 categorías de PII y términos propios.",
+  "siteDiagnostic.modeLoremHint": "Reemplaza el texto por texto ficticio de igual longitud, conservando solo la estructura.",
+  "siteDiagnostic.modePiiOnlyHint": "Conserva el texto estructural y oculta datos personales y términos personalizados.",
   "siteDiagnostic.symptomLabel": "Tipo de incidencia",
   "siteDiagnostic.symptomMissing": "Contenido sin traducir",
   "siteDiagnostic.symptomOverTranslated": "Interfaz traducida por error",

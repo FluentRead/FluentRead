@@ -18,9 +18,9 @@ const languages: UiLanguage[] = ['zh-CN', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'r
 const catalog = (language: UiLanguage) => JSON.parse(readFileSync(`src/core/i18n/messages/settings-copy/${language}.json`, 'utf8')) as {messages: Record<string, string>; legacy: Record<string, string>};
 const changedKeys = Object.keys(catalog('en-US').messages).filter(key => key.startsWith('settings.floatingBall.')
   || key.startsWith('settings.personalCorrections.') || key.startsWith('settings.fullPage.multiSegment') || [
-    'options.panel.floatingBall', 'settings.general.assistance', 'settings.general.aiContextHelp', 'settings.general.floatingBall',
+    'options.panel.floatingBall', 'settings.general.assistance', 'settings.general.floatingBall',
     'settings.general.floatingBallDescription', 'settings.general.progressPanel', 'settings.general.progressPanelDescription',
-    'settings.general.preferences', 'settings.general.themeDescription', 'settings.services.freeWeights.timeoutHelp',
+    'settings.general.preferences', 'settings.services.freeWeights.timeoutHelp',
     'settings.fullPage.multiSegmentDescription', 'settings.fullPage.multiSegmentHelp',
   ].includes(key));
 let app: Vue.App | undefined;
@@ -114,7 +114,7 @@ describe('设置文案七语一致性', () => {
     for (const language of languages) {
       ui.language.value = language;await Vue.nextTick();
       const text = ui.document.querySelector('main')!.textContent!;
-      for (const key of ['settings.general.floatingBall', 'settings.floatingBall.toolsDisplayDescription', 'settings.floatingBall.hoverDelayHelp', 'settings.floatingBall.tools.hover', 'settings.floatingBall.tools.hidden',
+      for (const key of ['settings.general.floatingBall', 'settings.floatingBall.hoverDelayHelp', 'settings.floatingBall.tools.hover', 'settings.floatingBall.tools.hidden',
         'settings.floatingBall.defaultMargin', 'settings.floatingBall.defaultMarginDescription', 'settings.floatingBall.popoutMargin', 'settings.floatingBall.popoutMarginDescription',
         'settings.floatingBall.click.quickPanel',
         'settings.floatingBall.clickDescription']) expect(text).toContain(ui.t(key));

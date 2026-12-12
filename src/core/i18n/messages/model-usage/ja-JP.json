@@ -92,7 +92,7 @@
   "modelUsage.log.expand": "詳細を表示",
   "modelUsage.log.collapse": "詳細を隠す",
   "modelUsage.log.countBadge": "{count} 件",
-  "modelUsage.log.privacyHint": "時刻・サービスとモデル・用途・状態・時間・トークン数値のみを記録し、原文・訳文・プロンプト・URL・API キーは保存しません。",
+  "modelUsage.log.privacyHint": "メタデータとトークン数のみ記録し、原文・訳文・API キーは保存しません。",
   "modelUsage.log.range": "{start}–{end} / 全 {total} 件",
   "modelUsage.log.purpose": "用途",
   "modelUsage.log.allPurposes": "すべての用途",

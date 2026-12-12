@@ -1,9 +1,9 @@
 {
   "settings.advanced.translationLoadingStyle.dailyRandom.label": "Случайный каждый день",
-  "settings.advanced.translationLoadingStyle.dailyRandom.description": "Каждый день автоматически выбирается новый стиль загрузки, единый для всех страниц в течение дня.",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "Меняется каждый день",
   "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "Сегодня · {style}",
   "settings.advanced.translationLoadingStyle.eachRandom.label": "Случайный каждый раз",
-  "settings.advanced.translationLoadingStyle.eachRandom.description": "Подбирает случайный стиль загрузки для каждого перевода, добавляя разнообразия.",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "Случайный при каждом переводе",
   "settings.advanced.translationLoadingStyle.eachRandom.badge": "Каждый раз",
   "settings.advanced.translationLoadingStyle.star.label": "Золотая звезда",
   "settings.advanced.translationLoadingStyle.star.description": "Золотая пятиконечная звезда мягко покачивается и искрится, делая ожидание приятнее.",

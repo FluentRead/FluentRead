@@ -22,7 +22,6 @@
     </SettingsItem>
     <SettingsItem
       :label="t('video.modeShortcut.hotkey')"
-      :description="t('video.modeShortcut.hotkeyDescription')"
       :disabled="!props.config.videoTranslationEnabled"
     >
       <div class="hotkey-config">
@@ -62,7 +61,6 @@
     </SettingsItem>
     <SettingsItem
       :label="t('video.modeShortcut.action')"
-      :description="t(`video.modeShortcut.action.${props.config.videoSubtitleModeHotkeyAction}Description`)"
       :disabled="!props.config.videoTranslationEnabled"
     >
       <el-select

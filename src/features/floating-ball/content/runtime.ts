@@ -6,12 +6,20 @@
  * 限流挂载：超出并发创建上限时返回等待重试结果的 Promise，不再以 null 让 registry 误报失败。
  */
 import FloatingBall from '@/src/features/floating-ball/ui/FloatingBall.vue';
-import type {FloatingBallHideScope, FloatingBallHighlightPort, FloatingBallHighlightStatus, FloatingBallPresentation} from '@/src/features/floating-ball/types';
+import type {
+  FloatingBallDisplayModeState,
+  FloatingBallHideScope,
+  FloatingBallHighlightPort,
+  FloatingBallHighlightStatus,
+  FloatingBallPresentation,
+} from '@/src/features/floating-ball/types';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
+import {styles} from '@/src/core/config/constants';
 import type {Config} from '@/src/core/config/model';
-import {getSiteBaseDomain, isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
+import {getSiteBaseDomain, isFloatingBallDisabledOnSite, resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
 import {reactive} from 'vue';
 import {subscribeMangaTranslation, openMangaEntry, openMangaReading, subscribeMangaReading, type MangaTranslationStatus} from '@/src/features/image-translation/bridge/public';
+import {isCommandPaletteMounted, openCommandPalette} from '@/src/features/command-palette/public';
 import browser from 'webextension-polyfill';
 import {
   autoTranslateEnglishPage,
@@ -117,6 +125,52 @@ function readPresentation(source: Config): FloatingBallPresentation {
         defaultMargin: source.floatingBallDefaultMargin,
         popoutMargin: source.floatingBallPopoutMargin,
     };
+}
+
+/** 计算当前页面实际生效的双语/仅译文状态与站点级仅译文约束。 */
+function readDisplayModeState(source: Config, href: string = currentPageHref()): FloatingBallDisplayModeState {
+    const locked = Boolean(source.translationOnlyDomains?.length)
+        && resolveSiteTranslationDisplay({display: styles.bilingualTranslation, translationOnlyDomains: source.translationOnlyDomains}, href) === styles.singleTranslation;
+    const effective = locked ? styles.singleTranslation : source.display;
+    return {
+        mode: effective === styles.bilingualTranslation ? 'bilingual' : 'single',
+        locked,
+    };
+}
+
+function isCommandPaletteEntryAvailable(source: Config): boolean {
+    return import.meta.env.BROWSER !== 'userscript'
+        && source.on !== false
+        && source.commandPaletteEnabled !== false;
+}
+
+function getCommandPaletteShortcutLabel(): string {
+    const platform = typeof navigator === 'undefined' ? '' : (navigator.platform || navigator.userAgent || '');
+    return /mac|iphone|ipad|ipod/iu.test(platform) ? '⌥K' : 'Alt+K';
+}
+
+async function toggleDisplayMode(event: MouseEvent): Promise<void> {
+    if (!event?.isTrusted) return;
+    const current = readDisplayModeState(config);
+    if (current.locked) return;
+    closePopup();
+    const nextDisplay = current.mode === 'bilingual' ? styles.singleTranslation : styles.bilingualTranslation;
+    try {
+        await requestConfigPatch({display: nextDisplay}, browser.runtime.sendMessage.bind(browser.runtime));
+    } catch (error) {
+        console.error('[FluentRead] 切换译文显示模式失败', error);
+        if (!contentScriptContext?.isInvalid) {
+            showPageNotice(translate('readingUx.floatingBall.displayModeSaveFailed', normalizeUiLanguage(config.uiLanguage)), 'error');
+        }
+    }
+}
+
+function openCommandPaletteFromBall(event: MouseEvent): void {
+    if (!event?.isTrusted || !isCommandPaletteEntryAvailable(config) || !isCommandPaletteMounted()) return;
+    closePopup();
+    void Promise.resolve(openCommandPalette()).catch((error: unknown) => {
+        console.error('[FluentRead] 打开命令面板失败', error);
+    });
 }
 
 /** 当前页面地址；内容脚本之外（测试、后台导入）没有 location 时按“无站点”处理。 */
@@ -285,6 +339,8 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
   // 展示契约是响应式对象，设置页改动无需重新挂载即可同步到已显示的悬浮球。
   const presentation = reactive(readPresentation(config));
   floatingBallPresentation = presentation;
+  const displayMode = reactive(readDisplayModeState(config));
+  const commandPaletteState = reactive({available: isCommandPaletteEntryAvailable(config)});
   const manga = reactive<MangaTranslationStatus>({available: false, active: false, pending: false, errors: 0});
   const unsubscribeManga = subscribeMangaTranslation(status => Object.assign(manga, status));
   let mangaStopped = false;
@@ -320,6 +376,11 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
       initialTranslating: isFullPageTranslationActive(),
       initialTranslationStatus: getTranslationToolbarStatus(),
       presentation,
+      displayMode,
+      onDisplayModeToggle: (event: MouseEvent) => { void toggleDisplayMode(event); },
+      commandPaletteState,
+      commandPaletteShortcut: getCommandPaletteShortcutLabel(),
+      onCommandPaletteClick: openCommandPaletteFromBall,
       manga,
       mangaReadingState,
       ...(highlight && activeHighlightPort ? {
@@ -381,16 +442,21 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
     unsubscribePresentationConfig = subscribeConfig((nextConfig) => {
       if (floatingBallPresentation !== presentation) return;
       const nextPresentation = readPresentation(nextConfig);
+      const nextDisplayMode = readDisplayModeState(nextConfig);
+      const nextPaletteAvailable = isCommandPaletteEntryAvailable(nextConfig);
       const nextPosition = [nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition, nextConfig.floatingBallCompact];
       const anchorChanged = nextPosition.some((value, index) => value !== previousPosition[index])
         || nextPresentation.clickAction !== presentation.clickAction
         || nextPresentation.toolsDisplay !== presentation.toolsDisplay
         || nextPresentation.settingsEntryVisible !== presentation.settingsEntryVisible
         || nextPresentation.defaultMargin !== presentation.defaultMargin
-        || nextPresentation.popoutMargin !== presentation.popoutMargin;
+        || nextPresentation.popoutMargin !== presentation.popoutMargin
+        || nextPaletteAvailable !== commandPaletteState.available;
       if (anchorChanged) closePopup();
       previousPosition = nextPosition;
       Object.assign(presentation, nextPresentation);
+      Object.assign(displayMode, nextDisplayMode);
+      commandPaletteState.available = nextPaletteAvailable;
       floatingBallInstance?.setPosition?.(nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition);
     });
     floatingBallInstance = (ui.mounted?.instance as FloatingBallExposed | null | undefined) ?? null;

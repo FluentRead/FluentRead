@@ -49,6 +49,7 @@ export function handleStoredConfigChange(
         && parsed.count === state.pendingSelfCountEcho.count) {
         const echo = state.pendingSelfCountEcho;
         state.pendingSelfCountEcho = null;
+        echo.appliedStorageRevision = state.storageRevision;
         state.config.count = echo.count;
         state.lastPersistedSerialized = echo.serialized;
         rememberCommittedConfig(state, state.config, storedRevision);

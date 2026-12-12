@@ -23,33 +23,24 @@ export function getElementTagName(element: Element): string {
 
 /** 仅在无 DOM 写入的同步只读阶段内复用元素计算样式、展示判定与局部边界结果，不得跨让出或写入保留。 */
 export interface SynchronousDomReadCache {
-    styles: WeakMap<Element, CSSStyleDeclaration | null>;
-    presentations: WeakMap<Element, 'hidden' | 'icon-font' | null>;
-    foreignBoundaries: WeakMap<Element, boolean>;
-    documentHasForeignWrappers: WeakMap<Document, boolean>;
-    blockBoundaries: WeakMap<Element, boolean>;
-    controlOwners: WeakMap<Element, Element | null>;
-    nestedControls: WeakMap<Element, boolean>;
-    structuralContainers: WeakMap<Element, boolean>;
-    sidebarStructuralContainers: WeakMap<Element, boolean>;
-    allScopeKinds: WeakMap<Element, 'content' | 'control'>;
+    /** 仅整页/批量扫描启用文档级外部译文预检；单段落提取/快照避免触发 O(document) 全表扫描。 */
+    readonly allowDocumentWideScans: boolean;
+    styles?: WeakMap<Element, CSSStyleDeclaration | null>;
+    presentations?: WeakMap<Element, 'hidden' | 'icon-font' | null>;
+    foreignBoundaries?: WeakMap<Element, boolean>;
+    documentHasForeignWrappers?: WeakMap<Document, boolean>;
+    blockBoundaries?: WeakMap<Element, boolean>;
+    controlOwners?: WeakMap<Element, Element | null>;
+    nestedControls?: WeakMap<Element, boolean>;
+    structuralContainers?: WeakMap<Element, boolean>;
+    sidebarStructuralContainers?: WeakMap<Element, boolean>;
+    allScopeKinds?: WeakMap<Element, 'content' | 'control'>;
 }
 
 let activeDomReadCache: SynchronousDomReadCache | null = null;
 
-export function createSynchronousDomReadCache(): SynchronousDomReadCache {
-    return {
-        styles: new WeakMap(),
-        presentations: new WeakMap(),
-        foreignBoundaries: new WeakMap(),
-        documentHasForeignWrappers: new WeakMap(),
-        blockBoundaries: new WeakMap(),
-        controlOwners: new WeakMap(),
-        nestedControls: new WeakMap(),
-        structuralContainers: new WeakMap(),
-        sidebarStructuralContainers: new WeakMap(),
-        allScopeKinds: new WeakMap(),
-    };
+export function createSynchronousDomReadCache(allowDocumentWideScans = false): SynchronousDomReadCache {
+    return {allowDocumentWideScans};
 }
 
 export function getActiveDomReadCache(): SynchronousDomReadCache | null {
@@ -77,7 +68,7 @@ export function withSynchronousDomReadCache<T>(
 export function getCachedComputedStyle(element: Element): CSSStyleDeclaration | null {
     const cache = activeDomReadCache;
     if (cache) {
-        const cached = cache.styles.get(element);
+        const cached = cache.styles?.get(element);
         if (cached !== undefined) return cached;
     }
     let style: CSSStyleDeclaration | null = null;
@@ -89,7 +80,7 @@ export function getCachedComputedStyle(element: Element): CSSStyleDeclaration | 
             style = null;
         }
     }
-    cache?.styles.set(element, style);
+    if (cache) (cache.styles ??= new WeakMap()).set(element, style);
     return style;
 }
 
@@ -172,26 +163,38 @@ export function isForeignTranslationBoundary(element: Element): boolean {
     if (isDocumentSurface(element) || !element.firstElementChild) return false;
     const cache = activeDomReadCache;
     if (cache) {
-        const cached = cache.foreignBoundaries.get(element);
+        const cached = cache.foreignBoundaries?.get(element);
         if (cached !== undefined) return cached;
         const ownerDocument = element.ownerDocument;
-        if (element.isConnected && element.getRootNode() === ownerDocument) {
-            let hasWrappers = cache.documentHasForeignWrappers.get(ownerDocument);
+        if (cache.allowDocumentWideScans && element.isConnected && element.getRootNode() === ownerDocument) {
+            const docMap = (cache.documentHasForeignWrappers ??= new WeakMap());
+            let hasWrappers = docMap.get(ownerDocument);
             if (hasWrappers === undefined) {
                 hasWrappers = ownerDocument.getElementsByClassName(foreignTranslationWrapperClass).length > 0;
-                cache.documentHasForeignWrappers.set(ownerDocument, hasWrappers);
+                docMap.set(ownerDocument, hasWrappers);
             }
             if (!hasWrappers) {
-                cache.foreignBoundaries.set(element, false);
+                (cache.foreignBoundaries ??= new WeakMap()).set(element, false);
                 return false;
             }
         }
     }
     let result = false;
+    if (cache && !cache.allowDocumentWideScans) {
+        // 单段落提取/快照只检查当前元素的直属子元素，避免触发全文档 getElementsByClassName 或 :has() 引擎。
+        for (let child: Element | null = element.firstElementChild; child; child = child.nextElementSibling) {
+            if (child.classList.contains(foreignTranslationWrapperClass)) {
+                result = true;
+                break;
+            }
+        }
+        (cache.foreignBoundaries ??= new WeakMap()).set(element, result);
+        return result;
+    }
     if (directChildHasSupport.get(element.ownerDocument) !== false) {
         try {
             result = element.matches(`:has(> .${foreignTranslationWrapperClass})`);
-            cache?.foreignBoundaries.set(element, result);
+            if (cache) (cache.foreignBoundaries ??= new WeakMap()).set(element, result);
             return result;
         } catch {
             directChildHasSupport.set(element.ownerDocument, false);
@@ -204,7 +207,7 @@ export function isForeignTranslationBoundary(element: Element): boolean {
             break;
         }
     }
-    cache?.foreignBoundaries.set(element, result);
+    if (cache) (cache.foreignBoundaries ??= new WeakMap()).set(element, result);
     return result;
 }
 
@@ -357,11 +360,11 @@ function computePresentationProtection(element: Element): 'hidden' | 'icon-font'
 function getPresentationProtection(element: Element): 'hidden' | 'icon-font' | undefined {
     const cache = activeDomReadCache;
     if (cache) {
-        const cached = cache.presentations.get(element);
+        const cached = cache.presentations?.get(element);
         if (cached !== undefined) return cached ?? undefined;
     }
     const result = computePresentationProtection(element);
-    cache?.presentations.set(element, result ?? null);
+    if (cache) (cache.presentations ??= new WeakMap()).set(element, result ?? null);
     return result;
 }
 

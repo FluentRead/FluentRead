@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
   config: {
     on: true,
     theme: 'auto',
+    display: 1,
+    uiLanguage: 'zh-CN',
+    commandPaletteEnabled: true,
+    translationOnlyDomains: [] as string[],
     disableFloatingBall: false,
     floatingBallPosition: '' as '' | 'left' | 'right',
     floatingBallVerticalPosition: null as number | null,
@@ -27,6 +31,8 @@ const mocks = vi.hoisted(() => ({
     floatingBallDisabledDomains: [] as string[],
     translationProgressPanelEnabled: true,
   },
+  isCommandPaletteMounted: vi.fn(),
+  openCommandPalette: vi.fn(),
   createVueShadowUi: vi.fn(),
   createAnchoredPopup: vi.fn(),
   togglePopup: vi.fn(),
@@ -70,6 +76,7 @@ vi.mock('@/src/features/full-page-translation/public', () => ({
   subscribeFullPageTranslationProgress: mocks.subscribeFullPageTranslationProgress,
 }));
 vi.mock('@/src/features/image-translation/bridge/public', () => ({subscribeMangaTranslation: mocks.subscribeMangaTranslation, openMangaEntry: mocks.openMangaEntry,subscribeMangaReading:mocks.subscribeMangaReading,openMangaReading:mocks.openMangaReading}));
+vi.mock('@/src/features/command-palette/public', () => ({isCommandPaletteMounted: mocks.isCommandPaletteMounted, openCommandPalette: mocks.openCommandPalette}));
 vi.mock('@/src/features/page-notice/public', () => ({showPageNotice:mocks.showPageNotice,dismissPageNotice:mocks.dismissPageNotice}));
 vi.mock('@/src/features/floating-ball/ui/FloatingBall.vue', () => ({default: {name: 'FloatingBall'}}));
 vi.mock('@/src/features/full-page-translation/ui/TranslationProgressPanel.vue', () => ({
@@ -117,6 +124,10 @@ beforeEach(() => {
   vi.resetModules();
   Object.assign(mocks.config, {
     on: true,
+    display: 1,
+    uiLanguage: 'zh-CN',
+    commandPaletteEnabled: true,
+    translationOnlyDomains: [],
     disableFloatingBall: false,
     floatingBallPosition: '',
     floatingBallVerticalPosition: null,
@@ -132,6 +143,8 @@ beforeEach(() => {
     translationProgressPanelEnabled: true,
   });
   for (const mock of [
+    mocks.isCommandPaletteMounted,
+    mocks.openCommandPalette,
     mocks.subscribeMangaTranslation,
     mocks.showPageNotice,
     mocks.dismissPageNotice,
@@ -161,6 +174,8 @@ beforeEach(() => {
   mocks.requestConfigPatch.mockImplementation(async (patch: Record<string, unknown>) => {
     Object.assign(mocks.config, patch);
   });
+  mocks.isCommandPaletteMounted.mockReturnValue(true);
+  mocks.openCommandPalette.mockResolvedValue(undefined);
   mocks.subscribeMangaTranslation.mockImplementation(listener => {listener({available: false, active: false, pending: false, errors: 0}); return mocks.unsubscribeMangaTranslation;});
   mocks.subscribeMangaReading.mockImplementation(listener => {listener(false);return mocks.unsubscribeMangaReading;});
   mocks.sendMessage.mockResolvedValue({success: true});
@@ -1047,6 +1062,123 @@ describe('悬浮球 content runtime', () => {
     if (reason === 'disabled') mocks.config.disableFloatingBall = true; else context.isInvalid = true;
     await runtime.mountFloatingBall(context as never); expect(mounted.remove).toHaveBeenCalledOnce(); expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
     expect(mocks.unsubscribeConfig).toHaveBeenCalledOnce(); runtime.unmountFloatingBall();
+  });
+
+  it('悬浮球快捷切换双语/仅译文遵守可信点击、站点仅译文锁定、配置同步与保存失败反馈', async () => {
+    vi.stubGlobal('location', {href: 'https://docs.example.com/guide'});
+    vi.stubGlobal('navigator', {platform: 'MacIntel', userAgent: ''});
+    const mounted = ui();
+    mocks.createVueShadowUi.mockResolvedValue(mounted);
+    const context = {isInvalid: false};
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    await runtime.mountFloatingBall(context as never);
+    const props = mocks.createVueShadowUi.mock.calls[0][1].props;
+    const onConfigChange = mocks.subscribeConfig.mock.calls[0][0];
+
+    expect(props.displayMode).toEqual({mode: 'bilingual', locked: false});
+    expect(props.commandPaletteShortcut).toBe('⌥K');
+    expect(props.commandPaletteState.available).toBe(true);
+
+    // 伪造点击不得修改配置
+    await props.onDisplayModeToggle({isTrusted: false});
+    expect(mocks.requestConfigPatch).not.toHaveBeenCalled();
+
+    // 可信点击从双语切换为仅译文（0），再切回双语（1）
+    props.onDisplayModeToggle({isTrusted: true});
+    await vi.waitFor(() => expect(mocks.requestConfigPatch).toHaveBeenLastCalledWith({display: 0}, expect.any(Function)));
+    onConfigChange({...mocks.config, display: 0});
+    expect(props.displayMode).toEqual({mode: 'single', locked: false});
+
+    props.onDisplayModeToggle({isTrusted: true});
+    await vi.waitFor(() => expect(mocks.requestConfigPatch).toHaveBeenLastCalledWith({display: 1}, expect.any(Function)));
+    onConfigChange({...mocks.config, display: 1});
+    expect(props.displayMode).toEqual({mode: 'bilingual', locked: false});
+
+    // 保存失败时输出日志并展示页面错误提示；上下文失效时不弹窗
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.requestConfigPatch.mockRejectedValueOnce(new Error('save failed'));
+    props.onDisplayModeToggle({isTrusted: true});
+    await vi.waitFor(() => expect(mocks.showPageNotice).toHaveBeenCalledWith(
+      '显示模式切换失败，请稍后重试',
+      'error',
+    ));
+    mocks.showPageNotice.mockClear();
+    context.isInvalid = true;
+    mocks.requestConfigPatch.mockRejectedValueOnce(new Error('save failed invalid'));
+    props.onDisplayModeToggle({isTrusted: true});
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledTimes(2));
+    expect(mocks.showPageNotice).not.toHaveBeenCalled();
+    context.isInvalid = false;
+    consoleError.mockRestore();
+
+    // 站点列入 translationOnlyDomains 时锁定为仅译文并阻止写入
+    mocks.config.translationOnlyDomains = ['example.com'];
+    onConfigChange({...mocks.config, translationOnlyDomains: ['example.com']});
+    expect(props.displayMode).toEqual({mode: 'single', locked: true});
+    mocks.requestConfigPatch.mockClear();
+    props.onDisplayModeToggle({isTrusted: true});
+    await Promise.resolve();
+    expect(mocks.requestConfigPatch).not.toHaveBeenCalled();
+    runtime.unmountFloatingBall();
+  });
+
+  it('悬浮球命令面板入口遵守可信点击、开关配置、挂载门禁、平台快捷键与异常捕获', async () => {
+    vi.stubGlobal('navigator', {platform: 'Win32', userAgent: ''});
+    const mounted = ui();
+    mocks.createVueShadowUi.mockResolvedValue(mounted);
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    await runtime.mountFloatingBall({isInvalid: false} as never);
+    const props = mocks.createVueShadowUi.mock.calls[0][1].props;
+    const onConfigChange = mocks.subscribeConfig.mock.calls[0][0];
+
+    expect(props.commandPaletteShortcut).toBe('Alt+K');
+    expect(props.commandPaletteState.available).toBe(true);
+
+    // 伪造点击、未挂载或已禁用均不调用 openCommandPalette
+    props.onCommandPaletteClick({isTrusted: false});
+    mocks.isCommandPaletteMounted.mockReturnValueOnce(false);
+    props.onCommandPaletteClick({isTrusted: true});
+    expect(mocks.openCommandPalette).not.toHaveBeenCalled();
+
+    // 可信点击正常唤起命令面板
+    props.onCommandPaletteClick({isTrusted: true});
+    expect(mocks.openCommandPalette).toHaveBeenCalledOnce();
+
+    // openCommandPalette 异步拒绝时记录错误不抛出未处理异常
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.openCommandPalette.mockRejectedValueOnce(new Error('palette boom'));
+    props.onCommandPaletteClick({isTrusted: true});
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith('[FluentRead] 打开命令面板失败', expect.any(Error)));
+    consoleError.mockRestore();
+
+    // 关闭 commandPaletteEnabled 后入口隐藏且点击无效
+    mocks.config.commandPaletteEnabled = false;
+    onConfigChange({...mocks.config, commandPaletteEnabled: false});
+    expect(props.commandPaletteState.available).toBe(false);
+    mocks.openCommandPalette.mockClear();
+    props.onCommandPaletteClick({isTrusted: true});
+    expect(mocks.openCommandPalette).not.toHaveBeenCalled();
+    runtime.unmountFloatingBall();
+
+    // navigator 缺失、空 platform 仅 userAgent 含 Mac、以及 userscript 环境下均按预期处理
+    vi.stubGlobal('navigator', {platform: '', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)'});
+    mocks.config.commandPaletteEnabled = true;
+    await runtime.mountFloatingBall({isInvalid: false} as never);
+    expect(mocks.createVueShadowUi.mock.calls[1][1].props.commandPaletteShortcut).toBe('⌥K');
+    runtime.unmountFloatingBall();
+
+    vi.stubGlobal('navigator', {platform: '', userAgent: ''});
+    await runtime.mountFloatingBall({isInvalid: false} as never);
+    expect(mocks.createVueShadowUi.mock.calls[2][1].props.commandPaletteShortcut).toBe('Alt+K');
+    runtime.unmountFloatingBall();
+
+    vi.stubGlobal('navigator', undefined);
+    vi.stubEnv('BROWSER', 'userscript');
+    await runtime.mountFloatingBall({isInvalid: false} as never);
+    const userscriptProps = mocks.createVueShadowUi.mock.calls[3][1].props;
+    expect(userscriptProps.commandPaletteShortcut).toBe('Alt+K');
+    expect(userscriptProps.commandPaletteState.available).toBe(false);
+    runtime.unmountFloatingBall();
   });
 });
 

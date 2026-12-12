@@ -19,6 +19,14 @@ export interface AutoTranslatePageConfig {
     disabledExtensionDomains?: readonly string[];
 }
 
+export interface InformationHighlightSiteConfig {
+    on?: boolean;
+    informationHighlight?: {enabled?: boolean};
+    disabledExtensionDomains?: readonly string[];
+    informationHighlightEnabledDomains?: readonly string[];
+    informationHighlightDisabledDomains?: readonly string[];
+}
+
 export interface SiteTranslationDisplayConfig {
     display: number;
     translationOnlyDomains?: readonly string[];
@@ -137,6 +145,17 @@ export function resolveSiteTranslationDisplay(config: SiteTranslationDisplayConf
         ? 0 : config.display;
 }
 
+export function resolveSiteInformationHighlightAutoEnabled(
+    input: string | URL,
+    config: InformationHighlightSiteConfig,
+): boolean {
+    if (config.on === false) return false;
+    if (isExtensionDisabledOnSite(input, config.disabledExtensionDomains)) return false;
+    if (isSiteInDomainList(input, config.informationHighlightDisabledDomains)) return false;
+    if (isSiteInDomainList(input, config.informationHighlightEnabledDomains)) return true;
+    return config.informationHighlight?.enabled === true;
+}
+
 export function shouldAutoTranslatePage(input: string | URL, config: AutoTranslatePageConfig): boolean {
     if (config.on !== true) return false;
     if (isExtensionDisabledOnSite(input, config.disabledExtensionDomains)) return false;
@@ -177,11 +196,14 @@ function createSubframeDomainIndex() {
     };
 }
 
-export function createSiteRuleMatcher(initialConfig: AutoTranslatePageConfig) {
+export function createSiteRuleMatcher(initialConfig: AutoTranslatePageConfig & InformationHighlightSiteConfig) {
     const always = createSubframeDomainIndex();
     const disabled = createSubframeDomainIndex();
+    const highlightEnabled = createSubframeDomainIndex();
+    const highlightDisabled = createSubframeDomainIndex();
     let enabled = false;
     let automatic = false;
+    let highlightGlobal = false;
     let lastInput: string | undefined;
     let lastHostname: string | null = null;
     const resolveHost = (input: string | URL): string | null => {
@@ -189,11 +211,14 @@ export function createSiteRuleMatcher(initialConfig: AutoTranslatePageConfig) {
         if (key !== lastInput) { lastInput = key; lastHostname = extractNormalizedHostname(input); }
         return lastHostname;
     };
-    const update = (config: AutoTranslatePageConfig): void => {
+    const update = (config: AutoTranslatePageConfig & InformationHighlightSiteConfig): void => {
         enabled = config.on === true;
         automatic = config.autoTranslate === true;
+        highlightGlobal = config.informationHighlight?.enabled === true;
         always.update(config.alwaysTranslateDomains);
         disabled.update(config.disabledExtensionDomains);
+        highlightEnabled.update(config.informationHighlightEnabledDomains);
+        highlightDisabled.update(config.informationHighlightDisabledDomains);
     };
     const isExtensionDisabled = (input: string | URL): boolean => !disabled.isEmpty() && disabled.matches(resolveHost(input));
     update(initialConfig);
@@ -202,5 +227,11 @@ export function createSiteRuleMatcher(initialConfig: AutoTranslatePageConfig) {
         isExtensionDisabled,
         shouldAutoTranslate: (input: string | URL): boolean => enabled && !isExtensionDisabled(input)
             && (automatic || (!always.isEmpty() && always.matches(resolveHost(input)))),
+        shouldAutoEnableInformationHighlight: (input: string | URL): boolean => {
+            if (!enabled || isExtensionDisabled(input)) return false;
+            if (!highlightDisabled.isEmpty() && highlightDisabled.matches(resolveHost(input))) return false;
+            if (!highlightEnabled.isEmpty() && highlightEnabled.matches(resolveHost(input))) return true;
+            return highlightGlobal;
+        },
     };
 }

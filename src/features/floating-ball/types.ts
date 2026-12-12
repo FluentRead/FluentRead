@@ -8,6 +8,16 @@ import type {FloatingBallClickAction, FloatingBallToolsDisplay} from '@/src/core
 
 export type FloatingBallHideScope = 'page' | 'site' | 'global';
 
+export type FloatingBallDisplayMode = 'bilingual' | 'single';
+
+/** 当前页面译文显示模式与站点固定仅译文约束；由 content/runtime 同步给悬浮球。 */
+export interface FloatingBallDisplayModeState {
+  /** 当前页面生效的显示模式：双语对照或仅译文。 */
+  mode: FloatingBallDisplayMode;
+  /** 当前网站是否被 translationOnlyDomains 固定为仅译文。 */
+  locked: boolean;
+}
+
 export interface FloatingBallHighlightStatus {
   available: boolean;
   active: boolean;

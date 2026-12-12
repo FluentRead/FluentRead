@@ -878,4 +878,83 @@ describe('FloatingBall actual SFC lifecycle', () => {
     await flush();
     expect(port.ball().querySelector('.floating-ball-highlight')).toBeNull();
   });
+
+  it('shows the bilingual/translation-only toggle when translated, respects site-level lock, and invokes command palette trigger', async () => {
+    const onDisplayModeToggle = vi.fn();
+    const onCommandPaletteClick = vi.fn();
+    const onHide = vi.fn();
+    const displayMode = Vue.reactive<{mode: 'bilingual' | 'single'; locked: boolean}>({mode: 'bilingual', locked: false});
+    const commandPaletteState = Vue.reactive({available: true});
+    const port = mountBall({
+      initialTranslating: false,
+      displayMode,
+      onDisplayModeToggle,
+      commandPaletteState,
+      commandPaletteShortcut: 'Alt+K',
+      onCommandPaletteClick,
+      onHide,
+    });
+    port.over();
+    await flush();
+
+    // 未翻译页面不显示双语/仅译文按钮，但显示命令面板入口
+    expect(port.ball().querySelector('.floating-ball-display-mode')).toBeNull();
+    const paletteButton = () => port.ball().querySelector<HTMLButtonElement>('.floating-ball-command-palette');
+    expect(paletteButton()).not.toBeNull();
+    expect(paletteButton()!.getAttribute('aria-label')).toBe('readingUx.floatingBall.commandPaletteWithShortcut');
+
+    // 打开隐藏菜单后点击命令面板会先收起隐藏菜单并回调
+    port.click(port.ball().querySelector('.floating-ball-hide')!);
+    await flush();
+    expect(port.ball().querySelector('.floating-ball-hide-panel')).not.toBeNull();
+    port.click(paletteButton()!);
+    await flush();
+    expect(port.ball().querySelector('.floating-ball-hide-panel')).toBeNull();
+    expect(onCommandPaletteClick).toHaveBeenCalledOnce();
+
+    // 无快捷键文案时回退到不带快捷键的 key；关闭可用态时隐藏入口
+    port.props.commandPaletteShortcut = '';
+    await flush();
+    expect(paletteButton()!.getAttribute('aria-label')).toBe('readingUx.floatingBall.commandPalette');
+    commandPaletteState.available = false;
+    await flush();
+    expect(paletteButton()).toBeNull();
+
+    // 进入已翻译状态后展示双语 ↔ 仅译文按钮
+    port.exposed.value!.setTranslationState(true);
+    await flush();
+    const modeButton = () => port.ball().querySelector<HTMLButtonElement>('.floating-ball-display-mode')!;
+    expect(modeButton()).not.toBeNull();
+    expect(modeButton().getAttribute('data-display-mode')).toBe('bilingual');
+    expect(modeButton().getAttribute('aria-pressed')).toBe('true');
+    expect(modeButton().getAttribute('aria-label')).toBe('readingUx.floatingBall.displayModeBilingual');
+    expect(modeButton().hasAttribute('disabled')).toBe(false);
+
+    // 打开隐藏菜单后点击模式切换会收起隐藏菜单并触发切换回调
+    port.click(port.ball().querySelector('.floating-ball-hide')!);
+    await flush();
+    port.click(modeButton());
+    await flush();
+    expect(port.ball().querySelector('.floating-ball-hide-panel')).toBeNull();
+    expect(onDisplayModeToggle).toHaveBeenCalledOnce();
+
+    // 切换为仅译文态
+    displayMode.mode = 'single';
+    await flush();
+    expect(modeButton().getAttribute('data-display-mode')).toBe('single');
+    expect(modeButton().getAttribute('aria-pressed')).toBe('false');
+    expect(modeButton().getAttribute('aria-label')).toBe('readingUx.floatingBall.displayModeSingle');
+
+    // 站点被 translationOnlyDomains 锁定时强制显示为 single 并禁用切换
+    displayMode.mode = 'bilingual';
+    displayMode.locked = true;
+    await flush();
+    expect(modeButton().getAttribute('data-display-mode')).toBe('single');
+    expect(modeButton().getAttribute('aria-pressed')).toBe('false');
+    expect(modeButton().getAttribute('aria-label')).toBe('readingUx.floatingBall.displayModeSiteLocked');
+    expect(modeButton().getAttribute('disabled')).toBe('true');
+    port.click(modeButton());
+    await flush();
+    expect(onDisplayModeToggle).toHaveBeenCalledTimes(1);
+  });
 });

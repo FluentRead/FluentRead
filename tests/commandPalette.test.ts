@@ -20,16 +20,23 @@ import {
     resolveCommandPaletteHotkey,
 } from '@/src/core/config/commandPalette';
 import {task7LegacyText, task7Messages} from '@/src/core/i18n/messages/task7Features';
+import {commandPaletteActionsMessages} from '@/src/core/i18n/messages/commandPaletteActions';
 import {UI_LANGUAGE_OPTIONS} from '@/src/core/i18n/language';
 import {
     buildDefaultCommandCatalog,
+    buildTargetLanguageChoices,
     filterAndGroupCommands,
+    filterPaletteChoices,
     MAX_RECENT_COMMANDS,
     recordRecentCommand,
     resolvePaletteKeyAction,
+    resolvePrimaryTargetLanguage,
+    resolveQuickToggleTargetLanguage,
     scoreCommandMatch,
     type CommandPaletteActionId,
+    type CommandPaletteChoiceItem,
     type CommandPaletteItem,
+    type CommandPaletteSubmenuSpec,
 } from '@/src/features/command-palette/core';
 import {createCommandPaletteNavigationHandlers} from '@/src/app/background/commandPaletteNavigation';
 
@@ -198,7 +205,7 @@ describe('commandPalette 配置规则与 task7 多语言目录', () => {
         expect(matchesCommandPaletteHotkey(wrongEvent, 'Alt+K', '')).toBe(false);
     });
 
-    it('task7Features 覆盖全部八种语言且占位符与旧文案表完整', () => {
+    it('task7Features 与 commandPaletteActions 覆盖全部八种语言且占位符一致', () => {
         const baseKeys = Object.keys(task7Messages['zh-CN']).sort();
         for (const {value: lang} of UI_LANGUAGE_OPTIONS) {
             expect(Object.keys(task7Messages[lang]).sort(), lang).toEqual(baseKeys);
@@ -206,17 +213,41 @@ describe('commandPalette 配置规则与 task7 多语言目录', () => {
                 expect(Object.keys(task7LegacyText[lang]).length, lang).toBeGreaterThan(0);
             }
         }
+        const actionBaseKeys = Object.keys(commandPaletteActionsMessages['zh-CN']).sort();
+        const extractPlaceholders = (text: string) => [...text.matchAll(/\{([a-zA-Z0-9_]+)\}/gu)].map((m) => m[1]).sort();
+        for (const {value: lang} of UI_LANGUAGE_OPTIONS) {
+            expect(Object.keys(commandPaletteActionsMessages[lang]).sort(), lang).toEqual(actionBaseKeys);
+            for (const key of actionBaseKeys) {
+                const k = key as keyof typeof commandPaletteActionsMessages['zh-CN'];
+                expect(extractPlaceholders(commandPaletteActionsMessages[lang][k]), `${lang}:${key}`)
+                    .toEqual(extractPlaceholders(commandPaletteActionsMessages['zh-CN'][k]));
+            }
+        }
     });
 });
 
 describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航', () => {
+    const translateZh = (key: string) => (
+        commandPaletteActionsMessages['zh-CN'][key as keyof typeof commandPaletteActionsMessages['zh-CN']]
+        ?? task7Messages['zh-CN'][key as keyof typeof task7Messages['zh-CN']]
+        ?? key
+    );
+    const translateEn = (key: string) => (
+        commandPaletteActionsMessages['en-US'][key as keyof typeof commandPaletteActionsMessages['en-US']]
+        ?? task7Messages['en-US'][key as keyof typeof task7Messages['en-US']]
+        ?? key
+    );
     const sampleCatalog = buildDefaultCommandCatalog({
-        translate: (key) => task7Messages['zh-CN'][key as keyof typeof task7Messages['zh-CN']] ?? key,
+        translate: translateZh,
         fullPageActive: false,
         displayMode: 1,
         floatingBallEnabled: true,
         smartHighlightEnabled: false,
         writingAssistantEnabled: false,
+        currentServiceLabel: '微软翻译',
+        currentTargetLanguageLabel: '简体中文',
+        siteAlwaysTranslateEnabled: false,
+        siteDisabledEnabled: false,
         canAreaTranslate: true,
         canOpenSidepanel: true,
         canOpenDocument: true,
@@ -225,7 +256,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     });
 
     it('构建默认目录并准确反映全文状态、双语模式、开关状态和能力可用性', () => {
-        expect(sampleCatalog).toHaveLength(15);
+        expect(sampleCatalog).toHaveLength(22);
         expect(sampleCatalog.find((c) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
         expect(sampleCatalog.find((c) => c.id === 'open-google-web-translate')?.available).toBe(false);
         expect(sampleCatalog.find((c) => c.id === 'switch-video-subtitle-mode')?.available).toBe(false);
@@ -233,17 +264,39 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
         expect(sampleCatalog.find((c) => c.id === 'toggle-full-page')?.badge).toBeUndefined();
         expect(sampleCatalog.find((c) => c.id === 'switch-display-mode')?.title).toBe('切换为仅译文模式');
         expect(sampleCatalog.find((c) => c.id === 'switch-display-mode')?.badge).toBe('双语');
+        expect(sampleCatalog.find((c) => c.id === 'switch-service')).toMatchObject({
+            title: '切换翻译服务',
+            badge: '微软翻译',
+            hasSubmenu: true,
+            available: true,
+        });
+        expect(sampleCatalog.find((c) => c.id === 'switch-target-language')).toMatchObject({
+            title: '切换目标语言',
+            badge: '简体中文',
+            hasSubmenu: true,
+            available: true,
+        });
+        expect(sampleCatalog.find((c) => c.id === 'toggle-site-always-translate')?.badge).toBe('已关闭');
+        expect(sampleCatalog.find((c) => c.id === 'toggle-site-disable')?.badge).toBe('未禁用');
         expect(sampleCatalog.find((c) => c.id === 'toggle-floating-ball')?.badge).toBe('已开启');
         expect(sampleCatalog.find((c) => c.id === 'toggle-smart-highlight')?.badge).toBe('已关闭');
 
         const flipped = buildDefaultCommandCatalog({
-            translate: (key) => task7Messages['en-US'][key as keyof typeof task7Messages['en-US']] ?? key,
+            translate: translateEn,
             fullPageActive: true,
             canOpenGoogleWebTranslate: true,
             displayMode: 0,
             floatingBallEnabled: false,
             smartHighlightEnabled: true,
             writingAssistantEnabled: true,
+            siteAlwaysTranslateEnabled: true,
+            siteDisabledEnabled: true,
+            canSwitchService: false,
+            canSwitchTargetLanguage: false,
+            canToggleSiteRules: false,
+            canClearTranslationCache: false,
+            canOpenTranslationCenter: false,
+            canOpenGlossary: false,
             canAreaTranslate: false,
             canOpenSidepanel: false,
             canOpenDocument: false,
@@ -265,10 +318,80 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
         expect(flipped.find((c) => c.id === 'toggle-full-page')?.badge).toBe('Translated');
         expect(flipped.find((c) => c.id === 'switch-display-mode')?.title).toBe('Switch to bilingual mode');
         expect(flipped.find((c) => c.id === 'switch-display-mode')?.badge).toBe('Translation only');
+        expect(flipped.find((c) => c.id === 'switch-service')?.available).toBe(false);
+        expect(flipped.find((c) => c.id === 'switch-target-language')?.available).toBe(false);
+        expect(flipped.find((c) => c.id === 'toggle-site-always-translate')).toMatchObject({badge: 'On', available: false});
+        expect(flipped.find((c) => c.id === 'toggle-site-disable')).toMatchObject({badge: 'Disabled', available: false});
+        expect(flipped.find((c) => c.id === 'clear-translation-cache')?.available).toBe(false);
+        expect(flipped.find((c) => c.id === 'open-translation-center')?.available).toBe(false);
+        expect(flipped.find((c) => c.id === 'open-glossary')?.available).toBe(false);
         expect(flipped.find((c) => c.id === 'toggle-floating-ball')?.badge).toBe('Off');
         expect(flipped.find((c) => c.id === 'toggle-smart-highlight')?.badge).toBe('On');
         expect(flipped.find((c) => c.id === 'toggle-writing-assistant')?.badge).toBe('On');
         expect(flipped.find((c) => c.id === 'start-area-translation')?.available).toBe(false);
+    });
+
+    it('新增 7 项高频命令覆盖中英文与拼音关键词检索，且子选择器过滤和目标语言快速切换排序准确', () => {
+        const find = (id: CommandPaletteActionId) => sampleCatalog.find((item) => item.id === id)!;
+        expect(scoreCommandMatch(find('switch-service'), 'qiehuanfuwu')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('switch-service'), '微软翻译')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('switch-service'), 'engine')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('switch-target-language'), 'qiehuanyuyan')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('switch-target-language'), 'target lang')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('toggle-site-always-translate'), 'shizhongfanyi')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('toggle-site-always-translate'), 'always site')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('toggle-site-disable'), 'jinyongwangzhan')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('toggle-site-disable'), 'disable site')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('clear-translation-cache'), 'qingchuhuancun')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('clear-translation-cache'), 'clear cache')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('open-translation-center'), 'fanyizhongxin')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('open-translation-center'), 'compare')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('open-glossary'), 'shuyuku')).toBeGreaterThan(80);
+        expect(scoreCommandMatch(find('open-glossary'), 'glossary')).toBeGreaterThan(80);
+
+        expect(resolvePrimaryTargetLanguage('zh-CN')).toBe('zh-Hans');
+        expect(resolvePrimaryTargetLanguage('zh-TW')).toBe('zh-Hant');
+        expect(resolvePrimaryTargetLanguage('en-US')).toBe('en');
+        expect(resolvePrimaryTargetLanguage('unknown-locale')).toBe('zh-Hans');
+
+        expect(resolveQuickToggleTargetLanguage('zh-Hans', 'zh-CN')).toBe('en');
+        expect(resolveQuickToggleTargetLanguage('en', 'zh-CN')).toBe('zh-Hans');
+        expect(resolveQuickToggleTargetLanguage('en', 'en-US')).toBe('zh-Hans');
+        expect(resolveQuickToggleTargetLanguage('ja', 'en-US')).toBe('en');
+
+        const langChoices = buildTargetLanguageChoices({
+            currentTarget: 'zh-Hans',
+            uiLanguage: 'zh-CN',
+            currentBadge: '当前',
+            quickToggleBadge: '快速切换',
+            languages: [
+                {value: 'zh-Hans', label: '简体中文'},
+                {value: 'en', label: 'English'},
+                {value: 'ja', label: '日本語'},
+                {value: 'th', label: 'ไทย / Thai / 泰语'},
+            ],
+        });
+        expect(langChoices.map((c) => c.id)).toEqual(['en', 'zh-Hans', 'ja', 'th']);
+        expect(langChoices[0]).toMatchObject({id: 'en', badge: '快速切换', active: false});
+        expect(langChoices[1]).toMatchObject({id: 'zh-Hans', badge: '当前', active: true});
+        expect(filterPaletteChoices(langChoices, '')).toHaveLength(4);
+        expect(filterPaletteChoices(langChoices, 'riyu').map((c) => c.id)).toEqual(['ja']);
+        expect(filterPaletteChoices(langChoices, '泰语').map((c) => c.id)).toEqual(['th']);
+        expect(filterPaletteChoices(langChoices, 'no-match-xyz')).toEqual([]);
+
+        const tieChoices: CommandPaletteChoiceItem[] = [
+            {id: 'a', title: 'Alpha', keywords: []},
+            {id: 'b', title: 'Alpha', keywords: []},
+        ];
+        expect(filterPaletteChoices(tieChoices, 'alpha').map((c) => c.id)).toEqual(['a', 'b']);
+        const partialLangChoices = buildTargetLanguageChoices({
+            currentTarget: 'fr',
+            uiLanguage: 'zh-CN',
+            currentBadge: '当前',
+            quickToggleBadge: '快速切换',
+            languages: [{value: 'ja', label: '日本語'}],
+        });
+        expect(partialLangChoices.map((c) => c.id)).toEqual(['ja']);
     });
 
     it('支持中文、英文、拼音、快捷键、子序列模糊与多词 AND 匹配及空字段边界', () => {
@@ -299,7 +422,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     it('按最近使用与分类稳定分组，并在搜索时按分值、最近记录与原序排序', () => {
         const emptyNoRecent = filterAndGroupCommands(sampleCatalog, '');
         expect(emptyNoRecent.groups.map((g) => g.category)).toEqual(['translate', 'workspace', 'toggle']);
-        expect(emptyNoRecent.flatItems).toHaveLength(12);
+        expect(emptyNoRecent.flatItems).toHaveLength(19);
 
         const withRecent = filterAndGroupCommands(sampleCatalog, '', ['open-settings', 'toggle-full-page']);
         expect(withRecent.groups[0]).toEqual({
@@ -309,7 +432,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
                 sampleCatalog.find((i) => i.id === 'toggle-full-page'),
             ],
         });
-        expect(withRecent.flatItems).toHaveLength(12);
+        expect(withRecent.flatItems).toHaveLength(19);
 
         // 当某分类全部进入 recent 或不可用时该分类不输出空组
         const onlyTranslate = sampleCatalog
@@ -370,6 +493,10 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
         expect(recordRecentCommand(recent, 'open-learning-center', 0)).toEqual(['open-learning-center']);
 
         expect(resolvePaletteKeyAction('Escape', 0, 0)).toEqual({type: 'close'});
+        expect(resolvePaletteKeyAction('Escape', 0, 0, {inSubmenu: true})).toEqual({type: 'back'});
+        expect(resolvePaletteKeyAction('Backspace', 0, 2, {inSubmenu: true, queryEmpty: true})).toEqual({type: 'back'});
+        expect(resolvePaletteKeyAction('Backspace', 0, 2, {inSubmenu: true, queryEmpty: false})).toEqual({type: 'noop'});
+        expect(resolvePaletteKeyAction('Backspace', 0, 2, {inSubmenu: false, queryEmpty: true})).toEqual({type: 'noop'});
         expect(resolvePaletteKeyAction('ArrowDown', 0, 0)).toEqual({type: 'noop'});
         expect(resolvePaletteKeyAction('ArrowDown', -1, 3)).toEqual({type: 'move', nextIndex: 0});
         expect(resolvePaletteKeyAction('ArrowDown', 2, 3)).toEqual({type: 'move', nextIndex: 0});
@@ -552,7 +679,10 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         const input = document.querySelector('[data-testid="command-palette-input"]') as HTMLInputElement;
         expect(focused).toBe(input);
 
-        // 重复打开（已打开状态）不会覆盖 previousFocused，且传空命令列表将 activeIndex 置 -1
+        // 重复打开（已打开状态）不会覆盖 previousFocused，且传空命令列表将 activeIndex 置 -1；空描述项不输出空 title
+        exposed.open({commands: [{id: 'open-settings', category: 'workspace', title: 'Minimal', description: '', keywords: []}], recentIds: [], shortcutHint: '', onExecute});
+        await settle();
+        expect(document.querySelector('[data-command-id="open-settings"]')?.getAttribute('title')).toBeNull();
         exposed.open({commands: [], recentIds: [], shortcutHint: '', onExecute});
         await settle();
         expect(document.querySelector('[data-testid="command-palette-empty"]')).not.toBeNull();
@@ -789,6 +919,188 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(removeMediaListener).toHaveBeenCalledOnce();
     });
 
+    it('CommandPalette.vue 内联子选择模式（切换服务/目标语言）、搜索、Tab/Shift+Tab 闭环与 Backspace/Esc 返回', async () => {
+        const exposed = await mountPaletteComponent();
+        const commands = buildDefaultCommandCatalog({
+            translate: (key) => commandPaletteActionsMessages['zh-CN'][key as keyof typeof commandPaletteActionsMessages['zh-CN']]
+                ?? task7Messages['zh-CN'][key as keyof typeof task7Messages['zh-CN']]
+                ?? key,
+            fullPageActive: false,
+            displayMode: 1,
+            floatingBallEnabled: true,
+            smartHighlightEnabled: false,
+            writingAssistantEnabled: false,
+            currentServiceLabel: '微软翻译',
+            currentTargetLanguageLabel: '简体中文',
+            canAreaTranslate: true,
+            canOpenSidepanel: true,
+            canOpenDocument: true,
+            canSmartHighlight: true,
+        });
+        const onExecute = vi.fn();
+        const onSelectChoice = vi.fn();
+        const submenuByAction: Record<string, CommandPaletteSubmenuSpec | null> = {
+            'switch-service': {
+                actionId: 'switch-service',
+                title: '切换翻译服务',
+                placeholder: '搜索翻译服务…',
+                choices: [
+                    {id: 'microsoft', title: '微软翻译', keywords: ['microsoft'], badge: '当前', active: true},
+                    {id: 'deepseek', title: 'DeepSeek', description: 'AI 大模型', keywords: ['deepseek', 'ds']},
+                    {id: 'google', title: '谷歌翻译', keywords: ['google']},
+                ],
+            },
+            'switch-target-language': {
+                actionId: 'switch-target-language',
+                title: '切换目标语言',
+                placeholder: '搜索目标语言…',
+                choices: [],
+            },
+        };
+        const makeKey = (key: string, extra: Record<string, unknown> = {}) => ({
+            key,
+            isComposing: false,
+            keyCode: 0,
+            shiftKey: false,
+            preventDefault: vi.fn(),
+            stopPropagation: vi.fn(),
+            ...extra,
+        });
+
+        exposed.open({
+            commands,
+            recentIds: [],
+            shortcutHint: 'Alt+K',
+            theme: 'dark',
+            onExecute,
+            resolveSubmenu: (id: CommandPaletteActionId) => submenuByAction[id] ?? null,
+            onSelectChoice,
+        });
+        await settle();
+
+        // 空子选项回退为直接执行 onExecute
+        const langCmdBtn = document.querySelector('[data-command-id="switch-target-language"]')!;
+        events.get(langCmdBtn)!.onClick();
+        await settle();
+        expect(onExecute).toHaveBeenCalledWith('switch-target-language');
+        expect(exposed.isOpen()).toBe(false);
+
+        // 进入 switch-service 子模式
+        exposed.open({
+            commands,
+            recentIds: [],
+            shortcutHint: 'Alt+K',
+            theme: 'dark',
+            onExecute,
+            resolveSubmenu: (id: CommandPaletteActionId) => submenuByAction[id] ?? null,
+            onSelectChoice,
+        });
+        await settle();
+        const serviceCmdBtn = document.querySelector('[data-command-id="switch-service"]')!;
+        events.get(serviceCmdBtn)!.onClick();
+        await settle();
+        expect(exposed.isOpen()).toBe(true);
+        const backBtn = document.querySelector('[data-testid="command-palette-back"]') as HTMLElement;
+        const input = document.querySelector('[data-testid="command-palette-input"]') as HTMLInputElement;
+        const closeBtn = document.querySelector('[data-testid="command-palette-close"]') as HTMLElement;
+        const dialog = document.querySelector('[data-testid="command-palette-dialog"]')!;
+        const keydown = events.get(dialog)!.onKeydown;
+        expect(backBtn).not.toBeNull();
+        expect(focused).toBe(input);
+
+        // Tab / Shift+Tab 在 backBtn <-> input <-> closeBtn 间闭环（含当前焦点不在列表时的回退）
+        focused = document.body;
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(backBtn);
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(input);
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(closeBtn);
+        keydown(makeKey('Tab', {shiftKey: true}));
+        expect(focused).toBe(input);
+        keydown(makeKey('Tab', {shiftKey: true}));
+        expect(focused).toBe(backBtn);
+
+        // 聚焦返回按钮时按 Space / Enter 退出子模式
+        keydown(makeKey(' '));
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-back"]')).toBeNull();
+        expect(focused).toBe(input);
+
+        // 再次进入子模式：测试搜索无结果、搜索过滤、Backspace 仅空输入返回、Esc 返回
+        events.get(document.querySelector('[data-command-id="switch-service"]')!)!.onClick();
+        await settle();
+        input.value = 'no-such-engine';
+        input.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-empty"]')).not.toBeNull();
+        const nonEmptyBs = makeKey('Backspace');
+        keydown(nonEmptyBs);
+        expect(nonEmptyBs.preventDefault).not.toHaveBeenCalled();
+        expect(document.querySelector('[data-testid="command-palette-back"]')).not.toBeNull();
+
+        input.value = '';
+        input.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await settle();
+        keydown(makeKey('Backspace'));
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-back"]')).toBeNull();
+
+        events.get(document.querySelector('[data-command-id="switch-service"]')!)!.onClick();
+        await settle();
+        keydown(makeKey('Escape'));
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-back"]')).toBeNull();
+
+        events.get(document.querySelector('[data-command-id="switch-service"]')!)!.onClick();
+        await settle();
+        events.get(document.querySelector('[data-testid="command-palette-back"]')!)!.onClick();
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-back"]')).toBeNull();
+
+        // 进入子模式、悬停与键盘上下移动并 Enter 确认选择
+        events.get(document.querySelector('[data-command-id="switch-service"]')!)!.onClick();
+        await settle();
+        const dsOption = document.querySelector('[data-choice-id="deepseek"]') as HTMLElement;
+        events.get(dsOption)!.onMouseenter();
+        await settle();
+        keydown(makeKey('Enter'));
+        await settle();
+        expect(onSelectChoice).toHaveBeenCalledWith('switch-service', 'deepseek');
+        expect(exposed.isOpen()).toBe(false);
+
+        const rejectingChoice = vi.fn(async () => { throw new Error('choice failed'); });
+        exposed.open({
+            commands,
+            recentIds: [],
+            shortcutHint: 'Alt+K',
+            onExecute,
+            resolveSubmenu: (id: CommandPaletteActionId) => submenuByAction[id] ?? null,
+            onSelectChoice: rejectingChoice,
+        });
+        await settle();
+        events.get(document.querySelector('[data-command-id="switch-service"]')!)!.onClick();
+        await settle();
+        events.get(document.querySelector('[data-choice-id="google"]')!)!.onClick();
+        await settle();
+        expect(rejectingChoice).toHaveBeenCalledWith('switch-service', 'google');
+        expect(exposed.isOpen()).toBe(false);
+
+        exposed.open({
+            commands,
+            recentIds: [],
+            shortcutHint: 'Alt+K',
+            onExecute,
+            resolveSubmenu: (id: CommandPaletteActionId) => submenuByAction[id] ?? null,
+        });
+        await settle();
+        events.get(document.querySelector('[data-command-id="switch-service"]')!)!.onClick();
+        await settle();
+        events.get(document.querySelector('[data-choice-id="microsoft"]')!)!.onClick();
+        await settle();
+        expect(exposed.isOpen()).toBe(false);
+    });
+
     it('runtime 快捷键避让输入框、惰性 Shadow 挂载、11 项动作执行与卸载清理', async () => {
         const {config} = await import('@/src/services/config/store');
         const runtime = await import('@/src/features/command-palette/content/runtime');
@@ -822,20 +1134,36 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
             isFullPageActive: vi.fn(() => false),
             toggleFullPage: vi.fn(),
             switchDisplayMode: vi.fn(),
+            getCurrentServiceLabel: vi.fn(() => '微软翻译'),
+            getServiceChoices: vi.fn(() => [{id: 'microsoft', title: '微软翻译', keywords: ['microsoft'], active: true}]),
+            selectService: vi.fn(),
+            getCurrentTargetLanguageLabel: vi.fn(() => '简体中文'),
+            selectTargetLanguage: vi.fn(),
             switchVideoSubtitleMode: vi.fn(),
             startSectionTranslation: vi.fn(),
             startAreaTranslation: vi.fn(),
             openSidepanel: vi.fn(),
+            openTranslationCenter: vi.fn(),
+            openGlossary: vi.fn(),
             openDocumentTranslation: vi.fn(),
             openLearningCenter: vi.fn(),
             openSettings: vi.fn(),
+            clearTranslationCache: vi.fn(),
+            isSiteAlwaysTranslateEnabled: vi.fn(() => false),
+            toggleSiteAlwaysTranslate: vi.fn(),
+            isSiteDisabled: vi.fn(() => false),
+            toggleSiteDisable: vi.fn(),
+            canToggleSiteRules: vi.fn(() => true),
             toggleFloatingBall: vi.fn(),
             toggleSmartHighlight: vi.fn(),
             isSmartHighlightActive: vi.fn(() => false),
             toggleWritingAssistant: vi.fn(),
             canAreaTranslate: vi.fn(() => true),
             canOpenSidepanel: vi.fn(() => true),
+            canOpenTranslationCenter: vi.fn(() => true),
+            canOpenGlossary: vi.fn(() => true),
             canOpenDocument: vi.fn(() => true),
+            canClearTranslationCache: vi.fn(() => true),
             canSmartHighlight: vi.fn(() => true),
             canSwitchVideoSubtitleMode: vi.fn(() => true),
             getVideoSubtitleModeLabel: vi.fn(() => '双语'),
@@ -917,7 +1245,7 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         await lastPayload.onExecute('open-writing-assistant');
         await lastPayload.onExecute('open-reader-mode');
 
-        // 执行全部 12 项命令动作
+        // 执行全部命令动作及子选择器动作（含失败通知与默认目标语言列表回退）
         const allIds: CommandPaletteActionId[] = [
             'toggle-full-page',
             'switch-display-mode',
@@ -925,9 +1253,14 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
             'start-section-translation',
             'start-area-translation',
             'open-sidepanel',
+            'open-translation-center',
+            'open-glossary',
             'open-document-translation',
             'open-learning-center',
             'open-settings',
+            'clear-translation-cache',
+            'toggle-site-always-translate',
+            'toggle-site-disable',
             'toggle-floating-ball',
             'toggle-smart-highlight',
             'toggle-writing-assistant',
@@ -941,12 +1274,66 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(ports.startSectionTranslation).toHaveBeenCalledOnce();
         expect(ports.startAreaTranslation).toHaveBeenCalledOnce();
         expect(ports.openSidepanel).toHaveBeenCalledOnce();
+        expect(ports.openTranslationCenter).toHaveBeenCalledOnce();
+        expect(ports.openGlossary).toHaveBeenCalledOnce();
         expect(ports.openDocumentTranslation).toHaveBeenCalledOnce();
         expect(ports.openLearningCenter).toHaveBeenCalledOnce();
         expect(ports.openSettings).toHaveBeenCalledOnce();
+        expect(ports.clearTranslationCache).toHaveBeenCalledOnce();
+        expect(ports.toggleSiteAlwaysTranslate).toHaveBeenCalledOnce();
+        expect(ports.toggleSiteDisable).toHaveBeenCalledOnce();
         expect(ports.toggleFloatingBall).toHaveBeenCalledOnce();
         expect(ports.toggleSmartHighlight).toHaveBeenCalledOnce();
         expect(ports.toggleWritingAssistant).toHaveBeenCalledOnce();
+
+        showPageNoticeMock.mockClear();
+        await lastPayload.onExecute('switch-service');
+        await lastPayload.onExecute('switch-target-language');
+        expect(showPageNoticeMock).toHaveBeenCalledTimes(2);
+        showPageNoticeMock.mockClear();
+
+        expect(lastPayload.resolveSubmenu('switch-service')?.choices).toHaveLength(1);
+        expect(lastPayload.resolveSubmenu('switch-target-language')?.choices.length).toBeGreaterThan(5);
+        expect(lastPayload.resolveSubmenu('open-settings')).toBeNull();
+        await lastPayload.onSelectChoice('switch-service', 'microsoft');
+        await lastPayload.onSelectChoice('switch-target-language', 'en');
+        expect(ports.selectService).toHaveBeenCalledWith('microsoft');
+        expect(ports.selectTargetLanguage).toHaveBeenCalledWith('en');
+        await lastPayload.onSelectChoice('open-settings', 'ignored');
+        ports.selectService.mockReturnValueOnce(false as any);
+        await lastPayload.onSelectChoice('switch-service', 'bad');
+        ports.selectTargetLanguage.mockRejectedValueOnce(new Error('save failed'));
+        await lastPayload.onSelectChoice('switch-target-language', 'ja');
+        expect(showPageNoticeMock).toHaveBeenCalledTimes(3);
+        showPageNoticeMock.mockClear();
+
+        const callCountBeforeRemount = createVueShadowUiMock.mock.calls.length;
+        runtime.unmountCommandPalette();
+        const customTargetChoices = vi.fn(() => [{id: 'ja', title: '日本語', keywords: ['ja']}]);
+        runtime.mountCommandPalette(validCtx, {
+            ...ports,
+            getServiceChoices: undefined,
+            selectService: undefined,
+            getTargetLanguageChoices: customTargetChoices,
+            selectTargetLanguage: undefined,
+            canToggleSiteRules: undefined,
+            canClearTranslationCache: undefined,
+            canOpenTranslationCenter: undefined,
+            canOpenGlossary: undefined,
+        });
+        await runtime.openCommandPalette();
+        expect(lastPayload.resolveSubmenu('switch-service')?.choices).toEqual([]);
+        expect(lastPayload.resolveSubmenu('switch-target-language')?.choices).toEqual([{id: 'ja', title: '日本語', keywords: ['ja']}]);
+        await lastPayload.onSelectChoice('switch-service', 'google');
+        await lastPayload.onSelectChoice('switch-target-language', 'ja');
+        expect(showPageNoticeMock).toHaveBeenCalledTimes(2);
+        showPageNoticeMock.mockClear();
+        runtime.unmountCommandPalette();
+        createVueShadowUiMock.mockClear();
+        removeMock.mockClear();
+        runtime.mountCommandPalette(validCtx, ports);
+        await runtime.openCommandPalette();
+        expect(callCountBeforeRemount).toBe(1);
 
         // 已打开状态下再次 openCommandPalette 会切换关闭
         await runtime.openCommandPalette();
@@ -1225,6 +1612,8 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(startAreaMock).toHaveBeenCalledOnce();
 
         await openedPayload.onExecute('open-sidepanel');
+        await openedPayload.onExecute('open-translation-center');
+        await openedPayload.onExecute('open-glossary');
         await openedPayload.onExecute('open-document-translation');
         captureReaderArticleMock.mockResolvedValueOnce(null).mockResolvedValueOnce({title: 'Article', html: '<p>Hi</p>'});
         showPageNoticeMock.mockClear();
@@ -1240,9 +1629,111 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         await openedPayload.onExecute('open-learning-center');
         await openedPayload.onExecute('open-settings');
         expect(sendMessageMock).toHaveBeenCalledWith({type: 'openTranslationSidepanel'});
+        expect(sendMessageMock).toHaveBeenCalledWith({type: 'openOptionsPage', section: 'settings-translation-center'});
+        expect(sendMessageMock).toHaveBeenCalledWith({type: 'openOptionsPage', section: 'settings-glossary'});
         expect(sendMessageMock).toHaveBeenCalledWith({type: 'openDocumentWorkspace'});
         expect(sendMessageMock).toHaveBeenCalledWith({type: 'openOptionsPage', section: 'settings-vocabulary'});
         expect(sendMessageMock).toHaveBeenCalledWith({type: 'openOptionsPage'});
+
+        // 清除翻译缓存：成功反馈与失败兜底
+        showPageNoticeMock.mockClear();
+        sendMessageMock.mockResolvedValueOnce({success: true});
+        await openedPayload.onExecute('clear-translation-cache');
+        expect(sendMessageMock).toHaveBeenCalledWith({type: 'clearTranslationCache'});
+        expect(showPageNoticeMock).toHaveBeenCalledWith(expect.any(String), 'success', {key: 'command-palette-cache'});
+        showPageNoticeMock.mockClear();
+        sendMessageMock.mockResolvedValueOnce({success: false});
+        await openedPayload.onExecute('clear-translation-cache');
+        expect(showPageNoticeMock).toHaveBeenCalledWith(expect.any(String), 'error', {key: 'command-palette'});
+
+        // 切换翻译服务：排序优先（当前 -> 功能已分配/自定义/组合 -> 零配置免费 -> 其他）、持久化与重复选择去重
+        config.service = 'microsoft';
+        config.hoverTranslationService = 'deepseek';
+        config.customOpenAIProviders = [{id: 'custom:my-llm', name: 'My Custom LLM', baseUrl: 'https://api.example.com/v1', models: ['gpt-4o-mini'], defaultModel: 'gpt-4o-mini'} as any];
+        config.compositeTranslationProviders = [{id: 'composite:mix', name: 'My Mix', strategy: 'smart', services: ['microsoft', 'google']} as any];
+        await runtime.openCommandPalette();
+        const serviceSubmenu = openedPayload.resolveSubmenu('switch-service');
+        expect(serviceSubmenu.choices[0]).toMatchObject({id: 'microsoft', active: true});
+        const dsIdx = serviceSubmenu.choices.findIndex((c: any) => c.id === 'deepseek');
+        const customIdx = serviceSubmenu.choices.findIndex((c: any) => c.id === 'custom:my-llm');
+        const compositeIdx = serviceSubmenu.choices.findIndex((c: any) => c.id === 'composite:mix');
+        const freeIdx = serviceSubmenu.choices.findIndex((c: any) => c.id === 'freeTranslation');
+        const claudeIdx = serviceSubmenu.choices.findIndex((c: any) => c.id === 'claude');
+        expect(dsIdx).toBeGreaterThan(0);
+        expect(customIdx).toBeGreaterThan(0);
+        expect(compositeIdx).toBeGreaterThan(0);
+        expect(freeIdx).toBeGreaterThan(dsIdx);
+        expect(claudeIdx).toBeGreaterThan(freeIdx);
+
+        requestConfigPatchMock.mockClear();
+        showPageNoticeMock.mockClear();
+        await openedPayload.onSelectChoice('switch-service', 'deepseek');
+        expect(config.service).toBe('deepseek');
+        expect(requestConfigPatchMock).toHaveBeenCalledWith({service: 'deepseek'}, expect.any(Function));
+        expect(showPageNoticeMock).toHaveBeenCalledWith(expect.stringContaining('DeepSeek'), 'success', {key: 'command-palette-service'});
+        requestConfigPatchMock.mockClear();
+        await openedPayload.onSelectChoice('switch-service', 'deepseek');
+        expect(requestConfigPatchMock).not.toHaveBeenCalled();
+        config.service = 'unknown-engine-id';
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'switch-service')?.badge).toBe('unknown-engine-id');
+
+        // 切换目标语言：简短标签、多段标签截取、未知码回退与持久化
+        config.to = 'de';
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'switch-target-language')?.badge).toBe('Deutsch');
+        requestConfigPatchMock.mockClear();
+        showPageNoticeMock.mockClear();
+        await openedPayload.onSelectChoice('switch-target-language', 'en');
+        expect(config.to).toBe('en');
+        expect(requestConfigPatchMock).toHaveBeenCalledWith({to: 'en'}, expect.any(Function));
+        expect(showPageNoticeMock).toHaveBeenCalledWith(expect.stringContaining('English'), 'success', {key: 'command-palette-language'});
+        requestConfigPatchMock.mockClear();
+        await openedPayload.onSelectChoice('switch-target-language', 'en');
+        expect(requestConfigPatchMock).not.toHaveBeenCalled();
+        config.to = 'xx-custom';
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'switch-target-language')?.badge).toBe('xx-custom');
+
+        // 站点规则：在 about:blank 上不可用且直接执行返回 false；在 HTTP(S) 网站上实时切换并持久化
+        const originalLocation = win.location;
+        Object.defineProperty(win, 'location', {configurable: true, value: {href: 'about:blank'}});
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-always-translate')?.available).toBe(false);
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-disable')?.available).toBe(false);
+        showPageNoticeMock.mockClear();
+        await openedPayload.onExecute('toggle-site-always-translate');
+        await openedPayload.onExecute('toggle-site-disable');
+        expect(showPageNoticeMock).toHaveBeenCalledTimes(2);
+
+        Object.defineProperty(win, 'location', {configurable: true, value: {href: 'https://docs.example.com/guide'}});
+        config.autoTranslate = false;
+        config.alwaysTranslateDomains = [];
+        config.disabledExtensionDomains = [];
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-always-translate')).toMatchObject({available: true, badge: '已关闭'});
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-disable')).toMatchObject({available: true, badge: '未禁用'});
+        await openedPayload.onExecute('toggle-site-always-translate');
+        expect(config.alwaysTranslateDomains).toEqual(['example.com']);
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-always-translate')?.badge).toBe('已开启');
+        await openedPayload.onExecute('toggle-site-always-translate');
+        expect(config.alwaysTranslateDomains).toEqual([]);
+        config.autoTranslate = true;
+        requestConfigPatchMock.mockClear();
+        showPageNoticeMock.mockClear();
+        await openedPayload.onExecute('toggle-site-always-translate');
+        expect(requestConfigPatchMock).not.toHaveBeenCalled();
+        expect(showPageNoticeMock).toHaveBeenCalledWith(expect.any(String), 'success', {key: 'command-palette-site-rule'});
+        config.autoTranslate = false;
+
+        await openedPayload.onExecute('toggle-site-disable');
+        expect(config.disabledExtensionDomains).toEqual(['example.com']);
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-disable')?.badge).toBe('已禁用');
+        await openedPayload.onExecute('toggle-site-disable');
+        expect(config.disabledExtensionDomains).toEqual([]);
+        Object.defineProperty(win, 'location', {configurable: true, value: originalLocation});
 
         // 后台返回 {success: false} 时触发用户可见提示
         sendMessageMock.mockResolvedValueOnce({success: false});
@@ -1391,6 +1882,8 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         });
         const notified = vi.fn();
         const unsubscribe = contentApp.subscribeConfig(notified);
+        const originalLocation = win.location;
+        Object.defineProperty(win, 'location', {configurable: true, value: {href: 'https://news.example.org/post'}});
         const feature = createCommandPaletteContentFeature({isInvalid: false} as any, contentApp.config, {browser: 'chrome', areaTranslation: true} as any);
         feature.mount({} as any);
         await runtime.openCommandPalette();
@@ -1398,13 +1891,27 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         await openedPayload.onExecute('switch-display-mode');
         await openedPayload.onExecute('toggle-floating-ball');
         await openedPayload.onExecute('toggle-writing-assistant');
+        await openedPayload.onSelectChoice('switch-service', 'google');
+        await openedPayload.onSelectChoice('switch-target-language', 'en');
+        await openedPayload.onExecute('toggle-site-always-translate');
+        await openedPayload.onExecute('toggle-site-disable');
 
         expect(contentApp.config.display).toBe(0);
         expect(contentApp.config.disableFloatingBall).toBe(true);
         expect(contentApp.config.writing.enabled).toBe(true);
+        expect(contentApp.config.service).toBe('google');
+        expect(contentApp.config.to).toBe('en');
+        expect(contentApp.config.alwaysTranslateDomains).toEqual(['example.org']);
+        expect(contentApp.config.disabledExtensionDomains).toEqual(['example.org']);
         expect((records.get('local:config') as Record<string, unknown>).display).toBe(0);
         expect((records.get('local:config') as Record<string, unknown>).disableFloatingBall).toBe(true);
+        expect((records.get('local:config') as Record<string, unknown>).service).toBe('google');
+        expect((records.get('local:config') as Record<string, unknown>).to).toBe('en');
+        expect((records.get('local:config') as Record<string, unknown>).alwaysTranslateDomains).toEqual(['example.org']);
+        expect((records.get('local:config') as Record<string, unknown>).disabledExtensionDomains).toEqual(['example.org']);
         expect(notified).toHaveBeenCalled();
+
+        Object.defineProperty(win, 'location', {configurable: true, value: originalLocation});
 
         feature.unmount!();
         unsubscribe();

@@ -87,6 +87,10 @@
           {{ t('scenarioPresets.onboarding.skipAndStart') }}
         </button>
       </div>
+      <p class="onboarding-shortcut-hint" data-testid="onboarding-shortcut-hint">
+        <kbd>{{ commandPaletteShortcutHint }}</kbd>
+        <span>{{ t('popup.onboarding.shortcutHint') }}</span>
+      </p>
       <p v-if="errorMessage" class="onboarding-error" role="alert" data-testid="onboarding-scenario-error" :lang="selectedLanguage">{{ errorMessage }}</p>
     </div>
   </section>
@@ -189,6 +193,9 @@ const scenarioApplyLabel = computed(() => {
   const base = t('scenarioPresets.onboarding.applyAndStart');
   return selectedScenarios.value.length > 1 ? `${base} (${selectedScenarios.value.length})` : base;
 });
+const commandPaletteShortcutHint = computed(() => (
+  typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/u.test(navigator.platform) ? '⌥K' : 'Alt+K'
+));
 let pendingInitialLanguage: UiLanguage | undefined;
 let focusSequence = 0;
 
@@ -831,6 +838,31 @@ button:focus-visible {
   font-size: var(--fr-text-sm, 12px);
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.onboarding-shortcut-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0 0;
+  color: var(--fr-color-muted, var(--muted));
+  font-size: var(--fr-text-xs, 11px);
+  line-height: 1.35;
+  text-align: center;
+}
+.onboarding-shortcut-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--fr-color-line, var(--line));
+  border-radius: 4px;
+  background: var(--fr-color-surface-soft, var(--surface-soft));
+  color: var(--fr-color-ink, var(--ink));
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 600;
+  line-height: 1.3;
 }
 @media (prefers-reduced-motion: reduce) {
   .onboarding-scenario-back,

@@ -388,6 +388,15 @@
     </div>
     </section>
 
+    <ServiceAiAssignNudge
+      v-if="aiAssignNudgePlan.eligible"
+      :service-label="currentServiceDisplayLabel"
+      :plan="aiAssignNudgePlan"
+      :disabled="!active"
+      @apply="applyAiAssignNudgeAction"
+      @dismiss="dismissAiAssignNudge"
+    />
+
     <div v-if="isCompositeService && connectionTestMessage && !connectionTestDiagnostic" class="connection-test-result" :class="`is-${connectionTestState}`" data-connection-test-status role="status" aria-live="polite"><strong>{{ connectionTestTitle }}</strong><span>{{ connectionTestMessage }}</span></div>
     <div v-if="service === services.chatgptPlan && !publicPlanBlocked && connectionTestMessage && !connectionTestDiagnostic" class="connection-test-result" :class="`is-${connectionTestState}`" data-connection-test-status role="status" aria-live="polite"><strong>{{ connectionTestTitle }}</strong><span>{{ connectionTestMessage }}</span></div>
 
@@ -621,7 +630,9 @@ import RequestLimitSettings from './RequestLimitSettings.vue'
 import RequestHeaderSettings from './RequestHeaderSettings.vue'
 import CompositeTranslationSettings from './CompositeTranslationSettings.vue'
 import ServiceRepairReturn from './ServiceRepairReturn.vue'
+import ServiceAiAssignNudge from './ServiceAiAssignNudge.vue'
 import {createServiceRepairFocus} from './serviceRepairFocus'
+import {applyAiAssignNudge, evaluateAiAssignNudge} from '../../model/serviceAiAssignNudge'
 const ChatGPTPlanSettings = chatGPTPlanDevelopmentEnabled ? defineAsyncComponent(() => import('./ChatGPTPlanSettings.vue')) : null
 import { checkAllFreeTranslationProviders, type FreeTranslationChecks } from './freeTranslationChecks'
 import {readFreePoolAccess} from '@/src/platform/browser/freeProviderPermissions'
@@ -819,8 +830,40 @@ function syncApiKeys(next: string[]): void {
   const storedValue = next.length > 0 ? next : ['']
   if (!config.value.apiKeys) config.value.apiKeys = {}
   config.value.apiKeys[service.value] = storedValue
-  config.value.token[service.value] = storedValue.find(key => key.trim()) || ''
+  const firstKey = storedValue.find(key => key.trim()) || ''
+  config.value.token[service.value] = firstKey
+  apiKeySavedInSession.value = Boolean(firstKey)
 }
+
+const apiKeySavedInSession = ref(false)
+const dismissedAiAssignServices = ref<ReadonlySet<string>>(new Set())
+const currentServiceDisplayLabel = computed(() => {
+  if (customProvider.value?.name) return customProvider.value.name
+  const option = optionConfig.services.find(item => item.value === service.value)
+  return option ? translateLegacy(option.label).replace(/[⭐️★]+/gu, '').trim() : service.value
+})
+const aiAssignNudgePlan = computed(() => evaluateAiAssignNudge({
+  service: service.value,
+  config: config.value,
+  hasVerifiedOrSavedKey: connectionTestState.value === 'success' || apiKeySavedInSession.value,
+  dismissed: dismissedAiAssignServices.value.has(service.value),
+  supportsWriting: import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript',
+}))
+function applyAiAssignNudgeAction(): void {
+  if (!active.value || !aiAssignNudgePlan.value.eligible) return
+  applyAiAssignNudge(config.value, service.value, aiAssignNudgePlan.value.targets)
+  const message = t('settingsUx.aiAssign.applied', {service: currentServiceDisplayLabel.value})
+  ElMessage.success(optionsUiRoot ? {message, appendTo: optionsUiRoot} : message)
+}
+function dismissAiAssignNudge(): void {
+  if (!active.value) return
+  const next = new Set(dismissedAiAssignServices.value)
+  next.add(service.value)
+  dismissedAiAssignServices.value = next
+}
+watch(() => [config.value, service.value], () => {
+  apiKeySavedInSession.value = false
+}, {flush: 'sync'})
 
 function addApiKey(): void {
   if (!active.value) return

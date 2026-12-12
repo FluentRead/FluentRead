@@ -1,0 +1,16 @@
+{
+  "readingUx.floatingBall.displayModeBilingual": "이중 언어 보기 · 클릭하여 번역문만 보기",
+  "readingUx.floatingBall.displayModeSingle": "번역문만 보기 · 클릭하여 이중 언어 보기",
+  "readingUx.floatingBall.displayModeSiteLocked": "이 사이트는 번역문만 보기로 고정되어 있습니다(사이트 규칙에서 변경 가능)",
+  "readingUx.floatingBall.displayModeSaveFailed": "표시 모드를 전환하지 못했습니다. 다시 시도해 주세요.",
+  "readingUx.floatingBall.commandPalette": "명령 팔레트",
+  "readingUx.floatingBall.commandPaletteWithShortcut": "명령 팔레트 ({shortcut})",
+  "readingUx.progress.reason.rateLimit": "요청 한도를 초과했습니다. 잠시 후 재시도하거나 대체 서비스를 사용하세요",
+  "readingUx.progress.reason.timeout": "응답 시간이 초과되었습니다. 재시도하거나 대체 서비스를 사용하세요",
+  "readingUx.progress.reason.auth": "인증 또는 서비스 설정 오류입니다. 대체 서비스를 사용해 보세요",
+  "readingUx.progress.reason.network": "네트워크 연결 오류입니다. 연결을 확인한 후 다시 시도하세요",
+  "readingUx.progress.reason.serviceUnavailable": "현재 번역 서비스를 이용할 수 없습니다. 대체 서비스를 사용해 보세요",
+  "readingUx.progress.reason.unknown": "일부 단락 번역에 실패했습니다. 다시 시도해 주세요",
+  "readingUx.progress.retryWithFallback": "대체 서비스로 재시도",
+  "readingUx.progress.retryWithFallbackTitle": "{service}(으)로 실패한 단락 재시도(기본 서비스 유지)"
+}

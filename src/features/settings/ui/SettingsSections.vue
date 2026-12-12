@@ -16,7 +16,7 @@
 <template>
   <!-- 通用设置：单一核心配置 + 基本偏好 + 按需展开的功能服务分配 -->
   <section v-if="hasVisitedSection('settings-general')" v-show="props.activeSection === 'settings-general'" id="settings-general" class="settings-section general-settings-section">
-    <SettingsGroup class="plugin-master-setting" data-testid="plugin-master-setting">
+    <SettingsGroup id="plugin-master-setting" class="plugin-master-setting" data-testid="plugin-master-setting">
       <FeatureEnableCard v-model="config.on" :title="t('settings.general.masterTitle')" :description="t('settings.general.masterHelp')" @update:model-value="handlePluginStateChange" />
     </SettingsGroup>
     <SettingsGroup
@@ -24,7 +24,7 @@
       data-testid="translation-display-settings"
       data-settings-anchor="basics" data-settings-anchor-label="基础配置"
     >
-      <SettingsItem label="默认网页翻译服务" :description="t('quickTranslation.defaultServiceDescription')">
+      <SettingsItem label="默认网页翻译服务" id="default-service-setting" :description="t('quickTranslation.defaultServiceDescription')">
         <div
           class="service-default-control general-service-control"
           data-testid="default-translation-service-card"
@@ -50,6 +50,7 @@
         </div>
       </SettingsItem>
       <SettingsItem
+        id="default-target-language-setting"
         data-testid="translation-language-setting"
         :label="t('settings.general.defaultTargetLanguage')"
       >
@@ -57,7 +58,7 @@
           <el-option v-for="item in options.to" :key="item.value" data-i18n-ignore class="select-left" :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)" :value="item.value" />
         </el-select>
       </SettingsItem>
-      <SettingsItem label="翻译模式">
+      <SettingsItem id="display-mode-setting" label="翻译模式">
         <SegmentedControl v-model="config.display" :options="options.display" label="翻译模式" />
       </SettingsItem>
     </SettingsGroup>
@@ -66,19 +67,21 @@
       <p><span>{{ selectedTextServiceUnavailableMessage }}</span><template v-if="language !== 'zh-CN' && language !== 'zh-TW' && language !== 'ja-JP'"> </template><span data-i18n-ignore>{{ t('settings.services.library.chooseAvailableAbove') }}</span></p>
     </div>
     <SettingsGroup :title="t('settings.general.preferences')" data-settings-anchor="preferences" :data-settings-anchor-label="t('settings.general.preferences')">
-      <SettingsItem data-testid="ui-language-setting" :label="t('settings.general.language')">
+      <SettingsItem id="ui-language-setting" data-testid="ui-language-setting" :label="t('settings.general.language')">
         <template #copy>
           <strong data-i18n-ignore>{{ t('settings.general.language') }}<span v-if="language !== 'en-US'" lang="en"> / Language</span></strong>
         </template>
         <UiLanguageSelector compact :active="viewActive && props.activeSection === 'settings-general'" />
       </SettingsItem>
-      <SettingsItem :label="t('settings.general.theme')">
+      <SettingsItem id="theme-mode-setting" :label="t('settings.general.theme')">
         <SegmentedControl v-model="config.theme" :options="options.theme" :label="t('settings.general.theme')" />
       </SettingsItem>
       <ToolbarClickSetting v-if="ToolbarClickSetting" :config="config" />
     </SettingsGroup>
     <FeatureServiceSettings id="feature-services" data-settings-anchor="services" :data-settings-anchor-label="t('featureServices.assignments')" :active="viewActive && props.activeSection === 'settings-general'" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" />
-    <CommandPaletteSettings v-if="CommandPaletteSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
+    <div v-if="CommandPaletteSettings" id="command-palette-settings">
+      <CommandPaletteSettings :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
+    </div>
     <ScenarioPresetsSettings v-if="ScenarioPresetsSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" :apply-patch="persistConfigPatch" />
   </section>
 
@@ -118,7 +121,7 @@
   <section v-if="hasVisitedSection('settings-selection')" v-show="props.activeSection === 'settings-selection'" id="settings-selection" class="settings-section">
     <ServiceRepairReturn :active="viewActive && props.activeSection === 'settings-selection'" :context="config" context-key="settings-selection" :show-repair-hint="false" />
     <SelectionSettings :config="config">
-      <SettingsGroup title="触发与显示" data-settings-anchor="trigger" data-settings-anchor-label="触发与显示">
+      <SettingsGroup id="selection-trigger-settings" title="触发与显示" data-settings-anchor="trigger" data-settings-anchor-label="触发与显示">
         <SettingsItem label="显示内容">
           <SegmentedControl v-model="config.selectionTranslatorMode" :options="selectionTranslatorModeOptions.filter(item => item.value !== 'disabled')" label="划词显示内容" />
         </SettingsItem>
@@ -272,10 +275,10 @@
           <SettingsItem label="全文翻译范围" help="“按阅读进度”预翻译可视区域附近的内容；“立即翻译到网页底部”处理已加载的整页及后续新增内容，可能增加无限滚动页面的请求量和费用；下次启动全文翻译时生效">
             <SegmentedControl v-model="config.fullPageTranslationMode" :options="fullPageTranslationModeOptions" label="全文翻译范围" />
           </SettingsItem>
-          <SettingsItem :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')">
+          <SettingsItem id="ai-context-setting" :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')">
             <el-switch v-model="config.enableAIContext" class="settings-toggle" :aria-label="t('popup.aiContext.settingsTitle')" />
           </SettingsItem>
-          <SettingsItem :label="t('settings.general.progressPanel')" :description="t('settings.general.progressPanelDescription')">
+          <SettingsItem id="progress-panel-setting" :label="t('settings.general.progressPanel')" :description="t('settings.general.progressPanelDescription')">
             <el-switch v-model="config.translationProgressPanelEnabled" class="settings-toggle" :aria-label="t('settings.general.progressPanel')" @change="handleTranslationProgressPanelChange" />
           </SettingsItem>
           <details id="page-recognition-settings" class="settings-inline-disclosure" data-testid="full-page-strategy-advanced">
@@ -390,7 +393,7 @@
 
     <!-- 视频字幕 -->
     <section v-if="hasVisitedSection('settings-video')" v-show="props.activeSection === 'settings-video'" id="settings-video" class="settings-section">
-      <SettingsPanel name="general" :active="props.activePanel">
+      <SettingsPanel id="video-subtitles-general" name="general" :active="props.activePanel">
         <SettingsGroup>
           <FeatureEnableCard :model-value="config.videoTranslationEnabled" title="视频字幕翻译" :description="t('video.description')" @update:model-value="handleVideoTranslationEnabledChange" />
           <template v-if="config.videoTranslationEnabled">
@@ -441,13 +444,13 @@
           :active="viewActive && props.activeSection === 'settings-video' && (!props.activePanel || props.activePanel === 'general')"
         />
       </SettingsPanel>
-      <SettingsPanel v-if="config.videoTranslationEnabled" name="appearance" :active="props.activePanel">
+      <SettingsPanel v-if="config.videoTranslationEnabled" id="video-subtitles-appearance" name="appearance" :active="props.activePanel">
         <VideoSubtitleAppearanceSettings :config="config" />
       </SettingsPanel>
       <SettingsPanel v-if="config.videoTranslationEnabled" name="video-learning" :active="props.activePanel">
         <VideoSentenceLearningAppearanceSettings :config="config" />
       </SettingsPanel>
-      <SettingsPanel v-if="config.videoTranslationEnabled" name="local" :active="props.activePanel">
+      <SettingsPanel v-if="config.videoTranslationEnabled" id="video-subtitles-local" name="local" :active="props.activePanel">
         <SettingsDisclosure :title="t('settings.video.localAiSummary')" :description="translateLegacy('为没有原生字幕的 X 视频生成字幕')" :status="config.videoTranscriptionProvider === 'native-qwen' ? 'Qwen3 ASR' : 'Whisper'">
           <SettingsGroup class="video-local-group">
             <SettingsItem label="视频原语言" :help="translateLegacy('仅用于 X 没有原生字幕时的本地识别；模型和音频留在当前浏览器，下载后可离线识别')" :disabled="!browserCapabilities.extensionDom">
@@ -471,7 +474,7 @@
           </template>
         </PrivacyProtectionSettings>
       </SettingsPanel>
-      <SettingsPanel name="requests" :active="props.activePanel">
+      <SettingsPanel id="request-limits-settings" name="requests" :active="props.activePanel">
         <SettingsGroup :title="t('settings.requestLimits.globalTitle')" :description="t('settings.requestLimits.globalHelp')">
           <div data-testid="translation-scheduler-settings">
             <RequestLimitFields :active="viewActive && props.activeSection === 'settings-advanced'" :model-value="config" @update:model-value="Object.assign(config, $event)" />
@@ -522,7 +525,7 @@
         </SettingsGroup>
         <SmartRoutingSettings :config="config" :service-options="availableServiceOptions" />
       </SettingsPanel>
-      <SettingsPanel name="cache" :active="props.activePanel">
+      <SettingsPanel id="translation-cache-settings" name="cache" :active="props.activePanel">
         <TranslationCacheSettings :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'cache')" />
       </SettingsPanel>
       <SettingsPanel v-if="EdgeAiResourceHub" name="edge-ai" :active="props.activePanel"><EdgeAiResourceHub :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'edge-ai')" /><LocalCompanionSettings v-if="LocalCompanionSettings" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'edge-ai')" /></SettingsPanel>

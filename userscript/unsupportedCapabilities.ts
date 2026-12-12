@@ -19,6 +19,8 @@ export function unmountVocabularyReencounter(): void {}
 export function mountCommandPalette(): void {}
 export function unmountCommandPalette(): void {}
 export function isCommandPaletteMounted(): boolean { return false; }
+export async function openCommandPalette(): Promise<void> {}
+export function closeCommandPalette(): void {}
 export function installWholePageTranslateHotkey(): void {}
 export function isWholePageTranslateBarMounted(): boolean { return false; }
 export function mountWholePageTranslateBar(): void {}

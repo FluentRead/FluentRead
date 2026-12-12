@@ -1,12 +1,18 @@
 /**
  * @file src/app/content/commandPaletteFeature.ts
- * 文件职责：为内容脚本组合根构建全局命令面板的注册表定义与动作桥接端口，将面板命令映射到既有全文翻译、局部翻译、圈选、页面导航、写作助手呼出和开关动作。
- * 主要内容：实现 createCommandPaletteContentFeature，集中装配快捷键展示（含写作助手呼出快捷键）、配置补丁提交、写作助手程序化打开、后台页面打开请求和当前页智能高亮切换，让命令面板 feature 不直接依赖其他业务 feature 的内部实现。
+ * 文件职责：为内容脚本组合根构建全局命令面板的注册表定义与动作桥接端口，将面板命令映射到既有全文翻译、局部翻译、圈选、服务/目标语言切换、站点规则、缓存清理、页面导航、写作助手呼出和开关动作。
+ * 主要内容：实现 createCommandPaletteContentFeature，集中装配快捷键展示（含写作助手呼出快捷键）、可用服务与目标语言子选项、当前站点始终翻译/禁用规则切换、缓存清理、配置补丁提交、写作助手程序化打开、后台页面打开请求和当前页智能高亮切换，让命令面板 feature 不直接依赖其他业务 feature 的内部实现。
  * 模块边界：本文件属于 app/content 组合层，只通过各 feature 的 public 契约与 config store 组装动作，不实现 UI 渲染或搜索算法。
  */
 import browser from 'webextension-polyfill';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import type {Config} from '@/src/core/config/model';
+import {services} from '@/src/core/config/catalog';
+import {serviceOptions} from '@/src/core/config/catalog/options';
+import {withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
+import {withCustomOpenAIServiceOptions} from '@/src/core/config/customOpenAI';
+import {featureServiceDefinitions, getFeatureService} from '@/src/core/config/featureServices';
+import {filterEnabledTranslationServices} from '@/src/core/config/serviceAvailability';
 import {parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {areaTranslationHotkeyDisplayName} from '@/src/core/config/areaTranslation';
 import {sectionTranslationHotkeyDisplayName} from '@/src/core/config/sectionTranslation';
@@ -18,11 +24,16 @@ import {
     resolveReservedVideoSubtitleModeHotkey,
     videoSubtitleModeHotkeyDisplayName,
 } from '@/src/core/config/videoSubtitleShortcut';
-import {normalizeUiLanguage, translate} from '@/src/core/i18n';
+import {normalizeUiLanguage, translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
+import {translateServiceLabel} from '@/src/core/i18n/serviceLabels';
+import {translationLanguageOptions} from '@/src/core/language/catalog';
+import {getSiteBaseDomain, isAlwaysTranslateSite, isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import {writingHotkeyDisplayName} from '@/src/core/config/writing';
+import type {CommandPaletteChoiceItem} from '@/src/features/command-palette/public';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {requestConfigPatch} from '@/src/services/config/store';
+import {filterAvailableTranslationServices} from '@/src/services/translation/capabilities';
 import {openLazyWritingAssistantForActiveEditor} from './learningFeatures';
 import type {ContentFeatureDefinition} from './featureRegistry';
 // 直接引用提取模块而不走功能桶文件：内容脚本包不能带入 PDF 阅读器等文档翻译的重依赖。
@@ -44,11 +55,93 @@ import {
     videoSubtitleModeLabelKey,
 } from './features';
 
+const ZERO_SETUP_SERVICES: ReadonlySet<string> = new Set([
+    services.freeTranslation,
+    services.microsoft,
+    services.google,
+    services.bilibili,
+    services.myMemory,
+    services.deeplx,
+    services.chromeTranslator,
+    services.localTranslation,
+    services.ollama,
+]);
+
+const BASE_SERVICE_OPTIONS = serviceOptions.filter((option) => !('disabled' in option && option.disabled === true));
+
 function formatConfiguredShortcut(hotkey: string | undefined, customHotkey: string | undefined): string | undefined {
     const resolved = resolveConfiguredHotkey(hotkey, customHotkey);
     if (!resolved || resolved === 'none') return undefined;
     const parsed = parseHotkey(resolved);
     return parsed.isValid ? parsed.displayName : resolved;
+}
+
+function localizeServiceLabel(rawLabel: string, uiLanguage: UiLanguage): string {
+    return translateServiceLabel(rawLabel, uiLanguage) ?? translateLegacyText(rawLabel, uiLanguage);
+}
+
+function listAllServiceOptions(config: Config) {
+    return withCompositeTranslationServiceOptions(
+        withCustomOpenAIServiceOptions(BASE_SERVICE_OPTIONS, config.customOpenAIProviders),
+        config.compositeTranslationProviders,
+    );
+}
+
+function resolveServiceDisplayLabel(config: Config, serviceId: string, uiLanguage: UiLanguage): string {
+    const matched = listAllServiceOptions(config).find((option) => option.value === serviceId);
+    return matched ? localizeServiceLabel(matched.label, uiLanguage) : serviceId;
+}
+
+function buildServiceChoices(
+    config: Config,
+    capabilities: BrowserCapabilities,
+    uiLanguage: UiLanguage,
+): CommandPaletteChoiceItem[] {
+    const enabled = filterAvailableTranslationServices(
+        filterEnabledTranslationServices(listAllServiceOptions(config), config.disabledTranslationServices),
+        capabilities,
+    );
+    const assigned = new Set<string>();
+    for (const feature of featureServiceDefinitions) {
+        const assignedService = getFeatureService(config, feature);
+        if (assignedService) assigned.add(assignedService);
+    }
+    for (const provider of config.customOpenAIProviders) assigned.add(provider.id);
+    for (const provider of config.compositeTranslationProviders) assigned.add(provider.id);
+
+    const currentBadge = translate('commandPalette.submenu.currentBadge', uiLanguage);
+    const currentBucket: CommandPaletteChoiceItem[] = [];
+    const assignedBucket: CommandPaletteChoiceItem[] = [];
+    const zeroSetupBucket: CommandPaletteChoiceItem[] = [];
+    const otherBucket: CommandPaletteChoiceItem[] = [];
+
+    for (const option of enabled) {
+        const isCurrent = option.value === config.service;
+        const localized = localizeServiceLabel(option.label, uiLanguage);
+        const searchTerms = 'searchTerms' in option && Array.isArray(option.searchTerms) ? option.searchTerms : [];
+        const choice: CommandPaletteChoiceItem = {
+            id: option.value,
+            title: localized,
+            keywords: [option.value, option.label, ...searchTerms],
+            badge: isCurrent ? currentBadge : undefined,
+            active: isCurrent,
+        };
+        if (isCurrent) currentBucket.push(choice);
+        else if (assigned.has(option.value)) assignedBucket.push(choice);
+        else if (ZERO_SETUP_SERVICES.has(option.value)) zeroSetupBucket.push(choice);
+        else otherBucket.push(choice);
+    }
+    return [...currentBucket, ...assignedBucket, ...zeroSetupBucket, ...otherBucket];
+}
+
+function formatTargetLanguageLabel(languageCode: string): string {
+    const matched = translationLanguageOptions.find((option) => option.value === languageCode);
+    if (!matched) return languageCode;
+    return matched.label.split(' / ')[0]!;
+}
+
+function currentPageBaseDomain(): string | null {
+    return typeof window === 'undefined' ? null : getSiteBaseDomain(window.location.href);
 }
 
 type ConfigPatchSender = NonNullable<Parameters<typeof requestConfigPatch>[1]>;
@@ -99,6 +192,37 @@ export function createCommandPaletteContentFeature(
             switchDisplayMode: async () => {
                 await requestConfigPatch({display: config.display === 1 ? 0 : 1}, sendConfigMessage);
             },
+            getCurrentServiceLabel: () => resolveServiceDisplayLabel(config, config.service, normalizeUiLanguage(config.uiLanguage)),
+            getServiceChoices: () => buildServiceChoices(config, capabilities, normalizeUiLanguage(config.uiLanguage)),
+            selectService: async (serviceId: string) => {
+                const uiLanguage = normalizeUiLanguage(config.uiLanguage);
+                if (serviceId !== config.service) {
+                    await requestConfigPatch({service: serviceId}, sendConfigMessage);
+                }
+                showPageNotice(
+                    translate('commandPalette.notice.serviceSwitched', uiLanguage, {
+                        service: resolveServiceDisplayLabel(config, serviceId, uiLanguage),
+                    }),
+                    'success',
+                    {key: 'command-palette-service'},
+                );
+                return true;
+            },
+            getCurrentTargetLanguageLabel: () => formatTargetLanguageLabel(config.to),
+            selectTargetLanguage: async (language: string) => {
+                const uiLanguage = normalizeUiLanguage(config.uiLanguage);
+                if (language !== config.to) {
+                    await requestConfigPatch({to: language}, sendConfigMessage);
+                }
+                showPageNotice(
+                    translate('commandPalette.notice.targetLanguageSwitched', uiLanguage, {
+                        language: formatTargetLanguageLabel(language),
+                    }),
+                    'success',
+                    {key: 'command-palette-language'},
+                );
+                return true;
+            },
             switchVideoSubtitleMode: () => {
                 const controller = getActiveVideoSubtitleModeController();
                 controller?.switchMode();
@@ -106,6 +230,8 @@ export function createCommandPaletteContentFeature(
             startSectionTranslation: () => startSectionTranslationPicker(),
             startAreaTranslation: () => startAreaTranslationFromContextMenu(),
             openSidepanel: () => sendNavigationMessage({type: 'openTranslationSidepanel'}),
+            openTranslationCenter: () => sendNavigationMessage({type: 'openOptionsPage', section: 'settings-translation-center'}),
+            openGlossary: () => sendNavigationMessage({type: 'openOptionsPage', section: 'settings-glossary'}),
             openDocumentTranslation: () => sendNavigationMessage({type: 'openDocumentWorkspace'}),
             openReaderMode: async () => {
                 // 阅读器模式：提取当前页正文交给后台，在文档工作台中翻译阅读；没有可读正文时不打开工作台。
@@ -114,6 +240,71 @@ export function createCommandPaletteContentFeature(
             },
             openLearningCenter: () => sendNavigationMessage({type: 'openOptionsPage', section: 'settings-vocabulary'}),
             openSettings: () => sendNavigationMessage({type: 'openOptionsPage'}),
+            clearTranslationCache: async () => {
+                const response = await browser.runtime.sendMessage({type: 'clearTranslationCache'}) as {success?: boolean} | undefined;
+                if (response?.success !== true) return false;
+                showPageNotice(
+                    translate('commandPalette.notice.cacheCleared', normalizeUiLanguage(config.uiLanguage)),
+                    'success',
+                    {key: 'command-palette-cache'},
+                );
+                return true;
+            },
+            canToggleSiteRules: () => Boolean(currentPageBaseDomain()),
+            isSiteAlwaysTranslateEnabled: () => {
+                const domain = currentPageBaseDomain();
+                return Boolean(domain && (config.autoTranslate === true || isAlwaysTranslateSite(domain, config.alwaysTranslateDomains)));
+            },
+            toggleSiteAlwaysTranslate: async () => {
+                const domain = currentPageBaseDomain();
+                if (!domain) return false;
+                const uiLanguage = normalizeUiLanguage(config.uiLanguage);
+                if (config.autoTranslate === true) {
+                    showPageNotice(translate('commandPalette.notice.siteAlwaysTranslateGlobal', uiLanguage), 'success', {
+                        key: 'command-palette-site-rule',
+                    });
+                    return true;
+                }
+                const enabled = isAlwaysTranslateSite(domain, config.alwaysTranslateDomains);
+                const next = enabled
+                    ? config.alwaysTranslateDomains.filter((item) => getSiteBaseDomain(item) !== domain)
+                    : [...config.alwaysTranslateDomains, domain];
+                await requestConfigPatch({alwaysTranslateDomains: next}, sendConfigMessage);
+                showPageNotice(
+                    translate(
+                        enabled ? 'commandPalette.notice.siteAlwaysTranslateOff' : 'commandPalette.notice.siteAlwaysTranslateOn',
+                        uiLanguage,
+                        {domain},
+                    ),
+                    'success',
+                    {key: 'command-palette-site-rule'},
+                );
+                return true;
+            },
+            isSiteDisabled: () => {
+                const domain = currentPageBaseDomain();
+                return Boolean(domain && isExtensionDisabledOnSite(domain, config.disabledExtensionDomains));
+            },
+            toggleSiteDisable: async () => {
+                const domain = currentPageBaseDomain();
+                if (!domain) return false;
+                const uiLanguage = normalizeUiLanguage(config.uiLanguage);
+                const disabled = isExtensionDisabledOnSite(domain, config.disabledExtensionDomains);
+                const next = disabled
+                    ? config.disabledExtensionDomains.filter((item) => getSiteBaseDomain(item) !== domain)
+                    : [...config.disabledExtensionDomains, domain];
+                await requestConfigPatch({disabledExtensionDomains: next}, sendConfigMessage);
+                showPageNotice(
+                    translate(
+                        disabled ? 'commandPalette.notice.siteDisabledOff' : 'commandPalette.notice.siteDisabledOn',
+                        uiLanguage,
+                        {domain},
+                    ),
+                    'success',
+                    {key: 'command-palette-site-rule'},
+                );
+                return true;
+            },
             openWritingAssistant: () => openLazyWritingAssistantForActiveEditor(ctx),
             canOpenWritingAssistant: () => capabilities.browser !== 'userscript' && config.on !== false && config.writing?.enabled === true,
             toggleFloatingBall: async () => {
@@ -138,7 +329,10 @@ export function createCommandPaletteContentFeature(
             canSectionTranslate: () => !isThunderbird,
             canAreaTranslate: () => capabilities.areaTranslation && config.selectionAreaEnabled === true,
             canOpenSidepanel: () => capabilities.browser !== 'userscript' && !isThunderbird,
+            canOpenTranslationCenter: () => capabilities.browser !== 'userscript',
+            canOpenGlossary: () => capabilities.browser !== 'userscript',
             canOpenDocument: () => capabilities.browser !== 'userscript' && !isThunderbird,
+            canClearTranslationCache: () => capabilities.browser !== 'userscript',
             canOpenReaderMode: () => capabilities.browser !== 'userscript' && !isThunderbird
                 && typeof window !== 'undefined'
                 && /^https?:$/iu.test(window.location.protocol) && window.top === window,

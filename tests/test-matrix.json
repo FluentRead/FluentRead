@@ -710,7 +710,10 @@
       "tests/readerMode.test.ts",
       "tests/fluentReadCloudClient.test.ts",
       "tests/fluentReadCloudCrypto.test.ts",
-      "tests/fluentReadCloudSync.test.ts"
+      "tests/fluentReadCloudSync.test.ts",
+      "tests/fullPageFallbackRecovery.test.ts",
+      "tests/settingsUxPolish.test.ts",
+      "tests/settingsUxPolishUi.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

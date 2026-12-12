@@ -969,6 +969,50 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
         matcher.update({on: true, autoTranslate: false, alwaysTranslateDomains: ['other.com'], disabledExtensionDomains: ['blocked.com']});
         expect(matcher.shouldAutoTranslate('https://sub.other.com/')).toBe(true);
         expect(matcher.isExtensionDisabled('https://sub.blocked.com/')).toBe(true);
+
+        // Export parity + information-highlight site auto-enable precedence in subframeDomain.
+        expect(Object.keys(subframeDomain).sort()).toEqual(Object.keys(fullDomain).sort());
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://a.com', {on: false, informationHighlight: {enabled: true}})).toBe(false);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://a.com', {on: true, disabledExtensionDomains: ['a.com'], informationHighlight: {enabled: true}})).toBe(false);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://sub.a.com', {on: true, informationHighlightDisabledDomains: ['a.com'], informationHighlightEnabledDomains: ['a.com'], informationHighlight: {enabled: true}})).toBe(false);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://sub.a.com', {on: true, informationHighlightEnabledDomains: ['a.com'], informationHighlight: {enabled: false}})).toBe(true);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://b.com', {on: true, informationHighlight: {enabled: true}})).toBe(true);
+        expect(subframeDomain.resolveSiteInformationHighlightAutoEnabled('https://b.com', {on: true})).toBe(false);
+
+        matcher.update({
+            on: false,
+            autoTranslate: false,
+            alwaysTranslateDomains: [],
+            disabledExtensionDomains: ['blocked.com'],
+            informationHighlight: {enabled: true},
+            informationHighlightEnabledDomains: ['allow.com'],
+            informationHighlightDisabledDomains: ['deny.com'],
+        });
+        expect(matcher.shouldAutoEnableInformationHighlight('https://allow.com/')).toBe(false);
+        matcher.update({
+            on: true,
+            autoTranslate: false,
+            alwaysTranslateDomains: [],
+            disabledExtensionDomains: ['blocked.com'],
+            informationHighlight: {enabled: true},
+            informationHighlightEnabledDomains: ['allow.com'],
+            informationHighlightDisabledDomains: ['deny.com'],
+        });
+        expect(matcher.shouldAutoEnableInformationHighlight('https://sub.blocked.com/')).toBe(false);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://sub.deny.com/')).toBe(false);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://sub.allow.com/')).toBe(true);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://plain.com/')).toBe(true);
+        matcher.update({
+            on: true,
+            autoTranslate: false,
+            alwaysTranslateDomains: [],
+            disabledExtensionDomains: [],
+            informationHighlight: {enabled: false},
+            informationHighlightEnabledDomains: ['allow.com'],
+            informationHighlightDisabledDomains: [],
+        });
+        expect(matcher.shouldAutoEnableInformationHighlight('https://sub.allow.com/')).toBe(true);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://plain.com/')).toBe(false);
     });
 
     it('demotes failing mirror origins with cooldown, caps demotion history, and restores on success', () => {

@@ -9,10 +9,12 @@ import {normalizeSelectionTranslatorDelay} from '@/src/core/config/model';
 import {config} from '@/src/services/config/store';
 import {
     invalidateFullPageTranslationSessionCache,
+    isCommandPaletteMounted,
     mountAreaTranslator, mountFloatingBall,
     mountImageTranslator,
     mountSelectionTranslator,
     mountTranslationProgressPanel,
+    openCommandPalette,
     unmountAreaTranslator,
     unmountFloatingBall,
     unmountImageTranslator,
@@ -147,6 +149,16 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
             if (requestedEnabled && config.on !== false) void mountTranslationProgressPanel(ctx);
             else unmountTranslationProgressPanel();
             sendResponse();
+            return true;
+        }
+        if (payload.type === 'openCommandPalette') {
+            if (import.meta.env.BROWSER === 'userscript' || ctx.isInvalid || config.on === false || !isCommandPaletteMounted()) {
+                sendResponse({status: 'unavailable'});
+                return true;
+            }
+            void Promise.resolve().then(() => openCommandPalette())
+                .then(() => sendResponse({status: 'success'}))
+                .catch(() => sendResponse({status: 'failed'}));
             return true;
         }
         if (payload.type === 'getFullPageTranslationState') {

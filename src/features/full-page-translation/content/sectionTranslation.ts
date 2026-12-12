@@ -26,6 +26,7 @@ import {
     type FullPageTranslationConfigSnapshot,
     type PageTranslationConfigOverrides,
 } from './translationRequest';
+import {withCoreReadCache} from './translationStability';
 
 /** 悬停预览只盘点有限的 DOM 步数，整页级容器也不会在移动鼠标时卡顿；点击时再完整盘点。 */
 export const SECTION_PREVIEW_DISCOVERY_STEPS = 4000;
@@ -179,15 +180,24 @@ function* discoverSectionCandidates(root: Element, maxSteps: number): Generator<
     return yield* discoverInScope(root, 'all', maxSteps);
 }
 
+function withSectionReadCache<T>(callback: () => T): T {
+    // 在单次同步工作片内复用核心只读缓存（祖先守卫、样式与声明式选择器 miss），
+    // 让出事件循环或写入 DOM 前随回调退出自动失效，与全文 runtime 保持同一安全边界。
+    const scope: TranslationScope = config.translationScope === 'all' ? 'all' : 'content';
+    return withCoreReadCache(getCurrentTranslationCore(scope), () => callback());
+}
+
 function finishSynchronousWork<T>(work: Generator<void, T>): T {
-    let next = work.next();
-    while (!next.done) next = work.next();
-    return next.value;
+    return withSectionReadCache(() => {
+        let next = work.next();
+        while (!next.done) next = work.next();
+        return next.value;
+    });
 }
 
 /** 小区域在首个 await 前发现并派发；大区域等待期间，abort 同时移除 timer 和监听器。 */
 function runSectionWork<T>(work: Generator<void, T>, operation: SectionOperation): T | Promise<T | undefined> | undefined {
-    const consume = (): IteratorResult<void, T> | undefined => {
+    const consume = (): IteratorResult<void, T> | undefined => withSectionReadCache(() => {
         const startedAt = performance.now();
         for (let steps = 0; steps < SECTION_WORK_SLICE_STEPS; steps += 1) {
             if (!operation.isCurrent()) { operation.controller.abort(); return undefined; }
@@ -195,7 +205,7 @@ function runSectionWork<T>(work: Generator<void, T>, operation: SectionOperation
             if (next.done || performance.now() - startedAt >= SECTION_WORK_SLICE_MS) return next;
         }
         return {done: false, value: undefined};
-    };
+    });
     const first = consume();
     if (!first || first.done) return first?.value;
     return new Promise((resolve, reject) => {

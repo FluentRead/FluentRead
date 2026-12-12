@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     normalizeDelay: vi.fn((value: number | string) => Number(value)),
     autoTranslateEnglishPage: vi.fn(),
     invalidateFullPageTranslationSessionCache: vi.fn(),
+    isCommandPaletteMounted: vi.fn(),
     isFullPageTranslationActive: vi.fn(),
     getTranslationToolbarStatus: vi.fn(),
     getFullPageTranslationDiagnostic: vi.fn(),
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => ({
     mountImageTranslator: vi.fn(),
     mountSelectionTranslator: vi.fn(),
     mountTranslationProgressPanel: vi.fn(),
+    openCommandPalette: vi.fn(),
     restoreOriginalContent: vi.fn(),
     unmountAreaTranslator: vi.fn(),
     unmountFloatingBall: vi.fn(),
@@ -64,6 +66,7 @@ vi.mock('@/src/services/config/store', () => ({config: mocks.config}));
 vi.mock('@/src/app/content/features', () => ({
     autoTranslateEnglishPage: mocks.autoTranslateEnglishPage,
     invalidateFullPageTranslationSessionCache: mocks.invalidateFullPageTranslationSessionCache,
+    isCommandPaletteMounted: mocks.isCommandPaletteMounted,
     isFullPageTranslationActive: mocks.isFullPageTranslationActive,
     getTranslationToolbarStatus: mocks.getTranslationToolbarStatus,
     getFullPageTranslationDiagnostic: mocks.getFullPageTranslationDiagnostic,
@@ -76,6 +79,7 @@ vi.mock('@/src/app/content/features', () => ({
     mountImageTranslator: mocks.mountImageTranslator,
     mountSelectionTranslator: mocks.mountSelectionTranslator,
     mountTranslationProgressPanel: mocks.mountTranslationProgressPanel,
+    openCommandPalette: mocks.openCommandPalette,
     restoreOriginalContent: mocks.restoreOriginalContent,
     unmountAreaTranslator: mocks.unmountAreaTranslator,
     unmountFloatingBall: mocks.unmountFloatingBall,
@@ -110,6 +114,8 @@ beforeEach(() => {
     mocks.normalizeDelay.mockImplementation((value) => Number(value));
     mocks.sendMessage.mockResolvedValue(undefined);
     mocks.isFullPageTranslationActive.mockReturnValue(false);
+    mocks.isCommandPaletteMounted.mockReturnValue(false);
+    mocks.openCommandPalette.mockResolvedValue(undefined);
     mocks.getTranslationToolbarStatus.mockReturnValue('idle');
     mocks.getFullPageTranslationDocumentToken.mockReturnValue('fixture-document');
     vi.stubGlobal('browser', {runtime: {sendMessage: mocks.sendMessage}});
@@ -1072,5 +1078,59 @@ describe('PDF collaboration stays in the document reader', () => {
 
         expect(handler({type}, {id: 'owned'}, reply)).toBe(false);
         expect(reply).not.toHaveBeenCalled();
+    });
+});
+
+describe('命令面板外部打开消息', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('已挂载时打开命令面板并返回成功或失败状态', async () => {
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+        const respond = vi.fn();
+        mocks.isCommandPaletteMounted.mockReturnValue(true);
+        const handler = createContentRuntimeMessageHandler({isInvalid: false} as ContentScriptContext, {
+            isSiteDisabled: () => false, updateSiteDisabled: vi.fn(),
+        });
+
+        expect(handler({type: 'openCommandPalette'}, {}, respond)).toBe(true);
+        await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce());
+        expect(mocks.openCommandPalette).toHaveBeenCalledOnce();
+        expect(respond).toHaveBeenLastCalledWith({status: 'success'});
+
+        mocks.openCommandPalette.mockRejectedValueOnce(new Error('open failed'));
+        expect(handler({type: 'openCommandPalette'}, {}, respond)).toBe(true);
+        await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
+        expect(respond).toHaveBeenLastCalledWith({status: 'failed'});
+    });
+
+    it.each(['userscript', 'invalid', 'config-off', 'unmounted'] as const)('在 %s 状态下返回 unavailable 且不调用 openCommandPalette', async reason => {
+        if (reason === 'userscript') vi.stubEnv('BROWSER', 'userscript');
+        vi.resetModules();
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+        const respond = vi.fn();
+        mocks.config.on = reason !== 'config-off';
+        mocks.isCommandPaletteMounted.mockReturnValue(reason !== 'unmounted');
+        const handler = createContentRuntimeMessageHandler({isInvalid: reason === 'invalid'} as ContentScriptContext, {
+            isSiteDisabled: () => false, updateSiteDisabled: vi.fn(),
+        });
+
+        expect(handler({type: 'openCommandPalette'}, {}, respond)).toBe(true);
+        expect(respond).toHaveBeenCalledWith({status: 'unavailable'});
+        expect(mocks.openCommandPalette).not.toHaveBeenCalled();
+    });
+
+    it.each(['site-disabled', 'suspended'] as const)('在 %s 状态下返回 disabled 且不调用 openCommandPalette', async reason => {
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+        const respond = vi.fn();
+        mocks.isCommandPaletteMounted.mockReturnValue(true);
+        const handler = createContentRuntimeMessageHandler({isInvalid: false} as ContentScriptContext, {
+            isSiteDisabled: () => reason === 'site-disabled',
+            isPageSuspended: () => reason === 'suspended',
+            updateSiteDisabled: vi.fn(),
+        });
+
+        expect(handler({type: 'openCommandPalette'}, {}, respond)).toBe(true);
+        expect(respond).toHaveBeenCalledWith({status: 'disabled'});
+        expect(mocks.openCommandPalette).not.toHaveBeenCalled();
     });
 });

@@ -1,0 +1,16 @@
+{
+  "readingUx.floatingBall.displayModeBilingual": "Bilingual view · Click for translation only",
+  "readingUx.floatingBall.displayModeSingle": "Translation only · Click for bilingual view",
+  "readingUx.floatingBall.displayModeSiteLocked": "This site is locked to translation-only mode in site rules",
+  "readingUx.floatingBall.displayModeSaveFailed": "Failed to switch display mode. Please try again.",
+  "readingUx.floatingBall.commandPalette": "Command Palette",
+  "readingUx.floatingBall.commandPaletteWithShortcut": "Command Palette ({shortcut})",
+  "readingUx.progress.reason.rateLimit": "Rate limited — retry shortly or use a fallback service",
+  "readingUx.progress.reason.timeout": "Request timed out — retry or use a fallback service",
+  "readingUx.progress.reason.auth": "Auth or service config issue — try a fallback service",
+  "readingUx.progress.reason.network": "Network error — check your connection and retry",
+  "readingUx.progress.reason.serviceUnavailable": "Translation service unavailable — try a fallback service",
+  "readingUx.progress.reason.unknown": "Some segments failed — try again",
+  "readingUx.progress.retryWithFallback": "Retry with fallback",
+  "readingUx.progress.retryWithFallbackTitle": "Retry failed segments with {service} (keeps default service)"
+}

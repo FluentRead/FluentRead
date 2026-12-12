@@ -1051,6 +1051,7 @@ const SHARED_LANG_DETECT_CHUNK_PATTERN = buildChunkModulePattern(
     [
         ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-lang-detect')?.localFiles ?? []),
         'src/core/language/confidence.ts',
+        'src/core/language/pagePrimaryLanguage.ts',
         'src/core/language/localTranslation.ts',
         'src/core/translation/font.ts',
         'src/core/translation/markupAlignment.ts',

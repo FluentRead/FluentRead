@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from 'vitest';
 import {createFullPageOutcomeRegistry} from '@/src/features/full-page-translation/core/outcomes';
 const ports = vi.hoisted(() => ({
   listener: null as ((node: HTMLElement, state: {phase: 'loading' | 'translated' | 'error'; translationInvocationIdentity?: string} | undefined) => void) | null,
-  action: null as ((action: 'retry' | 'locate') => number) | null,
+  action: null as ((action: 'retry' | 'retry-fallback' | 'locate') => number) | null,
   states: new WeakMap<HTMLElement, {phase: 'loading' | 'translated' | 'error'; translationInvocationIdentity?: string}>(),
   within: vi.fn(() => true), stop: vi.fn(),
 }));
@@ -48,6 +48,8 @@ describe('全文会话恢复端口', () => {
     expect(ports.action!('locate')).toBe(0);
     ports.within.mockReturnValue(true);
     expect(ports.action!('retry')).toBe(1);
+    const fallbackSpy = vi.fn((retryAll: () => number) => retryAll());
+    expect(ports.action!('retry-fallback')).toBe(0);
     Object.assign(target, {isConnected: false});
     expect(ports.action!('retry')).toBe(0);
     ports.listener!(target, {phase: 'error'});
@@ -61,6 +63,16 @@ describe('全文会话恢复端口', () => {
     expect(ports.action!('locate')).toBe(0);
     expect(publish).toHaveBeenCalledTimes(count);
     stop(); expect(ports.stop).toHaveBeenCalledOnce();
+
+    // 绑定 onRetryFallback 回调后 retry-fallback 通过 retryAll 重试可恢复失败项
+    session.active = true; current = true; Object.assign(target, {isConnected: true});
+    outcomes.update(target, 'error');
+    outcomes.setRetry(target, () => true);
+    ports.states.set(target, {phase: 'error'});
+    const stopFallback = bindFullPageOutcomeRecovery(session, () => current, publish, undefined, fallbackSpy);
+    expect(ports.action!('retry-fallback')).toBe(1);
+    expect(fallbackSpy).toHaveBeenCalledOnce();
+    stopFallback();
   });
   it('重绑保留已登记失败回调，忽略旧悬浮错误和独立身份请求，摘要仅恢复当前弹窗', () => {
     const target = {isConnected: true, scrollIntoView: vi.fn()} as unknown as HTMLElement;

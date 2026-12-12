@@ -91,25 +91,30 @@ const runtime = vi.hoisted(() => ({
 vi.mock('@/src/services/translation/languagePreflight', () => ({shouldSkipTranslationWithEvidence: runtime.skipWithEvidence}));
 vi.mock("@/src/features/full-page-translation/content/configCheck", () => ({checkConfig: () => true}));
 vi.mock('@/src/features/full-page-translation/ui/modalProgressHint', () => ({syncModalTranslationHint: vi.fn()}));
-vi.mock("@/src/core/config/catalog", async (importOriginal) => ({
-    ...await importOriginal<typeof import('@/src/core/config/catalog')>(),
-    services: {
-        google: "google",
-        bilibili: "bilibili",
-        microsoft: "microsoft",
-        freeTranslation: "freeTranslation",
-        chromeTranslator: "chromeTranslator",
-        localTranslation: "localTranslation",
-    },
-    servicesType: {
-        isUseAIContext: (service: string, model?: string) => service === 'ai' && model !== 'mt-only',
-        isAI: (service: string) => service === 'ai',
-        isMachine: (service: string) => ['google', 'microsoft', 'freeTranslation', 'bilibili', 'chromeTranslator', 'localTranslation', 'youdao', 'deepL', 'azureTranslator', 'googleCloudTranslation'].includes(service),
-    },
-    resolveConfiguredModel: (selected?: string, custom?: string) => selected === 'custom'
-        ? custom || ''
-        : selected || '',
-}));
+vi.mock("@/src/core/config/catalog", async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/src/core/config/catalog')>();
+    return {
+        ...actual,
+        services: {
+            ...actual.services,
+            google: "google",
+            bilibili: "bilibili",
+            microsoft: "microsoft",
+            freeTranslation: "freeTranslation",
+            chromeTranslator: "chromeTranslator",
+            localTranslation: "localTranslation",
+        },
+        servicesType: {
+            ...actual.servicesType,
+            isUseAIContext: (service: string, model?: string) => service === 'ai' && model !== 'mt-only',
+            isAI: (service: string) => service === 'ai',
+            isMachine: (service: string) => ['google', 'microsoft', 'freeTranslation', 'bilibili', 'chromeTranslator', 'localTranslation', 'youdao', 'deepL', 'azureTranslator', 'googleCloudTranslation'].includes(service),
+        },
+        resolveConfiguredModel: (selected?: string, custom?: string) => selected === 'custom'
+            ? custom || ''
+            : selected || '',
+    };
+});
 vi.mock("@/src/core/config/constants", () => ({
     styles: {singleTranslation: 0, bilingualTranslation: 1},
 }));
@@ -138,6 +143,7 @@ vi.mock("@/src/services/translation/client", () => ({
 }));
 // 既有视口调度用例隔离逐候选请求计账；原生合批场景在本文件显式启用并经过真实 runtime drain。
 vi.mock('@/src/services/translation/capabilities', () => ({
+    isTranslationServiceAvailable: () => true,
     supportsNativeTranslationBatch: (service: string) => runtime.nativeBatchEnabled
         && ['google', 'microsoft', 'deepL', 'azureTranslator', 'googleCloudTranslation'].includes(service),
     supportsTranslationBatch: (service: string) => ['google', 'microsoft', 'deepL', 'azureTranslator', 'googleCloudTranslation', 'freeTranslation', 'bilibili'].includes(service),
@@ -11920,5 +11926,60 @@ describe("悬停重挂请求与 synthetic 提交回归", () => {
                 .toBe('译:Readable source ');
         },
     );
+
+    it('失败段落支持用备用服务局部重试：跳过冷却、保留已成功段落且不修改默认服务配置', async () => {
+        runtime.config.service = 'microsoft';
+        runtime.config.display = 1;
+        runtime.config.fullPageTranslationMode = 'all';
+        document.body.innerHTML = '<p id="ok">First healthy paragraph.</p><p id="bad">Second rate-limited paragraph.</p>';
+        const ok = document.querySelector<HTMLElement>('#ok')!;
+        const bad = document.querySelector<HTMLElement>('#bad')!;
+        setLayoutBox(ok, 600, 40);
+        setLayoutBox(bad, 600, 40);
+        runtime.candidates = [
+            {element: ok, kind: 'content', reason: 'fallback-ok'},
+            {element: bad, kind: 'content', reason: 'fallback-bad'},
+        ];
+        const rateLimitError = Object.assign(new Error('429 Too Many Requests'), {
+            kind: 'rate-limit',
+            statusCode: 429,
+            retryAfterMs: 30_000,
+        });
+        runtime.requests.mockImplementation(async (origins) => {
+            if (origins.some(text => text.includes('Second rate-limited'))) {
+                const lastOption = runtime.requestOptions[runtime.requestOptions.length - 1];
+                if (lastOption?.serviceOverride === 'microsoft') throw rateLimitError;
+            }
+            return origins.map(origin => `译:${origin}`);
+        });
+
+        autoTranslateEnglishPage();
+        await finishScheduledWork();
+
+        const beforeFallback = getFullPageTranslationProgress();
+        expect(beforeFallback).toMatchObject({
+            completed: 1,
+            failed: 1,
+            retryable: 1,
+            failureReason: 'rate-limit',
+            fallbackService: {id: 'freeTranslation'},
+        });
+        // 普通重试受 30s 冷却限制被拦截
+        expect(runFullPageFailureAction(beforeFallback.sessionId, 'retry')).toBe(0);
+        // 备用服务重试绕过旧服务冷却，仅重试失败段落，且不改动默认配置
+        expect(runFullPageFailureAction(beforeFallback.sessionId, 'retry-fallback')).toBe(1);
+        await finishScheduledWork();
+
+        const afterFallback = getFullPageTranslationProgress();
+        expect(afterFallback.completed).toBe(2);
+        expect(afterFallback.failed).toBe(0);
+        expect(afterFallback.failureReason).toBeUndefined();
+        expect(afterFallback.fallbackService).toBeUndefined();
+        expect(runtime.config.service).toBe('microsoft');
+        expect(runtime.requests).toHaveBeenCalledTimes(3);
+        expect(runtime.requestOptions[2]?.serviceOverride).toBe('freeTranslation');
+        expect(ok.querySelector('.fluent-read-bilingual-content')?.textContent).toBe('译:First healthy paragraph.');
+        expect(bad.querySelector('.fluent-read-bilingual-content')?.textContent).toBe('译:Second rate-limited paragraph.');
+    });
 
 });

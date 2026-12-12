@@ -13,6 +13,7 @@ import {
   type ShadowRootContentScriptUi,
 } from 'wxt/utils/content-script-ui/shadow-root';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
+import {getRootCssZoom} from '@/src/platform/dom/visualViewport';
 import shadowTokensCss from '@/src/ui/styles/shadow-tokens.css?inline';
 
 export interface VueShadowMount {
@@ -43,7 +44,7 @@ export interface VueShadowUiOptions {
 
 const SHADOW_FOUNDATION_PREFIX = '@layer fr-f,fr-t;@layer fr-f{:host{all:initial!important;display:block!important;position:';
 
-const SHADOW_FOUNDATION_SUFFIX = 'contain:none!important;color-scheme:light dark}html,body{width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:visible!important}:host[data-fluent-read-viewport-ui="true"]{display:block!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;pointer-events:auto!important}:host[data-fluent-read-viewport-ui="true"]>div{width:100%!important;height:100%!important;overflow:hidden!important}:host([data-fluent-read-ui-suspended="true"]){visibility:hidden!important;pointer-events:none!important}*,*::before,*::after{box-sizing:border-box}}';
+const SHADOW_FOUNDATION_SUFFIX = 'contain:none!important;color-scheme:light dark;zoom:var(--fr-host-zoom,1)!important}html,body{width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:visible!important}:host[data-fluent-read-viewport-ui="true"]{display:block!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;pointer-events:auto!important}:host[data-fluent-read-viewport-ui="true"]>div{width:100%!important;height:100%!important;overflow:hidden!important}:host([data-fluent-read-ui-suspended="true"]){visibility:hidden!important;pointer-events:none!important}*,*::before,*::after{box-sizing:border-box}}';
 
 function buildShadowFoundationCss(viewport: boolean | undefined, hostPosition: 'relative' | 'static' | undefined, zIndex: number): string {
   if (viewport) {
@@ -81,6 +82,53 @@ function attachSharedTokensSheet(shadow: ShadowRoot | undefined): void {
   (shadow as ParentNode).append(style);
 }
 
+/** 同步反缩放补偿宿主页根元素（html）的 CSS zoom，并在视口缩放或根节点样式变化时动态更新，卸载时完整清理。 */
+function observeShadowHostRootZoom(host: HTMLElement | undefined): () => void {
+  const style = host?.style;
+  if (typeof style?.setProperty !== 'function' || typeof style.removeProperty !== 'function') {
+    return () => {};
+  }
+  const view = host!.ownerDocument?.defaultView ?? globalThis.window;
+  if (!view) return () => {};
+
+  let appliedZoom = '';
+  const sync = () => {
+    const rootZoom = getRootCssZoom(host, view);
+    const nextZoom = rootZoom === 1 ? '' : String(1 / rootZoom);
+    if (nextZoom === appliedZoom) return;
+    appliedZoom = nextZoom;
+    if (nextZoom) {
+      style.setProperty('--fr-host-zoom', nextZoom, 'important');
+      style.setProperty('zoom', nextZoom, 'important');
+    } else {
+      style.removeProperty('--fr-host-zoom');
+      style.removeProperty('zoom');
+    }
+  };
+
+  sync();
+
+  const viewport = view.visualViewport;
+  view.addEventListener('resize', sync);
+  viewport?.addEventListener('resize', sync);
+
+  const root = view.document?.documentElement;
+  const ObserverCtor = (view as unknown as {MutationObserver?: typeof MutationObserver}).MutationObserver;
+  const observer = root && ObserverCtor ? new ObserverCtor(sync) : undefined;
+  observer?.observe(root!, {attributes: true, attributeFilter: ['style', 'class']});
+
+  return () => {
+    view.removeEventListener('resize', sync);
+    viewport?.removeEventListener('resize', sync);
+    observer?.disconnect();
+    if (appliedZoom) {
+      appliedZoom = '';
+      style.removeProperty('--fr-host-zoom');
+      style.removeProperty('zoom');
+    }
+  };
+}
+
 /**
  * 把 Vue 组件挂载到隔离的 Shadow DOM。
  *
@@ -95,6 +143,12 @@ export async function createVueShadowUi(
   if (ctx.isInvalid) throw new DOMException('扩展上下文已失效', 'AbortError');
   let currentMount: VueShadowMount | undefined;
   let initialMount: VueShadowMount | null | undefined;
+  let shadowHost: HTMLElement | undefined;
+  let stopZoomSync: (() => void) | undefined;
+  const stopHostZoomSync = () => {
+    stopZoomSync?.();
+    stopZoomSync = undefined;
+  };
   const useConstructableTokens = typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype;
   const zIndex = options.zIndex ?? 2_147_483_647;
   const foundationCss = buildShadowFoundationCss(options.viewport, options.hostPosition, zIndex)
@@ -123,6 +177,8 @@ export async function createVueShadowUi(
       const previousChildren = new Set(container.childNodes ?? []);
       currentMount = mounted;
       if (initialMount === undefined) initialMount = mounted;
+      stopHostZoomSync();
+      stopZoomSync = observeShadowHostRootZoom(shadowHost);
       try {
         if (options.configureApp) options.configureApp(app, container);
         else app.use(createUiI18nPlugin());
@@ -133,6 +189,7 @@ export async function createVueShadowUi(
       } catch (error) {
         try { app.unmount(); } catch { /* 保留配置或 render 的原始错误。 */ }
         if (currentMount === mounted) {
+          stopHostZoomSync();
           currentMount = undefined;
           for (const child of Array.from(container.childNodes ?? [])) {
             if (!previousChildren.has(child)) {
@@ -144,7 +201,10 @@ export async function createVueShadowUi(
       }
     },
     onRemove(mounted) {
-      if (currentMount === mounted) currentMount = undefined;
+      if (currentMount === mounted) {
+        stopHostZoomSync();
+        currentMount = undefined;
+      }
       try { mounted?.app.unmount(); }
       catch (error) {
         // WXT 在此 hook 返回后才移除宿主和自己的样式；不能让 Vue 清理异常截断它。
@@ -164,6 +224,7 @@ export async function createVueShadowUi(
   }
   try {
     if (useConstructableTokens) attachSharedTokensSheet(ui.shadow);
+    shadowHost = ui.shadowHost;
     ui.shadowHost.id = options.hostId;
     ui.shadowHost.setAttribute('data-fluent-read-ui', options.name);
     if (options.viewport) ui.shadowHost.setAttribute('data-fluent-read-viewport-ui', 'true');
@@ -173,6 +234,7 @@ export async function createVueShadowUi(
   } catch (error) {
     // mount 端口可能在 app 已返回后抛错；新一代已接管时只保留新 UI。
     if (ctx.isInvalid || !ui.mounted || ui.mounted === initialMount) {
+      stopHostZoomSync();
       try { ui.remove(); } catch { /* 清理失败不能覆盖构建错误。 */ }
     }
     throw error;

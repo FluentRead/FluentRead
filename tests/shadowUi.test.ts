@@ -365,4 +365,143 @@ describe('Vue Shadow UI 平台适配器', () => {
       .rejects.toThrow('shadow append failed');
     expect(brokenFixture.ui.remove).toHaveBeenCalledOnce();
   });
+
+  it('在宿主页根元素存在 CSS zoom 时对 Shadow Host 施加反缩放补偿，并在 resize 与根节点属性变化时动态同步与卸载清理', async () => {
+    const {window, document} = parseHTML('<html><head></head><body></body></html>');
+    const visualViewport = new window.EventTarget();
+    let currentZoom: string = '0.9';
+    let useCurrentCssZoom = true;
+    Object.defineProperty(document.documentElement, 'currentCSSZoom', {
+      configurable: true,
+      get: () => (useCurrentCssZoom ? Number(currentZoom) : undefined),
+    });
+    Object.assign(window, {
+      visualViewport,
+      getComputedStyle: vi.fn(() => ({zoom: currentZoom})),
+    });
+    vi.stubGlobal('window', window);
+    vi.stubGlobal('document', document);
+
+    const actual = await vi.importActual<typeof import('wxt/utils/content-script-ui/shadow-root')>('wxt/utils/content-script-ui/shadow-root');
+    mocks.createShadowRootUi.mockImplementation(actual.createShadowRootUi);
+    const app = {use: vi.fn(), mount: vi.fn(() => ({})), unmount: vi.fn()};
+    mocks.createApp.mockReturnValue(app);
+    let invalidate!: () => void;
+    const ctx = {isInvalid: false, onInvalidated: (callback: () => void) => { invalidate = callback; }};
+
+    const ui = await createVueShadowUi(ctx as never, {
+      name: 'zoomed-floating-ball',
+      hostId: 'zoomed-floating-ball',
+      component: {},
+    });
+
+    const host = ui.shadowHost;
+    // 基础样式通过 :host 层级消费 --fr-host-zoom，覆盖 WXT unlayered all:initial !important
+    const [, options] = mocks.createShadowRootUi.mock.calls[0];
+    expect(options.css).toContain('zoom:var(--fr-host-zoom,1)!important');
+
+    // 初始 root zoom: 0.9（例如 hachi.im >= 801px）-> 反缩放 1 / 0.9
+    const expectedInverse09 = String(1 / 0.9);
+    expect(host.style.getPropertyValue('--fr-host-zoom')).toBe(expectedInverse09);
+    expect(host.style.getPropertyValue('zoom')).toBe(expectedInverse09);
+
+    const setPropertySpy = vi.spyOn(host.style, 'setProperty');
+
+    // 窗口缩窄越过媒体查询阈值（例如 800px），zoom 恢复为 1 -> 清除补偿
+    currentZoom = '1';
+    window.dispatchEvent(new window.Event('resize'));
+    expect(host.style.getPropertyValue('--fr-host-zoom') || '').toBe('');
+    expect(host.style.getPropertyValue('zoom') || '').toBe('');
+
+    // 相同 zoom 重复触发 resize 不重复写入
+    window.dispatchEvent(new window.Event('resize'));
+    expect(host.style.getPropertyValue('zoom') || '').toBe('');
+
+    // visualViewport resize 再次触发媒体查询（例如拉回 982px，zoom 1.25 / 125% via computedStyle）
+    useCurrentCssZoom = false;
+    currentZoom = '125%';
+    visualViewport.dispatchEvent(new window.Event('resize'));
+    expect(setPropertySpy).toHaveBeenCalledWith('--fr-host-zoom', '0.8', 'important');
+    expect(setPropertySpy).toHaveBeenCalledWith('zoom', '0.8', 'important');
+    expect(host.style.getPropertyValue('--fr-host-zoom')).toBe('0.8');
+    expect(host.style.getPropertyValue('zoom')).toBe('0.8');
+
+    // documentElement style/class 变化触发 MutationObserver 动态重算
+    currentZoom = '90%';
+    document.documentElement.classList.add('compact-zoom');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(host.style.getPropertyValue('zoom')).toBe(expectedInverse09);
+
+    // 失效/卸载时移除补偿样式并彻底断开 resize 监听与 MutationObserver
+    invalidate();
+    expect(host.style.getPropertyValue('--fr-host-zoom') || '').toBe('');
+    expect(host.style.getPropertyValue('zoom') || '').toBe('');
+
+    currentZoom = '1.25';
+    window.dispatchEvent(new window.Event('resize'));
+    visualViewport.dispatchEvent(new window.Event('resize'));
+    document.documentElement.setAttribute('style', 'zoom: 1.25');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(host.style.getPropertyValue('--fr-host-zoom') || '').toBe('');
+    expect(host.style.getPropertyValue('zoom') || '').toBe('');
+  });
+
+  it('在缺少 defaultView 或 MutationObserver 的受限环境下安全降级而不抛错', async () => {
+    const styles = new Map<string, string>();
+    const hostWithStyle = {
+      id: '',
+      ownerDocument: {defaultView: null},
+      style: {
+        setProperty: vi.fn((k: string, v: string) => styles.set(k, v)),
+        removeProperty: vi.fn((k: string) => styles.delete(k)),
+      },
+      setAttribute: vi.fn(),
+    };
+    const app = {use: vi.fn(), mount: vi.fn(() => ({})), unmount: vi.fn()};
+    mocks.createApp.mockReturnValue(app);
+    mocks.createShadowRootUi.mockResolvedValueOnce({
+      shadowHost: hostWithStyle,
+      mount: vi.fn(),
+      remove: vi.fn(),
+    });
+    await createVueShadowUi({} as never, {name: 'no-view-ui', hostId: 'no-view-host', component: {}});
+    const [, optionsNoView] = mocks.createShadowRootUi.mock.calls[0];
+    const mountedNoView = optionsNoView.onMount({});
+    expect(hostWithStyle.style.setProperty).not.toHaveBeenCalled();
+    optionsNoView.onRemove(mountedNoView);
+
+    // 有 view 但无 MutationObserver（且无 visualViewport）时仅挂载 resize 监听并正常补偿和清理
+    const {window, document} = parseHTML('<html><head></head><body></body></html>');
+    Object.assign(window, {
+      MutationObserver: undefined,
+      getComputedStyle: vi.fn(() => ({zoom: '0.8'})),
+    });
+    vi.stubGlobal('window', window);
+    vi.stubGlobal('document', document);
+    const actual = await vi.importActual<typeof import('wxt/utils/content-script-ui/shadow-root')>('wxt/utils/content-script-ui/shadow-root');
+    mocks.createShadowRootUi.mockImplementation(actual.createShadowRootUi);
+    const ui = await createVueShadowUi({isInvalid: false, onInvalidated: vi.fn()} as never, {
+      name: 'no-mo-ui', hostId: 'no-mo-host', component: {},
+    });
+    expect(ui.shadowHost.style.getPropertyValue('zoom')).toBe('1.25');
+    ui.remove();
+    expect(ui.shadowHost.style.getPropertyValue('zoom') || '').toBe('');
+
+    // view.document 缺少 documentElement 时跳过 MutationObserver 且不抛错
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    const hostNoRoot = {
+      id: '',
+      ownerDocument: {defaultView: {document: {}, addEventListener, removeEventListener, MutationObserver: vi.fn()}},
+      style: {setProperty: vi.fn(), removeProperty: vi.fn()},
+      setAttribute: vi.fn(),
+    };
+    mocks.createShadowRootUi.mockResolvedValueOnce({shadowHost: hostNoRoot, mount: vi.fn(), remove: vi.fn()});
+    await createVueShadowUi({} as never, {name: 'no-root-ui', hostId: 'no-root-host', component: {}});
+    const [, optionsNoRoot] = mocks.createShadowRootUi.mock.calls.at(-1)!;
+    const mountedNoRoot = optionsNoRoot.onMount({});
+    expect(addEventListener).toHaveBeenCalledWith('resize', expect.any(Function));
+    optionsNoRoot.onRemove(mountedNoRoot);
+    expect(removeEventListener).toHaveBeenCalledWith('resize', expect.any(Function));
+  });
 });

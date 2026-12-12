@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {clampToVisualViewport, getSafeVisualViewportRect, getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
+import {clampToVisualViewport, getRootCssZoom, getSafeVisualViewportRect, getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 
 afterEach(() => {vi.useRealTimers(); vi.unstubAllGlobals();});
 
@@ -96,5 +96,57 @@ describe('mobile visual viewport platform port', () => {
         view.visualViewport!.dispatchEvent(new Event('resize'));
         expect(vi.getTimerCount()).toBe(0);
         expect(callback).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads effective root CSS zoom preferring parent currentCSSZoom and falling back to computed numeric/percent zoom', () => {
+        const computedZoom = {value: '0.9' as unknown};
+        const documentElement: {currentCSSZoom?: number} = {};
+        const getComputedStyle = vi.fn(() => ({zoom: computedZoom.value}));
+        const view = {document: {documentElement}, getComputedStyle} as unknown as Window;
+        vi.stubGlobal('window', view);
+
+        // Prefers host.parentElement.currentCSSZoom when available
+        const zoomedParent = {currentCSSZoom: 0.9} as unknown as Element;
+        const hostWithParent = {parentElement: zoomedParent} as unknown as Element;
+        expect(getRootCssZoom(hostWithParent, view)).toBe(0.9);
+        expect(getComputedStyle).not.toHaveBeenCalled();
+
+        // Invalid or non-positive currentCSSZoom falls back to 1
+        expect(getRootCssZoom({parentElement: {currentCSSZoom: 0}} as unknown as Element, view)).toBe(1);
+        expect(getRootCssZoom({parentElement: {currentCSSZoom: -0.5}} as unknown as Element, view)).toBe(1);
+        expect(getRootCssZoom({parentElement: {currentCSSZoom: Number.NaN}} as unknown as Element, view)).toBe(1);
+        expect(getRootCssZoom({parentElement: {currentCSSZoom: Infinity}} as unknown as Element, view)).toBe(1);
+
+        // Falls back to documentElement.currentCSSZoom when host is omitted or detached
+        documentElement.currentCSSZoom = 1.25;
+        expect(getRootCssZoom()).toBe(1.25);
+        expect(getRootCssZoom({parentElement: null} as unknown as Element, view)).toBe(1.25);
+        delete documentElement.currentCSSZoom;
+
+        // Falls back to getComputedStyle(documentElement).zoom for numeric and percentage values
+        expect(getRootCssZoom(null, view)).toBe(0.9);
+        computedZoom.value = ' 1.25 ';
+        expect(getRootCssZoom(null, view)).toBe(1.25);
+        computedZoom.value = '90%';
+        expect(getRootCssZoom(null, view)).toBe(0.9);
+        computedZoom.value = '125%';
+        expect(getRootCssZoom(null, view)).toBe(1.25);
+        computedZoom.value = '100%';
+        expect(getRootCssZoom(null, view)).toBe(1);
+
+        // Guards NaN, normal, empty, non-positive, and non-string computed zoom values
+        for (const invalid of ['normal', '', '0', '0%', '-50%', 'NaN', undefined, null]) {
+            computedZoom.value = invalid;
+            expect(getRootCssZoom(null, view)).toBe(1);
+        }
+
+        // Falls back to parent element when documentElement is absent, and returns 1 if neither exists or API missing/throws
+        const parentOnly = {} as Element;
+        computedZoom.value = '80%';
+        expect(getRootCssZoom({parentElement: parentOnly} as unknown as Element, {document: {}, getComputedStyle} as unknown as Window)).toBe(0.8);
+        expect(getRootCssZoom(null, {document: {}, getComputedStyle} as unknown as Window)).toBe(1);
+        expect(getRootCssZoom(null, {document: {documentElement}} as unknown as Window)).toBe(1);
+        getComputedStyle.mockImplementationOnce(() => { throw new Error('detached frame'); });
+        expect(getRootCssZoom(null, view)).toBe(1);
     });
 });

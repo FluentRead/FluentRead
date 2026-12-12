@@ -1046,13 +1046,17 @@ line-height: 1.25 !important;
 white-space: normal !important;
 }
 #${translationMenuId} .fluent-read-video-model-option-badge {
-padding: 0 4px !important;
+max-width: 100% !important;
+padding: 0 3px !important;
 border-radius: 9999px !important;
 background: rgba(244, 101, 144, .22) !important;
 color: var(--fr-video-menu-brand-text) !important;
 font-size: 11px !important;
 font-weight: 600 !important;
 line-height: 1.3 !important;
+white-space: nowrap !important;
+overflow: hidden !important;
+text-overflow: ellipsis !important;
 }
 #${translationMenuId} .fluent-read-video-model-option-size {
 color: var(--fr-video-menu-muted) !important;
@@ -1322,7 +1326,7 @@ scroll-padding-top: 34px !important;
 width: min(352px, calc(100% - 12px)) !important;
 }
 #${translationMenuId}[data-platform="x"]:is([data-view="model-prompt"], [data-view="export-prompt"]):not([data-presentation="viewport"]) {
-width: min(260px, calc(100% - 12px)) !important;
+width: min(276px, calc(100% - 12px)) !important;
 }
 #${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-model-prompt {
 gap: 5px !important;

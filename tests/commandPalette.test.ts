@@ -48,6 +48,7 @@ const {
     startSectionMock,
     startAreaMock,
     openWritingAssistantMock,
+    captureReaderArticleMock,
     showPageNoticeMock,
 } = vi.hoisted(() => ({
     elMessageMock: vi.fn(),
@@ -67,7 +68,12 @@ const {
     startSectionMock: vi.fn(() => true),
     startAreaMock: vi.fn(async () => true),
     openWritingAssistantMock: vi.fn(async () => true),
+    captureReaderArticleMock: vi.fn(),
     showPageNoticeMock: vi.fn(),
+}));
+
+vi.mock('@/src/features/document-translation/content/readerArticleCapture', () => ({
+    captureReaderArticle: captureReaderArticleMock,
 }));
 
 vi.mock('@/src/features/page-notice/public', () => ({
@@ -219,7 +225,7 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
     });
 
     it('构建默认目录并准确反映全文状态、双语模式、开关状态和能力可用性', () => {
-        expect(sampleCatalog).toHaveLength(14);
+        expect(sampleCatalog).toHaveLength(15);
         expect(sampleCatalog.find((c) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
         expect(sampleCatalog.find((c) => c.id === 'open-google-web-translate')?.available).toBe(false);
         expect(sampleCatalog.find((c) => c.id === 'switch-video-subtitle-mode')?.available).toBe(false);
@@ -902,12 +908,14 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         ports.openSettings.mockClear();
         showPageNoticeMock.mockClear();
 
-        // 未提供 toggleWholePageReplace / openGoogleWebTranslate / openWritingAssistant 时命令不可用且执行为空操作
+        // 未提供 toggleWholePageReplace / openGoogleWebTranslate / openWritingAssistant / openReaderMode 时命令不可用且执行为空操作
         expect(lastPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.available).toBe(false);
         expect(lastPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(false);
+        expect(lastPayload.commands.find((c: any) => c.id === 'open-reader-mode')?.available).toBe(false);
         await lastPayload.onExecute('toggle-whole-page-replace');
         await lastPayload.onExecute('open-google-web-translate');
         await lastPayload.onExecute('open-writing-assistant');
+        await lastPayload.onExecute('open-reader-mode');
 
         // 执行全部 12 项命令动作
         const allIds: CommandPaletteActionId[] = [
@@ -967,22 +975,28 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         const toggleWholePageReplaceSpy = vi.fn();
         const openGoogleWebSpy = vi.fn();
         const openWritingSpy = vi.fn();
+        const openReaderModeSpy = vi.fn();
         runtime.mountCommandPalette(validCtx, {
             ...ports,
             isWholePageReplaceActive: () => true,
             toggleWholePageReplace: toggleWholePageReplaceSpy,
             openGoogleWebTranslate: openGoogleWebSpy,
             openWritingAssistant: openWritingSpy,
+            openReaderMode: openReaderModeSpy,
+            canOpenReaderMode: () => true,
         });
         await runtime.openCommandPalette();
         expect(lastPayload.commands.find((c: any) => c.id === 'toggle-whole-page-replace')?.available).toBe(true);
         expect(lastPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(true);
+        expect(lastPayload.commands.find((c: any) => c.id === 'open-reader-mode')?.available).toBe(true);
         await lastPayload.onExecute('toggle-whole-page-replace');
         expect(toggleWholePageReplaceSpy).toHaveBeenCalledOnce();
         await lastPayload.onExecute('open-google-web-translate');
         expect(openGoogleWebSpy).toHaveBeenCalledOnce();
         await lastPayload.onExecute('open-writing-assistant');
         expect(openWritingSpy).toHaveBeenCalledOnce();
+        await lastPayload.onExecute('open-reader-mode');
+        expect(openReaderModeSpy).toHaveBeenCalledOnce();
         runtime.closeCommandPalette();
 
         // 快速连按两次 Alt+K（在 createVueShadowUi 完成前）：第二次取消打开，不闪现面板
@@ -1162,13 +1176,14 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         await openedPayload.onExecute('open-google-web-translate');
         expect(openWholePageGoogleWebTranslateMock).toHaveBeenCalledOnce();
 
-        // 在不支持 Google 网页代理的地址或关闭总开关时，open-google-web-translate 不可用
+        // 在不支持 Google 网页代理的地址或关闭总开关时，open-google-web-translate / open-reader-mode 不可用
         Object.defineProperty(win, 'location', {
             value: new URL('chrome://extensions'),
             configurable: true,
         });
         await runtime.openCommandPalette();
         expect(openedPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(false);
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-reader-mode')?.available).toBe(false);
         Object.defineProperty(win, 'location', {
             value: new URL('https://example.com/article'),
             configurable: true,
@@ -1176,6 +1191,7 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         vi.stubGlobal('window', undefined);
         await runtime.openCommandPalette();
         expect(openedPayload.commands.find((c: any) => c.id === 'open-google-web-translate')?.available).toBe(false);
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-reader-mode')?.available).toBe(false);
         vi.stubGlobal('window', win);
         config.on = false;
         await runtime.openCommandPalette();
@@ -1210,6 +1226,17 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
 
         await openedPayload.onExecute('open-sidepanel');
         await openedPayload.onExecute('open-document-translation');
+        captureReaderArticleMock.mockResolvedValueOnce(null).mockResolvedValueOnce({title: 'Article', html: '<p>Hi</p>'});
+        showPageNoticeMock.mockClear();
+        await openedPayload.onExecute('open-reader-mode');
+        expect(showPageNoticeMock).toHaveBeenCalledOnce();
+        await openedPayload.onExecute('open-reader-mode');
+        expect(sendMessageMock).toHaveBeenCalledWith({
+            type: 'openReaderArticle',
+            title: 'Article',
+            html: '<p>Hi</p>',
+            url: 'https://example.com/article',
+        });
         await openedPayload.onExecute('open-learning-center');
         await openedPayload.onExecute('open-settings');
         expect(sendMessageMock).toHaveBeenCalledWith({type: 'openTranslationSidepanel'});
@@ -1238,6 +1265,8 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(config.disableFloatingBall).toBe(false);
         await openedPayload.onExecute('toggle-smart-highlight');
         expect(infoHighlight.setEnabled).toHaveBeenCalledWith(true);
+        await openedPayload.onExecute('toggle-smart-highlight');
+        expect(infoHighlight.setEnabled).toHaveBeenCalledWith(false);
         config.writing = {...config.writing, enabled: false};
         await openedPayload.onExecute('toggle-writing-assistant');
         expect(config.writing.enabled).toBe(true);

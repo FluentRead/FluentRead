@@ -29,6 +29,8 @@
   "commandPalette.action.openSidepanelDesc": "Ouvrir le panneau latéral natif ou le centre de traduction",
   "commandPalette.action.openDocument": "Ouvrir l’espace de traduction de documents",
   "commandPalette.action.openDocumentDesc": "Traduire des fichiers locaux PDF, EPUB, DOCX et autres",
+  "commandPalette.action.openReader": "Ouvrir cette page dans le lecteur",
+  "commandPalette.action.openReaderDesc": "Extraire l’article et lire sa traduction dans l’espace de documents, sans la mise en page d’origine",
   "commandPalette.action.openLearningCenter": "Ouvrir le centre d’apprentissage / Vocabulaire",
   "commandPalette.action.openLearningCenterDesc": "Réviser les mots, phrases et contenus enregistrés",
   "commandPalette.action.openSettings": "Ouvrir les paramètres complets",

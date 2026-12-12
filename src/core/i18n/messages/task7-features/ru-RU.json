@@ -29,6 +29,8 @@
   "commandPalette.action.openSidepanelDesc": "Открыть встроенную боковую панель или центр перевода",
   "commandPalette.action.openDocument": "Открыть перевод документов",
   "commandPalette.action.openDocumentDesc": "Перевод локальных файлов PDF, EPUB, DOCX и других форматов",
+  "commandPalette.action.openReader": "Открыть страницу в читалке",
+  "commandPalette.action.openReaderDesc": "Извлечь текст статьи и читать перевод в рабочей области документов без исходной вёрстки",
   "commandPalette.action.openLearningCenter": "Открыть центр обучения / Словарь",
   "commandPalette.action.openLearningCenterDesc": "Повторять сохранённые слова, фразы и учебные материалы",
   "commandPalette.action.openSettings": "Открыть полные настройки",

@@ -1479,6 +1479,8 @@ export default defineConfig({
                 'src/core/glossary/tbx.ts',
                 'src/core/i18n/messages/selectionCard.ts',
                 'src/app/content/fullPagePointerGesture.ts',
+                'src/core/i18n/messages/readerMode.ts',
+                'src/features/document-translation/content/readerArticleCapture.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

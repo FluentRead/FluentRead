@@ -2,6 +2,13 @@ import 'fake-indexeddb/auto';
 import JSZip from 'jszip';
 import {parseHTML} from 'linkedom';
 import {afterEach, describe, expect, it, vi} from 'vitest';
+
+vi.mock('@huggingface/transformers', () => ({
+    env: {version: '3.8.1', backends: {onnx: {wasm: {}}}},
+    InterruptableStoppingCriteria: class { interrupted = false; interrupt(): void { this.interrupted = true; } },
+    Tensor: class { constructor(public readonly type: string, public readonly data: Float32Array | BigInt64Array, public readonly dims: number[]) {} dispose(): void {} },
+    pipeline: vi.fn(),
+}));
 import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
 import {
     clearOffscreenTtsAudioHandles,

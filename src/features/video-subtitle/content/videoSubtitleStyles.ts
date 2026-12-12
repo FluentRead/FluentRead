@@ -994,7 +994,7 @@ color: var(--fr-video-menu-brand-text) !important;
 flex: 1 1 auto !important;
 min-width: 0 !important;
 color: var(--fr-video-menu-text) !important;
-font-size: 11.5px !important;
+font-size: 12px !important;
 font-weight: 600 !important;
 }
 #${translationMenuId} .fluent-read-video-model-prompt-description {
@@ -1040,7 +1040,7 @@ justify-content: center !important;
 gap: 2px 3px !important;
 min-width: 0 !important;
 color: var(--fr-video-menu-text) !important;
-font-size: 11.5px !important;
+font-size: 12px !important;
 font-weight: 600 !important;
 line-height: 1.25 !important;
 white-space: normal !important;
@@ -1050,13 +1050,13 @@ padding: 0 4px !important;
 border-radius: 9999px !important;
 background: rgba(244, 101, 144, .22) !important;
 color: var(--fr-video-menu-brand-text) !important;
-font-size: 9px !important;
+font-size: 11px !important;
 font-weight: 600 !important;
-line-height: 1.45 !important;
+line-height: 1.3 !important;
 }
 #${translationMenuId} .fluent-read-video-model-option-size {
 color: var(--fr-video-menu-muted) !important;
-font-size: 10px !important;
+font-size: 11px !important;
 font-variant-numeric: tabular-nums !important;
 white-space: nowrap !important;
 }
@@ -1084,7 +1084,7 @@ max-width: 100% !important;
 min-height: 26px !important;
 padding: 3px 10px !important;
 border-radius: 7px !important;
-font-size: 11.5px !important;
+font-size: 12px !important;
 line-height: 1.3 !important;
 white-space: normal !important;
 text-align: center !important;
@@ -1332,7 +1332,6 @@ padding: 0 1px !important;
 #${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-model-prompt-title { font-size: 11px !important; }
 #${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-model-option { min-height: 40px !important; padding: 5px 3px !important; }
 #${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-model-option-name { font-size: 11px !important; }
-#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-model-option-size { font-size: 9.5px !important; }
 #${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-model-prompt-actions button { min-height: 24px !important; padding: 3px 9px !important; font-size: 11px !important; }
 #${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-title {
 top: -5px !important;

@@ -790,6 +790,28 @@ describe('read-only exact unchanged query on existing content state channel', ()
         expect(fixture.document.toString()).toBe(fixture.originalMarkup);
     });
 
+    it('attaches informationHighlight state and support flag to getFullPageTranslationState when runtime is present', async () => {
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+        const respond = vi.fn();
+        const highlightSnapshot = {enabled: true, phase: 'active' as const, sessionId: '2', processedParagraphs: 3, queuedParagraphs: 0, highlightedSpans: 5, mode: 'keywords' as const};
+        const handler = createContentRuntimeMessageHandler({isInvalid: false} as never, {
+            isSiteDisabled: () => false,
+            updateSiteDisabled: vi.fn(async () => undefined),
+            informationHighlight: {
+                getState: () => highlightSnapshot,
+                setEnabled: vi.fn(() => highlightSnapshot),
+                retry: vi.fn(() => highlightSnapshot),
+                isSupported: () => true,
+            },
+        });
+        expect(handler({type: 'getFullPageTranslationState'}, {}, respond)).toBe(true);
+        expect(respond).toHaveBeenCalledWith(expect.objectContaining({
+            status: 'success',
+            informationHighlight: highlightSnapshot,
+            informationHighlightSupported: true,
+        }));
+    });
+
     it.each(['qqMailFrameCommand', 'qqMailFrameRefresh', 'embeddedFrameCommand', 'embeddedFrameRefresh'])('leaves %s to its frame protocol without responding or mounting features', async type => {
         const fixture = await createQueryFixture({siteDisabled: true});
         expect(fixture.handler({type}, trustedSender, fixture.respond)).toBe(false);

@@ -9,7 +9,7 @@ import type {SiteRuleCatalogItem} from './siteAdaptationEditor';
 import type {SitePreferenceRow} from './sitePreferences';
 
 export type SiteRuleFilterId = 'custom' | 'builtin' | 'disabled' | 'all';
-export type SitePreferenceFilterId = 'all' | 'always' | 'disabled' | 'hidden' | 'single';
+export type SitePreferenceFilterId = 'all' | 'always' | 'disabled' | 'hidden' | 'single' | 'highlight-on' | 'highlight-off';
 
 export interface IndexedSiteRuleCatalogItem extends SiteRuleCatalogItem {
     mode: 'augment' | 'focus';
@@ -45,6 +45,8 @@ export interface SitePreferenceSummary {
     disabled: number;
     hidden: number;
     single: number;
+    highlightOn: number;
+    highlightOff: number;
 }
 
 /** 解析目录规则的有效识别模式，保留模板继承语义。 */
@@ -141,13 +143,17 @@ export function summarizeSitePreferences(rows: readonly SitePreferenceRow[]): Si
     let disabled = 0;
     let hidden = 0;
     let single = 0;
+    let highlightOn = 0;
+    let highlightOff = 0;
     for (const row of rows) {
         if (row.alwaysTranslate) always += 1;
         if (row.extensionDisabled) disabled += 1;
         if (row.floatingBallHidden) hidden += 1;
         if (row.translationOnly) single += 1;
+        if (row.informationHighlight === 'enabled') highlightOn += 1;
+        if (row.informationHighlight === 'disabled') highlightOff += 1;
     }
-    return {all: rows.length, always, disabled, hidden, single};
+    return {all: rows.length, always, disabled, hidden, single, highlightOn, highlightOff};
 }
 
 /** 按关键词与偏好维度筛选网站偏好列表。 */
@@ -163,6 +169,8 @@ export function filterSitePreferences(
         if (filter === 'disabled') return row.extensionDisabled;
         if (filter === 'hidden') return row.floatingBallHidden;
         if (filter === 'single') return row.translationOnly;
+        if (filter === 'highlight-on') return row.informationHighlight === 'enabled';
+        if (filter === 'highlight-off') return row.informationHighlight === 'disabled';
         return true;
     });
 }

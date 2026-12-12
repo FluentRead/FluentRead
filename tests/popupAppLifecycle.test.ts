@@ -1466,4 +1466,117 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(document.querySelector('[data-testid="safari-site-access"]')).toBeNull()
     expect(document.querySelector('.drawer-content')).toBeNull()
   })
+  it('当前页智能高亮按钮复用页面状态与既有消息协议切换开关，并在不支持、失败或失活时优雅降级',async()=>{
+    // 1) 从 getFullPageTranslationState 直接同步高亮初始状态并通过 SET_INFORMATION_HIGHLIGHT_ENABLED 切换
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h1',informationHighlight:{enabled:true,phase:'active'},informationHighlightSupported:true}
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return {success:true,state:{enabled:message.enabled,phase:message.enabled?'active':'idle'}}
+      return {status:'success'}
+    })
+    await mount()
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-information-highlight"]')!
+    expect(btn()).not.toBeNull()
+    expect(btn().getAttribute('aria-checked')).toBe('true')
+    await eventOf(btn())();await drain()
+    expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:false},{frameId:0})
+    expect(btn().getAttribute('aria-checked')).toBe('false')
+    await eventOf(btn())();await drain()
+    expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:true},{frameId:0})
+    expect(btn().getAttribute('aria-checked')).toBe('true')
+
+    // 2) 未在初始快照中返回高亮状态时，点击先读 GET_INFORMATION_HIGHLIGHT_STATE 再发 SET_INFORMATION_HIGHLIGHT_ENABLED
+    app?.unmount();await settle();send.mockClear()
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h2'}
+      if(message.type==='GET_INFORMATION_HIGHLIGHT_STATE') return {success:true,state:{enabled:false,phase:'idle'}}
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return {success:true,state:{enabled:message.enabled,phase:'active'}}
+      return {status:'success'}
+    })
+    await mount()
+    expect(btn().getAttribute('aria-checked')).toBe('false')
+    await eventOf(btn())();await drain()
+    expect(send.mock.calls.map(c=>c[1])).toEqual([
+      {type:'getFullPageTranslationState'},
+      {type:'GET_INFORMATION_HIGHLIGHT_STATE'},
+      {type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:true},
+    ])
+    expect(btn().getAttribute('aria-checked')).toBe('true')
+
+    // 3) GET_INFORMATION_HIGHLIGHT_STATE 返回 unsupported 或失败时自动禁用按钮
+    app?.unmount();await settle();send.mockClear()
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h3'}
+      if(message.type==='GET_INFORMATION_HIGHLIGHT_STATE') return {success:true,state:{enabled:false,phase:'unsupported'}}
+      return {status:'success'}
+    })
+    await mount()
+    await eventOf(btn())();await drain()
+    expect(btn().hasAttribute('disabled')).toBe(true)
+
+    // 4) GET_INFORMATION_HIGHLIGHT_STATE 返回 success:false 或抛错时自动禁用
+    app?.unmount();await settle();send.mockClear()
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h4'}
+      if(message.type==='GET_INFORMATION_HIGHLIGHT_STATE') return {success:false,error:'INFORMATION_HIGHLIGHT_PAGE_UNAVAILABLE'}
+      return {status:'success'}
+    })
+    await mount()
+    await eventOf(btn())();await drain()
+    expect(btn().hasAttribute('disabled')).toBe(true)
+
+    // 5) SET_INFORMATION_HIGHLIGHT_ENABLED 返回失败或抛错时优雅回退并支持页面切换中断
+    app?.unmount();await settle();send.mockClear()
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h5',informationHighlight:{enabled:false,phase:'idle'},informationHighlightSupported:true}
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return {success:false,state:{enabled:false,phase:'idle'}}
+      return {status:'success'}
+    })
+    await mount()
+    await eventOf(btn())();await drain()
+    expect(btn().getAttribute('aria-checked')).toBe('false')
+
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') throw new Error('channel closed')
+      return {status:'success'}
+    })
+    await eventOf(btn())();await drain()
+    expect(btn().hasAttribute('disabled')).toBe(true)
+
+    // 6) 标签页导航切换或并发请求失活时丢弃迟到高亮回复
+    app?.unmount();await settle();send.mockClear()
+    const pendingRead=deferred(),pendingSet=deferred()
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h6'}
+      if(message.type==='GET_INFORMATION_HIGHLIGHT_STATE') return pendingRead.promise
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return pendingSet.promise
+      return {status:'success'}
+    })
+    await mount()
+    const firstClick=eventOf(btn())();await drain()
+    // 忙碌中重复点击忽略
+    expect(btn().getAttribute('aria-busy')).toBe('true')
+    eventOf(btn())()
+    // 失活后迟到 GET 回复不生效
+    win.dispatchEvent(new win.Event('pagehide'));await drain()
+    pendingRead.resolve({success:true,state:{enabled:true,phase:'active'}});await firstClick;await drain()
+    expect(btn().getAttribute('aria-checked')).toBe('false')
+
+    // 恢复后：新页面切换导致 target 返回 undefined；以及 SET 途中 pagehide 丢弃回复
+    win.dispatchEvent(new win.Event('pageshow'));await drain()
+    getTab.mockResolvedValue([{id:9,windowId:3,url:'https://changed.example/'}])
+    await eventOf(btn())();await drain()
+    expect(state.currentSiteDomain).toBe('changed.example')
+
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h7',informationHighlight:{enabled:false,phase:'idle'},informationHighlightSupported:true}
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return pendingSet.promise
+      return {status:'success'}
+    })
+    getTab.mockResolvedValue([{id:9,windowId:3,url:'https://changed.example/'}])
+    win.dispatchEvent(new win.Event('pageshow'));await drain()
+    const setClick=eventOf(btn())();await drain()
+    win.dispatchEvent(new win.Event('pagehide'));await drain()
+    pendingSet.resolve({success:true,state:{enabled:true,phase:'active'}});await setClick;await drain()
+    expect(btn().getAttribute('aria-checked')).toBe('false')
+  })
 })

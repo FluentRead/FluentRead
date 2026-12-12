@@ -18,6 +18,10 @@ import {
 interface FullPageCompletionQueryState {
     isSiteDisabled(): boolean;
     isPageSuspended?(): boolean;
+    informationHighlight?: {
+        getState(): {enabled: boolean; phase: string};
+        isSupported?(): boolean;
+    };
 }
 
 /** 处理已分派的 getFullPageTranslationState 消息，沿用同步响应与 boolean 协议。 */
@@ -54,12 +58,16 @@ export function handleFullPageCompletionQuery(
     }
     const diagnostic = config.on !== false && !state.isSiteDisabled() && !state.isPageSuspended?.()
         ? getFullPageTranslationDiagnostic() : undefined;
+    const informationHighlight = state.informationHighlight?.getState();
+    const informationHighlightSupported = state.informationHighlight?.isSupported?.();
     sendResponse({
         status: 'success',
         documentToken: getFullPageTranslationDocumentToken(),
         isTranslated: config.on !== false && !state.isSiteDisabled() && isFullPageTranslationActive(),
         isSiteDisabled: state.isSiteDisabled(), toolbarStatus: getTranslationToolbarStatus(),
         ...(diagnostic ? {diagnostic} : {}),
+        ...(informationHighlight ? {informationHighlight} : {}),
+        ...(typeof informationHighlightSupported === 'boolean' ? {informationHighlightSupported} : {}),
     });
     return true;
 }

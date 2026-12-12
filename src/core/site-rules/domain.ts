@@ -30,6 +30,14 @@ export interface AutoTranslatePageConfig {
     disabledExtensionDomains?: readonly string[];
 }
 
+export interface InformationHighlightSiteConfig {
+    on?: boolean;
+    informationHighlight?: {enabled?: boolean};
+    disabledExtensionDomains?: readonly string[];
+    informationHighlightEnabledDomains?: readonly string[];
+    informationHighlightDisabledDomains?: readonly string[];
+}
+
 
 function parseSiteUrl(input: string | URL): URL | null {
     if (input instanceof URL) {
@@ -192,6 +200,21 @@ export function resolveSiteTranslationDisplay(config: SiteTranslationDisplayConf
         ? 0 : config.display;
 }
 
+/**
+ * 解析当前页面是否应自动开启智能高亮。
+ * 优先级：扩展关闭/站点禁用扩展 > 站点自动关闭高亮 > 站点自动开启高亮 > 全局自动高亮。
+ */
+export function resolveSiteInformationHighlightAutoEnabled(
+    input: string | URL,
+    config: InformationHighlightSiteConfig,
+): boolean {
+    if (config.on === false) return false;
+    if (isExtensionDisabledOnSite(input, config.disabledExtensionDomains)) return false;
+    if (isSiteInDomainList(input, config.informationHighlightDisabledDomains)) return false;
+    if (isSiteInDomainList(input, config.informationHighlightEnabledDomains)) return true;
+    return config.informationHighlight?.enabled === true;
+}
+
 export function shouldAutoTranslatePage(
     input: string | URL,
     config: AutoTranslatePageConfig,
@@ -227,20 +250,24 @@ function createSiteDomainIndex() {
 }
 
 /** 页面持有并在配置通知时 update；路由只查索引，缓存大小不会随访问地址增长。 */
-export function createSiteRuleMatcher(initialConfig: AutoTranslatePageConfig) {
+export function createSiteRuleMatcher(initialConfig: AutoTranslatePageConfig & InformationHighlightSiteConfig) {
     const always = createSiteDomainIndex(), disabled = createSiteDomainIndex();
-    let enabled = false, automatic = false;
+    const highlightEnabled = createSiteDomainIndex(), highlightDisabled = createSiteDomainIndex();
+    let enabled = false, automatic = false, highlightGlobal = false;
     let lastInput: string | undefined, lastDomain: string | null = null;
     const domain = (input: string | URL): string | null => {
         const key = input instanceof URL ? input.href : input;
         if (key !== lastInput) {lastInput = key; lastDomain = getSiteBaseDomain(input);}
         return lastDomain;
     };
-    const update = (config: AutoTranslatePageConfig): void => {
+    const update = (config: AutoTranslatePageConfig & InformationHighlightSiteConfig): void => {
         enabled = config.on === true;
         automatic = config.autoTranslate === true;
+        highlightGlobal = config.informationHighlight?.enabled === true;
         always.update(config.alwaysTranslateDomains);
         disabled.update(config.disabledExtensionDomains);
+        highlightEnabled.update(config.informationHighlightEnabledDomains);
+        highlightDisabled.update(config.informationHighlightDisabledDomains);
     };
     const isExtensionDisabled = (input: string | URL): boolean => !disabled.isEmpty() && disabled.has(domain(input));
     update(initialConfig);
@@ -249,5 +276,11 @@ export function createSiteRuleMatcher(initialConfig: AutoTranslatePageConfig) {
         isExtensionDisabled,
         shouldAutoTranslate: (input: string | URL): boolean => enabled && !isExtensionDisabled(input)
             && (automatic || (!always.isEmpty() && always.has(domain(input)))),
+        shouldAutoEnableInformationHighlight: (input: string | URL): boolean => {
+            if (!enabled || isExtensionDisabled(input)) return false;
+            if (!highlightDisabled.isEmpty() && highlightDisabled.has(domain(input))) return false;
+            if (!highlightEnabled.isEmpty() && highlightEnabled.has(domain(input))) return true;
+            return highlightGlobal;
+        },
     };
 }

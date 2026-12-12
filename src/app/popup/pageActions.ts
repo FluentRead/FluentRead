@@ -12,7 +12,19 @@ import {getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSourc
 import type {PopupActiveTab} from './pageContracts'
 export type {PopupActiveTab} from './pageContracts'
 
-export interface PopupPageState {tabId: number | null; windowId?: number; url: string; domain: string; translated: boolean; busy: boolean; savingRule: boolean}
+export interface PopupPageState {
+  tabId: number | null
+  windowId?: number
+  url: string
+  domain: string
+  translated: boolean
+  busy: boolean
+  savingRule: boolean
+  highlightEnabled?: boolean
+  highlightSupported?: boolean
+  highlightKnown?: boolean
+  highlightBusy?: boolean
+}
 export type PopupSiteRulePatch = Partial<Pick<Config, 'alwaysTranslateDomains' | 'disabledExtensionDomains'>>
 export interface PopupPagePorts {
   state: PopupPageState
@@ -20,7 +32,7 @@ export interface PopupPagePorts {
   active: () => boolean
   warning: () => string
   getTab: () => Promise<PopupActiveTab | undefined>
-  send: (tabId: number, message: {type: string; action?: string}) => Promise<unknown>
+  send: (tabId: number, message: {type: string; action?: string; enabled?: boolean}) => Promise<unknown>
   sendRuntime?: (message: {type: string; tabId: number; action: 'fullPage' | 'restore'}) => Promise<unknown>
   persistRule: (patch: PopupSiteRulePatch) => Promise<void>
   openPdf?: (sourceUrl: string) => Promise<unknown>
@@ -64,9 +76,20 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     return typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : undefined
   }
   function acceptStatus(response: unknown) {stateSequence += 1;documentToken = tokenOf(response);ports.onStatus?.(response)}
+  function applyHighlightSnapshot(snapshot: unknown, supportedHint?: unknown): boolean {
+    if (typeof supportedHint === 'boolean') state.highlightSupported = supportedHint
+    if (!snapshot || typeof snapshot !== 'object') return state.highlightSupported !== false
+    const record = snapshot as {enabled?: unknown; phase?: unknown}
+    if (typeof record.enabled === 'boolean') {
+      state.highlightEnabled = record.enabled
+      state.highlightKnown = true
+    }
+    if (record.phase === 'unsupported') state.highlightSupported = false
+    return state.highlightSupported !== false
+  }
   const disabled = () => Boolean(state.domain && ports.config().disabledExtensionDomains.includes(state.domain))
   function invalidate() {
-    revision += 1;readSequence += 1;stateSequence += 1;operation = null;state.busy = false
+    revision += 1;readSequence += 1;stateSequence += 1;operation = null;state.busy = false;state.highlightBusy = false
     documentProbe = undefined;attemptedDocumentProbes.clear()
     if (!ports.active()) {ruleOperation = null;state.savingRule = false}
   }
@@ -80,6 +103,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     invalidate();const current = capture(), sequence = ++readSequence, statusVersion = stateSequence
     documentToken = undefined;ports.onStatus?.(undefined)
     state.tabId = null;state.url = '';state.domain = '';state.translated = false
+    state.highlightEnabled = false;state.highlightSupported = true;state.highlightKnown = false;state.highlightBusy = false
     try {
       const tab = await ports.getTab()
       if (!current() || sequence !== readSequence || statusVersion !== stateSequence) return
@@ -87,8 +111,14 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       bindTab(tab as PopupActiveTab & {id: number})
       if (ports.openPdf && getPdfSourceUrl(state.url)) return
       try {
-        const response = await ports.send(tab.id, {type: 'getFullPageTranslationState'}) as {isTranslated?: unknown} | undefined
-        if (current() && sequence === readSequence && statusVersion === stateSequence) {state.translated = response?.isTranslated === true;acceptStatus(response)}
+        const response = await ports.send(tab.id, {type: 'getFullPageTranslationState'}) as {
+          isTranslated?: unknown; informationHighlight?: unknown; informationHighlightSupported?: unknown
+        } | undefined
+        if (current() && sequence === readSequence && statusVersion === stateSequence) {
+          state.translated = response?.isTranslated === true
+          applyHighlightSnapshot(response?.informationHighlight, response?.informationHighlightSupported)
+          acceptStatus(response)
+        }
       } catch {if (current() && sequence === readSequence && statusVersion === stateSequence) state.translated = false}
     } catch (error) {if (current() && sequence === readSequence && statusVersion === stateSequence) {
       ports.onFailure?.(diagnoseFailure(error))
@@ -181,6 +211,41 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!ports.active() || state.busy || !ports.config().on || disabled()) return
     return translate('section', () => ports.close(), ports.translate('popup.sectionTranslationUnavailable'), true)
   }
+  async function toggleHighlight() {
+    if (!ports.active() || state.highlightBusy || state.savingRule || !ports.config().on || disabled() || state.highlightSupported === false) return
+    const current = capture()
+    state.highlightBusy = true
+    try {
+      const tabId = await target(current)
+      if (tabId === undefined || !current()) return
+      let enabled = state.highlightEnabled === true
+      if (!state.highlightKnown) {
+        const read = await ports.send(tabId, {type: 'GET_INFORMATION_HIGHLIGHT_STATE'}) as {success?: unknown; state?: {enabled?: unknown; phase?: unknown}} | undefined
+        if (!current()) return
+        if (read?.success !== true || !read.state) {
+          state.highlightSupported = false
+          return
+        }
+        if (!applyHighlightSnapshot(read.state)) return
+        enabled = state.highlightEnabled === true
+      }
+      const response = await ports.send(tabId, {type: 'SET_INFORMATION_HIGHLIGHT_ENABLED', enabled: !enabled}) as {success?: unknown; state?: {enabled?: unknown; phase?: unknown}} | undefined
+      if (!current()) return
+      if (response?.success === true && response.state) {
+        applyHighlightSnapshot(response.state)
+      } else {
+        applyHighlightSnapshot(response?.state)
+        ports.notice(ports.translate('informationHighlight.pageUnavailable'), 'error')
+      }
+    } catch {
+      if (current()) {
+        state.highlightSupported = false
+        ports.notice(ports.translate('informationHighlight.pageUnavailable'), 'error')
+      }
+    } finally {
+      if (current()) state.highlightBusy = false
+    }
+  }
   function beginRule(enabled: boolean, interrupt = false) {
     if (!ports.active() || state.savingRule || (!interrupt && state.busy) || !state.domain || state.tabId === null || typeof enabled !== 'boolean') return
     const token = Symbol(), before = revision, tabId = state.tabId, url = state.url, domain = state.domain
@@ -269,5 +334,5 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!documentToken || incomingToken !== documentToken) {probeCurrentDocument(incomingToken, response);return}
     stateSequence += 1;state.translated = response.isTranslated === true;ports.onStatus?.(response)
   }
-  return {hydrate, toggle, retry, receiveStatus, section, setAlways, setDisabled, invalidate}
+  return {hydrate, toggle, retry, receiveStatus, section, toggleHighlight, setAlways, setDisabled, invalidate}
 }

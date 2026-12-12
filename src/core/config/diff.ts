@@ -341,6 +341,8 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     disabledExtensionDomains: {group: 'siteRules', label: '禁用扩展网站'},
     translationOnlyDomains: {group: 'siteRules', label: '仅显示译文网站'},
     floatingBallDisabledDomains: {group: 'siteRules', label: '禁用悬浮球网站'},
+    informationHighlightEnabledDomains: {group: 'siteRules', label: '自动开启智能高亮网站'},
+    informationHighlightDisabledDomains: {group: 'siteRules', label: '自动关闭智能高亮网站'},
 
     imageTranslationMangaEnabled: {group: 'imageTranslation', label: '漫画连续翻译入口', format: formatBoolean},
     imageTranslationMangaPromptEnabled: {group: 'imageTranslation', label: '独立漫画按钮', format: formatBoolean},

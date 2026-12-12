@@ -979,4 +979,59 @@ describe('content composition, runtime messages and legacy cache cleanup', () =>
         vi.stubGlobal('caches', undefined);
         expect(await cleanupLegacyInformationHighlightModels()).toBe(false);
     });
+    it('applies per-site shouldAutoEnable on mount, config changes, and SPA routeChanged while preserving manual toggles and notifying subscribers', async () => {
+        const f = fixture();
+        let currentUrl = 'https://martinfowler.com/articles/foo';
+        const autoFor = (href = currentUrl) => href.includes('martinfowler.com');
+        const runtime = createInformationHighlightContentRuntime({
+            document: f.document,
+            preferences: {...defaults, enabled: false},
+            shouldAutoEnable: autoFor,
+        });
+        expect(runtime.isSupported()).toBe(true);
+        const events: boolean[] = [];
+        const badListener = vi.fn(() => {throw new Error('listener boom');});
+        const unsubBad = runtime.subscribe(badListener);
+        const unsubGood = runtime.subscribe(state => events.push(state.enabled));
+
+        const controller = new AbortController();
+        runtime.mount(controller.signal, () => true);
+        await f.settle();
+        expect(runtime.getState().enabled).toBe(true);
+        expect(events).toContain(true);
+        expect(badListener).toHaveBeenCalled();
+
+        // 手动关闭当前页；修改无关外观配置不覆盖当前页手动开关态
+        runtime.setEnabled(false);
+        expect(runtime.getState().enabled).toBe(false);
+        runtime.updatePreferences({...defaults, enabled: false, color: 'mint'}, currentUrl);
+        expect(runtime.getState().enabled).toBe(false);
+
+        // 路由切换到未自动开启站点：保持关闭
+        currentUrl = 'https://mail.google.com/mail';
+        runtime.routeChanged(currentUrl);
+        expect(runtime.getState().enabled).toBe(false);
+
+        // 路由切换回自动开启站点：自动开启
+        currentUrl = 'https://martinfowler.com/articles/bar';
+        runtime.routeChanged(currentUrl);
+        await f.settle();
+        expect(runtime.getState().enabled).toBe(true);
+
+        // 站点规则改为禁用当前站（shouldAutoEnable 从 true 变 false）：触发自动关闭
+        runtime.updatePreferences({...defaults, enabled: false}, 'https://mail.google.com/mail');
+        expect(runtime.getState().enabled).toBe(false);
+
+        // 卸载/abort 通知订阅者回落 idle 并清理
+        runtime.setEnabled(true);
+        unsubBad();
+        controller.abort();
+        expect(events.at(-1)).toBe(false);
+        unsubGood();
+
+        // 无原生 CSS.highlights 时 isSupported 返回 false
+        const unsupported = fixture(undefined, false);
+        const unsupportedRuntime = createInformationHighlightContentRuntime({document: unsupported.document, preferences: {...defaults}});
+        expect(unsupportedRuntime.isSupported()).toBe(false);
+    });
 });

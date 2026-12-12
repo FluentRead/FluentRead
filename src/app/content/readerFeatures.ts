@@ -6,7 +6,11 @@
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import type {Config} from '@/src/core/config/model';
+import {normalizeUiLanguage, translate} from '@/src/core/i18n';
+import {showPageNotice} from '@/src/features/page-notice/public';
+import type {FloatingBallHighlightPort} from '@/src/features/floating-ball/public';
 import type {ContentFeatureDefinition} from './featureRegistry';
+import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
     isAreaTranslatorMounted,
     isFloatingBallAllowedOnPage,
@@ -42,9 +46,33 @@ function captureSelectionRange(): Range | null {
     return selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
 }
 
-export function createReaderContentFeatures(ctx: ContentScriptContext, config: Config): ContentFeatureDefinition[] {
+export function createReaderContentFeatures(
+    ctx: ContentScriptContext,
+    config: Config,
+    informationHighlight?: Pick<InformationHighlightContentRuntime, 'getState' | 'setEnabled' | 'subscribe' | 'isSupported'>,
+): ContentFeatureDefinition[] {
     let selectionTriggerCleanup: (() => void) | null = null;
     let progressTriggerCleanup: (() => void) | null = null;
+    const floatingBallHighlightPort: FloatingBallHighlightPort | undefined = import.meta.env.BROWSER !== 'userscript' && informationHighlight
+        ? {
+            isSupported: () => informationHighlight.isSupported(),
+            isActive: () => informationHighlight.getState().enabled === true,
+            subscribe: listener => informationHighlight.subscribe(state => listener(state.enabled === true)),
+            toggle: () => {
+                const enable = !informationHighlight.getState().enabled;
+                const state = informationHighlight.setEnabled(enable);
+                if (state.phase === 'unsupported') {
+                    showPageNotice(translate('informationHighlight.notice.unsupported', normalizeUiLanguage(config.uiLanguage)), 'error', {key: 'information-highlight'});
+                    return;
+                }
+                showPageNotice(
+                    translate(state.enabled ? 'informationHighlight.notice.on' : 'informationHighlight.notice.off', normalizeUiLanguage(config.uiLanguage)),
+                    'success',
+                    {key: 'information-highlight'},
+                );
+            },
+        }
+        : undefined;
 
     const disarmSelectionTrigger = (): void => {
         selectionTriggerCleanup?.();
@@ -87,7 +115,7 @@ export function createReaderContentFeatures(ctx: ContentScriptContext, config: C
         {
             id: 'floating-ball',
             isEnabled: () => config.on && config.disableFloatingBall !== true && isFloatingBallAllowedOnPage(),
-            mount: () => mountFloatingBall(ctx),
+            mount: () => floatingBallHighlightPort ? mountFloatingBall(ctx, floatingBallHighlightPort) : mountFloatingBall(ctx),
             unmount: unmountFloatingBall,
             isMounted: () => Boolean(document.getElementById('fluent-read-floating-ball-container')),
         },

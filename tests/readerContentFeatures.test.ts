@@ -30,8 +30,10 @@ const mocks = vi.hoisted(() => ({
     unmountSelectionTranslator: vi.fn(),
     unmountTranslationProgressPanel: vi.fn(),
     unmountWholePageTranslateBar: vi.fn(),
+    showPageNotice: vi.fn(),
 }));
 vi.mock('@/src/app/content/features', () => mocks);
+vi.mock('@/src/features/page-notice/public', () => ({showPageNotice: mocks.showPageNotice}));
 afterEach(() => {vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetAllMocks();});
 
 describe('reading UI registry bindings', () => {
@@ -195,5 +197,50 @@ describe('reading UI registry bindings', () => {
         progressFeature.unmount?.();
         expect(mocks.unmountSelectionTranslator).toHaveBeenCalled();
         expect(mocks.unmountTranslationProgressPanel).toHaveBeenCalled();
+    });
+
+    it('wires the smart highlight quick toggle port into mountFloatingBall when informationHighlight is provided', async () => {
+        const config = preferences();
+        let active = false;
+        let phase = 'active';
+        let stateListener: ((state: {enabled: boolean; phase: string}) => void) | undefined;
+        const unsubscribe = vi.fn();
+        const highlightRuntime = {
+            isSupported: vi.fn(() => true),
+            getState: vi.fn(() => ({enabled: active, phase, sessionId: '1', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keywords' as const})),
+            setEnabled: vi.fn((next: boolean) => {
+                active = phase === 'unsupported' ? false : next;
+                const snapshot = highlightRuntime.getState();
+                stateListener?.(snapshot);
+                return snapshot;
+            }),
+            subscribe: vi.fn((cb: (state: {enabled: boolean; phase: string}) => void) => {
+                stateListener = cb;
+                return unsubscribe;
+            }),
+        };
+        const features = createReaderContentFeatures(ctx, config, highlightRuntime as never);
+        const floatingBallFeature = features.find(f => f.id === 'floating-ball')!;
+        floatingBallFeature.mount({ctx, signal: new AbortController().signal, isCurrent: () => true});
+
+        expect(mocks.mountFloatingBall).toHaveBeenCalledOnce();
+        const port = mocks.mountFloatingBall.mock.calls[0][1];
+        expect(port.isSupported()).toBe(true);
+        expect(port.isActive()).toBe(false);
+        const seen: boolean[] = [];
+        const stop = port.subscribe((value: boolean) => seen.push(value));
+        port.toggle({isTrusted: true} as MouseEvent);
+        expect(seen).toEqual([true]);
+        expect(port.isActive()).toBe(true);
+        expect(mocks.showPageNotice).toHaveBeenLastCalledWith(expect.any(String), 'success', {key: 'information-highlight'});
+        port.toggle({isTrusted: true} as MouseEvent);
+        expect(seen).toEqual([true, false]);
+
+        phase = 'unsupported';
+        port.toggle({isTrusted: true} as MouseEvent);
+        expect(highlightRuntime.setEnabled).toHaveBeenCalledTimes(3);
+        expect(mocks.showPageNotice).toHaveBeenLastCalledWith(expect.any(String), 'error', {key: 'information-highlight'});
+        stop();
+        expect(unsubscribe).toHaveBeenCalledOnce();
     });
 });

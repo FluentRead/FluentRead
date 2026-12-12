@@ -284,8 +284,8 @@ describe('统一网站偏好与生效解释', () => {
         const source = config();
         const rows = listSitePreferences(source);
         expect(rows).toEqual([
-            {domain: 'example.com', alwaysTranslate: true, extensionDisabled: true, floatingBallHidden: true, translationOnly: false},
-            {domain: 'other.test', alwaysTranslate: false, extensionDisabled: false, floatingBallHidden: true, translationOnly: false},
+            {domain: 'example.com', alwaysTranslate: true, extensionDisabled: true, floatingBallHidden: true, translationOnly: false, informationHighlight: 'default'},
+            {domain: 'other.test', alwaysTranslate: false, extensionDisabled: false, floatingBallHidden: true, translationOnly: false, informationHighlight: 'default'},
         ]);
         expect(source.alwaysTranslateDomains).toHaveLength(2);
     });
@@ -293,10 +293,13 @@ describe('统一网站偏好与生效解释', () => {
         const source = config(); const snapshot = structuredClone(source);
         const row = listSitePreferences(source)[0]!;
         const removed = updateSitePreference(source, 'https://news.example.com/a', null)!;
-        expect(removed).toEqual({alwaysTranslateDomains: [], disabledExtensionDomains: [], floatingBallDisabledDomains: ['other.test'], translationOnlyDomains: []});
+        expect(removed).toEqual({
+            alwaysTranslateDomains: [], disabledExtensionDomains: [], floatingBallDisabledDomains: ['other.test'], translationOnlyDomains: [],
+            informationHighlightEnabledDomains: [], informationHighlightDisabledDomains: [],
+        });
         expect(updateSitePreference(removed, row.domain, row)).toEqual({
             alwaysTranslateDomains: ['example.com'], disabledExtensionDomains: ['example.com'], floatingBallDisabledDomains: ['other.test', 'example.com'],
-            translationOnlyDomains: [],
+            translationOnlyDomains: [], informationHighlightEnabledDomains: [], informationHighlightDisabledDomains: [],
         });
         expect(updateSitePreference(source, 'co.uk', row)).toBeNull();
         expect(source).toEqual(snapshot);
@@ -349,7 +352,7 @@ describe('按网站关闭双语对照', () => {
         const config = normalizeConfig({display: 1, autoTranslate: false, disableFloatingBall: false});
         const row = {alwaysTranslate: false, extensionDisabled: false, floatingBallHidden: false, translationOnly: true};
         const patch = updateSitePreference(config, 'https://docs.example.com/a', row)!;
-        expect(listSitePreferences(patch)).toEqual([{domain: 'example.com', ...row}]);
+        expect(listSitePreferences(patch)).toEqual([{domain: 'example.com', ...row, informationHighlight: 'default'}]);
         const next = {...config, ...patch};
         expect(previewSitePreferences('https://example.com/a', next)).toMatchObject({display: 'single', translation: 'manual', extension: 'enabled', floatingBall: 'visible'});
         expect(previewSitePreferences('https://another.test/a', next)).toMatchObject({display: 'bilingual', translation: 'manual'});
@@ -364,5 +367,65 @@ describe('按网站关闭双语对照', () => {
         expect(config.translationOnlyDomains).toEqual(['example.com']);
         const restored = prepareConfigForImport(JSON.parse(JSON.stringify(prepareConfigForExport(config))), normalizeConfig({}));
         expect(restored.translationOnlyDomains).toEqual(['example.com']); expect(restored.display).toBe(1);
+    });
+});
+
+describe('按网站自动开启或关闭智能高亮', () => {
+    it('按 扩展关闭/站点禁用扩展 > 站点关闭高亮 > 站点开启高亮 > 全局开关 顺序判定', async () => {
+        const {resolveSiteInformationHighlightAutoEnabled, createSiteRuleMatcher} = await import('@/src/core/site-rules/domain');
+        const base = {
+            on: true,
+            autoTranslate: false,
+            alwaysTranslateDomains: [] as string[],
+            disabledExtensionDomains: ['blocked.test'],
+            informationHighlightEnabledDomains: ['blog.example.com', 'conflict.test'],
+            informationHighlightDisabledDomains: ['mail.example.org', 'conflict.test'],
+            informationHighlight: {enabled: false},
+        };
+        expect(resolveSiteInformationHighlightAutoEnabled('https://docs.example.com/a', base)).toBe(true);
+        expect(resolveSiteInformationHighlightAutoEnabled('https://conflict.test/a', base)).toBe(false);
+        expect(resolveSiteInformationHighlightAutoEnabled('https://blocked.test/a', {...base, informationHighlightEnabledDomains: ['blocked.test']})).toBe(false);
+        expect(resolveSiteInformationHighlightAutoEnabled('https://docs.example.com/a', {...base, on: false})).toBe(false);
+        expect(resolveSiteInformationHighlightAutoEnabled('https://other.test/a', base)).toBe(false);
+        expect(resolveSiteInformationHighlightAutoEnabled('https://other.test/a', {...base, informationHighlight: {enabled: true}})).toBe(true);
+        expect(resolveSiteInformationHighlightAutoEnabled('https://mail.example.org/inbox', {...base, informationHighlight: {enabled: true}})).toBe(false);
+
+        const matcher = createSiteRuleMatcher(base);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://docs.example.com/a')).toBe(true);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://conflict.test/a')).toBe(false);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://blocked.test/a')).toBe(false);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://other.test/a')).toBe(false);
+        matcher.update({...base, informationHighlight: {enabled: true}});
+        expect(matcher.shouldAutoEnableInformationHighlight('https://other.test/a')).toBe(true);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://mail.example.org/inbox')).toBe(false);
+        matcher.update({...base, on: false});
+        expect(matcher.shouldAutoEnableInformationHighlight('https://docs.example.com/a')).toBe(false);
+    });
+
+    it('网站偏好列表、编辑、预览与配置归一化保留智能高亮三态偏好', () => {
+        const config = normalizeConfig({
+            informationHighlight: {enabled: true},
+            informationHighlightEnabledDomains: ['https://blog.example.com/p', 'conflict.test', 'co.uk'],
+            informationHighlightDisabledDomains: ['mail.google.com', 'conflict.test'],
+        });
+        expect(config.informationHighlightEnabledDomains).toEqual(['example.com', 'conflict.test']);
+        expect(config.informationHighlightDisabledDomains).toEqual(['google.com', 'conflict.test']);
+        expect(listSitePreferences(config)).toEqual([
+            {domain: 'conflict.test', alwaysTranslate: false, extensionDisabled: false, floatingBallHidden: false, translationOnly: false, informationHighlight: 'disabled'},
+            {domain: 'example.com', alwaysTranslate: false, extensionDisabled: false, floatingBallHidden: false, translationOnly: false, informationHighlight: 'enabled'},
+            {domain: 'google.com', alwaysTranslate: false, extensionDisabled: false, floatingBallHidden: false, translationOnly: false, informationHighlight: 'disabled'},
+        ]);
+        expect(previewSitePreferences('https://example.com/a', config)?.informationHighlight).toBe('site-enabled');
+        expect(previewSitePreferences('https://mail.google.com/a', config)?.informationHighlight).toBe('site-disabled');
+        expect(previewSitePreferences('https://other.test/a', config)?.informationHighlight).toBe('global');
+        expect(previewSitePreferences('https://other.test/a', {...config, informationHighlight: {enabled: false}})?.informationHighlight).toBe('manual');
+        expect(previewSitePreferences('https://example.com/a', {...config, disabledExtensionDomains: ['example.com']})?.informationHighlight).toBe('disabled');
+        expect(previewSitePreferences('https://example.com/a', {...config, on: false})?.informationHighlight).toBe('paused');
+
+        const switched = updateSitePreference(config, 'example.com', {
+            alwaysTranslate: false, extensionDisabled: false, floatingBallHidden: false, translationOnly: false, informationHighlight: 'disabled',
+        })!;
+        expect(switched.informationHighlightEnabledDomains).toEqual(['conflict.test']);
+        expect(switched.informationHighlightDisabledDomains).toEqual(['google.com', 'conflict.test', 'example.com']);
     });
 });

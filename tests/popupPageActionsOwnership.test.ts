@@ -319,3 +319,52 @@ it('identifies Safari site-access diagnostics only for page-unavailable on norma
   expect(isSafariSiteAccessDiagnostic('https://example.com',{code:'network'})).toBe(false)
   expect(isSafariSiteAccessDiagnostic('https://example.com',undefined)).toBe(false)
 })
+
+it('manages toggleHighlight ownership, non-boolean snapshots, guards, and late rejections cleanly',async()=>{
+  // Guard checks: inactive, busy, savingRule, config off, site disabled, unsupported
+  for(const reason of ['inactive','busy','savingRule','off','disabled','unsupported'] as const){
+    const f=setup()
+    if(reason==='inactive') f.setActive(false)
+    if(reason==='busy') f.state.highlightBusy=true
+    if(reason==='savingRule') f.state.savingRule=true
+    if(reason==='off') f.cfg.on=false
+    if(reason==='disabled') f.cfg.disabledExtensionDomains=['example.com']
+    if(reason==='unsupported') f.state.highlightSupported=false
+    await f.actions.toggleHighlight()
+    expect(f.send).not.toHaveBeenCalled()
+  }
+
+  // Non-boolean enabled snapshot object (e.g. {phase: 'unsupported'}) does not mark highlightKnown or enabled
+  const f0=setup()
+  f0.send.mockResolvedValueOnce({status:'success',isTranslated:false,informationHighlight:{phase:'unsupported'}})
+  await f0.actions.hydrate()
+  expect(f0.state.highlightSupported).toBe(false)
+  expect(f0.state.highlightKnown).toBe(false)
+
+  // Invalidation while awaiting SET_INFORMATION_HIGHLIGHT_ENABLED discards late resolve AND late rejection
+  const f1=setup()
+  f1.state.highlightKnown=true;f1.state.highlightEnabled=false;f1.state.highlightSupported=true
+  const pendingSet=deferred()
+  f1.send.mockReturnValueOnce(pendingSet.promise)
+  const run1=f1.actions.toggleHighlight();await settle()
+  f1.actions.invalidate()
+  pendingSet.resolve({success:true,state:{enabled:true,phase:'active'}});await run1
+  expect(f1.state.highlightEnabled).toBe(false)
+
+  const pendingReject=deferred()
+  f1.send.mockReturnValueOnce(pendingReject.promise)
+  const run2=f1.actions.toggleHighlight();await settle()
+  f1.actions.invalidate()
+  pendingReject.reject(new Error('late failure'));await run2
+  expect(f1.notice).not.toHaveBeenCalled()
+  expect(f1.state.highlightSupported).toBe(true)
+
+  // Invalidation while awaiting target(current) exits cleanly
+  const f2=setup()
+  const pendingTab=deferred<any>()
+  f2.getTab.mockReturnValueOnce(pendingTab.promise)
+  const run3=f2.actions.toggleHighlight();await settle()
+  f2.actions.invalidate()
+  pendingTab.resolve({id:7,url:'https://example.com/a'});await run3
+  expect(f2.send).not.toHaveBeenCalled()
+})

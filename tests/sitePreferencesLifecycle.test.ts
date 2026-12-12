@@ -118,7 +118,7 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
         expect(props.settings.translationOnlyDomains).toEqual([]);
         await input('[data-select-port]', 'single', 'change'); await submit('example.com');
         await submit('example.com'); expect(host.textContent).toContain('该网站已有此偏好');
-        await click('[data-site-preference="example.com"] button');
+        await click('[data-site-preference="example.com"] button.preference-remove');
         props.settings.translationOnlyDomains = ['example.com']; props.settings.alwaysTranslateDomains = ['example.com']; await settle();
         await click('.rule-actions button');
         expect(props.settings.translationOnlyDomains).toEqual(['example.com']); expect(props.settings.alwaysTranslateDomains).toEqual(['example.com']);
@@ -154,7 +154,7 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
 
     it('删除后撤销合并后来新增的同站偏好，不覆盖其他网站', async () => {
         const props = await mount({alwaysTranslateDomains: ['example.com', 'second.net']});
-        await click('[data-site-preference="example.com"] button');
+        await click('[data-site-preference="example.com"] button.preference-remove');
         expect(props.settings.alwaysTranslateDomains).toEqual(['second.net']);
         props.settings.floatingBallDisabledDomains = ['example.com'];await settle();
         await click('.rule-actions button');
@@ -167,10 +167,10 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
         const save = vi.fn().mockRejectedValueOnce(new Error('remove failed')).mockResolvedValueOnce(undefined)
             .mockRejectedValueOnce(new Error('undo failed')).mockResolvedValue(undefined);
         const props = await mount({floatingBallDisabledDomains: ['example.com']}, save);
-        await click('[data-site-preference="example.com"] button');
+        await click('[data-site-preference="example.com"] button.preference-remove');
         expect(host.querySelector('[data-site-preference="example.com"]')).not.toBeNull();
         expect(host.querySelector('.rule-actions')).toBeNull();
-        await click('[data-site-preference="example.com"] button');
+        await click('[data-site-preference="example.com"] button.preference-remove');
         props.settings.alwaysTranslateDomains = ['example.com'];await settle();
         const undo = get('.rule-actions button');
         fire(undo, 'click');await settle();
@@ -206,15 +206,69 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
             disabledExtensionDomains: ['beta.com'],
             floatingBallDisabledDomains: ['gamma.com'],
             translationOnlyDomains: ['delta.com'],
+            informationHighlightEnabledDomains: ['epsilon.com'],
+            informationHighlightDisabledDomains: ['zeta.com'],
         });
         const chips = [...host.querySelectorAll<HTMLButtonElement>('.preference-filters button')];
-        expect(chips).toHaveLength(5);
+        expect(chips).toHaveLength(7);
         chips[1]!.click(); await settle();
         expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(1);
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('alpha.com');
         chips[2]!.click(); await settle();
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('beta.com');
+        chips[5]!.click(); await settle();
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('epsilon.com');
+        chips[6]!.click(); await settle();
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('zeta.com');
         chips[0]!.click(); await settle();
-        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(4);
+        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(6);
+    });
+
+    it('支持为网站添加并切换智能高亮三态偏好（跟随全局 / 自动开启 / 自动关闭）与撤销恢复', async () => {
+        const props = await mount({informationHighlight: {enabled: true}});
+        await input('[data-select-port]', 'highlight-on', 'change');
+        await submit('https://martinfowler.com/articles/test');
+        expect(props.settings.informationHighlightEnabledDomains).toEqual(['martinfowler.com']);
+        expect(props.settings.informationHighlightDisabledDomains).toEqual([]);
+        expect(get('[data-site-highlight="martinfowler.com"]').getAttribute('data-site-highlight-state')).toBe('enabled');
+
+        // 重复添加同一高亮偏好给出提示
+        await submit('martinfowler.com');
+        expect(host.textContent).toContain('该网站已有此偏好');
+
+        // 切换为自动关闭（互斥移出 enabledDomains）
+        await click('[data-site-highlight="martinfowler.com"] [data-site-highlight-option="disabled"]');
+        expect(props.settings.informationHighlightEnabledDomains).toEqual([]);
+        expect(props.settings.informationHighlightDisabledDomains).toEqual(['martinfowler.com']);
+
+        // 点击已激活态不重复提交
+        const callsBefore = props.savePreferences.mock.calls.length;
+        await click('[data-site-highlight="martinfowler.com"] [data-site-highlight-option="disabled"]');
+        expect(props.savePreferences).toHaveBeenCalledTimes(callsBefore);
+
+        // 移除并撤销保留智能高亮偏好
+        await click('[data-site-preference="martinfowler.com"] button.preference-remove');
+        expect(props.settings.informationHighlightDisabledDomains).toEqual([]);
+        await click('.rule-actions button');
+        expect(props.settings.informationHighlightDisabledDomains).toEqual(['martinfowler.com']);
+
+        // 使用“智能高亮自动关闭”初始偏好新增站点，并验证撤销移除时不覆盖后添加的新高亮偏好
+        await input('[data-select-port]', 'highlight-off', 'change');
+        await submit('https://news.ycombinator.com/item?id=1');
+        expect(props.settings.informationHighlightDisabledDomains).toContain('ycombinator.com');
+        await click('[data-site-preference="ycombinator.com"] button.preference-remove');
+        props.settings.informationHighlightEnabledDomains = ['ycombinator.com'];
+        await settle();
+        await click('.rule-actions button');
+        expect(props.settings.informationHighlightEnabledDomains).toEqual(['ycombinator.com']);
+        expect(props.settings.informationHighlightDisabledDomains).not.toContain('ycombinator.com');
+
+        // 切回跟随全局后清空两个高亮名单并显示全局开启继承标记（添加常驻偏好保留行）
+        await input('[data-select-port]', 'always', 'change');
+        await submit('martinfowler.com');
+        await click('[data-site-highlight="martinfowler.com"] [data-site-highlight-option="default"]');
+        expect(props.settings.informationHighlightEnabledDomains).toEqual(['ycombinator.com']);
+        expect(props.settings.informationHighlightDisabledDomains).toEqual([]);
+        expect(host.textContent).toContain('智能高亮 · 全局开启');
     });
 });

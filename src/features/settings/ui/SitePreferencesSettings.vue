@@ -56,6 +56,8 @@
             <el-option value="disabled" :label="tr('禁用扩展')" />
             <el-option value="hidden" :label="tr('隐藏悬浮球')" />
             <el-option value="single" :label="tr('仅显示译文')" />
+            <el-option value="highlight-on" :label="wt('prefs.highlightOn')" />
+            <el-option value="highlight-off" :label="wt('prefs.highlightOff')" />
           </UiSelect>
         </label>
         <button type="submit" class="rule-primary" :disabled="saving">
@@ -114,7 +116,7 @@
               <strong data-i18n-ignore>{{ row.domain }}</strong>
               <div v-if="settings.on" class="domain-notes">
                 <span
-                  v-if="row.extensionDisabled && (row.alwaysTranslate || row.floatingBallHidden || row.translationOnly)"
+                  v-if="row.extensionDisabled && (row.alwaysTranslate || row.floatingBallHidden || row.translationOnly || row.informationHighlight !== 'default')"
                   class="rule-badge is-warning"
                 >
                   {{ tr('已禁用扩展，其他偏好暂不生效') }}
@@ -125,6 +127,9 @@
                   </span>
                   <span v-if="settings.disableFloatingBall && !row.floatingBallHidden" class="rule-badge">
                     {{ tr('悬浮球') }} · {{ tr('已隐藏 · 全局设置') }}
+                  </span>
+                  <span v-if="settings.informationHighlight?.enabled && row.informationHighlight === 'default'" class="rule-badge is-info">
+                    {{ wt('prefs.highlightGlobalOn') }}
                   </span>
                 </template>
               </div>
@@ -192,6 +197,31 @@
               <UiIcon name="file-text" :size="13" />
               <span>{{ tr('仅显示译文') }}</span>
             </label>
+            <div
+              class="preference-tristate"
+              :class="{'is-dimmed': row.extensionDisabled}"
+              role="group"
+              :aria-label="`${wt('prefs.highlightLabel')} ${row.domain}`"
+              :title="wt('prefs.highlightTip')"
+              :data-site-highlight="row.domain"
+              :data-site-highlight-state="row.informationHighlight"
+            >
+              <span class="preference-tristate-label">{{ wt('prefs.highlightLabel') }}</span>
+              <button
+                v-for="mode in highlightModes"
+                :key="mode.value"
+                type="button"
+                class="preference-tristate-option"
+                :class="{'is-active': row.informationHighlight === mode.value}"
+                :disabled="saving"
+                :aria-pressed="row.informationHighlight === mode.value"
+                :aria-label="`${wt('prefs.highlightLabel')} ${mode.label} ${row.domain}`"
+                :data-site-highlight-option="mode.value"
+                @click="changeHighlight(row, mode.value)"
+              >
+                {{ mode.label }}
+              </button>
+            </div>
             <button
               type="button"
               class="rule-danger-ghost preference-remove"
@@ -234,7 +264,14 @@ import FieldHelp from './components/FieldHelp.vue';
 import {getSiteBaseDomain} from '@/src/core/site-rules/domain';
 import {getSiteRulesWorkspaceMessage, type SiteRulesWorkspaceMessageKey} from '@/src/core/i18n/messages/siteRulesWorkspace';
 import {useUiI18n} from '@/src/ui/i18n';
-import {listSitePreferences, updateSitePreference, type SitePreferences, type SitePreferenceLists, type SitePreferenceRow} from '../model/sitePreferences';
+import {
+  listSitePreferences,
+  updateSitePreference,
+  type SiteInformationHighlightPreference,
+  type SitePreferences,
+  type SitePreferenceLists,
+  type SitePreferenceRow,
+} from '../model/sitePreferences';
 import {filterSitePreferences, summarizeSitePreferences, type SitePreferenceFilterId} from '../model/siteRuleWorkspace';
 
 const props = defineProps<{
@@ -264,6 +301,13 @@ const filterOptions = computed(() => [
   {id: 'disabled' as const, label: tr('禁用扩展'), count: summary.value.disabled},
   {id: 'hidden' as const, label: tr('隐藏悬浮球'), count: summary.value.hidden},
   {id: 'single' as const, label: tr('仅显示译文'), count: summary.value.single},
+  {id: 'highlight-on' as const, label: wt('prefs.highlightOn'), count: summary.value.highlightOn},
+  {id: 'highlight-off' as const, label: wt('prefs.highlightOff'), count: summary.value.highlightOff},
+]);
+const highlightModes = computed<Array<{value: SiteInformationHighlightPreference; label: string}>>(() => [
+  {value: 'default', label: wt('prefs.highlightDefault')},
+  {value: 'enabled', label: wt('prefs.highlightOnShort')},
+  {value: 'disabled', label: wt('prefs.highlightOffShort')},
 ]);
 const visibleRows = computed(() => filterSitePreferences(rows.value, search.value, activeFilter.value));
 const normalized = computed(() => getSiteBaseDomain(input.value));
@@ -292,6 +336,33 @@ async function addSite() {
     return;
   }
   const existing = rows.value.find((row) => row.domain === domain);
+  const highlightMode: SiteInformationHighlightPreference | null = initialPreference.value === 'highlight-on'
+    ? 'enabled'
+    : initialPreference.value === 'highlight-off'
+      ? 'disabled'
+      : null;
+  if (highlightMode) {
+    if (existing?.informationHighlight === highlightMode) {
+      error.value = '该网站已有此偏好，可在下方直接调整';
+      activeFilter.value = 'all';
+      search.value = domain;
+      return;
+    }
+    const row = {
+      alwaysTranslate: existing?.alwaysTranslate ?? false,
+      extensionDisabled: existing?.extensionDisabled ?? false,
+      floatingBallHidden: existing?.floatingBallHidden ?? false,
+      translationOnly: existing?.translationOnly ?? false,
+      informationHighlight: highlightMode,
+    };
+    const patch = updateSitePreference(props.settings, domain, row)!;
+    if (await commit(patch)) {
+      input.value = '';
+      search.value = '';
+      activeFilter.value = 'all';
+    }
+    return;
+  }
   const field = initialPreference.value === 'disabled'
     ? 'extensionDisabled'
     : initialPreference.value === 'hidden'
@@ -311,6 +382,7 @@ async function addSite() {
     extensionDisabled: existing?.extensionDisabled ?? false,
     floatingBallHidden: existing?.floatingBallHidden ?? false,
     translationOnly: existing?.translationOnly ?? false,
+    informationHighlight: existing?.informationHighlight ?? 'default',
     [field]: true,
   };
   const patch = updateSitePreference(props.settings, domain, row)!;
@@ -319,6 +391,12 @@ async function addSite() {
     search.value = '';
     activeFilter.value = 'all';
   }
+}
+
+async function changeHighlight(row: SitePreferenceRow, mode: SiteInformationHighlightPreference) {
+  if (row.informationHighlight === mode) return;
+  const patch = updateSitePreference(props.settings, row.domain, {...row, informationHighlight: mode})!;
+  await commit(patch);
 }
 
 async function change(
@@ -347,6 +425,9 @@ async function undoRemove() {
     extensionDisabled: removed.value.extensionDisabled || current?.extensionDisabled === true,
     floatingBallHidden: removed.value.floatingBallHidden || current?.floatingBallHidden === true,
     translationOnly: removed.value.translationOnly || current?.translationOnly === true,
+    informationHighlight: current && current.informationHighlight !== 'default'
+      ? current.informationHighlight
+      : removed.value.informationHighlight,
   };
   if (await commit(updateSitePreference(props.settings, row.domain, row)!)) removed.value = null;
 }
@@ -577,6 +658,49 @@ async function undoRemove() {
 
 .preference-chip.is-dimmed {
   opacity: 0.52;
+}
+
+.preference-tristate {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--fr-radius-sm, 8px);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: var(--fr-text-sm, 12px);
+}
+
+.preference-tristate.is-dimmed {
+  opacity: 0.52;
+}
+
+.preference-tristate-label {
+  margin-right: 4px;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.preference-tristate-option {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--fr-radius-sm, 8px) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.preference-tristate-option.is-active {
+  border-color: var(--fr-color-brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  font-weight: 600;
 }
 
 .preference-remove {

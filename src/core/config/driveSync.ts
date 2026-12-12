@@ -68,7 +68,13 @@ function validateTree(value: unknown, depth = 0, budget = {nodes: 0}): void {
 
 export function toDriveSyncConfig(value: unknown): DriveSyncConfig {
     validateTree(value);
-    const snapshot = prepareConfigForExport(value);
+    const snapshot = prepareConfigForExport(record(value)
+        ? {
+            aiPlatformDefaultRemovalMigrated: true,
+            freeTranslationBilibiliDefaultApplied: true,
+            ...value,
+        }
+        : value);
     delete snapshot.uiLanguageSetupCompleted;
     delete snapshot.videoServiceDefaultMigrated;
     const result = JSON.parse(JSON.stringify(snapshot)) as DriveSyncConfig;
@@ -84,6 +90,8 @@ const RETIRED_DRIVE_SYNC_KEYS = new Set<string>([
     'freeTranslationWeights',
     'persistCredentials',
     'robot_id',
+    'aiPlatformDefaultRemovalMigrated',
+    'freeTranslationBilibiliDefaultApplied',
 ]);
 
 const LEGACY_V1_REQUIRED_CREDENTIAL_FIELDS = [
@@ -232,6 +240,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     aiMultiSegmentMaxSegments: 'AI 多段每批最多片段数',
     aiMultiSegmentMaxCharacters: 'AI 多段每批最多字符数',
     nativeBatchTranslationEnabled: '原生翻译合批',
+    informationHighlight: '信息高亮',
     bilingualSentenceHighlightEnabled: '双语逐句高亮',
     bilingualSentenceHighlightStyle: '逐句高亮样式',
     bilingualSentenceHighlightAppearance: '逐句高亮自定义外观',
@@ -304,7 +313,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     hotkey: '鼠标悬浮快捷键', customHotkey: '自定义悬浮快捷键', paragraphCopyHotkey: '段落复制快捷键', customParagraphCopyHotkey: '自定义段落复制快捷键',
     paragraphCopyContent: '段落复制内容', sectionTranslationHotkey: '局部翻译快捷键组合', customSectionTranslationHotkey: '自定义局部翻译快捷键',
     selectionTranslatorPresentation: '划词呈现方式', selectionTranslatorMode: '划词显示模式', selectionTranslatorTrigger: '划词触发方式',
-    selectionTranslatorHotkey: '划词快捷键', customSelectionTranslatorHotkey: '自定义划词快捷键', selectionTtsVoices: '划词朗读音色',
+    selectionTranslatorHotkey: '划词快捷键', customSelectionTranslatorHotkey: '自定义划词快捷键', selectionClickSelectEnabled: '点击选区翻译', selectionClickSelectHotkey: '点击选区快捷键', selectionTtsVoices: '划词朗读音色',
     selectionTtsMode: '朗读合成策略', selectionTtsLocalVoice: '本地朗读音色', selectionTtsRate: '朗读语速',
     selectionTtsOnlineSources: '在线朗读来源顺序', selectionTtsOpenAiModel: 'OpenAI 朗读模型', selectionTtsOpenAiVoice: 'OpenAI 朗读音色',
     inputBoxTranslationTrigger: '输入框翻译触发方式', customInputBoxTranslationHotkey: '自定义输入框翻译快捷键',
@@ -323,7 +332,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     serviceRequestLimits: '服务请求限制', modelRequestLimits: '模型请求限制',
     freeTranslationOrder: '免费翻译顺序', freeTranslationMode: '免费翻译分配方式', myMemoryEmail: 'MyMemory 邮箱',
     translationScope: '识别全部节点', translationLoadingStyle: '段落加载样式',
-    documentService: '文档翻译服务', documentGlossaryIds: '文档术语库', documentModel: '文档翻译模型', documentCustomModel: '文档自定义模型', documentTranslateImages: '翻译文档插图',
+    documentService: '文档翻译服务', documentGlossaryIds: '文档术语库', documentTranslateImages: '翻译文档内嵌图片', documentModel: '文档翻译模型', documentCustomModel: '文档自定义模型',
     translationCenterServices: '翻译中心服务', translationCenterSourceLanguage: '翻译中心源语言',
     translationCenterTargetLanguage: '翻译中心目标语言', translationCenterLayout: '翻译中心结果布局',
     personalCorrectionsEnabled: '个人校订',
@@ -338,7 +347,8 @@ const CONNECTION_FIELDS = new Set<string>([
     'mimoBillingPlan', 'mimoRegion', 'model', 'customModel', 'documentModel', 'documentCustomModel',
     'featureModels', 'discoveredModels',
 ]);
-const PRIVATE_FIELDS = new Set(['system_role', 'user_role', 'activeTranslationStyleProfileId', 'myMemoryEmail', 'areaVisionPrompt', 'inputBoxTranslationPrompt', 'inputBoxTranslationSystemPrompt']);
+const PRIVATE_FIELDS = new Set(['system_role', 'user_role', 'activeTranslationStyleProfileId', 'myMemoryEmail', 'areaVisionPrompt', 'inputBoxTranslationPrompt', 'inputBoxTranslationSystemPrompt', 'selectionDictionaryWorkspace']);
+const CONFIG_CREDENTIAL_FIELD_SET = new Set<string>(CONFIG_CREDENTIAL_FIELDS);
 const SETTINGS_SCHEMA = new Config() as unknown as DriveSyncConfig;
 const KNOWN_SETTINGS = new Set(Object.keys(SETTINGS_SCHEMA));
 
@@ -346,10 +356,10 @@ export function validateDriveSyncConsent(includeSensitive: unknown): asserts inc
     if (typeof includeSensitive !== 'boolean') throw new DriveConfigError('敏感信息同步选项必须为布尔值。');
 }
 
-/** 已知连接整个排除，未知根字段保守排除；嵌套秘密使所属偏好整组排除。 */
+/** 已知连接整个排除，未知根字段保守排除；嵌套对象仅检查凭据字段与敏感键名，避免顶层服务键（如 model/custom/deeplx）误伤普通偏好映射。 */
 function containsExcludedSettings(value: unknown): boolean {
     if (!value || typeof value !== 'object') return false;
-    return Object.entries(value).some(([key, child]) => CONNECTION_FIELDS.has(key) || PRIVATE_FIELDS.has(key)
+    return Object.entries(value).some(([key, child]) => CONFIG_CREDENTIAL_FIELD_SET.has(key)
         || isSensitiveConfigKey(key) || containsExcludedSettings(child));
 }
 /** 归一化器是已知嵌套设置的结构边界；额外字段或伪装成标量的对象整组排除。 */
@@ -371,6 +381,7 @@ export function projectDriveSyncConfig(config: DriveSyncConfig, includeSensitive
     if (includeSensitive) return structuredClone(config);
     const normalized = toDriveSyncConfig(config);
     return Object.fromEntries(Object.entries(config).filter(([key, value]) => KNOWN_SETTINGS.has(key)
+        && !RETIRED_DRIVE_SYNC_KEYS.has(key)
         && !CONNECTION_FIELDS.has(key) && !PRIVATE_FIELDS.has(key)
         // 网站规则的 custom 是规则包，content.key 是诊断标签；按结构白名单校验后返回归一化结果，
         // 既兼容旧备份缺省字段，又不能把这两个字段名的例外放宽到其他配置中的凭据。
@@ -381,11 +392,11 @@ export function projectDriveSyncConfig(config: DriveSyncConfig, includeSensitive
         .map(([key, value]) => [key, projectDriveSettingValue(key, value, normalized)]));
 }
 
-/** 普通范围替换可备份设置；旧备份缺失的网站/局部区域规则及本机完整连接、未知字段和私密偏好保留。 */
+/** 普通范围替换可备份设置；旧备份缺失的可备份设置及本机完整连接、未知字段和私密偏好保留。 */
 export function restoreDriveSyncSettings(local: DriveSyncConfig, settings: DriveSyncConfig): DriveSyncConfig {
     const projected = projectDriveSyncConfig(local);
     const preserved = Object.fromEntries(Object.entries(local).filter(([key]) => !Object.hasOwn(projected, key)
-        || (key === 'siteAdaptation' || key === 'sectionTranslationRules') && !Object.hasOwn(settings, key)));
+        || !Object.hasOwn(settings, key)));
     return {...structuredClone(settings), ...structuredClone(preserved)};
 }
 

@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {decryptDriveConfig, DRIVE_ENCRYPTION_FORMAT, DRIVE_ENCRYPTION_ITERATIONS, encryptDriveConfig, encryptDrivePreview, decryptDrivePreview, validateDrivePassphrase} from '@/src/platform/google-drive/encryption';
+import {decryptDriveConfig, DRIVE_ENCRYPTION_FORMAT, DRIVE_ENCRYPTION_ITERATIONS, encryptDriveConfig, encryptDrivePreview, decryptDrivePreview, inspectDriveEncryptedEnvelope, validateDrivePassphrase} from '@/src/platform/google-drive/encryption';
 import {GOOGLE_DRIVE_MAX_BYTES, GOOGLE_DRIVE_MAX_CONFIG_BYTES, GOOGLE_DRIVE_MAX_PREVIEW_BYTES} from '@/src/platform/google-drive/constants';
 
 const password = 'fixture only long passphrase';
@@ -56,4 +56,25 @@ describe('Google Drive 本机认证加密', () => {
         await expect(encryptDriveConfig({x: value.x + 'x'}, password)).rejects.toThrow('过大');
         await expect(encryptDrivePreview({x: 'x'.repeat(GOOGLE_DRIVE_MAX_PREVIEW_BYTES)}, password)).rejects.toThrow('过大');
     }, 30_000);
+
+    it('遇到更高版本（v4+）信封时明确提示升级 FluentRead 扩展', async () => {
+        const futureEnvelope = JSON.stringify({
+            format: DRIVE_ENCRYPTION_FORMAT,
+            version: 4,
+            keyMode: 'custom',
+            kdf: 'Argon2id',
+            iterations: 1,
+            cipher: 'AES-256-GCM',
+            salt: 'AAAA',
+            iv: 'AAAA',
+            ciphertext: 'AAAA',
+        });
+        expect(() => inspectDriveEncryptedEnvelope(futureEnvelope)).toThrow(
+            '云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。',
+        );
+        await expect(decryptDriveConfig(futureEnvelope, password)).rejects.toMatchObject({
+            code: 'unsupported',
+            message: '云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。',
+        });
+    });
 });

@@ -120,6 +120,53 @@ describe('后台配置 IndexedDB 读取 handler', () => {
         expect(r2).toEqual({success: true, value: {on: true}});
         expect(warn).toHaveBeenCalledWith('[FluentRead] 网页配置通知登记失败');
     });
+
+    it('写入触发 watch 时立即驱逐在途读缓存，后续读请求获取最新 revision 且不被旧读清理误删', async () => {
+        const listeners = new Map<string, () => void>();
+        const resolvers: Array<(value: unknown) => void> = [];
+        const read = vi.fn(() => new Promise(resolve => { resolvers.push(resolve); }));
+        const handler = createConfigStorageReadHandler({
+            ready: Promise.resolve(),
+            read,
+            isExtensionUrl: url => url.startsWith('chrome-extension://fluentread/'),
+            watch: (key, listener) => {
+                listeners.set(key, listener);
+                return () => listeners.delete(key);
+            },
+        });
+
+        // 读 A 在 Rev 5 启动并挂起
+        const readA = handler.handle(
+            {type: CONFIG_STORAGE_READ_MESSAGE, key: 'local:config'},
+            {sender: {url: 'chrome-extension://fluentread/popup.html'}},
+        );
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+        // 后台写入 Rev 6 触发 watch -> 驱逐读 A 的在途缓存
+        listeners.get('local:config')?.();
+
+        // 读 B 在 Rev 6 后到达 -> 必须发起新的仓库读取而非复用读 A
+        const readB = handler.handle(
+            {type: CONFIG_STORAGE_READ_MESSAGE, key: 'local:config'},
+            {sender: {url: 'chrome-extension://fluentread/options.html'}},
+        );
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+
+        // 读 A 先返回 Rev 5，其 cleanup 不得删除读 B 的在途条目；随后读 C 应与读 B 合并
+        resolvers[0]!({on: true, __fluentConfigRevision: 5});
+        expect(await readA).toEqual({success: true, value: {on: true, __fluentConfigRevision: 5}});
+
+        const readC = handler.handle(
+            {type: CONFIG_STORAGE_READ_MESSAGE, key: 'local:config'},
+            {sender: {url: 'chrome-extension://fluentread/options.html'}},
+        );
+        await Promise.resolve();
+        expect(read).toHaveBeenCalledTimes(2);
+
+        resolvers[1]!({on: false, __fluentConfigRevision: 6});
+        expect(await readB).toEqual({success: true, value: {on: false, __fluentConfigRevision: 6}});
+        expect(await readC).toEqual({success: true, value: {on: false, __fluentConfigRevision: 6}});
+    });
 });
 
 describe('Popup 启动提示', () => {

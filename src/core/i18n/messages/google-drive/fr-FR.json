@@ -156,6 +156,9 @@
     "插件开关": "Activation de l’extension",
     "跳过翻译的语言": "Langues à ignorer",
     "右键菜单入口": "Entrées du menu contextuel",
-    "双语卡片": "Cartes bilingues"
+    "双语卡片": "Cartes bilingues",
+    "信息高亮": "Surlignage d’informations",
+    "点击选区翻译": "Traduction par clic de sélection",
+    "点击选区快捷键": "Raccourci de sélection par clic"
   }
 }

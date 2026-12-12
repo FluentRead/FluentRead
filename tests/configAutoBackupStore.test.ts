@@ -286,4 +286,43 @@ describe('自动配置备份 store', () => {
         const store = await loadStore();
         expect(store.getConfigAutoBackupsLastSavedAt()).toBe('2026-04-12T08:00:00.000Z');
     });
+
+    it('初始读取失败后拒绝用降级基线覆盖已有备份，并在存储恢复可读后无损合并追写', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const existingBackups = {
+            schemaVersion: 1,
+            entries: [
+                {version: 5, savedAt: '2026-12-01T00:00:00.000Z', config: {on: true, service: 'openai', from: 'auto', to: 'ja'}},
+                {version: 6, savedAt: '2026-12-02T00:00:00.000Z', config: {on: true, service: 'openai', from: 'auto', to: 'ko'}},
+            ],
+            nextVersion: 7,
+        };
+        storageHarness.values.set('local:configAutoBackups', structuredClone(existingBackups));
+        storageHarness.getItem.mockRejectedValueOnce(new Error('idb busy at boot'));
+        storageHarness.getItem.mockRejectedValueOnce(new Error('idb still busy'));
+        try {
+            const store = await loadStore();
+            expect(storageHarness.setItem).not.toHaveBeenCalled();
+
+            // 存储依然不可读时捕获失败，绝不调用 setItem 覆盖既有 10 份历史备份
+            await expect(store.captureConfigAutoBackup({savedAt: '2026-12-03T00:00:00.000Z'}))
+                .rejects.toThrow('idb still busy');
+            expect(storageHarness.setItem).not.toHaveBeenCalled();
+            expect(storageHarness.values.get('local:configAutoBackups')).toEqual(existingBackups);
+
+            // 存储恢复可读后，先恢复已有版本 v5/v6 再追加 v7
+            const recovered = await store.captureConfigAutoBackup({savedAt: '2026-12-04T00:00:00.000Z'});
+            expect(recovered.entries.map(entry => entry.version)).toEqual([5, 6, 7]);
+            expect(storageHarness.setItem).toHaveBeenCalledOnce();
+
+            // 初始读取失败且恢复读取发现存储原本为空时，平滑沿用基线追写
+            storageHarness.values.clear();
+            storageHarness.getItem.mockRejectedValueOnce(new Error('cold read fail'));
+            const emptyRecoveredStore = await loadStore();
+            const afterEmptyRecover = await emptyRecoveredStore.captureConfigAutoBackup({savedAt: '2026-12-05T00:00:00.000Z'});
+            expect(afterEmptyRecover.entries.map(entry => entry.version)).toEqual([1, 2]);
+        } finally {
+            errorSpy.mockRestore();
+        }
+    });
 });

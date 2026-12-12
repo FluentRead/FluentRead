@@ -151,9 +151,9 @@
                 </div>
 
                 <template v-for="annotation in annotationsByPage.get(layout.page.pageNumber)" :key="annotation.id"><i v-for="(rect, index) in annotation.rects" :key="index" class="pdf-user-annotation" :class="annotation.kind" :data-pdf-annotation="annotation.id" :style="{left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%`, '--annotation-color': PDF_ANNOTATION_COLORS[annotation.color]}" data-fluentread-pdf-decoration aria-hidden="true" /></template>
-                <div v-if="paperHotspotsForPage(layout.page.pageNumber).length" class="pdf-paper-hotspot-layer" data-fluentread-pdf-decoration>
+                <div v-if="paperHotspotsByPage.get(layout.page.pageNumber)?.length" class="pdf-paper-hotspot-layer" data-fluentread-pdf-decoration>
                   <button
-                    v-for="(hit, hitIndex) in paperHotspotsForPage(layout.page.pageNumber)"
+                    v-for="(hit, hitIndex) in paperHotspotsByPage.get(layout.page.pageNumber)"
                     :key="`${hit.entityId}-${hitIndex}`"
                     type="button"
                     class="pdf-paper-hotspot"
@@ -416,11 +416,18 @@ const informationState = shallowRef<InformationHighlightState>({enabled: false, 
 const MAX_PAPER_HOTSPOTS_PER_PAGE = 120;
 let paperWorkbench: PdfPaperWorkbenchController | undefined;
 const paperState = shallowRef<PdfPaperWorkbenchState>({activeOrderKey: 0, pinned: false, highlightSupported: false, highlightActive: false, highlightCount: 0});
-function paperHotspotsForPage(pageNumber: number): readonly PaperAnchorHit[] {
-  const hits = paperState.value.index?.occurrencesByPage.get(pageNumber);
-  if (!hits?.length) return [];
-  return hits.filter(hit => Boolean(hit.anchor.rect)).slice(0, MAX_PAPER_HOTSPOTS_PER_PAGE);
-}
+const paperHotspotsByPage = computed(() => {
+  const map = new Map<number, readonly PaperAnchorHit[]>();
+  const occurrences = paperState.value.index?.occurrencesByPage;
+  if (!occurrences) return map;
+  for (const {page} of residentLayouts.value) {
+    const hits = occurrences.get(page.pageNumber);
+    if (!hits?.length) continue;
+    const positioned = hits.filter(hit => Boolean(hit.anchor.rect)).slice(0, MAX_PAPER_HOTSPOTS_PER_PAGE);
+    if (positioned.length) map.set(page.pageNumber, positioned);
+  }
+  return map;
+});
 function paperHotspotAriaLabel(hit: PaperAnchorHit): string {
   if (hit.kind === 'citation') return t('paperIndex.hotspot.citationLabel', {label: hit.label});
   if (hit.kind === 'acronym') return t('paperIndex.hotspot.acronymLabel', {label: hit.label});
@@ -628,7 +635,10 @@ function submitSearch(direction: 1 | -1): void {
 watch(searchQuery, value => {if (searchInputValue.value !== value) searchInputValue.value = value;});
 const searchHits = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase();
-  if (!query) return [];
+  if (!query) {
+    if (translationLowerCache.size) translationLowerCache.clear();
+    return [];
+  }
   return pages.value.flatMap((page, pageIndex) => page.blocks.flatMap((block, blockIndex) => {
     const source = props.document.segments[block.segmentIndex]?.source ?? block.source ?? (block.lines ?? []).map(line => line.text).join(' ');
     const translation = block.segmentIndex >= 0 ? (props.translations[block.segmentIndex] ?? '') : '';
@@ -717,9 +727,14 @@ const hasAnyTranslation = computed(() => {
 });
 const showPreTranslationHint = computed(() => props.mode === 'bilingual' && !readable.value && !hasAnyTranslation.value && !props.translating);
 const readingPlanPageCache = new WeakMap<PdfDocumentPage, {document: ParsedDocument; mode: PdfReaderMode; signature: string; plan: PdfReadingPlan}>();
+let lastReadingPlans = new Map<number, PdfReadingPlan>();
 const readingPlans = computed(() => {
   const map = new Map<number, PdfReadingPlan>();
-  if (!readable.value) return map;
+  if (!readable.value) {
+    if (lastReadingPlans.size === 0) return lastReadingPlans;
+    lastReadingPlans = map;
+    return map;
+  }
   const doc = props.document;
   const mode = props.mode;
   const translations = mode === 'source' ? [] : props.translations;
@@ -742,6 +757,14 @@ const readingPlans = computed(() => {
     readingPlanPageCache.set(page, {document: doc, mode, signature, plan});
     map.set(page.pageNumber, plan);
   }
+  if (map.size === lastReadingPlans.size) {
+    let unchanged = true;
+    for (const [pageNumber, plan] of map) {
+      if (lastReadingPlans.get(pageNumber) !== plan) {unchanged = false; break;}
+    }
+    if (unchanged) return lastReadingPlans;
+  }
+  lastReadingPlans = map;
   return map;
 });
 const stackedBilingual = computed(() => !readable.value && props.mode === 'bilingual' && viewportWidth.value < 900);
@@ -855,7 +878,7 @@ interface OverlayEntry {
 }
 const MAX_BLOCK_COLOR_ENTRIES = 200;
 const overlayBlocks = new WeakMap<PdfDocumentPage, PdfOverlayBlock[]>();
-const overlayPageCache = new WeakMap<PdfDocumentPage, {styleKey: string; signature: string; entries: OverlayEntry[]}>();
+const overlayPageCache = new WeakMap<PdfDocumentPage, {document: ParsedDocument; styleKey: string; signature: string; entries: OverlayEntry[]}>();
 const fitCache = new WeakMap<PdfOverlayBlock, {text: string; style: string; fit: PdfBlockFit; lines: OverlayLine[]}>();
 const blockColors = shallowRef(new Map<string, {background: string; foreground: string}>());
 const highlight = ref<{pageNumber: number; style: Record<string, string>}>();
@@ -1015,10 +1038,16 @@ let outlineItemsCache: {
   signature: string;
   items: Array<OutlineItem & {title: string}>;
 } | null = null;
+const fallbackPageOutline = computed<OutlineItem[]>(() => pages.value.map((page, pageIndex) => ({
+  id: `pdf-page-${page.pageNumber}`,
+  pageIndex,
+  y: 0,
+  level: 1,
+  source: t('document.pdfReading.pageNumber', {page: page.pageNumber}),
+  segmentIndex: -1,
+})));
 const outlineItems = computed(() => {
-  const baseList: readonly OutlineItem[] = outline.value.length
-    ? outline.value
-    : pages.value.map((page, pageIndex) => ({id: `pdf-page-${page.pageNumber}`, pageIndex, y: 0, level: 1, source: t('document.pdfReading.pageNumber', {page: page.pageNumber}), segmentIndex: -1}));
+  const baseList: readonly OutlineItem[] = outline.value.length ? outline.value : fallbackPageOutline.value;
   const language = outlineLanguage.value;
   const fallback = fallbackOutlineTranslations.value;
   let signature = '';
@@ -1104,9 +1133,14 @@ function entryTextStyle(entry: OverlayEntry): Record<string, string> {
   const foreground = blockColors.value.get(entry.id)?.foreground;
   return foreground ? {...entry.textStyle, color: foreground} : entry.textStyle;
 }
+let lastOverlayPages = new Map<number, OverlayEntry[]>();
 const overlayPages = computed(() => {
   const result = new Map<number, OverlayEntry[]>();
-  if (presentation.value !== 'layout' || props.mode === 'source') return result;
+  if (presentation.value !== 'layout' || props.mode === 'source') {
+    if (lastOverlayPages.size === 0) return lastOverlayPages;
+    lastOverlayPages = result;
+    return result;
+  }
   const styleKey = `${textScale.value}|${textFont.value}`;
   const translations = props.translations;
   const segments = props.document.segments;
@@ -1122,7 +1156,7 @@ const overlayPages = computed(() => {
       signature += `${segIdx}:${translations[segIdx] ?? ''}\x1f`;
     }
     const cachedPage = overlayPageCache.get(page);
-    if (cachedPage && cachedPage.styleKey === styleKey && cachedPage.signature === signature) {
+    if (cachedPage && cachedPage.document === props.document && cachedPage.styleKey === styleKey && cachedPage.signature === signature) {
       result.set(page.pageNumber, cachedPage.entries);
       continue;
     }
@@ -1176,9 +1210,17 @@ const overlayPages = computed(() => {
       });
       return entry;
     });
-    overlayPageCache.set(page, {styleKey, signature, entries});
+    overlayPageCache.set(page, {document: props.document, styleKey, signature, entries});
     result.set(page.pageNumber, entries);
   }
+  if (result.size === lastOverlayPages.size) {
+    let unchanged = true;
+    for (const [pageNumber, entries] of result) {
+      if (lastOverlayPages.get(pageNumber) !== entries) {unchanged = false; break;}
+    }
+    if (unchanged) return lastOverlayPages;
+  }
+  lastOverlayPages = result;
   return result;
 });
 /** 译文层使用未旋转的内容坐标；展示方向与 PDF.js 画布一致。 */
@@ -1251,6 +1293,7 @@ watch(() => props.document, () => {
   originalFigureOverrides.value = new Set();
   showTranslatedFigures.value = true;
   figureLightboxDialog.value?.close();
+  closeFigureLightboxState();
 });
 
 const translatedFigureCount = computed(() => figureTargets.value.filter(target => hasTranslatedFigure(target.key)).length);
@@ -1515,11 +1558,12 @@ function sampleBlockColors(): void {
     const pageBlocks = blockByPageSegment.value.get(pageNumber);
     const scaleX = canvas.width / page.width;
     const scaleY = canvas.height / page.height;
+    let context: CanvasRenderingContext2D | null | undefined;
     for (const entry of entries) {
       if (!entry.translated || blockColors.value.has(entry.id) || next?.has(entry.id)) continue;
       let colors = {background: '#fff', foreground: '#111827'};
       try {
-        const context = canvas.getContext('2d');
+        if (context === undefined) context = canvas.getContext('2d');
         if (context) {
           const rawLine = pageBlocks?.get(entry.segmentIndex)?.lines?.[0] ?? entry.rect;
           const line = page.rotation ? pdfReaderDisplayRect(rawLine, page) : rawLine;
@@ -2105,7 +2149,8 @@ function createScheduler(): void {
   states.value = new Map();
   sourceHosts.clear();
   translatedHosts.clear();
-  readingHosts.clear(); regionHosts.clear(); readingHeights.value = new Map(); blockColors.value = new Map(); translationLowerCache.clear(); highlight.value = undefined;
+  for (const host of readingHosts.values()) observer?.unobserve(host);
+  readingHosts.clear(); regionHosts.clear(); readingHeights.value = new Map(); blockColors.value = new Map(); translationLowerCache.clear(); outlineItemsCache = null; lastReadingPlans = new Map(); lastOverlayPages = new Map(); highlight.value = undefined;
   nativePins = []; cardPins = []; pointerPin = undefined; pageInputEditing = false; selectionPointerDown = false; previousSelectionRange = undefined;
   expandedSelectionBlocks.value = new Set();
   pendingReadingAnchor = lastReadingAnchor = undefined; readingUpdateGeneration += 1;
@@ -2263,6 +2308,14 @@ onBeforeUnmount(() => {
   globalThis.document.body.removeEventListener('fluentread-pdf-selection-range-change', handleCardRange);
   if (animationFrame !== undefined) window.cancelAnimationFrame(animationFrame);
   scheduler?.dispose();
+  states.value = new Map();
+  readingHeights.value = new Map();
+  blockColors.value = new Map();
+  translationLowerCache.clear();
+  outlineItemsCache = null;
+  lastReadingPlans = new Map();
+  lastOverlayPages = new Map();
+  measureContext = undefined;
   sourceHosts.clear();
   translatedHosts.clear();
   readingHosts.clear(); regionHosts.clear();

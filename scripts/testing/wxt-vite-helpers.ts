@@ -699,28 +699,77 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
         localFiles: ['src/ui/i18n/legacyDom.ts'],
     }),
     defineBridgeBundle('defuddle', {defaultOnlyBareSpecifiers: ['defuddle']}),
-    defineBridgeBundle('markdown', {
+    defineBridgeBundle('entities', {
         bareSpecifiers: ['entities'],
+        localFiles: ['src/shared/text/htmlEntities.ts'],
+    }),
+    defineBridgeBundle('markdown', {
+        localFiles: ['src/services/translation/context/markdown.ts'],
+    }),
+    defineBridgeBundle('site-adaptation', {
         localFiles: [
-            'src/services/translation/context/markdown.ts',
-            'src/shared/text/htmlEntities.ts',
+            'src/core/site-adaptation/catalog.ts',
+            'src/core/site-adaptation/compiler.ts',
+            'src/core/site-adaptation/facebookPublicPostDialogLabel.ts',
+            'src/core/site-adaptation/facebookPublicPostReplySummary.ts',
+            'src/core/site-adaptation/facebookPublicPostControls.ts',
+            'src/core/site-adaptation/bbcCreditCaption.ts',
+            'src/core/site-adaptation/xGifLabel.ts',
         ],
     }),
-    defineBridgeBundle('core', {
-        bareSpecifiers: ['@ctrl/tinycolor', '@wxt-dev/storage', 'franc-min'],
+    defineBridgeBundle('translation-dom', {
         localFiles: [
-            // Language detection & pure text utilities
+            'src/core/translation/text.ts',
+            'src/core/translation/layout.ts',
+            'src/core/translation/engine.ts',
+            'src/core/translation/dom.ts',
+            'src/core/translation/serialization.ts',
+            'src/core/translation/inlineCodeProtocol.ts',
+            'src/core/translation/engineDiscovery.ts',
+            'src/core/translation/wrappedParagraphs.ts',
+            'src/core/translation/adapters/declarative.ts',
+            'src/core/translation/layoutMeasurements.ts',
+            'src/features/selection-translation/domain/selectionFilter.ts',
+            'src/features/selection-translation/content/clickSelection.ts',
+            'src/features/selection-translation/speech/browserSpeech.ts',
+            'src/features/reading-assistant/selectionContext.ts',
+        ],
+    }),
+    defineBridgeBundle('lang-detect', {
+        bareSpecifiers: ['franc-min'],
+        localFiles: [
             'src/core/language/detect.ts',
             'src/core/language/identify.ts',
             'src/core/language/chineseVariants.ts',
             'src/core/language/chineseText.ts',
             'src/core/language/statistical.ts',
             'src/core/language/functionWordData.ts',
-            'src/core/language/codes.ts',
-            'src/core/language/catalog.ts',
             'src/core/language/technicalTokens.ts',
             'src/core/language/lexicon.ts',
             'src/core/language/supplement.ts',
+            'src/core/translation/resultValidation.ts',
+            'src/core/translation/targetResult.ts',
+            'src/core/translation/documentInlineMarkers.ts',
+            'src/core/translation/inlineCodeMarkers.ts',
+            'src/features/image-translation/background/imageTextTranslator.ts',
+            'src/features/selection-translation/domain/directionAndState.ts',
+            'src/features/document-translation/core/materialLocator.ts',
+            'src/features/vocabulary/materialModel.ts',
+            'src/features/vocabulary/materialSource.ts',
+        ],
+    }),
+    defineBridgeBundle('highlight', {
+        localFiles: [
+            'src/features/information-highlight/domain/keywords.ts',
+            'src/features/information-highlight/domain/presentation.ts',
+        ],
+    }),
+    defineBridgeBundle('core', {
+        bareSpecifiers: ['@ctrl/tinycolor', '@wxt-dev/storage'],
+        localFiles: [
+            // Lightweight language codes & scripts (no franc-min / statistical detection tables)
+            'src/core/language/codes.ts',
+            'src/core/language/catalog.ts',
             'src/core/language/scripts.ts',
             'src/core/language/partOfSpeech.ts',
             'src/core/language/chinese.ts',
@@ -789,7 +838,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/translationCache.ts',
             'src/core/config/videoCourse.ts',
             'src/core/config/aiRequestTimeout.ts',
-            // Core domain, glossary, privacy, site-adaptation, hotkey, harness, messaging, i18n pure helpers
+            // Core domain, glossary, privacy, schema, hotkey, harness, messaging, i18n pure helpers
             'src/core/glossary/match.ts',
             'src/core/glossary/protection.ts',
             'src/core/glossary/commonWebTerms.ts',
@@ -798,14 +847,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/glossary/revisionMemo.ts',
             'src/core/privacy/detect.ts',
             'src/core/privacy/policy.ts',
-            'src/core/site-adaptation/catalog.ts',
-            'src/core/site-adaptation/compiler.ts',
             'src/core/site-adaptation/schema.ts',
-            'src/core/site-adaptation/facebookPublicPostDialogLabel.ts',
-            'src/core/site-adaptation/facebookPublicPostReplySummary.ts',
-            'src/core/site-adaptation/facebookPublicPostControls.ts',
-            'src/core/site-adaptation/bbcCreditCaption.ts',
-            'src/core/site-adaptation/xGifLabel.ts',
             'src/core/download/progress.ts',
             'src/core/context-menu/domain.ts',
             'src/core/messaging/video.ts',
@@ -824,24 +866,10 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/personal-corrections/matching.ts',
             'src/core/personal-corrections/model.ts',
             'src/core/personal-corrections/store.ts',
-            // Core & service translation pure modules
+            // Lightweight core & service translation pure modules
             'src/core/translation/documentLiterals.ts',
-            'src/core/translation/text.ts',
-            'src/core/translation/layout.ts',
-            'src/core/translation/engine.ts',
-            'src/core/translation/dom.ts',
-            'src/core/translation/serialization.ts',
-            'src/core/translation/inlineCodeProtocol.ts',
-            'src/core/translation/engineDiscovery.ts',
             'src/core/translation/nativeBatch.ts',
-            'src/core/translation/resultValidation.ts',
-            'src/core/translation/wrappedParagraphs.ts',
-            'src/core/translation/adapters/declarative.ts',
-            'src/core/translation/targetResult.ts',
-            'src/core/translation/documentInlineMarkers.ts',
-            'src/core/translation/inlineCodeMarkers.ts',
             'src/core/translation/emojiLiterals.ts',
-            'src/core/translation/layoutMeasurements.ts',
             'src/core/translation/subtitleContext.ts',
             'src/core/translation/languages.ts',
             'src/core/translation/result.ts',
@@ -857,7 +885,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/video-subtitle/frameProtocol.ts',
             'src/features/video-subtitle/transcription.ts',
             'src/features/image-translation/core.ts',
-            'src/features/image-translation/background/imageTextTranslator.ts',
             'src/features/image-translation/services/remoteImage.ts',
             'src/features/image-translation/services/mangaNumeric.ts',
             'src/features/image-translation/services/imageEncoding.ts',
@@ -867,13 +894,9 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/image-translation/resultReadiness.ts',
             'src/features/image-translation/failure.ts',
             'src/features/image-translation/progress.ts',
-            'src/features/selection-translation/domain/selectionFilter.ts',
             'src/features/selection-translation/domain/shadowSelection.ts',
-            'src/features/selection-translation/domain/directionAndState.ts',
             'src/features/selection-translation/domain/popupPosition.ts',
-            'src/features/selection-translation/content/clickSelection.ts',
             'src/features/selection-translation/protocol.ts',
-            'src/features/selection-translation/speech/browserSpeech.ts',
             'src/features/selection-translation/dictionary/presentation.ts',
             'src/features/selection-translation/dictionary/model.ts',
             'src/features/selection-translation/services/wordNormalization.ts',
@@ -881,14 +904,9 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/reading-assistant/evidenceAnchor.ts',
             'src/features/reading-assistant/sentenceAnalysis.ts',
             'src/features/reading-assistant/answerFormat.ts',
-            'src/features/reading-assistant/selectionContext.ts',
-            'src/features/information-highlight/domain/keywords.ts',
-            'src/features/information-highlight/domain/presentation.ts',
             'src/features/vocabulary/domain/expressionMatcher.ts',
             'src/features/vocabulary/materialOriginalText.ts',
-            'src/features/vocabulary/materialModel.ts',
             'src/features/vocabulary/source.ts',
-            'src/features/vocabulary/materialSource.ts',
             'src/features/vocabulary/materialProtocol.ts',
             'src/features/vocabulary/protocol.ts',
             'src/features/full-page-translation/qqMailFrames.ts',
@@ -897,7 +915,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/full-page-translation/toolbarStatus.ts',
             'src/features/area-translation/core.ts',
             'src/features/document-translation/core/paperPdfSites.ts',
-            'src/features/document-translation/core/materialLocator.ts',
             'src/features/hypothesis/selection.ts',
             'src/features/share-card/export.ts',
             'src/platform/http/errors.ts',
@@ -932,14 +949,68 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
     }),
 ];
 
+function escapeChunkModulePath(file: string): string {
+    return file.replace(/\.ts$/u, '').replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replaceAll('/', '[\\\\/]');
+}
+
+function buildChunkModulePattern(files: readonly string[], extraBranches: readonly string[] = []): RegExp {
+    const branches = [
+        ...extraBranches,
+        ...(files.length > 0 ? [`[\\\\/](?:${files.map(escapeChunkModulePath).join('|')})(?:\\.[jt]s)?$`] : []),
+    ];
+    return new RegExp(`(?:${branches.join('|')})`, 'u');
+}
+
+const SHARED_SITE_ADAPTATION_CHUNK_PATTERN = buildChunkModulePattern(
+    [
+        ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-site-adaptation')?.localFiles ?? []),
+        'src/core/site-adaptation/hostIndex.ts',
+        'src/core/site-adaptation/literalLabel.ts',
+        'src/core/site-adaptation/xProtectedChrome.ts',
+        'src/core/site-adaptation/xVideoMutationRescan.ts',
+        'src/core/site-adaptation/session.ts',
+        'src/core/translation/registry.ts',
+        'src/core/translation/current.ts',
+        'src/core/translation/public.ts',
+    ],
+    ['[\\\\/]src[\\\\/]core[\\\\/]site-adaptation[\\\\/]catalog[\\\\/]'],
+);
+
+const SHARED_TRANSLATION_DOM_CHUNK_PATTERN = buildChunkModulePattern([
+    ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-translation-dom')?.localFiles ?? []),
+    'src/core/translation/engineAncestry.ts',
+    'src/core/translation/manpage.ts',
+    'src/core/translation/tagMetadata.ts',
+    'src/core/translation/visual.ts',
+    'src/core/translation/inertClone.ts',
+    'src/core/translation/liveData.ts',
+    'src/core/translation/internal.ts',
+    'src/features/selection-translation/core.ts',
+    'src/features/selection-translation/core/public.ts',
+]);
+
+const SHARED_LANG_DETECT_CHUNK_PATTERN = buildChunkModulePattern(
+    [
+        ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-lang-detect')?.localFiles ?? []),
+        'src/core/language/confidence.ts',
+        'src/core/language/localTranslation.ts',
+        'src/core/translation/font.ts',
+        'src/core/translation/markupAlignment.ts',
+        'src/features/document-translation/material/public.ts',
+        'src/features/image-translation/background/operationRegistry.ts',
+    ],
+    ['[\\\\/]node_modules[\\\\/](?:franc-min|trigram-utils|n-gram|collapse-white-space)[\\\\/]'],
+);
+
+const SHARED_HIGHLIGHT_CHUNK_PATTERN = /[\\/]src[\\/]features[\\/]information-highlight[\\/]domain[\\/]/u;
+
 const SHARED_CORE_CHUNK_MODULE_PATHS: readonly string[] = [
     ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-core')?.localFiles ?? []),
     'src/core/config/sensitiveKeys.ts',
     'src/core/config/sectionTranslationRules.ts',
     'src/platform/dom/fullscreen.ts',
     'src/core/site-adaptation/officialRelease.ts',
-    'src/features/selection-translation/core.ts',
-    'src/features/information-highlight/domain/frequencyData.ts',
+    'src/core/site-rules/subframeDomain.ts',
     'src/core/config/harness.ts',
     'src/core/config/inputTranslation.ts',
     'src/core/config/writingReadiness.ts',
@@ -949,12 +1020,17 @@ const SHARED_CORE_CHUNK_MODULE_PATHS: readonly string[] = [
     'src/core/config/model/normalizeInputAndShortcuts.ts',
     'src/core/translation/slotProtocol.ts',
     'src/core/translation/documentMathProtection.ts',
-    'src/core/translation/current.ts',
+    'src/features/document-translation/core/arxivPaperUrl.ts',
+    'src/services/config/authorityState.ts',
+    'src/services/config/authorityPersistence.ts',
+    'src/services/config/authoritySync.ts',
+    'src/services/config/mutationClientState.ts',
+    'src/services/config/mutationClientExecution.ts',
 ];
 
 const SHARED_CORE_CHUNK_PATTERN = new RegExp(
-    `(?:[\\\\/]node_modules[\\\\/](?:@ctrl[\\\\/]tinycolor|dequal|async-mutex|franc-min)[\\\\/]|[\\\\/]src[\\\\/]shared[\\\\/](?!text[\\\\/]htmlEntities(?:\\.[jt]s)?$)|[\\\\/]src[\\\\/]core[\\\\/](?:language|config|glossary|privacy|site-adaptation|download|context-menu|messaging|personal-corrections|translation)[\\\\/]|[\\\\/](?:${SHARED_CORE_CHUNK_MODULE_PATHS
-        .map((file) => file.replace(/\.ts$/u, '').replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replaceAll('/', '[\\\\/]'))
+    `(?:[\\\\/]node_modules[\\\\/](?:@ctrl[\\\\/]tinycolor|@wxt-dev[\\\\/]storage|@noble[\\\\/][^\\\\/]+|dequal|async-mutex)[\\\\/]|[\\\\/]src[\\\\/]shared[\\\\/](?!text[\\\\/]htmlEntities(?:\\.[jt]s)?$)|[\\\\/]src[\\\\/]core[\\\\/](?:language|config|glossary|privacy|site-adaptation|download|context-menu|messaging|personal-corrections|translation)[\\\\/]|[\\\\/](?:${SHARED_CORE_CHUNK_MODULE_PATHS
+        .map(escapeChunkModulePath)
         .join('|')})(?:\\.[jt]s)?$)`,
     'u',
 );
@@ -1424,7 +1500,7 @@ export function configureSharedContentScriptBuild(
     const build = config.build ??= {};
     build.modulePreload = false;
     const applyOutput = (container: {output?: unknown; preserveEntrySignatures?: unknown; input?: unknown}): void => {
-        container.preserveEntrySignatures = 'exports-only';
+        container.preserveEntrySignatures = 'allow-extension';
         if (container.input && typeof container.input === 'object' && !Array.isArray(container.input)) {
             const inputRecord = container.input as Record<string, string>;
             for (const target of SHARED_CONTENT_BRIDGE_TARGETS) {
@@ -1441,9 +1517,17 @@ export function configureSharedContentScriptBuild(
             if (target.codeSplitting === undefined && target.manualChunks === undefined) {
                 target.codeSplitting = {
                     groups: [
-                        {name: 'cs-shared-core', priority: 35, test: SHARED_CORE_CHUNK_PATTERN},
+                        // 必须关闭 includeDependenciesRecursively：防止上层域块反向吞并 cs-shared-core，同时防止 cs-shared-core 误吞更低优先级的叶块（如 cs-html-entities / cs-defuddle）。
+                        {name: 'cs-site-adaptation', priority: 42, includeDependenciesRecursively: false, test: SHARED_SITE_ADAPTATION_CHUNK_PATTERN},
+                        {name: 'cs-translation-dom', priority: 41, includeDependenciesRecursively: false, test: SHARED_TRANSLATION_DOM_CHUNK_PATTERN},
+                        {name: 'cs-lang-detect', priority: 40, includeDependenciesRecursively: false, test: SHARED_LANG_DETECT_CHUNK_PATTERN},
+                        {name: 'cs-highlight', priority: 40, includeDependenciesRecursively: false, test: SHARED_HIGHLIGHT_CHUNK_PATTERN},
+                        {name: 'cs-shared-core', priority: 35, includeDependenciesRecursively: false, test: SHARED_CORE_CHUNK_PATTERN},
                         {name: 'vue-runtime', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]|[\\/]src[\\/]ui[\\/]i18n[\\/]legacyDom(?:\.[jt]s)?$)/u},
-                        {name: 'cs-extractor', priority: 28, test: /(?:[\\/]node_modules[\\/](?:defuddle|turndown|mathml-to-latex|entities)[\\/]|fluentread-entities-slim|[\\/]src[\\/](?:services[\\/]translation[\\/]context[\\/]markdown|shared[\\/]text[\\/]htmlEntities)(?:\.[jt]s)?$)/u},
+                        {name: 'cs-html-entities', priority: 30, test: /(?:[\\/]node_modules[\\/]entities[\\/]|fluentread-entities-slim|[\\/]src[\\/]shared[\\/]text[\\/]htmlEntities(?:\.[jt]s)?$)/u},
+                        {name: 'cs-mathml', priority: 29, test: /[\\/]node_modules[\\/]mathml-to-latex[\\/]/u},
+                        {name: 'cs-markdown', priority: 28, test: /(?:[\\/]node_modules[\\/]turndown[\\/]|[\\/]src[\\/]services[\\/]translation[\\/]context[\\/]markdown(?:\.[jt]s)?$)/u},
+                        {name: 'cs-defuddle', priority: 28, test: /[\\/]node_modules[\\/]defuddle[\\/]/u},
                     ],
                 };
             }
@@ -1467,7 +1551,8 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
             groups: [
                 // 将极小的 Vite 异步预加载辅助函数独立成块，防止 Rolldown 将其塞进重型功能块导致 popup/options 冷启动连带拉入 AI/OCR/PDF 运行时。
                 {name: 'vite-preload', priority: 50, test: /vite[\\/]preload-helper\.js$/u},
-                {name: 'vendor-storage', priority: 35, test: /[\\/]node_modules[\\/](?:dexie|jszip|pako|@noble[\\/])[\\/]/u},
+                {name: 'vendor-storage', priority: 35, test: /[\\/]node_modules[\\/](?:dexie|@noble[\\/][^\\/]+)[\\/]/u},
+                {name: 'vendor-archive', priority: 35, test: /[\\/]node_modules[\\/](?:jszip|pako)[\\/]/u},
                 {name: 'vue-runtime', priority: 30, test: /[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]/u},
                 {name: 'domain-parser', priority: 30, test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
                 {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!pdfWorkspace(?:\.[jt]s)?$)|fluentread-compact-zh-cn)/u},

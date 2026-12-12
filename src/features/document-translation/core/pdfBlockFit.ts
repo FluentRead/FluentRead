@@ -51,6 +51,8 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     const columnMargin = page.blocks.reduce((min, candidate) =>
         candidate.x > 0 && candidate.width > 0 ? Math.min(min, candidate.x) : min, contentWidth * 0.08);
     const maxContentRight = Math.max(contentWidth * 0.5, contentWidth - Math.min(columnMargin, contentWidth * 0.25));
+    const protectedBlocks = page.blocks.filter(candidate => candidate.preserveSource || PROTECTED_KINDS.has(candidate.kind ?? ''));
+    const multiLineBlocks = page.blocks.filter(candidate => candidate.lineCount >= 2 && right(candidate) <= maxContentRight + 4);
     return page.blocks.flatMap(sourceBlock => {
         if (sourceBlock.preserveSource || PROTECTED_KINDS.has(sourceBlock.kind ?? '') || !(sourceBlock.width > 0) || !(sourceBlock.height > 0)) return [];
         const isFigureText = sourceBlock.kind === 'figure-text';
@@ -72,9 +74,8 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
         const rightLimit = boundary ? right(boundary) - 0.5 : captionRegion ? Math.max(right(sourceBlock), right(captionRegion)) : Infinity;
         const bottomLimit = boundary ? bottom(boundary) - 0.5 : contentHeight;
         // 段落末行旁的 QED/式号可能落在该段的外接矩形里；让出右侧这一小条，不能将译文排到保留符号上。
-        const rightInset = page.blocks.reduce((edge, other) => {
-            const protectedSource = other.preserveSource || PROTECTED_KINDS.has(other.kind ?? '');
-            return other !== sourceBlock && protectedSource && other.y < bottom(sourceBlock) && bottom(other) > sourceBlock.y
+        const rightInset = protectedBlocks.reduce((edge, other) => {
+            return other.y < bottom(sourceBlock) && bottom(other) > sourceBlock.y
                 && other.x > sourceBlock.x + sourceBlock.width * 0.75 && other.x < right(sourceBlock) && right(other) >= right(sourceBlock) - sourceBlock.fontSize * 2
                 ? Math.min(edge, other.x - 1.5) : edge;
         }, Math.min(right(sourceBlock), rightLimit));
@@ -95,9 +96,8 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
         let limit = Math.min(contentHeight, bottomLimit);
         // 双栏右栏单行标题/短条目沿用同栏多行段落的右边界，不再被 contentWidth - block.x 误截为 0。
         const sameColumnRight = !boundary && !captionRegion && block.lineCount <= 1 && block.textAlign === 'left'
-            ? page.blocks.reduce((edge, other) => other !== sourceBlock && other.lineCount >= 2
-                && Math.abs(other.x - block.x) <= Math.max(18, block.fontSize * 3)
-                && right(other) > edge && right(other) <= maxContentRight + 4
+            ? multiLineBlocks.reduce((edge, other) => Math.abs(other.x - block.x) <= Math.max(18, block.fontSize * 3)
+                && right(other) > edge
                 ? right(other) : edge, 0)
             : 0;
         let edge = boundary || captionRegion
@@ -117,9 +117,11 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
         const spaceRight = block.lineCount <= 1 && block.textAlign === 'left'
             ? Math.min(maxFigureRight, Math.max(0, usableEdge - right(block)))
             : 0;
-        for (const other of blockNeighbours) {
-            if (other === sourceBlock) continue;
-            if (other.y >= bottom(block) - 1 && other.x < right(block) + spaceRight && right(other) > block.x) limit = Math.min(limit, other.y);
+        if (spaceRight > 0) {
+            for (const other of blockNeighbours) {
+                if (other === sourceBlock) continue;
+                if (other.y >= bottom(block) - 1 && other.x < right(block) + spaceRight && right(other) > block.x) limit = Math.min(limit, other.y);
+            }
         }
         const maxFigureBelow = isFigureText ? Math.max(2, block.fontSize * 0.8) : Infinity;
         const spaceBelow = Math.min(maxFigureBelow, Math.max(0, limit - bottom(block) - 1.5));

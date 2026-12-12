@@ -2953,4 +2953,79 @@ describe('PDF figure hover controls and lightbox comparison', () => {
         await componentFlush();
         expect(state.lightboxTarget).toBeUndefined();
     });
+
+    it('preserves readingPlans, overlayPages, and fallback outlineItems identity across off-screen streaming translations and cleans up observers on switch/unmount', async () => {
+        const unobserved: Element[] = [];
+        vi.stubGlobal('ResizeObserver', class {
+            constructor(callback: ResizeObserverCallback) {resizeCallback = callback;}
+            observe = vi.fn();
+            unobserve = vi.fn((el: Element) => {unobserved.push(el);});
+            disconnect = disconnect;
+        });
+        const twentyPageDoc = model(20);
+        const initialTranslations = Array.from({length: 20}, () => '');
+        const reader = mountReader(twentyPageDoc, 'bilingual', initialTranslations, {presentation: 'readable', translating: true});
+        await componentFlush();
+        const {state, currentTranslations, currentPresentation, currentDocument} = reader;
+        const plansBefore = state.readingPlans;
+        const outlineBefore = state.outlineItems;
+        expect(plansBefore.size).toBeGreaterThan(0);
+        expect(outlineBefore).toHaveLength(20);
+
+        // 后台流式译文到达非当前常驻页（第 15~20 页）：readingPlans 与无书签 fallback outlineItems 必须保持引用稳定，避免触发重排锚点重测。
+        for (let page = 14; page < 20; page += 1) {
+            const next = [...currentTranslations.value];
+            next[page] = `离屏第 ${page + 1} 页译文`;
+            currentTranslations.value = next;
+            await componentFlush();
+            expect(state.readingPlans).toBe(plansBefore);
+            expect(state.outlineItems).toBe(outlineBefore);
+        }
+
+        // 切到原版排版模式：离屏页译文更新时 overlayPages 保持引用稳定，不重复触发像素取色扫描。
+        currentPresentation.value = 'layout';
+        await componentFlush();
+        const overlaysBefore = state.overlayPages;
+        expect(overlaysBefore.size).toBeGreaterThan(0);
+        const nextOffscreen = [...currentTranslations.value];
+        nextOffscreen[18] = '再次更新第 19 页译文';
+        currentTranslations.value = nextOffscreen;
+        await componentFlush();
+        expect(state.overlayPages).toBe(overlaysBefore);
+
+        // 常驻页（第 1 页）译文更新时正常产出新 Map 与译文内容。
+        const nextResident = [...currentTranslations.value];
+        nextResident[0] = '第 1 页译文';
+        currentTranslations.value = nextResident;
+        await componentFlush();
+        expect(state.overlayPages).not.toBe(overlaysBefore);
+        expect(state.overlayPages.get(1)?.[0]?.translated).toBe(true);
+
+        // 搜索后清空搜索词释放 translationLowerCache。
+        state.searchQuery = '第 1 页';
+        await componentFlush();
+        expect(state.searchHits.length).toBeGreaterThan(0);
+        expect(state.translationLowerCache.size).toBeGreaterThan(0);
+        state.searchQuery = '';
+        await componentFlush();
+        expect(state.translationLowerCache.size).toBe(0);
+
+        // 切回重排并切换新文档：旧 readingHosts 从 ResizeObserver 正确解绑且缓存重置。
+        currentPresentation.value = 'readable';
+        await componentFlush();
+        const observedBeforeSwitch = state.readingHosts.size;
+        expect(observedBeforeSwitch).toBeGreaterThan(0);
+        unobserved.length = 0;
+        currentDocument.value = model(3);
+        await componentFlush();
+        expect(unobserved.length).toBeGreaterThanOrEqual(observedBeforeSwitch);
+
+        // 卸载释放所有缓存与页面状态引用。
+        mountedApp.unmount();
+        mountedApp = undefined;
+        expect(state.states.size).toBe(0);
+        expect(state.readingHeights.size).toBe(0);
+        expect(state.blockColors.size).toBe(0);
+        expect(state.translationLowerCache.size).toBe(0);
+    });
 });

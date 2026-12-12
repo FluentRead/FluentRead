@@ -10,9 +10,9 @@
       <template v-if="entry.etymology"><dt>{{ t('dictionary.etymology') }}</dt><dd>{{ entry.etymology }}</dd></template>
       <template v-if="entry.inflections"><dt>{{ t('dictionary.inflections') }}</dt><dd>{{ entry.inflections }}</dd></template>
     </dl>
-    <details v-if="entry.html" class="fr-dictionary-disclosure fr-dictionary-original">
+    <details v-if="entry.html" class="fr-dictionary-disclosure fr-dictionary-original" @toggle="originalOpen = ($event.target as HTMLDetailsElement).open">
       <summary><UiIcon name="chevron-down" :size="13" class="fr-dictionary-chevron" /><span>{{ t('dictionary.original') }}</span></summary>
-      <iframe :srcdoc="originalDocument" sandbox="" :title="t('dictionary.original')" referrerpolicy="no-referrer" />
+      <iframe v-if="originalOpen" :srcdoc="originalDocument" sandbox="" :title="t('dictionary.original')" referrerpolicy="no-referrer" />
     </details>
     <div v-if="entry.webUrl" class="fr-dictionary-web">
       <div class="fr-dictionary-web-actions">
@@ -46,7 +46,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import {computed, ref, watch} from 'vue';
 import type {DictionaryWorkspace} from '@/src/core/config/dictionaryWorkspace';
 import type {DictionaryEntry} from '../dictionary/model';
 import {dictionaryCard, dictionaryCsv, dictionaryMarkdown} from '../dictionary/model';
@@ -56,7 +56,8 @@ import {useUiI18n} from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 const {t} = useUiI18n();
 const props = defineProps<{entry: DictionaryEntry; workspace: DictionaryWorkspace; context: string; explanation: string; dark: boolean}>();
-const webOpen = ref(false), busy = ref(false), message = ref('');
+const originalOpen = ref(false), webOpen = ref(false), busy = ref(false), message = ref('');
+watch(() => props.entry.html, () => { originalOpen.value = false; });
 const card = computed(() => dictionaryCard(props.entry, props.context, props.explanation, props.workspace));
 const originalDocument = computed(() => dictionaryDocument(props.entry.html || '', props.entry.css || '', props.dark));
 function download(format: 'csv' | 'md'): void {

@@ -45,8 +45,14 @@ let persistenceGates:Array<ReturnType<typeof deferred<void>>> = []
 function tabEvent(name:string,...args:any[]){for(const listener of tabEvents[name])listener(...args)}
 function runtimeEvent(message:unknown,sender:unknown){for(const listener of runtimeEvents)listener(message,sender)}
 function deferred<T=unknown>() {let resolve!: (value:T)=>void,reject!: (error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}}
+const rawSetTimeout = globalThis.setTimeout;
 async function settle(){await runtime.nextTick();await Promise.resolve();await runtime.nextTick()}
-async function drain(){for(let i=0;i<10;i++)await settle()}
+async function drain(){
+  for(let i=0;i<10;i++)await settle();
+  if(state?.pageDiagnostic&&!state.thunderbirdPageNotice&&!state.safariSiteAccessPromptVisible&&!document.querySelector('.fluentread-diagnostic')){
+    for(let i=0;i<200&&state?.pageDiagnostic&&!document.querySelector('.fluentread-diagnostic');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
+  }
+}
 function expectCollapsedDiagnostic(){
   expect(document.querySelector('[data-diagnostic-details-toggle]')?.getAttribute('aria-expanded')).toBe('false')
   const notice=document.querySelector('.fluentread-diagnostic')!;expect(notice.querySelectorAll('button')).toHaveLength(1);expect(notice.querySelector('[data-diagnostic-details-toggle]')!.getAttribute('aria-haspopup')).toBe('dialog')
@@ -1414,5 +1420,21 @@ describe('Popup 快捷键提示与能力边界',()=>{
     await mount()
     expect(document.querySelector('[data-testid="thunderbird-auto-translate"]')).toBeNull()
     expect(document.querySelector('[data-popup-module="siteRule"]')).not.toBeNull()
+  })
+  it('异步诊断组件或非默认皮肤品牌装饰加载失败时优雅降级，不留下空白或未捕获错误',async()=>{
+    config.interfaceSkin='sakura'
+    vi.doMock('@/src/features/self-help/ui/DiagnosticNotice.vue',()=>({get default(){throw new Error('chunk load failed')}}))
+    vi.doMock('@/src/ui/components/PopupBrandIcon.vue',()=>({get default(){throw new Error('chunk load failed')}}))
+    await mount()
+    const errorHandler=vi.fn();app.config.errorHandler=errorHandler
+    for(let i=0;i<100&&!document.querySelector('.brand-icon-link img.popup-brand-img');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
+    expect(document.querySelector('.brand-icon-link img.popup-brand-img')?.getAttribute('src')).toBe('/icon/128.png')
+    runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0})
+    for(let i=0;i<100&&!document.querySelector('[data-async-load-error="diagnostic"]');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
+    const fallback=document.querySelector('[data-async-load-error="diagnostic"]')
+    expect(fallback).not.toBeNull()
+    expect(fallback?.getAttribute('role')).toBe('alert')
+    expect(fallback?.textContent).toBe('diagnostics.authentication.summary')
+    expect(errorHandler).not.toHaveBeenCalled()
   })
 })

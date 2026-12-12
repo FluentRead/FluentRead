@@ -121,6 +121,7 @@ import type {ConfigMutationCoordinator} from '@/src/app/background/handlers/conf
 import {
     ONEDRIVE_MESSAGE_TYPE,
     ONEDRIVE_SCOPES,
+    ONEDRIVE_STATE_KEY,
     ONEDRIVE_TOKEN_ENDPOINT,
 } from '@/src/platform/onedrive/constants';
 import {encryptDriveConfig} from '@/src/platform/google-drive/encryption';
@@ -338,5 +339,230 @@ describe('OneDrive sync service and background runtime', () => {
         mocks.tabUpdatedListeners.forEach(fn => fn(42, {status: 'loading'}));
         mocks.tabUpdatedListeners.forEach(fn => fn(42, {status: 'complete'}));
         await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalled());
+    });
+
+    it('defers service initialization while caching idle tab probes and still cleans up persisted MV3 previews after restart', async () => {
+        const mutations: ConfigMutationCoordinator = {run: vi.fn(async <T>(task: () => Promise<T>) => task()) as ConfigMutationCoordinator['run']};
+        const {configStorage} = await import('@/src/platform/storage/configStorageRuntime');
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+
+        // Case 1: No persisted preview — first tab event probes once and caches null; subsequent tab events are O(1) no-ops
+        const idleHandler = createOneDriveSyncRuntime(mutations, {clientId: validClientId});
+        expect(idleHandler.type).toBe(ONEDRIVE_MESSAGE_TYPE);
+        expect(mocks.tabRemovedListeners).toHaveLength(1);
+        expect(mocks.tabUpdatedListeners).toHaveLength(1);
+        expect(configStorage.getItem).not.toHaveBeenCalled();
+
+        mocks.tabRemovedListeners[0]!(99);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        mocks.tabRemovedListeners[0]!(100);
+        mocks.tabUpdatedListeners[0]!(101, {status: 'loading'});
+        await Promise.resolve();
+        expect(configStorage.getItem).toHaveBeenCalledTimes(1);
+
+        // First message lazily initializes the runtime and returns status normally
+        const status = await idleHandler.handle({type: ONEDRIVE_MESSAGE_TYPE, action: 'status'}, trustedContext);
+        expect(status).toMatchObject({success: true, data: {available: true}});
+
+        // Case 2: MV3 SW restart recovery — persisted state.prepared.tabId exists before any message arrives
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+        const persistedState = {
+            version: 1,
+            connected: true,
+            accountId: 'user-1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {
+                id: 'persisted-preview',
+                expiresAt: Date.now() + 60_000,
+                content: 'cipher',
+                tabId: 77,
+                clientId: 'client-77',
+                format: 2,
+                scope: 'settings',
+            },
+        };
+        await configStorage.setItem(ONEDRIVE_STATE_KEY, persistedState);
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+
+        const restartedHandler = createOneDriveSyncRuntime(mutations, {clientId: validClientId});
+        expect(restartedHandler.type).toBe(ONEDRIVE_MESSAGE_TYPE);
+        const restartedRemoved = mocks.tabRemovedListeners[mocks.tabRemovedListeners.length - 1]!;
+        const restartedUpdated = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+
+        // Unrelated tab close probes persisted owner (77) without cancelling or modifying state
+        restartedRemoved(88);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        expect(configStorage.setItem).not.toHaveBeenCalled();
+
+        // Reloading the owning tab (77) before any message arrives lazily initializes and clears state.prepared
+        restartedUpdated(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.setItem).toHaveBeenCalled());
+        const saved = await configStorage.getItem(ONEDRIVE_STATE_KEY) as {prepared?: unknown} | null;
+        expect(saved?.prepared).toBeUndefined();
+    });
+
+    it('does not cancel a newly started prepare when an earlier pre-init loading probe resolves with null', async () => {
+        const mutations: ConfigMutationCoordinator = {run: vi.fn(async <T>(task: () => Promise<T>) => task()) as ConfigMutationCoordinator['run']};
+        const {configStorage} = await import('@/src/platform/storage/configStorageRuntime');
+        vi.mocked(configStorage.getItem).mockClear();
+        const handler = createOneDriveSyncRuntime(mutations, {clientId: validClientId});
+        const onUpdated = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+
+        // Hold the initial pre-init probe in flight until after a prepare message initializes the runtime
+        let resolveProbe!: (value: unknown) => void;
+        const probeDeferred = new Promise<unknown>((resolve) => {resolveProbe = resolve;});
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(probeDeferred);
+
+        // Hold OAuth open until the stale probe has resolved so any erroneous cancelTab(77) would abort it
+        let resolveAuth!: (value: string) => void;
+        const authDeferred = new Promise<string>((resolve) => {resolveAuth = resolve;});
+        let capturedAuthUrl = '';
+        mocks.identity.launchWebAuthFlow.mockImplementationOnce(async ({url}: {url: string}) => {
+            capturedAuthUrl = url;
+            return authDeferred;
+        });
+
+        mocks.prepareHydratedConfigForExport.mockImplementation(async () => makeConfig({theme: 'light'}));
+        vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+            const href = String(url);
+            if (href === ONEDRIVE_TOKEN_ENDPOINT) {
+                return Response.json({
+                    access_token: 'synthetic-token',
+                    token_type: 'Bearer',
+                    expires_in: 3600,
+                    scope: ONEDRIVE_SCOPES.join(' '),
+                });
+            }
+            if (href.includes('/me?$select=')) {
+                return Response.json({id: 'user-1', mail: 'ms@example.invalid'});
+            }
+            if (href.includes('/me/drive/special/approot')) {
+                return Response.json({id: 'approot-1'});
+            }
+            if (href.includes('/me/drive/items/')) {
+                return Response.json({}, {status: 404});
+            }
+            return Response.json({}, {status: 500});
+        }));
+
+        // 1. Tab 77 fires loading -> starts pre-init storage probe
+        onUpdated(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+
+        // 2. Before probe resolves, tab 77 sends prepare -> lazily initializes runtime and starts auth
+        const preparePromise = handler.handle(
+            {type: ONEDRIVE_MESSAGE_TYPE, action: 'prepare', clientId: 'race-client', includeSensitive: false},
+            {sender: {id: 'fixture-extension-id', url: 'chrome-extension://fixture-extension-id/options.html', tab: {id: 77}}} as never,
+        );
+        await vi.waitFor(() => expect(capturedAuthUrl).not.toBe(''));
+
+        // 3. Stale pre-init probe now resolves with null (no persisted preview existed)
+        resolveProbe(null);
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // 4. Complete OAuth -> prepare MUST NOT have been aborted by the stale probe
+        const authState = new URL(capturedAuthUrl).searchParams.get('state')!;
+        resolveAuth(`https://fixture.chromiumapp.org/onedrive?code=race-code&state=${authState}`);
+        const prepared = await preparePromise as {success: boolean; data?: {id?: string}};
+        expect(prepared.success).toBe(true);
+        expect(typeof prepared.data?.id).toBe('string');
+    });
+
+    it('covers pre-init probe failure retry, cached mismatch fast-path, cancelTab error swallow, and mid-probe init races with/without clientId', async () => {
+        const mutations: ConfigMutationCoordinator = {run: vi.fn(async <T>(task: () => Promise<T>) => task()) as ConfigMutationCoordinator['run']};
+        const {configStorage} = await import('@/src/platform/storage/configStorageRuntime');
+
+        // 1. Storage error during pre-init probe is swallowed without poisoning cache; concurrent probes dedupe; next probe retries
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+        const errHandler = createOneDriveSyncRuntime(mutations, {clientId: validClientId});
+        expect(errHandler.type).toBe(ONEDRIVE_MESSAGE_TYPE);
+        const errRemoved = mocks.tabRemovedListeners[mocks.tabRemovedListeners.length - 1]!;
+        let rejectFirst!: (err: Error) => void;
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(new Promise((_, reject) => {rejectFirst = reject;}));
+        errRemoved(11);
+        errRemoved(12); // deduped onto in-flight persistedProbe
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        rejectFirst(new Error('transient read error'));
+        await Promise.resolve();
+        await Promise.resolve();
+        // Cache was NOT poisoned: next event retries getItem and caches null
+        errRemoved(13);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(2));
+
+        // 2. Cached owner mismatch fast-path + owning tab cancelTab rejection swallowed
+        await configStorage.setItem(ONEDRIVE_STATE_KEY, {
+            version: 1,
+            connected: true,
+            accountId: 'user-1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {id: 'p-err', expiresAt: Date.now() + 60_000, content: 'c', tabId: 77, clientId: 'c-77', format: 2, scope: 'settings'},
+        });
+        vi.mocked(configStorage.getItem).mockClear();
+        const swallowHandler = createOneDriveSyncRuntime(mutations, {clientId: validClientId});
+        expect(swallowHandler.type).toBe(ONEDRIVE_MESSAGE_TYPE);
+        const swallowRemoved = mocks.tabRemovedListeners[mocks.tabRemovedListeners.length - 1]!;
+        swallowRemoved(88); // probes & caches {tabId: 77}
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        swallowRemoved(89); // cached mismatch fast-path -> no extra getItem
+        await Promise.resolve();
+        expect(configStorage.getItem).toHaveBeenCalledTimes(1);
+        // Now owning tab 77 hits cached persistedPreview !== undefined, calls cancelTab(77) whose read rejects and is swallowed
+        vi.mocked(configStorage.getItem).mockRejectedValueOnce(new Error('cancelTab read failure'));
+        swallowRemoved(77);
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(2));
+
+        // 3. Mid-probe init race WITH owner.clientId -> clears exact stale persisted preview via cancel(id, tabId, clientId)
+        const staleWithClient = {
+            version: 1,
+            connected: true,
+            accountId: 'user-1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {id: 'stale-1', expiresAt: Date.now() + 60_000, content: 'c', tabId: 77, clientId: 'old-client', format: 2, scope: 'settings'},
+        };
+        await configStorage.setItem(ONEDRIVE_STATE_KEY, staleWithClient);
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+        const raceWithClient = createOneDriveSyncRuntime(mutations, {clientId: validClientId});
+        const raceUpdated1 = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+        let resolveStale1!: (v: unknown) => void;
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(new Promise(r => {resolveStale1 = r;}));
+        raceUpdated1(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        await raceWithClient.handle({type: ONEDRIVE_MESSAGE_TYPE, action: 'status'}, trustedContext);
+        resolveStale1(staleWithClient);
+        await vi.waitFor(() => expect(configStorage.setItem).toHaveBeenCalled());
+        expect((await configStorage.getItem(ONEDRIVE_STATE_KEY) as {prepared?: unknown})?.prepared).toBeUndefined();
+
+        // 4. Mid-probe init race WITHOUT owner.clientId -> safely returns undefined without touching persisted state
+        const staleNoClient = {
+            version: 1,
+            connected: true,
+            accountId: 'user-1',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {id: 'stale-2', expiresAt: Date.now() + 60_000, content: 'c', tabId: 77, format: 2, scope: 'settings'},
+        };
+        await configStorage.setItem(ONEDRIVE_STATE_KEY, staleNoClient);
+        vi.mocked(configStorage.getItem).mockClear();
+        vi.mocked(configStorage.setItem).mockClear();
+        const raceNoClient = createOneDriveSyncRuntime(mutations, {clientId: validClientId});
+        const raceUpdated2 = mocks.tabUpdatedListeners[mocks.tabUpdatedListeners.length - 1]!;
+        let resolveStale2!: (v: unknown) => void;
+        vi.mocked(configStorage.getItem).mockReturnValueOnce(new Promise(r => {resolveStale2 = r;}));
+        raceUpdated2(77, {status: 'loading'});
+        await vi.waitFor(() => expect(configStorage.getItem).toHaveBeenCalledTimes(1));
+        await raceNoClient.handle({type: ONEDRIVE_MESSAGE_TYPE, action: 'status'}, trustedContext);
+        resolveStale2(staleNoClient);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(configStorage.setItem).not.toHaveBeenCalled();
     });
 });

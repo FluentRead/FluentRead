@@ -52,7 +52,14 @@ function deferred<T>() {
     return {promise, resolve, reject};
 }
 const audioResult = () => ({audio: new Uint8Array([1, 2, 3]).buffer, contentType: 'audio/wav' as const, voice: 'test'});
+const rawSetImmediate = globalThis.setImmediate;
 async function settle() {for (let i = 0; i < 8; i++) {await Promise.resolve(); await nextTick();}}
+async function waitForSelector(root: ParentNode, selector: string) {
+    for (let i = 0; i < 200 && !root.querySelector(selector); i++) {
+        await new Promise<void>(resolve => rawSetImmediate(resolve));
+        await settle();
+    }
+}
 let app: App | undefined;
 afterEach(async () => {
     app?.unmount(); app = undefined; await settle();
@@ -357,7 +364,7 @@ describe('SelectionTranslator actual client template', () => {
         await selectFromPage();
         expect(doc.querySelector('.fr-word-learning-card')).not.toBeNull();
         expect(doc.querySelector('[data-reading-target]')).toBeNull();
-        click('.fr-study-toolbar button', '读懂'); await settle();
+        click('.fr-study-toolbar button', '读懂'); await waitForSelector(doc, '[data-reading-target]');
         expect(doc.querySelector('[data-reading-target]')?.getAttribute('data-reading-target')).toBe('zh-Hans');
     });
     it('falls back to browser speech after word TTS failure through the rendered button', async () => {
@@ -415,7 +422,7 @@ describe('SelectionTranslator actual client template', () => {
     it('opens learning for a manually reversed Chinese selection with the effective languages', async () => {
         ports.config.from = 'auto'; ports.config.selectionTranslatorBidirectional = true;
         ports.config.harness.enabled = true;
-        await mount('这是一段中文'); click('.fr-study-toolbar button', '读懂'); await settle();
+        await mount('这是一段中文'); click('.fr-study-toolbar button', '读懂'); await waitForSelector(doc, '[data-reading-target]');
         expect(doc.querySelector('[data-reading-target]')?.getAttribute('data-reading-target')).toBe('en');
         expect(doc.querySelector('[data-reading-source]')?.getAttribute('data-reading-source')).toBe('zh-Hans');
     });

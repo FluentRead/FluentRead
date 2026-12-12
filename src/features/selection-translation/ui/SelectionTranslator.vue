@@ -311,7 +311,7 @@ import {inferWordSpeechLanguage, loadBrowserSpeechVoices, selectBrowserSpeechVoi
 import SpeechFollowText from './SpeechFollowText.vue';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {hypothesisSelectionAnchor} from '@/src/features/hypothesis/public';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
 import {getSafeVisualViewportRect, getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
@@ -325,7 +325,6 @@ import {detectlang, shouldSkipChineseSelection, shouldSkipTranslationForTarget} 
 import { matchesConfiguredHotkey, matchesModifierOnlyHotkey, resolveConfiguredHotkey } from '@/src/core/hotkey';
 import {describePartOfSpeech} from '@/src/core/language/partOfSpeech';
 import type { WordCardData, WordPronunciation } from '@/src/features/selection-translation/services/wordDictionary';
-import DictionaryCardTools from './DictionaryCardTools.vue';
 import {EMPTY_DICTIONARY_FIELDS} from '@/src/core/config/dictionaryWorkspace';
 import {normalizeDictionaryWord} from '../dictionary/model';
 import { isSingleEnglishWord, normalizeEnglishWord } from '@/src/features/selection-translation/services/wordNormalization';
@@ -337,7 +336,7 @@ import { createSelectionTtsContentController } from '@/src/features/selection-tr
 import { setSelectionContextMenuHandler } from '@/src/features/selection-translation/content/contextMenuBridge';
 import {normalizeSelectionPageZoom, SELECTION_PAGE_ZOOM_CHANGED, SELECTION_PAGE_ZOOM_REQUEST} from '@/src/features/selection-translation/pageZoom';
 import { VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE, type VocabularyBookResponse } from '@/src/features/vocabulary/protocol';
-import {ReadingPanel} from '@/src/features/reading-assistant/ui/panel/public';
+import type {ReadingPanel as ReadingPanelComponent} from '@/src/features/reading-assistant/ui/panel/public';
 import {captureReadingSelection, createReadingEvidenceAnchor, type ReadingEvidenceAnchor, type ReadingSelection} from '@/src/features/reading-assistant/public';
 import {captureMaterialSelection, beginMaterialCapture, completeMaterialCapture} from '@/src/features/vocabulary/material/public';
 import {projectMaterialOriginalText} from '@/src/features/vocabulary/material/text/public';
@@ -370,6 +369,40 @@ const props = defineProps<{
 }>();
 const uiI18n = useUiI18n();
 const {t, translateLegacy} = uiI18n;
+const dictionaryToolsFallback = {
+  setup() {
+    return () => h('p', {
+      class: 'fr-word-fallback-note',
+      'data-async-load-error': 'dictionary',
+      'data-i18n-ignore': '',
+      role: 'status',
+    }, [h('span', t('diagnostics.context-invalid.title'))]);
+  },
+};
+const DictionaryCardTools = defineAsyncComponent({
+  loader: () => import('./DictionaryCardTools.vue').then(mod => mod.default).catch(() => dictionaryToolsFallback),
+  onError(_error, _retry, fail) { fail(); },
+  errorComponent: dictionaryToolsFallback,
+});
+const readingPanelFallback = {
+  setup() {
+    return () => h('div', {
+      class: 'fr-error-state',
+      'data-async-load-error': 'reading',
+      'data-i18n-ignore': '',
+    }, [
+      h('div', {role: 'alert'}, [
+        h('h3', t('diagnostics.context-invalid.title')),
+        h('p', t('diagnostics.context-invalid.detail')),
+      ]),
+    ]);
+  },
+};
+const ReadingPanel = defineAsyncComponent({
+  loader: () => import('@/src/features/reading-assistant/ui/panel/public').then(mod => mod.ReadingPanel).catch(() => readingPanelFallback),
+  onError(_error, _retry, fail) { fail(); },
+  errorComponent: readingPanelFallback,
+});
 const shareCardAvailable = computed(() => {
   void selectionConfigVersion.value;
   return showTooltip.value && isShareCardMounted();
@@ -383,7 +416,7 @@ interface ContextMenuSelection { snapshot: SelectionSnapshot; rangeText: string;
 interface SelectionAuthenticationError { request: SelectionContentRequest; requestId: number; service?: string; }
 
 const tooltipRef = useTemplateRef<HTMLElement>('tooltip-ref');
-const readingPanelRef = useTemplateRef<InstanceType<typeof ReadingPanel>>('reading-panel-ref');
+const readingPanelRef = useTemplateRef<InstanceType<typeof ReadingPanelComponent>>('reading-panel-ref');
 const readingToolsTarget = useTemplateRef<HTMLElement>('reading-tools-target');
 const targetTriggerRef = useTemplateRef<HTMLButtonElement>('target-trigger-ref');
 const targetMenuRef = useTemplateRef<HTMLElement>('target-menu-ref');
@@ -449,12 +482,15 @@ const tooltipStyle = ref<Record<string, string>>({});
 const popupPlacement = ref<'top' | 'bottom'>('bottom');
 const pageZoom = ref(1);
 const viewportKey = (rect: {left: number; top: number; right: number; bottom: number}) => `${rect.left},${rect.top},${rect.right},${rect.bottom}`;
+const initialRawViewport = getVisualViewportRect();
 let safeViewportInsets = {left: 0, top: 0, right: 0, bottom: 0};
-let lastRawViewportKey = '';
+let safeViewportInsetsMeasured = false;
+let lastRawViewportKey = viewportKey(initialRawViewport);
 function readSafeViewportAndCacheInsets() {
   const raw = getVisualViewportRect();
   lastRawViewportKey = viewportKey(raw);
   const safe = getSafeVisualViewportRect();
+  safeViewportInsetsMeasured = true;
   safeViewportInsets = {
     left: Math.max(0, safe.left - raw.left),
     top: Math.max(0, safe.top - raw.top),
@@ -466,6 +502,13 @@ function readSafeViewportAndCacheInsets() {
 function refreshViewportSize(): void {
   const raw = getVisualViewportRect();
   const key = viewportKey(raw);
+  if (!safeViewportInsetsMeasured) {
+    const rawChanged = key !== lastRawViewportKey;
+    const unchangedFromInitial = toRaw(viewportSize.value) === initialRawViewport;
+    const safe = readSafeViewportAndCacheInsets();
+    if (unchangedFromInitial || rawChanged) viewportSize.value = safe;
+    return;
+  }
   if (key === lastRawViewportKey) return;
   lastRawViewportKey = key;
   const left = raw.left + safeViewportInsets.left;
@@ -474,7 +517,7 @@ function refreshViewportSize(): void {
   const bottom = Math.max(top + 1, raw.bottom - safeViewportInsets.bottom);
   viewportSize.value = {left, top, right, bottom, width: right - left, height: bottom - top};
 }
-const viewportSize = ref(readSafeViewportAndCacheInsets());
+const viewportSize = ref(initialRawViewport);
 const touchInteraction = ref(false);
 const px = (value: number) => value + 'px';
 const noticeViewportStyle = computed(() => {
@@ -789,6 +832,7 @@ const formattedTargetOptions = computed(() => {
   });
 });
 const filteredTargetOptions = computed(() => {
+  if (!targetMenuOpen.value) return [];
   const query = targetSearchQuery.value.trim().toLowerCase();
   if (!query) return formattedTargetOptions.value;
   return formattedTargetOptions.value.filter(option => (
@@ -798,6 +842,7 @@ const filteredTargetOptions = computed(() => {
   ));
 });
 watch(filteredTargetOptions, options => {
+  if (!targetMenuOpen.value) return;
   const selectedIndex = options.findIndex(item => item.value === effectiveTargetLanguage.value);
   highlightedTargetIndex.value = selectedIndex >= 0 ? selectedIndex : 0;
 });
@@ -1189,6 +1234,7 @@ function resetPopupGeometry(): void {
 function applyManualPopupGeometry(measured?: Pick<DOMRect, 'width'>): void {
   const element = tooltipRef.value;
   if (!element || !manualPopupPosition) return;
+  refreshViewportSize();
   const scale = popupScale.value;
   const viewport = viewportSize.value;
   const width = Math.min(manualPopupSize?.width ?? measured?.width ?? element.getBoundingClientRect().width, Math.max(1, viewport.width - 24));
@@ -1468,6 +1514,12 @@ function handleViewportResize(): void {
   readingPanelRef.value?.closeTools();
   // 视口宽度会改变自动卡片的真实宽度，不能继续用按下时的旧矩形夹边。
   stopPopupGesture();
+  if (!showTooltip.value && !showIndicator.value && !snapshot.value && !noticeMessage.value) {
+    safeViewportInsetsMeasured = false;
+    lastRawViewportKey = '';
+    pageZoomSynced = false;
+    return;
+  }
   viewportSize.value = readSafeViewportAndCacheInsets();
   if (import.meta.env.BROWSER === 'safari' && readingKeyboardFocus) {
     const focus = readingKeyboardFocus, previous = focus.revealViewport;
@@ -1850,6 +1902,7 @@ async function saveVocabularyEntry(event: MouseEvent): Promise<void> {
 }
 
 function showNotice(message: string, action: 'open-vocabulary' | 'open-local-tts' | null = null, durationMs = 2600): void {
+  refreshViewportSize();
   noticeMessage.value = message;
   noticeAction.value = action;
   if (noticeTimer !== null) window.clearTimeout(noticeTimer);

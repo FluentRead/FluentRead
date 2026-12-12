@@ -2534,3 +2534,341 @@ describe('issue #1251：强制翻译的来源与独立 observer', () => {
         }
     });
 });
+
+describe('runtime hot-path layout batching & observer burst deduplication', () => {
+    it('batches window resize layout refreshes into one shared measurement pass across sibling owners', async () => {
+        const html = `<html><body><main id="shared-main"><section id="shared-sec">${
+            Array.from({length: 12}, (_, index) => `<p id="p-${index}">Paragraph ${index} source text.</p>`).join('')
+        }</section></main></body></html>`;
+        const {document, window} = parseHTML(html);
+        const main = document.getElementById('shared-main') as HTMLElement;
+        const section = document.getElementById('shared-sec') as HTMLElement;
+        const owners = Array.from({length: 12}, (_, index) => document.getElementById(`p-${index}`) as HTMLElement);
+        let sectionStyleReads = 0;
+        let mainStyleReads = 0;
+        const styleStub = {
+            display: 'block',
+            overflow: 'visible',
+            overflowX: 'visible',
+            overflowY: 'visible',
+            textOverflow: 'clip',
+            whiteSpace: 'normal',
+            height: 'auto',
+            maxHeight: 'none',
+            position: 'static',
+            webkitLineClamp: 'none',
+            lineClamp: 'none',
+            getPropertyValue: () => '',
+        };
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => {
+                if (el === section) sectionStyleReads += 1;
+                if (el === main) mainStyleReads += 1;
+                return styleStub;
+            },
+        });
+        try {
+            for (const owner of owners) {
+                const attempt = beginTranslation(owner, 'bilingual', 'content', false, owner.textContent ?? '', [owner.firstChild as Text])!;
+                const wrapper = document.createElement('span');
+                wrapper.className = 'fluent-read-bilingual-content';
+                wrapper.setAttribute('data-fr-translation-owned', 'true');
+                wrapper.textContent = '译文';
+                owner.append(wrapper);
+                setBilingualContent(owner, wrapper);
+                expect(markTranslationComplete(owner, attempt.state, attempt.generation, false)).toBe(true);
+                expect(ensureTranslationTruncationLayout(owner)).toBe(true);
+            }
+            sectionStyleReads = 0;
+            mainStyleReads = 0;
+            window.dispatchEvent(new window.Event('resize'));
+            await Promise.resolve();
+            await Promise.resolve();
+            // 12 个共享同一祖先链的 owner 在单微任务批次中按 O(1) 复用保护与布局读数，而非 12x 重复读取。
+            expect(sectionStyleReads).toBeLessThanOrEqual(2);
+            expect(mainStyleReads).toBeLessThanOrEqual(2);
+        } finally {
+            for (const owner of owners) restoreTranslation(owner);
+        }
+    });
+
+    it('deduplicates ancestor eligibility scans across repeated attribute mutations in one burst', async () => {
+        // 嵌套超过 maxTranslationLayoutAncestorDepth(16)，确保 #host 走 descendant-eligibility 扫描分支。
+        const openWrappers = '<div>'.repeat(18);
+        const closeWrappers = '</div>'.repeat(18);
+        const html = `<html><body><div id="host">${openWrappers}${
+            Array.from({length: 10}, (_, index) => `<p id="item-${index}">Readable sentence ${index}.</p>`).join('')
+        }${closeWrappers}</div></body></html>`;
+        const {document, window} = parseHTML(html);
+        let observerCallback: MutationCallback | undefined;
+        class BurstObserver {
+            constructor(cb: MutationCallback) { observerCallback = cb; }
+            observe() {}
+            disconnect() {}
+            takeRecords() { return []; }
+        }
+        Object.defineProperty(document, 'defaultView', {
+            configurable: true,
+            value: {
+                MutationObserver: BurstObserver,
+                HTMLElement: window.HTMLElement,
+                getComputedStyle: window.getComputedStyle.bind(window),
+                addEventListener: window.addEventListener.bind(window),
+                removeEventListener: window.removeEventListener.bind(window),
+            },
+        });
+        const host = document.getElementById('host') as HTMLElement;
+        const owners = Array.from({length: 10}, (_, index) => document.getElementById(`item-${index}`) as HTMLElement);
+        try {
+            for (const owner of owners) {
+                const attempt = beginTranslation(owner, 'bilingual', 'content', false, owner.textContent ?? '', [owner.firstChild as Text])!;
+                const wrapper = document.createElement('span');
+                wrapper.className = 'fluent-read-bilingual-content';
+                wrapper.setAttribute('data-fr-translation-owned', 'true');
+                wrapper.textContent = '译文';
+                owner.append(wrapper);
+                setBilingualContent(owner, wrapper);
+                markTranslationComplete(owner, attempt.state, attempt.generation, false);
+                ensureTranslationTruncationLayout(owner);
+            }
+            expect(observerCallback).toBeDefined();
+            const containsSpy = vi.spyOn(host, 'contains');
+            host.setAttribute('translate', 'no');
+            // 同一检查点内 50 条同祖先属性变更只扫描 1 轮（10 次 contains），而非 50 * 10 = 500 次。
+            const burst = Array.from({length: 50}, () => ({
+                type: 'attributes',
+                target: host,
+                attributeName: 'translate',
+                oldValue: null,
+                addedNodes: [] as unknown as NodeList,
+                removedNodes: [] as unknown as NodeList,
+            } as unknown as MutationRecord));
+            observerCallback!(burst, {} as MutationObserver);
+            expect(containsSpy).toHaveBeenCalledTimes(owners.length);
+            await Promise.resolve();
+            await Promise.resolve();
+            for (const owner of owners) {
+                expect(getTranslationState(owner)).toBeUndefined();
+            }
+        } finally {
+            for (const owner of owners) restoreTranslation(owner);
+        }
+    });
+
+    it('reuses a single synchronous getComputedStyle cache inside createBilingualTranslationContent', async () => {
+        const {document, window} = parseHTML('<html><body><ul><li id="li-target">List item source text.</li></ul></body></html>');
+        vi.stubGlobal('document', document);
+        vi.stubGlobal('window', window);
+        vi.stubGlobal('Node', window.Node);
+        vi.stubGlobal('Element', window.Element);
+        vi.stubGlobal('HTMLElement', window.HTMLElement);
+        const li = document.getElementById('li-target') as HTMLElement;
+        let liStyleReads = 0;
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => {
+                if (el === li) liStyleReads += 1;
+                return {
+                    display: 'list-item',
+                    listStylePosition: 'outside',
+                    cssFloat: 'none',
+                    fontFamily: 'Inter, sans-serif',
+                    writingMode: 'horizontal-tb',
+                    position: 'static',
+                    blockSize: '20px',
+                    boxSizing: 'content-box',
+                    overflow: 'visible',
+                    overflowY: 'visible',
+                    height: 'auto',
+                    getPropertyValue: () => '',
+                };
+            },
+        });
+        try {
+            const {appendBilingualTranslation} = await import('@/src/features/full-page-translation/content/renderer');
+            const wrapper = appendBilingualTranslation(li, '列表项译文。', {
+                sourceText: 'List item source text.',
+                matchSourceFont: true,
+                translationBeforeOriginal: true,
+            });
+            expect(wrapper.isConnected).toBe(true);
+            // applyTranslationFontFamily + prepareBilingualFlowLayout + prepareInsideListTranslation 共用同一次计算样式缓存（1 次，而非 3 次）。
+            expect(liStyleReads).toBe(1);
+            wrapper.remove();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('re-registers layout MutationObserver and resize listener for direct body children after bilingual -> single -> bilingual round-trip', async () => {
+        const {resetTranslationPresentation} = await import('@/src/features/full-page-translation/content/state');
+        const {document, window} = parseHTML('<html><body><p id="direct-body-child">Direct body paragraph.</p></body></html>');
+        const observers: Array<{callback: MutationCallback; observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>}> = [];
+        class RoundTripObserver {
+            observe = vi.fn();
+            disconnect = vi.fn();
+            constructor(readonly callback: MutationCallback) { observers.push(this); }
+        }
+        let resizeListenerCount = 0;
+        const addListener = window.addEventListener.bind(window);
+        const removeListener = window.removeEventListener.bind(window);
+        Object.defineProperty(document, 'defaultView', {
+            configurable: true,
+            value: {
+                MutationObserver: RoundTripObserver,
+                HTMLElement: window.HTMLElement,
+                getComputedStyle: window.getComputedStyle.bind(window),
+                addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+                    if (type === 'resize') resizeListenerCount += 1;
+                    addListener(type, listener);
+                },
+                removeEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+                    if (type === 'resize') resizeListenerCount -= 1;
+                    removeListener(type, listener);
+                },
+            },
+        });
+        const owner = document.getElementById('direct-body-child') as HTMLElement;
+        try {
+            const attempt = beginTranslation(owner, 'bilingual', 'content', false, owner.textContent ?? '', [owner.firstChild as Text])!;
+            const wrapper1 = document.createElement('span');
+            wrapper1.className = 'fluent-read-bilingual-content';
+            wrapper1.setAttribute('data-fr-translation-owned', 'true');
+            wrapper1.textContent = '首次双语译文';
+            owner.append(wrapper1);
+            setBilingualContent(owner, wrapper1);
+            markTranslationComplete(owner, attempt.state, attempt.generation, false);
+            expect(ensureTranslationTruncationLayout(owner)).toBe(true);
+            expect(observers).toHaveLength(1);
+            expect(resizeListenerCount).toBe(1);
+
+            // 切到仅译文：释放观察器与 resize 监听（直接 body 子节点的 ancestors 为空）。
+            resetTranslationPresentation(owner, attempt.state, 'single');
+            expect(observers[0]!.disconnect).toHaveBeenCalledOnce();
+            expect(resizeListenerCount).toBe(0);
+
+            // 切回双语：必须重新注册文档观察器与 resize 监听。
+            resetTranslationPresentation(owner, attempt.state, 'bilingual');
+            const wrapper2 = document.createElement('span');
+            wrapper2.className = 'fluent-read-bilingual-content';
+            wrapper2.setAttribute('data-fr-translation-owned', 'true');
+            wrapper2.textContent = '恢复双语译文';
+            owner.append(wrapper2);
+            setBilingualContent(owner, wrapper2);
+            expect(ensureTranslationTruncationLayout(owner)).toBe(true);
+            expect(observers).toHaveLength(2);
+            expect(resizeListenerCount).toBe(1);
+
+            // 新注册的观察器对后续宿主禁译变更依然实时生效。
+            owner.setAttribute('translate', 'no');
+            observers[1]!.callback([{
+                type: 'attributes',
+                target: owner,
+                attributeName: 'translate',
+                oldValue: null,
+                addedNodes: [] as unknown as NodeList,
+                removedNodes: [] as unknown as NodeList,
+            } as unknown as MutationRecord], {} as MutationObserver);
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(getTranslationState(owner)).toBeUndefined();
+            expect(resizeListenerCount).toBe(0);
+        } finally {
+            restoreTranslation(owner);
+        }
+    });
+
+    it('invalidates shared batch measurements and readCache immediately when an owner mutates DOM mid-flush', async () => {
+        const {document, window} = parseHTML(
+            '<html><body><div id="clip-box"><p id="batch-a">Paragraph A.</p><p id="batch-b">Paragraph B.</p><p id="batch-c">Paragraph C.</p></div></body></html>',
+        );
+        const clipBox = document.getElementById('clip-box') as HTMLElement;
+        const ownerA = document.getElementById('batch-a') as HTMLElement;
+        const ownerB = document.getElementById('batch-b') as HTMLElement;
+        const ownerC = document.getElementById('batch-c') as HTMLElement;
+        let clipBoxStyleReads = 0;
+        let clipBoxRectReads = 0;
+        let clipBoxExpanded = false;
+        const baseStyle = {
+            display: 'block',
+            overflow: 'visible',
+            overflowX: 'visible',
+            overflowY: 'visible',
+            textOverflow: 'clip',
+            whiteSpace: 'normal',
+            height: '40px',
+            maxHeight: 'none',
+            position: 'static',
+            webkitLineClamp: 'none',
+            lineClamp: 'none',
+            getPropertyValue: () => '',
+        };
+        const neutralStyle = {...baseStyle, height: 'auto'};
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => {
+                if (el === clipBox) {
+                    clipBoxStyleReads += 1;
+                    return clipBoxExpanded ? neutralStyle : baseStyle;
+                }
+                return neutralStyle;
+            },
+        });
+        Object.defineProperty(clipBox, 'getBoundingClientRect', {
+            configurable: true,
+            value: () => {
+                clipBoxRectReads += 1;
+                return {top: 0, left: 0, right: 300, bottom: 40, width: 300, height: 40};
+            },
+        });
+        Object.defineProperty(clipBox, 'clientHeight', {configurable: true, get: () => 40});
+        // 仅当 ownerB 的译文重新挂回后，clipBox 才发生纵向溢出（scrollHeight 变为 120）。
+        Object.defineProperty(clipBox, 'scrollHeight', {
+            configurable: true,
+            get: () => (ownerB.querySelector('.fluent-read-bilingual-content') ? 120 : 40),
+        });
+        for (const el of [ownerA, ownerB, ownerC]) {
+            Object.defineProperty(el, 'getBoundingClientRect', {
+                configurable: true,
+                value: () => ({top: 0, left: 0, right: 300, bottom: ownerB.querySelector('.fluent-read-bilingual-content') ? 120 : 20, width: 300, height: 20}),
+            });
+            Object.defineProperty(el, 'clientHeight', {configurable: true, get: () => 20});
+            Object.defineProperty(el, 'scrollHeight', {configurable: true, get: () => 20});
+        }
+        try {
+            const wrappers = new Map<HTMLElement, HTMLElement>();
+            for (const owner of [ownerA, ownerB, ownerC]) {
+                const attempt = beginTranslation(owner, 'bilingual', 'content', false, owner.textContent ?? '', [owner.firstChild as Text])!;
+                const wrapper = document.createElement('span');
+                wrapper.className = 'fluent-read-bilingual-content';
+                wrapper.setAttribute('data-fr-translation-owned', 'true');
+                wrapper.textContent = '译文';
+                owner.append(wrapper);
+                setBilingualContent(owner, wrapper);
+                wrappers.set(owner, wrapper);
+                markTranslationComplete(owner, attempt.state, attempt.generation, false);
+                // 初始化时 clipBox 尚未溢出（先用 neutral 模式初始化，再开启 overflow）。
+                clipBoxExpanded = true;
+                expect(ensureTranslationTruncationLayout(owner)).toBe(true);
+            }
+            // 移除 ownerB 的译文节点以模拟宿主卸载（批内刷新时 ownerB 将重挂译文，导致 clipBox 从不溢出变为溢出）。
+            wrappers.get(ownerB)!.remove();
+            clipBoxExpanded = false;
+            clipBoxStyleReads = 0;
+            clipBoxRectReads = 0;
+
+            window.dispatchEvent(new window.Event('resize'));
+            await Promise.resolve();
+            await Promise.resolve();
+
+            // ownerB 重挂译文后必须立即失效批次缓存，让 ownerB/ownerC 读到重挂后的新几何并解除 clipBox 固定高度溢出。
+            expect(ownerB.querySelector('.fluent-read-bilingual-content')).not.toBeNull();
+            expect(clipBoxRectReads).toBeGreaterThanOrEqual(2);
+            expect(clipBoxStyleReads).toBeGreaterThanOrEqual(2);
+            expect(clipBox.style.getPropertyValue('height')).toBe('auto');
+        } finally {
+            for (const owner of [ownerA, ownerB, ownerC]) restoreTranslation(owner);
+        }
+    });
+});

@@ -2131,6 +2131,8 @@ describe('public mounted YouTube nonfinite time and human track fallback', () =>
   it.each([
     ['普通原文', 'First source sentence.', ['First source sentence.']],
     ['合法重复原文', 'No no', ['No', 'no']],
+    ['合法逗号重复原文', 'Wait, wait', ['Wait,', 'wait']],
+    ['滚动同文行', 'A timed source sentence.', ['A timed source sentence.', 'A timed source sentence.']],
   ] as const)('实际人工目标轨loader命中%s后进入空档，下一轮仍回退原文cue和缓存译文', async (_name, first, parts) => {
     Object.assign(ports.config, {from: 'en', videoPreferHumanSubtitles: true});
     const second = 'Second source sentence.', human = '第一句人工字幕。';
@@ -2168,7 +2170,7 @@ describe('public mounted YouTube nonfinite time and human track fallback', () =>
     try {
       f.emitVideo('timeupdate');
       expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.calls[0][1]).toBe(first);
+      expect(spy.mock.calls[0][1]).toBe(parts.join(' '));
       spy.mockClear();
       f.video.currentTime = 1.5; f.setCaptionSegments([second]); f.emitVideo('timeupdate');
       missSelections = spy.mock.calls.length;
@@ -2180,6 +2182,43 @@ describe('public mounted YouTube nonfinite time and human track fallback', () =>
     expect(f.callsFor(first)).toBe(0); expect(f.callsFor(second)).toBe(1);
     expect(ports.fetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('lang')).sort()).toEqual(['en', 'zh-Hans']);
     expect(missSelections).toBe(1);
+  });
+
+  it('人工目标轨命中但未匹配原文时间轴 cue 时回退 DOM 原文，手动校时后沿用校时时间轴原文', async () => {
+    Object.assign(ports.config, {from: 'en', videoPreferHumanSubtitles: true});
+    const rawDomSource = 'Fallback DOM caption without timed source cue.';
+    const timedSource = 'Adjusted timed source sentence.';
+    const human = '人工目标轨译文。';
+    const f = fixture(undefined, 'youtube'); f.video.currentTime = .5;
+    const script = f.document.createElement('script');
+    script.textContent = 'var ytInitialPlayerResponse=' + JSON.stringify({videoDetails: {videoId: 'cue-proof'}, captions: {
+      playerCaptionsTracklistRenderer: {captionTracks: [
+        {baseUrl: 'https://www.youtube.com/api/timedtext?v=cue-proof&lang=zh-Hans', languageCode: 'zh-Hans', name: {simpleText: '简体中文'}},
+      ]},
+    }}) + ';';
+    f.document.head.appendChild(script);
+    const json3 = (events: {tStartMs: number; dDurationMs: number; segs: {utf8: string}[]}[]) => JSON.stringify({events});
+    ports.fetch.mockImplementation(async (input: string) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get('lang') === 'zh-Hans') {
+        return new Response(json3([{tStartMs: 0, dDurationMs: 2000, segs: [{utf8: human}]}]));
+      }
+      throw new Error('Unexpected fallback timedtext language: ' + url.searchParams.get('lang'));
+    });
+
+    f.setCaption(rawDomSource);
+    const dispose = f.start(); await settle();
+    expect(f.displayed()).toMatchObject({source: rawDomSource, translated: human});
+    expect(ports.translate).not.toHaveBeenCalled();
+
+    // 存在原文时间轴且处于手动校时状态时，youtubeSelection 为 undefined，沿用 getCurrentVideoTimeMs 与校时 cue 原文
+    f.emitTimedText([{startMs: 0, durationMs: 2000, text: timedSource}]);
+    f.changeConfig({videoSubtitleOffsetMs: 500});
+    f.video.currentTime = 1.0; f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source: timedSource, translated: human});
+    expect(ports.translate).not.toHaveBeenCalled();
+    f.changeConfig({videoSubtitleOffsetMs: 0});
+    dispose(); await settle();
   });
 });
 

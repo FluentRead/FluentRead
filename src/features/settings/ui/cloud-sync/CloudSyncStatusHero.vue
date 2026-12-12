@@ -11,7 +11,7 @@
         <div class="cloud-hero-provider-row">
           <span class="cloud-hero-dot" :class="statusDotClass" aria-hidden="true" />
           <h3 class="cloud-hero-title" data-testid="cloud-hero-provider">{{ provider }}</h3>
-          <span class="cloud-hero-pill" :class="e2eeBadgeClass" data-testid="cloud-hero-e2ee-badge">
+          <span v-if="available === true" class="cloud-hero-pill" :class="e2eeBadgeClass" data-testid="cloud-hero-e2ee-badge">
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 1.5L3 3.6v3.7c0 3.2 2.1 5.9 5 7.2 2.9-1.3 5-4 5-7.2V3.6L8 1.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
               <path v-if="e2eeTone === 'unlocked' || e2eeTone === 'ready'" d="M5.7 8.1l1.6 1.6 3.1-3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />

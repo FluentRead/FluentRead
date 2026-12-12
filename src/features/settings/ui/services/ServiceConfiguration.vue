@@ -445,8 +445,27 @@
             </div>
           </div>
 
+          <div v-if="compute.showCustomOpenAI && customProvider" class="connection-field" data-testid="custom-service-omit-system-role">
+            <div class="connection-field-label">
+              <strong>{{ t('settings.services.prompts.omitSystemRole') }}</strong>
+              <FieldHelp :content="t('settings.services.prompts.omitSystemRoleHelp')" />
+            </div>
+            <div class="connection-field-control model-thinking-setting">
+              <el-switch
+                :model-value="omitSystemRoleEnabled"
+                :disabled="!active || activeSettingsTab !== 'prompts'"
+                :aria-label="t('settings.services.prompts.omitSystemRole')"
+                data-testid="custom-service-omit-system-role-switch"
+                :onUpdate:modelValue="fieldActions.customOmitSystemRole"
+              />
+            </div>
+          </div>
+
           <div class="prompt-template-list" data-testid="prompt-template-list">
-            <PromptTemplateEditor :model-value="config.system_role[service]" :onUpdate:modelValue="fieldActions.system_role" role="system" :active="active && activeSettingsTab === 'prompts'" :context="config" :context-key="service" />
+            <p v-if="omitSystemRoleEnabled" class="configuration-scope" data-testid="custom-service-omit-system-role-note" role="status">
+              {{ t('settings.services.prompts.omitSystemRoleActiveNote') }}
+            </p>
+            <PromptTemplateEditor :model-value="config.system_role[service]" :onUpdate:modelValue="fieldActions.system_role" role="system" :active="active && activeSettingsTab === 'prompts' && !omitSystemRoleEnabled" :context="config" :context-key="service" />
             <PromptTemplateEditor :model-value="config.user_role[service]" :onUpdate:modelValue="fieldActions.user_role" role="user" :active="active && activeSettingsTab === 'prompts'" :context="config" :context-key="service" />
           </div>
 
@@ -610,7 +629,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:model-thinking': [value: ModelThinkingPreference]
-  'update:custom-provider': [patch: Partial<Pick<CustomOpenAIProvider, 'name' | 'endpoint'>>]
+  'update:custom-provider': [patch: Partial<Pick<CustomOpenAIProvider, 'name' | 'endpoint' | 'omitSystemRole'>>]
   'delete:custom-provider': []
   'remove:service': [service: string]
 }>()
@@ -624,6 +643,7 @@ const compute = toRef(props, 'compute')
 const options = toRef(props, 'options')
 const isValidAzureEndpoint = toRef(props, 'isValidAzureEndpoint')
 const customProvider = toRef(props, 'customProvider')
+const omitSystemRoleEnabled = computed(() => Boolean(compute.value.showCustomOpenAI && customProvider.value?.omitSystemRole === true))
 const { language, t, translateLegacy } = useUiI18n()
 const activeSettingsTab = ref('requests')
 const serviceActionOpen = ref(false)
@@ -705,6 +725,7 @@ const fieldActions = computed(() => {
     customHeaders: setService('customHeaders'), customBody: setService('customBody'), serviceRegion: setService('serviceRegion'),
     myMemoryEmail: own((value: string) => {myMemoryEmailDraft.value = value}), commitMyMemoryEmail: own(commitMyMemoryEmail),
     customName: own((value: string) => updateCustomProvider('name', String(value))), customEndpoint: own((value: string) => updateCustomProvider('endpoint', String(value))),
+    customOmitSystemRole: own((value: boolean) => updateCustomProvider('omitSystemRole', value === true ? true : undefined)),
     firstApiKey: own((value: string) => updateApiKey(0, String(value))), requireApiKey: own((value: boolean) => {compute.value.requireApiKey = value}),
     rotateApiKeys: own(() => setApiKeyRotationEnabled(true)), useFirstApiKey: own(() => setApiKeyRotationEnabled(false)), apiKeyRequirement: own(setApiKeyRequirement),
     modelThinking: own((value: unknown) => {if (isModelThinkingPreference(value)) emit('update:model-thinking', value)}), tab: own((value: string | number) => {activeSettingsTab.value = String(value)}),
@@ -821,7 +842,7 @@ function updateApiKeySummary(): void {
   apiKeySummary.value = summarizeApiKeyChecks(apiKeyChecks.value)
 }
 
-function updateCustomProvider(field: 'name' | 'endpoint', value: string): void {
+function updateCustomProvider<K extends 'name' | 'endpoint' | 'omitSystemRole'>(field: K, value: CustomOpenAIProvider[K]): void {
   if (!active.value) return
   emit('update:custom-provider', {[field]: value})
 }

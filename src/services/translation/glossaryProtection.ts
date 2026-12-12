@@ -41,8 +41,11 @@ export function getGlossaryProtectionEntries(current: TranslationProviderConfigS
 
 /** 独立术语直接复用原文；显式用户译法仍走原有翻译路径。 */
 export function shouldKeepCommonWebTermLabel(current: TranslationProviderConfigSnapshot, origin: string): boolean {
-    return Boolean(current.glossaryMatchContext?.preserveCommonWebTerms && hasOnlyCommonWebTerms(origin)
-        && (!current.glossaryTerms?.length || isGlossaryOnlyResult(current, origin, origin)));
+    if (!current.glossaryMatchContext?.preserveCommonWebTerms || !hasOnlyCommonWebTerms(origin)) return false;
+    const userEntries = resolveSnapshotGlossaryEntries(current, origin);
+    if (!userEntries.length) return true;
+    const packet = protectGlossaryText(origin, userEntries, '0');
+    return packet.restore(packet.text).normalize('NFC') === origin.normalize('NFC');
 }
 
 export function prepareGlossaryRequest(message: TranslationRequestMessage, current: TranslationProviderConfigSnapshot) {

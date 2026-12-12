@@ -937,6 +937,27 @@ describe('配置差异预览', () => {
             before: '无',
             after: '未命名服务（接口：未设置；模型：无）',
         });
+
+        const omitSystemDiff = buildConfigDiff({
+            customOpenAIProviders: [{
+                id: 'custom:plamo',
+                name: 'PLaMo',
+                endpoint: 'https://plamo.example/v1/chat/completions',
+                models: ['plamo-3.0-translate-trial'],
+            }],
+        }, {
+            customOpenAIProviders: [{
+                id: 'custom:plamo',
+                name: 'PLaMo',
+                endpoint: 'https://plamo.example/v1/chat/completions',
+                models: ['plamo-3.0-translate-trial'],
+                omitSystemRole: true,
+            }],
+        });
+        expect(group(omitSystemDiff, 'translationServices')?.changes[0]).toMatchObject({
+            before: 'PLaMo（接口：https://plamo.example/v1/chat/completions；模型：plamo-3.0-translate-trial）',
+            after: 'PLaMo（接口：https://plamo.example/v1/chat/completions；模型：plamo-3.0-translate-trial；省略 system 角色）',
+        });
     });
 
     it('完全剔除凭据字段、疑似凭据字段和非用户配置元数据', () => {

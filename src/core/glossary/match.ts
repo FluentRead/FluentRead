@@ -38,6 +38,7 @@ interface CompiledTermPattern {
     readonly lower: string;
     readonly firstIsWord: boolean;
     readonly lastIsWord: boolean;
+    readonly lastIsSymbol: boolean;
 }
 
 interface PreparedSearchText {
@@ -51,6 +52,7 @@ interface AcOutput {
     readonly length: number;
     readonly firstIsWord: boolean;
     readonly lastIsWord: boolean;
+    readonly lastIsSymbol: boolean;
 }
 
 interface AcNode {
@@ -205,6 +207,29 @@ function isWordCharAt(text: string, index: number): boolean {
     return isWordCharacter(codePointAtIndex(text, index));
 }
 
+function isTrailingTermSymbol(character: string): boolean {
+    return character === '+' || character === '#';
+}
+
+function isSymbolEndBlockedAt(text: string, index: number): boolean {
+    if (index >= text.length) return false;
+    const code = text.charCodeAt(index);
+    return code === 0x2b || code === 0x23 || isWordCharAt(text, index);
+}
+
+function hasValidTermBoundaries(
+    text: string,
+    start: number,
+    end: number,
+    firstIsWord: boolean,
+    lastIsWord: boolean,
+    lastIsSymbol: boolean,
+): boolean {
+    return (!firstIsWord || !isWordCharBefore(text, start))
+        && (!lastIsWord || !isWordCharAt(text, end))
+        && (!lastIsSymbol || !isSymbolEndBlockedAt(text, end));
+}
+
 function codePointBefore(text: string, index: number): string {
     const last = text.charCodeAt(index - 1);
     const start = last >= 0xdc00 && last <= 0xdfff && index > 1
@@ -234,14 +259,17 @@ function getCompiledTermPattern(source: string, caseSensitive: boolean): Compile
     }
     const needle = source.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     const asciiOnly = isAsciiString(source);
+    const firstIsWord = isWordCharacter(codePointAtIndex(source, 0));
+    const lastChar = codePointBefore(source, source.length);
     const compiled: CompiledTermPattern = {
         source,
         caseSensitive,
         pattern: new RegExp(needle, caseSensitive ? 'gu' : 'giu'),
         asciiOnly,
         lower: asciiOnly && !caseSensitive ? source.toLowerCase() : '',
-        firstIsWord: isWordCharacter(codePointAtIndex(source, 0)),
-        lastIsWord: isWordCharacter(codePointBefore(source, source.length)),
+        firstIsWord,
+        lastIsWord: isWordCharacter(lastChar),
+        lastIsSymbol: firstIsWord && isTrailingTermSymbol(lastChar),
     };
     if (compiledPatternCache.size >= COMPILED_PATTERN_CACHE_LIMIT) {
         compiledPatternCache.delete(compiledPatternCache.keys().next().value!);
@@ -277,20 +305,19 @@ function scanGlossaryRanges(
     const compiled = getCompiledTermPattern(source, caseSensitive);
     if (!mayContainTerm(prepared, compiled)) return;
     const {text} = prepared;
-    const {pattern, firstIsWord, lastIsWord} = compiled;
+    const {pattern, firstIsWord, lastIsWord, lastIsSymbol} = compiled;
     pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(text))) {
         const start = match.index;
         const end = start + match[0].length;
-        if ((!firstIsWord || !isWordCharBefore(text, start))
-            && (!lastIsWord || !isWordCharAt(text, end))) {
+        if (hasValidTermBoundaries(text, start, end, firstIsWord, lastIsWord, lastIsSymbol)) {
             pattern.lastIndex = accept({start, end}) ?? end;
         } else pattern.lastIndex = start + codePointAtIndex(text, start).length;
     }
 }
 
-function buildAcAutomaton(patterns: readonly {id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean}[]): AcAutomaton {
+function buildAcAutomaton(patterns: readonly {id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean; lastIsSymbol: boolean}[]): AcAutomaton {
     const nodes: AcNode[] = [{next: new Map(), singleCode: -1, singleNext: 0, fail: 0, link: 0, outputs: []}];
     for (const item of patterns) {
         let state = 0;
@@ -310,6 +337,7 @@ function buildAcAutomaton(patterns: readonly {id: number; pattern: string; first
             length: pattern.length,
             firstIsWord: item.firstIsWord,
             lastIsWord: item.lastIsWord,
+            lastIsSymbol: item.lastIsSymbol,
         });
     }
     const queue: number[] = [];
@@ -342,8 +370,8 @@ function buildAcAutomaton(patterns: readonly {id: number; pattern: string; first
 }
 
 function compileMultiMatcher(entries: readonly {source: string; caseSensitive: boolean}[]): CompiledMultiMatcher {
-    const sensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean}> = [];
-    const insensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean}> = [];
+    const sensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean; lastIsSymbol: boolean}> = [];
+    const insensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean; lastIsSymbol: boolean}> = [];
     const insensitiveIds: number[] = [];
     const regexFallbackIds: number[] = [];
     const sources: string[] = [];
@@ -355,11 +383,13 @@ function compileMultiMatcher(entries: readonly {source: string; caseSensitive: b
         caseSensitives.push(caseSensitive);
         if (!source) continue;
         const firstIsWord = isWordCharacter(codePointAtIndex(source, 0));
-        const lastIsWord = isWordCharacter(codePointBefore(source, source.length));
+        const lastChar = codePointBefore(source, source.length);
+        const lastIsWord = isWordCharacter(lastChar);
+        const lastIsSymbol = firstIsWord && isTrailingTermSymbol(lastChar);
         if (caseSensitive) {
-            sensitivePatterns.push({id, pattern: source, firstIsWord, lastIsWord});
+            sensitivePatterns.push({id, pattern: source, firstIsWord, lastIsWord, lastIsSymbol});
         } else if (SIMPLE_FOLD_SAFE_PATTERN.test(source)) {
-            insensitivePatterns.push({id, pattern: source.toLowerCase(), firstIsWord, lastIsWord});
+            insensitivePatterns.push({id, pattern: source.toLowerCase(), firstIsWord, lastIsWord, lastIsSymbol});
             insensitiveIds.push(id);
         } else {
             regexFallbackIds.push(id);
@@ -418,8 +448,7 @@ function runAcScan(
                 const output = outputs[k]!;
                 const start = i + 1 - output.length;
                 const end = i + 1;
-                if ((!output.firstIsWord || !isWordCharBefore(originalText, start))
-                    && (!output.lastIsWord || !isWordCharAt(originalText, end))) {
+                if (hasValidTermBoundaries(originalText, start, end, output.firstIsWord, output.lastIsWord, output.lastIsSymbol)) {
                     record(output.id, start, end);
                 }
             }

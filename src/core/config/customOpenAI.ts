@@ -25,6 +25,7 @@ export interface CustomOpenAIProvider {
     name: string;
     endpoint: string;
     models: string[];
+    omitSystemRole?: boolean;
 }
 
 export interface CustomOpenAIServiceOption {
@@ -86,11 +87,13 @@ export function normalizeCustomOpenAIProviders(value: unknown): CustomOpenAIProv
         const fallbackIndex = providers.length + 1;
         const name = boundedString(ownProviderValue(item, 'name'), MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH)
             || (id === LEGACY_CUSTOM_OPENAI_PROVIDER_ID ? '自定义接口' : `自定义接口 ${fallbackIndex}`);
+        const omitSystemRole = ownProviderValue(item, 'omitSystemRole') === true;
         providers.push({
             id,
             name,
             endpoint: boundedString(ownProviderValue(item, 'endpoint'), MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH),
             models: normalizeCustomOpenAIModels(ownProviderValue(item, 'models')),
+            ...(omitSystemRole ? {omitSystemRole: true} : {}),
         });
     }
     return providers;
@@ -108,6 +111,14 @@ export function isConfiguredCustomOpenAIProvider(
     serviceId: string,
 ): boolean {
     return getCustomOpenAIProvider(providers, serviceId) !== undefined;
+}
+
+export function shouldOmitCustomOpenAISystemRole(
+    providers: readonly CustomOpenAIProvider[] | undefined,
+    serviceId: string,
+): boolean {
+    return isCustomOpenAIProviderId(serviceId)
+        && getCustomOpenAIProvider(providers, serviceId)?.omitSystemRole === true;
 }
 
 export function getCustomOpenAIProviderLabel(

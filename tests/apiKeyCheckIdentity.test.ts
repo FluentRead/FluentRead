@@ -49,6 +49,8 @@ describe('API key check identity', () => {
             .toBe(createApiKeyCheckRevision(source, 'custom:one'));
         expect(createApiKeyCheckRevision({...source, customOpenAIProviders: [{id: 'custom:one', name: 'One', endpoint: 'https://two.example', models: ['m']}]}, 'custom:one'))
             .not.toBe(createApiKeyCheckRevision(source, 'custom:one'));
+        expect(createApiKeyCheckRevision({...source, customOpenAIProviders: [{id: 'custom:one', name: 'One', endpoint: 'https://one.example', models: ['m'], omitSystemRole: true}]}, 'custom:one'))
+            .not.toBe(createApiKeyCheckRevision(source, 'custom:one'));
         expect(createApiKeyCheckRevision({...source, newApiUrl: 'https://other.example'}, 'openai'))
             .toBe(createApiKeyCheckRevision(source, 'openai'));
         expect(createApiKeyCheckRevision({...source, newApiUrl: 'https://other.example'}, 'newapi'))

@@ -244,6 +244,21 @@ describe('网页翻译配置捕获与词库摘要复用', () => {
         expect(getTranslationPromptConfigFingerprint({
             user_role: {'custom:1': 'Custom {{origin}}'},
         }, 'custom:1')).toMatch(/^prompt-v1:[a-f0-9]{64}$/u);
+        const omittedFingerprint = getTranslationPromptConfigFingerprint({
+            customOpenAIProviders: [{id: 'custom:1', name: 'PLaMo', endpoint: 'https://plamo.example/v1', models: ['plamo-3.0'], omitSystemRole: true}],
+        }, 'custom:1');
+        expect(omittedFingerprint).toMatch(/^prompt-v1:[a-f0-9]{64}$/u);
+        expect(getTranslationPromptConfigFingerprint({
+            customOpenAIProviders: [{id: 'custom:1', name: 'PLaMo', endpoint: 'https://plamo.example/v1', models: ['plamo-3.0'], omitSystemRole: true}],
+            system_role: {'custom:1': 'Ignored system prompt'},
+        }, 'custom:1')).toBe(omittedFingerprint);
+        expect(getTranslationPromptConfigFingerprint({
+            customOpenAIProviders: [{id: 'custom:1', name: 'PLaMo', endpoint: 'https://plamo.example/v1', models: ['plamo-3.0'], omitSystemRole: true}],
+            user_role: {'custom:1': 'Translate: {{origin}}'},
+        }, 'custom:1')).not.toBe(omittedFingerprint);
+        expect(getTranslationPromptConfigFingerprint({
+            customOpenAIProviders: [{id: 'custom:1', name: 'PLaMo', endpoint: 'https://plamo.example/v1', models: ['plamo-3.0']}],
+        }, 'custom:1')).toBeUndefined();
 
         fixture.config.service = 'openai';
         fixture.config.model.openai = 'gpt-4.1';

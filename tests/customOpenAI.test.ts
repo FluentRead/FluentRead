@@ -16,6 +16,7 @@ import {
     MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH,
     normalizeCustomOpenAIProviders,
     removeCustomOpenAIProvider,
+    shouldOmitCustomOpenAISystemRole,
     withCustomOpenAIServiceOptions,
     type CustomOpenAIProvider,
 } from '@/src/core/config/customOpenAI';
@@ -44,25 +45,33 @@ describe('自定义 OpenAI-compatible 服务配置', () => {
         const longEndpoint = ` https://example.com/${'a'.repeat(MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH + 5)} `;
         const normalized = normalizeCustomOpenAIProviders([
             null,
+            {id: 123, name: '非字符串 ID'},
             {id: 'bad', name: '忽略'},
             {
                 id: ' custom:1 ',
                 name: longName,
                 endpoint: longEndpoint,
                 models: [' model-a ', '', 42, 'model-a', CUSTOM_OPENAI_RESERVED_MODEL_ID, 'model-b'],
+                omitSystemRole: true,
             },
             {id: 'custom:1', name: '重复项', endpoint: '', models: []},
-            {id: 'custom:2', name: '', endpoint: '', models: 'invalid'},
-            {id: 'custom', name: '', endpoint: '', models: []},
+            {id: 'custom:2', name: '', endpoint: '', models: 'invalid', omitSystemRole: false},
+            {id: 'custom', name: '', endpoint: '', models: [], omitSystemRole: 'true'},
         ]);
 
         expect(normalized).toHaveLength(3);
-        expect(normalized[0]).toMatchObject({id: 'custom:1', models: ['model-a', 'model-b']});
+        expect(normalized[0]).toMatchObject({id: 'custom:1', models: ['model-a', 'model-b'], omitSystemRole: true});
         expect(normalized[0].name).toHaveLength(MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH);
         expect(normalized[0].endpoint).toHaveLength(MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH);
         expect(normalized[1].name).toBe('自定义接口 2');
         expect(normalized[1].models).toEqual([]);
+        expect(Object.hasOwn(normalized[1], 'omitSystemRole')).toBe(false);
         expect(normalized[2].name).toBe('自定义接口');
+        expect(Object.hasOwn(normalized[2], 'omitSystemRole')).toBe(false);
+        expect(shouldOmitCustomOpenAISystemRole(normalized, 'custom:1')).toBe(true);
+        expect(shouldOmitCustomOpenAISystemRole(normalized, 'custom:2')).toBe(false);
+        expect(shouldOmitCustomOpenAISystemRole(normalized, 'openai')).toBe(false);
+        expect(shouldOmitCustomOpenAISystemRole(undefined, 'custom:1')).toBe(false);
         expect(normalizeCustomOpenAIProviders({})).toEqual([]);
     });
 
@@ -140,6 +149,8 @@ describe('自定义 OpenAI-compatible 服务配置', () => {
             expect(isCustomOpenAIProviderId(generated)).toBe(true);
             expect(generated).toMatch(/^custom:[a-z0-9]+-[a-z0-9]+-[a-z0-9]+$/u);
             expect(() => createNextCustomOpenAIProviderId(undefined, () => 'bad value'))
+                .toThrow('无法生成唯一的自定义服务 ID');
+            expect(() => createNextCustomOpenAIProviderId(undefined, () => 42 as unknown as string))
                 .toThrow('无法生成唯一的自定义服务 ID');
         } finally {
             vi.unstubAllGlobals();

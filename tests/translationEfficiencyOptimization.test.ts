@@ -22,10 +22,13 @@ import {
     TRANSLATION_CACHE_TTL_MS,
 } from '@/src/services/translation/cache';
 import {createTranslationBroker} from '@/src/services/translation/broker';
+import {createTranslationIdentityPolicy} from '@/src/services/translation/requestIdentity';
 import {createTranslationRequestScheduler} from '@/src/services/translation/requestScheduler';
 import {buildOpenAIChatPayload} from '@/src/services/translation/templates';
 import {translateTextBatch} from '@/src/services/translation/client';
 import {defaultOption, resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
+import {prepareConfigForExport, prepareConfigForImport} from '@/src/core/config/transfer';
+import {buildDriveSyncDiff, toDriveSyncConfig} from '@/src/core/config/driveSync';
 import {Config} from '@/src/core/config/model';
 import {config as runtimeConfig} from '@/src/services/config/store';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
@@ -736,5 +739,135 @@ describe('translation efficiency and cost optimizations', () => {
         );
         await expect(hunyuanTranslation(hunyuanReq)).rejects.toMatchObject({statusCode: 429});
         expect(observeResponse).toHaveBeenCalledTimes(2);
+    });
+
+    it('omits system role for custom OpenAI-compatible providers when enabled, merges explicit system prompts, isolates cache identity, and syncs cleanly', () => {
+        const customId = 'custom:plamo';
+        const baseCustomConfig = makeConfig({
+            service: customId,
+            customOpenAIProviders: [{
+                id: customId,
+                name: 'PLaMo',
+                endpoint: 'https://plamo.example/v1/chat/completions',
+                models: ['plamo-3.0-translate-trial'],
+                omitSystemRole: true,
+            }],
+            model: {...new Config().model, [customId]: 'plamo-3.0-translate-trial'},
+            system_role: {...new Config().system_role, [customId]: 'System prompt that must not be sent'},
+            user_role: {...new Config().user_role, [customId]: 'Translate to {{to}}:\n{{origin}}'},
+        });
+        const omittedSnapshot = createTranslationProviderConfigSnapshot(baseCustomConfig);
+        const normalSnapshot = createTranslationProviderConfigSnapshot(makeConfig({
+            ...baseCustomConfig,
+            customOpenAIProviders: [{
+                id: customId,
+                name: 'PLaMo',
+                endpoint: 'https://plamo.example/v1/chat/completions',
+                models: ['plamo-3.0-translate-trial'],
+            }],
+        }));
+
+        // Normal translation & connection test send only role: 'user'
+        const normalTranslationPayload = buildOpenAIChatPayload({
+            current: omittedSnapshot,
+            serviceOverride: customId,
+            origin: 'Hello from FluentRead.',
+            targetLanguage: 'zh-Hans',
+        });
+        expect(normalTranslationPayload.messages).toEqual([
+            {role: 'user', content: 'Translate to Simplified Chinese (zh-Hans):\nHello from FluentRead.'},
+        ]);
+
+        // Summary / explicit systemPrompt merges cleanly into user message instead of sending role: 'system'
+        const summaryPayload = buildOpenAIChatPayload({
+            current: omittedSnapshot,
+            serviceOverride: customId,
+            origin: 'Article body',
+            prompt: 'Summarize this page.',
+            systemPrompt: 'You are a concise summarizer.',
+            targetLanguage: 'zh-Hans',
+        });
+        expect(summaryPayload.messages).toEqual([
+            {role: 'user', content: 'You are a concise summarizer.\n\nSummarize this page.'},
+        ]);
+
+        // Vision input also omits role: 'system'
+        const pngDataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+        const visionPayload = buildOpenAIChatPayload({
+            current: omittedSnapshot,
+            serviceOverride: customId,
+            origin: 'Read caption',
+            imageInput: pngDataUrl,
+            targetLanguage: 'zh-Hans',
+        });
+        expect(visionPayload.messages).toEqual([
+            {
+                role: 'user',
+                content: [
+                    {type: 'text', text: 'Translate to Simplified Chinese (zh-Hans):\nRead caption'},
+                    {type: 'image_url', image_url: {url: pngDataUrl}},
+                ],
+            },
+        ]);
+
+        // When omitSystemRole is off/omitted, standard [system, user] messages are sent
+        const standardPayload = buildOpenAIChatPayload({
+            current: normalSnapshot,
+            serviceOverride: customId,
+            origin: 'Hello from FluentRead.',
+            targetLanguage: 'zh-Hans',
+        });
+        expect(standardPayload.messages).toEqual([
+            {role: 'system', content: 'System prompt that must not be sent'},
+            {role: 'user', content: 'Translate to Simplified Chinese (zh-Hans):\nHello from FluentRead.'},
+        ]);
+
+        // Request cache identity isolates omitSystemRole=true from false, and ignores disabled system_role edits
+        const identityPolicy = createTranslationIdentityPolicy({
+            resolveConfiguredModel,
+            serviceTypes: servicesType,
+            endpointResolver: {
+                aiSdkTransportProfile: 'test',
+                resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://plamo.example/v1/chat/completions'}),
+            },
+            buildTranslationCacheKey: (identity) => JSON.stringify(identity),
+        });
+        const executionFor = (snapshot: TranslationProviderConfigSnapshot) => ({
+            config: snapshot,
+            service: customId,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            enableAIContext: false,
+            nativeBatchEnabled: false,
+            thinking: false as const,
+        });
+        const keyOmitted = identityPolicy.buildCacheKey(executionFor(omittedSnapshot), 'Hello', '', '', 'single');
+        const keyNormal = identityPolicy.buildCacheKey(executionFor(normalSnapshot), 'Hello', '', '', 'single');
+        expect(keyOmitted).not.toBe(keyNormal);
+
+        const editedIgnoredSystemSnapshot = createTranslationProviderConfigSnapshot(makeConfig({
+            ...baseCustomConfig,
+            system_role: {...baseCustomConfig.system_role, [customId]: 'Different ignored system'},
+        }));
+        const keyOmittedEditedSystem = identityPolicy.buildCacheKey(executionFor(editedIgnoredSystemSnapshot), 'Hello', '', '', 'single');
+        expect(keyOmittedEditedSystem).toBe(keyOmitted);
+
+        // Export / import & DriveSync round-trip omitSystemRole cleanly
+        const exported = prepareConfigForExport(baseCustomConfig);
+        expect(exported.customOpenAIProviders[0]).toMatchObject({id: customId, omitSystemRole: true});
+        const imported = prepareConfigForImport(exported, new Config());
+        expect(imported.customOpenAIProviders[0]).toMatchObject({id: customId, omitSystemRole: true});
+        const driveLocal = toDriveSyncConfig(baseCustomConfig);
+        const driveRemote = toDriveSyncConfig({
+            ...baseCustomConfig,
+            customOpenAIProviders: [{
+                id: customId,
+                name: 'PLaMo',
+                endpoint: 'https://plamo.example/v1/chat/completions',
+                models: ['plamo-3.0-translate-trial'],
+            }],
+        });
+        const driveDiff = buildDriveSyncDiff(null, driveLocal, driveRemote);
+        expect(driveDiff.changes.some(change => change.details?.includes('settings.cloud.changed.customServices'))).toBe(true);
     });
 });

@@ -224,7 +224,8 @@ export function formatCustomOpenAIProviders(value: unknown): string {
         const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名服务';
         const endpoint = formatValue(item.endpoint);
         const models = Array.isArray(item.models) ? formatArray(item.models) : '无';
-        return `${name}（接口：${endpoint}；模型：${models}）`;
+        const omitSystemRole = item.omitSystemRole === true ? '；省略 system 角色' : '';
+        return `${name}（接口：${endpoint}；模型：${models}${omitSystemRole}）`;
     });
 }
 

@@ -80,9 +80,16 @@ export function createApiKeyCheckRevision(source: ApiKeyCheckIdentitySource, ser
     const provider = Array.isArray(source.customOpenAIProviders)
         ? source.customOpenAIProviders
             .find((item) => item && typeof item === 'object'
-                && (item as {id?: unknown}).id === service) as {id?: unknown; endpoint?: unknown; models?: unknown} | undefined
+                && (item as {id?: unknown}).id === service) as {id?: unknown; endpoint?: unknown; models?: unknown; omitSystemRole?: unknown} | undefined
         : undefined;
-    const customProvider = provider ? {id: provider.id, endpoint: provider.endpoint, models: provider.models} : undefined;
+    const customProvider = provider
+        ? {
+            id: provider.id,
+            endpoint: provider.endpoint,
+            models: provider.models,
+            ...(provider.omitSystemRole === true ? {omitSystemRole: true} : {}),
+        }
+        : undefined;
     const identity = {
         service,
         keyRows: getServiceApiKeyRows(source, service),

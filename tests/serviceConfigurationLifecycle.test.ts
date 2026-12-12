@@ -48,7 +48,7 @@ vi.mock('@/src/features/settings/ui/services/ServiceRepairReturn.vue', () => ({d
 const key = '__frServiceConfigurationLifecycle'
 let app: import('vue').App, state: Record<string, any>
 let props: {config: Config; service: string; active: boolean; selectedModelThinking: boolean; compute: Record<string, any>;
-  options: typeof options; isValidAzureEndpoint: (value: string) => boolean; customProvider?: {id: string; name: string; endpoint: string; models: string[]}}
+  options: typeof options; isValidAzureEndpoint: (value: string) => boolean; customProvider?: {id: string; name: string; endpoint: string; models: string[]; omitSystemRole?: boolean}}
 let visible: import('vue').Ref<boolean>
 let uiLanguage: import('vue').Ref<string>, uiBundleRevision: import('vue').Ref<number>
 let uiCatalogs: Map<string, Record<string, string>>
@@ -972,6 +972,54 @@ it('commits prompt edits through the current tab and leaves old prompt callbacks
     (field('system').props['onUpdate:modelValue'] as (value:string)=>void)('System fixture');await settle();(field('user').props['onUpdate:modelValue'] as (value:string)=>void)('User fixture');await settle();
     expect(h.source.config.system_role.deepseek).toBe('System fixture');expect(h.source.config.user_role.deepseek).toBe('User fixture');const stale=field('system').props['onUpdate:modelValue'] as (value:string)=>void;
     h.source.service='openai';await settle();const before=h.source.config.system_role.openai;stale('Wrong service');expect(h.source.config.system_role.openai).toBe(before);expect(h.source.config.system_role.deepseek).toBe('System fixture');
+  }finally{await h.finish()}
+})
+it('toggles omitSystemRole for custom OpenAI providers, disables the system prompt editor, and guards stale tab callbacks',async()=>{
+  const provider={id:'custom:plamo',name:'PLaMo',endpoint:'https://plamo.example/v1/chat/completions',models:['plamo-3.0-translate-trial'] as string[],omitSystemRole:undefined as boolean|undefined};
+  const h=await mountServiceClient('custom:plamo');try{
+    h.source.config.customOpenAIProviders=[provider];
+    h.source.compute={...h.source.compute,showAI:true,showModel:true,showCustomOpenAI:true};
+    h.source.customProvider=provider;
+    await settle();
+    await selectServiceTab(h,'prompts');
+    const toggleNode=()=>h.allNodes().find(node=>node.props['data-testid']==='custom-service-omit-system-role-switch');
+    const noteNode=()=>h.allNodes().find(node=>node.props['data-testid']==='custom-service-omit-system-role-note');
+    const field=(role:string)=>h.allNodes().find(node=>node.tag==='prompt-editor-port'&&node.props.role===role)!;
+    expect(toggleNode()).toBeDefined();
+    expect(noteNode()).toBeUndefined();
+    expect(field('system').props.active).toBe(true);
+    expect(field('user').props.active).toBe(true);
+
+    h.emitted.provider.mockClear();
+    const toggleCallback=toggleNode()!.props['onUpdate:modelValue'] as (value:boolean)=>void;
+    toggleCallback(true);
+    expect(h.emitted.provider).toHaveBeenLastCalledWith({omitSystemRole:true});
+    toggleCallback(false);
+    expect(h.emitted.provider).toHaveBeenLastCalledWith({omitSystemRole:undefined});
+
+    // Updating customProvider.omitSystemRole disables system prompt editor and shows explanation note
+    h.source.customProvider={...provider,omitSystemRole:true};
+    await settle();
+    expect(noteNode()).toBeDefined();
+    expect(field('system').props.active).toBe(false);
+    expect(field('user').props.active).toBe(true);
+
+    // Late callback from prompts tab after switching away is ignored
+    const activeToggle=toggleNode()!.props['onUpdate:modelValue'] as (value:boolean)=>void;
+    await selectServiceTab(h,'requests');
+    h.emitted.provider.mockClear();
+    activeToggle(false);
+    expect(h.emitted.provider).not.toHaveBeenCalled();
+
+    // Non-custom built-in services do not show the omitSystemRole switch
+    h.source.service='openai';
+    h.source.compute={...h.source.compute,showAI:true,showModel:true,showCustomOpenAI:false};
+    h.source.customProvider=undefined;
+    await settle();
+    await selectServiceTab(h,'prompts');
+    expect(toggleNode()).toBeUndefined();
+    expect(noteNode()).toBeUndefined();
+    expect(field('system').props.active).toBe(true);
   }finally{await h.finish()}
 })
 it('updates API-key rotation and model authentication policies through their actual parent controls',async()=>{

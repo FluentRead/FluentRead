@@ -129,6 +129,48 @@ describe('Google 真实 HTTP 共享队列', () => {
     it('同时收到不同 Retry-After 保留较长限制，不提前开始其他入口', async () => {
         const gate = createGoogleRequestGate();
         gate.pause({retryAfterMs: 5000}); gate.pause({retryAfterMs: 1000});
-        await expect(gate.acquire(signal(), 1000)).rejects.toMatchObject({retryAfterMs: 5000});
+        await expect(gate.acquire(signal(), 1000)).rejects.toMatchObject({statusCode: 429, retryAfterMs: 5000});
+    });
+
+    it('取消队头或中间等待者不会误删尾部无关等待者，且保持 FIFO 顺序', async () => {
+        const gate = createGoogleRequestGate();
+        const first = await gate.acquire(signal(), 10_000);
+        const order: string[] = [];
+        const ac1 = new AbortController();
+        const ac2 = new AbortController();
+        const p1 = gate.acquire(ac1.signal, 10_000).catch(() => 'aborted-1');
+        const p2 = gate.acquire(ac2.signal, 10_000).catch(() => 'aborted-2');
+        const p3 = gate.acquire(signal(), 10_000).then(lease => {order.push('p3'); return lease;});
+        const p4 = gate.acquire(signal(), 10_000).then(lease => {order.push('p4'); return lease;});
+
+        ac1.abort();
+        ac2.abort();
+        expect(await p1).toBe('aborted-1');
+        expect(await p2).toBe('aborted-2');
+
+        await vi.advanceTimersByTimeAsync(200);
+        const lease3 = await p3;
+        first.finish(true);
+        await vi.advanceTimersByTimeAsync(200);
+        const lease4 = await p4;
+        expect(order).toEqual(['p3', 'p4']);
+        lease3.finish(true);
+        lease4.finish(true);
+    });
+
+    it('满并发排队且 deadline 为 Infinity 时不会创建 1ms 忙等定时器，并在释放槽位后立即放行', async () => {
+        const gate = createGoogleRequestGate();
+        const first = await gate.acquire(signal(), Infinity);
+        await vi.advanceTimersByTimeAsync(200);
+        const second = await gate.acquire(signal(), Infinity);
+        await vi.advanceTimersByTimeAsync(200);
+        const thirdPromise = gate.acquire(signal(), Infinity);
+        expect(vi.getTimerCount()).toBe(0);
+
+        first.finish(true);
+        const third = await thirdPromise;
+        second.finish(true);
+        third.finish(true);
+        expect(vi.getTimerCount()).toBe(0);
     });
 });

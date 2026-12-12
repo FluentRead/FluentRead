@@ -86,6 +86,14 @@ function sanitizeSensitiveContent(value: unknown, seen: WeakSet<object>, depth: 
 }
 
 export function sanitizeSensitiveValue(value: unknown): unknown {
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+            return containsSensitiveContent(value) ? sensitiveSummary(value) : value;
+        }
+    } else if (value === null || typeof value !== 'object') {
+        return value;
+    }
     const preview = {depthLimited: false};
     const sanitized = sanitizeSensitiveContent(value, new WeakSet<object>(), 0, preview);
     // 整个字段使用已翻译的摘要，避免嵌套键和值拼接后无法命中旧文案翻译。
@@ -132,13 +140,19 @@ export function formatArray(value: unknown[], itemFormatter: ValueFormatter = fo
 }
 
 export function formatRecord(value: ConfigRecord): string {
-    const entries = Object.entries(value).filter(([key]) => !isSensitiveConfigKey(key));
-    if (entries.length === 0) return '无';
-    const visible = entries.slice(0, MAX_INLINE_ITEMS).map(([key, item]) => {
-        const displayKey = SERVICE_LABELS.get(key) ?? key;
-        return `${displayKey}：${formatValue(item)}`;
-    }).join('；');
-    return entries.length > MAX_INLINE_ITEMS ? `${entries.length} 项：${visible} 等` : visible;
+    let count = 0;
+    let visible = '';
+    for (const key of Object.keys(value)) {
+        if (isSensitiveConfigKey(key)) continue;
+        if (count < MAX_INLINE_ITEMS) {
+            const displayKey = SERVICE_LABELS.get(key) ?? key;
+            const part = `${displayKey}：${formatValue(value[key])}`;
+            visible = count === 0 ? part : `${visible}；${part}`;
+        }
+        count += 1;
+    }
+    if (count === 0) return '无';
+    return count > MAX_INLINE_ITEMS ? `${count} 项：${visible} 等` : visible;
 }
 
 export function formatValue(value: unknown): string {

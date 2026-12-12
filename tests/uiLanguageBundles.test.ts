@@ -324,4 +324,106 @@ describe('界面语言资源按需加载', () => {
             expect(i18n.translateLegacyText(`item-${i}`, 'en-US')).toBe(`item-${i}`);
         }
     });
+
+    it('rejects non-string message values and malformed legacy pattern arrays in isUiLanguageBundle', async () => {
+        const {loader} = await loadRuntimeModules();
+        expect(loader.isUiLanguageBundle({
+            messages: {ok: 123},
+            legacyText: {},
+            legacyPatterns: {early: [], late: []},
+        })).toBe(false);
+        expect(loader.isUiLanguageBundle({
+            messages: {},
+            legacyText: {ok: null},
+            legacyPatterns: {early: [], late: []},
+        })).toBe(false);
+        expect(loader.isUiLanguageBundle({
+            messages: {},
+            legacyText: {},
+            legacyPatterns: {early: 'not-array', late: []},
+        })).toBe(false);
+        expect(loader.isUiLanguageBundle({
+            messages: {},
+            legacyText: {},
+            legacyPatterns: {early: [['^a$', 'b', 'not-array']], late: []},
+        })).toBe(false);
+    });
+
+    it('deduplicates concurrent loadPinnedRemoteUiLanguageBase requests and isolates mid-flight cache clears', async () => {
+        const {loader} = await loadRuntimeModules();
+        const {REMOTE_LANGUAGE_BASE_ASSETS} = await import('@/src/core/i18n/remoteLanguagePacks');
+        const asset = REMOTE_LANGUAGE_BASE_ASSETS['ja-JP'];
+        const payloadText = JSON.stringify({
+            messages: {'common.brand': 'FluentRead JA'},
+            legacyText: {},
+            legacyPatterns: {early: [], late: []},
+        });
+        const payloadBytes = new TextEncoder().encode(payloadText);
+
+        let releaseRead!: () => void;
+        let readCalls = 0;
+        const gate = new Promise<void>((resolve) => { releaseRead = resolve; });
+        vi.stubGlobal('crypto', {
+            subtle: {
+                digest: vi.fn(async () => {
+                    const hex = asset.sha256;
+                    const out = new Uint8Array(hex.length / 2);
+                    for (let i = 0; i < out.length; i += 1) out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+                    return out.buffer;
+                }),
+            },
+        });
+        const paddedBytes = new Uint8Array(asset.bytes);
+        paddedBytes.fill(0x20);
+        paddedBytes.set(payloadBytes, 0);
+        const makeCachedResponse = () => new Response(paddedBytes, {
+            headers: {'Content-Type': 'application/json', 'Content-Length': String(asset.bytes)},
+        });
+        vi.stubGlobal('caches', {
+            open: vi.fn(async () => ({
+                match: vi.fn(async () => {
+                    readCalls += 1;
+                    await gate;
+                    return makeCachedResponse();
+                }),
+                put: vi.fn(async () => undefined),
+                keys: vi.fn(async () => []),
+                delete: vi.fn(async () => true),
+            })),
+        });
+
+        const first = loader.loadPinnedRemoteUiLanguageBase('ja-JP');
+        const second = loader.loadPinnedRemoteUiLanguageBase('ja-JP');
+        expect(second).toBe(first);
+        releaseRead();
+        const [b1, b2] = await Promise.all([first, second]);
+        expect(b1).toBe(b2);
+        expect(readCalls).toBe(1);
+
+        // Mid-flight clearPinnedRemoteUiLanguageBaseCache prevents stale resolution from repopulating cache
+        let releaseStale!: () => void;
+        const staleGate = new Promise<void>((resolve) => { releaseStale = resolve; });
+        loader.clearPinnedRemoteUiLanguageBaseCache();
+        vi.stubGlobal('caches', {
+            open: vi.fn(async () => ({
+                match: vi.fn(async () => {
+                    readCalls += 1;
+                    await staleGate;
+                    return makeCachedResponse();
+                }),
+                put: vi.fn(async () => undefined),
+                keys: vi.fn(async () => []),
+                delete: vi.fn(async () => true),
+            })),
+        });
+        const stalePromise = loader.loadPinnedRemoteUiLanguageBase('ja-JP');
+        loader.clearPinnedRemoteUiLanguageBaseCache();
+        releaseStale();
+        await expect(stalePromise).resolves.toMatchObject({messages: {'common.brand': 'FluentRead JA'}});
+        // Because cache was cleared mid-flight, stale result did NOT repopulate memory cache
+        const afterClear = loader.loadPinnedRemoteUiLanguageBase('ja-JP');
+        expect(afterClear).not.toBe(stalePromise);
+        await afterClear;
+        expect(readCalls).toBe(3);
+    });
 });

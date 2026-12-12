@@ -527,4 +527,21 @@ describe('same-chapter discourse batching', () => {
         expect(result.length).toBeLessThanOrEqual(2400);
         expect(JSON.parse(result).position).toBe(inputs.length ? JSON.parse(inputs[0]).position : '');
     });
+
+    it('handles unmatched acronyms in definition sentences and clipped non-marker excerpts without losing cached blocks', () => {
+        const ctx = createDiscourseContext();
+        const longNonMarker = `quorum consensus leader replica ballot epoch ${'detail '.repeat(55)}end.`;
+        const defSentence = 'quorum is coordinated alongside UNMATCHED acronym metadata.';
+        const blocks = [
+            {id: 'b0', section: 'Architecture', source: `${longNonMarker} ${defSentence}`, position: 'p0'},
+            {id: 'b1', section: 'Architecture', source: 'The quorum consensus leader replica ballot epoch handles failover.', position: 'p1'},
+        ];
+        ctx.replace('mat-clip', 'en->zh-Hans', blocks, 'b1', 'rev-1');
+        const prepared = ctx.prepare('b1', [blocks[1]!.source]);
+        expect(prepared.context).toContain('quorum consensus leader replica ballot epoch');
+        // 同一版本下移动窗口再回访，未改动块复用已解析的句子缓存并产生一致上下文。
+        ctx.replace('mat-clip', 'en->zh-Hans', blocks, 'b0', 'rev-1');
+        ctx.replace('mat-clip', 'en->zh-Hans', blocks, 'b1', 'rev-1');
+        expect(ctx.prepare('b1', [blocks[1]!.source]).context).toBe(prepared.context);
+    });
 });

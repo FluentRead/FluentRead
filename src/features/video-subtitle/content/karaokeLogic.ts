@@ -35,11 +35,25 @@ const SWEEP_RATIO = .92;
 
 function weighVideoKaraokeUnit(text: string): number {
   let weight = 0;
-  for (const character of text) {
+  let hasPause = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
+        weight += .4;
+      } else if (code === 44 || code === 46 || code === 33 || code === 63 || code === 59 || code === 58) {
+        hasPause = true;
+      }
+      continue;
+    }
+    const isHighSurrogate = code >= 0xd800 && code <= 0xdbff && index + 1 < text.length;
+    const character = isHighSurrogate ? text.slice(index, index + 2) : text[index];
+    if (isHighSurrogate) index += 1;
     if (UNSPACED_PATTERN.test(character)) weight += 1;
     else if (WORD_CHARACTER_PATTERN.test(character)) weight += .4;
+    else if (!hasPause && PAUSE_PATTERN.test(character)) hasPause = true;
   }
-  return Math.max(.6, weight) + (PAUSE_PATTERN.test(text) ? .6 : 0);
+  return Math.max(.6, weight) + (hasPause ? .6 : 0);
 }
 
 /**
@@ -95,9 +109,14 @@ export function locateVideoKaraokePosition(ends: readonly number[], progress: nu
   const total = ends[ends.length - 1] || 0;
   if (progress >= 1 || total <= 0) return {index: ends.length, fraction: 0};
   const target = total * Math.max(0, progress);
-  let index = 0;
-  while (index < ends.length && ends[index] <= target) index += 1;
-  if (index >= ends.length) return {index: ends.length, fraction: 0};
-  const start = index > 0 ? ends[index - 1] : 0;
-  return {index, fraction: Math.max(0, (target - start) / (ends[index] - start))};
+  let low = 0;
+  let high = ends.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (ends[mid] <= target) low = mid + 1;
+    else high = mid;
+  }
+  if (low >= ends.length) return {index: ends.length, fraction: 0};
+  const start = low > 0 ? ends[low - 1] : 0;
+  return {index: low, fraction: Math.max(0, (target - start) / (ends[low] - start))};
 }

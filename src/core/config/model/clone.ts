@@ -16,11 +16,21 @@ export function isRecord(value: unknown): value is Record<string, string> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+    if (key === '__proto__') {
+        Object.defineProperty(target, key, {value, enumerable: true, writable: true, configurable: true});
+    } else {
+        target[key] = value;
+    }
+}
+
 export function isBooleanMapping(value: unknown): value is Record<string, boolean> {
-    return typeof value === 'object'
-        && value !== null
-        && !Array.isArray(value)
-        && Object.values(value).every((item) => typeof item === 'boolean');
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+        if (typeof record[key] !== 'boolean') return false;
+    }
+    return true;
 }
 
 export function configuredString(mapping: unknown, key: string): string {
@@ -31,17 +41,24 @@ export function configuredString(mapping: unknown, key: string): string {
 
 export function normalizeStringMapping(value: unknown): IMapping {
     if (!isRecord(value)) return {};
-    return Object.fromEntries(
-        Object.entries(value).filter(([, item]) => typeof item === 'string'),
-    );
+    const result: IMapping = {};
+    for (const key of Object.keys(value)) {
+        const item = value[key];
+        if (typeof item === 'string') setOwnProperty(result, key, item);
+    }
+    return result;
 }
 
 export function normalizeStringList(value: unknown): string[] {
     if (!Array.isArray(value)) return [];
-    return [...new Set(value
-        .filter((item): item is string => typeof item === 'string')
-        .map(item => item.trim())
-        .filter(Boolean))];
+    const seen = new Set<string>();
+    for (let index = 0; index < value.length; index += 1) {
+        const item = value[index];
+        if (typeof item !== 'string') continue;
+        const trimmed = item.trim();
+        if (trimmed) seen.add(trimmed);
+    }
+    return [...seen];
 }
 
 export function cloneConfigValue(value: unknown): unknown {
@@ -63,16 +80,17 @@ export function cloneConfigValue(value: unknown): unknown {
     while (pending.length > 0) {
         const {source, target} = pending.pop()!;
         if (Array.isArray(source)) {
-            for (let index = 0; index < source.length; index++) {
+            const targetArray = target as unknown[];
+            for (let index = 0; index < source.length; index += 1) {
                 // 保持 Array.map 的 HasProperty 语义，包括非枚举或继承的数组项。
-                if (index in source) Object.defineProperty(target, index, {
-                    value: copy(source[index]), enumerable: true, writable: true, configurable: true,
-                });
+                if (index in source) targetArray[index] = copy(source[index]);
             }
         } else {
-            for (const key of Object.keys(source)) Object.defineProperty(target, key, {
-                value: copy((source as Record<string, unknown>)[key]), enumerable: true, writable: true, configurable: true,
-            });
+            const sourceRecord = source as Record<string, unknown>;
+            const targetRecord = target as Record<string, unknown>;
+            for (const key of Object.keys(sourceRecord)) {
+                setOwnProperty(targetRecord, key, copy(sourceRecord[key]));
+            }
         }
     }
     return result;

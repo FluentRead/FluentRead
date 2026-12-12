@@ -60,6 +60,9 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
     const pendingCacheWrites = new Map<Promise<unknown>, number>();
     const pendingCacheValues = new Map<string, PendingCacheValue>();
     const quotaDigestCache = new WeakMap<TranslationProviderConfigSnapshot, Map<string, string>>();
+    const privacySuffixCache = new WeakMap<TranslationProviderConfigSnapshot, string>();
+    const anonymousSuffixCache = new WeakMap<TranslationProviderConfigSnapshot, Map<string, string>>();
+    const cloudSuffixCache = new WeakMap<TranslationProviderConfigSnapshot, Map<string, string>>();
     let cacheGeneration = 0;
     let cacheClearBarrier: Promise<void> | null = null;
 
@@ -124,8 +127,19 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
             && getServiceApiKeys(current, service).length > 1;
         const retries = rotates ? 0 : current.translationMaxRetries === undefined
             ? 2 : normalizeTranslationMaxRetries(current.translationMaxRetries);
+        let privacySuffix = '';
+        if (current.privacyProtection?.enabled) {
+            const cacheOwner = getTranslationSnapshotBase(current);
+            const cached = privacySuffixCache.get(cacheOwner);
+            if (cached !== undefined) {
+                privacySuffix = cached;
+            } else {
+                privacySuffix = `:privacy:${sha256Hex(JSON.stringify([current.privacyProtection, current.privacyProtectionSecretTerms]))}`;
+                privacySuffixCache.set(cacheOwner, privacySuffix);
+            }
+        }
         return (ownershipKey ? `:owner:${ownershipKey.length}:${ownershipKey}` : '')
-            + (current.privacyProtection?.enabled ? `:privacy:${sha256Hex(JSON.stringify([current.privacyProtection, current.privacyProtectionSecretTerms]))}` : '')
+            + privacySuffix
             + `:quota:${quotaDigest(execution, getEffectiveRequestModel(current, service, modelOverride))}`
             + (sdk ? `:sdk-retries:${retries}` : '');
     }
@@ -133,6 +147,14 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
     function pendingAnonymousConfigSuffix(execution: TranslationRequestExecution): string {
         const {service, config: current} = execution;
         if (service !== 'freeTranslation' && service !== 'myMemory') return '';
+        const cacheOwner = getTranslationSnapshotBase(current);
+        let byService = anonymousSuffixCache.get(cacheOwner);
+        if (!byService) {
+            byService = new Map();
+            anonymousSuffixCache.set(cacheOwner, byService);
+        }
+        const cached = byService.get(service);
+        if (cached !== undefined) return cached;
         const usesMyMemory = service === 'myMemory'
             || normalizeFreeTranslationOrder(current.freeTranslationOrder).includes('myMemory');
         // 成功译文可跨额度身份复用；正在执行的旧邮箱/等待策略却不能替新配置决定失败。
@@ -144,30 +166,47 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
             } : {}),
             ...(usesMyMemory ? {email: (current.myMemoryEmail ?? '').trim()} : {}),
         };
-        return `:anonymous:${sha256Hex(JSON.stringify(identityPayload))}`;
+        const suffix = `:anonymous:${sha256Hex(JSON.stringify(identityPayload))}`;
+        byService.set(service, suffix);
+        return suffix;
     }
 
     /** 成功译文可跨凭据复用；新凭据/地域请求不能继承旧鉴权失败，摘要只用于内存 pending。 */
     function pendingCloudConfigSuffix(execution: TranslationRequestExecution): string {
         const {service, config: current} = execution;
+        const isKeyedCloud = service === services.baiduTranslation || service === services.googleCloudTranslation
+            || service === services.azureTranslator || service === services.aliyunTranslation
+            || service === services.volcTranslation || service === services.xiaoniu;
+        if (service !== services.youdao && service !== services.tencent
+            && service !== services.huanYuanTranslation && !isKeyedCloud) {
+            return '';
+        }
+        const cacheOwner = getTranslationSnapshotBase(current);
+        let byService = cloudSuffixCache.get(cacheOwner);
+        if (!byService) {
+            byService = new Map();
+            cloudSuffixCache.set(cacheOwner, byService);
+        }
+        const cached = byService.get(service);
+        if (cached !== undefined) return cached;
         let credentials: unknown;
         if (service === services.youdao) {
             credentials = [current.youdaoAppKey, current.youdaoAppSecret];
         } else if (service === services.tencent || service === services.huanYuanTranslation) {
             credentials = [current.tencentSecretId?.trim(), current.tencentSecretKey?.trim()];
-        } else if (service === services.baiduTranslation || service === services.googleCloudTranslation
-            || service === services.azureTranslator || service === services.aliyunTranslation
-            || service === services.volcTranslation || service === services.xiaoniu) {
+        } else {
             const keys = getServiceApiKeys(current, service);
             const usesSecret = service === services.baiduTranslation || service === services.aliyunTranslation
                 || service === services.volcTranslation;
             const rotationEnabled = current.apiKeyRotationEnabled?.[service] !== false;
             credentials = [keys, ...(usesSecret ? [current.secret?.[service]?.trim()] : []),
                 ...(keys.length > 1 ? [rotationEnabled] : [])];
-        } else return '';
-        return `:cloud:${sha256Hex(JSON.stringify({credentials,
+        }
+        const suffix = `:cloud:${sha256Hex(JSON.stringify({credentials,
             region: resolveCloudRegion(service, current.serviceRegion?.[service]),
         }))}`;
+        byService.set(service, suffix);
+        return suffix;
     }
 
     function buildBatchItemCacheKey(

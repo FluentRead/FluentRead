@@ -56,6 +56,19 @@ describe('Hindi static engine compatibility with pinned gomanize 1.2.1', () => {
     for (let i = 0; i < 66; i++) tree = {f:'cons',v:'क',yes:tree,no:{leaf:1}};
     expect(() => createHindiEngine({...fixture.data,schwaTreeJson:JSON.stringify({tree})})).toThrow('Hindi schwa tree');
   });
+
+  it('caches repeated unknown words, evicts beyond 2048 entries, and preserves multi-consonant -aan nasal', () => {
+    const engine = createHindiEngine({...fixture.data, lexiconTsv: 'नमस्ते\tnamaste'});
+    // Multi-consonant ending in -ां retains nasal 'n' (consCount > 1 branch)
+    expect(engine('कमां')).toBe('kamaan');
+    // Repeated unknown word hits word cache with identical output
+    expect(engine('कमलनयन कमलनयन')).toBe('kamlanayan kamlanayan');
+    // Exceed WORD_CACHE_LIMIT (2048) to exercise bounded eviction
+    const batch = Array.from({length: 2060}, (_, i) => `कम${i}`).join(' ');
+    const out = engine(batch);
+    expect(out.startsWith('kama0 kama1 ')).toBe(true);
+    expect(out.endsWith('kama2059')).toBe(true);
+  });
 });
 
 describe('Hindi data asset boundary', () => {

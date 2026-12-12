@@ -16,15 +16,56 @@ const intervalEndpointPattern = /^(?:\d+(?:\.\d+)?|∞|[A-Za-z_\p{Script=Greek}]
 const endpointSignPattern = /^[+-]/u;
 // 标签分支的三种字符互斥；引号中的 > 不结束标签，也不把标签内部的名称/地址单独保护。
 const unicodePattern = /<\/?[A-Za-z][\w:-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|√[A-Za-z][A-Za-z0-9_]*|(?<![\p{L}\p{N}_])\p{Script=Greek}[A-Za-z][A-Za-z0-9_]*(?![\p{L}\p{N}_])|https?:\/\/[^\s<>"'`，。、；：！？（）【】《》「」“”‘’]+|(?<![\p{L}\p{N}_])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,10}[A-Za-z]{2,63}(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![\p{L}\p{N}_])|(?![\x00-\x7F])\p{Sm}\p{Variation_Selector}?|(?<script>(?<![\p{L}\p{N}_])(?:\d{1,32}(?:\.\d{1,16})?|[A-Za-z\p{Script=Greek}])[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12}(?![\p{L}\p{N}_])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12})|(?<word>(?:(?!https?:\/\/|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋])[\p{L}\p{N}\p{M}_])+)/gu;
+// 不含数学字母符号的常见非 ASCII 文档正文无需匹配全部普通词，省去逐词正则回调。
+const nonMathUnicodePattern = /<\/?[A-Za-z][\w:-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|√[A-Za-z][A-Za-z0-9_]*|(?<![\p{L}\p{N}_])\p{Script=Greek}[A-Za-z][A-Za-z0-9_]*(?![\p{L}\p{N}_])|https?:\/\/[^\s<>"'`，。、；：！？（）【】《》「」“”‘’]+|(?<![\p{L}\p{N}_])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,10}[A-Za-z]{2,63}(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![\p{L}\p{N}_])|(?![\x00-\x7F])\p{Sm}\p{Variation_Selector}?|(?<script>(?<![\p{L}\p{N}_])(?:\d{1,32}(?:\.\d{1,16})?|[A-Za-z\p{Script=Greek}])[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12}(?![\p{L}\p{N}_])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉₊₋]{1,12})/gu;
 const asciiFullPattern = /<\/?[A-Za-z][\w:-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|https?:\/\/[^\s<>"'`]+|(?<![A-Za-z0-9_])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,10}[A-Za-z]{2,63}(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![A-Za-z0-9_])/g;
 const asciiCodeNamePattern = /(?<![A-Za-z0-9_])(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9]*(?:\s*\+\s*[A-Z][A-Z0-9]*)+)(?![A-Za-z0-9_])/g;
 const asciiCamelOnlyPattern = /(?<![A-Za-z0-9_])[A-Z][a-z]+[A-Z][A-Za-z0-9]*(?![A-Za-z0-9_])/g;
 const intervalsPattern = /(?<interval>[\[(][ \t]*[-+]?[\p{L}\p{N}\p{M}_.∞]{1,32}[ \t]*,[ \t]*[-+]?[\p{L}\p{N}\p{M}_.∞]{1,32}[ \t]*[\])])/gu;
 
+type DocumentUserEntry = {source: string; target: string; caseSensitive: boolean};
+const normalizedUserEntriesCache = new WeakMap<readonly DocumentUserEntry[], {
+    readonly sources: readonly string[];
+    readonly caseSensitives: readonly boolean[];
+    readonly normalized: readonly DocumentUserEntry[];
+}>();
+
+function getNormalizedUserEntries(userEntries: readonly DocumentUserEntry[]): readonly DocumentUserEntry[] {
+    if (!userEntries.length) return [];
+    const cached = normalizedUserEntriesCache.get(userEntries);
+    if (cached && cached.sources.length === userEntries.length) {
+        let same = true;
+        for (let i = 0; i < userEntries.length; i += 1) {
+            if (userEntries[i]!.source !== cached.sources[i] || userEntries[i]!.caseSensitive !== cached.caseSensitives[i]) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return cached.normalized;
+    }
+    const sources: string[] = [];
+    const caseSensitives: boolean[] = [];
+    let needsClone = false;
+    for (let i = 0; i < userEntries.length; i += 1) {
+        const entry = userEntries[i]!;
+        sources.push(entry.source);
+        caseSensitives.push(entry.caseSensitive);
+        if (nonAsciiPattern.test(entry.source) && entry.source.normalize('NFC') !== entry.source) {
+            needsClone = true;
+        }
+    }
+    const normalized = needsClone
+        ? userEntries.map(entry => ({...entry, source: entry.source.normalize('NFC')}))
+        : userEntries;
+    normalizedUserEntriesCache.set(userEntries, {sources, caseSensitives, normalized});
+    return normalized;
+}
+
 export function findDocumentLiteralTerms(origin: string | readonly string[], userEntries: readonly {source: string; target: string; caseSensitive: boolean}[] = []): Array<{source: string; target: string; caseSensitive: true}> {
     const texts = typeof origin === 'string' ? [origin] : origin;
     const values = new Map<string, {source: string; target: string; caseSensitive: true}>();
-    const entries = userEntries.length ? userEntries.map(entry => ({...entry, source: entry.source.normalize('NFC')})) : [];
+    // 复用稳定数组引用，确保 glossary/match.ts 的 WeakMap 自动机缓存跨段落命中而不反复重建。
+    const entries = getNormalizedUserEntries(userEntries);
     for (const text of texts) {
         const isAscii = !nonAsciiPattern.test(text);
         const normalized = isAscii ? text : text.normalize('NFC');
@@ -63,7 +104,7 @@ export function findDocumentLiteralTerms(origin: string | readonly string[], use
             ? (text.includes('<') || text.includes('://') || text.includes('@')
                 ? asciiFullPattern
                 : text.includes('+') ? asciiCodeNamePattern : asciiCamelOnlyPattern)
-            : unicodePattern;
+            : (mathGlyph.test(text) ? unicodePattern : nonMathUnicodePattern);
         scanPattern.lastIndex = 0;
         for (let match = scanPattern.exec(text); match; match = scanPattern.exec(text)) {
             acceptMatch(match[0], match.index, match.groups?.word, undefined);

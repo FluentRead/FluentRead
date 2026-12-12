@@ -15,6 +15,7 @@ import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {analyzePdfPageLayout, extractPdfGraphicsShapes, pdfLayoutLines, type PdfLayoutAtom} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
+import {detectRuleTableRegions} from '@/src/features/document-translation/core/pdfTableStructure';
 import {findDocumentLiteralTerms} from '@/src/core/translation/documentLiterals';
 import {protectGlossaryText} from '@/src/core/glossary';
 
@@ -2470,5 +2471,45 @@ console.log('result:' + JSON.stringify({results, unchanged:before===JSON.stringi
         expect(formulas.map(region => region.id)).toEqual(['formula-1', 'formula-2', 'formula-3']);
         expect(formulas[0]?.x).toBe(142);
         expect(formulas[0]!.x + formulas[0]!.width).toBe(400);
+    });
+
+    it('uses spatial grid for >= 4 figures and evicts distant active rule groups while keeping intervening baseline boundary exact', () => {
+        const figures = Array.from({length: 5}, (_, i) => ({kind: 'image' as const, x: 400 + i * 30, y: 20 + i * 25, width: 25, height: 20}));
+        const rules = [
+            // First table near top
+            {kind: 'path' as const, x: 40, y: 40, width: 200, height: 1},
+            {kind: 'path' as const, x: 40, y: 70, width: 200, height: 1},
+            // Distant second table > 150px below to exercise activeGroups eviction
+            {kind: 'path' as const, x: 40, y: 300, width: 100, height: 1},
+            {kind: 'path' as const, x: 140, y: 300, width: 100, height: 1},
+            {kind: 'path' as const, x: 40, y: 330, width: 200, height: 1},
+            // Rule inside one of the >=4 figures (must be ignored via figureGrid)
+            {kind: 'path' as const, x: 402, y: 25, width: 20, height: 1},
+        ];
+        const result = analyze([
+            atom('Header A', 50, 55, 60),
+            atom('Header B', 150, 55, 60),
+            // Two lines with a peer at exact lastBaseline + 0.5 boundary (must not count as strictly > lastBaseline + 0.5)
+            atom('First paragraph line that continues smoothly', 50, 420, 220),
+            atom('Tiny same-row offset marker', 300, 420.5, 120),
+            atom('second paragraph line continuing the sentence.', 50, 434, 220),
+        ], [...figures, ...rules]);
+        expect(result.preservedRegions.filter(r => r.kind === 'table')).toHaveLength(2);
+        expect(result.blocks.some(b => b.source.includes('First paragraph line') && b.source.includes('second paragraph line'))).toBe(true);
+    });
+
+    it('finds connecting vertical edges when a merged upper rule extends below an unequal-width lower rule', () => {
+        const regions = detectRuleTableRegions([
+            // Two stitched horizontal segments within 1.5px Y yield merged `last` with y=100, bottom=103.5 (width=199 >= 120)
+            {kind: 'path', x: 40, y: 100, width: 100, height: 2},
+            {kind: 'path', x: 139, y: 101.5, width: 100, height: 2},
+            // Narrower rule with row.y=101.6 < bottom(last)=103.5 (deltaY=1.6 > 1.5 so it stays separate)
+            {kind: 'path', x: 60, y: 101.6, width: 100, height: 1},
+            // Two vertical edges whose bottom=100 lies in [row.y - 2, bottom(last) - 2) = [99.6, 101.5)
+            {kind: 'path', x: 70, y: 95, width: 1, height: 5},
+            {kind: 'path', x: 140, y: 95, width: 1, height: 5},
+        ], 600, []);
+        expect(regions).toHaveLength(1);
+        expect(regions[0]).toMatchObject({x: 40, width: 199});
     });
 });

@@ -40,19 +40,32 @@ function fallbackRanges(value: string): EmojiLiteralRange[] {
     return ranges;
 }
 
+let cachedSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedGraphemeSegmenter: Intl.Segmenter | undefined;
+
+function getGraphemeSegmenter(): Intl.Segmenter | undefined {
+    if (typeof Intl.Segmenter !== 'function') return undefined;
+    if (cachedSegmenterCtor !== Intl.Segmenter) {
+        cachedSegmenterCtor = Intl.Segmenter;
+        cachedGraphemeSegmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+    }
+    return cachedGraphemeSegmenter;
+}
+
 /** 原文范围不进行 NFC/NFKC 规范化，保护后必须恢复完全相同的字符序列。 */
 export function findEmojiLiteralRanges(text: string): EmojiLiteralRange[] {
     if (!emojiSignal.test(text)) return [];
     const result: EmojiLiteralRange[] = [];
     let segmenter: Intl.Segmenter | undefined;
     // 先扫描可能含 emoji 的局部范围，避免原生分段器为长正文每个字符反复处理整篇字符串。
-    // 单码点原子已是完整字素；复杂候选再由原生边界核对，旧环境沿完整后备范围处理。
+    // 单码点原子已是完整字素；复杂候选复用缓存的原生分段器核对边界，旧环境沿完整后备范围处理。
     for (const match of text.matchAll(fallbackPattern)) {
-        if (match[0].length === String.fromCodePoint(match[0].codePointAt(0)!).length) {
+        const cp = match[0].codePointAt(0)!;
+        if (match[0].length === (cp > 0xFFFF ? 2 : 1)) {
             result.push({start: match.index, end: match.index + match[0].length});
             continue;
         }
-        if (typeof Intl.Segmenter === 'function') segmenter ??= new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+        segmenter ??= getGraphemeSegmenter();
         const ranges = segmenter ? Array.from(segmenter.segment(match[0]), ({segment, index}) => ({start: index, end: index + segment.length}))
             : fallbackRanges(match[0]);
         for (const range of ranges) {

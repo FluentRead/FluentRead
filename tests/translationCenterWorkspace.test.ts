@@ -99,6 +99,21 @@ describe('translation center workspace pure helpers', () => {
       {ready: 'Ready', configure: 'Needs config'},
     );
     expect(allGroups.map(group => group.key)).toEqual(['ready', 'configure']);
+
+    // Match by label, id (distinct from label), description, multi-word cross-field query, and ready-only group
+    const mixedItems = [...items, {value: 'deepseek', label: '深度求索'}];
+    expect(filterAndGroupServices(mixedItems, 'Google', () => [], () => false, {ready: 'Ready', configure: 'Needs config'}))
+      .toEqual([{key: 'ready', label: 'Ready', items: [items[0]]}]);
+    expect(filterAndGroupServices(mixedItems, 'deepseek', () => [], () => false, {ready: 'Ready', configure: 'Needs config'})
+      .map(g => g.items[0].value)).toEqual(['deepseek']);
+    expect(filterAndGroupServices(mixedItems, 'machine', () => [], () => false, {ready: 'Ready', configure: 'Needs config'})
+      .map(g => g.items[0].value)).toEqual(['google']);
+    expect(filterAndGroupServices(mixedItems, 'google fast', () => [], () => false, {ready: 'Ready', configure: 'Needs config'})
+      .map(g => g.items[0].value)).toEqual(['google']);
+    expect(filterAndGroupServices(mixedItems, 'openai openai', s => s === 'openai' ? ['gpt-4.1'] : [], () => false, {ready: 'Ready', configure: 'Needs config'})
+      .map(g => g.items[0].value)).toEqual(['openai']);
+    expect(filterAndGroupServices(mixedItems, 'no such service', () => [], () => false, {ready: 'Ready', configure: 'Needs config'}))
+      .toEqual([]);
   });
 
   it('formats aggregate copy payload and concise human-readable latencies', () => {

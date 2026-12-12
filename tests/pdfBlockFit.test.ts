@@ -217,7 +217,6 @@ describe('PDF layout overlay text fitting', () => {
         expect(fit.lines.length).toBeGreaterThanOrEqual(2);
         expect(fit.lineHeight / fit.fontSize).toBeGreaterThanOrEqual(1.24);
     });
-
     it('handles dense multi-line and protected blocks with right-column heading expansion consistently', () => {
         const blocks = [
             // 左栏多行正文 + 右侧保留公式符号
@@ -239,5 +238,16 @@ describe('PDF layout overlay text fitting', () => {
         expect(rightHeading.spaceRight).toBeGreaterThan(100);
         // 标题向右扩展覆盖 x=420 的下方块（y=80），spaceBelow 被准确限制在 80 - (60 + 14) - 1.5 = 4.5
         expect(rightHeading.spaceBelow).toBeCloseTo(4.5, 1);
+    });
+
+    it('resolves same-column right bounds across multiple multi-line blocks and stops right-neighbour scans beyond edge', () => {
+        const heading = block(0, 320, 40, 80, 12, {lineCount: 1});
+        const wideCol = block(1, 320, 70, 220, 30, {lineCount: 3});
+        const narrowCol = block(2, 322, 110, 140, 30, {lineCount: 2});
+        const farCol = block(3, 560, 40, 30, 12, {lineCount: 2});
+        const farRight = block(4, 595, 40, 10, 12, {lineCount: 1});
+        const overlays = pdfOverlayBlocks(page([heading, wideCol, narrowCol, farCol, farRight], {width: 600, height: 800}));
+        expect(overlays[0].spaceRight).toBeGreaterThan(100);
+        expect(overlays[0].block.x + overlays[0].block.width + overlays[0].spaceRight).toBeLessThanOrEqual(544);
     });
 });

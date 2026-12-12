@@ -209,18 +209,38 @@ export interface CancellableRequestTracker {
     consumeCancellation(requestId: string): boolean;
 }
 
-/** 维护有界在途与先取消后启动队列，避免已消费 ID 误删后续取消或不同路由各自复制上限逻辑。 */
+interface ActiveTrackerHooks {
+    markStarted(requestId: string): void;
+    markSettled(requestId: string): void;
+}
+
+const trackerHooksByActive = new WeakMap<Map<string, AbortController>, ActiveTrackerHooks>();
+
+/** 维护有界在途与先取消后启动队列，避免已消费 ID 或已结束请求的重复取消误删后续同 ID 重试。 */
 export function createCancellableRequestTracker(maxRememberedCancellations = 512): CancellableRequestTracker {
     const active = new Map<string, AbortController>();
     const cancelledBeforeStart = new Set<string>();
+    const recentlySettled = new Set<string>();
+    const remember = (set: Set<string>, requestId: string) => {
+        if (set.has(requestId)) return;
+        set.add(requestId);
+        if (set.size > maxRememberedCancellations) {
+            set.delete(set.values().next().value!);
+        }
+    };
+    trackerHooksByActive.set(active, {
+        markStarted(requestId: string) {
+            recentlySettled.delete(requestId);
+        },
+        markSettled(requestId: string) {
+            remember(recentlySettled, requestId);
+        },
+    });
     return {
         active,
         rememberCancellation(requestId: string) {
-            if (cancelledBeforeStart.has(requestId)) return;
-            cancelledBeforeStart.add(requestId);
-            if (cancelledBeforeStart.size > maxRememberedCancellations) {
-                cancelledBeforeStart.delete(cancelledBeforeStart.values().next().value!);
-            }
+            if (recentlySettled.has(requestId)) return;
+            remember(cancelledBeforeStart, requestId);
         },
         consumeCancellation(requestId: string) {
             return cancelledBeforeStart.delete(requestId);
@@ -241,6 +261,8 @@ export function runCancellableRequest<T>(
     shape: (result: T) => unknown,
     failure: (error: unknown) => unknown,
 ): void {
+    const trackerHooks = trackerHooksByActive.get(active)!;
+    trackerHooks.markStarted(requestId);
     const controller = new AbortController();
     active.set(requestId, controller);
     let settled = false;
@@ -250,6 +272,7 @@ export function runCancellableRequest<T>(
         controller.signal.removeEventListener('abort', handleAbort);
         // 准入拒绝重复身份，Map 只在这里释放；settled 阻止迟到结果清理复用该身份的新任务。
         active.delete(requestId);
+        trackerHooks.markSettled(requestId);
         sendResponse(response);
     };
     const handleAbort = () => finish({success: false, cancelled: true, requestId, error: cancelledError});

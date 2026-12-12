@@ -21,11 +21,21 @@ export interface DiscourseBlock {
     position: string;
 }
 
+interface ParsedDefinitionSentence {
+    readonly trimmed: string;
+    readonly hasDefMarker: boolean;
+    readonly hasStrongMarker: boolean;
+    readonly lowerWords: readonly string[];
+    readonly acronymLowers: readonly string[];
+}
+
 interface StoredBlock extends DiscourseBlock {
     key: string;
     sectionKey: string;
     sourceRevision: string;
     index: number;
+    hasDefinitionMarker: boolean;
+    parsedSentences?: readonly ParsedDefinitionSentence[];
 }
 
 interface TranslationPair {
@@ -147,14 +157,17 @@ export function mergeDiscourseContexts(contexts: readonly string[]): string {
             ...referencePolicy,
             evidence: [] as Evidence[],
         };
-        if (encode(reference).length > discourseContextLimits.referenceCharacters) return fallback;
+        let encodedLength = encode(reference).length;
+        if (encodedLength > discourseContextLimits.referenceCharacters) return fallback;
         const seen = new Set<string>();
         for (const value of parsed) {
             for (const evidence of value.evidence) {
                 if (!evidence || !['kind', 'blockId', 'section', 'position', 'source'].every(field => typeof evidence[field] === 'string') || (evidence.translation !== undefined && typeof evidence.translation !== 'string')) return fallback;
                 const key = encode(evidence);
-                if (seen.has(key) || encode({...reference, evidence: [...reference.evidence, evidence]}).length > discourseContextLimits.referenceCharacters) continue;
+                const comma = reference.evidence.length > 0 ? 1 : 0;
+                if (seen.has(key) || encodedLength + comma + key.length > discourseContextLimits.referenceCharacters) continue;
                 reference.evidence.push(evidence);
+                encodedLength += comma + key.length;
                 seen.add(key);
             }
         }
@@ -211,19 +224,67 @@ function matchingTokens(source: string, tokens: ReadonlyMap<string, boolean>): s
     return words(source).map(word => word.toLowerCase()).filter(word => tokens.has(word));
 }
 
-function definitionExcerpt(source: string, tokens: ReadonlyMap<string, boolean>): string {
-    const sentences = source.match(/[^.!?。！？]+[.!?。！？]?/gu) ?? [];
-    if (!sentences.some(sentence => definitionMarker.test(sentence) && matchingTokens(sentence, tokens).length > 0)) return '';
-    const ranked = sentences.map((sentence, index) => ({sentence: sentence.trim(), index, score: definitionScore(sentence, tokens)})).filter(item => matchingTokens(item.sentence, tokens).length > 0).sort((left, right) => right.score - left.score || left.index - right.index);
+function getParsedSentences(block: StoredBlock): readonly ParsedDefinitionSentence[] {
+    if (block.parsedSentences) return block.parsedSentences;
+    const sentences = block.source.match(/[^.!?。！？]+[.!?。！？]?/gu)!;
+    const parsed: ParsedDefinitionSentence[] = sentences.map((sentence) => {
+        const trimmed = sentence.trim();
+        const rawWords = words(trimmed);
+        const lowerWords: string[] = [];
+        const acronymLowers: string[] = [];
+        for (const word of rawWords) {
+            const lower = word.toLowerCase();
+            lowerWords.push(lower);
+            if (/^[A-Z][A-Z0-9]{1,11}$/u.test(word)) acronymLowers.push(lower);
+        }
+        const hasStrongMarker = strongDefinitionMarker.test(sentence);
+        const hasDefMarker = hasStrongMarker || definitionMarker.test(sentence);
+        return {trimmed, hasDefMarker, hasStrongMarker, lowerWords, acronymLowers};
+    });
+    block.parsedSentences = parsed;
+    return parsed;
+}
+
+function hasAnyMatchingToken(lowerWords: readonly string[], tokens: ReadonlyMap<string, boolean>): boolean {
+    for (const word of lowerWords) if (tokens.has(word)) return true;
+    return false;
+}
+
+function scoreParsedSentence(sentence: ParsedDefinitionSentence, tokens: ReadonlyMap<string, boolean>): number {
+    const unique = new Set<string>();
+    for (const word of sentence.lowerWords) if (tokens.has(word)) unique.add(word);
+    let acronyms = 0;
+    for (const acronym of sentence.acronymLowers) if (tokens.has(acronym)) acronyms += 1;
+    return unique.size * 3 + acronyms * 4 + (sentence.hasStrongMarker ? 10 : sentence.hasDefMarker ? 1 : 0);
+}
+
+function definitionExcerptForBlock(block: StoredBlock, tokens: ReadonlyMap<string, boolean>): string {
+    if (!block.hasDefinitionMarker || tokens.size === 0) return '';
+    const parsed = getParsedSentences(block);
+    let hasMarkerMatch = false;
+    for (const sentence of parsed) {
+        if (sentence.hasDefMarker && hasAnyMatchingToken(sentence.lowerWords, tokens)) {
+            hasMarkerMatch = true;
+            break;
+        }
+    }
+    if (!hasMarkerMatch) return '';
+    const ranked: Array<{sentence: string; index: number; score: number}> = [];
+    for (let index = 0; index < parsed.length; index += 1) {
+        const item = parsed[index]!;
+        if (!hasAnyMatchingToken(item.lowerWords, tokens)) continue;
+        ranked.push({sentence: item.trimmed, index, score: scoreParsedSentence(item, tokens)});
+    }
+    ranked.sort((left, right) => right.score - left.score || left.index - right.index);
     let remaining = 480;
-    const included = [] as typeof ranked;
+    const included: typeof ranked = [];
     for (const item of ranked) {
         if (item.sentence.length <= remaining) {
             included.push(item);
             remaining -= item.sentence.length + 1;
         }
     }
-    return included.sort((left, right) => left.index - right.index).map(item => item.sentence).join(' ') || ranked[0].sentence.slice(0, 480);
+    return included.sort((left, right) => left.index - right.index).map(item => item.sentence).join(' ') || ranked[0]!.sentence.slice(0, 480);
 }
 
 function definitionScore(source: string, tokens: ReadonlyMap<string, boolean>): number {
@@ -250,6 +311,7 @@ export function createDiscourseContext() {
     let selection = '';
     let generation = 0;
     let blocks: StoredBlock[] = [];
+    let blocksByKey = new Map<string, StoredBlock>();
     let frozenInput: WeakRef<readonly DiscourseBlock[]> | undefined;
     let frozenFingerprint = '';
     let focusedSection: {input: WeakRef<readonly DiscourseBlock[]>; start: number; end: number} | undefined;
@@ -260,6 +322,7 @@ export function createDiscourseContext() {
         selection = '';
         generation += 1;
         blocks = [];
+        blocksByKey = new Map();
         pairs.clear();
         frozenInput = undefined;
         frozenFingerprint = '';
@@ -300,7 +363,7 @@ export function createDiscourseContext() {
         const selected = [...indices].sort((left, right) => left - right);
         const nextSelection = fingerprint(snapshotValues(currentBlockId ?? '', '', selected.map(index => input[index])));
         if (revision === nextRevision && selection === nextSelection) return;
-        const previousBlocks = blocks;
+        const previousBlocksByKey = blocksByKey;
         if (revision !== nextRevision) clear();
         revision = nextRevision;
         selection = nextSelection;
@@ -309,11 +372,13 @@ export function createDiscourseContext() {
             frozenFingerprint = inputFingerprint;
         }
         blocks = [];
+        blocksByKey = new Map();
         let remaining: number = discourseContextLimits.sourceCharacters;
         const seen = new Set<string>();
         // 焦点窗口均分正文预算，保证长段锚点不能吞掉当前段及章节；非焦点模式保留既有前缀策略。
         const nonEmptyCount = selected.filter(index => input[index].source.length > 0).length;
         const perBlock = currentIndex < 0 ? discourseContextLimits.blockCharacters : Math.min(discourseContextLimits.blockCharacters, Math.floor(discourseContextLimits.sourceCharacters / Math.max(1, nonEmptyCount)));
+        let sourceRevisionChanged = false;
         for (const index of selected) {
             const candidate = input[index];
             if (currentIndex < 0 && remaining === 0) break;
@@ -322,19 +387,28 @@ export function createDiscourseContext() {
             seen.add(key);
             const source = candidate.source.slice(0, Math.min(remaining, perBlock));
             remaining -= source.length;
-            blocks.push({
-                key,
-                sectionKey: fingerprint([candidate.section]),
-                sourceRevision: fingerprint([candidate.source, candidate.section, candidate.position]),
-                id: candidate.id.slice(0, metadataCharacters),
-                section: candidate.section.slice(0, metadataCharacters),
-                position: candidate.position.slice(0, metadataCharacters),
-                source,
-                index,
-            });
+            const sourceRev = fingerprint([candidate.source, candidate.section, candidate.position]);
+            const previous = previousBlocksByKey.get(key);
+            if (previous && previous.sourceRevision !== sourceRev) sourceRevisionChanged = true;
+            // 同源未变更时直接复用旧块及其已解析的句子缓存，避免焦点移动反复重切句。
+            const block: StoredBlock = previous && previous.sourceRevision === sourceRev && previous.source === source
+                ? {...previous, index}
+                : {
+                    key,
+                    sectionKey: fingerprint([candidate.section]),
+                    sourceRevision: sourceRev,
+                    id: candidate.id.slice(0, metadataCharacters),
+                    section: candidate.section.slice(0, metadataCharacters),
+                    position: candidate.position.slice(0, metadataCharacters),
+                    source,
+                    index,
+                    hasDefinitionMarker: definitionMarker.test(source),
+                };
+            blocks.push(block);
+            blocksByKey.set(key, block);
         }
         // 即使采集器漏增 revision，仍拒绝已见段落改写后的迟到译文；窗口未重叠的版本由采集器负责。
-        if (ownerRevision !== undefined && previousBlocks.some(previous => blocks.some(block => block.key === previous.key && block.sourceRevision !== previous.sourceRevision))) {
+        if (ownerRevision !== undefined && sourceRevisionChanged) {
             generation += 1;
             pairs.clear();
         }
@@ -342,7 +416,7 @@ export function createDiscourseContext() {
 
     function prepare(blockId: string, origins: readonly string[], signal?: AbortSignal) {
         const currentKey = fingerprint([blockId]);
-        const current = blocks.find(block => block.key === currentKey);
+        const current = blocksByKey.get(currentKey);
         if (!current || signal?.aborted) return {context: '', commit: (_translations: readonly string[], _confirmed?: boolean) => {}};
         const ticketGeneration = generation;
         const originCount = origins.length;
@@ -350,9 +424,14 @@ export function createDiscourseContext() {
         const tokens = tokensFor(originCopies);
         const resolvedSection = hasResolvedSection(current.section);
         const localDefinitions = new Set<string>();
+        const sameSectionExcerpts = new Map<StoredBlock, string>();
         for (const block of blocks) {
-            if (block.sectionKey === current.sectionKey) {
-                for (const token of matchingTokens(definitionExcerpt(block.source, tokens), tokens)) localDefinitions.add(token);
+            if (block.sectionKey === current.sectionKey && block.hasDefinitionMarker) {
+                const excerpt = definitionExcerptForBlock(block, tokens);
+                sameSectionExcerpts.set(block, excerpt);
+                if (excerpt) {
+                    for (const token of matchingTokens(excerpt, tokens)) localDefinitions.add(token);
+                }
             }
         }
         const crossTokens = new Map([...tokens].filter(([token, across]) => resolvedSection && across && !localDefinitions.has(token)));
@@ -362,8 +441,7 @@ export function createDiscourseContext() {
         const sectionOpening = hasPronouns && resolvedSection
             ? previous.find(block => block.sectionKey === current.sectionKey && block.source.length > 0)
             : undefined;
-        const liveBlocks = new Map(blocks.map(block => [block.key, block]));
-        const eligiblePairs = [...pairs.values()].map(pair => ({...pair, block: liveBlocks.get(pair.block.key)})).filter((pair): pair is TranslationPair => {
+        const eligiblePairs = [...pairs.values()].map(pair => ({...pair, block: blocksByKey.get(pair.block.key)})).filter((pair): pair is TranslationPair => {
             const block = pair.block;
             if (!block) return false;
             if (block.index > current.index) return false;
@@ -371,11 +449,22 @@ export function createDiscourseContext() {
             if (!resolvedSection && block.index !== current.index && !nearby.some(neighbor => neighbor.key === block.key)) return false;
             return block.index === current.index || (hasPronouns && nearby.some(neighbor => neighbor.key === block.key)) || matchingTokens(pair.source, tokens).length > 0;
         }).reverse();
-        const definitions = (sameSection: boolean, relevant: ReadonlyMap<string, boolean>) => previous
-            .filter(block => resolvedSection && (block.sectionKey === current.sectionKey) === sameSection && (sameSection || hasResolvedSection(block.section)) && block !== sectionOpening)
-            .map(block => evidenceFor(block, 'definition', definitionExcerpt(block.source, relevant)))
-            .filter(evidence => evidence.source)
-            .sort((left, right) => definitionScore(right.source, relevant) - definitionScore(left.source, relevant));
+        const definitions = (sameSection: boolean, relevant: ReadonlyMap<string, boolean>) => {
+            if (!resolvedSection || relevant.size === 0) return [];
+            const scored: Array<{evidence: Evidence; score: number}> = [];
+            for (const block of previous) {
+                if (!block.hasDefinitionMarker || (block.sectionKey === current.sectionKey) !== sameSection
+                    || (!sameSection && !hasResolvedSection(block.section)) || block === sectionOpening) continue;
+                const excerpt = sameSection
+                    ? sameSectionExcerpts.get(block)!
+                    : definitionExcerptForBlock(block, relevant);
+                if (!excerpt) continue;
+                const evidence = evidenceFor(block, 'definition', excerpt);
+                scored.push({evidence, score: definitionScore(evidence.source, relevant)});
+            }
+            scored.sort((left, right) => right.score - left.score);
+            return scored.map(item => item.evidence);
+        };
         const candidates: Evidence[] = [
             ...eligiblePairs.filter(pair => pair.confirmed).map(pair => evidenceFor(pair.block, 'user_confirmed', pair.source, pair.translation)),
             ...(sectionOpening && !nearby.includes(sectionOpening) ? [evidenceFor(sectionOpening, 'section_opening', sectionOpening.source)] : []),
@@ -391,18 +480,22 @@ export function createDiscourseContext() {
             ...referencePolicy,
             evidence: [] as Evidence[],
         };
+        let encodedLength = encode(reference).length;
         const admitted = new Set<string>();
         for (const candidate of candidates) {
             const key = `${candidate.kind}:${candidate.blockId}:${candidate.source}`;
             if (admitted.has(key)) continue;
-            const trial = {...reference, evidence: [...reference.evidence, candidate]};
+            const comma = reference.evidence.length > 0 ? 1 : 0;
+            let candidateLength = encode(candidate).length;
             // 只加入完整 JSON 项，截断字符串仍保持可核对的原文前缀和有效协议。
-            while (encode(trial).length > discourseContextLimits.referenceCharacters && candidate.source.length > 80) {
+            while (encodedLength + comma + candidateLength > discourseContextLimits.referenceCharacters && candidate.source.length > 80) {
                 candidate.source = candidate.source.slice(0, candidate.source.length - 40);
                 if (candidate.translation !== undefined) candidate.translation = candidate.translation.slice(0, candidate.source.length);
+                candidateLength = encode(candidate).length;
             }
-            if (encode(trial).length > discourseContextLimits.referenceCharacters) continue;
+            if (encodedLength + comma + candidateLength > discourseContextLimits.referenceCharacters) continue;
             reference.evidence.push(candidate);
+            encodedLength += comma + candidateLength;
             admitted.add(key);
         }
         let committed = false;
@@ -410,7 +503,7 @@ export function createDiscourseContext() {
             context: encode(reference),
             commit(translations: readonly string[], confirmed = false) {
                 if (committed || ticketGeneration !== generation || signal?.aborted || translations.length !== originCount) return;
-                const liveBlock = blocks.find(block => block.key === current.key);
+                const liveBlock = blocksByKey.get(current.key);
                 if (!liveBlock || liveBlock.sourceRevision !== current.sourceRevision) return;
                 committed = true;
                 originCopies.forEach((source, index) => {

@@ -22,13 +22,60 @@ const NEED_AT = 1;
 const NEED_PLUS = 2;
 const NEED_DASH = 4;
 const NEED_DOT = 8;
-const NEED_DELIM = 16;
-const NEED_DASH_OR_UNDER = 32;
-const NEED_BE = 64;
+const NEED_DASH_OR_UNDER = 16;
+const NEED_BE = 32;
+const NEED_IBAN_PREFIX = 64;
+const NEED_DELIM_PHONE = 128;
+const NEED_DELIM_IDENTITY = 256;
+const NEED_DELIM_PAYMENT = 512;
+const NEED_DELIM_SECRET = 1024;
+const NEED_DELIM_MNEMONIC = 2048;
 
-// 所有带标签规则（phone/identity/payment/secret/mnemonic）英文标签末尾字母的 ASCII 集合。
-const LABEL_END_ASCII = new Uint8Array(128);
-for (const ch of 'cdelnoprtyCDELNOPRTY') LABEL_END_ASCII[ch.charCodeAt(0)] = 1;
+// 各带标签规则在冒号/等号前的精确中文尾字与英文双字母后缀映射表，跳过普通中英文冒号的 5 条重正则。
+const DELIM_CJK_BITS = new Map<number, number>([
+    [0x8BDD, NEED_DELIM_PHONE], // 话
+    [0x673A, NEED_DELIM_PHONE], // 机
+    [0x53F7, NEED_DELIM_IDENTITY | NEED_DELIM_PAYMENT], // 号
+    [0x8BC1, NEED_DELIM_IDENTITY], // 证
+    [0x7167, NEED_DELIM_IDENTITY], // 照
+    [0x5361, NEED_DELIM_PAYMENT], // 卡
+    [0x7801, NEED_DELIM_SECRET], // 码
+    [0x4EE4, NEED_DELIM_SECRET], // 令
+    [0x94A5, NEED_DELIM_SECRET], // 钥
+    [0x724C, NEED_DELIM_SECRET], // 牌
+    [0x8BCD, NEED_DELIM_MNEMONIC], // 词
+]);
+
+const DELIM_ASCII_PAIR_BITS = new Map<number, number>([
+    [0x6E65, NEED_DELIM_PHONE], // ne (phone)
+    [0x656C, NEED_DELIM_PHONE], // el (tel)
+    [0x7274, NEED_DELIM_IDENTITY], // rt (passport)
+    [0x6964, NEED_DELIM_IDENTITY], // id (national id)
+    [0x6E74, NEED_DELIM_PAYMENT], // nt (account)
+    [0x6572, NEED_DELIM_PAYMENT], // er (number)
+    [0x6E6F, NEED_DELIM_PAYMENT], // no (card no)
+    [0x7264, NEED_DELIM_SECRET], // rd (password)
+    [0x7764, NEED_DELIM_SECRET], // wd (passwd, pwd)
+    [0x6579, NEED_DELIM_SECRET], // ey (api key)
+    [0x656E, NEED_DELIM_SECRET], // en (token)
+    [0x6574, NEED_DELIM_SECRET], // et (secret)
+    [0x6465, NEED_DELIM_SECRET], // de (code)
+    [0x7470, NEED_DELIM_SECRET], // tp (otp)
+    [0x7365, NEED_DELIM_MNEMONIC], // se (seed phrase)
+    [0x6963, NEED_DELIM_MNEMONIC], // ic (mnemonic)
+]);
+
+function classifyDelimiterLabel(scanned: string, delimIndex: number): number {
+    for (let p = delimIndex - 1; p >= 0; p -= 1) {
+        const prev = scanned.charCodeAt(p);
+        if (prev <= 32 || prev === 34 || prev === 39) continue;
+        if (prev > 127) return DELIM_CJK_BITS.get(prev) ?? 0;
+        if (p === 0) return 0;
+        const pair = ((scanned.charCodeAt(p - 1) | 32) << 8) | (prev | 32);
+        return DELIM_ASCII_PAIR_BITS.get(pair) ?? 0;
+    }
+    return 0;
+}
 
 const CATEGORY_BIT: Record<PrivacyCategory, number> = {
     email: 1,
@@ -77,19 +124,19 @@ const rules: readonly Rule[] = [
     {category: 'phone', need: 0, minDigits: 11, minDots: 0, pattern: /(?<!\d)(?<value>(?:\+?86[ -]?)?1[3-9]\d{9})(?!\d)/gu},
     {category: 'phone', need: NEED_PLUS, minDigits: 8, minDots: 0, pattern: /(?<![\w+])(?<value>\+\d(?:[ ()-]?\d){7,14})(?!\d)/gu},
     {category: 'phone', need: 0, minDigits: 10, minDots: 0, pattern: /(?<!\d)(?<value>\(?[2-9]\d{2}\)?[- .][2-9]\d{2}[- .]\d{4})(?!\d)/gu},
-    {category: 'phone', need: NEED_DELIM, minDigits: 2, minDots: 0, pattern: /(?:电话|手机|phone|tel)\s*[:：=]\s*(?<value>\+?\d[\d ()-]{5,24}\d)/giu},
+    {category: 'phone', need: NEED_DELIM_PHONE, minDigits: 2, minDots: 0, pattern: /(?:电话|手机|phone|tel)\s*[:：=]\s*(?<value>\+?\d[\d ()-]{5,24}\d)/giu},
     {category: 'identity', need: 0, minDigits: 17, minDots: 0, pattern: /(?<!\d)(?<value>[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9Xx])(?!\d)/gu, validate: chineseIdentity},
     {category: 'identity', need: NEED_DASH, minDigits: 9, minDots: 0, pattern: /(?<!\d)(?<value>(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})(?!\d)/gu},
-    {category: 'identity', need: NEED_DELIM, minDigits: 0, minDots: 0, pattern: /(?:身份证(?:号)?|护照(?:号)?|passport|national[ _-]?id)\s*[:：=]\s*(?<value>[A-Z0-9]{5,20})/giu},
+    {category: 'identity', need: NEED_DELIM_IDENTITY, minDigits: 0, minDots: 0, pattern: /(?:身份证(?:号)?|护照(?:号)?|passport|national[ _-]?id)\s*[:：=]\s*(?<value>[A-Z0-9]{5,20})/giu},
     {category: 'payment', need: 0, minDigits: 13, minDots: 0, pattern: /(?<!\d)(?<value>\d(?:[ -]?\d){12,18})(?![ -]?\d)/gu, validate: luhn},
-    {category: 'payment', need: 0, minDigits: 2, minDots: 0, pattern: /\b(?<value>[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30})\b/gu, validate: iban},
-    {category: 'payment', need: NEED_DELIM, minDigits: 2, minDots: 0, pattern: /(?:银行卡(?:号)?|银行账号|bank[ _-]?account|card[ _-]?(?:number|no))\s*[:：=]\s*(?<value>\d[\d -]{6,28}\d)/giu},
-    {category: 'secret', need: NEED_DELIM, minDigits: 0, minDots: 0, pattern: /(?:password|passwd|pwd|api[ _-]?key|(?:access[ _-]?|refresh[ _-]?auth[ _-]?)token|secret|密码|口令|密钥|令牌|验证码|verification[ _-]?code|otp)["']?\s*[:：=]\s*(?:"(?<quoted>[^"\r\n]{1,1024})"|'(?<single>[^'\r\n]{1,1024})'|(?<value>[^\s"',;，；<>]{1,1024}))/giu},
+    {category: 'payment', need: NEED_IBAN_PREFIX, minDigits: 2, minDots: 0, pattern: /\b(?<value>[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30})\b/gu, validate: iban},
+    {category: 'payment', need: NEED_DELIM_PAYMENT, minDigits: 2, minDots: 0, pattern: /(?:银行卡(?:号)?|银行账号|bank[ _-]?account|card[ _-]?(?:number|no))\s*[:：=]\s*(?<value>\d[\d -]{6,28}\d)/giu},
+    {category: 'secret', need: NEED_DELIM_SECRET, minDigits: 0, minDots: 0, pattern: /(?:password|passwd|pwd|api[ _-]?key|(?:access[ _-]?|refresh[ _-]?auth[ _-]?)token|secret|密码|口令|密钥|令牌|验证码|verification[ _-]?code|otp)["']?\s*[:：=]\s*(?:"(?<quoted>[^"\r\n]{1,1024})"|'(?<single>[^'\r\n]{1,1024})'|(?<value>[^\s"',;，；<>]{1,1024}))/giu},
     {category: 'secret', need: NEED_DASH_OR_UNDER, minDigits: 0, minDots: 0, pattern: /\b(?<value>(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_\-]{16,256})\b/gu},
     {category: 'secret', need: 0, minDigits: 0, minDots: 0, anyOf: ['AKIA', 'ASIA'], pattern: /\b(?<value>(?:AKIA|ASIA)[A-Z0-9]{16})\b/gu},
     {category: 'secret', need: NEED_BE, minDigits: 0, minDots: 0, pattern: /\bBearer\s+(?<value>[A-Za-z0-9._~+\/-]{8,2048}=*)/giu},
     {category: 'secret', need: NEED_DOT, minDigits: 0, minDots: 2, anyOf: ['eyJ'], pattern: /\b(?<value>eyJ[A-Za-z0-9_\-]{4,2048}\.[A-Za-z0-9_\-]{4,4096}\.[A-Za-z0-9_\-]{4,1024})\b/gu},
-    {category: 'secret', need: NEED_DELIM, minDigits: 0, minDots: 0, pattern: /(?:助记词|seed[ _-]?phrase|mnemonic)\s*[:：=]\s*(?<value>[a-z]{2,16}(?: [a-z]{2,16}){11,23})\b/giu},
+    {category: 'secret', need: NEED_DELIM_MNEMONIC, minDigits: 0, minDots: 0, pattern: /(?:助记词|seed[ _-]?phrase|mnemonic)\s*[:：=]\s*(?<value>[a-z]{2,16}(?: [a-z]{2,16}){11,23})\b/giu},
     {category: 'network', need: NEED_DOT, minDigits: 4, minDots: 3, pattern: /(?<![\d.])(?<value>\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)/gu, validate: value => value.split('.').every(part => Number(part) <= 255)},
 ];
 
@@ -109,8 +156,8 @@ function getSelectedRules(categories: readonly PrivacyCategory[]): {selectedRule
     return {selectedRules, hasSecret: (mask & CATEGORY_BIT.secret) !== 0};
 }
 
-interface TrieNode {next: Map<number, number>; fail: number; longest: number}
-interface CompiledTrie {nodes: TrieNode[]; rootAscii: Int32Array}
+interface TrieNode {next: Map<number, number>; singleCode: number; singleNext: number; fail: number; longest: number}
+interface CompiledTrie {nodes: TrieNode[]; rootAscii: Int32Array; rootNonAsciiMask: Uint8Array}
 interface CachedTrieEntry {frozen: boolean; snapshot: readonly string[]; trie: CompiledTrie | undefined}
 
 const compiledTrieByInput = new WeakMap<readonly string[], CachedTrieEntry>();
@@ -124,14 +171,14 @@ function sameStringList(left: readonly string[], right: readonly string[]): bool
 }
 
 function compileTerms(terms: readonly string[]): CompiledTrie {
-    const nodes: TrieNode[] = [{next: new Map(), fail: 0, longest: 0}];
+    const nodes: TrieNode[] = [{next: new Map(), singleCode: -1, singleNext: 0, fail: 0, longest: 0}];
     for (const term of terms) {
         let state = 0;
         // 与 JS 字符串偏移一致，按 UTF-16 单元建立自动机，保留 emoji 的完整词条长度。
         for (let index = 0; index < term.length; index++) {
             const code = term.charCodeAt(index);
             let next = nodes[state].next.get(code);
-            if (next === undefined) {next = nodes.length; nodes[state].next.set(code, next); nodes.push({next: new Map(), fail: 0, longest: 0});}
+            if (next === undefined) {next = nodes.length; nodes[state].next.set(code, next); nodes.push({next: new Map(), singleCode: -1, singleNext: 0, fail: 0, longest: 0});}
             state = next;
         }
         nodes[state].longest = term.length;
@@ -139,8 +186,14 @@ function compileTerms(terms: readonly string[]): CompiledTrie {
     const queue = [...nodes[0].next.values()];
     for (let head = 0; head < queue.length; head++) {
         const state = queue[head];
-        for (const [code, child] of nodes[state].next) {
-            let failure = nodes[state].fail;
+        const stateNode = nodes[state];
+        if (stateNode.next.size === 1) {
+            const [singleCode, singleNext] = stateNode.next.entries().next().value!;
+            stateNode.singleCode = singleCode;
+            stateNode.singleNext = singleNext;
+        }
+        for (const [code, child] of stateNode.next) {
+            let failure = stateNode.fail;
             while (failure && !nodes[failure].next.has(code)) failure = nodes[failure].fail;
             nodes[child].fail = nodes[failure].next.get(code) ?? 0;
             nodes[child].longest = Math.max(nodes[child].longest, nodes[nodes[child].fail].longest);
@@ -148,10 +201,12 @@ function compileTerms(terms: readonly string[]): CompiledTrie {
         }
     }
     const rootAscii = new Int32Array(128);
+    const rootNonAsciiMask = new Uint8Array(64);
     for (const [code, child] of nodes[0].next) {
         if (code < 128) rootAscii[code] = child;
+        else rootNonAsciiMask[code & 63] = 1;
     }
-    return {nodes, rootAscii};
+    return {nodes, rootAscii, rootNonAsciiMask};
 }
 
 function getCompiledTrie(customTerms: readonly string[]): CompiledTrie | undefined {
@@ -165,30 +220,68 @@ function getCompiledTrie(customTerms: readonly string[]): CompiledTrie | undefin
     return trie;
 }
 
-function analyzeScanned(scanned: string): {features: number; digits: number; dots: number} {
+function analyzeScanned(scanned: string, abortOnNormalization: boolean): {features: number; digits: number; dots: number; needsNormalization: boolean} {
     let features = 0;
     let digits = 0;
     let dots = 0;
     const len = scanned.length;
     for (let index = 0; index < len; index++) {
         const code = scanned.charCodeAt(index);
+        if (abortOnNormalization && code >= 0x200B
+            && (code <= 0x200D || code === 0x3000 || (code >= 0xFF01 && code <= 0xFF5E) || code === 0xFEFF)) {
+            return {features: 0, digits: 0, dots: 0, needsNormalization: true};
+        }
         if (code >= 48 && code <= 57) digits += 1;
         else if (code === 46) {dots += 1; features |= NEED_DOT;}
         else if (code === 64) features |= NEED_AT;
         else if (code === 43) features |= NEED_PLUS;
         else if (code === 45) features |= NEED_DASH | NEED_DASH_OR_UNDER;
         else if (code === 95) features |= NEED_DASH_OR_UNDER;
-        else if ((code | 32) === 98 && (scanned.charCodeAt(index + 1) | 32) === 101) features |= NEED_BE;
-        else if (code === 58 || code === 61) {
-            for (let p = index - 1; p >= 0; p--) {
-                const prev = scanned.charCodeAt(p);
-                if (prev <= 32 || prev === 34 || prev === 39) continue;
-                if (prev > 127 || LABEL_END_ASCII[prev]) features |= NEED_DELIM;
-                break;
+        else if (code === 58 || code === 61) features |= classifyDelimiterLabel(scanned, index);
+        else {
+            if ((code | 32) === 98 && (scanned.charCodeAt(index + 1) | 32) === 101) features |= NEED_BE;
+            if (code >= 65 && code <= 90) {
+                const c1 = scanned.charCodeAt(index + 1);
+                const c2 = scanned.charCodeAt(index + 2);
+                const c3 = scanned.charCodeAt(index + 3);
+                if (c1 >= 65 && c1 <= 90 && c2 >= 48 && c2 <= 57 && c3 >= 48 && c3 <= 57) {
+                    features |= NEED_IBAN_PREFIX;
+                }
             }
         }
     }
-    return {features, digits, dots};
+    return {features, digits, dots, needsNormalization: false};
+}
+
+function normalizePrivacyScanText(text: string): string {
+    let output = '';
+    let chunkStart = 0;
+    for (let index = 0; index < text.length; index += 1) {
+        const code = text.charCodeAt(index);
+        if (code >= 0x200B && (code <= 0x200D || code === 0xFEFF)) {
+            if (index > chunkStart) output += text.slice(chunkStart, index);
+            chunkStart = index + 1;
+        } else if (code >= 0xFF01 && code <= 0xFF5E) {
+            if (index > chunkStart) output += text.slice(chunkStart, index);
+            output += String.fromCharCode(code - 0xFEE0);
+            chunkStart = index + 1;
+        } else if (code === 0x3000) {
+            if (index > chunkStart) output += text.slice(chunkStart, index);
+            output += ' ';
+            chunkStart = index + 1;
+        }
+    }
+    return output + text.slice(chunkStart);
+}
+
+function buildNormalizationOffsets(text: string): number[] {
+    const offsets: number[] = [];
+    for (let index = 0; index < text.length; index += 1) {
+        const code = text.charCodeAt(index);
+        if (code >= 0x200B && code <= 0x200D || code === 0xFEFF) continue;
+        offsets.push(index);
+    }
+    return offsets;
 }
 
 export function createPrivacyDetector(policy: PrivacyProtectionPolicy, customTerms: readonly string[] = []) {
@@ -198,34 +291,27 @@ export function createPrivacyDetector(policy: PrivacyProtectionPolicy, customTer
         if (text.length > MAX_PRIVACY_TEXT_LENGTH) throw new PrivacyProtectionError('PRIVACY_CAPACITY_EXCEEDED');
         let scanned = text;
         let offsets: number[] | undefined;
-        // 全角形式与常见零宽分隔符不能绕过结构化规则。自定义词仍在原文精确匹配。
-        let needsNormalization = false;
-        for (let index = 0; index < text.length; index++) {
-            const code = text.charCodeAt(index);
-            if (code >= 0x200B && (code <= 0x200D || code === 0x3000 || (code >= 0xFF01 && code <= 0xFF5E) || code === 0xFEFF)) {
-                needsNormalization = true;
-                break;
-            }
+        // 单遍融合扫描：常规文本一次完成规范化检测与特征位提取，仅含全角/零宽字符时分段切片归一，命中时再惰性建偏移表。
+        let analysis = analyzeScanned(text, true);
+        const normalized = analysis.needsNormalization;
+        if (normalized) {
+            scanned = normalizePrivacyScanText(text);
+            analysis = analyzeScanned(scanned, false);
         }
-        if (needsNormalization) {
-            offsets = [];
-            const characters: string[] = [];
-            for (let index = 0; index < text.length; index++) {
-                const code = text.charCodeAt(index);
-                if (code >= 0x200B && code <= 0x200D || code === 0xFEFF) continue;
-                characters.push(code >= 0xFF01 && code <= 0xFF5E ? String.fromCharCode(code - 0xFEE0) : code === 0x3000 ? ' ' : text[index]);
-                offsets.push(index);
-            }
-            scanned = characters.join('');
-        }
-        const {features, digits, dots} = analyzeScanned(scanned);
+        const {features, digits, dots} = analysis;
         const spans: PrivacySpan[] = [];
         const add = (start: number, end: number, category: PrivacySpan['category']) => {
             if (spans.length >= MAX_PRIVACY_MATCHES) throw new PrivacyProtectionError('PRIVACY_CAPACITY_EXCEEDED');
             spans.push({start, end, category});
         };
-        const addScanned = (start: number, end: number, category: PrivacySpan['category']) =>
-            add(offsets ? offsets[start] : start, offsets ? offsets[end - 1] + 1 : end, category);
+        const addScanned = (start: number, end: number, category: PrivacySpan['category']) => {
+            if (normalized) {
+                offsets ??= buildNormalizationOffsets(text);
+                add(offsets[start]!, offsets[end - 1]! + 1, category);
+            } else {
+                add(start, end, category);
+            }
+        };
         for (const rule of selectedRules) {
             if ((rule.need & features) !== rule.need) continue;
             if (digits < rule.minDigits || dots < rule.minDots) continue;
@@ -249,20 +335,33 @@ export function createPrivacyDetector(policy: PrivacyProtectionPolicy, customTer
             }
         }
         if (trie) {
-            const {nodes, rootAscii} = trie;
+            const {nodes, rootAscii, rootNonAsciiMask} = trie;
             const rootNext = nodes[0].next;
             let state = 0;
             for (let index = 0; index < text.length; index++) {
                 const code = text.charCodeAt(index);
                 if (state === 0) {
-                    state = code < 128 ? rootAscii[code] : (rootNext.get(code) ?? 0);
+                    if (code < 128) state = rootAscii[code];
+                    else if (rootNonAsciiMask[code & 63]) state = rootNext.get(code) ?? 0;
                 } else {
-                    let next = nodes[state].next.get(code);
-                    while (next === undefined && state !== 0) {
-                        state = nodes[state].fail;
-                        next = nodes[state].next.get(code);
+                    let cur = nodes[state];
+                    let next = cur.singleCode >= 0
+                        ? (code === cur.singleCode ? cur.singleNext : undefined)
+                        : cur.next.get(code);
+                    while (next === undefined) {
+                        state = cur.fail;
+                        if (state === 0) {
+                            next = code < 128
+                                ? rootAscii[code]
+                                : (rootNonAsciiMask[code & 63] ? rootNext.get(code) ?? 0 : 0);
+                            break;
+                        }
+                        cur = nodes[state];
+                        next = cur.singleCode >= 0
+                            ? (code === cur.singleCode ? cur.singleNext : undefined)
+                            : cur.next.get(code);
                     }
-                    state = next ?? 0;
+                    state = next;
                 }
                 const length = nodes[state].longest;
                 if (length) add(index + 1 - length, index + 1, 'custom');

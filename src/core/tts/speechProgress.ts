@@ -57,18 +57,51 @@ export function parseSpeechProgress(value: unknown): SpeechProgress | null {
     return {start:p.start,end:p.end,fraction:p.fraction,estimated:p.estimated};
 }
 
+function findFirstTokenEndingAfter(tokens: readonly SpeechTextToken[], offset: number): number {
+    let low = 0;
+    let high = tokens.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (tokens[mid]!.end <= offset) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
+function findCueAtTime(cues: readonly SpeechCue[], time: number): SpeechCue | undefined {
+    const length = cues.length;
+    if (length === 0) return undefined;
+    let low = 0;
+    let high = length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (cues[mid]!.startTime <= time) low = mid + 1;
+        else high = mid;
+    }
+    return low > 0 ? cues[low - 1] : cues[0];
+}
+
 export function audioSpeechProgress(text: string, time: number, duration: number, cues: readonly SpeechCue[] = [], tokens?: readonly SpeechTextToken[]): SpeechProgress | null {
     if (!text || !Number.isFinite(time) || !Number.isFinite(duration) || time < 0 || duration <= 0) return null;
     // 句段间隙保持上一个句段，结束后保持最后一个词，避免进度跳回整篇文字。
-    const cue = cues.findLast(c => time >= c.startTime) ?? cues[0];
+    const cue = findCueAtTime(cues, time);
     const start = cue?.startChar ?? 0, end = Math.min(text.length, cue?.endChar ?? text.length);
     const begin = cue?.startTime ?? 0, finish = cue?.endTime ?? duration;
     if (start >= end) return null;
     const fraction = Math.min(1,Math.max(0,(time-begin)/(finish-begin)));
     const reached = start + (end-start)*fraction;
     // 汉字按字推进，其他文字按词推进；标点与空白保持原样。时间仍是估算，不能当作词时间戳。
-    const words = (tokens ?? speechTextTokens(text)).filter(token => token.word && token.end > start && token.start < end);
-    const word = words.find(w => w.end > reached) ?? words.at(-1);
+    const list = tokens ?? speechTextTokens(text);
+    const pivot = findFirstTokenEndingAfter(list, reached);
+    let word: SpeechTextToken | undefined;
+    for (let i = pivot; i < list.length && list[i]!.start < end; i += 1) {
+        if (list[i]!.word) { word = list[i]; break; }
+    }
+    if (!word) {
+        for (let i = pivot - 1; i >= 0 && list[i]!.end > start; i -= 1) {
+            if (list[i]!.word && list[i]!.start < end) { word = list[i]; break; }
+        }
+    }
     if (!word) return {start,end,fraction,estimated:true};
     const wordStart = word.start, wordEnd = word.end;
     return {start:wordStart,end:wordEnd,fraction:Math.min(1,Math.max(0,(reached-wordStart)/(wordEnd-wordStart))),estimated:true};
@@ -77,8 +110,12 @@ export function audioSpeechProgress(text: string, time: number, duration: number
 export function boundarySpeechProgress(text: string, start: number, _length: number, tokens?: readonly SpeechTextToken[]): SpeechProgress | null {
     if (!Number.isSafeInteger(start) || start < 0 || start >= text.length) return null;
     // 某些声音只报告词的一部分或整句长度，显示仍锁定 charIndex 所在的完整词。
-    const word = (tokens ?? speechTextTokens(text)).find(token => token.word && token.end > start);
-    return word ? {start:word.start,end:word.end,fraction:1,estimated:false} : null;
+    const list = tokens ?? speechTextTokens(text);
+    for (let i = findFirstTokenEndingAfter(list, start); i < list.length; i += 1) {
+        const token = list[i]!;
+        if (token.word) return {start: token.start, end: token.end, fraction: 1, estimated: false};
+    }
+    return null;
 }
 
 const CJK_SINGLE_CHAR_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u;

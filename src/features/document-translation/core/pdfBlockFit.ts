@@ -39,46 +39,108 @@ export interface PdfBlockFit {
 export type PdfBlockMeasure = (text: string, fontSize: number, weight: 400 | 600 | 700) => number;
 
 const PROTECTED_KINDS = new Set(['formula', 'figure-label', 'metadata', 'footer']);
+const HAN_SCRIPT_RE = /\p{Script=Han}/u;
 const right = (box: {x: number; width: number}) => box.x + box.width;
 const bottom = (box: {y: number; height: number}) => box.y + box.height;
+
+interface PdfBox {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+
+function lowerBoundByX<T extends PdfBox>(items: readonly T[], target: number): number {
+    let low = 0;
+    let high = items.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (items[mid].x < target) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
+function lowerBoundByY<T extends PdfBox>(items: readonly T[], target: number): number {
+    let low = 0;
+    let high = items.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (items[mid].y < target) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
 
 /** 与导出时的原位绘制使用同一取舍：受保护内容保留原页像素，正文、含词表格单元格与矢量图表可译标注才会被译文替换。 */
 export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     // 图内非可译标签、公式与数字单元格已由版面分析标记；图形包围盒常比可见图形大，不再按重叠面积排除正文。
     const regions = page.preservedRegions ?? [];
-    const neighbours = [...page.blocks, ...regions, ...(page.layoutBoundaries ?? [])];
+    const figureRegions = regions.filter(region => region.kind === 'figure');
+    const neighbours: readonly PdfBox[] = [...page.blocks, ...regions, ...(page.layoutBoundaries ?? [])];
+    const neighboursByX = [...neighbours].sort((a, b) => a.x - b.x);
+    const neighboursByY = [...neighbours].sort((a, b) => a.y - b.y);
+    let blocksByX: PdfDocumentBlock[] | undefined;
+    let blocksByY: PdfDocumentBlock[] | undefined;
     const {width: contentWidth, height: contentHeight} = pdfContentDimensions(page);
     const columnMargin = page.blocks.reduce((min, candidate) =>
         candidate.x > 0 && candidate.width > 0 ? Math.min(min, candidate.x) : min, contentWidth * 0.08);
     const maxContentRight = Math.max(contentWidth * 0.5, contentWidth - Math.min(columnMargin, contentWidth * 0.25));
-    const protectedBlocks = page.blocks.filter(candidate => candidate.preserveSource || PROTECTED_KINDS.has(candidate.kind ?? ''));
-    const multiLineBlocks = page.blocks.filter(candidate => candidate.lineCount >= 2 && right(candidate) <= maxContentRight + 4);
-    return page.blocks.flatMap(sourceBlock => {
-        if (sourceBlock.preserveSource || PROTECTED_KINDS.has(sourceBlock.kind ?? '') || !(sourceBlock.width > 0) || !(sourceBlock.height > 0)) return [];
+    const protectedByX = page.blocks
+        .filter(candidate => candidate.preserveSource || PROTECTED_KINDS.has(candidate.kind ?? ''))
+        .sort((a, b) => a.x - b.x);
+    const multiLineByX = page.blocks
+        .filter(candidate => candidate.lineCount >= 2 && right(candidate) <= maxContentRight + 4)
+        .sort((a, b) => a.x - b.x);
+    const result: PdfOverlayBlock[] = [];
+    for (const sourceBlock of page.blocks) {
+        if (sourceBlock.preserveSource || PROTECTED_KINDS.has(sourceBlock.kind ?? '') || !(sourceBlock.width > 0) || !(sourceBlock.height > 0)) continue;
         const isFigureText = sourceBlock.kind === 'figure-text';
+        const centerX = sourceBlock.x + sourceBlock.width / 2;
+        const centerY = sourceBlock.y + sourceBlock.height / 2;
         const figureRegion = isFigureText
-            ? regions.find(region => region.kind === 'figure'
-                && sourceBlock.x + sourceBlock.width / 2 >= region.x - 2 && sourceBlock.x + sourceBlock.width / 2 <= right(region) + 2
-                && sourceBlock.y + sourceBlock.height / 2 >= region.y - 2 && sourceBlock.y + sourceBlock.height / 2 <= bottom(region) + 2)
+            ? figureRegions.find(region =>
+                centerX >= region.x - 2 && centerX <= right(region) + 2
+                && centerY >= region.y - 2 && centerY <= bottom(region) + 2)
             : undefined;
         // 竖排坐标轴标题保持原位框尺寸，避免向横向/纵向借用空白覆盖邻近刻度。
         if (sourceBlock.textAngle) {
-            return [{block: sourceBlock, spaceBelow: 0, spaceRight: 0}];
+            result.push({block: sourceBlock, spaceBelow: 0, spaceRight: 0});
+            continue;
         }
+        const sourceRight = right(sourceBlock);
+        const sourceBottom = bottom(sourceBlock);
         const boundary = sourceBlock.cellBounds ?? sourceBlock.panelBounds ?? figureRegion;
-        const captionGap = (region: (typeof regions)[number]) => region.y >= bottom(sourceBlock) - 1 ? Math.max(0, region.y - bottom(sourceBlock))
-            : sourceBlock.y >= bottom(region) - 1 ? Math.max(0, sourceBlock.y - bottom(region)) : Infinity;
-        const captionRegion = sourceBlock.kind === 'caption' ? regions.filter(region => sourceBlock.x + sourceBlock.width / 2 >= region.x - 1
-            && sourceBlock.x + sourceBlock.width / 2 <= right(region) + 1 && captionGap(region) <= sourceBlock.fontSize * 3)
-            .sort((a, b) => captionGap(a) - captionGap(b))[0] : undefined;
-        const rightLimit = boundary ? right(boundary) - 0.5 : captionRegion ? Math.max(right(sourceBlock), right(captionRegion)) : Infinity;
+        let captionRegion: (typeof regions)[number] | undefined;
+        if (sourceBlock.kind === 'caption') {
+            let bestGap = sourceBlock.fontSize * 3;
+            for (const region of regions) {
+                if (centerX < region.x - 1 || centerX > right(region) + 1) continue;
+                const regionBottom = bottom(region);
+                const gap = region.y >= sourceBottom - 1 ? Math.max(0, region.y - sourceBottom)
+                    : sourceBlock.y >= regionBottom - 1 ? Math.max(0, sourceBlock.y - regionBottom) : Infinity;
+                if (gap <= bestGap && (!captionRegion || gap < bestGap)) {
+                    bestGap = gap;
+                    captionRegion = region;
+                }
+            }
+        }
+        const rightLimit = boundary ? right(boundary) - 0.5 : captionRegion ? Math.max(sourceRight, right(captionRegion)) : Infinity;
         const bottomLimit = boundary ? bottom(boundary) - 0.5 : contentHeight;
         // 段落末行旁的 QED/式号可能落在该段的外接矩形里；让出右侧这一小条，不能将译文排到保留符号上。
-        const rightInset = protectedBlocks.reduce((edge, other) => {
-            return other.y < bottom(sourceBlock) && bottom(other) > sourceBlock.y
-                && other.x > sourceBlock.x + sourceBlock.width * 0.75 && other.x < right(sourceBlock) && right(other) >= right(sourceBlock) - sourceBlock.fontSize * 2
-                ? Math.min(edge, other.x - 1.5) : edge;
-        }, Math.min(right(sourceBlock), rightLimit));
+        let rightInset = Math.min(sourceRight, rightLimit);
+        if (protectedByX.length > 0) {
+            const minProtectedX = sourceBlock.x + sourceBlock.width * 0.75;
+            const minProtectedRight = sourceRight - sourceBlock.fontSize * 2;
+            for (let i = lowerBoundByX(protectedByX, minProtectedX); i < protectedByX.length; i += 1) {
+                const other = protectedByX[i];
+                if (other.x >= sourceRight || other.x - 1.5 >= rightInset) break;
+                if (other.x > minProtectedX && other.y < sourceBottom && bottom(other) > sourceBlock.y && right(other) >= minProtectedRight) {
+                    rightInset = other.x - 1.5;
+                    break;
+                }
+            }
+        }
         const clippedHeight = Math.max(1, Math.min(sourceBlock.height, bottomLimit - sourceBlock.y));
         // 居中表格单元格使用单元格内部对称宽度，避免译文以原文左沿为锚向右冲出并撞上右竖线。
         const centeredTableCell = sourceBlock.kind === 'table' && sourceBlock.textAlign === 'center' && sourceBlock.cellBounds
@@ -90,24 +152,45 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
                 width: Math.max(sourceBlock.width, sourceBlock.cellBounds!.width - 4),
                 height: clippedHeight,
             }
-            : rightInset < right(sourceBlock) || clippedHeight < sourceBlock.height
+            : rightInset < sourceRight || clippedHeight < sourceBlock.height
                 ? {...sourceBlock, width: Math.max(1, rightInset - sourceBlock.x), height: clippedHeight}
                 : sourceBlock;
+        const blockRight = right(block);
+        const blockBottom = bottom(block);
         let limit = Math.min(contentHeight, bottomLimit);
         // 双栏右栏单行标题/短条目沿用同栏多行段落的右边界，不再被 contentWidth - block.x 误截为 0。
-        const sameColumnRight = !boundary && !captionRegion && block.lineCount <= 1 && block.textAlign === 'left'
-            ? multiLineBlocks.reduce((edge, other) => Math.abs(other.x - block.x) <= Math.max(18, block.fontSize * 3)
-                && right(other) > edge
-                ? right(other) : edge, 0)
-            : 0;
+        let sameColumnRight = 0;
+        if (!boundary && !captionRegion && block.lineCount <= 1 && block.textAlign === 'left' && multiLineByX.length > 0) {
+            const tolerance = Math.max(18, block.fontSize * 3);
+            const maxColX = block.x + tolerance;
+            for (let i = lowerBoundByX(multiLineByX, block.x - tolerance); i < multiLineByX.length; i += 1) {
+                const other = multiLineByX[i];
+                if (other.x > maxColX) break;
+                const otherRight = right(other);
+                if (otherRight > sameColumnRight) sameColumnRight = otherRight;
+            }
+        }
         let edge = boundary || captionRegion
             ? contentWidth
-            : Math.max(right(block), contentWidth - Math.max(0, block.x), sameColumnRight ? sameColumnRight + 6 : 0);
-        const blockNeighbours = isFigureText ? page.blocks : neighbours;
-        for (const other of blockNeighbours) {
-            if (other === sourceBlock) continue;
-            if (other.y >= bottom(block) - 1 && other.x < right(block) && right(other) > block.x) limit = Math.min(limit, other.y);
-            if (other.x >= right(block) - 1 && other.y < bottom(block) && bottom(other) > block.y) edge = Math.min(edge, other.x);
+            : Math.max(blockRight, contentWidth - Math.max(0, block.x), sameColumnRight ? sameColumnRight + 6 : 0);
+        let byX: readonly PdfBox[];
+        let byY: readonly PdfBox[];
+        if (isFigureText) {
+            blocksByX ??= [...page.blocks].sort((a, b) => a.x - b.x);
+            blocksByY ??= [...page.blocks].sort((a, b) => a.y - b.y);
+            byX = blocksByX;
+            byY = blocksByY;
+        } else {
+            byX = neighboursByX;
+            byY = neighboursByY;
+        }
+        for (let i = lowerBoundByX(byX, blockRight - 1); i < byX.length; i += 1) {
+            const other = byX[i];
+            if (other.x >= edge) break;
+            if (other !== sourceBlock && other.y < blockBottom && bottom(other) > block.y) {
+                edge = other.x;
+                break;
+            }
         }
         // 居中/右对齐文字扩宽会移动它的对齐锚点；延长一行的右边界也不能侵入下方错开的另一栏。
         // 单元格、图文卡片和矢量图内标注采用自己的右边界，同时为相邻文字和实际页边留出间隙。
@@ -115,18 +198,22 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
         const usableEdge = Math.min(rightLimit - (isFigureText ? 1 : 2), edge - rightPad);
         const maxFigureRight = isFigureText ? Math.max(block.width * 0.45, block.fontSize * 3) : Infinity;
         const spaceRight = block.lineCount <= 1 && block.textAlign === 'left'
-            ? Math.min(maxFigureRight, Math.max(0, usableEdge - right(block)))
+            ? Math.min(maxFigureRight, Math.max(0, usableEdge - blockRight))
             : 0;
-        if (spaceRight > 0) {
-            for (const other of blockNeighbours) {
-                if (other === sourceBlock) continue;
-                if (other.y >= bottom(block) - 1 && other.x < right(block) + spaceRight && right(other) > block.x) limit = Math.min(limit, other.y);
+        const extendedRight = blockRight + spaceRight;
+        for (let i = lowerBoundByY(byY, blockBottom - 1); i < byY.length; i += 1) {
+            const other = byY[i];
+            if (other.y >= limit) break;
+            if (other !== sourceBlock && other.x < extendedRight && right(other) > block.x) {
+                limit = other.y;
+                break;
             }
         }
         const maxFigureBelow = isFigureText ? Math.max(2, block.fontSize * 0.8) : Infinity;
-        const spaceBelow = Math.min(maxFigureBelow, Math.max(0, limit - bottom(block) - 1.5));
-        return [{block, spaceBelow, spaceRight}];
-    });
+        const spaceBelow = Math.min(maxFigureBelow, Math.max(0, limit - blockBottom - 1.5));
+        result.push({block, spaceBelow, spaceRight});
+    }
+    return result;
 }
 
 /**
@@ -141,7 +228,7 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
     const start = positive(input.fontSize, 12);
     const floor = Math.min(start, positive(input.minFontSize, 6));
     const explicitLeading = Number.isFinite(input.lineHeight) && input.lineHeight > start * 1.01;
-    const hasCjk = /\p{Script=Han}/u.test(input.text);
+    const hasCjk = HAN_SCRIPT_RE.test(input.text);
     const minBaseRatio = explicitLeading ? (hasCjk ? 1.24 : 1.12) : 1.25;
     const shrunkLeadingFloor = hasCjk ? 1.18 : 1.12;
     const squeezedLeadingFloor = hasCjk ? 1.14 : 1.08;

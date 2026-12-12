@@ -425,9 +425,90 @@ describe('Google 批量传输与换线', () => {
     });
     it('解析 RPC 帧忽略无关记录，且不额外插入空格', () => {
         const payload = [null, [[[null, null, null, null, null, [['第一句。'], ['第二句！']]]]]];
-        const body = `)]}'\n\n120\nnot json\n[broken\n${JSON.stringify([['other'], ['wrb.fr', 'Other', '{}'], ['wrb.fr', 'MkEWBc', '{broken'], ['wrb.fr', 'MkEWBc', JSON.stringify(payload)]])}`;
+        const emptySegPayload = [null, [[[null, null, null, null, null, [['']]]]]];
+        const body = `)]}'\n\n120\nnot json\n[broken\n${JSON.stringify([
+            ['other'],
+            ['wrb.fr', 'Other', '{}'],
+            ['wrb.fr', 'MkEWBc', '{broken'],
+            ['wrb.fr', 'MkEWBc', 'null'],
+            ['wrb.fr', 'MkEWBc', JSON.stringify(emptySegPayload)],
+            ['wrb.fr', 'MkEWBc', JSON.stringify(payload)],
+        ])}`;
         expect(api.parseGoogleBatchResponse(body)).toBe('第一句。第二句！');
         expect(() => api.parseGoogleBatchResponse('[]')).toThrow('返回格式异常');
+    });
+
+    it('RPC 批量响应跳过损坏帧，在损坏 record[2]/HTML验证码/非数组响应时回退下一入口；非批模式保留空白段', async () => {
+        const badRpcBody = `)]}'\n[broken\n${JSON.stringify([['other'], ['wrb.fr', 'MkEWBc', '{broken', null, null, null, '0']])}`;
+        fetchMock
+            .mockResolvedValueOnce(new Response('<html><body>captcha</body></html>', {status: 200}))
+            .mockResolvedValueOnce(new Response('{"not":"array"}', {status: 200}))
+            .mockResolvedValueOnce(response(badRpcBody))
+            .mockResolvedValueOnce(response(rpcResponse(['第一段', '第二段'])));
+        await expect(flush(api.translateGoogleTexts(['First', 'Second'], 'en', 'zh'))).resolves.toEqual(['第一段', '第二段']);
+
+        // 取消同一语言对两条排队请求中的一条，保留另一条正常完成（覆盖 pendingPairStats 递减分支）
+        fetchMock.mockReset();
+        fetchMock.mockImplementationOnce(async (url, init) => successfulResponse(url, requestData(url, init).texts.map(() => '保留译文')));
+        const cancelOne = new AbortController();
+        const firstPending = api.translateGoogleText('Drop me', 'en', 'zh', cancelOne.signal).catch(error => error);
+        const secondPending = api.translateGoogleText('Keep me', 'en', 'zh');
+        cancelOne.abort();
+        await expect(firstPending).resolves.toMatchObject({name: 'AbortError'});
+        await expect(flush(secondPending)).resolves.toBe('保留译文');
+
+        // 关闭原生批量时，纯空白段落直接原样保留且不发请求，已取消信号直接拒绝
+        fetchMock.mockReset();
+        fetchMock.mockImplementationOnce(async (url, init) => successfulResponse(url, requestData(url, init).texts.map(() => '有效段')));
+        await expect(flush(api.translateGoogleTexts(['   ', 'Actual'], 'en', 'zh', undefined, undefined, false)))
+            .resolves.toEqual(['   ', '有效段']);
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(api.translateGoogleTexts(['Skipped'], 'en', 'zh', preAborted.signal, undefined, false))
+            .rejects.toMatchObject({name: 'AbortError'});
+
+        // 全部入口冷却、非 Error 抛出、零预算超时，以及响应返回瞬间取消/超时边界
+        fetchMock.mockReset();
+        fetchMock.mockImplementation(async () => ({
+            get ok() {
+                throw 'non-error-failure';
+            },
+        }) as unknown as Response);
+        await expect(flush(api.translateGoogleOwnerTexts(['Fail all'], 'en', 'zh', new AbortController().signal)))
+            .rejects.toThrow('non-error-failure');
+        await expect(api.translateGoogleOwnerTexts(['All cooling'], 'en', 'zh', new AbortController().signal))
+            .rejects.toThrow('入口暂时冷却');
+        await vi.advanceTimersByTimeAsync(35_000);
+        await expect(api.translateGoogleOwnerTexts(['Zero budget'], 'en', 'zh', new AbortController().signal, undefined, 0))
+            .rejects.toThrow('总请求时间已耗尽');
+
+        const lateAbort = new AbortController();
+        const realJsonParse = JSON.parse;
+        const parseSpy = vi.spyOn(JSON, 'parse').mockImplementationOnce((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+            lateAbort.abort();
+            return realJsonParse(text, reviver);
+        });
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValueOnce(response([['晚到译文']]));
+        try {
+            await expect(flush(api.translateGoogleOwnerTexts(['Late abort'], 'en', 'zh', lateAbort.signal)))
+                .rejects.toMatchObject({name: 'AbortError'});
+        } finally {
+            parseSpy.mockRestore();
+        }
+
+        fetchMock.mockReset();
+        fetchMock.mockImplementationOnce(async () => ({
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => {
+                vi.setSystemTime(Date.now() + 20_000);
+                return JSON.stringify([['超时后返回']]);
+            },
+        }) as unknown as Response);
+        await expect(flush(api.translateGoogleOwnerTexts(['Late deadline'], 'en', 'zh', new AbortController().signal, undefined, 500)))
+            .rejects.toThrow('谷歌翻译总请求时间已耗尽');
     });
 });
 

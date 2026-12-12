@@ -165,22 +165,31 @@ export function emptyTranslationStatsTotals(): TranslationStatsTotals {
     return tupleToTranslationStatsTotals(createEmptyStatsTuple());
 }
 
+const LOCALE_COLLATOR = new Intl.Collator();
+
+function finalizeDimensions(modelsByService: Map<string, Set<string>>): TranslationStatsDimension[] {
+    return [...modelsByService]
+        .map(([serviceId, models]) => ({
+            serviceId,
+            models: [...models].sort(LOCALE_COLLATOR.compare),
+        }))
+        .sort((left, right) => LOCALE_COLLATOR.compare(left.serviceId, right.serviceId));
+}
+
 /** 从服务-模型键列表提取稳定排序后的筛选维度。 */
 export function collectTranslationStatsDimensions(
     pairs: readonly {serviceId: string; model: string}[],
 ): TranslationStatsDimension[] {
     const modelsByService = new Map<string, Set<string>>();
     for (const pair of pairs) {
-        const models = modelsByService.get(pair.serviceId) ?? new Set<string>();
+        let models = modelsByService.get(pair.serviceId);
+        if (!models) {
+            models = new Set<string>();
+            modelsByService.set(pair.serviceId, models);
+        }
         models.add(pair.model);
-        modelsByService.set(pair.serviceId, models);
     }
-    return [...modelsByService]
-        .map(([serviceId, models]) => ({
-            serviceId,
-            models: [...models].sort((left, right) => left.localeCompare(right)),
-        }))
-        .sort((left, right) => left.serviceId.localeCompare(right.serviceId));
+    return finalizeDimensions(modelsByService);
 }
 
 function rollupBucketKey(rollup: AnyPackedTranslationRollup): number {
@@ -194,12 +203,16 @@ function matchesDimension(rollup: AnyPackedTranslationRollup, filter: Translatio
 
 function buildRouteItems(
     routeRollups: readonly AnyPackedRouteRollup[],
+    validBucketKeys: ReadonlySet<number>,
     serviceId?: string,
 ): TranslationRouteItem[] {
     const groups = new Map<string, {serviceId: string; route: string; tuple: PackedTranslationRouteTuple}>();
     let totalAttempts = 0;
-    for (const rollup of routeRollups) {
+    for (let i = 0; i < routeRollups.length; i += 1) {
+        const rollup = routeRollups[i]!;
         if (serviceId && rollup.s !== serviceId) continue;
+        const bucketKey = 'h' in rollup ? rollup.h : rollup.d;
+        if (!validBucketKeys.has(bucketKey)) continue;
         const key = `${rollup.s}\u0000${rollup.r}`;
         let group = groups.get(key);
         if (!group) {
@@ -210,34 +223,35 @@ function buildRouteItems(
         totalAttempts += rollup.v[ROUTE_TUPLE.ATTEMPTS];
     }
 
-    return [...groups.values()]
-        .map(({serviceId: sid, route, tuple}) => {
-            const attemptCount = tuple[ROUTE_TUPLE.ATTEMPTS];
-            const completed = tuple[ROUTE_TUPLE.OK];
-            const failed = tuple[ROUTE_TUPLE.ERR] + tuple[ROUTE_TUPLE.TIMEOUT];
-            const cancelled = tuple[ROUTE_TUPLE.CANCEL];
-            const settled = completed + failed;
-            const latencyCount = tuple[ROUTE_TUPLE.LAT_COUNT];
-            return {
-                serviceId: sid,
-                route,
-                attemptCount,
-                completed,
-                failed,
-                cancelled,
-                successRate: settled > 0 ? completed / settled : null,
-                chars: tuple[ROUTE_TUPLE.CHARS],
-                averageChars: attemptCount > 0 ? tuple[ROUTE_TUPLE.CHARS] / attemptCount : null,
-                averageDurationMs: latencyCount > 0 ? tuple[ROUTE_TUPLE.LAT_MS] / latencyCount : null,
-                maxDurationMs: latencyCount > 0 ? tuple[ROUTE_TUPLE.LAT_MAX_MS] : null,
-                share: totalAttempts > 0 ? attemptCount / totalAttempts : 0,
-            };
-        })
-        .sort((left, right) => (
-            right.attemptCount - left.attemptCount
-            || left.serviceId.localeCompare(right.serviceId)
-            || left.route.localeCompare(right.route)
-        ));
+    const items: TranslationRouteItem[] = [];
+    for (const {serviceId: sid, route, tuple} of groups.values()) {
+        const attemptCount = tuple[ROUTE_TUPLE.ATTEMPTS];
+        const completed = tuple[ROUTE_TUPLE.OK];
+        const failed = tuple[ROUTE_TUPLE.ERR] + tuple[ROUTE_TUPLE.TIMEOUT];
+        const cancelled = tuple[ROUTE_TUPLE.CANCEL];
+        const settled = completed + failed;
+        const latencyCount = tuple[ROUTE_TUPLE.LAT_COUNT];
+        items.push({
+            serviceId: sid,
+            route,
+            attemptCount,
+            completed,
+            failed,
+            cancelled,
+            successRate: settled > 0 ? completed / settled : null,
+            chars: tuple[ROUTE_TUPLE.CHARS],
+            averageChars: attemptCount > 0 ? tuple[ROUTE_TUPLE.CHARS] / attemptCount : null,
+            averageDurationMs: latencyCount > 0 ? tuple[ROUTE_TUPLE.LAT_MS] / latencyCount : null,
+            maxDurationMs: latencyCount > 0 ? tuple[ROUTE_TUPLE.LAT_MAX_MS] : null,
+            share: totalAttempts > 0 ? attemptCount / totalAttempts : 0,
+        });
+    }
+    items.sort((left, right) => (
+        right.attemptCount - left.attemptCount
+        || LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
+        || LOCALE_COLLATOR.compare(left.route, right.route)
+    ));
+    return items;
 }
 
 /** 单次扫描紧凑汇总生成完整的翻译概览快照（零中间数组拷贝）。 */
@@ -247,14 +261,25 @@ export function buildTranslationStatsSnapshot(input: TranslationStatsSnapshotInp
     const axis = filter.range === 'today'
         ? buildHourlyTimelineAxis(updatedAt)
         : buildDailyTimelineAxis(filter.range, updatedAt);
-    const validBucketKeys = new Set(axis.map((slot) => slot.bucketKey));
+    const validBucketKeys = new Set<number>();
+    for (let i = 0; i < axis.length; i += 1) validBucketKeys.add(axis[i]!.bucketKey);
 
     const overallTuple = createEmptyStatsTuple();
     const overallErrors: SparseErrorKindMap = {};
     const timelineBuckets = new Map<number, {tuple: PackedTranslationStatsTuple; errors: SparseErrorKindMap}>();
     const serviceGroups = new Map<string, {serviceId: string; model: string; tuple: PackedTranslationStatsTuple}>();
+    const modelsByService = input.dimensions ? null : new Map<string, Set<string>>();
 
-    for (const rollup of input.rollups) {
+    for (let i = 0; i < input.rollups.length; i += 1) {
+        const rollup = input.rollups[i]!;
+        if (modelsByService) {
+            let models = modelsByService.get(rollup.s);
+            if (!models) {
+                models = new Set<string>();
+                modelsByService.set(rollup.s, models);
+            }
+            models.add(rollup.m);
+        }
         if (!matchesDimension(rollup, filter)) continue;
         const bucketKey = rollupBucketKey(rollup);
         if (!validBucketKeys.has(bucketKey)) continue;
@@ -295,35 +320,39 @@ export function buildTranslationStatsSnapshot(input: TranslationStatsSnapshotInp
         };
     });
 
-    const services: TranslationStatsServiceItem[] = [...serviceGroups.values()]
-        .map(({serviceId, model, tuple}) => {
-            const itemTotals = tupleToTranslationStatsTotals(tuple);
-            return {
-                serviceId,
-                model,
-                requestCount: itemTotals.requestCount,
-                completed: itemTotals.completed,
-                failed: itemTotals.failed,
-                cancelled: itemTotals.cancelled,
-                successRate: itemTotals.successRate,
-                sourceChars: itemTotals.sourceChars,
-                averageSourceChars: itemTotals.averageSourceChars,
-                averageDurationMs: itemTotals.averageDurationMs,
-                maxDurationMs: itemTotals.maxDurationMs,
-                share: totals.requestCount > 0 ? itemTotals.requestCount / totals.requestCount : 0,
-            };
-        })
-        .sort((left, right) => (
-            right.requestCount - left.requestCount
-            || left.serviceId.localeCompare(right.serviceId)
-            || left.model.localeCompare(right.model)
-        ));
+    const services: TranslationStatsServiceItem[] = [];
+    for (const {serviceId, model, tuple} of serviceGroups.values()) {
+        const requestCount = tuple[STATS_TUPLE.REQ];
+        const completed = tuple[STATS_TUPLE.OK];
+        const failed = tuple[STATS_TUPLE.ERR] + tuple[STATS_TUPLE.TIMEOUT];
+        const cancelled = tuple[STATS_TUPLE.CANCEL];
+        const settled = completed + failed;
+        const sourceChars = tuple[STATS_TUPLE.SRC_CHARS];
+        const latencyCount = tuple[STATS_TUPLE.LAT_COUNT];
+        services.push({
+            serviceId,
+            model,
+            requestCount,
+            completed,
+            failed,
+            cancelled,
+            successRate: settled > 0 ? completed / settled : null,
+            sourceChars,
+            averageSourceChars: requestCount > 0 ? sourceChars / requestCount : null,
+            averageDurationMs: latencyCount > 0 ? tuple[STATS_TUPLE.LAT_MS] / latencyCount : null,
+            maxDurationMs: latencyCount > 0 ? tuple[STATS_TUPLE.LAT_MAX_MS] : null,
+            share: totals.requestCount > 0 ? requestCount / totals.requestCount : 0,
+        });
+    }
+    services.sort((left, right) => (
+        right.requestCount - left.requestCount
+        || LOCALE_COLLATOR.compare(left.serviceId, right.serviceId)
+        || LOCALE_COLLATOR.compare(left.model, right.model)
+    ));
 
-    const dimensions = (
-        input.dimensions ?? collectTranslationStatsDimensions(
-            input.rollups.map((rollup) => ({serviceId: rollup.s, model: rollup.m})),
-        )
-    ).map((dimension) => ({serviceId: dimension.serviceId, models: [...dimension.models]}));
+    const dimensions = modelsByService
+        ? finalizeDimensions(modelsByService)
+        : input.dimensions!.map((dimension) => ({serviceId: dimension.serviceId, models: [...dimension.models]}));
 
     const availableServices = dimensions.map((dimension) => dimension.serviceId);
     const availableModels: Record<string, string[]> = {};
@@ -332,13 +361,9 @@ export function buildTranslationStatsSnapshot(input: TranslationStatsSnapshotInp
         if (namedModels.length > 0) availableModels[dimension.serviceId] = namedModels;
     }
 
-    const routes = buildRouteItems(
-        (input.routeRollups ?? []).filter((rollup) => {
-            const key = 'h' in rollup ? rollup.h : rollup.d;
-            return validBucketKeys.has(key);
-        }),
-        filter.serviceId,
-    );
+    const routes = input.routeRollups?.length
+        ? buildRouteItems(input.routeRollups, validBucketKeys, filter.serviceId)
+        : [];
 
     return {
         updatedAt,

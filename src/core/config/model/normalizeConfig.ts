@@ -7,14 +7,14 @@
  */
 
 import {isSensitiveConfigKey} from '../sensitiveKeys';
-import {cloneConfigValue} from './clone';
+import {cloneConfigValue, setOwnProperty} from './clone';
 import {Config} from './configClass';
 import {normalizeAppearanceAndReadingConfig} from './normalizeAppearanceAndReading';
 import {normalizeInputAndShortcutsConfig} from './normalizeInputAndShortcuts';
 import {normalizeProvidersAndLimitsConfig} from './normalizeProvidersAndLimits';
 import {normalizeVideoAndMediaConfig} from './normalizeVideoAndMedia';
 
-const RETIRED_OR_INTERNAL_CONFIG_KEYS = [
+const RETIRED_OR_INTERNAL_CONFIG_KEYS = new Set<string>([
     // 短期版本曾暴露的策略开关在对应功能退役后必须主动丢弃，避免旧配置继续
     // 分叉存储语义，或让已经删除的 X 原生翻译设置进入历史和迁移导出。
     'persistCredentials',
@@ -26,32 +26,39 @@ const RETIRED_OR_INTERNAL_CONFIG_KEYS = [
     // 后台计数幂等日志与 revision 一样只属于存储协议，不能进入 UI、历史或导出配置。
     '__fluentCountOperations',
     'robot_id',
-] as const;
+]);
+
+const knownFieldsCache = new Map<boolean, ReadonlySet<string>>();
+
+function getKnownConfigFields(normalized: Config): ReadonlySet<string> {
+    const isUserscript = import.meta.env?.BROWSER === 'userscript';
+    let fields = knownFieldsCache.get(isUserscript);
+    if (!fields) {
+        fields = new Set(Object.keys(normalized));
+        knownFieldsCache.set(isUserscript, fields);
+    }
+    return fields;
+}
 
 /**
  * 将存储或导入的普通对象补齐为当前配置结构，并迁移已退役或错误的模型编号。
  */
 export function normalizeConfig(value: unknown): Config {
     const normalized = new Config();
-    const knownFields = new Set(Object.keys(normalized));
+    const knownFields = getKnownConfigFields(normalized);
     // Vue 的响应式对象是 Proxy。Chrome 的 runtime 通道有时会替调用方
     // 做隐式转换，但 Firefox 会严格按 structured clone 处理并直接抛出
     // DataCloneError，所以配置边界必须先落成纯对象。
     const source = value && typeof value === 'object' && !Array.isArray(value)
         ? cloneConfigValue(value) as Partial<Config>
         : {};
-    // 导入对象的所有键都是普通数据；避免 __proto__ setter 改写配置实例的原型。
-    for (const key of Object.keys(source)) {
-        Object.defineProperty(normalized, key, Object.getOwnPropertyDescriptor(source, key)!);
-    }
+    // 导入对象的所有键都是普通数据；直接跳过退役键与未知敏感键，避免 __proto__ setter 改写原型或 delete 退化隐藏类。
     const normalizedRecord = normalized as unknown as Record<string, unknown>;
-    for (const retiredKey of RETIRED_OR_INTERNAL_CONFIG_KEYS) {
-        delete normalizedRecord[retiredKey];
-    }
-    for (const key of Object.keys(source)) {
-        if (!knownFields.has(key) && isSensitiveConfigKey(key)) {
-            delete normalizedRecord[key];
-        }
+    const sourceRecord = source as Record<string, unknown>;
+    for (const key of Object.keys(sourceRecord)) {
+        if (RETIRED_OR_INTERNAL_CONFIG_KEYS.has(key)) continue;
+        if (!knownFields.has(key) && isSensitiveConfigKey(key)) continue;
+        setOwnProperty(normalizedRecord, key, sourceRecord[key]);
     }
 
     // 翻译次数只接受非负安全整数；旧版本或手工修改产生的字符串、负数和溢出值回退为 0。

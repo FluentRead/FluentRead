@@ -82,9 +82,27 @@ export interface CommandCatalogContext {
 
 export const MAX_RECENT_COMMANDS = 4;
 
+const COMPACT_SEARCH_PATTERN = /[\s+_-]+/gu;
+const QUERY_TOKEN_SPLIT_PATTERN = /\s+/u;
+const MAX_FIELD_NORMALIZE_CACHE = 512;
+
+interface NormalizedFieldText {
+    readonly lower: string;
+    readonly compact: string;
+}
+
+const fieldNormalizeCache = new Map<string, NormalizedFieldText>();
+
 /** 归一化搜索片段：忽略大小写、空白和快捷键加号分隔符，便于匹配中英文、拼音和按键标签。 */
-function normalizeSearchText(value: string): string {
-    return value.trim().toLowerCase().replace(/[\s+_-]+/gu, '');
+function getNormalizedFieldText(value: string): NormalizedFieldText {
+    const cached = fieldNormalizeCache.get(value);
+    if (cached) return cached;
+    const lower = value.trim().toLowerCase();
+    const compact = lower.replace(COMPACT_SEARCH_PATTERN, '');
+    const entry: NormalizedFieldText = {lower, compact};
+    if (fieldNormalizeCache.size >= MAX_FIELD_NORMALIZE_CACHE) fieldNormalizeCache.clear();
+    fieldNormalizeCache.set(value, entry);
+    return entry;
 }
 
 /** 顺序子序列模糊匹配：命中越紧凑分值越高，未全部按序命中返回 0。 */
@@ -94,7 +112,7 @@ function fuzzySubsequenceScore(needle: string, haystack: string): number {
     let consecutive = 0;
     let maxConsecutive = 0;
     for (let index = 0; index < haystack.length && cursor < needle.length; index += 1) {
-        if (haystack[index] === needle[cursor]) {
+        if (haystack.charCodeAt(index) === needle.charCodeAt(cursor)) {
             cursor += 1;
             consecutive += 1;
             if (consecutive > maxConsecutive) maxConsecutive = consecutive;
@@ -107,9 +125,8 @@ function fuzzySubsequenceScore(needle: string, haystack: string): number {
 }
 
 function scoreSingleField(token: string, compactToken: string, rawField: string, weight: number): number {
-    const field = rawField.trim().toLowerCase();
+    const {lower: field, compact: compactField} = getNormalizedFieldText(rawField);
     if (!field) return 0;
-    const compactField = normalizeSearchText(field);
     if (field === token || compactField === compactToken) return weight + 60;
     if (field.startsWith(token) || compactField.startsWith(compactToken)) return weight + 35;
     if (field.includes(token) || compactField.includes(compactToken)) return weight + 15;
@@ -117,31 +134,63 @@ function scoreSingleField(token: string, compactToken: string, rawField: string,
     return fuzzy > 0 ? Math.max(1, fuzzy + Math.floor(weight / 4)) : 0;
 }
 
-/**
- * 计算单条命令与查询词的综合匹配分；返回 0 表示不匹配。
- * 多词查询（空格分隔）采用 AND 语义，每个词须至少命中标题、描述、别名关键词或快捷键之一。
- */
-export function scoreCommandMatch(item: CommandPaletteItem, query: string): number {
-    const tokens = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+interface ParsedQueryToken {
+    readonly token: string;
+    readonly compact: string;
+}
+
+function parseQueryTokens(query: string): ParsedQueryToken[] {
+    const trimmed = query.trim().toLowerCase();
+    if (!trimmed) return [];
+    const rawTokens = trimmed.split(QUERY_TOKEN_SPLIT_PATTERN);
+    const parsed: ParsedQueryToken[] = [];
+    for (let i = 0; i < rawTokens.length; i += 1) {
+        const token = rawTokens[i]!;
+        parsed.push({token, compact: token.replace(COMPACT_SEARCH_PATTERN, '')});
+    }
+    return parsed;
+}
+
+function scoreCommandTokens(item: CommandPaletteItem, tokens: readonly ParsedQueryToken[]): number {
     if (tokens.length === 0) return 1;
 
     let total = 0;
-    for (const token of tokens) {
-        const compactToken = normalizeSearchText(token);
-        let best = Math.max(
-            scoreSingleField(token, compactToken, item.title, 40),
-            scoreSingleField(token, compactToken, item.description, 16),
-            scoreSingleField(token, compactToken, item.id, 12),
-            item.shortcut ? scoreSingleField(token, compactToken, item.shortcut, 20) : 0,
-        );
-        for (const keyword of item.keywords) {
-            const keywordScore = scoreSingleField(token, compactToken, keyword, 34);
-            if (keywordScore > best) best = keywordScore;
+    for (let t = 0; t < tokens.length; t += 1) {
+        const {token, compact} = tokens[t]!;
+        let best = scoreSingleField(token, compact, item.title, 40);
+        if (best < 94) {
+            for (let k = 0; k < item.keywords.length; k += 1) {
+                const keywordScore = scoreSingleField(token, compact, item.keywords[k]!, 34);
+                if (keywordScore > best) {
+                    best = keywordScore;
+                    if (best >= 94) break;
+                }
+            }
+        }
+        if (best < 80 && item.shortcut) {
+            const shortcutScore = scoreSingleField(token, compact, item.shortcut, 20);
+            if (shortcutScore > best) best = shortcutScore;
+        }
+        if (best < 76) {
+            const descScore = scoreSingleField(token, compact, item.description, 16);
+            if (descScore > best) best = descScore;
+        }
+        if (best < 72) {
+            const idScore = scoreSingleField(token, compact, item.id, 12);
+            if (idScore > best) best = idScore;
         }
         if (best <= 0) return 0;
         total += best;
     }
     return total;
+}
+
+/**
+ * 计算单条命令与查询词的综合匹配分；返回 0 表示不匹配。
+ * 多词查询（空格分隔）采用 AND 语义，每个词须至少命中标题、描述、别名关键词或快捷键之一。
+ */
+export function scoreCommandMatch(item: CommandPaletteItem, query: string): number {
+    return scoreCommandTokens(item, parseQueryTokens(query));
 }
 
 /** 将最新执行的命令置顶并去重，同时保留有界长度。 */
@@ -170,47 +219,63 @@ export function filterAndGroupCommands(
     recentIds: readonly CommandPaletteActionId[] = [],
 ): CommandPaletteProjection {
     const availableCommands = commands.filter((item) => item.available !== false);
-    const trimmed = query.trim();
-    const recentRank = new Map<CommandPaletteActionId, number>(
-        recentIds.map((id, index) => [id, index]),
-    );
+    const tokens = parseQueryTokens(query);
 
-    if (!trimmed) {
+    if (tokens.length === 0) {
         const groups: CommandPaletteGroup[] = [];
-        const recentItems = recentIds
-            .map((id) => availableCommands.find((item) => item.id === id))
-            .filter((item): item is CommandPaletteItem => Boolean(item));
-        const placedInRecent = new Set(recentItems.map((item) => item.id));
+        const byId = new Map<CommandPaletteActionId, CommandPaletteItem>();
+        for (const item of availableCommands) byId.set(item.id, item);
+        const recentItems: CommandPaletteItem[] = [];
+        const placedInRecent = new Set<CommandPaletteActionId>();
+        for (const id of recentIds) {
+            const item = byId.get(id);
+            if (item) {
+                recentItems.push(item);
+                placedInRecent.add(item.id);
+            }
+        }
 
         if (recentItems.length > 0) {
             groups.push({category: 'recent', items: recentItems});
         }
+        const byCategory: Record<Exclude<CommandPaletteCategory, 'recent' | 'results'>, CommandPaletteItem[]> = {
+            translate: [],
+            workspace: [],
+            toggle: [],
+        };
+        for (const item of availableCommands) {
+            if (!placedInRecent.has(item.id)) byCategory[item.category].push(item);
+        }
         for (const category of CATEGORY_ORDER) {
-            const items = availableCommands.filter(
-                (item) => item.category === category && !placedInRecent.has(item.id),
-            );
+            const items = byCategory[category];
             if (items.length > 0) groups.push({category, items});
         }
-        return {
-            groups,
-            flatItems: groups.flatMap((group) => group.items),
-        };
+        const flatItems: CommandPaletteItem[] = [];
+        for (const group of groups) flatItems.push(...group.items);
+        return {groups, flatItems};
     }
 
-    const scored = availableCommands
-        .map((item, originalIndex) => ({
-            item,
-            score: scoreCommandMatch(item, trimmed),
-            recent: recentRank.get(item.id) ?? Number.MAX_SAFE_INTEGER,
-            originalIndex,
-        }))
-        .filter((entry) => entry.score > 0)
-        .sort((left, right) =>
-            right.score - left.score
-            || left.recent - right.recent
-            || left.originalIndex - right.originalIndex,
-        )
-        .map((entry) => entry.item);
+    const recentRank = new Map<CommandPaletteActionId, number>();
+    for (let i = 0; i < recentIds.length; i += 1) recentRank.set(recentIds[i]!, i);
+    const scoredEntries: Array<{item: CommandPaletteItem; score: number; recent: number; originalIndex: number}> = [];
+    for (let i = 0; i < availableCommands.length; i += 1) {
+        const item = availableCommands[i]!;
+        const score = scoreCommandTokens(item, tokens);
+        if (score > 0) {
+            scoredEntries.push({
+                item,
+                score,
+                recent: recentRank.get(item.id) ?? Number.MAX_SAFE_INTEGER,
+                originalIndex: i,
+            });
+        }
+    }
+    scoredEntries.sort((left, right) =>
+        right.score - left.score
+        || left.recent - right.recent
+        || left.originalIndex - right.originalIndex,
+    );
+    const scored = scoredEntries.map((entry) => entry.item);
 
     return {
         groups: scored.length > 0 ? [{category: 'results', items: scored}] : [],

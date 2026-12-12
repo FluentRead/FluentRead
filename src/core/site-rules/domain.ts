@@ -20,6 +20,8 @@ const SCHEME_PATTERN = /^[a-z][a-z\d+.-]*:/iu;
 const HTTP_SCHEME_PATTERN = /^https?:/iu;
 const HOST_PORT_PATTERN = /^(?:\[[^\]]+\]|[^/?#:@]+):\d+(?:[/?#]|$)/u;
 const DNS_LABEL_PATTERN = /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/u;
+// 已规范化的小写 ASCII 裸域名（末段为纯字母 TLD/主机名，排除 IPv4 数值/八进制/十六进制变形）可直接走缓存，跳过 new URL() 构造。
+const PLAIN_LOWER_DNS_HOST_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z]{2,63}$/u;
 
 export interface AutoTranslatePageConfig {
     on: boolean;
@@ -70,7 +72,11 @@ function isValidDnsHostname(hostname: string): boolean {
 
 function resolveBaseDomainFromHostname(hostname: string): string | null {
     const cached = baseDomainCache.get(hostname);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+        baseDomainCache.delete(hostname);
+        baseDomainCache.set(hostname, cached);
+        return cached;
+    }
 
     let result: string | null = null;
     const registrableDomain = getDomain(hostname, DOMAIN_PARSE_OPTIONS);
@@ -88,7 +94,9 @@ function resolveBaseDomainFromHostname(hostname: string): string | null {
         }
     }
 
-    if (baseDomainCache.size >= BASE_DOMAIN_CACHE_MAX) baseDomainCache.clear();
+    if (baseDomainCache.size >= BASE_DOMAIN_CACHE_MAX) {
+        baseDomainCache.delete(baseDomainCache.keys().next().value!);
+    }
     baseDomainCache.set(hostname, result);
     // 纯 public suffix（例如 com、co.uk、github.io）和非法主机名不能成为规则。
     return result;
@@ -99,6 +107,9 @@ function resolveBaseDomainFromHostname(hostname: string): string | null {
  * localhost、单标签主机和 IP 没有可注册域名，保留精确 hostname。
  */
 export function getSiteBaseDomain(input: string | URL): string | null {
+    if (typeof input === 'string' && input.length > 0 && input.length <= 253 && PLAIN_LOWER_DNS_HOST_PATTERN.test(input)) {
+        return resolveBaseDomainFromHostname(input);
+    }
     const url = parseSiteUrl(input);
     if (!url) return null;
 

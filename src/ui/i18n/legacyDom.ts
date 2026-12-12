@@ -42,9 +42,16 @@ interface UiI18nDirectiveState {
 }
 
 const TRANSLATABLE_ATTRIBUTES = ['aria-label', 'aria-description', 'placeholder', 'title', 'alt'] as const;
-const TRANSLATABLE_ATTRIBUTE_SELECTOR = '[aria-label],[aria-description],[placeholder],[title],[alt]';
 const NON_UI_TEXT_SELECTOR = '[data-i18n-ignore], code, pre, script, style, textarea';
 const NON_UI_ELEMENT_TAGS = new Set(['SCRIPT', 'STYLE']);
+const NON_UI_TEXT_TAGS = new Set(['CODE', 'PRE', 'SCRIPT', 'STYLE', 'TEXTAREA']);
+
+function isContentEditableActive(element: Element): boolean {
+    const editable = element.getAttribute('contenteditable');
+    if (editable === null) return false;
+    const normalized = editable.toLowerCase();
+    return normalized === '' || normalized === 'true' || normalized === 'plaintext-only';
+}
 
 function isIgnoredElement(element: Element): boolean {
     return Boolean(element.closest('[data-i18n-ignore]')) || NON_UI_ELEMENT_TAGS.has(element.tagName);
@@ -56,8 +63,7 @@ function isIgnoredTextElement(element: Element | null): boolean {
     // 编辑区域内不可编辑的 mention 等片段也属于用户内容；独立 false 根仍可承载自有 UI。
     let editingHost = element.closest('[contenteditable]');
     while (editingHost) {
-        const editable = editingHost.getAttribute('contenteditable')?.toLowerCase();
-        if (editable === '' || editable === 'true' || editable === 'plaintext-only') return true;
+        if (isContentEditableActive(editingHost)) return true;
         // false 和无效枚举值均不能解除祖先编辑区域的内容所有权。
         editingHost = editingHost.parentElement?.closest('[contenteditable]') ?? null;
     }
@@ -126,36 +132,28 @@ function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDire
     state.lastScanLanguage = language;
     const version = `${language}:${context.bundleRevision.value}`;
     const translator = context.translateLegacy;
+    const rootTextIgnored = isIgnoredTextElement(root);
 
-    const document = root.ownerDocument;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node) {
-        const textNode = node as Text;
-        const parent = textNode.parentElement;
-        if (parent && !isIgnoredTextElement(parent)) {
-            const current = textNode.data;
-            if (current.trim()) {
-                const tracked = state.text.get(textNode);
-                const sameRendered = Boolean(tracked && current === tracked.lastRendered);
-                if (!sameRendered || tracked!.version !== version || tracked!.translator !== translator) {
-                    const source = sameRendered ? tracked!.source : current;
-                    const translated = translator(source);
-                    if (translated !== current) textNode.data = translated;
-                    state.text.set(textNode, {source, lastRendered: translated, version, translator});
-                }
-            }
+    const translateTextNode = (textNode: Text): void => {
+        const current = textNode.data;
+        if (!current.trim()) return;
+        const tracked = state.text.get(textNode);
+        const sameRendered = Boolean(tracked && current === tracked.lastRendered);
+        if (!sameRendered || tracked!.version !== version || tracked!.translator !== translator) {
+            const source = sameRendered ? tracked!.source : current;
+            const translated = translator(source);
+            if (translated !== current) textNode.data = translated;
+            state.text.set(textNode, {source, lastRendered: translated, version, translator});
         }
-        node = walker.nextNode();
-    }
+    };
 
-    const elements = [root, ...Array.from(root.querySelectorAll<HTMLElement>(TRANSLATABLE_ATTRIBUTE_SELECTOR))];
-    for (const element of elements) {
-        if (isIgnoredElement(element)) continue;
-        for (const attribute of TRANSLATABLE_ATTRIBUTES) {
+    const translateElementAttributes = (element: HTMLElement): void => {
+        let trackedAttributes: Map<string, TrackedAttribute> | undefined;
+        for (let i = 0; i < TRANSLATABLE_ATTRIBUTES.length; i += 1) {
+            const attribute = TRANSLATABLE_ATTRIBUTES[i]!;
             const current = element.getAttribute(attribute);
             if (!current?.trim()) continue;
-            let trackedAttributes = state.attributes.get(element);
+            trackedAttributes ??= state.attributes.get(element);
             if (!trackedAttributes) {
                 trackedAttributes = new Map();
                 state.attributes.set(element, trackedAttributes);
@@ -167,6 +165,31 @@ function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDire
             const translated = translator(source);
             if (translated !== current) element.setAttribute(attribute, translated);
             trackedAttributes.set(attribute, {source, lastRendered: translated, version, translator});
+        }
+    };
+
+    // 单次自顶向下显式栈遍历：整棵 data-i18n-ignore/script/style 子树 O(1) 剪枝，
+    // 消除 TreeWalker + querySelectorAll 以及对每个文本节点重复执行祖先 closest() 的开销。
+    translateElementAttributes(root);
+    const stack: Array<{node: Node; textIgnored: boolean}> = [];
+    for (let child = root.lastChild; child; child = child.previousSibling) {
+        stack.push({node: child, textIgnored: rootTextIgnored});
+    }
+    while (stack.length > 0) {
+        const {node, textIgnored} = stack.pop()!;
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (!textIgnored) translateTextNode(node as Text);
+            continue;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        const element = node as HTMLElement;
+        if (NON_UI_ELEMENT_TAGS.has(element.tagName) || element.hasAttribute('data-i18n-ignore')) continue;
+        translateElementAttributes(element);
+        const childTextIgnored = textIgnored
+            || NON_UI_TEXT_TAGS.has(element.tagName)
+            || isContentEditableActive(element);
+        for (let child = element.lastChild; child; child = child.previousSibling) {
+            stack.push({node: child, textIgnored: childTextIgnored});
         }
     }
 }
@@ -191,6 +214,8 @@ function createUiState(root: HTMLElement, context: UiI18nContext): UiI18nDirecti
     const state = {} as UiI18nDirectiveState;
     state.context = context;
     state.observer = new MutationObserver((records) => {
+        if (state.context.language.value === DEFAULT_UI_LANGUAGE
+            && (!state.lastScanLanguage || state.lastScanLanguage === DEFAULT_UI_LANGUAGE)) return;
         if (records.some(isRelevantUiMutation)) scheduleUiRefresh(root, state);
     });
     state.refresh = () => scheduleUiRefresh(root, state);

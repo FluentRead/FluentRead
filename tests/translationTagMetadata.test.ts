@@ -59,6 +59,7 @@ describe('topic tag metadata shared boundaries', () => {
         '<div class="tags"><p id="ordinary">An explanatory paragraph inside a tags section.</p></div>',
         '<div class="tags"><article><p><a href="/article/1" id="ordinary">A readable article link inside a tag archive.</a></p></article></div>',
         '<article class="post-tag"><p id="ordinary">An entire article must not be excluded by a tag class.</p></article>',
+        '<ul id="sidebar-section-content-other"><li><a class="sidebar-section-link" id="ordinary" href="/categories/general">A readable sidebar navigation item.</a></li></ul>',
     ])('does not infer metadata from ordinary prose, partial classes or a tag URL: %s', html => {
         const markup = html.startsWith('<a') ? `<p>Read this explanation: ${html}</p>` : html;
         const {document} = parseHTML(`<html><body>${markup}</body></html>`);
@@ -67,6 +68,13 @@ describe('topic tag metadata shared boundaries', () => {
         expect(isTagMetadataElement(ordinary)).toBe(false);
         expect(evaluateHardGuard(ordinary).prune).toBe(false);
         expect(sourceFor(core, document)).toContain(ordinary.textContent);
+    });
+
+    it('returns false for detached anchor elements without a parent', () => {
+        const {document} = parseHTML('<html><body></body></html>');
+        const detached = document.createElement('a');
+        detached.setAttribute('href', '/topics/detached');
+        expect(isTagMetadataElement(detached)).toBe(false);
     });
 
     it('preserves inline tag markup while translating surrounding prose and leaving the source untouched', () => {

@@ -288,5 +288,6 @@ describe('hotkey conflict validation', () => {
             conflictDescription: '与系统快捷键冲突: 重新打开关闭的标签页',
         });
         expect(validateHotkeyConflicts(parseHotkey('Ctrl+Alt+T'))).toEqual({hasConflict: false});
+        expect(validateHotkeyConflicts(parseHotkey('Ctrl+Alt+K'))).toEqual({hasConflict: false});
     });
 });

@@ -74,6 +74,7 @@ function clearMountWaitNotice(): void {
 
 /** 隐藏页面的计时提示可能在用户切回前消失，首次可见时再提供恢复路径。 */
 function announceMountWait(): void {
+    detachMountWaitVisibility();
     const show = () => {
       try {showPageNotice(translate('floatingBall.mountPending', normalizeUiLanguage(config.uiLanguage)), 'error', {key: MOUNT_WAIT_NOTICE, durationMs: 10_000});}
       catch (error) {console.error('[FluentRead] 悬浮球恢复提示失败', error);}

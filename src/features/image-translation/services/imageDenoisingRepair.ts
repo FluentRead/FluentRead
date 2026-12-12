@@ -600,27 +600,41 @@ export function repairOpaqueClusterDenoised(
     // 阶段 1：浮点分层八邻域扩散初始化，无整数量化累积误差。
     let head = 0, tail = initialTail;
     const maxX = width - 1, maxY = height - 1;
+    const stride3 = width * 3;
     while (head < tail) {
         const layerEnd = tail;
         for (let pos = head; pos < layerEnd; pos++) {
             const idx = queue[pos];
             const y = (idx / width) | 0;
             const x = idx - y * width;
-            const ny0 = Math.max(0, y - 1), ny1 = Math.min(maxY, y + 1);
-            const nx0 = Math.max(0, x - 1), nx1 = Math.min(maxX, x + 1);
             let r = 0, g = 0, b = 0, wSum = 0;
-            for (let ny = ny0; ny <= ny1; ny++) {
-                const nRow = ny * width;
-                const sameY = ny === y;
-                for (let nx = nx0; nx <= nx1; nx++) {
-                    const nIdx = nRow + nx;
-                    if (mask[nIdx] !== 0) continue;
-                    const weight = sameY || nx === x ? 2 : 1;
-                    const n3 = nIdx * 3;
-                    r += bufA[n3] * weight;
-                    g += bufA[n3 + 1] * weight;
-                    b += bufA[n3 + 2] * weight;
-                    wSum += weight;
+            if (x > 0 && x < maxX && y > 0 && y < maxY) {
+                const up = idx - width, dn = idx + width;
+                let n3: number;
+                if (mask[up - 1] === 0) { n3 = (up - 1) * 3; r += bufA[n3]; g += bufA[n3 + 1]; b += bufA[n3 + 2]; wSum += 1; }
+                if (mask[up] === 0) { n3 = up * 3; r += bufA[n3] * 2; g += bufA[n3 + 1] * 2; b += bufA[n3 + 2] * 2; wSum += 2; }
+                if (mask[up + 1] === 0) { n3 = (up + 1) * 3; r += bufA[n3]; g += bufA[n3 + 1]; b += bufA[n3 + 2]; wSum += 1; }
+                if (mask[idx - 1] === 0) { n3 = (idx - 1) * 3; r += bufA[n3] * 2; g += bufA[n3 + 1] * 2; b += bufA[n3 + 2] * 2; wSum += 2; }
+                if (mask[idx + 1] === 0) { n3 = (idx + 1) * 3; r += bufA[n3] * 2; g += bufA[n3 + 1] * 2; b += bufA[n3 + 2] * 2; wSum += 2; }
+                if (mask[dn - 1] === 0) { n3 = (dn - 1) * 3; r += bufA[n3]; g += bufA[n3 + 1]; b += bufA[n3 + 2]; wSum += 1; }
+                if (mask[dn] === 0) { n3 = dn * 3; r += bufA[n3] * 2; g += bufA[n3 + 1] * 2; b += bufA[n3 + 2] * 2; wSum += 2; }
+                if (mask[dn + 1] === 0) { n3 = (dn + 1) * 3; r += bufA[n3]; g += bufA[n3 + 1]; b += bufA[n3 + 2]; wSum += 1; }
+            } else {
+                const ny0 = Math.max(0, y - 1), ny1 = Math.min(maxY, y + 1);
+                const nx0 = Math.max(0, x - 1), nx1 = Math.min(maxX, x + 1);
+                for (let ny = ny0; ny <= ny1; ny++) {
+                    const nRow = ny * width;
+                    const sameY = ny === y;
+                    for (let nx = nx0; nx <= nx1; nx++) {
+                        const nIdx = nRow + nx;
+                        if (mask[nIdx] !== 0) continue;
+                        const weight = sameY || nx === x ? 2 : 1;
+                        const n3 = nIdx * 3;
+                        r += bufA[n3] * weight;
+                        g += bufA[n3 + 1] * weight;
+                        b += bufA[n3 + 2] * weight;
+                        wSum += weight;
+                    }
                 }
             }
             const dst = idx * 3;
@@ -634,15 +648,27 @@ export function repairOpaqueClusterDenoised(
             const idx = queue[head];
             const y = (idx / width) | 0;
             const x = idx - y * width;
-            const ny0 = Math.max(0, y - 1), ny1 = Math.min(maxY, y + 1);
-            const nx0 = Math.max(0, x - 1), nx1 = Math.min(maxX, x + 1);
-            for (let ny = ny0; ny <= ny1; ny++) {
-                const nRow = ny * width;
-                for (let nx = nx0; nx <= nx1; nx++) {
-                    const nIdx = nRow + nx;
-                    if (mask[nIdx] !== 1) continue;
-                    mask[nIdx] = 2;
-                    queue[tail++] = nIdx;
+            if (x > 0 && x < maxX && y > 0 && y < maxY) {
+                const up = idx - width, dn = idx + width;
+                if (mask[up - 1] === 1) { mask[up - 1] = 2; queue[tail++] = up - 1; }
+                if (mask[up] === 1) { mask[up] = 2; queue[tail++] = up; }
+                if (mask[up + 1] === 1) { mask[up + 1] = 2; queue[tail++] = up + 1; }
+                if (mask[idx - 1] === 1) { mask[idx - 1] = 2; queue[tail++] = idx - 1; }
+                if (mask[idx + 1] === 1) { mask[idx + 1] = 2; queue[tail++] = idx + 1; }
+                if (mask[dn - 1] === 1) { mask[dn - 1] = 2; queue[tail++] = dn - 1; }
+                if (mask[dn] === 1) { mask[dn] = 2; queue[tail++] = dn; }
+                if (mask[dn + 1] === 1) { mask[dn + 1] = 2; queue[tail++] = dn + 1; }
+            } else {
+                const ny0 = Math.max(0, y - 1), ny1 = Math.min(maxY, y + 1);
+                const nx0 = Math.max(0, x - 1), nx1 = Math.min(maxX, x + 1);
+                for (let ny = ny0; ny <= ny1; ny++) {
+                    const nRow = ny * width;
+                    for (let nx = nx0; nx <= nx1; nx++) {
+                        const nIdx = nRow + nx;
+                        if (mask[nIdx] !== 1) continue;
+                        mask[nIdx] = 2;
+                        queue[tail++] = nIdx;
+                    }
                 }
             }
         }
@@ -658,16 +684,23 @@ export function repairOpaqueClusterDenoised(
             const idx = queue[pos];
             const y = (idx / width) | 0;
             const x = idx - y * width;
-            let r = 0, g = 0, b = 0, wSum = 0;
-            if (x > 0) { const n = (idx - 1) * 3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
-            if (x < maxX) { const n = (idx + 1) * 3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
-            if (y > 0) { const n = (idx - width) * 3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
-            if (y < maxY) { const n = (idx + width) * 3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
             const dst = idx * 3;
-            const inv = 1 / wSum;
-            dstBuf[dst] = r * inv;
-            dstBuf[dst + 1] = g * inv;
-            dstBuf[dst + 2] = b * inv;
+            if (x > 0 && x < maxX && y > 0 && y < maxY) {
+                const l = dst - 3, r = dst + 3, u = dst - stride3, d = dst + stride3;
+                dstBuf[dst] = (srcBuf[l] + srcBuf[r] + srcBuf[u] + srcBuf[d]) * 0.25;
+                dstBuf[dst + 1] = (srcBuf[l + 1] + srcBuf[r + 1] + srcBuf[u + 1] + srcBuf[d + 1]) * 0.25;
+                dstBuf[dst + 2] = (srcBuf[l + 2] + srcBuf[r + 2] + srcBuf[u + 2] + srcBuf[d + 2]) * 0.25;
+            } else {
+                let r = 0, g = 0, b = 0, wSum = 0;
+                if (x > 0) { const n = dst - 3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
+                if (x < maxX) { const n = dst + 3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
+                if (y > 0) { const n = dst - stride3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
+                if (y < maxY) { const n = dst + stride3; r += srcBuf[n]; g += srcBuf[n + 1]; b += srcBuf[n + 2]; wSum++; }
+                const inv = 1 / wSum;
+                dstBuf[dst] = r * inv;
+                dstBuf[dst + 1] = g * inv;
+                dstBuf[dst + 2] = b * inv;
+            }
         }
         const tmp = srcBuf; srcBuf = dstBuf; dstBuf = tmp;
     }

@@ -1,5 +1,5 @@
 import {parseHTML} from 'linkedom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL,
     INPUT_BOX_TRANSLATION_INTERVAL_STEP,
@@ -635,14 +635,9 @@ describe('输入框快捷键', () => {
             + '</div>',
         );
         const compose = mailDoc.getElementById('compose') as unknown as HTMLElement;
-        const origClone = compose.cloneNode.bind(compose);
-        compose.cloneNode = ((deep?: boolean) => {
-            const cloned = origClone(deep) as HTMLElement;
-            // 模拟真实浏览器断连克隆节点：innerText === textContent（不含块换行）
-            Object.defineProperty(cloned, 'innerText', {get: () => cloned.textContent});
-            return cloned;
-        }) as typeof compose.cloneNode;
+        const cloneSpy = vi.spyOn(compose, 'cloneNode');
         expect(getInputBoxText(compose)).toBe('Hi Alice,\nPlease review.');
+        expect(cloneSpy).not.toHaveBeenCalled();
 
         // serializeEditableFragmentText 覆盖 <br>、空行、块后裸文本、注释节点与零宽字符
         const {document: fragDoc} = parseHTML(
@@ -661,13 +656,14 @@ describe('输入框快捷键', () => {
         const {document: caretDoc} = parseHTML(
             '<div id="mail" contenteditable="true"><p>Body</p>'
             + '<div class="wrap"><div class="gmail_signature">-- Bob</div></div>'
-            + '<p id="after">Quoted</p></div>',
+            + '<p id="after">Quoted</p></div><p id="outside">Other</p>',
         );
         const mail = caretDoc.getElementById('mail') as unknown as HTMLElement;
         const bodyText = mail.querySelector('p')!.firstChild as unknown as Node;
         const sigEl = mail.querySelector('.gmail_signature') as unknown as Node;
         const sigText = sigEl.firstChild as unknown as Node;
         const afterText = caretDoc.getElementById('after')!.firstChild as unknown as Node;
+        const outsideText = caretDoc.getElementById('outside')!.firstChild as unknown as Node;
 
         expect(isCaretInOrAfterEmailBoundary(mail, bodyText, 4)).toBe(false);
         expect(isCaretInOrAfterEmailBoundary(mail, mail as unknown as Node, 1)).toBe(false);
@@ -675,6 +671,7 @@ describe('输入框快捷键', () => {
         expect(isCaretInOrAfterEmailBoundary(mail, sigText, 2)).toBe(true);
         expect(isCaretInOrAfterEmailBoundary(mail, afterText, 1)).toBe(true);
         expect(isCaretInOrAfterEmailBoundary(mail, mail as unknown as Node, 2)).toBe(true);
+        expect(isCaretInOrAfterEmailBoundary(mail, outsideText, 0)).toBe(false);
         expect(isCaretInOrAfterEmailBoundary(fakeElement('DIV', {contenteditable: 'true'}), bodyText, 0)).toBe(false);
     });
 });

@@ -42,6 +42,7 @@ interface TranslationBatchTask {
     signal?: AbortSignal;
     queueSession?: TranslationQueueSession;
     settled: boolean;
+    inPending: boolean;
     resolve: (translations: string[]) => void;
     reject: (error: unknown) => void;
     removeAbortListener: () => void;
@@ -50,6 +51,7 @@ interface TranslationBatchTask {
 
 interface TranslationBatchQueue {
     pending: TranslationBatchTask[];
+    activePendingCount: number;
     flushScheduled: boolean;
     flushTimer?: ReturnType<typeof setTimeout>;
     disabledAIKeys: Set<string>;
@@ -135,43 +137,47 @@ function createInvalidAIResponse(): Error {
     });
 }
 
-function takeTranslationBatch(queue: TranslationBatchQueue): TranslationBatchTask[] {
+function takeTranslationBatch(
+    pending: readonly TranslationBatchTask[],
+    startIndex: number,
+    native: boolean,
+): {batch: TranslationBatchTask[]; nextIndex: number} {
     const batch: TranslationBatchTask[] = [];
     let characters = 0;
     let textSlots = 0;
     let snapshotKey = '';
-    while (queue.pending.length > 0) {
-        const next = queue.pending[0]!;
+    let index = startIndex;
+    while (index < pending.length) {
+        const next = pending[index]!;
         if (next.settled || next.signal?.aborted) {
-            queue.pending.shift();
+            index += 1;
             continue;
         }
         const nextSnapshotKey = next.batchKey;
         if (batch.length > 0 && nextSnapshotKey !== snapshotKey) break;
         const previous = batch.at(-1);
         // 只有真实 DOM 相邻候选才共享 AI 上下文；数组接口的各项由 provider 独立翻译。
-        if (previous && !supportsNativeTranslationBatch(next.snapshot.service)
+        if (previous && !native
             && (previous.owner || next.owner)
             && (!previous.owner || !next.owner || previous.owner.parentElement !== next.owner.parentElement
                 || next.owner.previousElementSibling !== previous.owner)) break;
         const nextCharacters = next.origins.reduce((total, origin) => total + (origin?.length ?? 0), 0);
         const nextTextSlots = next.origins.length;
-        const nativeBatch = supportsNativeTranslationBatch(next.snapshot.service);
-        const maxTextSlots = nativeBatch ? NATIVE_BATCH_MAX_TEXT_SLOTS
+        const maxTextSlots = native ? NATIVE_BATCH_MAX_TEXT_SLOTS
             : normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
-        const maxCharacters = nativeBatch ? NATIVE_BATCH_MAX_CHARACTERS
+        const maxCharacters = native ? NATIVE_BATCH_MAX_CHARACTERS
             : normalizeAiMultiSegmentMaxCharacters(next.snapshot.aiMultiSegmentMaxCharacters);
         if (batch.length > 0 && (
             textSlots + nextTextSlots > maxTextSlots
             || characters + nextCharacters > maxCharacters
         )) break;
-        queue.pending.shift();
+        index += 1;
         batch.push(next);
         snapshotKey = nextSnapshotKey;
         textSlots += nextTextSlots;
         characters += nextCharacters;
     }
-    return batch;
+    return {batch, nextIndex: index};
 }
 
 async function fallbackTranslationBatchTasks(tasks: readonly TranslationBatchTask[]): Promise<void> {
@@ -298,9 +304,17 @@ function orderAITranslationBatchTasks(tasks: readonly TranslationBatchTask[]): T
 function flushTranslationBatchQueue(queue: TranslationBatchQueue, native: boolean): void {
     queue.flushScheduled = false;
     queue.flushTimer = undefined;
-    if (!native) queue.pending = orderAITranslationBatchTasks(queue.pending);
-    while (queue.pending.length > 0) {
-        const batch = takeTranslationBatch(queue);
+    const rawPending = queue.pending;
+    queue.pending = [];
+    queue.activePendingCount = 0;
+    for (let i = 0; i < rawPending.length; i += 1) {
+        rawPending[i]!.inPending = false;
+    }
+    const pending = native ? rawPending : orderAITranslationBatchTasks(rawPending);
+    let index = 0;
+    while (index < pending.length) {
+        const {batch, nextIndex} = takeTranslationBatch(pending, index, native);
+        index = nextIndex;
         if (batch.length === 0) continue;
         void executeTranslationBatch(batch, queue);
     }
@@ -320,7 +334,7 @@ export function enqueueTranslationBatchTask(
     const queues = native ? nativeTranslationBatchQueues : translationBatchQueues;
     let queue = queues.get(session);
     if (!queue) {
-        queue = {pending: [], flushScheduled: false, disabledAIKeys: new Set()};
+        queue = {pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set()};
         queues.set(session, queue);
     }
 
@@ -341,14 +355,19 @@ export function enqueueTranslationBatchTask(
             signal,
             queueSession,
             settled: false,
+            inPending: true,
             resolve,
             reject,
             removeAbortListener: () => undefined,
         };
         const onAbort = () => {
+            if (task.inPending) {
+                task.inPending = false;
+                queue!.activePendingCount -= 1;
+            }
             rejectTranslationBatchTask(task, createAbortError());
             task.abortSharedBatch?.();
-            if (queue!.flushTimer !== undefined && queue!.pending.every(pending => pending.settled)) {
+            if (queue!.flushTimer !== undefined && queue!.activePendingCount === 0) {
                 clearTimeout(queue!.flushTimer);
                 queue!.flushTimer = undefined;
                 queue!.flushScheduled = false;
@@ -360,6 +379,7 @@ export function enqueueTranslationBatchTask(
             task.removeAbortListener = () => signal.removeEventListener('abort', onAbort);
         }
         queue!.pending.push(task);
+        queue!.activePendingCount += 1;
         if (!queue!.flushScheduled) {
             queue!.flushScheduled = true;
             if (native) {

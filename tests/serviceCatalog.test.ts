@@ -340,4 +340,20 @@ describe('service availability helpers', () => {
     expect(isTranslationServiceDisabled(['openai'], 'openai')).toBe(true)
     expect(isTranslationServiceDisabled(undefined, 'openai')).toBe(false)
   })
+
+  it('bounds search normalization cache and deduplicates matching models cleanly', async () => {
+    const {serviceDirectorySearchText} = await import('@/src/ui/view-model/serviceCatalog')
+    expect(serviceDirectorySearchText({value: 'openai', label: 'OpenAI'})).toContain('openai')
+    expect(serviceDirectorySearchText({value: 'openai', label: 'OpenAI', searchTerms: ['GPT']})).toContain('gpt')
+    const manyModels = Array.from({length: 2100}, (_, index) => `model-cache-${index}`)
+    const hits = searchServiceOptions(
+      [{value: 'openai', label: 'OpenAI'}],
+      'model-cache-2099',
+      new Map([['openai', [...manyModels, 'model-cache-2099']]]),
+      {openai: 'model-cache-2099'},
+      {openai: 'custom-2099'},
+    )
+    expect(hits).toHaveLength(1)
+    expect(hits[0]!.matchingModels).toEqual(['model-cache-2099'])
+  })
 })

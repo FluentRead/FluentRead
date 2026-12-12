@@ -331,6 +331,25 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
         const noMatches = filterAndGroupCommands(sampleCatalog, 'zzzz-no-hit-xxxx');
         expect(noMatches.groups).toEqual([]);
         expect(noMatches.flatItems).toEqual([]);
+
+        // 不可用或缺失的 recentId 自动跳过，且字段归一化缓存超过 512 项有界淘汰后仍可匹配描述与 ID
+        const ignoredRecent = filterAndGroupCommands(onlyTranslate, '', ['start-area-translation', 'open-settings']);
+        expect(ignoredRecent.groups.map((g) => g.category)).toEqual(['translate']);
+        const cacheOverflowCommands: CommandPaletteItem[] = Array.from({length: 520}, (_, index) => ({
+            id: 'open-settings',
+            category: 'workspace',
+            title: `cmd-title-${index}`,
+            description: index === 519 ? 'unique-desc-token' : `desc-${index}`,
+            keywords: [],
+        }));
+        expect(filterAndGroupCommands(cacheOverflowCommands, 'unique-desc-token').flatItems).toHaveLength(1);
+        expect(scoreCommandMatch({
+            id: 'open-learning-center',
+            category: 'workspace',
+            title: 'Other',
+            description: 'Nothing',
+            keywords: [],
+        }, 'open-learning-center')).toBeGreaterThan(0);
     });
 
     it('recordRecentCommand 去重置顶并遵守上限，resolvePaletteKeyAction 覆盖全按键转移', () => {

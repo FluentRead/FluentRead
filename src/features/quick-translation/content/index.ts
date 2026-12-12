@@ -43,7 +43,6 @@ export interface QuickTranslationContentDependencies {
 
 interface ActiveHoverGesture {
     profile: QuickTranslationProfile;
-    identity: string;
     keys: ReadonlySet<string>;
     moved: boolean;
     conflictsWithSelectionShortcut: boolean;
@@ -113,9 +112,29 @@ function configuredSelectionPrimaryKey(
     return parsed.isValid ? parsed.key : '';
 }
 
-function profileIdentity(profile: QuickTranslationProfile): string {
-    return JSON.stringify([profile.id, profile.enabled, profile.action, profile.hotkey,
-        profile.service, profile.model, profile.targetLanguage, profile.displayMode, profile.fullPageMode, profile.glossaryIds]);
+function sameGlossaryIds(
+    left: QuickTranslationProfile['glossaryIds'],
+    right: QuickTranslationProfile['glossaryIds'],
+): boolean {
+    if (left === right) return true;
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+        if (left[index] !== right[index]) return false;
+    }
+    return true;
+}
+
+function isSameProfileSnapshot(current: QuickTranslationProfile, frozen: QuickTranslationProfile): boolean {
+    return current.id === frozen.id
+        && current.enabled === frozen.enabled
+        && current.action === frozen.action
+        && current.hotkey === frozen.hotkey
+        && current.service === frozen.service
+        && current.model === frozen.model
+        && current.targetLanguage === frozen.targetLanguage
+        && current.displayMode === frozen.displayMode
+        && current.fullPageMode === frozen.fullPageMode
+        && sameGlossaryIds(current.glossaryIds, frozen.glossaryIds);
 }
 
 function hasEnabledProfiles(config: QuickTranslationContentConfig): boolean {
@@ -181,7 +200,7 @@ export function mountQuickTranslationContentFeature(
     const hoverIsCurrent = (gesture: ActiveHoverGesture): boolean => {
         const current = deps.config.quickTranslationProfiles.find(profile => profile.id === gesture.profile.id);
         return Boolean(current && current.enabled && deps.isProfileAvailable(current)
-            && profileIdentity(current) === gesture.identity);
+            && isSameProfileSnapshot(current, gesture.profile));
     };
     const dispatchContinuousHover = (gesture: ActiveHoverGesture) => {
         if (!isAvailable() || !hoverIsCurrent(gesture)
@@ -278,7 +297,6 @@ export function mountQuickTranslationContentFeature(
 
         activeHover = {
             profile: {...profile, ...(Array.isArray(profile.glossaryIds) ? {glossaryIds: [...profile.glossaryIds]} : {})},
-            identity: profileIdentity(profile),
             keys: new Set(pressedKeys),
             moved: false,
             conflictsWithSelectionShortcut: matchesConfiguredHotkey(

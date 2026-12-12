@@ -195,6 +195,40 @@ describe('旧文案扫描与页面元信息', () => {
         expect(owned.document.title).toBe('설정');
         expect(host.document.title).toBe('Host title');
     });
+
+    it('legacy 中文 documentTitleKey（如侧边栏“翻译中心”）在非中文语言下通过旧文案目录本地化', async () => {
+        const owned = parseHTML('<html><head><title>Initial</title></head><body></body></html>');
+        vi.stubGlobal('document', owned.document);
+        vi.stubGlobal('MutationObserver', owned.window.MutationObserver);
+        registerUiLanguageBundle('en-US', {
+            messages: {},
+            legacyText: {'翻译中心': 'Translation center'},
+            legacyPatterns: {early: [], late: []},
+        });
+        let context!: UiI18nContext;
+        const app = {
+            config: {globalProperties: {}},
+            provide: (_key: unknown, value: UiI18nContext) => {context = value;},
+            directive: vi.fn(),
+            mixin: vi.fn(),
+            unmount: vi.fn(),
+        };
+        const plugin = createUiI18nPlugin({
+            documentRoot: owned.document.body as unknown as HTMLElement,
+            uiRoot: null,
+            documentTitleKey: '翻译中心',
+        });
+        plugin.install!(app as unknown as App);
+        cleanup.push(() => app.unmount());
+        expect(owned.document.title).toBe('翻译中心');
+        store.emit('en-US');
+        await nextTick();
+        expect(context.language.value).toBe('en-US');
+        expect(owned.document.title).toBe('Translation center');
+        store.emit('zh-CN');
+        await nextTick();
+        expect(owned.document.title).toBe('翻译中心');
+    });
 });
 
 describe('旧文案扫描资源与更新边界', () => {
@@ -300,5 +334,57 @@ describe('旧文案扫描资源与更新边界', () => {
         expect(() => fixture.directive.dispose()).not.toThrow();
         fixture.hook('mounted', other);
         expect(fixture.observers).toHaveLength(2);
+    });
+
+    it('中文默认态的 DOM 变更直接短路不调度计时器，嵌套编辑区 characterData 变更被忽略且 textarea 属性仍翻译', async () => {
+        vi.useFakeTimers();
+        const {document, window} = parseHTML(
+            '<html><body><main><style>设置</style><script>设置</script><textarea placeholder="设置">设置</textarea><div contenteditable="true"><span id="inner" contenteditable="false">设置</span></div><!--comment--></main></body></html>',
+        );
+        const observers: Array<{observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; callback: MutationCallback}> = [];
+        class Observer {
+            observe = vi.fn();
+            disconnect = vi.fn();
+            constructor(readonly callback: MutationCallback) {observers.push(this);}
+        }
+        for (const [key, value] of Object.entries({document, Node: window.Node, MutationObserver: Observer})) vi.stubGlobal(key, value);
+        const language = ref<UiLanguage>('zh-CN');
+        const value: UiI18nContext = {
+            language,
+            bundleRevision: ref(0),
+            t: key => key,
+            translateLegacy: vi.fn(text => text === '设置' ? 'Settings' : text),
+            setLanguage: async () => true,
+            dispose: () => undefined,
+        };
+        const root = document.querySelector('main') as unknown as HTMLElement;
+        const stop = observeUiDocument(root, value);
+        cleanup.push(stop);
+        await vi.runAllTimersAsync();
+        // 中文默认态下后续 DOM 变更直接短路，不调度额外刷新定时器
+        observers[0].callback([{type: 'childList', target: root, addedNodes: []} as unknown as MutationRecord], observers[0] as unknown as MutationObserver);
+        expect(vi.getTimerCount()).toBe(0);
+
+        language.value = 'en-US';
+        await nextTick();
+        await vi.runAllTimersAsync();
+        expect(root.querySelector('textarea')?.getAttribute('placeholder')).toBe('Settings');
+        expect(root.querySelector('textarea')?.textContent).toBe('设置');
+        expect(root.querySelector('style')?.textContent).toBe('设置');
+        expect(root.querySelector('script')?.textContent).toBe('设置');
+        expect(root.querySelector('#inner')?.textContent).toBe('设置');
+
+        // 嵌套 contenteditable="false" 在可编辑祖先内，其 characterData 变更仍必须被忽略
+        const innerText = root.querySelector('#inner')!.firstChild!;
+        observers[0].callback([{type: 'characterData', target: innerText} as unknown as MutationRecord], observers[0] as unknown as MutationObserver);
+        expect(vi.getTimerCount()).toBe(0);
+
+        // 独立无父级的 contenteditable="false" 元素上的 characterData 变更仍属于可翻译 UI
+        const detachedHost = document.createElement('div');
+        detachedHost.setAttribute('contenteditable', 'false');
+        const detachedText = document.createTextNode('设置');
+        detachedHost.appendChild(detachedText);
+        observers[0].callback([{type: 'characterData', target: detachedText} as unknown as MutationRecord], observers[0] as unknown as MutationObserver);
+        expect(vi.getTimerCount()).toBe(1);
     });
 });

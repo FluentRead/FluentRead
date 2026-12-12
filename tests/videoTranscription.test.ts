@@ -139,6 +139,32 @@ describe('视频 AI 字幕转写配置', () => {
 
     expect(result).toHaveLength(2);
     expect(Array.from(result)).toEqual([0, 0]);
+
+    // 覆盖单声道快路径、双声道边界夹紧与三声道通用路径。
+    const mono = resampleToWhisperAudio([new Float32Array([0, 0.5, 1])], 32_000, 16_000);
+    expect(mono).toHaveLength(2);
+    expect(mono[0]).toBeCloseTo(0, 5);
+    expect(mono[1]).toBeCloseTo(1, 5);
+
+    const monoUpsample = resampleToWhisperAudio([new Float32Array([0, 1])], 8_000, 16_000);
+    expect(monoUpsample).toHaveLength(4);
+    expect(monoUpsample[3]).toBeCloseTo(1, 5);
+
+    const stereoUpsample = resampleToWhisperAudio([
+      new Float32Array([0, 1]),
+      new Float32Array([0, 0.5]),
+    ], 8_000, 16_000);
+    expect(stereoUpsample).toHaveLength(4);
+    expect(stereoUpsample[3]).toBeCloseTo(0.75, 5);
+
+    const tri = resampleToWhisperAudio([
+      new Float32Array([0.3, 0.6, 0.9, 1.2]),
+      new Float32Array([0.3, 0.6, 0.9, 1.2]),
+      new Float32Array([0.3, 0.6, 0.9, 1.2]),
+    ], 32_000, 16_000);
+    expect(tri).toHaveLength(2);
+    expect(tri[0]).toBeCloseTo(0.3, 5);
+    expect(tri[1]).toBeCloseTo(0.9, 5);
   });
 
   it('只裁剪长数字静音外侧并保留偏移、上下文和句间停顿', () => {

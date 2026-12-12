@@ -75,22 +75,19 @@ export function buildUsageComposition(summary: ModelUsageSummary): UsageComposit
     const other = count(summary.otherTokens);
     const totalTokens = count(summary.totalTokens);
     const compositionTokens = regularInput + cachedInput + unknownInput + output + other;
-    const raw: Array<Omit<UsageCompositionSegment, 'share'>> = [
-        {key: 'regular-input', tokens: regularInput},
-        {key: 'cached-input', tokens: cachedInput},
-        {key: 'output', tokens: output},
-        {key: 'unknown-cache-input', tokens: unknownInput},
-        {key: 'other', tokens: other},
-    ];
+    const reported = count(summary.reportedRequestCount);
     return {
-        segments: raw.map((segment) => ({
-            ...segment,
-            share: compositionTokens > 0 ? segment.tokens / compositionTokens : 0,
-        })),
+        segments: [
+            {key: 'regular-input', tokens: regularInput, share: compositionTokens > 0 ? regularInput / compositionTokens : 0},
+            {key: 'cached-input', tokens: cachedInput, share: compositionTokens > 0 ? cachedInput / compositionTokens : 0},
+            {key: 'output', tokens: output, share: compositionTokens > 0 ? output / compositionTokens : 0},
+            {key: 'unknown-cache-input', tokens: unknownInput, share: compositionTokens > 0 ? unknownInput / compositionTokens : 0},
+            {key: 'other', tokens: other, share: compositionTokens > 0 ? other / compositionTokens : 0},
+        ],
         totalTokens,
         compositionTokens,
-        hasReportedTokens: count(summary.reportedRequestCount) > 0,
-        cacheCoverageRate: rate(count(summary.cacheReportedRequestCount), count(summary.reportedRequestCount)),
+        hasReportedTokens: reported > 0,
+        cacheCoverageRate: rate(count(summary.cacheReportedRequestCount), reported),
     };
 }
 
@@ -108,15 +105,34 @@ export function buildUsageHealth(summary: ModelUsageSummary): UsageHealth {
 }
 
 function requestSegments(summary: ModelUsageSummary, requests: number): UsageTimelineSegment[] {
-    const raw: Array<Omit<UsageTimelineSegment, 'share'>> = [
-        {key: 'success', value: count(summary.completed)},
-        {key: 'error', value: count(summary.errorCount)},
-        {key: 'timeout', value: count(summary.timeoutCount)},
-        {key: 'cancelled', value: count(summary.cancelledCount)},
-    ];
-    return raw
-        .filter((segment) => segment.value > 0)
-        .map((segment) => ({...segment, share: requests > 0 ? segment.value / requests : 0}));
+    const segments: UsageTimelineSegment[] = [];
+    const completed = count(summary.completed);
+    const errorCount = count(summary.errorCount);
+    const timeoutCount = count(summary.timeoutCount);
+    const cancelledCount = count(summary.cancelledCount);
+    if (completed > 0) segments.push({key: 'success', value: completed, share: requests > 0 ? completed / requests : 0});
+    if (errorCount > 0) segments.push({key: 'error', value: errorCount, share: requests > 0 ? errorCount / requests : 0});
+    if (timeoutCount > 0) segments.push({key: 'timeout', value: timeoutCount, share: requests > 0 ? timeoutCount / requests : 0});
+    if (cancelledCount > 0) segments.push({key: 'cancelled', value: cancelledCount, share: requests > 0 ? cancelledCount / requests : 0});
+    return segments;
+}
+
+function tokenSegments(summary: ModelUsageSummary): {compositionTokens: number; segments: UsageTimelineSegment[]} {
+    const regularInput = count(summary.regularInputTokens);
+    const cachedInput = count(summary.cachedInputTokens);
+    const output = count(summary.outputTokens);
+    const unknownInput = count(summary.unknownCacheInputTokens);
+    const other = count(summary.otherTokens);
+    const compositionTokens = regularInput + cachedInput + output + unknownInput + other;
+    const segments: UsageTimelineSegment[] = [];
+    if (compositionTokens > 0) {
+        if (regularInput > 0) segments.push({key: 'regular-input', value: regularInput, share: regularInput / compositionTokens});
+        if (cachedInput > 0) segments.push({key: 'cached-input', value: cachedInput, share: cachedInput / compositionTokens});
+        if (output > 0) segments.push({key: 'output', value: output, share: output / compositionTokens});
+        if (unknownInput > 0) segments.push({key: 'unknown-cache-input', value: unknownInput, share: unknownInput / compositionTokens});
+        if (other > 0) segments.push({key: 'other', value: other, share: other / compositionTokens});
+    }
+    return {compositionTokens, segments};
 }
 
 /** 所有柱共享零基线；未上报请求保留缺口计数，不估算或虚构最小柱高。 */
@@ -124,29 +140,41 @@ export function buildUsageTimeline(
     timeline: readonly ModelUsageTimelinePoint[],
     metric: UsageTimelineMetric,
 ): UsageTimeline {
-    const rows = timeline.map((point) => {
-        const composition = buildUsageComposition(point.summary);
-        const health = buildUsageHealth(point.summary);
-        const value = metric === 'tokens' ? composition.compositionTokens : count(point.summary.requestCount);
-        const segments: UsageTimelineSegment[] = metric === 'tokens'
-            ? composition.segments
-                .filter((segment) => segment.tokens > 0)
-                .map(({key, tokens, share}) => ({key, value: tokens, share}))
-            : requestSegments(point.summary, value);
-        return {
+    const points: UsageTimelinePoint[] = new Array(timeline.length);
+    let maximum = 0;
+    const isTokens = metric === 'tokens';
+    for (let i = 0; i < timeline.length; i += 1) {
+        const point = timeline[i];
+        const summary = point.summary;
+        const requests = count(summary.requestCount);
+        const reportedRaw = count(summary.reportedRequestCount);
+        const reportedRequests = Math.min(requests, reportedRaw);
+        let value: number;
+        let segments: UsageTimelineSegment[];
+        if (isTokens) {
+            const tokenData = tokenSegments(summary);
+            value = tokenData.compositionTokens;
+            segments = tokenData.segments;
+        } else {
+            value = requests;
+            segments = requestSegments(summary, requests);
+        }
+        if (value > maximum) maximum = value;
+        points[i] = {
             ...point,
             value,
+            height: 0,
             segments,
-            unreportedRequests: health.unreportedRequests,
-            hasReportedTokens: composition.hasReportedTokens,
+            unreportedRequests: requests - reportedRequests,
+            hasReportedTokens: reportedRaw > 0,
         };
-    });
-    const maximum = Math.max(0, ...rows.map((point) => point.value));
-    return {
-        metric,
-        maximum,
-        points: rows.map((point) => ({...point, height: maximum > 0 ? (point.value / maximum) * 100 : 0})),
-    };
+    }
+    if (maximum > 0) {
+        for (let i = 0; i < points.length; i += 1) {
+            points[i].height = (points[i].value / maximum) * 100;
+        }
+    }
+    return {metric, maximum, points};
 }
 
 function breakdownValue(item: ModelUsageBreakdownItem, key: ModelBreakdownSortKey): number {
@@ -165,7 +193,7 @@ export function sortModelBreakdown(
         (breakdownValue(left, key) - breakdownValue(right, key)) * factor
         || right.totalTokens - left.totalTokens
         || right.requestCount - left.requestCount
-        || left.serviceId.localeCompare(right.serviceId)
-        || left.model.localeCompare(right.model)
+        || (left.serviceId === right.serviceId ? 0 : left.serviceId.localeCompare(right.serviceId))
+        || (left.model === right.model ? 0 : left.model.localeCompare(right.model))
     ));
 }

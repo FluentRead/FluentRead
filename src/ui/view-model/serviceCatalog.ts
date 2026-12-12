@@ -169,6 +169,37 @@ const serviceCredentialGuides: Record<string, ServiceCredentialGuide> = {
   },
 }
 
+const DOCUMENTATION_SERVICES: ReadonlySet<string> = new Set([
+  services.freeTranslation,
+  services.bilibili,
+  services.myMemory,
+  services.localTranslation,
+])
+
+const NON_ASCII_PATTERN = /[^\x00-\x7f]/
+const SEARCH_COMPACT_PATTERN = /[\s._/()-]+/gu
+const MAX_SEARCH_NORMALIZE_CACHE = 2048
+
+interface NormalizedSearchEntry {
+  readonly lower: string
+  readonly compact: string
+}
+
+const searchNormalizeCache = new Map<string, NormalizedSearchEntry>()
+
+function normalizeSearchEntry(value: string): NormalizedSearchEntry {
+  const cached = searchNormalizeCache.get(value)
+  if (cached) return cached
+  const lower = NON_ASCII_PATTERN.test(value)
+    ? value.normalize('NFKC').toLocaleLowerCase()
+    : value.toLowerCase()
+  const compact = lower.replace(SEARCH_COMPACT_PATTERN, '')
+  const entry: NormalizedSearchEntry = {lower, compact}
+  if (searchNormalizeCache.size >= MAX_SEARCH_NORMALIZE_CACHE) searchNormalizeCache.clear()
+  searchNormalizeCache.set(value, entry)
+  return entry
+}
+
 /** 只有云服务厂商需要这段开通指引；其余服务返回 undefined，由调用方隐藏整块区域。 */
 export function getServiceCredentialGuide(service: string): ServiceCredentialGuide | undefined {
   return Object.hasOwn(serviceCredentialGuides, service) ? serviceCredentialGuides[service] : undefined
@@ -206,7 +237,7 @@ export function getServiceWebsite(
     url: service === services.minimax && context.minimaxRegion === 'global'
       ? 'https://platform.minimax.io/login'
       : serviceWebsites[service as keyof typeof serviceWebsites],
-    kind: [services.freeTranslation, services.bilibili, services.myMemory, services.localTranslation].includes(service)
+    kind: DOCUMENTATION_SERVICES.has(service)
       ? 'documentation'
       : 'website',
   }
@@ -303,11 +334,11 @@ export function buildServiceSections(options: ServiceOption[]): ServiceSection[]
   })
 }
 
-function searchTextMatches(value: string, rawKeyword: string, compactKeyword: string) {
-  const normalizedValue = value.normalize('NFKC').toLocaleLowerCase()
-  if (normalizedValue.includes(rawKeyword)) return true
+function searchTextMatches(value: string, rawKeyword: string, compactKeyword: string): boolean {
+  const {lower, compact} = normalizeSearchEntry(value)
+  if (lower.includes(rawKeyword)) return true
   if (!compactKeyword) return false
-  return normalizedValue.replace(/[\s._/()-]+/gu, '').includes(compactKeyword)
+  return compact.includes(compactKeyword)
 }
 
 export function searchServiceOptions(
@@ -317,29 +348,37 @@ export function searchServiceOptions(
   selectedModels: Record<string, string> = {},
   activeCustomModels: Record<string, string> = {},
 ): ServiceSearchOption[] {
-  const rawKeyword = query.trim().normalize('NFKC').toLocaleLowerCase()
-  if (!rawKeyword) return serviceOptions.map((item) => ({ ...item, matchingModels: [] }))
+  const trimmed = query.trim()
+  if (!trimmed) return serviceOptions.map((item) => ({ ...item, matchingModels: [] }))
 
-  const compactKeyword = rawKeyword.replace(/[\s._/()-]+/gu, '')
-  return serviceOptions.flatMap((item) => {
+  const {lower: rawKeyword, compact: compactKeyword} = normalizeSearchEntry(trimmed)
+  const results: ServiceSearchOption[] = []
+  for (let i = 0; i < serviceOptions.length; i += 1) {
+    const item = serviceOptions[i]!
+    const baseModels = modelOptions.get(item.value)
     const selectedModel = selectedModels[item.value]
     const configuredModel = resolveConfiguredModel(selectedModel, activeCustomModels[item.value])
-    const searchableModels = Array.from(new Set([
-      ...(modelOptions.get(item.value) || []),
-      selectedModel,
-      configuredModel,
-    ].filter((model): model is string => Boolean(model))))
-    const matchingModels = searchableModels.filter((model) => searchTextMatches(model, rawKeyword, compactKeyword))
-    const serviceMatches = searchTextMatches(
+    const matchingModels: string[] = []
+    const checkModel = (model: string | undefined) => {
+      if (model && !matchingModels.includes(model) && searchTextMatches(model, rawKeyword, compactKeyword)) {
+        matchingModels.push(model)
+      }
+    }
+    if (baseModels) {
+      for (let m = 0; m < baseModels.length; m += 1) checkModel(baseModels[m])
+    }
+    checkModel(selectedModel)
+    checkModel(configuredModel)
+
+    if (matchingModels.length > 0 || searchTextMatches(
       `${item.label} ${item.value} ${item.description || ''} ${item.searchTerms?.join(' ') || ''}`,
       rawKeyword,
       compactKeyword,
-    )
-
-    return serviceMatches || matchingModels.length > 0
-      ? [{ ...item, matchingModels }]
-      : []
-  })
+    )) {
+      results.push({ ...item, matchingModels })
+    }
+  }
+  return results
 }
 
 /** 常用区的默认容量；用户已配置的服务不受此限制，只限制用来补位的热门服务。 */

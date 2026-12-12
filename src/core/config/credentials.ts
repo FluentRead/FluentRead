@@ -9,6 +9,7 @@
 
 import {isRecord} from '@/src/shared/function/guards';
 import type { Config } from './model';
+import {setOwnProperty} from './model/clone';
 import {normalizePrivacyTerms} from '../privacy/policy';
 import {normalizeNativeAsrBaseUrl} from './nativeAsr';
 import {isSensitiveConfigKey} from './sensitiveKeys';
@@ -67,26 +68,34 @@ function cloneValue(value: unknown, stripSensitive = false): unknown {
     const cloned = createCopy(value);
     const copies = new WeakMap<object, object>([[value, cloned]]);
     const pending = [{source: value, target: cloned}];
+    const cloneItem = (item: unknown): unknown => {
+        if (item === null || typeof item !== 'object') return item;
+        let objectCopy = copies.get(item);
+        if (objectCopy === undefined) {
+            objectCopy = createCopy(item);
+            copies.set(item, objectCopy);
+            pending.push({source: item, target: objectCopy});
+        }
+        return objectCopy;
+    };
     while (pending.length > 0) {
         const {source, target} = pending.pop()!;
-        for (const key of Object.keys(source)) {
-            // 数组的自定义属性不属于原先 Array.map 复制的配置值。
-            if (Array.isArray(source) && (!/^(?:0|[1-9]\d*)$/u.test(key) || Number(key) >= source.length)) continue;
-            if (!Array.isArray(source) && stripSensitive
-                && (CONFIG_CREDENTIAL_FIELD_SET.has(key) || isSensitiveConfigKey(key))) continue;
-            const item = (source as Record<string, unknown>)[key];
-            let copy = item;
-            if (item !== null && typeof item === 'object') {
-                let objectCopy = copies.get(item);
-                if (objectCopy === undefined) {
-                    objectCopy = createCopy(item);
-                    copies.set(item, objectCopy);
-                    pending.push({source: item, target: objectCopy});
+        if (Array.isArray(source)) {
+            const targetArray = target as unknown[];
+            for (let index = 0; index < source.length; index += 1) {
+                // 保持与 Object.keys 稀疏数组一致：只复制自有数组索引元素，忽略自定义属性。
+                if (Object.hasOwn(source, index)) {
+                    targetArray[index] = cloneItem(source[index]);
                 }
-                copy = objectCopy;
             }
-            // 使用数据属性写入，不能让 __proto__ 触发原型 setter。
-            Object.defineProperty(target, key, {value: copy, enumerable: true, configurable: true, writable: true});
+            continue;
+        }
+        const sourceRecord = source as Record<string, unknown>;
+        const targetRecord = target as Record<string, unknown>;
+        for (const key of Object.keys(sourceRecord)) {
+            if (stripSensitive && (CONFIG_CREDENTIAL_FIELD_SET.has(key) || isSensitiveConfigKey(key))) continue;
+            // __proto__ 使用数据属性写入，避免触发原型 setter；普通键直接赋值。
+            setOwnProperty(targetRecord, key, cloneItem(sourceRecord[key]));
         }
     }
     return cloned;
@@ -102,9 +111,12 @@ function stringValue(value: unknown): string {
 
 function stringMapping(value: unknown): Record<string, string> {
     if (!isRecord(value)) return {};
-    return Object.fromEntries(
-        Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-    );
+    const result: Record<string, string> = {};
+    for (const key of Object.keys(value)) {
+        const item = value[key];
+        if (typeof item === 'string') setOwnProperty(result, key, item);
+    }
+    return result;
 }
 
 function extraMapping(value: unknown): Record<string, unknown> {
@@ -160,37 +172,125 @@ function jsonCredentialValue(value: unknown): unknown {
 }
 
 export function jsonValuesEqual(left: unknown, right: unknown): boolean {
-    const pending: Array<[unknown, unknown]> = [[left, right]];
-    const compared = new WeakMap<object, WeakSet<object>>();
-    while (pending.length > 0) {
-        const [rawA, rawB] = pending.pop()!;
-        const a = jsonCredentialValue(rawA), b = jsonCredentialValue(rawB);
-        if (a === b) continue;
-        if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
-        if (Array.isArray(a) !== Array.isArray(b)) return false;
-        if (Array.isArray(a) && a.length !== (b as unknown[]).length) return false;
+    const initialA = jsonCredentialValue(left);
+    const initialB = jsonCredentialValue(right);
+    if (initialA === initialB) return true;
+    if (initialA === null || initialB === null || typeof initialA !== 'object' || typeof initialB !== 'object') return false;
+
+    const pending: Array<[object, object]> = [[initialA, initialB]];
+    let compared: WeakMap<object, WeakSet<object>> | undefined;
+    const markCompared = (a: object, b: object): void => {
+        compared ??= new WeakMap<object, WeakSet<object>>();
         let pairs = compared.get(a);
-        if (pairs?.has(b)) continue;
-        if (!pairs) {pairs = new WeakSet<object>(); compared.set(a, pairs);}
+        if (!pairs) {
+            pairs = new WeakSet<object>();
+            compared.set(a, pairs);
+        }
         pairs.add(b);
-        if (Array.isArray(a)) {
-            for (let i = 0; i < a.length; i += 1) {
-                pending.push([jsonCredentialValue(a[i]) ?? null, jsonCredentialValue((b as unknown[])[i]) ?? null]);
+    };
+
+    while (pending.length > 0) {
+        const [a, b] = pending.pop()!;
+        const isArrayA = Array.isArray(a);
+        if (isArrayA !== Array.isArray(b)) return false;
+        if (isArrayA && a.length !== (b as unknown[]).length) return false;
+        if (compared?.get(a)?.has(b)) continue;
+
+        let marked = false;
+        const enqueue = (nextA: object, nextB: object): void => {
+            if (!marked) {
+                marked = true;
+                markCompared(a, b);
+            }
+            pending.push([nextA, nextB]);
+        };
+
+        if (isArrayA) {
+            const arrA = a as unknown[];
+            const arrB = b as unknown[];
+            for (let i = 0; i < arrA.length; i += 1) {
+                const itemA = jsonCredentialValue(arrA[i]) ?? null;
+                const itemB = jsonCredentialValue(arrB[i]) ?? null;
+                if (itemA === itemB) continue;
+                if (itemA === null || itemB === null || typeof itemA !== 'object' || typeof itemB !== 'object') return false;
+                enqueue(itemA, itemB);
             }
             continue;
         }
-        const keys = Object.keys(a).filter((key) => jsonCredentialValue((a as Record<string, unknown>)[key]) !== undefined);
-        if (keys.length !== Object.keys(b).filter((key) => jsonCredentialValue((b as Record<string, unknown>)[key]) !== undefined).length) return false;
-        for (const key of keys) {
-            if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
-            pending.push([(a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]]);
+
+        const recA = a as Record<string, unknown>;
+        const recB = b as Record<string, unknown>;
+        const keysA = Object.keys(recA);
+        const keysB = Object.keys(recB);
+        let countA = 0;
+        for (let i = 0; i < keysA.length; i += 1) {
+            const key = keysA[i];
+            const valA = jsonCredentialValue(recA[key]);
+            if (valA === undefined) continue;
+            countA += 1;
+            if (!Object.prototype.hasOwnProperty.call(recB, key)) return false;
+            const valB = jsonCredentialValue(recB[key]);
+            if (valA === valB) continue;
+            if (valA === null || valB === null || typeof valA !== 'object' || typeof valB !== 'object') return false;
+            enqueue(valA, valB);
         }
+        let countB = 0;
+        for (let i = 0; i < keysB.length; i += 1) {
+            if (jsonCredentialValue(recB[keysB[i]]) !== undefined) countB += 1;
+        }
+        if (countA !== countB) return false;
     }
     return true;
 }
 
 export function credentialsEqual(left: ConfigCredentials, right: ConfigCredentials): boolean {
     return jsonValuesEqual(left, right);
+}
+
+/** 供已由 normalizeConfig 新建并独占的 Config 实例就地剥离凭据与嵌套敏感键，避免二次深克隆与重复规则归一化。 */
+export function stripOwnedNormalizedConfigCredentials(owned: Config): Record<string, unknown> {
+    const source = owned as unknown as Record<string, unknown>;
+    const sanitized: Record<string, unknown> = {};
+    const visited = new WeakSet<object>();
+    const pending: object[] = [];
+    for (const key of Object.keys(source)) {
+        if (CONFIG_CREDENTIAL_FIELD_SET.has(key) || isSensitiveConfigKey(key)) continue;
+        const val = source[key];
+        setOwnProperty(sanitized, key, val);
+        // siteAdaptation 与 sectionTranslationRules 已经过严格 schema 归一化，内部结构不含未知凭据键且须保留 content.key。
+        if (key !== 'siteAdaptation' && key !== 'sectionTranslationRules' && val !== null && typeof val === 'object') {
+            if (!visited.has(val)) {
+                visited.add(val);
+                pending.push(val);
+            }
+        }
+    }
+    while (pending.length > 0) {
+        const current = pending.pop()!;
+        if (Array.isArray(current)) {
+            for (let index = 0; index < current.length; index += 1) {
+                const item = current[index];
+                if (item !== null && typeof item === 'object' && !visited.has(item)) {
+                    visited.add(item);
+                    pending.push(item);
+                }
+            }
+            continue;
+        }
+        const record = current as Record<string, unknown>;
+        for (const key of Object.keys(record)) {
+            if (CONFIG_CREDENTIAL_FIELD_SET.has(key) || isSensitiveConfigKey(key)) {
+                delete record[key];
+                continue;
+            }
+            const item = record[key];
+            if (item !== null && typeof item === 'object' && !visited.has(item)) {
+                visited.add(item);
+                pending.push(item);
+            }
+        }
+    }
+    return sanitized;
 }
 
 export function sanitizeConfigCredentials(value: unknown): Record<string, unknown> {

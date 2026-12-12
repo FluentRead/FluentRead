@@ -29,12 +29,21 @@ export function mergePersistedServiceOrder(
   storedServices: readonly string[],
   isAvailable: (service: string) => boolean,
 ): string[] {
-  const remaining = [...currentAvailable];
-  return storedServices.flatMap(service => {
-    if (!isAvailable(service)) return [service];
-    const replacement = remaining.shift();
-    return replacement ? [replacement] : [];
-  }).concat(remaining);
+  const result: string[] = [];
+  let cursor = 0;
+  for (let i = 0; i < storedServices.length; i += 1) {
+    const service = storedServices[i];
+    if (!isAvailable(service)) {
+      result.push(service);
+    } else if (cursor < currentAvailable.length) {
+      result.push(currentAvailable[cursor]);
+      cursor += 1;
+    }
+  }
+  for (; cursor < currentAvailable.length; cursor += 1) {
+    result.push(currentAvailable[cursor]);
+  }
+  return result;
 }
 
 export function reorderServiceList(order: readonly string[], fromService: string, targetService: string): string[] | null {
@@ -79,6 +88,23 @@ export function resolveCardStatus(
   return hasCredentialWarning ? 'needsConfig' : 'ready';
 }
 
+function matchesServiceKeyword(
+  item: TranslationCenterServiceOption,
+  keyword: string,
+  hasSpace: boolean,
+  getSearchableModels: (service: string) => readonly string[],
+): boolean {
+  if (item.label.toLocaleLowerCase().includes(keyword)) return true;
+  if (item.value.toLocaleLowerCase().includes(keyword)) return true;
+  if (item.description && item.description.toLocaleLowerCase().includes(keyword)) return true;
+  const models = getSearchableModels(item.value);
+  for (let i = 0; i < models.length; i += 1) {
+    if (models[i].toLocaleLowerCase().includes(keyword)) return true;
+  }
+  if (!hasSpace) return false;
+  return [item.label, item.value, item.description || '', ...models].join(' ').toLocaleLowerCase().includes(keyword);
+}
+
 export function filterAndGroupServices<T extends TranslationCenterServiceOption>(
   items: readonly T[],
   query: string,
@@ -87,17 +113,20 @@ export function filterAndGroupServices<T extends TranslationCenterServiceOption>
   labels: {ready: string; configure: string},
 ): TranslationCenterServiceGroup<T>[] {
   const keyword = query.toLocaleLowerCase();
-  const matched = items.filter(item => [
-    item.label,
-    item.value,
-    item.description || '',
-    ...getSearchableModels(item.value),
-  ].join(' ').toLocaleLowerCase().includes(keyword));
-  const groups: TranslationCenterServiceGroup<T>[] = [
-    {key: 'ready', label: labels.ready, items: matched.filter(item => !hasCredentialWarning(item.value))},
-    {key: 'configure', label: labels.configure, items: matched.filter(item => hasCredentialWarning(item.value))},
-  ];
-  return groups.filter(group => group.items.length > 0);
+  const hasKeyword = keyword.length > 0;
+  const hasSpace = hasKeyword && keyword.includes(' ');
+  const readyItems: T[] = [];
+  const configureItems: T[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (hasKeyword && !matchesServiceKeyword(item, keyword, hasSpace, getSearchableModels)) continue;
+    if (hasCredentialWarning(item.value)) configureItems.push(item);
+    else readyItems.push(item);
+  }
+  const groups: TranslationCenterServiceGroup<T>[] = [];
+  if (readyItems.length > 0) groups.push({key: 'ready', label: labels.ready, items: readyItems});
+  if (configureItems.length > 0) groups.push({key: 'configure', label: labels.configure, items: configureItems});
+  return groups;
 }
 
 export function formatCopyAllPayload(

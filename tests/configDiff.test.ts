@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 
 import {buildConfigDiff,configDiffFieldLabel} from '@/src/core/config/diff';
+import {formatRecord} from '@/src/core/config/diffFormatters';
 import {createApiKeyRequirementKey} from '@/src/core/config/validation';
 
 function group(result: ReturnType<typeof buildConfigDiff>, id: string) {
@@ -1334,5 +1335,115 @@ describe('native video ASR private diff rendering', () => {
         }
         const changed = buildConfigDiff({videoNativeAsrBaseUrl: 'http://127.0.0.1:8000'}, {videoNativeAsrBaseUrl: 'http://127.0.0.1:9000'});
         expect(JSON.stringify(changed)).not.toContain('127.0.0.1');
+    });
+});
+
+describe('配置差异与等值比较边界覆盖', () => {
+    it('覆盖共享嵌套引用、忽略未定义右值、深层摘要、脱敏记录与剩余字段格式化', () => {
+        const sharedNested = {nested: {flag: true}, ignored: undefined};
+        const deepNode: Record<string, unknown> = {};
+        let cursor = deepNode;
+        for (let i = 0; i < 40; i += 1) {
+            const next: Record<string, unknown> = {};
+            cursor.child = next;
+            cursor = next;
+        }
+
+        expect(buildConfigDiff(
+            {futureA: {first: sharedNested, second: sharedNested}},
+            {futureA: {first: {nested: {flag: true}, extraUndefined: undefined}, second: {nested: {flag: true}}}},
+        ).changeCount).toBe(0);
+
+        const deepDiff = buildConfigDiff(
+            {futureDeep: {plain: 1}, futureRec: {openai: 'ok', apiKey: 'secret-val'}},
+            {futureDeep: deepNode, futureRec: {openai: 'next', apiKey: 'secret-val-2'}},
+        );
+        expect(group(deepDiff, 'other')?.changes).toEqual(expect.arrayContaining([
+            expect.objectContaining({key: 'futureDeep', after: '已配置（内容已摘要）'}),
+            expect.objectContaining({key: 'futureRec', before: 'OpenAI：ok', after: 'OpenAI：next'}),
+        ]));
+        expect(group(buildConfigDiff({futureDeep: deepNode}, {futureDeep: {plain: 1}}), 'other')?.changes)
+            .toEqual([expect.objectContaining({key: 'futureDeep', before: '已配置（内容已摘要）'})]);
+        expect(group(buildConfigDiff({customBody: {}}, {customBody: {openai: deepNode, ignored: undefined}}), 'translationServices')?.changes)
+            .toEqual([expect.objectContaining({key: 'customBody.openai', after: '已配置（内容已摘要）'})]);
+        expect(buildConfigDiff({}, {theme: undefined}).changeCount).toBe(0);
+        expect(formatRecord({openai: 'ok', apiKey: 'secret'})).toBe('OpenAI：ok');
+
+        // 映射字段在仅敏感子键变化或旧值非对象时保持安全输出
+        expect(buildConfigDiff(
+            {model: {apiKey: 'old-secret'}},
+            {model: {apiKey: 'new-secret'}},
+        ).changeCount).toBe(0);
+        expect(group(buildConfigDiff(
+            {model: 'legacy-scalar', disabledTranslationServices: ['google'], selectionDictionaryWorkspace: {a: 1}, selectionTtsMode: 'online'},
+            {model: {openai: 'gpt-4.1', apiKey: 'hidden'}, disabledTranslationServices: 'legacy', selectionDictionaryWorkspace: {a: 2}, selectionTtsMode: 'local'},
+        ), 'translationServices')?.changes).toEqual(expect.arrayContaining([
+            {key: 'disabledTranslationServices', label: '已关闭翻译服务', before: '谷歌翻译', after: 'legacy'},
+            {key: 'model.openai', label: 'OpenAI模型', before: '未设置', after: 'gpt-4.1'},
+        ]));
+
+        // 目标对象独有的排除/凭据/敏感字段不会进入差异
+        expect(buildConfigDiff(
+            {},
+            {count: 5, token: {openai: 'sk-x'}, customSecretField: 'hidden'},
+        ).changeCount).toBe(0);
+
+        // 覆盖 smartRouting、视频快捷键与个人校订字段格式化
+        const extended = buildConfigDiff(
+            {
+                smartRouting: {
+                    enabled: false,
+                    mode: 'thinking-only',
+                    fastService: '',
+                    deepService: 'openai',
+                    simpleMaxChars: 80,
+                    customFlag: 'a',
+                },
+                videoSubtitleModeHotkey: 'Alt+S',
+                customVideoSubtitleModeHotkey: 'Alt+A',
+                videoSubtitleModeHotkeyAction: 'bilingual-original',
+                selectionTtsRate: 1,
+                commandPaletteHotkey: 'Alt+K',
+                personalCorrectionsEnabled: false,
+            },
+            {
+                smartRouting: {
+                    enabled: true,
+                    mode: 'hybrid',
+                    fastService: 'deepseek',
+                    deepService: '',
+                    simpleMaxChars: 120,
+                    customFlag: 'b',
+                },
+                videoSubtitleModeHotkey: 'custom',
+                customVideoSubtitleModeHotkey: 'Alt+B',
+                videoSubtitleModeHotkeyAction: 'cycle-all',
+                selectionTtsRate: 1.5,
+                commandPaletteHotkey: 'custom',
+                personalCorrectionsEnabled: true,
+            },
+        );
+        expect(group(extended, 'general')?.changes).toEqual(expect.arrayContaining([
+            {key: 'commandPaletteHotkey', label: '全局命令面板快捷键', before: 'Alt+K', after: '自定义快捷键'},
+        ]));
+        expect(group(extended, 'translation')?.changes).toEqual(expect.arrayContaining([
+            {key: 'selectionTtsRate', label: '朗读语速', before: '1x', after: '1.5x'},
+        ]));
+        expect(group(extended, 'translationServices')?.changes).toEqual(expect.arrayContaining([
+            {key: 'smartRouting.enabled', label: '智能分级路由开关', before: '关闭', after: '开启'},
+            {key: 'smartRouting.mode', label: '智能路由模式', before: '仅自动调节思考档位', after: '混合（分级服务 + 思考档位）'},
+            {key: 'smartRouting.fastService', label: '快速档服务', before: '跟随当前服务', after: 'DeepSeek'},
+            {key: 'smartRouting.deepService', label: '深度档服务', before: 'OpenAI', after: '跟随当前服务'},
+            {key: 'smartRouting.simpleMaxChars', label: '简单文本字符上限', before: '80 字符', after: '120 字符'},
+            {key: 'smartRouting.customFlag', label: 'customFlag', before: 'a', after: 'b'},
+        ]));
+        expect(group(extended, 'videoSubtitles')?.changes).toEqual(expect.arrayContaining([
+            {key: 'videoSubtitleModeHotkey', label: '视频字幕模式切换组合键', before: 'Alt+S', after: '自定义快捷键'},
+            {key: 'customVideoSubtitleModeHotkey', label: '自定义视频字幕模式快捷键', before: 'Alt+A', after: 'Alt+B'},
+            {key: 'videoSubtitleModeHotkeyAction', label: '视频字幕快捷键切换方式', before: '双语 ↔ 原文', after: '双语 → 译文 → 原文 → 关闭'},
+        ]));
+        expect(group(extended, 'tools')?.changes).toEqual(expect.arrayContaining([
+            {key: 'personalCorrectionsEnabled', label: '个人校订', before: '关闭', after: '开启'},
+        ]));
     });
 });

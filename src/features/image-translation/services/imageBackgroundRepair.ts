@@ -355,6 +355,9 @@ export function repairNearFlatImageCluster(
         const winH = winY1 - winY0;
         if (winW > 0 && winH > 0 && winW * winH <= budget.remaining) {
             budget.remaining -= winW * winH;
+            const localForbiddenBoxes = options.forbiddenBoxes?.filter(box =>
+                box.x0 < winX1 && box.x1 > winX0 && box.y0 < winY1 && box.y1 > winY0);
+            const activeForbidden = localForbiddenBoxes && localForbiddenBoxes.length > 0 ? localForbiddenBoxes : undefined;
             const visited = new Uint8Array(winW * winH);
             const maxCompWidth = Math.max(24, Math.round(medianH * 1.5));
             const maxCompHeight = reachY + 2;
@@ -390,7 +393,7 @@ export function repairNearFlatImageCluster(
                     const cx = cur % imageWidth;
                     const cy = Math.floor(cur / imageWidth);
                     const co = cur * 4;
-                    if (insideAnyBox(cx, cy, options.forbiddenBoxes)) {
+                    if (insideAnyBox(cx, cy, activeForbidden)) {
                         invalid = true;
                         break;
                     }

@@ -5,9 +5,10 @@
  * 模块边界：本文件编排存储和跨上下文通信，不定义快照领域规则或定时周期；纯状态转换位于 autoBackup，alarm 调度位于 app/background runtime。
  */
 import {configStorage as storage} from '@/src/platform/storage/configStorageRuntime';
+import {cloneConfigValue} from '@/src/core/config/model/clone';
 import {
     appendConfigAutoBackup,
-    cloneConfigAutoBackups,
+    CONFIG_AUTO_BACKUP_SCHEMA_VERSION,
     createBaselineConfigAutoBackups,
     findConfigAutoBackup,
     parseConfigAutoBackups,
@@ -15,6 +16,7 @@ import {
     serializeConfigAutoBackups,
     type ConfigAutoBackupState,
 } from './autoBackup';
+import type {RestorableConfig} from './history';
 import {
     config,
     configHistoryReady,
@@ -57,18 +59,31 @@ let pendingWrite: {serialized: string; revision: number} | undefined;
 let writeQueue: Promise<void> = Promise.resolve();
 let captureQueue: Promise<void> = Promise.resolve();
 
+function cloneNormalizedAutoBackups(value: ConfigAutoBackupState): ConfigAutoBackupState {
+    return {
+        schemaVersion: CONFIG_AUTO_BACKUP_SCHEMA_VERSION,
+        entries: value.entries.map((entry) => ({
+            version: entry.version,
+            savedAt: entry.savedAt,
+            config: cloneConfigValue(entry.config) as RestorableConfig,
+        })),
+        nextVersion: value.nextVersion,
+    };
+}
+
 function notifyListener(listener: ConfigAutoBackupListener, snapshot: ConfigAutoBackupState): void {
     try {listener(snapshot);}
     catch (error) {console.warn('[FluentRead] 自动配置备份订阅通知失败', error);}
 }
 
 function notifyListeners(): void {
-    const snapshot = cloneConfigAutoBackups(backupState);
-    listeners.forEach((listener) => notifyListener(listener, cloneConfigAutoBackups(snapshot)));
+    if (listeners.size === 0) return;
+    const current = backupState;
+    listeners.forEach((listener) => notifyListener(listener, cloneNormalizedAutoBackups(current)));
 }
 
 function setBackupState(nextState: ConfigAutoBackupState, notify = true): void {
-    const next = cloneConfigAutoBackups(nextState);
+    const next = cloneNormalizedAutoBackups(nextState);
     const serialized = serializeConfigAutoBackups(next);
     const changed = serialized !== lastSerialized;
     backupState = next;
@@ -94,7 +109,7 @@ function handleStoredBackupsChange(value: unknown): void {
 storage.watch(CONFIG_AUTO_BACKUP_STORAGE_KEY, handleStoredBackupsChange);
 
 async function persistBackupState(nextState: ConfigAutoBackupState): Promise<void> {
-    const next = cloneConfigAutoBackups(nextState);
+    const next = cloneNormalizedAutoBackups(nextState);
     writeQueue = writeQueue
         .catch(() => undefined)
         .then(async () => {
@@ -174,7 +189,7 @@ export function getConfigAutoBackupsLastSavedAt(): string | undefined {
 }
 
 export function getConfigAutoBackupsSnapshot(): ConfigAutoBackupState {
-    return cloneConfigAutoBackups(backupState || createBaselineConfigAutoBackups(config));
+    return cloneNormalizedAutoBackups(backupState || createBaselineConfigAutoBackups(config));
 }
 
 export function subscribeConfigAutoBackups(listener: ConfigAutoBackupListener): () => void {

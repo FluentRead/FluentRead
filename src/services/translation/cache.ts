@@ -45,11 +45,12 @@ interface SortedKeyShape {
 }
 
 const MAX_SORTED_KEY_SHAPES = 256;
+const MAX_RECENT_KEY_SHAPES = 4;
 const MAX_CACHE_KEY_MEMO = 512;
 const MAX_CACHE_KEY_MEMO_PAYLOAD_LENGTH = 2048;
 const sortedKeyShapes = new Map<string, SortedKeyShape>();
 const cacheKeyMemo = new Map<string, string>();
-let lastKeyShape: SortedKeyShape | undefined;
+const recentKeyShapes: SortedKeyShape[] = [];
 
 function sameKeyOrder(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false;
@@ -59,8 +60,16 @@ function sameKeyOrder(left: readonly string[], right: readonly string[]): boolea
   return true;
 }
 
+function rememberRecentKeyShape(shape: SortedKeyShape): void {
+  recentKeyShapes.unshift(shape);
+  if (recentKeyShapes.length > MAX_RECENT_KEY_SHAPES) recentKeyShapes.pop();
+}
+
 function getSortedKeyShape(rawKeys: readonly string[]): SortedKeyShape {
-  if (lastKeyShape && sameKeyOrder(rawKeys, lastKeyShape.rawKeys)) return lastKeyShape;
+  for (let index = 0; index < recentKeyShapes.length; index += 1) {
+    const recent = recentKeyShapes[index]!;
+    if (sameKeyOrder(rawKeys, recent.rawKeys)) return recent;
+  }
   let signature = '';
   for (let index = 0; index < rawKeys.length; index += 1) {
     const key = rawKeys[index]!;
@@ -68,7 +77,7 @@ function getSortedKeyShape(rawKeys: readonly string[]): SortedKeyShape {
   }
   const cached = sortedKeyShapes.get(signature);
   if (cached) {
-    lastKeyShape = cached;
+    rememberRecentKeyShape(cached);
     return cached;
   }
   const keys = rawKeys.slice().sort((left, right) => left.localeCompare(right));
@@ -76,7 +85,7 @@ function getSortedKeyShape(rawKeys: readonly string[]): SortedKeyShape {
   const shape: SortedKeyShape = {rawKeys, keys, prefixes};
   if (sortedKeyShapes.size >= MAX_SORTED_KEY_SHAPES) sortedKeyShapes.clear();
   sortedKeyShapes.set(signature, shape);
-  lastKeyShape = shape;
+  rememberRecentKeyShape(shape);
   return shape;
 }
 
@@ -317,12 +326,16 @@ class TranslationCache {
     this.touchFlushTimer ??= setTimeout(() => { void this.flushTouches(); }, TRANSLATION_CACHE_TOUCH_FLUSH_MS);
   }
 
-  /** 写入、淘汰和统计都依赖库内 LRU 顺序；进入这些事务前先落盘尚未写回的访问时间。 */
+  /** 写入、淘汰和统计都依赖库内 LRU 顺序；进入这些事务前循环排空全部在途与新排队的访问时间。 */
   private async flushPendingTouches(): Promise<void> {
-    if (this.inFlightTouchFlush) await this.inFlightTouchFlush;
-    if (this.touchFlushTimer === undefined) return;
-    clearTimeout(this.touchFlushTimer);
-    await this.flushTouches();
+    while (this.inFlightTouchFlush || this.touchFlushTimer !== undefined) {
+      if (this.inFlightTouchFlush) {
+        await this.inFlightTouchFlush;
+        continue;
+      }
+      clearTimeout(this.touchFlushTimer);
+      await this.flushTouches();
+    }
   }
 
   /** 一次事务批量写回访问时间；只推进同一条记录的时间，旧代际或被替换的记录不能被覆盖。 */

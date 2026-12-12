@@ -88,11 +88,12 @@ describe('翻译统计展示模型', () => {
             point('a', {requestCount: 4, completed: 2, failed: 1, cancelled: 1, averageDurationMs: 500, sourceChars: 100}),
             point('b', {requestCount: 2, completed: 2, failed: 0, cancelled: 0, averageDurationMs: null, sourceChars: 400}),
             point('c', {}),
+            point('d', {requestCount: 1, completed: 0, failed: 0, cancelled: 1, averageDurationMs: null, sourceChars: 0}),
         ];
 
         const requests = buildTrendBars(points, 'requests');
         expect(requests.maximum).toBe(4);
-        expect(requests.bars.map((bar) => bar.height)).toEqual([100, 50, 0]);
+        expect(requests.bars.map((bar) => bar.height)).toEqual([100, 50, 0, 25]);
         expect(requests.bars[0].segments).toEqual([
             {key: 'success', share: 0.5},
             {key: 'failed', share: 0.25},
@@ -100,6 +101,7 @@ describe('翻译统计展示模型', () => {
         ]);
         expect(requests.bars[1].segments).toEqual([{key: 'success', share: 1}]);
         expect(requests.bars[2].segments).toEqual([]);
+        expect(requests.bars[3].segments).toEqual([{key: 'cancelled', share: 1}]);
 
         const latency = buildTrendBars(points, 'latency');
         expect(latency.maximum).toBe(500);
@@ -107,8 +109,9 @@ describe('翻译统计展示模型', () => {
             [500, 100, 0],
             [null, 0, 0],
             [null, 0, 0],
+            [null, 0, 0],
         ]);
-        expect(buildTrendBars(points, 'chars').bars.map((bar) => bar.height)).toEqual([25, 100, 0]);
+        expect(buildTrendBars(points, 'chars').bars.map((bar) => bar.height)).toEqual([25, 100, 0, 0]);
         expect(buildTrendBars([], 'requests')).toEqual({maximum: 0, bars: []});
     });
 
@@ -139,6 +142,13 @@ describe('翻译统计展示模型', () => {
         expect(serviceMetric(rows[0], 'successRate')).toBe(0.9);
         expect(serviceMetric(rows[0], 'average')).toBe(400);
         expect(rows.map((row) => row.serviceId)).toEqual(['google', 'openai', 'openai', 'deepL', 'bing']);
+        const sameServiceAndDifferent = [
+            service('zhipu', 'glm', {requestCount: 5, successRate: 1, averageDurationMs: 500}),
+            service('claude', 'sonnet', {requestCount: 5, successRate: 1, averageDurationMs: 500}),
+            service('claude', 'sonnet', {requestCount: 5, successRate: 1, averageDurationMs: 500}),
+        ];
+        expect(sortServices(sameServiceAndDifferent, 'requests', 'desc').map((row) => `${row.serviceId}:${row.model}`))
+            .toEqual(['claude:sonnet', 'claude:sonnet', 'zhipu:glm']);
     });
 
     it('免费线路按尝试次数、成功率和耗时排序，缺失耗时的线路排在最后', () => {
@@ -159,12 +169,13 @@ describe('翻译统计展示模型', () => {
         const tied = [
             route('bing', {attemptCount: 4, averageDurationMs: 500}),
             route('azure', {attemptCount: 4, averageDurationMs: 500}),
+            route('azure', {attemptCount: 4, averageDurationMs: 500}),
             route('yandex', {attemptCount: 7, averageDurationMs: 500}),
             route('lingva', {attemptCount: 2, averageDurationMs: null}),
             route('apertium', {attemptCount: 9, averageDurationMs: null}),
         ];
         expect(sortRoutes(tied, 'average', 'desc').map((row) => row.route))
-            .toEqual(['yandex', 'azure', 'bing', 'apertium', 'lingva']);
+            .toEqual(['yandex', 'azure', 'azure', 'bing', 'apertium', 'lingva']);
     });
 
     it('分页区间在空列表、中间页与末页保持一致', () => {

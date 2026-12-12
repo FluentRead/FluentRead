@@ -904,4 +904,64 @@ describe('inside 列表前置译文的真实渲染接线', () => {
             expect(hosts[0]!.firstChild).toBe(textNode);
         });
     });
+
+    it('批量双语渲染严格分离样式读取与活文档挂载阶段，避免批次内交错强制回流并复用祖先样式缓存', async () => {
+        await withDocumentRealm(document => {
+            const container = document.createElement('section');
+            const hosts = Array.from({length: 6}, (_, index) => {
+                const p = document.createElement('p');
+                p.textContent = `Batch source paragraph ${index}`;
+                container.appendChild(p);
+                return p;
+            });
+            document.body.appendChild(container);
+            const events: string[] = [];
+            let styleReads = 0;
+            const view = document.defaultView!;
+            const prevGetComputedStyle = Object.getOwnPropertyDescriptor(view, 'getComputedStyle');
+            Object.defineProperty(view, 'getComputedStyle', {
+                configurable: true,
+                writable: true,
+                value: () => {
+                    styleReads += 1;
+                    events.push('read');
+                    return {
+                        display: 'block',
+                        writingMode: 'horizontal-tb',
+                        position: 'static',
+                        fontFamily: 'Georgia, serif',
+                        boxSizing: 'content-box',
+                        overflowX: 'visible',
+                        overflowY: 'visible',
+                        height: 'auto',
+                        getPropertyValue: () => '',
+                    };
+                },
+            });
+            for (const host of hosts) {
+                const origAppendChild = host.appendChild.bind(host);
+                host.appendChild = ((node: Node) => {
+                    events.push('write');
+                    return origAppendChild(node);
+                }) as typeof host.appendChild;
+            }
+            try {
+                const rendered = appendBilingualTranslationsBatch(
+                    hosts.map((node, index) => ({node, text: `第 ${index + 1} 段批量译文`})),
+                );
+                expect(rendered).toHaveLength(6);
+                const firstWrite = events.indexOf('write');
+                const lastRead = events.lastIndexOf('read');
+                expect(firstWrite).toBeGreaterThan(0);
+                // Phase 1 reads all styles before Phase 2 mounts live nodes; no reads occur during Phase 2 writes.
+                expect(events.slice(firstWrite, firstWrite + 6)).toEqual(Array(6).fill('write'));
+                // Ancestor styles (container, body, html) are shared across all 6 hosts instead of re-read per host.
+                expect(styleReads).toBeLessThanOrEqual(10);
+                expect(lastRead).toBeLessThan(firstWrite);
+            } finally {
+                if (prevGetComputedStyle) Object.defineProperty(view, 'getComputedStyle', prevGetComputedStyle);
+                else Reflect.deleteProperty(view, 'getComputedStyle');
+            }
+        });
+    });
 });

@@ -81,10 +81,13 @@ export function getCachedComputedStyle(element: Element): CSSStyleDeclaration | 
         if (cached !== undefined) return cached;
     }
     let style: CSSStyleDeclaration | null = null;
-    try {
-        style = element.ownerDocument?.defaultView?.getComputedStyle(element) ?? null;
-    } catch {
-        style = null;
+    const view = element.ownerDocument?.defaultView;
+    if (typeof view?.getComputedStyle === 'function') {
+        try {
+            style = view.getComputedStyle(element) ?? null;
+        } catch {
+            style = null;
+        }
     }
     cache?.styles.set(element, style);
     return style;

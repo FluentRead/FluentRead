@@ -73,9 +73,25 @@ interface LocatorCacheEntry {
     binaryStructure: unknown;
     binaryStructureLength: number;
     locators: readonly (DocumentSourceLocator | undefined)[];
+    bySource?: Map<string, number[]>;
 }
 
 const locatorCache = new WeakMap<SourceSnapshot, LocatorCacheEntry>();
+
+function getLocatorsBySource(entry: LocatorCacheEntry): Map<string, number[]> {
+    if (entry.bySource) return entry.bySource;
+    const bySource = new Map<string, number[]>();
+    const {locators} = entry;
+    for (let i = 0; i < locators.length; i += 1) {
+        const locator = locators[i];
+        if (!locator) continue;
+        const list = bySource.get(locator.source);
+        if (list) list.push(i);
+        else bySource.set(locator.source, [i]);
+    }
+    entry.bySource = bySource;
+    return bySource;
+}
 
 function binaryStructureOf(binary: ParsedDocument['binary']): unknown {
     if (binary?.kind === 'pdf') return binary.pages;
@@ -87,7 +103,7 @@ function binaryStructureOf(binary: ParsedDocument['binary']): unknown {
 }
 
 /** 为旧快照容忍缺失结构，但不把脏数据解释为有效位置。 */
-export function documentSourceLocators(snapshot: SourceSnapshot): readonly (DocumentSourceLocator | undefined)[] {
+function getSourceLocatorEntry(snapshot: SourceSnapshot): LocatorCacheEntry {
     const segments = Array.isArray(snapshot.segments) ? snapshot.segments : [];
     const binary = snapshot.binary as ParsedDocument['binary'];
     const binaryStructure = binaryStructureOf(binary);
@@ -96,7 +112,7 @@ export function documentSourceLocators(snapshot: SourceSnapshot): readonly (Docu
     if (cached && cached.format === snapshot.format && cached.segments === snapshot.segments
         && cached.segmentCount === segments.length && cached.binary === binary
         && cached.binaryStructure === binaryStructure && cached.binaryStructureLength === binaryStructureLength) {
-        return cached.locators;
+        return cached;
     }
     const locators = segments.map((value: unknown): DocumentSourceLocator | undefined => {
         if (!value || typeof value !== 'object' || typeof (value as DocumentSegment).source !== 'string') return undefined;
@@ -174,28 +190,38 @@ export function documentSourceLocators(snapshot: SourceSnapshot): readonly (Docu
         locator.before = locators[index - 1]?.source;
         locator.after = locators[index + 1]?.source;
     });
-    const frozen = Object.freeze(locators);
-    locatorCache.set(snapshot, {
+    const entry: LocatorCacheEntry = {
         format: snapshot.format,
         segments: snapshot.segments,
         segmentCount: segments.length,
         binary,
         binaryStructure,
         binaryStructureLength,
-        locators: frozen,
-    });
-    return frozen;
+        locators: Object.freeze(locators),
+    };
+    locatorCache.set(snapshot, entry);
+    return entry;
+}
+
+export function documentSourceLocators(snapshot: SourceSnapshot): readonly (DocumentSourceLocator | undefined)[] {
+    return getSourceLocatorEntry(snapshot).locators;
 }
 
 /** 学习工作区可保存此引用并在重新解析后调用 resolveDocumentMaterialReference；片段 id 只是当前模型索引。 */
 export function createDocumentMaterialReference(materialId: string, document: ParsedDocument, index: number): DocumentMaterialReference | undefined {
     if (!/^[a-f\d]{32}$/u.test(materialId)) return undefined;
-    const locators = documentSourceLocators(document), locator = locators[index];
+    const entry = getSourceLocatorEntry(document);
+    const {locators} = entry;
+    const locator = locators[index];
     if (!locator || locator.scope === 'ambiguous') return undefined;
-    const candidates = locators.filter(other => other && other.source === locator.source
-        && other.scope === locator.scope && other.position === locator.position);
+    const sameSource = getLocatorsBySource(entry).get(locator.source)!;
+    const candidates: DocumentSourceLocator[] = [];
+    for (const otherIndex of sameSource) {
+        const other = locators[otherIndex]!;
+        if (other.scope === locator.scope && other.position === locator.position) candidates.push(other);
+    }
     // 原文与邻文都重复时，引用在创建当下已经歧义；不能待其他出现位置删除后误判为唯一。
-    if (candidates.length > 1 && candidates.filter(other => other!.before === locator.before && other!.after === locator.after).length !== 1) return undefined;
+    if (candidates.length > 1 && candidates.filter(other => other.before === locator.before && other.after === locator.after).length !== 1) return undefined;
     return {version: 1, materialId, locator, locatorOccurrences: candidates.length};
 }
 
@@ -258,11 +284,21 @@ export function resolveDocumentMaterialReference(reference: DocumentMaterialRefe
         || !/^[a-f\d]{32}$/u.test(materialId) || reference.materialId !== materialId
         || [reference.locator.scope, reference.locator.position, reference.locator.cfi, reference.locator.before, reference.locator.after]
             .some(value => value !== undefined && typeof value !== 'string')) return undefined;
-    const locators = documentSourceLocators(document);
+    const entry = getSourceLocatorEntry(document);
+    const {locators} = entry;
     const anchor = reference.locator;
-    const candidates = locators.flatMap((locator, index) => locator && locator.source === anchor.source && compatible(anchor, locator)
-        && (!anchor.scope || locator.scope === anchor.scope)
-        && (!anchor.position || locator.position === anchor.position) ? [index] : []);
+    const sameSource = getLocatorsBySource(entry).get(anchor.source);
+    const candidates: number[] = [];
+    if (sameSource) {
+        for (const index of sameSource) {
+            const locator = locators[index]!;
+            if (compatible(anchor, locator)
+                && (!anchor.scope || locator.scope === anchor.scope)
+                && (!anchor.position || locator.position === anchor.position)) {
+                candidates.push(index);
+            }
+        }
+    }
     if (anchor.cfi) {
         const cfiMatches = candidates.filter(index => locators[index]!.cfi === anchor.cfi);
         if (cfiMatches.length === 1) return cfiMatches[0];

@@ -68,6 +68,10 @@ export interface ParsedHotkey {
   errorMessage?: string;
 }
 
+const MODIFIER_ALIAS_TO_KEY: ReadonlyMap<string, string> = new Map(
+  Object.entries(MODIFIER_KEYS).flatMap(([modifierKey, aliases]) => aliases.map((alias) => [alias, modifierKey] as const)),
+);
+
 const REGULAR_CODE_KEYS: Readonly<Record<string, keyof typeof REGULAR_KEYS>> = {
   backquote: '`',
   minus: '-',
@@ -105,13 +109,12 @@ export function normalizeHotkeyEventKey(event: Pick<KeyboardEvent, 'key' | 'code
   if (key === 'shift') return 'shift';
   if (key === 'meta' || key === 'command') return 'meta';
   if (key === ' ' || key === 'spacebar') return 'space';
-  const codeKey = normalizeHotkeyEventCode(event.code);
   if (key.length === 1) {
     if (Object.prototype.hasOwnProperty.call(REGULAR_KEYS, key)) return key;
-    return codeKey || key;
+    return normalizeHotkeyEventCode(event.code) || key;
   }
   if (key && key !== 'unidentified' && key !== 'dead' && key !== 'process') return key;
-  return codeKey || key;
+  return normalizeHotkeyEventCode(event.code) || key;
 }
 
 const PRESSED_NAMED_KEYS: ReadonlySet<string> = new Set([
@@ -152,16 +155,77 @@ export function deletePressedHotkeyEventKey(
   if (key) pressed.delete(key);
 }
 
-const parsedHotkeyCache = new Map<string, ParsedHotkey>();
+interface CachedHotkeyEntry {
+  readonly parsed: ParsedHotkey;
+  readonly requiredMask: number;
+  readonly specialMatches: readonly string[] | undefined;
+  readonly canonical: string;
+}
+
+const macHotkeyCache = new Map<string, CachedHotkeyEntry>();
+const otherHotkeyCache = new Map<string, CachedHotkeyEntry>();
 const MAX_PARSED_HOTKEY_CACHE = 128;
+
+const MAC_PLATFORM_PATTERN = /Mac|iPod|iPhone|iPad/;
+const FUNCTION_KEY_PATTERN = /^f\d+$/u;
+const SINGLE_LETTER_PATTERN = /^[a-z]$/;
+let cachedPlatform: string | undefined;
+let cachedIsMac = false;
 
 function isMacPlatform(): boolean {
   const platform = typeof navigator !== 'undefined' ? navigator.platform : '';
-  return /Mac|iPod|iPhone|iPad/.test(platform);
+  if (platform !== cachedPlatform) {
+    cachedPlatform = platform;
+    cachedIsMac = MAC_PLATFORM_PATTERN.test(platform);
+  }
+  return cachedIsMac;
 }
 
 function cloneParsedHotkey(parsed: ParsedHotkey): ParsedHotkey {
   return {...parsed, modifiers: [...parsed.modifiers]};
+}
+
+const CANONICAL_MODIFIER_ORDER: ReadonlyArray<readonly [string, string]> = [
+  ['ctrl', 'Ctrl'],
+  ['alt', 'Alt'],
+  ['shift', 'Shift'],
+];
+
+function buildCanonicalHotkey(parsed: ParsedHotkey): string {
+  if (!parsed.isValid) return '';
+  const orderedModifiers: string[] = [];
+  for (const [modifier, label] of CANONICAL_MODIFIER_ORDER) {
+    if (parsed.modifiers.includes(modifier)) orderedModifiers.push(label);
+  }
+  const key = FUNCTION_KEY_PATTERN.test(parsed.key)
+    ? parsed.key.toUpperCase()
+    : parsed.key.length === 1
+      ? parsed.key.toUpperCase()
+      : `${parsed.key.charAt(0).toUpperCase()}${parsed.key.slice(1)}`;
+  return orderedModifiers.length > 0 ? `${orderedModifiers.join('+')}+${key}` : key;
+}
+
+function getCachedHotkeyEntry(hotkeyString: string, isMac: boolean): CachedHotkeyEntry {
+  const cache = isMac ? macHotkeyCache : otherHotkeyCache;
+  const cached = cache.get(hotkeyString);
+  if (cached) return cached;
+
+  const parsed = parseNonEmptyHotkey(hotkeyString, isMac);
+  let requiredMask = 0;
+  if (parsed.isValid) {
+    for (const modifier of parsed.modifiers) requiredMask |= HOTKEY_MODIFIER_BITS[modifier];
+  }
+  const entry: CachedHotkeyEntry = {
+    parsed,
+    requiredMask,
+    specialMatches: parsed.isValid && Object.hasOwn(HOTKEY_SPECIAL_KEY_MAPPINGS, parsed.key)
+      ? HOTKEY_SPECIAL_KEY_MAPPINGS[parsed.key]
+      : undefined,
+    canonical: buildCanonicalHotkey(parsed),
+  };
+  if (cache.size >= MAX_PARSED_HOTKEY_CACHE) cache.clear();
+  cache.set(hotkeyString, entry);
+  return entry;
 }
 
 /**
@@ -179,16 +243,7 @@ export function parseHotkey(hotkeyString: string): ParsedHotkey {
       errorMessage: '快捷键不能为空'
     };
   }
-
-  const isMac = isMacPlatform();
-  const cacheKey = `${isMac ? 'm:' : 'o:'}${hotkeyString}`;
-  const cached = parsedHotkeyCache.get(cacheKey);
-  if (cached) return cloneParsedHotkey(cached);
-
-  const result = parseNonEmptyHotkey(hotkeyString, isMac);
-  if (parsedHotkeyCache.size >= MAX_PARSED_HOTKEY_CACHE) parsedHotkeyCache.clear();
-  parsedHotkeyCache.set(cacheKey, result);
-  return cloneParsedHotkey(result);
+  return cloneParsedHotkey(getCachedHotkeyEntry(hotkeyString, isMacPlatform()).parsed);
 }
 
 function parseNonEmptyHotkey(hotkeyString: string, isMac: boolean): ParsedHotkey {
@@ -220,18 +275,12 @@ function parseNonEmptyHotkey(hotkeyString: string, isMac: boolean): ParsedHotkey
       }
     } else {
       // 前面的部分应该是修饰键
-      let isValidModifier = false;
-      for (const [modifierKey, aliases] of Object.entries(MODIFIER_KEYS)) {
-        if (aliases.includes(part)) {
-          if (!modifiers.includes(modifierKey)) {
-            modifiers.push(modifierKey);
-          }
-          isValidModifier = true;
-          break;
+      const modifierKey = MODIFIER_ALIAS_TO_KEY.get(part);
+      if (modifierKey) {
+        if (!modifiers.includes(modifierKey)) {
+          modifiers.push(modifierKey);
         }
-      }
-
-      if (!isValidModifier) {
+      } else {
         return {
           modifiers,
           key,
@@ -244,7 +293,7 @@ function parseNonEmptyHotkey(hotkeyString: string, isMac: boolean): ParsedHotkey
   }
 
   // 验证至少有一个修饰键（避免占用单个字母键）
-  if (modifiers.length === 0 && key.length === 1 && /[a-z]/.test(key)) {
+  if (modifiers.length === 0 && SINGLE_LETTER_PATTERN.test(key)) {
     return {
       modifiers,
       key,
@@ -276,6 +325,20 @@ function parseNonEmptyHotkey(hotkeyString: string, isMac: boolean): ParsedHotkey
   };
 }
 
+const MAC_MODIFIER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  ctrl: 'Control',
+  alt: 'Option',
+  shift: 'Shift',
+  meta: 'Cmd',
+};
+
+const OTHER_MODIFIER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  ctrl: 'Ctrl',
+  alt: 'Alt',
+  shift: 'Shift',
+  meta: 'Win',
+};
+
 /**
  * 生成快捷键显示名称
  * @param modifiers 修饰键数组
@@ -283,20 +346,7 @@ function parseNonEmptyHotkey(hotkeyString: string, isMac: boolean): ParsedHotkey
  * @returns 显示名称
  */
 function generateDisplayName(modifiers: string[], key: string, isMac: boolean): string {
-  const modifierDisplayNames: Record<string, string> = isMac ?
-    {
-      ctrl: 'Control',
-      alt: 'Option',
-      shift: 'Shift',
-      meta: 'Cmd'
-    } :
-    {
-      ctrl: 'Ctrl',
-      alt: 'Alt',
-      shift: 'Shift',
-      meta: 'Win'
-    };
-
+  const modifierDisplayNames = isMac ? MAC_MODIFIER_DISPLAY_NAMES : OTHER_MODIFIER_DISPLAY_NAMES;
   const keyDisplayName = key.charAt(0).toUpperCase() + key.slice(1);
   const modifierNames = modifiers.map(mod => modifierDisplayNames[mod]);
 
@@ -308,24 +358,8 @@ function generateDisplayName(modifiers: string[], key: string, isMac: boolean): 
  * Option 等别名统一保存为 Alt，修饰键顺序固定为 Ctrl → Alt → Shift。
  */
 export function canonicalizeHotkey(hotkeyString: string): string {
-  const parsed = parseHotkey(hotkeyString);
-  if (!parsed.isValid) return '';
-
-  const modifierLabels: Record<string, string> = {
-    ctrl: 'Ctrl',
-    alt: 'Alt',
-    shift: 'Shift',
-    meta: 'Meta',
-  };
-  const orderedModifiers = ['ctrl', 'alt', 'shift', 'meta']
-    .filter((modifier) => parsed.modifiers.includes(modifier))
-    .map((modifier) => modifierLabels[modifier]);
-  const key = /^f\d+$/u.test(parsed.key)
-    ? parsed.key.toUpperCase()
-    : parsed.key.length === 1
-      ? parsed.key.toUpperCase()
-      : `${parsed.key.charAt(0).toUpperCase()}${parsed.key.slice(1)}`;
-  return [...orderedModifiers, key].join('+');
+  if (!hotkeyString || hotkeyString.trim() === '') return '';
+  return getCachedHotkeyEntry(hotkeyString, false).canonical;
 }
 
 const HOTKEY_MODIFIER_BITS: Readonly<Record<string, number>> = Object.assign(Object.create(null), {
@@ -350,22 +384,12 @@ const HOTKEY_SPECIAL_KEY_MAPPINGS: Readonly<Record<string, readonly string[]>> =
   arrowright: ['arrowright', 'right'],
 };
 
-/**
- * 检查事件是否匹配指定的快捷键
- * @param event 键盘事件
- * @param parsedHotkey 解析后的快捷键
- * @returns 是否匹配
- */
-export function matchesHotkey(event: KeyboardEvent, parsedHotkey: ParsedHotkey): boolean {
-  if (!parsedHotkey.isValid) return false;
-
-  // 检查修饰键（4-bit 位掩码避免每次按键分配集合）
-  let requiredMask = 0;
-  for (const modifier of parsedHotkey.modifiers) {
-    const bit = HOTKEY_MODIFIER_BITS[modifier];
-    if (!bit) return false;
-    requiredMask |= bit;
-  }
+function matchesHotkeyParts(
+  event: KeyboardEvent,
+  requiredMask: number,
+  key: string,
+  specialMatches: readonly string[] | undefined,
+): boolean {
   const actualMask =
     (event.ctrlKey ? 1 : 0)
     | (event.altKey ? 2 : 0)
@@ -386,22 +410,39 @@ export function matchesHotkey(event: KeyboardEvent, parsedHotkey: ParsedHotkey):
 
   // 检查普通按键
   const eventKey = normalizeHotkeyEventKey(event);
+  return specialMatches ? specialMatches.includes(eventKey) : eventKey === key;
+}
 
-  if (Object.hasOwn(HOTKEY_SPECIAL_KEY_MAPPINGS, parsedHotkey.key)) {
-    return HOTKEY_SPECIAL_KEY_MAPPINGS[parsedHotkey.key].includes(eventKey);
+/**
+ * 检查事件是否匹配指定的快捷键
+ * @param event 键盘事件
+ * @param parsedHotkey 解析后的快捷键
+ * @returns 是否匹配
+ */
+export function matchesHotkey(event: KeyboardEvent, parsedHotkey: ParsedHotkey): boolean {
+  if (!parsedHotkey.isValid) return false;
+
+  // 检查修饰键（4-bit 位掩码避免每次按键分配集合）
+  let requiredMask = 0;
+  for (const modifier of parsedHotkey.modifiers) {
+    const bit = HOTKEY_MODIFIER_BITS[modifier];
+    if (!bit) return false;
+    requiredMask |= bit;
   }
-
-  return eventKey === parsedHotkey.key;
+  const specialMatches = Object.hasOwn(HOTKEY_SPECIAL_KEY_MAPPINGS, parsedHotkey.key)
+    ? HOTKEY_SPECIAL_KEY_MAPPINGS[parsedHotkey.key]
+    : undefined;
+  return matchesHotkeyParts(event, requiredMask, parsedHotkey.key, specialMatches);
 }
 
 type HotkeyModifierState = Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> & {
   key?: string;
 };
 
-const modifierOnlyHotkeys: Record<string, { eventKey: string; modifier: keyof Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> }> = {
-  Control: { eventKey: 'control', modifier: 'ctrlKey' },
-  Alt: { eventKey: 'alt', modifier: 'altKey' },
-  Shift: { eventKey: 'shift', modifier: 'shiftKey' },
+const modifierOnlyHotkeys: Readonly<Record<string, { eventKey: string; bit: number }>> = {
+  Control: { eventKey: 'control', bit: 1 },
+  Alt: { eventKey: 'alt', bit: 2 },
+  Shift: { eventKey: 'shift', bit: 4 },
 };
 
 /** 将预设或自定义配置解析为 runtime 使用的快捷键字符串。 */
@@ -416,21 +457,23 @@ export function matchesModifierOnlyHotkey(event: HotkeyModifierState, hotkey: st
   const definition = Object.hasOwn(modifierOnlyHotkeys, hotkey) ? modifierOnlyHotkeys[hotkey] : undefined;
   if (!definition || typeof event.key !== 'string' || event.key.toLowerCase() !== definition.eventKey) return false;
 
-  const actualModifiers = [
-    event.ctrlKey ? 'ctrlKey' : '',
-    event.altKey ? 'altKey' : '',
-    event.shiftKey ? 'shiftKey' : '',
-    event.metaKey ? 'metaKey' : '',
-  ].filter(Boolean);
-  return actualModifiers.length === 1 && actualModifiers[0] === definition.modifier;
+  const actualMask =
+    (event.ctrlKey ? 1 : 0)
+    | (event.altKey ? 2 : 0)
+    | (event.shiftKey ? 4 : 0)
+    | (event.metaKey ? 8 : 0);
+  return actualMask === definition.bit;
 }
 
 /** 匹配划词快捷键，包括预设的纯修饰键和自定义组合键。 */
 export function matchesConfiguredHotkey(event: KeyboardEvent, configuredHotkey: string | undefined, customHotkey = ''): boolean {
   const resolvedHotkey = resolveConfiguredHotkey(configuredHotkey, customHotkey);
   if (!resolvedHotkey || resolvedHotkey === 'none') return false;
-  if (matchesModifierOnlyHotkey(event, resolvedHotkey)) return true;
-  return matchesHotkey(event, parseHotkey(resolvedHotkey));
+  if (Object.hasOwn(modifierOnlyHotkeys, resolvedHotkey)) {
+    return matchesModifierOnlyHotkey(event, resolvedHotkey);
+  }
+  const entry = getCachedHotkeyEntry(resolvedHotkey, false);
+  return entry.parsed.isValid && matchesHotkeyParts(event, entry.requiredMask, entry.parsed.key, entry.specialMatches);
 }
 
 /**
@@ -446,6 +489,59 @@ export function shouldClaimConfiguredHotkey(
   return matchesConfiguredHotkey(event, configuredHotkey, customHotkey) && hasCandidate();
 }
 
+const COMMON_HOTKEY_CONFLICTS: ReadonlyMap<string, ReadonlyMap<number, string>> = (() => {
+  const byKey = new Map<string, Map<number, string>>();
+  const entries = [
+    // Windows/Linux 系统快捷键
+    [['ctrl'], 'c', '复制'],
+    [['ctrl'], 'v', '粘贴'],
+    [['ctrl'], 'x', '剪切'],
+    [['ctrl'], 'z', '撤销'],
+    [['ctrl'], 'y', '重做'],
+    [['ctrl'], 'a', '全选'],
+    [['ctrl'], 's', '保存'],
+    [['ctrl'], 'o', '打开'],
+    [['ctrl'], 'n', '新建'],
+    [['ctrl'], 'w', '关闭标签页'],
+    [['ctrl'], 't', '新建标签页'],
+    [['ctrl'], 'r', '刷新页面'],
+    [['ctrl'], 'f', '查找'],
+    [['ctrl'], 'h', '历史记录'],
+    [['ctrl'], 'd', '添加书签'],
+    [['alt'], 'f4', '关闭程序'],
+    [['ctrl', 'shift'], 't', '重新打开关闭的标签页'],
+    [['ctrl', 'shift'], 'n', '无痕模式'],
+    [['ctrl', 'shift'], 'delete', '清除浏览数据'],
+    // macOS 系统快捷键
+    [['meta'], 'c', '复制'],
+    [['meta'], 'v', '粘贴'],
+    [['meta'], 'x', '剪切'],
+    [['meta'], 'z', '撤销'],
+    [['meta'], 'a', '全选'],
+    [['meta'], 's', '保存'],
+    [['meta'], 'o', '打开'],
+    [['meta'], 'n', '新建'],
+    [['meta'], 'w', '关闭标签页'],
+    [['meta'], 't', '新建标签页'],
+    [['meta'], 'r', '刷新页面'],
+    [['meta'], 'f', '查找'],
+    [['meta'], 'q', '退出程序'],
+    [['meta'], 'space', 'Spotlight搜索'],
+  ] as const;
+  for (const [mods, key, desc] of entries) {
+    let mask = 0;
+    for (const mod of mods) mask |= HOTKEY_MODIFIER_BITS[mod];
+    const sig = (mods.length << 4) | mask;
+    let bucket = byKey.get(key);
+    if (!bucket) {
+      bucket = new Map<number, string>();
+      byKey.set(key, bucket);
+    }
+    bucket.set(sig, desc);
+  }
+  return byKey;
+})();
+
 /**
  * 验证快捷键是否与系统快捷键冲突
  * @param parsedHotkey 解析后的快捷键
@@ -459,56 +555,18 @@ export function validateHotkeyConflicts(parsedHotkey: ParsedHotkey): {
     return { hasConflict: false };
   }
 
-  const { modifiers, key } = parsedHotkey;
-  // 常见的系统快捷键冲突检测
-  const commonConflicts = [
-    // Windows/Linux 系统快捷键
-    { modifiers: ['ctrl'], key: 'c', desc: '复制' },
-    { modifiers: ['ctrl'], key: 'v', desc: '粘贴' },
-    { modifiers: ['ctrl'], key: 'x', desc: '剪切' },
-    { modifiers: ['ctrl'], key: 'z', desc: '撤销' },
-    { modifiers: ['ctrl'], key: 'y', desc: '重做' },
-    { modifiers: ['ctrl'], key: 'a', desc: '全选' },
-    { modifiers: ['ctrl'], key: 's', desc: '保存' },
-    { modifiers: ['ctrl'], key: 'o', desc: '打开' },
-    { modifiers: ['ctrl'], key: 'n', desc: '新建' },
-    { modifiers: ['ctrl'], key: 'w', desc: '关闭标签页' },
-    { modifiers: ['ctrl'], key: 't', desc: '新建标签页' },
-    { modifiers: ['ctrl'], key: 'r', desc: '刷新页面' },
-    { modifiers: ['ctrl'], key: 'f', desc: '查找' },
-    { modifiers: ['ctrl'], key: 'h', desc: '历史记录' },
-    { modifiers: ['ctrl'], key: 'd', desc: '添加书签' },
-    { modifiers: ['alt'], key: 'f4', desc: '关闭程序' },
-    { modifiers: ['ctrl', 'shift'], key: 't', desc: '重新打开关闭的标签页' },
-    { modifiers: ['ctrl', 'shift'], key: 'n', desc: '无痕模式' },
-    { modifiers: ['ctrl', 'shift'], key: 'delete', desc: '清除浏览数据' },
-
-    // macOS 系统快捷键
-    { modifiers: ['meta'], key: 'c', desc: '复制' },
-    { modifiers: ['meta'], key: 'v', desc: '粘贴' },
-    { modifiers: ['meta'], key: 'x', desc: '剪切' },
-    { modifiers: ['meta'], key: 'z', desc: '撤销' },
-    { modifiers: ['meta'], key: 'a', desc: '全选' },
-    { modifiers: ['meta'], key: 's', desc: '保存' },
-    { modifiers: ['meta'], key: 'o', desc: '打开' },
-    { modifiers: ['meta'], key: 'n', desc: '新建' },
-    { modifiers: ['meta'], key: 'w', desc: '关闭标签页' },
-    { modifiers: ['meta'], key: 't', desc: '新建标签页' },
-    { modifiers: ['meta'], key: 'r', desc: '刷新页面' },
-    { modifiers: ['meta'], key: 'f', desc: '查找' },
-    { modifiers: ['meta'], key: 'q', desc: '退出程序' },
-    { modifiers: ['meta'], key: 'space', desc: 'Spotlight搜索' },
-  ];
-
-  for (const conflict of commonConflicts) {
-    if (conflict.modifiers.length === modifiers.length &&
-        conflict.key === key &&
-        conflict.modifiers.every(mod => modifiers.includes(mod))) {
-      return {
-        hasConflict: true,
-        conflictDescription: `与系统快捷键冲突: ${conflict.desc}`
-      };
-    }
+  const keyBucket = COMMON_HOTKEY_CONFLICTS.get(parsedHotkey.key);
+  if (!keyBucket) {
+    return { hasConflict: false };
+  }
+  let mask = 0;
+  for (const mod of parsedHotkey.modifiers) mask |= HOTKEY_MODIFIER_BITS[mod];
+  const conflictDesc = keyBucket.get((parsedHotkey.modifiers.length << 4) | mask);
+  if (conflictDesc) {
+    return {
+      hasConflict: true,
+      conflictDescription: `与系统快捷键冲突: ${conflictDesc}`,
+    };
   }
 
   return { hasConflict: false };

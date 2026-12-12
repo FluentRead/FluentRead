@@ -25,7 +25,8 @@ interface WaitingRequest {
 
 /** 所有入口共用一份实例；上层预算不足时保留准确限流身份，供免费池切换其他供应商。 */
 export function createGoogleRequestGate() {
-    const pending: WaitingRequest[] = [];
+    // Set 保留 FIFO 插入顺序，且取消/出队均为 O(1)，避免 indexOf === -1 时 splice(-1, 1) 误删队尾无关请求。
+    const pending = new Set<WaitingRequest>();
     let active = 0;
     let nextStartAt = 0;
     let retryAt = 0;
@@ -48,17 +49,17 @@ export function createGoogleRequestGate() {
         timer = undefined;
         const now = Date.now();
         // 任一等待者的预算都独立生效；短预算不能被前方较长的等待者遮住。
-        for (let index = pending.length - 1; index >= 0; index--) {
-            const entry = pending[index]!;
+        for (const entry of pending) {
             const blockedByRateLimit = retryAt > now && retryAt >= entry.deadlineAt;
             if (entry.deadlineAt <= now || blockedByRateLimit) {
-                pending.splice(index, 1);
+                pending.delete(entry);
                 entry.cleanup();
                 entry.reject(blockedByRateLimit ? rateLimitError() : googleRequestDeadlineError());
             }
         }
-        while (pending.length && active < 2 && !probing && Math.max(nextStartAt, retryAt) <= now) {
-            const entry = pending.shift()!;
+        while (pending.size && active < 2 && !probing && Math.max(nextStartAt, retryAt) <= now) {
+            const entry = pending.values().next().value!;
+            pending.delete(entry);
             entry.cleanup();
             active += 1;
             nextStartAt = now + 200;
@@ -83,10 +84,13 @@ export function createGoogleRequestGate() {
                 drain();
             }});
         }
-        if (!pending.length) return;
-        const deadline = Math.min(...pending.map(entry => entry.deadlineAt));
+        if (!pending.size) return;
+        let deadline = Infinity;
+        for (const entry of pending) {
+            if (entry.deadlineAt < deadline) deadline = entry.deadlineAt;
+        }
         const readyAt = active >= 2 || probing ? deadline : Math.min(deadline, Math.max(nextStartAt, retryAt));
-        timer = setTimeout(drain, Math.max(1, readyAt - now));
+        if (Number.isFinite(readyAt)) timer = setTimeout(drain, Math.max(1, readyAt - now));
     }
 
     return {
@@ -94,7 +98,7 @@ export function createGoogleRequestGate() {
             if (signal.aborted) return Promise.reject(abortErrorFromSignal(signal));
             return new Promise((resolve, reject) => {
                 const onAbort = () => {
-                    pending.splice(pending.indexOf(entry), 1);
+                    pending.delete(entry);
                     entry.cleanup();
                     reject(abortErrorFromSignal(signal));
                     drain();
@@ -102,7 +106,7 @@ export function createGoogleRequestGate() {
                 const entry: WaitingRequest = {signal, deadlineAt, resolve, reject,
                     cleanup: () => signal.removeEventListener('abort', onAbort)};
                 signal.addEventListener('abort', onAbort, {once: true});
-                pending.push(entry);
+                pending.add(entry);
                 drain();
             });
         },

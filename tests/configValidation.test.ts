@@ -143,4 +143,27 @@ describe('翻译服务凭据校验', () => {
             })).toBeNull();
         },
     );
+
+    it('空 requireApiKey 快速路径、非法校验键、空自定义模型与未知服务标签保持稳定行为', async () => {
+        const {customModelString} = await import('@/src/core/config/catalog');
+        const {parseApiKeyRequirementKey} = await import('@/src/core/config/validation');
+        expect(isApiKeyRequired(services.openai, {requireApiKey: {}})).toBe(true);
+        expect(isApiKeyRequired(services.openai, {})).toBe(true);
+        expect(parseApiKeyRequirementKey('v2:{invalid-json')).toBeNull();
+        expect(parseApiKeyRequirementKey('legacy:key')).toBeNull();
+        expect(getApiKeyRequirementKey(services.openai, {
+            model: {[services.openai]: customModelString},
+            customModel: {},
+        })).toBe(createApiKeyRequirementKey(services.openai, customModelString));
+        expect(getMissingCredentialMessage(services.tencent, {
+            token: {},
+            tencentSecretId: '',
+        })).toContain('SecretId');
+        // 未列于下拉选项的服务触发标签回退分支
+        expect(getMissingCredentialMessage(services.baichuan, {token: {}})).toContain(services.baichuan);
+        expect(getMissingCredentialMessage(services.custom, {
+            token: {},
+            model: {[services.custom]: 'm'},
+        })).toContain('API Key');
+    });
 });

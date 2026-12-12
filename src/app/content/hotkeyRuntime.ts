@@ -105,9 +105,17 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
         let pendingFullPageToggle: {key: string; code: string; shortcuts: readonly [string, string, string]} | undefined;
         const resetKeyboardGesture = () => { pendingFullPageToggle = undefined; hotkeysPressed.clear(); hotkeyByCode.clear(); };
         const isDev = process.env.NODE_ENV === 'development', isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-        const configuredParts = (): string[] => {
-            const parsed = parseHotkey(resolveConfiguredHotkey(config.floatingBallHotkey, config.customFloatingBallHotkey));
-            return parsed.isValid ? [...parsed.modifiers.map((key) => key === 'ctrl' ? 'control' : key), parsed.key] : [];
+        let cachedFloatingBallKey: string | undefined;
+        let cachedFloatingBallParts: readonly string[] = [];
+        const configuredParts = (): readonly string[] => {
+            const resolved = resolveConfiguredHotkey(config.floatingBallHotkey, config.customFloatingBallHotkey);
+            if (resolved === cachedFloatingBallKey) return cachedFloatingBallParts;
+            cachedFloatingBallKey = resolved;
+            const parsed = parseHotkey(resolved);
+            cachedFloatingBallParts = parsed.isValid
+                ? [...parsed.modifiers.map((key) => key === 'ctrl' ? 'control' : key), parsed.key]
+                : [];
+            return cachedFloatingBallParts;
         };
         const shortcutIdentity = (configured: string | undefined, custom?: string): string => {
             const resolved = resolveConfiguredHotkey(configured, custom);

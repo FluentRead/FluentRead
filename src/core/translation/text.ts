@@ -41,10 +41,32 @@ const identifierPatterns = [
 ];
 
 export function normalizeTranslationText(value: string): string {
+    const length = value.length;
+    if (length === 0) return '';
+    // 无首尾空白、无连续空格且无非常规空白时原样返回，避免每节点构造正则匹配。
+    if (value.charCodeAt(0) > 0x20 && value.charCodeAt(length - 1) > 0x20) {
+        let prevSpace = false;
+        let clean = true;
+        for (let index = 0; index < length; index += 1) {
+            const code = value.charCodeAt(index);
+            if (code === 0x20) {
+                if (prevSpace) { clean = false; break; }
+                prevSpace = true;
+                continue;
+            }
+            prevSpace = false;
+            if (code < 0x20 || (code >= 0x80 && (code === 0xA0 || code === 0x3000 || code === 0xFEFF || (code >= 0x1680 && code <= 0x205F)))) {
+                clean = false;
+                break;
+            }
+        }
+        if (clean) return value;
+    }
     return value.replace(/[\s\u3000]+/gu, ' ').trim();
 }
 
 function matchesIdentifierPatterns(text: string): boolean {
+    if (text.includes(' ')) return false;
     return identifierPatterns.some((pattern) => pattern.test(text));
 }
 
@@ -55,6 +77,24 @@ export function isIdentifierLikeText(value: string): boolean {
 
 // 非全局匹配确认第二个字母后即可结束，不为长正文分配全部字母的结果数组。
 const meaningfulLetters = /\p{L}.*?\p{L}/u;
+
+function hasAtLeastTwoLetters(text: string): boolean {
+    let letters = 0;
+    for (let index = 0; index < text.length; index += 1) {
+        const code = text.charCodeAt(index);
+        if ((code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)
+            || (code >= 0x4E00 && code <= 0x9FFF)
+            || (code >= 0x3041 && code <= 0x3096)
+            || (code >= 0x30A1 && code <= 0x30FA)
+            || (code >= 0xAC00 && code <= 0xD7A3)) {
+            if (++letters >= 2) return true;
+        } else if (code >= 0x80) {
+            return meaningfulLetters.test(text);
+        }
+    }
+    return false;
+}
+
 // 社交平台纯提及（含多 @handle、Mastodon 联邦句柄、u/user）、URL、邮箱与纯数字编号本身不可译。
 const nonTranslatableSocialTokens = /(?:https?:\/\/\S+|(?:^|(?<=[\s,，;；/·•|(（[【]))(?:@[\p{L}\p{N}_-]+(?:[.@][\p{L}\p{N}_-]+)*|u\/[\p{L}\p{N}_-]+|#[0-9]+)(?=$|[\s,，.。!！?？;；:：/·•|)）\]】]))/gu;
 
@@ -75,9 +115,9 @@ export function isMeaningfulTranslationText(value: string): boolean {
     if (text.includes('@') || text.includes('://') || text.includes('u/') || text.includes('#')) {
         const remaining = normalizeTranslationText(text.replace(nonTranslatableSocialTokens, ' '));
         if (!remaining || matchesIdentifierPatterns(remaining) || isNonTranslatableLiveData(remaining)) return false;
-        return meaningfulLetters.test(remaining);
+        return hasAtLeastTwoLetters(remaining);
     }
-    return meaningfulLetters.test(text);
+    return hasAtLeastTwoLetters(text);
 }
 
 export function isTranslationTextNodeProtected(

@@ -19,9 +19,7 @@ export interface TimelineSlot {
     startedAt: number;
 }
 
-function pad2(value: number): string {
-    return String(value).padStart(2, '0');
-}
+const PAD2_TABLE: readonly string[] = Array.from({length: 60}, (_, n) => (n < 10 ? `0${n}` : String(n)));
 
 /** 返回时间戳对应本地时区的 00:00:00.000 毫秒值。 */
 export function localDayStart(timestamp: number): number {
@@ -94,16 +92,20 @@ export function getDailyRetentionCutoffKey(now: number, retentionDays: number): 
 
 /** 生成今日逐小时槽位；夏令时切换日自然产出 23 或 25 个唯一槽位。 */
 export function buildHourlyTimelineAxis(now: number): TimelineSlot[] {
-    const todayStart = localDayStart(now);
-    const tomorrowStart = shiftLocalDays(todayStart, 1);
+    const date = new Date(now);
+    date.setHours(0, 0, 0, 0);
+    const todayStart = date.getTime();
+    date.setDate(date.getDate() + 1);
+    date.setHours(0, 0, 0, 0);
+    const tomorrowStart = date.getTime();
     const slots: TimelineSlot[] = [];
     for (let startedAt = todayStart; startedAt < tomorrowStart; startedAt += HOUR_MS) {
-        const date = new Date(startedAt);
+        date.setTime(startedAt);
         const bucketKey = Math.floor(startedAt / MINUTE_MS);
         slots.push({
             key: `hour:${bucketKey}`,
             bucketKey,
-            label: `${pad2(date.getHours())}:${pad2(date.getMinutes())}`,
+            label: `${PAD2_TABLE[date.getHours()]}:${PAD2_TABLE[date.getMinutes()]}`,
             startedAt,
         });
     }
@@ -113,23 +115,33 @@ export function buildHourlyTimelineAxis(now: number): TimelineSlot[] {
 /** 生成 7 天或 30 天逐日槽位。 */
 export function buildDailyTimelineAxis(range: Exclude<StatsRange, 'today'>, now: number): TimelineSlot[] {
     const days = range === '7d' ? 7 : 30;
-    const start = getStatsRangeStart(range, now);
-    return Array.from({length: days}, (_, index) => {
-        const startedAt = shiftLocalDays(start, index);
-        const date = new Date(startedAt);
-        const bucketKey = localDayKey(startedAt);
-        return {
-            key: `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`,
-            bucketKey,
-            label: `${date.getMonth() + 1}/${date.getDate()}`,
+    const date = new Date(now);
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() - (days - 1));
+    date.setHours(0, 0, 0, 0);
+    const slots = new Array<TimelineSlot>(days);
+    for (let index = 0; index < days; index += 1) {
+        if (index > 0) {
+            date.setDate(date.getDate() + 1);
+            date.setHours(0, 0, 0, 0);
+        }
+        const startedAt = date.getTime();
+        const year = date.getFullYear();
+        const month = date.getMonth() + 1;
+        const day = date.getDate();
+        slots[index] = {
+            key: `${year}-${PAD2_TABLE[month]}-${PAD2_TABLE[day]}`,
+            bucketKey: year * 10_000 + month * 100 + day,
+            label: `${month}/${day}`,
             startedAt,
         };
-    });
+    }
+    return slots;
 }
 
 /** 校验并归一化范围枚举，无效值退回默认值。 */
 export function normalizeStatsRange(value: unknown, fallback: StatsRange = '7d'): StatsRange {
-    return typeof value === 'string' && (STATS_RANGES as readonly string[]).includes(value)
-        ? (value as StatsRange)
+    return value === 'today' || value === '7d' || value === '30d'
+        ? value
         : fallback;
 }

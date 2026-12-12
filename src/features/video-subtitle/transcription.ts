@@ -195,19 +195,47 @@ export function resampleToWhisperAudio(
   const outputLength = Math.max(1, Math.round(sourceLength * targetSampleRate / sourceSampleRate));
   const output = new Float32Array(outputLength);
   const ratio = sourceSampleRate / targetSampleRate;
-  for (let index = 0; index < output.length; index += 1) {
+  const maxIndex = sourceLength - 1;
+  if (channelCount === 1 && channels[0].length === sourceLength) {
+    const mono = channels[0];
+    for (let index = 0; index < outputLength; index += 1) {
+      const sourcePosition = index * ratio;
+      const leftIndex = sourcePosition >= maxIndex ? maxIndex : sourcePosition | 0;
+      const rightIndex = leftIndex < maxIndex ? leftIndex + 1 : maxIndex;
+      const fraction = sourcePosition - leftIndex;
+      const leftSample = mono[leftIndex];
+      output[index] = leftSample + (mono[rightIndex] - leftSample) * fraction;
+    }
+    return output;
+  }
+  if (channelCount === 2 && channels[0].length === sourceLength && channels[1].length === sourceLength) {
+    const left = channels[0], right = channels[1];
+    for (let index = 0; index < outputLength; index += 1) {
+      const sourcePosition = index * ratio;
+      const leftIndex = sourcePosition >= maxIndex ? maxIndex : sourcePosition | 0;
+      const rightIndex = leftIndex < maxIndex ? leftIndex + 1 : maxIndex;
+      const fraction = sourcePosition - leftIndex;
+      const leftSample = (left[leftIndex] + right[leftIndex]) * 0.5;
+      const rightSample = (left[rightIndex] + right[rightIndex]) * 0.5;
+      output[index] = leftSample + (rightSample - leftSample) * fraction;
+    }
+    return output;
+  }
+  const invChannels = 1 / channelCount;
+  for (let index = 0; index < outputLength; index += 1) {
     const sourcePosition = index * ratio;
-    const leftIndex = Math.min(Math.floor(sourcePosition), sourceLength - 1);
-    const rightIndex = Math.min(leftIndex + 1, sourceLength - 1);
+    const leftIndex = Math.min(Math.floor(sourcePosition), maxIndex);
+    const rightIndex = Math.min(leftIndex + 1, maxIndex);
     const fraction = sourcePosition - leftIndex;
     let leftSample = 0;
     let rightSample = 0;
-    for (const channel of channels) {
+    for (let c = 0; c < channelCount; c += 1) {
+      const channel = channels[c];
       leftSample += channel[leftIndex] || 0;
       rightSample += channel[rightIndex] || 0;
     }
-    leftSample /= channelCount;
-    rightSample /= channelCount;
+    leftSample *= invChannels;
+    rightSample *= invChannels;
     output[index] = leftSample + (rightSample - leftSample) * fraction;
   }
   return output;

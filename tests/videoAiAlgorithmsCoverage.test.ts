@@ -281,4 +281,23 @@ describe('Video AI algorithm boundary coverage', () => {
     sequence.reset();
     expect(sequence.ingest({ startMs: 6_000, durationMs: 2_000, availableAtMs: 8_100, text: 'The reset sequence starts over.' })[0]?.cueId).toBe('ai-1');
   });
+
+  it('downmixes equal-length stereo at 48kHz and encodes PCM16 Base64 across all mod-3 lengths', () => {
+    const resampler = new VideoAiStreamingResampler();
+    const left = new Float32Array([0, 0.6, 0.6, 0.6, 0.6, 0.6, 0, 0.6, 0.6]);
+    const right = new Float32Array([0.4, 0, 0.4, 0.4, 0.4, 0.4, 0.4, 0, 0.4]);
+    const out = resampler.process([left, right], 48_000, 16_000);
+    expect(out.length).toBeGreaterThanOrEqual(2);
+    expect(out[1]).toBeCloseTo((0.5 + 0.5 + 0.3) / 3, 5);
+
+    const decodePcm16 = (b64: string) => {
+      const bytes = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+      const view = new DataView(bytes.buffer);
+      return Array.from({length: bytes.byteLength / 2}, (_, i) => view.getInt16(i * 2, true));
+    };
+    expect(decodePcm16(encodeVideoAiPcm16Base64(new Float32Array([-1.5])))).toEqual([-32768]);
+    expect(decodePcm16(encodeVideoAiPcm16Base64(new Float32Array([1.5, Number.NaN])))).toEqual([32767, 0]);
+    expect(decodePcm16(encodeVideoAiPcm16Base64(new Float32Array([-0.5, 0, 0.5])))).toEqual([-16384, 0, 16384]);
+    expect(decodePcm16(encodeVideoAiPcm16Base64(new Float32Array([0.25, -0.25, 0.75, -0.75])))).toEqual([8192, -8192, 24575, -24576]);
+  });
 });

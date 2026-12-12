@@ -23,11 +23,22 @@ function* iterateFallbackSentences(text: string): IterableIterator<string> {
     yield* iterateTranslationSentences(text.slice(offset));
 }
 
+let cachedSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedSentenceSegmenter: Intl.Segmenter | undefined;
+
+function getSentenceSegmenter(): Intl.Segmenter | undefined {
+    if (typeof Intl.Segmenter !== 'function') return undefined;
+    if (cachedSegmenterCtor !== Intl.Segmenter) {
+        cachedSegmenterCtor = Intl.Segmenter;
+        cachedSentenceSegmenter = new Intl.Segmenter(undefined, {granularity: 'sentence'});
+    }
+    return cachedSentenceSegmenter;
+}
+
 /** 默认返回完整边界；指定句数上限时超限返回空数组，不能留下不完整的双语对应。 */
 export function sentenceSpans(text: string, maximum = Infinity): SentenceSpan[] {
-    const chunks = typeof Intl.Segmenter === 'function'
-        ? new Intl.Segmenter(undefined, {granularity: 'sentence'}).segment(text)
-        : iterateFallbackSentences(text);
+    const segmenter = getSentenceSegmenter();
+    const chunks = segmenter ? segmenter.segment(text) : iterateFallbackSentences(text);
     const spans: SentenceSpan[] = [];
     let offset = 0;
     for (const part of chunks) {

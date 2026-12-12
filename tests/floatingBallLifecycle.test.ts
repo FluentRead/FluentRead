@@ -24,14 +24,18 @@ afterEach(() => {
 type BallApi = {setTranslationState(value: boolean): void; setTranslationStatus(value: string): void;
   setPosition(side: 'left' | 'right', vertical: number | null): void; setPopupOpen(open: boolean): void};
 
-function mountBall(initial: Record<string, unknown> = {}, navigatorPort: {maxTouchPoints?: number} | null = {maxTouchPoints: 0}) {
+function mountBall(
+  initial: Record<string, unknown> = {},
+  navigatorPort: {maxTouchPoints?: number} | null = {maxTouchPoints: 0},
+  matchMediaPort?: (query: string) => MediaQueryList,
+) {
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']});
   const parsed = parseHTML('<html><body></body></html>');
   const {document} = parsed;
   const windowListeners = new Map<string, Set<EventListener>>();
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrameId = 0;
-  const window = {
+  const window: Record<string, any> = {
     requestAnimationFrame: vi.fn((callback: FrameRequestCallback) => {
       frames.set(++nextFrameId, callback);
       return nextFrameId;
@@ -42,6 +46,7 @@ function mountBall(initial: Record<string, unknown> = {}, navigatorPort: {maxTou
       const handlers = windowListeners.get(type) || new Set<EventListener>(); handlers.add(handler); windowListeners.set(type, handlers);
     }),
     removeEventListener: vi.fn((type: string, handler: EventListener) => windowListeners.get(type)?.delete(handler)),
+    ...(matchMediaPort ? {matchMedia: vi.fn(matchMediaPort)} : {}),
   };
   let viewport = {left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800};
   let viewportCallback: (() => void) | undefined;
@@ -264,7 +269,7 @@ describe('FloatingBall actual SFC lifecycle', () => {
     expect(x()).toBe(initial);
     port.props.presentation = {...port.props.presentation, popoutMargin: -200};
     await flush();
-    expect(x()).toBe(side === 'left' ? -6 : 972);
+    expect(x()).toBe(side === 'left' ? -26 : 992);
     port.leave();
     vi.advanceTimersByTime(140);
     await flush();
@@ -704,5 +709,148 @@ describe('FloatingBall actual SFC lifecycle', () => {
     }
     expect([...port.windowListeners.values()].every(listeners => listeners.size === 0)).toBe(true);
     expect(vi.getTimerCount()).toBe(0); expect(port.errors).not.toHaveBeenCalled();
+  });
+
+  it.each(['left', 'right'] as const)('honors negative desktop margins while preserving an 8px visible grab edge and smooth hover/drag on the %s edge', async side => {
+    const left = side === 'left';
+    const port = mountBall({position: side, presentation: {defaultMargin: -18, popoutMargin: 12}});
+    const x = () => port.style('--fr-ball-x');
+    await flush();
+    // 34px 桌面球支持 -18px 负边距溢出（保留 16px 可见），不再被旧的 -6px 上限锁死
+    expect(x()).toBe(left ? -18 : 984);
+    expect(port.ball().classList.contains('is-tucked')).toBe(false);
+    port.over();
+    await flush();
+    expect(x()).toBe(left ? 12 : 954);
+    expect(port.style(left ? '--fr-ball-hit-left' : '--fr-ball-hit-right')).toBe(30);
+    port.leave();
+    vi.advanceTimersByTime(140);
+    await flush();
+    expect(x()).toBe(left ? -18 : 984);
+
+    // 紧凑模式（30px）支持 -20px 负边距，超界负值夹紧到 -22px（保留 8px 可见抓手）
+    port.props.presentation = {compact: true, defaultMargin: -20, popoutMargin: 10};
+    await flush();
+    expect(port.style('--fr-ball-size')).toBe(30);
+    expect(x()).toBe(left ? -20 : 990);
+    port.props.presentation = {compact: true, defaultMargin: -200, popoutMargin: 10};
+    await flush();
+    expect(x()).toBe(left ? -22 : 992);
+
+    // 从负边距闲置可见边缘直接按住拖动到对侧，平滑跟随并按相同负边距停靠在对侧
+    port.props.presentation = {compact: false, defaultMargin: -24, popoutMargin: 12};
+    await flush();
+    expect(x()).toBe(left ? -24 : 990);
+    const pressX = left ? 5 : 995;
+    port.pointer('pointerdown', {pointerType: 'mouse', clientX: pressX, clientY: 400});
+    port.pointer('pointermove', {pointerType: 'mouse', clientX: left ? 820 : 180, clientY: 360}, 'window');
+    port.frame();
+    await flush();
+    expect(port.ball().classList.contains('dragging')).toBe(true);
+    port.pointer('pointerup', {pointerType: 'mouse', clientX: left ? 820 : 180, clientY: 360}, 'window');
+    await flush();
+    expect(port.savePosition).toHaveBeenCalledOnce();
+    expect(port.ball().getAttribute('data-position')).toBe(left ? 'right' : 'left');
+    expect(x()).toBe(left ? 990 : -24);
+  });
+
+  it('does not force touch mode on touchscreen laptops with fine mouse pointers and switches dynamically on pointer input and media changes', async () => {
+    const changeListeners = new Set<() => void>();
+    const mediaQuery = {
+      matches: false,
+      media: '(pointer: coarse)',
+      addEventListener: vi.fn((_type: string, cb: () => void) => changeListeners.add(cb)),
+      removeEventListener: vi.fn((_type: string, cb: () => void) => changeListeners.delete(cb)),
+    } as unknown as MediaQueryList;
+    const port = mountBall(
+      {position: 'right', presentation: {defaultMargin: -18, popoutMargin: 12}},
+      {maxTouchPoints: 10},
+      () => mediaQuery,
+    );
+    await flush();
+
+    // 触屏笔记本/Firefox 上报 maxTouchPoints > 0 但主指针非 coarse：应保持桌面尺寸并生效负边距
+    expect(port.window.matchMedia).toHaveBeenCalledWith('(pointer: coarse)');
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(false);
+    expect(port.style('--fr-ball-size')).toBe(34);
+    expect(port.style('--fr-ball-x')).toBe(984);
+
+    // 真实手指点按主按钮后动态切入触屏模式（44px 且保留完整点击区 min=0）
+    port.pointer('pointerdown', {pointerType: 'touch'});
+    port.pointer('pointerup', {pointerType: 'touch'});
+    port.click();
+    await flush();
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(true);
+    expect(port.style('--fr-ball-size')).toBe(44);
+    expect(port.style('--fr-ball-x')).toBe(956);
+
+    // 用鼠标点击球外区域：收起触屏展开并切回桌面尺寸与负边距
+    port.document.body.dispatchEvent(port.event('pointerdown', {pointerType: 'mouse', button: 0}));
+    await flush();
+    expect(port.ball().classList.contains('floating-ball-expanded')).toBe(false);
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(false);
+    expect(port.style('--fr-ball-size')).toBe(34);
+    expect(port.style('--fr-ball-x')).toBe(984);
+
+    // 直接手指点按悬浮球内非主按钮（无 active gesture）也切换到触屏；非主指针与右键忽略
+    const settingsBtn = port.ball().querySelector<HTMLElement>('.floating-ball-settings')!;
+    settingsBtn.dispatchEvent(port.event('pointerup', {pointerType: 'touch', isPrimary: false, button: 0}));
+    await flush();
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(false);
+    settingsBtn.dispatchEvent(port.event('pointerup', {pointerType: 'mouse', isPrimary: true, button: 2}));
+    await flush();
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(false);
+    settingsBtn.dispatchEvent(port.event('pointerup', {pointerType: 'pen', isPrimary: true, button: 0}));
+    await flush();
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(false);
+    settingsBtn.dispatchEvent(port.event('pointerup', {pointerType: 'touch', isPrimary: true, button: 0}));
+    await flush();
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(true);
+
+    // 鼠标再次移入时立即切回桌面尺寸并按弹出边距展开
+    port.over();
+    await flush();
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(false);
+    expect(port.style('--fr-ball-size')).toBe(34);
+    expect(port.style('--fr-ball-x')).toBe(954);
+
+    // 媒体查询动态变化为 coarse（如平板拔出鼠标）时同步切入触屏并取消进行中的拖动
+    port.pointer('pointerdown', {pointerType: 'mouse', clientX: 960, clientY: 400});
+    port.pointer('pointermove', {pointerType: 'mouse', clientX: 700, clientY: 400}, 'window');
+    port.frame();
+    await flush();
+    expect(port.ball().classList.contains('dragging')).toBe(true);
+    (mediaQuery as {matches: boolean}).matches = true;
+    for (const listener of changeListeners) listener();
+    await flush();
+    expect(port.ball().classList.contains('dragging')).toBe(false);
+    expect(port.ball().classList.contains('is-touch-capable')).toBe(true);
+    expect(port.style('--fr-ball-size')).toBe(44);
+
+    // 卸载时清理 matchMedia 监听
+    port.unmount();
+    expect(mediaQuery.removeEventListener).toHaveBeenCalledOnce();
+    expect(changeListeners.size).toBe(0);
+  });
+
+  it('preserves exact 1:1 docked, expanded, and drag coordinates across 982px viewport (hachi.im zoom scenario)', async () => {
+    const port = mountBall({position: 'right', presentation: {defaultMargin: 0, popoutMargin: 20}});
+    port.viewport({left: 0, top: 0, right: 982, bottom: 800, width: 982, height: 800});
+    port.frame();
+    await flush();
+    // 1:1 视口坐标系下：收起半藏 982 - 34 - (-17) = 965，展开 982 - 34 - 20 = 928
+    expect(port.style('--fr-ball-x')).toBe(965);
+    port.over();
+    await flush();
+    expect(port.style('--fr-ball-x')).toBe(928);
+    port.pointer('pointerdown', {pointerType: 'mouse', clientX: 945, clientY: 400});
+    port.pointer('pointermove', {pointerType: 'mouse', clientX: 500, clientY: 350}, 'window');
+    port.frame();
+    await flush();
+    expect(port.style('--fr-drag-x')).toBe(483);
+    expect(port.style('--fr-drag-y')).toBe(333);
+    port.pointer('pointerup', {pointerType: 'mouse', clientX: 500, clientY: 350}, 'window');
+    await flush();
+    expect(port.savePosition).toHaveBeenCalledExactlyOnceWith('right', 0.4375);
   });
 });

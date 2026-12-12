@@ -22,6 +22,7 @@
     @focusin="handleFocusIn"
     @focusout="handleFocusOut"
     @pointerdown.capture="handleBallPointerDown($event)"
+    @pointerup="handleBallPointerUp($event)"
     @keydown.esc="handleDocumentKeydown"
   >
     <button
@@ -174,6 +175,7 @@ const HOVER_EXIT_DELAY = 140;
 const MANGA_IDLE_DELAY = 2500;
 const EDGE_GAP = 6;
 const TOOL_GAP = 4;
+const MIN_VISIBLE_EDGE = 8;
 
 const props = withDefaults(defineProps<{
   position?: 'left' | 'right';
@@ -224,8 +226,15 @@ const hideButton = computed(() => hideButtons.value[0]);
 const hidePanel = ref<HTMLElement>();
 const viewport = shallowRef(getSafeVisualViewportRect());
 const syncingViewport = ref(false);
-const hasTouch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
-const touchSized = ref(hasTouch);
+function readCoarsePointer(): boolean {
+  const query = window.matchMedia?.('(pointer: coarse)');
+  return query ? query.matches : typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+}
+const touchSized = ref(readCoarsePointer());
+function syncPointerType(pointerType: string | undefined) {
+  if (pointerType === 'touch') touchSized.value = true;
+  else if (pointerType === 'mouse') touchSized.value = false;
+}
 const hoverExpanded = ref(false);
 const focusExpanded = ref(false);
 const touchExpanded = ref(false);
@@ -332,8 +341,8 @@ const dock = computed(() => {
   const size = ballSize.value;
   const {defaultMargin, popoutMargin, toolsDisplay} = presentation.value;
   const dockX = (inset: number) => side.value === 'left' ? bounds.left + inset : bounds.right - size - inset;
-  // 自定义负边距保留可拖动部分；触屏始终保留完整点击区。
-  const min = touchSized.value ? 0 : Math.min(0, 28 - size);
+  // 自定义负边距保留最小可见抓手；触屏始终保留完整点击区。
+  const min = touchSized.value ? 0 : Math.min(0, MIN_VISIBLE_EDGE - size);
   const max = bounds.width - size;
   // 桌面悬停模式的 0 / 正边距组合在闲置时半藏；相同边距保持原地。
   const tucked = !touchSized.value && toolsDisplay === 'hover' && defaultMargin === 0 && popoutMargin > 0;
@@ -495,6 +504,7 @@ function expandBall() {
 
 function handlePointerEnter(event: PointerEvent) {
   if (event.pointerType !== 'mouse') return;
+  syncPointerType('mouse');
   if (!hoverExpanded.value && isStationaryReentry(event)) return;
   idleCollapsedAt = -Infinity;
   recordMousePoint(event);
@@ -657,6 +667,7 @@ function finishPointerInteraction(event: PointerEvent) {
     props.onPositionChanged?.(nextSide, nextVertical);
   }
   releaseGesture();
+  syncPointerType(event.pointerType);
 }
 
 function releaseGesture() {
@@ -767,6 +778,11 @@ function handleBallPointerDown(event: PointerEvent) {
   if (!(hideButton.value && path.includes(hideButton.value)) && !(hidePanel.value && path.includes(hidePanel.value))) closeHideMenu();
 }
 
+function handleBallPointerUp(event: PointerEvent) {
+  if (gesture || event.isPrimary === false) return;
+  if (event.pointerType === 'touch' || event.button === 0) syncPointerType(event.pointerType);
+}
+
 function handleDocumentKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return;
   clearHoverTimer();
@@ -783,6 +799,7 @@ function handleDocumentKeydown(event: KeyboardEvent) {
 }
 
 function handleDocumentPointerDown(event: PointerEvent) {
+  if (!gesture && event.pointerType === 'mouse' && event.button === 0) syncPointerType('mouse');
   if (!touchExpanded.value && !hideMenuOpen.value) return;
   const root = floatingBall.value?.getRootNode();
   const boundary = root instanceof ShadowRoot ? root.host : floatingBall.value;
@@ -795,9 +812,7 @@ let stopObservingViewport: (() => void) | undefined;
 let viewportFrame: number | undefined;
 let coarsePointer: MediaQueryList | undefined;
 function syncPointerSize() {
-  const next = hasTouch || !!coarsePointer?.matches;
-  if (next !== touchSized.value) cancelActivePointerInteraction();
-  touchSized.value = next;
+  touchSized.value = coarsePointer!.matches;
 }
 
 function handleViewportChange() {
@@ -813,9 +828,11 @@ function handleViewportChange() {
 }
 
 onMounted(() => {
-  coarsePointer = window.matchMedia?.('(any-pointer: coarse)');
-  syncPointerSize();
-  coarsePointer?.addEventListener('change', syncPointerSize);
+  coarsePointer = window.matchMedia?.('(pointer: coarse)');
+  if (coarsePointer) {
+    syncPointerSize();
+    coarsePointer.addEventListener('change', syncPointerSize);
+  }
   stopObservingViewport = observeVisualViewport(handleViewportChange);
   document.addEventListener('keydown', handleDocumentKeydown);
   document.addEventListener('pointerdown', handleDocumentPointerDown, true);
@@ -834,7 +851,7 @@ onBeforeUnmount(() => {
 watch(() => [props.position, props.verticalPosition] as const, ([nextSide, nextVertical]) => setPosition(nextSide, nextVertical));
 watch(() => props.initialTranslating, setTranslationState);
 watch(() => props.initialTranslationStatus, setTranslationStatus);
-watch(ballSize, cancelActivePointerInteraction);
+watch(ballSize, cancelActivePointerInteraction, {flush: 'sync'});
 watch(() => presentation.value.toolsDisplay, () => {
   clearHoverTimer();
   clearMangaTimer();

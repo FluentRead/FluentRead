@@ -13,6 +13,39 @@ export interface VisualViewportRect {
     height: number;
 }
 
+type ZoomAwareElement = Element & {currentCSSZoom?: number};
+
+function parseCssZoom(raw: unknown): number {
+    if (typeof raw === 'number') {
+        return Number.isFinite(raw) && raw > 0 ? raw : 1;
+    }
+    if (typeof raw !== 'string') return 1;
+    const trimmed = raw.trim();
+    const isPercent = trimmed.endsWith('%');
+    const value = Number(isPercent ? trimmed.slice(0, -1) : trimmed);
+    if (!Number.isFinite(value) || value <= 0) return 1;
+    return isPercent ? value / 100 : value;
+}
+
+/** 读取宿主父级或文档根元素的有效 CSS zoom（支持数字和百分比），无效或非正值回退为 1。 */
+export function getRootCssZoom(host?: Element | null, view: Window = window): number {
+    const parent = host?.parentElement as ZoomAwareElement | null | undefined;
+    if (typeof parent?.currentCSSZoom === 'number') {
+        return parseCssZoom(parent.currentCSSZoom);
+    }
+    const root = (view.document?.documentElement ?? parent) as ZoomAwareElement | null | undefined;
+    if (!root) return 1;
+    if (typeof root.currentCSSZoom === 'number') {
+        return parseCssZoom(root.currentCSSZoom);
+    }
+    if (typeof view.getComputedStyle !== 'function') return 1;
+    try {
+        return parseCssZoom(view.getComputedStyle(root).zoom);
+    } catch {
+        return 1;
+    }
+}
+
 function positive(value: number | undefined, fallback: number): number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : Math.max(1, fallback || 1);
 }

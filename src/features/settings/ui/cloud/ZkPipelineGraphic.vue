@@ -1,8 +1,8 @@
 <!--
 @file src/features/settings/ui/cloud/ZkPipelineGraphic.vue
-文件职责：以轻量纯 SVG 与 CSS 微动效直观呈现零知识端到端加密流程，让用户在登录前一眼理解本地先加盐加密、云端无法读取同步内容的原理。
-主要内容：展示三段水平结构与极简 4-5 字节点标注（本地加盐 → 密文 → 内容不可读）；挂载后播放一次短促克制的单轮动效（总时长不超过 2.2 秒），支持悬停或键盘聚焦重播；遵循系统减少动态效果偏好与界面动画开关并在卸载时清理计时器。
-模块边界：纯展示微动效组件，只接收文案标签与动画开关属性，不访问存储、不触发网络请求，也不持有同步业务状态。
+文件职责：以通栏三步横向编辑化流程图直观呈现零知识端到端加密链路，让用户在登录前一眼看懂本地加盐加密、仅传密文与云端不可读且遗忘密钥无法找回的边界。
+主要内容：采用全宽均分三列与轻盈连接指示器消除套娃方框与左右大片留白；每步由 32px 柔和圆形几何图标徽章、13px 标题与 11px 精简副标组成；挂载、悬停或键盘聚焦时播放克制的单轮序贯微动效并保持静息态连接符清晰可见，严格遵循减少动态效果偏好与语义配色变量。
+模块边界：纯展示型微动效流程图组件，仅接收本地化标签、副标与动画开关属性，不访问存储、不触发网络请求，也不持有同步业务状态。
 -->
 <template>
   <figure
@@ -15,34 +15,67 @@
     @mouseenter="replay"
     @focus="replay"
   >
-    <svg viewBox="0 0 360 60" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-      <g class="s1">
-        <rect x="6" y="8" width="96" height="44" rx="9" class="n" />
-        <path d="M21 21h10l3 3v14H21z M31 21v3h3 M24 29h7 M24 33h5" class="i" />
-        <path d="M46 30h4 M48 28v4" class="m" />
-        <path d="M62 26a4 4 0 1 1-4.8 3.9L54 33v3h2.5v-1.5H58v-1.5l1.2-1.2" class="b" />
-        <path d="M77 24h.01M83 24h.01M89 24h.01M77 30h.01M83 30h.01M89 30h.01M77 36h.01M83 36h.01M89 36h.01" class="d" />
-      </g>
-      <path d="M108 30h26 M129 25l5 5-5 5" class="a a1" data-testid="zk-pipeline-arrow-1" />
-      <g class="s2">
-        <rect x="140" y="12" width="80" height="36" rx="18" class="c" />
-        <rect x="172" y="28" width="16" height="11" rx="2.5" class="b" />
-        <path d="M175 28v-3.5a5 5 0 0 1 10 0V28" class="b" />
-      </g>
-      <path d="M226 30h26 M247 25l5 5-5 5" class="a a2" data-testid="zk-pipeline-arrow-2" />
-      <g class="s3" data-testid="zk-pipeline-node-server">
-        <rect x="258" y="8" width="96" height="44" rx="9" class="n" />
-        <path d="M279 36h18a4.5 4.5 0 0 0-1.5-8.8A6.6 6.6 0 0 0 282.5 27.5a4.7 4.7 0 0 0-3.5 8.5z" class="i" />
-        <path d="M317 30c2.6-3.4 5.8-5 9-5s6.4 1.6 9 5c-2.6 3.4-5.8 5-9 5s-6.4-1.6-9-5z" class="i" />
-        <circle cx="326" cy="30" r="2.2" class="i" />
-        <path d="M318 22l16 16" class="b" />
-      </g>
-    </svg>
-    <figcaption class="zk-labels">
-      <span>{{ localLabel }}</span>
-      <span>{{ cipherLabel }}</span>
-      <span>{{ serverLabel }}</span>
-    </figcaption>
+    <div class="zk-step s1" data-testid="zk-pipeline-step-local">
+      <span class="zk-badge is-local" aria-hidden="true">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+          <circle cx="6.8" cy="10.2" r="3.2" />
+          <path d="M10 10.2h6.6M14.1 10.2v2.4M16.5 10.2v1.8" />
+          <circle cx="13.8" cy="5.4" r="0.95" class="zk-salt-dot" />
+          <circle cx="16.5" cy="6.8" r="0.75" class="zk-salt-dot" />
+        </svg>
+      </span>
+      <span class="zk-copy">
+        <span class="zk-title">{{ localLabel }}</span>
+        <span v-if="localSub" class="zk-sub">{{ localSub }}</span>
+      </span>
+    </div>
+
+    <span class="zk-conn a1" aria-hidden="true" data-testid="zk-pipeline-arrow-1">
+      <svg viewBox="0 0 32 14" fill="none" focusable="false">
+        <circle cx="4" cy="7" r="1.25" class="zk-dot d1" />
+        <circle cx="11" cy="7" r="1.25" class="zk-dot d2" />
+        <circle cx="18" cy="7" r="1.25" class="zk-dot d3" />
+        <path d="M23 3.5L26.5 7L23 10.5" class="zk-chevron" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </span>
+
+    <div class="zk-step s2" data-testid="zk-pipeline-step-cipher">
+      <span class="zk-badge is-cipher" aria-hidden="true">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+          <path d="M10 2.5L4.2 5v4.3c0 3.7 2.5 6.8 5.8 8.2 3.3-1.4 5.8-4.5 5.8-8.2V5L10 2.5z" />
+          <rect x="7.6" y="9.5" width="4.8" height="3.6" rx="0.9" />
+          <path d="M8.7 9.5V8.3a1.3 1.3 0 0 1 2.6 0v1.2" />
+        </svg>
+      </span>
+      <span class="zk-copy">
+        <span class="zk-title">{{ cipherLabel }}</span>
+        <span v-if="cipherSub" class="zk-sub">{{ cipherSub }}</span>
+      </span>
+    </div>
+
+    <span class="zk-conn a2" aria-hidden="true" data-testid="zk-pipeline-arrow-2">
+      <svg viewBox="0 0 32 14" fill="none" focusable="false">
+        <circle cx="4" cy="7" r="1.25" class="zk-dot d1" />
+        <circle cx="11" cy="7" r="1.25" class="zk-dot d2" />
+        <circle cx="18" cy="7" r="1.25" class="zk-dot d3" />
+        <path d="M23 3.5L26.5 7L23 10.5" class="zk-chevron" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </span>
+
+    <div class="zk-step s3" data-testid="zk-pipeline-node-server">
+      <span class="zk-badge is-server" aria-hidden="true">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+          <path d="M8.4 5.8A6.5 6.5 0 0 1 10 5.6c3.5 0 6.2 2.4 7.3 4.4-.4.8-1.1 1.7-2 2.4" />
+          <path d="M11.6 14.2a6.5 6.5 0 0 1-1.6.2c-3.5 0-6.2-2.4-7.3-4.4.6-1.1 1.7-2.4 3.2-3.2" />
+          <path d="M8.6 8.6a2 2 0 0 0 2.8 2.8" />
+          <path d="M3.5 3.5l13 13" />
+        </svg>
+      </span>
+      <span class="zk-copy">
+        <span class="zk-title">{{ serverLabel }}</span>
+        <span v-if="serverSub" class="zk-sub">{{ serverSub }}</span>
+      </span>
+    </div>
   </figure>
 </template>
 <script setup lang="ts">
@@ -51,10 +84,18 @@ import {computed, onBeforeUnmount, onMounted, ref} from 'vue';
 const props = withDefaults(defineProps<{
   label: string;
   localLabel: string;
+  localSub?: string;
   cipherLabel: string;
+  cipherSub?: string;
   serverLabel: string;
+  serverSub?: string;
   animated?: boolean;
-}>(), {animated: true});
+}>(), {
+  localSub: '',
+  cipherSub: '',
+  serverSub: '',
+  animated: true,
+});
 
 const playing = ref(false);
 const prefersReduced = ref(false);
@@ -89,7 +130,7 @@ function replay() {
     replayTimer = setTimeout(() => {
       playing.value = false;
       replayTimer = null;
-    }, 1200);
+    }, 1250);
   }, 16);
 }
 
@@ -102,8 +143,12 @@ onBeforeUnmount(clearTimer);
 </script>
 <style scoped>
 .zk-pipe {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 14px 18px;
   border: 1px solid var(--line, var(--fr-color-line));
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--surface-soft, var(--fr-color-surface-soft));
@@ -113,46 +158,154 @@ onBeforeUnmount(clearTimer);
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
   outline-offset: 2px;
 }
-.zk-pipe svg {
-  display: block;
-  width: 100%;
-  max-width: 380px;
-  height: auto;
-  margin: 0 auto;
-  stroke-width: 1.6;
-}
-.n { fill: var(--surface, var(--fr-color-surface)); stroke: var(--fr-color-line-strong, var(--line)); stroke-width: 1.4; }
-.c { fill: var(--brand-soft, var(--fr-color-brand-soft)); stroke: var(--fr-color-brand-border, var(--brand-strong)); stroke-width: 1.5; }
-.i { stroke: var(--ink, var(--fr-color-ink)); }
-.m { stroke: var(--muted, var(--fr-color-muted)); }
-.a { stroke: var(--muted, var(--fr-color-muted)); stroke-width: 1.75; opacity: 1; }
-.b { stroke: var(--brand, var(--fr-color-brand)); stroke-width: 1.7; }
-.d { stroke: var(--brand-strong, var(--fr-color-brand-strong)); stroke-width: 2.6; opacity: .75; }
-.s1, .s2, .s3 { opacity: 1; }
-.zk-labels {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+
+.zk-step {
+  display: flex;
   align-items: center;
-  gap: var(--fr-space-2, 8px);
-  max-width: 380px;
-  margin: 6px auto 0;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  opacity: 1;
+}
+
+.zk-badge {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--fr-radius-full, 9999px);
+  flex-shrink: 0;
+}
+.zk-badge svg {
+  width: 18px;
+  height: 18px;
+}
+.zk-badge.is-local {
+  background: var(--surface, var(--fr-color-surface));
+  border: 1px solid var(--line, var(--fr-color-line));
+  color: var(--ink, var(--fr-color-ink));
+  box-shadow: var(--fr-shadow-xs);
+}
+.zk-salt-dot {
+  fill: var(--brand, var(--fr-color-brand));
+  stroke: none;
+}
+.zk-badge.is-cipher {
+  background: var(--brand-soft, var(--fr-color-brand-soft));
+  border: 1px solid var(--fr-color-brand-border, var(--line));
+  color: var(--brand-strong, var(--fr-color-brand-strong));
+}
+.zk-badge.is-server {
+  background: var(--surface, var(--fr-color-surface));
+  border: 1px solid var(--line, var(--fr-color-line));
   color: var(--muted, var(--fr-color-muted));
-  font-size: var(--fr-text-xs, 11px);
+  box-shadow: var(--fr-shadow-xs);
+}
+
+.zk-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.zk-title {
+  font-size: var(--fr-text-base, 13px);
   font-weight: 500;
-  line-height: 1.4;
-  text-align: center;
+  line-height: 1.35;
+  color: var(--ink, var(--fr-color-ink));
+  overflow-wrap: anywhere;
 }
-.is-playing .s1 { animation: zp 360ms var(--fr-ease-out) 0ms forwards; }
-.is-playing .a1 { animation: za 360ms var(--fr-ease-out) 140ms forwards; }
-.is-playing .s2 { animation: zp 360ms var(--fr-ease-out) 280ms forwards; }
-.is-playing .a2 { animation: za 360ms var(--fr-ease-out) 420ms forwards; }
-.is-playing .s3 { animation: zp 360ms var(--fr-ease-out) 560ms forwards; }
-@keyframes zp { from { opacity: .78; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes za {
-  0% { opacity: .75; transform: translateX(-2px); }
-  55% { opacity: 1; stroke: var(--brand-strong, var(--fr-color-brand-strong)); transform: translateX(1px); }
-  100% { opacity: 1; stroke: var(--muted, var(--fr-color-muted)); transform: translateX(0); }
+.zk-sub {
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--muted, var(--fr-color-muted));
+  overflow-wrap: anywhere;
 }
-.is-static .s1, .is-static .s2, .is-static .s3, .is-static .a { animation: none; opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .is-playing .s1, .is-playing .s2, .is-playing .s3, .is-playing .a { animation: none; opacity: 1; } }
+
+.zk-conn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted, var(--fr-color-muted));
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+.zk-conn svg {
+  display: block;
+  width: 30px;
+  height: 14px;
+}
+.zk-dot {
+  fill: currentColor;
+}
+
+.is-playing .s1 { animation: zk-step-pulse 340ms var(--fr-ease-out) 0ms both; }
+.is-playing .a1 { animation: zk-conn-wave 380ms var(--fr-ease-out) 140ms both; }
+.is-playing .s2 { animation: zk-step-pulse 340ms var(--fr-ease-out) 300ms both; }
+.is-playing .a2 { animation: zk-conn-wave 380ms var(--fr-ease-out) 460ms both; }
+.is-playing .s3 { animation: zk-step-pulse 340ms var(--fr-ease-out) 620ms both; }
+
+@keyframes zk-step-pulse {
+  0% { opacity: 0.76; transform: translateY(1.5px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes zk-conn-wave {
+  0% { opacity: 0.68; color: var(--muted, var(--fr-color-muted)); }
+  50% { opacity: 1; color: var(--brand-strong, var(--fr-color-brand-strong)); }
+  100% { opacity: 0.72; color: var(--muted, var(--fr-color-muted)); }
+}
+
+.is-static .zk-step,
+.is-static .zk-conn {
+  animation: none;
+}
+
+@media (max-width: 680px) {
+  .zk-pipe {
+    gap: 8px;
+    padding: 12px;
+  }
+  .zk-step {
+    flex-direction: column;
+    text-align: center;
+    gap: 6px;
+  }
+  .zk-conn svg {
+    width: 24px;
+  }
+}
+
+@media (max-width: 440px) {
+  .zk-pipe {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .zk-step {
+    flex-direction: row;
+    justify-content: flex-start;
+    text-align: start;
+    gap: 10px;
+  }
+  .zk-conn {
+    justify-content: flex-start;
+    padding-inline-start: 10px;
+  }
+  .zk-conn svg {
+    width: 18px;
+    height: 12px;
+    transform: rotate(90deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-playing .s1,
+  .is-playing .s2,
+  .is-playing .s3,
+  .is-playing .a1,
+  .is-playing .a2 {
+    animation: none;
+  }
+}
 </style>

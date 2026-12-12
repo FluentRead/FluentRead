@@ -29,8 +29,8 @@ export function resolveCloudDefaultApiUrl(env?: CloudRuntimeEnv): string {
 export const FLUENTREAD_CLOUD_PROD_API_URL = resolveCloudProdApiUrl(import.meta.env);
 export const FLUENTREAD_CLOUD_DEFAULT_API_URL = resolveCloudDefaultApiUrl(import.meta.env);
 
-export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 10 * 1024 * 1024;
-export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 2_621_440;
+export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 1024 * 1024;
+export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT = 5;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_SLOTS = 4;
 

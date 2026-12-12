@@ -232,8 +232,8 @@ function createMockBridge(initial: Partial<CloudSyncStatusSnapshot> = {}): Fluen
                     activeBytes: 512 * 1024,
                     snapshotBytes: 128 * 1024,
                     totalBytes: 640 * 1024,
-                    maxStorageBytes: 10 * 1024 * 1024,
-                    maxPayloadBytes: 2_621_440,
+                    maxStorageBytes: 1024 * 1024,
+                    maxPayloadBytes: 1024 * 1024,
                     slotCount: 2,
                     maxSlots: 4,
                     snapshotCount: 3,
@@ -443,10 +443,11 @@ describe('FluentRead Cloud modular i18n catalog', () => {
         expect(formatFluentReadCloudMessage('provider.name', 'fr-FR')).toBe('FluentRead Cloud');
         expect(formatFluentReadCloudMessage('provider.name', 'es-ES')).toBe('FluentRead Cloud');
         expect(formatFluentReadCloudMessage('provider.name', 'ru-RU')).toBe('FluentRead Облако');
-        expect(formatFluentReadCloudMessage('loggedOut.quotaChip', 'zh-CN', {storage: '10 MB'})).toBe('10 MB 配额 · 支持自建');
-        expect(formatFluentReadCloudMessage('loggedOut.quotaChip', 'en-US', {storage: '10 MB'})).toBe('10 MB · Self-hostable');
-        expect(formatFluentReadCloudMessage('loggedOut.help', 'zh-CN', {storage: '10 MB', snapshots: 5})).not.toContain('免费');
-        expect(formatFluentReadCloudMessage('loggedOut.help', 'en-US', {storage: '10 MB', snapshots: 5})).not.toContain('Free');
+        expect(formatFluentReadCloudMessage('loggedOut.heroMeta', 'zh-CN', {storage: '1 MB'})).toBe('官方或自建服务 · 1 MB 空间');
+        expect(formatFluentReadCloudMessage('loggedOut.heroMeta', 'en-US', {storage: '1 MB'})).toBe('Official or self-hosted · 1 MB storage');
+        expect(formatFluentReadCloudMessage('env.selfHostTrigger', 'zh-CN')).toBe('自建服务地址');
+        expect(formatFluentReadCloudMessage('loggedOut.help', 'zh-CN', {storage: '1 MB', snapshots: 5})).not.toContain('免费');
+        expect(formatFluentReadCloudMessage('loggedOut.help', 'en-US', {storage: '1 MB', snapshots: 5})).not.toContain('Free');
 
         // Formatting edge branches for 100% branch coverage on fluentreadCloud.ts
         expect(formatFluentReadCloudMessage('provider.shortName', 'en-US', {unused: 1})).toBe('FluentRead Cloud');
@@ -519,8 +520,17 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await settle();
 
         expect(host.querySelector('[data-testid="fr-cloud-logged-out"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="zk-pipeline-graphic"]')?.textContent).toContain('内容不可读');
-        expect(host.querySelector('[data-testid="fr-cloud-quota-chip"]')?.textContent).toContain('10 MB 配额 · 支持自建');
+        expect(host.querySelector('[data-testid="fr-cloud-logged-out-hero"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-e2ee-pill"]')?.textContent).toContain('零知识加密');
+        expect(host.querySelector('[data-testid="fr-cloud-logged-out-meta"]')?.textContent).toBe('官方或自建服务 · 1 MB 空间');
+        const pipelineText = host.querySelector('[data-testid="zk-pipeline-graphic"]')?.textContent ?? '';
+        expect(pipelineText).toContain('本地加盐加密');
+        expect(pipelineText).toContain('你的密钥 + 随机盐');
+        expect(pipelineText).toContain('仅传密文');
+        expect(pipelineText).toContain('AES-256-GCM');
+        expect(pipelineText).toContain('云端不可读');
+        expect(pipelineText).toContain('遗忘密钥无法找回');
+        expect(host.querySelector('[data-testid="cloud-action-footer"] [data-testid="fluentread-cloud-env-trigger"]')?.textContent).toContain('自建服务地址');
         expect(bridge.refreshQuota).not.toHaveBeenCalled();
 
         await click(host, '[data-testid="fluentread-cloud-env-trigger"]');
@@ -659,11 +669,11 @@ describe('FluentReadCloudSync UI lifecycle', () => {
             unlocked: true,
             lastSyncedAt: Date.UTC(2026, 11, 8, 10, 30),
             quota: {
-                activeBytes: 8_200_000,
-                snapshotBytes: 400_000,
-                totalBytes: 8_600_000,
-                maxStorageBytes: 10_000_000,
-                maxPayloadBytes: 2_621_440,
+                activeBytes: 860_000,
+                snapshotBytes: 42_000,
+                totalBytes: 902_000,
+                maxStorageBytes: 1024 * 1024,
+                maxPayloadBytes: 1024 * 1024,
                 slotCount: 2,
                 maxSlots: 4,
                 snapshotCount: 6,
@@ -677,7 +687,8 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(bridge.getStatus).toHaveBeenCalledOnce();
         expect(bridge.refreshQuota).toHaveBeenCalledOnce();
 
-        // 86% quota warning
+        // 86% quota warning & clean 1 MB readout
+        expect(host.querySelector('[data-testid="fr-cloud-quota-readout"]')?.textContent).toContain('880.9 KB / 1 MB');
         expect(host.querySelector('[data-testid="fr-cloud-quota-bar"]')?.getAttribute('data-tone')).toBe('warning');
         expect(host.querySelector('[data-testid="fr-cloud-quota-percent"]')?.textContent).toContain('86%');
 
@@ -752,11 +763,11 @@ describe('FluentReadCloudSync UI lifecycle', () => {
                 summary: 'settings rev 4',
             }],
             quota: {
-                activeBytes: 9_600_000,
-                snapshotBytes: 100_000,
-                totalBytes: 9_700_000,
-                maxStorageBytes: 10_000_000,
-                maxPayloadBytes: 2_621_440,
+                activeBytes: 1_500_000,
+                snapshotBytes: 50_000,
+                totalBytes: 1_550_000,
+                maxStorageBytes: 1_572_864,
+                maxPayloadBytes: 1024 * 1024,
                 slotCount: 2,
                 maxSlots: 4,
                 snapshotCount: 8,

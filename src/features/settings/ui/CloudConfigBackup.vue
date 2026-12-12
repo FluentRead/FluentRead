@@ -495,9 +495,9 @@ onUnmounted(() => {
   position: relative;
   display: grid;
   align-content: space-between;
-  gap: 5px;
-  min-height: 58px;
-  padding: 9px 11px;
+  gap: 4px;
+  min-height: 50px;
+  padding: 8px 11px;
   border: 1px solid var(--line, var(--el-border-color));
   border-radius: var(--fr-radius-md, 10px);
   background: var(--surface, var(--el-bg-color));
@@ -513,8 +513,8 @@ onUnmounted(() => {
   border-color: var(--brand-strong, var(--el-color-primary));
   background: var(--brand-soft, var(--el-color-primary-light-9));
 }
-.cloud-provider-card:focus-within {
-  outline: 2px solid var(--fr-focus-color, var(--el-color-primary));
+.cloud-provider-card:has(input:focus-visible) {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--el-color-primary));
   outline-offset: 2px;
 }
 .cloud-provider-card input {

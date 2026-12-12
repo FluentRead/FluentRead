@@ -1,49 +1,72 @@
 <!--
 @file src/features/settings/ui/FluentReadCloudSync.vue
-文件职责：提供遵循极简信息密度与图标优先原则的 FluentRead 零知识端到端加密云备份面板，完整覆盖未登录、邮箱 OTP、首次密钥设置、已解锁仪表盘、设备锁定、冲突、二次验证重置与自助删号全状态。
-主要内容：未登录态仅展示三步零知识图示、单句提示与诚实透明的帮助浮层，生产构建隐藏本地开发/测试预设并对远程自建地址强制 HTTPS；待初始化（needs-setup）与锁定（locked）态隐藏下游仪表盘，仅呈现单一聚焦卡片；首次设密提供 12 位弱口令检测与紧凑本机留存选项；已解锁仪表盘支持按需开启词本及二级网页语境开关、API 密钥显式二次确认、独立配额刷新，以及收拢在「更多」中的二次验证码保险库重置与永久删除云端账号流程；全程消费语义 CSS 变量并遵守降动效与焦点规范。
+文件职责：提供遵循统一状态横幅与编辑化信息密度原则的 FluentRead 零知识端到端加密云备份面板，完整覆盖未登录、邮箱 OTP、首次密钥设置、已解锁仪表盘、设备锁定、冲突、二次验证重置与自助删号全状态。
+主要内容：未登录态复用云同步顶部状态横幅（零知识徽章、官方/自建与 1 MB 空间摘要及透明披露浮层）、通栏三步零知识加密流程图与统一底部操作栏（左置自建服务地址入口、右置主登录按钮），生产构建隐藏本地开发/测试预设并对远程自建地址强制 HTTPS；待初始化（needs-setup）与锁定（locked）态隐藏下游仪表盘，仅呈现单一聚焦卡片；首次设密提供 12 位弱口令检测与紧凑本机留存选项；已解锁仪表盘支持按需开启词本及二级网页语境开关、API 密钥显式二次确认、独立配额刷新，以及收拢在「更多」中的二次验证码保险库重置与永久删除云端账号流程；全程消费语义 CSS 变量并遵守降动效与焦点规范。
 模块边界：只通过注入或默认的 fluentReadCloudBridge 与后台通信，不直接发起 fetch、读写令牌或接触底层密钥存储；组件卸载或弹窗关闭时立即清空内存口令草稿与计时器。
 -->
 <template>
   <section class="fr-cloud" :aria-busy="busy" data-testid="fluentread-cloud-sync">
-    <!-- 状态 A：未登录（极简视图，服务地址收拢至左下角齿轮弹层） -->
+    <!-- 状态 A：未登录（复用统一状态横幅 + 通栏三步加密流 + 底部统一操作栏） -->
     <div v-if="!status || status.authState === 'logged-out'" class="fr-cloud-logged-out" data-testid="fr-cloud-logged-out">
+      <div class="cloud-hero fr-cloud-logged-out-hero" data-testid="fr-cloud-logged-out-hero">
+        <div class="cloud-hero-top">
+          <div class="cloud-hero-identity">
+            <div class="cloud-hero-provider-row">
+              <span class="cloud-hero-dot" aria-hidden="true" />
+              <h3 class="cloud-hero-title">{{ tc('provider.name') }}</h3>
+              <span class="cloud-hero-pill is-zero-knowledge" data-testid="fr-cloud-e2ee-pill">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 1.5L3 3.6v3.7c0 3.2 2.1 5.9 5 7.2 2.9-1.3 5-4 5-7.2V3.6L8 1.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                  <path d="M5.7 8.1l1.6 1.6 3.1-3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>{{ tc('loggedOut.e2eeBadge') }}</span>
+              </span>
+            </div>
+            <div class="cloud-hero-meta" role="status">
+              <span class="fr-tabular" data-testid="fr-cloud-logged-out-meta">{{ loggedOutHeroMetaText }}</span>
+              <FieldHelp :content="loggedOutHelpText" :label="tc('loggedOut.helpLabel')" button-class="fr-cloud-hero-help" />
+            </div>
+          </div>
+        </div>
+      </div>
       <ZkPipelineGraphic
         :label="tc('pipeline.aria')"
         :local-label="tc('pipeline.local')"
+        :local-sub="tc('pipeline.localSub')"
         :cipher-label="tc('pipeline.cipher')"
+        :cipher-sub="tc('pipeline.cipherSub')"
         :server-label="tc('pipeline.server')"
+        :server-sub="tc('pipeline.serverSub')"
         :animated="effectiveAnimated"
       />
-      <div class="fr-cloud-intro-row">
-        <p class="fr-cloud-summary">{{ tc('loggedOut.summary') }}</p>
-        <FieldHelp :content="loggedOutHelpText" />
-      </div>
       <el-alert v-if="errorMessage" :title="errorMessage" type="error" :closable="false" show-icon class="fr-cloud-inline-alert" data-testid="fr-cloud-error" />
-      <footer class="fr-cloud-logged-out-footer">
-        <div class="fr-cloud-footer-meta">
-          <el-tooltip effect="light" placement="top" :show-after="150" :content="`${tc('env.toggle')} · ${activeApiBaseUrl}`">
+      <footer class="cloud-action-footer fr-cloud-action-footer" data-testid="cloud-action-footer">
+        <div class="cloud-footer-secondary">
+          <el-tooltip effect="light" placement="top" :show-after="150" :content="activeApiBaseUrl">
             <button
               type="button"
-              class="fr-cloud-icon-btn"
+              class="fr-cloud-endpoint-link"
               :disabled="busy"
-              :aria-label="tc('env.toggle')"
               data-testid="fluentread-cloud-env-trigger"
               @click="openEnvDialog"
             >
-              <UiIcon name="settings" :size="15" />
+              <svg class="fr-cloud-endpoint-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="2" y="2.5" width="12" height="4.2" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+                <rect x="2" y="9.3" width="12" height="4.2" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+                <circle cx="4.8" cy="4.6" r="0.7" fill="currentColor" />
+                <circle cx="4.8" cy="11.4" r="0.7" fill="currentColor" />
+              </svg>
+              <span>{{ tc('env.selfHostTrigger') }}</span>
             </button>
           </el-tooltip>
-          <el-tooltip effect="light" placement="top" :show-after="150" :content="loggedOutQuotaTooltip">
-            <span class="fr-cloud-quota-chip fr-tabular" data-testid="fr-cloud-quota-chip">
-              <UiIcon name="layers" :size="12" />
-              <span>{{ loggedOutQuotaChipText }}</span>
-            </span>
-          </el-tooltip>
         </div>
-        <el-button type="primary" :loading="busy" :disabled="busy" data-testid="fr-cloud-signin-btn" @click="openOtpDialog">
-          <UiIcon name="cloud-lock" :size="15" class="fr-btn-icon" />{{ tc('loggedOut.signIn') }}
-        </el-button>
+        <div class="cloud-footer-primary">
+          <div class="drive-action-buttons">
+            <el-button type="primary" :loading="busy" :disabled="busy" data-testid="fr-cloud-signin-btn" @click="openOtpDialog">
+              <UiIcon name="cloud-lock" :size="15" class="fr-btn-icon" />{{ tc('loggedOut.signIn') }}
+            </el-button>
+          </div>
+        </div>
       </footer>
     </div>
 
@@ -1000,12 +1023,8 @@ let deleteOtpTimer: ReturnType<typeof setInterval> | null = null;
 watch(busy, value => emit('busy', value));
 
 const defaultStorageText = computed(() => formatBytes(FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES));
+const loggedOutHeroMetaText = computed(() => tc('loggedOut.heroMeta', {storage: defaultStorageText.value}));
 const loggedOutHelpText = computed(() => tc('loggedOut.help', {
-  storage: defaultStorageText.value,
-  snapshots: FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
-}));
-const loggedOutQuotaChipText = computed(() => tc('loggedOut.quotaChip', {storage: defaultStorageText.value}));
-const loggedOutQuotaTooltip = computed(() => tc('loggedOut.quotaTooltip', {
   storage: defaultStorageText.value,
   snapshots: FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
 }));
@@ -1186,7 +1205,8 @@ function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(Number.isInteger(mb) ? 0 : 1)} MB`;
 }
 
 function strengthLabel(strength: CloudPassphraseStrengthLevel): string {
@@ -1845,32 +1865,39 @@ onBeforeUnmount(() => {
 .fr-btn-icon { margin-inline-end: 6px; }
 
 .fr-cloud-logged-out { display: flex; flex-direction: column; gap: 10px; }
-.fr-cloud-intro-row { display: flex; align-items: center; gap: 6px; }
-.fr-cloud-summary { margin: 0; font-size: var(--fr-text-base, 13px); line-height: 1.5; color: var(--ink, var(--fr-color-ink)); }
+.fr-cloud-logged-out-hero { margin-bottom: 0; }
+.fr-cloud-logged-out-hero .cloud-hero-meta { gap: 4px 6px; }
+.fr-cloud-hero-help { width: 20px; height: 20px; }
 .fr-cloud-inline-alert { margin: 0; }
-.fr-cloud-logged-out-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line, var(--fr-color-line));
-}
-.fr-cloud-footer-meta { display: inline-flex; align-items: center; gap: 8px; }
-.fr-cloud-quota-chip {
+.fr-cloud-action-footer { margin-top: 2px; }
+.fr-cloud-endpoint-link {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
+  gap: 6px;
+  padding: 5px 8px;
+  margin-inline-start: -8px;
+  border: 0;
+  border-radius: var(--fr-radius-sm, 8px);
+  background: transparent;
   color: var(--muted, var(--fr-color-muted));
-  font-size: var(--fr-text-xs, 11px);
+  font: inherit;
+  font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
-  cursor: help;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
+.fr-cloud-endpoint-link:hover:not(:disabled) {
+  color: var(--ink, var(--fr-color-ink));
+  background: var(--surface-soft, var(--fr-color-surface-soft));
+}
+.fr-cloud-endpoint-link:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: 2px;
+}
+.fr-cloud-endpoint-link:disabled { opacity: 0.5; cursor: not-allowed; }
+.fr-cloud-endpoint-icon { width: 14px; height: 14px; flex-shrink: 0; }
 
 .fr-cloud-icon-btn {
   display: inline-flex;
@@ -1944,7 +1971,7 @@ onBeforeUnmount(() => {
 
 /* 已解锁仪表盘 */
 .fr-cloud-dashboard { display: flex; flex-direction: column; gap: 10px; }
-.fr-cloud-hero { margin-bottom: 0; padding: 10px 12px; }
+.fr-cloud-hero { margin-bottom: 0; padding: 12px 14px; }
 .fr-cloud-hero-title { width: fit-content; cursor: help; }
 .fr-cloud-hero-meta {
   display: inline-flex;
@@ -2042,7 +2069,7 @@ onBeforeUnmount(() => {
   background: var(--brand-soft, var(--fr-color-brand-soft));
   color: var(--ink, var(--fr-color-ink));
 }
-.fr-cloud-sub-chip:focus-within {
+.fr-cloud-sub-chip:has(input:focus-visible) {
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
   outline-offset: 2px;
 }
@@ -2356,6 +2383,6 @@ onBeforeUnmount(() => {
   .fr-cloud-focus-body { flex-direction: column; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fr-cloud-quota-fill, .fr-cloud-otp-cell, .fr-cloud-danger-link, .fr-cloud-icon-btn, .fr-cloud-sub-chip { transition: none; }
+  .fr-cloud-quota-fill, .fr-cloud-otp-cell, .fr-cloud-danger-link, .fr-cloud-icon-btn, .fr-cloud-endpoint-link, .fr-cloud-sub-chip { transition: none; }
 }
 </style>

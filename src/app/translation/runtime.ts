@@ -43,9 +43,77 @@ export const translationRequestScheduler = createTranslationRequestScheduler(
 );
 
 let cachedConfigSnapshot: TranslationProviderConfigSnapshot | undefined;
-subscribeConfig(() => { cachedConfigSnapshot = undefined; });
-function getConfigSnapshot(): TranslationProviderConfigSnapshot {
-    return cachedConfigSnapshot ??= createTranslationProviderConfigSnapshot(config);
+let cachedConfigSnapshotFingerprint: string | undefined;
+
+/** 仅投影翻译执行与缓存身份实际消费的配置字段；count 与纯 UI 变更不使冻结快照及下游 WeakMap 失效。 */
+export function computeTranslationSnapshotFingerprint(source: typeof config): string {
+    return JSON.stringify([
+        source.service,
+        source.from,
+        source.to,
+        source.useCache,
+        source.enableAIContext,
+        source.aiRequestTimeoutMs,
+        source.freeTranslationOrder,
+        source.freeTranslationMode,
+        source.freeTranslationTimeoutMs,
+        source.freeTranslationCooldownMs,
+        source.deeplApiPlan,
+        source.deeplx,
+        source.deepseekApiType,
+        source.azureOpenaiEndpoint,
+        source.privacyProtection,
+        source.privacyProtectionSecretTerms,
+        source.disabledTranslationServices,
+        source.glossaryEnabled,
+        source.glossaryLibraries,
+        source.documentGlossaryIds,
+        source.videoGlossaryIds,
+        source.model,
+        source.customModel,
+        source.modelThinking,
+        source.smartRouting,
+        source.customOpenAIProviders,
+        source.compositeTranslationProviders,
+        source.proxy,
+        source.customBody,
+        source.customHeaders,
+        source.requestHeaderRules,
+        source.serviceRequestLimits,
+        source.modelRequestLimits,
+        source.apiKeyRecoveryMs,
+        source.apiKeyRotationEnabled,
+        source.translationMaxRetries,
+        source.system_role,
+        source.user_role,
+        source.token,
+        source.apiKeys,
+        source.nativeBatchTranslationEnabled,
+        source.secret,
+        source.serviceRegion,
+        source.requireApiKey,
+        source.youdaoAppKey,
+        source.youdaoAppSecret,
+        source.tencentSecretId,
+        source.tencentSecretKey,
+        source.myMemoryEmail,
+    ]);
+}
+
+subscribeConfig((nextConfig) => {
+    if (!cachedConfigSnapshot) return;
+    const nextFingerprint = computeTranslationSnapshotFingerprint(nextConfig);
+    if (nextFingerprint === cachedConfigSnapshotFingerprint) return;
+    cachedConfigSnapshot = undefined;
+    cachedConfigSnapshotFingerprint = undefined;
+});
+
+export function getConfigSnapshot(): TranslationProviderConfigSnapshot {
+    if (!cachedConfigSnapshot) {
+        cachedConfigSnapshot = createTranslationProviderConfigSnapshot(config);
+        cachedConfigSnapshotFingerprint = computeTranslationSnapshotFingerprint(config);
+    }
+    return cachedConfigSnapshot;
 }
 
 const broker = createTranslationBroker({

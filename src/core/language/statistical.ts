@@ -488,15 +488,25 @@ export function assessStatisticalLanguage(script: StatisticalScript, words: read
         scores[index.languages[i]!] = scoreArr[i]!;
     }
 
+    if (words.length < thresholds.minWords || letterCount < thresholds.minLetters) {
+        return {
+            candidates: [],
+            bestGuess: leader,
+            functionWordLeader: leader,
+            letters: letterCount,
+            words: words.length,
+            functionWordScores: scores,
+            reason: 'too-short',
+        };
+    }
+
     const candidates: StatisticalCandidate[] = [];
-    if (lowered.length > 0) {
-        const seen = new Set<string>();
-        for (const [code, score] of francAll(buildFrancInput(script, lowered), {minLength: 0})) {
-            const language = code === 'und' ? '' : canonicalFrancCode(code, script);
-            if (!language || seen.has(language)) continue;
-            seen.add(language);
-            candidates.push({language, score});
-        }
+    const seen = new Set<string>();
+    for (const [code, score] of francAll(buildFrancInput(script, lowered), {minLength: 0})) {
+        const language = code === 'und' ? '' : canonicalFrancCode(code, script);
+        if (!language || seen.has(language)) continue;
+        seen.add(language);
+        candidates.push({language, score});
     }
 
     const isDecisiveIdx = (langIdx: number): boolean => hitArr[langIdx]! >= thresholds.decisiveMinHits
@@ -511,7 +521,6 @@ export function assessStatisticalLanguage(script: StatisticalScript, words: read
         words: words.length,
         functionWordScores: scores,
     };
-    if (words.length < thresholds.minWords || letterCount < thresholds.minLetters) return {...base, reason: 'too-short'};
 
     const gapScale = Math.min(1, thresholds.gapReferenceLetters / letterCount);
     const top = candidates[0];

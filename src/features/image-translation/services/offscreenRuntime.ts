@@ -184,13 +184,23 @@ async function resolveProtectedCandidates(
         const protectedBoxes: Array<{box: OcrLine['bbox']; clampEligible: boolean}> = [];
         const seen = new Map<string, {box: OcrLine['bbox']; clampEligible: boolean}>();
         let work = 0, exhausted = false;
+        const consumeWork = async (delta = 1): Promise<boolean> => {
+            const prevBucket = work >> 15;
+            work += delta;
+            if (work > 1_000_000) { exhausted = true; return false; }
+            if ((work >> 15) !== prevBucket) await checkImageCancellation(signal);
+            return true;
+        };
+        const validateBox = async (box: OcrLine['bbox']): Promise<boolean> => {
+            if (!isValidBox(box)) { exhausted = true; return false; }
+            return consumeWork();
+        };
         const protect = async (line: ImageTextRegion) => {
             const sources = line.sourceBoxes ?? [];
             const isClampEligible = line.guardOnly === true || numericProtection(line.text);
             for (let index = -1; index < sources.length; index++) {
                 const box = index < 0 ? line.bbox : sources[index];
-                if (++work > 1_000_000 || !isValidBox(box)) { exhausted = true; return; }
-                if ((work & 32767) === 0) await checkImageCancellation(signal);
+                if (!await validateBox(box)) return;
                 const rect = {
                     x0: Math.max(0, Math.floor(box.x0) - 2),
                     y0: Math.max(0, Math.floor(box.y0) - 2),
@@ -211,25 +221,102 @@ async function resolveProtectedCandidates(
             }
         };
         for (const line of originals) { await protect(line); if (exhausted) break; }
-        // 对新保留的原文继续传播；只对尚未跳过的候选比较，达到预算时不绘制任何候选。
+        // 预先校验候选框并构建 64px 空间哈希网格，将碰撞检测降至局部邻域，同时保留等价的 1,000,000 逻辑复杂度预算防 DoS。
+        const CELL_SHIFT = 6;
+        const candidateGrid = new Map<number, number[]>();
+        const overflowCandidates: number[] = [];
+        const candidateActiveCost = new Int32Array(candidates.length);
+        let activeSourceCost = 0;
+        for (let ci = 0; ci < candidates.length && !exhausted; ci++) {
+            const candidate = candidates[ci]!;
+            if (skipped.has(candidate.index)) continue;
+            const region = candidate.translated, box = region.bbox;
+            if (!await validateBox(box) || ((manga || region.fontSize !== undefined) && !Number.isFinite(region.fontSize))) {
+                exhausted = true;
+                break;
+            }
+            const drawBox = manga ? box : imageDrawBounds(region, width, height);
+            if (!isValidBox(drawBox)) { exhausted = true; break; }
+            let envX0 = Math.min(box.x0, drawBox.x0);
+            let envY0 = Math.min(box.y0, drawBox.y0);
+            let envX1 = Math.max(box.x1, drawBox.x1);
+            let envY1 = Math.max(box.y1, drawBox.y1);
+            const sources = region.sourceBoxes;
+            const sourceCount = sources?.length ?? 1;
+            const maxPad = manga
+                ? Math.max(8, Math.ceil((region.fontSize as number) * 0.5) + 8)
+                : 24;
+            for (let si = 0; si < sourceCount; si++) {
+                const source = sources ? sources[si] : box;
+                if (!await validateBox(source)) break;
+                envX0 = Math.min(envX0, source.x0 - maxPad);
+                envY0 = Math.min(envY0, source.y0 - maxPad);
+                envX1 = Math.max(envX1, source.x1 + maxPad);
+                envY1 = Math.max(envY1, source.y1 + maxPad);
+            }
+            if (exhausted) break;
+            const cost = 1 + sourceCount;
+            candidateActiveCost[ci] = cost;
+            activeSourceCost += cost;
+            const cMinX = Math.max(0, Math.floor(envX0)) >> CELL_SHIFT;
+            const cMaxX = Math.min(width, Math.ceil(envX1)) >> CELL_SHIFT;
+            const cMinY = Math.max(0, Math.floor(envY0)) >> CELL_SHIFT;
+            const cMaxY = Math.min(height, Math.ceil(envY1)) >> CELL_SHIFT;
+            if ((cMaxX - cMinX + 1) * (cMaxY - cMinY + 1) > 256) {
+                overflowCandidates.push(ci);
+            } else {
+                for (let cy = cMinY; cy <= cMaxY; cy++) {
+                    const rowKey = cy * 65536;
+                    for (let cx = cMinX; cx <= cMaxX; cx++) {
+                        const key = rowKey + cx;
+                        const bucket = candidateGrid.get(key);
+                        if (bucket) bucket.push(ci);
+                        else candidateGrid.set(key, [ci]);
+                    }
+                }
+            }
+        }
+        const candidateStamp = new Int32Array(candidates.length).fill(-1);
+        const queryBuffer: number[] = [];
+        // 对新保留的原文继续传播；只对空间邻域内尚未跳过的候选比较，达到预算时不绘制任何候选。
         for (let cursor = 0; cursor < protectedBoxes.length && !exhausted && skipped.size < candidates.length; cursor++) {
             const {box: protectedBox, clampEligible} = protectedBoxes[cursor];
-            for (const candidate of candidates) {
-                if (++work > 1_000_000) { exhausted = true; break; }
-                if ((work & 32767) === 0) await checkImageCancellation(signal);
+            if (!await consumeWork(candidates.length + activeSourceCost)) break;
+            queryBuffer.length = 0;
+            for (let oi = 0; oi < overflowCandidates.length; oi++) {
+                const ci = overflowCandidates[oi]!;
+                candidateStamp[ci] = cursor;
+                queryBuffer.push(ci);
+            }
+            const pMinX = Math.max(0, Math.floor(protectedBox.x0)) >> CELL_SHIFT;
+            const pMaxX = Math.min(width, Math.ceil(protectedBox.x1)) >> CELL_SHIFT;
+            const pMinY = Math.max(0, Math.floor(protectedBox.y0)) >> CELL_SHIFT;
+            const pMaxY = Math.min(height, Math.ceil(protectedBox.y1)) >> CELL_SHIFT;
+            for (let cy = pMinY; cy <= pMaxY; cy++) {
+                const rowKey = cy * 65536;
+                for (let cx = pMinX; cx <= pMaxX; cx++) {
+                    const bucket = candidateGrid.get(rowKey + cx);
+                    if (!bucket) continue;
+                    for (let bi = 0; bi < bucket.length; bi++) {
+                        const ci = bucket[bi]!;
+                        if (candidateStamp[ci] !== cursor) {
+                            candidateStamp[ci] = cursor;
+                            queryBuffer.push(ci);
+                        }
+                    }
+                }
+            }
+            for (let qi = 0; qi < queryBuffer.length; qi++) {
+                const ci = queryBuffer[qi]!;
+                const candidate = candidates[ci]!;
                 if (skipped.has(candidate.index)) continue;
                 const region = candidate.translated, box = region.bbox;
-                if (++work > 1_000_000 || !isValidBox(box) || ((manga || region.fontSize !== undefined) && !Number.isFinite(region.fontSize))) { exhausted = true; break; }
-                if ((work & 32767) === 0) await checkImageCancellation(signal);
                 const drawBox = manga ? box : clampedDrawBounds.get(candidate.original) ?? imageDrawBounds(region, width, height);
-                if (!isValidBox(drawBox)) { exhausted = true; break; }
                 let hit = boxesIntersect(drawBox, protectedBox);
                 const sources = region.sourceBoxes;
                 const currentMaskClamp = maskClamps.get(region);
                 for (let index = 0; !hit && index < (sources?.length ?? 1); index++) {
                     const source = sources ? sources[index] : box;
-                    if (++work > 1_000_000 || !isValidBox(source)) { exhausted = true; break; }
-                    if ((work & 32767) === 0) await checkImageCancellation(signal);
                     if (manga) {
                         hit = mangaMaskBoxIntersects(source, (candidate.maskFont ??= createMangaMaskFontResolver(region as MangaRegion))(source), width, height, protectedBox, currentMaskClamp);
                     } else if (currentMaskClamp) {
@@ -242,10 +329,8 @@ async function resolveProtectedCandidates(
                 }
                 if (hit && clampEligible) {
                     let rawUnion = box;
-                    let invalidSource = false;
                     if (sources) {
                         for (const source of sources) {
-                            if (!isValidBox(source)) { invalidSource = true; break; }
                             rawUnion = {
                                 x0: Math.min(rawUnion.x0, source.x0), y0: Math.min(rawUnion.y0, source.y0),
                                 x1: Math.max(rawUnion.x1, source.x1), y1: Math.max(rawUnion.y1, source.y1),
@@ -255,7 +340,7 @@ async function resolveProtectedCandidates(
                     const minRequired = manga
                         ? {x0: rawUnion.x0 - 2, y0: rawUnion.y0 - 2, x1: rawUnion.x1 + 2, y1: rawUnion.y1 + 2}
                         : rawUnion;
-                    if (!invalidSource && !boxesIntersect(minRequired, protectedBox)) {
+                    if (!boxesIntersect(minRequired, protectedBox)) {
                         if (!manga) clampedDrawBounds.set(candidate.original, clampBoxAwayFromProtected(drawBox, box, protectedBox));
                         const baseMask = currentMaskClamp ?? {x0: 0, y0: 0, x1: width, y1: height};
                         const nextMask = clampBoxAwayFromProtected(baseMask, rawUnion, protectedBox);
@@ -264,7 +349,11 @@ async function resolveProtectedCandidates(
                         hit = false;
                     }
                 }
-                if (hit) { skipped.add(candidate.index); await protect(candidate.original); }
+                if (hit) {
+                    skipped.add(candidate.index);
+                    activeSourceCost -= candidateActiveCost[ci]!;
+                    await protect(candidate.original);
+                }
                 if (exhausted) break;
             }
         }

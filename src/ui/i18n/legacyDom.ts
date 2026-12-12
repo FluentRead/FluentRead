@@ -35,6 +35,8 @@ interface UiI18nDirectiveState {
     refreshing: boolean;
     disposed: boolean;
     refreshAgain: boolean;
+    pendingFullScan: boolean;
+    pendingNodes: Set<Node>;
     text: WeakMap<Text, TrackedText>;
     attributes: WeakMap<HTMLElement, Map<string, TrackedAttribute>>;
     stopLanguageWatch: () => void;
@@ -78,25 +80,60 @@ const UI_MUTATION_OBSERVER_OPTIONS: MutationObserverInit = {
     attributeFilter: [...TRANSLATABLE_ATTRIBUTES],
 };
 
-function isRelevantUiMutation(record: MutationRecord): boolean {
-    if (record.type === 'attributes') return !isIgnoredElement(record.target as Element);
-    if (record.type === 'characterData') {
-        return !isIgnoredTextElement((record.target as Text).parentElement);
+function collectDirtyMutationNodes(records: readonly MutationRecord[], targetSet: Set<Node>): boolean {
+    let addedAny = false;
+    for (let i = 0; i < records.length; i += 1) {
+        const record = records[i]!;
+        if (record.type === 'attributes') {
+            const element = record.target as Element;
+            if (!isIgnoredElement(element)) {
+                targetSet.add(element);
+                addedAny = true;
+            }
+            continue;
+        }
+        if (record.type === 'characterData') {
+            const textNode = record.target as Text;
+            if (!isIgnoredTextElement(textNode.parentElement)) {
+                targetSet.add(textNode);
+                addedAny = true;
+            }
+            continue;
+        }
+        // 观察范围固定为 HTMLElement 子树，childList 的目标只会是其中的元素。
+        if (isIgnoredElement(record.target as Element)) continue;
+        const addedNodes = record.addedNodes;
+        for (let j = 0; j < addedNodes.length; j += 1) {
+            const node = addedNodes[j]!;
+            if (node.nodeType !== Node.ELEMENT_NODE || !isIgnoredElement(node as Element)) {
+                targetSet.add(node);
+                addedAny = true;
+            }
+        }
     }
-    // 观察范围固定为 HTMLElement 子树，childList 的目标只会是其中的元素。
-    if (isIgnoredElement(record.target as Element)) return false;
-    return record.addedNodes.length === 0
-        || Array.from(record.addedNodes).some((node) => (
-            node.nodeType !== Node.ELEMENT_NODE || !isIgnoredElement(node as Element)
-        ));
+    return addedAny;
 }
 
 function observeUiRoot(root: HTMLElement, observer: MutationObserver): void {
     observer.observe(root, UI_MUTATION_OBSERVER_OPTIONS);
 }
 
-function scheduleUiRefresh(root: HTMLElement, state: UiI18nDirectiveState): void {
+function flushUiScan(root: HTMLElement, state: UiI18nDirectiveState): void {
+    const language = state.context.language.value;
+    const needsFullScan = state.pendingFullScan || state.lastScanLanguage !== language;
+    const dirtyNodes = needsFullScan ? null : Array.from(state.pendingNodes);
+    state.pendingFullScan = false;
+    state.pendingNodes.clear();
+    if (needsFullScan) {
+        scanUiRoot(root, state.context, state);
+        return;
+    }
+    scanDirtyNodes(root, dirtyNodes!, state.context, state);
+}
+
+function scheduleUiRefresh(root: HTMLElement, state: UiI18nDirectiveState, fullScan: boolean): void {
     if (state.disposed) return;
+    if (fullScan) state.pendingFullScan = true;
     if (state.refreshing) {
         state.refreshAgain = true;
         return;
@@ -110,29 +147,22 @@ function scheduleUiRefresh(root: HTMLElement, state: UiI18nDirectiveState): void
         state.refreshing = true;
         state.observer.disconnect();
         try {
-            scanUiRoot(root, state.context, state);
+            flushUiScan(root, state);
         } finally {
             state.refreshing = false;
             if (!state.disposed && root.isConnected) observeUiRoot(root, state.observer);
             if (!state.disposed && state.refreshAgain) {
                 state.refreshAgain = false;
-                scheduleUiRefresh(root, state);
+                scheduleUiRefresh(root, state, state.pendingFullScan);
             }
         }
     }, 0);
 }
 
-function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDirectiveState): void {
-    if (isIgnoredElement(root)) return;
-    // 模板的旧文案本身就是简体中文；冷启动与普通中文交互无需遍历整个 DOM。
-    // 非中文切回中文必须扫描一次，恢复之前由此 observer 翻译的文本和属性。
+function createNodeTranslators(context: UiI18nContext, state: UiI18nDirectiveState) {
     const language = context.language.value;
-    if (language === DEFAULT_UI_LANGUAGE
-        && (!state.lastScanLanguage || state.lastScanLanguage === DEFAULT_UI_LANGUAGE)) return;
-    state.lastScanLanguage = language;
     const version = `${language}:${context.bundleRevision.value}`;
     const translator = context.translateLegacy;
-    const rootTextIgnored = isIgnoredTextElement(root);
 
     const translateTextNode = (textNode: Text): void => {
         const current = textNode.data;
@@ -168,35 +198,74 @@ function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDire
         }
     };
 
-    // 单次自顶向下显式栈遍历：整棵 data-i18n-ignore/script/style 子树 O(1) 剪枝，
-    // 消除 TreeWalker + querySelectorAll 以及对每个文本节点重复执行祖先 closest() 的开销。
-    translateElementAttributes(root);
-    const stack: Array<{node: Node; textIgnored: boolean}> = [];
-    for (let child = root.lastChild; child; child = child.previousSibling) {
-        stack.push({node: child, textIgnored: rootTextIgnored});
-    }
-    while (stack.length > 0) {
-        const {node, textIgnored} = stack.pop()!;
+    const scanElementSubtree = (rootElement: HTMLElement, rootTextIgnored: boolean): void => {
+        translateElementAttributes(rootElement);
+        const stack: Array<{node: Node; textIgnored: boolean}> = [];
+        for (let child = rootElement.lastChild; child; child = child.previousSibling) {
+            stack.push({node: child, textIgnored: rootTextIgnored});
+        }
+        while (stack.length > 0) {
+            const {node, textIgnored} = stack.pop()!;
+            if (node.nodeType === Node.TEXT_NODE) {
+                if (!textIgnored) translateTextNode(node as Text);
+                continue;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) continue;
+            const element = node as HTMLElement;
+            if (NON_UI_ELEMENT_TAGS.has(element.tagName) || element.hasAttribute('data-i18n-ignore')) continue;
+            translateElementAttributes(element);
+            const childTextIgnored = textIgnored
+                || NON_UI_TEXT_TAGS.has(element.tagName)
+                || isContentEditableActive(element);
+            for (let child = element.lastChild; child; child = child.previousSibling) {
+                stack.push({node: child, textIgnored: childTextIgnored});
+            }
+        }
+    };
+
+    return {translateTextNode, scanElementSubtree};
+}
+
+function scanDirtyNodes(
+    root: HTMLElement,
+    dirtyNodes: readonly Node[],
+    context: UiI18nContext,
+    state: UiI18nDirectiveState,
+): void {
+    if (isIgnoredElement(root)) return;
+    const {translateTextNode, scanElementSubtree} = createNodeTranslators(context, state);
+    for (let i = 0; i < dirtyNodes.length; i += 1) {
+        const node = dirtyNodes[i]!;
         if (node.nodeType === Node.TEXT_NODE) {
-            if (!textIgnored) translateTextNode(node as Text);
+            const textNode = node as Text;
+            if (!isIgnoredTextElement(textNode.parentElement)) translateTextNode(textNode);
             continue;
         }
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         const element = node as HTMLElement;
-        if (NON_UI_ELEMENT_TAGS.has(element.tagName) || element.hasAttribute('data-i18n-ignore')) continue;
-        translateElementAttributes(element);
-        const childTextIgnored = textIgnored
-            || NON_UI_TEXT_TAGS.has(element.tagName)
-            || isContentEditableActive(element);
-        for (let child = element.lastChild; child; child = child.previousSibling) {
-            stack.push({node: child, textIgnored: childTextIgnored});
-        }
+        if (!element.isConnected || isIgnoredElement(element)) continue;
+        scanElementSubtree(element, isIgnoredTextElement(element));
     }
+}
+
+function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDirectiveState): void {
+    if (isIgnoredElement(root)) return;
+    // 模板的旧文案本身就是简体中文；冷启动与普通中文交互无需遍历整个 DOM。
+    // 非中文切回中文必须扫描一次，恢复之前由此 observer 翻译的文本和属性。
+    const language = context.language.value;
+    if (language === DEFAULT_UI_LANGUAGE
+        && (!state.lastScanLanguage || state.lastScanLanguage === DEFAULT_UI_LANGUAGE)) return;
+    state.lastScanLanguage = language;
+    const {scanElementSubtree} = createNodeTranslators(context, state);
+    // 单次自顶向下显式栈遍历：整棵 data-i18n-ignore/script/style 子树 O(1) 剪枝，
+    // 消除 TreeWalker + querySelectorAll 以及对每个文本节点重复执行祖先 closest() 的开销。
+    scanElementSubtree(root, isIgnoredTextElement(root));
 }
 
 function disposeUiState(state: UiI18nDirectiveState): void {
     if (state.disposed) return;
     state.disposed = true;
+    state.pendingNodes.clear();
     try {
         state.stopLanguageWatch();
     } finally {
@@ -213,12 +282,16 @@ function disposeUiState(state: UiI18nDirectiveState): void {
 function createUiState(root: HTMLElement, context: UiI18nContext): UiI18nDirectiveState {
     const state = {} as UiI18nDirectiveState;
     state.context = context;
+    state.pendingFullScan = true;
+    state.pendingNodes = new Set();
     state.observer = new MutationObserver((records) => {
         if (state.context.language.value === DEFAULT_UI_LANGUAGE
             && (!state.lastScanLanguage || state.lastScanLanguage === DEFAULT_UI_LANGUAGE)) return;
-        if (records.some(isRelevantUiMutation)) scheduleUiRefresh(root, state);
+        if (collectDirtyMutationNodes(records, state.pendingNodes)) {
+            scheduleUiRefresh(root, state, false);
+        }
     });
-    state.refresh = () => scheduleUiRefresh(root, state);
+    state.refresh = () => scheduleUiRefresh(root, state, true);
     state.refreshQueued = false;
     state.refreshing = false;
     state.disposed = false;
@@ -249,8 +322,7 @@ export function createUiI18nDirective(context: UiI18nContext): Directive<HTMLEle
             }
         },
         updated(root) {
-            const state = states.get(root);
-            if (state) scheduleUiRefresh(root, state);
+            states.get(root)?.refresh();
         },
         beforeUnmount(root) {
             const state = states.get(root);

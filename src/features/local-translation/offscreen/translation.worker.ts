@@ -25,6 +25,7 @@ const MAX_INFERENCE_MS = 90_000;
 const translators = new Map<string, Translator>();
 let hunyuan: Wllama | undefined;
 let hunyuanModel = '';
+let hunyuanGpu = false;
 let backend: WorkerResponse['backend'];
 let taskQueue = Promise.resolve();
 
@@ -83,6 +84,7 @@ async function dispose(): Promise<void> {
     const previousHunyuan = hunyuan;
     hunyuan = undefined;
     hunyuanModel = '';
+    hunyuanGpu = false;
     // 释放失败也不能让损坏会话继续占用缓存；下一条队列请求应能够创建新实例。
     await disposeAll([
         ...previousTranslators.map((item) => () => item.dispose?.()),
@@ -106,6 +108,7 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
         const previousHunyuan = hunyuan;
         hunyuan = undefined;
         hunyuanModel = '';
+        hunyuanGpu = false;
         backend = undefined;
         await previousHunyuan.exit();
     }
@@ -154,19 +157,21 @@ async function getHunyuan(model: string): Promise<Wllama> {
     const supportsGpu = 'Suspending' in WebAssembly && (await probeWebGpu()).available;
     let engine = makeEngine();
     const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
-        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: 1, n_parallel: 1,
+        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: gpu ? 1 : localWasmThreads(), n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
-    }));
+    }), gpu ? {skipRest: true} : undefined);
     try {
         await load(supportsGpu);
         // 能力探测和请求 GPU 层数不证明实际卸载；无执行证据时保持未知。
+        hunyuanGpu = supportsGpu;
         backend = supportsGpu ? undefined : 'wasm';
     } catch (error) {
         await engine.exit().catch(() => undefined);
         if (!supportsGpu) throw error;
         engine = makeEngine();
         try { await load(false); } catch (fallbackError) { await engine.exit().catch(() => undefined); throw fallbackError; }
+        hunyuanGpu = false;
         backend = 'wasm';
     }
     hunyuan = engine;
@@ -192,7 +197,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                     messages: [{role: 'user', content: hunyuanTranslationPrompt(chunk.trim(), request.sourceLanguage!, request.targetLanguage!)}],
                     max_tokens: 768, temperature: 0.7, top_p: 0.6, top_k: 20,
                     penalty_repeat: 1.05, seed: 42, cache_prompt: true, abortSignal: abort.signal,
-                }));
+                }), hunyuanGpu ? {skipRest: true} : undefined);
                 if (response.choices[0]?.finish_reason === 'length') throw new Error('LOCAL_TRANSLATION_OUTPUT_LIMIT');
                 translated = response.choices[0]?.message.content || '';
             } else {

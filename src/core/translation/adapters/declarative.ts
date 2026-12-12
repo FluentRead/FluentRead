@@ -53,9 +53,22 @@ function selectors(value: SelectorList): readonly string[] {
     return typeof value === 'string' ? [value] : value;
 }
 
+interface RightmostSelectorHint {
+    readonly tag?: string;
+    readonly id?: string;
+    readonly classes: readonly string[];
+    readonly attrs: readonly string[];
+}
+
+interface CompiledFastReject {
+    readonly allowedTags?: ReadonlySet<string>;
+    readonly branches: readonly RightmostSelectorHint[];
+}
+
 interface CompiledDocumentSelector {
     readonly combined: string;
     readonly cacheableMiss: boolean;
+    readonly fastReject: CompiledFastReject | null;
 }
 
 interface CompiledSelector {
@@ -66,6 +79,161 @@ interface CompiledSelector {
 }
 
 const combinedSelectorsByDocument = new WeakMap<Document, Map<string, CompiledDocumentSelector | null>>();
+
+function extractRightmostCompound(selector: string): string {
+    let lastCombinatorEnd = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let quote: string | null = null;
+    for (let i = 0; i < selector.length; i += 1) {
+        const ch = selector[i]!;
+        if (quote) {
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '(') parenDepth += 1;
+        else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+        else if (ch === '[') bracketDepth += 1;
+        else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+        else if (parenDepth === 0 && bracketDepth === 0 && (ch === ' ' || ch === '\t' || ch === '\n' || ch === '>' || ch === '+' || ch === '~')) {
+            lastCombinatorEnd = i + 1;
+        }
+    }
+    return selector.slice(lastCombinatorEnd).trim();
+}
+
+function parseRightmostHint(selector: string): RightmostSelectorHint | null {
+    if (selector.includes('\\') || selector.includes('/*') || selector.includes('&') || !/^[\x20-\x7e]+$/u.test(selector)) return null;
+    const compound = extractRightmostCompound(selector);
+    let tag: string | undefined;
+    let id: string | undefined;
+    const classes: string[] = [];
+    const attrs: string[] = [];
+    let i = 0;
+    if (compound[0] === '*') {
+        i = 1;
+    } else if (/^[a-zA-Z]/u.test(compound)) {
+        const match = /^[a-zA-Z][a-zA-Z0-9-]*/u.exec(compound)!;
+        tag = match[0].toLowerCase();
+        i = match[0].length;
+    }
+    while (i < compound.length) {
+        const ch = compound[i]!;
+        const slice = compound.slice(i);
+        if (ch === '.') {
+            const match = /^\.([a-zA-Z_-][a-zA-Z0-9_-]*)/u.exec(slice)!;
+            classes.push(match[1]!);
+            i += match[0].length;
+        } else if (ch === '#') {
+            const match = /^#([a-zA-Z_-][a-zA-Z0-9_-]*)/u.exec(slice)!;
+            id = match[1]!;
+            i += match[0].length;
+        } else if (ch === '[') {
+            const match = /^\[\s*([a-zA-Z_-][a-zA-Z0-9_-]*)(?:\s*[~|^$*]?=\s*(?:"[^"]*"|'[^']*'|[^\s\]"']+)\s*(?:[isIS]\s*)?)?\s*\]/u.exec(slice)!;
+            attrs.push(match[1]!.toLowerCase());
+            i += match[0].length;
+        } else {
+            const match = /^::?([a-zA-Z-]+)/u.exec(slice)!;
+            const pseudoName = match[1]!.toLowerCase();
+            i += match[0].length;
+            if (compound[i] === '(') {
+                if (pseudoName === 'is' || pseudoName === 'where') return null;
+                let depth = 0;
+                let quote: string | null = null;
+                while (i < compound.length) {
+                    const inner = compound[i]!;
+                    if (quote) {
+                        if (inner === quote) quote = null;
+                    } else if (inner === '"' || inner === "'") {
+                        quote = inner;
+                    } else if (inner === '(') {
+                        depth += 1;
+                    } else if (inner === ')') {
+                        depth -= 1;
+                        if (depth === 0) {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    if (!tag && !id && classes.length === 0 && attrs.length === 0) return null;
+    return {tag, id, classes, attrs};
+}
+
+function splitTopLevelCommas(selector: string): string[] {
+    const parts: string[] = [];
+    let start = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let quote: string | null = null;
+    for (let i = 0; i < selector.length; i += 1) {
+        const ch = selector[i]!;
+        if (quote) {
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '(') parenDepth += 1;
+        else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+        else if (ch === '[') bracketDepth += 1;
+        else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+        else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+            parts.push(selector.slice(start, i));
+            start = i + 1;
+        }
+    }
+    parts.push(selector.slice(start));
+    return parts;
+}
+
+function compileFastReject(validSelectors: readonly string[]): CompiledFastReject | null {
+    const branches: RightmostSelectorHint[] = [];
+    const tags = new Set<string>();
+    let allHaveTag = true;
+    for (const item of validSelectors) {
+        for (const part of splitTopLevelCommas(item)) {
+            const hint = parseRightmostHint(part);
+            if (!hint) return null;
+            branches.push(hint);
+            if (hint.tag) tags.add(hint.tag);
+            else allHaveTag = false;
+        }
+    }
+    return {
+        allowedTags: allHaveTag ? tags : undefined,
+        branches,
+    };
+}
+
+function mightMatchFastReject(element: Element, fastReject: CompiledFastReject): boolean {
+    const localName = element.localName.toLowerCase();
+    if (fastReject.allowedTags && !fastReject.allowedTags.has(localName)) return false;
+    for (const branch of fastReject.branches) {
+        if (branch.tag && branch.tag !== localName) continue;
+        if (branch.id && element.id !== branch.id) continue;
+        let ok = true;
+        for (const cls of branch.classes) {
+            if (!element.classList.contains(cls)) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) continue;
+        for (const attr of branch.attrs) {
+            if (!element.hasAttribute(attr)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
+}
 
 function compileSelector(value: SelectorList): CompiledSelector | null {
     const items = [...new Set(selectors(value))];
@@ -105,6 +273,7 @@ function combinedSelector(element: Element, compiled: CompiledSelector): Compile
             resolved = {
                 combined,
                 cacheableMiss: !combined.includes('\\') && !combined.includes('&') && !/:scope\b/iu.test(combined),
+                fastReject: compileFastReject(valid),
             };
         } else {
             resolved = null;
@@ -117,7 +286,9 @@ function combinedSelector(element: Element, compiled: CompiledSelector): Compile
 
 function matchesSelector(element: Element, selector: CompiledSelector): boolean {
     const compiled = combinedSelector(element, selector);
-    return compiled ? safeMatches(element, compiled.combined) : false;
+    if (!compiled) return false;
+    if (compiled.fastReject && !mightMatchFastReject(element, compiled.fastReject)) return false;
+    return safeMatches(element, compiled.combined);
 }
 
 function recordSelectorMiss(
@@ -146,7 +317,7 @@ function closestSelector(
     }
     const compiled = combinedSelector(element, selector);
     if (!compiled) return null;
-    const {combined, cacheableMiss} = compiled;
+    const {combined, cacheableMiss, fastReject} = compiled;
     const parent = misses ? element.parentElement : null;
     const parentMissed = Boolean(parent && misses!.get(parent)?.has(selector.key));
     let closest: Element | null = null;
@@ -166,8 +337,8 @@ function closestSelector(
     }
     try {
         if (parentMissed) {
-            // 深度优先发现中父级 miss 已覆盖整条 light-DOM 祖先链；直接核对自身，避免数组分配与上溯。
-            if (element.matches(combined)) return element;
+            // 深度优先发现中父级 miss 已覆盖整条 light-DOM 祖先链；先用最右复合约束快排再核对自身，避免无谓 CSS 匹配。
+            if ((!fastReject || mightMatchFastReject(element, fastReject)) && element.matches(combined)) return element;
             recordSelectorMiss(misses!, element, selector.key);
             return null;
         }
@@ -175,7 +346,7 @@ function closestSelector(
             // 已证实的祖先 miss 已排除其上全部 light-DOM 祖先；仅逐层检查未缓存节点，
             // 避免重复对顶层大型容器执行 closest() 与 :has() 选择器匹配。
             for (const node of unchecked!) {
-                if (node.matches(combined)) {
+                if ((!fastReject || mightMatchFastReject(node, fastReject)) && node.matches(combined)) {
                     closest = node;
                     break;
                 }
@@ -256,6 +427,30 @@ function findSupersetSelectorKey(
     return undefined;
 }
 
+function mergeConsecutiveSelfTargets(
+    rules: readonly DeclarativeTargetRule[] | undefined,
+): DeclarativeTargetRule[] | undefined {
+    if (!rules || rules.length <= 1) return rules ? [...rules] : undefined;
+    const merged: DeclarativeTargetRule[] = [];
+    for (const rule of rules) {
+        const prev = merged[merged.length - 1];
+        if (
+            prev
+            && rule.match !== 'closest'
+            && prev.match !== 'closest'
+            && prev.reason === rule.reason
+            && prev.candidateKind === rule.candidateKind
+            && prev.atomic === rule.atomic
+            && prev.splitOnBr === rule.splitOnBr
+        ) {
+            prev.selector = [...selectors(prev.selector), ...selectors(rule.selector)];
+        } else {
+            merged.push({...rule});
+        }
+    }
+    return merged;
+}
+
 /**
  * 由无副作用的选择器数据构建站点适配器。所有选择器操作均按失败即拒绝处理，
  * 过期或不受支持的站点选择器不能中断候选发现。
@@ -269,7 +464,7 @@ export function createDeclarativeAdapter(
         ...rule,
         supersetKey: findSupersetSelectorKey(rule.selector, originalRules),
     }));
-    const targetRules = compileRules(definition.targets);
+    const targetRules = compileRules(mergeConsecutiveSelfTargets(definition.targets));
     const omitRules = compileRules(definition.omitFromTranslation).map((rule) => ({
         ...rule,
         supersetKey: findSupersetSelectorKey(rule.selector, originalRules),

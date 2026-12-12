@@ -1803,10 +1803,12 @@ describe('统一配置存储', () => {
         await expect(configStore.incrementConfigCount(3, 'count-operation-1')).resolves.toBe(13);
 
         expect(configStore.config.count).toBe(13);
-        expect(storageState.get('local:config')).toMatchObject({
+        expect(storageState.get('local:translationCount')).toEqual({
             count: 13,
+            operations: [{id: 'count-operation-1', delta: 3, count: 13}],
+        });
+        expect(storageState.get('local:config')).toMatchObject({
             __fluentConfigRevision: 4,
-            __fluentCountOperations: [{id: 'count-operation-1', delta: 3, count: 13}],
         });
         expect(configStore.getConfigRevision()).toBe(4);
         expect(configStore.getConfigHistorySnapshot()).toEqual(historyBefore);

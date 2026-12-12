@@ -824,7 +824,7 @@ describe('frame bridge cleanup after extension reload', () => {
     });
 
     it.each(['qq', 'netease', 'embedded'] as const)(
-        'detects passive WXT invalidation and releases an idle %s frame without another gesture', async kind => {
+        'detects passive WXT invalidation via visibility/focus and releases an idle %s frame without polling timers', async kind => {
             vi.useFakeTimers();
             try {
                 const {start, listeners, document, window} = await readingFrame(kind);
@@ -835,16 +835,19 @@ describe('frame bridge cleanup after extension reload', () => {
                 await start({get isInvalid() { return invalid; }, onInvalidated: () => releaseContextListener} as never);
                 const unsubscribe = mocks.subscribeConfig.mock.results[0].value;
                 expect(mocks.installStyles).toHaveBeenCalledOnce();
+                expect(vi.getTimerCount()).toBe(0);
                 invalid = true;
                 Reflect.deleteProperty(browser, 'runtime');
-                vi.advanceTimersByTime(5000);
+                const focusEvent = new Event('focus');
+                Object.defineProperty(focusEvent, 'isTrusted', {value: true});
+                window.dispatchEvent(focusEvent);
                 expect(mocks.removeStyles).toHaveBeenCalledOnce();
                 expect(mocks.removeRuntimeListener).toHaveBeenCalledOnce();
                 expect(unsubscribe).toHaveBeenCalledOnce();
                 expect(releaseContextListener).toHaveBeenCalledOnce();
                 expect(mocks.syncHighlight).toHaveBeenLastCalledWith(document, false);
                 expect([...listeners.values()].every(set => set.size === 0)).toBe(true);
-                expect(removeWindowListener.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(['pagehide', 'pageshow']));
+                expect(removeWindowListener.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(['pagehide', 'pageshow', 'focus']));
                 expect(vi.getTimerCount()).toBe(0);
             } finally { vi.useRealTimers(); }
         },
@@ -854,7 +857,7 @@ describe('frame bridge cleanup after extension reload', () => {
         'does not revive the %s frame when authorization returns after context disposal', async kind => {
             vi.useFakeTimers();
             try {
-                const {start, listeners} = await readingFrame(kind);
+                const {start, listeners, window} = await readingFrame(kind);
                 let resolve!: (value: unknown) => void;
                 mocks.sendMessage.mockReturnValue(new Promise(value => { resolve = value; }));
                 let invalid = false;
@@ -862,8 +865,11 @@ describe('frame bridge cleanup after extension reload', () => {
                 const starting = start({get isInvalid() { return invalid; }, onInvalidated: () => releaseContextListener} as never);
                 for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
                 expect(mocks.sendMessage).toHaveBeenCalledOnce();
+                expect(vi.getTimerCount()).toBe(0);
                 invalid = true;
-                vi.advanceTimersByTime(5000);
+                const focusEvent = new Event('focus');
+                Object.defineProperty(focusEvent, 'isTrusted', {value: true});
+                window.dispatchEvent(focusEvent);
                 resolve({enabled: true, revision: 1, sessionId: 1, fullPageMode: 'all', translationConfig: {
                     service: 'freeTranslation', model: '', sourceLanguage: 'en', targetLanguage: 'zh-CN',
                     thinking: false, useCache: true, enableAIContext: false, enableAIMultiSegment: false,
@@ -885,12 +891,15 @@ describe('frame bridge cleanup after extension reload', () => {
         vi.useFakeTimers();
         try {
             for (let index = 0; index < 24; index += 1) {
-                const {start, listeners} = await readingFrame('embedded');
+                const {start, listeners, window} = await readingFrame('embedded');
                 mocks.sendMessage.mockResolvedValue({enabled: true, revision: 0, sessionId: null});
                 let invalid = false;
                 await start({get isInvalid() { return invalid; }, onInvalidated: vi.fn()} as never);
+                expect(vi.getTimerCount()).toBe(0);
                 invalid = true;
-                vi.advanceTimersByTime(5000);
+                const focusEvent = new Event('focus');
+                Object.defineProperty(focusEvent, 'isTrusted', {value: true});
+                window.dispatchEvent(focusEvent);
                 expect(vi.getTimerCount()).toBe(0);
                 expect([...listeners.values()].every(set => set.size === 0)).toBe(true);
             }

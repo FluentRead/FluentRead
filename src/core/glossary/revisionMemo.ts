@@ -7,6 +7,7 @@
 import {buildGlossaryRevision, GLOSSARY_LIMITS, type GlossaryLibrary} from './model';
 
 const unavailable = Symbol('unavailable-glossary-data');
+const frozenRevisionCache = new WeakMap<readonly GlossaryLibrary[], string>();
 type Primitive = string | number | boolean | undefined;
 const libraryTextFields = ['id', 'name', 'sourceLanguage', 'targetLanguage'] as const;
 const entryTextFields = ['id', 'source', 'target'] as const;
@@ -29,7 +30,55 @@ function dataField(record: object, key: string | number): unknown {
     return descriptor && 'value' in descriptor ? descriptor.value : unavailable;
 }
 
-/** 每个调用者独立持有至多一份镜像，跨调用不信任数组/对象引用或持久化版本号。 */
+function isFrozenDataField(record: object, key: string | number): unknown {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key);
+    return descriptor && 'value' in descriptor && !descriptor.writable && !descriptor.configurable
+        ? descriptor.value : unavailable;
+}
+
+function isDeeplyFrozenPlainLibraries(libraries: readonly GlossaryLibrary[]): boolean {
+    if (!plainArray(libraries, GLOSSARY_LIMITS.libraries)) return false;
+    let totalEntries = 0;
+    for (let libraryIndex = 0; libraryIndex < libraries.length; libraryIndex += 1) {
+        const library = isFrozenDataField(libraries, libraryIndex);
+        if (!plainRecord(library) || !Object.isFrozen(library)) return false;
+        for (const key of libraryTextFields) {
+            const value = isFrozenDataField(library, key);
+            if (typeof value !== 'string' || value.length > libraryTextLimits[key]) return false;
+        }
+        if (typeof isFrozenDataField(library, 'enabled') !== 'boolean') return false;
+        const preset = Object.getOwnPropertyDescriptor(library, 'preset');
+        if (preset && (!('value' in preset) || preset.value !== undefined)) {
+            if (!('value' in preset) || preset.writable || preset.configurable
+                || !plainRecord(preset.value) || !Object.isFrozen(preset.value)) return false;
+            const id = isFrozenDataField(preset.value, 'id');
+            const version = isFrozenDataField(preset.value, 'version');
+            if (typeof id !== 'string' || id.length > 80 || typeof version !== 'number') return false;
+        }
+        const domains = isFrozenDataField(library, 'domains');
+        if (!plainArray(domains, GLOSSARY_LIMITS.domainsPerLibrary) || !Object.isFrozen(domains)) return false;
+        for (let domainIndex = 0; domainIndex < domains.length; domainIndex += 1) {
+            const domain = isFrozenDataField(domains, domainIndex);
+            if (typeof domain !== 'string' || domain.length > 256) return false;
+        }
+        const entries = isFrozenDataField(library, 'entries');
+        if (!plainArray(entries, GLOSSARY_LIMITS.entriesPerLibrary) || !Object.isFrozen(entries)) return false;
+        totalEntries += entries.length;
+        if (totalEntries > GLOSSARY_LIMITS.totalEntries) return false;
+        for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+            const entry = isFrozenDataField(entries, entryIndex);
+            if (!plainRecord(entry) || !Object.isFrozen(entry)) return false;
+            for (const key of entryTextFields) {
+                const value = isFrozenDataField(entry, key);
+                if (typeof value !== 'string' || value.length > (key === 'id' ? 80 : GLOSSARY_LIMITS.termLength * 2)) return false;
+            }
+            if (typeof isFrozenDataField(entry, 'caseSensitive') !== 'boolean') return false;
+        }
+    }
+    return true;
+}
+
+/** 每个调用者独立持有至多一份镜像；对深度冻结快照直接命中共享 WeakMap O(1) 快速路径，可变对象继续逐次复验标量镜像。 */
 export function createGlossaryRevisionMemoizer(): (
     libraries: readonly GlossaryLibrary[] | undefined,
     enabled: boolean | undefined,
@@ -41,6 +90,15 @@ export function createGlossaryRevisionMemoizer(): (
             mirror = null;
             revision = '';
             return buildGlossaryRevision(libraries, enabled);
+        }
+        if (libraries && Object.isFrozen(libraries)) {
+            const cachedFrozen = frozenRevisionCache.get(libraries);
+            if (cachedFrozen !== undefined) return cachedFrozen;
+            if (isDeeplyFrozenPlainLibraries(libraries)) {
+                const computed = buildGlossaryRevision(libraries, enabled);
+                frozenRevisionCache.set(libraries, computed);
+                return computed;
+            }
         }
         if (!plainArray(libraries, GLOSSARY_LIMITS.libraries)) return buildGlossaryRevision(libraries, enabled);
         let index = 0;

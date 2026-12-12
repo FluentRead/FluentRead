@@ -111,7 +111,21 @@ it('preserves a visible load failure and prevents late mounting after disposal',
     await startHtmlMediaFrameApp(ctx()); const dispose = ports.activate!();
     await vi.waitFor(() => expect(warning).toHaveBeenCalledWith('[FluentRead] HTML 媒体字幕加载失败', failure));
     dispose(); warning.mockRestore();
-    expect((await import('../entrypoints/youtubeEmbed.content')).default).toMatchObject({allFrames: true, runAt: 'document_start', matches: ['http://*/*', 'https://*/*']});
+    expect((await import('../entrypoints/youtubeEmbed.content')).default).toMatchObject({
+        allFrames: true,
+        runAt: 'document_start',
+        matches: [
+            '*://*.youtube.com/embed/*',
+            '*://youtube.com/embed/*',
+            '*://*.youtube-nocookie.com/embed/*',
+            '*://youtube-nocookie.com/embed/*',
+            '*://coursera.org/learn/*/lecture/*',
+            '*://www.coursera.org/learn/*/lecture/*',
+            '*://vimeo.com/*',
+            '*://www.vimeo.com/*',
+            '*://player.vimeo.com/*',
+        ],
+    });
 });
 
 

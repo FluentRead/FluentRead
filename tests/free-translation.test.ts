@@ -226,14 +226,14 @@ describe('Safari 免费池授权过滤', () => {
         expectNoProviderCalls();
     });
 
-    it('只有微软获授权仍保留完整混合池的普通逐段策略', async () => {
+    it('只有微软获授权时混合池高槽位批次仍由原生微软合批并跳过未授权标量服务', async () => {
         mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
         setGranted(['https://edge.microsoft.com/*']);
         microsoftMock.mockImplementation(async (texts: string[]) => texts.map(() => '有效译文'));
         const origin = Array.from({length: 9}, (_, index) => `This English paragraph number ${index} explains useful application settings.`);
         await expect(settle(freeTranslation(withProviderSnapshot({origin}, mockConfig)))).resolves.toEqual(origin.map(() => '有效译文'));
-        expect(microsoftMock).toHaveBeenCalledTimes(9);
-        expect(microsoftMock.mock.calls.every(call => call[0].length === 1)).toBe(true);
+        expect(microsoftMock).toHaveBeenCalledTimes(2);
+        expect(microsoftMock.mock.calls.map(call => call[0].length)).toEqual([8, 1]);
         expect(officialMock).not.toHaveBeenCalled();
         expect(mockConfig.freeTranslationOrder).toEqual(['microsoft', 'alibabaFree']);
     });
@@ -1564,15 +1564,15 @@ describe('owner-local bounded high-slot free batches', () => {
         originals[0] = 'Caller mutation after dispatch';
         mockConfig.freeTranslationOrder = ['google'];
         await vi.advanceTimersByTimeAsync(11_000);
-        // 基线逐槽传输在此仍未完成；这里检查实际 HTTP body/call，而非把逻辑调用当 HTTP 数。
+        // 基线逐槽传输在此仍未完成；自适应 [8, 16, 16, 16, 7] 把 63 槽压到 5 次真实 HTTP。
         expect(outcome).toEqual({value: expected});
-        expect(fetchMock).toHaveBeenCalledTimes(8);
-        expect(microsoftMock.mock.calls.map(call => call[0].length)).toEqual([8, 8, 8, 8, 8, 8, 8, 7]);
-        expect(fetchMock.mock.calls.map(call => JSON.parse(String(call[1].body)).length)).toEqual([8, 8, 8, 8, 8, 8, 8, 7]);
+        expect(fetchMock).toHaveBeenCalledTimes(5);
+        expect(microsoftMock.mock.calls.map(call => call[0].length)).toEqual([8, 16, 16, 16, 7]);
+        expect(fetchMock.mock.calls.map(call => JSON.parse(String(call[1].body)).length)).toEqual([8, 16, 16, 16, 7]);
         expect(maximum).toBe(2);
         expect(starts.every((time, index) => index === 0 || time - starts[index - 1]! >= 100)).toBe(true);
         expect(Date.now() - start).toBeLessThan(20_000);
-        expect(observations).toHaveLength(8);
+        expect(observations).toHaveLength(5);
         expect(observations.every(event => event.route === 'microsoft' && event.outcome === 'success')).toBe(true);
         expect(observations.reduce((sum, event) => sum + event.chars, 0)).toBe(1760);
         expect(googleOwnerMock).not.toHaveBeenCalled();
@@ -1620,8 +1620,8 @@ describe('owner-local bounded high-slot free batches', () => {
         vi.stubGlobal('fetch', fetchMock);
         const origins = ownerSlots();
         await expect(settle(freeTranslation(withProviderSnapshot({origin: origins}, mockConfig)))).resolves.toEqual(valid(origins));
-        expect(fetchMock).toHaveBeenCalledTimes(8);
-        expect(googleOwnerMock.mock.calls.map(call => call[0].length)).toEqual([8, 8, 8, 8, 8, 8, 8, 7]);
+        expect(fetchMock).toHaveBeenCalledTimes(5);
+        expect(googleOwnerMock.mock.calls.map(call => call[0].length)).toEqual([8, 16, 16, 16, 7]);
         expect(starts.every((time, index) => index === 0 || time - starts[index - 1]! >= 300)).toBe(true);
         expect(googleMock).not.toHaveBeenCalled();
         expect(microsoftMock).not.toHaveBeenCalled();
@@ -1629,7 +1629,7 @@ describe('owner-local bounded high-slot free batches', () => {
 
     it('escaped character bounds split small groups and a pre-existing long slot stays a singleton', async () => {
         mockConfig.freeTranslationOrder = ['microsoft'];
-        const origins = ['&'.repeat(500), ...Array.from({length: 8}, (_, index) => `Small prose ${index}`)];
+        const origins = ['&'.repeat(700), ...Array.from({length: 8}, (_, index) => `Small prose ${index}`)];
         microsoftMock.mockImplementation(async (texts: string[]) => valid(texts));
         await expect(settle(freeTranslation(withProviderSnapshot({origin: origins}, mockConfig)))).resolves.toEqual(valid(origins));
         expect(microsoftMock.mock.calls.map(call => call[0].length)).toEqual([1, 8]);
@@ -1637,9 +1637,9 @@ describe('owner-local bounded high-slot free batches', () => {
         // 不截断单槽，不为了满足小组大小而给同一 owner 增加总预算。
         expect(microsoftMock.mock.calls[1][0]).toEqual(origins.slice(1));
         microsoftMock.mockClear();
-        const bounded = Array.from({length: 9}, () => '&'.repeat(160));
+        const bounded = Array.from({length: 9}, () => '&'.repeat(320));
         await expect(settle(freeTranslation(withProviderSnapshot({origin: bounded}, mockConfig)))).resolves.toEqual(valid(bounded));
-        // 每槽保守估算 971，两槽 1942；第三槽会越过 2000，而单槽未超限。
+        // 每槽保守估算 1931，两槽 3862；第三槽越过 4000，而单槽未超限。
         expect(microsoftMock.mock.calls.map(call => call[0].length)).toEqual([2, 2, 2, 2, 1]);
     });
 
@@ -1802,25 +1802,28 @@ describe('owner-local bounded high-slot free batches', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('known unsupported direction pre-filtering does not promote a mixed pool into grouped native calls', async () => {
+    it('mixed pool enables native batching for native-capable providers while skipping unsupported direction candidates', async () => {
         mockConfig.freeTranslationOrder = ['yandexFree', 'microsoft'];
         microsoftMock.mockImplementation(async (texts: string[]) => valid(texts));
         const origins = ownerSlots();
         await expect(settle(freeTranslation(withProviderSnapshot({origin: origins, sourceLanguage: 'en', targetLanguage: 'zh-Hant'}, mockConfig)))).resolves.toEqual(valid(origins));
         expect(webMock).not.toHaveBeenCalled();
         expect(mockConfig.freeTranslationOrder).toEqual(['yandexFree', 'microsoft']);
-        expect(microsoftMock).toHaveBeenCalledTimes(63);
-        expect(microsoftMock.mock.calls.every(call => call[0].length === 1)).toBe(true);
+        expect(microsoftMock).toHaveBeenCalledTimes(5);
+        expect(microsoftMock.mock.calls.map(call => call[0].length)).toEqual([8, 16, 16, 16, 7]);
         expect(googleOwnerMock).not.toHaveBeenCalled();
     });
 
     it.each([
         {label: 'mixed pool', order: ['microsoft', 'volcengineFree', 'google']},
         {label: 'default full pool', order: undefined},
-    ])('$label keeps high-slot inputs on the original scalar candidate path', async ({order}) => {
+    ])('$label batches native-capable providers on high-slot inputs while falling back cleanly for scalar members', async ({order}) => {
         mockConfig.freeTranslationOrder = order;
         const configured = order ?? FREE_TRANSLATION_PROVIDERS.map(provider => provider.id);
         microsoftMock.mockImplementation(async (texts: string[]) => valid(texts));
+        googleOwnerMock.mockImplementation(async (texts: string[]) => valid(texts));
+        iflyrecBatchMock.mockImplementation(async (texts: string[]) => valid(texts));
+        vivaldiBatchMock.mockImplementation(async (texts: string[]) => valid(texts));
         googleMock.mockImplementation(async (text: string) => `译:${text}`);
         for (const mock of [webMock, chineseMock]) mock.mockImplementation(async (_id, text: string) => `译:${text}`);
         myMemoryMock.mockImplementation(async (request: {origin: string}) => `译:${request.origin}`);
@@ -1832,11 +1835,13 @@ describe('owner-local bounded high-slot free batches', () => {
         const observations: Array<{route: string; outcome: string; chars: number}> = [];
         const origins = ownerSlots();
         const request = freeTranslation(withProviderSnapshot(attachTranslationRouteObserver({origin: origins, requestTimeoutMs: 20_000}, event => observations.push(event)), mockConfig));
-        // native-only 设置不能在 dispatch 后改变已经冻结的混合池执行方式。
         mockConfig.freeTranslationOrder = ['microsoft', 'google'];
         await expect(settle(request)).resolves.toEqual(valid(origins));
         const submitted = [
             ...microsoftMock.mock.calls.flatMap(call => call[0]),
+            ...googleOwnerMock.mock.calls.flatMap(call => call[0]),
+            ...iflyrecBatchMock.mock.calls.flatMap(call => call[0]),
+            ...vivaldiBatchMock.mock.calls.flatMap(call => call[0]),
             ...googleMock.mock.calls.map(call => call[0]),
             ...[webMock, chineseMock].flatMap(mock => mock.mock.calls.map(call => call[1])),
             ...myMemoryMock.mock.calls.map(call => call[0].origin),
@@ -1847,9 +1852,7 @@ describe('owner-local bounded high-slot free batches', () => {
         ];
         expect(submitted).toHaveLength(63);
         expect([...submitted].sort()).toEqual([...origins].sort());
-        expect(microsoftMock.mock.calls.every(call => call[0].length === 1)).toBe(true);
-        expect(googleOwnerMock).not.toHaveBeenCalled();
-        expect(observations).toHaveLength(63);
+        expect(observations.length).toBeLessThan(63);
         expect(observations.every(event => configured.includes(event.route) && event.outcome === 'success')).toBe(true);
         expect(observations.reduce((sum, event) => sum + event.chars, 0)).toBe(1760);
         expect(vi.getTimerCount()).toBe(0);

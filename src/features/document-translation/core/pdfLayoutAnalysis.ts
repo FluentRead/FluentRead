@@ -1057,10 +1057,44 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         else {const draft = {lines: [line], kind, region, bounds: line}; drafts.push(draft); active.push(draft); lineDraft.set(line, draft);}
     }
 
+    interface IndexedDraft extends Rectangle {
+        readonly draft: DraftBlock;
+    }
+    const draftGrid = new PdfSpatialGrid<IndexedDraft>(Math.max(32, font * 4));
+    const removedDrafts = new Set<DraftBlock>();
+    const indexDraft = (draft: DraftBlock) => {
+        draftGrid.insert({
+            x: draft.bounds.x,
+            y: draft.bounds.y,
+            width: draft.bounds.width,
+            height: draft.bounds.height,
+            draft,
+        });
+    };
+    for (const draft of drafts) indexDraft(draft);
+
     for (let index = drafts.length - 1; index >= 0; index -= 1) {
         const draft = drafts[index];
-        if (draft.region?.kind !== 'table' || draft.lines.length < 2 || !drafts.some(other => other !== draft && overlaps(draft.bounds, other.bounds, -1))) continue;
-        drafts.splice(index, 1, ...draft.lines.map(line => ({...draft, lines: [line], bounds: line as Rectangle})));
+        if (draft.region?.kind !== 'table' || draft.lines.length < 2) continue;
+        const hasOverlap = draftGrid.query(draft.bounds, -1).some(item => !removedDrafts.has(item.draft) && item.draft !== draft);
+        if (!hasOverlap) continue;
+        removedDrafts.add(draft);
+        const splitDrafts = draft.lines.map(line => ({...draft, lines: [line], bounds: line as Rectangle}));
+        for (const split of splitDrafts) indexDraft(split);
+        drafts.splice(index, 1, ...splitDrafts);
+    }
+
+    const multiLineGrid = new PdfSpatialGrid<IndexedDraft>(Math.max(32, font * 4));
+    for (const draft of drafts) {
+        if (draft.lines.length > 1 && (draft.kind === 'text' || draft.kind === 'caption')) {
+            multiLineGrid.insert({
+                x: draft.bounds.x,
+                y: draft.bounds.y,
+                width: draft.bounds.width,
+                height: draft.bounds.height,
+                draft,
+            });
+        }
     }
     for (const draft of drafts) {
         const line = draft.lines[0];
@@ -1069,7 +1103,8 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         const centerY = line.y + line.height / 2;
         const loweredOperator = line.runs.find(run => /^[\p{L}\p{N}]$/u.test(run.text) && run.fontSize >= line.fontSize * 0.85
             && run.baseline - run.y <= line.fontSize * 0.25 && bottom(run) - run.baseline >= line.fontSize * 0.65);
-        if (drafts.some(other => other !== draft && other.lines.length > 1 && (other.kind === 'text' || other.kind === 'caption')
+        const candidates = multiLineGrid.query({x: centerX, y: centerY, width: 0, height: 0}, 0);
+        if (candidates.some(({draft: other}) => other !== draft
             && (line.fontSize <= other.lines[0].fontSize * 0.85 || loweredOperator && other.lines.some(peer => peer.runs.some(run => /[=∑∫∏]/u.test(run.text)
                 && loweredOperator.x >= right(run) && loweredOperator.x - right(run) <= run.fontSize * 1.5
                 && Math.abs(run.y - loweredOperator.y) <= run.fontSize * 0.35)))

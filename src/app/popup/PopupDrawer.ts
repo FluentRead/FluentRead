@@ -5,6 +5,7 @@
  * 模块边界：只导出受控抽屉组件；抽屉状态、内容和持久化仍由 PopupApp 管理。
  */
 import {ElDrawer} from 'element-plus/es/components/drawer/index';
+import 'element-plus/es/components/base/style/css';
 import 'element-plus/es/components/drawer/style/css';
 
 export default ElDrawer;

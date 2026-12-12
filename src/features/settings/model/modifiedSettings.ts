@@ -31,8 +31,10 @@ import {
 import {
   CONFIG_CREDENTIAL_FIELDS,
   isSensitiveConfigKey,
+  jsonValuesEqual,
   sanitizeConfigCredentials,
 } from '@/src/core/config/credentials';
+import {EXCLUDED_DIFF_FIELDS} from '@/src/core/config/diffLabels';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {cloneConfigValue} from '@/src/core/config/model/clone';
 import {parseApiKeyRequirementKey} from '@/src/core/config/validation';
@@ -402,6 +404,39 @@ const EXACT_FIELD_DESTINATIONS: Readonly<Record<string, ModifiedSettingDestinati
 };
 
 const DEFAULT_PUBLIC_SNAPSHOT = sanitizeConfigCredentials(normalizeConfig(new Config()));
+
+const MAPPING_DIFF_FIELDS: ReadonlySet<string> = new Set([
+  'translationAppearance',
+  'bilingualSentenceHighlightAppearance',
+  'model',
+  'customModel',
+  'customModels',
+  'modelThinking',
+  'smartRouting',
+  'serviceRegion',
+  'nativeBatchTranslationEnabled',
+  'requireApiKey',
+  'customBody',
+  'proxy',
+  'system_role',
+  'user_role',
+  'documentModel',
+  'documentCustomModel',
+]);
+
+function countMappingChanges(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): number {
+  let count = 0;
+  for (const key of Object.keys(before)) {
+    if (!jsonValuesEqual(before[key], after[key])) count += 1;
+  }
+  for (const key of Object.keys(after)) {
+    if (!Object.hasOwn(before, key)) count += 1;
+  }
+  return count;
+}
 
 function parseDiffKey(diffKey: string): {rootField: string; subKey?: string} {
   const dotIndex = diffKey.indexOf('.');
@@ -1171,4 +1206,34 @@ export function buildModifiedSettingsOverview(
   const normalizedCurrent = sanitizeConfigCredentials(normalizedModel);
   const diff = buildConfigDiff(baseline, normalizedCurrent);
   return toOverviewEntries(diff, baseline, normalizedCurrent, defaults, normalizedModel);
+}
+
+/**
+ * 轻量统计与默认配置的差异条目数，跳过人类可读格式化、分组排序与跳转锚点构造，
+ * 专供 Options 侧栏徽标在每次配置变更时 O(fields) 快速更新，并与 `buildModifiedSettingsOverview().count` 严格等价。
+ */
+export function countModifiedSettings(
+  currentConfig: unknown,
+  defaultConfig?: Config,
+): number {
+  const baseline = (defaultConfig
+    ? sanitizeConfigCredentials(normalizeConfig(defaultConfig))
+    : DEFAULT_PUBLIC_SNAPSHOT) as unknown as Record<string, unknown>;
+  const current = sanitizeConfigCredentials(normalizeConfig(currentConfig)) as unknown as Record<string, unknown>;
+
+  let changeCount = 0;
+  const visited = new Set<string>();
+  const visit = (field: string): void => {
+    if (visited.has(field) || EXCLUDED_DIFF_FIELDS.has(field)) return;
+    visited.add(field);
+    const before = baseline[field];
+    const after = current[field];
+    if (jsonValuesEqual(before, after)) return;
+    changeCount += MAPPING_DIFF_FIELDS.has(field)
+      ? countMappingChanges(before as Record<string, unknown>, after as Record<string, unknown>)
+      : 1;
+  };
+  for (const field of Object.keys(baseline)) visit(field);
+  for (const field of Object.keys(current)) visit(field);
+  return changeCount;
 }

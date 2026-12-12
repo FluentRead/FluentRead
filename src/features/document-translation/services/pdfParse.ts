@@ -484,21 +484,29 @@ function pdfMathGlyphStyles(items: readonly PdfTextItem[], styles: Record<string
 /** 剔除位于 Form XObject BBox 之外被 PDF 裁剪掉的不可见文字项，避免污染真实正文与标题。 */
 export function filterClippedFormTextAtoms(atoms: PdfLayoutAtom[], clipped: readonly PdfClippedTextOccurrence[]): PdfLayoutAtom[] {
     if (!clipped.length) return atoms;
-    const remaining = clipped.map(entry => ({
-        compact: entry.text.replace(/\s+/gu, ''),
-        x: entry.x,
-        y: entry.y,
-        used: false,
-    }));
+    const buckets = new Map<string, Array<{x: number; y: number; used: boolean}>>();
+    for (const entry of clipped) {
+        const compact = entry.text.replace(/\s+/gu, '');
+        const list = buckets.get(compact);
+        const item = {x: entry.x, y: entry.y, used: false};
+        if (list) list.push(item);
+        else buckets.set(compact, [item]);
+    }
     return atoms.filter(atom => {
         const compact = atom.text.replace(/\s+/gu, '');
         if (!compact) return true;
-        const match = remaining.find(entry => !entry.used && entry.compact === compact
-            && Math.abs(entry.x - atom.x) <= Math.max(4, atom.fontSize * 0.5)
-            && Math.abs(entry.y - atom.baseline) <= Math.max(4, atom.fontSize * 0.5));
-        if (!match) return true;
-        match.used = true;
-        return false;
+        const bucket = buckets.get(compact);
+        if (!bucket) return true;
+        const tolerance = Math.max(4, atom.fontSize * 0.5);
+        for (const entry of bucket) {
+            if (!entry.used
+                && Math.abs(entry.x - atom.x) <= tolerance
+                && Math.abs(entry.y - atom.baseline) <= tolerance) {
+                entry.used = true;
+                return false;
+            }
+        }
+        return true;
     });
 }
 

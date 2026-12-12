@@ -112,6 +112,62 @@ export function createImageTextSegmentationInput(pixels:Uint8ClampedArray,width:
     return input;
 }
 
+/** 优先使用浏览器硬件 createImageBitmap + OffscreenCanvas 缩放到目标尺寸，不可用时无缝回退到纯 JS 三角低通路径。 */
+export async function createImageTextSegmentationInputAsync(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+): Promise<Float32Array> {
+    const size = geometry(width, height);
+    if (!(pixels instanceof Uint8ClampedArray) || pixels.length !== width * height * 4) {
+        throw new Error('文字分割原始像素无效');
+    }
+    if (
+        typeof createImageBitmap === 'function'
+        && typeof OffscreenCanvas !== 'undefined'
+        && typeof ImageData !== 'undefined'
+    ) {
+        let bitmap: ImageBitmap | undefined;
+        try {
+            const imageData = new ImageData(new Uint8ClampedArray(pixels), width, height);
+            bitmap = await createImageBitmap(imageData, {
+                resizeWidth: size.width,
+                resizeHeight: size.height,
+                resizeQuality: 'high',
+            });
+            const canvas = new OffscreenCanvas(size.width, size.height);
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, size.width, size.height);
+                ctx.drawImage(bitmap, 0, 0, size.width, size.height);
+                const resized = ctx.getImageData(0, 0, size.width, size.height).data;
+                const input = new Float32Array(PLANE * 3);
+                const plane2 = PLANE * 2;
+                const outW = size.width;
+                const outH = size.height;
+                for (let y = 0; y < outH; y += 1) {
+                    const dstRow = y * SIDE;
+                    const srcRow = y * outW * 4;
+                    for (let x = 0; x < outW; x += 1) {
+                        const src = srcRow + x * 4;
+                        const dst = dstRow + x;
+                        input[dst] = INV255_LUT[resized[src]!]!;
+                        input[PLANE + dst] = INV255_LUT[resized[src + 1]!]!;
+                        input[plane2 + dst] = INV255_LUT[resized[src + 2]!]!;
+                    }
+                }
+                return input;
+            }
+        } catch {
+            // 浏览器环境不支持 resize 选项或离屏画布回读时，回退至确定性 JS 路径。
+        } finally {
+            bitmap?.close?.();
+        }
+    }
+    return createImageTextSegmentationInput(pixels, width, height);
+}
+
 export interface ImageTextSegmentationSupport extends ImageDetectionSupport {dispose():void}
 
 /** 接管同次 Worker 返回的自有量化输出；调用方不得再修改或转移它，释放后所有旧查询失效。 */

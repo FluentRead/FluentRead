@@ -63,7 +63,7 @@ const readGlossaryRevision = createGlossaryRevisionMemoizer();
 // 调试相关
 const isDev = process.env.NODE_ENV === 'development';
 const VIDEO_COUNT_SAVE_INTERVAL = 10_000;
-const TRANSLATION_COUNT_SAVE_INTERVAL = 500;
+const TRANSLATION_COUNT_SAVE_INTERVAL = 5_000;
 const COUNT_SAVE_RETRY_INTERVAL = 1_000;
 const COUNT_SAVE_MAX_AUTOMATIC_RETRIES = 3;
 const DEFAULT_TRANSLATION_TIMEOUT_MS = 45_000;
@@ -340,6 +340,13 @@ function scheduleVideoCountSave(): void {
 
 function flushVideoCountSave(): void {
   void videoCountPersistence.flush();
+}
+
+if (typeof globalThis.addEventListener === 'function') {
+  globalThis.addEventListener('pagehide', () => {
+    flushTranslationCountSave();
+    flushVideoCountSave();
+  });
 }
 
 /** 在任何语言预检、上下文或排队等待前，冻结单条和数组共用的请求字段。 */

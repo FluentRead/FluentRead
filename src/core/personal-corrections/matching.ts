@@ -16,6 +16,11 @@ import {
 
 export const PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT = 64;
 
+export interface PersonalCorrectionLookupOptions {
+    /** 仅执行精确匹配与冲突隔离，跳过倒排词元索引构建与 Dice 近似推荐扫描（供全文翻译热路径使用）。 */
+    readonly exactOnly?: boolean;
+}
+
 interface IndexedCorrectionEntry {
     readonly entry: PersonalCorrectionRecord;
     readonly order: number;
@@ -300,7 +305,11 @@ function getStateIndex(state: PersonalCorrectionState): StateIndex {
     return built;
 }
 
-function lookupWithIndex(index: StateIndex, query: CorrectionQuery): PersonalCorrectionLookup {
+function lookupWithIndex(
+    index: StateIndex,
+    query: CorrectionQuery,
+    options?: PersonalCorrectionLookupOptions,
+): PersonalCorrectionLookup {
     const projectId = index.materialToProject.get(query.materialId);
     const buckets: ScopeBucket[] = [];
     const materialBucket = index.buckets.get(bucketKey(query.sourceLanguage, query.targetLanguage, 'material', query.materialId, query.context));
@@ -330,6 +339,7 @@ function lookupWithIndex(index: StateIndex, query: CorrectionQuery): PersonalCor
     }
     const conflicts = hasConflict ? exact : [];
     const selected = conflicts.length ? undefined : exact.find(entry => entry.scope.kind === 'material') || exact[0];
+    if (options?.exactOnly) return {exact: selected, suggestions: [], conflicts};
 
     for (const bucket of buckets) ensureBucketInvertedIndex(bucket);
     const queryTokenList = exactItems.length ? exactItems[0]!.tokenStrings! : [...tokens(query.source)];
@@ -389,14 +399,22 @@ function lookupWithIndex(index: StateIndex, query: CorrectionQuery): PersonalCor
     return {exact: selected, suggestions: top.map(candidate => candidate.entry), conflicts};
 }
 
-export function lookupPersonalCorrection(state: PersonalCorrectionState, value: CorrectionQuery): PersonalCorrectionLookup {
+export function lookupPersonalCorrection(
+    state: PersonalCorrectionState,
+    value: CorrectionQuery,
+    options?: PersonalCorrectionLookupOptions,
+): PersonalCorrectionLookup {
     const query = validateCorrectionQuery(value);
     if (state.entries.length === 0) return {exact: undefined, suggestions: [], conflicts: []};
-    return lookupWithIndex(getStateIndex(state), query);
+    return lookupWithIndex(getStateIndex(state), query, options);
 }
 
 /** 有界批量查询个人校订；每条查询保持与单条 lookup 完全一致的精确匹配、冲突隔离和近似建议语义。 */
-export function lookupPersonalCorrectionBatch(state: PersonalCorrectionState, queries: readonly CorrectionQuery[]): PersonalCorrectionLookup[] {
+export function lookupPersonalCorrectionBatch(
+    state: PersonalCorrectionState,
+    queries: readonly CorrectionQuery[],
+    options?: PersonalCorrectionLookupOptions,
+): PersonalCorrectionLookup[] {
     if (!Array.isArray(queries) || queries.length > PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT) {
         throw new PersonalCorrectionError(`批量校订查询最多支持 ${PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT} 条`);
     }
@@ -405,5 +423,5 @@ export function lookupPersonalCorrectionBatch(state: PersonalCorrectionState, qu
         return validated.map(() => ({exact: undefined, suggestions: [], conflicts: []}));
     }
     const index = getStateIndex(state);
-    return validated.map(query => lookupWithIndex(index, query));
+    return validated.map(query => lookupWithIndex(index, query, options));
 }

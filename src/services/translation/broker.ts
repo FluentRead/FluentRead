@@ -19,6 +19,7 @@ import {
     type TranslationBatchRequestMessage,
     type TranslationBroker,
     type TranslationBrokerDependencies,
+    type TranslationProviderConfigSnapshot,
     type TranslationRequestMessage,
     type TranslationSingleRequestMessage,
 } from './types';
@@ -112,6 +113,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
     const readGlossaryRevision = createGlossaryRevisionMemoizer();
     const compositeRouting = createCompositeTranslationRoutingState({now});
     const logger = deps.logger ?? console;
+    let readySettled = false;
+    void Promise.resolve(deps.ready).then(() => { readySettled = true; }, () => undefined);
     const requestScheduler = deps.requestScheduler ?? createTranslationRequestScheduler(
         () => deps.getConfig() as unknown as {
             maxConcurrentTranslations?: unknown;
@@ -203,9 +206,13 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
 
         // deadline 从公开入口开始计时（与统计开始时间共用一次时钟读取），配置水合不能让上层剩余预算重新获得完整时长。
         const explicitProviderBudget = getExplicitTranslationBudget(message);
-        // 水合仍有独立的有界等待；不得先读取未就绪的服务/设置决定此次 AI 默认。
-        await runWithinDeadline(() => deps.ready,
-            providerStartedAt + (explicitProviderBudget ?? DEFAULT_PROVIDER_TIMEOUT_MS), now, requestControl?.signal);
+        // 水合已完成时跳过 setTimeout / AbortController / Promise.race 分配，仅校验剩余截止时间。
+        if (!readySettled) {
+            await runWithinDeadline(() => deps.ready,
+                providerStartedAt + (explicitProviderBudget ?? DEFAULT_PROVIDER_TIMEOUT_MS), now, requestControl?.signal);
+        } else {
+            getRemainingDeadlineMs(providerStartedAt + (explicitProviderBudget ?? DEFAULT_PROVIDER_TIMEOUT_MS), now);
+        }
         throwIfRequestAborted(requestControl?.signal);
 
         // 步骤 1：圈选等受信后台事务沿用开始时的 symbol 快照；未附着的公开请求复用已冻结基线，仅在可变配置输入时复制冻结。
@@ -312,9 +319,38 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             throw new PrivacyProtectionError('PRIVACY_IMAGE_BLOCKED');
         }
         // 阻止模式先检查完整输入，不能先发送无敏感词的网页摘要，再发现正文需要阻止。
+        // 预检通过代表未命中任何敏感规则且无需脱敏；记录已验证字段供 providerTransport 跳过二次正则扫描。
+        let privacyBlockPreflight: {
+            readonly origin: string | readonly string[];
+            readonly context: string;
+            readonly pageContext: string;
+            readonly subtitleContext: string;
+            readonly discourseContext: string;
+            readonly sourceLanguageDetectionText: string;
+            readonly service: string;
+            readonly privacyProtection: TranslationProviderConfigSnapshot['privacyProtection'];
+            readonly privacyProtectionSecretTerms: TranslationProviderConfigSnapshot['privacyProtectionSecretTerms'];
+            readonly system_role: TranslationProviderConfigSnapshot['system_role'];
+            readonly user_role: TranslationProviderConfigSnapshot['user_role'];
+            readonly customBody: TranslationProviderConfigSnapshot['customBody'];
+        } | undefined;
         if (current.privacyProtection?.enabled && current.privacyProtection.mode === 'block') {
             const preflight = preparePrivacyRequest(message, current, observePrivacy);
             preflight.dispose();
+            privacyBlockPreflight = {
+                origin: message.origin,
+                context: message.context ?? '',
+                pageContext: message.pageContext ?? '',
+                subtitleContext: message.subtitleContext ?? '',
+                discourseContext: message.discourseContext ?? '',
+                sourceLanguageDetectionText: message.sourceLanguageDetectionText ?? '',
+                service: selectedService,
+                privacyProtection: current.privacyProtection,
+                privacyProtectionSecretTerms: current.privacyProtectionSecretTerms,
+                system_role: current.system_role,
+                user_role: current.user_role,
+                customBody: current.customBody,
+            };
         }
         if (imageInput && Array.isArray(message.origin) && message.origin.length > 0) {
             throw new Error('图片识别请求必须使用单条原文');
@@ -526,7 +562,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             ownershipKey: requestControl?.ownershipKey,
             privateContext: glossarySource?.privateContext,
             trace,
-        };
+            ...(privacyBlockPreflight ? {privacyBlockPreflight} : {}),
+        } as TranslationRequestExecution;
         const credentialConfig = message.modelOverride
             ? {
                 ...current,

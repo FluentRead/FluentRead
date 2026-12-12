@@ -390,8 +390,26 @@ function isLiveDataDisplay(element: Element, isProtected: (element: Element) => 
         const value = readTranslationTextNode(first as Text, options);
         return value.length <= 128 && isNonTranslatableLiveData(value);
     }
+    // 无分配预检直接子节点：普通块级容器遇首个未保护块子元素即刻退出，避免每节点构造 childNodes 与栈数组。
+    let directCount = 0;
+    let hasInlineElementChild = false;
+    let flatText = '';
+    for (let child: ChildNode | null = first; child; child = child.nextSibling) {
+        directCount += 1;
+        if (directCount > 31) return false;
+        if (child.nodeType === 3) {
+            const value = readTranslationTextNode(child as Text, options);
+            if (flatText.length + value.length > 128) return false;
+            flatText += value;
+        } else if (child.nodeType === 1) {
+            const descendant = child as Element;
+            if (isProtected(descendant)) continue;
+            if (!liveDataInlineTags.has(getElementTagName(descendant))) return false;
+            hasInlineElementChild = true;
+        }
+    }
+    if (!hasInlineElementChild) return isNonTranslatableLiveData(flatText);
     const rootChildren = element.childNodes;
-    if (rootChildren.length > 31) return false;
     const stack: Node[] = [];
     for (let index = rootChildren.length - 1; index >= 0; index -= 1) stack.push(rootChildren[index]!);
     let text = '';

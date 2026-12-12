@@ -1,8 +1,8 @@
 /**
  * @file src/services/translation/cache.ts
  *
- * 文件职责：实现扩展自有的翻译结果缓存，统一键规范化、确定超限写入的早拒绝、TTL、可配置双容量限制、内存热层和 Dexie 持久层。
- * 主要内容：定义缓存 identity/record、canonicalize 与 buildTranslationCacheKey，维护 FluentReadCacheDatabase 与事务内增量用量汇总，并通过 translationCache 提供读取、写入、按短窗口合批写回的持久化 LRU、过期清理、阈值设置和用量统计；缓存读写故障降级，管理故障向 UI 如实报告。 可核对的公开符号包括 TRANSLATION_CACHE_VERSION、TRANSLATION_CACHE_TTL_MS、TRANSLATION_CACHE_MAX_ENTRY_BYTES、TRANSLATION_CACHE_MEMORY_ENTRIES、TranslationCacheIdentity、TranslationCacheRecord。
+ * 文件职责：实现扩展自有的翻译结果缓存，统一键规范化、确定超限写入的早拒绝、TTL、可配置双容量限制、有界字节内存热层和 Dexie 持久层。
+ * 主要内容：定义缓存 identity/record、canonicalize 与两段式前缀摘要 buildTranslationCacheKey，维护 FluentReadCacheDatabase 与事务内增量用量汇总，并通过 translationCache 提供读取、直接/合批写回、粗粒度持久化 LRU、过期清理、阈值设置和用量统计；缓存读写故障降级，管理故障向 UI 如实报告。 可核对的公开符号包括 TRANSLATION_CACHE_VERSION、TRANSLATION_CACHE_TTL_MS、TRANSLATION_CACHE_MAX_ENTRY_BYTES、TRANSLATION_CACHE_MEMORY_ENTRIES、TRANSLATION_CACHE_MEMORY_MAX_BYTES、TRANSLATION_CACHE_TOUCH_MIN_DELTA_MS、TranslationCacheIdentity、TranslationCacheRecord。
  * 模块边界：本文件位于翻译 application service 层，负责用例编排和端口契约；不挂载页面 UI，且不应把某家供应商的网络细节扩散到 feature，具体 HTTP 协议由 providers/platform 实现。
  */
 
@@ -17,9 +17,15 @@ import {
 export const TRANSLATION_CACHE_VERSION = 3;
 export const TRANSLATION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const TRANSLATION_CACHE_MAX_ENTRY_BYTES = 256 * 1024;
-export const TRANSLATION_CACHE_MEMORY_ENTRIES = 384;
+export const TRANSLATION_CACHE_MEMORY_ENTRIES = 4096;
+export const TRANSLATION_CACHE_MEMORY_MAX_BYTES = 4 * 1024 * 1024;
 /** 命中后访问时间只是 LRU 排序提示；短窗口内合并为一次读写事务，避免整页命中逐条排队写库。 */
 export const TRANSLATION_CACHE_TOUCH_FLUSH_MS = 32;
+/** 粗粒度持久化 LRU 阈值：60 秒内的重复命中仅推进 L1 内存顺序，不再触发 IndexedDB 写放大。 */
+export const TRANSLATION_CACHE_TOUCH_MIN_DELTA_MS = 60_000;
+/** 延迟写回合并窗口与条目上限：将短时间内并发产生的单条/小批写入折叠为单次 IndexedDB 批量事务。 */
+export const TRANSLATION_CACHE_WRITE_COALESCE_MS = 120;
+export const TRANSLATION_CACHE_WRITE_COALESCE_MAX_ENTRIES = 64;
 /** 常规写入且未超容量时，过期索引全扫按短周期节流；读取路径仍逐条校验 TTL，保证不返回过期译文。 */
 const TRANSLATION_CACHE_EXPIRED_SWEEP_INTERVAL_MS = 60_000;
 /** 启动期 setLimits 与 cleanup 紧邻触发时跳过重复维护事务，避免 SW 冷启动多跑一次整库扫表。 */
@@ -48,8 +54,13 @@ const MAX_SORTED_KEY_SHAPES = 256;
 const MAX_RECENT_KEY_SHAPES = 4;
 const MAX_CACHE_KEY_MEMO = 512;
 const MAX_CACHE_KEY_MEMO_PAYLOAD_LENGTH = 2048;
+const MAX_LARGE_FIELD_DIGEST_MEMO = 128;
+const MAX_PREFIX_DIGEST_MEMO = 256;
+const LARGE_FIELD_DIGEST_THRESHOLD = 256;
 const sortedKeyShapes = new Map<string, SortedKeyShape>();
 const cacheKeyMemo = new Map<string, string>();
+const largeFieldDigestMemo = new Map<string, string>();
+const prefixDigestMemo = new Map<string, string>();
 const recentKeyShapes: SortedKeyShape[] = [];
 
 function sameKeyOrder(left: readonly string[], right: readonly string[]): boolean {
@@ -135,15 +146,29 @@ export function canonicalize(value: unknown): string {
   return stringifySimpleString(String(value));
 }
 
-/**
- * 从结构化请求身份生成带版本的不可读 key。
- * 版本号允许未来修改缓存协议，而不会误用旧协议留下的数据。
- */
-export function buildTranslationCacheKey(identity: TranslationCacheIdentity): string {
-  const payload = canonicalize({
-    version: TRANSLATION_CACHE_VERSION,
-    ...identity,
-  });
+function digestLargeField(value: string): string {
+  const cached = largeFieldDigestMemo.get(value);
+  if (cached !== undefined) return cached;
+  const digest = `["__sha256__","${sha256Hex(value)}"]`;
+  if (largeFieldDigestMemo.size >= MAX_LARGE_FIELD_DIGEST_MEMO) {
+    largeFieldDigestMemo.delete(largeFieldDigestMemo.keys().next().value!);
+  }
+  largeFieldDigestMemo.set(value, digest);
+  return digest;
+}
+
+function getPrefixDigest(prefixPayload: string): string {
+  const cached = prefixDigestMemo.get(prefixPayload);
+  if (cached !== undefined) return cached;
+  const digest = sha256Hex(prefixPayload);
+  if (prefixDigestMemo.size >= MAX_PREFIX_DIGEST_MEMO) {
+    prefixDigestMemo.delete(prefixDigestMemo.keys().next().value!);
+  }
+  prefixDigestMemo.set(prefixPayload, digest);
+  return digest;
+}
+
+function memoizeCacheKey(payload: string): string {
   if (payload.length > MAX_CACHE_KEY_MEMO_PAYLOAD_LENGTH) {
     return `v${TRANSLATION_CACHE_VERSION}:${sha256Hex(payload)}`;
   }
@@ -155,6 +180,34 @@ export function buildTranslationCacheKey(identity: TranslationCacheIdentity): st
   }
   cacheKeyMemo.set(payload, key);
   return key;
+}
+
+/**
+ * 从结构化请求身份生成带版本的不可读 key。
+ * 两段式前缀摘要：当身份包含 sourceText 时，先对共享配置与长字段（如 4KB pageContext）做稳定前缀哈希并缓存，
+ * 避免同页数百段重复转义和散列整份 pageContext。
+ */
+export function buildTranslationCacheKey(identity: TranslationCacheIdentity): string {
+  if (identity.sourceText !== undefined) {
+    const rawKeys = Object.keys(identity);
+    const shape = getSortedKeyShape(rawKeys);
+    let prefixPayload = `{"version":${TRANSLATION_CACHE_VERSION}`;
+    for (let index = 0; index < shape.keys.length; index += 1) {
+      const key = shape.keys[index]!;
+      if (key === 'sourceText' || key === 'version') continue;
+      const item = identity[key];
+      if (typeof item === 'undefined') continue;
+      prefixPayload += `,${shape.prefixes[index]!}${typeof item === 'string' && item.length > LARGE_FIELD_DIGEST_THRESHOLD ? digestLargeField(item) : canonicalize(item)}`;
+    }
+    prefixPayload += '}';
+    const prefixDigest = getPrefixDigest(prefixPayload);
+    return memoizeCacheKey(`${prefixDigest}\0${canonicalize(identity.sourceText)}`);
+  }
+  const payload = canonicalize({
+    version: TRANSLATION_CACHE_VERSION,
+    ...identity,
+  });
+  return memoizeCacheKey(payload);
 }
 
 // 每次写缓存都要量两个字符串。可用性仍按调用时检查（无痕/精简环境可能没有
@@ -217,15 +270,21 @@ function shouldPruneOnWrite(
 }
 
 /**
- * 翻译缓存由后台统一持有，IndexedDB 之外再保留一层小型热数据内存缓存。
+ * 翻译缓存由后台统一持有，IndexedDB 之外再保留一层带条目数与总字节双上限的热数据内存缓存。
  * 读取、写入和维护失败会降级为未命中，使无痕模式、禁用 IndexedDB 或配额不足时仍能翻译。
  */
 class TranslationCache {
   private readonly memory = new Map<string, TranslationCacheRecord>();
+  private memoryBytes = 0;
   /** 待写回的访问时间：按 key 保留最新时间与记录创建时间，写回时拒绝被替换的新记录。 */
   private readonly pendingTouches = new Map<string, {createdAt: number; lastAccessedAt: number}>();
   private touchFlushTimer: ReturnType<typeof setTimeout> | undefined;
   private inFlightTouchFlush: Promise<void> | undefined;
+  /** 写后合并缓冲：立即进入 L1 内存，短窗口或满 64 条时合批落盘。 */
+  private readonly pendingWrites = new Map<string, TranslationCacheRecord>();
+  private pendingWriteWaiters: Array<(ok: boolean) => void> = [];
+  private writeFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  private inFlightWriteFlush: Promise<void> | undefined;
   private limits = normalizeTranslationCacheLimits(undefined);
   private clearEpoch = 0;
   private contentRevision = 0;
@@ -248,12 +307,23 @@ class TranslationCache {
     return this.keyRevisions.get(key) ?? 0;
   }
 
+  private deleteMemoryEntry(key: string): void {
+    const existing = this.memory.get(key);
+    if (!existing) return;
+    this.memory.delete(key);
+    this.memoryBytes -= existing.byteSize;
+  }
+
   private remember(record: TranslationCacheRecord): void {
-    this.memory.delete(record.key);
+    this.deleteMemoryEntry(record.key);
     this.memory.set(record.key, record);
-    while (this.memory.size > TRANSLATION_CACHE_MEMORY_ENTRIES) {
+    this.memoryBytes += record.byteSize;
+    while (
+      this.memory.size > TRANSLATION_CACHE_MEMORY_ENTRIES
+      || (this.memoryBytes > TRANSLATION_CACHE_MEMORY_MAX_BYTES && this.memory.size > 1)
+    ) {
       const oldestKey = this.memory.keys().next().value as string;
-      this.memory.delete(oldestKey);
+      this.deleteMemoryEntry(oldestKey);
     }
   }
 
@@ -274,7 +344,7 @@ class TranslationCache {
     await translationCacheDb.entries.bulkDelete(keys);
     this.contentRevision += 1;
     this.pruneRevision += 1;
-    keys.forEach((key) => this.memory.delete(key));
+    keys.forEach((key) => this.deleteMemoryEntry(key));
     totals.entries -= keys.length;
   }
 
@@ -306,6 +376,7 @@ class TranslationCache {
   }
 
   private async maintain(now: number): Promise<TranslationCacheStats> {
+    await this.flushPendingWrites();
     await this.flushPendingTouches();
     const epoch = this.clearEpoch;
     return translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
@@ -319,14 +390,18 @@ class TranslationCache {
   }
 
   private touch(record: TranslationCacheRecord, now: number): void {
-    record.lastAccessedAt = Math.max(record.lastAccessedAt, now);
+    const shouldPersist = now - record.lastAccessedAt >= TRANSLATION_CACHE_TOUCH_MIN_DELTA_MS;
+    if (shouldPersist) {
+      record.lastAccessedAt = now;
+    }
     this.remember(record);
+    if (!shouldPersist) return;
     // 同一记录对象的访问时间单调递增，直接覆盖即可；写回时再与库内时间取最大值。
     this.pendingTouches.set(record.key, {createdAt: record.createdAt, lastAccessedAt: record.lastAccessedAt});
     this.touchFlushTimer ??= setTimeout(() => { void this.flushTouches(); }, TRANSLATION_CACHE_TOUCH_FLUSH_MS);
   }
 
-  /** 写入、淘汰和统计都依赖库内 LRU 顺序；进入这些事务前循环排空全部在途与新排队的访问时间。 */
+  /** 淘汰和统计依赖库内 LRU 顺序；进入维护事务前排空在途与待刷访问时间。 */
   private async flushPendingTouches(): Promise<void> {
     while (this.inFlightTouchFlush || this.touchFlushTimer !== undefined) {
       if (this.inFlightTouchFlush) {
@@ -366,6 +441,122 @@ class TranslationCache {
     await task;
   }
 
+  /** 排空全部延迟合并写入；clear / getStats / setLimits / cleanup 及直接写入前均调用此屏障。 */
+  async flushPendingWrites(): Promise<void> {
+    while (this.inFlightWriteFlush || this.writeFlushTimer !== undefined || this.pendingWrites.size > 0) {
+      if (this.inFlightWriteFlush) {
+        await this.inFlightWriteFlush;
+        continue;
+      }
+      if (this.writeFlushTimer !== undefined) {
+        clearTimeout(this.writeFlushTimer);
+        this.writeFlushTimer = undefined;
+      }
+      await this.drainWriteBuffer();
+    }
+  }
+
+  private async drainWriteBuffer(): Promise<void> {
+    this.writeFlushTimer = undefined;
+    const records = [...this.pendingWrites.values()];
+    const waiters = this.pendingWriteWaiters;
+    this.pendingWrites.clear();
+    this.pendingWriteWaiters = [];
+    const epoch = this.clearEpoch;
+    const latestNow = records.reduce((max, item) => Math.max(max, item.createdAt), 0);
+    const task = (async () => {
+      let ok = false;
+      try {
+        await translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
+          if (epoch !== this.clearEpoch) return;
+          const totals = await this.readTotals();
+          const keys = records.map((record) => record.key);
+          const previousRecords = await translationCacheDb.entries.bulkGet(keys);
+          for (let index = 0; index < records.length; index += 1) {
+            const record = records[index]!;
+            const previous = previousRecords[index];
+            totals.bytes += record.byteSize - (previous?.byteSize ?? 0);
+            if (!previous) totals.entries += 1;
+          }
+          await translationCacheDb.entries.bulkPut(records);
+          this.contentRevision += 1;
+          for (const key of keys) this.bumpKeyRevision(key);
+          if (shouldPruneOnWrite(totals, this.limits, this.lastExpiredSweepAt, latestNow)) {
+            await this.prune(totals, latestNow);
+          }
+          await translationCacheDb.totals.put(totals);
+          ok = true;
+        });
+      } catch (error) {
+        console.warn('[FluentRead] translation cache write failed:', error);
+      } finally {
+        this.inFlightWriteFlush = undefined;
+        for (const resolve of waiters) resolve(ok);
+      }
+    })();
+    this.inFlightWriteFlush = task;
+    await task;
+  }
+
+  private buildValidatedRecord(key: string, translation: string, now: number): TranslationCacheRecord | null {
+    // UTF-16 单元数只是字节下界：仅提前拒绝确定超限的字符串，其余仍按原计费。
+    if (typeof key === 'string' && typeof translation === 'string'
+      && key.length + translation.length > TRANSLATION_CACHE_MAX_ENTRY_BYTES) return null;
+    const byteSize = getByteSize(key) + getByteSize(translation);
+    if (!translation || byteSize > TRANSLATION_CACHE_MAX_ENTRY_BYTES) return null;
+    return {
+      key,
+      translation,
+      createdAt: now,
+      lastAccessedAt: now,
+      expiresAt: now + TRANSLATION_CACHE_TTL_MS,
+      byteSize,
+    };
+  }
+
+  /** 延迟合并写入：立即更新 L1 热层，在短窗口或达到 64 条时单事务批量落盘。 */
+  setDeferred(key: string, translation: string, now = Date.now()): Promise<boolean> {
+    const record = this.buildValidatedRecord(key, translation, now);
+    if (!record) return Promise.resolve(false);
+    return this.enqueueDeferredRecords([record]);
+  }
+
+  setManyDeferred(entries: readonly {key: string; value: string}[], now = Date.now()): Promise<boolean> {
+    if (entries.length === 0) return Promise.resolve(true);
+    const records: TranslationCacheRecord[] = [];
+    for (const {key, value} of entries) {
+      if (typeof key !== 'string' || typeof value !== 'string' || !value) continue;
+      const record = this.buildValidatedRecord(key, value, now);
+      if (record) records.push(record);
+    }
+    if (records.length === 0) return Promise.resolve(false);
+    return this.enqueueDeferredRecords(records);
+  }
+
+  private enqueueDeferredRecords(records: readonly TranslationCacheRecord[]): Promise<boolean> {
+    for (const record of records) {
+      this.pendingTouches.delete(record.key);
+      this.contentRevision += 1;
+      this.bumpKeyRevision(record.key);
+      this.remember(record);
+      this.pendingWrites.set(record.key, record);
+    }
+    return new Promise<boolean>((resolve) => {
+      this.pendingWriteWaiters.push(resolve);
+      if (this.pendingWrites.size >= TRANSLATION_CACHE_WRITE_COALESCE_MAX_ENTRIES) {
+        if (this.writeFlushTimer !== undefined) {
+          clearTimeout(this.writeFlushTimer);
+          this.writeFlushTimer = undefined;
+        }
+        if (!this.inFlightWriteFlush) void this.drainWriteBuffer();
+        return;
+      }
+      this.writeFlushTimer ??= setTimeout(() => {
+        if (!this.inFlightWriteFlush) void this.drainWriteBuffer();
+      }, TRANSLATION_CACHE_WRITE_COALESCE_MS);
+    });
+  }
+
   private async removeExpired(key: string, now: number, epoch: number): Promise<void> {
     await translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
       if (epoch !== this.clearEpoch) return;
@@ -386,7 +577,7 @@ class TranslationCache {
     const memoryRecord = this.memory.get(key);
     if (memoryRecord) {
       if (isExpired(memoryRecord, now)) {
-        this.memory.delete(key);
+        this.deleteMemoryEntry(key);
         void this.removeExpired(key, now, epoch).catch((error) => {
           console.warn('[FluentRead] translation cache read failed:', error);
         });
@@ -413,31 +604,26 @@ class TranslationCache {
   }
 
   async set(key: string, translation: string, now = Date.now()): Promise<boolean> {
-    // UTF-16 单元数只是字节下界：仅提前拒绝确定超限的字符串，其余仍按原计费。
-    if (typeof key === 'string' && typeof translation === 'string'
-      && key.length + translation.length > TRANSLATION_CACHE_MAX_ENTRY_BYTES) return false;
-    const byteSize = getByteSize(key) + getByteSize(translation);
-    if (!translation || byteSize > TRANSLATION_CACHE_MAX_ENTRY_BYTES) return false;
-    const record: TranslationCacheRecord = {
-      key, translation, createdAt: now, lastAccessedAt: now,
-      expiresAt: now + TRANSLATION_CACHE_TTL_MS, byteSize,
-    };
+    const record = this.buildValidatedRecord(key, translation, now);
+    if (!record) return false;
+    await this.flushPendingWrites();
     const epoch = this.clearEpoch;
     let persisted = false;
     let writeRevision = this.contentRevision;
-    await this.flushPendingTouches();
+    // 解耦普通写入与访问时间批量刷盘：被覆写的键直接移除待刷 touch，避免写路径被 200+ 条 LRU 回写阻塞。
+    this.pendingTouches.delete(key);
     try {
       await translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
         if (epoch !== this.clearEpoch) return;
         const totals = await this.readTotals();
         const previous = await translationCacheDb.entries.get(key);
-        totals.bytes += byteSize - (previous?.byteSize ?? 0);
+        totals.bytes += record.byteSize - (previous?.byteSize ?? 0);
         if (!previous) totals.entries += 1;
         await translationCacheDb.entries.put(record);
         this.contentRevision += 1;
         this.bumpKeyRevision(key);
         // 新值提交后若被其他写入推进修订号而跳过晋升，也不能留下同 key 的旧热值。
-        this.memory.delete(key);
+        this.deleteMemoryEntry(key);
         const removed = shouldPruneOnWrite(totals, this.limits, this.lastExpiredSweepAt, now)
           ? await this.prune(totals, now) : null;
         await translationCacheDb.totals.put(totals);
@@ -486,7 +672,7 @@ class TranslationCache {
       const memoryRecord = this.memory.get(key);
       if (memoryRecord) {
         if (isExpired(memoryRecord, now)) {
-          this.memory.delete(key);
+          this.deleteMemoryEntry(key);
           expiredMemoryKeys.push(key);
         } else {
           this.touch(memoryRecord, now);
@@ -544,17 +730,8 @@ class TranslationCache {
     const deduped = new Map<string, TranslationCacheRecord>();
     for (const {key, value: translation} of entries) {
       if (typeof key !== 'string' || typeof translation !== 'string' || !translation) continue;
-      if (key.length + translation.length > TRANSLATION_CACHE_MAX_ENTRY_BYTES) continue;
-      const byteSize = getByteSize(key) + getByteSize(translation);
-      if (byteSize > TRANSLATION_CACHE_MAX_ENTRY_BYTES) continue;
-      deduped.set(key, {
-        key,
-        translation,
-        createdAt: now,
-        lastAccessedAt: now,
-        expiresAt: now + TRANSLATION_CACHE_TTL_MS,
-        byteSize,
-      });
+      const record = this.buildValidatedRecord(key, translation, now);
+      if (record) deduped.set(key, record);
     }
     const records = [...deduped.values()];
     if (records.length === 0) return 0;
@@ -563,10 +740,11 @@ class TranslationCache {
       return (await this.set(only.key, only.translation, now)) ? 1 : 0;
     }
 
+    await this.flushPendingWrites();
     const epoch = this.clearEpoch;
     let persistedRecords: TranslationCacheRecord[] = [];
     let writeRevision = this.contentRevision;
-    await this.flushPendingTouches();
+    for (const record of records) this.pendingTouches.delete(record.key);
     try {
       await translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
         if (epoch !== this.clearEpoch) return;
@@ -583,7 +761,7 @@ class TranslationCache {
         this.contentRevision += 1;
         for (const key of keys) {
           this.bumpKeyRevision(key);
-          this.memory.delete(key);
+          this.deleteMemoryEntry(key);
         }
         const removed = shouldPruneOnWrite(totals, this.limits, this.lastExpiredSweepAt, now)
           ? await this.prune(totals, now) : null;
@@ -633,10 +811,20 @@ class TranslationCache {
     this.lastMaintainedEpoch = -1;
     this.keyRevisions.clear();
     this.memory.clear();
+    this.memoryBytes = 0;
     cacheKeyMemo.clear();
+    largeFieldDigestMemo.clear();
+    prefixDigestMemo.clear();
     this.pendingTouches.clear();
     clearTimeout(this.touchFlushTimer);
     this.touchFlushTimer = undefined;
+    clearTimeout(this.writeFlushTimer);
+    this.writeFlushTimer = undefined;
+    this.pendingWrites.clear();
+    const waiters = this.pendingWriteWaiters;
+    this.pendingWriteWaiters = [];
+    for (const resolve of waiters) resolve(false);
+    if (this.inFlightWriteFlush) await this.inFlightWriteFlush;
     try {
       await translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
         await translationCacheDb.entries.clear();

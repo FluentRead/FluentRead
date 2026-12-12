@@ -3101,7 +3101,7 @@ describe('translation broker', () => {
         const identities = translationCacheIdentities();
         expect(identities.some((identity) => identity.requestMode === 'ai-multi-segment')).toBe(true);
         const itemIdentities = identities.filter((identity) => Array.isArray(identity.sourceText)
-            && String(identity.sourceText[0]).startsWith('slot:'));
+            && identity.sourceText[0] === 'para');
         expect(itemIdentities.map((identity) => identity.sourceText[1])).toEqual(expect.arrayContaining([
             'First paragraph',
             'Second paragraph',

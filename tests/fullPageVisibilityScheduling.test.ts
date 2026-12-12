@@ -5277,15 +5277,18 @@ describe("全文翻译可见性锚点", () => {
     it.each([
         {aiMultiSegmentMaxSegments: 2, aiMultiSegmentMaxCharacters: 500},
         {aiMultiSegmentMaxSegments: 32, aiMultiSegmentMaxCharacters: 12_000},
-    ])('AI 预算 %j 不改变原生服务四槽和两千字符上限', async budgets => {
+    ])('AI 预算 %j 不改变原生服务自适应八槽起步和四千字符上限', async budgets => {
         runtime.nativeBatchEnabled = true;
         const snapshot = translationSnapshot({...budgets, enableAIMultiSegment: true});
         const session = {active: true, translationSlotCache: new Map()};
-        await Promise.all(['A', 'B', 'C', 'D', 'E'].map(source => translateTextSlots(
+        await Promise.all(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map(source => translateTextSlots(
             [source], snapshot, undefined, undefined, session)));
-        expect(runtime.requests.mock.calls.map(([origins]) => origins)).toEqual([['A', 'B', 'C', 'D'], ['E']]);
+        expect(runtime.requests.mock.calls.map(([origins]) => origins)).toEqual([
+            ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'],
+            ['I'],
+        ]);
         runtime.requests.mockClear();
-        const sources = ['F'.repeat(1_500), 'G'.repeat(600)];
+        const sources = ['F'.repeat(2_500), 'G'.repeat(1_600)];
         await Promise.all(sources.map(source => translateTextSlots([source], snapshot, undefined, undefined, session)));
         expect(runtime.requests.mock.calls.map(([origins]) => origins)).toEqual(sources.map(source => [source]));
     });

@@ -1500,6 +1500,9 @@ export default defineConfig({
                 'src/app/background/cloudSyncRuntimeSupport.ts',
                 'src/features/document-translation/ui/zipPreviewShared.ts',
                 'src/shared/text/ascii.ts',
+                'src/features/settings/model/sectionWhitelist.ts',
+                'src/ui/components/UiTooltip.vue',
+                'src/ui/interfaceSkinStyles.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

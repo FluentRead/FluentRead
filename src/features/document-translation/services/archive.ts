@@ -5,12 +5,62 @@
  * 模块边界：只负责归档字节、压缩提示和资源生命周期，不解析文档、调用翻译或维护界面状态；调用方提供已修改的路径并保留原有大小/条目安全检查，不依赖 JSZip 私有压缩数据。
  */
 import type JSZip from 'jszip';
+import {deflateRaw} from 'pako';
 import {isArchiveMediaEntry} from './binaryShared';
 
 export interface DocumentArchiveControls {
     signal?: AbortSignal;
     onProgress?: (percent: number) => void;
 }
+
+export interface SpliceArchiveEntry {
+    readonly data: string | Uint8Array;
+    readonly compression?: 'STORE' | 'DEFLATE';
+}
+
+export interface SpliceDocumentArchiveOptions {
+    readonly mimeType?: string;
+    readonly compressionLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+    readonly firstEntryName?: string;
+}
+
+const CRC32_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let index = 0; index < 256; index += 1) {
+        let value = index;
+        for (let bit = 0; bit < 8; bit += 1) {
+            value = (value & 1) !== 0 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+        }
+        table[index] = value >>> 0;
+    }
+    return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+    let crc = 0xffffffff;
+    for (let index = 0; index < bytes.length; index += 1) {
+        crc = CRC32_TABLE[(crc ^ bytes[index]!) & 0xff]! ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+interface ParsedCentralEntry {
+    readonly name: string;
+    readonly rawName: Uint8Array;
+    readonly flags: number;
+    readonly method: number;
+    readonly dosTime: number;
+    readonly dosDate: number;
+    readonly crc32: number;
+    readonly compressedSize: number;
+    readonly uncompressedSize: number;
+    readonly internalAttrs: number;
+    readonly externalAttrs: number;
+    readonly localHeaderOffset: number;
+    readonly hasZip64Field: boolean;
+}
+
+const UTF8_ENCODER = new TextEncoder();
 
 const COMPRESSED_ARCHIVE_DOCUMENT_PATTERN = /\.(?:docx|pptx|xlsx|epub|pdf|zip|gz|bz2|xz|7z|rar)$/iu;
 
@@ -55,46 +105,257 @@ function resolveCentralDirectory(
     return {count: count64, length: length64, start: start64};
 }
 
-/** Keep unchanged STORE entries in their original compression mode, without inflating media just to deflate it again. */
-export function preserveStoredDocumentEntries(zip: JSZip, bytes: Uint8Array, changedPaths: ReadonlySet<string>): void {
-    // Compression hints come from the ZIP central directory (standard & ZIP64), not JSZip's private compressed-data objects.
-    // Unsupported/malformed metadata is left to JSZip's normal generation path and the caller's archive safety checks.
+function parseCentralDirectoryEntries(bytes: Uint8Array): ParsedCentralEntry[] | null {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let end = -1;
     for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65_557); index -= 1) {
         if (view.getUint32(index, true) === 0x06054b50 && index + 22 + view.getUint16(index + 20, true) === bytes.length) {end = index; break;}
     }
-    if (end < 0) return;
+    if (end < 0) return null;
     const cd = resolveCentralDirectory(view, end);
-    if (!cd) return;
+    if (!cd) return null;
     const {count, length, start} = cd;
-    const methods = new Map<string, number>();
+    const entries: ParsedCentralEntry[] = [];
     const decoder = new TextDecoder('utf-8', {fatal: true});
     let offset = start;
     for (let index = 0; index < count; index += 1) {
-        if (offset + 46 > start + length || view.getUint32(offset, true) !== 0x02014b50) return;
-        const flags = view.getUint16(offset + 8, true), method = view.getUint16(offset + 10, true);
-        const nameLength = view.getUint16(offset + 28, true), extraLength = view.getUint16(offset + 30, true), commentLength = view.getUint16(offset + 32, true);
+        if (offset + 46 > start + length || view.getUint32(offset, true) !== 0x02014b50) return null;
+        const flags = view.getUint16(offset + 8, true);
+        const method = view.getUint16(offset + 10, true);
+        const dosTime = view.getUint16(offset + 12, true);
+        const dosDate = view.getUint16(offset + 14, true);
+        const entryCrc32 = view.getUint32(offset + 16, true);
+        const compressedSize = view.getUint32(offset + 20, true);
+        const uncompressedSize = view.getUint32(offset + 24, true);
+        const nameLength = view.getUint16(offset + 28, true);
+        const extraLength = view.getUint16(offset + 30, true);
+        const commentLength = view.getUint16(offset + 32, true);
+        const internalAttrs = view.getUint16(offset + 36, true);
+        const externalAttrs = view.getUint32(offset + 38, true);
+        const localHeaderOffset = view.getUint32(offset + 42, true);
         const next = offset + 46 + nameLength + extraLength + commentLength;
-        if (next > start + length) return;
+        if (next > start + length) return null;
         const rawName = bytes.subarray(offset + 46, offset + 46 + nameLength);
         let unicodeOverride = false;
+        let hasZip64Field = compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localHeaderOffset === 0xffffffff;
         for (let extra = offset + 46 + nameLength; extra + 4 <= offset + 46 + nameLength + extraLength;) {
+            const tag = view.getUint16(extra, true);
             const size = view.getUint16(extra + 2, true);
-            if (extra + 4 + size > offset + 46 + nameLength + extraLength) return;
-            if (view.getUint16(extra, true) === 0x7075) unicodeOverride = true;
+            if (extra + 4 + size > offset + 46 + nameLength + extraLength) return null;
+            if (tag === 0x7075) unicodeOverride = true;
+            if (tag === 0x0001) hasZip64Field = true;
             extra += 4 + size;
         }
         // Unknown name decoders could alias a later entry onto an earlier path; leave the whole archive to JSZip.
-        if (!(flags & 0x800) && (unicodeOverride || rawName.some(value => value >= 0x80))) return;
-        try {methods.set(decoder.decode(rawName), method);} catch {return;}
+        if (!(flags & 0x800) && (unicodeOverride || rawName.some(value => value >= 0x80))) return null;
+        let name: string;
+        try {name = decoder.decode(rawName);} catch {return null;}
+        entries.push({
+            name, rawName, flags, method, dosTime, dosDate, crc32: entryCrc32,
+            compressedSize, uncompressedSize, internalAttrs, externalAttrs, localHeaderOffset, hasZip64Field,
+        });
         offset = next;
     }
+    return entries;
+}
+
+/** Keep unchanged STORE entries in their original compression mode, without inflating media just to deflate it again. */
+export function preserveStoredDocumentEntries(zip: JSZip, bytes: Uint8Array, changedPaths: ReadonlySet<string>): void {
+    // Compression hints come from the ZIP central directory (standard & ZIP64), not JSZip's private compressed-data objects.
+    // Unsupported/malformed metadata is left to JSZip's normal generation path and the caller's archive safety checks.
+    const entries = parseCentralDirectoryEntries(bytes);
+    if (!entries) return;
+    const methods = new Map<string, number>();
+    for (const entry of entries) methods.set(entry.name, entry.method);
     for (const [name, method] of methods) {
         const entry = zip.file(name);
         // JSZip keeps the final duplicate and sanitizes path components; hints must identify that exact original name.
         if (method === 0 && entry?.unsafeOriginalName === name && !changedPaths.has(name)) entry.options.compression = 'STORE';
     }
+}
+
+function spliceArchiveChunks(
+    source: Uint8Array,
+    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
+    options: SpliceDocumentArchiveOptions,
+    controls: DocumentArchiveControls,
+): {chunks: Uint8Array[]; length: number} | null {
+    if (controls.signal?.aborted) throw controls.signal.reason;
+    const parsed = parseCentralDirectoryEntries(source);
+    if (!parsed || parsed.length === 0) return null;
+
+    const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
+    const seen = new Set<string>();
+    const existingByName = new Map<string, {entry: ParsedCentralEntry; dataStart: number}>();
+    const orderedNames: string[] = [];
+    for (const entry of parsed) {
+        if (seen.has(entry.name) || entry.hasZip64Field || (entry.flags & 0x1) !== 0) return null;
+        if (entry.localHeaderOffset + 30 > source.length || view.getUint32(entry.localHeaderOffset, true) !== 0x04034b50) return null;
+        const localNameLen = view.getUint16(entry.localHeaderOffset + 26, true);
+        const localExtraLen = view.getUint16(entry.localHeaderOffset + 28, true);
+        const dataStart = entry.localHeaderOffset + 30 + localNameLen + localExtraLen;
+        if (dataStart + entry.compressedSize > source.length) return null;
+        seen.add(entry.name);
+        existingByName.set(entry.name, {entry, dataStart});
+        orderedNames.push(entry.name);
+    }
+    for (const name of replacements.keys()) {
+        if (!seen.has(name)) {
+            seen.add(name);
+            orderedNames.push(name);
+        }
+    }
+    if (options.firstEntryName) {
+        const firstIdx = orderedNames.indexOf(options.firstEntryName);
+        if (firstIdx > 0) {
+            orderedNames.splice(firstIdx, 1);
+            orderedNames.unshift(options.firstEntryName);
+        }
+    }
+
+    const chunks: Uint8Array[] = [];
+    const centralChunks: Uint8Array[] = [];
+    let offset = 0;
+    let centralSize = 0;
+    const level = options.compressionLevel ?? 3;
+    const total = orderedNames.length;
+
+    for (let index = 0; index < total; index += 1) {
+        if (controls.signal?.aborted) throw controls.signal.reason;
+        const name = orderedNames[index]!;
+        const replacement = replacements.get(name);
+        const existing = existingByName.get(name);
+
+        let rawName: Uint8Array;
+        let flags: number;
+        let method: number;
+        let dosTime: number;
+        let dosDate: number;
+        let entryCrc: number;
+        let compressed: Uint8Array;
+        let uncompressedSize: number;
+        let internalAttrs: number;
+        let externalAttrs: number;
+
+        if (replacement) {
+            rawName = existing ? existing.entry.rawName : UTF8_ENCODER.encode(name);
+            const rawBytes = typeof replacement.data === 'string' ? UTF8_ENCODER.encode(replacement.data) : replacement.data;
+            uncompressedSize = rawBytes.byteLength;
+            entryCrc = crc32(rawBytes);
+            const store = replacement.compression === 'STORE';
+            method = store ? 0 : 8;
+            compressed = store ? rawBytes : deflateRaw(rawBytes, {level});
+            flags = 0x800;
+            dosTime = existing?.entry.dosTime ?? 0;
+            dosDate = existing?.entry.dosDate ?? 0x0021;
+            internalAttrs = existing?.entry.internalAttrs ?? 0;
+            externalAttrs = existing?.entry.externalAttrs ?? 0;
+        } else {
+            const entry = existing!.entry;
+            rawName = entry.rawName;
+            flags = entry.flags & ~0x8;
+            method = entry.method;
+            dosTime = entry.dosTime;
+            dosDate = entry.dosDate;
+            entryCrc = entry.crc32;
+            compressed = source.subarray(existing!.dataStart, existing!.dataStart + entry.compressedSize);
+            uncompressedSize = entry.uncompressedSize;
+            internalAttrs = entry.internalAttrs;
+            externalAttrs = entry.externalAttrs;
+        }
+
+        const localOffset = offset;
+        const localHeader = new Uint8Array(30 + rawName.byteLength);
+        const lhView = new DataView(localHeader.buffer);
+        lhView.setUint32(0, 0x04034b50, true);
+        lhView.setUint16(4, 20, true);
+        lhView.setUint16(6, flags, true);
+        lhView.setUint16(8, method, true);
+        lhView.setUint16(10, dosTime, true);
+        lhView.setUint16(12, dosDate, true);
+        lhView.setUint32(14, entryCrc, true);
+        lhView.setUint32(18, compressed.byteLength, true);
+        lhView.setUint32(22, uncompressedSize, true);
+        lhView.setUint16(26, rawName.byteLength, true);
+        lhView.setUint16(28, 0, true);
+        localHeader.set(rawName, 30);
+
+        chunks.push(localHeader, compressed);
+        offset += localHeader.byteLength + compressed.byteLength;
+
+        const centralHeader = new Uint8Array(46 + rawName.byteLength);
+        const cdView = new DataView(centralHeader.buffer);
+        cdView.setUint32(0, 0x02014b50, true);
+        cdView.setUint16(4, 20, true);
+        cdView.setUint16(6, 20, true);
+        cdView.setUint16(8, flags, true);
+        cdView.setUint16(10, method, true);
+        cdView.setUint16(12, dosTime, true);
+        cdView.setUint16(14, dosDate, true);
+        cdView.setUint32(16, entryCrc, true);
+        cdView.setUint32(20, compressed.byteLength, true);
+        cdView.setUint32(24, uncompressedSize, true);
+        cdView.setUint16(28, rawName.byteLength, true);
+        cdView.setUint16(30, 0, true);
+        cdView.setUint16(32, 0, true);
+        cdView.setUint16(34, 0, true);
+        cdView.setUint16(36, internalAttrs, true);
+        cdView.setUint32(38, externalAttrs, true);
+        cdView.setUint32(42, localOffset, true);
+        centralHeader.set(rawName, 46);
+
+        centralChunks.push(centralHeader);
+        centralSize += centralHeader.byteLength;
+
+        if (controls.onProgress && (index + 1 === total || (index & 7) === 7)) {
+            controls.onProgress(Math.round(((index + 1) / total) * 100));
+        }
+    }
+
+    const eocd = new Uint8Array(22);
+    const eocdView = new DataView(eocd.buffer);
+    eocdView.setUint32(0, 0x06054b50, true);
+    eocdView.setUint16(4, 0, true);
+    eocdView.setUint16(6, 0, true);
+    eocdView.setUint16(8, total, true);
+    eocdView.setUint16(10, total, true);
+    eocdView.setUint32(12, centralSize, true);
+    eocdView.setUint32(16, offset, true);
+    eocdView.setUint16(20, 0, true);
+
+    for (const cdChunk of centralChunks) chunks.push(cdChunk);
+    chunks.push(eocd);
+    return {chunks, length: offset + centralSize + 22};
+}
+
+/** 原始 ZIP 中央目录零拷贝透传拼接：仅重压缩被修改的条目，未修改条目（含 DEFLATE/STORE 媒体）直接按字节切片透传。 */
+export function spliceDocumentArchive(
+    source: Uint8Array,
+    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
+    options: SpliceDocumentArchiveOptions = {},
+    controls: DocumentArchiveControls = {},
+): Uint8Array | null {
+    const spliced = spliceArchiveChunks(source, replacements, options, controls);
+    if (!spliced) return null;
+    const output = new Uint8Array(spliced.length);
+    let cursor = 0;
+    for (const chunk of spliced.chunks) {
+        output.set(chunk, cursor);
+        cursor += chunk.byteLength;
+    }
+    return output;
+}
+
+/** 原始 ZIP 中央目录透传直接封装为 Blob，避免大文件打包结束时的连续内存合并。 */
+export function spliceDocumentArchiveBlob(
+    source: Uint8Array,
+    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
+    options: SpliceDocumentArchiveOptions = {},
+    controls: DocumentArchiveControls = {},
+): Blob | null {
+    const spliced = spliceArchiveChunks(source, replacements, options, controls);
+    if (!spliced) return null;
+    return new Blob(spliced.chunks as BlobPart[], {type: options.mimeType || 'application/zip'});
 }
 
 function collectArchiveChunks(

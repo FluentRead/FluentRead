@@ -15,7 +15,8 @@ import {
     normalizeParagraphTranslationSource,
     normalizeTranslationText,
 } from '@/src/core/translation/public';
-import type {InlineCodePacket, TranslationScope, TranslationTextProtectionOptions} from '@/src/core/translation/public';
+import type {InlineCodePacket, TranslationScope, TranslationTextProtectionOptions, TranslationTextSlot} from '@/src/core/translation/public';
+import {getCachedComputedStyle} from '@/src/core/translation/dom';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {extractTranslationText} from '@/src/core/translation/text';
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
@@ -55,12 +56,8 @@ export interface ControlValueTranslationResult {
 
 /** 宿主以 pre 系列保留源码换行时，文本里的换行也是可见断行，整段原文需要原样保留。 */
 function preservesSourceNewlines(node: HTMLElement): boolean {
-    try {
-        const whiteSpace = node.ownerDocument.defaultView?.getComputedStyle(node).whiteSpace ?? '';
-        return /^(?:pre|pre-wrap|pre-line|break-spaces)$/u.test(whiteSpace);
-    } catch {
-        return false;
-    }
+    const whiteSpace = getCachedComputedStyle(node)?.whiteSpace ?? '';
+    return /^(?:pre|pre-wrap|pre-line|break-spaces)$/u.test(whiteSpace);
 }
 
 /**
@@ -130,9 +127,10 @@ export async function translateLiveText(
     forceFailedRequest = false,
     scope?: TranslationScope,
     ignoredExtensionElement?: Element,
+    precollectedParts?: readonly TranslationTextSlot[],
 ): Promise<LiveTextTranslationResult> {
     protectionOptions = getCurrentTranslationCore(scope).textOptions(protectionOptions);
-    const parts = collectLiveTranslationTextSlots(
+    const parts = precollectedParts ?? collectLiveTranslationTextSlots(
         node,
         getCurrentTranslationCore(scope).shouldStayOriginal,
         ignoredExtensionElement,
@@ -200,6 +198,7 @@ export async function createTranslationRequest(
     scope?: TranslationScope,
     getIgnoredArtifact?: () => Element | undefined,
     ignoredExtensionElement?: Element,
+    precollectedParts?: readonly TranslationTextSlot[],
 ): Promise<TranslationResult> {
     const core = getCurrentTranslationCore(scope);
     protectionOptions = core.textOptions(protectionOptions);
@@ -211,9 +210,9 @@ export async function createTranslationRequest(
     }
     if (kind === 'control') {
         return translateLiveText(node, snapshot, signal, queueSession, fullPageSession,
-            protectionOptions, forceFailedRequest, scope, ignoredExtensionElement);
+            protectionOptions, forceFailedRequest, scope, ignoredExtensionElement, precollectedParts);
     }
-    const parts = collectLiveTranslationTextSlots(node, core.shouldStayOriginal,
+    const parts = precollectedParts ?? collectLiveTranslationTextSlots(node, core.shouldStayOriginal,
         ignoredExtensionElement, protectionOptions);
     const origins = parts.map((part) => part.source);
     if (origins.length === 0) {

@@ -78,7 +78,7 @@ vi.mock('@/src/app/content/features', async () => {
         'inputBoxTranslationConfigKey', 'isAreaTranslatorMounted', 'isFullPageTranslationActive',
         'mountAreaTranslator', 'startAreaTranslationFromContextMenu', 'mountFloatingBall', 'mountImageTranslator', 'mountSelectionTranslator',
         'isImageTranslatorNeeded', 'isImageTranslatorMounted', 'isMangaReaderPage', 'mountMangaEntry', 'setMangaPeekOriginal', 'unmountMangaEntry',
-        'mountTranslationProgressPanel', 'isTranslationProgressPanelMounted', 'mountVideoSubtitleTranslation', 'isSupportedVideoPage',
+        'mountTranslationProgressPanel', 'isTranslationProgressPanelMounted', 'mountVideoSubtitleTranslation', 'isSupportedVideoPage', 'subscribeFullPageTranslationProgress',
         'installWholePageTranslateHotkey', 'isWholePageTranslateBarMounted', 'mountWholePageTranslateBar',
         'getWholePageTranslateBarState', 'resetWholePageBarState', 'triggerWholePageReplaceTranslation', 'unmountWholePageTranslateBar',
         'mountParagraphCopyContentFeature', 'mountSectionTranslationContentFeature',
@@ -100,6 +100,7 @@ vi.mock('@/src/app/content/features', async () => {
     resetFullPageTranslationRouteState: mocks.resetRouteState,
     autoTranslateEnglishPage: mocks.autoTranslate,
     isFullPageTranslationActive: () => mocks.fullPageActive,
+    subscribeFullPageTranslationProgress: vi.fn(() => () => undefined),
     getFullPageTranslationDocumentToken: () => 'composition-document',
     inputBoxTranslationConfigKey: (...args: Parameters<typeof input.inputBoxTranslationConfigKey>) => mocks.realComposition ? input.inputBoxTranslationConfigKey(...args) : undefined,
     createInputTranslationContentFeature: (...args: Parameters<typeof input.createInputTranslationContentFeature>) => mocks.realComposition ? input.createInputTranslationContentFeature(...args) : ({mount: mocks.mountInput, invalidate: mocks.invalidateInput}),
@@ -248,7 +249,7 @@ describe('内容脚本文档类型边界', () => {
 });
 
 describe('content runtime 页面生命周期', () => {
-    it('可信前后台切换调整检查预算，伪造事件和往返缓存中的可见性变化不能恢复检查', () => {
+    it('零常驻轮询定时器，可信可见性切换/聚焦/往返缓存恢复时事件驱动核查，伪造事件与挂起态不触发核查', () => {
         vi.useFakeTimers();
         const controller = new AbortController();
         try {
@@ -258,38 +259,55 @@ describe('content runtime 页面生命周期', () => {
             const actions = {suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn()};
             installContentPageLifecycle(target, controller.signal, actions,
                 {get isInvalid() { return readInvalid(); }}, pageDocument as unknown as Document);
-            pageDocument.visibilityState = 'hidden';
-            transition(pageDocument, 'visibilitychange', false, false);
-            vi.advanceTimersByTime(5000);
-            expect(readInvalid).toHaveBeenCalledOnce();
-            // 触发真实 hidden 后暂停后台轮询，零后台定时唤醒。
-            transition(pageDocument, 'visibilitychange');
+            // 零常驻定时器：无论空闲多久都不会定时唤醒主线程
             expect(vi.getTimerCount()).toBe(0);
-            vi.advanceTimersByTime(30_000);
-            expect(readInvalid).toHaveBeenCalledOnce();
+            vi.advanceTimersByTime(60_000);
+            expect(readInvalid).not.toHaveBeenCalled();
+
+            // 伪造事件不触发核查
+            transition(pageDocument, 'visibilitychange', false, false);
+            transition(target, 'focus', false, false);
+            expect(readInvalid).not.toHaveBeenCalled();
+
+            // 可信聚焦与可见性切换立即核查失效
+            transition(target, 'focus');
+            expect(readInvalid).toHaveBeenCalledTimes(1);
+
+            // hidden 切换不触发核查
+            pageDocument.visibilityState = 'hidden';
+            transition(pageDocument, 'visibilitychange');
+            expect(readInvalid).toHaveBeenCalledTimes(1);
+
+            // 往返缓存挂起期间可见性与聚焦均不核查
             transition(target, 'pagehide', true);
             pageDocument.visibilityState = 'visible';
             transition(pageDocument, 'visibilitychange');
-            expect(readInvalid).toHaveBeenCalledOnce();
+            transition(target, 'focus');
+            expect(readInvalid).toHaveBeenCalledTimes(1);
             expect(vi.getTimerCount()).toBe(0);
+
+            // 往返缓存恢复与随后可见性切换正常核查
             transition(target, 'pageshow', true);
             transition(pageDocument, 'visibilitychange');
             expect(readInvalid).toHaveBeenCalledTimes(3);
             expect(actions.resume).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(0);
         } finally { controller.abort(); vi.useRealTimers(); }
     });
 
-    it('WXT getter 同步触发失效回调时清理一次，不再由轮询重复销毁', () => {
+    it('WXT getter 同步触发失效回调时清理一次，不再重复销毁', () => {
         vi.useFakeTimers();
         try {
             let invalidated!: () => void;
             const unsubscribe = vi.fn();
+            const target = new EventTarget();
             const actions = {suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn()};
-            installContentPageLifecycle(new EventTarget(), new AbortController().signal, actions, {
+            installContentPageLifecycle(target, new AbortController().signal, actions, {
                 get isInvalid() { invalidated(); return true; },
                 onInvalidated(callback) { invalidated = callback; return unsubscribe; },
             });
-            vi.advanceTimersByTime(5000);
+            expect(vi.getTimerCount()).toBe(0);
+            transition(target, 'focus');
             invalidated();
             expect(actions.dispose).toHaveBeenCalledOnce();
             expect(unsubscribe).toHaveBeenCalledOnce();
@@ -297,23 +315,28 @@ describe('content runtime 页面生命周期', () => {
         } finally { vi.useRealTimers(); }
     });
 
-    it('userscript 不轮询浏览器端口，仍响应失效并释放上下文订阅', () => {
+    it('userscript 不绑定 focus 核查，仍响应失效并释放上下文订阅', () => {
         vi.useFakeTimers();
         try {
             let invalidated!: () => void;
             const unsubscribe = vi.fn();
+            const target = new EventTarget();
+            const readInvalid = vi.fn(() => false);
             const actions = {suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn()};
-            installContentPageLifecycle(new EventTarget(), new AbortController().signal, actions, {
-                isInvalid: false, onInvalidated(callback) { invalidated = callback; return unsubscribe; },
+            installContentPageLifecycle(target, new AbortController().signal, actions, {
+                get isInvalid() { return readInvalid(); },
+                onInvalidated(callback) { invalidated = callback; return unsubscribe; },
             }, undefined, false);
             expect(vi.getTimerCount()).toBe(0);
+            transition(target, 'focus');
+            expect(readInvalid).not.toHaveBeenCalled();
             invalidated();
             expect(actions.dispose).toHaveBeenCalledOnce();
             expect(unsubscribe).toHaveBeenCalledOnce();
         } finally { vi.useRealTimers(); }
     });
 
-    it('后台空闲页减少上下文检查，回到前台立即核查失效', () => {
+    it('后台空闲页零定时唤醒，回到前台立即核查失效', () => {
         vi.useFakeTimers();
         const controller = new AbortController();
         try {
@@ -354,7 +377,7 @@ describe('content runtime 页面生命周期', () => {
         } finally { controller.abort(); vi.useRealTimers(); }
     });
 
-    it('真正离开后自行释放定时器和监听，不依赖销毁回调再次中止信号', () => {
+    it('真正离开后自行释放监听，不依赖销毁回调再次中止信号', () => {
         vi.useFakeTimers();
         const controller = new AbortController();
         try {
@@ -365,29 +388,29 @@ describe('content runtime 页面生命周期', () => {
             transition(target, 'pagehide');
             expect(actions.dispose).toHaveBeenCalledOnce();
             expect(vi.getTimerCount()).toBe(0);
-            expect(remove.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(['pagehide', 'pageshow']));
+            expect(remove.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(['pagehide', 'pageshow', 'focus']));
             vi.advanceTimersByTime(60_000);
             expect(actions.dispose).toHaveBeenCalledOnce();
         } finally { controller.abort(); vi.useRealTimers(); }
     });
 
-    it('上下文检查只在失效时销毁一次，并立即停止检查', () => {
+    it('上下文检查只在失效时销毁一次，并立即解绑事件监听', () => {
         vi.useFakeTimers();
         try {
             const target = new EventTarget(), context = {isInvalid: false};
             const actions = {suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn()};
             installContentPageLifecycle(target, new AbortController().signal, actions, context);
-            vi.advanceTimersByTime(5000);
+            transition(target, 'focus');
             expect(actions.dispose).not.toHaveBeenCalled();
             context.isInvalid = true;
-            vi.advanceTimersByTime(5000);
+            transition(target, 'focus');
             transition(target, 'pagehide');
             expect(actions.dispose).toHaveBeenCalledOnce();
             expect(vi.getTimerCount()).toBe(0);
         } finally { vi.useRealTimers(); }
     });
 
-    it('已经中止的页面不会安装上下文定时器', () => {
+    it('已经中止的页面不会安装任何监听或定时器', () => {
         vi.useFakeTimers();
         try {
             const controller = new AbortController(); controller.abort();
@@ -745,16 +768,17 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(mocks.resetRouteState).toHaveBeenCalledOnce();
     });
 
-    it('空闲页面在扩展失效后主动清理，停止上下文检查且不再次挂载', async () => {
+    it('空闲页面在扩展失效后经事件核查主动清理，零常驻定时器且不再次挂载', async () => {
         vi.useFakeTimers();
         try {
             const unsubscribe = vi.fn();
             mocks.subscribeConfig.mockReturnValue(unsubscribe);
             const {startContentApp} = await import('@/src/app/content/runtime');
             const starting = startContentApp(context as never); ready(); await starting;
+            expect(vi.getTimerCount()).toBe(0);
             context.isInvalid = true;
             vi.stubGlobal('browser', {});
-            await vi.advanceTimersByTimeAsync(5000);
+            transition(page, 'focus');
             expect(mocks.removeStyles).toHaveBeenCalledOnce();
             expect(mocks.restoreOriginal).toHaveBeenCalledOnce();
             expect(unsubscribe).toHaveBeenCalledOnce();
@@ -956,6 +980,39 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(mocks.installPageStyles).not.toHaveBeenCalled();
     });
 
+    it('未禁用站点冷启动不发送空闲 siteExtensionDisabledState IPC，仅在禁用或恢复转换时广播', async () => {
+        const sendMessage = (globalThis as any).browser.runtime.sendMessage as ReturnType<typeof vi.fn>;
+        sendMessage.mockClear();
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const starting = startContentApp(context as never);
+        ready();
+        await starting;
+        expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({type: 'siteExtensionDisabledState'}));
+
+        const onConfig = mocks.subscribeConfig.mock.calls[0][0];
+        // false -> true: sends disabled=true
+        mocks.config.disabledExtensionDomains = ['example.com'];
+        onConfig(mocks.config);
+        expect(sendMessage).toHaveBeenCalledWith({type: 'siteExtensionDisabledState', isDisabled: true});
+
+        // true -> false: sends disabled=false
+        sendMessage.mockClear();
+        mocks.config.disabledExtensionDomains = [];
+        onConfig(mocks.config);
+        expect(sendMessage).toHaveBeenCalledWith({type: 'siteExtensionDisabledState', isDisabled: false});
+
+        // redundant false -> false: no IPC
+        sendMessage.mockClear();
+        onConfig(mocks.config);
+        expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({type: 'siteExtensionDisabledState'}));
+
+        // sync throw on sendMessage is swallowed safely
+        sendMessage.mockImplementationOnce(() => {throw new Error('extension context invalidated');});
+        mocks.config.disabledExtensionDomains = ['example.com'];
+        expect(() => onConfig(mocks.config)).not.toThrow();
+        invalidated();
+    });
+
     it('默认关闭的输入框和段落复制功能按配置变化增删监听器', async () => {
         const {startContentApp} = await import('@/src/app/content/runtime');
         const starting = startContentApp(context as never);
@@ -1018,7 +1075,8 @@ describe('content composition root 冷启动与暂停恢复', () => {
         let imageMounted = false;vi.mocked(features.mountImageTranslator).mockImplementation((() => {imageMounted = true;}) as never);
         vi.mocked(features.unmountImageTranslator).mockImplementation(() => {imageMounted = false;});vi.mocked(features.isImageTranslatorMounted).mockImplementation(() => imageMounted);
         vi.mocked(features.isImageTranslatorNeeded).mockReturnValue(true);vi.mocked(features.isMangaReaderPage).mockReturnValue(true);
-        Object.assign(mocks.config, {disableFloatingBall: false, disableSelectionTranslator: false, disableImageTranslator: false, selectionAreaEnabled: true, translationProgressPanelEnabled: true, imageTranslationMangaEnabled: true});
+        Object.assign(mocks.config, {disableFloatingBall: false, disableSelectionTranslator: false, selectionClickSelectEnabled: true, disableImageTranslator: false, selectionAreaEnabled: true, translationProgressPanelEnabled: true, imageTranslationMangaEnabled: true});
+        mocks.fullPageActive = true;
         const failure = new Error('Selection surface temporarily unavailable');vi.mocked(features.mountSelectionTranslator).mockImplementationOnce(() => {throw failure;});
         const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
         const {startContentApp} = await import('@/src/app/content/runtime');const starting = startContentApp(context as never, resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3}));ready();await starting;
@@ -1026,7 +1084,8 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(features.mountFloatingBall).toHaveBeenCalledOnce();expect(features.mountAreaTranslator).toHaveBeenCalledOnce();expect(features.mountImageTranslator).toHaveBeenCalledOnce();expect(features.mountMangaEntry).toHaveBeenCalledWith(context, {startAreaTranslation: features.startAreaTranslationFromContextMenu, onPeekOriginal: features.setMangaPeekOriginal});expect(features.mountTranslationProgressPanel).toHaveBeenCalledOnce();
         mocks.subscribeConfig.mock.calls[0][0](mocks.config);await vi.waitFor(() => expect(hosts.has('fluent-read-selection-translator-container')).toBe(true));
         expect(features.mountFloatingBall).toHaveBeenCalledOnce();expect(features.mountImageTranslator).toHaveBeenCalledOnce();
-        Object.assign(mocks.config, {disableFloatingBall: true, disableSelectionTranslator: true, selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false});
+        Object.assign(mocks.config, {disableFloatingBall: true, disableSelectionTranslator: true, selectionClickSelectEnabled: false, selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false});
+        mocks.fullPageActive = false;
         vi.mocked(features.isImageTranslatorNeeded).mockReturnValue(false);mocks.subscribeConfig.mock.calls[0][0](mocks.config);
         for (const [, unmount] of rows) expect(unmount).toHaveBeenCalled();expect(features.unmountAreaTranslator).toHaveBeenCalledOnce();expect(features.unmountImageTranslator).toHaveBeenCalledOnce();expect(features.unmountMangaEntry).toHaveBeenCalledOnce();expect(features.unmountTranslationProgressPanel).toHaveBeenCalledOnce();expect(progressMounted).toBe(false);expect(hosts.size).toBe(0);
         invalidated();diagnostic.mockRestore();

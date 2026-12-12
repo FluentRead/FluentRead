@@ -6,9 +6,7 @@
  */
 import './popup.css';
 import {createPopupStartupFeedback} from './startupFeedback';
-import 'element-plus/es/components/base/style/css';
-import 'element-plus/es/components/tooltip/style/css';
-import '@/src/ui/styles/interface-skins.css';
+import '@/src/ui/styles/popup-interface-core.css';
 import {isEmbeddedPopup, isPopupSurfaceActive, observeEmbeddedPopupSize, preparePopupSurface} from './embedded';
 type PopupRuntime = {
   sendMessage(message: unknown, callback?: (response: unknown) => void): Promise<unknown> | void;

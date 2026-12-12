@@ -355,8 +355,10 @@ describe('wxt.config extracted helpers', () => {
         const groups = uiChunkConfig.build!.rolldownOptions!.output!.codeSplitting!.groups;
         expect(groups.map(group => group.name)).toEqual([
             'vite-preload',
-            'vendor-storage',
-            'vendor-archive',
+            'vendor-dexie',
+            'vendor-jszip',
+            'vendor-pako',
+            'vendor-noble',
             'vue-runtime',
             'domain-parser',
             'zh-cn-catalog',
@@ -367,10 +369,10 @@ describe('wxt.config extracted helpers', () => {
         ]);
         const choose = (id: string) => groups.find(group => group.test.test(id))?.name;
         expect(choose('\0vite/preload-helper.js')).toBe('vite-preload');
-        expect(choose('/app/node_modules/dexie/dist/dexie.mjs')).toBe('vendor-storage');
-        expect(choose('/app/node_modules/@noble/ciphers/aes.js')).toBe('vendor-storage');
-        expect(choose('/app/node_modules/jszip/lib/index.js')).toBe('vendor-archive');
-        expect(choose('/app/node_modules/pako/dist/pako.esm.mjs')).toBe('vendor-archive');
+        expect(choose('/app/node_modules/dexie/dist/dexie.mjs')).toBe('vendor-dexie');
+        expect(choose('/app/node_modules/@noble/ciphers/aes.js')).toBe('vendor-noble');
+        expect(choose('/app/node_modules/jszip/lib/index.js')).toBe('vendor-jszip');
+        expect(choose('/app/node_modules/pako/dist/pako.esm.mjs')).toBe('vendor-pako');
         expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
         expect(choose(String.raw`C:\app\src\core\i18n\messages\settings-copy\zh-CN.json`)).toBe('zh-cn-catalog');
         expect(choose('/app/src/core/i18n/messages/pdfWorkspace.ts')).toBeUndefined();
@@ -404,7 +406,7 @@ describe('wxt.config extracted helpers', () => {
         expect(stdFontSlim.load(stdFontId!)).toContain('FontNames["Helvetica"] = "Helvetica"');
 
         const sharedBridge = viteHelpers.extensionSharedContentBridgePlugin('/repo');
-        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(9);
+        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(11);
         expect(sharedBridge.resolveId('vue')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('defuddle')).toEqual({id: '/content-scripts/chunks/shared-defuddle.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('franc-min')).toEqual({id: '/content-scripts/chunks/shared-lang-detect.esm.js', external: 'absolute'});
@@ -416,13 +418,13 @@ describe('wxt.config extracted helpers', () => {
         expect(sharedBridge.resolveId('@/src/core/site-adaptation/catalog')).toEqual({id: '/content-scripts/chunks/shared-site-adaptation.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('/repo/src/core/site-adaptation/catalog')).toEqual({id: '/content-scripts/chunks/shared-site-adaptation.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/translation/engine')).toEqual({id: '/content-scripts/chunks/shared-translation-dom.esm.js', external: 'absolute'});
-        expect(sharedBridge.resolveId('@/src/features/video-subtitle/transcription')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/features/video-subtitle/transcription')).toEqual({id: '/content-scripts/chunks/shared-feature-domains.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/language/technicalTokens')).toEqual({id: '/content-scripts/chunks/shared-lang-detect.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/features/document-translation/core/materialLocator')).toEqual({id: '/content-scripts/chunks/shared-lang-detect.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/features/information-highlight/domain/keywords')).toEqual({id: '/content-scripts/chunks/shared-highlight.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/features/selection-translation/ui/SelectionTranslator.vue')).toBeNull();
         expect(sharedBridge.resolveId('@/src/ui/i18n/legacyDom')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
-        expect(sharedBridge.resolveId('@/src/services/config/application')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/services/config/application')).toEqual({id: '/content-scripts/chunks/shared-services-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/i18n/remoteLanguagePacks')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/model')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/sensitiveKeys')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
@@ -542,7 +544,7 @@ describe('wxt.config extracted helpers', () => {
         expect((viteCfg.build!.rolldownOptions as {output: Record<string, unknown>}).output.chunkFileNames)
             .toBe('content-scripts/chunks/[name]-[hash].js');
         const csGroups = ((viteCfg.build!.rolldownOptions as {output: {codeSplitting: {groups: {name: string; includeDependenciesRecursively?: boolean; test: RegExp}[]}}}).output.codeSplitting.groups);
-        for (const domainName of ['cs-site-adaptation', 'cs-translation-dom', 'cs-lang-detect', 'cs-highlight', 'cs-shared-core']) {
+        for (const domainName of ['cs-site-adaptation', 'cs-translation-dom', 'cs-lang-detect', 'cs-highlight', 'cs-feature-domains', 'cs-services-core', 'cs-shared-core']) {
             expect(csGroups.find(group => group.name === domainName)?.includeDependenciesRecursively).toBe(false);
         }
         const chooseCs = (id: string) => csGroups.find(group => group.test.test(id))?.name;

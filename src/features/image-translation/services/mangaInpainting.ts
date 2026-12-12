@@ -247,6 +247,20 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
         for (let x = x0; x < x1; x++) { inspectBorder(x, y0 - 1); inspectBorder(x, y1); }
         for (let y = y0; y < y1; y++) { inspectBorder(x0 - 1, y); inspectBorder(x1, y); }
     }
+    // 计算蒙版在补丁网格中的紧凑包围盒，后续单色扫描与脉冲去噪只访问实际蒙版区而非全尺寸 512×512 补齐背景。
+    let maskX0 = contentWidth, maskX1 = 0, maskY0 = contentHeight, maskY1 = 0;
+    for (let i = 0; i < boxes.length; i++) {
+        const box = boxes[i];
+        const x0 = Math.min(contentWidth, Math.max(0, Math.floor((box.x0 - left) * contentWidth / sourceWidth)));
+        const x1 = Math.min(contentWidth, Math.max(0, Math.ceil((box.x1 - left) * contentWidth / sourceWidth)));
+        const y0 = Math.min(contentHeight, Math.max(0, Math.floor((box.y0 - top) * contentHeight / sourceHeight)));
+        const y1 = Math.min(contentHeight, Math.max(0, Math.ceil((box.y1 - top) * contentHeight / sourceHeight)));
+        if (x0 < maskX0) maskX0 = x0;
+        if (x1 > maskX1) maskX1 = x1;
+        if (y0 < maskY0) maskY0 = y0;
+        if (y1 > maskY1) maskY1 = y1;
+    }
+
     let projectMonochrome = false;
     if (borderSamples >= 16 && lowChromaSamples >= borderSamples * 0.95) {
         const meanR = tintR / lowChromaSamples, meanG = tintG / lowChromaSamples, meanB = tintB / lowChromaSamples;
@@ -259,15 +273,19 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
             const chromaHist = new Uint32Array(256);
             let maskedPixels = 0, hasChroma = false;
             const mask = patch.mask;
-            for (let idx = 0; idx < count; idx++) {
-                if (mask[idx] === 0) continue;
-                const r = Math.max(0, Math.min(1, output[idx])) * 255;
-                const g = Math.max(0, Math.min(1, output[count + idx])) * 255;
-                const b = Math.max(0, Math.min(1, output[count2 + idx])) * 255;
-                const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-                if (chroma > 0) hasChroma = true;
-                chromaHist[Math.round(chroma)]++;
-                maskedPixels++;
+            for (let py = maskY0; py < maskY1; py++) {
+                const pRow = py * patchWidth;
+                for (let px = maskX0; px < maskX1; px++) {
+                    const idx = pRow + px;
+                    if (mask[idx] === 0) continue;
+                    const r = Math.max(0, Math.min(1, output[idx])) * 255;
+                    const g = Math.max(0, Math.min(1, output[count + idx])) * 255;
+                    const b = Math.max(0, Math.min(1, output[count2 + idx])) * 255;
+                    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+                    if (chroma > 0) hasChroma = true;
+                    chromaHist[Math.round(chroma)]++;
+                    maskedPixels++;
+                }
             }
             if (hasChroma) {
                 const target = Math.ceil(maskedPixels * 0.95);
@@ -291,9 +309,11 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
     {
         const mask = patch.mask;
         const spreadLimit = 28 / 255, spikeLimit = 12 / 255;
-        for (let py = 1; py < contentHeight - 1; py++) {
+        const yStart = Math.max(1, maskY0), yEnd = Math.min(contentHeight - 1, maskY1);
+        const xStart = Math.max(1, maskX0), xEnd = Math.min(contentWidth - 1, maskX1);
+        for (let py = yStart; py < yEnd; py++) {
             const pRow = py * patchWidth;
-            for (let px = 1; px < contentWidth - 1; px++) {
+            for (let px = xStart; px < xEnd; px++) {
                 const idx = pRow + px;
                 if (mask[idx] === 0) continue;
                 const iL = idx - 1, iR = idx + 1, iU = idx - patchWidth, iD = idx + patchWidth;
@@ -340,18 +360,20 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
             cleanOut[count + a] = cleanOut[count + b] = fillG;
             cleanOut[count2 + a] = cleanOut[count2 + b] = fillB;
         };
-        for (let py = 1; py < contentHeight - 1; py++) {
+        const hxEnd = Math.min(contentWidth - 2, maskX1 - 1);
+        for (let py = yStart; py < yEnd; py++) {
             const pRow = py * patchWidth;
-            for (let px = 1; px < contentWidth - 2; px++) {
+            for (let px = xStart; px < hxEnd; px++) {
                 const a = pRow + px, b = a + 1;
                 if (mask[a] !== 0 && mask[b] !== 0) {
                     despecklePair(a, b, a - 1, b + 1, a - patchWidth, b - patchWidth, a + patchWidth, b + patchWidth);
                 }
             }
         }
-        for (let py = 1; py < contentHeight - 2; py++) {
+        const vyEnd = Math.min(contentHeight - 2, maskY1 - 1);
+        for (let py = yStart; py < vyEnd; py++) {
             const pRow = py * patchWidth;
-            for (let px = 1; px < contentWidth - 1; px++) {
+            for (let px = xStart; px < xEnd; px++) {
                 const a = pRow + px, b = a + patchWidth;
                 if (mask[a] !== 0 && mask[b] !== 0) {
                     despecklePair(a, b, a - patchWidth, b + patchWidth, a - 1, a + 1, b - 1, b + 1);

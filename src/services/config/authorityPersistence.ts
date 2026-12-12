@@ -21,11 +21,12 @@ import {toRestorableConfig} from './history';
 import {serializeConfig} from './schema';
 import {parseConfigCountIncrement, parseConfigCountOperationId} from './count';
 import {
+    CONFIG_COUNT_STORAGE_KEY,
     applyConfig,
     assertConfigStorageWritesAllowed,
-    cloneNormalizedConfig,
     createStoredConfigRecord,
     getPersistedCountOperations,
+    notifyListeners,
     rememberCommittedConfig,
     replaceCompletedCountOperations,
     type ConfigAuthorityState,
@@ -77,10 +78,11 @@ async function writeConfigPayloadToStorage(
 
     const credentials = extractConfigCredentials(nextConfig);
     if (state.storage.setItems) {
-        await state.storage.setItems(new Map<string, unknown>([
+        const entries = new Map<string, unknown>([
             [LOCAL_CREDENTIALS_STORAGE_KEY, credentials],
             [CONFIG_STORAGE_KEY, createStoredConfigRecord(state, nextConfig, storedRevision)],
-        ]), [SESSION_CREDENTIALS_STORAGE_KEY]);
+        ]);
+        await state.storage.setItems(entries, [SESSION_CREDENTIALS_STORAGE_KEY]);
         await verifyStoredCredentials(state, credentials);
         state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
         return;
@@ -111,6 +113,7 @@ export function queueStorageWrite(
                 // 若 storage 暂时失败，下一次保存仍应从原版本继续，而不是永久冲突。
                 const storedRevision = state.persistedConfigRevision + 1;
                 if (!Number.isSafeInteger(storedRevision)) throw new RangeError('配置 revision 超过安全整数范围');
+                if (nextConfig.count < state.config.count) nextConfig.count = state.config.count;
                 await writeConfigPayloadToStorage(state, nextConfig, storedRevision);
             } catch (error) {
                 if (state.lastPersistedSerialized === serialized) state.lastPersistedSerialized = '';
@@ -154,38 +157,24 @@ async function executeQueuedCountIncrement(
     }
     const nextCount = state.config.count + normalizedDelta;
     if (!Number.isSafeInteger(nextCount)) throw new RangeError('翻译计数超过安全整数范围');
-    const beforeSerialized = serializeConfig(state.config);
-    const nextConfig = cloneNormalizedConfig(state.config);
-    nextConfig.count = nextCount;
-    const nextSerialized = serializeConfig(nextConfig);
     const nextOperation = normalizedOperationId
-        ? {id: normalizedOperationId, delta: normalizedDelta, count: nextConfig.count}
+        ? {id: normalizedOperationId, delta: normalizedDelta, count: nextCount}
         : undefined;
     const persistedOperations = getPersistedCountOperations(state, nextOperation);
-    // count 与 operationId 同属一个 storage 记录；串行接入 writeQueue，
-    // 避免与并发 saveConfig 竞态导致凭据写入被跳过或计数被旧快照覆盖。
-    const selfEcho = {revision: state.persistedConfigRevision, count: nextCount, serialized: nextSerialized, appliedStorageRevision: -1};
-    state.pendingSelfCountEcho = selfEcho;
-    try {
-        await state.storage.setItem(
-            CONFIG_STORAGE_KEY,
-            createStoredConfigRecord(state, nextConfig, state.persistedConfigRevision, persistedOperations),
-        );
-    } finally {
-        state.pendingSelfCountEcho = null;
-    }
+    // 将翻译计数与幂等日志独立写入轻量的 local:translationCount（不含凭据），
+    // 彻底避免每次计数增量重加密 118KB local:config 及触发全量配置同步。
+    // 不改写 lastPersistedSerialized，确保紧随其后排队的 saveConfig 仍按原约定提交 local:config。
+    await state.storage.setItem(CONFIG_COUNT_STORAGE_KEY, {
+        count: nextCount,
+        operations: persistedOperations,
+    });
     if (normalizedOperationId) {
-        replaceCompletedCountOperations(state, persistedOperations, nextConfig.count);
+        replaceCompletedCountOperations(state, persistedOperations, nextCount);
     }
-    if (state.lastPersistedSerialized === beforeSerialized) {
-        state.lastPersistedSerialized = nextSerialized;
-    }
-    // 后台存储同步回放本次写入且期间未再出现其他变更时，已应用并记住同一快照，跳过重复深克隆与序列化。
-    if (state.storageRevision !== selfEcho.appliedStorageRevision) {
-        rememberCommittedConfig(state, nextConfig);
-        applyConfig(state, nextConfig);
-    }
-    return nextConfig.count;
+    state.config.count = nextCount;
+    state.lastKnownCommittedConfig!.count = nextCount;
+    notifyListeners(state, state.config);
+    return nextCount;
 }
 
 export async function incrementConfigCount(
@@ -255,6 +244,8 @@ export async function saveConfig(
 }
 
 export async function restoreConfigSnapshot(state: ConfigAuthorityState, normalized: Config): Promise<void> {
+    // 恢复快照同样无权回退已累计的翻译计数。
+    if (normalized.count < state.config.count) normalized.count = state.config.count;
     await persistNormalizedConfig(state, normalized);
     rememberCommittedConfig(state, normalized);
     if (state.trustedCredentialStorageContext) {

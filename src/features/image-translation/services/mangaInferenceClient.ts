@@ -177,8 +177,19 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             current.onerror = event => { if (worker === current) finish(new Error(event.message || '漫画推理 Worker 已停止'), true); };
             signal?.addEventListener('abort', abort, {once: true});
             watch(message.type.startsWith('dispose') ? 10_000 : cpu || message.type.startsWith('prepare') ? 120_000 : 60_000);
-            // RGBA 仍供原图保护和绘字使用；消息克隆快照，不能转移它的 buffer。
-            try { current.postMessage({...message,requestId,cpu}); }
+            // RGBA 原图与可能需要 CPU 重试的 GPU 请求必须保留克隆快照；已锁定 CPU 的一次性 inpaint patch.image 缓冲可零拷贝转移。
+            const transferableImage = cpu
+                && message.type === 'inpaint'
+                && message.patch?.image instanceof Float32Array
+                && message.patch.image.byteOffset === 0
+                && message.patch.image.buffer instanceof ArrayBuffer
+                && message.patch.image.byteLength === message.patch.image.buffer.byteLength
+                ? [message.patch.image.buffer]
+                : undefined;
+            try {
+                if (transferableImage) current.postMessage({...message,requestId,cpu}, transferableImage);
+                else current.postMessage({...message,requestId,cpu});
+            }
             catch (error) { finish(error instanceof Error ? error : new Error(String(error)), true); }
         });
     }

@@ -84,8 +84,8 @@ export function createReaderContentFeatures(
         progressTriggerCleanup = null;
     };
 
-    const armUserscriptSelectionTranslator = (): unknown => {
-        if (captureSelectionRange()) return mountSelectionTranslator(ctx);
+    const armLazySelectionTranslator = (): unknown => {
+        if (config.selectionClickSelectEnabled === true || captureSelectionRange()) return mountSelectionTranslator(ctx);
         if (selectionTriggerCleanup) return;
         const controller = new AbortController();
         const onSelection = () => {
@@ -98,10 +98,11 @@ export function createReaderContentFeatures(
         };
         document.addEventListener('mouseup', onSelection, {capture: true, signal: controller.signal});
         document.addEventListener('keyup', onSelection, {capture: true, signal: controller.signal});
+        document.addEventListener('pointerup', onSelection, {capture: true, signal: controller.signal});
         selectionTriggerCleanup = () => controller.abort();
     };
 
-    const armUserscriptProgressPanel = (): unknown => {
+    const armLazyProgressPanel = (): unknown => {
         if (isFullPageTranslationActive()) return mountTranslationProgressPanel(ctx);
         if (progressTriggerCleanup) return;
         progressTriggerCleanup = subscribeFullPageTranslationProgress((progress) => {
@@ -122,9 +123,7 @@ export function createReaderContentFeatures(
         {
             id: 'selection-translator',
             isEnabled: () => config.on && config.disableSelectionTranslator !== true && config.selectionTranslatorMode !== 'disabled',
-            mount: () => import.meta.env.BROWSER === 'userscript'
-                ? armUserscriptSelectionTranslator()
-                : mountSelectionTranslator(ctx),
+            mount: () => armLazySelectionTranslator(),
             unmount: () => {
                 disarmSelectionTrigger();
                 unmountSelectionTranslator();
@@ -147,9 +146,7 @@ export function createReaderContentFeatures(
         {
             id: 'translation-progress-panel',
             isEnabled: () => config.on && config.translationProgressPanelEnabled === true,
-            mount: () => import.meta.env.BROWSER === 'userscript'
-                ? armUserscriptProgressPanel()
-                : mountTranslationProgressPanel(ctx),
+            mount: () => armLazyProgressPanel(),
             unmount: () => {
                 disarmProgressTrigger();
                 unmountTranslationProgressPanel();

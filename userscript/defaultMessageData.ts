@@ -7,6 +7,12 @@
 import {unpackKeyColumn, unpackMessageCatalog, type PackedCatalogColumns} from './languageData';
 
 let defaultMessageKeys: readonly string[] | undefined;
+let defaultMessageKeysLoader: (() => void) | undefined;
+
+/** 注册惰性中文目录加载器，使按需英文解包首次读取键列时再触发中文目录解压。 */
+export function registerDefaultMessageKeysLoader(loader: () => void): void {
+    defaultMessageKeysLoader = loader;
+}
 
 /** 全部验证与恢复成功后才发布键列；失败不替换已有效的默认目录顺序。 */
 export function restoreDefaultMessageColumns(value: unknown) {
@@ -16,5 +22,8 @@ export function restoreDefaultMessageColumns(value: unknown) {
 }
 
 export function readDefaultMessageKeys(): readonly string[] | undefined {
+    if (!defaultMessageKeys && defaultMessageKeysLoader) {
+        defaultMessageKeysLoader();
+    }
     return defaultMessageKeys;
 }

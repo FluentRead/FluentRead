@@ -46,7 +46,7 @@ describe('popup feature visibility', () => {
         const entry = elements.find(node => node.tag === 'button'
             && node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'section-translation'))!;
         expect(entry).toBeDefined();
-        const hint = elements.find(node => node.tag === 'ElTooltip' && node.children.includes(entry))!;
+        const hint = elements.find(node => node.tag === 'UiTooltip' && node.children.includes(entry))!;
         const visible = directive(hint, 'if')!;
         expect(visible).toBe('!isThunderbird && !currentPdfSource');
         expect(runInNewContext(visible, {isThunderbird: false, currentPdfSource: undefined})).toBe(true);
@@ -86,7 +86,7 @@ describe('popup feature visibility', () => {
         expect(version.props.some(prop => prop.type === 6 && prop.name === 'title')).toBe(false);
         const translateAction = elements.find(node => node.tag === 'div'
             && node.props.some(prop => prop.type === 6 && prop.name === 'class' && prop.value?.content === 'translate-action'))!;
-        const disabledTooltip = elements.find(node => node.tag === 'ElTooltip' && node.children.includes(translateAction))!;
+        const disabledTooltip = elements.find(node => node.tag === 'UiTooltip' && node.children.includes(translateAction))!;
         const disabledTooltipGuard = directive(disabledTooltip, 'bind', 'disabled')!;
         expect(runInNewContext(disabledTooltipGuard, {...tooltipReady, config: {on: false}})).toBe(false);
         for (const blocked of [
@@ -98,7 +98,7 @@ describe('popup feature visibility', () => {
 
         const displayButton = elements.find(node => node.tag === 'button'
             && node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'popup-display-mode'))!;
-        const displayTooltip = elements.find(node => node.tag === 'ElTooltip' && node.children.includes(displayButton))!;
+        const displayTooltip = elements.find(node => node.tag === 'UiTooltip' && node.children.includes(displayButton))!;
         const displayDisabled = directive(displayTooltip, 'bind', 'disabled')!;
         expect(runInNewContext(displayDisabled, tooltipReady)).toBe(false);
         for (const blocked of [
@@ -134,7 +134,7 @@ describe('popup feature visibility', () => {
             && node.props.some(prop => prop.type === 6 && prop.name === 'class' && prop.value?.content === 'display-mode-slot'))!;
         const highlightButton = elements.find(node => node.tag === 'button'
             && node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'popup-information-highlight'))!;
-        const highlightTooltip = elements.find(node => node.tag === 'ElTooltip' && node.children.includes(highlightButton))!;
+        const highlightTooltip = elements.find(node => node.tag === 'UiTooltip' && node.children.includes(highlightButton))!;
         expect(slot.children).toContain(highlightTooltip);
         const highlightDisabled = directive(highlightTooltip, 'bind', 'disabled')!;
         const tooltipReady = {popupContext: {active: {value: true}}, config: {on: true}, drawerVisible: false, donationVisible: false};
@@ -231,7 +231,7 @@ describe('popup feature visibility', () => {
         expect(i18n).toContain("import {createUiI18nDirective, observeUiDocument} from './legacyDom';");
         expect(i18n).toContain('const directive = createUiI18nDirective(context);');
         expect(i18n).toContain('observeUiDocument(uiRoot, context)');
-        expect(legacyDom).toContain('function isRelevantUiMutation');
+        expect(legacyDom).toContain('function collectDirtyMutationNodes');
         expect(legacyDom).toContain('setTimeout(() => {');
         expect(legacyDom).toContain('state.observer.disconnect();');
     });

@@ -1388,6 +1388,31 @@ describe('漫画与普通图片数值保护',()=>{
         expect(result.mangaPatches?.patches).toEqual([]);
         expect(mocks.repair).not.toHaveBeenCalled();expect(mocks.mangaDraw).not.toHaveBeenCalled();
     });
+    it('超大候选框走空间网格溢出表仍准确避让保护区，且碰撞传播遇到非法原文框时保守中止',async()=>{
+        imageOptions.push({width:1200,height:1200});
+        const hugeCandidate={text:'Giant Title',bbox:{x0:0,y0:0,x1:1150,y1:1150},fontSize:20};
+        const protectedNum={text:'90%',bbox:{x0:500,y0:500,x1:540,y1:520},fontSize:12};
+        mocks.mangaRecognize.mockResolvedValueOnce([hugeCandidate,protectedNum]);
+        const hugeResult=await translateImageInOffscreen('huge-overflow','en','Page',undefined,'huge-overflow',true,'paddle');
+        expect(hugeResult.lines[0]).toMatchObject({sourceText:'Giant Title',text:'你好',renderSkipped:true});
+        expect(mocks.repair).not.toHaveBeenCalled();
+
+        imageOptions.push({width:200,height:200});
+        const badOrigLine={text:'99%',bbox:{x0:10,y0:10,x1:40,y1:30},fontSize:12,sourceBoxes:[{x0:Number.NaN,y0:0,x1:10,y1:10}]};
+        const okCandidate={text:'Safe',bbox:{x0:120,y0:120,x1:180,y1:150},fontSize:12};
+        mocks.mangaRecognize.mockResolvedValueOnce([okCandidate,badOrigLine]);
+        const badProtResult=await translateImageInOffscreen('bad-prot','en','Page',undefined,'bad-prot',true,'paddle');
+        expect(badProtResult.lines[0]).toMatchObject({sourceText:'Safe',text:'你好',renderSkipped:true});
+
+        // 碰撞传播时新增保护框触及 8192 上限，触发 protect() exhausted 并在内层循环立即中止
+        imageOptions.push({width:400,height:400});
+        const seedSourceBoxes=Array.from({length:8190},(_,i)=>({x0:i%200,y0:Math.floor(i/200)*2,x1:(i%200)+1,y1:Math.floor(i/200)*2+1}));
+        const seedProtected={text:'90%',bbox:{x0:10,y0:10,x1:40,y1:30},fontSize:12,sourceBoxes:seedSourceBoxes};
+        const collidingCand={text:'CollideCap',bbox:{x0:15,y0:15,x1:50,y1:35},fontSize:12,sourceBoxes:[{x0:15,y0:15,x1:50,y1:35},{x0:300,y0:300,x1:340,y1:320}]};
+        mocks.mangaRecognize.mockResolvedValueOnce([collidingCand,seedProtected]);
+        const capResult=await translateImageInOffscreen('protect-cap','en','Page',undefined,'protect-cap',true,'paddle');
+        expect(capResult.lines[0]).toMatchObject({sourceText:'CollideCap',text:'你好',renderSkipped:true});
+    });
     it.each(['12/31/2026','31/12/2026','2026年10月28日','10:30 AM','USD 10','+¥100','١٢','١٢:٣٠','۱۲','۱۲:۳۰','02/29/2024','29/02/2024','2024年2月29日','12:30 PM','EUR 1.234,56','−¥100','42','08:45','$19.99','90%','９０％','3.14','3,14','1,000','1,000,000','1 000','90 %','1,234.50','€1.234,56','1.234,50 €','3,14%','38,5°C','−20','1/2','38°C'])('单图 Paddle 数值 %s 只读原文，不发翻译和画布',async text=>{
         const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
         const recognized=collectMangaRegions({results:[{text,confidence:.99,box:{x:50,y:40,width:30,height:10}}]},'ja',100,80,'image');

@@ -29,6 +29,11 @@ import {
     type TranslationRequestExecution,
 } from './protocol';
 
+interface DeferredCachePort {
+    setDeferred?: (key: string, value: string) => Promise<boolean>;
+    setManyDeferred?: (entries: readonly {key: string; value: string}[]) => Promise<boolean>;
+}
+
 interface PendingCacheValue {
     readonly generation: number;
     readonly value: string;
@@ -219,12 +224,15 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         mode: CacheRequestMode,
         modelOverride?: string,
         subtitleContext?: string,
+        neighborIdentity?: string,
     ): string {
-        // AI 多段和同图语境结果受同批邻段影响，不能只按当前 origin 复用到另一种组合。
-        // 把槽位序号和当前项放在首位，再携带完整有序批次的摘要；同批重复原文也不会被错误折叠。
-        const sourceIdentity = mode === 'ai-multi-segment' || mode === 'image-context-v1'
+        // 同图语境严格保留槽位序号与整批指纹；AI 多段对独立长段按单段（含既有页面/篇章上下文）缓存，
+        // 仅对短片段或同批重复原文附加邻段摘要，既消除 1 段偏移导致的整页缓存雪崩，又隔离多义短词与重复槽。
+        const sourceIdentity = mode === 'image-context-v1'
             ? [`slot:${itemIndex}`, origin, `batch:${batchFingerprint}`]
-            : origin;
+            : mode === 'ai-multi-segment' && neighborIdentity
+                ? ['para', origin, neighborIdentity]
+                : origin;
         return buildCacheKey(
             execution,
             sourceIdentity,
@@ -283,7 +291,8 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         // 缓存写可能因 IndexedDB 事务排队超过响应宽限期。先公开本次已经验证过的值，
         // 让同 key 的紧随请求复用；持久化失败、完成或 clear 换代后再精确撤销。
         const pendingValue: PendingCacheValue = {generation, value};
-        const write = Promise.resolve().then(() => deps.cache.set(key, value));
+        const deferred = (deps.cache as DeferredCachePort).setDeferred;
+        const write = Promise.resolve().then(() => deferred ? deferred.call(deps.cache, key, value) : deps.cache.set(key, value));
         pendingCacheValues.set(key, pendingValue);
         pendingCacheWrites.set(write, generation);
         try {
@@ -341,7 +350,10 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
     ): Promise<void> {
         if (generation !== cacheGeneration) return;
         const pendingEntries = entries.map(({key, value}) => ({key, pendingValue: {generation, value} as PendingCacheValue}));
-        const write = Promise.resolve().then(() => deps.cache.setMany!(entries));
+        const deferredMany = (deps.cache as DeferredCachePort).setManyDeferred;
+        const write: Promise<unknown> = Promise.resolve().then<unknown>(() => (
+            deferredMany ? deferredMany.call(deps.cache, entries) : deps.cache.setMany!(entries)
+        ));
         for (const {key, pendingValue} of pendingEntries) {
             pendingCacheValues.set(key, pendingValue);
         }

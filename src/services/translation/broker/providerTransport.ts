@@ -58,6 +58,48 @@ export interface BrokerProviderTransportOptions {
     readonly telemetry: BrokerTelemetry;
 }
 
+interface PrivacyBlockPreflight {
+    readonly origin: string | readonly string[];
+    readonly context: string;
+    readonly pageContext: string;
+    readonly subtitleContext: string;
+    readonly discourseContext: string;
+    readonly sourceLanguageDetectionText: string;
+    readonly service: string;
+    readonly privacyProtection: import('../types').TranslationProviderConfigSnapshot['privacyProtection'];
+    readonly privacyProtectionSecretTerms: import('../types').TranslationProviderConfigSnapshot['privacyProtectionSecretTerms'];
+    readonly system_role: import('../types').TranslationProviderConfigSnapshot['system_role'];
+    readonly user_role: import('../types').TranslationProviderConfigSnapshot['user_role'];
+    readonly customBody: import('../types').TranslationProviderConfigSnapshot['customBody'];
+}
+
+function sameOriginPayload(left: string | readonly string[], right: string | readonly string[]): boolean {
+    if (left === right) return true;
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    return left.every((item, index) => item === right[index]);
+}
+
+function canReuseCleanBlockPreflight(
+    execution: TranslationRequestExecution,
+    providerMessage: TranslationRequestMessage,
+): boolean {
+    const preflight = (execution as TranslationRequestExecution & {privacyBlockPreflight?: PrivacyBlockPreflight}).privacyBlockPreflight;
+    if (!preflight) return false;
+    if ('summaryPrompt' in providerMessage && providerMessage.summaryPrompt) return false;
+    return preflight.service === execution.service
+        && preflight.privacyProtection === execution.config.privacyProtection
+        && preflight.privacyProtectionSecretTerms === execution.config.privacyProtectionSecretTerms
+        && preflight.system_role === execution.config.system_role
+        && preflight.user_role === execution.config.user_role
+        && preflight.customBody === execution.config.customBody
+        && sameOriginPayload(preflight.origin, providerMessage.origin)
+        && preflight.context === providerMessage.context
+        && preflight.pageContext === providerMessage.pageContext
+        && preflight.subtitleContext === (providerMessage.subtitleContext ?? '')
+        && preflight.discourseContext === (providerMessage.discourseContext ?? '')
+        && preflight.sourceLanguageDetectionText === (providerMessage.sourceLanguageDetectionText ?? '');
+}
+
 export function createBrokerProviderTransport(options: BrokerProviderTransportOptions) {
     const {deps, now, requestScheduler, identity, quotaDigest, telemetry} = options;
     const {getSelectedModel, getEffectiveRequestModel} = identity;
@@ -156,7 +198,14 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                                 deps.recordPrivacyActivity!(event, execution.trace.privacyActivityGeneration);
                             }
                             : undefined;
-                        const privacy = preparePrivacyRequest(providerMessage, execution.config, observePrivacy);
+                        const privacy = canReuseCleanBlockPreflight(execution, providerMessage)
+                            ? {
+                                message: providerMessage,
+                                config: execution.config,
+                                restore: (result: unknown) => result,
+                                dispose() {},
+                            }
+                            : preparePrivacyRequest(providerMessage, execution.config, observePrivacy);
                         try {
                             if (restoreLiteralEmoji) return restoreLiteralEmoji(privacy.restore(await provider({...privacy.message})));
                             const protectedRequest = prepareGlossaryRequest(privacy.message, privacy.config);

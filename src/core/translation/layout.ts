@@ -21,6 +21,7 @@ import {
 import {
     hasMeaningfulTranslationTextInNodes,
     readTranslationElementText,
+    readTranslationTextNode,
 } from './text';
 import type {TranslationTextProtectionCache} from './text';
 import type {TranslationTextProtectionOptions} from './dom';
@@ -499,16 +500,20 @@ export function hasDirectReadableText(
     protectionCache?: TranslationTextProtectionCache,
     protectionOptions?: TranslationTextProtectionOptions,
 ): boolean {
-    const inlineNodes: ChildNode[] = [];
+    let inlineNodes: ChildNode[] | undefined;
     let count = 0;
     for (let child = element.firstChild; child; child = child.nextSibling) {
         count += 1;
         if (count > maxDirectRunNodes) return false;
-        if (child.nodeType === 3 || (child.nodeType === 1 && !isBlockBoundary(child as Element))) {
-            inlineNodes.push(child);
+        if (child.nodeType === 3) {
+            if (readTranslationTextNode(child as Text, protectionOptions).trim().length > 0) {
+                (inlineNodes ??= []).push(child);
+            }
+        } else if (child.nodeType === 1 && !isBlockBoundary(child as Element)) {
+            (inlineNodes ??= []).push(child);
         }
     }
-    if (inlineNodes.length === 0) return false;
+    if (!inlineNodes) return false;
     return hasMeaningfulTranslationTextInNodes(
         inlineNodes,
         shouldStayOriginal,

@@ -103,6 +103,7 @@ const MULTI_MATCHER_THRESHOLD = 8;
 const compiledPatternCache = new Map<string, CompiledTermPattern>();
 const cachedLibraryStates = new WeakMap<readonly GlossaryLibrary[], CachedLibraryState>();
 const cachedEntryMatchers = new WeakMap<readonly {source: string; caseSensitive: boolean}[], {
+    readonly frozen: boolean;
     readonly sources: readonly string[];
     readonly caseSensitives: readonly boolean[];
     readonly matcher: CompiledMultiMatcher;
@@ -488,18 +489,23 @@ function collectMultiMatches(
 
 function getCachedEntryMatcher(entries: readonly {source: string; caseSensitive: boolean}[]): CompiledMultiMatcher {
     const cached = cachedEntryMatchers.get(entries);
-    if (cached && cached.sources.length === entries.length) {
-        let same = true;
-        for (let i = 0; i < entries.length; i += 1) {
-            if (entries[i]!.source !== cached.sources[i] || entries[i]!.caseSensitive !== cached.caseSensitives[i]) {
-                same = false;
-                break;
+    if (cached) {
+        if (cached.frozen) return cached.matcher;
+        if (cached.sources.length === entries.length) {
+            let same = true;
+            for (let i = 0; i < entries.length; i += 1) {
+                if (entries[i]!.source !== cached.sources[i] || entries[i]!.caseSensitive !== cached.caseSensitives[i]) {
+                    same = false;
+                    break;
+                }
             }
+            if (same) return cached.matcher;
         }
-        if (same) return cached.matcher;
     }
+    const frozen = Object.isFrozen(entries) && entries.every(entry => Object.isFrozen(entry));
     const matcher = compileMultiMatcher(entries);
     cachedEntryMatchers.set(entries, {
+        frozen,
         sources: matcher.sources,
         caseSensitives: matcher.caseSensitives,
         matcher,

@@ -12,6 +12,12 @@ import {isBoolean, isFiniteNumber, isMessageRecord, isPositiveSafeInteger, isStr
 
 export const LOCAL_TTS_MODEL_NOT_DOWNLOADED_CODE = 'local-tts-model-not-downloaded' as const;
 export const LOCAL_TTS_LANGUAGE_UNSUPPORTED_CODE = 'local-tts-language-unsupported' as const;
+export const OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX = 'fr-offscreen-tts-handle:' as const;
+
+export function isOffscreenTtsAudioHandle(value: string): boolean {
+    return value.startsWith(OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX)
+        && value.length > OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX.length;
+}
 
 export class LocalTtsModelNotDownloadedError extends Error {
     readonly code = LOCAL_TTS_MODEL_NOT_DOWNLOADED_CODE;

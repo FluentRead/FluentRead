@@ -711,7 +711,11 @@
       "tests/fluentReadCloudSync.test.ts",
       "tests/fullPageFallbackRecovery.test.ts",
       "tests/settingsUxPolish.test.ts",
-      "tests/settingsUxPolishUi.test.ts"
+      "tests/settingsUxPolishUi.test.ts",
+      "tests/perfWaveBrokerCache.test.ts",
+      "tests/perfWaveBundleUi.test.ts",
+      "tests/perfWaveDomPipeline.test.ts",
+      "tests/perfWaveHeavyCompute.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

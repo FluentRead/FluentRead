@@ -76,6 +76,7 @@ import {
 import {normalizeExcludedTags} from '@/src/core/config/pageTranslation';
 
 const maxHoverBarrierDiscoverySteps = 256;
+const PASS_ADAPTER_DECISION: AdapterDecisionResult = {decision: {kind: 'pass'}};
 
 export interface TranslationCoreInspection {
     candidate: TranslationCandidate | null;
@@ -100,6 +101,12 @@ export function selectPreferredTranslationCandidate(
     if (existing.adapterId && !incoming.adapterId) return existing;
     if (incoming.adapterId && !existing.adapterId) return incoming;
     return existing;
+}
+
+export interface PinnedCoreReadCacheHandle {
+    run<T>(callback: () => T): T;
+    invalidate(): void;
+    release(): void;
 }
 
 /** 仅在无 DOM 写入的同步只读批次中复用的祖先守卫、样式与声明式 miss 缓存。 */
@@ -238,18 +245,53 @@ export class TranslationCandidateCore {
         return !this.adapters.some((adapter) => adapter.genericCandidatePolicy === 'targets-only');
     }
 
+    /** 创建同步只读代次对象；供单次缓存与跨时间片固定缓存复用。 */
+    private createReadOnlyEpoch(): SynchronousReadOnlyEpoch {
+        const adapterContext: AdapterContext = {url: this.url, closestSelectorMisses: new WeakMap()};
+        const defaultInspectionContext = this.newContext();
+        defaultInspectionContext.adapterContext = adapterContext;
+        const domReadCache = createSynchronousDomReadCache(true);
+        return {adapterContext, defaultInspectionContext, domReadCache};
+    }
+
+    /**
+     * 创建可跨多个同步只读时间片复用的缓存句柄；每次同步执行由 run() 激活并在退出时还原，
+     * 宿主 mutation 或自有 DOM 写入前必须调用 invalidate()，扫描结束后调用 release() 释放引用。
+     */
+    createPinnedReadCache(): PinnedCoreReadCacheHandle {
+        let pinnedEpoch: SynchronousReadOnlyEpoch | null = null;
+        return {
+            run: <T>(callback: () => T): T => {
+                const previous = this.readOnlyEpoch;
+                const previousDomCache = getActiveDomReadCache();
+                pinnedEpoch ??= this.createReadOnlyEpoch();
+                this.readOnlyEpoch = pinnedEpoch;
+                setActiveDomReadCache(pinnedEpoch.domReadCache);
+                try {
+                    return callback();
+                } finally {
+                    this.readOnlyEpoch = previous;
+                    setActiveDomReadCache(previousDomCache);
+                }
+            },
+            invalidate: () => {
+                pinnedEpoch = null;
+            },
+            release: () => {
+                pinnedEpoch = null;
+            },
+        };
+    }
+
     /** 仅在无 DOM 写入的同步只读阶段复用祖先守卫、样式、文本保护与声明式 miss；写入前须调用 invalidate，退出作用域自动释放。 */
     withSynchronousReadCache<T>(callback: (invalidate: () => void) => T): T {
         const inherited = this.readOnlyEpoch !== null;
         const previous = this.readOnlyEpoch;
         const previousDomCache = getActiveDomReadCache();
         const reset = () => {
-            const adapterContext: AdapterContext = {url: this.url, closestSelectorMisses: new WeakMap()};
-            const defaultInspectionContext = this.newContext();
-            defaultInspectionContext.adapterContext = adapterContext;
-            const domReadCache = createSynchronousDomReadCache(true);
-            this.readOnlyEpoch = {adapterContext, defaultInspectionContext, domReadCache};
-            setActiveDomReadCache(domReadCache);
+            const epoch = this.createReadOnlyEpoch();
+            this.readOnlyEpoch = epoch;
+            setActiveDomReadCache(epoch.domReadCache);
         };
         if (!inherited) reset();
         try {
@@ -833,24 +875,28 @@ export class TranslationCandidateCore {
         initialAdapter: AdapterDecisionResult | undefined,
     ): void {
         const run = () => {
-            isTranslationTextElementProtected(
-                frame.element,
-                this.shouldStayOriginal,
-                textProtectionCache,
-                this.textOptions(),
-            );
+            const textOptions = this.textOptions();
             const hardGuard = frame.checkAncestors
-                ? evaluateHardGuard(frame.element, this.textOptions())
-                : evaluateElementHardGuard(frame.element, this.textOptions());
-            // 入口探测与第一 enter 之间没有 yield；复用刚读取的自有决策后立即
-            // 释放，后续节点或下一次扫描不会继承这次初始结果。
-            const ownAdapter = initialAdapter ?? this.adapterDecision(frame.element);
+                ? evaluateHardGuard(frame.element, textOptions)
+                : evaluateElementHardGuard(frame.element, textOptions);
+            // 硬守卫已剪枝的节点（script/svg/code/隐藏/notranslate）无需执行站点选择器或文本保护预热。
+            const ownAdapter = hardGuard.prune
+                ? (initialAdapter ?? PASS_ADAPTER_DECISION)
+                : (initialAdapter ?? this.adapterDecision(frame.element));
             frame.ownAdapter = ownAdapter;
             frame.shadowRoot = frame.element.shadowRoot;
             frame.pruned = hardGuard.prune || ownAdapter.decision.kind === 'prune-subtree';
             frame.phase = frame.pruned ? 'exit' : 'children';
+            if (frame.pruned) return;
 
-            if (ownAdapter.decision.kind === 'force-target' && !hardGuard.prune) {
+            isTranslationTextElementProtected(
+                frame.element,
+                this.shouldStayOriginal,
+                textProtectionCache,
+                textOptions,
+            );
+
+            if (ownAdapter.decision.kind === 'force-target') {
                 const target = asHTMLElement(ownAdapter.decision.target ?? frame.element);
                 if (this.readOnlyEpoch !== null && !frame.checkAncestors && target === frame.element) {
                     // 同步只读批次内无 DOM 写入，且非根节点的祖先已在 DFS 进入子层前通过硬守卫和

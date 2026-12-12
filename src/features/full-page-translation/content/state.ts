@@ -602,18 +602,68 @@ export function resolveTranslationStateNode(candidate: TranslationCandidate): HT
     return null;
 }
 
-/** 旧版 WebView 的 DOM 选择器不支持 :has；复用候选层的 tooltip 判定。 */
-function hasTranslationTooltip(node: HTMLElement): boolean {
+const TOOLTIP_INTERACTIVE_SELF_SELECTOR = '[tabindex], [contenteditable]:not([contenteditable="false"])';
+const TOOLTIP_INTERACTIVE_DESCENDANT_SELECTOR = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="dialog"]';
+const tooltipPassthroughOwners = new WeakMap<Element, Set<HTMLElement>>();
+const nodePassthroughTooltips = new WeakMap<HTMLElement, Set<Element>>();
+
+/** 旧版 WebView 的 DOM 选择器不支持 :has；复用候选层的 tooltip 判定并收集需穿透鼠标的纯说明 tooltip 根节点。 */
+function collectTranslationTooltips(node: HTMLElement): Element[] {
     const selector = '[role="tooltip"], .tooltip';
+    const tooltips: Element[] = [];
     let ancestor = node.closest?.(selector) ?? null;
     while (ancestor) {
-        if (isTranslationTooltip(ancestor)) return true;
+        if (isTranslationTooltip(ancestor)) tooltips.push(ancestor);
         ancestor = ancestor.parentElement?.closest(selector) ?? null;
     }
     for (const descendant of node.querySelectorAll?.(selector) ?? []) {
-        if (isTranslationTooltip(descendant)) return true;
+        if (isTranslationTooltip(descendant) && !tooltips.includes(descendant)) tooltips.push(descendant);
     }
-    return false;
+    return tooltips;
+}
+
+function isNonInteractiveTooltip(tooltip: Element): boolean {
+    if (tooltip.matches?.(TOOLTIP_INTERACTIVE_SELF_SELECTOR)) return false;
+    return !tooltip.querySelector?.(TOOLTIP_INTERACTIVE_DESCENDANT_SELECTOR);
+}
+
+function attachTooltipPassthrough(node: HTMLElement, tooltips: readonly Element[]): void {
+    detachTooltipPassthrough(node);
+    let attached: Set<Element> | undefined;
+    for (const tooltip of tooltips) {
+        if (!isNonInteractiveTooltip(tooltip)) continue;
+        let owners = tooltipPassthroughOwners.get(tooltip);
+        if (!owners) {
+            owners = new Set();
+            tooltipPassthroughOwners.set(tooltip, owners);
+        }
+        owners.add(node);
+        tooltip.setAttribute('data-fr-tooltip-passthrough', 'true');
+        (attached ??= new Set()).add(tooltip);
+    }
+    if (attached) nodePassthroughTooltips.set(node, attached);
+}
+
+function detachTooltipPassthrough(node: HTMLElement): void {
+    const tooltips = nodePassthroughTooltips.get(node);
+    if (!tooltips) return;
+    nodePassthroughTooltips.delete(node);
+    for (const tooltip of tooltips) {
+        const owners = tooltipPassthroughOwners.get(tooltip);
+        if (!owners) continue;
+        owners.delete(node);
+        if (owners.size === 0) {
+            tooltipPassthroughOwners.delete(tooltip);
+            tooltip.removeAttribute('data-fr-tooltip-passthrough');
+        }
+    }
+}
+
+function cleanupListViewHeadingBilingualMarker(node: HTMLElement): void {
+    const heading = node.closest?.('[data-listview-item-title-container="true"] > h3[data-fr-listview-bilingual="true"]');
+    if (heading && !heading.querySelector('.fluent-read-bilingual-content[data-fr-translation-owned="true"]')) {
+        heading.removeAttribute('data-fr-listview-bilingual');
+    }
 }
 
 type TranslationStateChangeListener = (node: HTMLElement, state: TranslationState | undefined, previousState?: TranslationState) => void;
@@ -697,11 +747,13 @@ export function beginTranslation(
         controller: new AbortController(),
     };
 
-    if (hasTranslationTooltip(node)) {
+    const tooltips = collectTranslationTooltips(node);
+    if (tooltips.length > 0) {
         state.originalTooltipTranslationAttribute = previous?.originalTooltipTranslationAttribute !== undefined
             ? previous.originalTooltipTranslationAttribute
             : node.getAttribute('data-fr-tooltip-translation-active');
         node.setAttribute('data-fr-tooltip-translation-active', 'true');
+        attachTooltipPassthrough(node, tooltips);
     }
     states.set(node, state);
     trackActiveNode(node);
@@ -788,6 +840,7 @@ export function setBilingualContent(
     content: HTMLElement,
     replay?: BilingualTranslationReplay,
     trustedTemplate?: HTMLElement,
+    skipSourceSignatureRecompute = false,
 ): void {
     setArtifact(node, "bilingualContent", content);
     const state = states.get(node);
@@ -821,15 +874,17 @@ export function setBilingualContent(
             ...(replay.inlineCodeClasses ? {inlineCodeClasses: [...replay.inlineCodeClasses]} : {}),
             ...(replay.inlineCodeSourceTexts ? {inlineCodeSourceTexts: [...replay.inlineCodeSourceTexts]} : {}),
         };
-        state.sourceStructureSignature = getTranslationSourceStructureSignature(
-            node,
-            state.allowTopLevelApplicationShell === true,
-            state.sourceTextNodes?.length ? state.sourceTextNodes : undefined,
-            state.scope,
-        );
-        state.sourceOverflowGenerationIdentity = isTranslationSourceStructureOverflow(
-            state.sourceStructureSignature,
-        ) ? getTranslationOverflowGenerationIdentity(node) : undefined;
+        if (!skipSourceSignatureRecompute || state.syntheticSegment || state.sourceStructureDirty) {
+            state.sourceStructureSignature = getTranslationSourceStructureSignature(
+                node,
+                state.allowTopLevelApplicationShell === true,
+                state.sourceTextNodes?.length ? state.sourceTextNodes : undefined,
+                state.scope,
+            );
+            state.sourceOverflowGenerationIdentity = isTranslationSourceStructureOverflow(
+                state.sourceStructureSignature,
+            ) ? getTranslationOverflowGenerationIdentity(node) : undefined;
+        }
         state.sourceStructureDirty = false;
     }
 }
@@ -857,6 +912,7 @@ export function detachFailedTranslationUi(
     if (states.get(node) !== state || state.phase !== "error") return false;
     removeExtensionNode(state.retryWrapper);
     state.retryWrapper = undefined;
+    detachTooltipPassthrough(node);
     if (state.originalTooltipTranslationAttribute !== undefined &&
         node.getAttribute('data-fr-tooltip-translation-active') === 'true') {
         if (state.originalTooltipTranslationAttribute === null) node.removeAttribute('data-fr-tooltip-translation-active');
@@ -2212,11 +2268,13 @@ function teardownAttempt(
         }
     }
 
+    detachTooltipPassthrough(node);
     if (state.originalTooltipTranslationAttribute !== undefined &&
         node.getAttribute('data-fr-tooltip-translation-active') === 'true') {
         if (state.originalTooltipTranslationAttribute === null) node.removeAttribute('data-fr-tooltip-translation-active');
         else node.setAttribute('data-fr-tooltip-translation-active', state.originalTooltipTranslationAttribute);
     }
+    cleanupListViewHeadingBilingualMarker(node);
     restoreOriginalStyle(node, state);
     restoreOriginalClass(node, state);
     clearState(node);

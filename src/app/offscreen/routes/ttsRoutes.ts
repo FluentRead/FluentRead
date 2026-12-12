@@ -16,6 +16,7 @@ import {parseSpeechCues} from '@/src/core/tts/speechProgress';
 import {localTtsErrorCode, type LocalTtsAudio} from '@/src/features/local-tts/protocol';
 import {OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
 import {createSelectionTtsPlaybackAdmission} from '../ttsPlaybackAdmission';
+import {registerOffscreenTtsAudioHandle, resolveOffscreenTtsAudioHandle} from '../ttsPlayback';
 import {
     cancelRequest,
     createCancellableRequestTracker,
@@ -31,13 +32,17 @@ import {
     type OffscreenRouteMap,
 } from './shared';
 
-function binaryToBase64(value: unknown, operation: string): string {
+function toAudioBytes(value: unknown, operation: string): Uint8Array {
     const bytes = value instanceof ArrayBuffer
         ? new Uint8Array(value)
         : ArrayBuffer.isView(value)
             ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
             : null;
     if (!bytes) throw new Error(`${operation}音频结果无效`);
+    return bytes;
+}
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
     // 数秒 WAV 即达数十万字节；按块转换避免逐字节拼接字符串，同时不超过函数参数上限。
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 0x8000) {
@@ -46,12 +51,14 @@ function binaryToBase64(value: unknown, operation: string): string {
     return btoa(binary);
 }
 
-function serializeLocalTtsAudio(value: LocalTtsAudio): LocalTtsSerializedAudio {
+function serializeLocalTtsAudio(value: LocalTtsAudio, preferHandle: boolean): LocalTtsSerializedAudio {
     const {audio, ...metadata} = value;
+    const bytes = toAudioBytes(audio, '本地 TTS 合成');
+    const handle = preferHandle ? registerOffscreenTtsAudioHandle(bytes, metadata.contentType) : null;
     return {
         ...metadata,
         ...(value.timings === undefined ? {} : {timings: parseSpeechCues(value.timings)}),
-        audioBase64: binaryToBase64(audio, '本地 TTS 合成'),
+        audioBase64: handle ?? encodeBytesToBase64(bytes),
     };
 }
 
@@ -164,13 +171,14 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                 return true;
             }
 
+            const preferHandle = message.preferHandle === true;
             runCancellableRequest(
                 activeLocalTts,
                 requestId,
                 sendResponse,
                 '本地 TTS 请求已取消',
                 (signal) => dependencies.localTts!.synthesize(parseOffscreenRequest('LOCAL_TTS_SYNTHESIZE', message), signal),
-                (result) => ({success: true, ...serializeLocalTtsAudio(result), requestId}),
+                (result) => ({success: true, ...serializeLocalTtsAudio(result, preferHandle), requestId}),
                 // 错误码是本地模型不可用的跨消息契约；后台策略据此回退在线朗读。
                 (error) => ({success: false, error: errorMessage(error), errorCode: localTtsErrorCode(error), requestId}),
             );
@@ -178,6 +186,26 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
         },
         [OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE]: (message, _sender, sendResponse) => {
             cancelRequest(activeLocalTts, message, sendResponse, localTtsRequests.rememberCancellation);
+            return true;
+        },
+        READ_LOCAL_TTS_HANDLE: (message, _sender, sendResponse) => {
+            let handleId: string;
+            try {
+                handleId = requiredString(message.handleId, 'handleId');
+            } catch (error) {
+                sendResponse({success: false, error: errorMessage(error)});
+                return true;
+            }
+            const resolved = resolveOffscreenTtsAudioHandle(handleId);
+            if (!resolved) {
+                sendResponse({success: false, error: 'Offscreen 音频句柄已失效'});
+                return true;
+            }
+            sendResponse({
+                success: true,
+                audioBase64: encodeBytesToBase64(resolved.bytes),
+                ...(resolved.contentType === undefined ? {} : {contentType: resolved.contentType}),
+            });
             return true;
         },
         READ_ALONG_ENQUEUE: guardedSelectionControl((message, _sender, sendResponse) => {

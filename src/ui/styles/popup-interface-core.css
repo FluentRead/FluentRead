@@ -1,0 +1,38 @@
+/**
+ * @file src/ui/styles/popup-interface-core.css
+ * 文件职责：提供所有 Popup 皮肤（含默认经典皮肤）共享的基础排版与布局安全样式，避免默认皮肤静态引入 62 KiB craft 工艺皮肤表。
+ * 主要内容：引入界面字体声明 `interface-font.css`，定义 `[data-popup-height="content"]` 内容自适应高度规则及多语言长文案在主按钮与快捷卡片内的安全换行边界。
+ * 模块边界：供 Popup 入口静态加载，同时被完整皮肤合集 `interface-skins.css` 复用；不包含任何特定 craft 皮肤变量或 Options 页面样式。
+ */
+
+@import './interface-font.css';
+
+/* 所有内置 Popup 皮肤均使用内容高度，栏目显隐或文字换行后自然收缩与伸展。 */
+:root[data-popup-root][data-popup-height="content"] {
+  min-height: 0;
+  height: auto;
+}
+
+:root[data-popup-root][data-popup-height="content"] body.popup-page,
+:root[data-popup-root][data-popup-height="content"] body.popup-page #app,
+:root[data-popup-root][data-popup-height="content"] body.popup-page .popup-shell {
+  min-height: 0;
+  height: auto;
+}
+
+/* 所有 Popup 皮肤共享多语言安全边界；正常短文案外观不变，长文案可自然换行。 */
+:root[data-popup-root] .popup-shell .translate-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+}
+
+:root[data-popup-root] .popup-shell .feature-card > span:nth-child(2) {
+  min-width: 0;
+}
+
+:root[data-popup-root] .popup-shell .feature-card strong {
+  overflow-wrap: anywhere;
+}

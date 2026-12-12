@@ -29,15 +29,15 @@ export interface PersistedCountOperation {
     count: number;
 }
 
-export interface PendingSelfCountEcho {
-    revision: number;
-    count: number;
-    serialized: string;
-    appliedStorageRevision: number;
-}
-
 export const CONFIG_COUNT_OPERATION_CACHE_LIMIT = 1_024;
 export const CONFIG_COUNT_OPERATIONS_FIELD = '__fluentCountOperations' as const;
+export const CONFIG_COUNT_STORAGE_KEY = 'local:translationCount' as const;
+export const CONFIG_HISTORY_SANITIZED_MARKER_KEY = 'meta:historySanitizedV1' as const;
+
+export interface PersistedCountRecord {
+    count: number;
+    operations: PersistedCountOperation[];
+}
 
 export interface ConfigAuthorityState {
     readonly dependencies: ConfigAuthorityDependencies;
@@ -66,7 +66,6 @@ export interface ConfigAuthorityState {
     credentialWatchSequence: number;
     credentialWatchRegistered: boolean;
     configStorageWritesBlocked: boolean;
-    pendingSelfCountEcho: PendingSelfCountEcho | null;
 }
 
 export function cloneNormalizedConfig(source: Config): Config {
@@ -110,7 +109,6 @@ export function createConfigAuthorityState(dependencies: ConfigAuthorityDependen
         credentialWatchSequence: 0,
         credentialWatchRegistered: false,
         configStorageWritesBlocked: false,
-        pendingSelfCountEcho: null,
     };
 }
 
@@ -118,7 +116,10 @@ export function parsePersistedCountOperations(value: unknown): PersistedCountOpe
     const record = parseStoredConfig(value);
     const rawOperations = record?.[CONFIG_COUNT_OPERATIONS_FIELD];
     if (!Array.isArray(rawOperations)) return null;
+    return parseRawCountOperations(rawOperations);
+}
 
+function parseRawCountOperations(rawOperations: readonly unknown[]): PersistedCountOperation[] {
     const operations: PersistedCountOperation[] = [];
     for (const entry of rawOperations.slice(-CONFIG_COUNT_OPERATION_CACHE_LIMIT)) {
         if (!entry || typeof entry !== 'object') continue;
@@ -129,6 +130,26 @@ export function parsePersistedCountOperations(value: unknown): PersistedCountOpe
         operations.push({id, delta, count: Number(candidate.count)});
     }
     return operations;
+}
+
+export function parsePersistedCountRecord(value: unknown): PersistedCountRecord | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const candidate = value as {count?: unknown; operations?: unknown};
+    if (!Number.isSafeInteger(candidate.count) || Number(candidate.count) < 0) return null;
+    const operations = Array.isArray(candidate.operations) ? parseRawCountOperations(candidate.operations) : [];
+    return {count: Number(candidate.count), operations};
+}
+
+export function mergeCompletedCountOperations(
+    state: ConfigAuthorityState,
+    operations: readonly PersistedCountOperation[],
+    maximumCount: number,
+): void {
+    for (const operation of operations) {
+        if (operation.count <= maximumCount) {
+            state.completedCountOperations.set(operation.id, {delta: operation.delta, count: operation.count});
+        }
+    }
 }
 
 export function replaceCompletedCountOperations(

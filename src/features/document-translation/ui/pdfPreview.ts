@@ -618,16 +618,15 @@ export async function renderPdfPageImage(bytes: Uint8Array, pageNumber: number, 
     }
 }
 
-/**
- * 仅以高分辨率渲染 PDF 单个嵌入插图区域（未旋转内容坐标），供图内文字 OCR 与原位重绘使用。
- * 通过 PDF.js transform 平移直接裁切目标框，小架构图可放大至 6x（约 430 dpi）而不分配整页大画布。
- */
-export async function renderPdfFigureImage(input: {
-    bytes: Uint8Array;
-    pageNumber: number;
-    rect: {x: number; y: number; width: number; height: number};
-    signal?: AbortSignal;
-}): Promise<{image: string; width: number; height: number}> {
+async function withRenderedPdfFigureCanvas<T>(
+    input: {
+        bytes: Uint8Array;
+        pageNumber: number;
+        rect: {x: number; y: number; width: number; height: number};
+        signal?: AbortSignal;
+    },
+    consume: (canvas: HTMLCanvasElement) => Promise<T> | T,
+): Promise<T> {
     if (typeof globalThis.document === 'undefined' || typeof globalThis.window === 'undefined') {
         throw new Error('当前环境无法渲染 PDF 插图，请在浏览器扩展中打开');
     }
@@ -676,7 +675,7 @@ export async function renderPdfFigureImage(input: {
         } finally {
             controller.signal.removeEventListener('abort', cancel);
         }
-        return {image: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height};
+        return await consume(canvas);
     } catch (error) {
         failed = true;
         throw error;
@@ -694,6 +693,39 @@ export async function renderPdfFigureImage(input: {
             if (controller.signal.aborted && resource.users === 0 && browserPdfCache.get(bytes) === resource) releasePdfDocument(bytes);
         }
     }
+}
+
+/**
+ * 仅以高分辨率渲染 PDF 单个嵌入插图区域（未旋转内容坐标），供图内文字 OCR 与原位重绘使用。
+ * 通过 PDF.js transform 平移直接裁切目标框，小架构图可放大至 6x（约 430 dpi）而不分配整页大画布。
+ */
+export function renderPdfFigureImage(input: {
+    bytes: Uint8Array;
+    pageNumber: number;
+    rect: {x: number; y: number; width: number; height: number};
+    signal?: AbortSignal;
+}): Promise<{image: string; width: number; height: number}> {
+    return withRenderedPdfFigureCanvas(input, (canvas) => ({
+        image: canvas.toDataURL('image/png'),
+        width: canvas.width,
+        height: canvas.height,
+    }));
+}
+
+/** 非阻塞插图渲染端口：通过异步 toBlob 输出二进制字节，避免同步 PNG Base64 阻塞主线程。 */
+export function renderPdfFigureBlob(input: {
+    bytes: Uint8Array;
+    pageNumber: number;
+    rect: {x: number; y: number; width: number; height: number};
+    signal?: AbortSignal;
+    format?: 'png' | 'jpeg';
+}): Promise<{bytes: Uint8Array; format: 'png' | 'jpeg'; width: number; height: number}> {
+    const format = input.format ?? 'png';
+    return withRenderedPdfFigureCanvas(input, async (canvas) => {
+        const bytes = await canvasToImageBytes(canvas, input.signal, format);
+        input.signal?.throwIfAborted();
+        return {bytes, format, width: canvas.width, height: canvas.height};
+    });
 }
 
 /** 非阻塞 OCR 页面渲染端口：通过异步 toBlob 输出二进制字节而非主线程同步 900 万像素 Base64 字符串。 */

@@ -46,6 +46,11 @@ describe('Issue #1464 与中文社媒/多行/DOM 边缘场景', () => {
         '如果大家都在用 cursor（或者 antigravity）写项目，迁移成本其实比想象低很多',
         '确实，human driven 怎么界定最终还是 Google 说了算，我们没法保证。',
         '这个工具主打 open source 路线，社区讨论非常活跃。',
+        '社区讨论里大家提到用 cosplay A/ 风格做演示，效果比预期自然很多。',
+        '这套流程可以先准备 plan B，同时保留原有方案作为兜底。',
+        '如果主方案受限，plan B 也能顺利接管后续流程。',
+        '当前角色在榜单里稳居 tier-S 级别，强度非常稳定。',
+        '这次漫展支持 cosplay/角色扮演 主题摄影，大家都可以参与。',
     ])('中文社媒与混合品牌帖文在简体目标及排除列表下均跳过：%s', text => {
         assertSkipsSameAndExcluded(text, 'zh-Hans', 'en');
     });
@@ -270,6 +275,28 @@ describe('红队对抗：零误跳过安全边界与线性性能保障', () => {
         ['zh-Hans', '这是一段很长的中文说明，-Welcome -everyone 请仔细查看。'],
         ['zh-Hans', '这是一段很长的中文说明，--please-translate-this-sentence 请处理。'],
         ['zh-Hans', '这是一段很长的中文说明，please-click-here-1 请处理。'],
+        ['zh-Hans', '这是一段很长的中文说明，plan I 后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，I plan 后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，a plan 后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，A plan 后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，save A 后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，“cosplay A/”后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，英文原文：cosplay A/ 后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，今天准备尝试 cosplay A'],
+        ['zh-Hans', 'cosplay A 已经成为本次活动中最常见的讨论话题。'],
+        ['zh-Hans', '这是一段很长的中文技术说明，当前系统暂不支持 fallback/A 切换。'],
+        ['zh-Hans', '进入菜单后 press X 即可立即确认当前选择。'],
+        ['zh-Hans', '靠近交互点时 hold E 可以打开隐藏宝箱。'],
+        ['zh-Hans', '根据当前配置 get X 就能拿到对应参数值。'],
+        ['zh-Hans', '这是一段很长的中文说明，das B 后面还有完整内容。'],
+        ['zh-Hans', '这是一段很长的中文说明，les B 后面还有完整内容。'],
+        ['zh-Hans', 'save/保存当前页面数据后即可安全退出系统。'],
+        ['zh-Hans', 'Warning/警告：请勿在保存过程中关闭当前浏览器标签页。'],
+        ['zh-Hans', 'Important/重要提示：请先检查当前配置后再继续操作。'],
+        ['zh-Hans', '社区讨论里大家提到用 press button/ 确认就能立刻生效。'],
+        ['ja', 'メニューを開いたら press X で確定してください。'],
+        ['ko', '메뉴를 연 다음 press X 를 눌러 선택을 확정하세요.'],
+        ['ru', 'Warning/Внимание, вышло свежее обновление расширения. Оно ускоряет определение языка и уменьшает количество лишних сетевых запросов.'],
         ['zh-Hans', '陛下来日'],
         ['zh-Hans', '部下来社'],
         ['zh-Hans', '以下来年'],
@@ -359,6 +386,8 @@ describe('语言识别与结果校验的完整分支覆盖边界', () => {
         expect(shouldSkipTranslationForTarget('这段中文文档介绍了 FOO client 的调用方式。', 'zh-Hans')).toBe(true);
         expect(shouldSkipTranslationForTarget('これは新しい API client を使う手順の説明です。', 'ja')).toBe(true);
         expect(shouldSkipTranslationForTarget('これは新しい FOO client を使う手順の説明です。', 'ja')).toBe(true);
+        expect(shouldSkipTranslationForTarget('この企画では plan B を用意してから進行します。', 'ja')).toBe(true);
+        expect(shouldSkipTranslationForTarget('이 일정에서는 plan B 를 먼저 준비해 두는 편이 안전합니다.', 'ko')).toBe(true);
         expect(shouldSkipTranslationForTarget('这段中文说明主要介绍页面性能与 lazy-loading。', 'zh-Hans')).toBe(true);
         expect(shouldSkipTranslationForTarget('dark mode 已经成为这款浏览器的默认主题设置。', 'zh-Hans')).toBe(true);
         expect(shouldSkipTranslationForTarget('本次系统升级之后，dark mode 已经支持自动切换。', 'zh-Hans')).toBe(true);

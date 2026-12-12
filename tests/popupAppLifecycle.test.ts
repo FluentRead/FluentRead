@@ -48,6 +48,7 @@ function tabEvent(name:string,...args:any[]){for(const listener of tabEvents[nam
 function runtimeEvent(message:unknown,sender:unknown){for(const listener of runtimeEvents)listener(message,sender)}
 function deferred<T=unknown>() {let resolve!: (value:T)=>void,reject!: (error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}}
 const rawSetTimeout = globalThis.setTimeout;
+const nativeSetTimeout = rawSetTimeout;
 async function settle(){await runtime.nextTick();await Promise.resolve();await runtime.nextTick()}
 async function drain(){
   for(let i=0;i<10;i++)await settle();

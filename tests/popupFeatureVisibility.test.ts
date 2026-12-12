@@ -272,7 +272,7 @@ describe('popup feature visibility', () => {
     });
 
     it('prioritizes switches and useful diagrams in three quick panels while retaining internal scrolling and navigation', () => {
-        const popup = source('src/app/popup/PopupApp.vue');
+        const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
         const styles = source('src/app/popup/popup.css');
         expect(popup).toContain("'popup-quick-drawer': ['hover', 'selection', 'image'].includes(activeDrawer)");
         expect(styles).toContain('max-height: calc(100% - 8px)');
@@ -402,12 +402,13 @@ describe('popup feature visibility', () => {
     });
 
     it('keeps unsupported capability explanations reachable while disabling only their actions', () => {
-        const popup = source('src/app/popup/PopupApp.vue');
+        const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
 
         expect(popup).toContain('当前浏览器暂不支持圈选翻译');
         expect(popup).toContain('当前浏览器暂不支持图片翻译与 OCR');
         expect(popup).toContain('v-else class="image-method"');
-        expect(popup).toContain('v-if="browserCapabilities.imageTranslation" class="image-method"');
+        expect(popup).toContain('v-if="imageTranslationSupported" class="image-method"');
+        expect(popup).toContain(':image-translation-supported="browserCapabilities.imageTranslation"');
         expect(popup).toContain("image: 'settings-image-translation'");
         expect(popup).not.toContain(':disabled="!config.on || !browserCapabilities.imageTranslation"');
         expect(popup).not.toContain(':disabled="!browserCapabilities.areaTranslation"');
@@ -463,7 +464,7 @@ describe('popup feature visibility', () => {
     });
 
     it('groups image and area controls while retaining independent text selection', () => {
-        const popup = source('src/app/popup/PopupApp.vue');
+        const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
         const settings = source('src/features/settings/ui/SettingsSections.vue');
         const areaSettings = source('src/features/settings/ui/AreaTranslationSettings.vue');
         const ocrSettings = source('src/features/image-translation/ui/ImageOcrSettings.vue');
@@ -492,7 +493,7 @@ describe('popup feature visibility', () => {
     });
 
     it('keeps multi-profile editing in options while surfacing an accurate popup summary', () => {
-        const popup = source('src/app/popup/PopupApp.vue');
+        const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
         const styles = source('src/app/popup/popup.css');
 
         expect(popup).toContain("enabledQuickTranslationProfiles(config.value.quickTranslationProfiles, 'hover')");
@@ -514,7 +515,7 @@ describe('popup feature visibility', () => {
     });
 
     it('filters Chrome Translator but renders old synchronized selections as unavailable', () => {
-        const popup = source('src/app/popup/PopupApp.vue');
+        const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
 
         expect(source('src/app/popup/PopupServices.vue')).toContain('isTranslationServiceAvailable(option.value)');
         expect(popup).toContain('selectedServiceUnavailableMessage');

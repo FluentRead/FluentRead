@@ -60,16 +60,20 @@ async function handleReadImportFile(
                 : 'csv';
     refs.importFileName.value = file.name;
     refs.readingImportFile.value = true;
-    const canApply = () => !core.lifecycle.isDisposed() && refs.importOpen.value && generation === core.lifecycle.getFileReadGeneration();
+    let text: string | null = null;
     try {
         // 字节读取才能识别 Excel 的 UTF-16/GB18030 文件；旧运行时没有 arrayBuffer 时保留 UTF-8 兜底。
-        const text = typeof file.arrayBuffer === 'function'
+        text = typeof file.arrayBuffer === 'function'
             ? decodeGlossaryText(await file.arrayBuffer()) : await file.text();
-        if (canApply()) refs.importText.value = text;
     } catch {
-        if (canApply()) refs.fileError.value = core.t('glossary.fileFailed');
+        if (!core.lifecycle.isDisposed() && refs.importOpen.value && generation === core.lifecycle.getFileReadGeneration()) {
+            refs.fileError.value = core.t('glossary.fileFailed');
+        }
     }
     if (!core.lifecycle.isDisposed() && generation === core.lifecycle.getFileReadGeneration()) {
+        if (text !== null && refs.importOpen.value) {
+            refs.importText.value = text;
+        }
         input.value = '';
         refs.readingImportFile.value = false;
     }

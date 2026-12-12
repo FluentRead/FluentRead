@@ -312,7 +312,7 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(imageControlsCss).toContain('.fr-image-controls .fr-image-actions > button,.fr-image-controls .fluent-read-image-translation-button::before')
 
     // PopupApp onboarding scenario apply must send minimal patch only
-    const popupApp = read('src/app/popup/PopupApp.vue')
+    const popupApp = `${read('src/app/popup/PopupApp.vue')}\n${read('src/app/popup/PopupDonationOverlay.vue')}`
     expect(popupApp).toContain('await persistConfigPatch(patch);')
 
     // Surface D: AreaTranslator must eliminate fractional fonts and align dark semantic colors
@@ -415,7 +415,7 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
 
   it('keeps popup drawers, craft skin dots, dark primary buttons, tooltips, and previews aligned', () => {
     const popupCss = read('src/app/popup/popup.css')
-    const popupApp = read('src/app/popup/PopupApp.vue')
+    const popupApp = `${read('src/app/popup/PopupApp.vue')}\n${read('src/app/popup/PopupDonationOverlay.vue')}`
     const popupServices = read('src/app/popup/PopupServices.vue')
     const skinBaseCss = read('src/ui/styles/interface-skins/popup-skins-base.css')
     const skinPreview = read('src/features/settings/ui/components/InterfaceSkinPreview.vue')

@@ -56,20 +56,31 @@ function runningBandOf(block: PdfDocumentBlock, page: PdfDocumentPage): 'top' | 
     return undefined;
 }
 
-/** 检测在 >=3 页顶部/底部重复出现的运行页眉与页脚块，返回需标记为 footer 的块引用集合。 */
+function hasRunningPageSequence(pageNumbers: ReadonlySet<number>): boolean {
+    if (pageNumbers.size < MIN_DOCUMENT_PAGES) return false;
+    for (const pageNumber of pageNumbers) {
+        if (pageNumbers.has(pageNumber + 1) && pageNumbers.has(pageNumber + 2)) return true;
+        if (pageNumbers.has(pageNumber + 2) && pageNumbers.has(pageNumber + 4)) return true;
+    }
+    return false;
+}
+
+/** 检测在 >=3 页顶部/底部重复（全篇高占比、或分章节 >=3 页连续/奇偶交替）出现的运行页眉与页脚块，返回需标记为 footer 的块引用集合。 */
 export function detectRunningHeaderFooterBlocks(
     pages: readonly PdfDocumentPage[],
     segments: readonly DocumentSegment[],
+    bodyFontSize = calibrateDocumentBodyFont(pages, segments),
 ): Set<PdfDocumentBlock> {
     const result = new Set<PdfDocumentBlock>();
     if (pages.length < MIN_DOCUMENT_PAGES) return result;
     const minPageHits = Math.max(MIN_DOCUMENT_PAGES, Math.ceil(pages.length * 0.4));
+    const maxRunningFontSize = bodyFontSize * 1.15;
     const occurrences = new Map<string, {pages: Set<number>; blocks: PdfDocumentBlock[]}>();
 
     for (const page of pages) {
         for (const block of page.blocks) {
             if (block.segmentIndex < 0 || block.kind === 'footer' || block.kind === 'caption' || block.kind === 'table' || block.kind === 'formula') continue;
-            if (block.lineCount > 2) continue;
+            if (block.lineCount > 2 || block.fontSize > maxRunningFontSize || (block.kind === 'heading' && block.fontSize >= bodyFontSize && block.fontWeight >= 600)) continue;
             const band = runningBandOf(block, page);
             if (!band) continue;
             const source = (segments[block.segmentIndex]?.source ?? block.source ?? '').trim();
@@ -85,7 +96,7 @@ export function detectRunningHeaderFooterBlocks(
     }
 
     for (const entry of occurrences.values()) {
-        if (entry.pages.size >= minPageHits) {
+        if (entry.pages.size >= minPageHits || hasRunningPageSequence(entry.pages)) {
             for (const block of entry.blocks) result.add(block);
         }
     }
@@ -98,7 +109,7 @@ export function applyPdfDocumentPostPass(
     segments: readonly DocumentSegment[],
 ): PdfDocumentPostPassResult {
     const bodyFontSize = calibrateDocumentBodyFont(pages, segments);
-    const runningBlocks = detectRunningHeaderFooterBlocks(pages, segments);
+    const runningBlocks = detectRunningHeaderFooterBlocks(pages, segments, bodyFontSize);
     if (!runningBlocks.size) {
         return {
             pages: [...pages],

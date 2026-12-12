@@ -134,6 +134,7 @@
 .pdf-translation-block {position: absolute; pointer-events: auto; user-select: text; -webkit-user-select: text; cursor: text;}
 .pdf-translation-erase {position: absolute; background: var(--pdf-block-background, #fff); pointer-events: none; user-select: none;}
 .pdf-translation-text {position: relative; margin: 0; max-height: 100%; overflow: hidden; white-space: pre; user-select: text; -webkit-user-select: text; font-synthesis: weight; font-kerning: normal; text-rendering: geometricPrecision;}
+.pdf-translation-block.vertical .pdf-translation-text {position: absolute; left: 50%; top: 50%; display: flex; align-items: center; justify-content: center; text-align: center; overflow: visible; max-height: none; transform-origin: center center;}
 .pdf-translation-text span {display: block;}
 .pdf-translation-text span.justified {text-align-last: justify;}
 .pdf-translation-block.overflowing .pdf-translation-text::after {content: ""; position: absolute; inset: auto 0 0; height: 1.2em; background: linear-gradient(transparent, var(--pdf-block-background, #fff)); pointer-events: none;}
@@ -185,6 +186,7 @@
 /* PDF 内嵌插图原位译图叠加与悬浮微操作栏 */
 .pdf-viewer-toolbar .pdf-figure-toolbar-toggle {display: inline-flex; align-items: center; gap: 5px; width: auto; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; white-space: nowrap;}
 .pdf-viewer-toolbar .pdf-figure-toolbar-toggle[aria-pressed="true"] {border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft);}
+.pdf-viewer-toolbar .pdf-figure-toolbar-translate {border-color: color-mix(in srgb, var(--brand), var(--line) 45%); color: var(--brand-strong);}
 .pdf-figure-toolbar-toggle:focus-visible {outline: 2px solid var(--brand); outline-offset: 2px;}
 .pdf-figure-overlay {position: absolute; z-index: 0; pointer-events: auto; border-radius: 4px; transition: box-shadow .16s ease;}
 .pdf-figure-overlay:hover, .pdf-figure-overlay:focus-within {z-index: 4; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--brand), transparent 45%);}

@@ -6,7 +6,7 @@
  */
 import {describe, expect, it, vi} from 'vitest';
 import type {ParsedDocument, PdfDocumentBlock, PdfDocumentPage} from '@/src/features/document-translation/core/document';
-import {pdfPagesNeedingOcr, recognizePdfDocument, remapPdfTranslationState, type PdfOcrLine} from '@/src/features/document-translation/services/pdfOcr';
+import {hasPdfPagesNeedingOcr, pdfPagesNeedingOcr, pdfPagesWithOcrRegions, recognizePdfDocument, remapPdfTranslationState, type PdfOcrLine} from '@/src/features/document-translation/services/pdfOcr';
 
 const block = (segmentIndex: number, overrides: Partial<PdfDocumentBlock> = {}): PdfDocumentBlock => ({segmentIndex, x: 50, y: 60, width: 300, height: 12, fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'serif', fontWeight: 400, textAlign: 'left', ...overrides});
 // 没有版面块的页默认是扫描页；需要空白页时显式传入 scanned: false。
@@ -289,4 +289,31 @@ describe('scanned PDF recognition', () => {
             expect(remapPdfTranslationState(source, next, ['human'], [0])).toEqual({translations: [''], confirmedTranslationIds: []});
         },
     );
+
+    it('gates garbled-text and hybrid OCR pending queries on !page.ocrRecognized to avoid infinite re-OCR loops', async () => {
+        const garbledPending = page(1, [], {scanned: false, classification: 'garbled-text'});
+        const garbledDone = page(2, [block(0)], {scanned: false, classification: 'garbled-text', ocrRecognized: true});
+        const hybridPending = page(3, [block(1)], {
+            scanned: false,
+            classification: 'hybrid',
+            ocrRegions: [{id: 'r1', x: 40, y: 200, width: 200, height: 150, reason: 'embedded-image'}],
+        });
+        const hybridDone = page(4, [block(2)], {
+            scanned: false,
+            classification: 'hybrid',
+            ocrRecognized: true,
+            ocrRegions: [{id: 'r2', x: 40, y: 200, width: 200, height: 150, reason: 'embedded-image'}],
+        });
+        const hybridNoRegions = page(5, [block(3)], {scanned: false, classification: 'hybrid', ocrRegions: []});
+        const doc = pdf([garbledPending, garbledDone, hybridPending, hybridDone, hybridNoRegions], ['Done', 'H1', 'H2', 'H3']);
+
+        expect(pdfPagesNeedingOcr(doc)).toEqual([0]);
+        expect(hasPdfPagesNeedingOcr(doc)).toBe(true);
+        expect(pdfPagesWithOcrRegions(doc)).toEqual([2]);
+
+        const recognized = await recognizePdfDocument(doc, async () => paragraph('Recovered'));
+        expect(pdfPagesNeedingOcr(recognized)).toEqual([]);
+        expect(hasPdfPagesNeedingOcr(recognized)).toBe(false);
+        expect(pdfPagesWithOcrRegions(recognized)).toEqual([2]);
+    });
 });

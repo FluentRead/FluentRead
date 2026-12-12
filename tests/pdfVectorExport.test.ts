@@ -1551,4 +1551,318 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         expect(result.ok).toBe(true);
         expect(result.strippedBlockIndexes.has(0)).toBe(true);
     });
+
+    it('passes pdfFigureImages to reading rasterizer, uses lossless PNG for high-fidelity figure raster fallback, and preserves bold headings in reading renderer fallback', async () => {
+        const source = await PDFDocument.create();
+        source.addPage([420, 600]).drawText('Source page', {x: 40, y: 520, size: 12});
+        const bytes = await source.save();
+        const pageData: PdfDocumentPage = {
+            pageNumber: 1, width: 420, height: 600, segmentIndexes: [0],
+            blocks: [{segmentIndex: 0, x: 40, y: 60, width: 180, height: 24, kind: 'heading', fontSize: 16, lineHeight: 20, lineCount: 1, fontFamily: 'sans', fontWeight: 700, textAlign: 'left'}],
+        };
+        const doc: ParsedDocument = {
+            fileName: 'fig-export.pdf', format: 'pdf', label: 'PDF 文件', parts: [],
+            segments: [{id: 0, source: 'Heading'}],
+            binary: {kind: 'pdf', bytes, pages: [pageData]},
+        };
+        const pdfFigureImages = {
+            '1:fig-1': {
+                key: '1:fig-1',
+                pageNumber: 1,
+                regionId: 'fig-1',
+                rect: {x: 40, y: 120, width: 160, height: 120},
+                bytes: onePixelPng,
+                format: 'png' as const,
+                width: 160,
+                height: 120,
+                lines: [{sourceText: 'Encoder', translatedText: '编码器', bbox: {x0: 10, y0: 10, x1: 80, y1: 30}}],
+            },
+        };
+
+        // 1. pdfExport.ts appendRasterReadingPages passes pdfFigureImages
+        const readingRasterizer = vi.fn(async function* (input: {pdfFigureImages?: Record<string, unknown>}) {
+            expect(input.pdfFigureImages).toEqual(pdfFigureImages);
+            yield {bytes: onePixelPng, format: 'png' as const, width: 612, height: 792, textItems: [{segmentIndex: 0, text: '译文标题', x: 42, y: 42, width: 100, fontSize: 14}]};
+        });
+        await createDocumentDownload(doc, ['译文标题'], 'translated', {
+            pdfVectorLayout: false,
+            pdfPresentation: 'readable',
+            pdfReadingRasterizer: readingRasterizer,
+            pdfFigureImages,
+        });
+        expect(readingRasterizer).toHaveBeenCalledOnce();
+
+        // 2. pdfExportStrategy.ts buildRasterInput uses lossless png for high-fidelity + translated figures, jpeg otherwise
+        const formats: Array<string | undefined> = [];
+        const rasterizer = vi.fn(async (input: {imageFormat?: string}) => {
+            formats.push(input.imageFormat);
+            return {data: onePixelPng, format: 'png' as const, textItems: []};
+        });
+        await createDocumentDownload(doc, ['译文标题'], 'translated', {
+            pdfVectorLayout: false, pdfQualityPreset: 'high-fidelity', pdfFigureImages, pdfPageRasterizer: rasterizer,
+        });
+        await createDocumentDownload(doc, ['译文标题'], 'translated', {
+            pdfVectorLayout: false, pdfQualityPreset: 'high-fidelity', pdfPageRasterizer: rasterizer,
+        });
+        await createDocumentDownload(doc, ['译文标题'], 'translated', {
+            pdfVectorLayout: false, pdfQualityPreset: 'balanced', pdfFigureImages, pdfPageRasterizer: rasterizer,
+        });
+        expect(formats).toEqual(['png', 'jpeg', 'jpeg']);
+
+        // 3. pdfExportStrategy.ts pdfReadingRenderer fallback preserves simulated bold (2 Tr) for headings
+        const boldFallback = await createDocumentDownload(doc, ['粗体回退标题'], 'translated', {
+            pdfVectorLayout: false,
+            pdfPresentation: 'readable',
+            pdfFontLoader: async () => fontBytes,
+            pdfReadingRenderer: async function* () {
+                yield {
+                    width: 612,
+                    height: 792,
+                    items: [
+                        {kind: 'text' as const, entryId: 'h', segmentIndex: 0, text: '粗体回退标题', x: 42, y: 42, width: 200, font: {size: 16, weight: 700 as const, lineHeight: 22}},
+                        {kind: 'text' as const, entryId: 'p', segmentIndex: 0, text: '普通正文', x: 42, y: 80, width: 200, font: {size: 12, weight: 400 as const, lineHeight: 18}},
+                    ],
+                };
+            },
+        });
+        const boldPdf = await PDFDocument.load(boldFallback.data as Uint8Array);
+        const contentsRef = boldPdf.getPage(0).node.Contents()!;
+        const streamObj = contentsRef instanceof PDFArray ? boldPdf.context.lookup(contentsRef.get(0), PDFStream) : boldPdf.context.lookup(contentsRef, PDFStream);
+        const {decodePDFRawStream} = await import('pdf-lib');
+        const ops = decodeAscii(streamObj instanceof PDFRawStream ? decodePDFRawStream(streamObj).decode() : new Uint8Array());
+        expect(ops).toContain('2 Tr');
+    });
+
+    it('treats variable-length 1/2-byte CJK CMaps as non-fixed twoByte in pdfVectorEmbed so ASCII advance stays aligned', async () => {
+        const src = await PDFDocument.create();
+        const page = src.addPage([400, 600]);
+        const cjkEncodings = ['GBK-EUC-H', '90ms-RKSJ-H', 'ETen-B5-H', 'KSCms-UHC-H', 'B5pc-H', 'EUC-H', 'CustomOneByte'];
+        const fontsObj: Record<string, PDFRef> = {};
+        cjkEncodings.forEach((enc, idx) => {
+            fontsObj[`FC${idx}`] = src.context.register(src.context.obj({
+                Type: 'Font',
+                Subtype: 'Type0',
+                Encoding: enc,
+                DescendantFonts: [{Type: 'Font', Subtype: 'CIDFontType2', DW: 500}],
+            }));
+        });
+        // ASCII 10 chars at 12pt with DW=500 -> each char 6pt wide, total 60pt (x=40..100), followed immediately by kept ASCII at x=100..160
+        page.node.set(PDFName.of('Resources'), src.context.obj({Font: fontsObj}));
+        page.node.set(PDFName.of('Contents'), src.context.register(
+            src.context.flateStream('BT /FC0 12 Tf 40 520 Td (Erase12345) Tj (KeepRight!) Tj ET', {}),
+        ));
+        const loaded = await PDFDocument.load(await src.save());
+        const embedder = createPdfSourceEmbedder(loaded, await PDFDocument.create());
+        const stripped = embedder.prepareStrippedPage(1, {}, [{x: 38, y: 65, width: 60, height: 22, blockIndex: 0}], []);
+        expect(stripped?.ok).toBe(true);
+        const rewritten = decodeAscii(stripped!.result!.bytes);
+        expect(rewritten).not.toContain('(Erase12345)');
+        expect(rewritten).toContain('(KeepRight!)');
+    });
+
+    it('handles P0-1 partial scanned repair & eraseRects, P1-1 vertical bold/clip & top ascender pad, P1-2 run-level preservedRects & partial strip masking, and F3 rotated/split reading figures', async () => {
+        const source = await PDFDocument.create();
+        const helv = await source.embedFont(StandardFonts.Helvetica);
+
+        // Page 1: partial strip (line 0 in vector red, line 1 missing/scanned) + preserved block with runs/lines + vertical bold & normal figure-text
+        const p1 = source.addPage([420, 600]);
+        p1.drawText('VectorLine0', {x: 40, y: 520, size: 12, font: helv, color: rgb(0.8, 0.1, 0.1)});
+        p1.drawText('OverlapStripMe', {x: 150, y: 440, size: 12, font: helv});
+        p1.drawText('PreservedRun', {x: 40, y: 440, size: 12, font: helv});
+
+        // Page 2: scanned page with 3 unstripped blocks (partial repair via blockIndex, partial repair via overlap + stray patch, emoji block over repaired bg)
+        const p2 = source.addPage([420, 600]);
+        p2.drawImage(await source.embedPng(onePixelPng), {x: 0, y: 0, width: 420, height: 600});
+
+        // Page 3: tall rotated (sourceRotation: 90) page with tall translated figure split across reading pages
+        const p3 = source.addPage([1000, 420]);
+        p3.drawText('Rotated tall page', {x: 40, y: 360, size: 12, font: helv});
+        p3.setRotation(degrees(90));
+        const bytes = await source.save();
+
+        const page1: PdfDocumentPage = {
+            pageNumber: 1, width: 420, height: 600, segmentIndexes: [0, 1, 2, 3],
+            blocks: [
+                // Partially stripped block: line 0 at y=68 matches VectorLine0, line 1 at y=92 has no PDF text
+                {
+                    segmentIndex: 0, x: 40, y: 68, width: 160, height: 40, kind: 'text', fontSize: 12, lineHeight: 16, lineCount: 2, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                    lines: [
+                        {x: 40, y: 68, width: 90, height: 14, text: 'VectorLine0', runs: [{x: 40, y: 68, width: 90, height: 14, text: 'VectorLine0'}]},
+                        {x: 40, y: 92, width: 90, height: 14, text: 'ScannedLine1'},
+                    ],
+                },
+                // Preserved block whose full bbox (x=40..240) would overlap OverlapStripMe (x=150),
+                // but run-level preservedRects only protects x=40..120 (plus a zero-width run ignored).
+                {
+                    segmentIndex: -1, x: 40, y: 148, width: 200, height: 30, preserveSource: true, fontSize: 12, lineHeight: 14, lineCount: 2, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                    lines: [
+                        {x: 40, y: 148, width: 80, height: 14, text: 'PreservedRun', runs: [
+                            {x: 40, y: 148, width: 80, height: 14, text: 'PreservedRun'},
+                            {x: 120, y: 148, width: 0, height: 14, text: ''},
+                        ]},
+                        {x: 40, y: 164, width: 50, height: 12, text: 'NoRunsLine'},
+                    ],
+                },
+                {segmentIndex: 1, x: 148, y: 148, width: 110, height: 18, kind: 'text', fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                // Vertical figure-text: bold -90 and normal +90
+                {segmentIndex: 2, x: 20, y: 240, width: 12, height: 80, kind: 'figure-text', textAngle: -90, fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 700, textAlign: 'center'},
+                {segmentIndex: 3, x: 380, y: 240, width: 12, height: 80, kind: 'figure-text', textAngle: 90, fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'center'},
+            ],
+        };
+
+        const p1Doc: ParsedDocument = {
+            fileName: 'p1.pdf', format: 'pdf', label: 'PDF 文件', parts: [],
+            segments: [
+                {id: 0, source: 'VectorLine0 ScannedLine1'},
+                {id: 1, source: 'OverlapStripMe'},
+                {id: 2, source: 'Y Axis Bold'},
+                {id: 3, source: 'Y Axis Normal'},
+            ],
+            binary: {kind: 'pdf', bytes, pages: [page1]},
+        };
+        const p1Out = await createDocumentDownload(p1Doc, ['部分剔除双行译文', '未被整盒误护', '粗体纵轴', '常规纵轴'], 'translated', {
+            pdfVectorLayout: true,
+            pdfFontLoader: async () => fontBytes,
+        });
+        const p1Text = (await extractText(p1Out.data as Uint8Array))[0];
+        expect(p1Text).toContain('部分剔除双行译文');
+        expect(p1Text).toContain('未被整盒误护');
+        expect(p1Text).toContain('PreservedRun');
+        expect(p1Text).not.toContain('OverlapStripMe');
+        expect(p1Text).toContain('粗体纵轴');
+        expect(p1Text).toContain('常规纵轴');
+        expect(countOrphanIndirectObjects(await PDFDocument.load(p1Out.data as Uint8Array))).toBe(0);
+
+        // Page 2: partial repair with blockIndex + repaired emoji block gets background: undefined,
+        // and second run with geometric overlap + stray patch + degenerate cellBounds block
+        const page2: PdfDocumentPage = {
+            pageNumber: 2, width: 420, height: 600, scanned: true, segmentIndexes: [0, 1, 2],
+            blocks: [
+                {
+                    segmentIndex: 0, x: 40, y: 60, width: 160, height: 40, kind: 'text', fontSize: 12, lineHeight: 16, lineCount: 2, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                    lines: [{x: 40, y: 60, width: 140, height: 14, text: 'L1'}, {x: 40, y: 80, width: 80, height: 14, text: 'L2'}],
+                    panelBounds: {x: 38, y: 58, width: 164, height: 44},
+                },
+                {segmentIndex: 1, x: 40, y: 150, width: 150, height: 24, kind: 'figure-text', textAngle: -90, fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                // Collapsed cellBounds -> zero eraseRects (skips repairableIndices, exercises unrepairedBoxes fallback)
+                {segmentIndex: 2, x: 40, y: 240, width: 100, height: 20, kind: 'table', fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                    cellBounds: {x: 40, y: 240, width: 0.5, height: 20}},
+            ],
+        };
+        const p2Doc: ParsedDocument = {
+            fileName: 'p2.pdf', format: 'pdf', label: 'PDF 文件', parts: [],
+            segments: [{id: 0, source: 'Scan0'}, {id: 1, source: 'Scan1'}, {id: 2, source: 'Scan2'}],
+            binary: {kind: 'pdf', bytes, pages: [page2]},
+        };
+
+        const seenRepairInputs: Array<readonly {eraseRects?: readonly unknown[]}[]> = [];
+        const seenPatchInputs: Array<{background?: unknown; textAngle?: number; blockKind?: string}> = [];
+        const p2PartialByIndex = await createDocumentDownload(p2Doc, ['块零未修补', '已修补含表情🚀', '窄表'], 'translated', {
+            pdfVectorLayout: true,
+            pdfFontLoader: async () => fontBytes,
+            pdfBackgroundRepairer: async (input) => {
+                seenRepairInputs.push(input.blocks);
+                // Only repair blockIndex 1 (the emoji block) -> block 0 falls back to colorSampler
+                return [{blockIndex: 1, x: 38, y: 148, width: 154, height: 28, data: onePixelPng, format: 'png', foreground: [30, 40, 50]}];
+            },
+            pdfBlockColorSampler: async (input) => input.blocks.map(() => ({background: [245, 240, 230] as const, foreground: [10, 10, 10] as const})),
+            pdfBlockRasterizer: async (input) => {
+                seenPatchInputs.push({background: input.background, textAngle: input.textAngle, blockKind: input.blockKind});
+                return {data: onePixelPng, format: 'png', textItems: [{segmentIndex: 1, text: input.text, x: 0, y: 0, width: 80, fontSize: 12}]};
+            },
+        });
+        expect(seenRepairInputs[0]).toHaveLength(2);
+        expect(seenRepairInputs[0][0].eraseRects).toHaveLength(2);
+        expect(seenPatchInputs[0]).toEqual({background: undefined, textAngle: -90, blockKind: 'figure-text'});
+        expect(countOrphanIndirectObjects(await PDFDocument.load(p2PartialByIndex.data as Uint8Array))).toBe(0);
+
+        // Partial repair WITHOUT blockIndex (1 valid overlapping patch out of 2 blocks -> geometric overlap match)
+        const p2PartialByOverlap = await createDocumentDownload(p2Doc, ['几何匹配修补', '块一未修补', '窄表'], 'translated', {
+            pdfVectorLayout: true,
+            pdfFontLoader: async () => fontBytes,
+            pdfBackgroundRepairer: async () => [
+                {x: 38, y: 58, width: 144, height: 38, data: onePixelPng, format: 'png', foreground: [20, 25, 30]},
+                {x: 0, y: 0, width: 0, height: 0, data: new Uint8Array(), format: 'png'},
+            ],
+            pdfBlockColorSampler: async (input) => input.blocks.map(() => ({background: [250, 250, 250] as const, foreground: [0, 0, 0] as const})),
+        });
+        expect(countOrphanIndirectObjects(await PDFDocument.load(p2PartialByOverlap.data as Uint8Array))).toBe(0);
+
+        // Partial repair WITHOUT blockIndex with stray non-overlapping patch -> ignored cleanly (falls back to colorSampler)
+        const p2StrayPatch = await createDocumentDownload(p2Doc, ['偏移贴片忽略', '块一未修补', '窄表'], 'translated', {
+            pdfVectorLayout: true,
+            pdfFontLoader: async () => fontBytes,
+            pdfBackgroundRepairer: async () => [
+                {x: 350, y: 550, width: 20, height: 20, data: onePixelPng, format: 'png'},
+            ],
+            pdfBlockColorSampler: async (input) => input.blocks.map(() => ({background: [250, 250, 250] as const, foreground: [0, 0, 0] as const})),
+        });
+        expect(countOrphanIndirectObjects(await PDFDocument.load(p2StrayPatch.data as Uint8Array))).toBe(0);
+
+        // Page 3: Track F3 — rotated (sourceRotation: 90) tall translated figure split across reading pages + projected search text + zero orphan objects
+        const page3: PdfDocumentPage = {
+            pageNumber: 3, width: 420, height: 1000, sourceRotation: 90, segmentIndexes: [0],
+            blocks: [{segmentIndex: 0, x: 40, y: 10, width: 160, height: 20, kind: 'heading', fontSize: 14, lineHeight: 18, lineCount: 1, fontFamily: 'sans', fontWeight: 700, textAlign: 'left'}],
+            preservedRegions: [{id: 'tall-fig', kind: 'figure', x: 20, y: 50, width: 320, height: 900, hasRasterImage: true}],
+        };
+        const p3Doc: ParsedDocument = {
+            fileName: 'rot-split-fig.pdf', format: 'pdf', label: 'PDF 文件', parts: [],
+            segments: [{id: 0, source: 'Rotated tall page'}],
+            binary: {kind: 'pdf', bytes, pages: [page3]},
+        };
+        const p3Readable = await createDocumentDownload(p3Doc, ['旋转分页图标题'], 'translated', {
+            pdfVectorLayout: true,
+            pdfPresentation: 'readable',
+            pdfFontLoader: async () => fontBytes,
+            pdfFigureImages: {
+                '3:tall-fig': {
+                    key: '3:tall-fig',
+                    pageNumber: 3,
+                    regionId: 'tall-fig',
+                    rect: {x: 20, y: 50, width: 320, height: 900},
+                    bytes: onePixelPng,
+                    format: 'png',
+                    width: 320,
+                    height: 900,
+                    lines: [
+                        {sourceText: 'Top Node', translatedText: '顶部节点', bbox: {x0: 20, y0: 40, x1: 120, y1: 70}},
+                        {sourceText: 'Skipped', translatedText: '忽略标签', bbox: {x0: 20, y0: 90, x1: 120, y1: 110}, skipped: true},
+                        {sourceText: 'Bottom Node', translatedText: '底部节点', bbox: {x0: 20, y0: 780, x1: 120, y1: 810}},
+                    ],
+                },
+                // Zero-pixel figure overlapping same region + non-overlapping figure (must NOT become an orphan XObject!)
+                '3:zero-dim': {
+                    key: '3:zero-dim',
+                    pageNumber: 3,
+                    regionId: 'zero-dim',
+                    rect: {x: 30, y: 60, width: 40, height: 40},
+                    bytes: onePixelPng,
+                    format: 'png',
+                    width: 0,
+                    height: 0,
+                    lines: [{sourceText: 'Zero', translatedText: '零维', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}],
+                },
+                '3:unmatched-fig': {
+                    key: '3:unmatched-fig',
+                    pageNumber: 3,
+                    regionId: 'unmatched-fig',
+                    rect: {x: 360, y: 960, width: 40, height: 30},
+                    bytes: onePixelPng,
+                    format: 'png',
+                    width: 40,
+                    height: 30,
+                    lines: [{sourceText: 'Far', translatedText: '远处', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}],
+                },
+            },
+        });
+        const p3Pdf = await PDFDocument.load(p3Readable.data as Uint8Array);
+        expect(p3Pdf.getPageCount()).toBeGreaterThanOrEqual(2);
+        expect(countOrphanIndirectObjects(p3Pdf)).toBe(0);
+        const p3PagesText = await extractText(p3Readable.data as Uint8Array);
+        expect(p3PagesText[0]).toContain('顶部节点');
+        expect(p3PagesText[0]).not.toContain('底部节点');
+        expect(p3PagesText[0]).not.toContain('忽略标签');
+        expect(p3PagesText.slice(1).join(' ')).toContain('底部节点');
+        expect(p3PagesText.slice(1).join(' ')).not.toContain('顶部节点');
+    });
 });

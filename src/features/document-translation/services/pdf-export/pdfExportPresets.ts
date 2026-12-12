@@ -4,6 +4,7 @@
  * 主要内容：提供 compact / balanced / high-fidelity 三档光栅预算与 JPEG 质量配置、安全的 1-based 页码范围过滤函数，以及与 binaryShared 契约兼容的扩展导出选项类型。
  * 模块边界：纯契约与无副作用配置解析模块，不依赖 pdf-lib、PDF.js、Canvas 或浏览器 DOM。
  */
+import type {PdfDocumentBlock} from '../../core/document';
 import type {PdfRgbColor} from '../../core/pdfContentStrip';
 import type {CreateDocumentDownloadOptions, PdfRasterTextItem} from '../binaryShared';
 
@@ -31,6 +32,8 @@ export interface PdfBlockRasterPatchInput {
     fontWeight: 400 | 600 | 700;
     fontFamily: string;
     textAlign: 'left' | 'center' | 'right';
+    blockKind?: PdfDocumentBlock['kind'];
+    textAngle?: number;
     foreground: PdfRgbColor;
     background?: PdfRgbColor;
     qualityPreset?: PdfExportQualityPreset;
@@ -52,12 +55,19 @@ export interface PdfBackgroundRepairInput {
     width: number;
     height: number;
     sourceBytes: Uint8Array;
-    blocks: ReadonlyArray<{x: number; y: number; width: number; height: number}>;
+    blocks: ReadonlyArray<{
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        eraseRects?: ReadonlyArray<{x: number; y: number; width: number; height: number}>;
+    }>;
     qualityPreset?: PdfExportQualityPreset;
     signal?: AbortSignal;
 }
 
 export interface PdfBackgroundRepairPatch {
+    blockIndex?: number;
     x: number;
     y: number;
     width: number;

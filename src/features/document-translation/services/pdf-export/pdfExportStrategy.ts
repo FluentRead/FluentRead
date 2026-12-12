@@ -4,7 +4,18 @@
  * 主要内容：提供 PdfPageExportContext、PdfPageExportStrategy 与 createPdfPageStrategyRegistry，内置 UnchangedPageStrategy、VectorReflowStrategy、ScannedOverlayStrategy、VectorLayoutStrategy 与 RasterFallbackStrategy 五种有序策略；仅在策略真正绘制原页时延迟嵌入原页 Form XObject，杜绝孤儿对象。
  * 模块边界：仅负责单页导出策略路由与编排，不直接执行 PDF.js 渲染、Canvas 光栅化或字体网络下载；具体能力由上下文注入。
  */
-import {rgb, type PDFDocument, type PDFImage, type PDFPage} from 'pdf-lib';
+import {
+    TextRenderingMode,
+    popGraphicsState,
+    pushGraphicsState,
+    rgb,
+    setLineWidth,
+    setStrokingRgbColor,
+    setTextRenderingMode,
+    type PDFDocument,
+    type PDFImage,
+    type PDFPage,
+} from 'pdf-lib';
 import type {
     DocumentRenderMode,
     ParsedDocument,
@@ -76,13 +87,14 @@ export interface PdfPageExportStrategy {
 }
 
 function buildRasterInput(context: PdfPageExportContext): PdfRasterPageInput & {pdfQualityPreset?: PdfExportExtendedOptions['pdfQualityPreset']} {
+    const lossless = context.options.pdfQualityPreset === 'high-fidelity' && context.pageFigures.length > 0;
     return {
         ...context.pageData,
         sourceBytes: context.sourceBytes,
         translations: context.visibleTranslations,
         ...(context.options.pdfFigureImages ? {pdfFigureImages: context.options.pdfFigureImages} : {}),
         signal: context.options.signal,
-        imageFormat: 'jpeg',
+        imageFormat: lossless ? 'png' : 'jpeg',
         ...(context.options.pdfQualityPreset ? {pdfQualityPreset: context.options.pdfQualityPreset} : {}),
     };
 }
@@ -194,12 +206,22 @@ export const vectorReflowStrategy: PdfPageExportStrategy = {
                 }
                 for (const item of rendered.items) if (item.kind === 'text' && item.text) {
                     options.signal?.throwIfAborted();
+                    const bold = item.font.weight >= 600;
+                    if (bold) {
+                        page.pushOperators(
+                            pushGraphicsState(),
+                            setTextRenderingMode(TextRenderingMode.FillAndOutline),
+                            setLineWidth(Math.max(0.18, item.font.size * 0.025)),
+                            setStrokingRgbColor(0.094, 0.129, 0.184),
+                        );
+                    }
                     embedded.drawText(page, item.text.replace(/\t/gu, ' '), {
                         size: item.font.size,
                         x: item.x,
                         y: rendered.height - item.y - embedded.ascentAtSize(item.font.size),
                         color: rgb(0.094, 0.129, 0.184),
                     });
+                    if (bold) page.pushOperators(popGraphicsState());
                 }
                 const regionText = context.readingRegionText(pageData, rendered.items);
                 if (regionText.length) {

@@ -193,7 +193,9 @@ function extractFontMetricsFromResources(sourcePdf: PDFDocument, resources: PDFD
         const subtype = font.lookupMaybe(name('Subtype'), PDFName);
         if (subtype === name('Type0')) {
             const encoding = font.lookupMaybe(name('Encoding'), PDFName)?.decodeText() ?? '';
-            const twoByte = !encoding || /Identity|UCS|UTF16|Uni|H$|V$/u.test(encoding);
+            // GBK-EUC / RKSJ / ETen / UHC / B5pc / EUC 属于变长 1/2 字节 CJK CMap，不能误判为定长双字节导致 ASCII 偏移漂移。
+            const variableLengthCMap = /GBK-EUC|RKSJ|ETen|UHC|B5pc|EUC/iu.test(encoding);
+            const twoByte = !variableLengthCMap && (!encoding || /Identity|UCS|UTF16|Uni|H$|V$/u.test(encoding));
             const descendants = font.lookupMaybe(name('DescendantFonts'), PDFArray);
             const cidFont = descendants?.size() ? descendants.lookupMaybe(0, PDFDict) : undefined;
             const defaultWidth = cidFont?.lookupMaybe(name('DW'), PDFNumber)?.asNumber() ?? 1000;

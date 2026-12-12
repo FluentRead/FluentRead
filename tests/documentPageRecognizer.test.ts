@@ -8,6 +8,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     render: vi.fn(),
+    renderFigure: vi.fn(),
     recognize: vi.fn(),
     repair: vi.fn(),
     renderSourceCanvas: vi.fn(),
@@ -15,11 +16,13 @@ const mocks = vi.hoisted(() => ({
     acquire: vi.fn(),
     release: vi.fn(),
     createDownload: vi.fn(),
+    translateText: vi.fn(),
+    translateTextBatch: vi.fn(),
 }));
 
 vi.mock('@/src/services/config/store', () => ({config: {service: 'microsoft'}, configReady: Promise.resolve()}));
-vi.mock('@/src/core/config/catalog', () => ({services: {microsoft: 'microsoft', freeTranslation: 'freeTranslation'}}));
-vi.mock('@/src/services/translation/client', () => ({translateText: vi.fn(), translateTextBatch: vi.fn()}));
+vi.mock('@/src/core/config/catalog', () => ({services: {microsoft: 'microsoft', freeTranslation: 'freeTranslation', openai: 'openai'}}));
+vi.mock('@/src/services/translation/client', () => ({translateText: mocks.translateText, translateTextBatch: mocks.translateTextBatch}));
 vi.mock('@/src/features/document-translation/services/binary', () => ({
     createDocumentDownload: mocks.createDownload,
 }));
@@ -29,6 +32,7 @@ vi.mock('@/src/features/document-translation/ui/pdfPreview', () => ({
     rasterizePdfBlockPatch: vi.fn(),
     rasterizePdfReadingPages: vi.fn(),
     rasterizePdfTranslationPage: vi.fn(),
+    renderPdfFigureImage: mocks.renderFigure,
     renderPdfPageBlob: mocks.render,
     renderPdfReadingPages: vi.fn(),
     renderPdfSourceCanvas: mocks.renderSourceCanvas,
@@ -44,15 +48,18 @@ vi.mock('@/src/features/image-translation/ocr', () => ({
 import {
     createDocumentDownload,
     createPdfBackgroundRepairer,
+    createPdfFigureImagePorts,
     createPdfHybridOcrEngine,
     createPdfPageRecognizer,
     recognizeHybridPdfRegions,
+    translatePdfFigureLabels,
 } from '@/src/app/document-translation/runtime';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 
 describe('scanned PDF page recogniser', () => {
     beforeEach(() => {
         mocks.render.mockReset();
+        mocks.renderFigure.mockReset();
         mocks.recognize.mockReset();
         mocks.repair.mockReset();
         mocks.renderSourceCanvas.mockReset();
@@ -60,6 +67,8 @@ describe('scanned PDF page recogniser', () => {
         mocks.acquire.mockReset().mockReturnValue({promise: Promise.resolve(), release: mocks.release});
         mocks.release.mockReset();
         mocks.createDownload.mockReset().mockResolvedValue({data: new Uint8Array([1]), fileName: 'out.pdf', mimeType: 'application/pdf'});
+        mocks.translateText.mockReset();
+        mocks.translateTextBatch.mockReset();
     });
 
     it('renders the page, recognises it in the source language and maps boxes back to page points', async () => {
@@ -141,16 +150,16 @@ describe('scanned PDF page recogniser', () => {
 });
 
 describe('Wave 2 cross-system runtime adapters (background repairer, block rasterizer & hybrid OCR)', () => {
-    it('repairs upright scanned PDF block backgrounds via repairScannedDocumentRegion and cleanly falls back on rotated/invalid canvases', async () => {
+    it('repairs scanned PDF block backgrounds as lossless PNG with eraseRects, partial success, and rotated-page support', async () => {
         const ensureLease = vi.fn();
         const repairer = createPdfBackgroundRepairer(ensureLease);
         const bytes = new Uint8Array([37, 80, 68, 70]);
 
-        // 无 DOM / 空块 / 旋转页安全返回空数组，不借用 PDF.js 租约
+        // 无 DOM / 空块安全返回空数组，不借用 PDF.js 租约
         vi.stubGlobal('document', undefined);
         expect(await repairer({pageNumber: 1, width: 600, height: 800, sourceBytes: bytes, blocks: [{x: 10, y: 10, width: 100, height: 20}]})).toEqual([]);
 
-        const patchCtx = {putImageData: vi.fn()};
+        const patchCtx = {putImageData: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(), rotate: vi.fn(), drawImage: vi.fn()};
         const patchCanvases: Array<{width: number; height: number}> = [];
         vi.stubGlobal('document', {
             createElement: () => {
@@ -169,10 +178,9 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
         });
         try {
             expect(await repairer({pageNumber: 1, width: 600, height: 800, sourceBytes: bytes, blocks: []})).toEqual([]);
-            expect(await repairer({pageNumber: 1, rotation: 90, width: 600, height: 800, sourceBytes: bytes, blocks: [{x: 10, y: 10, width: 100, height: 20}]})).toEqual([]);
             expect(ensureLease).not.toHaveBeenCalled();
 
-            // 正向扫描页成功修补：局部 getImageData + repairScannedDocumentRegion + JPEG 编码 + 画布归零释放
+            // 正向扫描页成功修补：按 eraseRects 精确擦除 + 无损 PNG 编码 + 画布归零释放 + 局部失败不影响其余块
             const sourceCanvas = {
                 width: 1200,
                 height: 1600,
@@ -181,29 +189,72 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
                 }),
             };
             mocks.renderSourceCanvas.mockResolvedValueOnce(sourceCanvas);
-            mocks.repair.mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, repairedBoxes: 1, strategies: ['ruled-paper'], dirtyRects: []}));
-            mocks.canvasToImageBytes.mockResolvedValueOnce(new Uint8Array([0xff, 0xd8, 0xff]));
+            mocks.repair
+                .mockReturnValueOnce({pixels: new Uint8ClampedArray(0), repairedBoxes: 0, strategies: [], dirtyRects: []})
+                .mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, repairedBoxes: 1, strategies: ['ruled-paper'], dirtyRects: []}));
+            mocks.canvasToImageBytes.mockResolvedValueOnce(new Uint8Array([137, 80, 78, 71]));
 
             const patches = await repairer({
                 pageNumber: 1,
                 width: 600,
                 height: 800,
                 sourceBytes: bytes,
-                blocks: [{x: 20, y: 40, width: 100, height: 20}],
+                blocks: [
+                    {x: 10, y: 10, width: 80, height: 15},
+                    {
+                        x: 20,
+                        y: 40,
+                        width: 100,
+                        height: 20,
+                        eraseRects: [{x: 22, y: 42, width: 60, height: 10}],
+                    },
+                ],
                 qualityPreset: 'compact',
             });
             expect(ensureLease).toHaveBeenCalledOnce();
+            expect(mocks.canvasToImageBytes).toHaveBeenLastCalledWith(expect.anything(), undefined, 'png');
+            // 第二个块仅向 repairScannedDocumentRegion 传入收紧后的 eraseRects，而非整块外框
+            const secondRepairBoxes = mocks.repair.mock.calls[1]?.[3];
+            expect(secondRepairBoxes).toHaveLength(1);
+            expect(secondRepairBoxes[0].width).toBe(120);
+            expect(secondRepairBoxes[0].height).toBe(20);
             expect(patches).toEqual([{
+                blockIndex: 1,
                 x: 20,
                 y: 40,
                 width: 100,
                 height: 20,
-                data: new Uint8Array([0xff, 0xd8, 0xff]),
-                format: 'jpeg',
+                data: new Uint8Array([137, 80, 78, 71]),
+                format: 'png',
                 foreground: [25, 28, 32],
             }]);
             expect(sourceCanvas.width).toBe(0);
             expect(patchCanvases[0].width).toBe(0);
+
+            // 旋转页（90/180/270）同样支持背景修补，并反向旋转回内容坐标系
+            for (const rotation of [90, 180, 270] as const) {
+                const rotCanvas = {
+                    width: rotation === 180 ? 1200 : 1600,
+                    height: rotation === 180 ? 1600 : 1200,
+                    getContext: () => ({
+                        getImageData: (_x: number, _y: number, w: number, h: number) => ({data: new Uint8ClampedArray(w * h * 4), width: w, height: h}),
+                    }),
+                };
+                mocks.renderSourceCanvas.mockResolvedValueOnce(rotCanvas);
+                mocks.repair.mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, repairedBoxes: 1, strategies: ['exact-flat'], dirtyRects: []}));
+                mocks.canvasToImageBytes.mockResolvedValueOnce(new Uint8Array([137, 80, 78, 71]));
+                const rotPatches = await repairer({
+                    pageNumber: 1,
+                    rotation,
+                    width: rotation === 180 ? 600 : 800,
+                    height: rotation === 180 ? 800 : 600,
+                    sourceBytes: bytes,
+                    blocks: [{x: 20, y: 40, width: 100, height: 20}],
+                });
+                expect(rotPatches).toHaveLength(1);
+                expect(rotPatches[0]).toMatchObject({blockIndex: 0, x: 20, y: 40, width: 100, height: 20, format: 'png'});
+                expect(patchCtx.rotate).toHaveBeenCalled();
+            }
 
             // repairedBoxes === 0 / 空上下文 / 极小画布 / 空 patchCtx 均安全回退空数组
             mocks.renderSourceCanvas.mockResolvedValueOnce({width: 0, height: 0, getContext: () => null});
@@ -256,6 +307,68 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
         } finally {
             vi.unstubAllGlobals();
         }
+    });
+
+    it('batches or runs bounded-concurrency figure label translations with caption context and forwards sourceRotation in cropFigure', async () => {
+        expect(await translatePdfFigureLabels([], {fileName: 'paper.pdf'})).toEqual([]);
+
+        // 支持批量服务时自动分片合批并拼接图题上下文
+        mocks.translateTextBatch.mockResolvedValueOnce(['缩放', '归一化']);
+        const batched = await translatePdfFigureLabels(['Scale', 'LayerNorm'], {
+            fileName: 'transformer.pdf',
+            figureContext: 'Figure 1: Transformer architecture',
+            serviceOverride: 'freeTranslation',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+        });
+        expect(batched).toEqual(['缩放', '归一化']);
+        expect(mocks.translateTextBatch).toHaveBeenCalledWith(
+            ['Scale', 'LayerNorm'],
+            'transformer.pdf — Figure 1: Transformer architecture',
+            expect.objectContaining({serviceOverride: 'freeTranslation', skipLanguageDetection: true}),
+        );
+
+        // 非批量服务按有界并发（<=4）并行翻译并保持原始顺序
+        let inFlight = 0;
+        let maxInFlight = 0;
+        mocks.translateText.mockImplementation(async (text: string) => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await Promise.resolve();
+            inFlight -= 1;
+            return `译:${text}`;
+        });
+        const inputs = ['A', 'B', 'C', 'D', 'E', 'F'];
+        const parallel = await translatePdfFigureLabels(inputs, {
+            fileName: 'paper.pdf',
+            serviceOverride: 'openai',
+            modelOverride: 'gpt-4o-mini',
+        });
+        expect(parallel).toEqual(inputs.map(item => `译:${item}`));
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        expect(mocks.translateText).toHaveBeenCalledWith('A', 'paper.pdf', expect.objectContaining({modelOverride: 'gpt-4o-mini'}));
+
+        // 批量失败时自动降级为有界并发单条翻译
+        mocks.translateTextBatch.mockRejectedValueOnce(new Error('batch rejected'));
+        const fallback = await translatePdfFigureLabels(['Encoder', 'Decoder'], {
+            fileName: 'paper.pdf',
+            serviceOverride: 'freeTranslation',
+        });
+        expect(fallback).toEqual(['译:Encoder', '译:Decoder']);
+
+        // createPdfFigureImagePorts 透传 sourceRotation 到 renderPdfFigureImage
+        mocks.renderFigure.mockResolvedValue({image: 'data:image/png;base64,OK', width: 100, height: 100});
+        const ports = createPdfFigureImagePorts();
+        await ports.cropFigure({
+            bytes: new Uint8Array([1]),
+            pageNumber: 2,
+            pageWidth: 600,
+            pageHeight: 800,
+            sourceRotation: 90,
+            rect: {x: 10, y: 20, width: 100, height: 80},
+        });
+        expect(mocks.renderFigure).toHaveBeenCalledWith(expect.objectContaining({pageNumber: 2, sourceRotation: 90}));
     });
 
     it('crops hybrid PDF image regions, runs sparse recognizeDocumentImage, maps coordinates back, and releases resources', async () => {

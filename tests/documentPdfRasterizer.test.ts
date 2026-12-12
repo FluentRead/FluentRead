@@ -1,13 +1,16 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageBlob, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfFigureImage, renderPdfPageBlob, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 
-const pdf = vi.hoisted(() => ({width: 600, height: 800, render: vi.fn(), cleanup: vi.fn()}));
+const pdf = vi.hoisted(() => ({width: 600, height: 800, render: vi.fn(), cleanup: vi.fn(), viewports: [] as Array<{scale: number; rotation?: number}>}));
 vi.mock('@/src/features/document-translation/ui/pdfScanPreview', () => ({readPdfScanGraphics: async () => [], cropPdfScanRegions: () => []}));
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
     GlobalWorkerOptions: {},
     getDocument: () => ({promise: Promise.resolve({getPage: async () => ({
-        getViewport: ({scale}: {scale: number}) => ({width: pdf.width * scale, height: pdf.height * scale}),
+        getViewport: (opts: {scale: number; rotation?: number}) => {
+            pdf.viewports.push(opts);
+            return {width: pdf.width * opts.scale, height: pdf.height * opts.scale};
+        },
         render: pdf.render, cleanup: pdf.cleanup,
     })})}),
 }));
@@ -36,6 +39,7 @@ beforeEach(() => {
     encodings = [];
     pdf.width = 600;
     pdf.height = 800;
+    pdf.viewports = [];
     pdf.cleanup.mockReset();
     pdf.render.mockReset().mockReturnValue({promise: Promise.resolve(), cancel: vi.fn()});
     vi.stubGlobal('window', {location: {origin: 'chrome-extension://fixture'}});
@@ -522,7 +526,7 @@ describe('PDF searchable raster metadata', () => {
             background: [0.95, 0.95, 0.95],
             qualityPreset: 'compact',
         });
-        expect(patch.format).toBe('jpeg');
+        expect(patch.format).toBe('png');
         expect(patch.overflow).toBe(true);
         expect(patch.textItems.length).toBeGreaterThan(0);
 
@@ -539,5 +543,123 @@ describe('PDF searchable raster metadata', () => {
         });
         expect(transparentPatch.format).toBe('png');
         expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
+    });
+
+    it('supports sourceRotation and 1800px long-edge scale in renderPdfFigureImage', async () => {
+        const wide = await renderPdfFigureImage({
+            bytes: new Uint8Array([1]),
+            pageNumber: 1,
+            rect: {x: 10, y: 20, width: 500, height: 200},
+            sourceRotation: 90,
+        });
+        expect(wide.width).toBe(1800);
+        expect(wide.height).toBe(720);
+        expect(pdf.viewports.at(-1)).toMatchObject({scale: 3.6, rotation: 90});
+
+        const rotatedFallback = await renderPdfFigureImage({
+            bytes: new Uint8Array([1]),
+            pageNumber: 1,
+            rect: {x: 10, y: 20, width: 100, height: 80},
+            rotation: 180,
+        });
+        expect(rotatedFallback.width).toBe(600);
+        expect(rotatedFallback.height).toBe(480);
+        expect(pdf.viewports.at(-1)).toMatchObject({scale: 6, rotation: 180});
+        expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
+    });
+
+    it('overlays translated figures onto renderPdfReadingPages source canvas and encodes figure crops as lossless PNG', async () => {
+        const origCreateObjectURL = URL.createObjectURL;
+        const origRevokeObjectURL = URL.revokeObjectURL;
+        const revokeSpy = vi.fn();
+        URL.createObjectURL = vi.fn(() => 'blob:figure-1');
+        URL.revokeObjectURL = revokeSpy;
+        vi.stubGlobal('Image', class MockImage {
+            onload?: () => void;
+            set src(_value: string) {
+                queueMicrotask(() => this.onload?.());
+            }
+        });
+        try {
+            const figureRegion = {kind: 'region' as const, id: 'fig-1', pageNumber: 1, role: 'figure', segmentIndexes: [],
+                sourceRect: {x: 20, y: 30, width: 200, height: 150}};
+            const formulaRegion = {kind: 'region' as const, id: 'eq-1', pageNumber: 1, role: 'formula', segmentIndexes: [],
+                sourceRect: {x: 20, y: 300, width: 200, height: 60}};
+            const pages = [];
+            for await (const page of renderPdfReadingPages({
+                ...input(),
+                measureText: (value: string) => value.length * 10,
+                plan: {pageNumber: 1, hasTranslation: true, entries: [figureRegion, formulaRegion]},
+                pdfFigureImages: {
+                    '1:fig-1': {
+                        key: '1:fig-1',
+                        pageNumber: 1,
+                        regionId: 'fig-1',
+                        rect: {x: 20, y: 30, width: 200, height: 150},
+                        bytes: new Uint8Array([137, 80, 78, 71]),
+                        format: 'png',
+                        width: 200,
+                        height: 150,
+                        lines: [{sourceText: 'Input', translatedText: '输入', bbox: {x0: 10, y0: 10, x1: 60, y1: 30}}],
+                    },
+                },
+            })) {
+                pages.push(page as {regionCrops?: Array<{format?: string}>});
+            }
+            expect(pages).toHaveLength(1);
+            expect(pages[0].regionCrops?.map(crop => crop.format)).toEqual(['png', 'jpeg']);
+            expect(canvases[0].getContext().drawImage).toHaveBeenCalledOnce();
+            expect(revokeSpy).toHaveBeenCalledWith('blob:figure-1');
+            expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
+        } finally {
+            URL.createObjectURL = origCreateObjectURL;
+            URL.revokeObjectURL = origRevokeObjectURL;
+        }
+    });
+
+    it('supports top ascender nudge, vertical textAngle, and aligned minFontSize/minScaleX in rasterizePdfBlockPatch', async () => {
+        const verticalPatch = await rasterizePdfBlockPatch({
+            text: '纵轴标签🚀',
+            width: 12,
+            height: 90,
+            fontSize: 8,
+            lineHeight: 10,
+            fontWeight: 700,
+            fontFamily: 'sans-serif',
+            textAlign: 'center',
+            blockKind: 'figure-text',
+            textAngle: -90,
+            foreground: [0.1, 0.1, 0.1],
+        });
+        expect(verticalPatch.format).toBe('png');
+        expect(verticalPatch.textItems).toHaveLength(1);
+        expect(verticalPatch.textItems[0].text).toBe('纵轴标签🚀');
+        expect(canvases.at(-1).getContext().rotate).toHaveBeenCalledWith((-90 * Math.PI) / 180);
+
+        const origCreate = globalThis.document.createElement;
+        vi.stubGlobal('document', {createElement: () => {
+            const c = origCreate('canvas') as any;
+            const ctx = c.getContext();
+            ctx.measureText.mockImplementation((value: string) => ({
+                width: value.length * 8,
+                actualBoundingBoxAscent: 4,
+                actualBoundingBoxDescent: 14,
+            }));
+            return c;
+        }});
+        const nudgedPatch = await rasterizePdfBlockPatch({
+            text: '表格小字🚀',
+            width: 100,
+            height: 24,
+            fontSize: 8,
+            lineHeight: 10,
+            fontWeight: 400,
+            fontFamily: 'sans-serif',
+            textAlign: 'left',
+            blockKind: 'table',
+            foreground: [0, 0, 0],
+        });
+        expect(nudgedPatch.format).toBe('png');
+        expect(nudgedPatch.textItems[0].y).toBeGreaterThan(0);
     });
 });

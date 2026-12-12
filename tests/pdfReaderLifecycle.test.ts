@@ -695,6 +695,7 @@ function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings
     // 不传 presentation 时使用组件默认的原版排版。
     const currentPresentation = ref<'readable' | 'layout' | undefined>(options.presentation); const presentations: string[] = [];
     const currentTranslating = ref(options.translating ?? false); const pageChanges: number[] = []; const sourceEdits: Array<number | undefined> = [];
+    const translateAllFigures = vi.fn();
     const currentInformation = ref(options.information);
     const currentOutlineTranslationKey = ref(options.outlineTranslationKey ?? '');
     const currentFigureImages = ref(options.figureImages ?? {});
@@ -716,12 +717,12 @@ function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings
     mountedApp = renderer.createApp({setup: () => () => h(PdfReader, {document: currentDocument.value, translations: currentTranslations.value, mode: currentMode.value, presentation: currentPresentation.value, translating: currentTranslating.value, outlineTarget: options.outlineTarget ?? null,
         translateOutlineTitles: options.translateOutlineTitles, outlineTranslationKey: currentOutlineTranslationKey.value,
         figureImages: currentFigureImages.value, canTranslateFigures: options.canTranslateFigures ?? false,
-        'onUpdate:presentation': (value: 'readable' | 'layout') => {presentations.push(value); currentPresentation.value = value;}, onPageChange: (page: number) => {pageChanges.push(page);}, onSourceEdit: (segmentIndex?: number) => {sourceEdits.push(segmentIndex);}, sourceUrl: 'https://arxiv.org/pdf/1706.03762', informationHighlight: currentInformation.value})});
+        'onUpdate:presentation': (value: 'readable' | 'layout') => {presentations.push(value); currentPresentation.value = value;}, onPageChange: (page: number) => {pageChanges.push(page);}, onSourceEdit: (segmentIndex?: number) => {sourceEdits.push(segmentIndex);}, onTranslateAllFigures: translateAllFigures, sourceUrl: 'https://arxiv.org/pdf/1706.03762', informationHighlight: currentInformation.value})});
     mountedApp.mount(root);
     const state = mountedApp._instance.subTree.component.setupState;
     const viewport = root.querySelector('[data-pdf-scroll]') as HTMLElement;
     Object.defineProperties(viewport, {clientWidth: {value: 920, writable: true}, clientHeight: {value: 600, writable: true}});
-    return {root, viewport, state, currentDocument, currentMode, currentTranslations, currentPresentation, currentTranslating, currentOutlineTranslationKey, presentations, pageChanges, sourceEdits, currentInformation};
+    return {root, viewport, state, currentDocument, currentMode, currentTranslations, currentPresentation, currentTranslating, currentOutlineTranslationKey, presentations, pageChanges, sourceEdits, currentInformation, translateAllFigures};
 }
 async function componentFlush(): Promise<void> {for (let index = 0; index < 12; index += 1) {await nextTick(); await Promise.resolve();}}
 const click = (element: Element | null | undefined): void => {element!.dispatchEvent(new document.defaultView!.Event('click'));};
@@ -3027,5 +3028,118 @@ describe('PDF figure hover controls and lightbox comparison', () => {
         expect(state.readingHeights.size).toBe(0);
         expect(state.blockColors.size).toBe(0);
         expect(state.translationLowerCache.size).toBe(0);
+    });
+
+    it('renders rotated figure-text overlays, run-level figureRegion-clamped erase rects, scaleX compression, rotated figure highlights, sourceRotation lightbox crops, and remaining-figures toolbar trigger', async () => {
+        const doc = model(1);
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        doc.segments = [
+            {id: 0, source: 'Accuracy (%)'},
+            {id: 1, source: 'Prefix text with inline formula suffix'},
+            {id: 2, source: 'Compact academic table entry'},
+        ];
+        const page = doc.binary.pages[0];
+        page.rotation = 90;
+        page.sourceRotation = 90;
+        page.width = 792;
+        page.height = 612;
+        page.segmentIndexes = [0, 1, 2];
+        page.preservedRegions = [
+            {id: 'fig-chart', kind: 'figure', x: 40, y: 40, width: 220, height: 160, hasRasterImage: true},
+            {id: 'fig-extra', kind: 'figure', x: 300, y: 40, width: 160, height: 140, hasRasterImage: true},
+        ];
+        page.blocks = [
+            {
+                segmentIndex: 0, kind: 'figure-text', textAngle: -90,
+                x: 42, y: 70, width: 8, height: 60, fontSize: 7, lineHeight: 8, lineCount: 1,
+                fontFamily: 'sans', fontWeight: 400, textAlign: 'center',
+                lines: [{x: 40, y: 68, width: 12, height: 64, text: 'Accuracy (%)'}],
+            },
+            {
+                segmentIndex: 1, kind: 'figure-text',
+                x: 60, y: 185, width: 190, height: 12, fontSize: 8, lineHeight: 9, lineCount: 1,
+                fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                lines: [{
+                    x: 58, y: 184, width: 210, height: 18, text: 'Prefix text with inline formula suffix',
+                    runs: [
+                        {x: 60, y: 185, width: 60, height: 10, text: 'Prefix text'},
+                        {x: 150, y: 185, width: 120, height: 25, text: 'suffix'},
+                    ],
+                }],
+            },
+            {
+                segmentIndex: 2, kind: 'table',
+                x: 60, y: 240, width: 62, height: 10, fontSize: 8, lineHeight: 9, lineCount: 1,
+                fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                cellBounds: {x: 58, y: 238, width: 66, height: 14},
+            },
+        ];
+        const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1]);
+        const figureImages = {
+            '1:fig-chart': {
+                key: '1:fig-chart',
+                pageNumber: 1,
+                regionId: 'fig-chart',
+                rect: {x: 40, y: 40, width: 220, height: 160},
+                bytes: pngBytes,
+                format: 'png' as const,
+                width: 220,
+                height: 160,
+                lines: [],
+            },
+        };
+        const {root, translateAllFigures} = mountReader(doc, 'bilingual', [
+            '准确率（%）',
+            '前缀与后缀标签',
+            '较长的紧凑表格条目内容',
+        ], {figureImages, canTranslateFigures: true});
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        // 1. 竖排 figure-text 块使用 .vertical 与 rotate(-90deg)，不按 8px 宽纵向切碎
+        const verticalBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="0"]') as HTMLElement;
+        expect(classes(verticalBlock)).toContain('vertical');
+        const verticalText = verticalBlock.querySelector('.pdf-translation-text') as HTMLElement;
+        expect(verticalText.style.getPropertyValue('transform')).toContain('rotate(-90deg)');
+        expect([...verticalText.querySelectorAll('span')].map(span => span.textContent)).toEqual(['准确率（%）']);
+
+        // 2. .pdf-translation-erase 基于 line.runs 生成 2 个独立擦除矩形，并约束在 figureRegion 边界内（right<=259.5, bottom<=199.5）
+        const runBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="1"]') as HTMLElement;
+        const eraseRects = [...runBlock.querySelectorAll('.pdf-translation-erase')] as HTMLElement[];
+        expect(eraseRects).toHaveLength(2);
+        const secondEraseLeft = Number.parseFloat(eraseRects[1].style.left);
+        const secondEraseWidth = Number.parseFloat(eraseRects[1].style.width);
+        const secondEraseTop = Number.parseFloat(eraseRects[1].style.top);
+        const secondEraseHeight = Number.parseFloat(eraseRects[1].style.height);
+        expect(60 + secondEraseLeft + secondEraseWidth).toBeLessThanOrEqual(259.51);
+        expect(185 + secondEraseTop + secondEraseHeight).toBeLessThanOrEqual(199.51);
+
+        // 3. 紧凑小字表格支持 minFontSize 下探与 minScaleX 横向轻压
+        const tableBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="2"]') as HTMLElement;
+        const tableText = tableBlock.querySelector('.pdf-translation-text') as HTMLElement;
+        expect(Number.parseFloat(tableText.style.getPropertyValue('fontSize'))).toBeLessThan(6);
+
+        // 4. 旋转页悬停插图叠加层时经 pdfReaderDisplayRect 在原页标出高亮
+        const figureOverlay = root.querySelector('.pdf-figure-overlay[data-pdf-figure-key="1:fig-chart"]') as HTMLElement;
+        figureOverlay.dispatchEvent(new document.defaultView!.Event('pointerenter'));
+        await componentFlush();
+        const highlight = root.querySelector('.pdf-page-column:not(.translated) .pdf-source-highlight') as HTMLElement;
+        expect(highlight).toBeTruthy();
+        const expectedDisplay = pdfReaderDisplayRect({x: 40, y: 40, width: 220, height: 160}, page);
+        expect(highlight.style.left).toBe(`${expectedDisplay.x - 3}px`);
+        expect(highlight.style.top).toBe(`${expectedDisplay.y - 3}px`);
+
+        // 5. 部分插图已译（1/2）时工具栏保留独立“翻译剩余插图”按钮并触发 translate-all-figures
+        const remainingBtn = root.querySelector('[data-testid="pdf-figures-toolbar-translate-remaining"]') as HTMLButtonElement;
+        expect(remainingBtn).toBeTruthy();
+        click(remainingBtn);
+        await componentFlush();
+        expect(translateAllFigures).toHaveBeenCalledOnce();
+
+        // 6. 打开插图放大查看器时透传 sourceRotation=90 到 PDF.js getViewport
+        pdfPage.getViewport.mockClear();
+        const inspectBtn = [...figureOverlay.querySelectorAll('.pdf-figure-btn')].at(-1);
+        click(inspectBtn);
+        await componentFlush();
+        expect(pdfPage.getViewport).toHaveBeenCalledWith(expect.objectContaining({rotation: 90}));
     });
 });

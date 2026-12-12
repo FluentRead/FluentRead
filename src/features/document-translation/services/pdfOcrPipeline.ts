@@ -338,8 +338,8 @@ function pendingIndexesFor(
             .sort((a, b) => a - b);
     }
     return binary.pages.flatMap((page, index) => {
-        if (page.scanned || page.classification === 'garbled-text') return [index];
-        if (options.includeHybridRegions && page.classification === 'hybrid' && page.ocrRegions?.length) return [index];
+        if (page.scanned || (page.classification === 'garbled-text' && !page.ocrRecognized)) return [index];
+        if (options.includeHybridRegions && !page.ocrRecognized && page.classification === 'hybrid' && page.ocrRegions?.length) return [index];
         return [];
     });
 }
@@ -405,7 +405,7 @@ export async function streamRecognizePdfDocument(
 
         try {
             let newSegmentIds: number[] = [];
-            if (isHybridRegionPass && engine.recognizeRegion) {
+            if (isHybridRegionPass && !page.ocrRecognized && engine.recognizeRegion) {
                 const collectedLines: PdfOcrLine[] = [];
                 for (const region of page.ocrRegions!) {
                     options.signal?.throwIfAborted();

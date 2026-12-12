@@ -323,6 +323,7 @@ export async function renderPdf(
         let generatedPages = 0;
         // 整页光栅续页默认采用自适应 JPEG，规避 pdf-lib embedPng 去除行预测器后的数倍体积膨胀。
         for await (const rendered of options.pdfReadingRasterizer!({...pageData, sourceBytes: binary.bytes, translations: visibleTranslations,
+            ...(options.pdfFigureImages ? {pdfFigureImages: options.pdfFigureImages} : {}),
             signal: options.signal, plan, imageFormat: 'jpeg',
             ...(options.pdfQualityPreset ? {pdfQualityPreset: options.pdfQualityPreset} : {})})) {
             options.signal?.throwIfAborted();

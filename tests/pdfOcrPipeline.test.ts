@@ -161,6 +161,31 @@ describe('pdfOcrPipeline', () => {
         expect(events[0].newSegmentIds).toEqual([1]);
         expect(events[1].newSegmentIds).toEqual([2]);
 
+        // Once recognized, both garbled-text and hybrid pages exit pending OCR state and a second pass is a strict no-op
+        expect(pdfPagesNeedingOcr(recognized)).toEqual([]);
+        expect(hasPdfPagesNeedingOcr(recognized)).toBe(false);
+        expect(pdfPagesWithOcrRegions(recognized)).toEqual([]);
+        const secondPass = await streamRecognizePdfDocument(recognized, engine, {includeHybridRegions: true});
+        expect(secondPass).toBe(recognized);
+        expect(engine.recognizeRegion).toHaveBeenCalledOnce();
+        expect(engine.recognizePage).toHaveBeenCalledOnce();
+
+        // Explicit pageIndexes + includeHybridRegions on an already-recognized hybrid page must NOT duplicate blocks or segments
+        const explicitHybridRerun = await streamRecognizePdfDocument(recognized, engine, {
+            includeHybridRegions: true,
+            pageIndexes: [0],
+        });
+        expect(explicitHybridRerun).toBe(recognized);
+        expect(explicitHybridRerun.segments).toHaveLength(3);
+        expect((explicitHybridRerun.binary as {pages: PdfDocumentPage[]}).pages[0].blocks).toHaveLength(2);
+        expect(engine.recognizeRegion).toHaveBeenCalledOnce();
+        expect(engine.recognizePage).toHaveBeenCalledOnce();
+
+        // Explicit full-page re-OCR (without includeHybridRegions) on an already-recognized garbled page remains allowed
+        const explicitGarbledRerun = await streamRecognizePdfDocument(recognized, engine, {pageIndexes: [1]});
+        expect(engine.recognizePage).toHaveBeenCalledTimes(2);
+        expect(explicitGarbledRerun.segments).toHaveLength(3);
+
         // Hybrid page with empty region recognition + explicit pageIndexes (useCache: false)
         const emptyRegionEngine: PdfOcrEngine = {
             id: 'empty-region',

@@ -19,7 +19,7 @@ import {
     type PdfBackgroundRepairPatch,
     type PdfExportExtendedOptions,
 } from '@/src/features/document-translation/services/pdf-export/pdfExportPresets';
-import {normalizePdfRotation} from '@/src/features/document-translation/core/pdfCoordinates';
+import {normalizePdfRotation, pdfCanonicalToDisplayRect, type PdfRect} from '@/src/features/document-translation/core/pdfCoordinates';
 import {createDocumentSegmentTranslator} from '@/src/features/document-translation/services/translation';
 import {
     acquirePdfDocument,
@@ -83,12 +83,13 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
  */
 export const documentRetryBackoff: {maxWaitMs: number; maxDurationMs: number; sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>} = {maxWaitMs: 600_000, maxDurationMs: 600_000};
 
-/** 使用 image-translation 公开背景修补端口为扫描页构造紧凑局部修补贴片，保留纸张底纹与渐变。 */
+/** 使用 image-translation 公开背景修补端口为扫描页构造紧凑局部无损 PNG 修补贴片，支持旋转页、分块局部容错与行/run 级精确擦除。 */
 export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgroundRepairer {
     return async (input) => {
-        if (typeof globalThis.document === 'undefined' || !input.blocks.length || normalizePdfRotation(input.rotation) !== 0) {
+        if (typeof globalThis.document === 'undefined' || !input.blocks.length) {
             return [];
         }
+        const rotation = normalizePdfRotation(input.rotation);
         input.signal?.throwIfAborted();
         ensureLease();
         const budget = resolvePdfExportRasterBudget(input.qualityPreset);
@@ -107,21 +108,33 @@ export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgro
             input.signal?.throwIfAborted();
             const scaleX = canvas.width / Math.max(1, input.width);
             const scaleY = canvas.height / Math.max(1, input.height);
+            const pageDims = {width: input.width, height: input.height, rotation};
+            const toDisplayCanvasRect = (rect: PdfRect) => {
+                const display = rotation === 0 ? rect : pdfCanonicalToDisplayRect(rect, pageDims);
+                const x = Math.max(0, Math.floor(display.x * scaleX));
+                const y = Math.max(0, Math.floor(display.y * scaleY));
+                const w = Math.max(0, Math.min(canvas.width - x, Math.ceil((display.x + display.width) * scaleX) - x));
+                const h = Math.max(0, Math.min(canvas.height - y, Math.ceil((display.y + display.height) * scaleY) - y));
+                return {x, y, width: w, height: h};
+            };
             const patches: PdfBackgroundRepairPatch[] = [];
             let patchCanvas: HTMLCanvasElement | undefined;
+            let tempCanvas: HTMLCanvasElement | undefined;
             try {
-                for (const block of input.blocks) {
+                for (let blockIndex = 0; blockIndex < input.blocks.length; blockIndex += 1) {
+                    const block = input.blocks[blockIndex];
                     input.signal?.throwIfAborted();
-                    const bx = Math.max(0, Math.floor(block.x * scaleX));
-                    const by = Math.max(0, Math.floor(block.y * scaleY));
-                    const bw = Math.max(1, Math.min(canvas.width - bx, Math.ceil(block.width * scaleX)));
-                    const bh = Math.max(1, Math.min(canvas.height - by, Math.ceil(block.height * scaleY)));
+                    const mapped = toDisplayCanvasRect(block);
+                    const bx = mapped.x;
+                    const by = mapped.y;
+                    const bw = Math.max(1, Math.min(canvas.width - bx, mapped.width || 1));
+                    const bh = Math.max(1, Math.min(canvas.height - by, mapped.height || 1));
                     const pad = Math.max(6, Math.min(20, Math.round(Math.min(bw, bh) * 0.25)));
                     const cropX = Math.max(0, bx - pad);
                     const cropY = Math.max(0, by - pad);
                     const cropW = Math.min(canvas.width - cropX, bx + bw + pad - cropX);
                     const cropH = Math.min(canvas.height - cropY, by + bh + pad - cropY);
-                    if (cropW < 2 || cropH < 2) return [];
+                    if (cropW < 2 || cropH < 2) continue;
                     const snapshot = context.getImageData(cropX, cropY, cropW, cropH);
                     const rgba = snapshot.data as Uint8ClampedArray;
                     const relX = bx - cropX;
@@ -129,33 +142,74 @@ export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgro
                     const pixelView = {data: rgba, width: cropW, height: cropH, x: cropX, y: cropY};
                     const bg = sampledBackgroundRgb(context, bx, by, bw, bh, pixelView);
                     const fg = sampledForegroundRgb(context, bx, by, bw, bh, bg, pixelView);
+                    const customEraseRects = block.eraseRects;
+                    const mappedEraseBoxes = customEraseRects?.length
+                        ? customEraseRects.flatMap(rect => {
+                            const displayBox = toDisplayCanvasRect(rect);
+                            const ex0 = Math.max(cropX, displayBox.x);
+                            const ey0 = Math.max(cropY, displayBox.y);
+                            const ex1 = Math.min(cropX + cropW, displayBox.x + displayBox.width);
+                            const ey1 = Math.min(cropY + cropH, displayBox.y + displayBox.height);
+                            return ex1 > ex0 && ey1 > ey0
+                                ? [{x: ex0 - cropX, y: ey0 - cropY, width: ex1 - ex0, height: ey1 - ey0}]
+                                : [];
+                        })
+                        : [];
+                    const repairBoxes = mappedEraseBoxes.length
+                        ? mappedEraseBoxes
+                        : [{x: relX, y: relY, width: bw, height: bh}];
                     const repaired = repairScannedDocumentRegion(
                         rgba,
                         cropW,
                         cropH,
-                        [{x: relX, y: relY, width: bw, height: bh}],
+                        repairBoxes,
                         {inPlace: true},
                     );
-                    if (repaired.repairedBoxes <= 0) return [];
+                    if (repaired.repairedBoxes <= 0) continue;
                     patchCanvas ??= globalThis.document.createElement('canvas');
-                    patchCanvas.width = bw;
-                    patchCanvas.height = bh;
+                    const quarterTurn = rotation === 90 || rotation === 270;
+                    patchCanvas.width = quarterTurn ? bh : bw;
+                    patchCanvas.height = quarterTurn ? bw : bh;
                     const patchCtx = patchCanvas.getContext('2d');
                     if (!patchCtx) return [];
-                    patchCtx.putImageData(snapshot, -relX, -relY, relX, relY, bw, bh);
-                    const data = await canvasToImageBytes(patchCanvas, input.signal, 'jpeg', budget.jpegQuality);
+                    if (rotation === 0) {
+                        patchCtx.putImageData(snapshot, -relX, -relY, relX, relY, bw, bh);
+                    } else {
+                        tempCanvas ??= globalThis.document.createElement('canvas');
+                        tempCanvas.width = bw;
+                        tempCanvas.height = bh;
+                        const tempCtx = tempCanvas.getContext('2d');
+                        if (!tempCtx) return [];
+                        tempCtx.putImageData(snapshot, -relX, -relY, relX, relY, bw, bh);
+                        patchCtx.save();
+                        if (rotation === 90) {
+                            patchCtx.translate(0, bw);
+                            patchCtx.rotate(-Math.PI / 2);
+                        } else if (rotation === 180) {
+                            patchCtx.translate(bw, bh);
+                            patchCtx.rotate(Math.PI);
+                        } else {
+                            patchCtx.translate(bh, 0);
+                            patchCtx.rotate(Math.PI / 2);
+                        }
+                        patchCtx.drawImage(tempCanvas, 0, 0);
+                        patchCtx.restore();
+                    }
+                    const data = await canvasToImageBytes(patchCanvas, input.signal, 'png');
                     patches.push({
+                        blockIndex,
                         x: block.x,
                         y: block.y,
                         width: block.width,
                         height: block.height,
                         data,
-                        format: 'jpeg',
+                        format: 'png',
                         foreground: fg,
                     });
                 }
             } finally {
                 if (patchCanvas) patchCanvas.width = patchCanvas.height = 0;
+                if (tempCanvas) tempCanvas.width = tempCanvas.height = 0;
             }
             return patches;
         } finally {
@@ -291,14 +345,18 @@ export function createPdfPageRecognizer(sourceLanguage: string): (input: PdfPage
     };
 }
 
+const MAX_FIGURE_LABEL_BATCH = 16;
+const MAX_FIGURE_LABEL_CONCURRENCY = 4;
+
 /**
- * PDF 内嵌插图短标签专用翻译入口：沿用当前文档服务、模型与用户术语库，不启用文档级 CamelCase 代码字面量锁定，
- * 确保 MatMul、SoftMax、LayerNorm 等架构图节点词与单语词条都能正常译出。
+ * PDF 内嵌插图短标签专用翻译入口：沿用当前文档服务、模型与用户术语库，传入图题上下文与文件名，
+ * 支持原生批量服务分片合批及其他服务的有界并发翻译，不启用文档级 CamelCase 代码字面量锁定。
  */
 export async function translatePdfFigureLabels(
     texts: readonly string[],
     options: {
         fileName: string;
+        figureContext?: string;
         serviceOverride?: string;
         modelOverride?: string;
         sourceLanguage?: string;
@@ -311,22 +369,65 @@ export async function translatePdfFigureLabels(
 ): Promise<readonly string[]> {
     if (!texts.length) return [];
     await configReady;
-    const results: string[] = [];
-    for (const text of texts) {
-        options.signal?.throwIfAborted();
-        const translated = await translateText(text, options.fileName, {
-            serviceOverride: options.serviceOverride,
-            modelOverride: options.modelOverride,
-            sourceLanguage: options.sourceLanguage,
-            targetLanguage: options.targetLanguage,
-            glossaryIds: options.glossaryIds,
-            glossaryRevision: options.glossaryRevision,
-            useCache: options.useCache,
-            skipLanguageDetection: true,
-            signal: options.signal,
-        });
-        results.push(translated);
+    options.signal?.throwIfAborted();
+    const caption = options.figureContext?.trim();
+    const context = caption ? `${options.fileName} — ${caption}` : options.fileName;
+    const requestOptions = {
+        serviceOverride: options.serviceOverride,
+        modelOverride: options.modelOverride,
+        sourceLanguage: options.sourceLanguage,
+        targetLanguage: options.targetLanguage,
+        glossaryIds: options.glossaryIds,
+        glossaryRevision: options.glossaryRevision,
+        useCache: options.useCache,
+        skipLanguageDetection: true,
+        signal: options.signal,
+    };
+    const effectiveService = options.serviceOverride || config.service;
+    const supportsBatch = texts.length > 1 && (
+        effectiveService === services.freeTranslation || supportsNativeTranslationBatch(effectiveService)
+    );
+    if (supportsBatch) {
+        const batched: string[] = [];
+        let batchFailed = false;
+        for (let offset = 0; offset < texts.length; offset += MAX_FIGURE_LABEL_BATCH) {
+            options.signal?.throwIfAborted();
+            const chunk = texts.slice(offset, offset + MAX_FIGURE_LABEL_BATCH);
+            try {
+                const chunkTranslated = await translateTextBatch(chunk, context, requestOptions);
+                batched.push(...chunkTranslated);
+            } catch (error) {
+                if (options.signal?.aborted) throw error;
+                batchFailed = true;
+                break;
+            }
+        }
+        if (!batchFailed && batched.length === texts.length) return batched;
     }
+    const results = new Array<string>(texts.length);
+    let nextIndex = 0;
+    let firstError: unknown;
+    let hasError = false;
+    const workerCount = Math.min(MAX_FIGURE_LABEL_CONCURRENCY, texts.length);
+    const workers = Array.from({length: workerCount}, async () => {
+        while (!hasError) {
+            options.signal?.throwIfAborted();
+            const index = nextIndex;
+            nextIndex += 1;
+            if (index >= texts.length) return;
+            try {
+                results[index] = await translateText(texts[index], context, requestOptions);
+            } catch (error) {
+                if (!hasError) {
+                    hasError = true;
+                    firstError = error;
+                }
+                return;
+            }
+        }
+    });
+    await Promise.all(workers);
+    if (hasError) throw firstError;
     return results;
 }
 
@@ -338,7 +439,14 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
     const cache = createPdfFigureIndexedDbCache();
     return {
         cache,
-        cropFigure: ({bytes, pageNumber, rect, signal}) => renderPdfFigureImage({bytes, pageNumber, rect, signal}),
+        cropFigure: ({bytes, pageNumber, sourceRotation, rect, signal}) =>
+            renderPdfFigureImage({
+                bytes,
+                pageNumber,
+                ...(sourceRotation ? {sourceRotation} : {}),
+                rect,
+                signal,
+            }),
         recognizeAndRender: async ({image, width, height, sourceLanguage, targetLanguage, translateTexts, signal}) => {
             if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
                 const {mangaInferenceClient} = await import('@/src/features/image-translation/services/mangaInferenceClient');

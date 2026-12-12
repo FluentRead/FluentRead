@@ -13,7 +13,36 @@ function medianChannel(values: number[]): number {
     return values[Math.floor(values.length / 2)];
 }
 
-/** 在表线两侧紧邻带取样局部背景 RGB，兼容浅底、米黄扫纸与深色填色表头。 */
+/** 在表线单侧紧邻带取样局部背景 RGB，兼容浅底、米黄扫纸与深色填色表头。 */
+function sampleRuleSideCss(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    localX: number,
+    localY: number,
+    horizontal: boolean,
+    span: number,
+    sideOffset: number,
+): string | undefined {
+    const steps = 8;
+    const reds: number[] = [];
+    const greens: number[] = [];
+    const blues: number[] = [];
+    for (let step = 0; step <= steps; step += 1) {
+        const along = span * step / steps;
+        const sampleX = Math.round(horizontal ? localX + along : localX + sideOffset);
+        const sampleY = Math.round(horizontal ? localY + sideOffset : localY + along);
+        if (sampleX < 0 || sampleX >= width || sampleY < 0 || sampleY >= height) continue;
+        const index = (sampleY * width + sampleX) * 4;
+        reds.push(pixels[index]);
+        greens.push(pixels[index + 1]);
+        blues.push(pixels[index + 2]);
+    }
+    if (!reds.length) return undefined;
+    return `rgb(${medianChannel(reds)}, ${medianChannel(greens)}, ${medianChannel(blues)})`;
+}
+
+/** 分别在表线两侧紧邻带取样局部背景 RGB，避免深色表头与浅色表体混色并兼容单侧越界。 */
 function sampleRuleBackgroundCss(
     pixels: Uint8ClampedArray,
     width: number,
@@ -23,28 +52,16 @@ function sampleRuleBackgroundCss(
     ruleWidth: number,
     ruleHeight: number,
     stroke: number,
-): string {
+): {before: string; after: string} {
     const horizontal = ruleWidth > 0;
     const span = horizontal ? ruleWidth : ruleHeight;
     const offset = Math.max(2, Math.ceil(stroke / 2) + 1);
-    const steps = 8;
-    const reds: number[] = [];
-    const greens: number[] = [];
-    const blues: number[] = [];
-    for (let step = 0; step <= steps; step += 1) {
-        const along = span * step / steps;
-        for (const side of [-offset, offset]) {
-            const sampleX = Math.round(horizontal ? localX + along : localX + side);
-            const sampleY = Math.round(horizontal ? localY + side : localY + along);
-            if (sampleX < 0 || sampleX >= width || sampleY < 0 || sampleY >= height) continue;
-            const index = (sampleY * width + sampleX) * 4;
-            reds.push(pixels[index]);
-            greens.push(pixels[index + 1]);
-            blues.push(pixels[index + 2]);
-        }
-    }
-    if (!reds.length) return '#ffffff';
-    return `rgb(${medianChannel(reds)}, ${medianChannel(greens)}, ${medianChannel(blues)})`;
+    const before = sampleRuleSideCss(pixels, width, height, localX, localY, horizontal, span, -offset);
+    const after = sampleRuleSideCss(pixels, width, height, localX, localY, horizontal, span, offset);
+    return {
+        before: before ?? after ?? '#ffffff',
+        after: after ?? before ?? '#ffffff',
+    };
 }
 
 /** 表线只从临时识别裁剪中按局部背景色擦除；原页像素不变，裁剪总像素不超过一页，超出预算的区域留给核对。 */
@@ -53,7 +70,8 @@ export function cropPdfScanRegions(source: HTMLCanvasElement, graphics: readonly
     let canvas: HTMLCanvasElement | undefined;
     let remaining = source.width * source.height;
     const padding = Math.ceil(source.width / pageWidth * 2);
-    const stroke = Math.max(2, source.width / pageWidth * 1.6);
+    const stroke = Math.min(4, Math.max(2, source.width / pageWidth * 1.6));
+    const halfStroke = stroke / 2;
     try {
         for (const [graphicIndex, graphic] of graphics.entries()) {
             signal?.throwIfAborted();
@@ -74,9 +92,22 @@ export function cropPdfScanRegions(source: HTMLCanvasElement, graphics: readonly
             for (const rule of graphic.rules) {
                 const localX = rule.x - x;
                 const localY = rule.y - y;
-                context.fillStyle = sampleRuleBackgroundCss(pixels, width, height, localX, localY, rule.width, rule.height, stroke);
-                if (rule.width > 0) context.fillRect(localX, localY - stroke / 2, rule.width, stroke);
-                else context.fillRect(localX - stroke / 2, localY, stroke, rule.height);
+                const {before, after} = sampleRuleBackgroundCss(pixels, width, height, localX, localY, rule.width, rule.height, stroke);
+                if (before === after) {
+                    context.fillStyle = before;
+                    if (rule.width > 0) context.fillRect(localX, localY - halfStroke, rule.width, stroke);
+                    else context.fillRect(localX - halfStroke, localY, stroke, rule.height);
+                } else if (rule.width > 0) {
+                    context.fillStyle = before;
+                    context.fillRect(localX, localY - halfStroke, rule.width, halfStroke);
+                    context.fillStyle = after;
+                    context.fillRect(localX, localY, rule.width, halfStroke);
+                } else {
+                    context.fillStyle = before;
+                    context.fillRect(localX - halfStroke, localY, halfStroke, rule.height);
+                    context.fillStyle = after;
+                    context.fillRect(localX, localY, halfStroke, rule.height);
+                }
             }
             regions.push({graphicIndex, x, y, image: canvas.toDataURL('image/png')});
         }

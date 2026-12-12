@@ -10,6 +10,12 @@ import type {DocumentHistoryRecord} from '@/src/features/document-translation/se
 import {createDocumentHistory, documentHistoryId} from '@/src/features/document-translation/services/history';
 import {IDBFactory} from 'fake-indexeddb';
 import type {DocumentDownload} from '@/src/features/document-translation/services/binary';
+import {createPdfFigureMemoryCache} from '@/src/features/document-translation/core/pdfFigureCache';
+import {
+    createPdfFigureImageWorkflow,
+    rerenderCorrectedPdfFigure,
+    type PdfFigureRenderInput,
+} from '@/src/features/document-translation/services/pdfFigureImageTranslate';
 
 const cleanups: Array<() => void> = [];
 const pending = <T,>(fallback: T) => {
@@ -606,5 +612,195 @@ describe('document export workflow ownership', () => {
         await f.workflow.single({...task(), document: null}, 'translated', 'layout');
         f.workflow.dispose();await f.workflow.single(f.current, 'translated', 'layout');f.workflow.saveBlob(new Blob(['old']), 'old.txt');
         expect(f.ports.createDownload).not.toHaveBeenCalled();expect(f.ports.createUrl).not.toHaveBeenCalled();
+    });
+});
+
+describe('pdfFigureImageTranslate deduplication, caption context, model cache key, sourceRotation and page scope', () => {
+    it('deduplicates figure labels, threads caption context, sourceRotation, modelId, and pageNumbers scope', async () => {
+        const doc: ParsedDocument = {
+            fileName: 'arch.pdf',
+            format: 'pdf',
+            label: 'PDF',
+            parts: [],
+            segments: [{id: 0, source: 'Figure 1: Attention mechanism.'}],
+            binary: {
+                kind: 'pdf',
+                bytes: new Uint8Array([37, 80, 68, 70]),
+                pages: [
+                    {
+                        pageNumber: 1,
+                        width: 600,
+                        height: 800,
+                        sourceRotation: 90,
+                        segmentIndexes: [0],
+                        blocks: [{
+                            segmentIndex: 0,
+                            source: 'Figure 1: Attention mechanism.',
+                            kind: 'caption',
+                            x: 50,
+                            y: 270,
+                            width: 240,
+                            height: 18,
+                            fontSize: 10,
+                            lineHeight: 12,
+                            lineCount: 1,
+                            fontFamily: 'sans',
+                            fontWeight: 400,
+                            textAlign: 'left',
+                        }],
+                        preservedRegions: [
+                            {id: 'fig-1', kind: 'figure', x: 50, y: 50, width: 240, height: 200, hasRasterImage: true},
+                        ],
+                    },
+                    {
+                        pageNumber: 2,
+                        width: 600,
+                        height: 800,
+                        segmentIndexes: [],
+                        blocks: [],
+                        preservedRegions: [
+                            {id: 'fig-2', kind: 'figure', x: 50, y: 50, width: 200, height: 180, hasRasterImage: true},
+                        ],
+                    },
+                ],
+            },
+        };
+        const cache = createPdfFigureMemoryCache();
+        const cropInputs: Array<{pageNumber: number; sourceRotation?: number}> = [];
+        const translateCalls: Array<{texts: readonly string[]; context?: string}> = [];
+        const recognizeAndRender = vi.fn(async (input: PdfFigureRenderInput) => {
+            const empty = await input.translateTexts([], input.signal);
+            expect(empty).toEqual([]);
+            const mapped = await input.translateTexts(['Linear', 'Add & Norm', 'Linear', 'Missing'], input.signal);
+            return {
+                bytes: new Uint8Array([137, 80, 78, 71]),
+                format: 'png' as const,
+                width: input.width,
+                height: input.height,
+                lines: mapped.map((translatedText: string, index: number) => ({
+                    sourceText: ['Linear', 'Add & Norm', 'Linear', 'Missing'][index],
+                    translatedText,
+                    bbox: {x0: 0, y0: index * 12, x1: 60, y1: index * 12 + 10},
+                })),
+            };
+        });
+        const workflow = createPdfFigureImageWorkflow({
+            cropFigure: async (input) => {
+                cropInputs.push({pageNumber: input.pageNumber, sourceRotation: input.sourceRotation});
+                return {image: `data:image/png;base64,P${input.pageNumber}`, width: 200, height: 180};
+            },
+            recognizeAndRender,
+            rerenderLines: async (input) => ({
+                bytes: new Uint8Array([1, 2, 3]),
+                format: 'png',
+                width: input.width,
+                height: input.height,
+                lines: [...input.lines],
+            }),
+            cache,
+        });
+
+        const translateTexts = async (texts: readonly string[], _signal?: AbortSignal, context?: string) => {
+            translateCalls.push({texts: [...texts], context});
+            // Intentionally return fewer items so the last slot falls back to original source text
+            return texts.slice(0, 2).map(text => `译:${text}`);
+        };
+
+        // Scope to page 1 only: page 2 is skipped, sourceRotation=90 & caption context are threaded, duplicates collapsed
+        const scoped = await workflow.translateAll(doc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            serviceId: 'openai',
+            modelId: 'gpt-4o',
+            currentPage: 1,
+            pageNumbers: new Set([1]),
+            translateTexts,
+            isCurrent: () => true,
+        });
+        expect(scoped).toHaveLength(1);
+        expect(scoped[0].key).toBe('1:fig-1');
+        expect(scoped[0].lines.map(line => line.translatedText)).toEqual(['译:Linear', '译:Add & Norm', '译:Linear', 'Missing']);
+        expect(cropInputs).toEqual([{pageNumber: 1, sourceRotation: 90}]);
+        expect(translateCalls).toEqual([{
+            texts: ['Linear', 'Add & Norm', 'Missing'],
+            context: 'Figure 1: Attention mechanism.',
+        }]);
+
+        // Different modelId misses cache; same modelId hits cache
+        await workflow.translateSingle(doc, {
+            key: '1:fig-1',
+            pageNumber: 1,
+            regionId: 'fig-1',
+            rect: {x: 50, y: 50, width: 240, height: 200},
+        }, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            serviceId: 'openai',
+            modelId: 'gpt-4o',
+            translateTexts,
+            isCurrent: () => true,
+        });
+        expect(recognizeAndRender).toHaveBeenCalledTimes(1);
+
+        await workflow.translateSingle(doc, {
+            key: '1:fig-1',
+            pageNumber: 1,
+            regionId: 'fig-1',
+            rect: {x: 50, y: 50, width: 240, height: 200},
+        }, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            serviceId: 'openai',
+            modelId: 'gpt-4o-mini',
+            translateTexts,
+            isCurrent: () => true,
+        });
+        expect(recognizeAndRender).toHaveBeenCalledTimes(2);
+
+        // Page 2 has no caption and no sourceRotation: translateTexts receives 2 args without figureContext
+        const page2Spy = vi.fn(async (texts: readonly string[]) => texts.map(text => `译:${text}`));
+        await workflow.translateSingle(doc, {
+            key: '2:fig-2',
+            pageNumber: 2,
+            regionId: 'fig-2',
+            rect: {x: 50, y: 50, width: 200, height: 180},
+        }, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            serviceId: 'openai',
+            translateTexts: page2Spy,
+            isCurrent: () => true,
+        });
+        expect(page2Spy).toHaveBeenCalledTimes(1);
+        expect(page2Spy.mock.calls[0]).toHaveLength(2);
+        expect(cropInputs.at(-1)).toEqual({pageNumber: 2, sourceRotation: undefined});
+
+        // rerenderCorrectedPdfFigure threads sourceRotation and modelId into cache
+        const rerendered = await rerenderCorrectedPdfFigure({
+            document: doc,
+            figure: scoped[0],
+            lineIndex: 0,
+            nextText: '线性层',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            serviceId: 'openai',
+            modelId: 'gpt-4o',
+            ports: {
+                cropFigure: async (input) => {
+                    cropInputs.push({pageNumber: input.pageNumber, sourceRotation: input.sourceRotation});
+                    return {image: 'data:image/png;base64,P1', width: 200, height: 180};
+                },
+                rerenderLines: async (input) => ({
+                    bytes: new Uint8Array([9, 9, 9]),
+                    format: 'png',
+                    width: input.width,
+                    height: input.height,
+                    lines: [...input.lines],
+                }),
+                cache,
+            },
+        });
+        expect(rerendered.lines[0].translatedText).toBe('线性层');
+        expect(cropInputs.at(-1)).toEqual({pageNumber: 1, sourceRotation: 90});
     });
 });

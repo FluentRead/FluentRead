@@ -44,6 +44,11 @@ export interface DocumentFigureRenderedLine {
     translatedText: string;
     bbox: {x0: number; y0: number; x1: number; y1: number};
     skipped?: boolean;
+    sourceBoxes?: Array<{x0: number; y0: number; x1: number; y1: number}>;
+    fontSize?: number;
+    textAlign?: 'left' | 'center' | 'right';
+    vertical?: boolean;
+    quarterTurn?: 1 | -1;
 }
 
 export interface RenderDocumentFigureInput {
@@ -140,8 +145,72 @@ function sampleMedianBorderColor(
     return [rs[mid], gs[mid], bs[mid]];
 }
 
+const FIGURE_OCR_BORDER_PADDING = 10;
+
+interface PaddedFigureOcrInput {
+    image: string;
+    width: number;
+    height: number;
+    padding: number;
+    dispose(): void;
+}
+
+/** 在送入 PaddleOCR 前为插图四周补白边，提升贴边图表标题与坐标轴标签的 DBNet 检出率，不改变输出画布尺寸。 */
+function preparePaddedFigureOcrInput(
+    bitmap: HTMLImageElement,
+    width: number,
+    height: number,
+    fallbackImage: string,
+): PaddedFigureOcrInput {
+    const pad = FIGURE_OCR_BORDER_PADDING;
+    const padCanvas = document.createElement('canvas');
+    const paddedWidth = width + pad * 2;
+    const paddedHeight = height + pad * 2;
+    padCanvas.width = paddedWidth;
+    padCanvas.height = paddedHeight;
+    const padCtx = padCanvas.getContext('2d');
+    if (!padCtx) {
+        padCanvas.width = 0;
+        padCanvas.height = 0;
+        return {image: fallbackImage, width, height, padding: 0, dispose: () => undefined};
+    }
+    try {
+        padCtx.fillStyle = '#ffffff';
+        padCtx.fillRect(0, 0, paddedWidth, paddedHeight);
+        padCtx.drawImage(bitmap, pad, pad, width, height);
+        const image = padCanvas.toDataURL('image/png');
+        return {
+            image,
+            width: paddedWidth,
+            height: paddedHeight,
+            padding: pad,
+            dispose: () => {
+                padCanvas.width = 0;
+                padCanvas.height = 0;
+            },
+        };
+    } catch {
+        padCanvas.width = 0;
+        padCanvas.height = 0;
+        return {image: fallbackImage, width, height, padding: 0, dispose: () => undefined};
+    }
+}
+
+function restorePaddedBox(
+    box: OcrLine['bbox'],
+    width: number,
+    height: number,
+    padding: number,
+): OcrLine['bbox'] | undefined {
+    const x0 = Math.max(0, Math.min(width, box.x0 - padding));
+    const y0 = Math.max(0, Math.min(height, box.y0 - padding));
+    const x1 = Math.max(0, Math.min(width, box.x1 - padding));
+    const y1 = Math.max(0, Math.min(height, box.y1 - padding));
+    return x1 > x0 && y1 > y0 ? {x0, y0, x1, y1} : undefined;
+}
+
 /**
- * 检测两条相邻 OCR 行之间是否存在架构图方框边框或明显背景色切换（如紫色框与绿色框之间），
+ * 检测两条相邻 OCR 行之间是否存在架构图方框边框（横向或纵向）或明显背景色切换（如紫色框与绿色框之间），
  * 存在时返回 true 以阻止将不同节点文字误合并为同一段。
  */
 export function hasDiagramVisualBarrier(
@@ -156,6 +225,31 @@ export function hasDiagramVisualBarrier(
     const colorDiff = Math.abs(bgA[0] - bgB[0]) + Math.abs(bgA[1] - bgB[1]) + Math.abs(bgA[2] - bgB[2]);
     if (colorDiff >= 48) return true;
 
+    const meanBg = [(bgA[0] + bgB[0]) / 2, (bgA[1] + bgB[1]) / 2, (bgA[2] + bgB[2]) / 2];
+
+    // 同行左右相邻：检测水平缝隙中的竖向边框线或箭头线。
+    const yTop = Math.max(0, Math.floor(Math.max(upper.bbox.y0, lower.bbox.y0)));
+    const yBot = Math.min(height - 1, Math.ceil(Math.min(upper.bbox.y1, lower.bbox.y1)));
+    const [leftBox, rightBox] = upper.bbox.x0 <= lower.bbox.x0 ? [upper.bbox, lower.bbox] : [lower.bbox, upper.bbox];
+    const gapLeft = Math.max(0, Math.floor(leftBox.x1));
+    const gapRight = Math.min(width - 1, Math.ceil(rightBox.x0));
+    if (yBot - yTop >= 6 && gapRight - gapLeft >= 2 && leftBox.x1 <= rightBox.x0) {
+        const spanY = yBot - yTop + 1;
+        for (let x = gapLeft; x <= gapRight; x += 1) {
+            let darkOrBorderCount = 0;
+            for (let y = yTop; y <= yBot; y += 1) {
+                const offset = (y * width + x) * 4;
+                const diff = Math.abs(pixels[offset] - meanBg[0])
+                    + Math.abs(pixels[offset + 1] - meanBg[1])
+                    + Math.abs(pixels[offset + 2] - meanBg[2]);
+                if (diff >= 90) darkOrBorderCount += 1;
+            }
+            if (darkOrBorderCount >= spanY * 0.45) return true;
+        }
+        return false;
+    }
+
+    // 上下相邻：检测垂直缝隙中的横向实线或虚线边框。
     const left = Math.max(0, Math.floor(Math.max(upper.bbox.x0, lower.bbox.x0)));
     const right = Math.min(width - 1, Math.ceil(Math.min(upper.bbox.x1, lower.bbox.x1)));
     const top = Math.max(0, Math.floor(upper.bbox.y1));
@@ -163,7 +257,6 @@ export function hasDiagramVisualBarrier(
     if (right - left < 6 || bottom - top < 2) return false;
 
     const span = right - left + 1;
-    const meanBg = [(bgA[0] + bgB[0]) / 2, (bgA[1] + bgB[1]) / 2, (bgA[2] + bgB[2]) / 2];
     for (let y = top; y <= bottom; y += 1) {
         let darkOrBorderCount = 0;
         for (let x = left; x <= right; x += 1) {
@@ -173,12 +266,12 @@ export function hasDiagramVisualBarrier(
                 + Math.abs(pixels[offset + 2] - meanBg[2]);
             if (diff >= 90) darkOrBorderCount += 1;
         }
-        if (darkOrBorderCount >= span * 0.55) return true;
+        if (darkOrBorderCount >= span * 0.45) return true;
     }
     return false;
 }
 
-/** 扫描图框内部同底色安全横向扩展范围，使中文译文在圆角方框内居中排布而不撞边框。 */
+/** 扫描图框内部同底色安全横向扩展范围：采样 5 层 Y 高度避开圆角/菱形边角，并将同行兄弟扩展限制在中点之前以防译文重叠。 */
 function expandDiagramDrawBox(
     pixels: Uint8ClampedArray,
     width: number,
@@ -186,12 +279,19 @@ function expandDiagramDrawBox(
     bbox: OcrLine['bbox'],
     bg: readonly [number, number, number],
     protectedBoxes: readonly OcrLine['bbox'][],
+    siblingBoxes: readonly OcrLine['bbox'][],
 ): OcrLine['bbox'] {
-    const midY = Math.max(0, Math.min(height - 1, Math.round((bbox.y0 + bbox.y1) / 2)));
-    const topY = Math.max(0, Math.min(height - 1, Math.round(bbox.y0 + (bbox.y1 - bbox.y0) * 0.25)));
-    const botY = Math.max(0, Math.min(height - 1, Math.round(bbox.y1 - (bbox.y1 - bbox.y0) * 0.25)));
+    const boxH = Math.max(1, bbox.y1 - bbox.y0);
+    const clampY = (value: number) => Math.max(0, Math.min(height - 1, Math.round(value)));
+    const sampleYs = [
+        clampY(bbox.y0 + 1),
+        clampY(bbox.y0 + boxH * 0.25),
+        clampY(bbox.y0 + boxH * 0.5),
+        clampY(bbox.y0 + boxH * 0.75),
+        clampY(bbox.y1 - 1),
+    ];
     const isInterior = (x: number): boolean => {
-        for (const y of [topY, midY, botY]) {
+        for (const y of sampleYs) {
             const offset = (y * width + x) * 4;
             const diff = Math.abs(pixels[offset] - bg[0]) + Math.abs(pixels[offset + 1] - bg[1]) + Math.abs(pixels[offset + 2] - bg[2]);
             if (diff >= 42) return false;
@@ -199,8 +299,8 @@ function expandDiagramDrawBox(
         return true;
     };
     const maxExpand = Math.max(8, Math.round((bbox.x1 - bbox.x0) * 0.5));
-    let x0 = Math.max(0, Math.floor(bbox.x0));
-    let x1 = Math.min(width, Math.ceil(bbox.x1));
+    const x0 = Math.max(0, Math.floor(bbox.x0));
+    const x1 = Math.min(width, Math.ceil(bbox.x1));
     let leftRoom = 0;
     for (let x = x0 - 1; x >= Math.max(0, x0 - maxExpand); x -= 1) {
         if (!isInterior(x)) break;
@@ -221,73 +321,124 @@ function expandDiagramDrawBox(
         if (other.x1 <= bbox.x0 && other.x1 + 3 > nextX0) nextX0 = Math.min(x0, other.x1 + 3);
         if (other.x0 >= bbox.x1 && other.x0 - 3 < nextX1) nextX1 = Math.max(x1, other.x0 - 3);
     }
+    for (const sibling of siblingBoxes) {
+        if (sibling.y1 <= bbox.y0 - 2 || sibling.y0 >= bbox.y1 + 2) continue;
+        if (sibling.x1 <= bbox.x0) {
+            nextX0 = Math.max(nextX0, Math.min(x0, Math.ceil((sibling.x1 + bbox.x0) / 2) + 2));
+        }
+        if (sibling.x0 >= bbox.x1) {
+            nextX1 = Math.min(nextX1, Math.max(x1, Math.floor((bbox.x1 + sibling.x0) / 2) - 2));
+        }
+    }
     return {x0: nextX0, y0: bbox.y0, x1: nextX1, y1: bbox.y1};
 }
 
-/** 仅向同底色内部适度扩展清字框以覆盖 p/g/y 与括号降部，在碰到框线（≥35% 像素偏离底色）前留出 4px 安全缓冲以防修补采样吸进黑边。 */
-function expandSourceBoxForInpaint(
+/** 为待擦除区域生成清字蒙版夹紧框，确保 inpaintTextRegions 的扩边不会侵蚀保留符号、数字刻度或邻近图框文字。 */
+function buildRegionMaskClamp(
+    sources: readonly OcrLine['bbox'][],
+    width: number,
+    height: number,
+    protectedBoxes: readonly OcrLine['bbox'][],
+    siblingBoxes: readonly OcrLine['bbox'][],
+): OcrLine['bbox'] | undefined {
+    const raw = sources.reduce<OcrLine['bbox']>((acc, box) => ({
+        x0: Math.min(acc.x0, box.x0),
+        y0: Math.min(acc.y0, box.y0),
+        x1: Math.max(acc.x1, box.x1),
+        y1: Math.max(acc.y1, box.y1),
+    }), {...sources[0]});
+    let x0 = 0;
+    let y0 = 0;
+    let x1 = width;
+    let y1 = height;
+    const clampAgainst = (obstacle: OcrLine['bbox'], useMidpoint: boolean) => {
+        if (raw.y0 < obstacle.y1 + 4 && raw.y1 > obstacle.y0 - 4) {
+            if (raw.x1 <= obstacle.x0) {
+                const limit = useMidpoint ? Math.floor((raw.x1 + obstacle.x0) / 2) : Math.floor(obstacle.x0) - 2;
+                x1 = Math.min(x1, Math.max(raw.x1, limit));
+            }
+            if (raw.x0 >= obstacle.x1) {
+                const limit = useMidpoint ? Math.ceil((obstacle.x1 + raw.x0) / 2) : Math.ceil(obstacle.x1) + 2;
+                x0 = Math.max(x0, Math.min(raw.x0, limit));
+            }
+        }
+        if (raw.x0 < obstacle.x1 + 4 && raw.x1 > obstacle.x0 - 4) {
+            if (raw.y1 <= obstacle.y0) {
+                const limit = useMidpoint ? Math.floor((raw.y1 + obstacle.y0) / 2) : Math.floor(obstacle.y0) - 2;
+                y1 = Math.min(y1, Math.max(raw.y1, limit));
+            }
+            if (raw.y0 >= obstacle.y1) {
+                const limit = useMidpoint ? Math.ceil((obstacle.y1 + raw.y0) / 2) : Math.ceil(obstacle.y1) + 2;
+                y0 = Math.max(y0, Math.min(raw.y0, limit));
+            }
+        }
+    };
+    for (const box of protectedBoxes) clampAgainst(box, false);
+    for (const box of siblingBoxes) clampAgainst(box, true);
+    return x0 > 0 || y0 > 0 || x1 < width || y1 < height ? {x0, y0, x1, y1} : undefined;
+}
+
+/** 从修补完成后的框内像素采样中位背景色，避免外环采样吸进深色图框边框导致描边光晕。 */
+function sampleInteriorBackgroundColor(
     pixels: Uint8ClampedArray,
     width: number,
     height: number,
     bbox: OcrLine['bbox'],
-    bg: readonly [number, number, number],
-): OcrLine['bbox'] {
-    const h = Math.max(1, bbox.y1 - bbox.y0);
-    const maxTop = Math.max(2, Math.round(h * 0.12));
-    const maxBottom = Math.max(3, Math.round(h * 0.24));
-    const maxX = Math.max(2, Math.round(h * 0.08));
-    const borderGuard = 4;
-    const left = Math.max(0, Math.floor(bbox.x0));
-    const right = Math.min(width - 1, Math.ceil(bbox.x1));
-    const top = Math.max(0, Math.floor(bbox.y0));
-    const bottom = Math.min(height - 1, Math.ceil(bbox.y1));
-
-    const isBorderRow = (y: number): boolean => {
-        const span = Math.max(1, right - left + 1);
-        let hits = 0;
-        for (let x = left; x <= right; x += 1) {
+): string {
+    const x0 = Math.max(0, Math.min(width - 1, Math.floor(bbox.x0)));
+    const y0 = Math.max(0, Math.min(height - 1, Math.floor(bbox.y0)));
+    const x1 = Math.max(x0, Math.min(width - 1, Math.ceil(bbox.x1) - 1));
+    const y1 = Math.max(y0, Math.min(height - 1, Math.ceil(bbox.y1) - 1));
+    const rs: number[] = [];
+    const gs: number[] = [];
+    const bs: number[] = [];
+    const stepX = Math.max(1, Math.floor((x1 - x0) / 8));
+    const stepY = Math.max(1, Math.floor((y1 - y0) / 6));
+    for (let y = y0; y <= y1; y += stepY) {
+        for (let x = x0; x <= x1; x += stepX) {
             const offset = (y * width + x) * 4;
-            const diff = Math.abs(pixels[offset] - bg[0]) + Math.abs(pixels[offset + 1] - bg[1]) + Math.abs(pixels[offset + 2] - bg[2]);
-            if (diff >= 55) hits += 1;
+            if (pixels[offset + 3] < 200) continue;
+            rs.push(pixels[offset]);
+            gs.push(pixels[offset + 1]);
+            bs.push(pixels[offset + 2]);
         }
-        return hits >= span * 0.35;
-    };
-    const isBorderCol = (x: number): boolean => {
-        const span = Math.max(1, bottom - top + 1);
-        let hits = 0;
-        for (let y = top; y <= bottom; y += 1) {
-            const offset = (y * width + x) * 4;
-            const diff = Math.abs(pixels[offset] - bg[0]) + Math.abs(pixels[offset + 1] - bg[1]) + Math.abs(pixels[offset + 2] - bg[2]);
-            if (diff >= 55) hits += 1;
-        }
-        return hits >= span * 0.35;
-    };
+    }
+    if (!rs.length) return getImageTextBackgroundColor(pixels, width, height, bbox);
+    rs.sort((a, b) => a - b);
+    gs.sort((a, b) => a - b);
+    bs.sort((a, b) => a - b);
+    const mid = Math.floor(rs.length / 2);
+    return `rgb(${rs[mid]},${gs[mid]},${bs[mid]})`;
+}
 
-    let safeTop = 0;
-    for (let step = 1; step <= maxTop + borderGuard && top - step >= 0; step += 1) {
-        if (isBorderRow(top - step)) break;
-        safeTop = step;
+function getFigureLinePitch(region: ImageTextRegion): number | undefined {
+    const sources = region.sourceBoxes;
+    if (!sources || sources.length < 2 || region.vertical || region.quarterTurn) return undefined;
+    const sorted = [...sources].sort((a, b) => a.y0 - b.y0);
+    const pitches: number[] = [];
+    for (let i = 1; i < sorted.length; i += 1) {
+        const delta = sorted[i].y0 - sorted[i - 1].y0;
+        if (Number.isFinite(delta) && delta > 0) pitches.push(delta);
     }
-    let safeBottom = 0;
-    for (let step = 1; step <= maxBottom + borderGuard && bottom + step < height; step += 1) {
-        if (isBorderRow(bottom + step)) break;
-        safeBottom = step;
-    }
-    let safeLeft = 0;
-    for (let step = 1; step <= maxX + borderGuard && left - step >= 0; step += 1) {
-        if (isBorderCol(left - step)) break;
-        safeLeft = step;
-    }
-    let safeRight = 0;
-    for (let step = 1; step <= maxX + borderGuard && right + step < width; step += 1) {
-        if (isBorderCol(right + step)) break;
-        safeRight = step;
-    }
-    const y0 = top - Math.max(0, safeTop - borderGuard);
-    const y1 = bottom + Math.max(0, safeBottom - borderGuard);
-    const x0 = left - Math.max(0, safeLeft - borderGuard);
-    const x1 = right + Math.max(0, safeRight - borderGuard);
-    return {x0, y0, x1: Math.max(x0 + 1, x1), y1: Math.max(y0 + 1, y1)};
+    if (!pitches.length) return undefined;
+    pitches.sort((a, b) => a - b);
+    return pitches[pitches.length >> 1];
+}
+
+function buildLineMetadata(region: {
+    sourceBoxes?: readonly OcrLine['bbox'][];
+    fontSize?: number;
+    textAlign?: 'left' | 'center' | 'right';
+    vertical?: boolean;
+    quarterTurn?: 1 | -1;
+}): Pick<DocumentFigureRenderedLine, 'sourceBoxes' | 'fontSize' | 'textAlign' | 'vertical' | 'quarterTurn'> {
+    return {
+        ...(region.sourceBoxes?.length ? {sourceBoxes: region.sourceBoxes.map(box => ({...box}))} : {}),
+        ...(typeof region.fontSize === 'number' && Number.isFinite(region.fontSize) && region.fontSize > 0 ? {fontSize: region.fontSize} : {}),
+        ...(region.textAlign ? {textAlign: region.textAlign} : {}),
+        ...(region.vertical ? {vertical: true} : {}),
+        ...(region.quarterTurn ? {quarterTurn: region.quarterTurn} : {}),
+    };
 }
 
 interface PaintFigureRegionEntry {
@@ -316,18 +467,25 @@ async function paintDocumentFigureRegions(
     }
 
     const expandedBounds = new Map<ImageTextRegion, OcrLine['bbox']>();
-    const inpaintRegions: ImageTextRegion[] = [];
+    const maskClamps = new Map<ImageTextRegion, OcrLine['bbox']>();
     for (const entry of regionsToPaint) {
-        const bg = sampleMedianBorderColor(sourcePixels.data, width, height, entry.original.bbox);
-        const otherBoxes = [
-            ...protectedBoxes,
-            ...regionsToPaint.filter(other => other !== entry).map(other => other.original.bbox),
-        ];
-        expandedBounds.set(entry.original, expandDiagramDrawBox(sourcePixels.data, width, height, entry.original.bbox, bg, otherBoxes));
-        inpaintRegions.push({
-            ...entry.translated,
-            sourceBoxes: entry.original.sourceBoxes!.map(box => expandSourceBoxForInpaint(sourcePixels.data, width, height, box, bg)),
-        });
+        const siblingBboxes = regionsToPaint
+            .filter(other => other !== entry)
+            .map(other => other.original.bbox);
+        const siblingSourceBoxes = regionsToPaint
+            .filter(other => other !== entry)
+            .flatMap(other => other.original.sourceBoxes!);
+        if (entry.original.vertical || entry.original.quarterTurn) {
+            expandedBounds.set(entry.original, {...entry.original.bbox});
+        } else {
+            const bg = sampleMedianBorderColor(sourcePixels.data, width, height, entry.original.bbox);
+            expandedBounds.set(
+                entry.original,
+                expandDiagramDrawBox(sourcePixels.data, width, height, entry.original.bbox, bg, protectedBoxes, siblingBboxes),
+            );
+        }
+        const clamp = buildRegionMaskClamp(entry.original.sourceBoxes!, width, height, protectedBoxes, siblingSourceBoxes);
+        if (clamp) maskClamps.set(entry.translated, clamp);
     }
 
     const appearances = observeImageSourceAppearances(
@@ -335,7 +493,8 @@ async function paintDocumentFigureRegions(
         width,
         height,
         regionsToPaint.map(entry => entry.original),
-        line => expandedBounds.get(line)!,
+        line => line.bbox,
+        {includeNearFlatMetrics: true},
     );
     const fontStyles = new Map(regionsToPaint.map(entry => [
         entry.translated,
@@ -383,9 +542,12 @@ async function paintDocumentFigureRegions(
         sourcePixels.data,
         width,
         height,
-        inpaintRegions,
+        regionsToPaint.map(entry => entry.translated),
+        true,
+        undefined,
+        maskClamps.size ? maskClamps : undefined,
     );
-    sourcePixels.data.set(pixels);
+    if (pixels !== sourcePixels.data) sourcePixels.data.set(pixels);
     context.putImageData(sourcePixels, 0, 0);
 
     const bgSampling = {pixels, width, height, remaining: 8192};
@@ -396,10 +558,11 @@ async function paintDocumentFigureRegions(
         const style = fontStyles.get(entry.translated)!;
         const bgColor = appearance?.background
             ? `rgb(${appearance.background.slice(0, 3).join(',')})`
-            : getImageTextBackgroundColor(pixels, width, height, entry.original.bbox);
+            : sampleInteriorBackgroundColor(pixels, width, height, entry.original.bbox);
         const align = entry.original.vertical
             ? 'center'
             : (entry.original.textAlign ?? detectedAlignments.get(entry.original) ?? 'center');
+        const preferredLineHeight = !style.orientation ? getFigureLinePitch(entry.original) : undefined;
         drawTranslatedImageText(
             context,
             entry.translated.text,
@@ -416,6 +579,8 @@ async function paintDocumentFigureRegions(
             style.inkBounds,
             style.orientation,
             appearance?.background ? undefined : bgSampling,
+            preferredLineHeight,
+            entry.original.vertical,
         );
     }
 
@@ -443,20 +608,43 @@ export async function renderTranslatedDocumentFigure(
         const sourcePixels = context.getImageData(0, 0, width, height);
         input.signal?.throwIfAborted();
 
-        const recognized = await recognizeImage(input.image, input.sourceLanguage, input.signal, {
-            profile: 'image',
-            decodedImage: bitmap,
-            dimensions: {width, height},
-        });
+        const padded = preparePaddedFigureOcrInput(bitmap, width, height, input.image);
+        let recognized;
+        try {
+            recognized = await recognizeImage(padded.image, input.sourceLanguage, input.signal, {
+                profile: 'image',
+                ...(padded.padding === 0 ? {decodedImage: bitmap} : {}),
+                dimensions: {width: padded.width, height: padded.height},
+                includeMangaNumericConfidence: true,
+            });
+        } finally {
+            padded.dispose();
+        }
         input.signal?.throwIfAborted();
 
-        const rawLines: DocumentFigureOcrLine[] = recognized
-            .filter(line => !line.guardOnly && Boolean(line.text.trim()))
-            .map(line => ({
+        const guardProtectedBoxes: OcrLine['bbox'][] = [];
+        const rawLines: DocumentFigureOcrLine[] = [];
+        for (const line of recognized) {
+            const bbox = restorePaddedBox(line.bbox, width, height, padded.padding);
+            if (!bbox) continue;
+            if (line.guardOnly) {
+                const sources = line.sourceBoxes?.length
+                    ? line.sourceBoxes
+                        .map(box => restorePaddedBox(box, width, height, padded.padding))
+                        .filter((box): box is OcrLine['bbox'] => box !== undefined)
+                    : [bbox];
+                guardProtectedBoxes.push(...(sources.length ? sources : [bbox]));
+                continue;
+            }
+            if (!line.text.trim()) continue;
+            const quarterTurn = (line as {quarterTurn?: 1 | -1}).quarterTurn;
+            rawLines.push({
                 text: line.text,
-                bbox: {...line.bbox},
-                vertical: line.vertical,
-            }));
+                bbox,
+                ...(line.vertical ? {vertical: true} : {}),
+                ...(quarterTurn ? {quarterTurn} : {}),
+            });
+        }
 
         if (!rawLines.length) {
             return {bytes: new Uint8Array(), format: 'png', width, height, lines: [], unchanged: true};
@@ -479,6 +667,7 @@ export async function renderTranslatedDocumentFigure(
                     translatedText: region.text,
                     bbox: {...region.bbox},
                     skipped: true,
+                    ...buildLineMetadata(region),
                 })),
                 unchanged: true,
             };
@@ -489,12 +678,13 @@ export async function renderTranslatedDocumentFigure(
         input.signal?.throwIfAborted();
 
         const regionsToPaint: PaintFigureRegionEntry[] = [];
-        const protectedBoxes: OcrLine['bbox'][] = [];
+        const protectedBoxes: OcrLine['bbox'][] = [...guardProtectedBoxes];
         const resultLines: DocumentFigureRenderedLine[] = grouped.map(region => ({
             sourceText: region.text,
             translatedText: region.text,
             bbox: {...region.bbox},
             skipped: true,
+            ...buildLineMetadata(region),
         }));
 
         grouped.forEach((region) => {
@@ -525,6 +715,7 @@ export async function renderTranslatedDocumentFigure(
                 sourceText: region.text,
                 translatedText,
                 bbox: {...region.bbox},
+                ...buildLineMetadata(region),
             };
         });
 
@@ -571,24 +762,31 @@ export async function rerenderDocumentFigureLines(
 
         for (const line of input.lines) {
             const bbox = {...line.bbox};
+            const sourceBoxes = line.sourceBoxes?.length ? line.sourceBoxes.map(box => ({...box})) : [bbox];
+            const metadata = buildLineMetadata(line);
             const translatedText = line.translatedText.trim();
             if (line.skipped || !hasDistinctTranslation(line.sourceText, translatedText)) {
-                protectedBoxes.push(bbox);
+                protectedBoxes.push(...sourceBoxes);
                 resultLines.push({
                     sourceText: line.sourceText,
                     translatedText: line.skipped ? line.translatedText : line.sourceText,
                     bbox,
                     skipped: true,
+                    ...metadata,
                 });
                 continue;
             }
-            const fontSize = Math.max(8, bbox.y1 - bbox.y0);
+            const fontSize = typeof line.fontSize === 'number' && Number.isFinite(line.fontSize) && line.fontSize > 0
+                ? line.fontSize
+                : Math.max(8, bbox.y1 - bbox.y0);
             const baseRegion: ImageTextRegion = {
                 text: line.sourceText,
                 bbox,
-                sourceBoxes: [bbox],
+                sourceBoxes,
                 fontSize,
-                textAlign: 'center',
+                ...(line.textAlign ? {textAlign: line.textAlign} : {}),
+                ...(line.vertical ? {vertical: true} : {}),
+                ...(line.quarterTurn ? {quarterTurn: line.quarterTurn} : {}),
             };
             regionsToPaint.push({
                 original: baseRegion,
@@ -598,6 +796,7 @@ export async function rerenderDocumentFigureLines(
                 sourceText: line.sourceText,
                 translatedText,
                 bbox,
+                ...metadata,
             });
         }
 

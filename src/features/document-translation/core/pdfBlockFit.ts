@@ -170,9 +170,13 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
                 if (otherRight > sameColumnRight) sameColumnRight = otherRight;
             }
         }
+        // 左栏单行标题在右侧存在其他多行栏时收口到本栏右沿，避免跨栏缝侵入右栏；无右栏时保留对称页边距。
+        const hasRightColumn = sameColumnRight > 0 && multiLineByX[multiLineByX.length - 1].x >= sameColumnRight - 2;
         let edge = boundary || captionRegion
             ? contentWidth
-            : Math.max(blockRight, contentWidth - Math.max(0, block.x), sameColumnRight ? sameColumnRight + 6 : 0);
+            : hasRightColumn
+                ? Math.max(blockRight, sameColumnRight + 6)
+                : Math.max(blockRight, contentWidth - Math.max(0, block.x), sameColumnRight ? sameColumnRight + 6 : 0);
         let byX: readonly PdfBox[];
         let byY: readonly PdfBox[];
         if (isFigureText) {
@@ -184,10 +188,12 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
             byX = neighboursByX;
             byY = neighboursByY;
         }
-        for (let i = lowerBoundByX(byX, blockRight - 1); i < byX.length; i += 1) {
+        // 同时拦截起点落在当前块内部但向右越过 blockRight 的半重叠图形/表格，防止译文穿透邻近保留区。
+        for (let i = lowerBoundByX(byX, block.x + 1); i < byX.length; i += 1) {
             const other = byX[i];
             if (other.x >= edge) break;
-            if (other !== sourceBlock && other.y < blockBottom && bottom(other) > block.y) {
+            if (other !== sourceBlock && (other.x >= blockRight - 1 || right(other) > blockRight)
+                && other.y < blockBottom && bottom(other) > block.y) {
                 edge = other.x;
                 break;
             }

@@ -232,7 +232,7 @@ function createMockIdbFactory(options: MockIdbOptions = {}): {factory: IDBFactor
 
 describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correction', () => {
     it('hashes string and Uint8Array image payloads deterministically and isolates cache keys by metadata', () => {
-        expect(PDF_FIGURE_CACHE_VERSION).toBe(1);
+        expect(PDF_FIGURE_CACHE_VERSION).toBe(2);
         expect(PDF_FIGURE_CACHE_DEFAULT_MAX_ENTRIES).toBe(64);
         expect(PDF_FIGURE_CACHE_DEFAULT_MAX_BYTES).toBe(24 * 1024 * 1024);
 
@@ -252,9 +252,34 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
             sourceLanguage: 'auto',
             targetLanguage: 'zh-cn',
             serviceId: 'default',
+            modelId: '   ',
             glossaryRevision: '',
         });
         expect(baseKey).toBe(sameKey);
+
+        const modelA = buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-cn',
+            serviceId: 'openai',
+            modelId: 'GPT-4o',
+        });
+        const modelASame = buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-cn',
+            serviceId: 'openai',
+            modelId: 'gpt-4o',
+        });
+        const modelB = buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-cn',
+            serviceId: 'openai',
+            modelId: 'gpt-4o-mini',
+        });
+        expect(modelA).toBe(modelASame);
+        expect(modelA).not.toBe(modelB);
 
         const differentService = buildPdfFigureCacheKey({
             imageData: 'data:image/png;base64,AAA',
@@ -420,7 +445,44 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
         expect(unskipped.lines[1].skipped).toBeUndefined();
         expect(figure.lines[1].skipped).toBe(true);
 
-        // Editing a regular line collapses whitespace and deep-clones bytes/lines
+        // Editing a regular line collapses whitespace and deep-clones bytes/lines + optional line geometry metadata
+        const richFigure = makeFigure({
+            lines: [
+                {
+                    sourceText: 'Scaled Dot-Product Attention',
+                    translatedText: '缩放点积注意力',
+                    bbox: {x0: 10, y0: 10, x1: 110, y1: 44},
+                    sourceBoxes: [
+                        {x0: 10, y0: 10, x1: 110, y1: 24},
+                        {x0: 25, y0: 28, x1: 95, y1: 44},
+                    ],
+                    fontSize: 14,
+                    textAlign: 'left',
+                },
+                {
+                    sourceText: 'Y Axis',
+                    translatedText: '纵轴',
+                    bbox: {x0: 2, y0: 12, x1: 14, y1: 72},
+                    vertical: true,
+                    quarterTurn: -1,
+                },
+            ],
+        });
+        const editedRich = applyFigureLineCorrection(richFigure, 0, '  多头   注意力  ');
+        expect(editedRich.lines[0]).toEqual({
+            sourceText: 'Scaled Dot-Product Attention',
+            translatedText: '多头 注意力',
+            bbox: {x0: 10, y0: 10, x1: 110, y1: 44},
+            sourceBoxes: [
+                {x0: 10, y0: 10, x1: 110, y1: 24},
+                {x0: 25, y0: 28, x1: 95, y1: 44},
+            ],
+            fontSize: 14,
+            textAlign: 'left',
+        });
+        expect(editedRich.lines[0].sourceBoxes).not.toBe(richFigure.lines[0].sourceBoxes);
+        expect(editedRich.lines[1]).toEqual(richFigure.lines[1]);
+
         const edited = applyFigureLineCorrection(figure, 0, '  多层   编码器  ');
         expect(edited.lines[0].translatedText).toBe('多层 编码器');
         expect(edited.lines[2].translatedText).toBe('解码器');

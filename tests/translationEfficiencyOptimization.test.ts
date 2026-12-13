@@ -385,8 +385,8 @@ describe('translation efficiency and cost optimizations', () => {
                     .map((sym) => configSnapshot[sym])
                     .find((value): value is TranslationProviderConfigSnapshot => Boolean(value && typeof value === 'object' && 'service' in value));
                 receivedCompactFlags.push(Boolean(snapshot?.[TRANSLATION_COMPACT_BATCH]));
-                const parsed = JSON.parse(String(request.origin)) as string[];
-                return JSON.stringify(parsed.map((text, index) => [index, `译文(${text})`]));
+                const parsed = JSON.parse(String(request.origin)) as [number, string][];
+                return JSON.stringify(parsed.map(([index, text]) => [index, `译文(${text})`]));
             });
 
             const currentConfig = makeConfig({
@@ -439,7 +439,7 @@ describe('translation efficiency and cost optimizations', () => {
             });
             expect(result).toEqual(segments.map((text) => `译文(${text})`));
             expect(receivedCompactFlags).toEqual([true]);
-            expect(String(receivedOrigins[0])).toBe(JSON.stringify(segments));
+            expect(String(receivedOrigins[0])).toBe(JSON.stringify([...segments.entries()]));
             expect(String(receivedOrigins[0])).not.toContain('___FLUENTREAD_');
         },
     );

@@ -247,7 +247,7 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                                     return privacy.restore(protectedRequest.restore(translated));
                                 }
                                 const compact = attachTranslationProviderConfig({
-                                    ...protectedRequest.message, origin: JSON.stringify(sources),
+                                    ...protectedRequest.message, origin: JSON.stringify(sources.map((text, index) => [index, text])),
                                 }, Object.freeze({
                                     ...getTranslationProviderConfig(protectedRequest.message, privacy.config),
                                     [TRANSLATION_COMPACT_BATCH]: true as const,

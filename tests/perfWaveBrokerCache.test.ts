@@ -59,8 +59,8 @@ function createBrokerHarness(overrides: Partial<ReturnType<typeof normalizeConfi
     const translateMockOrigin = (raw: string) => {
         const trimmed = raw.trim();
         if (trimmed.startsWith('[')) {
-            const items = JSON.parse(trimmed) as string[];
-            return JSON.stringify(items.map((item, idx) => [
+            const items = JSON.parse(trimmed) as [number, string][];
+            return JSON.stringify(items.map(([idx, item]) => [
                 idx,
                 item.replace(/Paragraph (\d+): [A-Za-z0-9 .,]+/g, '段落 $1：翻译结果'),
             ]));
@@ -252,8 +252,8 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
             const originText = String(req.origin);
             const trimmed = originText.trim();
             if (trimmed.startsWith('[')) {
-                const items = JSON.parse(trimmed) as string[];
-                return JSON.stringify(items.map((item, idx) => [
+                const items = JSON.parse(trimmed) as [number, string][];
+                return JSON.stringify(items.map(([idx, item]) => [
                     idx,
                     item.replace(/Paragraph (\d+): [A-Za-z0-9 .,]+/g, '段落 $1：翻译结果'),
                 ]));
@@ -901,8 +901,8 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
                     if (req.summaryPrompt) return 'Short summary.';
                     const originText = String(req.origin);
                     if (originText.trim().startsWith('[')) {
-                        const items = JSON.parse(originText) as string[];
-                        return JSON.stringify(items.map((t, i) => [i, `中文:${t}`]));
+                        const items = JSON.parse(originText) as [number, string][];
+                        return JSON.stringify(items.map(([i, t]) => [i, `中文:${t}`]));
                     }
                     return `中文:${originText}`;
                 }) as never,

@@ -17,9 +17,10 @@ it('自动翻译接回半句话，遇到句末或明显停顿换句，保留原�
 it('Whisper 只接回未完的短前缀，保留原时间与停顿，限制合并长度', () => {
   const source = [cue('And so my fellow Americans', 280, 1900), cue('Ask not', 3120, 1240),
     cue('What your country can do for you as what you can do for your country', 5360, 5000)];
-  const {phrases, byCue} = buildAsrTranslationTrack(source, 'whisper');
+  const {phrases, byCue, context} = buildAsrTranslationTrack(source, 'whisper');
   const text = `Ask not ${source[2].text}`;
   expect(phrases).toEqual([source[0], cue(text, 3120, 1240), cue(text, 5360, 5000)]);
+  expect(context).toEqual([source[0], cue(text, 3120, 7240)]);
   expect(byCue.get(source[2])).toBe(phrases[2]);
   expect(source[1].text).toBe('Ask not');
   const pair = (a: VideoSubtitleCue, b: VideoSubtitleCue) => buildAsrTranslationTrack([a, b], 'whisper').byCue;
@@ -38,6 +39,10 @@ it('Whisper 接回紧邻的短句尾，保留两个起止位置且不吞下一�
   const next = cue('One is the extraordinary evidence of human creativity.', 24200);
   const {phrases} = buildAsrTranslationTrack([lead, tail, next], 'whisper');
   expect(phrases).toEqual([{...lead, text: `${lead.text} ${tail.text}`}, {...tail, text: `${lead.text} ${tail.text}`}, next]);
+  const repeated = cue(next.text, 25200);
+  expect(buildAsrTranslationTrack([lead, tail, next, repeated], 'whisper').context).toEqual([
+    cue(`${lead.text} ${tail.text}`, 12800, 11400), next, repeated,
+  ]);
   for (const other of [cue('to talk about.', 23500), cue('a word. Another.', 23200), cue('New sentence.', 23200)]) {
     expect(buildAsrTranslationTrack([lead, other], 'whisper').byCue.size).toBe(0);
   }

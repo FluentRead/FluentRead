@@ -33,7 +33,6 @@
         :disabled="disabled"
         :aria-label="toggleLabel"
         :title="toggleLabel"
-        :aria-pressed="visible"
         @mousedown.prevent
         @click="toggle"
       >
@@ -93,22 +92,26 @@ const toggleLabel = computed(() => visible.value
   ? (props.hideLabel || t('settings.services.keys.hideValue'))
   : (props.showLabel || t('settings.services.keys.showValue')))
 
+function remask(): void {
+  visible.value = false
+  lastEmittedValue = undefined
+}
+
 watch(() => props.modelValue, next => {
   if (next === lastEmittedValue) {
     lastEmittedValue = undefined
     return
   }
-  lastEmittedValue = undefined
-  visible.value = false
+  remask()
 })
 
-watch(() => props.resetKey, () => {
-  visible.value = false
+watch(() => props.resetKey, remask)
+
+watch(() => props.disabled, disabled => {
+  if (disabled) remask()
 })
 
-onDeactivated(() => {
-  visible.value = false
-})
+onDeactivated(remask)
 
 function toggle(): void {
   if (props.disabled) return

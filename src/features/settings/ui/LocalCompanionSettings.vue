@@ -489,6 +489,10 @@ watch(() => props.active, isActive => {
   if (!isActive) showPairCode.value = false;
   if (isActive && !loaded.value) void loadStatus();
 });
+
+watch(busy, isBusy => {
+  if (isBusy) showPairCode.value = false;
+});
 </script>
 
 <style scoped>

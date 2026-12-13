@@ -159,7 +159,8 @@ describe('SecretInput', () => {
         expect(input.getAttribute('aria-label')).toBe('API Key 1');
 
         expect(toggle.getAttribute('type')).toBe('button');
-        expect(toggle.getAttribute('aria-pressed')).toBe('false');
+        expect(toggle.getAttribute('aria-label')).toBe('settings.services.keys.showValue');
+        expect(toggle.hasAttribute('aria-pressed')).toBe(false);
         expect(toggle.querySelector('svg circle')).not.toBeNull();
         expect(toggle.querySelector('svg line')).toBeNull();
 
@@ -171,7 +172,7 @@ describe('SecretInput', () => {
         await nextTick();
         expect(wrapper.classList.contains('is-masked')).toBe(false);
         expect(input.getAttribute('data-secret-masked')).toBe('false');
-        expect(toggle.getAttribute('aria-pressed')).toBe('true');
+        expect(toggle.getAttribute('aria-label')).toBe('settings.services.keys.hideValue');
         expect(toggle.querySelector('svg line')).not.toBeNull();
 
         input.value = 'sk-synthetic-updated';
@@ -187,7 +188,7 @@ describe('SecretInput', () => {
         await nextTick();
         expect(wrapper.classList.contains('is-masked')).toBe(true);
         expect(input.getAttribute('data-secret-masked')).toBe('true');
-        expect(toggle.getAttribute('aria-pressed')).toBe('false');
+        expect(toggle.getAttribute('aria-label')).toBe('settings.services.keys.showValue');
 
         toggle.click();
         await nextTick();
@@ -197,7 +198,7 @@ describe('SecretInput', () => {
         await nextTick();
         expect(wrapper.classList.contains('is-masked')).toBe(true);
         expect(input.getAttribute('data-secret-masked')).toBe('true');
-        expect(toggle.getAttribute('aria-pressed')).toBe('false');
+        expect(toggle.getAttribute('aria-label')).toBe('settings.services.keys.showValue');
     });
 
     it('KeepAlive 失活时自动恢复遮掩态，避免切换设置分区后残留明文', async () => {
@@ -254,14 +255,25 @@ describe('SecretInput', () => {
         state.resetKey = 'openai';
         await nextTick();
         expect(input.getAttribute('data-secret-masked')).toBe('true');
-        expect(toggle.getAttribute('aria-pressed')).toBe('false');
+        expect(toggle.getAttribute('aria-label')).toBe('显示配对码');
 
-        // 禁用态不允许切换显隐
+        // 展开明文后进入禁用态应自动恢复遮掩，避免忙碌期间残留明文且无法手动隐藏
+        toggle.click();
+        await nextTick();
+        expect(input.getAttribute('data-secret-masked')).toBe('false');
+
         state.disabled = true;
         await nextTick();
         expect(toggle.disabled).toBe(true);
+        expect(input.getAttribute('data-secret-masked')).toBe('true');
         toggle.dispatchEvent(new Event('click', {bubbles: true}));
         await nextTick();
+        expect(input.getAttribute('data-secret-masked')).toBe('true');
+
+        // 恢复可用后保持遮掩态
+        state.disabled = false;
+        await nextTick();
+        expect(toggle.disabled).toBe(false);
         expect(input.getAttribute('data-secret-masked')).toBe('true');
     });
 

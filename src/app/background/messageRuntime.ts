@@ -53,8 +53,6 @@ import {createDocumentNavigationHandlers} from './documentNavigation';
 import {buildGlossaryRevision} from '@/src/core/glossary/model';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {CONNECTION_TEST_MESSAGE, FETCH_PROVIDER_MODELS_MESSAGE} from '@/src/core/config/constants';
-import {LOCAL_COMPANION_MESSAGE_TYPE} from '@/src/core/config/localCompanion';
-import {EDGE_AI_CLEAR_ALL_MESSAGE, EDGE_AI_DOWNLOAD_ACTION_MESSAGE, EDGE_AI_HUB_SNAPSHOT_MESSAGE, EDGE_AI_PROBE_MIRRORS_MESSAGE} from '@/src/core/edge-ai/types';
 import {PRIVACY_ACTIVITY_MESSAGE_TYPE} from '@/src/core/privacy/activity';
 import {PERSONAL_CORRECTIONS_MESSAGE} from '@/src/services/personal-corrections/protocol';
 import {MODEL_USAGE_MESSAGE_TYPE, TRANSLATION_STATS_MESSAGE_TYPE} from '@/src/services/stats/protocol';
@@ -141,7 +139,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             runtimeId: browser.runtime.id, isTabId: isBrowserTabId,
             executeScript: createBrowserVideoSubtitleFrameExecutor(browser as unknown as Parameters<typeof createBrowserVideoSubtitleFrameExecutor>[0]),
         })),
-        ...createLazyBackgroundHandlers<BackgroundRuntimeContext>([EDGE_AI_HUB_SNAPSHOT_MESSAGE, EDGE_AI_PROBE_MIRRORS_MESSAGE, EDGE_AI_DOWNLOAD_ACTION_MESSAGE, EDGE_AI_CLEAR_ALL_MESSAGE, LOCAL_COMPANION_MESSAGE_TYPE], () => createLocalModelMessageHandlers<BackgroundRuntimeContext>()),
+        ...createLocalModelMessageHandlers<BackgroundRuntimeContext>(),
         createDownloadProgressHandler({runtimeId: browser.runtime.id, offscreenUrl: browser.runtime.getURL('/offscreen.html'), storage: browser.storage.local}), createDownloadProgressQueryHandler({runtimeId: browser.runtime.id, storage: browser.storage.local}), createUiLanguageBaseHandler({runtimeId: browser.runtime.id}), createContentUiCssHandler({runtimeId: browser.runtime.id}),
     ];
     const router = createBackgroundMessageRouter(handlers, createTranslationRequestFallback({translate: translateWithCache, serializeError: serializeTranslationError, requestRegistry: translationRequestRegistry, pageContextRegistry}));

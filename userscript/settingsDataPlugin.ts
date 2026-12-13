@@ -103,7 +103,6 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
     const groupEnabled = enabled && fullOptions && groupStandalone;
     const groupValues: Json[] = [];
     const groupIndices = new Map<string, number>();
-    let groupFresh = false;
     const refreshGroup = () => {
       groupValues.length = 0;
       groupIndices.clear();
@@ -126,14 +125,13 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
             groupValues.push(literal(matches[0].declaration.initializer, !target.appearance));
         }
       }
-      groupFresh = true;
     };
     refreshGroup();
     const virtualId = '\0fluentread:standalone-settings-data';
     const publicId = 'virtual:fluentread-standalone-settings-data';
     return {
         name: 'standalone-settings-data', enforce: 'pre',
-        buildStart() { if (!groupFresh) refreshGroup(); groupFresh = false; },
+        buildStart() { refreshGroup(); },
         resolveId(id) { if (groupEnabled && id === publicId) return virtualId; },
         async load(id) {
             if (!groupEnabled || id !== virtualId) return null;

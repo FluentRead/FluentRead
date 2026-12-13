@@ -536,6 +536,14 @@ describe('P0-3: Background SW fault isolation & early message registration', () 
             .resolves.toEqual({success: true});
         await expect(send({type: 'fluentReadTryLocalTranslation', model: 'unknown'}, settings))
             .resolves.toMatchObject({error: 'LOCAL_TRANSLATION_INVALID_MODEL'});
+
+        const sender = {id: browserMock.runtime.id, tab: {id: 1}};
+        await expect(send({type: 'fluentReadGetVideoAiSubtitleCache', source: {}}, sender))
+            .resolves.toMatchObject({success: true, hit: false});
+        await expect(send({type: 'fluentReadCancelVideoReading', requestId: 'reading-1'}, sender))
+            .resolves.toEqual({success: true, cancelled: false});
+        await expect(send({type: 'fluentReadAnnotateVideoReading', requestId: 'reading-1', text: '中文', language: 'zh'}, sender))
+            .resolves.toMatchObject({success: false, error: '读音标注已取消'});
     });
 
     it('installBackgroundMessageRuntime 向 harness 传入 writingRuntime.cancelAll 而非破坏性 dispose', async () => {

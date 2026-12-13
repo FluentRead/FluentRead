@@ -265,7 +265,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
     return engine;
 }
 
-async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): Promise<string> {
+async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): Promise<{result: string; loadMs?: number}> {
     if (!request.text?.trim() || !request.sourceLanguage || !request.targetLanguage) throw new Error('LOCAL_TRANSLATION_INVALID_REQUEST');
     const isHunyuan = getLocalTranslationModel(request.model).engine === 'hunyuan';
     const abort = new AbortController();
@@ -283,7 +283,10 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
         stop.interrupt();
     }, MAX_INFERENCE_MS);
     try {
+        const previous = hunyuan;
+        const started = performance.now();
         const engine = isHunyuan ? await getHunyuan(request.model) : await getTranslator(request);
+        const loadMs = previous === engine ? 0 : performance.now() - started;
         if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
         if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
         const chunks = splitLocalTranslationText(request.text);
@@ -422,7 +425,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                 }
             }
         }
-        return results.join('');
+        return {result: results.join(''), ...(isHunyuan ? {loadMs} : {})};
     } finally {
         self.clearTimeout(timer);
         activeCancels.delete(request.requestId);
@@ -475,7 +478,7 @@ export function startLocalTranslationWorker(): void {
                 if (request.type === 'dispose') { await dispose(); post({requestId: request.requestId, success: true}); return; }
                 const started = performance.now();
                 const result = await translate(request);
-                post({requestId: request.requestId, success: true, result, ...(backend === undefined ? {} : {backend}), elapsedMs: performance.now() - started});
+                post({requestId: request.requestId, success: true, ...result, ...(backend === undefined ? {} : {backend}), elapsedMs: performance.now() - started});
             } catch (error) {
                 const message = error instanceof Error ? error.message : 'LOCAL_TRANSLATION_FAILED';
                 post({

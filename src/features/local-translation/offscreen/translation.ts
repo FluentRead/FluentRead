@@ -243,6 +243,7 @@ function modelResult(response: WorkerResponse, fallback: string): string {
 export async function translateLocalText(
     request: LocalTranslationRequest,
     signal?: AbortSignal,
+    onModelLoad?: (ms: number) => void,
 ): Promise<string> {
     if (signal?.aborted) throw createAbortError();
     const generation = cancellationGeneration;
@@ -272,7 +273,9 @@ export async function translateLocalText(
                 ...(request.priority ? {priority: request.priority} : {}),
             }, TRANSLATION_TIMEOUT_MS, signal);
             if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
-            return modelResult(response, '本地翻译未返回有效译文');
+            const text = modelResult(response, '本地翻译未返回有效译文');
+            if (response.loadMs !== undefined) onModelLoad?.(response.loadMs);
+            return text;
         } catch (error) {
             if (error instanceof Error && ['LOCAL_TRANSLATION_NOT_DOWNLOADED', 'LOCAL_TRANSLATION_INTEGRITY'].includes(error.message)
                 && generation === cancellationGeneration && !signal?.aborted) {

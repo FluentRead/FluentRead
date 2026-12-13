@@ -886,6 +886,20 @@ describe('local translation owner model management and worker failures', () => {
     } finally {owner.disposeLocalTranslationWorker();}
   });
 
+  it('reports initialization for the matching trial, including a reused session', async () => {
+    const {owner, workers, request, flush} = await fixture();
+    const report = vi.fn();
+    try {
+      for (const loadMs of [1780, 0]) {
+        const trial = owner.translateLocalText(request, undefined, report);await flush();
+        const worker = workers[0];
+        worker.reply({requestId: worker.messages.at(-1).requestId, success: true, result: '译文', loadMs});
+        await expect(trial).resolves.toBe('译文');
+      }
+      expect(report.mock.calls).toEqual([[1780], [0]]);
+    } finally {owner.disposeLocalTranslationWorker();}
+  });
+
   it('rejects missing model downloads before creating a worker and skips blank or same-language requests', async () => {
     const {owner, downloads, workers, request} = await fixture();
     try {

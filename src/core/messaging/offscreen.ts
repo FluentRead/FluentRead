@@ -105,7 +105,7 @@ export interface OffscreenResponseMap {
     VIDEO_AI_CANCEL: InferenceResponse;
     VIDEO_AI_REMOVE_MODEL: InferenceResponse;
     VIDEO_AI_SHARE_MODEL: InferenceResponse;
-    LOCAL_TRANSLATION_TRANSLATE: InferenceResponse<{result: string; requestId?: string}>;
+    LOCAL_TRANSLATION_TRANSLATE: InferenceResponse<{result: string; requestId?: string; loadMs?: number}>;
     LOCAL_TRANSLATION_PREPARE: InferenceResponse<LocalTranslationDownloadSnapshot>;
     LOCAL_TRANSLATION_STATUS: InferenceResponse<LocalTranslationStatus>;
     LOCAL_TRANSLATION_PAUSE: InferenceResponse<LocalTranslationDownloadSnapshot>;
@@ -214,7 +214,7 @@ const responses: {[K in OffscreenRequestType]: Validator<OffscreenResponseMap[K]
     READING_ANNOTATION: isReadingAnnotationResponse,
     READING_ANNOTATION_CANCEL: response(shape<{cancelled: boolean}>({cancelled: isBoolean})),
     VIDEO_AI_TRANSCRIBE: response(isVideoTranscriptionResult), VIDEO_AI_PREPARE: response(isVideoPreparationResult), VIDEO_AI_CANCEL: response(noFields), VIDEO_AI_REMOVE_MODEL: response(noFields), VIDEO_AI_SHARE_MODEL: response(noFields),
-    LOCAL_TRANSLATION_TRANSLATE: response(shape<{result: string; requestId?: string}>({result: isString, requestId: optional(requestId)})),
+    LOCAL_TRANSLATION_TRANSLATE: response(shape<{result: string; requestId?: string; loadMs?: number}>({result: isString, requestId: optional(requestId), loadMs: optional(isFiniteNumber)})),
     LOCAL_TRANSLATION_PREPARE: response(isLocalTranslationSnapshot), LOCAL_TRANSLATION_STATUS: response(isLocalTranslationStatus), LOCAL_TRANSLATION_PAUSE: response(isLocalTranslationSnapshot), LOCAL_TRANSLATION_REMOVE_MODEL: response(noFields),
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: response(shape<{cancelled?: boolean; requestId?: string}>({cancelled: optional(isBoolean), requestId: optional(requestId)})),
     LOCAL_TTS_SYNTHESIZE: response(localTtsSerializedAudio),

@@ -32,6 +32,7 @@ export interface LocalTranslationWorkerResponse {
     dtype?: string;
     backend?: InferenceBackend;
     elapsedMs?: number;
+    loadMs?: number;
     retrySingleThread?: boolean;
 }
 const envelope = {requestId: isPositiveSafeInteger, singleThread: optional(isBoolean)};
@@ -44,7 +45,7 @@ const request: Validator<LocalTranslationWorkerRequest> = (value): value is Loca
     translation(value) || disposal(value) || cancellation(value);
 const response = shape<LocalTranslationWorkerResponse>({
     requestId: isPositiveSafeInteger, success: isBoolean, model: optional(isString), result: optional(isString), error: optional(isString),
-    dtype: optional(isString), backend: optional(oneOf('wasm', 'webgpu')), elapsedMs: optional(isFiniteNumber), retrySingleThread: optional(isBoolean),
+    dtype: optional(isString), backend: optional(oneOf('wasm', 'webgpu')), elapsedMs: optional(isFiniteNumber), loadMs: optional(isFiniteNumber), retrySingleThread: optional(isBoolean),
 });
 export function parseLocalTranslationWorkerRequest(value: unknown): LocalTranslationWorkerRequest {
     return parseMessage(value, request, '本地翻译 Worker请求');

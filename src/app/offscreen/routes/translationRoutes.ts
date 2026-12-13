@@ -156,15 +156,16 @@ export function createTranslationRoutes(dependencies: OffscreenMessageDependenci
                 return true;
             }
 
+            let loadMs: number | undefined;
             runCancellableRequest(
                 activeLocalTranslations,
                 requestId,
                 sendResponse,
                 '本地翻译请求已取消',
-                (signal) => dependencies.localTranslation!.translate(parseOffscreenRequest('LOCAL_TRANSLATION_TRANSLATE', message), signal),
+                (signal) => dependencies.localTranslation!.translate(parseOffscreenRequest('LOCAL_TRANSLATION_TRANSLATE', message), signal, ms => {loadMs = ms;}),
                 (result) => {
                     if (typeof result !== 'string') throw new Error('本地翻译结果无效');
-                    return {success: true, result, requestId};
+                    return {success: true, result, requestId, ...(loadMs !== undefined ? {loadMs} : {})};
                 },
                 (error) => ({success: false, error: errorMessage(error), requestId}),
             );

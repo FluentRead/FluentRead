@@ -56,7 +56,7 @@ export const PLATFORM_CAPTION_SELECTORS: Record<CaptionPlatform, string> = {
     disney: '.dss-hls-subtitle-overlay, .hive-subtitle-renderer, .shaka-text-container',
     netflix: '.player-timedtext-text-container, .player-timedtext',
     primevideo: '.atvwebplayersdk-captions-text, .f35bt6a',
-    ted: '.vjs-text-track-display, .vjs-text-track-cue, [data-testid="caption-text"], .ted-captions',
+    ted: '#subtitles-container span.whitespace-pre-line, .vjs-text-track-display, .vjs-text-track-cue, [data-testid="caption-text"], .ted-captions',
     vimeo: '.vp-captions, .vp-telecine',
 };
 

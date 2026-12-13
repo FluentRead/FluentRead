@@ -312,6 +312,31 @@ describe('主流流媒体平台运行时生命周期', () => {
         expect(f.document.getElementById('fluent-read-platform-controls')).toBeNull();
     });
 
+    it('TED Media Chrome 跟随当前播放器的动态字幕，在原生字幕按钮旁挂载并还原', async () => {
+        const f = createStreamingFixture(
+            'https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity',
+            `<media-controller id="video-player-container">
+                <div slot="media"><video></video></div>
+                <div id="subtitles-container"><span class="whitespace-pre-line">I want to talk about education</span></div>
+                <media-control-bar id="media-control-bar"><div id="settings-control"><button aria-label="Subtitles"></button></div></media-control-bar>
+            </media-controller>`,
+        );
+        const dispose = f.start();
+        await vi.advanceTimersByTimeAsync(100);
+        const native = f.document.querySelector<HTMLElement>('#subtitles-container span')!;
+        const anchor = f.document.querySelector('#settings-control button')!;
+        expect(anchor.previousElementSibling?.id).toBe('fluent-read-platform-controls');
+        expect(f.captionShadow()?.querySelector('.source')?.textContent).toBe(native.textContent);
+        expect(native.style.getPropertyValue('visibility')).toBe('hidden');
+        native.textContent = 'and I want to talk about creativity.';
+        await vi.advanceTimersByTimeAsync(300);
+        expect(f.captionShadow()?.querySelector('.source')?.textContent).toBe(native.textContent);
+        expect(f.captionShadow()?.querySelector('.translation')?.textContent).toBe('流媒体测试译文');
+        dispose();
+        expect(native.style.getPropertyValue('visibility')).toBe('');
+        expect(anchor.previousElementSibling).toBeNull();
+    });
+
     it('TED 支持演讲稿活跃句与控制栏挂载', async () => {
         const f = createStreamingFixture(
             'https://www.ted.com/talks/example_talk',

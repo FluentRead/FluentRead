@@ -57,9 +57,9 @@ export const PLATFORM_DOM_PROFILES: Partial<Record<CaptionPlatform, PlatformDomP
         streamingControlBar: true,
     },
     ted: {
-        playerSelector: '[data-testid="talk-player"], .video-js, .ted-player',
-        controlBarSelector: '.vjs-control-bar, [data-testid="player-controls"]',
-        controlAnchorSelector: '.vjs-subs-caps-button, .vjs-fullscreen-control, [data-testid="cc-button"]',
+        playerSelector: 'media-controller#video-player-container, [data-testid="talk-player"], .video-js, .ted-player',
+        controlBarSelector: 'media-control-bar, .vjs-control-bar, [data-testid="player-controls"]',
+        controlAnchorSelector: '#settings-control button[aria-label="Subtitles"], .vjs-subs-caps-button, .vjs-fullscreen-control, [data-testid="cc-button"]',
         streamingControlBar: true,
     },
     vimeo: {

@@ -1576,12 +1576,49 @@ describe('opt-in passage refinement (offline DOM and transport)', () => {
     expect(generate).toHaveBeenCalledTimes(1); expect(generate.mock.calls[0][0].text).toBe('one two three four.');
     expect(state.sentences.map((s: {text: string}) => s.text)).toEqual([first, 'one two', 'three four.']);
     expect(state.sentence).toMatchObject({text: 'one two', startMs: 2000, endMs: 3000});
-    expect(host.textContent).toContain('video.learning.segmentationUpdated');
+    expect(host.textContent).toContain('video.learning.segmentationCount');
     generate.mockResolvedValueOnce({text: 'rewrite'}); await state.segmentCurrentGroup({isTrusted: true}); await flush();
     expect(state.sentence.text).toBe('one two'); expect(host.textContent).toContain('video.learning.segmentationFailed');
     expect(props.cues[1].text).toBe('one two three four.');
     config.disabledTranslationServices = ['openai']; subscription(); await flush();
     expect(host.querySelector('[data-learning-action="segment"]')).toBeNull(); expect(state.sentences).toHaveLength(2);
+  });
+  it('restores the pinned passage and its translation, then reapplies without another model request', async () => {
+    enable();
+    const original = 'one two three four.';
+    props.cues = [{text: first, startMs: 0, durationMs: 1000}, {text: original, startMs: 2000, durationMs: 1000}];
+    const host = await mountRendered();
+    await step(1); await advance(120);
+    sendRuntimeMessage.mockImplementationOnce(async m => ({success: true, requestId: m.requestId,
+      algorithmVersion: SEMANTIC_ALGORITHM_VERSION, result: {boundaries: ['b8', 'b19']}}));
+    click(host, 'segment', true); await flush(); await flush();
+    expect(state.translation).toBe('Translated: one two');
+    await step(1); await advance(120);
+    expect(state.translation).toBe('Translated: three four.');
+    video.currentTime = .5;
+    click(host, 'segment-undo', true); await flush();
+    expect(state.sentence.text).toBe(original); expect(state.translation).toBe(`Translated: ${original}`);
+    expect(state.pinned).toBe(true); expect(video.currentTime).toBe(.5);
+    click(host, 'segment-redo', true); await flush();
+    expect(state.sentence.text).toBe('one two'); expect(state.translation).toBe('Translated: one two');
+    expect(translate.mock.calls.map(([text]) => text)).toEqual([first, original, 'one two', 'three four.']);
+    expect(sendRuntimeMessage).toHaveBeenCalledTimes(1);
+  });
+  it('reports identical breaks without replacing the translation and recognizes a moved break with the same count', async () => {
+    enable();
+    props.cues = [{text: 'One two. Three four.', startMs: 0, durationMs: 1000}];
+    const host = await mountRendered();
+    const reply = (boundaries: string[]) => sendRuntimeMessage.mockImplementationOnce(async m => ({success: true,
+      requestId: m.requestId, algorithmVersion: SEMANTIC_ALGORITHM_VERSION, result: {boundaries}}));
+    reply(['b9', 'b20']); await state.segmentCurrentGroup({isTrusted: true}); await flush();
+    expect(host.textContent).toContain('video.learning.segmentationUnchanged');
+    expect(host.querySelector('[data-learning-action="segment-undo"]')).toBeNull();
+    expect(translate).toHaveBeenCalledTimes(1);
+    reply(['b4', 'b20']); await state.segmentCurrentGroup({isTrusted: true}); await flush();
+    expect(host.textContent).toContain('video.learning.segmentationUpdated');
+    expect(state.sentence.text).toBe('One');
+    click(host, 'segment-undo', true); await flush();
+    expect(state.sentence.text).toBe('One two.');
   });
   it('preserves the selected source offset on reanalysis, drops a stale source and bounds panel-only results', async () => {
     enable(); props.cues = [{text: 'one two three four.', startMs: 2000, durationMs: 1000}];

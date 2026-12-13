@@ -10,7 +10,7 @@ import {canUseWholeCueSemanticUnit, hasRuleSentenceEnd, segmentPlayableSemanticC
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 interface SemanticLearningSentence extends VideoSentence {playbackGroupId: string; semanticStart?: number}
 
-export interface SemanticOverride {source: string; units: PlayableSemanticUnit[]}
+export interface SemanticOverride {source: string; units: PlayableSemanticUnit[]; restored?: boolean}
 /** 仅对主动请求过的组核对精确原文和时间；未使用 AI 的全轨无需额外序列化。 */
 export const semanticSourceKey = (cues: readonly VideoSubtitleCue[]) => JSON.stringify(cues.map(cue => [cue.text, cue.startMs, cue.durationMs]));
 
@@ -40,7 +40,7 @@ export function buildSemanticLearningTimeline(cues: readonly VideoSubtitleCue[],
     const lastCue = cues[group.cueIndices[group.cueIndices.length - 1]];
     previousSourceEnded = group.boundary === 'gap' || hasRuleSentenceEnd(lastCue.text);
     const candidate = overrides?.get(group.id);
-    const refined = candidate && candidate.source === semanticSourceKey(group.cueIndices.map(index => cues[index])) ? candidate.units : undefined;
+    const refined = candidate && !candidate.restored && candidate.source === semanticSourceKey(group.cueIndices.map(index => cues[index])) ? candidate.units : undefined;
     if (!refined && group.cueIndices.length === 1 && canUseWholeCueSemanticUnit(lastCue.text)) {
       result.push({...group, complete: groupStartConfirmed, playbackGroupId: group.id});
       continue;

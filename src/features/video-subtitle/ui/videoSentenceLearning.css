@@ -63,11 +63,14 @@
 #fluent-read-video-learning-panel .fr-video-learning-original { margin: 8px 0; font-size: var(--fluent-read-video-learning-original-font-size, 18px); font-weight: 500; line-height: var(--fluent-read-video-learning-line-height, 1.55); letter-spacing: -.15px; white-space: pre-wrap; }
 #fluent-read-video-learning-panel .fr-video-learning-reading { margin: 0 0 8px; color:var(--fr-learning-text); font-size:max(12px, var(--fluent-read-video-learning-font-size, 13px)); line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
 #fluent-read-video-learning-panel .fr-video-learning-reading-error { display:flex; align-items:center; flex-wrap:wrap; gap:2px 8px; margin:0 0 6px; color:var(--fr-learning-muted); font-size:11px; line-height:1.45; }
+#fluent-read-video-learning-panel .fr-video-learning-segmentation { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; font-size: 11px; line-height: 1.5; color: var(--fr-learning-muted); font-variant-numeric: tabular-nums; }
+#fluent-read-video-learning-panel .fr-video-learning-segmentation [role=status]:empty { display: none; }
 #fluent-read-video-learning-panel .fr-video-learning-follow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 23px; margin-bottom: 12px; font-size: 11px; color: var(--fr-learning-muted); }
 #fluent-read-video-learning-panel .fr-video-learning-follow > span { display: inline-flex; align-items: center; gap: 5px; }
 #fluent-read-video-learning-panel .fr-video-learning-follow i { width: 5px; height: 5px; background: var(--fr-video-menu-indicator); border-radius: 50%; }
 #fluent-read-video-learning-panel .fr-video-learning-follow .is-pinned i { background: var(--fr-learning-accent); }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-text-button { padding: 1px 4px; min-height: 24px; color: var(--fr-learning-muted); font-size: 11px; border-radius: 6px; }
+#fluent-read-video-learning-panel .fr-video-learning-segmentation button.fr-video-learning-text-button { color: var(--fr-learning-accent); font-weight: 500; }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-text-button:hover { color: var(--fr-learning-text); }
 #fluent-read-video-learning-panel .fr-video-learning-navigation { display: grid; grid-template-columns: 36px 1fr 36px; gap: 8px; padding: 9px 12px 0; border-top: 1px solid var(--fr-video-menu-border); flex: none; }
 #fluent-read-video-learning-panel .fr-video-learning-navigation button { min-height: 36px; background: var(--fr-video-menu-control); }

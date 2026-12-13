@@ -1064,6 +1064,7 @@ describe('userscript browser shim injection', () => {
         };
         const id = plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts'));
         expect(id).toBeTruthy();
+        expect(plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts').replaceAll('\\', '/'))).toBe(id);
         const moduleSource = await plugin.load(id!);
         const encoded = JSON.parse(moduleSource.match(/decodeUserscriptData\(("[^"\n]+")\)/u)![1]) as string;
         const {restoreDefaultMessageColumns} = await import('@/userscript/defaultMessageData');
@@ -1073,6 +1074,8 @@ describe('userscript browser shim injection', () => {
         const embedded = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !(key.startsWith('document.') || key.startsWith('translationStats.') || key.startsWith('modelUsage.'))));
         expect(Object.keys(embedded)).toHaveLength(Object.keys(zhCNMessages).length - readerOnly.length);
         expect(restored).toEqual(embedded);
+        expect(extensionChinese).toHaveProperty(['video.learning.segmentationTitle']);
+        expect(restored).not.toHaveProperty(['video.learning.segmentationTitle']);
         expect(restoreDefaultMessageColumns(JSON.parse(inflateWithPako(decodeUserscriptData(encoded))))).toEqual(embedded);
         expect(moduleSource).toContain(createHash('sha256').update(gunzipSync(decodeUserscriptData(encoded))).digest('hex'));
     });
@@ -1138,16 +1141,12 @@ describe('userscript browser shim injection', () => {
     }, 30_000);
 
     it('rejects the Chinese catalog load if its isolated compression fails', async () => {
-        try {
-            const gzipModule = await import('@/userscript/buildGzip');
-            const worker = vi.spyOn(gzipModule, 'gzipLargeStandaloneUserscriptData')
-                .mockRejectedValueOnce(new Error('controlled Chinese catalog failure'));
-            const plugin = createUserscriptCatalogCompressionPlugin(gzipModule.gzipLargeStandaloneUserscriptData) as unknown as {resolveId:(source:string, importer:string)=>string;load:(id:string)=>Promise<string>};
-            const id = plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts'));
-            await expect(plugin.load(id)).rejects.toThrow('controlled Chinese catalog failure');
-            expect(worker).toHaveBeenCalledOnce();
-            worker.mockRestore();
-        } finally {vi.restoreAllMocks();}
+        // Spying on the default compressor also enables its on-disk cache after a local build.
+        const worker = vi.fn(async () => { throw new Error('controlled Chinese catalog failure'); });
+        const plugin = createUserscriptCatalogCompressionPlugin(worker) as unknown as {resolveId:(source:string, importer:string)=>string;load:(id:string)=>Promise<string>};
+        const id = plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts'));
+        await expect(plugin.load(id)).rejects.toThrow('controlled Chinese catalog failure');
+        expect(worker).toHaveBeenCalledOnce();
     }, 30_000);
 
     it('initializes shared keys through the actual loader dependency graph without provider prewarming', async () => {

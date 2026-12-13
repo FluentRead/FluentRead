@@ -200,7 +200,10 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
                     const groupIndex = id.includes('?') ? undefined
                         : groupIndices.get(`${normalizePath(id)}\0${entry.declaration.name.getText(source)}`);
                     if (groupIndex !== undefined) {
-                        if (JSON.stringify(groupValues[groupIndex]) !== json) throw new Error('Standalone grouped settings data changed during build');
+                        if (JSON.stringify(groupValues[groupIndex]) !== json) {
+                            groupFresh = false;
+                            throw new Error('Standalone grouped settings data changed during build');
+                        }
                         usesGroup = true;
                         transformed = transformed.slice(0, initializer.getStart(source))
                             + `/* @__PURE__ */ __fluentreadGetSettingsData(${groupIndex})` + transformed.slice(initializer.end);

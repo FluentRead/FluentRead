@@ -45,8 +45,11 @@ describe('全文翻译候选优先级', () => {
     it('同一视口内保持从上到下的阅读顺序，不因入队时间反转', () => {
         const top = priority({rect: {top: 40, bottom: 100}, queuedAt: 0, sequence: 9});
         const bottom = priority({rect: {top: 420, bottom: 480}, queuedAt: 900, sequence: 1});
+        const samePositionOlder = priority({rect: {top: 40, bottom: 100}, queuedAt: 0, sequence: 5});
+        const samePositionNewer = priority({rect: {top: 40, bottom: 100}, queuedAt: 500, sequence: 1});
 
         expect(compareFullPageCandidatePriority(top, bottom)).toBeLessThan(0);
+        expect(compareFullPageCandidatePriority(samePositionOlder, samePositionNewer)).toBeLessThan(0);
     });
 
     it('按滚动方向优先预取前方内容', () => {

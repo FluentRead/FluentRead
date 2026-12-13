@@ -232,7 +232,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         const bytes = Uint8Array.from([1, 2, 3]), postMessage = vi.fn(), deflateAsync = vi.fn(async () => bytes);
         let onMessage: ((msg: unknown) => void) | undefined;
         const parentPort = {postMessage, on: (_event: string, handler: (msg: unknown) => void) => {onMessage = handler;}};
-        runInNewContext(script, {require: (name: string) => name === 'node:worker_threads'
+        runInNewContext(script, {Error, require: (name: string) => name === 'node:worker_threads'
             ? {parentPort} : {deflateAsync}}, {filename: resolve(root, 'scripts/wasm/zip-deflate-worker.cjs')});
         expect(onMessage).toBeTypeOf('function');
 
@@ -256,6 +256,18 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
 
         onMessage!({id: 4, data: 'invalid'});
         expect(postMessage).toHaveBeenCalledWith({id: 4, error: expect.stringContaining('无效任务')});
+
+        deflateAsync.mockRejectedValueOnce(new Error('zopfli failed'));
+        onMessage!({id: 5, data: smallBytes});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(postMessage).toHaveBeenCalledWith({id: 5, error: 'zopfli failed'});
+
+        deflateAsync.mockRejectedValueOnce('raw zopfli failure');
+        onMessage!({id: 6, data: smallBytes});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(postMessage).toHaveBeenCalledWith({id: 6, error: 'raw zopfli failure'});
     });
     it('支持 Firefox/Safari 的 asyncify ONNX WASM 并拒绝同时包含两个 ONNX 变体的包', async () => {
         const asyncifyZip = new JSZip();
@@ -359,6 +371,43 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         const result = await compactExtensionZip(zipPath, root, {cacheDirectory: cache, preVerified});
         expect(result.savedBytes).toBeGreaterThan(0);
         await expect(verifyExtensionZipPreservation(original, await fs.readFile(zipPath))).resolves.toBeUndefined();
+    });
+    it('LPT 调度覆盖超大/中型/小型条目并按默认并发处理超大 WASM，且正确处理 worker 消息异常分支', async () => {
+        const zip = new JSZip();
+        const hugeWasm = Buffer.alloc(2 * 1024 * 1024 + 64, 0x42);
+        const mediumWasm = source(1);
+        const smallEntry = Buffer.from('small-compressible-entry-'.repeat(120));
+        expect(smallEntry.length).toBeGreaterThanOrEqual(MIN_COMPACT_ENTRY_BYTES);
+        expect(smallEntry.length).toBeLessThan(64 * 1024);
+
+        zip.file(names[0]!, hugeWasm, {date, createFolders: false, compression: 'DEFLATE'});
+        zip.file(names[1]!, mediumWasm, {date, createFolders: false, compression: 'DEFLATE'});
+        zip.file('small-target.js', smallEntry, {date, createFolders: false, compression: 'DEFLATE'});
+        const original = await zip.generateAsync({type: 'nodebuffer', platform: 'UNIX', compression: 'DEFLATE', compressionOptions: {level: 1}});
+        await fs.writeFile(zipPath, original);
+
+        control.start = (worker, data, id) => {
+            // 先发送不匹配 taskId 的无关消息，验证会被安全忽略后再接收正确响应。
+            worker.emit('message', {id: id + 999, bytes: Buffer.from([1])});
+            worker.emit('message', {id, bytes: deflateRawSync(data, {level: 9})});
+        };
+        const result = await compact();
+        expect(result.entries.map(entry => entry.name)).toEqual([...names, 'small-target.js']);
+        released();
+
+        await fs.writeFile(zipPath, original);
+        const emptyCache = resolve(directory, 'cache-error-branches');
+        control.start = (worker, _data, id) => worker.emit('message', {id, error: 'worker zopfli error'});
+        await expect(compactExtensionZip(zipPath, root, {cacheDirectory: emptyCache})).rejects.toThrow('worker zopfli error');
+        released();
+
+        control.start = (worker, _data, id) => worker.emit('message', {id, error: ''});
+        await expect(compactExtensionZip(zipPath, root, {cacheDirectory: emptyCache})).rejects.toThrow('无效数据');
+        released();
+
+        control.start = (worker) => worker.emit('message', null);
+        await expect(compactExtensionZip(zipPath, root, {cacheDirectory: emptyCache})).rejects.toThrow('无效数据');
+        released();
     });
 });
 

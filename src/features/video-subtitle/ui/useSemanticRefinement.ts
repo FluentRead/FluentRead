@@ -10,6 +10,7 @@ import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {config} from '@/src/services/config/store';
 import {isHarnessService} from '@/src/core/config/harness';
 import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
+import {segmentPlayableSemanticCues} from '../semanticSegmentation';
 import {buildVideoSentenceTimeline} from '../content/sentenceTimeline';
 import {semanticSourceKey, type SemanticOverride} from '../content/semanticLearningTimeline';
 import {VideoSemanticSession} from '../content/semanticSession';
@@ -17,10 +18,11 @@ import {requestVideoSemanticBoundaries} from '../content/semanticClient';
 import type {VideoSubtitleCue} from '../content/youtubeSubtitleData';
 
 type Source = {video: HTMLMediaElement; cues: VideoSubtitleCue[]; sourceUrl?: string; sourceLanguage: string};
+type Refinement = SemanticOverride & {originalCount: number};
 export function useSemanticRefinement(props: Source, currentGroup: () => string | undefined, canRun: () => boolean) {
   const enabled = ref(false), busy = ref(false);
   const feedback = ref<{group: string; key: string}>();
-  const overrides = shallowRef(new Map<string, SemanticOverride>());
+  const overrides = shallowRef(new Map<string, Refinement>());
   const session = new VideoSemanticSession(requestVideoSemanticBoundaries, () => revision);
   let revision = '', generation = 0;
   function cancel() {generation++; session.cancel(); busy.value = false;}
@@ -46,20 +48,28 @@ export function useSemanticRefinement(props: Source, currentGroup: () => string 
       const units = await session.request(cues);
       if (owner !== generation || group.id !== currentGroup() || !canRun()
         || source !== semanticSourceKey(group.cueIndices.map(index => props.cues[index]))) return;
+      const original = segmentPlayableSemanticCues(cues);
+      if (original.length === units.length && original.every((unit, i) => unit.end === units[i].end)) {
+        feedback.value = {group: group.id, key: 'video.learning.segmentationUnchanged'};
+        return;
+      }
       const next = new Map(overrides.value);
-      next.set(group.id, {source, units});
+      next.set(group.id, {source, units, originalCount: original.length, restored: false});
       if (next.size > 100) next.delete(next.keys().next().value!);
       overrides.value = next;
-      feedback.value = {group: group.id, key: 'video.learning.segmentationUpdated'};
     } catch (error) {
       if (owner === generation) feedback.value = {group: group.id, key: error instanceof DOMException && error.name === 'TimeoutError'
         ? 'video.learning.segmentationTimeout' : 'video.learning.segmentationFailed'};
     } finally {if (owner === generation) busy.value = false;}
+  }
+  function toggle(group: string, result: Refinement) {
+    feedback.value = undefined;
+    overrides.value = new Map(overrides.value).set(group, {...result, restored: !result.restored});
   }
   function stop() {
     cancel();
     const group = currentGroup();
     if (group) feedback.value = {group, key: 'video.learning.segmentationCancelled'};
   }
-  return {enabled, busy, feedback, overrides, syncConfig, request, cancel, stop};
+  return {enabled, busy, feedback, overrides, syncConfig, request, cancel, stop, toggle};
 }

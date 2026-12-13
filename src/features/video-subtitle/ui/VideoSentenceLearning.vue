@@ -28,13 +28,17 @@
           <button type="button" class="fr-video-learning-icon" :aria-label="t('video.learning.close')" data-learning-action="close-word" @click="closeWordLookup">×</button>
           <strong>{{ wordLookup.word }}</strong><p role="status">{{ wordLookup.text || t('video.learning.wordLoading') }}</p><button v-if="wordLookup.failed" type="button" class="fr-video-learning-text-button" data-learning-action="retry-word" @click="lookupWord(wordLookup.token)">{{ t('video.retryTranslation') }}</button><p v-for="definition in wordLookup.definitions" :key="definition">{{ definition }}</p>
         </div>
-        <p v-if="splitSentence" class="fr-video-learning-hint" data-learning-timing-precision>{{ t('video.learning.cueEnvelope') }}</p>
-        <div v-if="semanticEnabled" :aria-busy="semanticBusy">
-          <button type="button" class="fr-video-learning-text-button" data-learning-action="segment" :disabled="semanticBusy" @click="segmentCurrentGroup">{{ t(semanticBusy ? 'video.learning.segmenting' : 'video.learning.segment') }}</button>
-          <button v-if="semanticBusy" type="button" class="fr-video-learning-text-button" data-learning-action="segment-cancel" @click="semantic.stop">{{ t('video.learning.cancelSegmentation') }}</button>
-          <p v-if="semanticFeedback && semanticFeedback.group === sentence.playbackGroupId" class="fr-video-learning-status" role="status">{{ t(semanticFeedback.key) }}</p>
-        </div>
         <p v-if="readingText" class="fr-video-learning-reading" :lang="`${readingLanguage}-Latn`" :aria-label="t(`video.readingAnnotation.${readingLanguage}`)" data-learning-reading>{{ readingText }}</p>
+        <div v-if="semanticEnabled" class="fr-video-learning-segmentation" :aria-busy="semanticBusy">
+          <span role="status">
+            <template v-if="semanticBusy">{{ t('video.learning.segmenting') }}</template>
+            <template v-else-if="semanticFeedback?.group === sentence.playbackGroupId">{{ t(semanticFeedback.key) }}</template>
+            <template v-else-if="refinement && !refinement.restored">{{ t(refinement.originalCount === refinement.units.length ? 'video.learning.segmentationUpdated' : 'video.learning.segmentationCount', {before: refinement.originalCount, after: refinement.units.length}) }}</template>
+          </span>
+          <button v-if="semanticBusy" type="button" class="fr-video-learning-text-button" data-learning-action="segment-cancel" @click="semantic.stop">{{ t('video.learning.cancelSegmentation') }}</button>
+          <button v-else-if="refinement" type="button" class="fr-video-learning-text-button" :data-learning-action="refinement.restored ? 'segment-redo' : 'segment-undo'" @click="semantic.toggle(sentence.playbackGroupId, refinement)">{{ t(refinement.restored ? 'video.learning.reapplySegmentation' : 'video.learning.undoSegmentation') }}</button>
+          <button v-else type="button" class="fr-video-learning-text-button" data-learning-action="segment" @click="segmentCurrentGroup">{{ t('video.learning.segment') }}</button>
+        </div>
         <div v-if="matchedSavedTerms.length" class="fr-video-learning-saved-terms" data-learning-saved-terms :aria-label="t('readingMemory.videoSavedTerms')">
           <span class="fr-video-learning-saved-terms-label">{{ t('readingMemory.videoSavedTerms') }}</span>
           <span v-for="item in matchedSavedTerms" :key="item.id" class="fr-video-learning-saved-term-badge" :class="{'is-due': item.due}" :data-saved-term-id="item.id" data-i18n-ignore>{{ item.term }}<small v-if="item.due"> · {{ t('readingMemory.reencounterDue') }}</small></span>
@@ -51,7 +55,8 @@
           </div>
           <div v-if="translationError" class="fr-video-learning-inline-error" role="alert"><span>{{ translateLegacy(translationError) }}</span><button type="button" class="fr-video-learning-text-button" @click="loadTranslation()">{{ t('video.retryTranslation') }}</button></div>
         </div>
-        <p class="fr-video-learning-mode-caption">{{ t('video.learning.mode') }}</p>
+        <p v-if="splitSentence" class="fr-video-learning-mode-caption" data-learning-timing-precision>{{ t('video.learning.cueEnvelope') }}</p>
+        <p v-else class="fr-video-learning-mode-caption">{{ t('video.learning.mode') }}</p>
         <div class="fr-video-learning-mode" role="group" :aria-label="t('video.learning.mode')">
           <button type="button" data-learning-action="normal" :aria-pressed="mode === 'off'" @click="normal">{{ t('video.learning.normal') }}</button>
           <button type="button" data-learning-action="loop" :aria-pressed="mode === 'loop'" @click="toggleMode('loop')">{{ t(splitSentence ? 'video.learning.loopSource' : 'video.learning.loop') }}</button>
@@ -144,6 +149,7 @@ const sentences = computed(() => buildSemanticLearningTimeline(props.cues, seman
 const sentenceTimeIndex = computed(() => createSemanticLearningTimeIndex(sentences.value));
 const index = ref(0);
 const sentence = computed(() => sentences.value[index.value]);
+const refinement = computed(() => sentence.value && semantic.overrides.value.get(sentence.value.playbackGroupId));
 const wordParts = computed(() => splitVideoKaraokeParts(sentence.value?.text || ''));
 const wordLookup = ref<{word: string; token: string; text: string; definitions: string[]; failed: boolean} | null>(null);
 let wordAbort: AbortController | undefined;

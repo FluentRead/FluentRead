@@ -1468,13 +1468,11 @@ onBeforeUnmount(() => {
   min-width: 0;
   transition:
     border-color var(--fr-duration-instant) var(--fr-ease-out),
-    box-shadow var(--fr-duration-fast) var(--fr-ease-out),
-    transform var(--fr-duration-fast) var(--fr-ease-out);
+    box-shadow var(--fr-duration-fast) var(--fr-ease-out);
 }
 .edge-model-tile:hover {
   border-color: var(--fr-color-brand-border);
   box-shadow: var(--fr-shadow-md);
-  transform: translateY(-1px);
 }
 .edge-model-tile[data-tile-phase="ready"] {
   border-color: color-mix(in srgb, var(--fr-success) 30%, var(--fr-color-line));
@@ -1738,9 +1736,6 @@ onBeforeUnmount(() => {
   .edge-filter-pill,
   .edge-model-tile {
     transition: none;
-  }
-  .edge-model-tile:hover {
-    transform: none;
   }
   .edge-skeleton-line {
     animation: none;

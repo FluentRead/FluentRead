@@ -206,7 +206,9 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         return safeViewport;
     };
     const courseText = (key: string) => translate(`video.course.${key}`, config.uiLanguage);
-    const captionsEnabled = () => config.on && config.videoTranslationEnabled && config.videoSubtitleVisible !== false
+    const platformFeatureEnabled = () => config.on && config.videoTranslationEnabled
+        && (platform !== 'bilibili' || config.videoBilibiliEnabled === true);
+    const captionsEnabled = () => platformFeatureEnabled() && config.videoSubtitleVisible !== false
         && (!course || (manualEnabled ?? (autoCourse ? config.videoCourseAutoStart[autoCourse] : false)));
 
     const streamingControls = hasStreamingControlBar(platform);
@@ -278,7 +280,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     };
     const syncCourseControls = () => {
         const root = playerRoot();
-        if (!hasControlBar || !root || !config.on || !config.videoTranslationEnabled) { removeCourseControls(); return; }
+        if (!hasControlBar || !root || !platformFeatureEnabled()) { removeCourseControls(); return; }
         const mountTarget = findPlatformControlMount(root, platform, video, window, Boolean(course));
         if (!mountTarget) { removeCourseControls(); return; }
         const {controls, anchor, nativeFallback} = mountTarget;
@@ -834,7 +836,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         document,
         config,
         isActive: () => !disposed && getCaptionPlatform(window.location) === platform
-            && config.on && config.videoTranslationEnabled && (meeting || Boolean(video || selectVideo())),
+            && platformFeatureEnabled() && (meeting || Boolean(video || selectVideo())),
         isVisible: () => captionsEnabled(),
         applyMode: (nextMode) => {
             const epoch = syncEpoch;
@@ -865,7 +867,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         handleVideoSubtitleModeShortcutKeydown(event, shortcutPorts);
     };
     const syncKeydownListener = () => {
-        const shouldBind = !disposed && config.on && config.videoTranslationEnabled && config.videoSubtitleModeHotkeyEnabled === true;
+        const shouldBind = !disposed && platformFeatureEnabled() && config.videoSubtitleModeHotkeyEnabled === true;
         if (shouldBind && !keydownBound) {
             window.addEventListener('keydown', handlePlatformKeydown, true);
             keydownBound = true;
@@ -887,7 +889,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
             timeline.clear(); ai?.sync(''); lastAiKey = ''; courseIdentity = ''; manualEnabled = null; lastPlayedVideo = null;
         }
         const activePlatform = getCaptionPlatform(window.location) === platform;
-        if (!activePlatform || !config.on || !config.videoTranslationEnabled) {
+        if (!activePlatform || !platformFeatureEnabled()) {
             courseTools?.sync();
             clear(); restoreCaptions(); restoreAutoButton(); unbindVideoEvents(); unbindTrackEvents();
             video = null; sourceTrack = null; targetTrack = null; mediaKey = ''; pollPaused = false;

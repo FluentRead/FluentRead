@@ -394,6 +394,7 @@ function courseFixture(platform: 'bilibili' | 'udemy' | 'edx') {
         : platform === 'udemy' ? '<main data-purpose="shaka-video-player"><video src="one.mp4"></video><div data-purpose="captions-cue-text">Machine translated caption</div><div data-purpose="video-control-bar"></div></main>'
         : `<main class="video" data-block-id="first" data-metadata='${metadata}'><video src="one.mp4"></video><div class="closed-captions">Native caption</div><div class="secondary-controls"></div></main>`;
     const f = fixture(url, html);
+    if (platform === 'bilibili') f.config.videoBilibiliEnabled = true;
     const video = f.document.querySelector('video')! as unknown as HTMLVideoElement;
     video.getBoundingClientRect = () => ({left: 50, top: 50, width: 800, height: 450}) as DOMRect;
     Object.assign(video, {currentTime: .5, paused: true, ended: false, seeking: false, playbackRate: 1});
@@ -416,6 +417,32 @@ function courseFixture(platform: 'bilibili' | 'udemy' | 'edx') {
 }
 
 describe('完整课程字幕公共挂载', () => {
+    it('B 站视频字幕默认关闭，不注入播放器控制栏图标，在设置中开启后挂载并可即时关闭清理', async () => {
+        const f = courseFixture('bilibili');
+        f.config.videoBilibiliEnabled = false;
+        f.config.videoCourseAutoStart.bilibili = true;
+        f.config.videoSubtitleModeHotkeyEnabled = true;
+        const dispose = f.start();
+        await vi.advanceTimersByTimeAsync(350);
+        expect(f.document.getElementById('fluent-read-course-controls')).toBeNull();
+        expect(f.document.getElementById('fluent-read-platform-captions')).toBeNull();
+        expect(f.fetch).not.toHaveBeenCalled();
+        expect(f.translate).not.toHaveBeenCalled();
+
+        f.config.videoBilibiliEnabled = true;
+        f.change();
+        await vi.advanceTimersByTimeAsync(350);
+        expect(f.document.getElementById('fluent-read-course-controls')).not.toBeNull();
+        expect(f.fetch).toHaveBeenCalled();
+
+        f.config.videoBilibiliEnabled = false;
+        f.change();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(f.document.getElementById('fluent-read-course-controls')).toBeNull();
+        expect(f.document.getElementById('fluent-read-platform-captions')?.hidden ?? true).toBe(true);
+        dispose();
+    });
+
     it.each(['bilibili', 'udemy', 'edx'] as const)('%s 从完整字幕轨按原时间轴导出双语', async platform => {
         const f = courseFixture(platform);
         f.config.videoCourseAutoStart[platform] = true;

@@ -74,7 +74,7 @@ async function main() {
             assert.equal(result.success, true, JSON.stringify(result));
         };
         await patch({on: true, uiLanguageSetupCompleted: true, uiLanguage: 'zh-CN', from: 'auto', to: 'zh-Hans',
-            service: 'microsoft', videoService: 'microsoft', videoTranslationEnabled: true, videoSubtitleVisible: true,
+            service: 'microsoft', videoService: 'microsoft', videoTranslationEnabled: true, videoBilibiliEnabled: true, videoSubtitleVisible: true,
             videoSubtitleDisplayMode: 'bilingual', videoCourseAutoStart: {bilibili: true, udemy: false, edx: false}});
         let singleLanguage = false;
         const subtitleRequests = [];

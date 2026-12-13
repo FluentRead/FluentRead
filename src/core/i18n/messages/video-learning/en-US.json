@@ -9,6 +9,8 @@
   "本地识别速度跟不上播放，已停止以保护浏览器性能，请暂停后重试": "Local recognition cannot keep up with playback. Capture stopped to protect performance. Pause and retry.",
   "媒体位置或倍速已改变，请重新开始本地字幕": "Playback position or speed changed. Restart local captions.",
   "video.description": "Translate captions in videos and web meetings. No audio or video is uploaded.",
+  "video.bilibili.enabled": "Enable video captions on Bilibili",
+  "video.bilibili.enabledDescription": "Off by default on Bilibili; enable to show the player caption entry for bilingual and local AI subtitles",
   "video.learning.title": "Sentence learning",
   "video.learning.close": "Close learning",
   "video.learning.fragment": "Caption fragment",

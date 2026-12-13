@@ -68,6 +68,8 @@
   "video.learning.dock": "Вернуть в видео",
   "video.learning.resize": "Изменить высоту панели",
   "video.course.toggle": "Субтитры FluentRead",
+  "video.bilibili.enabled": "Включить видеосубтитры на Bilibili",
+  "video.bilibili.enabledDescription": "По умолчанию отключено на Bilibili; включите, чтобы показать кнопку двуязычных и локальных ИИ-субтитров в плеере",
   "video.course.auto": "Переводить при открытии видео",
   "video.course.off": "Субтитры выключены",
   "video.course.loading": "Загрузка субтитров…",

@@ -9,6 +9,8 @@
   "本地识别速度跟不上播放，已停止以保护浏览器性能，请暂停后重试": "認識が再生に追いつかないため、負荷を抑えて停止しました。一時停止して再試行してください。",
   "媒体位置或倍速已改变，请重新开始本地字幕": "再生位置または速度が変わりました。ローカル字幕を再開してください。",
   "video.description": "動画やウェブ会議の字幕を翻訳します。音声や動画はアップロードしません。",
+  "video.bilibili.enabled": "Bilibili で動画字幕を有効にする",
+  "video.bilibili.enabledDescription": "デフォルトでは Bilibili プレーヤーに字幕ボタンを表示しません。有効にすると二言語字幕とローカル AI 字幕を利用できます",
   "video.learning.title": "文単位で学習",
   "video.learning.close": "学習を閉じる",
   "video.learning.fragment": "字幕断片",

@@ -647,7 +647,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
     {id: 'preview', labelKey: 'options.panel.sitePreview', searchTerms: '生效预览 网址匹配 检查规则 优先级', targetIds: []},
   ],
   'settings-video': [
-    {id: 'general', labelKey: 'options.panel.video', searchTerms: '字幕 开关 课程 会议 人工字幕 术语库 快捷键 显示模式 双语 原文 shortcut hotkey', targetIds: ['video-subtitles-general']},
+    {id: 'general', labelKey: 'options.panel.video', searchTerms: '字幕 开关 课程 会议 人工字幕 术语库 快捷键 显示模式 双语 原文 B站 Bilibili shortcut hotkey', targetIds: ['video-subtitles-general']},
     {id: 'appearance', labelKey: 'options.panel.appearance', searchTerms: '字幕外观 显示模式 颜色 字号 皮肤 轮廓 双语顺序 双语上下顺序 原文在上 译文在上 读音标注 拉丁字母辅助读音 拼音 罗马音 逐字高亮', targetIds: ['video-subtitles-appearance']},
     {id: 'video-learning', labelKey: 'options.panel.videoLearning', searchTerms: '完整句学习 视频学习 面板样式 紧凑 舒适 不透明度 默认位置', targetIds: ['video-sentence-learning-appearance']},
     {id: 'local', labelKey: 'options.panel.local', searchTerms: 'X 本地 AI Whisper Qwen3 语音 识别', targetIds: ['video-subtitles-local']},

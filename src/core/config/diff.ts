@@ -407,6 +407,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     modelVision: {group: 'translationServices', label: '模型识图能力覆盖', format: value => formatRecord(configRecord(value))},
 
     videoTranslationEnabled: {group: 'videoSubtitles', label: '视频字幕翻译', format: formatBoolean},
+    videoBilibiliEnabled: {group: 'videoSubtitles', label: '在 B 站启用视频字幕', format: formatBoolean},
     videoMeetingAutoEnabled: {group: 'videoSubtitles', label: '会议平台自动开启双语字幕', format: formatBoolean},
     videoCourseAutoStart: {group: 'videoSubtitles', label: '课程网站自动翻译', format: formatVideoCourseAutoStart},
     videoPreferHumanSubtitles: {group: 'videoSubtitles', label: '优先使用人工字幕', format: formatBoolean},

@@ -179,11 +179,15 @@ export async function startContentApp(ctx: ContentScriptContext,
         ], {capabilities, onError: (featureId, phase, error) => { console.error(`[FluentRead] 内容功能 ${featureId} ${phase} 失败:`, error); }});
         await activePageFeatureRegistry.mountEnabled({ctx, signal: activationController.signal, isCurrent: isActivationCurrent});
     };
+    const isEnabledCaptionPlatform = (loc: Pick<Location, 'hostname' | 'pathname'>): boolean => {
+        const platform = getCaptionPlatform(loc);
+        return platform !== null && (platform !== 'bilibili' || config.videoBilibiliEnabled === true);
+    };
     const isDedicatedVideoPage = (loc: Pick<Location, 'hostname' | 'pathname'>): boolean => {
         const host = loc?.hostname ?? '', path = loc?.pathname ?? '';
         return Boolean(host) && (isYouTubeEmbedPage({hostname: host, pathname: path})
             || (/(^|\.)youtube\.com$/i.test(host) && (path === '/watch' || path.startsWith('/shorts/') || /^\/live\/[\w-]{11}\/?$/u.test(path)))
-            || /(^|\.)x\.com$|(^|\.)twitter\.com$/i.test(host) || getCaptionPlatform({hostname: host, pathname: path}) !== null);
+            || /(^|\.)x\.com$|(^|\.)twitter\.com$/i.test(host) || isEnabledCaptionPlatform({hostname: host, pathname: path}));
     };
     const mountLazyVideoSubtitle = (): (() => void) => {
         if (import.meta.env.BROWSER === 'userscript' || !isDedicatedVideoPage(window.location)) return () => undefined;
@@ -264,6 +268,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         if (!isPageRuntimeEnabled()) return;
         pageTranslationFont?.set(nextConfig.browserDefaultTranslationFont === true);
         void activePageFeatureRegistry?.reconcileEnabled();
+        pageAvailability!.syncVideoSubtitlePage();
         // 关闭“始终翻译”不撤销当前会话；同页同值回声不会再次启动。
         pageAvailability!.refreshAutoTranslation();
     }));

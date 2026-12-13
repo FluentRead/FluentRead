@@ -21,7 +21,7 @@
 
 | 类别 | 覆盖平台与亮点 |
 | --- | --- |
-| 主流视频站 | YouTube（优先人工字幕）、哔哩哔哩（普通 / 分 P / 番剧）、Netflix、Prime Video、Disney+、TED、Vimeo、X |
+| 主流视频站 | YouTube（优先人工字幕）、哔哩哔哩（普通 / 分 P / 番剧，默认关闭，需在设置中开启）、Netflix、Prime Video、Disney+、TED、Vimeo、X |
 | 在线课程 | Udemy（切课自动续接）、Coursera、edX（支持完整句精听与字幕导出） |
 | 网页会议字幕 | Google Meet、Microsoft Teams、Zoom 网页版（`/wc/`），直接对照平台实时字幕，不开启录制或云端转录 |
 | 无字幕与本地文件 | X、B 站、普通 HTML 音视频及本机文件，通过浏览器内 Whisper 或本机 Qwen3 ASR 离线转写 |

@@ -39,6 +39,12 @@ describe('课程字幕配置与身份', () => {
         expect(normalizeVideoCourseAutoStart({bilibili: true, udemy: false, edx: true, unknown: true})).toEqual({bilibili: true, udemy: false, edx: true});
         expect(normalizeVideoCourseAutoStart({bilibili: 'true', udemy: 0, edx: 1})).toEqual(new Config().videoCourseAutoStart);
         expect(normalizeConfig({videoCourseAutoStart: {edx: true}}).videoCourseAutoStart).toEqual({bilibili: false, udemy: true, edx: true});
+        expect(new Config().videoBilibiliEnabled).toBe(false);
+        expect(normalizeConfig({}).videoBilibiliEnabled).toBe(false);
+        expect(normalizeConfig({videoBilibiliEnabled: true}).videoBilibiliEnabled).toBe(true);
+        expect(normalizeConfig({videoBilibiliEnabled: false, videoCourseAutoStart: {bilibili: true}}).videoBilibiliEnabled).toBe(false);
+        expect(normalizeConfig({videoBilibiliEnabled: 'true' as unknown as boolean, videoCourseAutoStart: {bilibili: true}}).videoBilibiliEnabled).toBe(false);
+        expect(normalizeConfig({videoCourseAutoStart: {bilibili: true}}).videoBilibiliEnabled).toBe(true);
         expect(captionRecord(null)).toEqual({}); expect(captionRecord([])).toEqual({}); expect(captionRecord(1)).toEqual({});
     });
     it('Coursera 从当前课时播放器的 WebVTT 字幕选择原语言，拒绝章节、非法域和非法语言', () => {

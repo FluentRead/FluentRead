@@ -214,6 +214,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
 
     style: '译文样式',
     videoTranslationEnabled: '视频字幕翻译',
+    videoBilibiliEnabled: '在 B 站启用视频字幕',
     videoMeetingAutoEnabled: '会议平台自动开启双语字幕',
     videoPreferHumanSubtitles: '优先使用人工字幕',
     videoSubtitleVisible: '显示视频字幕',

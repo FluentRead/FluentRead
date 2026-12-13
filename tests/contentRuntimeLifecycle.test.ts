@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
         on: true, autoTranslate: false, alwaysTranslateDomains: [] as string[], disabledExtensionDomains: [] as string[], excludedLanguages: [] as string[], bilingualSentenceHighlightEnabled: true,
         browserDefaultTranslationFont: false,
         disableFloatingBall: true, disableSelectionTranslator: true, disableImageTranslator: true,
-        selectionAreaEnabled: false, translationProgressPanelEnabled: false,
+        selectionAreaEnabled: false, translationProgressPanelEnabled: false, videoBilibiliEnabled: false,
         writing: {enabled: false}, inputBoxTranslationTrigger: 'disabled', paragraphCopyEnabled: false, vocabularyReencounterEnabled: false,
     },
     configReady: Promise.resolve(), subscribeConfig: vi.fn(),
@@ -31,12 +31,14 @@ const mocks = vi.hoisted(() => ({
     mountWriting: vi.fn(), unmountWriting: vi.fn(), writingMounted: false,
     floatingBallAllowed: true, shareCardMounted: false, mountShareCard: vi.fn(), mountReencounter: vi.fn(), unmountReencounter: vi.fn(),
     mountMaterial: vi.fn(), unmountMaterial: vi.fn(), commandPaletteMounted: false, wholePageTranslateBarMounted: false,
+    mountVideoSubtitle: vi.fn(), unmountVideoSubtitle: vi.fn(),
 }));
 vi.mock('webextension-polyfill', () => ({default: {
     get extension() {return (globalThis as any).browser?.extension;},
     get runtime() {return (globalThis as any).browser?.runtime;},
 }}));
 vi.mock('@/src/features/vocabulary/material/content/public', () => ({mountMaterialContent: mocks.mountMaterial}));
+vi.mock('@/src/features/video-subtitle/public', () => ({mountVideoSubtitleTranslation: mocks.mountVideoSubtitle}));
 vi.mock('@/src/features/vocabulary/content/public', () => ({mountVocabularyReencounter: mocks.mountReencounter, unmountVocabularyReencounter: mocks.unmountReencounter}));
 vi.mock('@/src/features/share-card/public', () => ({
     mountShareCard: () => { mocks.shareCardMounted = true; mocks.mountShareCard(); },
@@ -493,7 +495,8 @@ describe('content composition root 冷启动与暂停恢复', () => {
         mocks.config.browserDefaultTranslationFont = false;
         mocks.pageFontEnabled = false;
         mocks.config.autoTranslate = false;
-        Object.assign(mocks.config, {disableFloatingBall: true, disableSelectionTranslator: true, disableImageTranslator: true, selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false, selectionTranslatorMode: 'bilingual'});
+        Object.assign(mocks.config, {disableFloatingBall: true, disableSelectionTranslator: true, disableImageTranslator: true, selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false, selectionTranslatorMode: 'bilingual', videoBilibiliEnabled: false});
+        mocks.mountVideoSubtitle.mockReturnValue(mocks.unmountVideoSubtitle);
         mocks.config.alwaysTranslateDomains = [];
         mocks.fullPageActive = false;
         mocks.siteAdaptationRouteChanged.mockReset();
@@ -1107,6 +1110,24 @@ describe('content composition root 冷启动与暂停恢复', () => {
         onConfig(mocks.config);
         expect(mocks.invalidateInput).toHaveBeenCalled();
 
+        invalidated();
+    });
+
+    it('B 站视频页默认不懒加载视频字幕，在设置中开启后即时挂载并支持关闭卸载', async () => {
+        Object.assign(page, {location: {href: 'https://www.bilibili.com/video/BV1xx411c7mD/', hostname: 'www.bilibili.com', pathname: '/video/BV1xx411c7mD/'}});
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const starting = startContentApp(context as never); ready(); await starting;
+        expect(mocks.mountVideoSubtitle).not.toHaveBeenCalled();
+
+        const onConfig = mocks.subscribeConfig.mock.calls[0][0];
+        mocks.config.videoBilibiliEnabled = true;
+        onConfig(mocks.config);
+        await vi.waitFor(() => expect(mocks.mountVideoSubtitle).toHaveBeenCalledOnce());
+        expect(mocks.unmountVideoSubtitle).not.toHaveBeenCalled();
+
+        mocks.config.videoBilibiliEnabled = false;
+        onConfig(mocks.config);
+        expect(mocks.unmountVideoSubtitle).toHaveBeenCalledOnce();
         invalidated();
     });
 

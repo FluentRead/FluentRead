@@ -142,8 +142,28 @@ export function buildVideoSentenceTimeline(
   return result;
 }
 
+// Whisper 已做过停顿对齐。只接回明显未完的短前缀，两个 spoken 区间共用译文，
+// 不把中间的静音填满，也不改下载、学习或仅原文使用的识别结果。
+function joinWhisperPrefixes(cues: readonly VideoSubtitleCue[]) {
+  const byCue = new Map<VideoSubtitleCue, VideoSubtitleCue>();
+  for (let i = 1; i < cues.length; i++) {
+    const left = cues[i - 1], right = cues[i];
+    if (left.durationMs > 2500 || left.text.length > 24 || !/(?:\b(?:not|cannot|never|the|to|of)|n['’]t|不要|不能|不应该|不應該)$/iu.test(left.text)) continue;
+    const gap = right.startMs - left.startMs - left.durationMs;
+    if (gap < 0 || gap > 1100 || right.startMs + right.durationMs - left.startMs > 7500) continue;
+    if (!/^(?:\p{Ll}|\p{Script=Han}|What\b|How\b|Where\b|When\b|Why\b|Who\b)/u.test(right.text)) continue;
+    const text = joinVideoSentenceCueText(left.text, right.text);
+    if (text.length > 90) continue;
+    byCue.set(left, {...left, text});
+    byCue.set(right, {...right, text});
+    i++;
+  }
+  return {phrases: cues.map(cue => byCue.get(cue) ?? cue), byCue};
+}
+
 /** 自动字幕按时间换行，常把一个短语切成两半。翻译按短句合并，播放器仍按原 cue 匹配。 */
-export function buildAsrTranslationTrack(cues: readonly VideoSubtitleCue[]) {
+export function buildAsrTranslationTrack(cues: readonly VideoSubtitleCue[], source: 'youtube' | 'whisper' = 'youtube') {
+  if (source === 'whisper') return joinWhisperPrefixes(cues);
   const byCue = new Map<VideoSubtitleCue, VideoSubtitleCue>();
   const phrases = buildVideoSentenceTimeline(cues, {
     maxGapMs: 600, maxDurationMs: 6000, maxCharacters: 90, maxCues: 4,

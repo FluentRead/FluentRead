@@ -14,6 +14,24 @@ it('自动翻译接回半句话，遇到句末或明显停顿换句，保留原�
   expect(source[1].text).toBe('取消了。');
 });
 
+it('Whisper 只接回未完的短前缀，保留原时间与停顿，限制合并长度', () => {
+  const source = [cue('And so my fellow Americans', 280, 1900), cue('Ask not', 3120, 1240),
+    cue('What your country can do for you as what you can do for your country', 5360, 5000)];
+  const {phrases, byCue} = buildAsrTranslationTrack(source, 'whisper');
+  const text = `Ask not ${source[2].text}`;
+  expect(phrases).toEqual([source[0], cue(text, 3120, 1240), cue(text, 5360, 5000)]);
+  expect(byCue.get(source[2])).toBe(phrases[2]);
+  expect(source[1].text).toBe('Ask not');
+  const pair = (a: VideoSubtitleCue, b: VideoSubtitleCue) => buildAsrTranslationTrack([a, b], 'whisper').byCue;
+  expect(pair(cue('我们不能', 0), cue('放弃。', 1300)).size).toBe(2);
+  for (const next of [cue('What next?', 800), cue('What next?', 2200), cue('go', 2000, 6000),
+    cue('New sentence.', 1400), cue('a'.repeat(90), 1100)]) {
+    expect(pair(cue('Do not', 0), next).size).toBe(0);
+  }
+  expect(pair(cue('Why not?', 0), cue('what now?', 1300)).size).toBe(0);
+  expect(pair(cue('There is no question about the', 0), cue('future', 1300)).size).toBe(0);
+});
+
 describe('原字幕完整句学习时间轴', () => {
   it('按原始时间聚合跨 cue 完整句，保留源索引与前后句语境', () => {
     const input = [cue('The end!', 4000), cue('  Hello\n', 0), cue('world.', 1000), cue('Next sentence?', 2500)];

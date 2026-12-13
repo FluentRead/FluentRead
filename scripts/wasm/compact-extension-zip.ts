@@ -253,15 +253,12 @@ async function tryReadCachedDeflate(
 
 async function runWorkerTask(worker: Worker, taskId: number, data: Buffer, timeoutMs: number): Promise<Buffer> {
     return new Promise((resolveResult, reject) => {
-        let settled = false;
         const detach = () => {
             worker.off('message', onMessage);
             worker.off('error', onError);
             worker.off('exit', onExit);
         };
         const finish = (success: boolean, value: unknown) => {
-            if (settled) return;
-            settled = true;
             clearTimeout(timer);
             detach();
             if (success) resolveResult(value as Buffer);
@@ -358,10 +355,8 @@ async function compressMissesInWorkerPool(
 
         await Promise.all(workers.map(worker => runSlot(worker)));
     } catch (error) {
-        if (!failed) {
-            failed = true;
-            firstError = error;
-        }
+        failed = true;
+        firstError = error;
     } finally {
         const terminateErrors: unknown[] = [];
         await Promise.all(workers.map(async (worker) => {

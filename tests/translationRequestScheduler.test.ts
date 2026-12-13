@@ -117,6 +117,37 @@ describe('translation request scheduler', () => {
         }
     });
 
+    it('配置变更刷新活跃 bucket 时保留无速率历史但仍在途的并发槽', async () => {
+        const config: TranslationRequestSchedulerConfig = {
+            maxConcurrentTranslations: 1,
+            translationRequestsPerSecond: 0,
+            translationRequestsPerMinute: 0,
+            modelRequestLimits: {
+                svc: {
+                    active: {
+                        enabled: true,
+                        limits: {maxConcurrentTranslations: 1, translationRequestsPerSecond: 0, translationRequestsPerMinute: 0},
+                    },
+                },
+            },
+        };
+        const scheduler = createTranslationRequestScheduler(() => config);
+        const identity = {service: 'svc', model: 'active'};
+        const hold = deferred<string>();
+        try {
+            const first = scheduler.schedule(async () => hold.promise, {identity, countRate: false});
+            config.maxConcurrentTranslations = 2;
+            const secondStarted = vi.fn(async () => 'second');
+            const second = scheduler.schedule(secondStarted, {identity, countRate: false});
+            expect(secondStarted).not.toHaveBeenCalled();
+            hold.resolve('first');
+            await expect(Promise.all([first, second])).resolves.toEqual(['first', 'second']);
+            expect(secondStarted).toHaveBeenCalledOnce();
+        } finally {
+            hold.resolve('first');
+        }
+    });
+
     it('按配置限制并发请求并保持 FIFO', async () => {
         const config = {
             maxConcurrentTranslations: 2,

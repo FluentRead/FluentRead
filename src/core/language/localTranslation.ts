@@ -7,6 +7,7 @@
  */
 
 import {detectlang} from './detect';
+import {identifyTextLanguage} from './identify';
 import {normalizeChineseLanguageCode} from './chinese';
 import {normalizeDetectedLanguageCode} from './codes';
 import {
@@ -73,17 +74,24 @@ export function resolveLocalTranslationLanguageCode(
     textForAutoDetection = '',
 ): string {
     const model = normalizeLocalTranslationModel(modelValue);
+    const modelMeta = getLocalTranslationModel(model);
     const raw = typeof languageValue === 'string' ? languageValue.trim() : '';
     let normalized = raw && raw.toLowerCase() !== 'auto'
         ? normalizeChineseLanguageCode(raw)
         : '';
     if (!normalized) {
         if (!textForAutoDetection.trim()) throw new Error('本地模型无法自动识别空文本，请指定源语言');
-        normalized = detectlang(textForAutoDetection);
+        if (modelMeta.engine === 'hunyuan') {
+            // 混元提示词只指定目标语言。短标题和混合文本的统计猜测既可能误报不支持，也可能误判同语而漏译。
+            const identified = identifyTextLanguage(textForAutoDetection);
+            if (identified.status !== 'identified') return 'auto';
+            normalized = identified.languages[0]!;
+        } else {
+            normalized = detectlang(textForAutoDetection);
+        }
     }
 
     const base = languageBase(normalized);
-    const modelMeta = getLocalTranslationModel(model);
     if (modelMeta.opusLanguages) {
         if (modelMeta.opusLanguages.includes(base)) return base;
         throw new Error('LOCAL_TRANSLATION_LANGUAGE_UNSUPPORTED');

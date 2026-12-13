@@ -28,6 +28,7 @@ import {
     FLUENTREAD_CLOUD_AUTO_SYNC_ALARM,
     FLUENTREAD_CLOUD_DEFAULT_API_URL,
     FLUENTREAD_CLOUD_DEFAULT_AUTO_SYNC_MINUTES,
+    FLUENTREAD_CLOUD_RETIRED_API_URLS,
     FluentReadCloudError,
     isCloudConflictResolutionStrategy,
     isCloudKeyRetentionMode,
@@ -215,7 +216,7 @@ function normalizePersistedState(raw: unknown): PersistedCloudState {
         && prefs.autoSyncIntervalMinutes <= 1440
         ? Math.round(prefs.autoSyncIntervalMinutes)
         : base.preferences.autoSyncIntervalMinutes;
-    return {
+    const normalized: PersistedCloudState = {
         version: 1,
         apiBaseUrl,
         user: record.user && typeof record.user.id === 'string' && typeof record.user.email === 'string'
@@ -247,6 +248,16 @@ function normalizePersistedState(raw: unknown): PersistedCloudState {
             : {},
         maxSeenVaultVersions: normalizeMaxSeenVaultVersions(record.maxSeenVaultVersions),
     };
+    if (FLUENTREAD_CLOUD_RETIRED_API_URLS.includes(apiBaseUrl)) {
+        // 已下线端点迁回当前默认端点，并按端点切换语义丢弃与旧端点绑定的会话、保险库与槽位状态。
+        return {
+            ...base,
+            retentionMode: normalized.retentionMode,
+            preferences: normalized.preferences,
+            maxSeenVaultVersions: normalized.maxSeenVaultVersions,
+        };
+    }
+    return normalized;
 }
 
 function validateEmail(raw: unknown): string {

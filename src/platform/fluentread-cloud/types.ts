@@ -8,11 +8,29 @@
 export const FLUENTREAD_CLOUD_MESSAGE_TYPE = 'fluentReadCloudSync' as const;
 export const FLUENTREAD_CLOUD_DEV_API_URL = 'http://127.0.0.1:8787' as const;
 export const FLUENTREAD_CLOUD_TEST_API_URL = 'http://127.0.0.1:8788' as const;
-export const FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL = 'https://cloud.fluentread.app' as const;
+export const FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL = 'https://cloud.thinkstu.com' as const;
+/** 已下线的历史官方端点；读取持久化状态时迁回当前默认端点，避免用户停留在不可用地址。 */
+export const FLUENTREAD_CLOUD_RETIRED_API_URLS: readonly string[] = ['https://cloud.fluentread.app'];
+
+/**
+ * 默认启用「FluentRead 云」零知识加密同步入口（官方生产节点 https://cloud.thinkstu.com 已就绪）。
+ * 如需在特定构建中隐藏，可传入 VITE_FLUENTREAD_CLOUD_ENABLED=false。
+ */
+export const FLUENTREAD_CLOUD_DEFAULT_ENABLED = true;
 
 export interface CloudRuntimeEnv {
     DEV?: boolean;
     VITE_FLUENTREAD_CLOUD_API_URL?: string;
+    VITE_FLUENTREAD_CLOUD_ENABLED?: string;
+}
+
+export function resolveFluentReadCloudEnabled(env?: CloudRuntimeEnv): boolean {
+    const flag = typeof env?.VITE_FLUENTREAD_CLOUD_ENABLED === 'string'
+        ? env.VITE_FLUENTREAD_CLOUD_ENABLED.trim().toLowerCase()
+        : '';
+    if (flag === 'true' || flag === '1') return true;
+    if (flag === 'false' || flag === '0') return false;
+    return FLUENTREAD_CLOUD_DEFAULT_ENABLED;
 }
 
 export function resolveCloudProdApiUrl(env?: CloudRuntimeEnv): string {
@@ -26,11 +44,12 @@ export function resolveCloudDefaultApiUrl(env?: CloudRuntimeEnv): string {
     return env?.DEV ? FLUENTREAD_CLOUD_DEV_API_URL : resolveCloudProdApiUrl(env);
 }
 
+export const FLUENTREAD_CLOUD_SYNC_ENABLED = resolveFluentReadCloudEnabled(import.meta.env);
 export const FLUENTREAD_CLOUD_PROD_API_URL = resolveCloudProdApiUrl(import.meta.env);
 export const FLUENTREAD_CLOUD_DEFAULT_API_URL = resolveCloudDefaultApiUrl(import.meta.env);
 
-export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 1024 * 1024;
-export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024;
+export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 500 * 1024;
+export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 500 * 1024;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT = 5;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_SLOTS = 4;
 
@@ -73,11 +92,17 @@ export type CloudErrorCode =
     | 'PRECONDITION_FAILED'
     | 'IDEMPOTENCY_CONFLICT'
     | 'QUOTA_EXCEEDED'
+    | 'INSTANCE_STORAGE_FULL'
     | 'PAYLOAD_TOO_LARGE'
     | 'RATE_LIMITED'
     | 'INVALID_OTP'
     | 'UNAUTHORIZED'
+    | 'ACCOUNT_SUSPENDED'
+    | 'REGISTRATION_CLOSED'
+    | 'EMAIL_NOT_ALLOWED'
+    | 'REGISTRATION_LIMIT_REACHED'
     | 'SLOT_NOT_FOUND'
+    | 'ENDPOINT_NOT_FOUND'
     | 'INVALID_PASSPHRASE'
     | 'WRONG_PASSPHRASE'
     | 'CORRUPTED_ENVELOPE'

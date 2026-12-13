@@ -65,6 +65,8 @@ describe('local model language routes and bounded generation', () => {
     expect(splitLocalTranslationText('x'.repeat(11) + ' ' + 'y'.repeat(11), 20).join('')).toBe('x'.repeat(11) + ' ' + 'y'.repeat(11));
     expect(splitLocalTranslationText('x'.repeat(19) + '😀end', 20)).toEqual(['x'.repeat(19), '😀end']);
     expect(splitLocalTranslationText('')).toEqual([]);
+    expect(() => splitLocalTranslationText('😀', 1)).toThrow('LOCAL_TRANSLATION_INVALID_CHUNK_LENGTH');
+    expect(() => splitLocalTranslationText('text', NaN)).toThrow(RangeError);
   });
 
   it('greedily packs consecutive sentences up to maxLength without crossing line or paragraph breaks', () => {
@@ -80,6 +82,11 @@ describe('local model language routes and bounded generation', () => {
 
   it('uses the translation-specific Hunyuan prompt and preserves the original source literally', () => {
     expect(hunyuanTranslationPrompt('材料 <x>', 'zh', 'en')).toContain('材料 <x>');
+    expect(hunyuanTranslationPrompt('测试', 'zh', 'en')).toContain('翻译为英语');
+    expect(hunyuanTranslationPrompt('Division', 'auto', 'zh')).toMatch(/^将以下文本翻译为简体中文/u);
+    expect(hunyuanTranslationPrompt('OpenAI and ASRock', 'en', 'zh-Hant')).toContain('ASRock 翻译成 ASRock\n将以下文本翻译为繁体中文');
+    expect(hunyuanTranslationPrompt('the §0§ operator', 'en', 'zh')).toContain('分隔符');
+    expect(hunyuanTranslationPrompt('测试', 'zh', 'ja')).toContain('into Japanese');
     expect(hunyuanTranslationPrompt('print', 'en', 'ja')).toContain('Japanese');
     expect(() => hunyuanTranslationPrompt('print', 'en', 'invalid')).toThrow('LANGUAGE_UNSUPPORTED');
   });

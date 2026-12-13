@@ -40,8 +40,10 @@ export async function translateSlotsIndividually(
     throwIfAborted(signal);
     const translations = new Array<string>(origins.length);
     let nextIndex = 0;
+    // 浏览器本地模型串行生成。不要让一段中的多个链接占满全部客户端槽，阻塞手动翻译。
     const workerCount = Math.min(
-        normalizeMaxConcurrentTranslations(config.maxConcurrentTranslations),
+        snapshot.service === services.localTranslation && snapshot.priority === 'batch'
+            ? 1 : normalizeMaxConcurrentTranslations(config.maxConcurrentTranslations),
         origins.length,
     );
     // 本地自动检测沿用整段来源；Chrome 槽协议损坏后也不能退回不可靠的短标题检测。

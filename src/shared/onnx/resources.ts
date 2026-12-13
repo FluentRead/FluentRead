@@ -58,21 +58,31 @@ export function localCooperativePacerOptions(
 
 export function createLocalInferenceBudget(limit: number) {
     let active = 0;
-    const waiting: Array<{start(): void; cancel(): void}> = [];
-    return async function run<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    let consecutiveInteractive = 0;
+    type Waiter = {start(): void; cancel(): void};
+    const waiting: Waiter[] = [];
+    const interactive: Waiter[] = [];
+    return async function run<T>(operation: () => Promise<T>, signal?: AbortSignal, priority?: 'interactive' | 'batch'): Promise<T> {
         if (signal?.aborted) throw new DOMException('本地推理已取消', 'AbortError');
         if (active < limit) active++;
         else await new Promise<void>((resolve, reject) => {
+            const queue = priority === 'interactive' ? interactive : waiting;
             const entry = {
                 start() { signal?.removeEventListener('abort', entry.cancel); active++; resolve(); },
-                cancel() { waiting.splice(waiting.indexOf(entry), 1); reject(new DOMException('本地推理已取消', 'AbortError')); },
+                cancel() { queue.splice(queue.indexOf(entry), 1); reject(new DOMException('本地推理已取消', 'AbortError')); },
             };
-            waiting.push(entry); signal?.addEventListener('abort', entry.cancel, {once: true});
+            queue.push(entry); signal?.addEventListener('abort', entry.cancel, {once: true});
         });
         try {
             if (signal?.aborted) throw new DOMException('本地推理已取消', 'AbortError');
             return await operation();
-        } finally { active--; waiting.shift()?.start(); }
+        } finally {
+            active--;
+            // 不打断正在生成的句子。两队都在等待时，连续三次交互后给正文一个槽。
+            const preferInteractive = interactive.length > 0 && (!waiting.length || consecutiveInteractive < 3);
+            consecutiveInteractive = preferInteractive && waiting.length ? consecutiveInteractive + 1 : 0;
+            (preferInteractive ? interactive : waiting).shift()?.start();
+        }
     };
 }
 

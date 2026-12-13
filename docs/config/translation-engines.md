@@ -53,9 +53,14 @@
 node scripts/local-companion/hy-mt.mjs /path/to/Hy-MT3-1.8B-Q4_K_M.gguf
 ```
 
-将 `llama-server` 加入 PATH 或用 `LLAMA_SERVER` 指定路径。普通构建自动分配模型层。OpenVINO 构建优先尝试列出的 NPU，再尝试 GPU，启动失败时使用服务默认设备。可用 `GGML_OPENVINO_DEVICE` 手动指定设备。
+将 `llama-server` 加入 PATH 或用 `LLAMA_SERVER` 指定路径。普通构建自动分配模型层。Radeon 可对比 ROCm 和 Vulkan 构建。Intel OpenVINO 构建先试 NPU，再逐个尝试 GPU，启动失败时使用服务默认设备。也可用 `GGML_OPENVINO_DEVICE` 指定 `NPU` 或 `GPU.1` 等实际设备名。
 
-已用 MLX 等运行时在本机托管混元？改用 `node scripts/local-companion/hy-mt.mjs --server-port 8000`。服务需提供免密的 `/v1/models` 和 `/v1/chat/completions`。若列出多个模型，追加 `--model` 和列表中的完整 ID；模型名须以 `Hy-MT3-1.8B` 或 `Hy-MT2-1.8B` 开头。设备由该服务管理。
+已有本机服务时，无需另下 GGUF。服务需提供免密的 `/v1/models` 和 `/v1/chat/completions`。先启动服务，再在另一终端连接伴侣。`--model` 使用服务列表中的完整 ID；只列出一个模型时可省略。实际设备由服务管理。
+
+| 运行时 | 启动服务 | 连接伴侣 |
+| --- | --- | --- |
+| Apple Silicon · [MLX LM](https://huggingface.co/netprojects/Hy-MT3-1.8B-MLX-4bit) | `mlx_lm.server --model netprojects/Hy-MT3-1.8B-MLX-4bit --port 8000` | `node scripts/local-companion/hy-mt.mjs --server-port 8000 --model netprojects/Hy-MT3-1.8B-MLX-4bit` |
+| AMD Ryzen AI · [FastFlowLM 1.0.14+](https://fastflowlm.com/docs/models/hy-mt3/) | `flm serve hy-mt3-flash:1.8b` | `node scripts/local-companion/hy-mt.mjs --server-port 52625 --model hy-mt3-flash:1.8b` |
 
 在**高级与隐私 → 端侧 AI 资源中心 → 本地算力伴侣**打开开关并粘贴终端配对码，然后在**翻译服务 → 本地模型翻译**选择对应混元模型。配对码单次有效，重启伴侣后需重新配对。浏览器内下载仅用于离线备用；伴侣断开时，扩展会尝试使用已下载的同款模型。
 

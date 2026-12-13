@@ -53,9 +53,14 @@ Use an existing model file for trial and page translations. With Node.js 22 and 
 node scripts/local-companion/hy-mt.mjs /path/to/Hy-MT3-1.8B-Q4_K_M.gguf
 ```
 
-Put `llama-server` on PATH or set `LLAMA_SERVER` to its path. The launcher uses automatic layer offload. For OpenVINO builds it tries the listed NPU, then GPU, then the server default if startup fails. Set `GGML_OPENVINO_DEVICE` to override this choice.
+Put `llama-server` on PATH or set `LLAMA_SERVER` to its path. The launcher uses automatic layer offload. On Radeon, compare ROCm and Vulkan builds. For Intel OpenVINO builds it tries the listed NPU, then each GPU, then the server default if startup fails. Set `GGML_OPENVINO_DEVICE` to a listed name such as `NPU` or `GPU.1` to override this choice.
 
-Already serving Hy-MT locally with MLX or another native runtime? Use `node scripts/local-companion/hy-mt.mjs --server-port 8000` instead. The server must expose `/v1/models` and `/v1/chat/completions` without a key. If several models are listed, append `--model` and the exact ID from the list. The model name must start with `Hy-MT3-1.8B` or `Hy-MT2-1.8B`. The server selects the device.
+Already serving Hy-MT locally? You can skip the GGUF download. Start a server that exposes `/v1/models` and `/v1/chat/completions` without a key, then connect the companion in another terminal. Use the exact listed ID for `--model` or omit it if only one model is listed. The server selects the device.
+
+| Runtime | Start server | Connect companion |
+| --- | --- | --- |
+| Apple Silicon · [MLX LM](https://huggingface.co/netprojects/Hy-MT3-1.8B-MLX-4bit) | `mlx_lm.server --model netprojects/Hy-MT3-1.8B-MLX-4bit --port 8000` | `node scripts/local-companion/hy-mt.mjs --server-port 8000 --model netprojects/Hy-MT3-1.8B-MLX-4bit` |
+| AMD Ryzen AI · [FastFlowLM 1.0.14+](https://fastflowlm.com/docs/models/hy-mt3/) | `flm serve hy-mt3-flash:1.8b` | `node scripts/local-companion/hy-mt.mjs --server-port 52625 --model hy-mt3-flash:1.8b` |
 
 Enable **Local Companion** under **Advanced & Privacy → Edge AI**, paste the one-time code from the terminal, then pick the matching model under **Translation services → Local model translation**. Pair again after restarting the companion. The browser download is optional and provides a fallback if the companion goes offline.
 

@@ -24,7 +24,8 @@ function port(value) {
 }
 
 function modelId(name) {
-    const match = /^Hy-MT([23])-1\.8B(?:-|\.gguf$|$)/i.exec(basename(name));
+    // FastFlowLM uses model tags, MLX normally returns a repository ID.
+    const match = /^hy-mt([23])-flash:1\.8b$/.exec(name) ?? /^Hy-MT([23])-1\.8B(?:-|\.gguf$|$)/i.exec(basename(name));
     if (!match) throw new Error('Expected a Hy-MT2-1.8B or Hy-MT3-1.8B model.');
     return `tencent/Hy-MT${match[1]}-1.8B-GGUF`;
 }
@@ -34,8 +35,10 @@ function openVinoCandidates() {
     if (process.env.GGML_OPENVINO_DEVICE) return [];
     const result = spawnSync(executable, ['--list-devices'], {encoding: 'utf8', timeout: 10_000});
     if (result.error?.code === 'ENOENT') throw new Error('Install llama-server or set LLAMA_SERVER to its path.');
-    const devices = `${result.stdout}\n${result.stderr}`;
-    return ['NPU', 'GPU'].filter(type => devices.includes(`GGML_OPENVINO_DEVICE=${type}`));
+    // With several adapters OpenVINO accepts GPU.0, GPU.1, etc. but not the bare GPU alias.
+    const listed = `${result.stdout}\n${result.stderr}`.matchAll(/GGML_OPENVINO_DEVICE=((?:NPU|GPU)(?:\.\d+)?)(?=\s|$)/g);
+    const devices = [...new Set(Array.from(listed, match => match[1]))];
+    return devices.sort((a, b) => Number(b.startsWith('NPU')) - Number(a.startsWith('NPU')));
 }
 
 async function startServer(file, model, openVinoDevice) {
@@ -54,10 +57,12 @@ async function startServer(file, model, openVinoDevice) {
     for await (const line of createInterface({input: child.stderr})) {
         const openVino = /OpenVINO: using device (\S+)/.exec(line);
         if (openVino) selected = openVino[1];
-        const buffer = /load_tensors:\s+(\S+) model buffer size/.exec(line);
-        if (buffer && !buffer[1].startsWith('CPU')) device = buffer[1];
-        // OpenVINO prints "offloaded … to GPU" even when the selected target is CPU.
-        if (!selected && /offloaded [1-9]/.test(line)) console.log(line);
+        // Even CPU-only builds can print "offloaded … to GPU". Pinned host memory isn't VRAM.
+        const buffer = /load_tensors:\s+(\S+) model buffer size\s*=\s*([\d.]+)/.exec(line);
+        if (buffer && Number(buffer[2]) > 0 && !/host/i.test(buffer[1])) {
+            if (buffer[1].startsWith('CPU')) device ??= 'CPU';
+            else device = buffer[1];
+        }
         const listening = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(line);
         if (listening) {
             if (device) service.hardware = selected && /openvino/i.test(device) ? `OpenVINO ${selected}` : device;
@@ -91,6 +96,7 @@ async function connect(value) {
     const {data} = await response.json();
     const selected = values.model ? data.find(item => item.id === values.model) : data.length === 1 && data[0];
     if (!selected) throw new Error('Specify the exact Hy-MT model ID from /v1/models with --model.');
+    if (selected.owned_by === 'FastFlowLM') service.name = 'Hy-MT · FastFlowLM';
     return {port: serverPort, name: selected.id};
 }
 

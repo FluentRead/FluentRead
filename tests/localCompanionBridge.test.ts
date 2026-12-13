@@ -12,12 +12,15 @@ import {expect, it} from 'vitest';
 import {createLocalCompanionClient} from '@/src/platform/local-companion/client';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 
-it('pairs once, forwards only the selected model, and revokes access on unpair', async () => {
-    const id = 'local/Hy-MT3-1.8B-4bit';
+it.each([
+    {id: 'netprojects/Hy-MT3-1.8B-MLX-4bit', model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan3},
+    {id: 'hy-mt3-flash:1.8b', model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan3, owned_by: 'FastFlowLM'},
+    {id: 'hy-mt2-flash:1.8b', model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan, owned_by: 'FastFlowLM'},
+])('pairs once, forwards only $id, and revokes access on unpair', async ({id, model, owned_by}) => {
     const received: unknown[] = [];
     const backend = createServer(async (req, res) => {
         res.setHeader('Content-Type', 'application/json');
-        if (req.url === '/v1/models') return res.end(JSON.stringify({data: [{id: 'other'}, {id}]}));
+        if (req.url === '/v1/models') return res.end(JSON.stringify({data: [{id: 'other'}, {id, owned_by}]}));
         let input = '';
         for await (const chunk of req) input += chunk;
         received.push({url: req.url, auth: req.headers.authorization, body: JSON.parse(input)});
@@ -34,8 +37,9 @@ it('pairs once, forwards only the selected model, and revokes access on unpair',
         const client = createLocalCompanionClient({tokenStore: {
             read: async () => token, write: async value => {token = value;}, clear: async () => {token = undefined;},
         }});
-        const {capabilities} = await client.discoverCapabilities(baseUrl);
-        const model = LOCAL_TRANSLATION_MODEL_IDS.hunyuan3;
+        const {capabilities, service} = await client.discoverCapabilities(baseUrl);
+        expect(service.hardware).toBeUndefined();
+        expect(service.name).toBe(owned_by ? 'Hy-MT · FastFlowLM' : 'Hy-MT');
         expect(capabilities.llm?.model).toBe(model);
         const endpoint = capabilities.llm!.endpoint;
         await client.pair(baseUrl, code);

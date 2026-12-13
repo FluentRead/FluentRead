@@ -351,13 +351,15 @@ async function tryTranslation(current = capture()): Promise<void> {
     const response = await browser.runtime.sendMessage({type: 'fluentReadTryLocalTranslation', requestId: id, model: selectedModel.value, text: trialText.value, targetLanguage: trialTarget.value}) as {success?: boolean; result?: string; error?: string} | undefined
     if (!response?.success || !response.result) throw new Error(response?.error || 'translation')
     if (current() && trialId === id) { trialResult.value = response.result; trialSeconds.value = ((performance.now() - started) / 1000).toFixed(1) }
-  } catch (error) {
-    if (current() && trialId === id) {
-      trialError.value = t(localTranslationErrorKey(error))
-      if (nativeModel.value) void refreshCompanion(current, readGeneration)
+  } catch (error) { if (current() && trialId === id) trialError.value = t(localTranslationErrorKey(error)) }
+  finally {
+    if (trialId === id) {
+      trialBusy.value = false
+      trialId = undefined
+      // 伴侣离线后，浏览器备用模型也可能成功返回译文，此时不应继续显示原生设备。
+      if (current() && nativeModel.value) void refreshCompanion(current, readGeneration)
     }
   }
-  finally { if (trialId === id) { trialBusy.value = false; trialId = undefined } }
 }
 watch(selectedModel, () => {
   cancelTrial()

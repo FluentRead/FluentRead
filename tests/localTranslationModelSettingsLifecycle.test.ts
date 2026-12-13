@@ -173,6 +173,15 @@ describe('local translation actual mounted page ownership', () => {
         expect(card.dataset.phase).toBe('idle');
         expect(trialButton(h.host).disabled).toBe(false);
         expect(h.backend.offscreen.prepare).not.toHaveBeenCalled();
+        trialButton(h.host).click();await settle();
+        snapshot.state = 'fallback-browser';
+        [...h.backend.trials.values()][0]!.done.resolve('Browser translation');await settle();
+        expect(h.host.querySelector('.local-model-trial-result')?.textContent).toContain('Browser translation');
+        expect(card.textContent).not.toContain('CUDA0');
+        snapshot.state = 'ready';
+        for (const listener of ports.listeners) listener({[LOCAL_COMPANION_PREFS_STORAGE_KEY]: {}}, 'local');
+        await settle();
+        expect(card.textContent).toContain('CUDA0');
         snapshot.preferences.routing.llm = false;
         for (const listener of ports.listeners) listener({[LOCAL_COMPANION_PREFS_STORAGE_KEY]: {}}, 'local');
         await settle();

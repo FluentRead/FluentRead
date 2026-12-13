@@ -127,6 +127,10 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             imageTranslation: () => createLazyBackgroundHandlers<BackgroundRuntimeContext>(IMAGE_TYPES, () => createImageTranslationRuntime(getImageOcrLanguageRepository()) as unknown as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
         })),
         ...createSelectionTtsRuntimeHandlers(capabilities),
+        ...createLazyBackgroundHandlers<BackgroundRuntimeContext>(
+            ['fluentReadSegmentVideoSemantics', 'fluentReadCancelVideoSemantics'],
+            () => createVideoSemanticRuntime(),
+        ),
         ...createLazyBackgroundHandlers<BackgroundRuntimeContext>([MATERIAL_MESSAGE, VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE], () => [
             createBrowserMaterialHandler({ready: configReady, config, vocabularyBook}),
             ...createVocabularyBackgroundHandlers({
@@ -138,10 +142,6 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             }),
         ] as unknown as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
         ...createLazyBackgroundHandlers<BackgroundRuntimeContext>(VIDEO_TYPES, () => createVideoSubtitleBackgroundRuntime() as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
-        ...createLazyBackgroundHandlers<BackgroundRuntimeContext>(
-            ['fluentReadSegmentVideoSemantics', 'fluentReadCancelVideoSemantics'],
-            () => createVideoSemanticRuntime(),
-        ),
         createLazySingleBackgroundHandler<BackgroundRuntimeContext>(VIDEO_SUBTITLE_FRAME_INJECT_MESSAGE, () => createVideoSubtitleFrameHandler({
             runtimeId: browser.runtime.id, isTabId: isBrowserTabId,
             executeScript: createBrowserVideoSubtitleFrameExecutor(browser as unknown as Parameters<typeof createBrowserVideoSubtitleFrameExecutor>[0]),

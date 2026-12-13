@@ -28,6 +28,7 @@ export interface LocalTranslationRequest {
 export interface LocalTranslationOffscreenOptions {
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
+    readonly onModelLoad?: (ms: number) => void;
 }
 
 function requestId(): string {
@@ -62,6 +63,7 @@ export function createLocalTranslationOffscreenAdapter(client: OffscreenClient =
             if (!response.success) {
                 throw new Error(errorMessage(response, '本地翻译失败'));
             }
+            if (response.loadMs !== undefined) options.onModelLoad?.(response.loadMs);
             return response.result;
         },
         async prepare(

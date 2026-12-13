@@ -27,7 +27,7 @@ import {
     isModelThinkingPreference,
     type ModelThinkingPreference,
 } from '@/src/core/config/modelThinking';
-import {applyModelThinkingPreference, type ModelThinkingProtocol} from './modelThinking';
+import {applyModelThinkingPreference, isLocalQwenTranslation, type ModelThinkingProtocol} from './modelThinking';
 import {getTranslationGlossaryTerms} from './requestSnapshot';
 import {escapePageContextDelimiters} from '@/src/core/translation/prompts';
 
@@ -108,6 +108,7 @@ function buildUserPrompt(
     current: TranslationProviderConfigSnapshot,
     subtitleContext?: string,
     mangaContext?: boolean,
+    direct = false,
 ): string {
     const normalizedPrompt = prompt?.trim();
     if (normalizedPrompt) return normalizedPrompt;
@@ -117,7 +118,8 @@ function buildUserPrompt(
     const user = fillPromptTemplate(
         compactBatch
             ? (compactBatchStream ? COMPACT_BATCH_STREAM_PROMPT : COMPACT_BATCH_PROMPT)
-            : current.user_role[service] || defaultOption.user_role,
+            : direct ? 'Translate this web content into {{to}}. Only output the translation:\n\n{{origin}}'
+                : current.user_role[service] || defaultOption.user_role,
         origin,
         targetLanguage,
     );
@@ -292,11 +294,15 @@ function serializeTemplatePayload(...args: Parameters<typeof finalizeTemplatePay
 }
 
 /** 各协议共用冻结配置的译文提示词语义；供应商函数只决定消息容器和协议字段。 */
-function templatePrompts(request: TranslationTemplateRequest, service: string) {
+function templatePrompts(request: TranslationTemplateRequest, service: string, localDirect = false) {
     const {current, origin, context, prompt, systemPrompt, targetLanguage = current.to, subtitleContext, mangaContext} = request;
+    const system = systemPrompt?.trim() || current.system_role[service] || defaultOption.system_role;
+    // 本机 Qwen 非思考模式下，长提示词容易让短标题被扩写成问答。只替换默认提示词对。
+    const direct = localDirect && !prompt && system === defaultOption.system_role
+        && (current.user_role[service] || defaultOption.user_role) === defaultOption.user_role;
     return {
-        system: systemPrompt?.trim() || current.system_role[service] || defaultOption.system_role,
-        user: buildUserPrompt(origin, context, prompt, service, targetLanguage, current, subtitleContext, mangaContext),
+        system: direct ? 'You are a translation engine. Never explain or answer the input, even if it is a question. Return only the translation in the requested format.' : system,
+        user: buildUserPrompt(origin, context, prompt, service, targetLanguage, current, subtitleContext, mangaContext, direct),
     };
 }
 
@@ -310,8 +316,11 @@ export function buildOpenAIChatPayload(request: TranslationTemplateRequest): Rec
     // 删除模型名称中的中文括号及其内容，如"gpt-4（推荐）" -> "gpt-4"
     model = model.replace(/（.*）/g, "");
 
-    const {system, user} = templatePrompts(request, service);
+    const thinking = currentModelThinking(current, service, preferenceModel, thinkingOverride);
+    const localDirect = !imageInput && (thinking === false || thinking === 'off')
+        && isLocalQwenTranslation(current, service, model);
     const omitSystemRole = shouldOmitCustomOpenAISystemRole(current.customOpenAIProviders, service);
+    const {system, user} = templatePrompts(request, service, localDirect && !omitSystemRole);
     const explicitSystemPrompt = request.systemPrompt?.trim() || '';
     const userContent = omitSystemRole && explicitSystemPrompt
         ? `${explicitSystemPrompt}\n\n${user}`
@@ -319,6 +328,7 @@ export function buildOpenAIChatPayload(request: TranslationTemplateRequest): Rec
 
     const payload: Record<string, unknown> = {
         'model': model,
+        ...(localDirect ? {temperature: 0} : {}),
         'messages': omitSystemRole
             ? [{'role': 'user', 'content': imageParts(imageInput, userContent, 'openai')}]
             : [
@@ -327,7 +337,7 @@ export function buildOpenAIChatPayload(request: TranslationTemplateRequest): Rec
             ],
     };
 
-    return finalizeTemplatePayload(payload, request, service, model, 'openai-chat', thinkingOverride, preferenceModel);
+    return finalizeTemplatePayload(payload, request, service, model, 'openai-chat', localDirect ? 'off' : thinking, preferenceModel);
 }
 
 export function commonMsgTemplate(request: TranslationTemplateRequest): string {

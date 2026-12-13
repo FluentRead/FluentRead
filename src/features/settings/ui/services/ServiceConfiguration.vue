@@ -774,6 +774,7 @@ const modelThinkingView = computed(() => resolveModelThinkingControlView({
   model: effectiveModelLabel.value,
   deepseekApiType: config.value.deepseekApiType,
   preference: props.selectedModelThinking,
+  connection: config.value,
 }))
 // 请求体可覆盖实际模型；当前模型限额的标签、读取和保存都必须指向该真实身份。
 const requestLimitModel = computed(() => resolveTranslationRequestModel(config.value, service.value))

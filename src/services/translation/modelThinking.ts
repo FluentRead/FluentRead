@@ -7,7 +7,8 @@
  */
 
 import {services} from '@/src/core/config/catalog';
-import {isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
+import {getCustomOpenAIProvider, isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
+import type {TranslationProviderConfigSnapshot} from './types';
 import {
     MODEL_THINKING_EFFORTS,
     isModelThinkingEffort,
@@ -50,6 +51,17 @@ export interface ApplyModelThinkingInput {
     preference?: ModelThinkingPreference;
     /** 兼容旧调用方的布尔开关；同时提供 preference 时以 preference 为准。 */
     enabled?: boolean;
+}
+
+type CustomConnection = Pick<TranslationProviderConfigSnapshot, 'proxy' | 'customOpenAIProviders' | 'custom' | 'customBody'>;
+
+/** 只对实测支持 reasoning_effort=none 的本机模型采用直译默认值；远端网关和高级请求体由用户决定。 */
+export function isLocalQwenTranslation(config: CustomConnection, service: string, model: string): boolean {
+    if (!isCustomOpenAIProviderId(service) || !/^(?:qwen\/)?qwen4-35b-a3b$/iu.test(model.trim())
+        || config.customBody[service]?.trim()) return false;
+    const endpoint = config.proxy[service]?.trim() || getCustomOpenAIProvider(config.customOpenAIProviders, service)?.endpoint
+        || (service === services.custom ? config.custom : '');
+    return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/iu.test(endpoint);
 }
 
 const EMPTY_EFFORTS: readonly ModelThinkingEffort[] = Object.freeze([]);

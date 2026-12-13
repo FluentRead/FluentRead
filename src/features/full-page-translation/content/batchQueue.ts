@@ -61,6 +61,7 @@ interface TranslationBatchTask {
     context: string;
     discourseContext?: string;
     owner?: Element;
+    listItem?: Element;
     origins: readonly string[];
     snapshot: FullPageTranslationConfigSnapshot;
     signal?: AbortSignal;
@@ -71,6 +72,31 @@ interface TranslationBatchTask {
     reject: (error: unknown) => void;
     removeAbortListener: () => void;
     abortSharedBatch?: () => void;
+}
+
+/** 卡片标题各有自己的包装层。仅让同一列表的短标题共享请求，正文仍按直接相邻规则处理。 */
+function shortListItem(task: TranslationBatchTask): Element | undefined {
+    const {owner, origins} = task;
+    if (!owner || task.snapshot.enableAIContext || task.discourseContext
+        || origins.length !== 1 || origins[0]!.length > 180) return;
+    const heading = owner.matches('h1,h2,h3,h4,h5,h6,[role="heading"]');
+    if (!heading && !owner.matches('a[href]')) return;
+    const item = owner.closest('article,li,tr,[role="listitem"]');
+    if (!item?.parentNode || (!heading && item.tagName === 'ARTICLE')) return;
+    return item;
+}
+
+function canShareReadingBatch(previous: TranslationBatchTask, next: TranslationBatchTask): boolean {
+    if (!previous.owner || !next.owner) return !previous.owner && !next.owner;
+    const a = previous.listItem, b = next.listItem;
+    if (!a || !b || a === b) return areAdjacentReadingSiblings(previous.owner, next.owner);
+    if (a.parentNode !== b.parentNode || a.tagName !== b.tagName || previous.owner.tagName !== next.owner.tagName) return false;
+    // 新闻表格中标题行之间常有作者、时间等元数据行。只合并同列的链接。
+    if (a.tagName === 'TR') {
+        const cell = previous.owner.closest('td');
+        return !!cell && cell.cellIndex === next.owner.closest('td')?.cellIndex;
+    }
+    return areAdjacentReadingSiblings(a, b);
 }
 
 interface TranslationBatchQueue {
@@ -194,16 +220,14 @@ function takeTranslationBatch(
         const nextSnapshotKey = next.batchKey;
         if (batch.length > 0 && nextSnapshotKey !== snapshotKey) break;
         const previous = batch.at(-1);
-        // 只有同阅读容器内相邻（允许跳过非文本视觉分隔节点）的候选才共享 AI 上下文；数组接口的各项由 provider 独立翻译。
-        if (previous && !native
-            && (previous.owner || next.owner)
-            && (!previous.owner || !next.owner || !areAdjacentReadingSiblings(previous.owner, next.owner))) break;
+        if (previous && !native && !canShareReadingBatch(previous, next)) break;
         const nextCharacters = next.origins.reduce((total, origin) => total + (origin?.length ?? 0), 0);
         const nextTextSlots = next.origins.length;
         const configuredAISlots = normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
         const aiProgressive = Boolean((next.snapshot as {aiProgressiveStreaming?: boolean}).aiProgressiveStreaming);
-        const maxTextSlots = native ? nativeMaxSlots
-            : getAIBatchSlotCap(configuredAISlots, aiBatchWave, aiProgressive);
+        // 首批短标题先出两条，不让首屏等整张列表生成完。
+        const aiCap = getAIBatchSlotCap(configuredAISlots, aiBatchWave, aiProgressive);
+        const maxTextSlots = native ? nativeMaxSlots : next.listItem ? Math.min(aiCap, aiBatchWave === 0 ? 2 : 4) : aiCap;
         const maxCharacters = native ? NATIVE_BATCH_MAX_CHARACTERS
             : normalizeAiMultiSegmentMaxCharacters(next.snapshot.aiMultiSegmentMaxCharacters);
         if (batch.length > 0 && (
@@ -368,15 +392,16 @@ function orderAITranslationBatchTasks(tasks: readonly TranslationBatchTask[]): T
         if (task.settled || task.signal?.aborted) continue;
         let parents = scopes.get(task.batchKey);
         if (!parents) scopes.set(task.batchKey, parents = new Map());
-        const parent = task.owner?.parentNode ?? task.owner;
+        task.listItem = shortListItem(task);
+        const parent = task.listItem?.parentNode ?? task.owner?.parentNode ?? task.owner;
         let siblings = parents.get(parent);
         if (!siblings) parents.set(parent, siblings = []);
         siblings.push(task);
     }
     return [...scopes.values()].flatMap(parents => [...parents.values()].flatMap(siblings => {
-        // 无 DOM owner 的显式调用保持提交顺序；同父元素的比较关系始终可传递。
+        // 同父列表项以卡片顺序比较；无 DOM owner 的显式调用保持提交顺序。
         if (siblings[0]!.owner) siblings.sort((left, right) => {
-            const position = left.owner!.compareDocumentPosition(right.owner!);
+            const position = (left.listItem ?? left.owner!).compareDocumentPosition(right.listItem ?? right.owner!);
             return position & 4 ? -1 : position & 2 ? 1 : 0;
         });
         return siblings;
@@ -400,7 +425,8 @@ function flushTranslationBatchQueue(queue: TranslationBatchQueue, native: boolea
         index = nextIndex;
         if (batch.length === 0) continue;
         if (native) queue.nativeBatchWave += 1;
-        else queue.aiBatchWave += 1;
+        // 单独发送的置顶标题不应消耗后面列表的首批名额。
+        else if (batch.length > 1) queue.aiBatchWave += 1;
         void executeTranslationBatch(batch, queue);
     }
 }

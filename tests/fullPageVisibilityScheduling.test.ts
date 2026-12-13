@@ -5058,6 +5058,56 @@ describe("全文翻译可见性锚点", () => {
         expect(runtime.requestOptions.map(options => options.aiMultiSegment === true)).toEqual([true, false, false]);
     });
 
+    it('AI 短标题可跨同列表的卡片包装层，首批两条，按原任务回填且不跨栏目', async () => {
+        const card = (title: string) => `<article><div><h2>${title}</h2></div></article>`;
+        document.body.innerHTML = `<header><h1>Featured</h1></header><main>${['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'].map(card).join('')}
+            <h3>Other section</h3>${card('Eight')}</main><aside>${card('Nine')}</aside>`;
+        const session = {active: true, translationSlotCache: new Map()};
+        const snapshot = translationSnapshot({service: 'ai', enableAIMultiSegment: true, enableAIContext: false});
+        const headings = Array.from(document.querySelectorAll('h2'));
+        const owners = [document.querySelector('h1')!, ...headings.slice(0, 7).reverse(), ...headings.slice(7)];
+        const pending = Promise.all(owners.map(owner => translateTextSlots([owner.textContent!],
+            snapshot, undefined, undefined, session, false, owner)));
+        await expect(collectAIRequest(pending)).resolves.toEqual(owners.map(owner => [`译:${owner.textContent}`]));
+        expect(runtime.requests.mock.calls.map(([texts]) => texts)).toEqual([
+            ['Featured'], ['One', 'Two'], ['Three', 'Four', 'Five', 'Six'], ['Seven'], ['Eight'], ['Nine'],
+        ]);
+    });
+
+    it('表格不同列、表头和正文内的独立链接不作为一组新闻标题', async () => {
+        document.body.innerHTML = `<table><tbody>
+            <tr><th><a href="/">Section</a></th></tr>
+            <tr><td><a href="/">Author</a></td></tr>
+            <tr><td></td><td><a href="/">Headline</a></td></tr>
+            </tbody></table><article><a href="/">Author profile</a></article><h2>Next story</h2>`;
+        // linkedom 没有实现 HTMLTableCellElement.cellIndex。
+        for (const td of document.querySelectorAll('td')) Object.defineProperty(td, 'cellIndex', {value: td.previousElementSibling ? 1 : 0});
+        const owners = Array.from(document.querySelectorAll('a,h2'));
+        const snapshot = translationSnapshot({service: 'ai', enableAIMultiSegment: true, enableAIContext: false});
+        const session = {active: true, translationSlotCache: new Map()};
+        await collectAIRequest(Promise.all(owners.map(owner => translateTextSlots([owner.textContent!],
+            snapshot, undefined, undefined, session, false, owner))));
+        expect(runtime.requests.mock.calls.map(([texts]) => texts)).toEqual(owners.map(owner => [owner.textContent]));
+    });
+
+    it('AI 多段允许同列新闻链接跨元数据行，不混入其他表格、长文或显式语境', async () => {
+        const row = (title: string) => `<tr><td><span><a href="/story">${title}</a></span></td></tr><tr><td>By editor</td></tr>`;
+        const long = 'Long description '.repeat(12);
+        document.body.innerHTML = `<table><tbody>${['First', 'Second', 'Third', 'Fourth', long].map(row).join('')}</tbody>
+            <tbody>${row('Other')}</tbody></table>`;
+        const owners = Array.from(document.querySelectorAll('a'));
+        for (const enableAIContext of [false, true]) {
+            runtime.requests.mockClear();
+            const snapshot = translationSnapshot({service: 'ai', enableAIMultiSegment: true, enableAIContext});
+            const session = {active: true, translationSlotCache: new Map()};
+            await collectAIRequest(Promise.all(owners.map(owner => translateTextSlots([owner.textContent!],
+                snapshot, undefined, undefined, session, false, owner))));
+            expect(runtime.requests.mock.calls.map(([texts]) => texts)).toEqual(enableAIContext
+                ? owners.map(owner => [owner.textContent])
+                : [['First', 'Second'], ['Third', 'Fourth'], [long], ['Other']]);
+        }
+    });
+
     it('AI 多段按 DOM 顺序合并 ShadowRoot 的直属相邻正文', async () => {
         const host = document.createElement('div');
         document.body.appendChild(host);
@@ -10543,6 +10593,27 @@ describe("全文翻译可见性锚点", () => {
         expect(runtime.requests).not.toHaveBeenCalled();
         expect(getFullPageTranslationDiagnostic()).toBeUndefined();
     });
+    it.each([1, 14])('初扫分片先遇到 %i 条导航：给首屏标题让位，久等时先处理已发现项', async count => {
+        Object.defineProperty(window, 'innerHeight', {configurable: true, value: 600});
+        runtime.config.fullPageTranslationMode = 'all';
+        runtime.config.maxConcurrentTranslations = 1;
+        document.body.innerHTML = `<nav>${Array.from({length: count}, (_, i) => `<p>Menu item ${i}</p>`).join('')}</nav>
+            <article><h2>Here is the first news story.</h2></article>`;
+        runtime.candidates = Array.from(document.querySelectorAll<HTMLElement>('p,h2'), (element, i) => {
+            setLayoutBox(element, 500, 24);
+            setViewportRect(element, 25 * i);
+            return {element, kind: 'content', reason: 'visible'};
+        });
+        // 每个发现步骤占一片。长菜单需要超过 160 ms，不能一直空等。
+        let clock = 0;
+        replaceGlobal('performance', {now: () => clock += 9});
+        autoTranslateEnglishPage();
+        await finishScheduledWork();
+        const ordered = runtime.requests.mock.calls.flatMap(([texts]) => texts);
+        expect(ordered[0]).toBe(count === 1 ? 'Here is the first news story.' : 'Menu item 0');
+        expect(new Set(ordered).size).toBe(count + 1);
+    });
+
     it.each(['remove', 'replace'] as const)('分片发现期间 %s 文档根不会继续旧扫描或误报无正文，新根仍可翻译', async change => {
         Object.defineProperty(document, 'readyState', {configurable: true, value: 'complete'});
         runtime.config.fullPageTranslationMode = 'all'; runtime.config.display = 1;

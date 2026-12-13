@@ -943,6 +943,10 @@ function drainFullPage(session: FullPageSession): void {
             continue;
         }
         const pendingMeta = session.pendingMetadata.get(key); const forceFailedRequest = pendingMeta?.forceFailedRequest === true;
+        // 初扫可能只走到导航栏；等下一扫描切片补入正文，避免先把所有槽位占满。
+        // 每个切片结束都会重新唤醒 drain；大页面和只有菜单的页面也不无限等待。
+        if (session.activeDiscovery?.root === document.documentElement && !session.modal && !forceFailedRequest
+            && !scrolling && (priority.readingRank ?? 0) <= 0 && priority.ageMs < 160) break;
         removeFullPagePending(session, key, candidate);
         session.inFlightCandidates.set(key, candidate);
         if (priority.band === 'background') session.foregroundDispatchesSinceBackground = 0;

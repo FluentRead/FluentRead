@@ -28,7 +28,7 @@ export function createReadingAppearanceRuntime(ports: ReadingAppearancePorts) {
     };
     const saved = () => Object.prototype.hasOwnProperty.call(ports.sites(), domain()) ? ports.sites()[domain()] : undefined;
     const font = () => pageFont ?? saved() ?? 'original';
-    const state = () => ({status: 'success', font: font(), remembered: saved() !== undefined,
+    const state = () => ({status: 'success', font: font(), savedFont: saved() ?? null,
         domain: domain(), documentToken});
     function sync() {ports.controller.setEnabled(!disposed && active && ports.enabled() && font() === 'system');}
     function routeChanged() {

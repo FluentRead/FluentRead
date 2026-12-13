@@ -20,10 +20,10 @@ describe('reading appearance content composition', () => {
         const document = {location: {href: 'https://notexample.org/'}} as Document;
         const runtime = createContentReadingAppearance(document, () => true);
         runtime.activate();
-        expect(await runtime.handle({type: 'getReadingAppearanceState'})).toMatchObject({remembered: false, font: 'original'});
+        expect(await runtime.handle({type: 'getReadingAppearanceState'})).toMatchObject({savedFont: null, font: 'original'});
         document.location.href = 'https://library.example.org/';
         const state = await runtime.handle({type: 'getReadingAppearanceState'});
-        expect(state).toMatchObject({remembered: true, font: 'system', domain: 'example.org'});
+        expect(state).toMatchObject({savedFont: 'system', font: 'system', domain: 'example.org'});
         await runtime.handle({type: 'setReadingAppearance', font: 'original', remember: false,
             documentToken: (state as {documentToken: string}).documentToken});
         expect(mocks.config.readingAppearanceSites).toEqual({'other.org': 'original'});
@@ -46,7 +46,7 @@ describe('reading appearance content composition', () => {
         const runtime = createContentReadingAppearance(document, () => true, undefined, {setReadingSystem: mocks.setReadingSystem});
         runtime.activate();
         expect(await runtime.handle({type: 'getReadingAppearanceState'})).toMatchObject({
-            status: 'success', font: 'original', remembered: false, domain: 'example.com',
+            status: 'success', font: 'original', savedFont: null, domain: 'example.com',
         });
         expect(mocks.setEnabled).toHaveBeenLastCalledWith(false);
         expect(mocks.config.readingAppearanceSites).toBeUndefined();

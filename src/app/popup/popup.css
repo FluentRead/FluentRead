@@ -1149,9 +1149,14 @@ footer > button { justify-self: end; }
 .reading-appearance-entry { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); cursor: pointer; text-align: left; }
 .reading-appearance-entry > span:first-child { color: var(--brand-strong); font: 600 15px system-ui, sans-serif; }
 .reading-appearance-entry strong { font-size: 12px; }
-.reading-appearance-entry small { flex: 1; color: var(--muted); font-size: 11px; }
+.reading-appearance-entry small { flex: 1; color: var(--muted); font-size: 11px; text-align: end; }
+.reading-appearance-entry:hover:not(:disabled) { border-color: var(--brand); }
+.reading-appearance-entry:focus-visible, .reading-appearance-site button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .reading-appearance-entry:disabled, .reading-appearance-content button:disabled { opacity: .5; cursor: not-allowed; }
 .reading-appearance-hint { margin: 8px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.reading-appearance-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.reading-appearance-actions .secondary-action { flex: 1; margin-top: 0; }
-.reading-appearance-save { flex-shrink: 0; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink); font-size: 11px; cursor: pointer; }
+.reading-appearance-content .chips .selected::before { content: ""; display: inline-block; width: 5px; height: 9px; margin-inline-end: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.reading-appearance-site { overflow-wrap: anywhere; }
+.reading-appearance-site button { max-width: 48%; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); background: var(--surface); color: var(--ink); font-size: 12px; cursor: pointer; }
+.reading-appearance-site .reading-appearance-save { border-color: transparent; background: var(--fr-color-brand-action, var(--brand-strong)); color: var(--fr-on-brand, white); font-weight: 600; }
+.reading-appearance-save:hover:not(:disabled) { background: var(--fr-color-brand-action-hover, var(--brand)); }
+.reading-appearance-forget:hover:not(:disabled) { border-color: var(--muted); }

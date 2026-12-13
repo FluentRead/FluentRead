@@ -8,7 +8,7 @@ import type {PopupActiveTab} from './pageContracts'
 
 export type ReadingFont = 'original' | 'system'
 export interface ReadingAppearanceState {
-  font: ReadingFont; remembered: boolean; busy: boolean; ready: boolean; error: string
+  font: ReadingFont; savedFont: ReadingFont | null; busy: boolean; ready: boolean; error: string
 }
 interface ReadingAppearanceMessage {type: string; font?: ReadingFont; remember?: boolean; documentToken?: string}
 interface Ports {
@@ -37,16 +37,20 @@ export function createReadingAppearanceActions(ports: Ports) {
       const message: ReadingAppearanceMessage = font === undefined ? {type: 'getReadingAppearanceState'}
         : {type: 'setReadingAppearance', font, documentToken, ...(remember === undefined ? {} : {remember})}
       const response = await ports.send(expected.tabId, message) as {
-        status?: unknown; font?: unknown; remembered?: unknown; documentToken?: unknown
+        status?: unknown; font?: unknown; savedFont?: unknown; documentToken?: unknown
       } | undefined
       if (!owns()) return
-      if (!response || response.status !== 'success' || (response.font !== 'original' && response.font !== 'system') || typeof response.remembered !== 'boolean'
+      if (!response || response.status !== 'success' || (response.font !== 'original' && response.font !== 'system')
+        || (response.savedFont !== null && response.savedFont !== 'original' && response.savedFont !== 'system')
         || typeof response.documentToken !== 'string' || !response.documentToken
         || (font !== undefined && response.documentToken !== documentToken)) {
         state.ready = false
         throw new Error('unavailable')
       }
-      state.font = response.font;state.remembered = response.remembered;documentToken = response.documentToken;state.ready = true
+      state.font = response.font
+      state.savedFont = response.savedFont
+      documentToken = response.documentToken
+      state.ready = true
     } catch {
       if (owns()) state.error = 'popup.readingAppearance.error'
     } finally {if (owns()) state.busy = false}

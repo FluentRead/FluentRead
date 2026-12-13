@@ -51,7 +51,7 @@ describe('reading appearance page lifecycle', () => {
         const h = setup();
         expect(await h.get()).toEqual({status: 'disabled'});
         h.runtime.activate();
-        expect(await h.get()).toMatchObject({font: 'original', remembered: false, domain: 'example.com', documentToken: 'doc'});
+        expect(await h.get()).toMatchObject({font: 'original', savedFont: null, domain: 'example.com', documentToken: 'doc'});
         expect(await h.set('system')).toMatchObject({font: 'system'});
         expect(h.controller.setEnabled).toHaveBeenLastCalledWith(true);
         expect(h.persist).not.toHaveBeenCalled();
@@ -64,14 +64,14 @@ describe('reading appearance page lifecycle', () => {
     });
     it('remembers only explicitly, clears preference, and follows config on the next page', async () => {
         const h = setup(); h.runtime.activate();
-        expect(await h.set('system', true)).toMatchObject({remembered: true});
+        expect(await h.set('system', true)).toMatchObject({savedFont: 'system'});
         expect(h.persist).toHaveBeenLastCalledWith({'example.com': 'system'});
         await h.set('original');
         h.navigate('https://news.example.com/article#part');
-        expect(await h.get()).toMatchObject({font: 'original'});
+        expect(await h.get()).toMatchObject({font: 'original', savedFont: 'system'});
         h.navigate('https://news.example.com/next');
         expect(await h.get()).toMatchObject({font: 'system'});
-        expect(await h.set('system', false)).toMatchObject({font: 'system', remembered: false});
+        expect(await h.set('system', false)).toMatchObject({font: 'system', savedFont: null});
         h.navigate('https://news.example.com/third');
         expect(await h.get()).toMatchObject({font: 'original'});
         h.setSites({'example.com': 'system'}); h.runtime.sync();
@@ -94,7 +94,7 @@ describe('reading appearance page lifecycle', () => {
         const h = setup(); h.runtime.activate();
         h.persist.mockRejectedValueOnce(new Error('storage failure'));
         expect(await h.set('system', true)).toEqual({status: 'failed'});
-        expect(await h.get()).toMatchObject({font: 'original', remembered: false});
+        expect(await h.get()).toMatchObject({font: 'original', savedFont: null});
         h.navigate('file:///tmp/article');
         expect(await h.set('system', true)).toEqual({status: 'unsupported'});
         expect(await h.set('system')).toMatchObject({font: 'system'});
@@ -124,7 +124,7 @@ describe('reading appearance route and suspension ownership', () => {
         h.changeUrl(`https://example.com/${route.replace('/1', '/2')}`);
         expect(await h.set('original', true, before.documentToken)).toEqual({status: 'stale'});
         expect(h.persist).not.toHaveBeenCalled();
-        expect(await h.get()).toMatchObject({font: 'original', remembered: false});
+        expect(await h.get()).toMatchObject({font: 'original', savedFont: null});
         expect(h.controller.setEnabled).toHaveBeenLastCalledWith(false);
     });
     it('preserves preview and token on ordinary anchors and identical route notifications', async () => {

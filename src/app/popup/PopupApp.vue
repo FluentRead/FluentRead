@@ -461,7 +461,7 @@
               <button v-else-if="activeDrawer === 'selection'" class="switch compact" type="button" role="switch" :aria-label="t('popup.selectionTranslation')" :aria-checked="config.selectionTranslatorMode !== 'disabled'" data-testid="selection-enable" :onClick="drawerActions.selection"><i /></button>
             </div>
             <p v-if="activeDrawer === 'hover' && quickHoverProfiles.length" class="independent-profile-note">{{ t('popup.quickTranslation.defaultOnly', {count: quickHoverProfiles.length}) }}</p>
-            <p v-if="activeDrawer === 'readingAppearance'" class="independent-profile-note">{{ t('popup.readingAppearance.description') }}</p>
+            <p v-if="activeDrawer === 'readingAppearance'">{{ t('popup.readingAppearance.previewHint') }}</p>
           </div>
         </div>
         <button type="button" aria-label="关闭" :onClick="drawerActions.close">×</button>
@@ -471,29 +471,26 @@
         <PopupServices ref="servicesPanel" :config="config" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" :onConfigureService="drawerActions.configureService" />
       </div>
       <div v-else-if="activeDrawer === 'readingAppearance'" class="drawer-content reading-appearance-content" data-i18n-ignore :aria-busy="readingAppearance.busy">
-        <div class="choice-block">
-          <label>{{ t('popup.readingAppearance.font') }}</label>
-          <div class="chips two" role="group" :aria-label="t('popup.readingAppearance.font')">
-            <button type="button" :class="{selected: readingAppearance.ready && readingAppearance.font === 'original'}"
-              :aria-pressed="readingAppearance.ready && readingAppearance.font === 'original'" :disabled="!readingAppearance.ready || readingAppearance.busy" :onClick="readingButtons.original">{{ t('popup.readingAppearance.original') }}</button>
-            <button type="button" :class="{selected: readingAppearance.ready && readingAppearance.font === 'system'}"
-              :aria-pressed="readingAppearance.ready && readingAppearance.font === 'system'" :disabled="!readingAppearance.ready || readingAppearance.busy" :onClick="readingButtons.system">{{ t('popup.readingAppearance.system') }}</button>
-          </div>
+        <div class="chips two" role="group" :aria-label="t('popup.readingAppearance.font')">
+          <button type="button" :class="{selected: readingAppearance.ready && readingAppearance.font === 'original'}"
+            :aria-pressed="readingAppearance.ready && readingAppearance.font === 'original'" :disabled="!readingAppearance.ready || readingAppearance.busy" :onClick="readingButtons.original">{{ t('popup.readingAppearance.original') }}</button>
+          <button type="button" :class="{selected: readingAppearance.ready && readingAppearance.font === 'system'}"
+            :aria-pressed="readingAppearance.ready && readingAppearance.font === 'system'" :disabled="!readingAppearance.ready || readingAppearance.busy" :onClick="readingButtons.system">{{ t('popup.readingAppearance.system') }}</button>
         </div>
-        <p class="reading-appearance-hint">{{ t('popup.readingAppearance.previewHint') }}</p>
-        <div class="setting-row">
-          <span><strong>{{ t('popup.readingAppearance.remember') }}</strong><small>{{ pageState.domain || t('popup.readingAppearance.currentSite') }} · {{ readingAppearance.remembered ? t('popup.readingAppearance.saved') : t('popup.readingAppearance.unsaved') }}</small></span>
-          <button class="reading-appearance-save" type="button" :disabled="!readingAppearance.ready || readingAppearance.busy" :onClick="readingButtons.remember">{{ t('popup.readingAppearance.save') }}</button>
+        <p v-if="config.browserDefaultTranslationFont" class="reading-appearance-hint">{{ t('popup.readingAppearance.translationHint') }}</p>
+        <div v-if="readingAppearance.ready" class="setting-row reading-appearance-site">
+          <span>
+            <strong>{{ pageState.domain || t('popup.readingAppearance.currentSite') }}</strong>
+            <small role="status">{{ t('popup.readingAppearance.nextVisit', {font: t(readingAppearance.savedFont === 'system' ? 'popup.readingAppearance.system' : 'popup.readingAppearance.original')}) }}</small>
+          </span>
+          <button v-if="readingAppearance.font === 'system' && readingAppearance.savedFont !== 'system'" class="reading-appearance-save" type="button"
+            :disabled="readingAppearance.busy" :onClick="readingButtons.remember">{{ t('popup.readingAppearance.save') }}</button>
+          <button v-else-if="readingAppearance.savedFont" class="reading-appearance-forget" type="button"
+            :disabled="readingAppearance.busy" :onClick="readingButtons.forget">{{ t('popup.readingAppearance.forget') }}</button>
         </div>
-        <p v-if="readingAppearance.remembered" class="reading-appearance-hint">{{ t('popup.readingAppearance.savedHint') }}</p>
-        <div class="reading-appearance-actions">
-          <button class="secondary-action" type="button" :disabled="!readingAppearance.ready || readingAppearance.busy" :onClick="readingButtons.restore">{{ t('popup.readingAppearance.restore') }}</button>
-          <button class="secondary-action" type="button" :disabled="!readingAppearance.ready || readingAppearance.busy || !readingAppearance.remembered" :onClick="readingButtons.forget">{{ t('popup.readingAppearance.forget') }}</button>
-        </div>
-        <p class="reading-appearance-hint">{{ t('popup.readingAppearance.forgetHint') }}</p>
+        <p v-else-if="!readingAppearance.error" class="reading-appearance-hint" role="status">{{ t('popup.readingAppearance.loading') }}</p>
         <p v-if="readingAppearance.error" class="notice error" role="alert">{{ t(readingAppearance.error) }}</p>
         <button v-if="readingAppearance.error" class="secondary-action" type="button" :disabled="readingAppearance.busy" :onClick="readingButtons.retry">{{ t('popup.readingAppearance.retry') }}</button>
-        <p v-else class="reading-appearance-hint" role="status">{{ readingAppearance.busy ? t('popup.readingAppearance.applying') : readingAppearance.ready ? t('popup.readingAppearance.ready') : t('popup.readingAppearance.loading') }}</p>
       </div>
       <PopupSecondaryDrawerContent
         v-else
@@ -1074,7 +1071,7 @@ let cacheController: AbortController | undefined;
 const tabSource = createPopupTabSource(window.location?.search || '', {
   get: id => browser.tabs.get(id), query: () => browser.tabs.query({active: true, currentWindow: true}),
 }, getEmbeddedPopupTabId());
-const readingAppearance = reactive<ReadingAppearanceState>({font: 'original', remembered: false, busy: false, ready: false, error: ''});
+const readingAppearance = reactive<ReadingAppearanceState>({font: 'original', savedFont: null, busy: false, ready: false, error: ''});
 const readingContext = useSettingsActionContext(() => popupContext.active.value && config.value.on && !currentSiteExtensionDisabled.value && !currentPdfSource.value && drawerVisible.value && activeDrawer.value === 'readingAppearance',
   () => [pageState.tabId, pageState.url, pageContext.revision.value]);
 const readingActions = createReadingAppearanceActions({state: readingAppearance, active: () => readingContext.active.value,
@@ -1086,7 +1083,7 @@ const readingButtons = computed(() => {
   const bind = (action: () => Promise<void>) => () => {if (current()) return action()};
   return {original: bind(() => readingActions.set('original')), system: bind(() => readingActions.set('system')),
     remember: bind(() => readingActions.set(readingAppearance.font, true)), forget: bind(() => readingActions.set(readingAppearance.font, false)),
-    restore: bind(() => readingActions.set('original')), retry: bind(() => readingActions.read())};
+    retry: bind(() => readingActions.read())};
 });
 const pageActions = createPopupPageActions({state: pageState, config: () => config.value, active: () => pageContext.active.value,
   warning: () => credentialWarning.value || '', getTab: tabSource.getTab,

@@ -232,6 +232,7 @@ export class Config {
     featureModels: Record<string, IMapping>; // 各功能按服务保存的显式模型覆盖，缺失表示跟随服务默认模型
     discoveredModels: Record<string, string[]>; // 各服务最近一次从供应商目录拉取的可用模型列表
     videoTranslationEnabled: boolean; // 是否启用视频字幕翻译 Beta
+    videoBilibiliEnabled: boolean; // 是否在 B 站启用视频字幕功能（默认关闭，需在设置中主动开启）
     videoMeetingAutoEnabled: boolean; // 自动开启会议平台的本地字幕显示
     videoCourseAutoStart: VideoCourseAutoStart; // 每个课程站点分别决定新视频是否自动翻译
     videoPreferHumanSubtitles: boolean; // 优先使用目标语言人工字幕
@@ -487,6 +488,7 @@ export class Config {
         this.featureModels = {};
         this.discoveredModels = {};
         this.videoTranslationEnabled = true; // 默认开启视频字幕翻译
+        this.videoBilibiliEnabled = false; // 默认不对 B 站开放视频字幕功能，需在设置中主动开启
         this.videoMeetingAutoEnabled = true;
         this.videoCourseAutoStart = normalizeVideoCourseAutoStart(undefined);
         this.videoPreferHumanSubtitles = true;

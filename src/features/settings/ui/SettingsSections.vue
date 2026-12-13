@@ -398,9 +398,12 @@
           <FeatureEnableCard :model-value="config.videoTranslationEnabled" title="视频字幕翻译" :description="t('video.description')" @update:model-value="handleVideoTranslationEnabledChange" />
           <template v-if="config.videoTranslationEnabled">
             <p v-if="selectedVideoServiceUnavailableMessage" class="video-service-warning" role="status">{{ selectedVideoServiceLabel }} · {{ selectedVideoServiceUnavailableMessage }}</p>
+            <SettingsItem :label="t('video.bilibili.enabled')" :description="t('video.bilibili.enabledDescription')">
+              <el-switch v-model="config.videoBilibiliEnabled" class="settings-toggle" :aria-label="t('video.bilibili.enabled')" data-testid="video-bilibili-enabled" />
+            </SettingsItem>
             <SettingsItem :label="t('video.course.auto')">
               <div class="video-course-auto-sites" role="group" :aria-label="t('video.course.auto')">
-                <div v-for="site in VIDEO_COURSE_PLATFORMS" :key="site" class="video-course-auto-site">
+                <div v-for="site in visibleCourseAutoSites" :key="site" class="video-course-auto-site">
                   <span>{{ courseSiteLabels[site] }}</span>
                   <el-switch v-model="config.videoCourseAutoStart[site]" size="small" class="settings-toggle" :aria-label="`${courseSiteLabels[site]} ${t('video.course.auto')}`" :data-video-course-auto="site" />
                 </div>
@@ -592,6 +595,7 @@
 import SettingsPanel from './components/SettingsPanel.vue';
 import {VIDEO_COURSE_PLATFORMS} from '@/src/core/config/videoCourse';
 const courseSiteLabels = {bilibili: 'Bilibili', udemy: 'Udemy', edx: 'edX'};
+const visibleCourseAutoSites = computed(() => VIDEO_COURSE_PLATFORMS.filter(site => site !== 'bilibili' || config.value.videoBilibiliEnabled));
 import ServiceRepairReturn from './services/ServiceRepairReturn.vue';
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
 

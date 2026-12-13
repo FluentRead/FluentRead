@@ -1405,6 +1405,7 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         const biliCfg = new Config();
         biliCfg.on = true;
         biliCfg.videoTranslationEnabled = true;
+        biliCfg.videoBilibiliEnabled = true;
         biliCfg.videoSubtitleVisible = true;
         biliCfg.personalCorrectionsEnabled = true;
         biliCfg.videoSourceLanguage = 'ja';

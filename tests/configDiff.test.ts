@@ -1571,6 +1571,7 @@ describe('配置差异与等值比较边界覆盖', () => {
             featureModels: {},
             discoveredModels: {},
             smartRouting: {thinkingByTier: {simple: 'off', standard: 'low', complex: 'high'}},
+            videoBilibiliEnabled: false,
             videoCourseAutoStart: {bilibili: false, udemy: true, edx: false},
             videoSourceLanguage: 'auto',
             videoSubtitleAppearance: {skin: 'classic', position: 'bottom', fontScale: 100, backgroundVisible: true, backgroundOpacity: 56, bilingualOrder: 'original-first', outlineStyle: 'skin', karaoke: false, readingAnnotation: false},
@@ -1624,6 +1625,7 @@ describe('配置差异与等值比较边界覆盖', () => {
                 apiKey: ['hidden'],
             },
             smartRouting: {thinkingByTier: {simple: false, standard: 'medium', complex: 'max', extraTier: 'on', apiKey: 'hidden'}},
+            videoBilibiliEnabled: true,
             videoCourseAutoStart: {bilibili: true, udemy: false, edx: true, customSite: true, apiKey: true},
             videoSourceLanguage: 'ja',
             videoSubtitleAppearance: {skin: 'glass', position: 'top', fontScale: 120, backgroundVisible: false, backgroundOpacity: 0, bilingualOrder: 'translation-first', outlineStyle: 'stroke', karaoke: true, readingAnnotation: true},
@@ -1674,6 +1676,7 @@ describe('配置差异与等值比较边界覆盖', () => {
             {key: 'imageTranslationMangaSites', label: '自定义漫画网站', before: '无', after: 'manga.example.com/read、root.example.com、未设置'},
         ]));
         expect(group(result, 'videoSubtitles')?.changes).toEqual(expect.arrayContaining([
+            {key: 'videoBilibiliEnabled', label: '在 B 站启用视频字幕', before: '关闭', after: '开启'},
             {key: 'videoCourseAutoStart', label: '课程网站自动翻译', before: 'B站：关闭、Udemy：开启、edX：关闭', after: 'B站：开启、Udemy：关闭、edX：开启、customSite：开启'},
             {key: 'videoSourceLanguage', label: '视频原语言', before: '自动检测', after: '日本語'},
             {key: 'videoSubtitleAppearance', label: '视频字幕外观', before: '经典 · 底部 · 字号 100% · 背景透明度 56%', after: '玻璃 · 顶部 · 字号 120% · 无背景 · 译文在上 · 轮廓：描边 · 逐字高亮 · 读音标注'},

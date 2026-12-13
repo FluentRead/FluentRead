@@ -9,6 +9,8 @@
   "本地识别速度跟不上播放，已停止以保护浏览器性能，请暂停后重试": "本機辨識速度跟不上播放，已停止以保護瀏覽器效能，請暫停後重試",
   "媒体位置或倍速已改变，请重新开始本地字幕": "媒體位置或倍速已改變，請重新開始本機字幕",
   "video.description": "翻譯影片和網頁會議字幕，不上傳音影片。",
+  "video.bilibili.enabled": "在 B 站啟用影片字幕",
+  "video.bilibili.enabledDescription": "預設不在 B 站播放器顯示字幕入口，開啟後可使用雙語字幕與本機 AI 字幕",
   "video.learning.title": "完整句學習",
   "video.learning.close": "關閉學習",
   "video.learning.fragment": "字幕片段",

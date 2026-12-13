@@ -21,7 +21,7 @@ Enable **Caption mode shortcut** under **Settings → Translation & Interaction 
 
 | Category | Platforms & highlights |
 | --- | --- |
-| Streaming & video | YouTube (human captions first), Bilibili (standard / multi-P / PGC), Netflix, Prime Video, Disney+, TED, Vimeo, X |
+| Streaming & video | YouTube (human captions first), Bilibili (standard / multi-P / PGC; off by default, opt in via Settings), Netflix, Prime Video, Disney+, TED, Vimeo, X |
 | Online courses | Udemy (auto-attaches across lessons), Coursera, edX (with sentence study & export) |
 | Web meetings | Google Meet, Microsoft Teams, Zoom Web (`/wc/`) — translates live platform captions without recording or cloud transcription |
 | Missing captions & local files | X, Bilibili, standard HTML media, and local audio/video via in-browser Whisper or local Qwen3 ASR |

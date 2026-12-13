@@ -68,6 +68,8 @@
   "video.learning.dock": "비디오 안으로 이동",
   "video.learning.resize": "패널 높이 조절",
   "video.course.toggle": "FluentRead 자막",
+  "video.bilibili.enabled": "Bilibili 동영상 자막 사용",
+  "video.bilibili.enabledDescription": "기본적으로 Bilibili 플레이어에 자막 진입점을 표시하지 않습니다. 활성화하면 이중 언어 자막과 로컬 AI 자막을 사용할 수 있습니다",
   "video.course.auto": "동영상을 열면 번역",
   "video.course.off": "자막이 꺼져 있습니다",
   "video.course.loading": "자막 로딩 중…",

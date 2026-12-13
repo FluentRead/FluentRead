@@ -1504,12 +1504,17 @@ describe('设置父模板分区字段与编辑确认',()=>{
     });
     it('视频关闭保留独立服务、原语种、人工字幕和词库偏好，恢复时继续可编辑',async()=>{
         const f=await settingsUiFixture('settings-video',{service:'google',videoService:'microsoft',videoTranslationEnabled:true,glossaryEnabled:true});
+        expect(f.state.config.videoBilibiliEnabled).toBe(false);
+        expect(f.data.uiPorts.has('el-switch:Bilibili video.course.auto')).toBe(false);
+        expect(f.data.uiPorts.has('el-switch:Udemy video.course.auto')).toBe(true);
+        await f.emit('el-switch:video.bilibili.enabled','update:modelValue',true);expect(f.state.config.videoBilibiliEnabled).toBe(true);
+        await f.port('el-switch:Bilibili video.course.auto');
         await f.emit('el-select:视频原语言','update:modelValue','ja');expect(f.state.config.videoSourceLanguage).toBe('ja');
         await f.emit('el-switch:会议平台自动开启双语字幕','update:modelValue',true);expect(f.state.config.videoMeetingAutoEnabled).toBe(true);
         await f.emit('el-switch:优先使用人工字幕','update:modelValue',false);expect(f.state.config.videoPreferHumanSubtitles).toBe(false);
         await f.emit('glossary:','update:modelValue',[]);expect(f.state.config.videoGlossaryIds).toEqual([]);
         await f.emit('feature:视频字幕翻译','update:modelValue',false);expect(f.state.config.videoTranslationEnabled).toBe(false);
-        expect(f.state.config).toMatchObject({videoService:'microsoft',videoSourceLanguage:'ja',videoMeetingAutoEnabled:true,videoPreferHumanSubtitles:false,videoGlossaryIds:[]});
+        expect(f.state.config).toMatchObject({videoService:'microsoft',videoSourceLanguage:'ja',videoBilibiliEnabled:true,videoMeetingAutoEnabled:true,videoPreferHumanSubtitles:false,videoGlossaryIds:[]});
         await f.emit('feature:视频字幕翻译','update:modelValue',true);expect((await f.port('el-select:视频原语言')).attrs.disabled).toBe(false);expect(f.query).not.toHaveBeenCalled();
 
         // 重新开启视频翻译时，若其已启用的字幕模式快捷键与现有功能冲突，自动关闭字幕模式快捷键避免双重占用

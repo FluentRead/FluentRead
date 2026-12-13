@@ -49,6 +49,7 @@ When no native captions exist, audio is decoded and transcribed locally in your 
 - **Local Qwen3 ASR (vLLM)**: Run `vllm serve Qwen/Qwen3-ASR-1.7B --host 127.0.0.1 --port 8000` locally and connect to `http://127.0.0.1:8000` (loopback only).
 - **Phonetics & word highlight**: Optional romaji, Korean romanization, pinyin, and transliteration for Russian, Greek, Arabic, Hindi, and Thai, plus word-by-word progress highlights on YouTube and X.
 - **Full sentence study**: Click **Start sentence study** on videos with complete captions—press <kbd>←</kbd> / <kbd>→</kbd> to step sentences, <kbd>R</kbd> to loop, <kbd>Q</kbd> to pause at sentence end, request on-demand AI notes, or save timestamps to the [Learning center](/en/guide/vocabulary-book).
+- **Optional AI sentence splitting** is off by default. Choose a service and model in Video Subtitles, then click the split button in the study panel to send just the current passage and candidate boundary IDs. Text and timing stay intact. Cancellation or failure keeps local splits. Unavailable in private windows.
 - **Media limits**: DRM-protected streams and CORS-blocked audio cannot be decoded locally.
 
 ## Troubleshooting

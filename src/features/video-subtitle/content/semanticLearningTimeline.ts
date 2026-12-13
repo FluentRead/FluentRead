@@ -6,9 +6,13 @@
  */
 import {sha256Hex} from '@/src/shared/function/sha256';
 import {buildVideoSentenceTimeline, createVideoSentenceTimeIndex, joinVideoSentenceCueText, normalizeVideoSentenceCueText, type VideoSentence} from './sentenceTimeline';
-import {canUseWholeCueSemanticUnit, hasRuleSentenceEnd, segmentPlayableSemanticCues, type SemanticUnit} from '../semanticSegmentation';
+import {canUseWholeCueSemanticUnit, hasRuleSentenceEnd, segmentPlayableSemanticCues, type SemanticUnit, type PlayableSemanticUnit} from '../semanticSegmentation';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
-interface SemanticLearningSentence extends VideoSentence {playbackGroupId: string}
+interface SemanticLearningSentence extends VideoSentence {playbackGroupId: string; semanticStart?: number}
+
+export interface SemanticOverride {source: string; units: PlayableSemanticUnit[]}
+/** 仅对主动请求过的组核对精确原文和时间；未使用 AI 的全轨无需额外序列化。 */
+export const semanticSourceKey = (cues: readonly VideoSubtitleCue[]) => JSON.stringify(cues.map(cue => [cue.text, cue.startMs, cue.durationMs]));
 
 interface CachedGroupCue {
   text: string;
@@ -28,20 +32,22 @@ function formatSemanticUnit(unit: SemanticUnit, cues: readonly VideoSubtitleCue[
   return text;
 }
 
-export function buildSemanticLearningTimeline(cues: readonly VideoSubtitleCue[]): SemanticLearningSentence[] {
+export function buildSemanticLearningTimeline(cues: readonly VideoSubtitleCue[], overrides?: ReadonlyMap<string, SemanticOverride>): SemanticLearningSentence[] {
   const result: SemanticLearningSentence[] = [];
   let previousSourceEnded = true;
   for (const group of buildVideoSentenceTimeline(cues)) {
     const groupStartConfirmed = previousSourceEnded;
     const lastCue = cues[group.cueIndices[group.cueIndices.length - 1]];
     previousSourceEnded = group.boundary === 'gap' || hasRuleSentenceEnd(lastCue.text);
-    if (group.cueIndices.length === 1 && canUseWholeCueSemanticUnit(lastCue.text)) {
+    const candidate = overrides?.get(group.id);
+    const refined = candidate && candidate.source === semanticSourceKey(group.cueIndices.map(index => cues[index])) ? candidate.units : undefined;
+    if (!refined && group.cueIndices.length === 1 && canUseWholeCueSemanticUnit(lastCue.text)) {
       result.push({...group, complete: groupStartConfirmed, playbackGroupId: group.id});
       continue;
     }
     const groupCues = group.cueIndices.map(index => cues[index]);
     const cacheKey = `${group.id}\0${groupStartConfirmed ? 1 : 0}\0${groupCues.length}`;
-    const cached = groupSegmentCache.get(cacheKey);
+    const cached = !refined && groupSegmentCache.get(cacheKey);
     if (cached && cached.cues.every((item, index) => item.text === groupCues[index].text
       && item.startMs === groupCues[index].startMs
       && item.durationMs === groupCues[index].durationMs)) {
@@ -58,7 +64,7 @@ export function buildSemanticLearningTimeline(cues: readonly VideoSubtitleCue[])
       return start;
     });
     let units: ReturnType<typeof segmentPlayableSemanticCues>;
-    try { units = segmentPlayableSemanticCues(groupCues); }
+    try { units = refined ?? segmentPlayableSemanticCues(groupCues); }
     catch {
       result.push({...group, complete: group.complete && groupStartConfirmed, playbackGroupId: group.id});
       continue;
@@ -73,10 +79,12 @@ export function buildSemanticLearningTimeline(cues: readonly VideoSubtitleCue[])
         startMs: unit.playback.startMs, endMs: unit.playback.endMs,
         cueIndices: unit.cueIndices.map(index => group.cueIndices[index]),
         complete: unit.complete && (unit.start > 0 || groupStartConfirmed),
-        playbackGroupId: group.id};
+        playbackGroupId: group.id, semanticStart: unit.start};
       groupResult.push(entry);
       result.push({...entry, cueIndices: [...entry.cueIndices]});
     }
+    // 用户显式请求的结果只属于当前面板，绝不写入共享规则缓存。
+    if (refined) continue;
     groupSegmentCache.set(cacheKey, {
       cues: groupCues.map(({text, startMs, durationMs}) => ({text, startMs, durationMs})),
       units: groupResult,

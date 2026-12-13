@@ -6,6 +6,7 @@
  * 字素保护：先处理用户与自动术语，普通单行正文两端的完整 emoji 与间距留在本地原位回填，正文内部的 emoji 叠加同一占位符协议；摘要不强制保留，用户译法优先且未配置词库的翻译也受保护。兼容重试仅接受无用户术语和结构标记的单行正文，检查 emoji 字素顺序及默认术语的原写法和次数。
  */
 import {findGlossaryMatches, GlossaryPlaceholderError, protectGlossaryText, type GlossaryProtectionEntry} from '@/src/core/glossary';
+import {services} from '@/src/core/config/catalog';
 import {hasOnlyCommonWebTerms, matchCommonWebTerms} from '@/src/core/glossary/commonWebTerms';
 import {DocumentInlineMarkerError, documentInlineMarkerRanges, normalizeDocumentInlineMarkers, validateDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 import {findDocumentLiteralTerms} from '@/src/core/translation/documentLiterals';
@@ -56,6 +57,13 @@ export function prepareGlossaryRequest(message: TranslationRequestMessage, curre
     if (!plan.entries.length && (summary || !hasEmojiLiterals(message.origin))) return {message: documentContext
         ? attachTranslationProviderConfig({...message}, current) : message,
         restore: (result: unknown) => validateDocumentTranslationResult(current, message.origin, result, targetLanguage)};
+    // Small local models can translate “Python” but corrupt long __FRTERM_ identifiers.
+    // Keep ordinary technical terms in context and verify them before caching the result.
+    if (plan.automatic.length && (message.serviceOverride || current.service) === services.localTranslation
+        && !hasEmojiLiterals(message.origin)) {
+        const restore = prepareLiteralValidation(message, current, false);
+        if (restore) return {message, restore};
+    }
     const originals = Array.isArray(message.origin) ? message.origin : [message.origin];
     const packets = originals.map((text, index) => {
         const terms = documentContext
@@ -98,11 +106,15 @@ const reservedProtectionMarker = /FRTERM|FRCODE|___FLUENTREAD_|<\/?g[1-9]\d*(?:\
 
 /** 占位符校验失败时只允许普通正文使用原始 emoji 再试，结构与术语仍走原有严格校验。 */
 export function prepareLiteralEmojiRetry(message: TranslationRequestMessage, current: TranslationProviderConfigSnapshot) {
+    return prepareLiteralValidation(message, current, true);
+}
+
+function prepareLiteralValidation(message: TranslationRequestMessage, current: TranslationProviderConfigSnapshot, requireEmoji: boolean) {
     const {origin} = message;
     if (typeof origin !== 'string' || current.glossaryMatchContext?.context === 'document'
         || /[\r\n]/u.test(origin) || reservedProtectionMarker.test(origin)) return undefined;
     const original = findEmojiLiteralRanges(origin).map(range => origin.slice(range.start, range.end));
-    if (!original.length || !/\p{L}/u.test(origin)) return undefined;
+    if ((requireEmoji && !original.length) || !/\p{L}/u.test(origin)) return undefined;
     const {entries, automatic} = getGlossaryProtectionPlan(current, origin);
     if (entries.length !== automatic.length) return undefined;
     const commonTerms = (value: string) => automatic.length

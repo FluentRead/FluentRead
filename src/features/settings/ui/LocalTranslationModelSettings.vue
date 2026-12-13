@@ -50,14 +50,16 @@
         </div>
         <div class="local-model-foot">
           <div class="local-model-specs">
-            <span class="local-model-size">{{ formatBytes(state(item.value).totalBytes) }}</span>
+            <span v-if="nativeModel === item.value" class="local-model-status is-ready" role="status"><Check aria-hidden="true" />{{ nativeBackend }}</span>
+            <span v-else class="local-model-size">{{ formatBytes(state(item.value).totalBytes) }}</span>
             <span class="local-model-dot" aria-hidden="true">·</span>
-            <span class="local-model-status" :class="{'is-ready': state(item.value).phase === 'ready'}" role="status" aria-live="polite"><Check v-if="state(item.value).phase === 'ready'" aria-hidden="true" />{{ loaded ? t(`settings.localTranslation.phase.${state(item.value).phase}`) : t('settings.localTranslation.statusReading') }}</span>
+            <span v-if="nativeModel === item.value && state(item.value).phase === 'idle'" class="local-model-status">{{ t('localCompanion.status.ready') }}</span>
+            <span v-else class="local-model-status" :class="{'is-ready': state(item.value).phase === 'ready'}" role="status" aria-live="polite"><Check v-if="state(item.value).phase === 'ready'" aria-hidden="true" />{{ loaded ? t(`settings.localTranslation.phase.${state(item.value).phase}`) : t('settings.localTranslation.statusReading') }}</span>
           </div>
-          <div class="local-model-action-buttons" @click.stop>
+          <div class="local-model-action-buttons" :class="{'native-ready': nativeModel === item.value}" @click.stop>
             <button v-if="canDelete(item.value)" type="button" class="local-models-icon" :disabled="!active || busy.has(item.value) || state(item.value).phase === 'removing'" :aria-label="t('modelCache.removeNamed', {name: modelName(item)})" :title="t('settings.localTranslation.remove')" :onClick="actions.remove.bind(null, item)"><Delete aria-hidden="true" /></button>
             <button v-if="isDownloading(item.value)" type="button" class="local-models-button" :disabled="!active || busy.has(item.value)" :onClick="actions.pause.bind(null, item.value)"><VideoPause aria-hidden="true" />{{ t('settings.localTranslation.pause') }}</button>
-            <button v-else-if="state(item.value).phase !== 'ready' && !item.legacy" type="button" class="local-models-button primary" :disabled="!active || !modelSupported(item) || !loaded || busy.has(item.value) || state(item.value).phase === 'removing'" :onClick="actions.download.bind(null, item.value)"><Download aria-hidden="true" />{{ t(state(item.value).phase === 'error' ? 'settings.localTranslation.retry' : state(item.value).phase === 'paused' ? 'settings.localTranslation.resume' : 'settings.localTranslation.download') }}</button>
+            <button v-else-if="state(item.value).phase !== 'ready' && !item.legacy" type="button" class="local-models-button primary" :disabled="!active || !modelSupported(item) || !loaded || busy.has(item.value) || state(item.value).phase === 'removing'" :onClick="actions.download.bind(null, item.value)"><Download aria-hidden="true" />{{ downloadLabel(item.value) }}</button>
           </div>
         </div>
         <div v-if="showProgress(item.value) || state(item.value).error || supported && !modelSupported(item)" class="local-model-progress">
@@ -142,6 +144,8 @@ import {
   type LocalTranslationModel, type LocalTranslationModelId,
 } from '@/src/core/config/localTranslation'
 import {browserCapabilities} from '@/src/platform/browser/capabilities'
+import {LOCAL_COMPANION_MESSAGE_TYPE, LOCAL_COMPANION_PREFS_STORAGE_KEY, LOCAL_COMPANION_PAIRING_STORAGE_KEY} from '@/src/core/config/localCompanion'
+import type {LocalCompanionStatusSnapshot} from '@/src/services/local-companion/router'
 import {supportsHunyuanTranslation, supportsOpusTranslation} from '@/src/platform/browser/localTranslationSupport'
 import {useUiI18n} from '@/src/ui/i18n'
 import FieldHelp from './components/FieldHelp.vue'
@@ -152,10 +156,17 @@ const {t} = useUiI18n()
 const {active, capture, revision} = useSettingsActionContext(() => props.active, () => [props.config, props.context, props.service])
 const supported = browserCapabilities.extensionDom
 const hunyuanSupported = supportsHunyuanTranslation()
+const companion = ref<LocalCompanionStatusSnapshot>()
+const nativeModel = computed(() => {
+  const info = companion.value
+  return info?.state === 'ready' && info.preferences.routing.llm && getLocalTranslationModel(info.llmModel).engine === 'hunyuan'
+    ? info.llmModel : undefined
+})
+const nativeBackend = computed(() => companion.value?.hardware || companion.value?.serviceName)
 const opusSupported = supportsOpusTranslation()
 function modelSupported(model: LocalTranslationModel): boolean {
   if (!supported) return false
-  if (model.engine === 'hunyuan') return hunyuanSupported
+  if (model.engine === 'hunyuan') return hunyuanSupported || model.value === nativeModel.value
   return model.engine !== 'opus' || opusSupported
 }
 const defaultModel = DEFAULT_LOCAL_TRANSLATION_MODEL
@@ -213,11 +224,19 @@ const taskIndex = computed(() => new Map(tasks.value.map(task => [task.model, ta
 const visibleModels = computed(() => LOCAL_TRANSLATION_MODELS.filter(
   (model) => (!model.legacy && !model.supersededBy)
     || selectedModel.value === model.value
+    || nativeModel.value === model.value
     || state(model.value).downloadedBytes > 0
     || state(model.value).phase !== 'idle',
 ))
-const selectedReady = computed(() => loaded.value && modelSupported(getLocalTranslationModel(selectedModel.value)) && state(selectedModel.value).phase === 'ready')
+const selectedReady = computed(() => selectedModel.value === nativeModel.value ||
+  (loaded.value && modelSupported(getLocalTranslationModel(selectedModel.value)) && state(selectedModel.value).phase === 'ready'))
 function modelName(model: LocalTranslationModel): string { return model.nameKey ? t(model.nameKey) : model.label }
+function downloadLabel(model: LocalTranslationModelId): string {
+  const {phase} = state(model)
+  if (phase === 'error') return t('settings.localTranslation.retry')
+  if (phase === 'paused') return t('settings.localTranslation.resume')
+  return model === nativeModel.value ? t('settings.localTranslation.downloadBackup') : t('settings.localTranslation.download')
+}
 function state(model: LocalTranslationModelId): LocalTranslationDownloadState {
   return taskIndex.value.get(model) || idleStates.get(model)!
 }
@@ -239,9 +258,15 @@ function applySnapshot(value: unknown, authoritative = true): void {
     return previous && previous.updatedAt > task.updatedAt ? previous : task
   })
 }
+async function refreshCompanion(current: () => boolean, request: number): Promise<void> {
+  const reply = await browser.runtime.sendMessage({type: LOCAL_COMPANION_MESSAGE_TYPE, action: 'status'})
+    .catch(() => undefined) as {snapshot?: LocalCompanionStatusSnapshot} | undefined
+  if (current() && request === readGeneration) companion.value = reply?.snapshot
+}
 async function refresh(current = capture()): Promise<void> {
   if (!current() || !supported) return
   const request = ++readGeneration
+  void refreshCompanion(current, request)
   const observedSnapshot = snapshotRevision
   try {
     const response = await browser.runtime.sendMessage({type: 'fluentReadGetLocalTranslationModelState'}) as {success?: boolean} | undefined
@@ -326,7 +351,12 @@ async function tryTranslation(current = capture()): Promise<void> {
     const response = await browser.runtime.sendMessage({type: 'fluentReadTryLocalTranslation', requestId: id, model: selectedModel.value, text: trialText.value, targetLanguage: trialTarget.value}) as {success?: boolean; result?: string; error?: string} | undefined
     if (!response?.success || !response.result) throw new Error(response?.error || 'translation')
     if (current() && trialId === id) { trialResult.value = response.result; trialSeconds.value = ((performance.now() - started) / 1000).toFixed(1) }
-  } catch (error) { if (current() && trialId === id) trialError.value = t(localTranslationErrorKey(error)) }
+  } catch (error) {
+    if (current() && trialId === id) {
+      trialError.value = t(localTranslationErrorKey(error))
+      if (nativeModel.value) void refreshCompanion(current, readGeneration)
+    }
+  }
   finally { if (trialId === id) { trialBusy.value = false; trialId = undefined } }
 }
 watch(selectedModel, () => {
@@ -392,6 +422,7 @@ watch(() => [mounted.value, revision.value], () => {
   readGeneration++
   cancelTrial()
   loaded.value = false
+  companion.value = undefined
   loadError.value = false
   operationError.value = ''
   trialResult.value = ''
@@ -399,7 +430,9 @@ watch(() => [mounted.value, revision.value], () => {
   if (!mounted.value || !active.value || !supported) return
   const current = capture()
   const storageChanged = (changes: Record<string, browser.Storage.StorageChange>, area: string) => {
-    if (current() && area === 'local' && changes[LOCAL_TRANSLATION_DOWNLOAD_STATE_KEY]) applySnapshot(changes[LOCAL_TRANSLATION_DOWNLOAD_STATE_KEY].newValue)
+    if (!current() || area !== 'local') return
+    if (changes[LOCAL_TRANSLATION_DOWNLOAD_STATE_KEY]) applySnapshot(changes[LOCAL_TRANSLATION_DOWNLOAD_STATE_KEY].newValue)
+    if (changes[LOCAL_COMPANION_PREFS_STORAGE_KEY] || changes[LOCAL_COMPANION_PAIRING_STORAGE_KEY]) void refreshCompanion(current, readGeneration)
   }
   browser.storage.onChanged.addListener(storageChanged)
   stopObserving = () => browser.storage.onChanged.removeListener(storageChanged)
@@ -454,6 +487,7 @@ onUnmounted(() => {mounted.value = false;stopObserving?.()})
 .local-models-mirror-hint { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
 .local-model-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; min-width: 0; }
 .local-model-specs { display: flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: wrap; }
+.native-ready .local-models-button.primary { background: var(--surface-soft); color: var(--muted); }
 .local-model-size { font-size: 11px; line-height: 1.4; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .local-model-dot { font-size: 11px; line-height: 1.4; color: var(--line-strong, var(--muted)); opacity: .8; }
 .local-model-status { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; line-height: 1.4; color: var(--muted); white-space: nowrap; }

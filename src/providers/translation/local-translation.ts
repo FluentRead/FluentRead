@@ -12,7 +12,7 @@ import {resolveConfiguredModel, services} from '@/src/core/config/catalog';
 import {normalizeLocalTranslationModel, localTranslationErrorKey} from '@/src/core/config/localTranslation';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
-import {localTranslationOffscreenAdapter} from '@/src/platform/offscreen/localTranslation';
+import {translateLocal} from '@/src/services/local-companion/translation';
 
 async function localTranslation(message: TranslationProviderRequest<string>): Promise<string> {
     if (import.meta.env.BROWSER === 'userscript' || !browserCapabilities.extensionDom) {
@@ -28,7 +28,7 @@ async function localTranslation(message: TranslationProviderRequest<string>): Pr
     const timeoutMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
         ? Math.max(1, message.requestTimeoutMs)
         : 120_000;
-    return localTranslationOffscreenAdapter.translate({
+    return translateLocal({
         model,
         text: message.origin,
         sourceLanguage,

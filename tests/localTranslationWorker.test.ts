@@ -394,7 +394,7 @@ describe('actual local translation Worker message boundary', () => {
     });
 
     it('computes dynamic max tokens with generous CJK/Latin headroom and bounded caps', async () => {
-        const {computeLocalTranslationMaxTokens} = await import('@/src/features/local-translation/offscreen/translation.worker');
+        const {computeLocalTranslationMaxTokens} = await import('@/src/core/translation/localInference');
         expect(computeLocalTranslationMaxTokens('Sign in', 'opus')).toBe(64);
         expect(computeLocalTranslationMaxTokens('Sign in', 'hunyuan')).toBe(96);
         expect(computeLocalTranslationMaxTokens('性价比', 'opus')).toBe(64);

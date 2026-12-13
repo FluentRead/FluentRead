@@ -58,6 +58,7 @@
       "tests/writingPrecheck.test.ts",
       "tests/writingPrecheckUi.test.ts",
       "tests/localCompanion.test.ts",
+      "tests/localCompanionBridge.test.ts",
       "tests/fullPageRuntimeHelpers.test.ts",
       "tests/useServiceCatalogActions.test.ts",
       "tests/videoRuntimeMenuControls.test.ts",

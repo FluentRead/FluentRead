@@ -7,9 +7,11 @@
 
 import {
     LOCAL_COMPANION_CAPABILITIES,
+    companionChatModel,
     normalizeLocalCompanionBaseUrl,
     normalizeLocalCompanionPreferences,
     type CompanionCapabilitiesManifest,
+    type CompanionCapabilityDescriptor,
     type LocalCompanionCapability,
     type LocalCompanionConnectionState,
     type LocalCompanionPreferences,
@@ -39,6 +41,7 @@ export interface LocalCompanionStatusSnapshot {
     readonly maskedToken: string;
     readonly protocolVersion?: '1.0' | '1.1';
     readonly hardware?: string;
+    readonly llmModel?: string;
     readonly serviceName?: string;
     readonly serviceVersion?: string;
     readonly discoveredCapabilities: readonly LocalCompanionCapability[];
@@ -59,18 +62,21 @@ export interface LocalCompanionRouterOptions {
     readonly now?: () => number;
 }
 
+interface ComputeRequest<T> {
+    readonly capability: LocalCompanionCapability;
+    readonly accepts?: (descriptor: CompanionCapabilityDescriptor) => boolean;
+    readonly invokeCompanion: (endpoint: string, baseUrl: string) => Promise<T>;
+    readonly runBrowserFallback: () => Promise<T>;
+    readonly signal?: AbortSignal;
+}
+
 export interface LocalCompanionRouter {
     getStatusSnapshot(forceProbe?: boolean): Promise<LocalCompanionStatusSnapshot>;
     testConnection(): Promise<LocalCompanionStatusSnapshot>;
     pair(code: string): Promise<LocalCompanionStatusSnapshot>;
     unpair(): Promise<LocalCompanionStatusSnapshot>;
     updatePreferences(patch: Partial<LocalCompanionPreferences>): Promise<LocalCompanionStatusSnapshot>;
-    routeCompute<T>(request: {
-        readonly capability: LocalCompanionCapability;
-        readonly invokeCompanion: (endpoint: string) => Promise<T>;
-        readonly runBrowserFallback: () => Promise<T>;
-        readonly signal?: AbortSignal;
-    }): Promise<ComputeRouteOutcome<T>>;
+    routeCompute<T>(request: ComputeRequest<T>): Promise<ComputeRouteOutcome<T>>;
 }
 
 const DEFAULT_CAPABILITY_CACHE_TTL_MS = 15_000;
@@ -132,7 +138,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             };
         }
 
-        if (forceProbe) {
+        if (forceProbe || (pairing.paired && now() >= cooldownUntil && (!cachedManifest || now() - cachedAt >= cacheTtlMs))) {
             try {
                 await loadManifest(preferences.baseUrl, true);
             } catch (error) {
@@ -161,6 +167,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
                 ? {
                     protocolVersion: cachedManifest.version,
                     hardware: cachedManifest.service.hardware,
+                    llmModel: companionChatModel(cachedManifest.capabilities.llm),
                     serviceName: cachedManifest.service.name,
                     serviceVersion: cachedManifest.service.version,
                 }
@@ -204,6 +211,8 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
                     ...(patch.routing ?? {}),
                 },
             });
+            // A pairing belongs to one loopback origin, not to every port on the machine.
+            if (next.baseUrl !== current.baseUrl) await options.client.unpair(current.baseUrl);
             await options.prefsStore.write(next);
             if (next.baseUrl !== current.baseUrl || !next.enabled) {
                 resetCache();
@@ -212,12 +221,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             }
             return buildSnapshot(false);
         },
-        async routeCompute<T>(request: {
-            readonly capability: LocalCompanionCapability;
-            readonly invokeCompanion: (endpoint: string) => Promise<T>;
-            readonly runBrowserFallback: () => Promise<T>;
-            readonly signal?: AbortSignal;
-        }): Promise<ComputeRouteOutcome<T>> {
+        async routeCompute<T>(request: ComputeRequest<T>): Promise<ComputeRouteOutcome<T>> {
             const rawPrefs = await options.prefsStore.read();
             const preferences = normalizeLocalCompanionPreferences(rawPrefs);
             if (!preferences.enabled) {
@@ -247,7 +251,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             }
 
             const handleCompanionError = async (error: unknown): Promise<ComputeRouteOutcome<T>> => {
-                if (request.signal?.aborted) throw error;
+                request.signal?.throwIfAborted();
                 const code = error instanceof LocalCompanionError ? error.code : 'unreachable';
                 lastErrorCode = code;
                 lastCheckedAt = now();
@@ -269,7 +273,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             }
 
             const descriptor = manifest.capabilities[request.capability];
-            if (!descriptor) {
+            if (!descriptor || (request.accepts && !request.accepts(descriptor))) {
                 return {
                     route: 'browser-fallback',
                     result: await request.runBrowserFallback(),
@@ -278,7 +282,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             }
 
             try {
-                const result = await request.invokeCompanion(descriptor.endpoint);
+                const result = await request.invokeCompanion(descriptor.endpoint, preferences.baseUrl);
                 degraded = false;
                 lastErrorCode = undefined;
                 return {route: 'companion', result};

@@ -10,6 +10,7 @@ import {resolve} from 'node:path';
 import {parseHTML} from 'linkedom';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import * as vue from 'vue';
+import browser from 'webextension-polyfill';
 import {
     DEFAULT_LOCAL_COMPANION_BASE_URL,
     DEFAULT_LOCAL_COMPANION_PREFERENCES,
@@ -434,9 +435,9 @@ describe('Local Companion loopback client, unified router, and background handle
         });
         expect(disabledRoute).toEqual({route: 'browser', result: 'browser-ocr', fallbackReason: 'disabled'});
 
-        // Enable & test connection -> ready
-        await router.updatePreferences({enabled: true});
-        expect((await router.getStatusSnapshot()).state).toBe('disconnected');
+        // A paired cold worker discovers the model without a manual connection test.
+        expect(await router.updatePreferences({enabled: true})).toMatchObject({state: 'ready', hardware: 'apple-silicon-mlx'});
+        expect((await router.getStatusSnapshot()).discoveredCapabilities).toContain('ocr');
         const readySnap = await router.testConnection();
         expect(readySnap.state).toBe('ready');
         expect(readySnap.hardware).toBe('apple-silicon-mlx');
@@ -484,8 +485,8 @@ describe('Local Companion loopback client, unified router, and background handle
             capability: 'lint',
             signal: abortController.signal,
             invokeCompanion: async () => {
-                abortController.abort();
-                throw new DOMException('Aborted', 'AbortError');
+                abortController.abort(new DOMException('Aborted', 'AbortError'));
+                throw new Error('transport closed');
             },
             runBrowserFallback: abortedFallback,
         })).rejects.toThrow('Aborted');
@@ -536,9 +537,10 @@ describe('Local Companion loopback client, unified router, and background handle
         expect(pairedSnap.state).toBe('ready');
 
         // Changing baseUrl or disabling companion invalidates cache cleanly
-        await router.updatePreferences({baseUrl: 'http://127.0.0.1:18746'});
+        expect((await router.updatePreferences({baseUrl: 'http://127.0.0.1:18746'})).paired).toBe(false);
         await router.updatePreferences({baseUrl: DEFAULT_LOCAL_COMPANION_BASE_URL, enabled: false});
         await router.updatePreferences({enabled: true});
+        await router.pair(VALID_PAIR_CODE);
 
         // Corrupted stored baseUrl triggers invalid-endpoint fallback cleanly
         const corruptedRouter = createLocalCompanionRouter({
@@ -599,6 +601,7 @@ describe('Local Companion loopback client, unified router, and background handle
     });
 
     it('handles background messages with trusted sender check and default storage adapter', async () => {
+        vi.stubGlobal('browser', browser);
         vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
             const url = String(input);
             if (url.endsWith('/v1/fluentread/pair')) return jsonResponse({bridgeToken: VALID_TOKEN});
@@ -863,6 +866,8 @@ describe('LocalCompanionSettings Vue behavior and token discipline', () => {
         expect(container.querySelector('[data-testid="companion-status-pill"]')?.getAttribute('data-status')).toBe('ready');
         expect(container.querySelector('[data-testid="companion-hardware-badge"]')?.textContent).toContain('apple-silicon-mlx');
         expect(container.querySelectorAll('[data-discovered-cap]').length).toBe(3);
+        expect(container.querySelectorAll('[data-routing-item]').length).toBe(3);
+        expect(container.querySelector('[data-testid="companion-route-llm"]')).toBeNull();
 
         // Pairing code mask toggle (linear eye SVG icon, no bare circle) + safety shield icon + invalid code error + valid pair + routing switch + unpair
         const pairInput = container.querySelector('[data-testid="companion-pair-input"]')!;

@@ -27,6 +27,7 @@ import * as Vue from 'vue';
 import LocalTranslationModelSettings from '@/src/features/settings/ui/LocalTranslationModelSettings.vue';
 import {normalizeConfig} from '@/src/core/config/model';
 import * as models from '@/src/core/config/localTranslation';
+import {LOCAL_COMPANION_PREFS_STORAGE_KEY} from '@/src/core/config/localCompanion';
 import {createLocalTranslationBackgroundHandlers} from '@/src/features/local-translation/background/handlers';
 import {createBackgroundMessageRouter, createBackgroundRuntimeMessageListener} from '@/src/services/messaging/backgroundRouter';
 
@@ -157,6 +158,27 @@ async function leave(h: View, reason: string) {
 async function reopen(h: View) {h.cached.value = false;h.state.active = true;await settle();}
 
 describe('local translation actual mounted page ownership', () => {
+    it('enables trials only for the paired model, without marking its browser cache downloaded', async () => {
+        const h = await mount(false);
+        const model = models.LOCAL_TRANSLATION_MODEL_IDS.hunyuan3;
+        const route = ports.send.getMockImplementation()!;
+        const snapshot = {state: 'ready', llmModel: model, hardware: 'CUDA0', preferences: {routing: {llm: true}}};
+        ports.send.mockImplementation(async (message: any) => message.type === 'fluentReadLocalCompanion'
+            ? {success: true, snapshot: structuredClone(snapshot)} : route(message));
+        await reopen(h);
+        expect(trialButton(h.host).disabled).toBe(true);
+        const card = h.host.querySelector<HTMLElement>(`[data-model="${model}"]`)!;
+        card.click();await settle();
+        expect(card.textContent).toContain('CUDA0');
+        expect(card.dataset.phase).toBe('idle');
+        expect(trialButton(h.host).disabled).toBe(false);
+        expect(h.backend.offscreen.prepare).not.toHaveBeenCalled();
+        snapshot.preferences.routing.llm = false;
+        for (const listener of ports.listeners) listener({[LOCAL_COMPANION_PREFS_STORAGE_KEY]: {}}, 'local');
+        await settle();
+        expect(trialButton(h.host).disabled).toBe(true);
+        expect(card.textContent).not.toContain('CUDA0');
+    });
     it('does not subscribe, read, or issue commands when initially inactive', async () => {
         const h = await mount(false);
         expect(ports.listeners.size).toBe(0);expect(ports.get).not.toHaveBeenCalled();expect(ports.send).not.toHaveBeenCalled();

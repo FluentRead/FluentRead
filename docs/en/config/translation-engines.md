@@ -45,6 +45,18 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 | **ZH ↔ EN lightweight pack** | ~239 MB | Fast everyday Chinese–English reading |
 | **JA / FR / DE / ES / RU ↔ EN packs** | ~214–239 MB | Lightweight bidirectional reading with English |
 
+### Run Hy-MT with Local Companion
+
+Use an existing model file for trial and page translations. With Node.js 22 and a recent `llama-server` build for your hardware (e.g. NVIDIA CUDA, AMD ROCm or Apple Metal), run this from the source checkout:
+
+```sh
+node scripts/local-companion/hy-mt.mjs /path/to/Hy-MT3-1.8B-Q4_K_M.gguf
+```
+
+Put `llama-server` on PATH or set `LLAMA_SERVER` to its path. The launcher uses automatic layer offload and prints the actual layer count. Already serving Hy-MT locally with MLX or another native runtime? Use `node scripts/local-companion/hy-mt.mjs --server-port 8000` instead. The server must expose `/v1/models` and `/v1/chat/completions` without a key and serve just one model named `Hy-MT3-1.8B…` or `Hy-MT2-1.8B…`. The server selects the device.
+
+Enable **Local Companion** under **Advanced & Privacy → Edge AI**, paste the one-time code from the terminal, then pick the matching model under **Translation services → Local model translation**. Pair again after restarting the companion. The browser download is optional and provides a fallback if the companion goes offline.
+
 ### Other offline engines
 
 - **Ollama (local):** Start Ollama locally, pull a model, and enter its name under **Aggregators & endpoints → Ollama (local)** (`http://127.0.0.1:11434`). On lower-spec machines, set concurrency to `1` under [Request limits](/en/config/#request-limits).

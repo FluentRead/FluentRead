@@ -42,8 +42,13 @@ export interface CompanionCapabilityDescriptor {
     readonly protocol: string;
     readonly endpoint: string;
     readonly engine?: string;
+    readonly model?: string;
     readonly languages?: readonly string[];
     readonly supportsInlineMarkup?: boolean;
+}
+
+export function companionChatModel(descriptor?: CompanionCapabilityDescriptor): string | undefined {
+    return descriptor?.protocol === 'openai-chat-completions' ? descriptor.model : undefined;
 }
 
 export interface CompanionCapabilitiesManifest {
@@ -217,6 +222,7 @@ export function parseCompanionCapabilities(raw: unknown): CompanionCapabilitiesM
         capabilities[cap] = {
             protocol: entry.protocol,
             endpoint: endpointCandidate,
+            ...(typeof entry.model === 'string' ? {model: entry.model} : {}),
             ...(typeof entry.engine === 'string' && entry.engine.trim() ? {engine: entry.engine.trim().slice(0, 64)} : {}),
             ...(languages && languages.length > 0 ? {languages} : {}),
             ...(entry.supportsInlineMarkup === true ? {supportsInlineMarkup: true} : {}),

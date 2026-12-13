@@ -12,7 +12,7 @@ import {
     getLocalTranslationModel, resolveOpusTranslationRepository,
     LOCAL_TRANSLATION_DTYPE, LOCAL_TRANSLATION_MODEL_REMOTE_HOST,
 } from '@/src/core/config/localTranslation';
-import {assertLocalTranslationOutput, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
+import {assertLocalTranslationOutput, computeLocalTranslationMaxTokens, hunyuanChatOptions, splitLocalTranslationText} from '@/src/core/translation/localInference';
 import {getTranslationArtifacts, matchTranslationArtifact, translationArtifactBlob} from './artifactStore';
 import {supportsHunyuanTranslation, supportsOpusTranslation} from '@/src/platform/browser/localTranslationSupport';
 import {configureOnnxWasmBackend, resolveOnnxWasmAssetPaths, withCompressedWasmBinary} from '@/src/shared/onnx/wasmBinary';
@@ -81,18 +81,6 @@ export function groupOpusChunksByLength(
 function maxOpusTranslators(): number {
     const memory = (globalThis.navigator as {deviceMemory?: unknown} | undefined)?.deviceMemory;
     return typeof memory === 'number' && memory >= 8 ? 2 : 1;
-}
-
-/** 按源文本脚本密度计算带充裕余量的输出 token 上限，防止短文本陷入失控生成。 */
-export function computeLocalTranslationMaxTokens(text: string, engine: 'hunyuan' | 'opus'): number {
-    let estimate = 0;
-    for (let index = 0; index < text.length; index++) {
-        estimate += text.charCodeAt(index) > 0x7f ? 4 : 1.25;
-    }
-    const margin = engine === 'hunyuan' ? 64 : 48;
-    const min = engine === 'hunyuan' ? 96 : 64;
-    const max = engine === 'hunyuan' ? 768 : 512;
-    return Math.min(max, Math.max(min, Math.ceil(estimate) + margin));
 }
 
 function hasStreamRepetition(streamed: string, pieceLength: number, source: string): boolean {
@@ -309,10 +297,8 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                 let repetitionAborted = false;
                 try {
                     await paceLocalInference(() => (engine as Wllama).createChatCompletion({
-                        messages: [{role: 'user', content: hunyuanTranslationPrompt(trimmed, request.sourceLanguage, request.targetLanguage)}],
-                        max_tokens: computeLocalTranslationMaxTokens(trimmed, 'hunyuan'),
-                        temperature: 0.7, top_p: 0.6, top_k: 20,
-                        penalty_repeat: 1.05, seed: 42, cache_prompt: true,
+                        ...hunyuanChatOptions(trimmed, request.sourceLanguage, request.targetLanguage),
+                        penalty_repeat: 1.05, cache_prompt: true,
                         stream: true,
                         abortSignal: chunkAbort.signal,
                         onData: (deltaChunk) => {

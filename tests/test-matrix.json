@@ -1008,6 +1008,7 @@
       "tests/sameTargetLanguageSlots.test.ts",
       "tests/sectionTranslationPicker.test.ts",
       "tests/sectionTranslationRemembered.test.ts",
+      "tests/secretInput.test.ts",
       "tests/sectionTranslationReminder.test.ts",
       "tests/sectionTranslationRulesUi.test.ts",
       "tests/selectionSettingsConsumer.test.ts",

@@ -102,15 +102,13 @@
   >
     <form id="github-gist-connection-form" class="gist-form" @submit.prevent="save">
       <label for="github-gist-token">{{ t('settings.cloudHub.gist.tokenLabel') }}</label>
-      <el-input
+      <SecretInput
         id="github-gist-token"
         v-model="draft.token"
-        type="password"
-        show-password
+        :reset-key="settingsVisible"
         :placeholder="connection?.hasToken ? t('settings.cloudHub.gist.tokenSaved') : t('settings.cloudHub.gist.tokenPlaceholder')"
         :disabled="settingsBusy"
         :maxlength="512"
-        autocomplete="new-password"
         data-testid="github-gist-token"
       />
       <p class="gist-hint">
@@ -204,6 +202,7 @@ import {githubGistSyncClient as connectionClient, type GitHubGistConnectionSumma
 import {CloudBackupRequestError, type CloudBackupPrepareOptions} from '@/src/services/config/cloudBackupClient';
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import RemoteConfigSync from './RemoteConfigSync.vue';
+import SecretInput from './components/SecretInput.vue';
 import {useSettingsActionContext} from '../model/useSettingsActionContext';
 
 defineProps<{

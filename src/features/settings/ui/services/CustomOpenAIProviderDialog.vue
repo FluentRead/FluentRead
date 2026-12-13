@@ -40,7 +40,7 @@
           </label>
           <label>
             <span>API Key <small>{{ translateLegacy('可选') }}</small></span>
-            <input :value="draft.apiKey" :onInput="actions.draft.bind(null, 'apiKey')" type="password" autocomplete="new-password" data-testid="custom-service-api-key" :placeholder="translateLegacy('留空表示暂不配置')" />
+            <input :value="draft.apiKey" :onInput="actions.draft.bind(null, 'apiKey')" type="text" class="custom-secret-input" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" data-secret-input data-secret-masked="true" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-testid="custom-service-api-key" :placeholder="translateLegacy('留空表示暂不配置')" />
           </label>
           <label>
             <span>{{ translateLegacy('首个模型') }}</span>
@@ -188,6 +188,8 @@ watch(() => [active.value, props.context, props.config], () => closeDialog(), {f
 .custom-provider-form > label > span { font-size: 12px; font-weight: 600; }
 .custom-provider-form > label > span small, .custom-provider-form > label > small { color: var(--muted, #8b93a4); font-size: 11px; font-weight: 400; line-height: 1.6; }
 .custom-provider-form input:not([type="radio"]) { box-sizing: border-box; width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid var(--line, #dfe3eb); border-radius: 8px; color: inherit; background: var(--surface, #fff); font: inherit; font-size: 13px; }
+.custom-provider-form input.custom-secret-input { -webkit-text-security: disc; }
+.custom-provider-form input.custom-secret-input::placeholder { -webkit-text-security: none; }
 .custom-provider-form input:focus-visible { outline: 2px solid var(--brand, #ef4776); outline-offset: 1px; }
 .custom-provider-form input[aria-invalid='true'] { border-color: var(--el-color-danger, #d9345e); }
 .custom-provider-form .field-error { color: var(--el-color-danger, #c52f58); }

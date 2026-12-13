@@ -154,7 +154,9 @@
     "settings.image.resourcesTitle": "识别资源与处理后端",
     "settings.image.sitesTitle": "支持的漫画网站",
     "settings.serviceManagedInGeneral": "可在「通用设置」切换服务",
-    "settings.harness.unsupportedService": "当前生效服务不支持 AI 讲解，请在通用设置中切换 AI 服务。"
+    "settings.harness.unsupportedService": "当前生效服务不支持 AI 讲解，请在通用设置中切换 AI 服务。",
+    "settings.services.keys.showValue": "显示密钥",
+    "settings.services.keys.hideValue": "隐藏密钥"
   },
   "legacy": {}
 }

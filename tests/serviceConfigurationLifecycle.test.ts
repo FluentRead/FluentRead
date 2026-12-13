@@ -20,7 +20,7 @@ vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: (...ar
 vi.mock('@/src/services/config/store', () => ({waitForConfigPersistenceQueue: () => queue(), requestConfigSave: (...args: unknown[]) => save(...args)}))
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => (globalThis as any)[key].uiI18n}))
 vi.mock('@/src/platform/chatgpt-plan/buildMode', () => ({chatGPTPlanDevelopmentEnabled: false}))
-vi.mock('element-plus', () => ({ElMessage: {success: (...args: unknown[]) => feedback(...args)}, ElTabs: {}, ElTabPane: {}}))
+vi.mock('element-plus', () => ({ElMessage: {success: (...args: unknown[]) => feedback(...args)}, ElTabs: {}, ElTabPane: {}, ElInput: {}}))
 vi.mock('element-plus/es/components/tabs/style/css', () => ({}))
 vi.mock('@/src/platform/browser/chromeTranslationPreparationRequest', () => ({chromeTranslationPreparationStore: {
   get: (...args: unknown[]) => read(...args), clear: (...args: unknown[]) => clear(...args), subscribe: (callback: (value: unknown) => void) => {
@@ -553,7 +553,7 @@ async function mountServiceClient(initialService = 'freeTranslation', developmen
   vi.doMock('@/src/features/settings/ui/services/RequestLimitSettings.vue', () => vi.importActual('@/src/features/settings/ui/services/RequestLimitSettings.vue'))
   vi.doMock('@/src/features/settings/ui/services/RequestLimitFields.vue', () => ({default: inputPort('request-limit-fields-port')}))
   vi.doMock('@/src/features/settings/ui/services/ChatGPTPlanSettings.vue', () => requestChatGPT())
-  vi.doMock('element-plus', () => ({ElMessage: {success: feedback}, ElTabs: display, ElTabPane: display}))
+  vi.doMock('element-plus', () => ({ElMessage: {success: feedback}, ElTabs: display, ElTabPane: display, ElInput: inputPort('el-input')}))
   let repairDocument: Document | undefined, focusElement: Element | ServiceClientNode | null, fallbackHeading: HTMLElement | undefined
   if (repair) {
     const parsed = parseHTML('<html><body><button data-section="settings-services" aria-current="page">Services</button><input><h4 tabindex="-1">Current service</h4></body></html>')

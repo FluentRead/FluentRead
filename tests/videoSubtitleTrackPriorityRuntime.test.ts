@@ -1842,6 +1842,21 @@ describe('public mounted YouTube timed cue selection and lifecycle', () => {
     f.emitVideo('timeupdate');await settle();expect(f.displayed().translated || '').toBe('');
   });
 
+  it('自动字幕跨行的短语只翻译一次，跨行播放不换译文，原文模式仍跟随原轨', async () => {
+    const first = 'we had to call', second = 'off the meeting because of the storm';
+    const phrase = `${first} ${second}`;
+    const f = fixture(undefined, 'youtube'); f.video.currentTime = .5; f.start();
+    f.emitTimedText([{startMs: 0, durationMs: 1600, text: first}, {startMs: 1600, durationMs: 2500, text: second}],
+      'https://www.youtube.com/api/timedtext?v=cue-proof&lang=en&kind=asr');
+    f.setCaption(first); await settle(); f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source: phrase, translated: translation(phrase)});
+    f.video.currentTime = 2.2; f.setCaption(second); f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source: phrase, translated: translation(phrase)});
+    f.changeConfig({videoSubtitleDisplayMode: 'original-only'}); await settle();
+    expect(f.displayed().source).toBe(second);
+    expect(ports.translate.mock.calls.map(([text]) => text)).toEqual([phrase]);
+  });
+
   it('普通当前句100次媒体更新只整理一次cue，保留译文与provider次数', async () => {
     ports.config.videoPreferHumanSubtitles = false;
     const text = 'The current subtitle sentence.';

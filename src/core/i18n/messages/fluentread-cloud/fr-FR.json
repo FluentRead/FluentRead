@@ -34,7 +34,7 @@
   "pipeline.local": "Chiffré localement",
   "pipeline.localSub": "Votre clé + sel aléatoire",
   "pipeline.cipher": "Texte chiffré seul",
-  "pipeline.cipherSub": "AES-256-GCM",
+  "pipeline.cipherSub": "Gzip + AES-256-GCM",
   "pipeline.server": "Illisible côté cloud",
   "pipeline.serverSub": "Clé perdue irrécupérable",
   "otp.title": "Connexion e-mail",
@@ -155,5 +155,13 @@
   "error.INVALID_INPUT": "Saisie invalide. Vérifiez et réessayez.",
   "error.PRIVACY_CONSENT_REQUIRED": "L’autorisation de collecte de l’adresse e-mail est requise pour vous connecter par e-mail.",
   "error.UNAVAILABLE": "Arrière-plan indisponible. Rechargez.",
-  "error.SERVER_ERROR": "Erreur du service cloud. Réessayez."
+  "error.SERVER_ERROR": "Erreur du service cloud. Réessayez.",
+  "env.save": "Enregistrer",
+  "env.change": "Modifier",
+  "env.current": "Actif",
+  "error.ACCOUNT_SUSPENDED": "Ce compte cloud a été suspendu par l’administrateur.",
+  "error.REGISTRATION_CLOSED": "Les nouvelles inscriptions sont fermées sur ce serveur.",
+  "error.EMAIL_NOT_ALLOWED": "Cette adresse e-mail n’est pas autorisée sur ce serveur.",
+  "error.REGISTRATION_LIMIT_REACHED": "Ce serveur a atteint sa limite d’utilisateurs.",
+  "error.INSTANCE_STORAGE_FULL": "La capacité totale de stockage de ce serveur est pleine."
 }

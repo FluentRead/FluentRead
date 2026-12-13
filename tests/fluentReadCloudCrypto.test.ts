@@ -115,14 +115,14 @@ describe('fluentread-cloud types & crypto primitives', () => {
         expect(isCloudStepUpPurpose('account_delete')).toBe(true);
         expect(isCloudStepUpPurpose('login')).toBe(false);
 
-        expect(FLUENTREAD_CLOUD_DEFAULT_ENABLED).toBe(false);
-        expect(FLUENTREAD_CLOUD_SYNC_ENABLED).toBe(false);
-        expect(resolveFluentReadCloudEnabled()).toBe(false);
+        expect(FLUENTREAD_CLOUD_DEFAULT_ENABLED).toBe(true);
+        expect(FLUENTREAD_CLOUD_SYNC_ENABLED).toBe(true);
+        expect(resolveFluentReadCloudEnabled()).toBe(true);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'true'})).toBe(true);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: ' 1 '})).toBe(true);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'false'})).toBe(false);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: '0'})).toBe(false);
-        expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'yes'})).toBe(false);
+        expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'yes'})).toBe(true);
 
         expect(FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL).toBe('https://cloud.thinkstu.com');
         expect(FLUENTREAD_CLOUD_RETIRED_API_URLS).toEqual(['https://cloud.fluentread.app']);
@@ -242,7 +242,7 @@ describe('fluentread-cloud types & crypto primitives', () => {
         }));
         expect(slotAad).toBe('fr-slot-env|v1|u1|v1|2|vocabulary|1|4|gzip+json');
         expect(buildSlotKdfInfo('settings')).toBe('fluentread:e2ee:v1:slot:settings');
-        expect(defaultEncodingForSlot('settings')).toBe('json');
+        expect(defaultEncodingForSlot('settings')).toBe('gzip+json');
         expect(defaultEncodingForSlot('vocabulary')).toBe('gzip+json');
 
         // Delimiter injection & identifier validation
@@ -285,7 +285,7 @@ describe('fluentread-cloud types & crypto primitives', () => {
             payload: {theme: 'dark', to: 'zh-Hans'},
             vmkKey: created.vmkKey,
         });
-        expect(encryptedSlot.envelope.encoding).toBe('json');
+        expect(encryptedSlot.envelope.encoding).toBe('gzip+json');
 
         // Unwrap using NFC-composed equivalent passphrase
         const unwrapped = await unwrapVaultMasterKey({
@@ -490,7 +490,8 @@ describe('fluentread-cloud types & crypto primitives', () => {
             vmkKey: otherVmk,
         })).rejects.toMatchObject({code: 'WRONG_PASSPHRASE'});
 
-        // Invalid JSON inside valid GCM ciphertext -> CORRUPTED_ENVELOPE
+        // Invalid JSON inside valid legacy uncompressed ('json') GCM ciphertext -> CORRUPTED_ENVELOPE,
+        // and verify valid legacy uncompressed ('json') settings envelopes remain backward-compatible + size-guarded!
         const hkdfSalt = crypto.getRandomValues(new Uint8Array(32));
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const subkey = await crypto.subtle.deriveKey(
@@ -501,6 +502,37 @@ describe('fluentread-cloud types & crypto primitives', () => {
             ['encrypt'],
         );
         const aad = buildSlotAad({userId: 'u1', vaultId: 'v1', vaultVersion: 1, slot: 'settings', schemaVersion: 1, revision: 1, encoding: 'json'});
+        const legacyValidCipher = await crypto.subtle.encrypt(
+            {name: 'AES-GCM', iv, additionalData: aad, tagLength: 128},
+            subkey,
+            new TextEncoder().encode(JSON.stringify({legacy: 'ok', pad: 'y'.repeat(64)})),
+        );
+        const legacyEnvelope = {
+            ...encSettings.envelope,
+            encoding: 'json' as const,
+            hkdf_salt_b64: encodeBase64(hkdfSalt),
+            iv_b64: encodeBase64(iv),
+            ciphertext_b64: encodeBase64(new Uint8Array(legacyValidCipher)),
+        };
+        const decLegacy = await decryptSlotPayload<{legacy: string; pad: string}>({
+            userId: 'u1',
+            vaultId: 'v1',
+            vaultVersion: 1,
+            slot: 'settings',
+            envelope: legacyEnvelope,
+            vmkKey,
+        });
+        expect(decLegacy.payload.legacy).toBe('ok');
+        await expect(decryptSlotPayload({
+            userId: 'u1',
+            vaultId: 'v1',
+            vaultVersion: 1,
+            slot: 'settings',
+            envelope: legacyEnvelope,
+            vmkKey,
+            maxPlaintextBytes: 16,
+        })).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
+
         const badJsonCipher = await crypto.subtle.encrypt(
             {name: 'AES-GCM', iv, additionalData: aad, tagLength: 128},
             subkey,
@@ -513,6 +545,7 @@ describe('fluentread-cloud types & crypto primitives', () => {
             slot: 'settings',
             envelope: {
                 ...encSettings.envelope,
+                encoding: 'json',
                 hkdf_salt_b64: encodeBase64(hkdfSalt),
                 iv_b64: encodeBase64(iv),
                 ciphertext_b64: encodeBase64(new Uint8Array(badJsonCipher)),
@@ -535,7 +568,7 @@ describe('fluentread-cloud types & crypto primitives', () => {
         expect(parseEncryptedSlotEnvelope(envelope).revision).toBe(5);
         expect(() => parseEncryptedSlotEnvelope(null)).toThrowError(FluentReadCloudError);
         expect(() => parseEncryptedSlotEnvelope({...envelope, format: 'bad'})).toThrowError(FluentReadCloudError);
-        expect(() => parseEncryptedSlotEnvelope({...envelope, encoding: 'gzip+json'})).toThrowError(FluentReadCloudError);
+        expect(() => parseEncryptedSlotEnvelope({...envelope, encoding: 'brotli' as never})).toThrowError(FluentReadCloudError);
         expect(() => parseEncryptedSlotEnvelope({...envelope, kdf_info: 'fluentread:e2ee:v1:slot:vocabulary'})).toThrowError(FluentReadCloudError);
         expect(() => parseEncryptedSlotEnvelope(envelope, {vaultId: 'other'})).toThrowError(FluentReadCloudError);
         expect(() => parseEncryptedSlotEnvelope(envelope, {vaultVersion: 1})).toThrowError(FluentReadCloudError);

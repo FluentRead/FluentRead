@@ -34,7 +34,7 @@
   "pipeline.local": "Шифрование с солью",
   "pipeline.localSub": "Ваш ключ + случ. соль",
   "pipeline.cipher": "Только шифротекст",
-  "pipeline.cipherSub": "AES-256-GCM",
+  "pipeline.cipherSub": "Gzip + AES-256-GCM",
   "pipeline.server": "Облако не читает",
   "pipeline.serverSub": "Утерянный ключ не вернуть",
   "otp.title": "Вход по почте",
@@ -155,5 +155,13 @@
   "error.INVALID_INPUT": "Некорректный ввод. Проверьте данные и повторите попытку.",
   "error.PRIVACY_CONSENT_REQUIRED": "Для входа по электронной почте требуется разрешение на сбор данных электронной почты.",
   "error.UNAVAILABLE": "Фоновый процесс недоступен. Обновите страницу.",
-  "error.SERVER_ERROR": "Ошибка сервиса. Повторите позже."
+  "error.SERVER_ERROR": "Ошибка сервиса. Повторите позже.",
+  "env.save": "Сохранить",
+  "env.change": "Изменить",
+  "env.current": "Активен",
+  "error.ACCOUNT_SUSPENDED": "Эта облачная учётная запись приостановлена администратором.",
+  "error.REGISTRATION_CLOSED": "Регистрация новых пользователей на этом сервере закрыта.",
+  "error.EMAIL_NOT_ALLOWED": "Этот адрес электронной почты не входит в разрешённый список сервера.",
+  "error.REGISTRATION_LIMIT_REACHED": "Достигнут лимит пользователей на этом сервере.",
+  "error.INSTANCE_STORAGE_FULL": "Общее хранилище этого сервера заполнено."
 }

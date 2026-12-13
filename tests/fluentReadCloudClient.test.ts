@@ -115,6 +115,18 @@ describe('fluentread-cloud HTTP client', () => {
             message: 'endpoint not found',
         });
         expect(fetchMock).toHaveBeenLastCalledWith('https://cloud.thinkstu.com/v1/auth/otp/request', expect.anything());
+
+        // v1.2 后端新增的访问控制与实例容量错误码透传校验
+        for (const [code, status] of [
+            ['ACCOUNT_SUSPENDED', 403],
+            ['REGISTRATION_CLOSED', 403],
+            ['EMAIL_NOT_ALLOWED', 403],
+            ['REGISTRATION_LIMIT_REACHED', 503],
+            ['INSTANCE_STORAGE_FULL', 507],
+        ] as const) {
+            fetchMock.mockResolvedValueOnce(jsonResponse({error: {code, message: `err ${code}`}}, status));
+            await expect(client.requestOtp('user@example.com')).rejects.toMatchObject({code, status});
+        }
     });
 
     it('handles health, OTP login, logout, and error responses', async () => {

@@ -426,7 +426,7 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         expect(setupStatus.slots.settings?.revision).toBe(1);
         expect(setupStatus.slots.vocabulary?.revision).toBe(1);
         expect(learningA.getLastScope()?.includeVocabularyContext).toBe(false);
-        expect(server.getSlotRaw('settings')?.envelope.encoding).toBe('json');
+        expect(server.getSlotRaw('settings')?.envelope.encoding).toBe('gzip+json');
         expect(server.getSlotRaw('vocabulary')?.envelope.encoding).toBe('gzip+json');
         expect(alarmsA.active.has(FLUENTREAD_CLOUD_AUTO_SYNC_ALARM)).toBe(true);
 

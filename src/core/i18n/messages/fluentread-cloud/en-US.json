@@ -34,7 +34,7 @@
   "pipeline.local": "Salted locally",
   "pipeline.localSub": "Your key + random salt",
   "pipeline.cipher": "Ciphertext only",
-  "pipeline.cipherSub": "AES-256-GCM",
+  "pipeline.cipherSub": "Gzip + AES-256-GCM",
   "pipeline.server": "Unreadable in cloud",
   "pipeline.serverSub": "Lost keys unrecoverable",
   "otp.title": "Email sign in",
@@ -155,5 +155,13 @@
   "error.INVALID_INPUT": "Invalid input. Please check and try again.",
   "error.PRIVACY_CONSENT_REQUIRED": "Email data collection permission is required to sign in by email.",
   "error.UNAVAILABLE": "Background unavailable. Reload and retry.",
-  "error.SERVER_ERROR": "Cloud service error. Retry shortly."
+  "error.SERVER_ERROR": "Cloud service error. Retry shortly.",
+  "env.save": "Save & use",
+  "env.change": "Change",
+  "env.current": "Active",
+  "error.ACCOUNT_SUSPENDED": "This cloud account has been suspended by the administrator.",
+  "error.REGISTRATION_CLOSED": "New account registration is closed on this server.",
+  "error.EMAIL_NOT_ALLOWED": "This email address is not on this server’s allowlist.",
+  "error.REGISTRATION_LIMIT_REACHED": "This server has reached its maximum user limit.",
+  "error.INSTANCE_STORAGE_FULL": "This server’s total storage capacity is full."
 }

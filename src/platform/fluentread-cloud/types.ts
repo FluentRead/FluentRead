@@ -13,10 +13,10 @@ export const FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL = 'https://cloud.thinkstu.co
 export const FLUENTREAD_CLOUD_RETIRED_API_URLS: readonly string[] = ['https://cloud.fluentread.app'];
 
 /**
- * 临时隐藏「FluentRead 云」同步入口（待服务端与界面调整就绪后恢复展示）。
- * 开启方式：将此默认值改为 true，或在构建时传入 VITE_FLUENTREAD_CLOUD_ENABLED=true。
+ * 默认启用「FluentRead 云」零知识加密同步入口（官方生产节点 https://cloud.thinkstu.com 已就绪）。
+ * 如需在特定构建中隐藏，可传入 VITE_FLUENTREAD_CLOUD_ENABLED=false。
  */
-export const FLUENTREAD_CLOUD_DEFAULT_ENABLED = false;
+export const FLUENTREAD_CLOUD_DEFAULT_ENABLED = true;
 
 export interface CloudRuntimeEnv {
     DEV?: boolean;
@@ -48,8 +48,8 @@ export const FLUENTREAD_CLOUD_SYNC_ENABLED = resolveFluentReadCloudEnabled(impor
 export const FLUENTREAD_CLOUD_PROD_API_URL = resolveCloudProdApiUrl(import.meta.env);
 export const FLUENTREAD_CLOUD_DEFAULT_API_URL = resolveCloudDefaultApiUrl(import.meta.env);
 
-export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 1024 * 1024;
-export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024;
+export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 500 * 1024;
+export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 500 * 1024;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT = 5;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_SLOTS = 4;
 
@@ -92,10 +92,15 @@ export type CloudErrorCode =
     | 'PRECONDITION_FAILED'
     | 'IDEMPOTENCY_CONFLICT'
     | 'QUOTA_EXCEEDED'
+    | 'INSTANCE_STORAGE_FULL'
     | 'PAYLOAD_TOO_LARGE'
     | 'RATE_LIMITED'
     | 'INVALID_OTP'
     | 'UNAUTHORIZED'
+    | 'ACCOUNT_SUSPENDED'
+    | 'REGISTRATION_CLOSED'
+    | 'EMAIL_NOT_ALLOWED'
+    | 'REGISTRATION_LIMIT_REACHED'
     | 'SLOT_NOT_FOUND'
     | 'ENDPOINT_NOT_FOUND'
     | 'INVALID_PASSPHRASE'

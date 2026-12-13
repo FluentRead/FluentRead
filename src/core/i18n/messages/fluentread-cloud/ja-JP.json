@@ -34,7 +34,7 @@
   "pipeline.local": "端末でソルト暗号化",
   "pipeline.localSub": "鍵 + ランダムソルト",
   "pipeline.cipher": "暗号文のみ送信",
-  "pipeline.cipherSub": "AES-256-GCM",
+  "pipeline.cipherSub": "Gzip 圧縮 + AES-256-GCM",
   "pipeline.server": "クラウド不可読",
   "pipeline.serverSub": "鍵紛失時は復元不可",
   "otp.title": "メールログイン",
@@ -155,5 +155,13 @@
   "error.INVALID_INPUT": "入力内容が無効です。確認してもう一度お試しください。",
   "error.PRIVACY_CONSENT_REQUIRED": "メールでログインするには、メールアドレスのデータ収集権限の許可が必要です。",
   "error.UNAVAILABLE": "バックグラウンドに接続できません。再読み込みしてください。",
-  "error.SERVER_ERROR": "クラウドサービスエラー。時間をおいて再試行してください。"
+  "error.SERVER_ERROR": "クラウドサービスエラー。時間をおいて再試行してください。",
+  "env.save": "保存して使用",
+  "env.change": "変更",
+  "env.current": "使用中",
+  "error.ACCOUNT_SUSPENDED": "このクラウドアカウントは管理者により停止されています。",
+  "error.REGISTRATION_CLOSED": "このサーバーでは新規登録が停止されています。",
+  "error.EMAIL_NOT_ALLOWED": "このメールアドレスは許可リストに含まれていません。",
+  "error.REGISTRATION_LIMIT_REACHED": "このサーバーのユーザー上限に達しました。",
+  "error.INSTANCE_STORAGE_FULL": "このサーバーの総ストレージ容量がいっぱいです。"
 }

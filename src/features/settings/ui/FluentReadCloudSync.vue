@@ -1,12 +1,12 @@
 <!--
 @file src/features/settings/ui/FluentReadCloudSync.vue
-文件职责：提供遵循统一状态横幅与编辑化信息密度原则的 FluentRead 零知识端到端加密云备份面板，完整覆盖未登录、邮箱 OTP、首次密钥设置、已解锁仪表盘、设备锁定、冲突、二次验证重置与自助删号全状态。
-主要内容：未登录态复用云同步顶部状态横幅（零知识徽章、官方/自建与 1 MB 空间摘要及透明披露浮层）、通栏三步零知识加密流程图与统一底部操作栏（左置自建服务地址入口、右置主登录按钮），生产构建隐藏本地开发/测试预设并对远程自建地址强制 HTTPS；待初始化（needs-setup）与锁定（locked）态隐藏下游仪表盘，仅呈现单一聚焦卡片；首次设密提供 12 位弱口令检测与紧凑本机留存选项；已解锁仪表盘支持按需开启词本及二级网页语境开关、API 密钥显式二次确认、独立配额刷新，以及收拢在「更多」中的二次验证码保险库重置与永久删除云端账号流程；全程消费语义 CSS 变量并遵守降动效与焦点规范。
+文件职责：提供极简、图标优先的 FluentRead 零知识端到端加密云同步面板，完整覆盖未登录、邮箱 OTP、内联首次设密、内联解锁、日常同步仪表盘、冲突处理、统一服务地址弹层与二次验证危险操作。
+主要内容：未登录态展示统一状态横幅、三步 Gzip+AES-256-GCM 零知识流程图与底部操作栏（左置当前节点地址芯片、右置登录按钮）；待初始化（needs-setup）与锁定（locked）态均采用内联单卡聚焦交互，消除冗余二次弹窗与额外点击；已解锁仪表盘聚焦「立即同步」、三联同步范围、自动同步与 500 KB 空间计量，将「服务地址」「本机留存」「换密钥 / 锁定 / 退出」与危险区收敛于折叠「更多」中；统一「服务地址」弹层采用「检测连接 + 保存并使用」一步式交互，移除嵌套卡片与重复按钮。
 模块边界：只通过注入或默认的 fluentReadCloudBridge 与后台通信，不直接发起 fetch、读写令牌或接触底层密钥存储；组件卸载或弹窗关闭时立即清空内存口令草稿与计时器。
 -->
 <template>
   <section class="fr-cloud" :aria-busy="busy" data-testid="fluentread-cloud-sync">
-    <!-- 状态 A：未登录（复用统一状态横幅 + 通栏三步加密流 + 底部统一操作栏） -->
+    <!-- 状态 A：未登录 -->
     <div v-if="!status || status.authState === 'logged-out'" class="fr-cloud-logged-out" data-testid="fr-cloud-logged-out">
       <div class="cloud-hero fr-cloud-logged-out-hero" data-testid="fr-cloud-logged-out-hero">
         <div class="cloud-hero-top">
@@ -29,6 +29,7 @@
           </div>
         </div>
       </div>
+
       <ZkPipelineGraphic
         :label="tc('pipeline.aria')"
         :local-label="tc('pipeline.local')"
@@ -39,13 +40,15 @@
         :server-sub="tc('pipeline.serverSub')"
         :animated="effectiveAnimated"
       />
+
       <el-alert v-if="errorMessage" :title="errorMessage" type="error" :closable="false" show-icon class="fr-cloud-inline-alert" data-testid="fr-cloud-error" />
+
       <footer class="cloud-action-footer fr-cloud-action-footer" data-testid="cloud-action-footer">
         <div class="cloud-footer-secondary">
-          <el-tooltip effect="light" placement="top" :show-after="150" :content="activeApiBaseUrl">
+          <el-tooltip effect="light" placement="top" :show-after="150" :content="`${tc('env.toggle')} · ${activeApiBaseUrl}`">
             <button
               type="button"
-              class="fr-cloud-endpoint-link"
+              class="fr-cloud-endpoint-chip"
               :disabled="busy"
               data-testid="fluentread-cloud-env-trigger"
               @click="openEnvDialog"
@@ -56,7 +59,8 @@
                 <circle cx="4.8" cy="4.6" r="0.7" fill="currentColor" />
                 <circle cx="4.8" cy="11.4" r="0.7" fill="currentColor" />
               </svg>
-              <span>{{ tc('env.selfHostTrigger') }}</span>
+              <span class="fr-cloud-endpoint-host">{{ activeEndpointHost }}</span>
+              <span class="fr-cloud-endpoint-action">{{ tc('env.change') }}</span>
             </button>
           </el-tooltip>
         </div>
@@ -70,60 +74,86 @@
       </footer>
     </div>
 
-    <!-- 状态 C（前置聚焦态）：已登录但尚未创建云端保险库，隐藏全部下游幽灵控件 -->
+    <!-- 状态 B：首次设密（内联单卡直达，免去额外按钮跳转与二次弹窗） -->
     <div v-else-if="status.authState === 'needs-setup'" class="fr-cloud-focus-card" data-testid="fr-cloud-needs-setup-strip">
       <div class="fr-cloud-focus-top">
         <span v-if="status.user?.email" class="fr-cloud-focus-email" data-testid="fr-cloud-user-email">{{ status.user.email }}</span>
-        <div class="fr-cloud-focus-tools">
-          <el-tooltip effect="light" placement="top" :show-after="150" :content="`${tc('env.toggle')} · ${activeApiBaseUrl}`">
-            <button
-              type="button"
-              class="fr-cloud-icon-btn"
-              :disabled="busy"
-              :aria-label="tc('env.toggle')"
-              data-testid="fluentread-cloud-env-trigger"
-              @click="openEnvDialog"
-            >
-              <UiIcon name="settings" :size="14" />
-            </button>
-          </el-tooltip>
-          <el-button size="small" link :disabled="busy" data-testid="fr-cloud-logout" @click="handleLogout">{{ tc('dashboard.logout') }}</el-button>
+        <el-button size="small" link :disabled="busy" data-testid="fr-cloud-logout" @click="handleLogout">{{ tc('dashboard.logout') }}</el-button>
+      </div>
+
+      <div class="fr-cloud-fuse-header">
+        <PassphraseFuseIcon :progress="setupProgress" :state="setupFuseState" :animated="effectiveAnimated" />
+        <div class="fr-cloud-focus-heading">
+          <strong class="fr-cloud-focus-title">{{ tc('setup.title') }}</strong>
+          <p class="fr-cloud-muted">{{ tc('setup.intro') }}</p>
         </div>
       </div>
-      <div class="fr-cloud-focus-body">
-        <PassphraseFuseIcon :progress="0" state="idle" :animated="effectiveAnimated" />
-        <strong class="fr-cloud-focus-title">{{ tc('needsSetup.title') }}</strong>
-        <el-button type="primary" :disabled="busy" data-testid="fr-cloud-open-setup" @click="openSetupDialog">
-          {{ tc('needsSetup.action') }}
+
+      <div class="fr-cloud-inline-setup-fields">
+        <div class="fr-cloud-field">
+          <el-input
+            id="fr-cloud-setup-pass-input"
+            v-model="setupPassphrase"
+            type="password"
+            show-password
+            :placeholder="tc('setup.passphrasePlaceholder')"
+            :aria-label="tc('setup.passphrasePlaceholder')"
+            :disabled="busy"
+            autocomplete="new-password"
+            data-testid="fr-cloud-setup-passphrase"
+            @keydown.enter.prevent="submitSetupVault"
+          />
+          <div v-if="setupPassphrase" class="fr-cloud-strength-row">
+            <span class="fr-cloud-strength-bars" :class="`is-${setupStrength}`" aria-hidden="true"><i /><i /><i /></span>
+            <span class="fr-cloud-strength-label" :class="`is-${setupStrength}`" data-testid="fr-cloud-setup-strength">{{ setupStrengthText }}</span>
+            <span v-if="!setupLengthValid" class="fr-cloud-muted fr-tabular">{{ setupPassphrase.trim().length }}/{{ FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH }}</span>
+          </div>
+          <p v-if="setupLengthValid && setupWeakPattern" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-weak-pattern">{{ tc('strength.weakPattern') }}</p>
+        </div>
+
+        <div class="fr-cloud-field">
+          <el-input
+            id="fr-cloud-setup-confirm-input"
+            v-model="setupConfirm"
+            type="password"
+            show-password
+            :placeholder="tc('setup.confirmPlaceholder')"
+            :aria-label="tc('setup.confirmPlaceholder')"
+            :disabled="busy"
+            autocomplete="new-password"
+            data-testid="fr-cloud-setup-confirm"
+            @keydown.enter.prevent="submitSetupVault"
+          />
+          <p v-if="setupMismatch" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-mismatch">{{ tc('setup.mismatch') }}</p>
+        </div>
+      </div>
+
+      <p v-if="setupError || errorMessage" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-error">{{ setupError || errorMessage }}</p>
+
+      <div class="fr-cloud-setup-foot">
+        <label class="fr-cloud-ack">
+          <input v-model="setupAck" type="checkbox" :disabled="busy" data-testid="fr-cloud-setup-ack" />
+          <UiIcon name="alert-triangle" :size="14" class="fr-cloud-ack-icon" />
+          <span>{{ tc('setup.ack') }}</span>
+        </label>
+        <el-button type="primary" :loading="busy" :disabled="busy || !canSubmitSetup" data-testid="fr-cloud-setup-submit" @click="submitSetupVault">
+          {{ tc('setup.submit') }}
         </el-button>
       </div>
-      <p v-if="errorMessage" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-error">{{ errorMessage }}</p>
     </div>
 
-    <!-- 状态 E（前置聚焦态）：设备已锁定 / 新设备解锁，隐藏全部禁用态仪表盘 -->
+    <!-- 状态 C：设备已锁定 / 新设备解锁（极简单步输入） -->
     <div v-else-if="status.authState === 'locked'" class="fr-cloud-focus-card" data-testid="fr-cloud-unlock-strip">
       <div class="fr-cloud-focus-top">
         <span v-if="status.user?.email" class="fr-cloud-focus-email" data-testid="fr-cloud-user-email">{{ status.user.email }}</span>
-        <div class="fr-cloud-focus-tools">
-          <el-tooltip effect="light" placement="top" :show-after="150" :content="`${tc('env.toggle')} · ${activeApiBaseUrl}`">
-            <button
-              type="button"
-              class="fr-cloud-icon-btn"
-              :disabled="busy"
-              :aria-label="tc('env.toggle')"
-              data-testid="fluentread-cloud-env-trigger"
-              @click="openEnvDialog"
-            >
-              <UiIcon name="settings" :size="14" />
-            </button>
-          </el-tooltip>
-          <el-button size="small" link :disabled="busy" data-testid="fr-cloud-logout" @click="handleLogout">{{ tc('dashboard.logout') }}</el-button>
-        </div>
+        <el-button size="small" link :disabled="busy" data-testid="fr-cloud-logout" @click="handleLogout">{{ tc('dashboard.logout') }}</el-button>
       </div>
+
       <div class="fr-cloud-unlock-head">
         <PassphraseFuseIcon :progress="unlockProgress" :state="unlockFuseState" :animated="effectiveAnimated" />
         <strong class="fr-cloud-focus-title">{{ tc('unlock.title') }}</strong>
       </div>
+
       <div class="fr-cloud-unlock-form">
         <el-input
           v-model="unlockPassphrase"
@@ -141,7 +171,9 @@
           {{ tc('unlock.submit') }}
         </el-button>
       </div>
+
       <p v-if="unlockError" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-unlock-error">{{ unlockError }}</p>
+
       <div v-if="status.syncState === 'conflict'" class="fr-cloud-strip is-warning is-inline-cta" data-testid="fr-cloud-conflict-strip">
         <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :disabled="!conflictSummary" :content="conflictSummary">
           <span class="fr-cloud-strip-inline-head fr-cloud-focusable-tip" tabindex="0">
@@ -155,13 +187,15 @@
           <el-button size="small" :disabled="busy" data-testid="fr-cloud-conflict-local" @click="handleResolveConflict('use-local')">{{ tc('conflict.useLocal') }}</el-button>
         </div>
       </div>
+
       <div v-if="errorMessage" class="fr-cloud-strip is-danger" role="alert" data-testid="fr-cloud-error">
         <span class="fr-cloud-strip-inline-head">
           <UiIcon name="alert-circle" :size="15" />
           <span>{{ errorMessage }}</span>
         </span>
       </div>
-      <div class="fr-cloud-adv-row fr-cloud-locked-retention" data-testid="fr-cloud-locked-retention">
+
+      <div v-if="status.retentionMode === 'none'" class="fr-cloud-adv-row fr-cloud-locked-retention" data-testid="fr-cloud-locked-retention">
         <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="tc('advanced.retentionTooltip')">
           <span class="fr-cloud-adv-label fr-cloud-focusable-tip" tabindex="0">{{ tc('advanced.retention') }}</span>
         </el-tooltip>
@@ -174,6 +208,7 @@
           @update:model-value="changeRetention($event as CloudKeyRetentionMode)"
         />
       </div>
+
       <div class="fr-cloud-unlock-foot">
         <button type="button" class="fr-cloud-danger-link" :disabled="busy" data-testid="fr-cloud-forgot-reset" @click="openResetDialog">
           {{ tc('unlock.forgotKey') }}
@@ -184,9 +219,9 @@
       </div>
     </div>
 
-    <!-- 状态 D：已解锁日常仪表盘（紧凑、图标优先、无重复按钮） -->
+    <!-- 状态 D：已解锁日常仪表盘 -->
     <div v-else class="fr-cloud-dashboard" data-testid="fr-cloud-dashboard">
-      <!-- 第 1 行：状态、账号、唯一「立即同步」与「锁定」图标按钮 -->
+      <!-- 第 1 行：状态、账号与唯一主按钮「立即同步」 -->
       <div class="cloud-hero fr-cloud-hero" data-testid="fr-cloud-status-row">
         <div class="cloud-hero-top">
           <div class="fr-cloud-status-main">
@@ -216,18 +251,6 @@
             >
               {{ tc('dashboard.syncNow') }}
             </el-button>
-            <el-tooltip effect="light" placement="top" :show-after="150" :content="tc('advanced.lockNow')">
-              <button
-                type="button"
-                class="fr-cloud-icon-btn"
-                :disabled="busy"
-                :aria-label="tc('advanced.lockNow')"
-                data-testid="fr-cloud-lock-now"
-                @click="handleLockDevice"
-              >
-                <UiIcon name="lock" :size="15" />
-              </button>
-            </el-tooltip>
           </div>
         </div>
       </div>
@@ -261,7 +284,7 @@
         </span>
       </div>
 
-      <!-- 第 2 行：三联图标范围胶囊 + 双列紧凑工具卡 -->
+      <!-- 第 2 行：三联图标范围胶囊 -->
       <div class="cloud-scope fr-cloud-scope" role="group" :aria-label="tc('dashboard.scope')">
         <label class="cloud-scope-pill is-locked fr-cloud-scope-pill">
           <span class="cloud-scope-pill-label">
@@ -341,6 +364,7 @@
         </el-tooltip>
       </div>
 
+      <!-- 第 3 行：双列紧凑工具卡（自动同步 + 云端空间） -->
       <div class="cloud-utility-grid fr-cloud-utility-grid">
         <div class="cloud-utility-card fr-cloud-compact-card">
           <div class="fr-cloud-utility-inline">
@@ -397,7 +421,7 @@
         </div>
       </div>
 
-      <!-- 第 3 行：默认收起的单行「更多」折叠区（零副标题） -->
+      <!-- 第 4 行：收拢的「更多」折叠区（零重复表单，统一唤起服务地址弹层） -->
       <SettingsDisclosure
         class="fr-cloud-disclosure"
         :title="tc('advanced.title')"
@@ -419,76 +443,45 @@
           </div>
 
           <div class="fr-cloud-adv-row">
-            <el-tooltip effect="light" placement="top" :show-after="150" :trigger="['hover', 'focus']" :content="activeApiBaseUrl">
-              <span class="fr-cloud-adv-label fr-cloud-focusable-tip" tabindex="0">{{ tc('env.toggle') }}</span>
-            </el-tooltip>
-            <div class="fr-cloud-adv-env-inline">
-              <SegmentedControl
-                :model-value="envPreset"
-                :options="envOptions"
-                :label="tc('env.toggle')"
-                :disabled="busy"
-                compact
-                @update:model-value="selectEnvPreset($event as EnvPreset)"
-              />
-              <el-tooltip effect="light" placement="top" :show-after="150" :content="healthMessage || tc('env.check')">
-                <button
-                  type="button"
-                  class="fr-cloud-icon-btn"
-                  :class="healthMessage ? `is-${healthTone}` : ''"
-                  :disabled="busy || checkingHealth"
-                  :aria-label="tc('env.check')"
-                  data-testid="fr-cloud-adv-env-check"
-                  @click="checkEndpointHealth"
-                >
-                  <UiIcon name="activity" :size="14" />
-                </button>
-              </el-tooltip>
+            <span class="fr-cloud-adv-label">{{ tc('env.toggle') }}</span>
+            <div class="fr-cloud-adv-endpoint-summary">
+              <code class="fr-cloud-adv-endpoint-host" data-testid="fr-cloud-adv-endpoint-host">{{ activeEndpointHost }}</code>
+              <el-button size="small" :disabled="busy" data-testid="fluentread-cloud-env-trigger" @click="openEnvDialog">
+                {{ tc('env.change') }}
+              </el-button>
             </div>
           </div>
-
-          <div v-if="envPreset === 'custom'" class="fr-cloud-env-custom">
-            <el-input
-              v-model="customApiUrl"
-              size="small"
-              class="fr-cloud-env-url-input"
-              :placeholder="tc('env.customPlaceholder')"
-              :aria-label="tc('env.custom')"
-              :disabled="busy"
-              data-testid="fr-cloud-adv-env-custom"
-              @keydown.enter.prevent="applyCustomApiUrl"
-            />
-            <el-button size="small" class="fr-cloud-env-apply-btn" :disabled="busy" data-testid="fr-cloud-adv-env-apply" @click="applyCustomApiUrl">{{ tc('env.apply') }}</el-button>
-          </div>
-          <p v-if="healthMessage" class="fr-cloud-health-status" :class="`is-${healthTone}`" role="status" data-testid="fr-cloud-adv-env-health">
-            <span class="fr-cloud-health-dot" aria-hidden="true" />
-            <span>{{ healthMessage }}</span>
-          </p>
         </div>
 
         <div class="fr-cloud-adv-actions">
           <el-button size="small" :disabled="busy" data-testid="fr-cloud-open-rotate" @click="openRotateDialog">
             <UiIcon name="key" :size="14" class="fr-btn-icon" />{{ tc('advanced.rotateKey') }}
           </el-button>
+          <el-button size="small" :disabled="busy" data-testid="fr-cloud-lock-now" @click="handleLockDevice">
+            <UiIcon name="lock" :size="14" class="fr-btn-icon" />{{ tc('advanced.lockNow') }}
+          </el-button>
+          <el-button size="small" link class="fr-cloud-adv-logout" :disabled="busy" data-testid="fr-cloud-logout" @click="handleLogout">
+            {{ tc('dashboard.logoutFull') }}
+          </el-button>
+        </div>
+
+        <div class="fr-cloud-adv-danger">
           <el-button size="small" class="fr-cloud-danger-btn" :disabled="busy" data-testid="fr-cloud-open-reset" @click="openResetDialog">
             <UiIcon name="trash" :size="14" class="fr-btn-icon" />{{ tc('advanced.resetVault') }}
           </el-button>
           <el-button size="small" class="fr-cloud-danger-btn" :disabled="busy" data-testid="fr-cloud-open-delete-account" @click="openDeleteAccountDialog">
             <UiIcon name="alert-circle" :size="14" class="fr-btn-icon" />{{ tc('advanced.deleteAccount') }}
           </el-button>
-          <el-button size="small" link class="fr-cloud-adv-logout" :disabled="busy" data-testid="fr-cloud-logout" @click="handleLogout">
-            {{ tc('dashboard.logoutFull') }}
-          </el-button>
         </div>
       </SettingsDisclosure>
     </div>
 
-    <!-- 服务地址弹层（官方默认端点 / 第三方与自建 HTTPS 后端配置） -->
+    <!-- 统一服务地址弹层（去嵌套卡片，两按钮一步式：检测连接 + 保存并使用） -->
     <el-dialog
       v-model="envDialogVisible"
       class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
       :title="tc('env.toggle')"
-      width="min(440px, calc(100vw - 24px))"
+      width="min(420px, calc(100vw - 24px))"
       :close-on-click-modal="!busy"
       :close-on-press-escape="!busy"
       :show-close="!busy"
@@ -497,41 +490,36 @@
     >
       <div class="fr-cloud-form fr-cloud-env-body">
         <SegmentedControl
-          :model-value="envPreset"
+          :model-value="envDraftPreset"
           :options="envOptions"
           :label="tc('env.toggle')"
           :disabled="busy"
           compact
-          @update:model-value="selectEnvPreset($event as EnvPreset)"
+          @update:model-value="selectDraftEnvPreset($event as EnvPreset)"
         />
-        <div v-if="envPreset !== 'custom'" class="fr-cloud-env-card" data-testid="fr-cloud-env-preset-card">
-          <div class="fr-cloud-env-card-head">
-            <span class="fr-cloud-env-card-label">
-              {{ envPreset === 'default' ? tc('env.officialLabel') : envPreset === 'dev' ? tc('env.dev') : tc('env.test') }}
-            </span>
-            <span v-if="envPreset === 'default'" class="fr-cloud-env-official-badge">{{ tc('env.default') }}</span>
+
+        <div v-if="envDraftPreset !== 'custom'" class="fr-cloud-env-panel" data-testid="fr-cloud-env-preset-card">
+          <div class="fr-cloud-env-url-row">
+            <code class="fr-cloud-env-url-code" data-testid="fr-cloud-env-endpoint-url">{{ draftPresetEndpointUrl }}</code>
+            <span v-if="isDraftCurrentEndpoint" class="fr-cloud-env-active-badge" data-testid="fr-cloud-env-active-badge">{{ tc('env.current') }}</span>
           </div>
-          <code class="fr-cloud-env-url-code" data-testid="fr-cloud-env-endpoint-url">{{ presetEndpointUrl }}</code>
-          <p v-if="envPreset === 'default'" class="fr-cloud-env-card-hint" data-testid="fr-cloud-env-official-hint">{{ tc('env.officialHint') }}</p>
+          <p v-if="envDraftPreset === 'default'" class="fr-cloud-env-card-hint" data-testid="fr-cloud-env-official-hint">{{ tc('env.officialHint') }}</p>
         </div>
-        <div v-else class="fr-cloud-env-card" data-testid="fr-cloud-env-custom-card">
-          <label for="fr-cloud-env-custom-input" class="fr-cloud-env-card-label">{{ tc('env.customLabel') }}</label>
-          <div class="fr-cloud-env-custom">
-            <el-input
-              id="fr-cloud-env-custom-input"
-              v-model="customApiUrl"
-              size="small"
-              class="fr-cloud-env-url-input"
-              :placeholder="tc('env.customPlaceholder')"
-              :aria-label="tc('env.customLabel')"
-              :disabled="busy"
-              data-testid="fr-cloud-env-custom-input"
-              @keydown.enter.prevent="applyCustomApiUrl"
-            />
-            <el-button type="primary" size="small" class="fr-cloud-env-apply-btn" :disabled="busy" data-testid="fr-cloud-env-apply" @click="applyCustomApiUrl">{{ tc('env.apply') }}</el-button>
-          </div>
-          <div class="fr-cloud-env-selfhost-info">
-            <p class="fr-cloud-env-card-hint" data-testid="fr-cloud-env-custom-hint">{{ tc('env.customHint') }}</p>
+
+        <div v-else class="fr-cloud-env-panel" data-testid="fr-cloud-env-custom-card">
+          <el-input
+            id="fr-cloud-env-custom-input"
+            v-model="customApiUrl"
+            class="fr-cloud-env-url-input"
+            :placeholder="tc('env.customPlaceholder')"
+            :aria-label="tc('env.customLabel')"
+            :disabled="busy"
+            data-testid="fr-cloud-env-custom-input"
+            @input="healthMessage = ''"
+            @keydown.enter.prevent="saveEnvSelection"
+          />
+          <div class="fr-cloud-env-custom-meta">
+            <span class="fr-cloud-env-card-hint" data-testid="fr-cloud-env-custom-hint">{{ tc('env.customHint') }}</span>
             <a
               :href="FLUENTREAD_CLOUD_REPO_URL"
               target="_blank"
@@ -545,6 +533,7 @@
           </div>
         </div>
       </div>
+
       <template #footer>
         <div class="fr-cloud-env-meta" data-testid="fr-cloud-env-footer">
           <div class="fr-cloud-env-status-slot">
@@ -557,13 +546,22 @@
             <el-button size="small" class="fr-cloud-env-check-btn" :disabled="busy || checkingHealth" :loading="checkingHealth" data-testid="fr-cloud-env-check" @click="checkEndpointHealth">
               <UiIcon name="activity" :size="13" class="fr-btn-icon" />{{ tc('env.check') }}
             </el-button>
-            <el-button size="small" :disabled="busy" data-testid="fr-cloud-env-close" @click="envDialogVisible = false">{{ tc('common.close') }}</el-button>
+            <el-button
+              type="primary"
+              size="small"
+              :loading="busy"
+              :disabled="busy || !canSaveEnvSelection"
+              data-testid="fr-cloud-env-apply"
+              @click="saveEnvSelection"
+            >
+              {{ isDraftCurrentEndpoint ? tc('common.close') : tc('env.save') }}
+            </el-button>
           </div>
         </div>
       </template>
     </el-dialog>
 
-    <!-- 状态 B：邮箱 + 6 位验证码登录弹窗 -->
+    <!-- 邮箱 + 6 位验证码登录弹窗 -->
     <el-dialog
       v-model="otpVisible"
       class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
@@ -645,90 +643,6 @@
             @click="submitVerifyOtp"
           >
             {{ tc('otp.verify') }}
-          </el-button>
-        </div>
-      </template>
-    </el-dialog>
-
-    <!-- 状态 C：首次加密密钥设置弹窗（去重提示、静默认可长期记住、单条图标确认） -->
-    <el-dialog
-      v-model="setupVisible"
-      class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
-      :title="tc('setup.title')"
-      width="min(420px, calc(100vw - 24px))"
-      :close-on-click-modal="!busy"
-      :close-on-press-escape="!busy"
-      :show-close="!busy"
-      destroy-on-close
-      data-testid="fr-cloud-setup-dialog"
-      @closed="resetSetupDialog"
-    >
-      <div class="fr-cloud-form">
-        <div class="fr-cloud-fuse-header">
-          <PassphraseFuseIcon :progress="setupProgress" :state="setupFuseState" :animated="effectiveAnimated" />
-          <p class="fr-cloud-muted">{{ tc('setup.intro') }}</p>
-        </div>
-        <div class="fr-cloud-field">
-          <el-input
-            id="fr-cloud-setup-pass-input"
-            v-model="setupPassphrase"
-            type="password"
-            show-password
-            :placeholder="tc('setup.passphrasePlaceholder')"
-            :aria-label="tc('setup.passphrasePlaceholder')"
-            :disabled="busy"
-            autocomplete="new-password"
-            data-testid="fr-cloud-setup-passphrase"
-            @keydown.enter.prevent="submitSetupVault"
-          />
-          <div v-if="setupPassphrase" class="fr-cloud-strength-row">
-            <span class="fr-cloud-strength-bars" :class="`is-${setupStrength}`" aria-hidden="true"><i /><i /><i /></span>
-            <span class="fr-cloud-strength-label" :class="`is-${setupStrength}`" data-testid="fr-cloud-setup-strength">{{ setupStrengthText }}</span>
-            <span v-if="!setupLengthValid" class="fr-cloud-muted fr-tabular">{{ setupPassphrase.trim().length }}/{{ FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH }}</span>
-          </div>
-          <p v-if="setupLengthValid && setupWeakPattern" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-weak-pattern">{{ tc('strength.weakPattern') }}</p>
-        </div>
-        <div class="fr-cloud-field">
-          <el-input
-            id="fr-cloud-setup-confirm-input"
-            v-model="setupConfirm"
-            type="password"
-            show-password
-            :placeholder="tc('setup.confirmPlaceholder')"
-            :aria-label="tc('setup.confirmPlaceholder')"
-            :disabled="busy"
-            autocomplete="new-password"
-            data-testid="fr-cloud-setup-confirm"
-            @keydown.enter.prevent="submitSetupVault"
-          />
-          <p v-if="setupMismatch" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-mismatch">{{ tc('setup.mismatch') }}</p>
-        </div>
-        <div class="fr-cloud-adv-row fr-cloud-setup-retention" data-testid="fr-cloud-setup-retention">
-          <span class="fr-cloud-adv-label-row">
-            <span class="fr-cloud-adv-label">{{ tc('advanced.retention') }}</span>
-            <FieldHelp :content="tc('setup.retentionTooltip')" />
-          </span>
-          <SegmentedControl
-            :model-value="setupRetentionMode"
-            :options="setupRetentionOptions"
-            :label="tc('advanced.retention')"
-            :disabled="busy"
-            compact
-            @update:model-value="setupRetentionMode = $event as CloudKeyRetentionMode"
-          />
-        </div>
-        <label class="fr-cloud-ack">
-          <input v-model="setupAck" type="checkbox" :disabled="busy" data-testid="fr-cloud-setup-ack" />
-          <UiIcon name="alert-triangle" :size="14" class="fr-cloud-ack-icon" />
-          <span>{{ tc('setup.ack') }}</span>
-        </label>
-        <p v-if="setupError" class="fr-cloud-field-error" role="alert" data-testid="fr-cloud-setup-error">{{ setupError }}</p>
-      </div>
-      <template #footer>
-        <div class="fr-cloud-dialog-footer">
-          <el-button :disabled="busy" data-testid="fr-cloud-setup-cancel" @click="setupVisible = false">{{ tc('common.cancel') }}</el-button>
-          <el-button type="primary" :loading="busy" :disabled="busy || !canSubmitSetup" data-testid="fr-cloud-setup-submit" @click="submitSetupVault">
-            {{ tc('setup.submit') }}
           </el-button>
         </div>
       </template>
@@ -836,7 +750,7 @@
       </template>
     </el-dialog>
 
-    <!-- 遗忘密钥 / 重置云端保险库危险弹窗（需二次邮箱验证码 + 手动输入确认） -->
+    <!-- 遗忘密钥 / 重置云端保险库危险弹窗（二次邮箱验证码 + 手动输入确认） -->
     <el-dialog
       v-model="resetVisible"
       class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
@@ -899,7 +813,7 @@
       </template>
     </el-dialog>
 
-    <!-- 永久删除云端账号危险弹窗（需二次邮箱验证码 + 手动输入确认） -->
+    <!-- 永久删除云端账号危险弹窗（二次邮箱验证码 + 手动输入确认） -->
     <el-dialog
       v-model="deleteAccountVisible"
       class="fr-cloud-dialog cloud-compact-dialog fluentread-cloud-sync-dialog"
@@ -1044,11 +958,12 @@ const errorMessage = ref('');
 let alive = true;
 let statusRefreshSeq = 0;
 
-// 服务环境地址（收拢在弹层与「更多」内，开发/测试预设仅在 DEV 构建展示）
+// 统一服务地址弹层草稿态（点「保存并使用」一次性校验、保存并关闭）
 const envDialogVisible = ref(false);
 const envPreset = ref<EnvPreset>(
   props.devPresetsEnabled && FLUENTREAD_CLOUD_DEFAULT_API_URL === FLUENTREAD_CLOUD_DEV_API_URL ? 'dev' : 'default',
 );
+const envDraftPreset = ref<EnvPreset>(envPreset.value);
 const customApiUrl = ref('');
 const activeApiBaseUrl = ref<string>(props.devPresetsEnabled ? FLUENTREAD_CLOUD_DEFAULT_API_URL : FLUENTREAD_CLOUD_PROD_API_URL);
 const checkingHealth = ref(false);
@@ -1067,11 +982,9 @@ const otpCellRefs = ref<Array<HTMLInputElement | null>>([null, null, null, null,
 let otpTimer: ReturnType<typeof setInterval> | null = null;
 let deactivated = false;
 
-// 首次加密密钥设置弹窗（含 12 位弱口令校验与紧凑本机留存选择）
-const setupVisible = ref(false);
+// 内联首次加密密钥设置表单（默认长期记住本机，不再弹出二级窗口）
 const setupPassphrase = ref('');
 const setupConfirm = ref('');
-const setupRetentionMode = ref<CloudKeyRetentionMode>('device');
 const setupAck = ref(false);
 const setupError = ref('');
 
@@ -1120,6 +1033,14 @@ const loggedOutHelpText = computed(() => tc('loggedOut.help', {
   snapshots: FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
 }));
 
+const activeEndpointHost = computed(() => {
+  try {
+    return new URL(activeApiBaseUrl.value).host || activeApiBaseUrl.value;
+  } catch {
+    return activeApiBaseUrl.value;
+  }
+});
+
 const envOptions = computed<SegmentedOption[]>(() => {
   const options: SegmentedOption[] = [
     {label: tc('env.default'), value: 'default', testId: 'fr-cloud-env-default'},
@@ -1134,22 +1055,29 @@ const envOptions = computed<SegmentedOption[]>(() => {
   return options;
 });
 
-const presetEndpointUrl = computed(() => {
-  if (envPreset.value === 'dev') return FLUENTREAD_CLOUD_DEV_API_URL;
-  if (envPreset.value === 'test') return FLUENTREAD_CLOUD_TEST_API_URL;
+const draftPresetEndpointUrl = computed(() => {
+  if (envDraftPreset.value === 'dev') return FLUENTREAD_CLOUD_DEV_API_URL;
+  if (envDraftPreset.value === 'test') return FLUENTREAD_CLOUD_TEST_API_URL;
   return FLUENTREAD_CLOUD_PROD_API_URL;
+});
+
+const isDraftCurrentEndpoint = computed(() => {
+  if (envDraftPreset.value === 'custom') {
+    const normalized = customApiUrl.value.trim().replace(/\/+$/, '');
+    return Boolean(normalized) && normalized === activeApiBaseUrl.value;
+  }
+  return draftPresetEndpointUrl.value === activeApiBaseUrl.value;
+});
+
+const canSaveEnvSelection = computed(() => {
+  if (envDraftPreset.value !== 'custom') return true;
+  return customApiUrl.value.trim().length > 0;
 });
 
 const retentionOptions = computed<SegmentedOption[]>(() => [
   {label: tc('advanced.retentionDevice'), value: 'device', testId: 'fr-cloud-retention-device'},
   {label: tc('advanced.retentionSession'), value: 'session', testId: 'fr-cloud-retention-session'},
   {label: tc('advanced.retentionNone'), value: 'none', testId: 'fr-cloud-retention-none'},
-]);
-
-const setupRetentionOptions = computed<SegmentedOption[]>(() => [
-  {label: tc('advanced.retentionDevice'), value: 'device', testId: 'fr-cloud-setup-retention-device'},
-  {label: tc('advanced.retentionSession'), value: 'session', testId: 'fr-cloud-setup-retention-session'},
-  {label: tc('advanced.retentionNone'), value: 'none', testId: 'fr-cloud-setup-retention-none'},
 ]);
 
 const emailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(otpEmail.value.trim()));
@@ -1302,7 +1230,10 @@ const quotaSnapshotsTooltip = computed(() => {
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb.toFixed(Number.isInteger(kb) ? 0 : 1)} KB`;
+  }
   const mb = bytes / (1024 * 1024);
   return `${mb.toFixed(Number.isInteger(mb) ? 0 : 1)} MB`;
 }
@@ -1318,6 +1249,11 @@ const ERROR_CODE_KEYS: Partial<Record<CloudErrorCode | 'PRIVACY_CONSENT_REQUIRED
   INVALID_OTP: 'error.INVALID_OTP',
   RATE_LIMITED: 'error.RATE_LIMITED',
   UNAUTHORIZED: 'error.UNAUTHORIZED',
+  ACCOUNT_SUSPENDED: 'error.ACCOUNT_SUSPENDED',
+  REGISTRATION_CLOSED: 'error.REGISTRATION_CLOSED',
+  EMAIL_NOT_ALLOWED: 'error.EMAIL_NOT_ALLOWED',
+  REGISTRATION_LIMIT_REACHED: 'error.REGISTRATION_LIMIT_REACHED',
+  INSTANCE_STORAGE_FULL: 'error.INSTANCE_STORAGE_FULL',
   WRONG_PASSPHRASE: 'error.WRONG_PASSPHRASE',
   INVALID_PASSPHRASE: 'error.INVALID_PASSPHRASE',
   VAULT_LOCKED: 'error.VAULT_LOCKED',
@@ -1424,38 +1360,62 @@ async function refreshStatus() {
 
 function openEnvDialog() {
   healthMessage.value = '';
+  envDraftPreset.value = envPreset.value;
+  if (envPreset.value === 'custom') {
+    customApiUrl.value = activeApiBaseUrl.value;
+  }
   envDialogVisible.value = true;
 }
 
-async function selectEnvPreset(preset: EnvPreset) {
-  envPreset.value = preset;
+function selectDraftEnvPreset(preset: EnvPreset) {
+  envDraftPreset.value = preset;
   healthMessage.value = '';
-  if (preset === 'default') await persistApiBaseUrl(FLUENTREAD_CLOUD_PROD_API_URL);
-  else if (preset === 'dev' && showDevPresets.value) await persistApiBaseUrl(FLUENTREAD_CLOUD_DEV_API_URL);
-  else if (preset === 'test' && showDevPresets.value) await persistApiBaseUrl(FLUENTREAD_CLOUD_TEST_API_URL);
 }
 
-async function applyCustomApiUrl() {
+function resolveDraftEndpointTarget(): {ok: true; url: string} | {ok: false; message: string} {
+  if (envDraftPreset.value !== 'custom') {
+    return {ok: true, url: draftPresetEndpointUrl.value};
+  }
   const checked = validateCustomApiUrl(customApiUrl.value);
   if (!checked.ok) {
+    return {
+      ok: false,
+      message: checked.reason === 'https-required' ? tc('env.httpsRequired') : tc('env.invalidUrl'),
+    };
+  }
+  return {ok: true, url: checked.url};
+}
+
+async function saveEnvSelection() {
+  if (busy.value) return;
+  if (isDraftCurrentEndpoint.value) {
+    envDialogVisible.value = false;
+    return;
+  }
+  const target = resolveDraftEndpointTarget();
+  if (!target.ok) {
     healthTone.value = 'danger';
-    healthMessage.value = checked.reason === 'https-required' ? tc('env.httpsRequired') : tc('env.invalidUrl');
+    healthMessage.value = target.message;
     return;
   }
   healthMessage.value = '';
-  await persistApiBaseUrl(checked.url);
+  const ok = await persistApiBaseUrl(target.url);
+  if (ok && alive) {
+    envDialogVisible.value = false;
+  }
 }
 
-async function persistApiBaseUrl(url: string) {
+async function persistApiBaseUrl(url: string): Promise<boolean> {
   const previousUrl = activeApiBaseUrl.value;
   activeApiBaseUrl.value = url;
   busy.value = true;
   try {
     const nextSnapshot = await client.updatePreferences({apiBaseUrl: url});
-    if (!alive) return;
+    if (!alive) return false;
     applySnapshot(nextSnapshot);
+    return true;
   } catch (error) {
-    if (!alive) return;
+    if (!alive) return false;
     activeApiBaseUrl.value = previousUrl;
     syncEnvFromUrl(previousUrl);
     const message = describeError(error);
@@ -1465,6 +1425,7 @@ async function persistApiBaseUrl(url: string) {
     } else {
       errorMessage.value = message;
     }
+    return false;
   } finally {
     if (alive) busy.value = false;
   }
@@ -1474,17 +1435,13 @@ async function checkEndpointHealth() {
   checkingHealth.value = true;
   healthMessage.value = '';
   try {
-    let target = activeApiBaseUrl.value;
-    if (envPreset.value === 'custom' && customApiUrl.value.trim()) {
-      const checked = validateCustomApiUrl(customApiUrl.value);
-      if (!checked.ok) {
-        healthTone.value = 'danger';
-        healthMessage.value = checked.reason === 'https-required' ? tc('env.httpsRequired') : tc('env.invalidUrl');
-        return;
-      }
-      target = checked.url;
+    const target = resolveDraftEndpointTarget();
+    if (!target.ok) {
+      healthTone.value = 'danger';
+      healthMessage.value = target.message;
+      return;
     }
-    const res = await client.checkHealth(target);
+    const res = await client.checkHealth(target.url);
     if (res.ok) {
       healthTone.value = 'success';
       healthMessage.value = res.env ? tc('env.healthyEnv', {env: res.env}) : tc('env.healthy');
@@ -1663,6 +1620,13 @@ function handleOtpPaste(event: ClipboardEvent) {
   }
 }
 
+function clearInlineSetupForm() {
+  setupPassphrase.value = '';
+  setupConfirm.value = '';
+  setupAck.value = false;
+  setupError.value = '';
+}
+
 async function submitVerifyOtp() {
   if (!otpComplete.value || busy.value) {
     if (!otpComplete.value) otpError.value = tc('otp.invalidCode');
@@ -1676,7 +1640,7 @@ async function submitVerifyOtp() {
     otpVisible.value = false;
     resetOtpDialog();
     if (nextSnapshot.authState === 'needs-setup') {
-      openSetupDialog();
+      clearInlineSetupForm();
     }
   } catch (error) {
     otpError.value = describeError(error);
@@ -1685,33 +1649,15 @@ async function submitVerifyOtp() {
   }
 }
 
-function openSetupDialog() {
-  setupPassphrase.value = '';
-  setupConfirm.value = '';
-  setupRetentionMode.value = 'device';
-  setupAck.value = false;
-  setupError.value = '';
-  setupVisible.value = true;
-}
-
-function resetSetupDialog() {
-  setupPassphrase.value = '';
-  setupConfirm.value = '';
-  setupRetentionMode.value = 'device';
-  setupAck.value = false;
-  setupError.value = '';
-}
-
 async function submitSetupVault() {
   if (!canSubmitSetup.value || busy.value) return;
   setupError.value = '';
   busy.value = true;
   syncing.value = true;
   try {
-    const nextSnapshot = await client.setupVault(setupPassphrase.value, setupRetentionMode.value);
+    const nextSnapshot = await client.setupVault(setupPassphrase.value, 'device');
     applySnapshot(nextSnapshot);
-    setupVisible.value = false;
-    resetSetupDialog();
+    clearInlineSetupForm();
   } catch (error) {
     setupError.value = describeError(error);
   } finally {
@@ -1869,6 +1815,7 @@ async function handleLogout() {
   busy.value = true;
   try {
     applySnapshot(await client.logout());
+    clearInlineSetupForm();
     unlockPassphrase.value = '';
     unlockError.value = '';
   } catch (error) {
@@ -1990,6 +1937,7 @@ async function submitResetVault() {
     applySnapshot(nextSnapshot);
     resetVisible.value = false;
     resetResetDialog();
+    clearInlineSetupForm();
     unlockPassphrase.value = '';
     unlockError.value = '';
     unlockWrongKey.value = false;
@@ -2028,6 +1976,7 @@ async function submitDeleteAccount() {
     applySnapshot(nextSnapshot);
     deleteAccountVisible.value = false;
     resetDeleteAccountDialog();
+    clearInlineSetupForm();
     unlockPassphrase.value = '';
     unlockError.value = '';
     unlockWrongKey.value = false;
@@ -2058,8 +2007,7 @@ onBeforeUnmount(() => {
   clearOtpTimer();
   clearStepUpTimer('vault_reset');
   clearStepUpTimer('account_delete');
-  setupPassphrase.value = '';
-  setupConfirm.value = '';
+  clearInlineSetupForm();
   unlockPassphrase.value = '';
   rotateCurrent.value = '';
   rotateNew.value = '';
@@ -2080,71 +2028,54 @@ onBeforeUnmount(() => {
 .fr-cloud-hero-help { width: 20px; height: 20px; }
 .fr-cloud-inline-alert { margin: 0; }
 .fr-cloud-action-footer { margin-top: 2px; }
-.fr-cloud-endpoint-link {
+
+.fr-cloud-endpoint-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
-  margin-inline-start: -8px;
-  border: 0;
-  border-radius: var(--fr-radius-sm, 8px);
-  background: transparent;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--line, var(--fr-color-line));
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--surface-soft, var(--fr-color-surface-soft));
   color: var(--muted, var(--fr-color-muted));
   font: inherit;
-  font-size: var(--fr-text-sm, 12px);
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
   line-height: 1.4;
   cursor: pointer;
   transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
-}
-.fr-cloud-endpoint-link:hover:not(:disabled) {
-  color: var(--ink, var(--fr-color-ink));
-  background: var(--surface-soft, var(--fr-color-surface-soft));
-}
-.fr-cloud-endpoint-link:focus-visible {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
-  outline-offset: 2px;
-}
-.fr-cloud-endpoint-link:disabled { opacity: 0.5; cursor: not-allowed; }
-.fr-cloud-endpoint-icon { width: 14px; height: 14px; flex-shrink: 0; }
-
-.fr-cloud-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-sm, 8px);
-  background: var(--surface, var(--fr-color-surface));
-  color: var(--muted, var(--fr-color-muted));
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
     border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
     background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
-.fr-cloud-icon-btn:hover:not(:disabled) {
+.fr-cloud-endpoint-chip:hover:not(:disabled) {
   color: var(--ink, var(--fr-color-ink));
   border-color: var(--fr-color-line-strong, var(--line));
-  background: var(--surface-soft, var(--fr-color-surface-soft));
+  background: var(--surface, var(--fr-color-surface));
 }
-.fr-cloud-icon-btn:focus-visible {
+.fr-cloud-endpoint-chip:focus-visible {
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
   outline-offset: 2px;
 }
-.fr-cloud-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.fr-cloud-icon-btn.is-success { color: var(--fr-success); border-color: color-mix(in srgb, var(--fr-success) 40%, transparent); }
-.fr-cloud-icon-btn.is-danger { color: var(--fr-danger); border-color: color-mix(in srgb, var(--fr-danger) 40%, transparent); }
+.fr-cloud-endpoint-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+.fr-cloud-endpoint-icon { width: 13px; height: 13px; flex-shrink: 0; }
+.fr-cloud-endpoint-host {
+  font-family: var(--fr-font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fr-cloud-endpoint-action {
+  color: var(--brand-strong, var(--fr-color-brand-strong));
+  flex-shrink: 0;
+}
 
-/* 前置聚焦卡片（needs-setup / locked） */
+/* 内联前置聚焦卡片（needs-setup / locked） */
 .fr-cloud-focus-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 16px;
   border: 1px solid var(--line, var(--fr-color-line));
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--surface-soft, var(--fr-color-surface-soft));
@@ -2160,25 +2091,47 @@ onBeforeUnmount(() => {
   color: var(--muted, var(--fr-color-muted));
   overflow-wrap: anywhere;
 }
-.fr-cloud-focus-tools { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
-.fr-cloud-focus-body {
+.fr-cloud-focus-heading {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .fr-cloud-focus-title {
-  flex: 1 1 160px;
   font-size: var(--fr-text-md, 14px);
   font-weight: 600;
   color: var(--ink, var(--fr-color-ink));
 }
+.fr-cloud-inline-setup-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.fr-cloud-inline-setup-fields :deep(.el-input) {
+  width: 100%;
+  max-width: none;
+}
+.fr-cloud-setup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
 
 .fr-cloud-unlock-head { display: flex; align-items: center; gap: 12px; }
 .fr-cloud-unlock-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.fr-cloud-unlock-form :deep(.el-input) { flex: 1 1 200px; min-width: 0; }
-.fr-cloud-locked-retention { padding-top: 4px; border-top: 1px solid var(--line, var(--fr-color-line)); }
-.fr-cloud-unlock-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fr-cloud-unlock-form :deep(.el-input) { flex: 1 1 240px; width: 100%; max-width: none; min-width: 0; }
+.fr-cloud-unlock-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line, var(--fr-color-line));
+}
 
 /* 已解锁仪表盘 */
 .fr-cloud-dashboard { display: flex; flex-direction: column; gap: 10px; }
@@ -2308,14 +2261,7 @@ onBeforeUnmount(() => {
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
   outline-offset: 2px;
 }
-.fr-cloud-adv-label-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.fr-cloud-setup-retention {
-  padding-top: 2px;
-}
+
 .fr-cloud-stepup-row {
   display: flex;
   align-items: center;
@@ -2365,7 +2311,7 @@ onBeforeUnmount(() => {
 .fr-cloud-quota-fill.is-warning { background: var(--fr-warning); }
 .fr-cloud-quota-fill.is-danger { background: var(--fr-danger); }
 
-/* 单行折叠「更多」 */
+/* 折叠「更多」 */
 .fr-cloud-disclosure {
   width: 100%;
   margin: 0;
@@ -2401,23 +2347,21 @@ onBeforeUnmount(() => {
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   color: var(--muted, var(--fr-color-muted));
-  cursor: help;
 }
-.fr-cloud-adv-env-inline {
-  display: flex;
-  flex-wrap: nowrap;
+.fr-cloud-adv-endpoint-summary {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.fr-cloud-adv-env-inline :deep(.segmented-control) {
-  width: auto;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.fr-cloud-adv-env-inline :deep(.segmented-control button) {
-  white-space: nowrap;
-  padding-inline: 10px;
+.fr-cloud-adv-endpoint-host {
+  font-family: var(--fr-font-mono, monospace);
+  font-size: var(--fr-text-xs, 11px);
+  color: var(--ink, var(--fr-color-ink));
+  padding: 2px 8px;
+  border-radius: var(--fr-radius-xs, 6px);
+  background: var(--surface-soft, var(--fr-color-surface-soft));
+  overflow-wrap: anywhere;
 }
 .fr-cloud-adv-actions {
   display: flex;
@@ -2429,47 +2373,34 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--line, var(--fr-color-line));
 }
 .fr-cloud-adv-logout { margin-inline-start: auto; }
-
-.fr-cloud-env-body {
-  gap: 12px;
+.fr-cloud-adv-danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, var(--fr-danger) 24%, transparent);
 }
-.fr-cloud-env-card {
+
+/* 统一服务地址弹层（无嵌套方框） */
+.fr-cloud-env-body { gap: 14px; }
+.fr-cloud-env-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-md, 10px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
 }
-.fr-cloud-env-card-head {
+.fr-cloud-env-url-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-.fr-cloud-env-card-label {
-  font-size: var(--fr-text-sm, 12px);
-  font-weight: 600;
-  color: var(--ink, var(--fr-color-ink));
-}
-.fr-cloud-env-official-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--fr-neutral-badge-bg, var(--surface, var(--fr-color-surface)));
-  color: var(--fr-neutral-badge-ink, var(--muted, var(--fr-color-muted)));
-  font-size: var(--fr-text-xs, 11px);
-  font-weight: 500;
-  line-height: 1.5;
-}
-.fr-cloud-env-url-code {
-  display: block;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: 1px solid var(--line, var(--fr-color-line));
   border-radius: var(--fr-radius-sm, 8px);
-  background: var(--surface, var(--fr-color-surface));
+  background: var(--surface-soft, var(--fr-color-surface-soft));
+}
+.fr-cloud-env-url-code {
   color: var(--ink, var(--fr-color-ink));
   font-family: var(--fr-font-mono, monospace);
   font-size: var(--fr-text-sm, 12px);
@@ -2477,17 +2408,30 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
   user-select: all;
 }
+.fr-cloud-env-active-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-success-soft, var(--surface));
+  color: var(--fr-success);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .fr-cloud-env-card-hint {
   margin: 0;
   font-size: var(--fr-text-xs, 11px);
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--muted, var(--fr-color-muted));
 }
-.fr-cloud-env-selfhost-info {
+.fr-cloud-env-custom-meta {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
 }
 .fr-cloud-env-repo-link {
   display: inline-flex;
@@ -2499,44 +2443,12 @@ onBeforeUnmount(() => {
   color: var(--brand-strong, var(--fr-color-brand-strong));
   text-decoration: none;
   border-radius: var(--fr-radius-xs, 6px);
-  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+  flex-shrink: 0;
 }
-.fr-cloud-env-repo-link:hover {
-  text-decoration: underline;
-}
+.fr-cloud-env-repo-link:hover { text-decoration: underline; }
 .fr-cloud-env-repo-link:focus-visible {
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
   outline-offset: 2px;
-}
-.fr-cloud-env-custom {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  gap: 8px;
-  width: 100%;
-}
-.fr-cloud-env-custom :deep(.el-input.fr-cloud-env-url-input) {
-  flex: 1 1 0;
-  min-width: 0;
-  width: auto;
-  max-width: none;
-}
-.fr-cloud-env-custom :deep(.el-input.fr-cloud-env-url-input .el-input__wrapper) {
-  min-height: 32px;
-  height: 32px;
-  padding: 0 10px;
-}
-.fr-cloud-env-custom :deep(.el-button.fr-cloud-env-apply-btn) {
-  flex-shrink: 0;
-  white-space: nowrap;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 12px;
-  margin: 0;
-}
-.fr-cloud-env-custom :deep(.el-button.fr-cloud-env-apply-btn > span) {
-  white-space: nowrap;
-  overflow-wrap: normal;
 }
 .fr-cloud-env-meta {
   display: flex;
@@ -2546,7 +2458,7 @@ onBeforeUnmount(() => {
   gap: 8px 12px;
 }
 .fr-cloud-env-status-slot {
-  flex: 1 1 120px;
+  flex: 1 1 110px;
   min-width: 0;
   text-align: left;
 }
@@ -2560,10 +2472,6 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   white-space: nowrap;
   margin: 0;
-}
-.fr-cloud-env-footer-actions :deep(.el-button > span) {
-  white-space: nowrap;
-  overflow-wrap: normal;
 }
 .fr-cloud-health-status {
   display: inline-flex;
@@ -2699,10 +2607,10 @@ onBeforeUnmount(() => {
 .fr-cloud-dialog-footer { display: flex; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 600px) {
+  .fr-cloud-inline-setup-fields { grid-template-columns: 1fr; }
   .fr-cloud-strip.is-inline-cta { align-items: flex-start; }
-  .fr-cloud-focus-body { flex-direction: column; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fr-cloud-quota-fill, .fr-cloud-otp-cell, .fr-cloud-danger-link, .fr-cloud-icon-btn, .fr-cloud-endpoint-link, .fr-cloud-sub-chip, .fr-cloud-env-repo-link { transition: none; }
+  .fr-cloud-quota-fill, .fr-cloud-otp-cell, .fr-cloud-danger-link, .fr-cloud-endpoint-chip, .fr-cloud-sub-chip, .fr-cloud-env-repo-link { transition: none; }
 }
 </style>

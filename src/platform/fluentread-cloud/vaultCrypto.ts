@@ -245,8 +245,8 @@ export function buildSlotAad(params: {
     return out;
 }
 
-export function defaultEncodingForSlot(slot: FluentReadCloudSlot): CloudSlotEncoding {
-    return slot === 'settings' ? 'json' : 'gzip+json';
+export function defaultEncodingForSlot(_slot: FluentReadCloudSlot): CloudSlotEncoding {
+    return 'gzip+json';
 }
 
 export async function sha256Hex(input: string | Uint8Array, runtime?: VaultCryptoRuntime): Promise<string> {
@@ -590,9 +590,6 @@ export function parseEncryptedSlotEnvelope(
     ) {
         throw new FluentReadCloudError('UNSUPPORTED_ENVELOPE', '槽位密文格式或加密版本不受支持。');
     }
-    if (candidate.slot === 'settings' && candidate.encoding !== 'json') {
-        throw new FluentReadCloudError('UNSUPPORTED_ENVELOPE', '配置槽位禁止压缩编码。');
-    }
     if (candidate.kdf_info !== buildSlotKdfInfo(candidate.slot)) {
         throw new FluentReadCloudError('CORRUPTED_ENVELOPE', '槽位密钥派生上下文不匹配。');
     }
@@ -653,13 +650,7 @@ export async function encryptSlotPayload(params: {
     const jsonText = JSON.stringify(params.payload);
     const plaintextSha256 = await sha256Hex(jsonText, params.runtime);
     const jsonBytes = encoder.encode(jsonText);
-    const bodyBytes = encoding === 'gzip+json'
-        ? await compressGzipBytes(jsonBytes, params.runtime)
-        : (() => {
-            const copy = new Uint8Array(new ArrayBuffer(jsonBytes.byteLength));
-            copy.set(jsonBytes);
-            return copy;
-        })();
+    const bodyBytes = await compressGzipBytes(jsonBytes, params.runtime);
 
     const hkdfSalt = new Uint8Array(new ArrayBuffer(VAULT_SALT_BYTES));
     cryptoApi.getRandomValues(hkdfSalt);

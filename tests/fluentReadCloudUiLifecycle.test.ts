@@ -464,9 +464,9 @@ describe('FluentRead Cloud modular i18n catalog', () => {
 });
 
 describe('CloudConfigBackup provider switcher integration', () => {
-    it('hides FluentRead Cloud by default, falls back cleanly when previously selected, and skips pre-probing it', async () => {
+    it('hides FluentRead Cloud when explicitly disabled, falls back cleanly when previously selected, and skips pre-probing it', async () => {
         storage.set('fluentread-cloud-backup-method', 'fluentread-cloud');
-        const {host} = mountHost(() => Vue.h(CloudConfigBackup));
+        const {host} = mountHost(() => Vue.h(CloudConfigBackup, {fluentReadCloudEnabled: false}));
         await settle();
 
         const providerOrder = [...host.querySelectorAll('.cloud-provider-card')].map(el => el.getAttribute('data-provider'));
@@ -552,32 +552,32 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-logged-out"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-logged-out-hero"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-e2ee-pill"]')?.textContent).toContain('零知识加密');
-        expect(host.querySelector('[data-testid="fr-cloud-logged-out-meta"]')?.textContent).toBe('官方或自建服务 · 1 MB 空间');
+        expect(host.querySelector('[data-testid="fr-cloud-logged-out-meta"]')?.textContent).toBe('官方或自建服务 · 500 KB 空间');
         expect(FLUENTREAD_CLOUD_PROD_API_URL).toBe('https://cloud.thinkstu.com');
         const pipelineText = host.querySelector('[data-testid="zk-pipeline-graphic"]')?.textContent ?? '';
         expect(pipelineText).toContain('本地加盐加密');
         expect(pipelineText).toContain('你的密钥 + 随机盐');
         expect(pipelineText).toContain('仅传密文');
-        expect(pipelineText).toContain('AES-256-GCM');
+        expect(pipelineText).toContain('Gzip 压缩 + AES-256-GCM');
         expect(pipelineText).toContain('云端不可读');
         expect(pipelineText).toContain('遗忘密钥无法找回');
-        expect(host.querySelector('[data-testid="cloud-action-footer"] [data-testid="fluentread-cloud-env-trigger"]')?.textContent).toContain('自建服务地址');
+        expect(host.querySelector('[data-testid="cloud-action-footer"] [data-testid="fluentread-cloud-env-trigger"]')?.textContent).toContain('cloud.thinkstu.com');
         expect(bridge.refreshQuota).not.toHaveBeenCalled();
 
         await click(host, '[data-testid="fluentread-cloud-env-trigger"]');
         expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).not.toBeNull();
-        // Production build hides Dev & Test local presets and clearly shows official endpoint URL + hint
+        // Production build hides Dev & Test local presets and clearly shows official endpoint URL + active badge
         expect(host.querySelector('[data-testid="fr-cloud-env-dev"]')).toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-test"]')).toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-default"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-custom"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-preset-card"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-endpoint-url"]')?.textContent).toBe(FLUENTREAD_CLOUD_PROD_API_URL);
+        expect(host.querySelector('[data-testid="fr-cloud-env-active-badge"]')?.textContent).toBe('使用中');
         expect(host.querySelector('[data-testid="fr-cloud-env-official-hint"]')?.textContent).toContain('官方托管');
 
         await click(host, '[data-testid="fr-cloud-env-custom"]');
-        // Custom tab shows self-host guidance + clickable open-source repo link and aligned footer actions
-        expect(host.querySelector('.fr-cloud-env-current')).toBeNull();
+        // Unified 2-button footer (检测连接 + 保存并使用) with zero nested card or redundant close button
         expect(host.querySelector('[data-testid="fr-cloud-env-custom-card"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-custom-hint"]')?.textContent).toContain('HTTPS');
         const repoLink = host.querySelector<HTMLAnchorElement>('[data-testid="fr-cloud-env-repo-link"]');
@@ -585,16 +585,15 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(repoLink!.getAttribute('href')).toBe('https://github.com/FluentRead/fluentread-cloud');
         expect(repoLink!.getAttribute('target')).toBe('_blank');
         expect(repoLink!.getAttribute('rel')).toBe('noopener noreferrer');
-        expect(host.querySelector('[data-testid="fr-cloud-env-apply"]')?.className).toContain('fr-cloud-env-apply-btn');
         expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-check"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-close"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-apply"]')).not.toBeNull();
         // Reject malformed URL
         await typeInput(host, '[data-testid="fr-cloud-env-custom-input"]', 'not-a-url');
         await click(host, '[data-testid="fr-cloud-env-apply"]');
         expect(host.querySelector('[data-testid="fr-cloud-env-health"]')?.textContent).toContain('HTTPS');
         expect(bridge.updatePreferences).not.toHaveBeenCalled();
 
-        // Reject plaintext http:// for non-loopback remote host (both Apply and Health check!)
+        // Reject plaintext http:// for non-loopback remote host (both Save and Health check!)
         await typeInput(host, '[data-testid="fr-cloud-env-custom-input"]', 'http://selfhost.example.com');
         await click(host, '[data-testid="fr-cloud-env-apply"]');
         expect(host.querySelector('[data-testid="fr-cloud-env-health"]')?.textContent).toBe('远程自建服务必须使用 HTTPS');
@@ -604,21 +603,21 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-env-health"]')?.textContent).toBe('远程自建服务必须使用 HTTPS');
         expect(bridge.checkHealth).not.toHaveBeenCalled();
 
-        // Permit loopback http:// for local self-host testing
+        // Permit loopback http:// for local self-host testing -> saves & closes cleanly in 1 click
         await typeInput(host, '[data-testid="fr-cloud-env-custom-input"]', 'http://localhost:8787/');
         await click(host, '[data-testid="fr-cloud-env-apply"]');
         expect(bridge.updatePreferences).toHaveBeenLastCalledWith({apiBaseUrl: 'http://localhost:8787'});
+        expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).toBeNull();
 
-        // Permit remote https://
+        // Reopen, check health on remote https://, then save & close
+        await click(host, '[data-testid="fluentread-cloud-env-trigger"]');
         await typeInput(host, '[data-testid="fr-cloud-env-custom-input"]', 'https://sync.fluentread.example/');
-        await click(host, '[data-testid="fr-cloud-env-apply"]');
-        expect(bridge.updatePreferences).toHaveBeenLastCalledWith({apiBaseUrl: 'https://sync.fluentread.example'});
-
         await click(host, '[data-testid="fr-cloud-env-check"]');
         expect(bridge.checkHealth).toHaveBeenCalledWith('https://sync.fluentread.example');
         expect(host.querySelector('[data-testid="fr-cloud-env-footer"] [data-testid="fr-cloud-env-health"]')?.textContent).toContain('development');
 
-        await click(host, '[data-testid="fr-cloud-env-close"]');
+        await click(host, '[data-testid="fr-cloud-env-apply"]');
+        expect(bridge.updatePreferences).toHaveBeenLastCalledWith({apiBaseUrl: 'https://sync.fluentread.example'});
         expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).toBeNull();
     });
 
@@ -632,9 +631,14 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-env-test"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-env-endpoint-url"]')?.textContent).toBe(FLUENTREAD_CLOUD_DEV_API_URL);
 
+        // Selecting Test preset previews URL first, then single primary CTA saves & closes cleanly
         await click(host, '[data-testid="fr-cloud-env-test"]');
-        expect(bridge.updatePreferences).toHaveBeenCalledWith({apiBaseUrl: FLUENTREAD_CLOUD_TEST_API_URL});
         expect(host.querySelector('[data-testid="fr-cloud-env-endpoint-url"]')?.textContent).toBe(FLUENTREAD_CLOUD_TEST_API_URL);
+        expect(bridge.updatePreferences).not.toHaveBeenCalled();
+
+        await click(host, '[data-testid="fr-cloud-env-apply"]');
+        expect(bridge.updatePreferences).toHaveBeenCalledWith({apiBaseUrl: FLUENTREAD_CLOUD_TEST_API_URL});
+        expect(host.querySelector('[data-testid="fr-cloud-env-dialog"]')).toBeNull();
     });
 
     it('refreshes initial FluentReadCloudSync status silently without locking provider switcher or sign-in CTA', async () => {
@@ -663,7 +667,7 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(busyEvents).toEqual([]);
     });
 
-    it('completes OTP login, enforces 12-char weak-pattern strength meter, and exposes compact 1-row retention choice in setup dialog', async () => {
+    it('completes OTP login and renders inline key setup directly without a redundant modal jump', async () => {
         const bridge = createMockBridge();
         const {host} = mountHost(() => Vue.h(FluentReadCloudSync, {bridge, devPresetsEnabled: true}));
         await settle();
@@ -687,14 +691,11 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         await settle();
 
         expect(bridge.verifyOtp).toHaveBeenCalledWith('alice@example.com', '482910', FLUENTREAD_CLOUD_DEV_API_URL);
-        // needs-setup hides all ghost dashboard rows
-        expect(host.querySelector('[data-testid="fr-cloud-needs-setup-strip"]')).not.toBeNull();
+        // needs-setup renders inline passphrase setup directly (no second dialog, no dashboard clutter)
+        const setupCard = host.querySelector('[data-testid="fr-cloud-needs-setup-strip"]');
+        expect(setupCard).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).toBeNull();
-
-        // Automatically opens key setup dialog with compact retention selector
-        const setupDialog = host.querySelector('[data-testid="fr-cloud-setup-dialog"]');
-        expect(setupDialog).not.toBeNull();
-        expect(setupDialog!.querySelector('[data-testid="fr-cloud-setup-retention"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="fr-cloud-setup-dialog"]')).toBeNull();
 
         const submitBtn = () => host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-setup-submit"]')!;
         expect(submitBtn().disabled).toBe(true);
@@ -718,13 +719,12 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-setup-mismatch"]')).not.toBeNull();
         expect(submitBtn().disabled).toBe(true);
 
-        // Matching strong passphrase + user chooses 'session' retention
+        // Matching strong passphrase submits directly with default 'device' retention
         await typeInput(host, '[data-testid="fr-cloud-setup-confirm"]', 'StrongPassphrase!2026');
-        await click(host, '[data-testid="fr-cloud-setup-retention-session"]');
         expect(submitBtn().disabled).toBe(false);
 
         await click(host, '[data-testid="fr-cloud-setup-submit"]');
-        expect(bridge.setupVault).toHaveBeenCalledWith('StrongPassphrase!2026', 'session');
+        expect(bridge.setupVault).toHaveBeenCalledWith('StrongPassphrase!2026', 'device');
         expect(host.querySelector('[data-testid="fr-cloud-dashboard"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="fr-cloud-user-email"]')?.textContent).toBe('alice@example.com');
         expect(host.querySelectorAll('[data-testid="fr-cloud-sync-now"]')).toHaveLength(1);

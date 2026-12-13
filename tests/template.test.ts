@@ -99,6 +99,12 @@ it('本机 Qwen4 默认直译；手选思考、代理、自定义模型和高级
     expect(payload()).toMatchObject({reasoning_effort: 'none', temperature: 0});
     expect(payload().messages[0].content).toContain('Never explain');
     expect(payload({targetLanguage: 'zh-Hans'}).messages[1].content).toEqual('Translate this web content into Simplified Chinese (zh-Hans). Only output the translation:\n\nBlindspot');
+    const video = {...current, glossaryMatchContext: {context: 'video' as const, sourceLanguage: 'en', targetLanguage: 'zh-Hans', glossaryIds: null}};
+    const subtitle = payload({current: video, origin: 'How are you?', context: '<subtitle_context>Good morning.</subtitle_context>',
+        subtitleContext: 'Good morning.', targetLanguage: 'zh-Hans'}).messages[1].content;
+    expect(subtitle).toContain('Good morning.');
+    expect(subtitle).toMatch(/<\/webpage_context>\n\nTranslate only the following subtitle into Simplified Chinese \(zh-Hans\)\. Return one plain line, without a heading or notes:\n\nHow are you\?$/u);
+    expect(payload({current: video, thinkingOverride: 'auto'}).messages[1].content).not.toContain('one plain line');
     expect(payload({current: {...current, user_role: {[service]: 'Please translate {{origin}}'}}}).messages[1].content).toBe('Please translate Blindspot');
     expect(payload({prompt: 'Summarize the input'}).messages[0].content).not.toContain('Never explain');
     expect(payload({thinkingOverride: 'off', systemPrompt: 'Translate names'}).messages[0].content).toBe('Translate names');

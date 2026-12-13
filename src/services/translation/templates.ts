@@ -115,11 +115,14 @@ function buildUserPrompt(
 
     const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
     const compactBatchStream = compactBatch && current[TRANSLATION_COMPACT_BATCH_STREAM] === true;
+    // 播放器一次只请求一条字幕。把输出要求放在邻句参考之后，避免本机 Qwen 再生成标题和逐句分析。
+    const directPrompt = current.glossaryMatchContext?.context === 'video'
+        ? 'Translate only the following subtitle into {{to}}. Return one plain line, without a heading or notes:\n\n{{origin}}'
+        : 'Translate this web content into {{to}}. Only output the translation:\n\n{{origin}}';
     const user = fillPromptTemplate(
         compactBatch
             ? (compactBatchStream ? COMPACT_BATCH_STREAM_PROMPT : COMPACT_BATCH_PROMPT)
-            : direct ? 'Translate this web content into {{to}}. Only output the translation:\n\n{{origin}}'
-                : current.user_role[service] || defaultOption.user_role,
+            : direct ? directPrompt : current.user_role[service] || defaultOption.user_role,
         origin,
         targetLanguage,
     );

@@ -845,6 +845,12 @@ describe('translation efficiency and cost optimizations', () => {
         const keyNormal = identityPolicy.buildCacheKey(executionFor(normalSnapshot), 'Hello', '', '', 'single');
         expect(keyOmitted).not.toBe(keyNormal);
 
+        const qwen = {...normalSnapshot, model: {[customId]: 'qwen4-35b-a3b'},
+            customOpenAIProviders: [{id: customId, name: 'Qwen', endpoint: 'http://127.0.0.1:8090/v1', models: ['qwen4-35b-a3b']}]};
+        const video = {...qwen, glossaryMatchContext: {context: 'video' as const, sourceLanguage: 'en', targetLanguage: 'zh-Hans', glossaryIds: null}};
+        const captionKey = identityPolicy.buildCacheKey(executionFor(video), 'Hello', '', '', 'single');
+        expect(captionKey).not.toBe(identityPolicy.buildCacheKey(executionFor(qwen), 'Hello', '', '', 'single'));
+
         const editedIgnoredSystemSnapshot = createTranslationProviderConfigSnapshot(makeConfig({
             ...baseCustomConfig,
             system_role: {...baseCustomConfig.system_role, [customId]: 'Different ignored system'},

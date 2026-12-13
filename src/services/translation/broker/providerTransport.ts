@@ -39,6 +39,7 @@ import type {createTranslationIdentityPolicy} from '../requestIdentity';
 import {isCustomOpenAIProviderId, LEGACY_CUSTOM_OPENAI_PROVIDER_ID} from '@/src/core/config/customOpenAI';
 import {services} from '@/src/core/config/catalog';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
+import {decodeHunyuanPhrase} from '@/src/core/translation/localInference';
 import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {isDoubaoSeedTranslationModel} from '@/src/core/config/doubaoSeedTranslation';
 import {
@@ -220,12 +221,8 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                                 const origin = slots.texts.map((text, i) => i ? ` §${i - 1}§ ${text}` : text).join('');
                                 const request = prepareGlossaryRequest({...privacy.message, origin}, privacy.config);
                                 const result = request.restore(await provider({...request.message}));
-                                // 空包沿用前端的逐槽回退。乱序或遗漏时不能把译文填到错误的链接或写入缓存。
-                                if (typeof result !== 'string') return '';
-                                const parts = result.split(/§(\d+)§/u);
-                                const values = parts.filter((_, i) => i % 2 === 0).map(part => part.trim());
-                                if (values.some((value, i) => !value || value.includes('§') || (i && parts[2 * i - 1] !== String(i - 1)))) return '';
-                                const restored = rebuildTranslationSlots(slots.packet, values);
+                                const values = decodeHunyuanPhrase(result, slots.texts, execution.targetLanguage);
+                                const restored = values && rebuildTranslationSlots(slots.packet, values);
                                 return restored ? privacy.restore(restored) : '';
                             }
                             const protectedRequest = prepareGlossaryRequest(privacy.message, privacy.config);

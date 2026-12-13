@@ -63,9 +63,9 @@
             :data-animated="config.animations"
           >
             <span v-if="activeInterfaceSkin === 'default'" class="popup-brand-wrap" data-brand-skin="default">
-              <img class="popup-brand-img" src="/icon/128.png" alt="" width="32" height="32" />
+              <img class="popup-brand-img" :src="brandIconUrl" alt="" width="32" height="32" />
             </span>
-            <PopupBrandIcon v-else :skin="activeInterfaceSkin" src="/icon/128.png" />
+            <PopupBrandIcon v-else :skin="activeInterfaceSkin" :src="brandIconUrl" />
           </a>
         </UiTooltip>
         <div class="brand-copy">
@@ -641,10 +641,11 @@ const setPageFontFocusAnchor = (element: unknown) => {pageFontFocusAnchor.value 
 const setDisplayModeTooltip = (tooltip: unknown) => {displayModeTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setDiagnosticNoticeRef = (instance: unknown) => {diagnosticNoticeRef.value = instance ? instance as {closeDetails?: (event?: Event) => boolean} : undefined;};
 const ElDrawer = defineAsyncComponent(() => import('./PopupDrawer'));
+const brandIconUrl = '/icon/128.png';
 const defaultBrandIconFallback = {
   render() {
     return h('span', {class: 'popup-brand-wrap', 'data-brand-skin': 'default'}, [
-      h('img', {class: 'popup-brand-img', src: '/icon/128.png', alt: '', width: 32, height: 32}),
+      h('img', {class: 'popup-brand-img', src: brandIconUrl, alt: '', width: 32, height: 32}),
     ]);
   },
 };

@@ -37,7 +37,7 @@ const activeCancels = new Map<number, () => void>();
 
 function extensionUrl(path: string): string { return new URL(path, self.location.href).toString(); }
 
-/** COI+SAB 且 8GB+ 多核设备上为 CPU 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
+/** COI+SAB 且 8GB+ 多核设备上为 OPUS 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
 export function resolveTranslationWasmThreads(): number {
     const base = localWasmThreads();
     if (base <= 1 || globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined') {
@@ -231,7 +231,8 @@ async function getHunyuan(model: string): Promise<Wllama> {
     const supportsGpu = 'Suspending' in WebAssembly && await detectWebGpuAvailable();
     let engine = makeEngine();
     const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
-        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: gpu ? 1 : resolveTranslationWasmThreads(), n_parallel: 1,
+        // The static wllama extension worker has no pthread bootstrap, even on isolated pages.
+        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: 1, n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
     }), gpu ? {skipRest: true} : undefined);

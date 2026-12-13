@@ -24,13 +24,13 @@
       <div v-for="(key, index) in keys" :key="index" class="api-key-row" :data-api-key-index="index" :data-api-key-standby="isStandby(index) || undefined" :class="{'is-checking-row': rowStates[index]?.status === 'checking', 'is-single-row': !multiple, 'is-standby': isStandby(index)}">
         <label class="api-key-number" :for="`${id}-input-${index}`">Key {{ index + 1 }}</label>
         <div class="api-key-entry">
-          <el-input
-            :id="`${id}-input-${index}`" :model-value="key" type="password" show-password autocomplete="off" :spellcheck="false"
+          <SecretInput
+            :id="`${id}-input-${index}`" :model-value="key" :reset-key="`${active}:${props.contextKey ?? ''}:${keys.length}`"
             :aria-label="t('settings.services.keys.rowLabel', {number: index + 1})"
             :placeholder="props.placeholder || t('settings.services.keys.placeholder')"
             :aria-invalid="duplicates.has(index)"
             :onUpdate:modelValue="actions.update.bind(null, index)"
-          ><template v-if="multiple" #prefix><span class="api-key-prefix">{{ index + 1 }}</span></template></el-input>
+          ><template v-if="multiple" #prefix><span class="api-key-prefix">{{ index + 1 }}</span></template></SecretInput>
         </div>
         <div class="api-key-row-status">
           <span v-if="duplicates.has(index)" class="api-key-state is-duplicate" role="status">
@@ -84,6 +84,7 @@
 import {computed, nextTick, ref, useId, watch} from 'vue'
 import {useSettingsActionContext} from '../../model/useSettingsActionContext'
 import {useUiI18n} from '@/src/ui/i18n'
+import SecretInput from '../components/SecretInput.vue'
 import {duplicateApiKeyIndexes, eligibleApiKeyIndexes, type ApiKeyCheckState, type ApiKeySummary} from './apiKeyTypes'
 const props = withDefaults(defineProps<{active?: boolean; context?: unknown; contextKey?: string; keys: string[]; states: Record<number, ApiKeyCheckState>; summary: ApiKeySummary | null; busy: boolean; label?: string; placeholder?: string; connectionState?: ApiKeyCheckState; standbyIndexes?: readonly number[]; checkMode?: 'single' | 'all'}>(), {active: true})
 const emit = defineEmits<{add: []; update: [index: number, value: string]; remove: [index: number]; test: [index: number]; }>()

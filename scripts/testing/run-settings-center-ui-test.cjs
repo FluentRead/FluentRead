@@ -3527,7 +3527,7 @@ async function main() {
       || !(await serviceCatalog.getByTestId('model-picker-trigger').getAttribute('aria-label'))
         ?.includes(customServiceFixture.model)
       // API Key 由多密钥列表逐行编辑；新建服务只写入第一行。
-      || await serviceCatalog.locator('[data-api-key-list] input[type="password"]').first().inputValue()
+      || await serviceCatalog.locator('[data-api-key-list] input[data-secret-input]').first().inputValue()
         !== customServiceFixture.apiKey) {
       throw new Error('新建自定义服务的名称、接口、模型或 API Key 没有进入详情配置');
     }

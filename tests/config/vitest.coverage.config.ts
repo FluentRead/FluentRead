@@ -331,6 +331,7 @@ export default defineConfig({
                 'src/features/settings/ui/components/SettingsItem.vue',
                 'src/features/settings/ui/components/TranslationColorField.vue',
                 'src/features/settings/ui/components/TranslationStylePreview.vue',
+                'src/features/settings/ui/components/SecretInput.vue',
                 'src/features/settings/ui/components/SegmentedControl.vue',
                 'src/features/page-notice/content/notice.ts',
                 'src/features/settings/ui/useHotkeyDraft.ts',

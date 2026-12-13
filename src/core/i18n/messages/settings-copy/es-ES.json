@@ -154,7 +154,9 @@
     "settings.image.resourcesTitle": "Recursos de reconocimiento y motor",
     "settings.image.sitesTitle": "Sitios de manga compatibles",
     "settings.serviceManagedInGeneral": "Cambia el servicio en Ajustes generales",
-    "settings.harness.unsupportedService": "El servicio activo no admite explicaciones con IA. Cambia a un servicio de IA en General."
+    "settings.harness.unsupportedService": "El servicio activo no admite explicaciones con IA. Cambia a un servicio de IA en General.",
+    "settings.services.keys.showValue": "Mostrar clave",
+    "settings.services.keys.hideValue": "Ocultar clave"
   },
   "legacy": {
     "同步连接已变化，请重新生成预览。": "La conexión ha cambiado. Genera una nueva vista previa.",

@@ -20,7 +20,7 @@ beforeEach(async () => {
   vi.stubGlobal('document', {activeElement: null})
   vi.doMock('webextension-polyfill', () => ({default: {declarativeNetRequest: {updateDynamicRules: () => {}}}}))
   vi.doMock('element-plus/es/components/checkbox/style/css', () => ({}))
-  vi.doMock('element-plus', () => ({ElPopover: {setup(_: unknown, {slots}: any) {const instance = runtime.getCurrentInstance()!;return () => runtime.h('div', {'data-port-popover-key': instance.vnode.key}, [slots.reference?.(), slots.default?.()])}}, ElButton: {}, ElCheckbox: {}, ElInput: {}}))
+  vi.doMock('element-plus', () => ({ElPopover: {setup(_: unknown, {slots}: any) {const instance = runtime.getCurrentInstance()!;return () => runtime.h('div', {'data-port-popover-key': instance.vnode.key}, [slots.reference?.(), slots.default?.()])}}, ElButton: {}, ElCheckbox: {}, ElInput: runtime.defineComponent({setup(_props, {attrs}) {return () => runtime.h('input', attrs)}})}))
   vi.doMock('@/src/features/settings/ui/components/FieldHelp.vue', () => ({default: {render: () => null}}))
   vi.doMock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string) => key, translateLegacy: (text: string) => text}), localizeServiceOptions: (options: unknown) => options}))
 })

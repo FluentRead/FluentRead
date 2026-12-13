@@ -52,7 +52,7 @@ describe('standalone grouped settings data', () => {
         const load = plugin.load as (id: string) => Promise<string>;
         const watchFiles: string[] = [];
         const module = await load.call({addWatchFile: (path: string) => watchFiles.push(path)}, virtualId);
-        expect(watchFiles.sort()).toEqual(owners.map(([path]) => resolve(root, path)).sort());
+        expect(watchFiles.map(path => resolve(path)).sort()).toEqual(owners.map(([path]) => resolve(root, path)).sort());
         let inflations = 0;
         const context = {decodeUserscriptData, inflateWithPako: (bytes: Uint8Array) => { inflations++; return inflateWithPako(bytes); },
             getSettingsData: undefined as undefined | ((index: number) => unknown)};

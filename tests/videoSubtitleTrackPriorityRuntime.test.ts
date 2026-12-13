@@ -1248,6 +1248,24 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     dispose();
   });
 
+  it('translates a Whisper prefix once across a pause without displaying text during silence', async () => {
+    const rest = 'What your country can do for you as what you can do for your country';
+    const full = `Ask not ${rest}`;
+    ports.send.mockImplementation(async ({type}) => type === 'fluentReadGetVideoAiSubtitleCache'
+      ? {success: true, hit: true, cues: [
+        {startMs: 3120, durationMs: 1240, text: 'Ask not'}, {startMs: 5360, durationMs: 5000, text: rest},
+      ]} : {success: true});
+    const f = fixture(); f.video.currentTime = 3.6; f.start(); await settle();
+    expect(f.displayed()).toMatchObject({source: full, translated: translation(full), kind: 'ai'});
+    f.video.currentTime = 4.8; f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed().active).toBeFalsy();
+    f.video.currentTime = 6; f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source: full, translated: translation(full)});
+    f.changeConfig({videoSubtitleDisplayMode: 'original-only'}); await settle();
+    expect(f.displayed().source).toBe(rest);
+    expect(ports.translate).toHaveBeenCalledOnce();
+  });
+
   it('opens the model selector with the configured cached model and cancels without replacing ready captions', async () => {
     const saved = 'Ready captions should remain until confirmation.';
     ports.send.mockImplementation(async (message: {type: string}) => {

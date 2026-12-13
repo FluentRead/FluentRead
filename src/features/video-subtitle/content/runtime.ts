@@ -80,10 +80,7 @@ import {validateYoutubeTimedTextMessage} from './youtubeTimedTextMessage';
 import {YOUTUBE_BRIDGE_REPLAY_EVENT} from './youtubeTimedTextBridgeCore';
 import {getVideoPretranslationWindowMs} from './serviceProfile';
 import {isSameXVideoPage, parseXVideoBridgeMessage, X_VIDEO_MEDIA_RESOURCES_MESSAGE} from './xVideoSubtitleData';
-import {
-  normalizeVideoLocalTranscriptionModel,
-  normalizeVideoAiRecognitionMetadata,
-} from '@/src/features/video-subtitle/transcription';
+import {normalizeVideoLocalTranscriptionModel, normalizeVideoAiRecognitionMetadata} from '@/src/features/video-subtitle/transcription';
 import {finalizeVideoAiCuesForPlayback} from './video-ai/cueTimeline';
 import {
   VideoAiFullCaptureController,
@@ -565,8 +562,8 @@ function mountVideoSubtitleRuntime(): () => void {
     const changed = key !== pretranslationTrackKey;
     if (changed || entry.cues !== pretranslationCues) {
       const params = isYouTubeVideoPage() && new URL(entry.url, window.location.href).searchParams;
-      asrTrack = params && params.get('kind') === 'asr' && !params.get('tlang')
-        ? buildAsrTranslationTrack(entry.cues) : undefined;
+      asrTrack = key === 'ai:capture' && activeAiProvider === 'browser' ? buildAsrTranslationTrack(entry.cues, 'whisper')
+        : params && params.get('kind') === 'asr' && !params.get('tlang') ? buildAsrTranslationTrack(entry.cues) : undefined;
     }
     // 字幕时间行只在有时间轴时出现；打开的菜单需在轨道到达或清空时立即更新。
     const activeMenu = menuControls?.getMenuElement();

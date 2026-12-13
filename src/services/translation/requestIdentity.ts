@@ -184,8 +184,6 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ...(execution.acceptUnchangedResult ? {unchangedResultPolicy: 1} : {}),
             ...(supportsNativeTranslationBatch(service) ? {enableNativeBatch: execution.nativeBatchEnabled} : {}),
             model,
-            ...(service === 'localTranslation' && (model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan3 || model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan)
-                ? {hunyuanPromptVersion: 2} : {}),
             ...(subtitleContext ? {subtitleContext: subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
             endpoint: getProviderEndpoint(current, service),
             azureOpenaiEndpoint: service === 'azureOpenai' ? current.azureOpenaiEndpoint : undefined,
@@ -198,6 +196,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             systemRole: omitSystemRole ? '' : (current.system_role[service] || ''),
             ...(omitSystemRole ? {omitSystemRole: true} : {}),
             userRole: current.user_role[service] || '',
+            ...(service === 'localTranslation' && (model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan3 || model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan)
+                ? {hunyuanPromptVersion: 2} : {}),
             // v1 修复 Gemini 请求体补发 systemInstruction；隔离修复前未携带系统提示词的旧缓存。
             ...(service === services.gemini ? {geminiSystemInstructionPolicy: {version: 1}} : {}),
             ...(glossaryTerms.length ? {glossaryTerms, glossaryProtection: {version: 1,

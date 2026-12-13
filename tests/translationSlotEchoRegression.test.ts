@@ -106,7 +106,7 @@ describe('真实 broker 的全文单条槽协议', () => {
     const hy = {...snapshot, service: 'localTranslation', model: 'tencent/Hy-MT3-1.8B-GGUF'};
     const pieces = ['Division (', ') always returns a float. To do', 'floor division'];
     it.each([
-        ['The', 'method of', 'instances creates a new array populated with the results.'],
+        ['An', 'object can be used as the first argument.'],
         ['See §0§', 'for another description of this operation.'],
         [first, second],
         ['The parser', 'reads this character from ' + 'x'.repeat(380)],
@@ -115,6 +115,18 @@ describe('真实 broker 的全文单条槽协议', () => {
         ports.single.mockImplementation(async (origin: string) => `译文：${origin}`);
         await translateTextSlots(parts, hy);
         expect(ports.single.mock.calls.map(([text]) => text)).toEqual(parts);
+    });
+    it('混元翻译含代码的英文句子时允许中文省去句首 The，其他空槽仍按原片段重试', async () => {
+        const h = createHarness({service: hy.service});
+        h.config.model[hy.service] = hy.model;
+        connectFrontend(h);
+        h.provider.mockResolvedValueOnce('§0§ 方法适用于 §1§ 实例，会创建一个新数组。');
+        await expect(translateTextSlots(['The', 'method of', 'instances creates a new array.'], hy))
+            .resolves.toEqual(['该', '方法适用于', '实例，会创建一个新数组。']);
+        expect(h.provider).toHaveBeenCalledOnce();
+        h.provider.mockResolvedValueOnce('§0§ 这个方法返回一个整数。').mockResolvedValueOnce('调用').mockResolvedValueOnce('会返回一个整数。');
+        await expect(translateTextSlots(['Calling', 'will return an integer value.'], hy)).resolves.toEqual(['调用', '会返回一个整数。']);
+        expect(h.provider).toHaveBeenCalledTimes(4);
     });
     it('显式英文同段合并，错误的模型返回类型按原片段重试', async () => {
         const h = createHarness({service: hy.service});

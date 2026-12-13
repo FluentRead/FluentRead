@@ -4,7 +4,7 @@ import {supportsHunyuanTranslation, supportsOpusTranslation} from '@/src/platfor
 import {readFileSync} from 'node:fs';
 import {prepareWllamaExtensionModule} from '../scripts/testing/wllama-extension-build';
 import * as messages from '@/src/core/i18n/messages/localTranslation';
-import {assertLocalTranslationOutput, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
+import {assertLocalTranslationOutput, decodeHunyuanPhrase, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
 import {LOCAL_TRANSLATION_MODEL_IDS as ids, localTranslationErrorKey, resolveOpusTranslationRepository} from '@/src/core/config/localTranslation';
 
 describe('local model language routes and bounded generation', () => {
@@ -89,6 +89,14 @@ describe('local model language routes and bounded generation', () => {
     expect(hunyuanTranslationPrompt('测试', 'zh', 'ja')).toContain('into Japanese');
     expect(hunyuanTranslationPrompt('print', 'en', 'ja')).toContain('Japanese');
     expect(() => hunyuanTranslationPrompt('print', 'en', 'invalid')).toThrow('LANGUAGE_UNSUPPORTED');
+  });
+
+  it('keeps method and receiver roles in DOM order without treating unrelated text as an API description', () => {
+    const source = 'The §0§ method of §1§ instances returns the value corresponding to the key.';
+    expect(hunyuanTranslationPrompt(source, 'en', 'zh')).toContain('The §0§ method, used with §1§ instances, returns');
+    const prose = 'The §0§ method of §1§ proof is described below.';
+    expect(hunyuanTranslationPrompt(prose, 'en', 'zh')).toContain(prose);
+    expect(decodeHunyuanPhrase('§0§ Methode', ['The', 'method'], 'de')).toBeUndefined();
   });
 
   it('rejects the repeated output reported by the user while allowing source-owned repetitions', () => {

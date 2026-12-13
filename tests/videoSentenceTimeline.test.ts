@@ -1,10 +1,18 @@
 import {describe, expect, it} from 'vitest';
-import {buildVideoSentenceTimeline, createVideoSentenceTimeIndex, type VideoSentence} from '@/src/features/video-subtitle/content/sentenceTimeline';
+import {buildAsrTranslationTrack, buildVideoSentenceTimeline, createVideoSentenceTimeIndex, type VideoSentence} from '@/src/features/video-subtitle/content/sentenceTimeline';
 import type {VideoSubtitleCue} from '@/src/features/video-subtitle/content/youtubeSubtitleData';
 
 const findVideoSentenceAtTime = (sentences: readonly VideoSentence[], time: number) => createVideoSentenceTimeIndex(sentences).findAtTime(time);
 
 const cue = (text: string, startMs: number, durationMs = 1000): VideoSubtitleCue => ({text, startMs, durationMs});
+
+it('自动翻译接回半句话，遇到句末或明显停顿换句，保留原始时间范围', () => {
+  const source = [cue('这场会议', 0), cue('取消了。', 1000), cue('what happened', 2000), cue('the storm', 4000)];
+  const {phrases, byCue} = buildAsrTranslationTrack(source);
+  expect(phrases).toEqual([cue('这场会议取消了。', 0, 2000), source[2], source[3]]);
+  expect(byCue.get(source[1])).toBe(phrases[0]);
+  expect(source[1].text).toBe('取消了。');
+});
 
 describe('原字幕完整句学习时间轴', () => {
   it('按原始时间聚合跨 cue 完整句，保留源索引与前后句语境', () => {

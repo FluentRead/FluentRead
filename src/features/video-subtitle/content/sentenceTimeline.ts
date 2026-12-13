@@ -142,6 +142,20 @@ export function buildVideoSentenceTimeline(
   return result;
 }
 
+/** 自动字幕按时间换行，常把一个短语切成两半。翻译按短句合并，播放器仍按原 cue 匹配。 */
+export function buildAsrTranslationTrack(cues: readonly VideoSubtitleCue[]) {
+  const byCue = new Map<VideoSubtitleCue, VideoSubtitleCue>();
+  const phrases = buildVideoSentenceTimeline(cues, {
+    maxGapMs: 600, maxDurationMs: 6000, maxCharacters: 90, maxCues: 4,
+  }).map(({text, startMs, endMs, cueIndices}) => {
+    if (cueIndices.length === 1) return cues[cueIndices[0]];
+    const phrase = {text, startMs, durationMs: endMs - startMs};
+    for (const index of cueIndices) byCue.set(cues[index], phrase);
+    return phrase;
+  });
+  return {phrases, byCue};
+}
+
 /**
  * 按调用时的数组顺序和时间范围创建快照；原数组可继续编辑，编辑后应重建索引。
  * 起点二分后按最大终点树寻找最近仍覆盖当前时刻的范围，避免长重叠 cue 导致退化为全表回扫。

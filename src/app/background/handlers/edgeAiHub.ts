@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/handlers/edgeAiHub.ts
  * 文件职责：为统一端侧 AI 资源中心提供受信任扩展页面专用的后台消息处理器，并适配四大本地引擎与离屏硬件/存储查询端口。
- * 主要内容：导出 createEdgeAiHubBackgroundHandlers、createEdgeAiHubOffscreenAdapters 与 createBrowserEdgeAiHubHandlers，严格校验设置页/弹窗扩展来源后处理快照查询、镜像测速、模型下载/暂停/取消/移除及一键空闲清理（localAsr 合并单次批量存储读取），绝不盲目清空共享 transformers-cache。
+ * 主要内容：导出 createEdgeAiHubBackgroundHandlers、createEdgeAiHubOffscreenAdapters 与 createBrowserEdgeAiHubHandlers，严格校验设置页/弹窗扩展来源后处理快照查询（优先单次 EDGE_AI_COLLECT_OVERVIEW 离屏往返并顺带补种镜像状态）、镜像测速、模型下载/暂停/取消/移除及一键空闲清理（localAsr 合并单次批量存储读取与收据同步），绝不盲目清空共享 transformers-cache。
  * 模块边界：本文件位于 app/background 组合层，负责消息准入与跨引擎端口适配；镜像排序与存储配额规则归 core/edge-ai，应用编排归 services/edge-ai/resourceHub，具体推理与缓存实现归各 feature/offscreen。
  */
 
@@ -168,6 +168,94 @@ function createVideoModelReceiptMutator(storage: EdgeAiHubStoragePort) {
     };
 }
 
+interface OffscreenLocalTranslationStatusPayload {
+    readonly models?: Array<{model: string; downloaded: boolean; downloadSizeMb?: number}>;
+    readonly tasks?: Array<{
+        model: string;
+        phase: EdgeModelPhase;
+        downloadedBytes: number;
+        totalBytes: number;
+        bytesPerSecond: number;
+        updatedAt: number;
+        error?: string;
+    }>;
+}
+
+interface OffscreenMangaStatusPayload {
+    readonly ready?: boolean;
+    readonly inpaintingReady?: boolean;
+    readonly segmentationReady?: boolean;
+    readonly download?: {phase?: EdgeModelPhase; file?: string; loaded?: number; total?: number};
+}
+
+interface OffscreenLocalTtsStatusPayload {
+    readonly models?: Array<{model: string; downloaded: boolean; downloadSizeMb?: number}>;
+}
+
+function mapLocalTranslationItems(payload: OffscreenLocalTranslationStatusPayload): EdgeModelInventoryItem[] {
+    const downloadedSet = new Set((payload.models ?? []).filter(item => item.downloaded).map(item => item.model));
+    const taskByModel = new Map((payload.tasks ?? []).map(task => [task.model, task]));
+    return LOCAL_TRANSLATION_MODELS
+        .filter(model => !model.legacy || downloadedSet.has(model.value))
+        .map<EdgeModelInventoryItem>(model => {
+            const downloaded = downloadedSet.has(model.value);
+            const task = taskByModel.get(model.value);
+            const totalBytes = task?.totalBytes || model.downloadSizeMb * 1_000_000;
+            const downloadedBytes = downloaded ? totalBytes : (task?.downloadedBytes ?? 0);
+            const phase: EdgeModelPhase = task?.phase ?? (downloaded ? 'ready' : 'idle');
+            return {
+                id: `local-translation:${model.value}`,
+                engine: 'local-translation',
+                modelId: model.value,
+                label: model.label,
+                phase,
+                downloaded,
+                downloadedBytes,
+                totalBytes,
+                ...(task?.bytesPerSecond ? {bytesPerSecond: task.bytesPerSecond} : {}),
+                canPause: true,
+                canCancel: false,
+                canRemove: true,
+                ...(task?.error ? {error: task.error} : {}),
+                ...(task?.updatedAt ? {updatedAt: task.updatedAt} : {}),
+            };
+        });
+}
+
+function mapLocalOcrItems(payload: OffscreenMangaStatusPayload): EdgeModelInventoryItem[] {
+    const ocrDownload = payload.download && payload.download.file !== 'lama-manga-dynamic.onnx'
+        ? payload.download
+        : undefined;
+    const inpaintDownload = payload.download?.file === 'lama-manga-dynamic.onnx'
+        ? payload.download
+        : undefined;
+    const items: EdgeModelInventoryItem[] = [
+        buildMangaAssetItem({
+            modelId: 'ocr',
+            label: 'PaddleOCR v6',
+            ready: Boolean(payload.ready),
+            totalBytes: MANGA_OCR_MODEL_BYTES,
+            activeDownload: ocrDownload,
+        }),
+        buildMangaAssetItem({
+            modelId: 'inpainting',
+            label: 'LaMa Inpainting',
+            ready: Boolean(payload.inpaintingReady),
+            totalBytes: MANGA_INPAINT_ASSET.bytes,
+            activeDownload: inpaintDownload,
+        }),
+    ];
+    if (payload.segmentationReady) {
+        items.push(buildMangaAssetItem({
+            modelId: 'segmentation',
+            label: 'Comic Text Detector',
+            ready: true,
+            totalBytes: MANGA_TEXT_SEGMENTATION_ASSET.bytes,
+        }));
+    }
+    return items;
+}
+
 /** 构造面向 Offscreen 离屏文档和本地存储的四大端侧引擎适配器集合。 */
 export function createEdgeAiHubOffscreenAdapters(
     ports: EdgeAiHubOffscreenAdapterPorts,
@@ -185,6 +273,29 @@ export function createEdgeAiHubOffscreenAdapters(
         return normalizeDownloadProgress(stored[key]);
     }
 
+    async function mapLocalTtsItems(payload: OffscreenLocalTtsStatusPayload): Promise<EdgeModelInventoryItem[]> {
+        const entry = payload.models?.[0];
+        const downloaded = Boolean(entry?.downloaded);
+        const defaultTotalBytes = (entry?.downloadSizeMb ?? LOCAL_TTS_MODEL.downloadSizeMb) * 1_000_000;
+        const progress = !downloaded ? await readDownloadProgress(LOCAL_TTS_DOWNLOAD_ID) : undefined;
+        const downloading = !downloaded && (ttsPreparing || progress !== undefined);
+        const totalBytes = progress && progress.total > 0 ? progress.total : defaultTotalBytes;
+        return [{
+            id: `local-tts:${LOCAL_TTS_MODEL_ID}`,
+            engine: 'local-tts',
+            modelId: LOCAL_TTS_MODEL_ID,
+            label: LOCAL_TTS_MODEL.label,
+            phase: downloading ? 'downloading' : (downloaded ? 'ready' : 'idle'),
+            downloaded,
+            downloadedBytes: downloaded ? totalBytes : (progress?.loaded ?? 0),
+            totalBytes,
+            canPause: false,
+            canCancel: true,
+            canRemove: true,
+            sharedCache: true,
+        }];
+    }
+
     return {
         now,
         async probeHardware(forceRefresh) {
@@ -200,6 +311,36 @@ export function createEdgeAiHubOffscreenAdapters(
                 {timeoutMs: 10_000},
             );
             return response?.success ? (response.estimate ?? null) : null;
+        },
+        async collectSnapshotOverview({forceHardwareRefresh, preferenceState, mirrors}) {
+            const response = await ports.offscreen.send<{
+                success?: boolean;
+                overview?: {
+                    hardware?: EdgeHardwareCapabilities | null;
+                    estimate?: {quota?: number; usage?: number} | null;
+                    localTranslation?: OffscreenLocalTranslationStatusPayload | null;
+                    localOcr?: OffscreenMangaStatusPayload | null;
+                    localTts?: OffscreenLocalTtsStatusPayload | null;
+                };
+            }>({
+                type: 'EDGE_AI_COLLECT_OVERVIEW',
+                forceRefresh: forceHardwareRefresh,
+                mirrorState: {
+                    preference: preferenceState.preference,
+                    customMirrorUrl: preferenceState.customMirrorUrl,
+                    probes: mirrors,
+                },
+            }, {timeoutMs: 25_000});
+            if (!response?.success || !response.overview) return null;
+            const {overview} = response;
+            const localTts = overview.localTts ? await mapLocalTtsItems(overview.localTts) : [];
+            return {
+                hardware: overview.hardware ?? fallbackHardware(now),
+                estimate: overview.estimate ?? null,
+                localTranslation: overview.localTranslation ? mapLocalTranslationItems(overview.localTranslation) : [],
+                localOcr: overview.localOcr ? mapLocalOcrItems(overview.localOcr) : [],
+                localTts,
+            };
         },
         probeMirrors: (options) => runProbeMirrors(options),
         async syncMirrorState(state) {
@@ -220,47 +361,12 @@ export function createEdgeAiHubOffscreenAdapters(
         engines: {
             localTranslation: {
                 async list() {
-                    const response = await ports.offscreen.send<{
-                        success?: boolean;
-                        models?: Array<{model: string; downloaded: boolean; downloadSizeMb?: number}>;
-                        tasks?: Array<{
-                            model: string;
-                            phase: EdgeModelPhase;
-                            downloadedBytes: number;
-                            totalBytes: number;
-                            bytesPerSecond: number;
-                            updatedAt: number;
-                            error?: string;
-                        }>;
-                    }>({type: 'LOCAL_TRANSLATION_STATUS'}, {timeoutMs: 20_000});
+                    const response = await ports.offscreen.send<{success?: boolean} & OffscreenLocalTranslationStatusPayload>(
+                        {type: 'LOCAL_TRANSLATION_STATUS'},
+                        {timeoutMs: 20_000},
+                    );
                     if (!response?.success) return [];
-                    const downloadedSet = new Set((response.models ?? []).filter(item => item.downloaded).map(item => item.model));
-                    const taskByModel = new Map((response.tasks ?? []).map(task => [task.model, task]));
-                    return LOCAL_TRANSLATION_MODELS
-                        .filter(model => !model.legacy || downloadedSet.has(model.value))
-                        .map<EdgeModelInventoryItem>(model => {
-                            const downloaded = downloadedSet.has(model.value);
-                            const task = taskByModel.get(model.value);
-                            const totalBytes = task?.totalBytes || model.downloadSizeMb * 1_000_000;
-                            const downloadedBytes = downloaded ? totalBytes : (task?.downloadedBytes ?? 0);
-                            const phase: EdgeModelPhase = task?.phase ?? (downloaded ? 'ready' : 'idle');
-                            return {
-                                id: `local-translation:${model.value}`,
-                                engine: 'local-translation',
-                                modelId: model.value,
-                                label: model.label,
-                                phase,
-                                downloaded,
-                                downloadedBytes,
-                                totalBytes,
-                                ...(task?.bytesPerSecond ? {bytesPerSecond: task.bytesPerSecond} : {}),
-                                canPause: true,
-                                canCancel: false,
-                                canRemove: true,
-                                ...(task?.error ? {error: task.error} : {}),
-                                ...(task?.updatedAt ? {updatedAt: task.updatedAt} : {}),
-                            };
-                        });
+                    return mapLocalTranslationItems(response);
                 },
                 async prepare(modelId, options) {
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
@@ -289,45 +395,12 @@ export function createEdgeAiHubOffscreenAdapters(
             },
             localOcr: {
                 async list() {
-                    const response = await ports.offscreen.send<{
-                        success?: boolean;
-                        ready?: boolean;
-                        inpaintingReady?: boolean;
-                        segmentationReady?: boolean;
-                        download?: {phase?: EdgeModelPhase; file?: string; loaded?: number; total?: number};
-                    }>({type: 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'}, {timeoutMs: 20_000});
+                    const response = await ports.offscreen.send<{success?: boolean} & OffscreenMangaStatusPayload>(
+                        {type: 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'},
+                        {timeoutMs: 20_000},
+                    );
                     if (!response?.success) return [];
-                    const ocrDownload = response.download && response.download.file !== 'lama-manga-dynamic.onnx'
-                        ? response.download
-                        : undefined;
-                    const inpaintDownload = response.download?.file === 'lama-manga-dynamic.onnx'
-                        ? response.download
-                        : undefined;
-                    const items: EdgeModelInventoryItem[] = [
-                        buildMangaAssetItem({
-                            modelId: 'ocr',
-                            label: 'PaddleOCR v6',
-                            ready: Boolean(response.ready),
-                            totalBytes: MANGA_OCR_MODEL_BYTES,
-                            activeDownload: ocrDownload,
-                        }),
-                        buildMangaAssetItem({
-                            modelId: 'inpainting',
-                            label: 'LaMa Inpainting',
-                            ready: Boolean(response.inpaintingReady),
-                            totalBytes: MANGA_INPAINT_ASSET.bytes,
-                            activeDownload: inpaintDownload,
-                        }),
-                    ];
-                    if (response.segmentationReady) {
-                        items.push(buildMangaAssetItem({
-                            modelId: 'segmentation',
-                            label: 'Comic Text Detector',
-                            ready: true,
-                            totalBytes: MANGA_TEXT_SEGMENTATION_ASSET.bytes,
-                        }));
-                    }
-                    return items;
+                    return mapLocalOcrItems(response);
                 },
                 async remove(modelId) {
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
@@ -339,31 +412,12 @@ export function createEdgeAiHubOffscreenAdapters(
             },
             localTts: {
                 async list() {
-                    const response = await ports.offscreen.send<{
-                        success?: boolean;
-                        models?: Array<{model: string; downloaded: boolean; downloadSizeMb?: number}>;
-                    }>({type: 'LOCAL_TTS_STATUS'}, {timeoutMs: 20_000});
+                    const response = await ports.offscreen.send<{success?: boolean} & OffscreenLocalTtsStatusPayload>(
+                        {type: 'LOCAL_TTS_STATUS'},
+                        {timeoutMs: 20_000},
+                    );
                     if (!response?.success) return [];
-                    const entry = response.models?.[0];
-                    const downloaded = Boolean(entry?.downloaded);
-                    const defaultTotalBytes = (entry?.downloadSizeMb ?? LOCAL_TTS_MODEL.downloadSizeMb) * 1_000_000;
-                    const progress = !downloaded ? await readDownloadProgress(LOCAL_TTS_DOWNLOAD_ID) : undefined;
-                    const downloading = !downloaded && (ttsPreparing || progress !== undefined);
-                    const totalBytes = progress && progress.total > 0 ? progress.total : defaultTotalBytes;
-                    return [{
-                        id: `local-tts:${LOCAL_TTS_MODEL_ID}`,
-                        engine: 'local-tts',
-                        modelId: LOCAL_TTS_MODEL_ID,
-                        label: LOCAL_TTS_MODEL.label,
-                        phase: downloading ? 'downloading' : (downloaded ? 'ready' : 'idle'),
-                        downloaded,
-                        downloadedBytes: downloaded ? totalBytes : (progress?.loaded ?? 0),
-                        totalBytes,
-                        canPause: false,
-                        canCancel: true,
-                        canRemove: true,
-                        sharedCache: true,
-                    }];
+                    return mapLocalTtsItems(response);
                 },
                 async prepare(_modelId, options) {
                     ttsPreparing = true;

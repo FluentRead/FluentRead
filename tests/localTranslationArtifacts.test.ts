@@ -426,4 +426,150 @@ describe('verified resumable model downloads', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(await artifactComplete(file)).toBe(true);
   });
+
+  it('reads chunks with a bounded sliding-window pool of 16 in exact order without waiting on lockstep waves', async () => {
+    const chunkCount = 20;
+    const tailLength = 17;
+    const file: TranslationArtifact = {
+      repo: 'test/window',
+      revision: 'pinned',
+      path: 'weights.bin',
+      size: MODEL_CHUNK_SIZE * (chunkCount - 1) + tailLength,
+      sha256: '0'.repeat(64),
+    };
+    const url = artifactUrl(file);
+    const sharedZeroTail = new Uint8Array(MODEL_CHUNK_SIZE - 1);
+    const receipt = `${url}?fluent-read-verified=${file.sha256}`;
+    entries.set(receipt, new Response('{}'));
+
+    let releaseChunk0!: () => void;
+    const chunk0Gate = new Promise<void>(resolve => { releaseChunk0 = resolve; });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const startedIndices: number[] = [];
+
+    const makeChunkResponse = (index: number) => {
+      const size = index === chunkCount - 1 ? tailLength : MODEL_CHUNK_SIZE;
+      const body = index === chunkCount - 1
+        ? new Blob([new Uint8Array([index]), new Uint8Array(size - 1)])
+        : new Blob([new Uint8Array([index]), sharedZeroTail]);
+      return {blob: async () => body} as unknown as Response;
+    };
+
+    const defaultMatch = cache.match.getMockImplementation()!;
+    cache.match.mockImplementation(async (key: string) => {
+      if (key === receipt) return new Response('{}');
+      const match = /\?fluent-read-part=(\d+)$/u.exec(key);
+      const index = Number(match![1]);
+      startedIndices.push(index);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        if (index === 0) await chunk0Gate;
+        else await Promise.resolve();
+        return makeChunkResponse(index);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    try {
+      const reading = translationArtifactBlob(file);
+      // Sliding window must advance through chunks 16..19 while chunk 0 is still blocked.
+      await vi.waitFor(() => expect(startedIndices).toContain(chunkCount - 1));
+      expect(maxInFlight).toBe(16);
+      releaseChunk0();
+
+      const reconstructed = await reading;
+      expect(reconstructed.size).toBe(file.size);
+      for (let index = 0; index < chunkCount; index += 1) {
+        const firstByte = new Uint8Array(await reconstructed.slice(index * MODEL_CHUNK_SIZE, index * MODEL_CHUNK_SIZE + 1).arrayBuffer())[0];
+        expect(firstByte).toBe(index);
+      }
+    } finally {
+      cache.match.mockImplementation(defaultMatch);
+    }
+  });
+
+  it('fails fast on the first chunk read error, starts no new reads, and cancels late unread sibling bodies', async () => {
+    const chunkCount = 20;
+    const file: TranslationArtifact = {
+      repo: 'test/failfast',
+      revision: 'pinned',
+      path: 'weights.bin',
+      size: MODEL_CHUNK_SIZE * chunkCount,
+      sha256: '0'.repeat(64),
+    };
+    const url = artifactUrl(file);
+    const receipt = `${url}?fluent-read-verified=${file.sha256}`;
+    entries.set(receipt, new Response('{}'));
+
+    const startedIndices: number[] = [];
+    const cancelSpy = vi.fn(async () => undefined);
+    const lateResolvers: Array<() => void> = [];
+    let releaseSlowBlob!: () => void;
+    const slowBlobGate = new Promise<void>(resolve => { releaseSlowBlob = resolve; });
+
+    const defaultMatch = cache.match.getMockImplementation()!;
+    cache.match.mockImplementation(async (key: string) => {
+      if (key === receipt) return new Response('{}');
+      const index = Number(/\?fluent-read-part=(\d+)$/u.exec(key)![1]);
+      startedIndices.push(index);
+      if (index === 0) {
+        return undefined;
+      }
+      if (index === 1) {
+        return {
+          blob: async () => {
+            await slowBlobGate;
+            return new Blob([new Uint8Array(1)]);
+          },
+        } as unknown as Response;
+      }
+      await new Promise<void>(resolve => { lateResolvers.push(resolve); });
+      if (index === 2) {
+        return new Response(new ReadableStream<Uint8Array>({cancel: cancelSpy}));
+      }
+      return new Response(new Uint8Array([index]));
+    });
+
+    try {
+      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      releaseSlowBlob();
+      for (const resolve of lateResolvers) resolve();
+      for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+
+      expect(startedIndices.every(index => index < 16)).toBe(true);
+      expect(cancelSpy).toHaveBeenCalledOnce();
+    } finally {
+      cache.match.mockImplementation(defaultMatch);
+    }
+  });
+
+  it('reuses the opened Cache handle per CacheStorage, isolates stub swaps, and drops rejected opens', async () => {
+    const file = fileFor(new Uint8Array([1, 2, 3]));
+    const openA = vi.fn(async () => cache);
+    vi.stubGlobal('caches', {open: openA});
+
+    await Promise.all([
+      artifactComplete(file),
+      artifactDownloadedBytes(file),
+      invalidateTranslationArtifactReceipt(file),
+    ]);
+    await artifactComplete(file);
+    expect(openA).toHaveBeenCalledTimes(1);
+
+    const openB = vi.fn(async () => cache);
+    vi.stubGlobal('caches', {open: openB});
+    await artifactComplete(file);
+    expect(openB).toHaveBeenCalledTimes(1);
+
+    const openFlaky = vi.fn()
+      .mockRejectedValueOnce(new Error('cache open failed'))
+      .mockResolvedValueOnce(cache);
+    vi.stubGlobal('caches', {open: openFlaky});
+    await expect(artifactComplete(file)).rejects.toThrow('cache open failed');
+    await expect(artifactComplete(file)).resolves.toBe(false);
+    expect(openFlaky).toHaveBeenCalledTimes(2);
+  });
 });

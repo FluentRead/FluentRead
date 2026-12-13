@@ -9,7 +9,13 @@ import {
     LOCAL_TTS_MODEL_STATE_MESSAGE,
 } from '@/src/features/local-tts/background/handlers';
 import {createLocalTtsOffscreenAdapter} from '@/src/features/local-tts/background/offscreenAdapter';
-import {LocalTtsLanguageUnsupportedError, localTtsErrorCode} from '@/src/features/local-tts/protocol';
+import {
+    getOffscreenLocalTtsHandle,
+    LocalTtsLanguageUnsupportedError,
+    localTtsErrorCode,
+    readOffscreenLocalTtsHandleBase64,
+    releaseOffscreenLocalTtsHandle,
+} from '@/src/features/local-tts/protocol';
 import type {OffscreenClient} from '@/src/platform/offscreen/client';
 
 vi.mock('@/src/features/local-tts/offscreen/modelCache', () => ({
@@ -354,5 +360,70 @@ describe('local TTS Worker response metadata boundary', () => {
             await occupied.competing;
             await pending;
         }
+    });
+
+    it('uses native Uint8Array.fromBase64 in localTtsOffscreenAdapter when available', async () => {
+        const expected = new Uint8Array([82, 73, 70, 70]);
+        let receivedThis: unknown;
+        const fromBase64 = vi.fn(function (this: unknown) {
+            receivedThis = this;
+            return expected;
+        });
+        const ctor = Uint8Array as Uint8ArrayConstructor & {fromBase64?: (value: string) => Uint8Array<ArrayBuffer>};
+        const original = ctor.fromBase64;
+        ctor.fromBase64 = fromBase64;
+        try {
+            const adapter = createLocalTtsOffscreenAdapter({
+                ensureDocument: vi.fn(async () => undefined),
+                send: vi.fn(async () => ({success: true, audioBase64: 'UklGRg==', voice: 'zf_001', backend: 'wasm'})),
+                sendIfPresent: vi.fn(),
+            } as unknown as OffscreenClient);
+            const result = await adapter.synthesize('你好', 'zh-CN', 'zf_001');
+            expect(fromBase64).toHaveBeenCalledWith('UklGRg==');
+            expect(receivedThis).toBe(Uint8Array);
+            expect(new Uint8Array(result.audio)).toEqual(expected);
+        } finally {
+            if (original === undefined) Reflect.deleteProperty(ctor, 'fromBase64');
+            else ctor.fromBase64 = original;
+        }
+    });
+
+    it('supports offscreenAudioId read/release handle bindings in localTtsOffscreenAdapter', async () => {
+        const send = vi.fn(async (msg: {type: string}): Promise<Record<string, unknown>> => {
+            if (msg.type === 'LOCAL_TTS_SYNTHESIZE') {
+                return {success: true, offscreenAudioId: 'handle-42', voice: '', timings: [{startChar: 0, endChar: 2, startTime: 0, endTime: 0.2}], backend: 'wasm'};
+            }
+            if (msg.type === 'LOCAL_TTS_READ_AUDIO_HANDLE') {
+                return {success: true, audioBase64: 'UklGRg=='};
+            }
+            return {success: true};
+        });
+        const sendIfPresent = vi.fn(async () => ({success: true}));
+        const adapter = createLocalTtsOffscreenAdapter({
+            ensureDocument: vi.fn(async () => undefined),
+            send,
+            sendIfPresent,
+        } as unknown as OffscreenClient);
+
+        const audio = await adapter.synthesize('你好', 'zh-CN', 'zf_001');
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({type: 'LOCAL_TTS_SYNTHESIZE', preferHandle: true}), expect.any(Object));
+        expect(audio.audio.byteLength).toBe(0);
+        expect(audio.voice).toBe('zf_001');
+        expect(getOffscreenLocalTtsHandle(audio.audio)).toBe('handle-42');
+
+        await expect(readOffscreenLocalTtsHandleBase64(audio.audio)).resolves.toEqual({audioBase64: 'UklGRg==', contentType: 'audio/wav'});
+
+        send.mockResolvedValueOnce({success: false, error: 'handle gone'});
+        await expect(readOffscreenLocalTtsHandleBase64(audio.audio)).rejects.toThrow('handle gone');
+
+        sendIfPresent.mockRejectedValueOnce(new Error('offscreen closed'));
+        await releaseOffscreenLocalTtsHandle(audio.audio);
+        expect(sendIfPresent).toHaveBeenCalledWith({type: 'LOCAL_TTS_RELEASE_AUDIO_HANDLE', offscreenAudioId: 'handle-42'});
+        expect(getOffscreenLocalTtsHandle(audio.audio)).toBeUndefined();
+
+        send.mockResolvedValueOnce({success: true, offscreenAudioId: 'handle-43', voice: 'af_maple', backend: 'wasm'});
+        const audioWithVoice = await adapter.synthesize('hello', 'en-US', 'auto');
+        expect(audioWithVoice.voice).toBe('af_maple');
+        expect(audioWithVoice.timings).toBeUndefined();
     });
 });

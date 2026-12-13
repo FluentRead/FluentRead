@@ -10,9 +10,19 @@ import {hasBrowserTranslationApi} from '@/src/platform/browser/capabilities';
 import {createAbortError as createNamedAbortError, isAbortError} from '@/src/shared/function/abort';
 import {isRecord} from '@/src/shared/function/guards';
 import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
+import {
+    createChromePreparationRequiredError,
+    isChromePreparationRequiredError,
+    type ChromePreparationRequiredError,
+} from './chromeTranslationErrors';
 
-// 保留既有导出，同时让设置页与 offscreen 共用单一阈值。
+// 保留既有导出，同时让设置页与 offscreen 共用单一阈值与准备错误定义。
 export {MIN_CHROME_LANGUAGE_CONFIDENCE} from '@/src/core/language/detect';
+export {
+    createChromePreparationRequiredError,
+    isChromePreparationRequiredError,
+    type ChromePreparationRequiredError,
+};
 
 /** 浏览器内置翻译在离屏文档中暴露的最小能力。 */
 export interface ChromeTranslationEnvironment {
@@ -159,34 +169,6 @@ function createNamedError(name: string, message: string): Error {
     return error;
 }
 
-export interface ChromePreparationRequiredError extends Error {
-    readonly code: 'preparation-required';
-    readonly sourceLanguage: string;
-    readonly targetLanguage: string;
-}
-
-export function createChromePreparationRequiredError(
-    sourceLanguage: string,
-    targetLanguage: string,
-): ChromePreparationRequiredError {
-    const error = createNamedError(
-        'ChromePreparationRequiredError',
-        sourceLanguage === 'auto'
-            ? '自动识别源语言需要先准备语言检测模型。请在「浏览器内置翻译」中点击「准备语言包」后重试。'
-            : `浏览器内置翻译的 ${sourceLanguage} → ${targetLanguage} 语言包尚未准备。请在「浏览器内置翻译」中点击「准备语言包」后重试。`,
-    ) as ChromePreparationRequiredError;
-    Object.assign(error, {code: 'preparation-required', sourceLanguage, targetLanguage});
-    return error;
-}
-
-export function isChromePreparationRequiredError(error: unknown): error is ChromePreparationRequiredError {
-    return error instanceof Error
-        && error.name === 'ChromePreparationRequiredError'
-        && (error as Partial<ChromePreparationRequiredError>).code === 'preparation-required'
-        && typeof (error as Partial<ChromePreparationRequiredError>).sourceLanguage === 'string'
-        && typeof (error as Partial<ChromePreparationRequiredError>).targetLanguage === 'string';
-}
-
 function reportModelStatus(
     reporter: ChromeModelStatusReporter | undefined,
     status: ChromeModelStatus,
@@ -297,10 +279,16 @@ interface ChromeCachedResource {
     removed: boolean;
     drainTimedOut: boolean;
 }
+interface ChromeInFlightDetection {
+    readonly controller?: AbortController;
+    promise: Promise<string | null>;
+    waiters: number;
+}
 interface ChromeResourceCache {
     readonly entries: Map<string, ChromeCachedResource>;
     readonly waiters: Set<() => void>;
     readonly detectedLanguages: Map<string, string>;
+    readonly inFlightDetections: Map<string, ChromeInFlightDetection>;
     detectorRef?: ChromeTranslationEnvironment['LanguageDetector'];
     disposed: boolean;
 }
@@ -309,6 +297,17 @@ const CHROME_CANCEL_DRAIN_TIMEOUT_MS = 1_500;
 const CHROME_LANGUAGE_DETECTION_CACHE_LIMIT = 256;
 const CHROME_LANGUAGE_DETECTION_CACHE_MAX_LENGTH = 2_000;
 const CHROME_TRANSLATE_STREAMING_THRESHOLD = 4_000;
+
+function deleteInFlightDetection(cache: ChromeResourceCache, text: string, entry: ChromeInFlightDetection): void {
+    if (cache.inFlightDetections.get(text) === entry) {
+        cache.inFlightDetections.delete(text);
+    }
+}
+
+function clearInFlightDetections(cache: ChromeResourceCache): void {
+    for (const entry of cache.inFlightDetections.values()) entry.controller?.abort();
+    cache.inFlightDetections.clear();
+}
 
 function wakeChromeResourceWaiters(cache: ChromeResourceCache): void {
     for (const wake of cache.waiters) wake();
@@ -330,12 +329,13 @@ function removeChromeResource(cache: ChromeResourceCache, entry: ChromeCachedRes
 export function disposeChromeTranslationModels(environment: ChromeTranslationEnvironment): void {
     let cache = chromeResourceCaches.get(environment);
     if (!cache) {
-        cache = {entries: new Map(), waiters: new Set(), detectedLanguages: new Map(), disposed: true};
+        cache = {entries: new Map(), waiters: new Set(), detectedLanguages: new Map(), inFlightDetections: new Map(), disposed: true};
         chromeResourceCaches.set(environment, cache);
         return;
     }
     cache.disposed = true;
     cache.detectedLanguages.clear();
+    clearInFlightDetections(cache);
     for (const entry of cache.entries.values()) removeChromeResource(cache, entry);
     wakeChromeResourceWaiters(cache);
 }
@@ -374,7 +374,7 @@ async function waitForChromeResourceCapacity(cache: ChromeResourceCache, signal?
 function getOrCreateChromeResourceCache(environment: ChromeTranslationEnvironment): ChromeResourceCache {
     let cache = chromeResourceCaches.get(environment);
     if (!cache) {
-        cache = {entries: new Map(), waiters: new Set(), detectedLanguages: new Map(), disposed: false};
+        cache = {entries: new Map(), waiters: new Set(), detectedLanguages: new Map(), inFlightDetections: new Map(), disposed: false};
         chromeResourceCaches.set(environment, cache);
     }
     return cache;
@@ -574,6 +574,72 @@ function refineDetectedChineseLanguage(language: string, text: string): string {
     return script ? `zh-${script}` : 'zh';
 }
 
+async function runModernChromeDetection(
+    environment: ChromeTranslationEnvironment,
+    modernDetector: NonNullable<ChromeTranslationEnvironment['LanguageDetector']>,
+    text: string,
+    signal?: AbortSignal,
+    reporter?: ChromeModelStatusReporter,
+): Promise<string | null> {
+    const result = await runCachedChromeOperation(
+        environment, 'language-detector', 'language-detector',
+        async (creationSignal, sharedReporter) => {
+            const availability = await checkModelAvailability(
+                'language-detector',
+                typeof modernDetector.availability === 'function'
+                    ? () => modernDetector.availability!()
+                    : undefined,
+                sharedReporter,
+                creationSignal,
+            );
+            throwIfAborted(creationSignal);
+            const resource = await acquireAbortableResource(
+                modernDetector.create(createModelOptions(
+                    'language-detector', availability, sharedReporter, creationSignal,
+                )), creationSignal,
+            );
+            reportModelStatus(sharedReporter, {
+                model: 'language-detector', phase: 'ready',
+                ...(availability ? {availability} : {}), loaded: 1,
+            }, creationSignal);
+            return resource;
+        },
+        resource => resource.detect(text, signal ? {signal} : undefined),
+        signal, reporter,
+    );
+    const detected = detectedLanguageFrom(result);
+    return detected ? refineDetectedChineseLanguage(detected, text) : null;
+}
+
+async function awaitInFlightDetection(
+    cache: ChromeResourceCache,
+    text: string,
+    inFlight: ChromeInFlightDetection,
+    signal?: AbortSignal,
+): Promise<string | null> {
+    const controller = inFlight.controller;
+    if (!controller) return awaitWithAbort(inFlight.promise, signal);
+    inFlight.waiters += 1;
+    let released = false;
+    const release = (aborted: boolean) => {
+        if (released) return;
+        released = true;
+        signal?.removeEventListener('abort', handleAbort);
+        inFlight.waiters -= 1;
+        if (aborted && inFlight.waiters === 0) {
+            deleteInFlightDetection(cache, text, inFlight);
+            controller.abort();
+        }
+    };
+    const handleAbort = () => release(true);
+    signal?.addEventListener('abort', handleAbort, {once: true});
+    try {
+        return await awaitWithAbort(inFlight.promise, signal);
+    } finally {
+        release(false);
+    }
+}
+
 export async function detectChromeLanguage(
     text: string,
     environment: ChromeTranslationEnvironment,
@@ -590,11 +656,13 @@ export async function detectChromeLanguage(
             const cache = getOrCreateChromeResourceCache(environment);
             if (cache.detectorRef !== modernDetector) {
                 cache.detectedLanguages.clear();
+                clearInFlightDetections(cache);
                 cache.detectorRef = modernDetector;
                 const staleDetector = cache.entries.get('language-detector');
                 if (staleDetector) removeChromeResource(cache, staleDetector);
             }
             const canUseCache = !reporter && text.length <= CHROME_LANGUAGE_DETECTION_CACHE_MAX_LENGTH;
+            let refined: string | null;
             if (canUseCache) {
                 const cached = cache.detectedLanguages.get(text);
                 if (cached !== undefined) {
@@ -602,46 +670,40 @@ export async function detectChromeLanguage(
                     cache.detectedLanguages.set(text, cached);
                     return cached;
                 }
-            }
-            const result = await runCachedChromeOperation(
-                environment, 'language-detector', 'language-detector',
-                async (creationSignal, sharedReporter) => {
-                    const availability = await checkModelAvailability(
-                        'language-detector',
-                        typeof modernDetector.availability === 'function'
-                            ? () => modernDetector.availability!()
-                            : undefined,
-                        sharedReporter,
-                        creationSignal,
-                    );
-                    throwIfAborted(creationSignal);
-                    const resource = await acquireAbortableResource(
-                        modernDetector.create(createModelOptions(
-                            'language-detector', availability, sharedReporter, creationSignal,
-                        )), creationSignal,
-                    );
-                    reportModelStatus(sharedReporter, {
-                        model: 'language-detector', phase: 'ready',
-                        ...(availability ? {availability} : {}), loaded: 1,
-                    }, creationSignal);
-                    return resource;
-                },
-                resource => resource.detect(text, signal ? {signal} : undefined),
-                signal, reporter,
-            );
-            const detected = detectedLanguageFrom(result);
-            if (detected) {
-                const refined = refineDetectedChineseLanguage(detected, text);
-                if (canUseCache) {
-                    throwIfChromeEnvironmentDisposed(environment);
-                    cache.detectedLanguages.delete(text);
-                    cache.detectedLanguages.set(text, refined);
-                    if (cache.detectedLanguages.size > CHROME_LANGUAGE_DETECTION_CACHE_LIMIT) {
-                        cache.detectedLanguages.delete(cache.detectedLanguages.keys().next().value as string);
-                    }
+                let inFlight = cache.inFlightDetections.get(text);
+                if (!inFlight) {
+                    const controller = signal ? new AbortController() : undefined;
+                    const created: ChromeInFlightDetection = {
+                        controller,
+                        waiters: 0,
+                        promise: Promise.resolve(null),
+                    };
+                    created.promise = runModernChromeDetection(environment, modernDetector, text, controller?.signal)
+                        .then((language) => {
+                            if (language) {
+                                throwIfChromeEnvironmentDisposed(environment);
+                                if (cache.detectorRef === modernDetector) {
+                                    cache.detectedLanguages.delete(text);
+                                    cache.detectedLanguages.set(text, language);
+                                    if (cache.detectedLanguages.size > CHROME_LANGUAGE_DETECTION_CACHE_LIMIT) {
+                                        cache.detectedLanguages.delete(cache.detectedLanguages.keys().next().value as string);
+                                    }
+                                }
+                            }
+                            return language;
+                        })
+                        .finally(() => {
+                            deleteInFlightDetection(cache, text, created);
+                        });
+                    void created.promise.catch(() => undefined);
+                    cache.inFlightDetections.set(text, created);
+                    inFlight = created;
                 }
-                return refined;
+                refined = await awaitInFlightDetection(cache, text, inFlight, signal);
+            } else {
+                refined = await runModernChromeDetection(environment, modernDetector, text, signal, reporter);
             }
+            if (refined) return refined;
         } else if (typeof environment.translation?.createDetector === 'function') {
             detector = await acquireAbortableResource(environment.translation.createDetector(), signal);
             throwIfAborted(signal);

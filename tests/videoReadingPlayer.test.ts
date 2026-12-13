@@ -268,4 +268,33 @@ describe('播放器读音与原轨上下文所有权', () => {
     f.visibility('visible');
     expect(f.ports.updateCaption).toHaveBeenCalledOnce();
   });
+
+  it('按字幕数组惰性索引保持首次匹配语义，数组长度变化时重建索引', async () => {
+    const f = fixture();
+    mocks.config.videoSubtitleAppearance.readingAnnotation = true;
+    f.context.cues = [
+      {startMs: 0, durationMs: 1000, text: '  同じ文  '},
+      {startMs: 1000, durationMs: 1000, text: '二番目'},
+      {startMs: 2000, durationMs: 1000, text: '三番目'},
+      {startMs: 3000, durationMs: 1000, text: '同じ文'},
+      {startMs: 4000, durationMs: 1000, text: '五番目'},
+    ];
+    mocks.annotate.mockImplementation(async (text: string, language: string) => ({text: `R:${text}`, language, scheme: 'fixture'}));
+
+    // 重复句保持首次匹配（index 0），预取其后的 index 1..3，而不是 index 4。
+    f.render('同じ文');
+    await flush();
+    expect(mocks.annotate.mock.calls.map(call => call[0])).toEqual(['同じ文', '二番目', '三番目']);
+    expect(f.reading.session.peek('五番目', 'ja')).toBeUndefined();
+
+    // 原地追加新字幕导致长度变化后，重建索引并能定位并预取新句后续。
+    f.context.cues.push(
+      {startMs: 5000, durationMs: 1000, text: '六番目'},
+      {startMs: 6000, durationMs: 1000, text: '七番目'},
+    );
+    f.render('五番目');
+    await flush();
+    expect(f.reading.session.peek('六番目', 'ja')?.text).toBe('R:六番目');
+    expect(f.reading.session.peek('七番目', 'ja')?.text).toBe('R:七番目');
+  });
 });

@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/offscreen/transcription.worker.ts
  * 文件职责：运行独立的 Whisper ONNX Worker，复用模型 session 并执行受限时长的本地音频推理。
- * 主要内容：配置 WASM/WebGPU 和分模块精度、串行复用模型，每窗整体只安排一次 CPU 间歇（WebGPU 跳过人工休眠），每窗检测语言并共享特征与编码，跳过数字静音、恢复裁剪偏移，在退化重试时复用已检出语种避免重复语言检测，仅对真实 WebGPU 或多线程 WASM 初始化/推理故障标记 CPU 回退。生成计时器协作停止解码；独立 Offscreen owner 的墙钟超时负责终止 Worker，同线程计时器不保证原生算子中的实时中断。
+ * 主要内容：配置 WASM/WebGPU 和分模块精度、串行复用模型，每窗整体只安排一次 CPU 间歇（WebGPU 跳过人工休眠），每窗检测语言并共享特征与编码，跳过数字静音、恢复裁剪偏移，在退化重试时复用已检出语种及同窗特征/编码张量避免重复语言检测与编码计算，仅对真实 WebGPU 或多线程 WASM 初始化/推理故障标记 CPU 回退。生成计时器协作停止解码；独立 Offscreen owner 的墙钟超时负责终止 Worker，同线程计时器不保证原生算子中的实时中断。
  * 模块边界：只运行模型与 Worker 消息循环，入站先经唯一 Worker 协议校验；不访问页面 DOM、后台消息或共享 Offscreen 业务状态。
  */
 import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
@@ -432,6 +432,11 @@ interface ReusedLanguageDetection {
   encoderReuse: boolean;
 }
 
+interface ReusedWhisperWindow {
+  encoder: WhisperEncoderReuse | null;
+  processed: Record<string, unknown> | null;
+}
+
 async function transcribeAudioOnce(
   request: WorkerRequest,
   model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>,
@@ -439,104 +444,119 @@ async function transcribeAudioOnce(
   retryDegenerate = false,
   generationAudioSeconds = boundedAudio.length / 16_000,
   forcedLanguageDetection?: ReusedLanguageDetection,
+  reusedWindow?: ReusedWhisperWindow,
 ): Promise<WorkerTranscriptionResult> {
   const transcriber = await getLocalTranscriber(model);
   const inferenceStartedAt = performance.now();
   const explicitSourceLanguage = forcedLanguageDetection?.language || normalizeWhisperSourceLanguage(request.sourceLanguage);
   const inferenceTimeoutMs = getVideoLocalTranscriptionInferenceTimeoutMs(model);
-  // 同一窗内的编码复用、语言检测与解码属于单次窗口任务，只在整窗外围安排一次
-  // CPU 间歇（WebGPU 跳过人工休眠），避免子步骤之间被重复插入休眠。
-  const {output, languageDetection, interrupted} = await paceLocalInference(async () => {
-    const detected = explicitSourceLanguage ? undefined
-      : await resolveWhisperSourceLanguage(transcriber, boundedAudio);
-    const effectiveSourceLanguage = explicitSourceLanguage || detected!.language;
-    // 正文、timestamp 和 EOS 共用 decoder 预算。Base/Small 保留多字节语言所需容量；
-    // Tiny 使用已验证的有界时长预算，所有模型仍受独立停止条件约束。
-    const stoppingCriteria = new InterruptableStoppingCriteria();
-    const timeout = self.setTimeout(() => stoppingCriteria.interrupt(), inferenceTimeoutMs);
-    try {
-      const options = buildWhisperTranscriptionGenerationOptions(model, effectiveSourceLanguage, generationAudioSeconds, stoppingCriteria);
-      if (retryDegenerate) {
-        options.no_repeat_ngram_size = 4;
-        options.repetition_penalty = 1.15;
+  const owned: ReusedWhisperWindow = {encoder: null, processed: null};
+  try {
+    // 同一窗内的编码复用、语言检测与解码属于单次窗口任务，只在整窗外围安排一次
+    // CPU 间歇（WebGPU 跳过人工休眠），避免子步骤之间被重复插入休眠。
+    const {output, languageDetection, interrupted} = await paceLocalInference(async () => {
+      let detected: Awaited<ReturnType<typeof resolveWhisperSourceLanguage>> | undefined;
+      if (!explicitSourceLanguage) {
+        detected = await resolveWhisperSourceLanguage(transcriber, boundedAudio);
+        owned.encoder = detected.encoder;
+        owned.processed = detected.processed;
       }
-      const operation = (generationOptions: Record<string, unknown>) => withWhisperStoppingCriteria(
-        transcriber.model, stoppingCriteria, env.version,
-        () => runModelInference(() => transcriber(boundedAudio, generationOptions)),
-      );
-      const generate = () => detected?.encoder
-        ? detected.encoder.transcribe(options, operation)
-        : operation(options);
-      const generated = await (detected?.processor
-        ? detected.processor.transcribe(options, generate)
-        : generate()) as { text?: unknown; chunks?: unknown };
-      return {
-        output: generated,
-        languageDetection: detected ? {
-          language: detected.language,
-          confidence: detected.confidence,
-          detectionMs: detected.detectionMs,
-          encoderReuse: Boolean(detected.encoder),
-        } : undefined,
-        interrupted: stoppingCriteria.interrupted,
-      };
-    } finally {
-      self.clearTimeout(timeout);
-      try {detected?.encoder?.dispose();}
-      finally {disposeTensorTree(detected?.processed);}
+      const effectiveSourceLanguage = explicitSourceLanguage || detected!.language;
+      const activeEncoder = reusedWindow?.encoder ?? detected?.encoder ?? null;
+      const activeProcessor = reusedWindow?.processed
+        ? prepareWhisperProcessorReuse(transcriber, boundedAudio, reusedWindow.processed, env.version)
+        : detected?.processor ?? null;
+      // 正文、timestamp 和 EOS 共用 decoder 预算。Base/Small 保留多字节语言所需容量；
+      // Tiny 使用已验证的有界时长预算，所有模型仍受独立停止条件约束。
+      const stoppingCriteria = new InterruptableStoppingCriteria();
+      const timeout = self.setTimeout(() => stoppingCriteria.interrupt(), inferenceTimeoutMs);
+      try {
+        const options = buildWhisperTranscriptionGenerationOptions(model, effectiveSourceLanguage, generationAudioSeconds, stoppingCriteria);
+        if (retryDegenerate) {
+          options.no_repeat_ngram_size = 4;
+          options.repetition_penalty = 1.15;
+        }
+        const operation = (generationOptions: Record<string, unknown>) => withWhisperStoppingCriteria(
+          transcriber.model, stoppingCriteria, env.version,
+          () => runModelInference(() => transcriber(boundedAudio, generationOptions)),
+        );
+        const generate = () => activeEncoder
+          ? activeEncoder.transcribe(options, operation)
+          : operation(options);
+        const generated = await (activeProcessor
+          ? activeProcessor.transcribe(options, generate)
+          : generate()) as { text?: unknown; chunks?: unknown };
+        return {
+          output: generated,
+          languageDetection: detected ? {
+            language: detected.language,
+            confidence: detected.confidence,
+            detectionMs: detected.detectionMs,
+            encoderReuse: Boolean(detected.encoder),
+          } : undefined,
+          interrupted: stoppingCriteria.interrupted,
+        };
+      } finally {
+        self.clearTimeout(timeout);
+      }
+    }, {skipRest: transcriberBackend === 'webgpu'});
+    if (interrupted) {
+      const error = new Error(`本地视频 AI 推理超过 ${inferenceTimeoutMs / 1000} 秒`);
+      throw transcriberBackend === 'webgpu' ? new WebGpuFallbackError(error) : error;
     }
-  }, {skipRest: transcriberBackend === 'webgpu'});
-  if (interrupted) {
-    const error = new Error(`本地视频 AI 推理超过 ${inferenceTimeoutMs / 1000} 秒`);
-    throw transcriberBackend === 'webgpu' ? new WebGpuFallbackError(error) : error;
-  }
 
-  if (isDegenerateVideoTranscript(output?.text) || (Array.isArray(output?.chunks)
-    && output.chunks.some(chunk => isDegenerateVideoTranscript(chunk?.text)))) {
-    if (!retryDegenerate) {
-      // 退化重试直接沿用已检出语种，不再重复执行语言检测。
-      const retried = await transcribeAudioOnce(
-        request,
-        model,
-        boundedAudio,
-        true,
-        generationAudioSeconds,
-        languageDetection,
-      );
-      retried.inferenceMs = performance.now() - inferenceStartedAt;
-      return retried;
+    if (isDegenerateVideoTranscript(output?.text) || (Array.isArray(output?.chunks)
+      && output.chunks.some(chunk => isDegenerateVideoTranscript(chunk?.text)))) {
+      if (!retryDegenerate) {
+        // 退化重试直接沿用已检出语种与同窗特征/编码张量，不再重复语言检测、STFT 或编码计算。
+        const reusable = owned.encoder || owned.processed ? owned : undefined;
+        const retried = await transcribeAudioOnce(
+          request,
+          model,
+          boundedAudio,
+          true,
+          generationAudioSeconds,
+          languageDetection,
+          reusable,
+        );
+        retried.inferenceMs = performance.now() - inferenceStartedAt;
+        return retried;
+      }
+      throw new Error('AI 字幕识别出现异常重复，请确认有人声并重新识别，或尝试其他模型');
     }
-    throw new Error('AI 字幕识别出现异常重复，请确认有人声并重新识别，或尝试其他模型');
-  }
 
-  const audioDurationMs = boundedAudio.length / 16;
-  const segments = Array.isArray(output?.chunks)
-    ? parseWhisperChunkTimestamps(output.chunks as any[], audioDurationMs)
-      .map((segment) => ({...segment, text: cleanTranscriptText(segment.text)}))
-      .filter((segment) => segment.text && segment.endMs > segment.startMs) as LocalVideoTranscriptionSegment[]
-    : [];
-  const inferenceMs = performance.now() - inferenceStartedAt;
-  const detectionMeta = languageDetection || forcedLanguageDetection;
-  // dispatcher 串行：成功加载后到响应序列化前不会执行 dispose/模型切换，
-  // 创建成功路径必定已设置 backend 和双模块 dtype；静音早返另行处理。
-  const result = {
-    text: cleanTranscriptText(output?.text),
-    segments,
-    model,
-    backend: transcriberBackend,
-    gpuInfo: transcriberGpuInfo || undefined,
-    inferenceMs,
-    audioDurationMs,
-    threads: transcriberBackend === 'wasm' ? transcriberThreads : undefined,
-    dtype: transcriberDtype,
-    encoderDtype: transcriberEncoderDtype,
-    decoderDtype: transcriberDtype,
-    detectedLanguage: detectionMeta?.language,
-    languageConfidence: detectionMeta?.confidence,
-    languageDetectionMs: detectionMeta?.detectionMs,
-    encoderReuse: detectionMeta?.encoderReuse,
-  };
-  return result;
+    const audioDurationMs = boundedAudio.length / 16;
+    const segments = Array.isArray(output?.chunks)
+      ? parseWhisperChunkTimestamps(output.chunks as any[], audioDurationMs)
+        .map((segment) => ({...segment, text: cleanTranscriptText(segment.text)}))
+        .filter((segment) => segment.text && segment.endMs > segment.startMs) as LocalVideoTranscriptionSegment[]
+      : [];
+    const inferenceMs = performance.now() - inferenceStartedAt;
+    const detectionMeta = languageDetection || forcedLanguageDetection;
+    // dispatcher 串行：成功加载后到响应序列化前不会执行 dispose/模型切换，
+    // 创建成功路径必定已设置 backend 和双模块 dtype；静音早返另行处理。
+    const result = {
+      text: cleanTranscriptText(output?.text),
+      segments,
+      model,
+      backend: transcriberBackend,
+      gpuInfo: transcriberGpuInfo || undefined,
+      inferenceMs,
+      audioDurationMs,
+      threads: transcriberBackend === 'wasm' ? transcriberThreads : undefined,
+      dtype: transcriberDtype,
+      encoderDtype: transcriberEncoderDtype,
+      decoderDtype: transcriberDtype,
+      detectedLanguage: detectionMeta?.language,
+      languageConfidence: detectionMeta?.confidence,
+      languageDetectionMs: detectionMeta?.detectionMs,
+      encoderReuse: detectionMeta?.encoderReuse,
+    };
+    return result;
+  } finally {
+    try {owned.encoder?.dispose();}
+    finally {disposeTensorTree(owned.processed);}
+  }
 }
 
 async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscriptionResult> {

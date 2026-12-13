@@ -234,6 +234,43 @@ describe('on-demand reading data store', () => {
         expect(fetcher).not.toHaveBeenCalled();
     });
 
+    it('uses Web Crypto subtle.digest when available and falls back to noble sha256 when absent or rejecting', async () => {
+        const digestSpy = vi.spyOn(globalThis.crypto.subtle, 'digest');
+        const fetcher = vi.fn(async () => new Response(data));
+        expect(new Uint8Array(await create(undefined, {fetch: fetcher}).get(file().name))).toEqual(data);
+        expect(digestSpy).toHaveBeenCalledOnce();
+        expect(digestSpy).toHaveBeenCalledWith('SHA-256', expect.any(Uint8Array));
+        digestSpy.mockRestore();
+
+        // crypto 完全缺失时回退到纯 JS SHA-256，仍保持一致的完整性校验
+        entries.clear();
+        vi.stubGlobal('crypto', undefined);
+        expect(new Uint8Array(await create(undefined, {fetch: fetcher}).get(file().name))).toEqual(data);
+        entries.clear();
+        const corrupt = vi.fn().mockResolvedValueOnce(new Response(new Uint8Array([3, 2, 1]))).mockResolvedValueOnce(new Response(data));
+        expect(new Uint8Array(await create(undefined, {fetch: corrupt}).get(file().name))).toEqual(data);
+        expect(corrupt).toHaveBeenCalledTimes(2);
+
+        // crypto.subtle 缺失或 digest 非函数时回退到纯 JS SHA-256
+        entries.clear();
+        vi.stubGlobal('crypto', {});
+        expect(new Uint8Array(await create(undefined, {fetch: fetcher}).get(file().name))).toEqual(data);
+        entries.clear();
+        vi.stubGlobal('crypto', {subtle: {}});
+        expect(new Uint8Array(await create(undefined, {fetch: fetcher}).get(file().name))).toEqual(data);
+
+        // subtle.digest 拒绝时回退到纯 JS SHA-256，校验失败依然拒绝缓存
+        entries.clear();
+        const rejectingDigest = vi.fn(async () => { throw new Error('subtle unavailable'); });
+        vi.stubGlobal('crypto', {subtle: {digest: rejectingDigest}});
+        expect(new Uint8Array(await create(undefined, {fetch: fetcher}).get(file().name))).toEqual(data);
+        expect(rejectingDigest).toHaveBeenCalledOnce();
+        entries.clear();
+        const corruptAfterReject = vi.fn().mockResolvedValueOnce(new Response(new Uint8Array([9, 9, 9]))).mockResolvedValueOnce(new Response(data));
+        expect(new Uint8Array(await create(undefined, {fetch: corruptAfterReject}).get(file().name))).toEqual(data);
+        expect(corruptAfterReject).toHaveBeenCalledTimes(2);
+    });
+
     it.each([
         {cacheName: ''}, {sourceTimeoutMs: 0}, {sourceTimeoutMs: NaN}, {totalTimeoutMs: -1}, {concurrency: 0}, {concurrency: 1.5},
         {files: [file(), file()]}, {files: [{...file(), name: '../dict'}]}, {files: [{...file(), size: 0}]},

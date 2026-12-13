@@ -3,8 +3,8 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-const mocks=vi.hoisted(()=>({gpu:vi.fn(),load:vi.fn(),background:vi.fn(),create:vi.fn(),run:vi.fn(),release:vi.fn(),tensor:vi.fn(),tensorDispose:vi.fn(),outputDispose:vi.fn(),workerPrepare:vi.fn(),workerRequest:vi.fn(),workerRelease:vi.fn(),pace:vi.fn((operation:()=>Promise<unknown>)=>operation()),wasm:{numThreads:0,wasmPaths:undefined as unknown,proxy:true}}));
-vi.mock('@/src/features/image-translation/services/mangaOcrAssets',async original=>({...await original<any>(),loadMangaInpaintAsset:mocks.load}));
+const mocks=vi.hoisted(()=>({gpu:vi.fn(),load:vi.fn(),inpaintCached:vi.fn(),background:vi.fn(),create:vi.fn(),run:vi.fn(),release:vi.fn(),tensor:vi.fn(),tensorDispose:vi.fn(),outputDispose:vi.fn(),workerPrepare:vi.fn(),workerRequest:vi.fn(),workerRelease:vi.fn(),pace:vi.fn((operation:()=>Promise<unknown>)=>operation()),wasm:{numThreads:0,wasmPaths:undefined as unknown,proxy:true}}));
+vi.mock('@/src/features/image-translation/services/mangaOcrAssets',async original=>({...await original<any>(),loadMangaInpaintAsset:mocks.load,isMangaInpaintAssetCached:mocks.inpaintCached}));
 vi.mock('@/src/shared/onnx/webgpu',()=>({probeWebGpu:mocks.gpu}));
 vi.mock('@/src/features/image-translation/services/mangaRendering',()=>({mangaRegionBackground:mocks.background}));
 vi.mock('onnxruntime-web/webgpu',()=>({env:{wasm:mocks.wasm},InferenceSession:{create:mocks.create},Tensor:class{constructor(...args:unknown[]){mocks.tensor(...args)}dispose=mocks.tensorDispose;}}));
@@ -113,8 +113,8 @@ function assertPatchFootprints(input:Uint8ClampedArray,width:number,height:numbe
         original[channel]+=input[(y*width+x)*4+channel]/255;
     for(let channel=0;channel<3;channel++)expect(sum[channel]/(contentWidth*contentHeight)).toBeCloseTo(original[channel]/(sourceWidth*sourceHeight),7);
 }
-beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();vi.stubGlobal('WebAssembly',{...WebAssembly,Suspending:function(){},promising:function(){}});mocks.gpu.mockResolvedValue({available:false,info:''});mocks.load.mockResolvedValue(new ArrayBuffer(1));mocks.background.mockReturnValue({uniform:false,color:'rgb(255,255,255)'});mocks.release.mockResolvedValue(undefined);mocks.create.mockResolvedValue({run:mocks.run,release:mocks.release});mocks.run.mockResolvedValue({inpainted:{data:new Float32Array([0.25]),dispose:mocks.outputDispose}});vi.stubGlobal('chrome',{runtime:{getURL:(p:string)=>'chrome-extension://test'+p}});
-    mocks.workerPrepare.mockReset().mockResolvedValue(undefined);mocks.workerRequest.mockReset().mockImplementation(async({patch})=>zero(patch));mocks.workerRelease.mockReset().mockResolvedValue(undefined);
+beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();vi.stubGlobal('WebAssembly',{...WebAssembly,Suspending:function(){},promising:function(){}});mocks.gpu.mockResolvedValue({available:false,info:''});mocks.load.mockResolvedValue(new ArrayBuffer(1));mocks.inpaintCached.mockResolvedValue(false);mocks.background.mockReturnValue({uniform:false,color:'rgb(255,255,255)'});mocks.release.mockResolvedValue(undefined);mocks.create.mockResolvedValue({run:mocks.run,release:mocks.release});mocks.run.mockResolvedValue({inpainted:{data:new Float32Array([0.25]),dispose:mocks.outputDispose}});vi.stubGlobal('chrome',{runtime:{getURL:(p:string)=>'chrome-extension://test'+p}});
+    mocks.workerPrepare.mockReset().mockResolvedValue(undefined);mocks.workerRequest.mockReset().mockImplementation(async(message,_signal,_notify,_inputFactory,materialize)=>{const actual=materialize?await materialize():message;return zero(actual.patch);});mocks.workerRelease.mockReset().mockResolvedValue(undefined);
 });
 afterEach(async()=>{await mangaInpaintingRuntime.dispose().catch(()=>undefined);vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks();});
 describe('漫画局部神经修补',()=>{
@@ -209,21 +209,26 @@ describe('漫画局部神经修补',()=>{
         mocks.workerPrepare.mockImplementation(async(kind,_signal,notify)=>{
             expect(kind).toBe('inpaint');notify('preparing',25);notify('initializing');
         });
-        mocks.workerRequest.mockImplementation(async({patch},_signal,notify)=>{
-            notify('recognizing',75);notify('initializing');return zero(patch);
+        mocks.workerRequest.mockImplementation(async(message,_signal,notify,_inputFactory,materialize)=>{
+            const first=materialize?await materialize():message;
+            notify('recognizing',75);notify('initializing');return zero(first.patch);
         });
         expect(await mangaInpaintingRuntime.repair(input,128,128,[region],controller.signal,progress,repairing,[{uniform:true,color:'#fff'}])).toEqual(input);
         expect(mocks.workerPrepare).not.toHaveBeenCalled();expect(mocks.workerRequest).not.toHaveBeenCalled();
         const result=await mangaInpaintingRuntime.repair(input,128,128,[region],controller.signal,progress,repairing,[{uniform:false,color:'#fff'}]);
         const patch=createMangaPatch(input,128,128,region).patch;
         expect(mocks.workerPrepare).toHaveBeenCalledWith('inpaint',controller.signal,expect.any(Function));
-        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'inpaint',patch},controller.signal,expect.any(Function));
+        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'inpaint'},controller.signal,expect.any(Function),undefined,expect.any(Function));
+        // 验证物化回调支持 CPU 重试重建独立补丁
+        const materialize=mocks.workerRequest.mock.calls[0][4] as ()=>Promise<{type:'inpaint';patch:typeof patch}>;
+        const rebuilt=await materialize();
+        expect(rebuilt).toEqual({type:'inpaint',patch});
         expect(progress.mock.calls).toEqual([[],[25,false],[undefined,true],[75,false],[undefined,true]]);
         expect(repairing.mock.calls).toEqual([[0,1],[1,1]]);
         expect(Array.from(result.slice((35*128+35)*4,(35*128+35)*4+4))).toEqual([0,0,0,255]);
         expect(result.slice(0,128*4)).toEqual(input.slice(0,128*4));expect(input.every(value=>value===255)).toBe(true);
         await mangaInpaintingRuntime.repair(input,128,128,[region]);
-        expect(mocks.workerPrepare).toHaveBeenCalledOnce();expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'inpaint',patch},undefined,expect.any(Function));
+        expect(mocks.workerPrepare).toHaveBeenCalledOnce();expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'inpaint'},undefined,expect.any(Function),undefined,expect.any(Function));
         expect(mocks.load).not.toHaveBeenCalled();expect(mocks.create).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(179999);expect(mocks.workerRelease).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);expect(mocks.workerRelease).toHaveBeenCalledWith('inpaint');
@@ -254,7 +259,7 @@ describe('漫画局部神经修补',()=>{
         mocks.workerRequest.mockReturnValueOnce(pending.promise);
         const first=mangaInpaintingRuntime.repair(input,128,128,[region],controller.signal);
         const cancelled=expect(first).rejects.toMatchObject({name:'AbortError'});
-        await tick();expect(mocks.workerRequest).toHaveBeenCalledWith({type:'inpaint',patch},controller.signal,expect.any(Function));
+        await tick();expect(mocks.workerRequest).toHaveBeenCalledWith({type:'inpaint'},controller.signal,expect.any(Function),undefined,expect.any(Function));
         const queued=mangaInpaintingRuntime.repair(input,128,128,[region],queuedController.signal);
         const queuedCancelled=expect(queued).rejects.toMatchObject({name:'AbortError'});
         controller.abort();queuedController.abort();
@@ -1099,5 +1104,137 @@ describe('漫画局部神经修补',()=>{
         const isoMap = createMangaPatch(isolatedBorderPx, w, h, region);
         applyMangaPatch(isolatedBorderPx, w, region, isoMap, new Float32Array(isoMap.patch.width * isoMap.patch.height * 3).fill(220 / 255));
         expect(isolatedBorderPx[(box.y0 * w + box.x0 + 15) * 4]).toBe(Math.round(220 * 0.65 + 240 * 0.35));
+    });
+
+    it('P1 prewarm 仅在 jobs>=2 且模型已缓存时预热，吞掉预热错误且不阻断正式修补，空闲自动释放',async()=>{
+        // 1. 默认门控：低核 (jobs=1) 或未缓存时跳过预热
+        vi.stubGlobal('navigator',{hardwareConcurrency:4,deviceMemory:8});
+        mocks.inpaintCached.mockResolvedValue(true);
+        await mangaInpaintingRuntime.prewarm();
+        expect(mocks.workerPrepare).not.toHaveBeenCalled();
+
+        vi.stubGlobal('navigator',{hardwareConcurrency:8,deviceMemory:8});
+        mocks.inpaintCached.mockResolvedValueOnce(false);
+        await mangaInpaintingRuntime.prewarm();
+        expect(mocks.workerPrepare).not.toHaveBeenCalled();
+
+        // 2. 高核 + 已缓存：预热一次；再次 prewarm 因已暖而跳过；空闲后自动释放
+        mocks.inpaintCached.mockResolvedValue(true);
+        await mangaInpaintingRuntime.prewarm();
+        expect(mocks.workerPrepare).toHaveBeenCalledOnce();
+        await mangaInpaintingRuntime.prewarm();
+        expect(mocks.workerPrepare).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(180000);
+        expect(mocks.workerRelease).toHaveBeenCalledWith('inpaint');
+
+        // 3. 预热前已中止或 canPrewarm 抛错：均直接跳过
+        const aborted=new AbortController();aborted.abort();
+        await mangaInpaintingRuntime.prewarm(aborted.signal);
+        expect(mocks.workerPrepare).toHaveBeenCalledOnce();
+        mocks.inpaintCached.mockRejectedValueOnce(new Error('cache unavailable'));
+        await mangaInpaintingRuntime.prewarm();
+        expect(mocks.workerPrepare).toHaveBeenCalledOnce();
+
+        // 4. 预热失败仅在预热路径吞掉，不挂空闲定时器；后续正式 repair 仍正常创建并抛出真实错误
+        const failingPort={run:vi.fn(async patch=>zero(patch)),release:vi.fn()};
+        const create=vi.fn().mockRejectedValueOnce(new Error('prewarm boom')).mockResolvedValueOnce(failingPort);
+        const runtime=createMangaInpaintingRuntime(create,async()=>true);
+        await runtime.prewarm();
+        expect(create).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+        await runtime.repair(pixels(),128,128,[region]);
+        expect(create).toHaveBeenCalledTimes(2);
+        await runtime.dispose();
+
+        // 5. 等待 canPrewarm 期间被中止或排队中已暖：进入队列后直接跳过 create
+        const gate=deferred<boolean>();
+        const raceCreate=vi.fn(async()=>failingPort);
+        const raceRuntime=createMangaInpaintingRuntime(raceCreate,()=>gate.promise);
+        const raceAbort=new AbortController();
+        const pendingPrewarm=raceRuntime.prewarm(raceAbort.signal);
+        raceAbort.abort();
+        gate.resolve(true);
+        await pendingPrewarm;
+        expect(raceCreate).not.toHaveBeenCalled();
+
+        // 6. 并发预热与正式修补共享单次 create，进度透传给等待中的 repair
+        const initGate=deferred<typeof failingPort>();
+        let emitFromCreate!:((percent?:number,initializing?:boolean)=>void);
+        const sharedCreate=vi.fn((_sig?:AbortSignal,progress?:(percent?:number,initializing?:boolean)=>void)=>{
+            emitFromCreate=progress!;
+            return initGate.promise;
+        });
+        const sharedRuntime=createMangaInpaintingRuntime(sharedCreate,async()=>true);
+        const warming=sharedRuntime.prewarm();
+        await tick();
+        const progressCalls:Array<[number|undefined,boolean|undefined]>=[];
+        const repairing=sharedRuntime.repair(pixels(),128,128,[region],undefined,(p,i)=>progressCalls.push([p,i]));
+        emitFromCreate(50,false);
+        initGate.resolve(failingPort);
+        await Promise.all([warming,repairing]);
+        expect(sharedCreate).toHaveBeenCalledOnce();
+        expect(progressCalls).toContainEqual([50,false]);
+        await sharedRuntime.dispose();
+    });
+
+    it('P3+P6 1-ahead 补丁流水线与非重叠复杂页就地复用：结果逐字节一致，重叠页保留独立副本',async()=>{
+        const w=256,h=256;
+        const makeTex=()=>{
+            const buf=new Uint8ClampedArray(w*h*4).fill(255);
+            for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+                const v=(x*7+y*13)%251;
+                buf.set([v,(v+40)%255,(v+90)%255,255],(y*w+x)*4);
+            }
+            return buf;
+        };
+        const farA={text:'A',fontSize:16,bbox:{x0:20,y0:20,x1:60,y1:50}};
+        const farB={text:'B',fontSize:16,bbox:{x0:180,y0:180,x1:220,y1:210}};
+        const nearB={text:'NEAR',fontSize:16,bbox:{x0:55,y0:30,x1:95,y1:60}};
+
+        // 非重叠两区域 + reuseResultPixels:true -> 原位写入且与非复用输出逐字节一致
+        const refInput=makeTex();
+        const port={run:vi.fn(async patch=>new Float32Array(patch.width*patch.height*3).fill(0.5)),release:vi.fn()};
+        const runtime=createMangaInpaintingRuntime(async()=>port);
+        const refOut=await runtime.repair(refInput,w,h,[farA,farB]);
+        expect(refOut).not.toBe(refInput);
+        const ownedInput=makeTex();
+        const inPlaceOut=await runtime.repair(ownedInput,w,h,[farA,farB],undefined,undefined,undefined,undefined,{reuseResultPixels:true});
+        expect(inPlaceOut).toBe(ownedInput);
+        expect(inPlaceOut).toEqual(refOut);
+
+        // 重叠两区域 + reuseResultPixels:true -> 自动回退独立副本，保护邻区上下文读取，结果逐字节一致
+        const overlapRef=await runtime.repair(makeTex(),w,h,[farA,nearB]);
+        const overlapOwned=makeTex(),overlapOrig=overlapOwned.slice();
+        const overlapOut=await runtime.repair(overlapOwned,w,h,[farA,nearB],undefined,undefined,undefined,undefined,{reuseResultPixels:true});
+        expect(overlapOut).not.toBe(overlapOwned);
+        expect(overlapOwned).toEqual(overlapOrig);
+        expect(overlapOut).toEqual(overlapRef);
+
+        // 单区域复杂页 + reuseResultPixels:true -> 直接就地复用
+        const singleOwned=makeTex();
+        const singleOut=await runtime.repair(singleOwned,w,h,[farA],undefined,undefined,undefined,undefined,{reuseResultPixels:true});
+        expect(singleOut).toBe(singleOwned);
+
+        // 混合页（均匀 + 渐变简单修补 + 远处复杂区）+ reuseResultPixels:true -> 就地复用且跳过均匀区、保留简单修补
+        const mixedInput=new Uint8ClampedArray(w*h*4).fill(255);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++)mixedInput.set([40+(x>>1),50+(y>>1),80,255],(y*w+x)*4);
+        for(let y=170;y<225;y++)for(let x=170;x<230;x++){const v=(x+y)%2*255;mixedInput.set([v,v,v,255],(y*w+x)*4);}
+        const uniformRegion={text:'U',fontSize:12,bbox:{x0:10,y0:180,x1:40,y1:200}};
+        const mixedRef=await runtime.repair(mixedInput.slice(),w,h,[uniformRegion,farA,farB],undefined,undefined,undefined,[{uniform:true,color:'#fff'},{uniform:false,color:'#fff'},{uniform:false,color:'#fff'}]);
+        const mixedOwned=mixedInput.slice();
+        const mixedInPlace=await runtime.repair(mixedOwned,w,h,[uniformRegion,farA,farB],undefined,undefined,undefined,[{uniform:true,color:'#fff'},{uniform:false,color:'#fff'},{uniform:false,color:'#fff'}],{reuseResultPixels:true});
+        expect(mixedInPlace).toBe(mixedOwned);
+        expect(mixedInPlace).toEqual(mixedRef);
+
+        // 1-ahead 流水线：首块推理未完成时中止，不进入第二块
+        const gate=deferred<Float32Array<ArrayBuffer>>();
+        port.run.mockReturnValueOnce(gate.promise);
+        const abort=new AbortController();
+        const pending=runtime.repair(makeTex(),w,h,[farA,farB],abort.signal);
+        await tick();
+        abort.abort();
+        gate.resolve(new Float32Array(128*128*3));
+        await expect(pending).rejects.toMatchObject({name:'AbortError'});
+        await runtime.dispose();
     });
 });

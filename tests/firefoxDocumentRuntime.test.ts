@@ -393,16 +393,22 @@ describe('shared offscreen composition through actual message routing', () => {
 describe('offscreen 本地模型进度通知边界', () => {
     it.each(['send-throws', 'last-error-throws'])('通知 %s 不阻止本地状态路径', async failure => {
         const configure = vi.fn();
+        const status = vi.fn(async () => ({...translationSnapshot('ready'), models: []}));
         vi.doMock('@/src/features/local-translation/offscreen/translation', async original => ({
             ...await original<typeof import('@/src/features/local-translation/offscreen/translation')>(),
             configureLocalTranslationDownloadNotifications: configure,
+            getLocalTranslationModelStatus: status,
         }));
         const page = new EventTarget(); vi.stubGlobal('window', page); vi.stubGlobal('self', page);
-        const runtime = {id: 'fixture', onMessage: {addListener: vi.fn()},
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        const runtime = {id: 'fixture', onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
             sendMessage: (_value: unknown, callback: () => void) => {if (failure === 'send-throws') throw new Error('fixture'); callback();},
             get lastError() {if (failure === 'last-error-throws') throw new Error('fixture'); return undefined;}};
         vi.stubGlobal('chrome', {runtime});
         (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        // 冷启动时本地翻译模块尚未加载，不提前注册下载进度通知。
+        expect(configure).not.toHaveBeenCalled();
+        await new Promise(resolve => listener({target: 'offscreen', type: 'LOCAL_TRANSLATION_STATUS'}, {id: 'fixture'}, resolve));
         const notify = configure.mock.calls[0][0] as (snapshot: unknown) => Promise<void>;
         await expect(notify(translationSnapshot())).resolves.toBeUndefined();
         page.dispatchEvent(new Event('pagehide'));
@@ -817,5 +823,202 @@ describe('offscreen 本地模型进度通知边界', () => {
         expect(cancelLocalTtsModelPrepare).toHaveBeenCalledOnce();
         expect(cancelVideoAiModelPrepare).toHaveBeenCalledWith('tiny');
         page.dispatchEvent(new Event('pagehide'));
+    });
+
+    it('uses Uint8Array.fromBase64 when available and matches the shared base64ToBytes fallback byte-for-byte', async () => {
+        const {createAudioBase64Decoder} = await import('@/src/app/offscreen/runtime');
+        const payload = new Uint8Array(64 * 1024);
+        for (let index = 0; index < payload.length; index += 1) payload[index] = index & 0xff;
+        let binary = '';
+        for (let offset = 0; offset < payload.length; offset += 0x8000) {
+            binary += String.fromCharCode(...payload.subarray(offset, offset + 0x8000));
+        }
+        const encoded = btoa(binary);
+
+        const fallbackDecoder = createAudioBase64Decoder(undefined);
+        const fallbackDecoded = fallbackDecoder(encoded);
+        expect(fallbackDecoded).toEqual(payload);
+
+        const nativeSpy = vi.fn((value: string) => fallbackDecoder(value));
+        const nativeDecoder = createAudioBase64Decoder(nativeSpy);
+        const nativeDecoded = nativeDecoder(encoded);
+        expect(nativeSpy).toHaveBeenCalledWith(encoded);
+        expect(nativeDecoded).toEqual(payload);
+    });
+
+    it('collects EDGE_AI_COLLECT_OVERVIEW lazily without loading heavy OCR/TTS orchestrators and seeds mirror state safely', async () => {
+        vi.resetModules();
+        const imageBarrelLoaded = vi.fn();
+        const ttsOrchestratorLoaded = vi.fn();
+        const hardwareModuleLoaded = vi.fn();
+        const probeHardware = vi.fn(async ({forceRefresh}: {forceRefresh?: boolean} = {}) => ({
+            webgpu: true,
+            webgpuF16: false,
+            wasmSimd: true,
+            wasmJspi: true,
+            wasmMemory64: false,
+            sharedArrayBuffer: true,
+            hardwareConcurrency: 8,
+            deviceMemoryGb: 8,
+            recommendedThreads: 4,
+            browserTranslationApi: Boolean(forceRefresh),
+            probedAt: 1234,
+        }));
+        const mangaAssetsStatus = vi.fn(async () => ({ready: true, bytes: 10, inpaintingReady: false, segmentationReady: false}));
+        const isTtsCached = vi.fn(async () => true);
+        const translationStatus = vi.fn(async () => ({...translationSnapshot('ready'), models: []}));
+        const imageMocks = {
+            configureImageOffscreenBackgroundRuntime: vi.fn(),
+            mangaOcrModelStatus: vi.fn(async () => ({ready: true, bytes: 20, inpaintingReady: true})),
+            mangaInferenceClient: {
+                getDownloadState: vi.fn(() => ({phase: 'downloading', file: 'lama-manga-dynamic.onnx', loaded: 5, total: 10})),
+                getDiagnostics: vi.fn(() => ({stage: 'preparing'})),
+            },
+            disposeImageOcrWorker: vi.fn(),
+            disposeMangaModels: vi.fn(),
+            removeMangaModelAsset: vi.fn(async () => undefined),
+        };
+        const ttsMocks = {
+            disposeLocalTtsWorker: vi.fn(),
+            getLocalTtsModelStatus: vi.fn(async () => ({models: [{model: 'kokoro-v1.1-zh', downloaded: false, downloadSizeMb: 343, dtype: 'fp32', revision: 'r1'}]})),
+            prepareLocalTtsModel: vi.fn(),
+            cancelLocalTtsModelPrepare: vi.fn(() => false),
+            removeLocalTtsModel: vi.fn(async () => undefined),
+            synthesizeLocalTts: vi.fn(),
+        };
+
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
+        vi.doMock('@/src/platform/browser/edgeHardwareProbe', () => {
+            hardwareModuleLoaded();
+            return {probeEdgeHardwareCapabilities: probeHardware};
+        });
+        vi.doMock('@/src/features/image-translation/services/mangaOcrAssets', () => ({
+            mangaOcrModelStatus: mangaAssetsStatus,
+        }));
+        vi.doMock('@/src/features/local-tts/offscreen/modelCache', () => ({
+            isLocalTtsModelCached: isTtsCached,
+        }));
+        vi.doMock('@/src/app/offscreen/imageTranslation', () => {
+            imageBarrelLoaded();
+            return imageMocks;
+        });
+        vi.doMock('@/src/features/local-tts/offscreen/tts', () => {
+            ttsOrchestratorLoaded();
+            return ttsMocks;
+        });
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => ({
+            configureLocalTranslationDownloadNotifications: vi.fn(),
+            disposeLocalTranslationWorker: vi.fn(),
+            prepareLocalTranslationModel: vi.fn(),
+            pauseLocalTranslationModelDownload: vi.fn(),
+            getLocalTranslationModelStatus: translationStatus,
+            removeLocalTranslationModel: vi.fn(),
+            translateLocalText: vi.fn(),
+        }));
+
+        const {resetMirrorProbeResults, getCachedMirrorProbeResults} = await import('@/src/core/edge-ai/mirrorPolicy');
+        resetMirrorProbeResults();
+        const page = new EventTarget();
+        vi.stubGlobal('window', page);
+        vi.stubGlobal('self', page);
+        vi.stubGlobal('navigator', {storage: {estimate: vi.fn(async () => ({quota: 2048, usage: 512}))}});
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {runtime: {
+            id: 'overview-lazy',
+            getURL: (p: string) => `chrome-extension://id/${p}`,
+            onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+            sendMessage: (_m: unknown, cb: () => void) => cb(),
+            lastError: undefined,
+        }});
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        expect(hardwareModuleLoaded).not.toHaveBeenCalled();
+
+        const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
+            expect(listener({target: 'offscreen', type, ...data}, {id: 'overview-lazy'}, resolve)).toBe(true);
+        });
+
+        // Cold overview uses lightweight cache checks without importing heavy imageTranslation or localTts modules
+        const cold = await send('EDGE_AI_COLLECT_OVERVIEW', {
+            forceRefresh: true,
+            mirrorState: {
+                preference: 'mirror',
+                customMirrorUrl: '',
+                probes: [
+                    {origin: 'https://hf-mirror.com', reachable: true, latencyMs: 30, probedAt: Date.now()},
+                    {origin: 'https://modelscope.cn', reachable: true, latencyMs: 55, probedAt: Date.now()},
+                    {origin: 'https://huggingface.co', reachable: false, latencyMs: null, probedAt: Date.now(), error: 'timeout'},
+                ],
+            },
+        });
+        expect(cold).toMatchObject({
+            success: true,
+            overview: {
+                hardware: {webgpu: true, browserTranslationApi: true},
+                estimate: {quota: 2048, usage: 512},
+                localOcr: {ready: true, inpaintingReady: false},
+                localTts: {models: [expect.objectContaining({downloaded: true})]},
+            },
+        });
+        expect(imageBarrelLoaded).not.toHaveBeenCalled();
+        expect(ttsOrchestratorLoaded).not.toHaveBeenCalled();
+        expect(mangaAssetsStatus).toHaveBeenCalledOnce();
+        expect(isTtsCached).toHaveBeenCalledOnce();
+        expect(getCachedMirrorProbeResults()).toHaveLength(3);
+
+        // Subsequent overview with non-empty probe cache does NOT overwrite existing probes via seedMirrorState
+        await send('EDGE_AI_COLLECT_OVERVIEW', {
+            forceRefresh: false,
+            mirrorState: {
+                preference: 'official',
+                customMirrorUrl: '',
+                probes: [{origin: 'https://huggingface.co', reachable: true, latencyMs: 10, probedAt: Date.now()}],
+            },
+        });
+        expect(getCachedMirrorProbeResults()).toHaveLength(3);
+
+        // Individual EDGE_AI_PROBE_HARDWARE, EDGE_AI_ESTIMATE_STORAGE, MANGA_REMOVE_MODEL_ASSET & EDGE_AI_SYNC_MIRROR_STATE
+        expect(await send('EDGE_AI_PROBE_HARDWARE', {forceRefresh: false})).toMatchObject({success: true, hardware: {webgpu: true}});
+        expect(await send('EDGE_AI_ESTIMATE_STORAGE')).toEqual({success: true, estimate: {quota: 2048, usage: 512}});
+        expect(await send('EDGE_AI_SYNC_MIRROR_STATE', {
+            preference: 'auto',
+            customMirrorUrl: '',
+            probes: [{origin: 'https://huggingface.co', reachable: true, latencyMs: 10, probedAt: Date.now()}],
+        })).toEqual({success: true});
+        expect(getCachedMirrorProbeResults()).toHaveLength(1);
+
+        // Once imageTranslation & localTts are loaded, overview reads live download/diagnostics & module status
+        expect(await send('MANGA_REMOVE_MODEL_ASSET', {kind: 'inpainting'})).toEqual({success: true});
+        expect(imageMocks.removeMangaModelAsset).toHaveBeenCalledWith('inpainting');
+        await send('LOCAL_TTS_STATUS');
+        const warm = await send('EDGE_AI_COLLECT_OVERVIEW', {forceRefresh: false});
+        expect(warm).toMatchObject({
+            success: true,
+            overview: {
+                localOcr: {ready: true, inpaintingReady: true, inference: {stage: 'preparing'}},
+                localTts: {models: [expect.objectContaining({downloaded: false})]},
+            },
+        });
+
+        // Per-collector failure isolation inside collectOverview
+        probeHardware.mockRejectedValueOnce(new Error('hw fail'));
+        translationStatus.mockRejectedValueOnce(new Error('tr fail'));
+        imageMocks.mangaOcrModelStatus.mockRejectedValueOnce(new Error('ocr fail'));
+        ttsMocks.getLocalTtsModelStatus.mockRejectedValueOnce(new Error('tts fail'));
+        const isolated = await send('EDGE_AI_COLLECT_OVERVIEW', {forceRefresh: false});
+        expect(isolated).toMatchObject({
+            success: true,
+            overview: {
+                hardware: null,
+                localTranslation: null,
+                localOcr: null,
+                localTts: null,
+            },
+        });
+
+        page.dispatchEvent(new Event('pagehide'));
+        vi.doUnmock('@/src/platform/browser/edgeHardwareProbe');
+        vi.doUnmock('@/src/features/image-translation/services/mangaOcrAssets');
+        vi.doUnmock('@/src/features/local-tts/offscreen/modelCache');
+        resetMirrorProbeResults();
     });
 });

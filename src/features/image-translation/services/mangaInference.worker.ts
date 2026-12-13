@@ -37,12 +37,13 @@ export function startMangaInferenceWorker(): void {
     const ignore = () => undefined;
     const create = ort.InferenceSession.create.bind(ort.InferenceSession);
     ort.InferenceSession.create = ((...args: Parameters<typeof create>) => {
-        const result = creating.then(() => paceLocalInitialization(() => create(...args)));
+        const options = args.at(-1) as ort.InferenceSession.SessionOptions | undefined;
+        const executionProviders = options?.executionProviders?.map(value => typeof value === 'string' ? value : value.name)
+            .filter((value): value is 'webgpu' | 'wasm' => value === 'webgpu' || value === 'wasm');
+        const skipRest = executionProviders?.includes('webgpu') === true;
+        const result = creating.then(() => paceLocalInitialization(() => create(...args), skipRest ? {skipRest: true} : undefined));
         creating = result.then(() => undefined, () => undefined);
         return result.then(session => {
-            const options = args.at(-1) as ort.InferenceSession.SessionOptions | undefined;
-            const executionProviders = options?.executionProviders?.map(value => typeof value === 'string' ? value : value.name)
-                .filter((value): value is 'webgpu' | 'wasm' => value === 'webgpu' || value === 'wasm');
             if (executionProviders?.length) post({requestId: currentRequestId!, executionProviders});
             return session;
         });
@@ -137,7 +138,7 @@ export function startMangaInferenceWorker(): void {
             else if (message.type === 'prepare-ocr' || message.type === 'recognize') {
                 if (message.type === 'recognize' && signal.aborted) throw abortError();
                 ocr ??= await createBrowserMangaOcr(undefined, progress, () => { ocrBroken = true; });
-                if (message.type === 'recognize') { if(signal.aborted)throw abortError(); progress('recognizing'); result = await ocr.recognize(message.image!, {flatten: true, noCache: true, strategy: 'per-box', signal, ...(message.profile?{profile:message.profile}:{}), ...(message.imageDetectionEvidence===true?{imageDetectionEvidence:true as const}:{}),...(message.mangaParagraphGapEvidence===true?{mangaParagraphGapEvidence:true as const}:{})}); }
+                if (message.type === 'recognize') { if(signal.aborted)throw abortError(); progress('recognizing'); result = await ocr.recognize(message.image ?? '', {flatten: true, noCache: true, strategy: 'per-box', signal, ...(message.bitmap?{bitmap:message.bitmap}:{}), ...(message.profile?{profile:message.profile}:{}), ...(message.imageDetectionEvidence===true?{imageDetectionEvidence:true as const}:{}),...(message.mangaParagraphGapEvidence===true?{mangaParagraphGapEvidence:true as const}:{})}); }
             } else {
                 if (message.type === 'inpaint' && signal.aborted) throw abortError();
                 painter ??= await createBrowserMangaInpainter(undefined, (percent, initializing) => progress(initializing ? 'initializing' : 'preparing', percent), () => { painterBroken = true; });
@@ -163,6 +164,7 @@ export function startMangaInferenceWorker(): void {
                 const broken = painter!; painter = undefined;
                 await Promise.resolve().then(() => broken.release()).catch(ignore);
             }
+            message.bitmap?.close();
             controllers.delete(requestId);
         }
         post(response);

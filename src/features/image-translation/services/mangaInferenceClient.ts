@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/services/mangaInferenceClient.ts
  * 文件职责：在 Offscreen 外部看守独立漫画推理 Worker，隔离 GPU 初始化挂起与原生推理阻塞。
- * 主要内容：串行请求和真实阶段转发；取消立即结束调用方等待，已开始的模型准备继续暖机，推理发送协作取消消息并在及时中止时保留温热 Worker，仅在收尾超时时硬终止；错误、超时与硬终止清空全部端口，CPU 回退重建时保留逻辑端口并在推理成功时恢复对应端口，复用共享并行预算；可选缓存分割先准备再按次借读有界 RGBA，由消息克隆快照，缩放与张量构造归 Worker；CPU 重试重新核对原图归属，分割端口独立三分钟空闲释放，旧消息不能影响新请求。
+ * 主要内容：串行请求和真实阶段转发；取消立即结束调用方等待，已开始的模型准备继续暖机，推理发送协作取消消息并在及时中止时保留温热 Worker，仅在收尾超时时硬终止；错误、超时与硬终止清空全部端口，CPU 回退重建时保留逻辑端口并在推理成功时恢复对应端口，复用共享并行预算；可选缓存分割先准备再按次借读有界 RGBA，由消息克隆快照，缩放与张量构造归 Worker；CPU 重试重新核对原图归属，分割端口独立三分钟空闲释放，旧消息不能影响新请求；按次物化的独占输入（识别位图、修补图像张量）转移所有权而非克隆，重试重新物化，未送达位图由客户端关闭。
  * 后端选择：CPU 偏好从首次消息采用单线程 WASM 与 CPU 超时预算；偏好变化在串行边界重建 Worker，保留逻辑端口；仅记录当前阶段、Worker 内模型下载快照和最近成功会话的执行提供程序，不记录图片或文字；模型下载错误与准备阶段超时不触发误判回退 CPU，LaMa GPU 冷初始化允许 45 秒。
  * 模块边界：不处理图片像素、不下载模型、不操作宿主页；静态 Worker 只读取同源缓存和包内代码。
  */
@@ -34,7 +34,7 @@ export interface MangaApplyPatchPayload {
 }
 
 export type MangaInferenceProgress = (stage: 'preparing' | 'initializing' | 'recognizing', percent?: number) => void;
-export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'apply-patch' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel'; image?: string; patch?: MangaPatch; applyPatch?: MangaApplyPatchPayload; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource};
+export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'apply-patch' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel'; image?: string; bitmap?: ImageBitmap; patch?: MangaPatch; applyPatch?: MangaApplyPatchPayload; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource};
 export type MangaInferenceMessage = MangaInferenceRequest & {requestId: number; cpu: boolean};
 export interface MangaInferenceResponse {requestId: number; stage?: Parameters<MangaInferenceProgress>[0]; percent?: number; executionProviders?: Array<'webgpu' | 'wasm'>; download?: MangaDownloadState | null; success?: boolean; aborted?: boolean; result?: MangaOcrPage | Float32Array | Uint8Array | Uint8ClampedArray | boolean; error?: string; errorKind?:'protocol'|'execution'|'asset'}
 export interface MangaInferenceDiagnostics {
@@ -107,7 +107,7 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             if (worker === current && !active && !ports.size) { terminate(); cpu = false; }
         }, WARM_IDLE_MS);
     }
-    function attempt<T>(message: MangaInferenceRequest, signal?: AbortSignal, progress?: MangaInferenceProgress): Promise<T> {
+    function attempt<T>(message: MangaInferenceRequest, signal?: AbortSignal, progress?: MangaInferenceProgress, owned = false): Promise<T> {
         if (signal?.aborted) return Promise.reject(new DOMException('漫画处理已取消', 'AbortError'));
         clearWarmIdle();
         if (!worker) { cpu = cpu || preference === 'cpu'; workerPreference = preference; }
@@ -196,9 +196,10 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             current.onerror = event => { if (worker === current) finish(new Error(event.message || '漫画推理 Worker 已停止'), true); };
             signal?.addEventListener('abort', abort, {once: true});
             watch(message.type.startsWith('dispose') ? 10_000 : cpu || message.type.startsWith('prepare') ? 120_000 : 60_000);
-            // RGBA 原图与可能需要 CPU 重试的 GPU 请求必须保留克隆快照；已锁定 CPU 的一次性 inpaint patch.image 或纯计算 apply-patch 缓冲可零拷贝转移。
+            // RGBA 原图与未按次物化的 GPU 请求必须保留克隆快照；按次物化的独占输入（识别位图、修补图像张量）、已锁定 CPU 的一次性 inpaint patch.image 或纯计算 apply-patch 缓冲可零拷贝转移。
             const transferList: Transferable[] = [];
-            if (cpu
+            if (owned && message.bitmap) transferList.push(message.bitmap);
+            if ((owned || cpu)
                 && message.type === 'inpaint'
                 && message.patch?.image instanceof Float32Array
                 && message.patch.image.byteOffset === 0
@@ -220,7 +221,7 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             catch (error) { finish(error instanceof Error ? error : new Error(String(error)), true); }
         });
     }
-    function request<T>(message: MangaInferenceRequest, signal?: AbortSignal, progress?: MangaInferenceProgress,inputFactory?:()=>ImageTextSegmentationSource): Promise<T> {
+    function request<T>(message: MangaInferenceRequest, signal?: AbortSignal, progress?: MangaInferenceProgress,inputFactory?:()=>ImageTextSegmentationSource,materialize?:()=>Promise<MangaInferenceRequest>): Promise<T> {
         const owner = generation;
         const result = tail.then(() => withLocalInferenceBudget(async () => {
             if(owner !== generation) throw new DOMException('漫画处理已取消','AbortError');
@@ -239,15 +240,22 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 if(!isImageTextSegmentationSource(source))throw new MangaSegmentationProtocolError('图片分割输入无效');
                 return {...message,source};
             };
-            const initial=input();
+            // 独占输入每次（含 CPU 重试）由调用方新建并转移；未送达或失败时由此处关闭位图，转移后关闭为空操作。
+            const owned=async()=>{
+                const next=await materialize!();
+                if(owner!==generation||signal?.aborted){next.bitmap?.close();throw new DOMException('漫画处理已取消','AbortError');}
+                return next;
+            };
+            const send=async(next:MangaInferenceRequest)=>{try{return await attempt<T>(next,signal,progress,Boolean(materialize));}finally{if(materialize)next.bitmap?.close();}};
+            const initial=materialize?await owned():input();
             const preserved = Array.from(ports);
-            try { return await attempt<T>(initial, signal, progress); }
+            try { return await send(initial); }
             catch (error) {
                 if (owner !== generation || cpu || signal?.aborted || message.type.startsWith('dispose')||error instanceof MangaSegmentationProtocolError||error instanceof MangaModelAssetError||isOnnxJspiUnsupportedError(error)) throw error;
                 cpu = true; progress?.('initializing');
-                const next = input();
+                const next = materialize?await owned():input();
                 if (!signal?.aborted) for (const kind of preserved) ports.add(kind);
-                return await attempt<T>(next, signal, progress);
+                return await send(next);
             }
         }, signal));
         tail = result.then(() => undefined, () => undefined);

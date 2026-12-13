@@ -11,7 +11,7 @@ import {parseSpeechCues} from '@/src/core/tts/speechProgress';
 import type {OffscreenClient} from '@/src/platform/offscreen/client';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
-import {isOffscreenTtsAudioHandle, type LocalTtsAudio} from '../protocol';
+import {bindOffscreenLocalTtsHandle, isOffscreenTtsAudioHandle, type LocalTtsAudio} from '../protocol';
 
 export interface OffscreenTtsAudioHandleRef {
     readonly handle: string;
@@ -42,7 +42,13 @@ function errorMessage(response: InferenceFailure, fallback: string): Error {
     return error;
 }
 
+type Uint8ArrayConstructorWithFromBase64 = Uint8ArrayConstructor & {
+    fromBase64?: (value: string) => Uint8Array<ArrayBuffer>;
+};
+
 function base64ToArrayBuffer(value: string): ArrayBuffer {
+    const nativeFromBase64 = (Uint8Array as Uint8ArrayConstructorWithFromBase64).fromBase64;
+    if (typeof nativeFromBase64 === 'function') return nativeFromBase64.call(Uint8Array, value).buffer;
     const binary = atob(value);
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -76,9 +82,40 @@ export function createLocalTtsOffscreenAdapter(client: OffscreenClient = extensi
             if (!response.success) {
                 throw errorMessage(response, '本地 TTS 合成失败');
             }
+            if (typeof response.offscreenAudioId === 'string') {
+                const handleId = response.offscreenAudioId;
+                const sentinel = new ArrayBuffer(0);
+                bindOffscreenLocalTtsHandle(sentinel, {
+                    offscreenAudioId: handleId,
+                    readBase64: async () => {
+                        const readResponse = await sendOffscreenRequest(client, {
+                            type: 'LOCAL_TTS_READ_AUDIO_HANDLE',
+                            offscreenAudioId: handleId,
+                        }, {timeoutMs: 120_000});
+                        if (!readResponse.success) throw errorMessage(readResponse, '读取本地 TTS 音频句柄失败');
+                        return {
+                            audioBase64: readResponse.audioBase64,
+                            contentType: readResponse.contentType || 'audio/wav',
+                        };
+                    },
+                    release: async () => {
+                        await client.sendIfPresent({
+                            type: 'LOCAL_TTS_RELEASE_AUDIO_HANDLE',
+                            offscreenAudioId: handleId,
+                        }).catch(() => undefined);
+                    },
+                });
+                return {
+                    audio: sentinel,
+                    ...(response.timings === undefined ? {} : {timings: parseSpeechCues(response.timings)}),
+                    contentType: 'audio/wav',
+                    voice: typeof response.voice === 'string' && response.voice ? response.voice : voice,
+                    backend: response.backend,
+                };
+            }
             let audio: ArrayBuffer;
-            if (isOffscreenTtsAudioHandle(response.audioBase64)) {
-                const handle = response.audioBase64;
+            if (isOffscreenTtsAudioHandle(response.audioBase64!)) {
+                const handle = response.audioBase64!;
                 audio = new ArrayBuffer(0);
                 Object.defineProperty(audio, OFFSCREEN_TTS_HANDLE_SYMBOL, {
                     value: {
@@ -93,7 +130,7 @@ export function createLocalTtsOffscreenAdapter(client: OffscreenClient = extensi
                     configurable: true,
                 });
             } else {
-                audio = base64ToArrayBuffer(response.audioBase64);
+                audio = base64ToArrayBuffer(response.audioBase64!);
             }
             return {
                 audio,

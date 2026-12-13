@@ -69,7 +69,7 @@ export interface ModelState {model: string; downloaded: boolean; downloadSizeMb?
 export interface LocalTtsPreparation {model?: string; dtype?: string; revision?: string; warm: boolean; backend?: InferenceBackend; models?: ModelState[]}
 export interface LocalTtsStatus {models: ModelState[]}
 export interface LocalTranslationStatus {models: ModelState[]; version?: 2; tasks?: LocalTranslationDownloadSnapshot['tasks']}
-export interface LocalTtsSerializedAudio {audioBase64: string; timings?: SpeechCue[]; contentType?: string; voice?: string; backend?: InferenceBackend}
+export interface LocalTtsSerializedAudio {audioBase64?: string; offscreenAudioId?: string; timings?: SpeechCue[]; contentType?: string; voice?: string; backend?: InferenceBackend}
 export type LocalTranslationFormat = 'plain' | 'inline-markup';
 export type LocalTranslationPriority = 'interactive' | 'batch';
 export interface LocalTranslationInput {model: LocalTranslationModelId; text: string; sourceLanguage: string; targetLanguage: string; sourceLanguageDetectionText?: string; format?: LocalTranslationFormat; priority?: LocalTranslationPriority}
@@ -87,7 +87,9 @@ export interface OffscreenRequestMap {
     LOCAL_TRANSLATION_PAUSE: {model: LocalTranslationModelId};
     LOCAL_TRANSLATION_REMOVE_MODEL: {model: LocalTranslationModelId};
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: {requestId: string};
-    LOCAL_TTS_SYNTHESIZE: {requestId: string; text: string; language: string; voice: string; speed?: number};
+    LOCAL_TTS_SYNTHESIZE: {requestId: string; text: string; language: string; voice: string; speed?: number; preferHandle?: boolean};
+    LOCAL_TTS_READ_AUDIO_HANDLE: {offscreenAudioId: string};
+    LOCAL_TTS_RELEASE_AUDIO_HANDLE: {offscreenAudioId: string};
     LOCAL_TTS_PREPARE: {keepWarm?: boolean; preference?: 'auto' | 'mirror' | 'official'; customMirrorUrl?: string};
     LOCAL_TTS_STATUS: object;
     LOCAL_TTS_REMOVE_MODEL: object;
@@ -110,6 +112,8 @@ export interface OffscreenResponseMap {
     LOCAL_TRANSLATION_REMOVE_MODEL: InferenceResponse;
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: InferenceResponse<{cancelled?: boolean; requestId?: string}>;
     LOCAL_TTS_SYNTHESIZE: InferenceResponse<LocalTtsSerializedAudio & {requestId?: string}>;
+    LOCAL_TTS_READ_AUDIO_HANDLE: InferenceResponse<{audioBase64: string; contentType?: string}>;
+    LOCAL_TTS_RELEASE_AUDIO_HANDLE: InferenceResponse;
     LOCAL_TTS_PREPARE: InferenceResponse<LocalTtsPreparation>;
     LOCAL_TTS_STATUS: InferenceResponse<LocalTtsStatus>;
     LOCAL_TTS_REMOVE_MODEL: InferenceResponse;
@@ -195,6 +199,17 @@ const translationTask = shape<LocalTranslationDownloadState>({
 const translationSnapshot = shape<LocalTranslationDownloadSnapshot>({version: oneOf(2), tasks: arrayOf(translationTask)});
 export const isLocalTranslationSnapshot: Validator<LocalTranslationDownloadSnapshot> = (value): value is LocalTranslationDownloadSnapshot => translationSnapshot(value) && normalizeLocalTranslationDownloadSnapshot(value) !== undefined;
 export const isLocalTranslationStatus = shape<LocalTranslationStatus>({models: arrayOf(modelState), version: optional(oneOf(2)), tasks: optional((value): value is LocalTranslationDownloadSnapshot['tasks'] => isLocalTranslationSnapshot({version: 2, tasks: value}))});
+const localTtsSerializedAudioShape = shape<LocalTtsSerializedAudio & {requestId?: string}>({
+    audioBase64: optional(isNonEmptyString),
+    offscreenAudioId: optional(requestId),
+    timings: optional(speechCues),
+    contentType: optional(isString),
+    voice: optional(isString),
+    backend: optional(backend),
+    requestId: optional(requestId),
+});
+const localTtsSerializedAudio: Validator<LocalTtsSerializedAudio & {requestId?: string}> = (value): value is LocalTtsSerializedAudio & {requestId?: string} =>
+    localTtsSerializedAudioShape(value) && (typeof value.audioBase64 === 'string' || typeof value.offscreenAudioId === 'string');
 const responses: {[K in OffscreenRequestType]: Validator<OffscreenResponseMap[K]>} = {
     READING_ANNOTATION: isReadingAnnotationResponse,
     READING_ANNOTATION_CANCEL: response(shape<{cancelled: boolean}>({cancelled: isBoolean})),
@@ -202,7 +217,9 @@ const responses: {[K in OffscreenRequestType]: Validator<OffscreenResponseMap[K]
     LOCAL_TRANSLATION_TRANSLATE: response(shape<{result: string; requestId?: string}>({result: isString, requestId: optional(requestId)})),
     LOCAL_TRANSLATION_PREPARE: response(isLocalTranslationSnapshot), LOCAL_TRANSLATION_STATUS: response(isLocalTranslationStatus), LOCAL_TRANSLATION_PAUSE: response(isLocalTranslationSnapshot), LOCAL_TRANSLATION_REMOVE_MODEL: response(noFields),
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: response(shape<{cancelled?: boolean; requestId?: string}>({cancelled: optional(isBoolean), requestId: optional(requestId)})),
-    LOCAL_TTS_SYNTHESIZE: response(shape<LocalTtsSerializedAudio & {requestId?: string}>({audioBase64: isNonEmptyString, timings: optional(speechCues), contentType: optional(isString), voice: optional(isString), backend: optional(backend), requestId: optional(requestId)})),
+    LOCAL_TTS_SYNTHESIZE: response(localTtsSerializedAudio),
+    LOCAL_TTS_READ_AUDIO_HANDLE: response(shape<{audioBase64: string; contentType?: string}>({audioBase64: isNonEmptyString, contentType: optional(isString)})),
+    LOCAL_TTS_RELEASE_AUDIO_HANDLE: response(noFields),
     LOCAL_TTS_PREPARE: response(isLocalTtsPreparation), LOCAL_TTS_STATUS: response(isLocalTtsStatus), LOCAL_TTS_REMOVE_MODEL: response(noFields),
     CANCEL_LOCAL_TTS_OFFSCREEN: response(shape<{cancelled?: boolean; requestId?: string}>({cancelled: optional(isBoolean), requestId: optional(requestId)})),
     READ_ALONG_ENQUEUE: response(shape<{accepted: boolean; bufferedBytes: number}>({accepted: isBoolean, bufferedBytes: isFiniteNumber})),
@@ -231,7 +248,9 @@ const requests: {[K in OffscreenRequestType]: Validator<OffscreenRequestMap[K]>}
     }),
     LOCAL_TRANSLATION_STATUS: noFields, LOCAL_TRANSLATION_PAUSE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_PAUSE']>({model: isLocalTranslationModel}), LOCAL_TRANSLATION_REMOVE_MODEL: shape<OffscreenRequestMap['LOCAL_TRANSLATION_REMOVE_MODEL']>({model: isLocalTranslationModel}),
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: shape<OffscreenRequestMap['CANCEL_LOCAL_TRANSLATION_OFFSCREEN']>({requestId}),
-    LOCAL_TTS_SYNTHESIZE: shape<OffscreenRequestMap['LOCAL_TTS_SYNTHESIZE']>({requestId, text: isNonEmptyString, language: isNonEmptyString, voice: isNonEmptyString, speed: optional(isFiniteNumber)}),
+    LOCAL_TTS_SYNTHESIZE: shape<OffscreenRequestMap['LOCAL_TTS_SYNTHESIZE']>({requestId, text: isNonEmptyString, language: isNonEmptyString, voice: isNonEmptyString, speed: optional(isFiniteNumber), preferHandle: optional(isBoolean)}),
+    LOCAL_TTS_READ_AUDIO_HANDLE: shape<OffscreenRequestMap['LOCAL_TTS_READ_AUDIO_HANDLE']>({offscreenAudioId: requestId}),
+    LOCAL_TTS_RELEASE_AUDIO_HANDLE: shape<OffscreenRequestMap['LOCAL_TTS_RELEASE_AUDIO_HANDLE']>({offscreenAudioId: requestId}),
     LOCAL_TTS_PREPARE: shape<OffscreenRequestMap['LOCAL_TTS_PREPARE']>({
         keepWarm: optional(isBoolean),
         preference: optional(oneOf('auto', 'mirror', 'official')),

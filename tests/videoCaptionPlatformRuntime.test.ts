@@ -1426,4 +1426,137 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         disposeMeet();
         expect(cap.style.getPropertyValue('visibility')).toBe('hidden');
     });
+
+    it('seeked 按校时偏移中止窗口外在途与排队翻译预取、保留窗口内预取，并在销毁后解绑 seeked 监听', async () => {
+        const f = courseFixture('edx');
+        f.config.videoCourseAutoStart.edx = true;
+        f.config.videoService = 'openai';
+        f.config.videoSubtitleOffsetMs = 1000;
+        const signals = new Map<string, AbortSignal>();
+        const resolvers = new Map<string, (value: string) => void>();
+        f.translate.mockImplementation((text: string, signal: AbortSignal) => {
+            signals.set(text, signal);
+            return new Promise<string>((resolve, reject) => {
+                resolvers.set(text, resolve);
+                signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {once: true});
+            });
+        });
+        f.fetch.mockImplementation(async () => new Response(JSON.stringify({
+            start: [0, 5000, 10_000, 120_000, 125_000],
+            end: [4000, 9000, 14_000, 124_000, 129_000],
+            text: ['Cue A', 'Cue B', 'Cue C', 'Cue Far 1', 'Cue Far 2'],
+        })));
+        // currentTime=2s, offsetMs=1000ms => 字幕时间 1000ms，命中 Cue A；Cue A 完成后 Cue B/Cue C 均处于在途预取
+        Object.assign(f.video, {currentTime: 2, paused: false, playbackRate: 1});
+        const dispose = f.start();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(signals.get('Cue A')?.aborted).toBe(false);
+        expect(signals.get('Cue B')?.aborted).toBe(false);
+        resolvers.get('Cue A')!('译文 A');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(signals.get('Cue B')?.aborted).toBe(false);
+        expect(signals.get('Cue C')?.aborted).toBe(false);
+
+        // 窗口内微调跳转：仍在预取窗口内的 Cue B/Cue C 保持活跃不中止
+        f.video.currentTime = 3;
+        f.video.dispatchEvent(new f.window.Event('seeked'));
+        expect(signals.get('Cue B')?.aborted).toBe(false);
+        expect(signals.get('Cue C')?.aborted).toBe(false);
+
+        // 远跳至 122s（字幕时间 121s）：旧窗口的在途预取 Cue B/Cue C 立即中止，释放槽位后新句 Cue Far 1 启动
+        f.video.currentTime = 122;
+        f.video.dispatchEvent(new f.window.Event('seeked'));
+        expect(signals.get('Cue B')?.aborted).toBe(true);
+        expect(signals.get('Cue C')?.aborted).toBe(true);
+        expect(f.shadow()?.querySelector('.source')?.textContent).toBe('Cue Far 1');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(signals.has('Cue Far 1')).toBe(true);
+
+        // 销毁后旧 video 派发 seeked 不再触发翻译或报错
+        const callsAfterSeek = f.translate.mock.calls.length;
+        dispose();
+        f.video.currentTime = 2;
+        f.video.dispatchEvent(new f.window.Event('seeked'));
+        expect(f.translate).toHaveBeenCalledTimes(callsAfterSeek);
+    });
+
+    it('syncReading 同步命中读音缓存消除空闪，仅在可见时预取后续 3 条字幕并处理 null、失败与空文本', async () => {
+        const f = courseFixture('edx');
+        f.config.videoCourseAutoStart.edx = true;
+        f.config.from = 'ja';
+        f.config.videoSubtitleAppearance.readingAnnotation = true;
+        const pendingSignals = new Map<string, AbortSignal>();
+        const resolvers = new Map<string, (value: {text: string; language: string; scheme: string} | null) => void>();
+        const rejectors = new Map<string, (error: Error) => void>();
+        readingPort.annotate.mockImplementation((text: string, _lang: string, signal: AbortSignal) => {
+            pendingSignals.set(text, signal);
+            return new Promise((resolve, reject) => {
+                resolvers.set(text, resolve);
+                rejectors.set(text, reject);
+            });
+        });
+        f.fetch.mockImplementation(async () => new Response(JSON.stringify({
+            start: [0, 2000, 4000, 6000, 8000, 10_000, 12_000],
+            end: [1900, 3900, 5900, 7900, 9900, 11_900, 13_900],
+            text: ['一番目', '   ', '二番目', '三番目', '四番目', '五番目', '六番目'],
+        })));
+        Object.assign(f.video, {currentTime: 0.5, paused: false, playbackRate: 1});
+        const dispose = f.start();
+        await vi.advanceTimersByTimeAsync(100);
+
+        // 当前句一番目先执行；结算后串行预取后续 3 条非空字幕（二番目、三番目、四番目），不包含五番目
+        expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目']);
+        resolvers.get('一番目')!({text: 'ichibanme', language: 'ja', scheme: 'fixture'});
+        await vi.advanceTimersByTimeAsync(0);
+        const readingEl = f.shadow()!.querySelector<HTMLElement>('.reading')!;
+        expect(readingEl.hidden).toBe(false);
+        expect(readingEl.textContent).toBe('ichibanme');
+
+        // 依次结算预取：二番目成功、三番目返回 null（明确无需读音）、四番目失败（被安全吞掉不影响当前显示）
+        expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目', '二番目']);
+        resolvers.get('二番目')!({text: 'nibanme', language: 'ja', scheme: 'fixture'});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目', '二番目', '三番目']);
+        resolvers.get('三番目')!(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目', '二番目', '三番目', '四番目']);
+        rejectors.get('四番目')!(new Error('prefetch failed'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(readingEl.textContent).toBe('ichibanme');
+        expect(readingPort.annotate.mock.calls.map(c => c[0])).not.toContain('五番目');
+
+        // 切到已预取的二番目：无需等待微任务或定时器，同步命中 peek 立即展示且不重复请求二番目/三番目
+        const callsBeforeSecond = readingPort.annotate.mock.calls.length;
+        f.video.currentTime = 4.5;
+        f.video.dispatchEvent(new f.window.Event('timeupdate'));
+        expect(readingEl.hidden).toBe(false);
+        expect(readingEl.textContent).toBe('nibanme');
+        expect(readingEl.lang).toBe('ja-Latn');
+        await vi.advanceTimersByTimeAsync(0);
+        // 后续预取跳过已缓存的三番目，启动未缓存的四番目（失败未入缓存）并排队五番目
+        expect(readingPort.annotate.mock.calls.slice(callsBeforeSecond).map(c => c[0])).toEqual(['四番目']);
+
+        // 切到缓存为 null 的三番目：同步隐藏读音行，不再请求三番目，同时 retainPrefetches 保留窗口内预取
+        f.video.currentTime = 6.5;
+        f.video.dispatchEvent(new f.window.Event('timeupdate'));
+        expect(readingEl.hidden).toBe(true);
+        expect(readingEl.textContent).toBe('');
+
+        // 切到 translation-only 不可见时取消在途读音预取，不再发起新预取
+        const inFlightSignal = pendingSignals.get('四番目')!;
+        f.config.videoSubtitleDisplayMode = 'translation-only';
+        f.change();
+        expect(inFlightSignal.aborted).toBe(true);
+        expect(readingEl.hidden).toBe(true);
+
+        // 恢复双语并跳到未缓存的末尾句（六番目），引擎直接返回 null 时读音行保持隐藏
+        f.config.videoSubtitleDisplayMode = 'bilingual';
+        f.video.currentTime = 12.5;
+        f.change();
+        await vi.advanceTimersByTimeAsync(0);
+        resolvers.get('六番目')!(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(readingEl.hidden).toBe(true);
+        dispose();
+    });
 });

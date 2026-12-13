@@ -663,37 +663,46 @@ describe('page-independent local model jobs', () => {
   });
 });
 
+function dispatchOffscreenStatus(addListener: ReturnType<typeof vi.fn>): Promise<unknown> {
+  const listener = addListener.mock.calls[0]?.[0] as (message: unknown, sender: unknown, sendResponse: (response: unknown) => void) => boolean;
+  return new Promise((resolve) => {
+    listener({target: 'offscreen', type: 'LOCAL_TRANSLATION_STATUS'}, {}, resolve);
+  });
+}
+
 it('真实 offscreen 注入的通知回执未返回时，模型状态读取仍可结束', async () => {
-  vi.useFakeTimers();
+  vi.resetModules(); vi.useFakeTimers();
   const callbacks: Array<() => void> = [];
+  const addListener = vi.fn();
   const page = new EventTarget();
   vi.stubGlobal('window', page); vi.stubGlobal('self', page);
-  vi.stubGlobal('chrome', {runtime: {id: 'fixture', onMessage: {addListener: vi.fn()},
+  vi.stubGlobal('chrome', {runtime: {id: 'fixture', onMessage: {addListener},
     sendMessage: (_message: unknown, callback: () => void) => {callbacks.push(callback);}, lastError: undefined}});
   try {
     const {startOffscreenApp} = await import('@/src/app/offscreen/runtime');
-    const {getLocalTranslationModelStatus} = await import('@/src/features/local-translation/offscreen/translation');
+    await import('@/src/features/local-translation/offscreen/translation');
     startOffscreenApp();
-    let settled = false; const status = getLocalTranslationModelStatus().then(() => {settled = true;});
+    let settled = false; const status = dispatchOffscreenStatus(addListener).then(() => {settled = true;});
     for (let index = 0; index < 80 && callbacks.length === 0; index++) await Promise.resolve();
     expect(callbacks).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1500);
     expect(settled).toBe(true);
     callbacks.splice(0).forEach(callback => callback()); await status;
-  } finally {callbacks.splice(0).forEach(callback => callback()); page.dispatchEvent(new Event('pagehide')); vi.useRealTimers();}
+  } finally {callbacks.splice(0).forEach(callback => callback()); page.dispatchEvent(new Event('pagehide')); vi.useRealTimers(); vi.resetModules();}
 });
 
 it('后台存储回执挂起时可完成模型下载，迟到回执后只发送最新完成状态', async () => {
   vi.resetModules(); vi.useFakeTimers();
   const page = new EventTarget(), sent: any[] = [], callbacks: Array<() => void> = [];
+  const addListener = vi.fn();
   vi.stubGlobal('window', page); vi.stubGlobal('self', page);
-  vi.stubGlobal('chrome', {runtime: {id: 'fixture', onMessage: {addListener: vi.fn()},
+  vi.stubGlobal('chrome', {runtime: {id: 'fixture', onMessage: {addListener},
     sendMessage: (message: unknown, callback: () => void) => {sent.push(message); callbacks.push(callback);}, lastError: undefined}});
   try {
     const {startOffscreenApp} = await import('@/src/app/offscreen/runtime');
-    const {getLocalTranslationModelStatus, prepareLocalTranslationModel} = await import('@/src/features/local-translation/offscreen/translation');
+    const {prepareLocalTranslationModel} = await import('@/src/features/local-translation/offscreen/translation');
     startOffscreenApp();
-    const initial = getLocalTranslationModelStatus();
+    const initial = dispatchOffscreenStatus(addListener);
     for (let i = 0; i < 100 && callbacks.length === 0; i++) await Promise.resolve();
     expect(callbacks).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1000); await initial;
@@ -723,6 +732,7 @@ it('真实离屏模型到真实后台状态处理：迟到存储回执不会覆�
   const {LOCAL_TRANSLATION_DOWNLOAD_STATE_KEY} = await import('@/src/core/config/localTranslation');
   let release!: () => void; const gate = new Promise<void>(resolve => {release = resolve;});
   const stored = new Map<string, unknown>(), sends: any[] = [];
+  const addListener = vi.fn();
   const storage = {
     get: vi.fn(async (key: string) => {await gate; return {[key]: stored.get(key)};}),
     set: vi.fn(async (value: Record<string, unknown>) => {for (const [key, item] of Object.entries(value)) stored.set(key, item);}),
@@ -730,12 +740,12 @@ it('真实离屏模型到真实后台状态处理：迟到存储回执不会覆�
   const handler = createLocalTranslationBackgroundHandlers({storage, isTrustedProgress: () => true, offscreen: {} as never} as never)
     .find(item => item.type === 'fluentReadLocalTranslationDownloadProgress')!;
   const page = new EventTarget(); vi.stubGlobal('window', page); vi.stubGlobal('self', page);
-  vi.stubGlobal('chrome', {runtime: {id: 'fixture', onMessage: {addListener: vi.fn()}, lastError: undefined,
+  vi.stubGlobal('chrome', {runtime: {id: 'fixture', onMessage: {addListener}, lastError: undefined,
     sendMessage: (message: unknown, callback: () => void) => {sends.push(message); void Promise.resolve(handler.handle(message as never, {} as never)).then(callback, callback);}}});
   try {
     const {startOffscreenApp} = await import('@/src/app/offscreen/runtime');
     const {getLocalTranslationModelStatus, prepareLocalTranslationModel} = await import('@/src/features/local-translation/offscreen/translation');
-    startOffscreenApp(); const initial = getLocalTranslationModelStatus();
+    startOffscreenApp(); const initial = dispatchOffscreenStatus(addListener);
     for (let i = 0; i < 100 && storage.get.mock.calls.length === 0; i++) await Promise.resolve();
     expect(storage.get).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1000); await initial;

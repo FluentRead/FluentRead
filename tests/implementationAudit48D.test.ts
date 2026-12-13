@@ -380,7 +380,9 @@ describe('audit48D retained public contracts', () => {
   const audio=await pending; expect(new Uint8Array(audio.audio)).toEqual(new Uint8Array([82,73,70,70])); expect(audio.voice).toBe('af_maple');
   const abort=new AbortController(); const cancelled=adapter.synthesize('cancel','en','auto',abort.signal); await flush();
   const failure=expect(cancelled).rejects.toMatchObject({name:'AbortError'}); abort.abort(); await failure; await flush();
-  expect(WorkerPort.instances[0].terminated).toBe(true); api.disposeLocalTtsWorker();
+  expect(WorkerPort.instances[0].messages.at(-1)).toMatchObject({type:'cancel'});
+  expect(WorkerPort.instances[0].terminated).toBe(false);
+  api.disposeLocalTtsWorker(); expect(WorkerPort.instances[0].terminated).toBe(true);
  });
 });
 

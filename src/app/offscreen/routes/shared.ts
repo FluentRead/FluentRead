@@ -12,7 +12,7 @@ import type {Validator} from '@/src/core/messaging/validation';
 import type {ImageViewport} from '@/src/shared/image/types';
 import type {ReadingAnnotationInput, VideoReadingAnnotation} from '@/src/core/messaging/readingAnnotation';
 import type {LocalTranslationDownloadSnapshot} from '@/src/core/config/localTranslation';
-import type {LocalTtsAudio, LocalTtsStreamChunkPacket} from '@/src/features/local-tts/protocol';
+import type {LocalTtsAudio, LocalTtsStreamChunk, LocalTtsStreamChunkPacket, LocalTtsStreamResult} from '@/src/features/local-tts/protocol';
 import type {LocalTtsStreamRequest} from '@/src/features/local-tts/offscreen/tts';
 import type {AreaTranslationSelection} from '@/src/features/area-translation/protocol';
 import {isLocalTranslationModel} from '@/src/core/config/localTranslation';
@@ -22,7 +22,6 @@ import {
     type ImageOcrLanguageCode,
 } from '@/src/features/image-translation/ocrLanguages';
 import type {ProgressiveLocalTtsPlayer, ReadAlongStreamPlayer, SelectionTtsPlayer} from '../ttsPlayback';
-import {parseLanguageCode} from '../translation';
 
 export type OffscreenSendResponse = (response: unknown) => void;
 
@@ -34,13 +33,27 @@ export type OffscreenRouteHandler = (
 
 export type OffscreenRouteMap = Record<string, OffscreenRouteHandler>;
 
+export interface EdgeAiOffscreenOverview {
+    readonly hardware: import('@/src/core/edge-ai/types').EdgeHardwareCapabilities | null;
+    readonly estimate: {quota?: number; usage?: number} | null;
+    readonly localTranslation: LocalTranslationStatus | null;
+    readonly localOcr: Record<string, unknown> | null;
+    readonly localTts: LocalTtsStatus | null;
+}
+
+export interface EdgeAiMirrorSyncPayload {
+    readonly preference: import('@/src/core/edge-ai/types').EdgeMirrorSourcePreference;
+    readonly customMirrorUrl: string;
+    readonly probes: readonly import('@/src/core/edge-ai/types').EdgeMirrorProbeResult[];
+}
+
 export interface OffscreenMessageDependencies {
     readonly readingAnnotation?: {annotate(input: ReadingAnnotationInput, signal?: AbortSignal): Promise<VideoReadingAnnotation | null>};
     /** 生产组合根注入自身扩展 ID，TTS 播放控制仅接受同扩展且无 tab 的发送方。 */
     readonly runtimeId?: string;
     readonly translate: (data: unknown, signal: AbortSignal) => Promise<string>;
     readonly ttsPlayer: Pick<SelectionTtsPlayer, 'play' | 'stop' | 'seek'>
-        & Partial<Pick<SelectionTtsPlayer, 'pause' | 'resume' | 'setRate'>>;
+        & Partial<Pick<SelectionTtsPlayer, 'pause' | 'resume' | 'setRate' | 'playStream'>>;
     readonly readAlongPlayer?: Pick<ReadAlongStreamPlayer, 'enqueue' | 'control'>;
     readonly progressiveTtsPlayer?: Pick<ProgressiveLocalTtsPlayer, 'startSession' | 'enqueueChunk' | 'finish' | 'stop'>;
     readonly fetchImage: (url: string, signal: AbortSignal) => Promise<unknown>;
@@ -96,6 +109,11 @@ export interface OffscreenMessageDependencies {
             onChunk: (packet: LocalTtsStreamChunkPacket) => void,
             signal?: AbortSignal,
         ): Promise<{voice: string; backend?: import('@/src/core/messaging/inference').InferenceBackend; chunks: number}>;
+        synthesizeWavStream?(
+            request: OffscreenRequestMap['LOCAL_TTS_SYNTHESIZE'],
+            onChunk: (chunk: LocalTtsStreamChunk) => void,
+            signal?: AbortSignal,
+        ): Promise<LocalTtsStreamResult>;
         prepare(request: OffscreenRequestMap['LOCAL_TTS_PREPARE']): Promise<LocalTtsPreparation>;
         status(): Promise<LocalTtsStatus>;
         removeModel(request: OffscreenRequestMap['LOCAL_TTS_REMOVE_MODEL']): Promise<void>;
@@ -108,16 +126,16 @@ export interface OffscreenMessageDependencies {
         cancelVideoAiPrepare(model?: string): boolean;
         getActiveVideoAiDownloads?(): Array<{model: string; progress?: import('@/src/core/download/progress').DownloadProgress}>;
         removeMangaModelAsset(kind: 'ocr' | 'inpainting' | 'segmentation' | 'all'): Promise<void>;
-        syncMirrorState?(state: {
-            preference: import('@/src/core/edge-ai/types').EdgeMirrorSourcePreference;
-            customMirrorUrl: string;
-            probes: readonly import('@/src/core/edge-ai/types').EdgeMirrorProbeResult[];
-        }): void;
+        syncMirrorState?(state: EdgeAiMirrorSyncPayload): void;
+        seedMirrorState?(state: EdgeAiMirrorSyncPayload): void;
+        collectOverview?(options: {forceRefresh?: boolean}): Promise<EdgeAiOffscreenOverview>;
     };
 }
 
 const SUPPORTED_OCR_LANGUAGES = new Set(IMAGE_OCR_LANGUAGE_PACKS.map((pack) => pack.code));
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+// 与 ../translation 的 Chrome 语言码校验保持同一规则；路由共享层不静态导入整套内置翻译实现，使其随首次翻译请求懒加载。
+const LANGUAGE_CODE_PATTERN = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/iu;
 
 export {errorMessage, isRecord};
 
@@ -149,7 +167,13 @@ export function requiredImageUrl(value: unknown): string {
 }
 
 export function requiredSourceLanguage(value: unknown): string {
-    return parseLanguageCode(value, 'sourceLanguage', true);
+    if (typeof value !== 'string') throw new TypeError('Chrome 翻译 sourceLanguage 必须是语言代码');
+    const language = value.trim();
+    if (language === 'auto') return language;
+    if (!language || !LANGUAGE_CODE_PATTERN.test(language)) {
+        throw new TypeError('Chrome 翻译 sourceLanguage 语言代码无效');
+    }
+    return language;
 }
 
 export function optionalTitle(value: unknown): string {
@@ -163,21 +187,26 @@ export function requiredBoolean(value: unknown, name: string): boolean {
     return value;
 }
 
+function requiredFiniteSelectionField(value: Record<string, unknown>, field: keyof AreaTranslationSelection): number {
+    const fieldValue = value[field];
+    if (typeof fieldValue !== 'number' || !Number.isFinite(fieldValue)) {
+        throw new TypeError(`Offscreen selection.${field} 必须是有限数字`);
+    }
+    return fieldValue;
+}
+
 export function parseSelection(value: unknown): AreaTranslationSelection {
     if (!isRecord(value)) throw new TypeError('Offscreen selection 必须是对象');
-    const fields = ['left', 'top', 'width', 'height', 'viewportWidth', 'viewportHeight'] as const;
-    const numbers = Object.fromEntries(fields.map((field) => {
-        const fieldValue = value[field];
-        if (typeof fieldValue !== 'number' || !Number.isFinite(fieldValue)) {
-            throw new TypeError(`Offscreen selection.${field} 必须是有限数字`);
-        }
-        return [field, fieldValue];
-    })) as unknown as AreaTranslationSelection;
-    if (numbers.left < 0 || numbers.top < 0 || numbers.width <= 0 || numbers.height <= 0
-        || numbers.viewportWidth <= 0 || numbers.viewportHeight <= 0) {
+    const left = requiredFiniteSelectionField(value, 'left');
+    const top = requiredFiniteSelectionField(value, 'top');
+    const width = requiredFiniteSelectionField(value, 'width');
+    const height = requiredFiniteSelectionField(value, 'height');
+    const viewportWidth = requiredFiniteSelectionField(value, 'viewportWidth');
+    const viewportHeight = requiredFiniteSelectionField(value, 'viewportHeight');
+    if (left < 0 || top < 0 || width <= 0 || height <= 0 || viewportWidth <= 0 || viewportHeight <= 0) {
         throw new TypeError('Offscreen selection 尺寸无效');
     }
-    return numbers;
+    return {left, top, width, height, viewportWidth, viewportHeight};
 }
 
 export function parseOcrLanguages(value: unknown): ImageOcrLanguageCode[] {

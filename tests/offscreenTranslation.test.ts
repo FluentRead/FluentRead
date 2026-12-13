@@ -483,6 +483,138 @@ describe('Offscreen Chrome 翻译域', () => {
         expect(secondDestroy).toHaveBeenCalledOnce();
     });
 
+    it('并发同文本 detectChromeLanguage 共享在途 Promise，单请求取消不污染其余调用且全取消时中止共享检测并清理监听', async () => {
+        const trackListeners = (signal: AbortSignal) => {
+            let active = 0;
+            const origAdd = signal.addEventListener.bind(signal);
+            const origRemove = signal.removeEventListener.bind(signal);
+            vi.spyOn(signal, 'addEventListener').mockImplementation((...args: Parameters<AbortSignal['addEventListener']>) => {
+                if (args[0] === 'abort') active += 1;
+                return origAdd(...args);
+            });
+            vi.spyOn(signal, 'removeEventListener').mockImplementation((...args: Parameters<AbortSignal['removeEventListener']>) => {
+                if (args[0] === 'abort') active -= 1;
+                return origRemove(...args);
+            });
+            return () => active;
+        };
+
+        // 场景 1：并发共享，其中一个 caller 取消不影响其余 caller，随后命中结果缓存。
+        const firstGate = deferred<unknown>();
+        let sharedSignal: AbortSignal | undefined;
+        const detect = vi.fn((_text: string, options?: {signal?: AbortSignal}) => {
+            sharedSignal = options?.signal;
+            return firstGate.promise;
+        });
+        const environment: ChromeTranslationEnvironment = {
+            LanguageDetector: {create: vi.fn(async () => ({detect, destroy: vi.fn()}))},
+        };
+        const c1 = new AbortController();
+        const c2 = new AbortController();
+        const active1 = trackListeners(c1.signal);
+        const active2 = trackListeners(c2.signal);
+        const p1 = detectChromeLanguage('Shared paragraph', environment, c1.signal);
+        const p2 = detectChromeLanguage('Shared paragraph', environment, c2.signal);
+        const p3 = detectChromeLanguage('Shared paragraph', environment);
+        await vi.waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
+
+        c1.abort();
+        await expect(p1).rejects.toMatchObject({name: 'AbortError'});
+        expect(sharedSignal?.aborted).toBe(false);
+        expect(active1()).toBe(0);
+
+        firstGate.resolve([{detectedLanguage: 'fr', confidence: 0.96}]);
+        await expect(p2).resolves.toBe('fr');
+        await expect(p3).resolves.toBe('fr');
+        expect(active2()).toBe(0);
+        await expect(detectChromeLanguage('Shared paragraph', environment)).resolves.toBe('fr');
+        expect(detect).toHaveBeenCalledTimes(1);
+
+        // 场景 2：无 signal 的发起者 + 带 signal 的跟随者，跟随者取消不影响发起者。
+        const unabortableGate = deferred<unknown>();
+        detect.mockImplementationOnce(() => unabortableGate.promise);
+        const cJoin = new AbortController();
+        const activeJoin = trackListeners(cJoin.signal);
+        const owner = detectChromeLanguage('No signal owner', environment);
+        const joiner = detectChromeLanguage('No signal owner', environment, cJoin.signal);
+        await vi.waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+        cJoin.abort();
+        await expect(joiner).rejects.toMatchObject({name: 'AbortError'});
+        expect(activeJoin()).toBe(0);
+        unabortableGate.resolve([{detectedLanguage: 'de', confidence: 0.9}]);
+        await expect(owner).resolves.toBe('de');
+
+        // 场景 3：全部 caller 取消时，中止共享检测、零残留监听，且后续新请求重新检测成功。
+        const cancelAllGate = deferred<unknown>();
+        let cancelAllSignal: AbortSignal | undefined;
+        detect.mockImplementationOnce((_text: string, options?: {signal?: AbortSignal}) => {
+            cancelAllSignal = options?.signal;
+            return cancelAllGate.promise;
+        });
+        const ca = new AbortController();
+        const cb = new AbortController();
+        const activeA = trackListeners(ca.signal);
+        const activeB = trackListeners(cb.signal);
+        const pa = detectChromeLanguage('All abort text', environment, ca.signal);
+        const pb = detectChromeLanguage('All abort text', environment, cb.signal);
+        await vi.waitFor(() => expect(detect).toHaveBeenCalledTimes(3));
+
+        ca.abort();
+        await expect(pa).rejects.toMatchObject({name: 'AbortError'});
+        expect(cancelAllSignal?.aborted).toBe(false);
+        expect(activeA()).toBe(0);
+
+        cb.abort();
+        await expect(pb).rejects.toMatchObject({name: 'AbortError'});
+        expect(cancelAllSignal?.aborted).toBe(true);
+        expect(activeB()).toBe(0);
+        cancelAllGate.resolve([{detectedLanguage: 'es', confidence: 0.9}]);
+
+        detect.mockResolvedValueOnce([{detectedLanguage: 'es', confidence: 0.92}]);
+        await expect(detectChromeLanguage('All abort text', environment)).resolves.toBe('es');
+        expect(detect).toHaveBeenCalledTimes(4);
+
+        // 场景 4：dispose 清空在途带 signal 检测，并中止其共享 controller。
+        const disposeGate = deferred<unknown>();
+        let disposeSignal: AbortSignal | undefined;
+        detect.mockImplementationOnce((_text: string, options?: {signal?: AbortSignal}) => {
+            disposeSignal = options?.signal;
+            return disposeGate.promise;
+        });
+        const cd = new AbortController();
+        const activeD = trackListeners(cd.signal);
+        const pd = detectChromeLanguage('Disposed in flight', environment, cd.signal);
+        await vi.waitFor(() => expect(detect).toHaveBeenCalledTimes(5));
+        disposeChromeTranslationModels(environment);
+        await expect(pd).rejects.toMatchObject({name: 'AbortError'});
+        expect(disposeSignal?.aborted).toBe(true);
+        expect(activeD()).toBe(0);
+        disposeGate.resolve([]);
+    });
+
+    it('替换 LanguageDetector 引用时清空在途检测且迟到旧结果不污染新检测器缓存', async () => {
+        const firstGate = deferred<unknown>();
+        const firstDetect = vi.fn(() => firstGate.promise);
+        const secondDetect = vi.fn(async () => [{detectedLanguage: 'de', confidence: 0.95}]);
+        const environment: {LanguageDetector?: ChromeTranslationEnvironment['LanguageDetector']} = {
+            LanguageDetector: {create: vi.fn(async () => ({detect: firstDetect, destroy: vi.fn()}))},
+        };
+
+        const c1 = new AbortController();
+        const pendingOld = detectChromeLanguage('swap race', environment, c1.signal);
+        await vi.waitFor(() => expect(firstDetect).toHaveBeenCalledOnce());
+
+        // 让旧 detect 先 resolve，再在微任务交付前切换 LanguageDetector，覆盖 detectorRef 变更不污染缓存分支。
+        firstGate.resolve([{detectedLanguage: 'fr', confidence: 0.95}]);
+        environment.LanguageDetector = {create: vi.fn(async () => ({detect: secondDetect, destroy: vi.fn()}))};
+        const fresh = detectChromeLanguage('swap race', environment);
+
+        await pendingOld.catch(() => undefined);
+        await expect(fresh).resolves.toBe('de');
+        expect(secondDetect).toHaveBeenCalledOnce();
+        disposeChromeTranslationModels(environment);
+    });
+
     it('现代 Translator 优先，availability 使用映射后语言对并把 signal 传到 create/translate', async () => {
         const controller = new AbortController();
         const statuses: ChromeModelStatus[] = [];

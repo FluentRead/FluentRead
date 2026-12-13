@@ -1202,4 +1202,83 @@ describe('漫画推理协作取消与端口清理', () => {
         expect(residency.getSnapshot().totalEvictions).toBe(2);
         releaseOther();
     });
+
+    it('物化独占输入按 Transferable 转移位图与修补图像张量，CPU 重试重新物化并在中止/销毁/发送失败时关闭位图', async () => {
+        const {client, workers} = harness();
+        const makeBitmap = () => ({width: 64, height: 64, close: vi.fn()} as unknown as ImageBitmap);
+
+        // 1. 识别位图转移 + GPU 失败后 CPU 重试重新物化并关闭首张位图
+        const bitmaps = [makeBitmap(), makeBitmap()];
+        let bitmapIndex = 0;
+        const rec = client.request({type: 'recognize'}, undefined, undefined, undefined, async () => ({type: 'recognize', bitmap: bitmaps[bitmapIndex++]}));
+        await flush();
+        expect(workers[0].postMessage).toHaveBeenCalledWith(
+            expect.objectContaining({type: 'recognize', bitmap: bitmaps[0], cpu: false}),
+            [bitmaps[0]],
+        );
+        workers[0].emit({success: false, error: 'WebGPU lost'});
+        await flush();
+        expect(bitmaps[0].close).toHaveBeenCalledOnce();
+        expect(workers[1].postMessage).toHaveBeenCalledWith(
+            expect.objectContaining({type: 'recognize', bitmap: bitmaps[1], cpu: true}),
+            [bitmaps[1]],
+        );
+        workers[1].emit({success: true, result: {results: []}});
+        await expect(rec).resolves.toEqual({results: []});
+        expect(bitmaps[1].close).toHaveBeenCalledOnce();
+
+        // 2. 修补补丁仅转移 patch.image.buffer（含 GPU 路径），保留 mask 供调用方回写
+        const {client: gpuClient, workers: gpuWorkers} = harness();
+        const imageBuf = new Float32Array(12);
+        const maskBuf = new Float32Array(4);
+        const paint = gpuClient.request({type: 'inpaint'}, undefined, undefined, undefined, async () => ({
+            type: 'inpaint',
+            patch: {image: imageBuf, mask: maskBuf, width: 2, height: 2},
+        }));
+        await flush();
+        expect(gpuWorkers[0].postMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({type: 'inpaint', cpu: false}),
+            [imageBuf.buffer],
+        );
+        gpuWorkers[0].emit({success: true, result: new Float32Array(12)});
+        await paint;
+
+        // 3. 物化前/物化期间取消或销毁不发送消息并立即关闭位图
+        const preAborted = new AbortController(); preAborted.abort();
+        const neverMaterialize = vi.fn(async () => ({type: 'recognize' as const, bitmap: makeBitmap()}));
+        await expect(client.request({type: 'recognize'}, preAborted.signal, undefined, undefined, neverMaterialize))
+            .rejects.toMatchObject({name: 'AbortError'});
+        expect(neverMaterialize).not.toHaveBeenCalled();
+
+        // 排队期间先中止再轮到物化
+        const blocker = client.request({type: 'recognize', image: 'block'});
+        await flush();
+        const queuedAbort = new AbortController();
+        const queuedMaterialize = vi.fn(async () => ({type: 'recognize' as const, bitmap: makeBitmap()}));
+        const queuedReq = observe(client.request({type: 'recognize'}, queuedAbort.signal, undefined, undefined, queuedMaterialize));
+        queuedAbort.abort();
+        workers[1].emit({success: true, result: {results: []}});
+        await blocker;
+        await expect(queuedReq).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        expect(queuedMaterialize).not.toHaveBeenCalled();
+
+        // 物化异步返回后检测到信号已中止，关闭位图且不发消息
+        const midAbort = new AbortController();
+        const leakedBitmap = makeBitmap();
+        let resolveMat!: (value: {type: 'recognize'; bitmap: ImageBitmap}) => void;
+        const midReq = observe(client.request({type: 'recognize'}, midAbort.signal, undefined, undefined, () => new Promise(res => { resolveMat = res; })));
+        await flush();
+        midAbort.abort();
+        resolveMat({type: 'recognize', bitmap: leakedBitmap});
+        await flush();
+        await expect(midReq).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        expect(leakedBitmap.close).toHaveBeenCalledOnce();
+
+        // 物化返回但发送失败时安全传播错误并关闭位图
+        const failedBitmap = makeBitmap();
+        workers[1].postMessage.mockImplementationOnce(() => { throw new Error('post failed'); });
+        await expect(client.request({type: 'recognize'}, undefined, undefined, undefined, async () => ({type: 'recognize', bitmap: failedBitmap})))
+            .rejects.toThrow('post failed');
+        expect(failedBitmap.close).toHaveBeenCalledOnce();
+    });
 });

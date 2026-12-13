@@ -14,30 +14,32 @@ const TRAILING_SILENCE_EDGE_TOLERANCE_MS = 200;
 const ATTRIBUTED_SPEECH_PAUSE_MIN_MS = 360;
 const CLEAN_SPEECH_FLOOR_RATIO = 100;
 function activeFrames(audio: Float32Array, maximumNoiseVariation = 1.5, cleanSpeechFloorRatio = CLEAN_SPEECH_FLOOR_RATIO): boolean[] {
-  const energies: number[] = [];
-  const peaks: number[] = [];
-  for (let start = 0; start < audio.length; start += FRAME_SAMPLES) {
+  const frameCount = Math.ceil(audio.length / FRAME_SAMPLES);
+  const energies = new Float32Array(frameCount);
+  const peaks = new Float32Array(frameCount);
+  for (let frameIndex = 0, start = 0; start < audio.length; frameIndex += 1, start += FRAME_SAMPLES) {
     const end = Math.min(audio.length, start + FRAME_SAMPLES);
     let energy = 0;
     let peak = 0;
     for (let index = start; index < end; index += 1) {
       const value = Number.isFinite(audio[index]) ? audio[index] : 0;
       energy += value * value;
-      peak = Math.max(peak, Math.abs(value));
+      const magnitude = Math.abs(value);
+      if (magnitude > peak) peak = magnitude;
     }
-    energies.push(Math.sqrt(energy / (end - start)));
-    peaks.push(peak);
+    energies[frameIndex] = Math.sqrt(energy / (end - start));
+    peaks[frameIndex] = peak;
   }
   // 固定绝对阈值会把持续风声/低背景音当成语音。只有至少一秒音频中
   // 较低能量帧形成稳定平台，且高能量语音明显高于它时才提高门槛。
   // 不对纯音乐、匀速变化的声音或不足以估计底噪的短片段猜测停顿。
   // 未确证稳定底噪时只按数字静音峰值判停顿，低音量词尾不能被 RMS 门切掉。
   let threshold: number | null = null;
-  if (energies.length >= 50) {
-    const ordered = [...energies].sort((left, right) => left - right);
-    const floor = ordered[Math.floor(ordered.length * 0.1)];
-    const plateau = ordered[Math.floor(ordered.length * 0.2)];
-    const speech = ordered[Math.floor(ordered.length * 0.8)];
+  if (frameCount >= 50) {
+    const ordered = energies.slice().sort();
+    const floor = ordered[Math.floor(frameCount * 0.1)];
+    const plateau = ordered[Math.floor(frameCount * 0.2)];
+    const speech = ordered[Math.floor(frameCount * 0.8)];
     if (floor > WHISPER_DIGITAL_SILENCE_PEAK && plateau <= floor * maximumNoiseVariation && speech >= floor * 4) {
       threshold = floor * 1.8;
     } else if (floor > WHISPER_DIGITAL_SILENCE_PEAK && speech >= plateau * cleanSpeechFloorRatio) {
@@ -47,8 +49,13 @@ function activeFrames(audio: Float32Array, maximumNoiseVariation = 1.5, cleanSpe
       threshold = plateau * 1.8;
     }
   }
-  return energies.map((energy, index) => threshold === null
-    ? peaks[index] > WHISPER_DIGITAL_SILENCE_PEAK : energy >= threshold);
+  const active = new Array<boolean>(frameCount);
+  for (let index = 0; index < frameCount; index += 1) {
+    active[index] = threshold === null
+      ? peaks[index] > WHISPER_DIGITAL_SILENCE_PEAK
+      : energies[index] >= threshold;
+  }
+  return active;
 }
 
 /**

@@ -62,7 +62,9 @@ describe('B 站 AI 字幕会话', () => {
     });
     it('冻结后台身份，传递 PCM，发布进度，完成后释放后台资源', async () => {
         const f = fixture(); await f.source.start(); expect(f.options.isSupported()).toBe(true);
+        f.send.mockResolvedValueOnce({success: true});
         f.options.onSessionStart!(1);
+        expect(f.send.mock.calls.at(-1)![0]).toMatchObject({type: 'fluentReadPrepareLocalVideoModel', sourceLanguage: 'en', model: 'small', provider: 'browser', keepWarm: true});
         f.options.onProgress!({phase: 'transcribing', progress: .5, capturedMs: 1, durationMs: 1, transcribedMs: 0, windowIndex: 0, windowCount: 1});
         expect(f.source.progress).toBe(.5);
         const chunk = {pcm: new Float32Array([.1]), sessionId: 1, startMs: 0, durationMs: 1, audioDurationMs: 1, playbackRate: 1, sequence: 1};
@@ -78,14 +80,20 @@ describe('B 站 AI 字幕会话', () => {
         expect(f.send.mock.calls.at(-1)![0]).toMatchObject({type: 'fluentReadCancelLocalVideoTranscription', reason: 'complete'});
         f.options.onStateChange();
         f.options.onError(new Error('audio unavailable')); expect(f.source.cues).toEqual([]); expect(f.source.error).toBe('audio unavailable');
-        f.source.destroy(); expect(await f.options.transcribe(chunk)).toEqual({skipped: true});
+        const callsBeforeDestroy = f.send.mock.calls.length;
+        f.source.destroy();
+        f.options.onSessionStart!(2);
+        expect(f.send).toHaveBeenCalledTimes(callsBeforeDestroy);
+        expect(await f.options.transcribe(chunk)).toEqual({skipped: true});
     });
     it('未创建会话不转写，推理失败保留错误，取消传输失败不掩盖清理', async () => {
         const f = fixture();
         const chunk = {pcm: new Float32Array([.1]), sessionId: 1, startMs: 0, durationMs: 1, audioDurationMs: 1, playbackRate: 1, sequence: 1};
         expect(await f.options.transcribe(chunk)).toEqual({skipped: true});
         f.options.onInvalidate!('cancel', 1); expect(f.send).not.toHaveBeenCalled();
+        f.send.mockRejectedValueOnce(new Error('prewarm offline'));
         f.options.onSessionStart!(1);
+        await Promise.resolve();
         f.send.mockResolvedValueOnce({success: false, error: 'worker failed'});
         await expect(f.options.transcribe(chunk)).rejects.toThrow('worker failed');
         f.send.mockResolvedValueOnce({success: false, error: ''});
@@ -95,9 +103,11 @@ describe('B 站 AI 字幕会话', () => {
     it('尊重本机识别方式且不请求浏览器模型下载', async () => {
         const f = fixture(); f.ports.getProvider = () => 'native-qwen';
         await f.source.start(); expect(f.send).not.toHaveBeenCalled();
+        f.send.mockResolvedValueOnce({success: true});
         f.options.onSessionStart!(1);
         f.send.mockResolvedValueOnce({success: true}); f.options.onInvalidate!('cancel', 1);
-        expect(f.send.mock.calls[0][0]).toMatchObject({model: 'Qwen/Qwen3-ASR-1.7B', provider: 'native-qwen'});
+        expect(f.send.mock.calls[0][0]).toMatchObject({type: 'fluentReadPrepareLocalVideoModel', model: 'Qwen/Qwen3-ASR-1.7B', provider: 'native-qwen', keepWarm: true});
+        expect(f.send.mock.calls[1][0]).toMatchObject({type: 'fluentReadCancelLocalVideoTranscription', model: 'Qwen/Qwen3-ASR-1.7B', provider: 'native-qwen', reason: 'cancel'});
         f.source.sync('one'); expect(f.source.status).toBe('running');
     });
 });

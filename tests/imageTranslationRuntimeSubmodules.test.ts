@@ -466,9 +466,14 @@ describe('runtimeImageData edge branches', () => {
         await expect(getImageData(blobImg, {timeoutMs: 100})).rejects.toThrow('图片读取超时');
         vi.restoreAllMocks();
 
+        const minimalPng = new Uint8Array([
+            137, 80, 78, 71, 13, 10, 26, 10,
+            0, 0, 0, 1, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0,
+        ]);
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
             ok: true,
-            blob: async () => new Blob([new Uint8Array([1, 2])], {type: 'image/png'}),
+            blob: async () => new Blob([minimalPng], {type: 'image/png'}),
         });
         vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
             const el = origCreate(tag);
@@ -485,13 +490,13 @@ describe('runtimeImageData edge branches', () => {
         // Abort inside readBlobAsDataUrl BEFORE new FileReader() (reader === undefined + signal.aborted === true)
         let abortedChecks = 0;
         const lateAbortSignal = {
-            get aborted() {abortedChecks += 1; return abortedChecks >= 4;},
+            get aborted() {abortedChecks += 1; return abortedChecks >= 5;},
             addEventListener: vi.fn(),
             removeEventListener: vi.fn(),
         } as unknown as AbortSignal;
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
             ok: true,
-            blob: async () => new Blob([new Uint8Array([1])], {type: 'image/png'}),
+            blob: async () => new Blob([minimalPng], {type: 'image/png'}),
         });
         await expect(getImageData(blobImg, {signal: lateAbortSignal})).rejects.toThrow('图片翻译已取消');
 
@@ -499,14 +504,14 @@ describe('runtimeImageData edge branches', () => {
         const acFetch = new AbortController();
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
             acFetch.abort();
-            return {ok: true, blob: async () => new Blob([new Uint8Array([1])], {type: 'image/png'})};
+            return {ok: true, blob: async () => new Blob([minimalPng], {type: 'image/png'})};
         });
         await expect(getImageData(blobImg, {signal: acFetch.signal})).rejects.toThrow('图片翻译已取消');
 
         const acBlob = new AbortController();
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
             ok: true,
-            blob: async () => {acBlob.abort(); return new Blob([new Uint8Array([1])], {type: 'image/png'});},
+            blob: async () => {acBlob.abort(); return new Blob([minimalPng], {type: 'image/png'});},
         });
         await expect(getImageData(blobImg, {signal: acBlob.signal})).rejects.toThrow('图片翻译已取消');
 
@@ -514,13 +519,13 @@ describe('runtimeImageData edge branches', () => {
         vi.useFakeTimers();
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
             vi.advanceTimersByTime(60);
-            return {ok: true, blob: async () => new Blob([new Uint8Array([1])], {type: 'image/png'})};
+            return {ok: true, blob: async () => new Blob([minimalPng], {type: 'image/png'})};
         });
         await expect(getImageData(blobImg, {timeoutMs: 50})).rejects.toThrow('图片读取超时');
 
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
             ok: true,
-            blob: async () => {vi.advanceTimersByTime(60); return new Blob([new Uint8Array([1])], {type: 'image/png'});},
+            blob: async () => {vi.advanceTimersByTime(60); return new Blob([minimalPng], {type: 'image/png'});},
         });
         await expect(getImageData(blobImg, {timeoutMs: 50})).rejects.toThrow('图片读取超时');
 
@@ -528,7 +533,7 @@ describe('runtimeImageData edge branches', () => {
         vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(10).mockReturnValueOnce(100);
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
             ok: true,
-            blob: async () => new Blob([new Uint8Array([1])], {type: 'image/png'}),
+            blob: async () => new Blob([minimalPng], {type: 'image/png'}),
         });
         await expect(getImageData(blobImg, {timeoutMs: 50})).rejects.toThrow('图片读取超时');
         vi.restoreAllMocks();
@@ -544,7 +549,7 @@ describe('runtimeImageData edge branches', () => {
         };
         (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
             ok: true,
-            blob: async () => new Blob([new Uint8Array([1])], {type: 'image/png'}),
+            blob: async () => new Blob([minimalPng], {type: 'image/png'}),
         });
         const pFrTimeout = getImageData(blobImg, {timeoutMs: 50});
         await tick();

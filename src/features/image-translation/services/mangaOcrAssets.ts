@@ -234,6 +234,13 @@ export async function loadMangaOcrAssets(signal?: AbortSignal, onProgress?: (per
     return model;
 }
 
+/** 轻量检查 LaMa 修补模型是否已落盘缓存；仅在已缓存时允许后台预热，绝不触发投机下载。 */
+export async function isMangaInpaintAssetCached(): Promise<boolean> {
+    if (typeof caches === 'undefined') return false;
+    const cache = await caches.open(MANGA_OCR_CACHE);
+    return Boolean(await cache.match(MANGA_INPAINT_ASSET.url));
+}
+
 export async function mangaOcrModelStatus(externalDownload?: MangaDownloadState): Promise<{ready: boolean; bytes: number; inpaintingReady: boolean; segmentationReady:boolean; source:'auto'; download?:MangaDownloadState}> {
     const cache = await caches.open(MANGA_OCR_CACHE);
     const responses = await Promise.all(MANGA_OCR_ASSETS.map(asset => cache.match(ROOT + asset.path)));

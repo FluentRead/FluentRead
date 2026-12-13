@@ -48,6 +48,7 @@ describe('worker message public contracts', () => {
         const request = {requestId: 1, type: 'translate', model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh', singleThread: true};
         expect(parseLocalTranslationWorkerRequest(request)).toEqual(request);
         expect(parseLocalTranslationWorkerRequest({requestId: 2, type: 'dispose'})).toEqual({requestId: 2, type: 'dispose'});
+        expect(parseLocalTranslationWorkerRequest({requestId: 3, type: 'cancel'})).toEqual({requestId: 3, type: 'cancel'});
         for (const patch of [{type: 'prepare'}, {model: 'unknown'}, {text: 4}, {text: ''}, {sourceLanguage: {}}, {targetLanguage: undefined}, {singleThread: 'true'}])
             expect(() => parseLocalTranslationWorkerRequest({...request, ...patch})).toThrow(TypeError);
         expect(parseLocalTranslationWorkerResponse({requestId: 1, success: false, retrySingleThread: true})).toMatchObject({retrySingleThread: true});

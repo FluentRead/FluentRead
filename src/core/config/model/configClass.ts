@@ -6,6 +6,7 @@
  * 模块边界：仅负责领域配置对象结构与初始默认值构造，不包含旧配置迁移或导入归一化逻辑；归一化编排由同目录 normalizeConfig.ts 承担。
  */
 
+import type {ReadingAppearanceSites} from '../readingAppearance';
 import {normalizePrivacyPolicy, type PrivacyProtectionPolicy} from '../../privacy/policy';
 import {DEFAULT_AI_MULTI_SEGMENT_MAX_CHARACTERS, DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS} from '../aiMultiSegment';
 import {DEFAULT_AI_REQUEST_TIMEOUT_MS} from '../aiRequestTimeout';
@@ -201,6 +202,7 @@ export class Config {
     autoTranslate: boolean; // 是否即时翻译
     alwaysTranslateDomains: string[]; // 始终自动翻译的可注册域名（eTLD+1）
     disabledExtensionDomains: string[]; // 禁用扩展的可注册域名（eTLD+1）
+    declare readingAppearanceSites: ReadingAppearanceSites; // 扩展专属；仅保存主动记住的网站字体
     translationOnlyDomains: string[]; // 仅显示译文的网站；其他网站继续沿用全局 display
     informationHighlightEnabledDomains: string[]; // 自动开启智能高亮的可注册域名（eTLD+1）
     informationHighlightDisabledDomains: string[]; // 自动关闭智能高亮的可注册域名（eTLD+1）
@@ -456,6 +458,7 @@ export class Config {
         this.autoTranslate = false;
         this.alwaysTranslateDomains = [];
         this.disabledExtensionDomains = [];
+        if (import.meta.env?.BROWSER !== 'userscript') this.readingAppearanceSites = {};
         this.translationOnlyDomains = [];
         this.informationHighlightEnabledDomains = [];
         this.informationHighlightDisabledDomains = [];

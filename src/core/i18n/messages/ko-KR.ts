@@ -25,6 +25,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/ko-KR.json';
 import settingsCopyText from './settings-copy/ko-KR.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/ko-KR.json';
 import cloudBackupText from './cloud-backup/ko-KR.json';
@@ -93,6 +94,7 @@ export const koKRMessages: Record<keyof typeof enUSMessages, string> = {
     ...informationHighlightMessages['ko-KR'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['ko-KR'],
     "settings.headers.title": "출처 요청 헤더 제거",
     "settings.headers.help": "정확히 일치하는 호스트(하위 도메인 제외)의 백그라운드 요청에만 적용됩니다",
     "settings.headers.unsupported": "현재 브라우저 환경이나 유저스크립트에서는 지원되지 않습니다",

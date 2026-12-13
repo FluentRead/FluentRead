@@ -116,7 +116,7 @@ function hostnameMatchesDomain(hostname: string, domain: string): boolean {
     return hostname.endsWith(`.${domain}`);
 }
 
-function isSiteInDomainList(input: string | URL, domains: unknown): boolean {
+export function isSiteInDomainList(input: string | URL, domains: unknown): boolean {
     if (!Array.isArray(domains) || domains.length === 0) return false;
     const hostname = extractNormalizedHostname(input);
     if (!hostname) return false;

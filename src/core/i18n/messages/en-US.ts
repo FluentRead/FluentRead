@@ -26,6 +26,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/en-US.json';
 import settingsCopyText from './settings-copy/en-US.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import {onboardingEnglishMessages} from './onboarding';
 import googleDriveText from './google-drive/en-US.json';
@@ -94,6 +95,7 @@ export const enUSMessages = {
     ...informationHighlightMessages['en-US'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['en-US'],
     "settings.headers.title": "Remove source request headers",
     "settings.headers.help": "Applies only to extension background requests matching the exact host (no subdomains)",
     "settings.headers.unsupported": "Not supported in this browser environment or userscript",

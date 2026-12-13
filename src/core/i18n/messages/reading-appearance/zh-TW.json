@@ -1,0 +1,22 @@
+{
+  "popup.readingAppearance.title": "閱讀外觀",
+  "popup.readingAppearance.font": "網頁內文字型",
+  "popup.readingAppearance.original": "網站原有字型",
+  "popup.readingAppearance.system": "系統預設",
+  "popup.readingAppearance.previewHint": "立即預覽原文與譯文的內文字型。預設只套用於此頁。若譯文已啟用「瀏覽器預設字型」，該設定會優先套用於譯文。",
+  "popup.readingAppearance.remember": "記住此網站",
+  "popup.readingAppearance.currentSite": "目前網站",
+  "popup.readingAppearance.saved": "已儲存偏好設定",
+  "popup.readingAppearance.unsaved": "尚未儲存偏好設定",
+  "popup.readingAppearance.save": "儲存目前選擇",
+  "popup.readingAppearance.savedHint": "預覽與還原只影響此頁。按下「儲存目前選擇」才會更新網站偏好設定。",
+  "popup.readingAppearance.restore": "還原網站原有字型",
+  "popup.readingAppearance.forget": "清除此網站的偏好設定",
+  "popup.readingAppearance.forgetHint": "清除後，下次開啟此網站時將使用網站原有字型。",
+  "popup.readingAppearance.retry": "重新讀取",
+  "popup.readingAppearance.applying": "套用中…",
+  "popup.readingAppearance.ready": "切換字型只會改變閱讀外觀，不影響翻譯內容。",
+  "popup.readingAppearance.loading": "正在讀取目前的網頁…",
+  "popup.readingAppearance.description": "為此網頁選擇舒適的內文字型。",
+  "popup.readingAppearance.error": "無法套用閱讀外觀。請確認網頁已載入，再試一次。"
+}

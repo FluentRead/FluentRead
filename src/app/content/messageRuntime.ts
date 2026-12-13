@@ -30,6 +30,7 @@ import {handlePageTranslationFontMessage, type PageTranslationFontMessageState} 
 
 export interface ContentRuntimeMessageState extends InformationHighlightMessageState, PageTranslationFontMessageState {
     updateSiteDisabled(disabled: boolean): Promise<void>;
+    readingAppearance?: {handle(payload: Record<string, unknown>): Promise<unknown>};
     reconcileUserscriptPage?(): Promise<boolean>;
 }
 export type ContentRuntimeMessageHandler = (message: unknown, sender: unknown, sendResponse: (response?: unknown) => void) => boolean;
@@ -76,6 +77,13 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
         }
         const shortcutNotice = handleFavoriteServiceShortcutNotice(payload, _sender, ctx, sendResponse);
         if (shortcutNotice !== undefined) return shortcutNotice;
+        if (import.meta.env.BROWSER !== 'userscript' && (payload.type === 'getReadingAppearanceState' || payload.type === 'setReadingAppearance')) {
+            if (!state.readingAppearance || ctx.isInvalid || config.on === false) {
+                sendResponse({status: 'disabled'}); return true;
+            }
+            void state.readingAppearance.handle(payload).then(sendResponse, () => sendResponse({status: 'failed'}));
+            return true;
+        }
         if (payload.type === 'toggleFloatingBall') {
             const requestedEnabled = payload.isEnabled === true;
             config.disableFloatingBall = !requestedEnabled;

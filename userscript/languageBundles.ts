@@ -41,6 +41,7 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !['waitingTranslation', 'crossPageContext', 'fullPassage', 'closePassage'].some(name => key === `document.pdfReading.${name}`)
         && !key.startsWith('safari.freePool.')
         && !key.startsWith('safari.permissions.')
+        && !key.startsWith('popup.readingAppearance.')
         && !key.startsWith('settings.services.chromePreparation.')
         && !key.startsWith('settings.localTranslation.')
         && !key.startsWith('sidepanel.')

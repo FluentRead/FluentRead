@@ -25,6 +25,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/zh-TW.json';
 import settingsCopyText from './settings-copy/zh-TW.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/zh-TW.json';
 import cloudBackupText from './cloud-backup/zh-TW.json';
@@ -102,6 +103,7 @@ export const zhTWMessages: MessageCatalog = {
     ...informationHighlightMessages['zh-TW'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['zh-TW'],
     "settings.headers.title": "移除來源要求標頭",
     "settings.headers.help": "僅對匹配網域（不含子域）的擴充功能背景請求生效",
     "settings.headers.unsupported": "當前瀏覽器環境或腳本版暫不支援此項",

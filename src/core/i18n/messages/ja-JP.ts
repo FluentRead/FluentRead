@@ -25,6 +25,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/ja-JP.json';
 import settingsCopyText from './settings-copy/ja-JP.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/ja-JP.json';
 import cloudBackupText from './cloud-backup/ja-JP.json';
@@ -93,6 +94,7 @@ export const jaJPMessages: Record<keyof typeof enUSMessages, string> = {
     ...informationHighlightMessages['ja-JP'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['ja-JP'],
     "settings.headers.title": "送信元リクエストヘッダーを削除",
     "settings.headers.help": "完全一致ドメイン（サブドメイン除く）への拡張バックグラウンド通信のみ有効",
     "settings.headers.unsupported": "現在のブラウザー環境やユーザースクリプトでは非対応です",

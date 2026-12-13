@@ -873,7 +873,7 @@ describe('userscript browser shim injection', () => {
         const popupLayoutEditingKeys = Object.keys(extension).filter(key => key.startsWith('settings.interface.popupLayout.')
             && key !== 'settings.interface.popupLayout.label' && !key.startsWith('settings.interface.popupLayout.modules.'));
         const popupOnlyKeys = Object.keys(extension).filter(key => key.startsWith('popup.aiContext.status.') || key.startsWith('popup.aiContext.description.')
-            || key.startsWith('popup.quickSettings.') || key.startsWith('popup.quickTranslation.'));
+            || key.startsWith('popup.quickSettings.') || key.startsWith('popup.quickTranslation.') || key.startsWith('popup.readingAppearance.'));
         const pageFontKeys = Object.keys(extension).filter(key => key.startsWith('popup.pageFont.'));
         const expectedPageFontKeys = ['title', 'hostAction', 'browserAction', 'changing', 'retryAction',
             'hint', 'changeError', 'retry'].map(name => `popup.pageFont.${name}`);

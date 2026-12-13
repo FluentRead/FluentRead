@@ -285,4 +285,69 @@ describe('local TTS model cache upgrade compatibility', () => {
         expect(fallbackFetcher).toHaveBeenCalledTimes(LOCAL_TTS_MODEL_FILES.length + LOCAL_TTS_VOICES.length);
         expect(await isLocalTtsModelCached()).toBe(true);
     });
+
+    it('downloads remaining model/voice files with bounded concurrency 3 after probing the first file and handles cache/budget/parallel errors', async () => {
+        installCaches();
+        let active = 0;
+        let maxActive = 0;
+        const gates: Array<() => void> = [];
+        const fetcher = vi.fn(async (url: string) => {
+            if (url.endsWith('config.json')) return new Response(new Uint8Array([1]));
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            await new Promise<void>(resolve => {
+                gates.push(() => { active -= 1; resolve(); });
+                if (gates.length === 3) {
+                    const release = gates.splice(0, gates.length);
+                    queueMicrotask(() => release.forEach(fn => fn()));
+                }
+            });
+            return new Response(new Uint8Array([1]));
+        });
+        vi.stubGlobal('fetch', fetcher);
+        const downloading = cacheLocalTtsModelFiles();
+        await vi.waitFor(() => expect(maxActive).toBe(3));
+        while (gates.length > 0) {
+            gates.splice(0, gates.length).forEach(fn => fn());
+            await Promise.resolve();
+        }
+        const drain = setInterval(() => { gates.splice(0, gates.length).forEach(fn => fn()); }, 1);
+        try {
+            await downloading;
+        } finally {
+            clearInterval(drain);
+        }
+        expect(maxActive).toBe(3);
+
+        const open = vi.fn()
+            .mockRejectedValueOnce(new Error('cache open transient'))
+            .mockResolvedValue(memoryCache());
+        vi.stubGlobal('caches', {open});
+        await expect(isLocalTtsModelCached()).rejects.toThrow('cache open transient');
+        expect(await isLocalTtsModelCached()).toBe(false);
+
+        installCaches();
+        vi.stubGlobal('navigator', {
+            language: 'en-US',
+            storage: {estimate: vi.fn().mockResolvedValueOnce({quota: 100, usage: 99}).mockResolvedValue({quota: 1_000_000_000, usage: 0})},
+        });
+        let siblingAborted = false;
+        vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+            if (url.endsWith('tokenizer.json')) return Promise.reject(new Error('network burst failure'));
+            if (url.endsWith('model.onnx')) {
+                return new Promise<Response>((_resolve, reject) => {
+                    const abortNow = () => {
+                        siblingAborted = true;
+                        reject(new DOMException('aborted', 'AbortError'));
+                    };
+                    if (init?.signal?.aborted) abortNow();
+                    else init?.signal?.addEventListener('abort', abortNow, {once: true});
+                });
+            }
+            return Promise.resolve(new Response(new Uint8Array([1])));
+        }));
+        await expect(cacheLocalTtsModelFiles()).rejects.toThrow('存储空间不足');
+        await expect(cacheLocalTtsModelFiles()).rejects.toThrow('network burst failure');
+        expect(siblingAborted).toBe(true);
+    });
 });

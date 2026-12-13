@@ -230,46 +230,155 @@ describe('local translation paragraph language detection', () => {
     } finally {owner.disposeLocalTranslationWorker();}
   });
 
-  it('ignores an old Worker error after cancellation and preserves the replacement request', async () => {
+  it('reuses the warm Worker on cooperative cancel and terminates after drain timeout while ignoring late errors', async () => {
     vi.resetModules();
+    vi.useFakeTimers();
     vi.doMock('@/src/features/local-translation/offscreen/downloads', () => ({
       createLocalTranslationDownloadManager: () => ({status: async () => ({tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'ready'}]})}),
     }));
     const workers: FakeWorker[] = [];
+    let autoAckCancel = true;
     class FakeWorker {
       onmessage?: (event: any) => void;
       onerror?: (event: any) => void;
-      message: any;
+      messages: any[] = [];
       terminate = vi.fn();
       constructor() { workers.push(this); }
-      postMessage(message: any) { this.message = message; }
-      complete(result: string) { this.onmessage?.({data: {requestId: this.message.requestId, success: true, result}}); }
+      postMessage(message: any) {
+        this.messages.push(message);
+        if (message.type === 'cancel' && autoAckCancel) {
+          queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: false, error: 'LOCAL_TRANSLATION_CANCELLED'}}));
+        }
+      }
+      complete(result: string) {
+        const lastTranslate = [...this.messages].reverse().find(item => item.type === 'translate');
+        this.onmessage?.({data: {requestId: lastTranslate.requestId, success: true, result}});
+      }
     }
     vi.stubGlobal('Worker', FakeWorker);
     vi.stubGlobal('window', {setTimeout, clearTimeout, location: {href: 'https://extension.test/offscreen.html'}});
     const {translateLocalText, disposeLocalTranslationWorker} = await import('@/src/features/local-translation/offscreen/translation');
     const request = {model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh'};
-    const controller = new AbortController();
     try {
-      const first = translateLocalText(request, controller.signal);
+      // 1) Cooperative cancel: caller rejects immediately, worker acknowledges cancel and stays warm for the next request.
+      const coopController = new AbortController();
+      const coop = translateLocalText(request, coopController.signal);
+      const coopRejected = expect(coop).rejects.toMatchObject({name: 'AbortError'});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(workers).toHaveLength(1);
+      coopController.abort();
+      await coopRejected;
+      expect(workers[0].messages.at(-1)).toEqual({type: 'cancel', requestId: 1});
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      const reused = translateLocalText(request);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(workers).toHaveLength(1);
+      workers[0].complete('复用热模型');
+      await expect(reused).resolves.toBe('复用热模型');
+
+      // 2) Unresponsive worker: drain grace (1.5s) expires -> terminates old worker, spawns replacement, ignores late errors.
+      autoAckCancel = false;
+      const stuckController = new AbortController();
+      const first = translateLocalText(request, stuckController.signal);
       const cancelled = expect(first).rejects.toMatchObject({name: 'AbortError'});
-      await vi.waitFor(() => expect(workers).toHaveLength(1));
-      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      stuckController.abort();
       await cancelled;
+      expect(workers[0].terminate).not.toHaveBeenCalled();
       const second = translateLocalText(request);
       const completed = expect(second).resolves.toBe('新译文');
-      await vi.waitFor(() => expect(workers).toHaveLength(2));
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(workers).toHaveLength(2);
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
       workers[0].onerror?.({message: 'late failure from cancelled worker'});
       workers[1].complete('新译文');
       await completed;
       expect(workers[1].terminate).not.toHaveBeenCalled();
       const third = translateLocalText(request);
       const rejected = expect(third).rejects.toThrow('current worker failed');
-      await vi.waitFor(() => expect(workers[1].message.requestId).toBe(3));
+      await vi.advanceTimersByTimeAsync(0);
       workers[1].onerror?.({message: 'current worker failed'});
       await rejected;
       expect(workers[1].terminate).toHaveBeenCalledOnce();
-    } finally { disposeLocalTranslationWorker(); }
+    } finally {
+      disposeLocalTranslationWorker();
+      vi.useRealTimers();
+    }
+  });
+
+  it('terminates immediately when cancel postMessage throws, clears drain timers on dispose, and keeps a warm worker on pre-postMessage abort', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    vi.doMock('@/src/features/local-translation/offscreen/downloads', () => ({
+      createLocalTranslationDownloadManager: () => ({status: async () => ({tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'ready'}]})}),
+    }));
+    const workers: FakeWorker[] = [];
+    let throwOnCancel = false;
+    class FakeWorker {
+      onmessage?: (event: any) => void;
+      messages: any[] = [];
+      terminate = vi.fn();
+      constructor() { workers.push(this); }
+      postMessage(message: any) {
+        if (message.type === 'cancel' && throwOnCancel) throw new Error('postMessage failed');
+        this.messages.push(message);
+      }
+      complete(result: string) {
+        const lastTranslate = [...this.messages].reverse().find(item => item.type === 'translate');
+        this.onmessage?.({data: {requestId: lastTranslate.requestId, success: true, result}});
+      }
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    vi.stubGlobal('window', {setTimeout, clearTimeout, location: {href: 'https://extension.test/offscreen.html'}});
+    const {translateLocalText, disposeLocalTranslationWorker} = await import('@/src/features/local-translation/offscreen/translation');
+    const request = {model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh'};
+    try {
+      // Warm the worker first (also covering optional format/priority forwarding).
+      const warm = translateLocalText({...request, format: 'inline-markup', priority: 'interactive'});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(workers[0].messages[0]).toMatchObject({format: 'inline-markup', priority: 'interactive'});
+      workers[0].complete('warm');
+      await expect(warm).resolves.toBe('warm');
+
+      // Cancel postMessage throws -> immediate termination, zero leaked timers.
+      throwOnCancel = true;
+      const c1 = new AbortController();
+      const p1 = translateLocalText(request, c1.signal);
+      const r1 = expect(p1).rejects.toMatchObject({name: 'AbortError'});
+      await vi.advanceTimersByTimeAsync(0);
+      c1.abort();
+      await r1;
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Dispose during active drain clears drainTimer immediately.
+      throwOnCancel = false;
+      const c2 = new AbortController();
+      const p2 = translateLocalText(request, c2.signal);
+      const r2 = expect(p2).rejects.toMatchObject({name: 'AbortError'});
+      await vi.advanceTimersByTimeAsync(0);
+      c2.abort();
+      await r2;
+      expect(vi.getTimerCount()).toBe(1);
+      disposeLocalTranslationWorker();
+      expect(workers[1].terminate).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Shared local model residency eviction terminates a warm idle translation worker cleanly.
+      const {sharedLocalModelResidency} = await import('@/src/shared/onnx/modelResidency');
+      const warmAgain = translateLocalText(request);
+      await vi.advanceTimersByTimeAsync(0);
+      workers[2].complete('warm-2');
+      await expect(warmAgain).resolves.toBe('warm-2');
+      const releaseA = sharedLocalModelResidency.acquire('local-tts', () => undefined);
+      const releaseB = sharedLocalModelResidency.acquire('video-asr', () => undefined);
+      expect(workers[2].terminate).toHaveBeenCalledOnce();
+      releaseA();
+      releaseB();
+    } finally {
+      disposeLocalTranslationWorker();
+      vi.useRealTimers();
+    }
   });
 
   it('rebuilds a failed pthread runtime once with singleThread and returns the fresh result', async () => {
@@ -760,8 +869,11 @@ describe('local translation owner model management and worker failures', () => {
       const notify = vi.fn().mockResolvedValue(undefined);owner.configureLocalTranslationDownloadNotifications(notify);
       await hooks.onChange(ready);expect(notify).toHaveBeenCalledWith(ready);
       await expect(owner.prepareLocalTranslationModel(request.model)).resolves.toEqual(ready);
+      await expect(owner.prepareLocalTranslationModel(request.model, {preference: 'mirror'})).resolves.toEqual(ready);
       await expect(owner.pauseLocalTranslationModelDownload(request.model)).resolves.toEqual(translationSnapshot('paused'));
-      expect(downloads.start).toHaveBeenCalledWith(request.model);expect(downloads.pause).toHaveBeenCalledWith(request.model);
+      expect(downloads.start).toHaveBeenCalledWith(request.model);
+      expect(downloads.start).toHaveBeenCalledWith(request.model, {preference: 'mirror'});
+      expect(downloads.pause).toHaveBeenCalledWith(request.model);
       const status = await owner.getLocalTranslationModelStatus();
       expect(status.models.find(model => model.model === request.model)).toMatchObject({downloaded: true});
       expect(status.models.find(model => model.model === LOCAL_TRANSLATION_MODEL_IDS.opusZhEn)).toMatchObject({downloaded: false});
@@ -811,7 +923,7 @@ describe('local translation owner model management and worker failures', () => {
     try {
       const warm = owner.translateLocalText(request);await flush();workers[0].reply({requestId: workers[0].messages[0].requestId, success: true, result: 'Warm'});await warm;
       workers[0].postMessage.mockImplementationOnce(() => {throw error;});
-      const signal = new AbortController().signal;
+      const signal = error instanceof Error ? new AbortController().signal : undefined;
       await expect(owner.translateLocalText(request, signal)).rejects.toThrow(error instanceof Error ? error.message : error || '无法启动本地翻译 Worker');
       expect(workers[0].terminate).toHaveBeenCalledOnce();expect(vi.getTimerCount()).toBe(0);
       const retry = owner.translateLocalText(request);await flush();
@@ -829,6 +941,38 @@ describe('local translation owner model management and worker failures', () => {
       expect(vi.getTimerCount()).toBe(0);
       const retry = owner.translateLocalText(request);const crashed = expect(retry).rejects.toThrow('本地翻译 Worker 已停止');await flush();
       workers[1].onerror?.({});await crashed;expect(workers[1].terminate).toHaveBeenCalledOnce();expect(vi.getTimerCount()).toBe(0);
+    } finally {owner.disposeLocalTranslationWorker();}
+  });
+
+  it('propagates status failures, swallows background reconcile errors, and aborts if disposed right as status resolves', async () => {
+    const {owner, downloads, workers, request, flush, ready} = await fixture();
+    const reconcileUnavailable = vi.fn().mockRejectedValue(new Error('reconcile storage offline'));
+    Object.assign(downloads, {reconcileUnavailable});
+    try {
+      downloads.status.mockRejectedValueOnce(new Error('cache storage failed'));
+      await expect(owner.translateLocalText(request)).rejects.toThrow('cache storage failed');
+
+      // Worker reports missing artifact and background reconcile rejects -> original error still surfaces cleanly.
+      const missing = owner.translateLocalText(request);
+      const missingRejected = expect(missing).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      await flush();
+      workers[0].reply({requestId: workers[0].messages[0].requestId, success: false, error: 'LOCAL_TRANSLATION_NOT_DOWNLOADED'});
+      await missingRejected;
+      await flush();
+      expect(reconcileUnavailable).toHaveBeenCalledOnce();
+
+      // Dispose arriving right after downloads.status() resolves aborts before requesting worker.
+      let resolveStatus!: (value: typeof ready) => void;
+      downloads.status.mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
+      const racing = owner.translateLocalText(request);
+      const racingRejected = expect(racing).rejects.toMatchObject({name: 'AbortError'});
+      await flush();
+      resolveStatus(ready);
+      await Promise.resolve();
+      await Promise.resolve();
+      owner.disposeLocalTranslationWorker();
+      await racingRejected;
+      expect(workers).toHaveLength(1);
     } finally {owner.disposeLocalTranslationWorker();}
   });
 });

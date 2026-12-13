@@ -46,6 +46,23 @@ export interface LocalTtsAudio {
     readonly backend?: InferenceBackend;
 }
 
+export interface LocalTtsStreamChunk {
+    readonly audio: ArrayBuffer;
+    readonly samplingRate: number;
+    readonly durationSeconds: number;
+    readonly timings?: SpeechCue[];
+    readonly chunkIndex: number;
+    readonly voice: string;
+    readonly backend?: InferenceBackend;
+}
+
+export interface LocalTtsStreamResult {
+    readonly voice: string;
+    readonly backend?: InferenceBackend;
+    readonly samplingRate: number;
+    readonly timings?: SpeechCue[];
+}
+
 export interface LocalTtsStreamChunkPacket {
     readonly requestId: number;
     readonly generation: number;
@@ -61,11 +78,12 @@ export interface LocalTtsStreamChunkPacket {
 
 export interface LocalTtsWorkerRequest {
     requestId: number;
-    type: 'prepare' | 'synthesize' | 'synthesize-stream' | 'dispose';
+    type: 'prepare' | 'synthesize' | 'synthesize-stream' | 'dispose' | 'cancel';
     device?: 'wasm';
     text?: string;
     voice?: string;
     speed?: number;
+    stream?: boolean;
     generation?: number;
     utteranceId?: string;
     immediateFirstChunk?: boolean;
@@ -83,11 +101,14 @@ export interface LocalTtsWorkerResponse extends Partial<Pick<LocalTtsAudio, 'aud
     phonemes?: string;
     samplingRate?: number;
     retryWithCpu?: boolean;
+    cancelled?: boolean;
+    chunk?: boolean;
+    done?: boolean;
     error?: string;
 }
 const workerRequest = shape<LocalTtsWorkerRequest>({
-    requestId: isPositiveSafeInteger, type: oneOf('prepare', 'synthesize', 'synthesize-stream', 'dispose'), device: optional(oneOf('wasm')),
-    text: optional(isString), voice: optional(isString), speed: optional(isFiniteNumber),
+    requestId: isPositiveSafeInteger, type: oneOf('prepare', 'synthesize', 'synthesize-stream', 'dispose', 'cancel'), device: optional(oneOf('wasm')),
+    text: optional(isString), voice: optional(isString), speed: optional(isFiniteNumber), stream: optional(isBoolean),
     generation: optional(isPositiveSafeInteger), utteranceId: optional(isString),
     immediateFirstChunk: optional(isBoolean),
 });
@@ -107,7 +128,9 @@ const workerResponse = shape<Omit<LocalTtsWorkerResponse, 'timings'>>({
     cue: optional(singleSpeechCue),
     phonemes: optional(isString),
     audio: optional(buffer), samplingRate: optional(isFiniteNumber),
-    backend: optional(oneOf('wasm', 'webgpu')), retryWithCpu: optional(isBoolean), error: optional(isString),
+    backend: optional(oneOf('wasm', 'webgpu')), retryWithCpu: optional(isBoolean),
+    cancelled: optional(isBoolean), chunk: optional(isBoolean), done: optional(isBoolean),
+    error: optional(isString),
 });
 export function parseLocalTtsWorkerRequest(value: unknown): LocalTtsWorkerRequest {
     return parseMessage(value, workerRequest, '本地 TTS Worker请求');
@@ -123,4 +146,33 @@ export function localTtsErrorCode(error: unknown): string | undefined {
     return error && typeof error === 'object' && typeof (error as {code?: unknown}).code === 'string'
         ? (error as {code: string}).code
         : undefined;
+}
+
+export interface LocalTtsOffscreenHandleBinding {
+    readonly offscreenAudioId: string;
+    readonly readBase64: () => Promise<{audioBase64: string; contentType: string}>;
+    readonly release: () => Promise<void>;
+}
+
+const offscreenHandleByBuffer = new WeakMap<ArrayBuffer, LocalTtsOffscreenHandleBinding>();
+
+export function bindOffscreenLocalTtsHandle(buffer: ArrayBuffer, binding: LocalTtsOffscreenHandleBinding): void {
+    offscreenHandleByBuffer.set(buffer, binding);
+}
+
+export function getOffscreenLocalTtsHandle(buffer: ArrayBuffer): string | undefined {
+    return offscreenHandleByBuffer.get(buffer)?.offscreenAudioId;
+}
+
+export function readOffscreenLocalTtsHandleBase64(buffer: ArrayBuffer): Promise<{audioBase64: string; contentType: string}> {
+    const binding = offscreenHandleByBuffer.get(buffer);
+    if (!binding) return Promise.reject(new Error('本地 TTS 音频句柄已失效'));
+    return binding.readBase64();
+}
+
+export async function releaseOffscreenLocalTtsHandle(buffer: ArrayBuffer): Promise<void> {
+    const binding = offscreenHandleByBuffer.get(buffer);
+    if (!binding) return;
+    offscreenHandleByBuffer.delete(buffer);
+    await binding.release();
 }

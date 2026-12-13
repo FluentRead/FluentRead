@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {translationSnapshot} from './helpers/localInferenceFixtures';
 import type {OffscreenRequestMap} from '@/src/core/messaging/offscreen';
 import type {LocalTtsAudio} from '@/src/features/local-tts/protocol';
@@ -956,5 +958,29 @@ describe('Offscreen 本地模型可取消请求', () => {
         expect(translate).not.toHaveBeenCalled();
         expect(localTranslate).not.toHaveBeenCalled();
         expect(localSynthesize).not.toHaveBeenCalled();
+    });
+
+    it('shared.ts 与 runtime.ts 不静态导入重型翻译与硬件探测模块，且拦截非字符串 sourceLanguage', async () => {
+        const sharedSource = readFileSync(
+            resolve(process.cwd(), 'src/app/offscreen/routes/shared.ts'),
+            'utf8',
+        );
+        expect(sharedSource).not.toMatch(/from\s+['"]\.\.\/translation['"]/u);
+        const runtimeSource = readFileSync(
+            resolve(process.cwd(), 'src/app/offscreen/runtime.ts'),
+            'utf8',
+        );
+        expect(runtimeSource).not.toMatch(/^import\s+(?!type\b)[^;]+from\s+['"]\.\/translation['"]/mu);
+        expect(runtimeSource).not.toMatch(/^import\s+(?!type\b)[^;]+from\s+['"]@\/src\/features\/local-translation\/offscreen\/translation['"]/mu);
+        expect(runtimeSource).not.toMatch(/^import\s+(?!type\b)[^;]+from\s+['"]@\/src\/platform\/browser\/edgeHardwareProbe['"]/mu);
+
+        await expect(dispatch({
+            type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',
+            image: 'data:image/png;base64,AA==',
+            sourceLanguage: 123,
+        })).resolves.toEqual({
+            handled: true,
+            response: {success: false, error: 'Chrome 翻译 sourceLanguage 必须是语言代码'},
+        });
     });
 });

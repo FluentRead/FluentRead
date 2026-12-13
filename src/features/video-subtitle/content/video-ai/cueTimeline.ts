@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/video-ai/cueTimeline.ts
  * 文件职责：合并 AI 字幕 cue、规范化有界时间轴并按 spoken 时间选择当前 cue。
- * 主要内容：处理重叠窗口、短暂时间孔洞、迟到识别元数据和严格播放头可见性，将完成的识别字幕转换为可立即回放的原文时间轴。
+ * 主要内容：处理重叠窗口（先比较时间再比较文本，远离的 cue 跳过分词与 LCS）、短暂时间孔洞、迟到识别元数据和严格播放头可见性，将完成的识别字幕转换为可立即回放的原文时间轴。
  * 模块边界：只处理时间轴数据结构，不读取播放器、不触发翻译，也不修改页面 DOM。
  */
 import type { VideoSubtitleCue } from '../youtubeSubtitleData';
@@ -163,10 +163,12 @@ export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitl
     }
 
     const previousEndMs = getAiCueEndMs(previous);
-    const correctionVariant = cue.startMs < getAiCueSpokenEndMs(previous)
+    // 时间门与文本门是合取关系：先做数值比较，远离的 cue 不再进入分词与 LCS，结果不变。
+    const withinMergeGap = cue.startMs <= previousEndMs + VIDEO_AI_CUE_MERGE_GAP_MS;
+    const correctionVariant = withinMergeGap
+      && cue.startMs < getAiCueSpokenEndMs(previous)
       && areVideoAiTranscriptCorrectionVariants(previous.text, cue.text);
-    const relatedText = correctionVariant || areVideoAiTranscriptTextsRelated(previous.text, cue.text);
-    if (relatedText && cue.startMs <= previousEndMs + VIDEO_AI_CUE_MERGE_GAP_MS) {
+    if (withinMergeGap && (correctionVariant || areVideoAiTranscriptTextsRelated(previous.text, cue.text))) {
       const startMs = Math.min(previous.startMs, cue.startMs);
       const endMs = Math.max(previousEndMs, getAiCueEndMs(cue));
       const mergedText = correctionVariant ? cue.text : mergeVideoAiTranscriptText(previous.text, cue.text);

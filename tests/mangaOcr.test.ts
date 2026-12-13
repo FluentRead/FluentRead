@@ -1662,29 +1662,62 @@ describe('漫画本地神经 OCR 会话',()=>{
         'data:image/svg+xml;base64,PHN2Zy8+',
         'data:IMAGE/SVG+XML;base64,PHN2Zy8+',
         'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E',
-    ])('默认 Worker 将已解码 SVG 栅格化为 PNG 后识别，保留尺寸与借用图片：%s',async image=>{
+    ])('默认 Worker 将已解码 SVG 栅格化到画布并构造 ImageBitmap 转移给 Worker，无需 PNG 编码：%s',async image=>{
         const controller=new AbortController(),progress=vi.fn(),close=vi.fn();
         const source={naturalWidth:460,naturalHeight:250,width:230,height:125,src:image,close} as unknown as HTMLImageElement;
-        mocks.encode.mockImplementationOnce(async(canvas,signal)=>{
-            expect(canvas).toMatchObject({width:460,height:250});expect(signal).toBe(controller.signal);
-            return 'data:image/png;base64,rasterized';
+        const svgBitmap={width:460,height:250,close:vi.fn()} as unknown as ImageBitmap;
+        vi.mocked(createImageBitmap).mockResolvedValueOnce(svgBitmap);
+        mocks.workerRequest.mockImplementationOnce(async(_msg,_sig,_prog,_inFactory,materialize)=>{
+            const materialized=await materialize();
+            expect(materialized).toEqual({type:'recognize',bitmap:svgBitmap,profile:'manga',mangaParagraphGapEvidence:true});
+            return response;
         });
         expect(await mangaOcrRuntime.recognize(image,'en',460,250,controller.signal,progress,source)).toHaveLength(1);
-        expect(mocks.encode).toHaveBeenCalledOnce();expect(mocks.encode.mock.calls[0][0]).toBe(mocks.canvases[0]);
+        expect(mocks.encode).not.toHaveBeenCalled();
         expect(mocks.contexts[0].drawImage).toHaveBeenCalledWith(source,0,0);
-        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',image:'data:image/png;base64,rasterized',profile:'manga',mangaParagraphGapEvidence:true},controller.signal,progress);
+        expect(createImageBitmap).toHaveBeenCalledWith(mocks.canvases[0]);
+        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',profile:'manga',mangaParagraphGapEvidence:true},controller.signal,progress,undefined,expect.any(Function));
         expect(mocks.canvases[0]).toMatchObject({width:0,height:0});
         expect(source).toMatchObject({naturalWidth:460,naturalHeight:250,width:230,height:125,src:image});expect(close).not.toHaveBeenCalled();
-        expect(fetch).not.toHaveBeenCalled();expect(createImageBitmap).not.toHaveBeenCalled();expect(mocks.bitmapClose).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
     });
 
-    it.each(['data:image/png;base64,png','data:image/jpeg;base64,jpeg','data:image/webp;base64,webp'])('默认 Worker 直接转发位图，不重复编码：%s',async image=>{
+    it.each(['data:image/png;base64,png','data:image/jpeg;base64,jpeg','data:image/webp;base64,webp'])('默认 Worker 直接从已解码位图构造 ImageBitmap 转移，免克隆与重复解码：%s',async image=>{
         const controller=new AbortController(),progress=vi.fn();
         const source={naturalWidth:200,naturalHeight:200,src:image} as HTMLImageElement;
+        const rasterBitmap={width:200,height:200,close:vi.fn()} as unknown as ImageBitmap;
+        vi.mocked(createImageBitmap).mockResolvedValueOnce(rasterBitmap);
+        mocks.workerRequest.mockImplementationOnce(async(_msg,_sig,_prog,_inFactory,materialize)=>{
+            const materialized=await materialize();
+            expect(materialized).toEqual({type:'recognize',bitmap:rasterBitmap,profile:'manga',mangaParagraphGapEvidence:true});
+            return response;
+        });
         expect(await mangaOcrRuntime.recognize(image,'en',200,200,controller.signal,progress,source)).toHaveLength(1);
-        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',image,profile:'manga',mangaParagraphGapEvidence:true},controller.signal,progress);
+        expect(createImageBitmap).toHaveBeenCalledWith(source);
         expect(mocks.encode).not.toHaveBeenCalled();expect(document.createElement).not.toHaveBeenCalled();
         expect(source.src).toBe(image);
+    });
+
+    it('浏览器 OCR 收到已转移 ImageBitmap 时直接使用且跳过 fetch 与二次解码，结束后关闭位图',async()=>{
+        const transferred={width:200,height:200,close:vi.fn()} as unknown as ImageBitmap;
+        const port=await createBrowserMangaOcr();
+        await port.recognize('',{flatten:true,noCache:true,strategy:'per-box',bitmap:transferred});
+        expect(fetch).not.toHaveBeenCalled();
+        expect(createImageBitmap).not.toHaveBeenCalled();
+        expect(transferred.close).toHaveBeenCalledOnce();
+        await port.destroy();
+    });
+
+    it('无 createImageBitmap 时安全回退为图片字符串转发',async()=>{
+        const orig=globalThis.createImageBitmap;
+        vi.stubGlobal('createImageBitmap',undefined);
+        try {
+            const source={naturalWidth:200,naturalHeight:200,src:'data:image/png;base64,fallback'} as HTMLImageElement;
+            expect(await mangaOcrRuntime.recognize('data:image/png;base64,fallback','en',200,200,undefined,undefined,source)).toHaveLength(1);
+            expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'data:image/png;base64,fallback',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
+        } finally {
+            vi.stubGlobal('createImageBitmap',orig);
+        }
     });
 
     it('普通图片与漫画分别请求布局侧车，不把图片检测帧混进漫画OCR',async()=>{
@@ -1703,7 +1736,7 @@ describe('漫画本地神经 OCR 会话',()=>{
             .rejects.toThrow('当前本地 PaddleOCR 暂不支持韩语文字识别，请切换为 AI 视觉识图翻译');
     });
 
-    it.each(['context','drawing','encoding'])('默认 Worker 的 SVG 栅格化失败不发送推理，释放画布并保留原错误和图片：%s',async failureStage=>{
+    it.each(['context','drawing','bitmap'])('默认 Worker 的 SVG 栅格化失败释放画布并保留原错误和图片：%s',async failureStage=>{
         const image='data:image/svg+xml;base64,PHN2Zy8+';
         const source={naturalWidth:460,naturalHeight:250,src:image} as HTMLImageElement;
         const failure=new Error('SVG '+failureStage+' failed');
@@ -1714,39 +1747,49 @@ describe('漫画本地神经 OCR 会话',()=>{
             if(failureStage==='drawing') mocks.contexts.at(-1).drawImage.mockImplementationOnce(()=>{throw failure;});
             return canvas;
         });
-        if(failureStage==='encoding') mocks.encode.mockRejectedValueOnce(failure);
+        if(failureStage==='bitmap') vi.mocked(createImageBitmap).mockRejectedValueOnce(failure);
+        mocks.workerRequest.mockImplementationOnce(async(_msg,_sig,_prog,_inFactory,materialize)=>{
+            await materialize();
+            return response;
+        });
         const pending=mangaOcrRuntime.recognize(image,'en',460,250,undefined,undefined,source);
         if(failureStage==='context') await expect(pending).rejects.toThrow('浏览器不支持');
         else await expect(pending).rejects.toBe(failure);
-        expect(mocks.workerRequest).not.toHaveBeenCalled();expect(mocks.canvases[0]).toMatchObject({width:0,height:0});
-        expect(mocks.encode).toHaveBeenCalledTimes(failureStage==='encoding'?1:0);
+        expect(mocks.canvases[0]).toMatchObject({width:0,height:0});
         expect(source.src).toBe(image);expect(mocks.bitmapClose).not.toHaveBeenCalled();
     });
 
-    it('默认 Worker 在 SVG 编码期间取消，丢弃迟到 PNG 并释放画布，暖端口仍可复用',async()=>{
-        const image='data:image/svg+xml;base64,PHN2Zy8+',controller=new AbortController(),pending=deferred<string>();
+    it('默认 Worker 在 SVG 物化期间取消，释放画布，暖端口仍可复用',async()=>{
+        const image='data:image/svg+xml;base64,PHN2Zy8+',controller=new AbortController(),pending=deferred<ImageBitmap>();
         const source={naturalWidth:460,naturalHeight:250,src:image} as HTMLImageElement;
-        mocks.encode.mockReturnValueOnce(pending.promise);
+        vi.mocked(createImageBitmap).mockReturnValueOnce(pending.promise);
+        mocks.workerRequest.mockImplementationOnce(async(_msg,_sig,_prog,_inFactory,materialize)=>{
+            await materialize();
+            return response;
+        });
         const recognition=mangaOcrRuntime.recognize(image,'en',460,250,controller.signal,undefined,source);
-        await tick();expect(mocks.encode).toHaveBeenCalledWith(mocks.canvases[0],controller.signal);
-        expect(mocks.workerRequest).not.toHaveBeenCalled();
+        await tick();expect(createImageBitmap).toHaveBeenCalledWith(mocks.canvases[0]);
         const cancelled=expect(recognition).rejects.toMatchObject({name:'AbortError'});
         controller.abort();await cancelled;
-        pending.resolve('data:image/png;base64,late');await tick();
-        expect(mocks.workerRequest).not.toHaveBeenCalled();expect(mocks.canvases[0]).toMatchObject({width:0,height:0});
+        pending.resolve({width:460,height:250,close:vi.fn()} as unknown as ImageBitmap);await tick();
+        expect(mocks.canvases[0]).toMatchObject({width:0,height:0});
         expect(mocks.workerRelease).not.toHaveBeenCalled();expect(source.src).toBe(image);
         expect(await mangaOcrRuntime.recognize('data:image/png;base64,next','en',200,200)).toHaveLength(1);
-        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',image:'data:image/png;base64,next',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
+        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'data:image/png;base64,next',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
         expect(mocks.workerPrepare).toHaveBeenCalledOnce();
     });
 
-    it('默认 Worker 在 SVG 编码报告取消时释放画布，保留调用方图片且不转发推理',async()=>{
+    it('默认 Worker 在 SVG 物化前已取消时立即拒绝，不创建画布也不保留残留资源',async()=>{
         const image='data:image/svg+xml;base64,PHN2Zy8+',controller=new AbortController();
         const source={naturalWidth:460,naturalHeight:250,src:image} as HTMLImageElement;
-        mocks.encode.mockImplementationOnce(async()=>{controller.abort();throw new DOMException('cancelled','AbortError');});
+        mocks.workerRequest.mockImplementationOnce(async(_msg,_sig,_prog,_inFactory,materialize)=>{
+            controller.abort();
+            await materialize();
+            return response;
+        });
         await expect(mangaOcrRuntime.recognize(image,'en',460,250,controller.signal,undefined,source)).rejects.toMatchObject({name:'AbortError'});
-        await tick();expect(mocks.workerRequest).not.toHaveBeenCalled();expect(mocks.workerRelease).not.toHaveBeenCalled();
-        expect(mocks.canvases[0]).toMatchObject({width:0,height:0});expect(source.src).toBe(image);
+        await tick();expect(mocks.workerRelease).not.toHaveBeenCalled();
+        expect(mocks.canvases).toHaveLength(0);expect(source.src).toBe(image);
     });
 
     it('默认 Worker 代理转发图片、取消信号与阶段，复用端口并在空闲后释放',async()=>{

@@ -14,6 +14,7 @@ class FakeAudio implements SelectionAudioPort {
     src = '';
     onended: ((event: Event) => void) | null = null;
     onerror: ((event: Event | string) => void) | null = null;
+    playbackRate = 1;
     pause = vi.fn();
     load = vi.fn();
     play = vi.fn(async (): Promise<void> => undefined);
@@ -426,5 +427,207 @@ describe('Offscreen TTS media progress', () => {
         expect(state.notifications).toEqual([]);
         state.player.stop(route('metadata'));
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('plays raw audioBytes directly without Base64 decoding and validates audioBytes input', async () => {
+        const state = fixture();
+        const bytes = new Uint8Array([82, 73, 70, 70]);
+        expect(parseSelectionTtsPlaybackRequest({audioBytes: bytes, ...route('raw-1')})).toMatchObject({audioBytes: bytes});
+        expect(() => parseSelectionTtsPlaybackRequest({audioBytes: new Uint8Array(0), ...route('raw-empty')})).toThrow('audioBytes');
+        expect(() => parseSelectionTtsPlaybackRequest({audioBytes: bytes, audioBase64: 'YQ==', ...route('raw-dup')})).toThrow('必须且只能提供一种');
+
+        await state.player.play({audioBytes: bytes, ...route('raw-play')});
+        expect(state.decodeBase64).not.toHaveBeenCalled();
+        expect(state.createObjectUrl).toHaveBeenCalledWith(bytes, 'audio/wav');
+        expect(state.audios[0].play).toHaveBeenCalledOnce();
+        state.player.stop(route('raw-play'));
+        expect(state.revokeObjectUrl).toHaveBeenCalledWith('blob:1');
+    });
+
+    it('supports gapless multi-chunk playStream with pause, resume, setRate, seek, progress, cancel, and error parity', async () => {
+        const state = fixture();
+        const onCancel = vi.fn();
+        const bytes = (n: number) => new Uint8Array([82, 73, 70, n]);
+        const streamRoute = route('stream-1');
+        const ctrl = await state.player.playStream(
+            {...streamRoute, text: 'First chunk. Second chunk. Third chunk.', rate: 1.25},
+            {audioBytes: bytes(1), durationSeconds: 4, timings: [{startChar: 0, endChar: 12, startTime: 0, endTime: 4}]},
+            {onCancel},
+        );
+        expect(state.audios[0].playbackRate).toBe(1.25);
+        expect(state.audios[0].play).toHaveBeenCalledOnce();
+
+        ctrl.appendChunk({audioBytes: bytes(2), durationSeconds: 6, timings: [{startChar: 13, endChar: 26, startTime: 4, endTime: 10}]});
+        state.audios[1].duration = 6;
+        expect(state.player.setRate({...streamRoute, rate: 1.5})).toBe(true);
+        expect(state.audios[0].playbackRate).toBe(1.5);
+        state.audios[0].onended?.(new Event('ended'));
+        await Promise.resolve();
+        expect(state.audios[1].play).toHaveBeenCalledOnce();
+        expect(state.audios[1].playbackRate).toBe(1.5);
+
+        state.audios[1].currentTime = 2;
+        await vi.advanceTimersByTimeAsync(100);
+        expect(state.progressNotifications.at(-1)?.progress.start).toBe(13);
+
+        expect(state.player.seek({...streamRoute, offsetSeconds: -5})).toBe(true);
+        expect(state.audios[0].currentTime).toBe(1);
+        expect(state.player.seek({...streamRoute, offsetSeconds: 5})).toBe(true);
+        expect(state.audios[1].currentTime).toBe(2);
+        state.audios[1].currentTime = 5.5;
+        expect(state.player.seek({...streamRoute, offsetSeconds: -5})).toBe(true);
+        expect(state.audios[1].currentTime).toBe(0.5);
+
+        state.audios[1].onended?.(new Event('ended'));
+        expect(state.notifications).toEqual([]);
+        expect(state.player.pause(streamRoute)).toBe(true);
+        ctrl.appendChunk({audioBytes: bytes(3), durationSeconds: 3});
+        expect(state.audios[2].play).not.toHaveBeenCalled();
+        await expect(state.player.resume(streamRoute)).resolves.toBe(true);
+        expect(state.audios[2].play).toHaveBeenCalledOnce();
+
+        state.audios[2].duration = undefined;
+        state.audios[2].currentTime = undefined;
+        state.audios[2].onended?.(new Event('ended'));
+        ctrl.finish();
+        ctrl.appendChunk({audioBytes: bytes(4), durationSeconds: 1});
+        ctrl.finish();
+        expect(state.notifications.at(-1)).toMatchObject({state: 'ended'});
+        expect(onCancel).toHaveBeenCalledOnce();
+        expect(state.revokeObjectUrl).toHaveBeenCalledTimes(3);
+
+        const state2 = fixture();
+        const r2 = route('stream-2');
+        const ctrl2 = await state2.player.playStream(r2, {audioBytes: bytes(1), durationSeconds: 0});
+        state2.audios[0].onended?.(new Event('ended'));
+        ctrl2.appendChunk({audioBytes: bytes(2), durationSeconds: 2});
+        await Promise.resolve();
+        expect(state2.audios[1].play).toHaveBeenCalledOnce();
+        ctrl2.fail();
+        ctrl2.fail();
+        expect(state2.notifications.at(-1)).toMatchObject({state: 'error'});
+
+        const r3 = route('stream-3');
+        const ctrl3 = await state2.player.playStream(r3, {audioBytes: bytes(1), durationSeconds: 2});
+        ctrl3.finish();
+        state2.audios[2].onended?.(new Event('ended'));
+        expect(state2.notifications.at(-1)).toMatchObject({state: 'ended'});
+
+        const r4 = route('stream-4');
+        await state2.player.playStream(r4, {audioBytes: bytes(1), durationSeconds: 2});
+        state2.audios[3].onerror?.(new Event('error'));
+        expect(state2.notifications.at(-1)).toMatchObject({state: 'error'});
+
+        const r5 = route('stream-5');
+        const ctrl5 = await state2.player.playStream(r5, {audioBytes: bytes(1), durationSeconds: 4});
+        ctrl5.appendChunk({audioBytes: bytes(2), durationSeconds: 4});
+        state2.audios[5].play.mockRejectedValueOnce(new Error('chunk decode failed'));
+        state2.audios[4].onended?.(new Event('ended'));
+        await vi.waitFor(() => expect(state2.notifications.at(-1)).toMatchObject({state: 'error'}));
+
+        const r6 = route('stream-6');
+        const ctrl6 = await state2.player.playStream(r6, {audioBytes: bytes(1), durationSeconds: 4});
+        ctrl6.appendChunk({audioBytes: bytes(2), durationSeconds: 4});
+        state2.audios[6].currentTime = 2;
+        state2.audios[7].play.mockRejectedValueOnce(new Error('seek play failed'));
+        state2.player.seek({...r6, offsetSeconds: 5});
+        await vi.waitFor(() => expect(state2.notifications.at(-1)).toMatchObject({state: 'error'}));
+
+        state2.setCreateAudio(() => {
+            const a = new FakeAudio();
+            a.play.mockRejectedValueOnce(new Error('first chunk blocked'));
+            state2.audios.push(a);
+            return a;
+        });
+        const revokedBeforeStartFail = state2.revokeObjectUrl.mock.calls.length;
+        const cancelStartFail = vi.fn();
+        await expect(state2.player.playStream(route('stream-fail-start'), {audioBytes: bytes(1), durationSeconds: 1}, {onCancel: cancelStartFail}))
+            .rejects.toThrow('first chunk blocked');
+        expect(cancelStartFail).not.toHaveBeenCalled();
+        expect(state2.revokeObjectUrl).toHaveBeenCalledTimes(revokedBeforeStartFail + 1);
+
+        state2.setCreateAudio(undefined);
+        const state3 = fixture();
+        const r7 = route('stream-races');
+        const pStart = deferred<void>();
+        state3.setCreateAudio(() => {
+            const a = new FakeAudio();
+            if (state3.audios.length === 0) a.play.mockImplementationOnce(() => pStart.promise);
+            state3.audios.push(a);
+            return a;
+        });
+        const startPending = state3.player.playStream({...r7, text: 'One two'}, {audioBytes: bytes(1), durationSeconds: 4});
+        state3.player.pause(r7);
+        pStart.resolve();
+        const ctrl7 = await startPending;
+        ctrl7.appendChunk({audioBytes: bytes(2), durationSeconds: 4});
+        state3.audios[0].currentTime = undefined;
+        expect(state3.player.seek({...r7, offsetSeconds: 5})).toBe(true);
+        expect(state3.audios[1].play).not.toHaveBeenCalled();
+
+        const staleEnded = state3.audios[1].onended;
+        const staleError = state3.audios[1].onerror;
+        state3.player.stop(r7);
+        staleEnded?.(new Event('ended'));
+        staleError?.(new Event('error'));
+
+        const pStopRes = deferred<void>();
+        state3.setCreateAudio(() => {
+            const a = new FakeAudio();
+            a.play.mockImplementationOnce(() => pStopRes.promise);
+            state3.audios.push(a);
+            return a;
+        });
+        const r8 = route('stream-stop-start');
+        const pending8 = state3.player.playStream(r8, {audioBytes: bytes(1), durationSeconds: 2});
+        state3.player.stop(r8);
+        pStopRes.resolve();
+        await pending8;
+
+        const pStopRej = deferred<void>();
+        state3.setCreateAudio(() => {
+            const a = new FakeAudio();
+            a.play.mockImplementationOnce(() => pStopRej.promise);
+            state3.audios.push(a);
+            return a;
+        });
+        const r9 = route('stream-stop-rej');
+        const pending9 = state3.player.playStream(r9, {audioBytes: bytes(1), durationSeconds: 2});
+        state3.player.stop(r9);
+        pStopRej.reject(new Error('late start error'));
+        await expect(pending9).rejects.toThrow('late start error');
+
+        state3.setCreateAudio(undefined);
+        const r10 = route('stream-seek-stop');
+        const ctrl10 = await state3.player.playStream(r10, {audioBytes: bytes(1), durationSeconds: 4});
+        ctrl10.appendChunk({audioBytes: bytes(2), durationSeconds: 4});
+        const pSeekFail = deferred<void>();
+        const seekAudio = state3.audios.at(-1)!;
+        seekAudio.play.mockImplementationOnce(() => pSeekFail.promise);
+        state3.audios.at(-2)!.currentTime = 2;
+        state3.player.seek({...r10, offsetSeconds: 5});
+        state3.player.stop(r10);
+        pSeekFail.reject(new Error('late seek error'));
+        await Promise.resolve();
+
+        const r11 = route('stream-act-pause');
+        const ctrl11 = await state3.player.playStream({...r11, text: 'One two'}, {audioBytes: bytes(1), durationSeconds: 4});
+        ctrl11.appendChunk({audioBytes: bytes(2), durationSeconds: 4});
+        const pActPause = deferred<void>();
+        state3.audios.at(-1)!.play.mockImplementationOnce(() => pActPause.promise);
+        state3.audios.at(-2)!.onended?.(new Event('ended'));
+        state3.player.pause(r11);
+        pActPause.resolve();
+        await Promise.resolve();
+
+        const r12 = route('stream-act-stop');
+        const ctrl12 = await state3.player.playStream(r12, {audioBytes: bytes(1), durationSeconds: 4});
+        ctrl12.appendChunk({audioBytes: bytes(2), durationSeconds: 4});
+        const pActStop = deferred<void>();
+        state3.audios.at(-1)!.play.mockImplementationOnce(() => pActStop.promise);
+        state3.audios.at(-2)!.onended?.(new Event('ended'));
+        state3.player.stop(r12);
+        pActStop.reject(new Error('late chunk error'));
+        await Promise.resolve();
     });
 });

@@ -6,7 +6,7 @@ import type {MangaRegion} from '@/src/features/image-translation/services/mangaR
 import type {ImageViewport} from '@/src/shared/image/types';
 import {page,word} from './helpers/imageTypographyFixture';
 
-const mocks = vi.hoisted(() => ({recognize: vi.fn(), inpaint: vi.fn(), background: vi.fn(), draw: vi.fn(), mangaRecognize:vi.fn(), repair:vi.fn(), mangaDraw:vi.fn(), sampleManga:vi.fn(), alphaProtection:vi.fn(), encode:vi.fn(), setBackend:vi.fn()}));
+const mocks = vi.hoisted(() => ({recognize: vi.fn(), inpaint: vi.fn(), background: vi.fn(), draw: vi.fn(), mangaRecognize:vi.fn(), repair:vi.fn(), prewarm:vi.fn(), mangaDraw:vi.fn(), sampleManga:vi.fn(), alphaProtection:vi.fn(), encode:vi.fn(), setBackend:vi.fn()}));
 function drawArguments(index = 0) {
     const args = mocks.draw.mock.calls[index].slice(1, 14);
     while (args.length && args.at(-1) === undefined) args.pop();
@@ -21,7 +21,7 @@ vi.mock('@/src/features/image-translation/services/imageTextFont', async importO
 vi.mock('@/src/features/image-translation/services/mangaAlphaProtection',async importOriginal=>({...await importOriginal<typeof import('@/src/features/image-translation/services/mangaAlphaProtection')>(),planMangaAlphaProtection:mocks.alphaProtection}));
 vi.mock('@/src/features/image-translation/services/imageEncoding',()=>({encodeImageCanvas:mocks.encode}));
 vi.mock('@/src/features/image-translation/services/mangaOcr',()=>({mangaOcrRuntime:{recognize:mocks.mangaRecognize}}));
-vi.mock('@/src/features/image-translation/services/mangaInpainting',()=>({mangaInpaintingRuntime:{repair:mocks.repair}}));
+vi.mock('@/src/features/image-translation/services/mangaInpainting',()=>({mangaInpaintingRuntime:{repair:mocks.repair,prewarm:mocks.prewarm}}));
 vi.mock('@/src/features/image-translation/services/mangaInferenceClient',()=>({mangaInferenceClient:{prepareTextSegmentation:vi.fn(async()=>false),segmentText:vi.fn(),setBackend:mocks.setBackend}}));
 vi.mock('@/src/features/image-translation/services/mangaRendering',async importOriginal=>({...await importOriginal<typeof import('@/src/features/image-translation/services/mangaRendering')>(),drawMangaTranslations:mocks.mangaDraw,sampleMangaBackgrounds:mocks.sampleManga}));
 vi.mock('@/src/features/image-translation/services/ocrRuntime', () => ({recognizeImage: mocks.recognize}));
@@ -143,6 +143,7 @@ beforeEach(() => {
     mocks.recognize.mockResolvedValue(lines);
     mocks.mangaRecognize.mockResolvedValue(lines);
     mocks.inpaint.mockImplementation((pixels, _width, _height, _lines, inPlace) => inPlace ? pixels : new Uint8ClampedArray(pixels));
+    mocks.prewarm.mockResolvedValue(undefined);
     mocks.background.mockReturnValue('rgb(240,240,240)');
     sendMessage.mockImplementation((message, callback) => {
         callback(message.type === 'fluentReadImageTranslateTexts' ? {success: true, translations: ['你好']} : undefined);
@@ -722,15 +723,16 @@ describe('Offscreen 图片完整操作生命周期', () => {
         await expect(translateImageInOffscreen('manga','en','',controller.signal,'cancel-manga',true)).rejects.toThrow('已取消');
         expect(canvases[0].toDataURL).not.toHaveBeenCalled();expect(images[0].src).toBe('');
     });
-    it.each([true,false])('漫画独占ImageData启用均匀复用，仅独立修补结果需要拷回：%s',async reuse=>{
+    it.each([true,false])('漫画独占ImageData启用均匀与结果复用，仅独立修补结果在无ImageData构造器时拷回：%s',async reuse=>{
         mocks.mangaRecognize.mockResolvedValue([{...lines[0],fontSize:10}]);
         const input=new Uint8ClampedArray(32*16*4).fill(91),set=vi.spyOn(input,'set');
+        vi.stubGlobal('ImageData',undefined);
         vi.stubGlobal('document',{createElement:vi.fn(()=>{
             const canvas=makeCanvas();if(canvases.length===1)canvas.context.getImageData.mockReturnValue({data:input});return canvas;
         })});
         mocks.sampleManga.mockReturnValue([{color:'rgb(255,255,255)',uniform:reuse}]);
         mocks.repair.mockImplementationOnce(async(pixels,_w,_h,_regions,_signal,_preparing,_repair,backgrounds,options)=>{
-            expect(pixels).toBe(input);expect(backgrounds[0].uniform).toBe(reuse);expect(options).toEqual({reuseUniformPixels:true,protection:undefined});
+            expect(pixels).toBe(input);expect(backgrounds[0].uniform).toBe(reuse);expect(options).toEqual({reuseUniformPixels:true,reuseResultPixels:true,protection:undefined});
             if(reuse)return pixels;const result=new Uint8ClampedArray(pixels);result[0]=173;return result;
         });
         await translateImageInOffscreen('manga','en','',undefined,'owned-pixels',true);
@@ -743,6 +745,45 @@ describe('Offscreen 图片完整操作生命周期', () => {
             expect(canvases[0].context.putImageData).toHaveBeenCalledWith({data:input},0,0,1,1,30,14);
         }
         expect(mocks.encode).toHaveBeenCalledOnce();expect(images[0].src).toBe('');expect(canvases.every(canvas=>canvas.width===0&&canvas.height===0)).toBe(true);
+    });
+    it('漫画独立修补结果在浏览器支持 ImageData 时零拷贝直传 putImageData 与绘字',async()=>{
+        mocks.mangaRecognize.mockResolvedValue([{...lines[0],fontSize:10}]);
+        const input=new Uint8ClampedArray(32*16*4).fill(91),set=vi.spyOn(input,'set');
+        const createdImageData:Array<{data:Uint8ClampedArray;width:number;height:number}>=[];
+        class FakeImageData {
+            constructor(public data:Uint8ClampedArray,public width:number,public height:number){createdImageData.push(this);}
+        }
+        vi.stubGlobal('ImageData',FakeImageData);
+        vi.stubGlobal('document',{createElement:vi.fn(()=>{
+            const canvas=makeCanvas();if(canvases.length===1)canvas.context.getImageData.mockReturnValue({data:input});return canvas;
+        })});
+        mocks.sampleManga.mockReturnValue([{color:'rgb(255,255,255)',uniform:false}]);
+        let repaired!:Uint8ClampedArray;
+        mocks.repair.mockImplementationOnce(async pixels=>{repaired=new Uint8ClampedArray(pixels);repaired[0]=173;return repaired;});
+        await translateImageInOffscreen('manga','en','',undefined,'zero-copy-upload',true);
+        expect(set).not.toHaveBeenCalled();
+        expect(createdImageData).toHaveLength(1);
+        expect(createdImageData[0].data).toBe(repaired);
+        expect(canvases[0].context.putImageData).toHaveBeenCalledWith(createdImageData[0],0,0,1,1,30,14);
+        expect(mocks.mangaDraw.mock.calls[0][1]).toBe(repaired);
+    });
+    it('漫画模式在发起文本翻译时并行预热 LaMa，普通图片模式不触发预热',async()=>{
+        const controller=new AbortController();
+        const order:string[]=[];
+        mocks.mangaRecognize.mockResolvedValue([{...lines[0],fontSize:10}]);
+        mocks.prewarm.mockImplementationOnce(async signal=>{expect(signal).toBe(controller.signal);order.push('prewarm');});
+        mocks.repair.mockImplementationOnce(async pixels=>pixels);
+        sendMessage.mockImplementation((message,callback)=>{
+            if(message.type==='fluentReadImageTranslateTexts'){
+                order.push('translate');
+                callback({success:true,translations:['你好']});
+            }else callback(undefined);
+        });
+        await translateImageInOffscreen('manga','en','',controller.signal,'prewarm-manga',true);
+        expect(order).toEqual(['prewarm','translate']);
+        mocks.prewarm.mockClear();
+        await translateImageInOffscreen('ordinary','en','',controller.signal,'no-prewarm-ordinary',false);
+        expect(mocks.prewarm).not.toHaveBeenCalled();
     });
     it.each([false, true])('漫画进度按请求所有权投递，解码宽高可安全回退，带信号=%s', async withSignal => {
         imageOptions.push({naturalWidth: 0, naturalHeight: 0});

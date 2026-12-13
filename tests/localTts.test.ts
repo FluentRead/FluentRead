@@ -11,9 +11,13 @@ import {
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {prepareConfigForExport, prepareConfigForImport} from '@/src/core/config/transfer';
 import {
+    bindOffscreenLocalTtsHandle,
+    getOffscreenLocalTtsHandle,
     LocalTtsLanguageUnsupportedError,
     LocalTtsModelNotDownloadedError,
     localTtsErrorCode,
+    readOffscreenLocalTtsHandleBase64,
+    releaseOffscreenLocalTtsHandle,
 } from '@/src/features/local-tts/protocol';
 import {
     getLocalTtsModelFileUrl,
@@ -23,6 +27,7 @@ import {createSelectionTtsSynthesizer} from '@/src/features/selection-translatio
 import type {SelectionTtsAudio} from '@/src/features/selection-translation/background/ttsHandler';
 import type {LocalTtsAudio} from '@/src/features/local-tts/protocol';
 import {createLocalInferenceBudget} from '@/src/shared/onnx/resources';
+import {createTtsRoutes} from '@/src/app/offscreen/routes/ttsRoutes';
 
 function onlineAudio(): SelectionTtsAudio {
     return {audio: new Uint8Array([1]).buffer, contentType: 'audio/mpeg', voice: 'edge-voice'};
@@ -768,5 +773,691 @@ describe('local TTS offscreen worker owner', () => {
         releaseCache();
         await expect(preparing).rejects.toMatchObject({name: 'AbortError'});
         expect(LocalTtsOwnerFakeWorker.instances).toHaveLength(0);
+    });
+
+    it('cooperatively cancels warm synthesis without terminating the worker and reuses it after drain', async () => {
+        vi.useFakeTimers();
+        const owner = await loadLocalTtsOwner();
+        const warm = owner.synthesizeLocalTts('warm', 'en-US', 'auto');
+        const worker = await ownerWorkerAt(0);
+        worker.reply({requestId: worker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await warm;
+
+        const controller = new AbortController();
+        const cancelled = owner.synthesizeLocalTts('long paragraph', 'en-US', 'auto', controller.signal);
+        await vi.waitFor(() => expect(worker.lastMessage).toMatchObject({type: 'synthesize', text: 'long paragraph'}));
+        const cancelledId = worker.lastMessage.requestId as number;
+
+        controller.abort();
+        await expect(cancelled).rejects.toMatchObject({name: 'AbortError'});
+        expect(worker.terminated).toBe(false);
+        expect(worker.lastMessage).toEqual({requestId: cancelledId, type: 'cancel'});
+
+        const next = owner.synthesizeLocalTts('after cancel', 'en-US', 'auto');
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+        expect(worker.lastMessage).toEqual({requestId: cancelledId, type: 'cancel'});
+
+        worker.reply({requestId: cancelledId, success: false, cancelled: true, error: '本地 TTS 请求已取消'});
+        await vi.waitFor(() => expect(worker.lastMessage).toMatchObject({type: 'synthesize', text: 'after cancel'}));
+        expect(LocalTtsOwnerFakeWorker.instances).toHaveLength(1);
+        worker.reply({requestId: worker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await expect(next).resolves.toMatchObject({contentType: 'audio/wav', backend: 'wasm'});
+        owner.disposeLocalTtsWorker();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('schedules idle dispose after cooperative cancel finishes with no active synthesis', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('navigator', {});
+        const owner = await loadLocalTtsOwner();
+        const warm = owner.synthesizeLocalTts('warm-idle', 'en-US', 'auto');
+        const worker = await ownerWorkerAt(0);
+        worker.reply({requestId: worker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await warm;
+
+        const controller = new AbortController();
+        const cancelled = owner.synthesizeLocalTts('cancel-then-idle', 'en-US', 'auto', controller.signal);
+        await vi.waitFor(() => expect(worker.lastMessage).toMatchObject({type: 'synthesize', text: 'cancel-then-idle'}));
+        const cancelledId = worker.lastMessage.requestId as number;
+        controller.abort();
+        await expect(cancelled).rejects.toMatchObject({name: 'AbortError'});
+        expect(worker.terminated).toBe(false);
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+
+        worker.reply({requestId: cancelledId, success: false, cancelled: true});
+        await vi.advanceTimersByTimeAsync(119_999);
+        expect(worker.terminated).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(worker.terminated).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('terminates the worker if cooperative cancel exceeds drain grace or cancel postMessage fails', async () => {
+        vi.useFakeTimers();
+        const owner = await loadLocalTtsOwner();
+        const warm = owner.synthesizeLocalTts('warm-timeout', 'en-US', 'auto');
+        const firstWorker = await ownerWorkerAt(0);
+        firstWorker.reply({requestId: firstWorker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await warm;
+
+        const controller1 = new AbortController();
+        const hung = owner.synthesizeLocalTts('hung-cancel', 'en-US', 'auto', controller1.signal);
+        await vi.waitFor(() => expect(firstWorker.lastMessage).toMatchObject({type: 'synthesize', text: 'hung-cancel'}));
+        controller1.abort();
+        await expect(hung).rejects.toMatchObject({name: 'AbortError'});
+        expect(firstWorker.terminated).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(firstWorker.terminated).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+
+        const warm2 = owner.synthesizeLocalTts('warm-throw', 'en-US', 'auto');
+        const secondWorker = await ownerWorkerAt(1);
+        secondWorker.reply({requestId: secondWorker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await warm2;
+
+        const controller2 = new AbortController();
+        const failingCancel = owner.synthesizeLocalTts('throw-cancel', 'en-US', 'auto', controller2.signal);
+        await vi.waitFor(() => expect(secondWorker.lastMessage).toMatchObject({type: 'synthesize', text: 'throw-cancel'}));
+        const spy = vi.spyOn(secondWorker, 'postMessage').mockImplementationOnce(() => { throw new Error('port closed'); });
+        controller2.abort();
+        await expect(failingCancel).rejects.toMatchObject({name: 'AbortError'});
+        expect(secondWorker.terminated).toBe(true);
+        spy.mockRestore();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('uses a shorter 20 second WebGPU timeout after session warmup before falling back to CPU', async () => {
+        vi.useFakeTimers();
+        const owner = await loadLocalTtsOwner();
+        const warm = owner.synthesizeLocalTts('gpu-warm', 'en-US', 'auto');
+        const gpuWorker = await ownerWorkerAt(0);
+        gpuWorker.reply({requestId: gpuWorker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'webgpu'});
+        await warm;
+
+        const next = owner.synthesizeLocalTts('gpu-hang', 'en-US', 'auto');
+        await vi.waitFor(() => expect(gpuWorker.lastMessage).toMatchObject({type: 'synthesize', text: 'gpu-hang'}));
+        await vi.advanceTimersByTimeAsync(20_000);
+        const cpuWorker = await ownerWorkerAt(1);
+        expect(gpuWorker.terminated).toBe(true);
+        expect(cpuWorker.lastMessage).toMatchObject({type: 'synthesize', text: 'gpu-hang', device: 'wasm'});
+        cpuWorker.reply({requestId: cpuWorker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await expect(next).resolves.toMatchObject({backend: 'wasm'});
+        owner.disposeLocalTtsWorker();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('caches repeated utterances in bounded LRU memory, coalesces concurrent duplicates, and clears on remove/dispose', async () => {
+        const owner = await loadLocalTtsOwner();
+        const c1 = new AbortController();
+        const c2 = new AbortController();
+        const p1 = owner.synthesizeLocalTts('  hello world  ', 'en-US', 'auto', c1.signal, 1.004);
+        const p2 = owner.synthesizeLocalTts('hello world', 'en-US', 'auto', c2.signal, 1);
+        const worker = await ownerWorkerAt(0);
+        const firstId = worker.lastMessage.requestId as number;
+        c1.abort();
+        await expect(p1).rejects.toMatchObject({name: 'AbortError'});
+        expect(worker.terminated).toBe(false);
+        const audio = new ArrayBuffer(16);
+        worker.reply({requestId: firstId, success: true, audio, backend: 'wasm'});
+        await expect(p2).resolves.toMatchObject({audio, voice: 'af_maple', backend: 'wasm'});
+
+        const hit = await owner.synthesizeLocalTts('hello world', 'en-US', 'auto', undefined, 1);
+        expect(hit.audio).toBe(audio);
+        expect(worker.lastMessage.requestId).toBe(firstId);
+
+        const blank = owner.synthesizeLocalTts('   ', 'en-US', 'auto');
+        await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(firstId));
+        worker.reply({requestId: worker.lastMessage.requestId, success: false, error: '本地 TTS 文本为空'});
+        await expect(blank).rejects.toThrow('本地 TTS 文本为空');
+
+        let lastId = worker.lastMessage.requestId as number;
+        const nextWorkerReply = async (audioBuf: ArrayBuffer) => {
+            await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(lastId), {interval: 1});
+            lastId = worker.lastMessage.requestId as number;
+            worker.reply({requestId: lastId, success: true, audio: audioBuf, backend: 'wasm'});
+        };
+        const oversize = owner.synthesizeLocalTts('oversize', 'en-US', 'auto');
+        await nextWorkerReply(new ArrayBuffer(17 * 1024 * 1024));
+        await oversize;
+        const oversizeAgain = owner.synthesizeLocalTts('oversize', 'en-US', 'auto');
+        await nextWorkerReply(new ArrayBuffer(8));
+        await oversizeAgain;
+
+        await owner.synthesizeLocalTts('hello world', 'en-US', 'auto');
+        for (let i = 0; i < 24; i += 1) {
+            const p = owner.synthesizeLocalTts(`entry-${i}`, 'en-US', 'auto');
+            await nextWorkerReply(new ArrayBuffer(1024));
+            await p;
+        }
+        const evictedCount = owner.synthesizeLocalTts('oversize', 'en-US', 'auto');
+        await nextWorkerReply(new ArrayBuffer(10 * 1024 * 1024));
+        await evictedCount;
+
+        const big2 = owner.synthesizeLocalTts('big-2', 'en-US', 'auto');
+        await nextWorkerReply(new ArrayBuffer(10 * 1024 * 1024));
+        await big2;
+
+        await owner.removeLocalTtsModel();
+        const afterRemove = owner.synthesizeLocalTts('big-2', 'en-US', 'auto');
+        const workerAfterRemove = await ownerWorkerAt(1);
+        workerAfterRemove.reply({requestId: workerAfterRemove.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await afterRemove;
+        owner.disposeLocalTtsWorker();
+
+        for (let turns = 0; turns <= 4; turns += 1) {
+            const race = owner.synthesizeLocalTts(`race-${turns}`, 'en-US', 'auto');
+            const settled = race.then(() => undefined, () => undefined);
+            const raceWorker = await ownerWorkerAt(LocalTtsOwnerFakeWorker.instances.length - 1);
+            raceWorker.reply({requestId: raceWorker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+            for (let i = 0; i < turns; i += 1) await Promise.resolve();
+            owner.disposeLocalTtsWorker();
+            await settled;
+        }
+
+        const cancelCtrl = new AbortController();
+        const abortedSameKey = owner.synthesizeLocalTts('same-tick-replay', 'en-US', 'auto', cancelCtrl.signal);
+        const firstWorker = await ownerWorkerAt(LocalTtsOwnerFakeWorker.instances.length - 1);
+        cancelCtrl.abort();
+        const replayedSameKey = owner.synthesizeLocalTts('same-tick-replay', 'en-US', 'auto');
+        await expect(abortedSameKey).rejects.toMatchObject({name: 'AbortError'});
+        const replayWorker = await ownerWorkerAt(LocalTtsOwnerFakeWorker.instances.length - 1);
+        expect(replayWorker).not.toBe(firstWorker);
+        const replayAudio = new ArrayBuffer(12);
+        replayWorker.reply({requestId: replayWorker.lastMessage.requestId, success: true, audio: replayAudio, backend: 'wasm'});
+        await expect(replayedSameKey).resolves.toMatchObject({audio: replayAudio, backend: 'wasm'});
+
+        const staleCtrl = new AbortController();
+        const staleCall = owner.synthesizeLocalTts('dispose-then-abort', 'en-US', 'auto', staleCtrl.signal);
+        await vi.waitFor(() => expect(replayWorker.lastMessage).toMatchObject({text: 'dispose-then-abort'}));
+        owner.disposeLocalTtsWorker();
+        staleCtrl.abort();
+        await expect(staleCall).rejects.toMatchObject({name: 'AbortError'});
+    });
+
+    it('uses native Uint8Array.prototype.toBase64 in ttsRoutes when available', async () => {
+        const bytes = new Uint8Array([82, 73, 70, 70]);
+        const toBase64 = vi.fn(() => 'UklGRg==');
+        const proto = Uint8Array.prototype as Uint8Array & {toBase64?: () => string};
+        const original = proto.toBase64;
+        proto.toBase64 = toBase64;
+        try {
+            const routes = createTtsRoutes({
+                ttsPlayer: {} as never,
+                localTts: {
+                    synthesize: vi.fn(async () => ({audio: bytes.buffer, contentType: 'audio/wav' as const, voice: 'zf_001'})),
+                    prepare: vi.fn(),
+                    status: vi.fn(),
+                    removeModel: vi.fn(),
+                },
+            } as never);
+            const response = await new Promise<Record<string, unknown>>((resolve) => {
+                routes.LOCAL_TTS_SYNTHESIZE!(
+                    {type: 'LOCAL_TTS_SYNTHESIZE', requestId: 'native-b64', text: 'hi', language: 'en-US', voice: 'zf_001'},
+                    {},
+                    (res) => resolve(res as Record<string, unknown>),
+                );
+            });
+            expect(toBase64).toHaveBeenCalledOnce();
+            expect(response).toMatchObject({success: true, audioBase64: 'UklGRg=='});
+        } finally {
+            if (original === undefined) Reflect.deleteProperty(proto, 'toBase64');
+            else proto.toBase64 = original;
+        }
+    });
+
+    it('streams local TTS WAV chunks, stitches into LRU cache for 0ms replay, and enforces stream guards', async () => {
+        const makeWav = (pcmBytes: number, rate = 24_000): ArrayBuffer => {
+            const buf = new ArrayBuffer(44 + pcmBytes);
+            const view = new DataView(buf);
+            view.setUint32(4, 36 + pcmBytes, true);
+            view.setUint32(24, rate, true);
+            view.setUint32(40, pcmBytes, true);
+            new Uint8Array(buf, 44).fill(7);
+            return buf;
+        };
+        const owner = await loadLocalTtsOwner();
+
+        const aborted = new AbortController();
+        aborted.abort();
+        await expect(owner.synthesizeLocalTtsWavStream('hi', 'en-US', 'auto', vi.fn(), aborted.signal)).rejects.toMatchObject({name: 'AbortError'});
+        await expect(owner.synthesizeLocalTtsWavStream('hi', 'fr-FR', 'auto', vi.fn())).rejects.toMatchObject({code: 'local-tts-language-unsupported'});
+
+        const received: Array<{chunkIndex: number; byteLength: number; durationSeconds: number}> = [];
+        const streaming = owner.synthesizeLocalTtsWavStream(
+            'Stream test sentence',
+            'en-US',
+            'auto',
+            (chunk) => received.push({chunkIndex: chunk.chunkIndex, byteLength: chunk.audio.byteLength, durationSeconds: chunk.durationSeconds}),
+        );
+        const worker = await ownerWorkerAt(0);
+        expect(worker.lastMessage).toMatchObject({type: 'synthesize', stream: true});
+        const reqId = worker.lastMessage.requestId as number;
+
+        worker.reply({requestId: reqId, success: true, chunk: true, chunkIndex: 0, audio: makeWav(4800), samplingRate: 24_000, timings: [{startChar: 0, endChar: 6, startTime: 0, endTime: 0.1}], backend: 'wasm'});
+        worker.reply({requestId: reqId, success: true, chunk: true});
+        worker.reply({requestId: reqId, success: true, chunk: true, chunkIndex: 1, audio: makeWav(4800), backend: 'wasm'});
+        worker.reply({requestId: reqId, success: true, done: true, samplingRate: 24_000, timings: [{startChar: 0, endChar: 11, startTime: 0, endTime: 0.2}], backend: 'wasm'});
+        const result = await streaming;
+        expect(result).toMatchObject({voice: 'af_maple', backend: 'wasm', samplingRate: 24_000});
+        expect(received).toHaveLength(2);
+        expect(received[0]).toMatchObject({chunkIndex: 0, byteLength: 44 + 4800});
+
+        const cachedChunks: number[] = [];
+        const replay = await owner.synthesizeLocalTtsWavStream('Stream test sentence', 'en-US', 'auto', (c) => cachedChunks.push(c.audio.byteLength));
+        expect(replay).toMatchObject({voice: 'af_maple', backend: 'wasm', samplingRate: 24_000});
+        expect(cachedChunks).toEqual([44 + 9600]);
+        expect(worker.lastMessage.requestId).toBe(reqId);
+
+        const single = owner.synthesizeLocalTtsWavStream('Single chunk', 'en-US', 'auto', vi.fn());
+        await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(reqId));
+        const singleId = worker.lastMessage.requestId as number;
+        worker.reply({requestId: singleId, success: true, chunk: true, audio: makeWav(40, 0), backend: 'wasm'});
+        worker.reply({requestId: singleId, success: true, done: true, backend: 'wasm'});
+        await single;
+
+        const shortBuf = owner.synthesizeLocalTts('Short cached', 'en-US', 'auto');
+        await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(singleId));
+        worker.reply({requestId: worker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await shortBuf;
+        const shortReplay = await owner.synthesizeLocalTtsWavStream('Short cached', 'en-US', 'auto', vi.fn());
+        expect(shortReplay.samplingRate).toBe(24_000);
+
+        const bigStream = owner.synthesizeLocalTtsWavStream('Oversize stream', 'en-US', 'auto', vi.fn());
+        const beforeBigId = worker.lastMessage.requestId as number;
+        await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(beforeBigId));
+        const bigId = worker.lastMessage.requestId as number;
+        worker.reply({requestId: bigId, success: true, chunk: true, chunkIndex: 0, audio: makeWav(17 * 1024 * 1024), samplingRate: 24_000, backend: 'wasm'});
+        worker.reply({requestId: bigId, success: true, done: true, samplingRate: 24_000, backend: 'wasm'});
+        await bigStream;
+
+        const badStitch = owner.synthesizeLocalTtsWavStream('Bad stitch', 'en-US', 'auto', vi.fn());
+        await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(bigId));
+        const badStitchId = worker.lastMessage.requestId as number;
+        worker.reply({requestId: badStitchId, success: true, chunk: true, chunkIndex: 0, audio: new ArrayBuffer(10), backend: 'wasm'});
+        worker.reply({requestId: badStitchId, success: true, chunk: true, chunkIndex: 1, audio: new ArrayBuffer(10), backend: 'wasm'});
+        worker.reply({requestId: badStitchId, success: true, done: true, backend: 'wasm'});
+        await badStitch;
+
+        const emptyStream = owner.synthesizeLocalTtsWavStream('Empty stream', 'en-US', 'auto', vi.fn());
+        await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(badStitchId));
+        worker.reply({requestId: worker.lastMessage.requestId, success: true, done: true, backend: 'wasm'});
+        await expect(emptyStream).rejects.toThrow('本地 TTS 未返回音频');
+
+        const blankStream = owner.synthesizeLocalTtsWavStream('   ', 'en-US', 'auto', vi.fn());
+        const beforeBlankId = worker.lastMessage.requestId as number;
+        await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(beforeBlankId));
+        worker.reply({requestId: worker.lastMessage.requestId, success: false, error: '本地 TTS 文本为空'});
+        await expect(blankStream).rejects.toThrow('本地 TTS 文本为空');
+
+        const uncachedOwner = await loadLocalTtsOwner({isLocalTtsModelCached: vi.fn(async () => false)});
+        await expect(uncachedOwner.synthesizeLocalTtsWavStream('x', 'en-US', 'auto', vi.fn())).rejects.toMatchObject({code: 'local-tts-model-not-downloaded'});
+
+        let finishClear!: () => void;
+        const clearingOwner = await loadLocalTtsOwner({removeLocalTtsModelFiles: () => new Promise<void>(r => { finishClear = r; })});
+        const clearing = clearingOwner.removeLocalTtsModel();
+        await expect(clearingOwner.synthesizeLocalTtsWavStream('x', 'en-US', 'auto', vi.fn())).rejects.toThrow('正在清除');
+        finishClear();
+        await clearing;
+
+        const abortCtrl = new AbortController();
+        const abortCacheOwner = await loadLocalTtsOwner({
+            isLocalTtsModelCached: vi.fn(async () => { abortCtrl.abort(); return true; }),
+        });
+        await expect(abortCacheOwner.synthesizeLocalTtsWavStream('x', 'en-US', 'auto', vi.fn(), abortCtrl.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        for (let turns = 0; turns <= 4; turns += 1) {
+            let resolveCache!: (v: boolean) => void;
+            const microOwner = await loadLocalTtsOwner({
+                isLocalTtsModelCached: () => new Promise<boolean>(r => { resolveCache = r; }),
+            });
+            const ctrl = new AbortController();
+            const p = microOwner.synthesizeLocalTtsWavStream(`cache-micro-${turns}`, 'en-US', 'auto', vi.fn(), ctrl.signal);
+            const settled = p.then(() => undefined, () => undefined);
+            resolveCache(true);
+            for (let i = 0; i < turns; i += 1) await Promise.resolve();
+            ctrl.abort();
+            await settled;
+        }
+        for (let turns = 0; turns <= 6; turns += 1) {
+            const microOwner = await loadLocalTtsOwner();
+            const workerIndex = LocalTtsOwnerFakeWorker.instances.length;
+            const ctrl = new AbortController();
+            const p = microOwner.synthesizeLocalTtsWavStream(`done-micro-${turns}`, 'en-US', 'auto', vi.fn(), ctrl.signal);
+            const settled = p.then(() => undefined, () => undefined);
+            const w = await ownerWorkerAt(workerIndex);
+            w.reply({requestId: w.lastMessage.requestId, success: true, chunk: true, chunkIndex: 0, audio: makeWav(100), samplingRate: 24_000, backend: 'wasm'});
+            w.reply({requestId: w.lastMessage.requestId, success: true, done: true, samplingRate: 24_000, backend: 'wasm'});
+            for (let i = 0; i < turns; i += 1) await Promise.resolve();
+            ctrl.abort();
+            await settled;
+        }
+
+        const disposeOwner = await loadLocalTtsOwner();
+        const raceStream = disposeOwner.synthesizeLocalTtsWavStream('dispose-mid', 'en-US', 'auto', vi.fn());
+        const raceWorker = await ownerWorkerAt(LocalTtsOwnerFakeWorker.instances.length - 1);
+        const raceId = raceWorker.lastMessage.requestId as number;
+        raceWorker.reply({requestId: raceId, success: true, chunk: true, chunkIndex: 0, audio: makeWav(100), samplingRate: 24_000, backend: 'wasm'});
+        disposeOwner.disposeLocalTtsWorker();
+        await expect(raceStream).rejects.toMatchObject({name: 'AbortError'});
+
+        const orphan = new ArrayBuffer(0);
+        expect(getOffscreenLocalTtsHandle(orphan)).toBeUndefined();
+        await expect(readOffscreenLocalTtsHandleBase64(orphan)).rejects.toThrow('句柄已失效');
+        await expect(releaseOffscreenLocalTtsHandle(orphan)).resolves.toBeUndefined();
+        const releaseSpy = vi.fn(async () => undefined);
+        bindOffscreenLocalTtsHandle(orphan, {
+            offscreenAudioId: 'h-1',
+            readBase64: async () => ({audioBase64: 'UklGRg==', contentType: 'audio/wav'}),
+            release: releaseSpy,
+        });
+        expect(getOffscreenLocalTtsHandle(orphan)).toBe('h-1');
+        await expect(readOffscreenLocalTtsHandleBase64(orphan)).resolves.toEqual({audioBase64: 'UklGRg==', contentType: 'audio/wav'});
+        await releaseOffscreenLocalTtsHandle(orphan);
+        expect(releaseSpy).toHaveBeenCalledOnce();
+    });
+
+    it('handles progressive stream handles, stitched buffer handles, eviction, claim timeout, startup fallback, and cleanup in ttsRoutes', async () => {
+        vi.useFakeTimers();
+        const makeWav = (fill: number, pcmLen = 8): ArrayBuffer => {
+            const buf = new ArrayBuffer(44 + pcmLen);
+            const v = new DataView(buf);
+            v.setUint32(4, 36 + pcmLen, true);
+            v.setUint32(24, 24_000, true);
+            v.setUint32(40, pcmLen, true);
+            new Uint8Array(buf, 44).fill(fill);
+            return buf;
+        };
+        const callRoute = (routes: ReturnType<typeof createTtsRoutes>, msg: Record<string, unknown>) =>
+            new Promise<Record<string, unknown>>((resolve) => {
+                routes[msg.type as string]!(msg, {}, (res) => resolve(res as Record<string, unknown>));
+            });
+        const reserveToken = async (routes: ReturnType<typeof createTtsRoutes>, clientRequestId: string) => {
+            const rev = await callRoute(routes, {type: 'READ_SELECTION_TTS_REVISION'});
+            const res = await callRoute(routes, {type: 'RESERVE_SELECTION_TTS', tabId: 1, clientRequestId, expectedRevision: rev.revision});
+            return res.playbackToken as string;
+        };
+
+        const playedPayloads: Record<string, unknown>[] = [];
+        const streamControllers: Array<{appendChunk: ReturnType<typeof vi.fn>; finish: ReturnType<typeof vi.fn>; fail: ReturnType<typeof vi.fn>}> = [];
+        const playStream = vi.fn(async (_req: unknown, _first: unknown, _opts?: {onCancel?: () => void}) => {
+            const ctrl = {appendChunk: vi.fn(), finish: vi.fn(), fail: vi.fn()};
+            streamControllers.push(ctrl);
+            return ctrl;
+        });
+        let emitChunk!: (chunk: import('@/src/features/local-tts/protocol').LocalTtsStreamChunk) => void;
+        let finishStream!: () => void;
+        let failStream!: (err: unknown) => void;
+        let lastStreamSignal!: AbortSignal;
+        const synthesizeWavStream = vi.fn((_req: unknown, onChunk: typeof emitChunk, signal: AbortSignal) => {
+            emitChunk = onChunk;
+            lastStreamSignal = signal;
+            return new Promise<import('@/src/features/local-tts/protocol').LocalTtsStreamResult>((resolve, reject) => {
+                finishStream = () => resolve({voice: 'zf_001', samplingRate: 24_000, backend: 'wasm'});
+                failStream = reject;
+            });
+        });
+        const streamRoutes = createTtsRoutes({
+            ttsPlayer: {
+                play: vi.fn(async (payload: Record<string, unknown>) => { playedPayloads.push(payload); }),
+                playStream,
+                stop: vi.fn(() => true),
+                seek: vi.fn(() => false),
+            },
+            localTts: {synthesize: vi.fn(), synthesizeWavStream, prepare: vi.fn(), status: vi.fn(), removeModel: vi.fn(async () => undefined)},
+        } as never);
+
+        // Missing handle errors & no-op release.
+        const tokMissing = await reserveToken(streamRoutes, 'play-miss');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-miss', playbackToken: tokMissing, offscreenAudioId: 'nonexistent',
+        })).toMatchObject({success: false, errorCode: 'offscreen-audio-missing'});
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: 'nonexistent'}))
+            .toMatchObject({success: false, errorCode: 'offscreen-audio-missing'});
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_RELEASE_AUDIO_HANDLE', offscreenAudioId: 'nonexistent'})).toEqual({success: true});
+
+        // Progressive stream handle path: Chunk 0 resolves synthesize immediately, PLAY claims & replays queued Chunks 1..2, Chunks 3..4 append live, finish ends.
+        const synthStreamP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-1', text: '第一句。第二句。', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(1), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001', timings: [{startChar: 0, endChar: 4, startTime: 0, endTime: 0.5}], backend: 'wasm'});
+        const synthStreamRes = await synthStreamP;
+        expect(synthStreamRes).toMatchObject({success: true, offscreenAudioId: expect.any(String), voice: 'zf_001'});
+        const streamHandleId = synthStreamRes.offscreenAudioId as string;
+
+        emitChunk({audio: makeWav(2), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 1, voice: 'zf_001', timings: [{startChar: 4, endChar: 8, startTime: 0.5, endTime: 1}]});
+        emitChunk({audio: makeWav(2), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 2, voice: 'zf_001'});
+        const tokStream = await reserveToken(streamRoutes, 'play-stream-1');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-stream-1', playbackToken: tokStream, offscreenAudioId: streamHandleId, contentType: 'audio/wav',
+        })).toEqual({success: true});
+        expect(streamControllers[0].appendChunk).toHaveBeenCalledTimes(2);
+        emitChunk({audio: makeWav(3), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 3, voice: 'zf_001', timings: [{startChar: 4, endChar: 8, startTime: 1, endTime: 1.5}]});
+        emitChunk({audio: makeWav(3), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 4, voice: 'zf_001'});
+        expect(streamControllers[0].appendChunk).toHaveBeenCalledTimes(4);
+        finishStream();
+        await Promise.resolve();
+        expect(streamControllers[0].finish).toHaveBeenCalledOnce();
+
+        // Stream handle read as Base64 converts to cached buffer handle; re-reading and PLAY_SELECTION_TTS exercise kind === 'buffer' branches.
+        const synthReadP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-read', text: 'read', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(4), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const readHandleId = (await synthReadP).offscreenAudioId as string;
+        emitChunk({audio: makeWav(5), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 1, voice: 'zf_001'});
+        const readStreamP = callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: readHandleId});
+        finishStream();
+        expect(await readStreamP).toMatchObject({success: true, audioBase64: expect.any(String), contentType: 'audio/wav'});
+        // Second read hits cached kind === 'buffer'.
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: readHandleId}))
+            .toMatchObject({success: true, audioBase64: expect.any(String), contentType: 'audio/wav'});
+        // PLAY_SELECTION_TTS on cached kind === 'buffer' (with and without explicit contentType).
+        const tokBuf1 = await reserveToken(streamRoutes, 'play-buf-1');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-buf-1', playbackToken: tokBuf1, offscreenAudioId: readHandleId,
+        })).toEqual({success: true});
+        expect(playedPayloads.at(-1)!.audioBytes).toBeInstanceOf(Uint8Array);
+        expect(playedPayloads.at(-1)!.contentType).toBe('audio/wav');
+        const tokBuf2 = await reserveToken(streamRoutes, 'play-buf-2');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-buf-2', playbackToken: tokBuf2, offscreenAudioId: readHandleId, contentType: 'audio/ogg',
+        })).toEqual({success: true});
+        expect(playedPayloads.at(-1)!.contentType).toBe('audio/ogg');
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_RELEASE_AUDIO_HANDLE', offscreenAudioId: readHandleId})).toEqual({success: true});
+
+        // Single-chunk stream handle read.
+        const synthReadSingleP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-read-1', text: 'read1', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(4), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const readSingleId = (await synthReadSingleP).offscreenAudioId as string;
+        finishStream();
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: readSingleId}))
+            .toMatchObject({success: true, audioBase64: expect.any(String), contentType: 'audio/wav'});
+
+        // Fill 9 handles to trigger MAX_OFFSCREEN_AUDIO_HANDLES (>8) eviction, convert last to buffer handle, then TTL expiry (>60s), then removeModel clearAllHandles.
+        let lastEvictId = '';
+        for (let i = 0; i < 9; i += 1) {
+            const p = callRoute(streamRoutes, {
+                type: 'LOCAL_TTS_SYNTHESIZE', requestId: `evict-${i}`, text: 'hi', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+            });
+            await Promise.resolve();
+            emitChunk({audio: makeWav(i), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+            lastEvictId = (await p).offscreenAudioId as string;
+            finishStream();
+            await Promise.resolve();
+        }
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: lastEvictId}))
+            .toMatchObject({success: true});
+        await vi.advanceTimersByTimeAsync(60_001);
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: lastEvictId}))
+            .toMatchObject({success: false, errorCode: 'offscreen-audio-missing'});
+        const beforeRemoveP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 'before-remove', text: 'hi', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(1), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        await beforeRemoveP;
+        await callRoute(streamRoutes, {type: 'LOCAL_TTS_REMOVE_MODEL'});
+        expect(lastStreamSignal.aborted).toBe(true);
+
+        // Stream handle failing AFTER chunk 0 propagates to READ and to PLAY.
+        const synthErrReadP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-err-read', text: 'err', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(6), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const errReadId = (await synthErrReadP).offscreenAudioId as string;
+        const readErrP = callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: errReadId});
+        failStream(new Error('stream broke mid-way'));
+        expect(await readErrP).toMatchObject({success: false, error: 'stream broke mid-way'});
+
+        // Stream finished / failed BEFORE PLAY claims it.
+        const synthFinBeforePlay = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-fin-pre', text: 'fin', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(7), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const finPreId = (await synthFinBeforePlay).offscreenAudioId as string;
+        finishStream();
+        await Promise.resolve();
+        const tokFin = await reserveToken(streamRoutes, 'play-fin-pre');
+        await callRoute(streamRoutes, {type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-fin-pre', playbackToken: tokFin, offscreenAudioId: finPreId});
+        expect(streamControllers.at(-1)!.finish).toHaveBeenCalledOnce();
+
+        const synthFailBeforePlay = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-fail-pre', text: 'fail', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(8), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const failPreId = (await synthFailBeforePlay).offscreenAudioId as string;
+        failStream(new Error('late error'));
+        await Promise.resolve();
+        const tokFail = await reserveToken(streamRoutes, 'play-fail-pre');
+        await callRoute(streamRoutes, {type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-fail-pre', playbackToken: tokFail, offscreenAudioId: failPreId});
+        expect(streamControllers.at(-1)!.fail).toHaveBeenCalledOnce();
+
+        // Releasing a finished unclaimed stream handle does not call abort.
+        const synthFinRel = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-fin-rel', text: 'finrel', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(9), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const finRelId = (await synthFinRel).offscreenAudioId as string;
+        finishStream();
+        await Promise.resolve();
+        await callRoute(streamRoutes, {type: 'LOCAL_TTS_RELEASE_AUDIO_HANDLE', offscreenAudioId: finRelId});
+        expect(lastStreamSignal.aborted).toBe(false);
+
+        // Unclaimed stream handle auto-aborts after 15s claim timeout; empty/failed stream before Chunk 0 rejects.
+        const synthTimeoutP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-timeout', text: 'unclaimed', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(9), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        await synthTimeoutP;
+        expect(lastStreamSignal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(lastStreamSignal.aborted).toBe(true);
+
+        const synthEmptyP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-empty', text: 'empty', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        finishStream();
+        expect(await synthEmptyP).toMatchObject({success: false, error: '本地 TTS 未返回音频'});
+
+        const synthFailFirstP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-fail0', text: 'fail0', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        failStream(new Error('first chunk failed'));
+        expect(await synthFailFirstP).toMatchObject({success: false, error: 'first chunk failed'});
+
+        const synthCancelP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-cancel0', text: 'cancel0', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        await callRoute(streamRoutes, {type: 'CANCEL_LOCAL_TTS_OFFSCREEN', requestId: 's-cancel0'});
+        expect(lastStreamSignal.aborted).toBe(true);
+        failStream(new DOMException('aborted', 'AbortError'));
+        expect(await synthCancelP).toMatchObject({success: false, cancelled: true});
+
+        // Stream PLAY startup rejection preserves handle & stream for LOCAL_TTS_READ_AUDIO_HANDLE page fallback,
+        // re-arms 15s claim timeout when unread, and handles already-finished or mid-flight-released handles cleanly.
+        const synthFallbackP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-fallback', text: '第一句。第二句。', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(1), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const fallbackHandleId = (await synthFallbackP).offscreenAudioId as string;
+        playStream.mockRejectedValueOnce(new Error('autoplay blocked'));
+        const tokFallback = await reserveToken(streamRoutes, 'play-fallback');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-fallback', playbackToken: tokFallback, offscreenAudioId: fallbackHandleId,
+        })).toMatchObject({success: false, error: 'autoplay blocked'});
+        expect(lastStreamSignal.aborted).toBe(false);
+        const fallbackReadP = callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: fallbackHandleId});
+        emitChunk({audio: makeWav(2), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 1, voice: 'zf_001'});
+        finishStream();
+        const fallbackRead = await fallbackReadP;
+        expect(fallbackRead).toMatchObject({success: true, contentType: 'audio/wav'});
+        expect(Buffer.from(fallbackRead.audioBase64 as string, 'base64').byteLength).toBe(44 + 16);
+
+        const synthUnreadFailP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-unread-fail', text: 'unread', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(3), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const unreadFailId = (await synthUnreadFailP).offscreenAudioId as string;
+        playStream.mockRejectedValueOnce(new Error('device unavailable'));
+        const tokUnreadFail = await reserveToken(streamRoutes, 'play-unread-fail');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-unread-fail', playbackToken: tokUnreadFail, offscreenAudioId: unreadFailId,
+        })).toMatchObject({success: false, error: 'device unavailable'});
+        expect(lastStreamSignal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect(lastStreamSignal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(lastStreamSignal.aborted).toBe(true);
+
+        const synthFinFailP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-fin-fail', text: 'finished', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(4), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const finFailId = (await synthFinFailP).offscreenAudioId as string;
+        finishStream();
+        await Promise.resolve();
+        playStream.mockRejectedValueOnce(new Error('audio locked'));
+        const tokFinFail = await reserveToken(streamRoutes, 'play-fin-fail');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-fin-fail', playbackToken: tokFinFail, offscreenAudioId: finFailId,
+        })).toMatchObject({success: false, error: 'audio locked'});
+        expect(vi.getTimerCount()).toBe(0);
+        expect(await callRoute(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: finFailId}))
+            .toMatchObject({success: true, audioBase64: expect.any(String), contentType: 'audio/wav'});
+
+        const synthRelDuringStartP = callRoute(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-rel-start', text: 'race', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: makeWav(5), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const relStartId = (await synthRelDuringStartP).offscreenAudioId as string;
+        let rejectPendingStart!: (err: unknown) => void;
+        playStream.mockImplementationOnce(() => new Promise((_res, rej) => { rejectPendingStart = rej; }));
+        const tokRelStart = await reserveToken(streamRoutes, 'play-rel-start');
+        const pendingStartPlay = callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-rel-start', playbackToken: tokRelStart, offscreenAudioId: relStartId,
+        });
+        await Promise.resolve();
+        await callRoute(streamRoutes, {type: 'LOCAL_TTS_RELEASE_AUDIO_HANDLE', offscreenAudioId: relStartId});
+        rejectPendingStart(new Error('start aborted'));
+        expect(await pendingStartPlay).toMatchObject({success: false, error: 'start aborted'});
+        expect(vi.getTimerCount()).toBe(0);
     });
 });

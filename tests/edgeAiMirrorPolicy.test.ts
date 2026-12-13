@@ -204,6 +204,13 @@ describe('edge AI mirror policy and storage budget', () => {
         expect(isMirrorOriginDemoted(EDGE_MIRROR_ORIGINS.huggingface)).toBe(true);
         const demotedOrder = rankModelDownloadOrigins(base, {preference: 'auto', locale: 'en-US'});
         expect(demotedOrder.at(-1)).toBe(EDGE_MIRROR_ORIGINS.huggingface);
+        // Passing options.now past the demotion cooldown expires the demotion before session ordering too
+        const recoveredOrder = rankModelDownloadOrigins(base, {
+            preference: 'auto',
+            locale: 'en-US',
+            now: Date.now() + 5_000,
+        });
+        expect(recoveredOrder[0]).toBe(EDGE_MIRROR_ORIGINS.huggingface);
         expect(isMirrorOriginDemoted(EDGE_MIRROR_ORIGINS.huggingface, Date.now() + 5_000)).toBe(false);
 
         // Promoting hf-mirror must NEVER falsely demote explicit official preference or customMirrorUrl to bucket 3

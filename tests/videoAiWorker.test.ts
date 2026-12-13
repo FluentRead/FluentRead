@@ -325,7 +325,7 @@ describe('视频 AI Worker timestamp parser', () => {
         scope.onmessage({data: {requestId: 3, type: 'transcribe', model: 'small', sourceLanguage: 'en', audio: new Float32Array(16_000).fill(.04)}});
         await waitForWorkerMessages(scope, 3);
         expect(workerMocks.pipeline).toHaveBeenCalledOnce();
-        expect(small).toHaveBeenCalledWith(expect.any(Float32Array), expect.objectContaining({language: 'en', max_new_tokens: 440}));
+        expect(small).toHaveBeenCalledWith(expect.any(Float32Array), expect.objectContaining({language: 'en', max_new_tokens: 64}));
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, model: 'small', encoderDtype: 'fp32', decoderDtype: 'q4'}));
         expect(scope.postMessage.mock.calls[2][0].detectedLanguage).toBeUndefined();
         scope.onmessage({data: {requestId: 4, type: 'prepare', model: 'base'}});
@@ -702,7 +702,7 @@ describe('视频 AI Worker timestamp parser', () => {
         }
     });
 
-    it('auto 异常重复重试复用已检出语种而不重复检测语言，首窗张量在重试前已释放', async () => {
+    it('auto 异常重复重试复用已检出语种及同窗特征与编码张量，重试结束后统一释放', async () => {
         vi.resetModules();
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
@@ -710,17 +710,15 @@ describe('视频 AI Worker timestamp parser', () => {
         webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
         const features: any[] = [], encoders: any[] = [];
         const transcriber: any = vi.fn(async (audio, options) => {
+            const processed = await transcriber.processor(audio);
+            expect(processed.input_features).toBe(features[0]);
+            expect(processed.input_features.disposed).toBe(false);
+            expect(encoders[0].disposed).toBe(false);
+            expect(options.encoder_outputs).toBe(encoders[0]);
             if (transcriber.mock.calls.length === 1) {
-                const processed = await transcriber.processor(audio);
-                expect(processed.input_features).toBe(features[0]);
-                expect(processed.input_features.disposed).toBe(false);
-                expect(options.encoder_outputs).toBe(encoders[0]);
                 return {text: 'Repeated phrase. '.repeat(10), chunks: []};
             }
-            expect(features[0].disposed).toBe(true);
-            expect(encoders[0].disposed).toBe(true);
             expect(options).toMatchObject({language: 'en', no_repeat_ngram_size: 4, repetition_penalty: 1.15});
-            expect(options.encoder_outputs).toBeUndefined();
             return {text: 'A recovered original sentence.', chunks: []};
         });
         transcriber.processor = vi.fn(async () => {
@@ -1117,13 +1115,30 @@ describe('视频 AI Worker timestamp parser', () => {
             expect(buildWhisperTranscriptionGenerationOptions('tiny', language, 10, null).max_new_tokens).toBe(100);
             expect(buildWhisperTranscriptionGenerationOptions('tiny', language, 30, null).max_new_tokens).toBe(128);
         }
-        expect(buildWhisperTranscriptionGenerationOptions('unknown', 'hi', 9.12, null).max_new_tokens).toBe(440);
+        expect(buildWhisperTranscriptionGenerationOptions('unknown', 'hi', 9.12, null).max_new_tokens).toBe(267);
         for (const seconds of [NaN, Infinity, -1]) {
             expect(buildWhisperTranscriptionGenerationOptions('tiny', 'en', seconds, null).max_new_tokens).toBe(24);
         }
         for (const model of ['base', 'small']) {
             expect(buildWhisperTranscriptionGenerationOptions(model, 'auto', 1, null).max_new_tokens).toBe(440);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'en', 0, null).max_new_tokens).toBe(440);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'en', NaN, null).max_new_tokens).toBe(440);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'en', 1, null).max_new_tokens).toBe(64);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'en', 4.5, null).max_new_tokens).toBe(120);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'en', 8, null).max_new_tokens).toBe(176);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'en', 25, null).max_new_tokens).toBe(440);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'ja', 4.5, null).max_new_tokens).toBe(156);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'ja', 17, null).max_new_tokens).toBe(440);
+            expect(buildWhisperTranscriptionGenerationOptions(model, 'hi', 30, null).max_new_tokens).toBe(440);
         }
+    });
+
+    it('同一 lang_to_id 表在连续语言检测中复用已解析候选缓存', () => {
+        const langToId = {'<|en|>': 1, '<|ko|>': 2, '<|zh|>': 3};
+        const first = chooseWhisperSourceLanguage({data: new Float32Array([0, 9, 1, 1]), dims: [1, 1, 4]}, {isMultilingual: true, langToId});
+        const second = chooseWhisperSourceLanguage({data: new Float32Array([0, 1, 1, 9]), dims: [1, 1, 4]}, {isMultilingual: true, langToId});
+        expect(first?.language).toBe('en');
+        expect(second?.language).toBe('zh');
     });
 
     it('从首个 decoder step 的多语语言 token logits 选择韩语并计算置信度', () => {

@@ -52,7 +52,7 @@ export function createSelectionTtsOffscreenAdapter(client: OffscreenClient = ext
                 abort.cleanup();
             }
         },
-        async play(payload: SelectionTtsPlaybackRequest, signal?: AbortSignal): Promise<void> {
+        async play(payload: SelectionTtsPlaybackRequest & {readonly offscreenAudioId?: string}, signal?: AbortSignal): Promise<void> {
             const route = parseSelectionTtsRoute(payload);
             const options = {signal, cancelMessage: {type: 'STOP_SELECTION_TTS', ...route}};
             const checkCancelled = () => {

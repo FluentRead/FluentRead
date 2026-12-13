@@ -1195,7 +1195,7 @@ describe('Offscreen platform client', () => {
                 if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
                     attemptTimes.push(Date.now() - startedAt);
                     readyAttempts += 1;
-                    callback({success: true, ready: readyAttempts >= 7});
+                    callback({success: true, ready: readyAttempts >= 8});
                 }
             }),
         };
@@ -1209,7 +1209,7 @@ describe('Offscreen platform client', () => {
         const ensure = client.ensureDocument();
         await vi.advanceTimersByTimeAsync(1_200);
         await expect(ensure).resolves.toBeUndefined();
-        expect(attemptTimes).toEqual([0, 25, 75, 175, 375, 775, 1175]);
+        expect(attemptTimes).toEqual([0, 10, 30, 70, 150, 310, 630, 1030]);
         expect(vi.getTimerCount()).toBe(0);
 
         const timeoutRuntime: OffscreenRuntimeApi = {
@@ -1387,5 +1387,39 @@ describe('Offscreen platform client', () => {
             .resolves.toEqual({success: true, recovered: true});
         expect(closeDocument).toHaveBeenCalledOnce();
         expect(createDocument).toHaveBeenCalledOnce();
+    });
+
+    it('recovers from an early cold-start READY miss on the 10ms first retry backoff', async () => {
+        vi.useFakeTimers();
+        let runtimeError: {message?: string} | undefined;
+        let readyCalls = 0;
+        const runtime: OffscreenRuntimeApi = {
+            get lastError() { return runtimeError; },
+            getContexts: vi.fn(async () => []),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    readyCalls += 1;
+                    if (readyCalls === 1) {
+                        runtimeError = {message: 'Could not establish connection. Receiving end does not exist.'};
+                        callback(undefined);
+                        runtimeError = undefined;
+                        return;
+                    }
+                    callback({success: true, ready: true});
+                    return;
+                }
+                callback({success: true, fast: true});
+            }),
+        };
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({createDocument: vi.fn(async () => undefined)}),
+        });
+
+        const pending = client.send<{success: boolean; fast: boolean}>({type: 'PING'});
+        await vi.advanceTimersByTimeAsync(10);
+        await expect(pending).resolves.toEqual({success: true, fast: true});
+        expect(readyCalls).toBe(2);
+        expect(vi.getTimerCount()).toBe(0);
     });
 });

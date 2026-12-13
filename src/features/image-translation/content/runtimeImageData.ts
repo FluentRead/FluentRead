@@ -1,6 +1,6 @@
 /**
  * @file src/features/image-translation/content/runtimeImageData.ts
- * 文件职责：实现网页图片的受控读取、同源 data/blob 快速直读、画布无损 PNG 编码、CORS 与后台授权回退以及图片加载/解码辅助函数。
+ * 文件职责：实现网页图片的受控读取、同源 data/blob/http(s) 快速直读（含静态与 EXIF 恒等方向校验）、画布无损 PNG 编码、CORS 与后台授权回退以及图片加载/解码辅助函数。
  * 主要内容：导出 readPageImageInCors、readAuthorizedImage、getImageData、waitForImageReady 与 loadImage。
  * 模块边界：仅操作传入的 HTMLImageElement 与取消/超时信号；不读写运行时状态或覆盖层 DOM。
  */
@@ -18,6 +18,124 @@ import {
 const FAST_RASTER_DATA_URL = /^data:image\/(?:png|jpeg|jpg|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
 const FAST_RASTER_MIME = /^image\/(?:png|jpeg|jpg|webp|avif)$/i;
 const MAX_DIRECT_DATA_URL_LENGTH = Math.ceil(MAX_REMOTE_IMAGE_BYTES * 4 / 3) + 64;
+const RAW_IMAGE_HEADER_BYTES = 65_536;
+const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10] as const;
+const ANIMATED_PNG_CHUNKS = new Set(['acTL', 'fcTL', 'fdAT']);
+const AVIF_TRANSFORM_BOXES = new Set(['irot', 'imir', 'Exif']);
+
+function readUint16(bytes: Uint8Array, offset: number, littleEndian: boolean): number {
+    return littleEndian ? bytes[offset] | (bytes[offset + 1] << 8) : (bytes[offset] << 8) | bytes[offset + 1];
+}
+
+function readUint32(bytes: Uint8Array, offset: number, littleEndian: boolean): number {
+    return littleEndian
+        ? (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0
+        : ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+}
+
+function readFourCC(bytes: Uint8Array, offset: number): string {
+    return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+}
+
+/** 校验 TIFF/EXIF 方向为恒等（缺省或 1）；非 1 或结构不完整保守回退 Canvas 以与页面渲染方向一致。 */
+function hasIdentityTiffOrientation(bytes: Uint8Array, start: number, end: number): boolean {
+    if (end - start < 8) return false;
+    const littleEndian = bytes[start] === 0x49 && bytes[start + 1] === 0x49;
+    if (!littleEndian && !(bytes[start] === 0x4d && bytes[start + 1] === 0x4d)) return false;
+    if (readUint16(bytes, start + 2, littleEndian) !== 42) return false;
+    const ifdPos = start + readUint32(bytes, start + 4, littleEndian);
+    if (ifdPos < start + 8 || ifdPos + 2 > end) return false;
+    const count = readUint16(bytes, ifdPos, littleEndian);
+    let entryPos = ifdPos + 2;
+    if (entryPos + count * 12 > end) return false;
+    for (let i = 0; i < count; i++, entryPos += 12) {
+        if (readUint16(bytes, entryPos, littleEndian) !== 0x0112) continue;
+        return readUint16(bytes, entryPos + 8, littleEndian) === 1;
+    }
+    return true;
+}
+
+function isStaticIdentityJpeg(bytes: Uint8Array): boolean {
+    if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+    let offset = 2;
+    for (let segments = 0; segments < 64 && offset + 2 <= bytes.length; segments++) {
+        if (bytes[offset] !== 0xff) return false;
+        while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+        if (offset >= bytes.length) return false;
+        const marker = bytes[offset++];
+        if (marker === 0xda || marker === 0xd9) return true;
+        if (offset + 2 > bytes.length) return false;
+        const length = readUint16(bytes, offset, false);
+        const payloadStart = offset + 2;
+        const next = offset + length;
+        if (length < 2 || next > bytes.length) return false;
+        if (marker === 0xe1 && length >= 8 && readFourCC(bytes, payloadStart) === 'Exif'
+            && bytes[payloadStart + 4] === 0 && bytes[payloadStart + 5] === 0
+            && !hasIdentityTiffOrientation(bytes, payloadStart + 6, next)) {
+            return false;
+        }
+        offset = next;
+    }
+    return false;
+}
+
+function isStaticIdentityPng(bytes: Uint8Array, totalSize: number): boolean {
+    if (bytes.length < 8 || !PNG_SIGNATURE.every((value, index) => bytes[index] === value)) return false;
+    let offset = 8, seenIdat = false;
+    for (let chunks = 0; chunks < 256 && offset + 8 <= bytes.length; chunks++) {
+        const size = readUint32(bytes, offset, false);
+        const type = readFourCC(bytes, offset + 4);
+        const dataStart = offset + 8;
+        const next = dataStart + size + 4;
+        if (ANIMATED_PNG_CHUNKS.has(type)) return false;
+        if (type === 'eXIf' && (next > bytes.length || !hasIdentityTiffOrientation(bytes, dataStart, dataStart + size))) return false;
+        if (type === 'IDAT') seenIdat = true;
+        if (type === 'IEND') return seenIdat;
+        if (next > bytes.length) return seenIdat && next <= totalSize;
+        offset = next;
+    }
+    return seenIdat && offset < totalSize;
+}
+
+function isStaticIdentityWebp(bytes: Uint8Array): boolean {
+    if (bytes.length < 16 || readFourCC(bytes, 0) !== 'RIFF' || readFourCC(bytes, 8) !== 'WEBP') return false;
+    const chunk = readFourCC(bytes, 12);
+    if (chunk === 'VP8 ' || chunk === 'VP8L') return true;
+    // VP8X bit 0x02 = 动画，bit 0x08 = EXIF；任一置位保守回退 Canvas。
+    return chunk === 'VP8X' && bytes.length >= 21 && (bytes[20] & 0x0a) === 0;
+}
+
+function isStaticIdentityAvif(bytes: Uint8Array): boolean {
+    if (bytes.length < 16 || readFourCC(bytes, 4) !== 'ftyp') return false;
+    const ftypSize = readUint32(bytes, 0, false);
+    if (ftypSize < 16 || ftypSize > bytes.length) return false;
+    for (let pos = 8; pos + 4 <= ftypSize; pos += 4) {
+        if (pos !== 12 && readFourCC(bytes, pos) === 'avis') return false;
+    }
+    for (let i = ftypSize; i + 4 <= bytes.length; i++) {
+        if ((bytes[i] === 0x69 || bytes[i] === 0x45) && AVIF_TRANSFORM_BOXES.has(readFourCC(bytes, i))) return false;
+    }
+    return true;
+}
+
+/** 校验原始光栅字节为单帧静态且无非恒等 EXIF/旋转变换，保证与 Canvas 路径渲染一致。 */
+function isStaticIdentityRasterBytes(mime: string, bytes: Uint8Array, totalSize: number): boolean {
+    if (mime === 'image/png') return isStaticIdentityPng(bytes, totalSize);
+    if (mime === 'image/webp') return isStaticIdentityWebp(bytes);
+    if (mime === 'image/avif') return isStaticIdentityAvif(bytes);
+    return isStaticIdentityJpeg(bytes);
+}
+
+function isSameOriginHttpSource(source: string): boolean {
+    if (!/^https?:\/\//i.test(source)) return false;
+    const origin = typeof location !== 'undefined' ? location.origin : '';
+    if (!origin || origin === 'null') return false;
+    try {
+        return new URL(source).origin === origin;
+    } catch {
+        return false;
+    }
+}
 
 /** 先使用网页自己的 CORS 权限读取，整个网络与响应体阶段都可取消且有时限。 */
 export function readPageImageInCors(source: string, signal?: AbortSignal, timeoutMs = IMAGE_READ_TIMEOUT_MS): Promise<string> {
@@ -83,8 +201,8 @@ function readBlobAsDataUrl(blob: Blob, deadline: number, signal?: AbortSignal): 
     });
 }
 
-/** 在尺寸无需缩小时直接读取同源光栅 blob: 原始字节，跳过主线程 Canvas 绘制与高膨胀 PNG 复编码。 */
-async function tryReadBlobImageData(source: string, deadline: number, signal?: AbortSignal): Promise<string | null> {
+/** 在尺寸无需缩小时直接读取同源光栅 blob:/http(s): 原始字节（仅单帧且无方向旋转），跳过主线程 Canvas 绘制与高膨胀 PNG 复编码。 */
+async function tryReadRawImageData(source: string, deadline: number, signal?: AbortSignal): Promise<string | null> {
     if (typeof fetch !== 'function' || typeof FileReader !== 'function') return null;
     const remaining = deadline - performance.now();
     if (remaining <= 0) throw new Error('图片读取超时');
@@ -94,7 +212,10 @@ async function tryReadBlobImageData(source: string, deadline: number, signal?: A
     const timer = setTimeout(() => {timedOut = true; controller.abort();}, remaining);
     signal?.addEventListener('abort', onAbort, {once: true});
     try {
-        const response = await fetch(source, {signal: controller.signal});
+        const init: RequestInit = source.startsWith('blob:')
+            ? {signal: controller.signal}
+            : {signal: controller.signal, cache: 'force-cache', credentials: 'same-origin'};
+        const response = await fetch(source, init);
         if (signal?.aborted) throw createImageAbortError();
         if (timedOut) throw new Error('图片读取超时');
         if (!response.ok) return null;
@@ -103,6 +224,10 @@ async function tryReadBlobImageData(source: string, deadline: number, signal?: A
         if (timedOut) throw new Error('图片读取超时');
         const mime = blob.type.split(';', 1)[0].trim().toLowerCase();
         if (!FAST_RASTER_MIME.test(mime) || blob.size <= 0 || blob.size > MAX_REMOTE_IMAGE_BYTES) return null;
+        const head = new Uint8Array(await blob.slice(0, RAW_IMAGE_HEADER_BYTES).arrayBuffer());
+        if (signal?.aborted) throw createImageAbortError();
+        if (timedOut) throw new Error('图片读取超时');
+        if (!isStaticIdentityRasterBytes(mime, head, blob.size)) return null;
         return await readBlobAsDataUrl(blob, deadline, signal);
     } catch (error) {
         if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw createImageAbortError();
@@ -132,8 +257,8 @@ export async function getImageData(
         if (source.startsWith('data:') && source.length <= MAX_DIRECT_DATA_URL_LENGTH && FAST_RASTER_DATA_URL.test(source)) {
             return source;
         }
-        if (source.startsWith('blob:')) {
-            const direct = await tryReadBlobImageData(source, deadline, options.signal);
+        if (source.startsWith('blob:') || isSameOriginHttpSource(source)) {
+            const direct = await tryReadRawImageData(source, deadline, options.signal);
             if (direct) return direct;
         }
     }

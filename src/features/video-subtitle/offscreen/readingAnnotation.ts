@@ -1,12 +1,13 @@
 /**
  * @file src/features/video-subtitle/offscreen/readingAnnotation.ts
  * 文件职责：拥有离屏页面中的唯一读音标注 Worker 与有界请求队列。
- * 主要内容：按需启动模块 Worker，串行处理有界请求，取消时立即结算页面等待但保留正在下载或初始化的共享词典；校验请求编号和回复语言，为首次下载保留有界等待，超时或 Worker 错误后回收实例以允许后续重试，空闲三十秒释放词典内存。
+ * 主要内容：按需启动模块 Worker，串行处理有界请求，取消时立即结算页面等待但保留正在下载或初始化的共享词典；校验请求编号和回复语言，为首次下载保留有界等待，超时或 Worker 错误后回收实例以允许后续重试，默认按设备内存空闲 60–180 秒后释放词典内存。
  * 模块边界：不在离屏主线程加载词典、分词或转写，不创建离屏文档；浏览器 Worker 创建由 app composition root 注入，纯消息契约由 core 拥有。
  */
 import {isReadingAnnotationWorkerResponse, type ReadingAnnotationInput, type VideoReadingAnnotation} from '@/src/core/messaging/readingAnnotation';
 import {isMessageRecord} from '@/src/core/messaging/validation';
 import {READING_ANNOTATION_WORKER_TIMEOUT_MS} from '@/src/core/readingAnnotation';
+import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 
 interface Ports {createWorker(): Worker; timeoutMs?: number; idleMs?: number}
 interface Job {
@@ -44,7 +45,7 @@ export function createReadingAnnotationRuntime(ports: Ports) {
   };
   const scheduleIdle = () => {
     if (!worker || active || queue.length || disposed) return;
-    idle = setTimeout(stopWorker, ports.idleMs ?? 30_000);
+    idle = setTimeout(stopWorker, ports.idleMs ?? localModelIdleMs());
   };
   const finish = (value: VideoReadingAnnotation | null, failed = false, error?: unknown) => {
     const job = active;

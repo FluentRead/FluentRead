@@ -30,7 +30,7 @@ vi.mock('@/src/features/image-translation/services/mangaOcrAssets',()=>({
 vi.mock('@/src/shared/onnx/resources', async importOriginal => {
     const resources = await importOriginal<typeof import('@/src/shared/onnx/resources')>();
     mocks.realInitialization = resources.paceLocalInitialization;
-    return {...resources, paceLocalInitialization: <T>(operation: () => Promise<T>) => mocks.initialization(operation)};
+    return {...resources, paceLocalInitialization: <T>(operation: () => Promise<T>, options?: Parameters<typeof resources.paceLocalInitialization>[1]) => mocks.initialization(operation, options)};
 });
 vi.mock('@/src/features/image-translation/services/mangaOcr', () => ({createBrowserMangaOcr: mocks.createOcr}));
 vi.mock('@/src/features/image-translation/services/mangaInpainting', () => ({createBrowserMangaInpainter: mocks.createPainter}));
@@ -807,5 +807,64 @@ describe('Worker 协作取消消息协议', () => {
         expect(terminal().find(r => r.requestId === 606)).toBeUndefined();
         await vi.advanceTimersByTimeAsync(200);
         expect(terminal().find(r => r.requestId === 606)).toMatchObject({success: true});
+    });
+
+    it('recognize 接收转移 ImageBitmap 直传 OCR 并在成功、排队取消或初始化失败时始终关闭位图', async () => {
+        const makeBitmap = () => ({width: 128, height: 128, close: vi.fn()} as unknown as ImageBitmap);
+
+        // 1. 正常路径：透传 bitmap 且不依赖 image 字符串，并在 finally 关闭位图
+        const okBitmap = makeBitmap();
+        const ok = await send({requestId: 701, type: 'recognize', bitmap: okBitmap});
+        expect(ok).toMatchObject({success: true});
+        expect(ocr.recognize).toHaveBeenLastCalledWith('', expect.objectContaining({bitmap: okBitmap}));
+        expect(okBitmap.close).toHaveBeenCalledOnce();
+
+        // 2. 排队取消：跳过 OCR 仍关闭位图，避免显存泄漏
+        const gate = deferred<{results: unknown[]}>();
+        ocr.recognize.mockReturnValueOnce(gate.promise);
+        scope.onmessage!({data: {requestId: 702, type: 'recognize', image: 'busy', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        const abortedBitmap = makeBitmap();
+        scope.onmessage!({data: {requestId: 703, type: 'recognize', bitmap: abortedBitmap, cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 703, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        gate.resolve({results: []});
+        await flush();
+        expect(terminal().find(r => r.requestId === 703)).toMatchObject({success: false, aborted: true});
+        expect(abortedBitmap.close).toHaveBeenCalledOnce();
+
+        // 3. 初始化抛错时也关闭位图
+        expect(await send({requestId: 704, type: 'dispose-ocr'})).toMatchObject({success: true});
+        mocks.createOcr.mockRejectedValueOnce(new Error('ocr init boom'));
+        const failBitmap = makeBitmap();
+        const failed = await send({requestId: 705, type: 'recognize', bitmap: failBitmap});
+        expect(failed).toMatchObject({success: false, error: 'ocr init boom'});
+        expect(failBitmap.close).toHaveBeenCalledOnce();
+    });
+
+    it('WebGPU 会话创建跳过初始化节拍休眠，纯 CPU(wasm) 会话保留初始化节拍休眠', async () => {
+        const ort = await import('onnxruntime-web/webgpu');
+        mocks.initialization.mockImplementation((operation, options) => mocks.realInitialization!(operation, options));
+        mocks.create.mockImplementation(async () => {
+            vi.advanceTimersByTime(500);
+            return segSession();
+        });
+        // WebGPU 连续创建两次会话（字符串 EP 与对象 EP）：不触发 3/7 冷却，0ms 额外等待
+        const gpuStart = performance.now();
+        await ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['webgpu', 'wasm']});
+        await ort.InferenceSession.create(new Uint8Array(1), {executionProviders: [{name: 'webgpu'}]});
+        expect(performance.now() - gpuStart).toBe(1000);
+        expect(mocks.initialization).toHaveBeenNthCalledWith(1, expect.any(Function), {skipRest: true});
+        expect(mocks.initialization).toHaveBeenNthCalledWith(2, expect.any(Function), {skipRest: true});
+
+        // 纯 WASM 连续创建两次会话：第一次 500ms 后设置 3/7 (~214ms) 冷却，第二次被节拍阻塞
+        const cpuFirst = ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']});
+        await cpuFirst;
+        expect(mocks.initialization).toHaveBeenNthCalledWith(3, expect.any(Function), undefined);
+        let secondDone = false;
+        const cpuSecond = ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']}).then(() => { secondDone = true; });
+        await vi.advanceTimersByTimeAsync(50);
+        expect(secondDone).toBe(false);
+        await vi.advanceTimersByTimeAsync(300);
+        await cpuSecond;
+        expect(secondDone).toBe(true);
     });
 });

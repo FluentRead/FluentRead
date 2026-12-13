@@ -36,7 +36,9 @@ import {
     LocalTtsLanguageUnsupportedError,
     LocalTtsModelNotDownloadedError,
     type LocalTtsAudio,
+    type LocalTtsStreamChunk,
     type LocalTtsStreamChunkPacket,
+    type LocalTtsStreamResult,
     parseLocalTtsWorkerResponse,
     type LocalTtsWorkerRequest as WorkerRequest,
     type LocalTtsWorkerResponse as WorkerResponse,
@@ -51,14 +53,35 @@ interface PendingWorkerRequest {
     signal: AbortSignal;
     onAbort: () => void;
     onChunk?: (packet: LocalTtsStreamChunkPacket) => void;
+    onWavChunk?: (response: WorkerResponse) => void;
+}
+
+interface DrainingCancel {
+    readonly requestId: number;
+    readonly timer: number;
+    readonly promise: Promise<void>;
+    readonly finish: () => void;
+}
+
+interface InFlightAudioSynthesis {
+    readonly promise: Promise<LocalTtsAudio>;
+    readonly controller: AbortController;
+    waiters: number;
 }
 
 const SYNTHESIS_TIMEOUT_MS = 120_000;
+const WARM_GPU_INFERENCE_TIMEOUT_MS = 20_000;
+const CANCEL_DRAIN_GRACE_MS = 1_500;
+const LOCAL_TTS_CACHE_MAX_ENTRIES = 24;
+const LOCAL_TTS_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 
 let worker: Worker | null = null;
+let workerModelWarm = false;
+let workerBackend: LocalTtsWorkerBackend | undefined;
 let workerGeneration = 0;
 let workerRequestId = 0;
 let pendingRequests = new Map<number, PendingWorkerRequest>();
+let drainingCancel: DrainingCancel | null = null;
 let idleDisposeTimer: number | undefined;
 const runInTtsQueue = createLocalInferenceBudget(1);
 // Worker 重建允许 CPU 回退；显式释放才作废整批在途/排队的调用。
@@ -69,11 +92,55 @@ let preparingModels = 0;
 let removingModel = false;
 // 记录当前离屏会话内已证实的 GPU 不可用状态，避免空闲回收重建 Worker 后重复消耗 60 秒探测。
 let sessionGpuUnavailable = false;
+const audioCache = new Map<string, LocalTtsAudio>();
+let audioCacheBytes = 0;
+const inFlightAudio = new Map<string, InFlightAudioSynthesis>();
 
 function normalizeLocalTtsSpeed(speed: number): number {
     return typeof speed === 'number' && Number.isFinite(speed)
-        ? Math.min(2, Math.max(0.5, speed))
+        ? Math.round(Math.min(2, Math.max(0.5, speed)) * 100) / 100
         : 1;
+}
+
+function buildAudioCacheKey(voice: string, speed: number, text: string): string | null {
+    const trimmed = text.trim();
+    return trimmed ? `${voice}|${speed}|${trimmed}` : null;
+}
+
+function getCachedAudio(key: string): LocalTtsAudio | undefined {
+    const cached = audioCache.get(key);
+    if (!cached) return undefined;
+    audioCache.delete(key);
+    audioCache.set(key, cached);
+    return {...cached};
+}
+
+function storeCachedAudio(key: string, audio: LocalTtsAudio): void {
+    const bytes = audio.audio.byteLength;
+    if (bytes <= 0 || bytes > LOCAL_TTS_CACHE_MAX_BYTES) return;
+    while (audioCache.size > 0 && (audioCache.size >= LOCAL_TTS_CACHE_MAX_ENTRIES || audioCacheBytes + bytes > LOCAL_TTS_CACHE_MAX_BYTES)) {
+        const oldestKey = audioCache.keys().next().value!;
+        const oldest = audioCache.get(oldestKey)!;
+        audioCacheBytes -= oldest.audio.byteLength;
+        audioCache.delete(oldestKey);
+    }
+    audioCache.set(key, audio);
+    audioCacheBytes += bytes;
+}
+
+function clearAudioCache(): void {
+    audioCache.clear();
+    audioCacheBytes = 0;
+    for (const entry of inFlightAudio.values()) entry.controller.abort();
+    inFlightAudio.clear();
+}
+
+function clearDrainingCancel(): void {
+    const current = drainingCancel;
+    if (!current) return;
+    drainingCancel = null;
+    window.clearTimeout(current.timer);
+    current.finish();
 }
 
 const createAbortError = () => createWorkerAbortError('本地 TTS 请求已取消');
@@ -124,7 +191,10 @@ function rejectPending(error: Error): void {
 
 function terminateWorker(error?: Error): void {
     workerGeneration++;
+    workerModelWarm = false;
+    workerBackend = undefined;
     clearIdleDispose();
+    clearDrainingCancel();
     const current = worker;
     worker = null;
     sharedLocalModelResidency.markDisposed('local-tts');
@@ -140,6 +210,11 @@ function getWorker(): Worker {
         if (worker !== next) return;
         const requestId = readWorkerRequestId(event.data);
         if (requestId === undefined) return;
+        if (drainingCancel && drainingCancel.requestId === requestId) {
+            clearDrainingCancel();
+            if (pendingRequests.size === 0 && activeSyntheses === 0) scheduleIdleDispose();
+            return;
+        }
         const pending = pendingRequests.get(requestId);
         if (!pending) return;
         let response: WorkerResponse;
@@ -159,6 +234,8 @@ function getWorker(): Worker {
                 pending.reject(new Error('本地 TTS 流式音频分片缺少必要字段'));
                 return;
             }
+            workerModelWarm = true;
+            if (response.backend !== undefined) workerBackend = response.backend;
             pending.onChunk?.({
                 requestId: response.requestId,
                 generation: response.generation ?? 1,
@@ -173,10 +250,20 @@ function getWorker(): Worker {
             });
             return;
         }
+        if (response.success && response.chunk === true) {
+            workerModelWarm = true;
+            if (response.backend !== undefined) workerBackend = response.backend;
+            pending.onWavChunk?.(response);
+            return;
+        }
         pendingRequests.delete(requestId);
         window.clearTimeout(pending.timeout);
         pending.signal.removeEventListener('abort', pending.onAbort);
-        if (response.success) pending.resolve(response);
+        if (response.success) {
+            workerModelWarm = true;
+            if (response.backend !== undefined) workerBackend = response.backend;
+            pending.resolve(response);
+        }
         else if (response.retryWithCpu === true) {
             sessionGpuUnavailable = true;
             const error = createWorkerLifecycleError(response.error || '本地 TTS GPU Worker 失败，准备使用 CPU 重试');
@@ -201,12 +288,17 @@ function requestWorker(
     timeoutMs: number,
     signal: AbortSignal,
     onChunk?: (packet: LocalTtsStreamChunkPacket) => void,
+    onWavChunk?: (response: WorkerResponse) => void,
 ): Promise<WorkerResponse> {
     clearIdleDispose();
     const generation = workerGeneration;
-    return withLocalInferenceBudget(() => {
-        if (generation !== workerGeneration) throw createAbortError();
-        return requestWorkerNow(message, timeoutMs, signal, onChunk);
+    const cancelGen = cancellationGeneration;
+    return withLocalInferenceBudget(async () => {
+        if (generation !== workerGeneration || cancelGen !== cancellationGeneration) throw createAbortError();
+        if (drainingCancel) {
+            await awaitCancellable(drainingCancel.promise, signal, synthesisLifetime.signal);
+        }
+        return requestWorkerNow(message, timeoutMs, signal, onChunk, onWavChunk);
     }, signal);
 }
 
@@ -215,6 +307,7 @@ function requestWorkerNow(
     timeoutMs: number,
     signal: AbortSignal,
     onChunk?: (packet: LocalTtsStreamChunkPacket) => void,
+    onWavChunk?: (response: WorkerResponse) => void,
 ): Promise<WorkerResponse> {
     if (signal.aborted) return Promise.reject(createAbortError());
     clearIdleDispose();
@@ -222,11 +315,43 @@ function requestWorkerNow(
     const releaseResidency = sharedLocalModelResidency.acquire('local-tts', () => terminateWorker());
     const requestId = ++workerRequestId;
     return new Promise<WorkerResponse>((resolve, reject) => {
+        let posted = false;
         const timeout = window.setTimeout(() => {
             terminateWorker(createWorkerLifecycleError(`本地 TTS Worker 超过 ${timeoutMs / 1000} 秒，已终止以保护浏览器性能`));
         }, timeoutMs);
-        const onAbort = () => terminateWorker(createAbortError());
-        pendingRequests.set(requestId, {resolve, reject, timeout, signal, onAbort, ...(onChunk ? {onChunk} : {})});
+        const beginCooperativeCancel = () => {
+            window.clearTimeout(timeout);
+            signal.removeEventListener('abort', onAbort);
+            pendingRequests.delete(requestId);
+            let finish!: () => void;
+            const promise = new Promise<void>((done) => { finish = done; });
+            const timer = window.setTimeout(() => {
+                terminateWorker(createWorkerLifecycleError('本地 TTS Worker 取消排空超时，已终止以保护浏览器性能'));
+            }, CANCEL_DRAIN_GRACE_MS);
+            drainingCancel = {requestId, timer, promise, finish};
+            try {
+                currentWorker.postMessage({requestId, type: 'cancel'});
+            } catch {
+                terminateWorker();
+            }
+            reject(createAbortError());
+        };
+        const onAbort = () => {
+            if (posted && workerModelWarm && message.type === 'synthesize') {
+                beginCooperativeCancel();
+            } else {
+                terminateWorker(createAbortError());
+            }
+        };
+        pendingRequests.set(requestId, {
+            resolve,
+            reject,
+            timeout,
+            signal,
+            onAbort,
+            ...(onChunk ? {onChunk} : {}),
+            ...(onWavChunk ? {onWavChunk} : {}),
+        });
         if (signal.aborted) {
             onAbort();
             return;
@@ -234,6 +359,7 @@ function requestWorkerNow(
         signal.addEventListener('abort', onAbort, {once: true});
         try {
             currentWorker.postMessage({requestId, ...message});
+            posted = true;
         } catch (error) {
             window.clearTimeout(timeout);
             signal.removeEventListener('abort', onAbort);
@@ -251,22 +377,36 @@ async function requestWorkerWithCpuFallback(
     signal: AbortSignal,
     onChunk?: (packet: LocalTtsStreamChunkPacket) => void,
     canRetryWithCpu: () => boolean = () => true,
+    onWavChunk?: (response: WorkerResponse) => void,
 ): Promise<WorkerResponse> {
     const effectiveMessage = sessionGpuUnavailable && message.device === undefined
         ? {...message, device: 'wasm' as const}
         : message;
     const deadlineAt = Date.now() + timeoutMs;
     const generation = cancellationGeneration;
+    const warmGpuInference = workerModelWarm
+        && workerBackend === 'webgpu'
+        && message.type === 'synthesize'
+        && effectiveMessage.device !== 'wasm';
     const firstAttemptTimeout = effectiveMessage.device === 'wasm'
         ? timeoutMs
-        : Math.max(1, Math.floor(timeoutMs / 2));
+        : warmGpuInference
+            ? Math.min(WARM_GPU_INFERENCE_TIMEOUT_MS, Math.max(1, Math.floor(timeoutMs / 2)))
+            : Math.max(1, Math.floor(timeoutMs / 2));
+    let wavChunkEmitted = false;
+    const trackWavChunk = onWavChunk
+        ? (chunk: WorkerResponse) => {
+            wavChunkEmitted = true;
+            onWavChunk(chunk);
+        }
+        : undefined;
     try {
-        return await requestWorker(effectiveMessage, firstAttemptTimeout, signal, onChunk);
+        return await requestWorker(effectiveMessage, firstAttemptTimeout, signal, onChunk, trackWavChunk);
     } catch (error) {
         if (signal.aborted || generation !== cancellationGeneration) throw createAbortError();
         const remainingMs = deadlineAt - Date.now();
-        if (!isWorkerLifecycleError(error) || effectiveMessage.device === 'wasm' || remainingMs <= 0 || !canRetryWithCpu()) throw error;
-        const result = await requestWorker({...effectiveMessage, device: 'wasm'}, remainingMs, signal, onChunk);
+        if (wavChunkEmitted || !isWorkerLifecycleError(error) || effectiveMessage.device === 'wasm' || remainingMs <= 0 || !canRetryWithCpu()) throw error;
+        const result = await requestWorker({...effectiveMessage, device: 'wasm'}, remainingMs, signal, onChunk, trackWavChunk);
         sessionGpuUnavailable = true;
         return result;
     }
@@ -339,7 +479,7 @@ export async function prepareLocalTtsModel(
             };
         } finally {
             activeSyntheses -= 1;
-            if (worker && pendingRequests.size === 0 && activeSyntheses === 0) scheduleIdleDispose();
+            if (worker && pendingRequests.size === 0 && activeSyntheses === 0 && !drainingCancel) scheduleIdleDispose();
         }
     } finally {
         preparingModels -= 1;
@@ -366,27 +506,22 @@ export async function getLocalTtsModelStatus(): Promise<{
     };
 }
 
-export async function synthesizeLocalTts(
+async function executeSynthesis(
     text: string,
-    language: string,
-    preferredVoice: unknown,
-    signal?: AbortSignal,
-    speed = 1,
+    voice: string,
+    normalizedSpeed: number,
+    signal: AbortSignal | undefined,
+    generation: number,
+    lifetime: AbortSignal,
+    cacheKey: string | null,
 ): Promise<LocalTtsAudio> {
-    if (signal?.aborted) throw createAbortError();
-    if (removingModel) throw new Error('正在清除本地 TTS 模型，请稍后重试');
-    if (!supportsLocalTtsLanguage(language)) throw new LocalTtsLanguageUnsupportedError(language);
     // 文件校验和共享预算等待也属于本次请求，先撤销上一轮空闲回收。
     clearIdleDispose();
-    const generation = cancellationGeneration;
-    const lifetime = synthesisLifetime.signal;
     activeSyntheses += 1;
     try {
         if (!(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
         if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
 
-        const voice = localTtsVoiceForLanguage(language, preferredVoice);
-        const normalizedSpeed = normalizeLocalTtsSpeed(speed);
         const response = await runSerial(linkedSignal => {
             return requestWorkerWithCpuFallback({
                 type: 'synthesize',
@@ -397,16 +532,225 @@ export async function synthesizeLocalTts(
         }, signal, lifetime);
         if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
         if (!response.audio) throw new Error('本地 TTS 未返回音频');
-        return {
+        const result: LocalTtsAudio = {
             audio: response.audio,
             ...(response.timings === undefined ? {} : {timings: response.timings}),
             contentType: 'audio/wav',
             voice,
             backend: response.backend,
         };
+        if (cacheKey !== null) storeCachedAudio(cacheKey, result);
+        return result;
     } finally {
         activeSyntheses -= 1;
-        if (worker && pendingRequests.size === 0 && activeSyntheses === 0) scheduleIdleDispose();
+        if (worker && pendingRequests.size === 0 && activeSyntheses === 0 && !drainingCancel) scheduleIdleDispose();
+    }
+}
+
+export async function synthesizeLocalTts(
+    text: string,
+    language: string,
+    preferredVoice: unknown,
+    signal?: AbortSignal,
+    speed = 1,
+): Promise<LocalTtsAudio> {
+    if (signal?.aborted) throw createAbortError();
+    if (removingModel) throw new Error('正在清除本地 TTS 模型，请稍后重试');
+    if (!supportsLocalTtsLanguage(language)) throw new LocalTtsLanguageUnsupportedError(language);
+
+    const voice = localTtsVoiceForLanguage(language, preferredVoice);
+    const normalizedSpeed = normalizeLocalTtsSpeed(speed);
+    const generation = cancellationGeneration;
+    const lifetime = synthesisLifetime.signal;
+    const cacheKey = buildAudioCacheKey(voice, normalizedSpeed, text);
+    if (cacheKey === null) {
+        return executeSynthesis(text, voice, normalizedSpeed, signal, generation, lifetime, null);
+    }
+
+    const cached = getCachedAudio(cacheKey);
+    if (cached) return cached;
+
+    let entry = inFlightAudio.get(cacheKey);
+    if (!entry) {
+        const controller = new AbortController();
+        const created: InFlightAudioSynthesis = {
+            controller,
+            waiters: 0,
+            promise: executeSynthesis(text, voice, normalizedSpeed, controller.signal, generation, lifetime, cacheKey).finally(() => {
+                if (inFlightAudio.get(cacheKey) === created) inFlightAudio.delete(cacheKey);
+            }),
+        };
+        void created.promise.catch(() => undefined);
+        inFlightAudio.set(cacheKey, created);
+        entry = created;
+    }
+
+    const currentEntry = entry;
+    currentEntry.waiters += 1;
+    let released = false;
+    const releaseWaiter = (cancelled: boolean) => {
+        if (released) return;
+        released = true;
+        currentEntry.waiters = Math.max(0, currentEntry.waiters - 1);
+        if (cancelled && currentEntry.waiters === 0) {
+            if (inFlightAudio.get(cacheKey) === currentEntry) inFlightAudio.delete(cacheKey);
+            currentEntry.controller.abort();
+        }
+    };
+    const onCallerAbort = () => releaseWaiter(true);
+    signal?.addEventListener('abort', onCallerAbort, {once: true});
+    try {
+        const result = await awaitCancellable(currentEntry.promise, signal, lifetime);
+        releaseWaiter(false);
+        return {...result};
+    } catch (error) {
+        releaseWaiter(false);
+        throw error;
+    } finally {
+        signal?.removeEventListener('abort', onCallerAbort);
+    }
+}
+
+function wavSampleRate(audio: ArrayBuffer): number {
+    if (audio.byteLength < 44) return 24_000;
+    const rate = new DataView(audio).getUint32(24, true);
+    return rate > 0 ? rate : 24_000;
+}
+
+function wavDurationSeconds(audio: ArrayBuffer, samplingRate: number): number {
+    return audio.byteLength > 44 ? (audio.byteLength - 44) / (samplingRate * 2) : 0;
+}
+
+function stitchWavChunks(chunks: readonly ArrayBuffer[]): ArrayBuffer | null {
+    if (chunks.length === 1) return chunks[0]!;
+    let totalDataBytes = 0;
+    for (const chunk of chunks) {
+        if (chunk.byteLength <= 44) return null;
+        totalDataBytes += chunk.byteLength - 44;
+    }
+    const stitched = new ArrayBuffer(44 + totalDataBytes);
+    const bytes = new Uint8Array(stitched);
+    bytes.set(new Uint8Array(chunks[0]!, 0, 44), 0);
+    const view = new DataView(stitched);
+    view.setUint32(4, 36 + totalDataBytes, true);
+    view.setUint32(40, totalDataBytes, true);
+    let offset = 44;
+    for (const chunk of chunks) {
+        const pcm = new Uint8Array(chunk, 44);
+        bytes.set(pcm, offset);
+        offset += pcm.byteLength;
+    }
+    return stitched;
+}
+
+export async function synthesizeLocalTtsWavStream(
+    text: string,
+    language: string,
+    preferredVoice: unknown,
+    onChunk: (chunk: LocalTtsStreamChunk) => void,
+    signal?: AbortSignal,
+    speed = 1,
+): Promise<LocalTtsStreamResult> {
+    if (signal?.aborted) throw createAbortError();
+    if (removingModel) throw new Error('正在清除本地 TTS 模型，请稍后重试');
+    if (!supportsLocalTtsLanguage(language)) throw new LocalTtsLanguageUnsupportedError(language);
+
+    const voice = localTtsVoiceForLanguage(language, preferredVoice);
+    const normalizedSpeed = normalizeLocalTtsSpeed(speed);
+    const generation = cancellationGeneration;
+    const lifetime = synthesisLifetime.signal;
+    const cacheKey = buildAudioCacheKey(voice, normalizedSpeed, text);
+    if (cacheKey !== null) {
+        const cached = getCachedAudio(cacheKey);
+        if (cached) {
+            const samplingRate = wavSampleRate(cached.audio);
+            onChunk({
+                audio: cached.audio,
+                samplingRate,
+                durationSeconds: wavDurationSeconds(cached.audio, samplingRate),
+                ...(cached.timings === undefined ? {} : {timings: cached.timings}),
+                chunkIndex: 0,
+                voice: cached.voice,
+                backend: cached.backend,
+            });
+            return {
+                voice: cached.voice,
+                backend: cached.backend,
+                samplingRate,
+                ...(cached.timings === undefined ? {} : {timings: cached.timings}),
+            };
+        }
+    }
+
+    clearIdleDispose();
+    activeSyntheses += 1;
+    try {
+        if (!(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
+        if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
+
+        const collectedWavs: ArrayBuffer[] = [];
+        let collectedBytes = 0;
+        let cacheable = cacheKey !== null;
+        let lastSamplingRate = 24_000;
+        let chunkCount = 0;
+        const response = await runSerial(linkedSignal => {
+            return requestWorkerWithCpuFallback(
+                {type: 'synthesize', text, voice, speed: normalizedSpeed, stream: true},
+                SYNTHESIS_TIMEOUT_MS,
+                linkedSignal,
+                undefined,
+                undefined,
+                (chunkResponse) => {
+                    if (!chunkResponse.audio || signal?.aborted || generation !== cancellationGeneration) return;
+                    const rate = chunkResponse.samplingRate ?? wavSampleRate(chunkResponse.audio);
+                    lastSamplingRate = rate;
+                    if (cacheable) {
+                        collectedBytes += Math.max(0, chunkResponse.audio.byteLength - 44);
+                        if (44 + collectedBytes > LOCAL_TTS_CACHE_MAX_BYTES) {
+                            cacheable = false;
+                            collectedWavs.length = 0;
+                        } else {
+                            collectedWavs.push(chunkResponse.audio);
+                        }
+                    }
+                    const index = chunkResponse.chunkIndex ?? chunkCount;
+                    chunkCount += 1;
+                    onChunk({
+                        audio: chunkResponse.audio,
+                        samplingRate: rate,
+                        durationSeconds: wavDurationSeconds(chunkResponse.audio, rate),
+                        ...(chunkResponse.timings === undefined ? {} : {timings: chunkResponse.timings}),
+                        chunkIndex: index,
+                        voice,
+                        backend: chunkResponse.backend,
+                    });
+                },
+            );
+        }, signal, lifetime);
+        if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
+        if (chunkCount === 0) throw new Error('本地 TTS 未返回音频');
+        const finalRate = response.samplingRate ?? lastSamplingRate;
+        if (cacheable && cacheKey !== null && collectedWavs.length > 0) {
+            const stitched = stitchWavChunks(collectedWavs);
+            if (stitched) {
+                storeCachedAudio(cacheKey, {
+                    audio: stitched,
+                    ...(response.timings === undefined ? {} : {timings: response.timings}),
+                    contentType: 'audio/wav',
+                    voice,
+                    backend: response.backend,
+                });
+            }
+        }
+        return {
+            voice,
+            backend: response.backend,
+            samplingRate: finalRate,
+            ...(response.timings === undefined ? {} : {timings: response.timings}),
+        };
+    } finally {
+        activeSyntheses -= 1;
+        if (worker && pendingRequests.size === 0 && activeSyntheses === 0 && !drainingCancel) scheduleIdleDispose();
     }
 }
 
@@ -468,7 +812,7 @@ export async function synthesizeLocalTtsStream(
         return {voice, backend: response.backend, chunks: receivedChunks};
     } finally {
         activeSyntheses -= 1;
-        if (worker && pendingRequests.size === 0 && activeSyntheses === 0) scheduleIdleDispose();
+        if (worker && pendingRequests.size === 0 && activeSyntheses === 0 && !drainingCancel) scheduleIdleDispose();
     }
 }
 
@@ -479,6 +823,7 @@ export async function removeLocalTtsModel(): Promise<void> {
     removingModel = true;
     try {
         sessionGpuUnavailable = false;
+        clearAudioCache();
         terminateWorker();
         await removeLocalTtsModelFiles();
     } finally {
@@ -488,6 +833,7 @@ export async function removeLocalTtsModel(): Promise<void> {
 
 export function disposeLocalTtsWorker(): void {
     cancellationGeneration += 1;
+    clearAudioCache();
     const previousLifetime = synthesisLifetime;
     synthesisLifetime = new AbortController();
     previousLifetime.abort();

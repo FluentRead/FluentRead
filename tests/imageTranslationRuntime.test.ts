@@ -3651,10 +3651,17 @@ it('getImageData 对无需缩放的 data:/blob: 光栅图片走零 Canvas 直通
     expect(await getImageData(img)).toBe('data:image/png;base64,source');
 
     // 4. Direct blob: JPEG uses fetch + FileReader without creating a Canvas
+    const minimalJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+    const minimalWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 12, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c, 0, 0, 0, 0]);
+    const minimalPng = new Uint8Array([
+        137, 80, 78, 71, 13, 10, 26, 10,
+        0, 0, 0, 1, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0,
+    ]);
     img.src = 'blob:https://mangaplus.shueisha.co.jp/page-1';
     const fetchMock = vi.fn<(...args: any[]) => Promise<any>>(async () => ({
         ok: true,
-        blob: async () => new Blob(['jpeg-bytes'], {type: 'image/jpeg'}),
+        blob: async () => new Blob([minimalJpeg], {type: 'image/jpeg'}),
     }));
     vi.stubGlobal('fetch', fetchMock);
     const canvasBeforeBlob = env.canvases.length;
@@ -3718,7 +3725,7 @@ it('getImageData 对无需缩放的 data:/blob: 光栅图片走零 Canvas 直通
         readAsDataURL = () => { void Promise.resolve().then(() => this.onerror?.()); };
     }
     vi.stubGlobal('FileReader', ErrorReader);
-    fetchMock.mockImplementationOnce(async () => ({ok: true, blob: async () => new Blob(['x'], {type: 'image/webp'})}));
+    fetchMock.mockImplementationOnce(async () => ({ok: true, blob: async () => new Blob([minimalWebp], {type: 'image/webp'})}));
     await expect(getImageData(img)).rejects.toThrow('图片数据读取失败');
 
     class NonStringReader {
@@ -3730,7 +3737,7 @@ it('getImageData 对无需缩放的 data:/blob: 光栅图片走零 Canvas 直通
         readAsDataURL = () => { void Promise.resolve().then(() => this.onload?.()); };
     }
     vi.stubGlobal('FileReader', NonStringReader);
-    fetchMock.mockImplementationOnce(async () => ({ok: true, blob: async () => new Blob(['x'], {type: 'image/png'})}));
+    fetchMock.mockImplementationOnce(async () => ({ok: true, blob: async () => new Blob([minimalPng], {type: 'image/png'})}));
     await expect(getImageData(img)).rejects.toThrow('图片数据读取失败');
     // Abort while FileReader is actively reading a blob cancels reader cleanly
     class SlowReader {
@@ -3743,7 +3750,7 @@ it('getImageData 对无需缩放的 data:/blob: 光栅图片走零 Canvas 直通
     }
     vi.stubGlobal('FileReader', SlowReader);
     const abortDuringRead = new AbortController();
-    fetchMock.mockImplementationOnce(async () => ({ok: true, blob: async () => new Blob(['x'], {type: 'image/jpeg'})}));
+    fetchMock.mockImplementationOnce(async () => ({ok: true, blob: async () => new Blob([minimalJpeg], {type: 'image/jpeg'})}));
     const pendingReaderAbort = getImageData(img, {signal: abortDuringRead.signal});
     await flush();
     abortDuringRead.abort();
@@ -3815,4 +3822,196 @@ it('普通单图翻译完成后支持按住无损对比原图与一键清除缓�
     env.dispatch(retranslateBtn, 'click', true);
     await flush();
     expect(client.translate).toHaveBeenCalledTimes(2);
+});
+
+it('P5 getImageData 对同源静态无旋转 http(s) 光栅图走原始字节快路径，动画与非恒等 EXIF 及跨域安全回退 Canvas', async () => {
+    const env = setup();
+    const ascii = (text: string) => Array.from(text, ch => ch.charCodeAt(0));
+    const u16be = (v: number) => [(v >> 8) & 0xff, v & 0xff];
+    const u16le = (v: number) => [v & 0xff, (v >> 8) & 0xff];
+    const u32be = (v: number) => [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
+    const u32le = (v: number) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+    const pngChunk = (type: string, data: number[]) => [...u32be(data.length), ...ascii(type), ...data, 0, 0, 0, 0];
+    const tiff = (le: boolean, entries: Array<[number, number]>) => {
+        const w16 = le ? u16le : u16be;
+        const w32 = le ? u32le : u32be;
+        const out = [
+            ...(le ? [0x49, 0x49] : [0x4d, 0x4d]),
+            ...w16(42),
+            ...w32(8),
+            ...w16(entries.length),
+        ];
+        for (const [tag, value] of entries) {
+            out.push(...w16(tag), ...w16(3), ...w32(1), ...w16(value), 0, 0);
+        }
+        return out;
+    };
+    const jpegWithApp1 = (payload: number[]) => new Uint8Array([
+        0xff, 0xd8,
+        0xff, 0xe1, ...u16be(payload.length + 2), ...payload,
+        0xff, 0xda, 0x00, 0x02, 0xff, 0xd9,
+    ]);
+    const pngWithChunks = (chunks: number[][]) => new Uint8Array([
+        137, 80, 78, 71, 13, 10, 26, 10,
+        ...chunks.flat(),
+    ]);
+    const avifWith = (brands: string[], extra: number[] = []) => {
+        const ftypSize = 16 + Math.max(0, brands.length - 1) * 4;
+        return new Uint8Array([
+            ...u32be(ftypSize), ...ascii('ftyp'), ...ascii(brands[0]), ...u32be(0),
+            ...brands.slice(1).flatMap(ascii),
+            ...extra,
+        ]);
+    };
+
+    const img = document.createElement('img') as HTMLImageElement;
+    let currentSrcValue = 'https://same.example.test/selected.jpg';
+    Object.defineProperties(img, {
+        naturalWidth: {configurable: true, value: 800, writable: true},
+        naturalHeight: {configurable: true, value: 1200, writable: true},
+        currentSrc: {configurable: true, get: () => currentSrcValue},
+    });
+    img.src = 'https://same.example.test/fallback.jpg';
+    vi.stubGlobal('location', {origin: 'https://same.example.test', href: 'https://same.example.test/page'});
+    const fetchMock = vi.fn<(...args: any[]) => Promise<any>>();
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. 同源静态无旋转 JPEG/PNG/WebP(VP8/VP8L/VP8X)/AVIF 走零 Canvas 快路径，且使用 currentSrc + force-cache + same-origin
+    const validSamples: Array<[string, Uint8Array<ArrayBuffer>]> = [
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, ...tiff(true, [[0x010f, 1], [0x0112, 1]])])],
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, ...tiff(false, [[0x010f, 1]])])],
+        ['image/jpeg', jpegWithApp1([...ascii('http://ns.adobe.com/')])],
+        ['image/jpeg', new Uint8Array([0xff, 0xd8, 0xff, 0xff, 0xd9])],
+        ['image/png', pngWithChunks([pngChunk('eXIf', tiff(true, [[0x0112, 1]])), pngChunk('IDAT', [1]), pngChunk('IEND', [])])],
+        ['image/webp', new Uint8Array([...ascii('RIFF'), 12, 0, 0, 0, ...ascii('WEBP'), ...ascii('VP8 '), 0, 0, 0, 0])],
+        ['image/webp', new Uint8Array([...ascii('RIFF'), 12, 0, 0, 0, ...ascii('WEBP'), ...ascii('VP8X'), 10, 0, 0, 0, 0x00, 0, 0, 0])],
+        ['image/avif', avifWith(['avif', 'mif1'], [...ascii('meta'), ...ascii('ispe')])],
+    ];
+    for (const [mime, bytes] of validSamples) {
+        fetchMock.mockResolvedValueOnce({ok: true, blob: async () => new Blob([bytes], {type: mime})});
+        const before = env.canvases.length;
+        expect(await getImageData(img)).toBe('data:image/png;base64,source');
+        expect(env.canvases.length).toBe(before);
+    }
+    expect(fetchMock).toHaveBeenNthCalledWith(1, 'https://same.example.test/selected.jpg', {
+        signal: expect.any(AbortSignal),
+        cache: 'force-cache',
+        credentials: 'same-origin',
+    });
+
+    // 大 PNG（IDAT 跨越 64KB 头窗口，但整体有效）走零 Canvas 快路径
+    const bigPngHead = new Uint8Array(65_536);
+    bigPngHead.set([137, 80, 78, 71, 13, 10, 26, 10, ...u32be(100_000), ...ascii('IDAT')], 0);
+    fetchMock.mockResolvedValueOnce({
+        ok: true,
+        blob: async () => ({
+            type: 'image/png',
+            size: 120_000,
+            slice: () => ({arrayBuffer: async () => bigPngHead.buffer}),
+        }),
+    });
+    const beforeBigPng = env.canvases.length;
+    expect(await getImageData(img)).toBe('data:image/png;base64,source');
+    expect(env.canvases.length).toBe(beforeBigPng);
+
+    // 多个小 IDAT 块填满 64KB 头但未到总长 -> 仍有效
+    const multiIdatChunks: number[][] = [];
+    for (let i = 0; i < 4; i++) multiIdatChunks.push(pngChunk('IDAT', new Array(8).fill(1)));
+    const multiIdatHead = pngWithChunks(multiIdatChunks);
+    fetchMock.mockResolvedValueOnce({
+        ok: true,
+        blob: async () => ({
+            type: 'image/png',
+            size: multiIdatHead.length + 100,
+            slice: () => ({arrayBuffer: async () => multiIdatHead.buffer}),
+        }),
+    });
+    const beforeMultiIdat = env.canvases.length;
+    expect(await getImageData(img)).toBe('data:image/png;base64,source');
+    expect(env.canvases.length).toBe(beforeMultiIdat);
+
+    // 2. 动画图（APNG / 动画 WebP / 动画 AVIF）与非恒等 EXIF/旋转变换均安全回退 Canvas
+    const fallbackSamples: Array<[string, Uint8Array<ArrayBuffer>]> = [
+        // EXIF 非恒等方向（小端 6、大端 3）与畸形/截断 TIFF
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, ...tiff(true, [[0x0112, 6]])])],
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, ...tiff(false, [[0x0112, 3]])])],
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, 1, 2, 3])],
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, 0x58, 0x58, 0, 42, 0, 0, 0, 8])],
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, 0x49, 0x49, 99, 0, 8, 0, 0, 0])],
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, 0x49, 0x49, 42, 0, 2, 0, 0, 0])],
+        ['image/jpeg', jpegWithApp1([...ascii('Exif'), 0, 0, 0x49, 0x49, 42, 0, 8, 0, 0, 0, 5, 0])],
+        // 畸形/截断 JPEG 段
+        ['image/jpeg', new Uint8Array([0x00, 0x00, 0x00, 0x00])],
+        ['image/jpeg', new Uint8Array([0xff, 0xd8, 0x00, 0x00])],
+        ['image/jpeg', new Uint8Array([0xff, 0xd8, 0xff, 0xff])],
+        ['image/jpeg', new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00])],
+        ['image/jpeg', new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01])],
+        ['image/jpeg', new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0])],
+        // 动画 PNG（acTL）与非恒等 eXIf PNG 及畸形 PNG
+        ['image/png', pngWithChunks([pngChunk('acTL', [0, 0, 0, 2, 0, 0, 0, 0]), pngChunk('IDAT', [1]), pngChunk('IEND', [])])],
+        ['image/png', pngWithChunks([pngChunk('eXIf', tiff(true, [[0x0112, 6]])), pngChunk('IDAT', [1]), pngChunk('IEND', [])])],
+        ['image/png', pngWithChunks([pngChunk('IEND', [])])],
+        ['image/png', new Uint8Array([1, 2, 3, 4])],
+        // 动画 WebP（VP8X bit 0x02）、带 EXIF WebP（VP8X bit 0x08）与非法 WebP
+        ['image/webp', new Uint8Array([...ascii('RIFF'), 12, 0, 0, 0, ...ascii('WEBP'), ...ascii('VP8X'), 10, 0, 0, 0, 0x02, 0, 0, 0])],
+        ['image/webp', new Uint8Array([...ascii('RIFF'), 12, 0, 0, 0, ...ascii('WEBP'), ...ascii('VP8X'), 10, 0, 0, 0, 0x08, 0, 0, 0])],
+        ['image/webp', new Uint8Array([1, 2, 3, 4])],
+        // 动画 AVIF（avis）、旋转/镜像/EXIF AVIF 及畸形 ftyp
+        ['image/avif', avifWith(['avis', 'avif'])],
+        ['image/avif', avifWith(['avif'], [...ascii('meta'), ...ascii('irot'), 1])],
+        ['image/avif', avifWith(['avif'], [...ascii('meta'), ...ascii('Exif'), 0])],
+        ['image/avif', new Uint8Array([0, 0, 0, 8, ...ascii('ftyp'), ...ascii('avif'), 0, 0, 0, 0])],
+        ['image/avif', new Uint8Array([1, 2, 3, 4])],
+    ];
+    for (const [mime, bytes] of fallbackSamples) {
+        fetchMock.mockResolvedValueOnce({ok: true, blob: async () => new Blob([bytes], {type: mime})});
+        const before = env.canvases.length;
+        expect(await getImageData(img)).toBe('data:image/png;base64,source');
+        expect(env.canvases.length).toBe(before + 1);
+    }
+
+    // 3. 跨域 URL、null origin、缺失 location 与非法 URL 绝不调用 fetch（不发跨域凭据），直接走 Canvas
+    const fetchCallsBeforeCross = fetchMock.mock.calls.length;
+    currentSrcValue = 'https://other.example.test/photo.jpg';
+    await getImageData(img);
+    currentSrcValue = 'https://[invalid-url';
+    await getImageData(img);
+    vi.stubGlobal('location', {origin: 'null', href: 'about:blank'});
+    currentSrcValue = 'https://same.example.test/selected.jpg';
+    await getImageData(img);
+    vi.stubGlobal('location', undefined);
+    await getImageData(img);
+    expect(fetchMock.mock.calls.length).toBe(fetchCallsBeforeCross);
+
+    // 4. blob.slice().arrayBuffer() 期间取消或超时正确传播
+    vi.stubGlobal('location', {origin: 'https://same.example.test', href: 'https://same.example.test/page'});
+    const abortCtrl = new AbortController();
+    fetchMock.mockResolvedValueOnce({
+        ok: true,
+        blob: async () => ({
+            type: 'image/jpeg',
+            size: 100,
+            slice: () => ({arrayBuffer: async () => { abortCtrl.abort(); return new ArrayBuffer(8); }}),
+        }),
+    });
+    await expect(getImageData(img, {signal: abortCtrl.signal})).rejects.toMatchObject({name: 'AbortError'});
+
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+        fetchMock.mockResolvedValueOnce({
+            ok: true,
+            blob: async () => ({
+                type: 'image/jpeg',
+                size: 100,
+                slice: () => ({arrayBuffer: () => new Promise<ArrayBuffer>(resolve => {
+                    setTimeout(() => resolve(new ArrayBuffer(8)), 50);
+                })}),
+            }),
+        });
+        const pendingHeadTimeout = expect(getImageData(img, {timeoutMs: 10})).rejects.toThrow('图片读取超时');
+        await vi.advanceTimersByTimeAsync(60);
+        await pendingHeadTimeout;
+    } finally {
+        vi.useRealTimers();
+    }
 });

@@ -27,6 +27,7 @@ import {
     videoModelDownloadId,
 } from '@/src/core/download/progress';
 import {parseOffscreenRequest} from '@/src/core/messaging/offscreen';
+import {resetMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
 import {
     EDGE_AI_CLEAR_ALL_MESSAGE,
     EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
@@ -80,6 +81,7 @@ const SAMPLE_HW: EdgeHardwareCapabilities = {
 afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+    resetMirrorProbeResults();
 });
 
 function createHubAdapters(overrides: Partial<EdgeResourceHubAdapters> = {}): EdgeResourceHubAdapters {
@@ -583,6 +585,260 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             disabledRoutes.EDGE_AI_PROBE_HARDWARE!({}, {id: 'ext-1'}, (res) => resolve(res as Record<string, unknown>));
         });
         expect(disabledRes).toMatchObject({success: false});
+
+        // EDGE_AI_COLLECT_OVERVIEW delegates to collectOverview + seedMirrorState when provided
+        const collectOverview = vi.fn(async () => ({
+            hardware: SAMPLE_HW,
+            estimate: {quota: 1000, usage: 100},
+            localTranslation: {version: 2 as const, tasks: [], models: []},
+            localOcr: {ready: true},
+            localTts: {models: []},
+        }));
+        const seedMirrorState = vi.fn();
+        const overviewRoutes = createEdgeAiRoutes({
+            runtimeId: 'ext-1',
+            translate: async () => '',
+            ttsPlayer: {play: async () => undefined, stop: () => false, seek: () => false},
+            fetchImage: async () => undefined,
+            translateImage: async () => undefined,
+            translateArea: async () => undefined,
+            downloadOcrLanguages: async () => undefined,
+            edgeAi: {...edgeAi, collectOverview, seedMirrorState},
+        });
+        const overviewRes = await new Promise<Record<string, unknown>>((resolve) => {
+            overviewRoutes.EDGE_AI_COLLECT_OVERVIEW!({
+                forceRefresh: true,
+                mirrorState: {
+                    preference: 'mirror',
+                    customMirrorUrl: 'https://custom.mirror.test/',
+                    probes: [
+                        {origin: 'https://huggingface.co/', reachable: true, latencyMs: 40, probedAt: 1000},
+                        {origin: 'https://custom.mirror.test/', reachable: true, latencyMs: 15, probedAt: 1000},
+                        {origin: 'https://127.0.0.1', reachable: true, latencyMs: 1, probedAt: 1000},
+                    ],
+                },
+            }, {id: 'ext-1'}, (res) => resolve(res as Record<string, unknown>));
+        });
+        expect(overviewRes).toMatchObject({success: true, overview: {hardware: SAMPLE_HW, localOcr: {ready: true}}});
+        expect(collectOverview).toHaveBeenCalledWith({forceRefresh: true});
+        expect(seedMirrorState).toHaveBeenCalledWith({
+            preference: 'mirror',
+            customMirrorUrl: 'https://custom.mirror.test',
+            probes: [
+                {id: 'huggingface', origin: 'https://huggingface.co', reachable: true, latencyMs: 40, probedAt: 1000},
+                {id: 'custom', origin: 'https://custom.mirror.test', reachable: true, latencyMs: 15, probedAt: 1000},
+            ],
+        });
+
+        // EDGE_AI_COLLECT_OVERVIEW fallback path when collectOverview & optional deps are absent or failing
+        const fallbackOverviewRoutes = createEdgeAiRoutes({
+            runtimeId: 'ext-1',
+            translate: async () => '',
+            ttsPlayer: {play: async () => undefined, stop: () => false, seek: () => false},
+            fetchImage: async () => undefined,
+            translateImage: async () => undefined,
+            translateArea: async () => undefined,
+            downloadOcrLanguages: async () => undefined,
+            edgeAi: {
+                ...edgeAi,
+                probeHardware: vi.fn(async () => { throw new Error('hw err'); }),
+                estimateStorage: vi.fn(async () => { throw new Error('est err'); }),
+            },
+        });
+        const minimalFallback = await new Promise<Record<string, unknown>>((resolve) => {
+            fallbackOverviewRoutes.EDGE_AI_COLLECT_OVERVIEW!({
+                mirrorState: {preference: 'official', customMirrorUrl: '', probes: []},
+            }, {id: 'ext-1'}, (res) => resolve(res as Record<string, unknown>));
+        });
+        expect(minimalFallback).toEqual({
+            success: true,
+            overview: {hardware: null, estimate: null, localTranslation: null, localOcr: null, localTts: null},
+        });
+        expect(edgeAi.syncMirrorState).toHaveBeenCalledWith({preference: 'official', customMirrorUrl: '', probes: []});
+
+        const populatedFallbackRoutes = createEdgeAiRoutes({
+            runtimeId: 'ext-1',
+            translate: async () => '',
+            ttsPlayer: {play: async () => undefined, stop: () => false, seek: () => false},
+            fetchImage: async () => undefined,
+            translateImage: async () => undefined,
+            translateArea: async () => undefined,
+            downloadOcrLanguages: async () => undefined,
+            mangaModelStatus: vi.fn(async () => 'not-a-record'),
+            localTranslation: {
+                translate: async () => '',
+                prepare: async () => ({version: 2, tasks: []}),
+                status: vi.fn(async () => { throw new Error('tr err'); }),
+                removeModel: async () => undefined,
+            },
+            localTts: {
+                synthesize: async () => ({audio: new ArrayBuffer(0), contentType: 'audio/wav', voice: 'v'}),
+                prepare: async () => ({model: 'kokoro-v1.1-zh', dtype: 'fp32', revision: 'r1', warm: false}),
+                status: vi.fn(async () => { throw new Error('tts err'); }),
+                removeModel: async () => undefined,
+            },
+            edgeAi,
+        });
+        const populatedFallback = await new Promise<Record<string, unknown>>((resolve) => {
+            populatedFallbackRoutes.EDGE_AI_COLLECT_OVERVIEW!({}, {id: 'ext-1'}, (res) => resolve(res as Record<string, unknown>));
+        });
+        expect(populatedFallback).toMatchObject({
+            success: true,
+            overview: {hardware: SAMPLE_HW, estimate: {quota: 500, usage: 100}, localTranslation: null, localOcr: null, localTts: null},
+        });
+
+        const rejectedOcrFallbackRoutes = createEdgeAiRoutes({
+            runtimeId: 'ext-1',
+            translate: async () => '',
+            ttsPlayer: {play: async () => undefined, stop: () => false, seek: () => false},
+            fetchImage: async () => undefined,
+            translateImage: async () => undefined,
+            translateArea: async () => undefined,
+            downloadOcrLanguages: async () => undefined,
+            mangaModelStatus: vi.fn(async () => { throw new Error('ocr err'); }),
+            edgeAi,
+        });
+        const rejectedOcrFallback = await new Promise<Record<string, unknown>>((resolve) => {
+            rejectedOcrFallbackRoutes.EDGE_AI_COLLECT_OVERVIEW!({}, {id: 'ext-1'}, (res) => resolve(res as Record<string, unknown>));
+        });
+        expect(rejectedOcrFallback).toMatchObject({success: true, overview: {localOcr: null}});
+
+        const okFallbackRoutes = createEdgeAiRoutes({
+            runtimeId: 'ext-1',
+            translate: async () => '',
+            ttsPlayer: {play: async () => undefined, stop: () => false, seek: () => false},
+            fetchImage: async () => undefined,
+            translateImage: async () => undefined,
+            translateArea: async () => undefined,
+            downloadOcrLanguages: async () => undefined,
+            mangaModelStatus: vi.fn(async () => ({ready: true})),
+            localTranslation: {
+                translate: async () => '',
+                prepare: async () => ({version: 2, tasks: []}),
+                status: vi.fn(async () => ({version: 2 as const, tasks: [], models: []})),
+                removeModel: async () => undefined,
+            },
+            localTts: {
+                synthesize: async () => ({audio: new ArrayBuffer(0), contentType: 'audio/wav', voice: 'v'}),
+                prepare: async () => ({model: 'kokoro-v1.1-zh', dtype: 'fp32', revision: 'r1', warm: false}),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: async () => undefined,
+            },
+            edgeAi,
+        });
+        const okFallback = await new Promise<Record<string, unknown>>((resolve) => {
+            okFallbackRoutes.EDGE_AI_COLLECT_OVERVIEW!({}, {id: 'ext-1'}, (res) => resolve(res as Record<string, unknown>));
+        });
+        expect(okFallback).toMatchObject({
+            success: true,
+            overview: {hardware: SAMPLE_HW, localOcr: {ready: true}, localTts: {models: []}},
+        });
+    });
+
+    it('coalesces concurrent getSnapshot calls, caches mirror preferences, and batches snapshot into 1 offscreen IPC', async () => {
+        let resolveOverview!: (value: unknown) => void;
+        const offscreenSend = vi.fn((message: Record<string, unknown>) => {
+            if (message.type === 'EDGE_AI_COLLECT_OVERVIEW') {
+                return new Promise(resolve => { resolveOverview = resolve; });
+            }
+            return Promise.resolve({success: true});
+        });
+        const storageGet = vi.fn(async (keys: string | string[]) => {
+            if (keys === EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY) {
+                return {[EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY]: {preference: 'mirror', customMirrorUrl: 'https://m.example/'}};
+            }
+            return {};
+        });
+        const adapters = createEdgeAiHubOffscreenAdapters({
+            offscreen: {send: offscreenSend as never},
+            storage: {get: storageGet, set: vi.fn(async () => undefined)},
+            probeMirrors: vi.fn(async () => []),
+            readVideoCacheState: async () => ({models: ['tiny'], localModels: ['tiny'], sharedModels: []}),
+            now: () => 4000,
+        });
+        const hub = createEdgeAiResourceHub(adapters);
+
+        // Concurrent normal + normal calls coalesce into 1 EDGE_AI_COLLECT_OVERVIEW IPC
+        const p1 = hub.getSnapshot();
+        const p2 = hub.getSnapshot();
+        await vi.waitFor(() => expect(offscreenSend).toHaveBeenCalledTimes(1));
+        expect(offscreenSend).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'EDGE_AI_COLLECT_OVERVIEW',
+            forceRefresh: false,
+            mirrorState: {preference: 'mirror', customMirrorUrl: 'https://m.example', probes: []},
+        }), {timeoutMs: 25_000});
+        resolveOverview({
+            success: true,
+            overview: {
+                hardware: SAMPLE_HW,
+                estimate: {quota: 1000, usage: 250},
+                localTranslation: {models: [{model: 'fluentread/opus-zh-en', downloaded: true}], tasks: []},
+                localOcr: {ready: true, inpaintingReady: false},
+                localTts: {models: [{model: 'kokoro-v1.1-zh', downloaded: true, downloadSizeMb: 343}]},
+            },
+        });
+        const [s1, s2] = await Promise.all([p1, p2]);
+        expect(s1).toBe(s2);
+        expect(s1.items.some(i => i.id === 'local-ocr:ocr' && i.downloaded)).toBe(true);
+        expect(s1.items.some(i => i.id === 'local-tts:kokoro-v1.1-zh' && i.downloaded)).toBe(true);
+
+        // Concurrent forceHardwareRefresh=true coalesces with both force=true and force=false callers
+        const pf1 = hub.getSnapshot({forceHardwareRefresh: true});
+        const pf2 = hub.getSnapshot({forceHardwareRefresh: true});
+        const pn = hub.getSnapshot({forceHardwareRefresh: false});
+        await vi.waitFor(() => expect(offscreenSend).toHaveBeenCalledTimes(2));
+        resolveOverview({
+            success: true,
+            overview: {hardware: null, estimate: null, localTranslation: null, localOcr: null, localTts: null},
+        });
+        const [sf1, sf2, sn] = await Promise.all([pf1, pf2, pn]);
+        expect(sf1).toBe(sf2);
+        expect(sn).toBe(sf1);
+        expect(sf1.hardware.webgpu).toBe(false);
+        expect(sf1.storage.quotaBytes).toBeNull();
+        // Mirror preference was read from storage ONLY once across all snapshot calls
+        const prefReads = storageGet.mock.calls.filter(([k]) => k === EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY);
+        expect(prefReads).toHaveLength(1);
+
+        // Invalidation during in-flight getSnapshot clears pointer without colliding with settled finally
+        const pendingNormal = hub.getSnapshot();
+        await vi.waitFor(() => expect(offscreenSend).toHaveBeenCalledTimes(3));
+        const probeWhileInflight = hub.probeMirrors({preference: 'official'});
+        resolveOverview({success: true, overview: {hardware: SAMPLE_HW, estimate: null, localTranslation: null, localOcr: null, localTts: null}});
+        await Promise.all([pendingNormal, probeWhileInflight]);
+
+        const pendingForce = hub.getSnapshot({forceHardwareRefresh: true});
+        await vi.waitFor(() => expect(offscreenSend).toHaveBeenCalledTimes(5));
+        const actionWhileInflight = hub.runAction({engine: 'local-ocr', modelId: 'ocr', action: 'remove'});
+        resolveOverview({success: true, overview: {hardware: SAMPLE_HW, estimate: null, localTranslation: null, localOcr: null, localTts: null}});
+        await Promise.all([pendingForce, actionWhileInflight]);
+
+        // Fallback when collectSnapshotOverview rejects cleanly falls back to individual engine adapters (including estimateStorage catch)
+        const fallbackAdapters = createHubAdapters({
+            estimateStorage: vi.fn(async () => { throw new Error('estimate down'); }),
+            collectSnapshotOverview: vi.fn(async () => { throw new Error('overview unavailable'); }),
+        });
+        const fallbackHub = createEdgeAiResourceHub(fallbackAdapters);
+        const fallbackSnap = await fallbackHub.getSnapshot();
+        expect(fallbackSnap.items).toHaveLength(4);
+        expect(fallbackSnap.storage.quotaBytes).toBeNull();
+        expect(fallbackAdapters.probeHardware).toHaveBeenCalledOnce();
+        // Warm runAction handles estimateStorage failure gracefully
+        const actionAfterEstimateFail = await fallbackHub.runAction({engine: 'local-ocr', modelId: 'ocr', action: 'remove'});
+        expect(actionAfterEstimateFail.storage.quotaBytes).toBeNull();
+
+        // Cold probeMirrors & cold runAction build full initial snapshots when no cached snapshot exists yet
+        const coldProbeHub = createEdgeAiResourceHub(createHubAdapters());
+        expect((await coldProbeHub.probeMirrors({preference: 'official'})).preference).toBe('official');
+        const coldActionHub = createEdgeAiResourceHub(createHubAdapters());
+        expect((await coldActionHub.runAction({engine: 'local-ocr', modelId: 'ocr', action: 'remove'})).items).toBeDefined();
+
+        // clearIdleModels with only independent-cache items (sharedLane.length === 0)
+        const independentOnlyAdapters = createHubAdapters();
+        vi.mocked(independentOnlyAdapters.engines.localTts.list).mockResolvedValue([]);
+        vi.mocked(independentOnlyAdapters.engines.localAsr.list).mockResolvedValue([]);
+        const independentCleared = await createEdgeAiResourceHub(independentOnlyAdapters).clearIdleModels();
+        expect(independentCleared.removed).toEqual(['local-translation:fluentread/opus-zh-en', 'local-ocr:ocr']);
     });
 
     it('closes cancel, storage quota, and per-asset removal gaps across TTS, Whisper ASR, and Manga OCR', async () => {
@@ -892,14 +1148,15 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(snapshot.storage.quotaBytes).toBe(10_000_000_000);
         expect(snapshot.items.some(item => item.id === 'local-ocr:ocr')).toBe(true);
         expect(snapshot.items.some(item => item.id === 'local-ocr:inpainting' && item.downloaded)).toBe(true);
-        expect(dispatchedTypes).toContain('FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN');
-        expect(dispatchedTypes).not.toContain('MANGA_MODEL_STATUS');
+        expect(dispatchedTypes).toEqual(['EDGE_AI_COLLECT_OVERVIEW']);
 
         await hub.probeMirrors({preference: 'auto'});
         await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'prepare'});
         await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'pause'});
         await hub.runAction({engine: 'local-translation', modelId: 'fluentread/opus-zh-en', action: 'remove'});
         await hub.runAction({engine: 'local-ocr', modelId: 'ocr', action: 'remove'});
+        expect(dispatchedTypes).toContain('FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN');
+        expect(dispatchedTypes).not.toContain('MANGA_MODEL_STATUS');
         await hub.runAction({engine: 'local-tts', modelId: 'kokoro-v1.1-zh', action: 'prepare'});
         await hub.runAction({engine: 'local-tts', modelId: 'kokoro-v1.1-zh', action: 'cancel'});
         await hub.runAction({engine: 'local-tts', modelId: 'kokoro-v1.1-zh', action: 'remove'});

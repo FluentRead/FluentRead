@@ -121,6 +121,23 @@ export function clearOffscreenTtsAudioHandles(): void {
     offscreenAudioHandleBytes = 0;
 }
 
+export interface OffscreenSelectionTtsPlaybackRequest extends SelectionTtsPlaybackRequest {
+    readonly audioBytes?: Uint8Array;
+}
+
+export interface SelectionTtsStreamChunkInput {
+    readonly audioBytes: Uint8Array;
+    readonly contentType?: string;
+    readonly durationSeconds?: number;
+    readonly timings?: SpeechCue[];
+}
+
+export interface SelectionTtsStreamPlaybackController {
+    appendChunk(chunk: SelectionTtsStreamChunkInput): void;
+    finish(): void;
+    fail(error?: unknown): void;
+}
+
 export interface SelectionAudioPort {
     currentTime?: number;
     readonly duration?: number;
@@ -149,11 +166,26 @@ export interface SelectionTtsPlayerDependencies {
     readonly notifyProgress?: (request: SelectionTtsPlaybackRequest, progress: SpeechProgress, position: SpeechPlaybackPosition) => void;
 }
 
-interface PreparedPlayback {
-    readonly request: SelectionTtsPlaybackRequest;
+interface StreamChunkEntry {
     readonly audio: SelectionAudioPort;
     readonly objectUrl: string;
+    durationSeconds: number;
+}
+
+interface PreparedPlayback {
+    readonly request: OffscreenSelectionTtsPlaybackRequest;
+    audio: SelectionAudioPort;
+    readonly objectUrl: string;
     readonly tokens?: readonly SpeechTextToken[];
+    readonly chunks?: StreamChunkEntry[];
+    readonly streamTimings?: SpeechCue[];
+    readonly onCancel?: () => void;
+    cancelCalled?: boolean;
+    currentChunkIndex: number;
+    rate?: number;
+    streamFinished: boolean;
+    waitingForChunk: boolean;
+    pausedByUser: boolean;
     stateVersion: number;
     timer?: ReturnType<typeof setInterval>;
     lastProgressKey?: string;
@@ -172,7 +204,13 @@ function parseSelectionTtsRate(value: unknown): number {
     return value;
 }
 
-export function parseSelectionTtsPlaybackRequest(value: unknown): SelectionTtsPlaybackRequest {
+function parseOptionalAudioBytes(value: unknown): Uint8Array | undefined {
+    if (value === undefined) return undefined;
+    if (!(value instanceof Uint8Array) || value.byteLength === 0) throw new TypeError('TTS audioBytes 必须是非空 Uint8Array');
+    return value;
+}
+
+export function parseSelectionTtsPlaybackRequest(value: unknown): OffscreenSelectionTtsPlaybackRequest {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
         throw new TypeError('TTS 播放请求必须是对象');
     }
@@ -180,17 +218,38 @@ export function parseSelectionTtsPlaybackRequest(value: unknown): SelectionTtsPl
     const route = parseSelectionTtsRoute(record);
     const sourceUrl = parseOptionalString(record.sourceUrl, 'sourceUrl');
     const audioBase64 = parseOptionalString(record.audioBase64, 'audioBase64');
-    if (Boolean(sourceUrl) === Boolean(audioBase64)) {
+    const audioBytes = parseOptionalAudioBytes(record.audioBytes);
+    const sourceCount = Number(Boolean(sourceUrl)) + Number(Boolean(audioBase64)) + Number(Boolean(audioBytes));
+    if (sourceCount !== 1) {
         throw new TypeError('TTS 播放请求必须且只能提供一种音频来源');
     }
     return {
         sourceUrl,
         audioBase64,
+        ...(audioBytes === undefined ? {} : {audioBytes}),
         ...(record.text === undefined ? {} : {text: parseOptionalString(record.text, 'text'), timings: parseSpeechCues(record.timings)}),
         ...(record.rate === undefined ? {} : {rate: parseSelectionTtsRate(record.rate)}),
         contentType: parseOptionalString(record.contentType, 'contentType'),
         ...route,
     };
+}
+
+function parseSelectionTtsStreamRequest(value: unknown): OffscreenSelectionTtsPlaybackRequest {
+    const route = parseSelectionTtsRoute(value);
+    const record = value as Record<string, unknown>;
+    return {
+        ...(record.text === undefined ? {} : {text: parseOptionalString(record.text, 'text'), timings: parseSpeechCues(record.timings)}),
+        ...(record.rate === undefined ? {} : {rate: parseSelectionTtsRate(record.rate)}),
+        contentType: parseOptionalString(record.contentType, 'contentType'),
+        ...route,
+    };
+}
+
+function resolveChunkDuration(entry: StreamChunkEntry): number {
+    const duration = entry.audio.duration;
+    return typeof duration === 'number' && Number.isFinite(duration) && duration > 0
+        ? duration
+        : entry.durationSeconds;
 }
 
 /**
@@ -202,14 +261,27 @@ export class SelectionTtsPlayer {
 
     constructor(private readonly dependencies: SelectionTtsPlayerDependencies) {}
 
+    private releaseAudio(audio: SelectionAudioPort, objectUrl: string): void {
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+        if (objectUrl) this.dependencies.revokeObjectUrl(objectUrl);
+    }
+
     private release(playback: PreparedPlayback): void {
         clearInterval(playback.timer);
-        playback.audio.onended = null;
-        playback.audio.onerror = null;
-        playback.audio.pause();
-        playback.audio.removeAttribute('src');
-        playback.audio.load();
-        if (playback.objectUrl) this.dependencies.revokeObjectUrl(playback.objectUrl);
+        playback.timer = undefined;
+        if (playback.onCancel && !playback.cancelCalled) {
+            playback.cancelCalled = true;
+            playback.onCancel();
+        }
+        if (playback.chunks) {
+            for (const chunk of playback.chunks) this.releaseAudio(chunk.audio, chunk.objectUrl);
+            return;
+        }
+        this.releaseAudio(playback.audio, playback.objectUrl);
     }
 
     private stopActive(notify: boolean): boolean {
@@ -243,6 +315,7 @@ export class SelectionTtsPlayer {
         const active = this.active;
         if (!active || !sameSelectionTtsRoute(active.request, route)) return false;
         active.stateVersion += 1;
+        active.pausedByUser = true;
         clearInterval(active.timer);
         active.timer = undefined;
         active.audio.pause();
@@ -253,7 +326,13 @@ export class SelectionTtsPlayer {
         const route = parseSelectionTtsRoute(value);
         const active = this.active;
         if (!active || !sameSelectionTtsRoute(active.request, route)) return false;
+        active.pausedByUser = false;
         const version = ++active.stateVersion;
+        if (active.chunks && active.waitingForChunk && active.currentChunkIndex + 1 < active.chunks.length) {
+            active.waitingForChunk = false;
+            await this.activateStreamChunk(active, active.currentChunkIndex + 1);
+            return this.active === active && active.stateVersion === version;
+        }
         await active.audio.play();
         if (this.active !== active || active.stateVersion !== version || active.audio.paused === true) return false;
         this.startProgressTimer(active);
@@ -265,15 +344,36 @@ export class SelectionTtsPlayer {
         const rate = parseSelectionTtsRate((value as {rate?: unknown}).rate);
         const active = this.active;
         if (!active || !sameSelectionTtsRoute(active.request, route)) return false;
+        active.rate = rate;
         active.audio.playbackRate = rate;
         return true;
     }
 
+    private streamMetrics(playback: PreparedPlayback): {currentTime: number; duration: number} {
+        const chunks = playback.chunks;
+        if (!chunks) {
+            return {currentTime: playback.audio.currentTime ?? NaN, duration: playback.audio.duration ?? NaN};
+        }
+        let elapsedBefore = 0;
+        let totalDuration = 0;
+        for (let index = 0; index < chunks.length; index += 1) {
+            const chunkDuration = resolveChunkDuration(chunks[index]!);
+            if (index < playback.currentChunkIndex) elapsedBefore += chunkDuration;
+            totalDuration += chunkDuration;
+        }
+        const localCurrent = typeof playback.audio.currentTime === 'number' && Number.isFinite(playback.audio.currentTime)
+            ? playback.audio.currentTime
+            : 0;
+        return {currentTime: elapsedBefore + localCurrent, duration: totalDuration};
+    }
+
     private publishProgress(playback: PreparedPlayback): void {
         if (this.active !== playback || !playback.request.text || !this.dependencies.notifyProgress) return;
-        const {audio, request} = playback;
-        const position = parseSpeechPlaybackPosition({currentTime: audio.currentTime, duration: audio.duration});
-        const progress = audioSpeechProgress(request.text!, audio.currentTime ?? NaN, audio.duration ?? NaN, request.timings, playback.tokens);
+        const {request} = playback;
+        const {currentTime, duration} = this.streamMetrics(playback);
+        const position = parseSpeechPlaybackPosition({currentTime, duration});
+        const timings = playback.streamTimings ?? request.timings;
+        const progress = audioSpeechProgress(request.text!, currentTime, duration, timings, playback.tokens);
         if (!position || !progress) return;
         const key = `${progress.start}:${progress.end}:${Math.round(progress.fraction * 100)}:${position.currentTime.toFixed(2)}:${position.duration.toFixed(2)}`;
         if (playback.lastProgressKey === key) return;
@@ -287,11 +387,190 @@ export class SelectionTtsPlayer {
         if (offset !== -5 && offset !== 5) throw new TypeError('TTS 跳转必须为前进或后退 5 秒');
         const active = this.active;
         if (!active || !sameSelectionTtsRoute(active.request, route)) return false;
-        const time = seekSpeechTime(active.audio.currentTime ?? NaN, active.audio.duration ?? NaN, offset);
+        const {currentTime, duration} = this.streamMetrics(active);
+        const time = seekSpeechTime(currentTime, duration, offset);
         if (time === null) return false;
-        active.audio.currentTime = time;
+        if (!active.chunks) {
+            active.audio.currentTime = time;
+            this.publishProgress(active);
+            return true;
+        }
+        let cursor = 0;
+        let targetIndex = active.chunks.length - 1;
+        let localTime = 0;
+        for (let index = 0; index < active.chunks.length; index += 1) {
+            const chunkDuration = resolveChunkDuration(active.chunks[index]!);
+            if (time <= cursor + chunkDuration || index === active.chunks.length - 1) {
+                targetIndex = index;
+                localTime = Math.max(0, Math.min(chunkDuration, time - cursor));
+                break;
+            }
+            cursor += chunkDuration;
+        }
+        if (targetIndex === active.currentChunkIndex) {
+            active.audio.currentTime = localTime;
+            this.publishProgress(active);
+            return true;
+        }
+        active.audio.onended = null;
+        active.audio.onerror = null;
+        active.audio.pause();
+        active.currentChunkIndex = targetIndex;
+        active.waitingForChunk = false;
+        const nextEntry = active.chunks[targetIndex]!;
+        active.audio = nextEntry.audio;
+        if (active.rate !== undefined) nextEntry.audio.playbackRate = active.rate;
+        nextEntry.audio.currentTime = localTime;
+        this.bindStreamChunkEvents(active, targetIndex);
+        if (!active.pausedByUser) {
+            void nextEntry.audio.play().catch((error) => {
+                if (this.active !== active) return;
+                this.active = null;
+                this.release(active);
+                this.dependencies.notify(active.request, 'error', error);
+            });
+        }
         this.publishProgress(active);
         return true;
+    }
+
+    private bindStreamChunkEvents(playback: PreparedPlayback, index: number): void {
+        const entry = playback.chunks![index]!;
+        entry.audio.onended = () => {
+            if (this.active !== playback || playback.currentChunkIndex !== index) return;
+            entry.durationSeconds = resolveChunkDuration(entry);
+            if (index + 1 < playback.chunks!.length) {
+                void this.activateStreamChunk(playback, index + 1);
+                return;
+            }
+            if (playback.streamFinished) {
+                this.active = null;
+                this.release(playback);
+                this.dependencies.notify(playback.request, 'ended');
+                return;
+            }
+            playback.waitingForChunk = true;
+            clearInterval(playback.timer);
+            playback.timer = undefined;
+        };
+        entry.audio.onerror = () => {
+            if (this.active !== playback || playback.currentChunkIndex !== index) return;
+            this.active = null;
+            this.release(playback);
+            this.dependencies.notify(playback.request, 'error', new Error('扩展音频解码或播放失败'));
+        };
+    }
+
+    private async activateStreamChunk(playback: PreparedPlayback, index: number): Promise<void> {
+        const entry = playback.chunks![index]!;
+        playback.currentChunkIndex = index;
+        playback.audio = entry.audio;
+        if (playback.rate !== undefined) entry.audio.playbackRate = playback.rate;
+        this.bindStreamChunkEvents(playback, index);
+        const version = playback.stateVersion;
+        try {
+            await entry.audio.play();
+            if (this.active === playback && playback.stateVersion === version && entry.audio.paused !== true) {
+                this.startProgressTimer(playback);
+            }
+        } catch (error) {
+            if (this.active !== playback) return;
+            this.active = null;
+            this.release(playback);
+            this.dependencies.notify(playback.request, 'error', error);
+        }
+    }
+
+    private createStreamChunkEntry(chunk: SelectionTtsStreamChunkInput, defaultContentType: string, rate: number | undefined): StreamChunkEntry {
+        const audio = this.dependencies.createAudio();
+        audio.preload = 'auto';
+        const objectUrl = this.dependencies.createObjectUrl(chunk.audioBytes, chunk.contentType ?? defaultContentType);
+        audio.src = objectUrl;
+        if (rate !== undefined) audio.playbackRate = rate;
+        const durationSeconds = chunk.durationSeconds && Number.isFinite(chunk.durationSeconds) && chunk.durationSeconds > 0
+            ? chunk.durationSeconds
+            : 0;
+        return {audio, objectUrl, durationSeconds};
+    }
+
+    async playStream(
+        value: unknown,
+        firstChunk: SelectionTtsStreamChunkInput,
+        options?: {readonly onCancel?: () => void},
+    ): Promise<SelectionTtsStreamPlaybackController> {
+        const request = parseSelectionTtsStreamRequest(value);
+        const contentType = request.contentType ?? 'audio/wav';
+        const firstEntry = this.createStreamChunkEntry(firstChunk, contentType, request.rate);
+
+        // 新资源就绪后再停止旧播放，异常输入不打断当前语音。
+        this.stopActive(true);
+        const tokens = request.text ? speechTextTokens(request.text) : undefined;
+        const streamTimings = firstChunk.timings ? [...firstChunk.timings] : [];
+        const playback: PreparedPlayback = {
+            request,
+            audio: firstEntry.audio,
+            objectUrl: '',
+            tokens,
+            chunks: [firstEntry],
+            streamTimings,
+            onCancel: options?.onCancel,
+            currentChunkIndex: 0,
+            rate: request.rate,
+            streamFinished: false,
+            waitingForChunk: false,
+            pausedByUser: false,
+            stateVersion: 0,
+        };
+        this.active = playback;
+        this.bindStreamChunkEvents(playback, 0);
+        // 首块启动失败不发 error 终态，只由 playStream rejected 返回，与 play() 语义一致。
+        firstEntry.audio.onerror = null;
+        try {
+            const version = playback.stateVersion;
+            await firstEntry.audio.play();
+            if (this.active === playback) {
+                this.bindStreamChunkEvents(playback, 0);
+                if (playback.stateVersion === version && firstEntry.audio.paused !== true) {
+                    this.startProgressTimer(playback);
+                }
+            }
+        } catch (error) {
+            if (this.active === playback) {
+                this.active = null;
+                // 启动失败只交还调用方决定页面回退，不中止后台仍在合成的音频流。
+                playback.cancelCalled = true;
+                this.release(playback);
+            }
+            throw error;
+        }
+
+        return {
+            appendChunk: (chunk) => {
+                if (this.active !== playback || playback.streamFinished) return;
+                const entry = this.createStreamChunkEntry(chunk, contentType, playback.rate);
+                playback.chunks!.push(entry);
+                if (chunk.timings?.length) playback.streamTimings!.push(...chunk.timings);
+                if (playback.waitingForChunk && !playback.pausedByUser) {
+                    playback.waitingForChunk = false;
+                    void this.activateStreamChunk(playback, playback.chunks!.length - 1);
+                }
+            },
+            finish: () => {
+                if (this.active !== playback || playback.streamFinished) return;
+                playback.streamFinished = true;
+                if (playback.waitingForChunk && !playback.pausedByUser) {
+                    this.active = null;
+                    this.release(playback);
+                    this.dependencies.notify(request, 'ended');
+                }
+            },
+            fail: (error) => {
+                if (this.active !== playback) return;
+                this.active = null;
+                this.release(playback);
+                this.dependencies.notify(request, 'error', error ?? new Error('扩展音频解码或播放失败'));
+            },
+        };
     }
 
     dispose(): void {
@@ -306,6 +585,9 @@ export class SelectionTtsPlayer {
         try {
             if (request.sourceUrl) {
                 audio.src = request.sourceUrl;
+            } else if (request.audioBytes) {
+                objectUrl = this.dependencies.createObjectUrl(request.audioBytes, request.contentType ?? 'audio/wav');
+                audio.src = objectUrl;
             } else {
                 const audioRef = request.audioBase64 as string;
                 let bytes: Uint8Array;
@@ -330,7 +612,18 @@ export class SelectionTtsPlayer {
         // 步骤 1：新资源完整准备成功后才停止旧播放，非法 payload 不打断用户当前语音。
         this.stopActive(true);
         const tokens = request.text ? speechTextTokens(request.text) : undefined;
-        const playback: PreparedPlayback = {request, audio, objectUrl, tokens, stateVersion: 0};
+        const playback: PreparedPlayback = {
+            request,
+            audio,
+            objectUrl,
+            tokens,
+            currentChunkIndex: 0,
+            rate: request.rate,
+            streamFinished: true,
+            waitingForChunk: false,
+            pausedByUser: false,
+            stateVersion: 0,
+        };
         this.active = playback;
 
         // 步骤 2：回调只允许结束创建它的那一轮，过期事件不能污染当前状态。

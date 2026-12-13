@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/services/mangaOcr.ts
  * 文件职责：在扩展独立 Worker 中按需运行 PaddleOCR 漫画识别，并隔离排队、取消、失败和空闲释放。
- * 主要内容：延迟导入浏览器 OCR 和本地 ONNX WASM，用频繁读取的画布完成 OCR 预处理，透明像素仅在识别画布上按前景亮度合成对比底色，读取已校验模型并融合 ONNX 执行图，硬件可用时加速识别，GPU 故障有界切换 CPU；SVG 复用已解码原图异步转为无损 PNG 后进入 Worker，取消或失败释放自有画布且保留借用原图；大图以有重叠的原像素瓦片识别并按物理行去重，整页原文与放大的独立气泡共同参与可靠性回退，竖列与纯像素估角的浅底斜行共用每页四框复识别预算，斜行只以高置信且有增益的原框结果替换，预处理另有像素预算，普通图片保留物理行供严格段落策略使用；滚动取消保留轻量模型端口，Worker owner 有界收尾，GPU 挂起重建一次 CPU 后端，空闲三分钟释放会话，统一清理 OCR 与修补会话。
+ * 主要内容：延迟导入浏览器 OCR 和本地 ONNX WASM，用频繁读取的画布完成 OCR 预处理，透明像素仅在识别画布上按前景亮度合成对比底色，读取已校验模型并融合 ONNX 执行图，硬件可用时加速识别，GPU 故障有界切换 CPU；已解码原图直接生成位图并转移至 Worker（SVG 先按自然尺寸栅格化到画布再建位图），取消或失败释放自有画布与位图且保留借用原图；大图以有重叠的原像素瓦片识别并按物理行去重，整页原文与放大的独立气泡共同参与可靠性回退，竖列与纯像素估角的浅底斜行共用每页四框复识别预算，斜行只以高置信且有增益的原框结果替换，预处理另有像素预算，普通图片保留物理行供严格段落策略使用；滚动取消保留轻量模型端口，Worker owner 有界收尾，GPU 挂起重建一次 CPU 后端，空闲三分钟释放会话，统一清理 OCR 与修补会话。
  * 检测裁切：通过 SDK 公开处理器入口按原始字行短边计算留白，小字号(<16px)保底垂直留白，同行邻框水平留白不过中点，不丢弃细小框；在原检测概率与同帧 RGBA 上拆分被弱尾迹误合并的水平 UI 边框、背景阶跃与宽表分栏，并在竖向边框后裁去紧邻居中的小型前导下拉箭头；普通图片(`profile==='image'`)跳过漫画气泡扫描、24 框放大复识、大曲边归属与日文注音救援，漫画模式跳过空白白框以及已高置信大字全覆盖且无遗留未覆盖深色墨迹的气泡，并保留后者气泡边界以维持对白归属；Worker 内禁用 `mainThreadYieldMs`，普通图片与 WebGPU 跳过人工推理休眠，不透明整图与瓦片直读 RGBA 零画布斜行估角；复用原会话和一次区域检测。低置信纯拉丁竖框用原配额尝试反向，CJK 保留原批次复识别，反向与斜行共用整页两百万预处理像素预算，超额框回原框识别；同一次气泡扫描额外输出大型曲边气泡的布局归属，不创建大型局部识别裁图。
  * 识别颜色：仅装饰原生识别缩放副本的一次既有读回，在完整不透明端点边缘和原页像素预算内补足红通道缺失对比；复用原会话，不改裁切、原图或检测输入，推理收尾恢复上下文，页级 finally 清理取消信号。
  * 模型形状：资源层仅在原文件完整校验与入库后生成固定识别图的内存副本，CPU 重载同样处理；本入口固定识别高度48，并在每次原生调用前核对正 batch、三通道和至少八像素宽度，不把未证明输入交给优化图。
@@ -26,7 +26,6 @@ import {assertMangaOcrActive, loadMangaOcrAssets, removeMangaModelAsset as remov
 import type {MangaOcrItem,MangaRegion} from './mangaRegions';
 import {findMangaBubbleLayout,assignMangaLayoutBubbles,collectMangaRegions,type MangaOcrPage} from './mangaBubbles';
 import {mangaInpaintingRuntime} from './mangaInpainting';
-import {encodeImageCanvas} from './imageEncoding';
 import {getOcrAlphaProfile} from './ocrPixels';
 import {collectMangaOcrTileNumericEvidence,mergeMangaOcrTiles, planMangaOcrTiles, SINGLE_TILE_MAX_SIDE, type MangaOcrTileResult} from './mangaOcrTiles';
 import {numericProtection} from './mangaNumeric';
@@ -45,7 +44,7 @@ import {isMangaRotatedLabelParent,recoverMangaRotatedLabels,rotatedLabelPadding,
 import {splitHorizontalDetectionBoxWithBounds,type HorizontalSplitHardBounds,type HorizontalSplitPixels} from './mangaDetectionHorizontalSplit';
 
 interface MangaOcrPort {
-    recognize(image: string, options: {flatten: true; noCache: true; strategy: 'per-box';signal?:AbortSignal; decodedImage?: HTMLImageElement; progress?: MangaInferenceProgress;profile?:'manga'|'image';imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true}): Promise<MangaOcrPage>;
+    recognize(image: string, options: {flatten: true; noCache: true; strategy: 'per-box';signal?:AbortSignal; decodedImage?: HTMLImageElement; bitmap?: ImageBitmap; progress?: MangaInferenceProgress;profile?:'manga'|'image';imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true}): Promise<MangaOcrPage>;
     destroy(): Promise<void>;
 }
 type Progress = MangaInferenceProgress;
@@ -656,7 +655,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     this.remainingPreprocessingPixels-=pixels;
                     assertMangaOcrActive(activeSignal);
                     let plan:ReturnType<typeof planMangaOcrDeskew>;
-                    let crop:HTMLCanvasElement|OffscreenCanvas|undefined;
+                    let crop:OcrCanvas|undefined;
                     if(deskewSource&&deskewSource.data.length===deskewSource.width*deskewSource.height*4){
                         const rx=Math.min(Math.floor(box.x),canvas.width-width),ry=Math.min(Math.floor(box.y),canvas.height-height);
                         plan=planMangaOcrDeskew(deskewSource.data,deskewSource.width,deskewSource.offsetX+rx,deskewSource.offsetY+ry,width,height);
@@ -787,7 +786,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     try{return await service.recognizeManga(canvas,{flatten:true,noCache:true,strategy:'per-box'},deskewSource);}
                     finally{detectionObservation=undefined;}
                 };
-                const bitmap=options.decodedImage ?? await createImageBitmap(await (await fetch(image)).blob());
+                const bitmap=options.bitmap ?? options.decodedImage ?? await createImageBitmap(await (await fetch(image)).blob());
                 try {
                 const canvas=createOcrCanvas();
                 try {
@@ -936,39 +935,38 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
     } catch (error) { colorAdapter.endPage();whitespace.endPage();activeSignal=undefined;await Promise.resolve().then(()=>service.destroy()).catch(()=>undefined);throw error; }
 }
 
-function createOcrCanvas(): HTMLCanvasElement | OffscreenCanvas {
-    return typeof document === 'undefined' ? new OffscreenCanvas(0, 0) : document.createElement('canvas');
+type OcrCanvas = (HTMLCanvasElement | OffscreenCanvas) & {
+    getContext(contextId: '2d', options?: CanvasRenderingContext2DSettings): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+};
+
+function createOcrCanvas(): OcrCanvas {
+    return (typeof document === 'undefined' ? new OffscreenCanvas(0, 0) : document.createElement('canvas')) as OcrCanvas;
 }
 
 async function createWorkerMangaOcr(signal?: AbortSignal, progress?: Progress): Promise<MangaOcrPort> {
     await mangaInferenceClient.prepare('ocr', signal, progress);
     return {
         recognize: async (image, options) => {
-            let workerImage = image;
-            // Worker 的 Blob 位图解码器不能解码 SVG；DOM 预检已解码并限制了尺寸，
-            // 借用此源转 PNG，避免重抓原图或让 GPU/CPU 重试重复同一次解码错误。
-            if (options.decodedImage && /^data:image\/svg\+xml[;,]/iu.test(image)) {
-                assertMangaOcrActive(options.signal);
-                const source = options.decodedImage;
-                const canvas = document.createElement('canvas');
-                try {
-                    canvas.width = source.naturalWidth;
-                    canvas.height = source.naturalHeight;
-                    const context = canvas.getContext('2d');
-                    if (!context) throw new Error('浏览器不支持图片处理');
-                    context.drawImage(source, 0, 0);
-                    workerImage = await encodeImageCanvas(canvas, options.signal);
-                    assertMangaOcrActive(options.signal);
-                } finally {
-                    canvas.width = 0;
-                    canvas.height = 0;
-                }
-            }
-            const result=await mangaInferenceClient.request<MangaOcrPage>({type:'recognize', image: workerImage,
-                profile:options.profile,
+            const message={type:'recognize' as const,profile:options.profile,
                 ...(options.imageDetectionEvidence===true?{imageDetectionEvidence:true as const}:{}),
-                ...(options.mangaParagraphGapEvidence===true?{mangaParagraphGapEvidence:true as const}:{})}, options.signal, options.progress);
-            return result;
+                ...(options.mangaParagraphGapEvidence===true?{mangaParagraphGapEvidence:true as const}:{})};
+            const source=options.decodedImage;
+            if(!source||typeof createImageBitmap!=='function')return mangaInferenceClient.request<MangaOcrPage>({...message,image},options.signal,options.progress);
+            // 借用 Offscreen 已解码原图按次新建位图并转移给 Worker：不再克隆数 MB data URL，也不在 Worker 内二次 base64 解析与解码。
+            // Worker 的 Blob 解码器不支持 SVG；SVG 先按自然尺寸栅格化到画布再建位图，无需 PNG 编码。
+            const svg=/^data:image\/svg\+xml[;,]/iu.test(image);
+            return mangaInferenceClient.request<MangaOcrPage>(message,options.signal,options.progress,undefined,async()=>{
+                assertMangaOcrActive(options.signal);
+                if(!svg)return {...message,bitmap:await createImageBitmap(source)};
+                const canvas=document.createElement('canvas');
+                try {
+                    canvas.width=source.naturalWidth;canvas.height=source.naturalHeight;
+                    const context=canvas.getContext('2d');
+                    if(!context)throw new Error('浏览器不支持图片处理');
+                    context.drawImage(source,0,0);
+                    return {...message,bitmap:await createImageBitmap(canvas)};
+                } finally {canvas.width=0;canvas.height=0;}
+            });
         },
         destroy: () => mangaInferenceClient.release('ocr'),
     };

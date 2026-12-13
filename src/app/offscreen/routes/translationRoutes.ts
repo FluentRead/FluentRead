@@ -15,7 +15,7 @@ import {
     OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE,
     OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE,
 } from '@/src/platform/offscreen/client';
-import {isChromePreparationRequiredError} from '../translation';
+import {isChromePreparationRequiredError} from '../chromeTranslationErrors';
 import {
     cancelRequest,
     createCancellableRequestTracker,

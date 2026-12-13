@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/offscreen/transcription.ts
  * 文件职责：在 Offscreen Document 中串行调度视频 Whisper Worker、PCM 解码和模型预热。
- * 主要内容：复用共享并行预算及排队任务代次保护，管理单待处理转写、prepare 去重、模型切换、会话级粘性设备偏好（WebGPU 失败后粘滞到 WASM 并在 WASM 路径使用完整超时且跳过冗余音频副本）、GPU 生命周期失败后的单次 CPU 重建、超时终止、首窗等待的有界预热租期、取消清理、显式页面卸载释放与按设备内存安排的空闲释放，兼容解码返回后先检查会话归属再读取 PCM；透传实际语言检测诊断，预下载时校验本次来源偏好，并把字节及连接状态交给调用方。
+ * 主要内容：复用共享并行预算及排队任务代次保护，管理单待处理转写、prepare 去重、模型切换、会话级粘性设备偏好（WebGPU 失败或确认单线程 WASM 后粘滞到 WASM，使用完整超时并跳过冗余音频副本）、规范 Base64 查表直解 PCM16、GPU 生命周期失败后的单次 CPU 重建、超时终止、首窗等待的有界预热租期、取消清理、显式页面卸载释放与按设备内存安排的空闲释放，兼容解码返回后先检查会话归属再读取 PCM；透传实际语言检测诊断，预下载时校验本次来源偏好，并把字节及连接状态交给调用方。
  * 模块边界：只编排 Offscreen/Worker 资源，收到未知载荷先经共享 Worker 协议校验；不解析字幕时间轴，也不管理后台 tab owner。
  */
 import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
@@ -254,8 +254,71 @@ function decodeBase64(value: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+const BASE64_DECODE_TABLE = (() => {
+  const table = new Int8Array(128).fill(-1);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let index = 0; index < alphabet.length; index += 1) table[alphabet.charCodeAt(index)] = index;
+  return table;
+})();
+
+/**
+ * 内容页编码器产出规范 Base64：查表直接写入 Float32Array，省去 atob 的整窗二进制字符串。
+ * 含空白、非法字符或异常长度/填充的输入返回 null，由原 atob 路径保持既有接受与报错语义。
+ */
+function decodeCanonicalPcm16Base64(encoded: string): Float32Array | null {
+  const length = encoded.length;
+  if (length === 0 || (length & 3) !== 0) return null;
+  const padding = encoded.charCodeAt(length - 1) === 61 ? (encoded.charCodeAt(length - 2) === 61 ? 2 : 1) : 0;
+  const byteLength = (length >>> 2) * 3 - padding;
+  if ((byteLength & 1) !== 0) return null;
+  const acceptedSamples = Math.min(byteLength, MAX_WHISPER_AUDIO_SECONDS * 16_000 * 2) >>> 1;
+  const audio = new Float32Array(acceptedSamples);
+  const table = BASE64_DECODE_TABLE;
+  const fullGroups = (length >>> 2) - (padding > 0 ? 1 : 0);
+  let pending = -1;
+  let written = 0;
+  const pushByte = (byte: number) => {
+    if (pending < 0) {
+      pending = byte;
+      return;
+    }
+    if (written < acceptedSamples) {
+      const unsigned = pending | (byte << 8);
+      const sample = unsigned >= 0x8000 ? unsigned - 0x10000 : unsigned;
+      audio[written] = sample < 0 ? sample / 0x8000 : sample / 0x7fff;
+      written += 1;
+    }
+    pending = -1;
+  };
+  for (let group = 0; group < fullGroups; group += 1) {
+    const offset = group << 2;
+    const c0 = encoded.charCodeAt(offset), c1 = encoded.charCodeAt(offset + 1);
+    const c2 = encoded.charCodeAt(offset + 2), c3 = encoded.charCodeAt(offset + 3);
+    if ((c0 | c1 | c2 | c3) >= 128) return null;
+    const v0 = table[c0], v1 = table[c1], v2 = table[c2], v3 = table[c3];
+    if ((v0 | v1 | v2 | v3) < 0) return null;
+    const triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+    pushByte(triple >>> 16);
+    pushByte((triple >>> 8) & 0xff);
+    pushByte(triple & 0xff);
+  }
+  if (padding > 0) {
+    const offset = length - 4;
+    const c0 = encoded.charCodeAt(offset), c1 = encoded.charCodeAt(offset + 1);
+    const c2 = padding === 1 ? encoded.charCodeAt(offset + 2) : 65;
+    if ((c0 | c1 | c2) >= 128) return null;
+    const v0 = table[c0], v1 = table[c1], v2 = table[c2];
+    if ((v0 | v1 | v2) < 0) return null;
+    pushByte((v0 << 2) | (v1 >>> 4));
+    if (padding === 1) pushByte(((v1 & 0x0f) << 4) | (v2 >>> 2));
+  }
+  return audio;
+}
+
 function decodePcm16Base64(value: string): Float32Array {
   const encoded = value.startsWith('data:') ? value.slice(value.indexOf(',') + 1) : value;
+  const direct = decodeCanonicalPcm16Base64(encoded);
+  if (direct) return direct;
   const binary = atob(encoded);
   if (binary.length % 2 !== 0) throw new Error('本地视频 PCM 数据长度无效');
 
@@ -413,6 +476,7 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     languageSessionKey: request.streamId,
     audio: retryAudio,
   } : undefined, [workerAudio.buffer], retryAudio ? [retryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(request.model));
+  if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
   if (activeStreamId === request.streamId) firstAudioWarmLease = {streamId: request.streamId!, deadlineAt: 0};
   return {
     text: response.text,
@@ -448,6 +512,7 @@ async function prepareLocalVideoTranscriptionModelNow(
     return { model, dtype: 'q4' };
   }
   const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS);
+  if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
   const result = {
     model,
     backend: response.backend === 'webgpu' || response.backend === 'wasm' ? response.backend : undefined,

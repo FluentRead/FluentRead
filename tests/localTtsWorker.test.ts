@@ -5,21 +5,23 @@
  * 模块边界：覆盖 tts.worker.ts 的设备选择、模型释放、编码和错误边界，不加载模型或启动浏览器 Worker。
  */
 
-vi.mock('@/src/shared/onnx/resources', async original => ({
-    ...await original<typeof import('@/src/shared/onnx/resources')>(),
-    paceLocalInference: (operation: () => Promise<unknown>) => operation(),
-    paceLocalInitialization: (operation: () => Promise<unknown>) => operation(),
-}));
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {getLocalTtsModelFileUrl, getLocalTtsModelLoaderUrl, getLocalTtsVoiceCacheUrl} from '@/src/features/local-tts/offscreen/modelCache';
-import {LOCAL_TTS_MODEL_CACHE_NAME, LOCAL_TTS_VOICE_CACHE_NAME} from '@/src/core/config/localTts';
-
 const mocks = vi.hoisted(() => ({
     probeWebGpu: vi.fn(),
     fromPretrained: vi.fn(),
     withCompressedWasmBinary: vi.fn(async (_backend: unknown, _url: string, initialize: () => Promise<unknown>) => initialize()),
     resolveWasmPaths: vi.fn(),
+    paceLocalInference: vi.fn((operation: () => Promise<unknown>, _options?: unknown) => operation()),
+    paceLocalInitialization: vi.fn((operation: () => Promise<unknown>, _options?: unknown) => operation()),
 }));
+
+vi.mock('@/src/shared/onnx/resources', async original => ({
+    ...await original<typeof import('@/src/shared/onnx/resources')>(),
+    paceLocalInference: (operation: () => Promise<unknown>, options?: unknown) => mocks.paceLocalInference(operation, options),
+    paceLocalInitialization: (operation: () => Promise<unknown>, options?: unknown) => mocks.paceLocalInitialization(operation, options),
+}));
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {getLocalTtsModelFileUrl, getLocalTtsModelLoaderUrl, getLocalTtsVoiceCacheUrl} from '@/src/features/local-tts/offscreen/modelCache';
+import {LOCAL_TTS_MODEL_CACHE_NAME, LOCAL_TTS_VOICE_CACHE_NAME} from '@/src/core/config/localTts';
 
 vi.mock('@uzen/kokoro-js', () => ({
     KokoroTTS: {from_pretrained: mocks.fromPretrained},
@@ -114,6 +116,8 @@ beforeEach(() => {
     mocks.fromPretrained.mockReset();
     mocks.withCompressedWasmBinary.mockClear();
     mocks.resolveWasmPaths.mockReset();
+    mocks.paceLocalInference.mockClear().mockImplementation((operation: () => Promise<unknown>) => operation());
+    mocks.paceLocalInitialization.mockClear().mockImplementation((operation: () => Promise<unknown>) => operation());
 });
 
 describe('local TTS worker audio and timing integrity', () => {
@@ -449,5 +453,162 @@ describe('local TTS worker device fallback', () => {
         const gzReady = await send(gzScope, {requestId: 45, type: 'prepare'}, 1);
         expect(gzReady).toMatchObject({requestId: 45, success: true, backend: 'webgpu'});
         expect(mocks.withCompressedWasmBinary).toHaveBeenCalledOnce();
+    });
+
+    it('handles out-of-band cancel for active, queued, and unknown requests while preserving warm GPU session', async () => {
+        const gpuDispose = vi.fn();
+        const streamReturned = vi.fn();
+        let releaseFirstChunk!: () => void;
+        const waitFirstChunk = new Promise<void>(resolve => { releaseFirstChunk = resolve; });
+        const gpuModel = modelFrom(async function* () {
+            try {
+                yield {text: 'chunk-1.', audio: {audio: new Float32Array([0.5]), sampling_rate: 24_000}};
+                await waitFirstChunk;
+                yield {text: 'chunk-2.', audio: {audio: new Float32Array([0.5]), sampling_rate: 24_000}};
+            } finally {
+                streamReturned();
+                throw new Error('cleanup failed');
+            }
+        }, gpuDispose);
+        mocks.fromPretrained.mockResolvedValue(gpuModel);
+        const workerScope = await start();
+
+        await send(workerScope, {requestId: 50, type: 'prepare'}, 1);
+        workerScope.onmessage?.({data: {requestId: 999, type: 'cancel'}} as MessageEvent);
+
+        workerScope.onmessage?.({data: {requestId: 51, type: 'synthesize', text: 'chunk-1. chunk-2.', voice: 'zf_001'}} as MessageEvent);
+        workerScope.onmessage?.({data: {requestId: 52, type: 'synthesize', text: 'queued-text', voice: 'zf_001'}} as MessageEvent);
+        await vi.waitFor(() => expect(gpuModel.stream).toHaveBeenCalledTimes(1));
+        workerScope.onmessage?.({data: {requestId: 51, type: 'cancel'}} as MessageEvent);
+        workerScope.onmessage?.({data: {requestId: 52, type: 'cancel'}} as MessageEvent);
+        releaseFirstChunk();
+
+        await vi.waitFor(() => expect(workerScope.postMessage).toHaveBeenCalledTimes(3));
+        expect(workerScope.postMessage.mock.calls[1][0]).toMatchObject({requestId: 51, success: false, cancelled: true});
+        expect(workerScope.postMessage.mock.calls[2][0]).toMatchObject({requestId: 52, success: false, cancelled: true});
+        expect(streamReturned).toHaveBeenCalledOnce();
+        expect(gpuDispose).not.toHaveBeenCalled();
+        expect(mocks.fromPretrained).toHaveBeenCalledOnce();
+
+        const disposed = await send(workerScope, {requestId: 53, type: 'dispose'}, 4);
+        expect(disposed).toEqual({requestId: 53, success: true});
+        expect(gpuDispose).toHaveBeenCalledOnce();
+    });
+
+    it('skips initialization rest on WebGPU and skips inference rest only on the first WASM chunk', async () => {
+        const gpuModel = modelFrom(() => audioChunks([0.5]));
+        mocks.fromPretrained.mockResolvedValueOnce(gpuModel);
+        const gpuScope = await start();
+        await send(gpuScope, {requestId: 60, type: 'prepare'}, 1);
+        expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {skipRest: true});
+
+        mocks.paceLocalInitialization.mockClear();
+        mocks.paceLocalInference.mockClear();
+        const wasmModel = modelFrom(async function* () {
+            yield {text: 'One.', audio: {audio: new Float32Array([0.5, -1.5, 1.5]), sampling_rate: 24_000}};
+            yield {text: 'Two.', audio: {audio: new Float32Array([0.25]), sampling_rate: 24_000}};
+        });
+        mocks.fromPretrained.mockResolvedValueOnce(wasmModel);
+        const wasmScope = await start();
+        const response = await send(wasmScope, {requestId: 61, type: 'synthesize', device: 'wasm', text: 'One. Two.'}, 1);
+        expect(response.success).toBe(true);
+        expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), undefined);
+        expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
+        expect(mocks.paceLocalInference.mock.calls[1][1]).toBeUndefined();
+        const wav = new DataView(response.audio as ArrayBuffer);
+        expect(wav.getInt16(46, true)).toBe(-32768);
+        expect(wav.getInt16(48, true)).toBe(32767);
+    });
+
+    it('encodes identical WAV bytes on little-endian bulk path and big-endian DataView fallback, and reuses/recovers cache handles', async () => {
+        const workerMod = await import('@/src/features/local-tts/offscreen/tts.worker');
+        const c1 = new Int16Array([0, 1, -1, 16384, -16384, 32767, -32768]);
+        const c2 = new Int16Array([4096, -4096]);
+        const fastWav = new Uint8Array(workerMod.encodePcm16Wav([c1, c2], c1.length + c2.length, 24_000, true));
+        const fallbackWav = new Uint8Array(workerMod.encodePcm16Wav([c1, c2], c1.length + c2.length, 24_000, false));
+        expect(fastWav).toEqual(fallbackWav);
+
+        const pinned = getLocalTtsModelFileUrl('config.json');
+        const pinnedTok = getLocalTtsModelFileUrl('tokenizer.json');
+        const entries = new Map([
+            [pinned, new Response('cfg')],
+            [pinnedTok, new Response('tok')],
+        ]);
+        const open = vi.fn()
+            .mockRejectedValueOnce(new Error('transient open failure'))
+            .mockResolvedValue({match: async (url: string) => entries.get(url)?.clone()});
+        vi.stubGlobal('caches', {open});
+        mocks.fromPretrained.mockImplementationOnce(async () => {
+            const {env} = await import('@huggingface/transformers-kokoro');
+            await expect(env.fetch(pinned)).rejects.toThrow('transient open failure');
+            expect(await (await env.fetch(pinned)).text()).toBe('cfg');
+            expect(await (await env.fetch(pinnedTok)).text()).toBe('tok');
+            return modelFrom(() => audioChunks([0.5]));
+        });
+        const workerScope = await start();
+        const ready = await send(workerScope, {requestId: 70, type: 'prepare', device: 'wasm'}, 1);
+        expect(ready).toMatchObject({requestId: 70, success: true, backend: 'wasm'});
+        expect(open).toHaveBeenCalledTimes(2);
+    });
+
+    it('splits adaptive first chunk at sentence/clause boundaries and streams progressive WAV chunks', async () => {
+        const workerMod = await import('@/src/features/local-tts/offscreen/tts.worker');
+        expect(workerMod.splitAdaptiveFirstChunk('Short sentence.')).toEqual(['Short sentence.']);
+        const longSentence = '这是第一句非常清晰的中文内容！”后面紧跟着第二句非常长非常长的段落，用来验证超过七十二个字符时会先切出首句以降低首音延迟，同时确保整段文字长度远超七十二个字符阈值。';
+        const splitSentence = workerMod.splitAdaptiveFirstChunk(longSentence);
+        expect(splitSentence).toHaveLength(2);
+        expect(splitSentence[0]).toBe('这是第一句非常清晰的中文内容！”');
+
+        const longClause = '当这一长段中文没有提前出现句号但是中间有逗号分隔时，后续内容依然很长很长用来触发从句边界切分并保留自然语调和停顿效果，同时保证总字符数远超过七十二字。';
+        const splitClause = workerMod.splitAdaptiveFirstChunk(longClause);
+        expect(splitClause).toHaveLength(2);
+        expect(splitClause[0].endsWith('，')).toBe(true);
+
+        const noPunct = 'a'.repeat(100);
+        expect(workerMod.splitAdaptiveFirstChunk(noPunct)).toEqual([noPunct]);
+
+        let releaseSecond!: () => void;
+        const waitSecond = new Promise<void>(resolve => { releaseSecond = resolve; });
+        const model = modelFrom(async function* (segText?: string) {
+            if (segText === splitSentence[0]) {
+                yield {text: splitSentence[0], audio: {audio: new Float32Array([0.5, -0.5]), sampling_rate: 24_000}};
+                return;
+            }
+            await waitSecond;
+            yield {text: splitSentence[1], audio: {audio: new Float32Array([0.25, -0.25]), sampling_rate: 24_000}};
+        });
+        mocks.fromPretrained.mockResolvedValueOnce(model);
+        const workerScope = await start();
+        workerScope.onmessage?.({
+            data: {requestId: 80, type: 'synthesize', device: 'wasm', text: longSentence, voice: 'zf_001', speed: 1, stream: true},
+        } as MessageEvent);
+        await vi.waitFor(() => expect(workerScope.postMessage).toHaveBeenCalledTimes(1));
+        const firstMsg = workerScope.postMessage.mock.calls[0][0] as Record<string, unknown>;
+        expect(firstMsg).toMatchObject({requestId: 80, success: true, chunk: true, chunkIndex: 0, samplingRate: 24_000, backend: 'wasm'});
+        expect(firstMsg.audio).toBeInstanceOf(ArrayBuffer);
+
+        releaseSecond();
+        await vi.waitFor(() => expect(workerScope.postMessage).toHaveBeenCalledTimes(3));
+        expect(workerScope.postMessage.mock.calls[1][0]).toMatchObject({requestId: 80, success: true, chunk: true, chunkIndex: 1});
+        expect(workerScope.postMessage.mock.calls[2][0]).toMatchObject({requestId: 80, success: true, done: true, samplingRate: 24_000});
+
+        const gpuDispose = vi.fn();
+        const gpuFailAfterChunk = modelFrom(audioThenError, gpuDispose);
+        mocks.fromPretrained.mockResolvedValueOnce(gpuFailAfterChunk);
+        const gpuScope = await start();
+        gpuScope.onmessage?.({
+            data: {requestId: 81, type: 'synthesize', text: 'First. Second.', voice: 'zf_001', stream: true},
+        } as MessageEvent);
+        await vi.waitFor(() => expect(gpuScope.postMessage).toHaveBeenCalledTimes(2));
+        expect(gpuScope.postMessage.mock.calls[0][0]).toMatchObject({requestId: 81, success: true, chunk: true, chunkIndex: 0});
+        expect(gpuScope.postMessage.mock.calls[1][0]).toMatchObject({requestId: 81, success: false, error: 'webgpu stream failed'});
+        expect(gpuScope.postMessage.mock.calls[1][0]).not.toHaveProperty('retryWithCpu');
+        expect(gpuDispose).toHaveBeenCalledOnce();
+
+        const gpuNan = modelFrom(() => audioChunks([Number.NaN]));
+        mocks.fromPretrained.mockResolvedValueOnce(gpuNan);
+        const nanScope = await start();
+        const nanRes = await send(nanScope, {requestId: 82, type: 'synthesize', text: 'bad', stream: true}, 1);
+        expect(nanRes).toMatchObject({requestId: 82, success: false, retryWithCpu: true});
     });
 });

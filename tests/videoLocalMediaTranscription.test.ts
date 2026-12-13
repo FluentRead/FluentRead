@@ -22,7 +22,7 @@ import {
     LocalMediaTranscriptionSession,
     type LocalMediaSessionSnapshot,
 } from '@/src/features/video-subtitle/local-media/transcriptionService';
-import {VIDEO_AI_SAMPLE_RATE} from '@/src/features/video-subtitle/content/video-ai/audioWindow';
+import {isVideoAiAmbientSilence, measureVideoAiSpeechActivity, VIDEO_AI_SAMPLE_RATE} from '@/src/features/video-subtitle/content/video-ai/audioWindow';
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -225,21 +225,48 @@ describe('本地音视频 Web Audio 解码与窗口切片', () => {
         })).rejects.toThrow('有效语音');
     });
 
-    it('按模型窗口长度切片，处理静音段、停顿边界与短尾窗口', () => {
+    it('按模型窗口长度切片，处理静音段、环境底噪、停顿边界与短尾窗口', () => {
         expect(sliceLocalMediaWindows(new Float32Array(), 'small')).toEqual([]);
 
-        // 15 秒语音：tiny 10 秒窗切 2 段，small 14 秒窗切 2 段
-        const continuous = makeSpeechPcm(15);
-        expect(sliceLocalMediaWindows(continuous, 'tiny').length).toBeGreaterThanOrEqual(2);
-        expect(sliceLocalMediaWindows(continuous, 'small').length).toBeGreaterThanOrEqual(2);
+        // 非 tiny 模型使用 12s 首窗 + 26s 稳态窗（1.2s 重叠），tiny 保持 10s 固定窗
+        const underBoundary = makeSpeechPcm(36.7);
+        expect(sliceLocalMediaWindows(underBoundary, 'base').map(w => [w.startMs, w.endMs, w.overlapMs])).toEqual([
+            [0, 12_000, 0],
+            [10_800, 36_700, 1_200],
+        ]);
+        const exactBoundary = makeSpeechPcm(36.8);
+        expect(sliceLocalMediaWindows(exactBoundary, 'base').map(w => [w.startMs, w.endMs, w.overlapMs])).toEqual([
+            [0, 12_000, 0],
+            [10_800, 36_800, 1_200],
+            [35_600, 36_800, 1_200],
+        ]);
+        const smallSixty = sliceLocalMediaWindows(makeSpeechPcm(60), 'small');
+        expect(smallSixty.map(w => [w.startMs, w.endMs, w.overlapMs])).toEqual([
+            [0, 12_000, 0],
+            [10_800, 36_800, 1_200],
+            [35_600, 60_000, 1_200],
+        ]);
+        const tinySixty = sliceLocalMediaWindows(makeSpeechPcm(60), 'tiny');
+        expect(tinySixty.length).toBe(7);
+        expect(tinySixty[0]).toMatchObject({startMs: 0, endMs: 10_000, overlapMs: 0});
+        expect(tinySixty[1]).toMatchObject({startMs: 8_800, endMs: 18_800, overlapMs: 1_200});
 
-        // 含长停顿的 15 秒语音：命中停顿边界并产生 overlapMs = 0 的下一段
+        // 含长停顿的语音：命中停顿边界并产生 overlapMs = 0 的下一段，非 tiny 后续切到 26s 稳态窗
         const withPause = new Float32Array(15 * VIDEO_AI_SAMPLE_RATE);
         withPause.set(makeSpeechPcm(7), 0);
         withPause.set(makeSpeechPcm(5), 9 * VIDEO_AI_SAMPLE_RATE);
-        const pausedWindows = sliceLocalMediaWindows(withPause, 'tiny');
-        expect(pausedWindows.length).toBeGreaterThanOrEqual(2);
-        expect(pausedWindows.some(w => w.overlapMs === 0)).toBe(true);
+        const pausedTiny = sliceLocalMediaWindows(withPause, 'tiny');
+        expect(pausedTiny.length).toBeGreaterThanOrEqual(2);
+        expect(pausedTiny.some(w => w.overlapMs === 0)).toBe(true);
+
+        const basePaused = new Float32Array(36 * VIDEO_AI_SAMPLE_RATE);
+        basePaused.set(makeSpeechPcm(7), 0);
+        basePaused.set(makeSpeechPcm(26), 10 * VIDEO_AI_SAMPLE_RATE);
+        const pausedBase = sliceLocalMediaWindows(basePaused, 'base');
+        expect(pausedBase.length).toBe(3);
+        expect(pausedBase[0].endMs).toBeLessThan(12_000);
+        expect(pausedBase[1].overlapMs).toBe(0);
+        expect(pausedBase[1].endMs - pausedBase[1].startMs).toBe(26_000);
 
         // 全静音窗被跳过，仅保留尾部有效语音窗
         const leadingSilence = new Float32Array(10.5 * VIDEO_AI_SAMPLE_RATE);
@@ -252,6 +279,27 @@ describe('本地音视频 Web Audio 解码与窗口切片', () => {
         trailingSilence.set(makeSpeechPcm(5), 0);
         const noSilentTail = sliceLocalMediaWindows(trailingSilence, 'tiny');
         expect(noSilentTail.length).toBe(1);
+
+        // 平坦低能量环境底噪（active 为 true 但 isVideoAiAmbientSilence 为 true）在整窗与尾窗均被跳过
+        const ambientThenSpeechThenAmbient = new Float32Array(39 * VIDEO_AI_SAMPLE_RATE);
+        ambientThenSpeechThenAmbient.fill(0.00002);
+        // 首窗 (0-12s) 仅含单个微弱咔哒声 -> active=true 但属于环境底噪静音
+        ambientThenSpeechThenAmbient[1_000] = 0.004;
+        // 中间稳态窗 (10.8s-36.8s) 含真实人声
+        ambientThenSpeechThenAmbient.set(makeSpeechPcm(10), 15 * VIDEO_AI_SAMPLE_RATE);
+        // 尾窗 (35.6s-39s) 仅含单个微弱咔哒声 -> active=true 但属于环境底噪静音
+        ambientThenSpeechThenAmbient[37 * VIDEO_AI_SAMPLE_RATE] = 0.004;
+
+        const firstSlice = ambientThenSpeechThenAmbient.subarray(0, 12 * VIDEO_AI_SAMPLE_RATE);
+        expect(measureVideoAiSpeechActivity(firstSlice).active).toBe(true);
+        expect(isVideoAiAmbientSilence(measureVideoAiSpeechActivity(firstSlice))).toBe(true);
+
+        const filtered = sliceLocalMediaWindows(ambientThenSpeechThenAmbient, 'small');
+        expect(filtered.length).toBe(1);
+        expect(filtered[0]).toMatchObject({startMs: 10_800, overlapMs: 1_200});
+        const tailSlice = ambientThenSpeechThenAmbient.subarray(Math.floor(filtered[0].endMs * VIDEO_AI_SAMPLE_RATE / 1000));
+        expect(measureVideoAiSpeechActivity(tailSlice).active).toBe(true);
+        expect(isVideoAiAmbientSilence(measureVideoAiSpeechActivity(tailSlice))).toBe(true);
     });
 });
 
@@ -459,10 +507,230 @@ describe('本地音视频离线转写与导出会话', () => {
 
         // 非 Error 异常走默认文案
         const nonError = createSessionFixture();
-        nonError.send.mockImplementationOnce(async () => ({success: true, models: ['small'], available: {tiny: false, base: false, small: true}}));
-        nonError.send.mockRejectedValueOnce('network down');
+        nonError.send.mockImplementation(async (msg: unknown) => {
+            const payload = msg as {type: string};
+            if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+            }
+            if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                throw 'network down';
+            }
+            return {success: true};
+        });
         expect(await nonError.session.transcribe(nonError.file, true)).toBe(false);
         expect(nonError.session.getSnapshot().error).toBe('本地音视频转写失败');
+    });
+
+    it('解码前预热本地模型，容忍预热异常并在解码取消/失败时释放后台流', async () => {
+        const events: string[] = [];
+        const sentMessages: Array<Record<string, unknown>> = [];
+        const speech = makeSpeechPcm(4);
+        const file = {arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer};
+
+        const session = new LocalMediaTranscriptionSession({
+            send: async (msg: unknown) => {
+                const payload = msg as Record<string, unknown>;
+                sentMessages.push(payload);
+                events.push(String(payload.type));
+                if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                }
+                if (payload.type === 'fluentReadPrepareLocalVideoModel') {
+                    throw new Error('prewarm failed safely');
+                }
+                if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    return {
+                        success: true,
+                        text: 'Prewarm test line.',
+                        segments: [{startMs: 0, endMs: 1600, text: 'Prewarm test line.'}],
+                    };
+                }
+                return {success: true};
+            },
+            translate: async text => `译:${text}`,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            decode: {
+                decodeAudioData: async () => {
+                    events.push('decodeAudioData');
+                    return makeAudioBuffer(speech);
+                },
+            },
+            onUpdate: () => undefined,
+        });
+
+        expect(await session.transcribe(file, false)).toBe(true);
+        expect(events).toEqual([
+            'fluentReadGetLocalVideoModelState',
+            'fluentReadPrepareLocalVideoModel',
+            'decodeAudioData',
+            'fluentReadTranscribeLocalVideoAudio',
+            'fluentReadCancelLocalVideoTranscription',
+        ]);
+        const prepareMsg = sentMessages.find(m => m.type === 'fluentReadPrepareLocalVideoModel')!;
+        const transcribeMsg = sentMessages.find(m => m.type === 'fluentReadTranscribeLocalVideoAudio')!;
+        expect(prepareMsg).toMatchObject({
+            streamId: transcribeMsg.streamId,
+            generation: transcribeMsg.generation,
+            model: 'small',
+            sourceLanguage: 'en',
+            provider: 'browser',
+            nativeBaseUrl: 'http://127.0.0.1:8000',
+            keepWarm: true,
+        });
+
+        // 解码期间取消：必须用相同身份发送 cancel 释放已预热的后台流
+        const cancelMessages: Array<Record<string, unknown>> = [];
+        let decodeStarted!: () => void;
+        const decodeStartedPromise = new Promise<void>(resolve => { decodeStarted = resolve; });
+        const cancelDuringDecode = new LocalMediaTranscriptionSession({
+            send: async (msg: unknown) => {
+                const payload = msg as Record<string, unknown>;
+                cancelMessages.push(payload);
+                if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                }
+                return {success: true};
+            },
+            translate: async text => text,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            decode: {
+                decodeAudioData: () => {
+                    decodeStarted();
+                    return new Promise<AudioBuffer>(() => undefined);
+                },
+            },
+            onUpdate: () => undefined,
+        });
+        const pendingCancel = cancelDuringDecode.transcribe(file, false);
+        await decodeStartedPromise;
+        cancelDuringDecode.cancel();
+        expect(await pendingCancel).toBe(false);
+        const prewarmBeforeCancel = cancelMessages.find(m => m.type === 'fluentReadPrepareLocalVideoModel')!;
+        const cancelDuringDecodeMsg = cancelMessages.find(m => m.type === 'fluentReadCancelLocalVideoTranscription')!;
+        expect(cancelDuringDecodeMsg).toMatchObject({
+            streamId: prewarmBeforeCancel.streamId,
+            generation: prewarmBeforeCancel.generation,
+            reason: 'cancel',
+        });
+
+        // 解码报错同样释放已预热的后台流
+        const errorMessages: Array<Record<string, unknown>> = [];
+        const decodeErrorSession = new LocalMediaTranscriptionSession({
+            send: async (msg: unknown) => {
+                const payload = msg as Record<string, unknown>;
+                errorMessages.push(payload);
+                return {success: true};
+            },
+            translate: async text => text,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'native-qwen',
+            getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            decode: {
+                decodeAudioData: async () => { throw new Error('corrupt audio'); },
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await decodeErrorSession.transcribe(file, false)).toBe(false);
+        expect(decodeErrorSession.getSnapshot().error).toBe('corrupt audio');
+        expect(errorMessages.map(m => m.type)).toEqual([
+            'fluentReadPrepareLocalVideoModel',
+            'fluentReadCancelLocalVideoTranscription',
+        ]);
+        expect(errorMessages[0]).toMatchObject({model: 'Qwen/Qwen3-ASR-1.7B', provider: 'native-qwen', keepWarm: true});
+        expect(errorMessages[1]).toMatchObject({
+            streamId: errorMessages[0].streamId,
+            generation: errorMessages[0].generation,
+            reason: 'cancel',
+        });
+    });
+
+    it('翻译阶段按规范化空白去重并扇出译文/错误，同时维持并发上限 3 与进度', async () => {
+        const speech = makeSpeechPcm(11);
+        const file = {arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer};
+        const progressValues: number[] = [];
+        let active = 0;
+        let maxActive = 0;
+        const translate = vi.fn(async (text: string) => {
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            await new Promise(resolve => setTimeout(resolve, 10));
+            active -= 1;
+            if (text === 'Fail repeated for error fanout test.') throw new Error('quota exceeded');
+            return `译:${text}`;
+        });
+
+        const session = new LocalMediaTranscriptionSession({
+            send: async (msg: unknown) => {
+                const payload = msg as {type: string};
+                if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                }
+                if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    return {
+                        success: true,
+                        text: 'Repeated line. Fail repeated. Distinct three. Distinct four. Repeated line. Fail repeated. Distinct five.',
+                        segments: [
+                            {startMs: 0, endMs: 1200, text: 'Repeated   line for deduplication test.'},
+                            {startMs: 1500, endMs: 2700, text: 'Fail   repeated for error fanout test.'},
+                            {startMs: 3000, endMs: 4200, text: 'Distinct sentence number three here.'},
+                            {startMs: 4500, endMs: 5700, text: 'Distinct sentence number four here.'},
+                            {startMs: 6000, endMs: 7200, text: 'Repeated line for deduplication test.'},
+                            {startMs: 7500, endMs: 8700, text: 'Fail repeated for error fanout test.'},
+                            {startMs: 9000, endMs: 10200, text: 'Distinct sentence number five here.'},
+                        ],
+                    };
+                }
+                return {success: true};
+            },
+            translate,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            decode: {decodeAudioData: async () => makeAudioBuffer(speech)},
+            onUpdate: snap => {
+                if (snap.phase === 'translating') progressValues.push(snap.progress);
+            },
+        });
+
+        expect(await session.transcribe(file, true)).toBe(true);
+        // 7 条字幕包含 5 条去重文本，翻译仅调用 5 次且最大并发不超过 3
+        expect(translate).toHaveBeenCalledTimes(5);
+        expect(maxActive).toBeLessThanOrEqual(3);
+        expect(maxActive).toBeGreaterThan(1);
+        expect(progressValues.at(-1)).toBeCloseTo(1, 5);
+
+        const snap = session.getSnapshot();
+        expect(snap.totalCues).toBe(7);
+        expect(snap.translatedCount).toBe(5);
+        expect(snap.failedTranslationCount).toBe(2);
+        expect(snap.cues[0].translation).toBe('译:Repeated line for deduplication test.');
+        expect(snap.cues[4].translation).toBe('译:Repeated line for deduplication test.');
+        expect(snap.cues[1].translationError).toBe('quota exceeded');
+        expect(snap.cues[5].translationError).toBe('quota exceeded');
+
+        // 失败补译同样去重：2 条相同失败字幕仅重试 1 次并同时恢复
+        translate.mockClear();
+        translate.mockResolvedValue('补译成功');
+        expect(await session.translatePending()).toBe(true);
+        expect(translate).toHaveBeenCalledTimes(1);
+        expect(translate).toHaveBeenCalledWith('Fail repeated for error fanout test.', expect.any(AbortSignal), 'en');
+        const healed = session.getSnapshot();
+        expect(healed.failedTranslationCount).toBe(0);
+        expect(healed.translatedCount).toBe(7);
+        expect(healed.cues[1].translation).toBe('补译成功');
+        expect(healed.cues[5].translation).toBe('补译成功');
     });
 
     it('取消、重置与销毁均中止在途任务并拒绝迟到回写', async () => {

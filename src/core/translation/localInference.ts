@@ -53,7 +53,10 @@ export function hunyuanTranslationPrompt(text: string, source: string, target: s
         if (text.includes(' §0§ ')) {
             // API 文档中的 “X method of Y instances” 直译需要对调两个代码节点。
             // 改用同序的插入语，避免小模型保留编号却把方法名译成了实例名。
-            const sentence = text.replace(/^(The §0§ (?:method|(?:accessor )?property)) of (§1§ (?:instances|values)) /u, '$1, used with $2, ');
+            const sentence = text
+                .replace(/^(The §0§ (?:method|(?:accessor )?property)) of (§1§ (?:instances|values)) /u, '$1, used with $2, ')
+                // 单词链接紧贴结束标记，避免译文跑到链接外（如 chain 只链接到“将”）。
+                .replace(/(§\d+§ [a-z]+) (?=§\d+§)/giu, '$1');
             return `请将以下文本准确翻译为${name}。\n你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。\n\n${sentence}`;
         }
         // 混元的术语模板比泛泛要求“保留专名”更可靠。仅提示原文中大小写混写的标识，如 ASRock。

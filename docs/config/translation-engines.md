@@ -53,7 +53,9 @@
 node scripts/local-companion/hy-mt.mjs /path/to/Hy-MT3-1.8B-Q4_K_M.gguf
 ```
 
-`llama-server` 由 PATH 或 `LLAMA_SERVER` 环境变量指定。伴侣使用自动分层，实际卸载层数见终端。若已用 MLX 等运行时在本机单独托管混元，可改用 `node scripts/local-companion/hy-mt.mjs --server-port 8000`。服务需提供免密的 `/v1/models` 和 `/v1/chat/completions`，唯一模型的名称以 `Hy-MT3-1.8B` 或 `Hy-MT2-1.8B` 开头。设备由服务选择。
+将 `llama-server` 加入 PATH 或用 `LLAMA_SERVER` 指定路径。普通构建自动分配模型层。OpenVINO 构建优先尝试列出的 NPU，再尝试 GPU，启动失败时使用服务默认设备。可用 `GGML_OPENVINO_DEVICE` 手动指定设备。
+
+已用 MLX 等运行时在本机托管混元？改用 `node scripts/local-companion/hy-mt.mjs --server-port 8000`。服务需提供免密的 `/v1/models` 和 `/v1/chat/completions`。若列出多个模型，追加 `--model` 和列表中的完整 ID；模型名须以 `Hy-MT3-1.8B` 或 `Hy-MT2-1.8B` 开头。设备由该服务管理。
 
 在**高级与隐私 → 端侧 AI 资源中心 → 本地算力伴侣**打开开关并粘贴终端配对码，然后在**翻译服务 → 本地模型翻译**选择对应混元模型。配对码单次有效，重启伴侣后需重新配对。浏览器内下载仅用于离线备用；伴侣断开时，扩展会尝试使用已下载的同款模型。
 

@@ -53,7 +53,9 @@ Use an existing model file for trial and page translations. With Node.js 22 and 
 node scripts/local-companion/hy-mt.mjs /path/to/Hy-MT3-1.8B-Q4_K_M.gguf
 ```
 
-Put `llama-server` on PATH or set `LLAMA_SERVER` to its path. The launcher uses automatic layer offload and prints the actual layer count. Already serving Hy-MT locally with MLX or another native runtime? Use `node scripts/local-companion/hy-mt.mjs --server-port 8000` instead. The server must expose `/v1/models` and `/v1/chat/completions` without a key and serve just one model named `Hy-MT3-1.8B…` or `Hy-MT2-1.8B…`. The server selects the device.
+Put `llama-server` on PATH or set `LLAMA_SERVER` to its path. The launcher uses automatic layer offload. For OpenVINO builds it tries the listed NPU, then GPU, then the server default if startup fails. Set `GGML_OPENVINO_DEVICE` to override this choice.
+
+Already serving Hy-MT locally with MLX or another native runtime? Use `node scripts/local-companion/hy-mt.mjs --server-port 8000` instead. The server must expose `/v1/models` and `/v1/chat/completions` without a key. If several models are listed, append `--model` and the exact ID from the list. The model name must start with `Hy-MT3-1.8B` or `Hy-MT2-1.8B`. The server selects the device.
 
 Enable **Local Companion** under **Advanced & Privacy → Edge AI**, paste the one-time code from the terminal, then pick the matching model under **Translation services → Local model translation**. Pair again after restarting the companion. The browser download is optional and provides a fallback if the companion goes offline.
 

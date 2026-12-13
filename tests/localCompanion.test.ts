@@ -400,6 +400,20 @@ describe('Local Companion loopback client, unified router, and background handle
         await expect(inflightReq).rejects.toMatchObject({code: 'unreachable'});
     });
 
+    it('keeps a new pairing when the previous request gets a late 401', async () => {
+        const tokenStore = makeMemoryTokenStore(VALID_TOKEN);
+        const client = createLocalCompanionClient({
+            fetchImpl: async () => {
+                await tokenStore.write('a'.repeat(48));
+                return jsonResponse({}, 401);
+            },
+            tokenStore,
+        });
+        await expect(client.invokeCapability(DEFAULT_LOCAL_COMPANION_BASE_URL, '/v1/fluentread/ocr', {}))
+            .rejects.toMatchObject({code: 'auth-failed'});
+        expect(await tokenStore.read()).toBe('a'.repeat(48));
+    });
+
     it('routes compute to Companion when ready and seamlessly falls back to browser on offline/error/cooldown', async () => {
         let clock = 1_000;
         let companionOnline = true;

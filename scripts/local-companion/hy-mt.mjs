@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // FOCP adapter for one local Hy-MT model. Run with a GGUF file, or --server-port for an existing native server.
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {createServer} from 'node:http';
 import {basename, resolve} from 'node:path';
@@ -9,13 +9,14 @@ import {parseArgs} from 'node:util';
 
 const {values, positionals} = parseArgs({
     allowPositionals: true,
-    options: {'server-port': {type: 'string'}, port: {type: 'string', default: '18745'}},
+    options: {'server-port': {type: 'string'}, model: {type: 'string'}, port: {type: 'string', default: '18745'}},
 });
 const host = '127.0.0.1';
 const endpoint = '/v1/fluentread/llm/chat/completions';
 const pairEndpoint = '/v1/fluentread/pair';
 const secret = () => randomBytes(24).toString('base64url');
 const service = {id: 'hy-mt', name: 'Hy-MT', version: '1.0'};
+const executable = process.env.LLAMA_SERVER || 'llama-server';
 
 function port(value) {
     if (!/^\d+$/.test(value) || +value < 1 || +value > 65535) throw new Error(`Invalid port: ${value}`);
@@ -28,31 +29,57 @@ function modelId(name) {
     return `tencent/Hy-MT${match[1]}-1.8B-GGUF`;
 }
 
-async function launch(file) {
-    const model = modelId(file);
+// Unlike CUDA, HIP and Metal, llama.cpp's OpenVINO backend defaults to CPU even with an NPU.
+function openVinoCandidates() {
+    if (process.env.GGML_OPENVINO_DEVICE) return [];
+    const result = spawnSync(executable, ['--list-devices'], {encoding: 'utf8', timeout: 10_000});
+    if (result.error?.code === 'ENOENT') throw new Error('Install llama-server or set LLAMA_SERVER to its path.');
+    const devices = `${result.stdout}\n${result.stderr}`;
+    return ['NPU', 'GPU'].filter(type => devices.includes(`GGML_OPENVINO_DEVICE=${type}`));
+}
+
+async function startServer(file, model, openVinoDevice) {
     const key = secret();
-    const child = spawn(process.env.LLAMA_SERVER || 'llama-server', [
+    const env = {...process.env, LLAMA_API_KEY: key};
+    if (openVinoDevice) env.GGML_OPENVINO_DEVICE = openVinoDevice;
+    const child = spawn(executable, [
         '--host', host, '--port', '0', '--no-webui', '--verbosity', '4',
-        '-m', resolve(file), '--alias', model, '-ngl', 'auto', '-c', '4096', '--parallel', '2',
-    ], {env: {...process.env, LLAMA_API_KEY: key}, stdio: ['ignore', 'inherit', 'pipe']});
-    process.on('exit', () => child.kill());
-    process.on('SIGINT', () => process.exit(0));
-    process.on('SIGTERM', () => process.exit(0));
-    child.on('exit', code => process.exit(code ?? 1));
-    let device;
+        '-m', resolve(file), '--alias', model, '-ngl', 'auto',
+        ...(env.GGML_OPENVINO_DEVICE ? ['-c', '2048', '--parallel', '1'] : ['-c', '4096', '--parallel', '2']),
+    ], {env, stdio: ['ignore', 'inherit', 'pipe']});
+    const stop = () => child.kill();
+    process.once('exit', stop);
+    child.once('error', error => child.stderr.destroy(error));
+    let device, selected;
     for await (const line of createInterface({input: child.stderr})) {
+        const openVino = /OpenVINO: using device (\S+)/.exec(line);
+        if (openVino) selected = openVino[1];
         const buffer = /load_tensors:\s+(\S+) model buffer size/.exec(line);
         if (buffer && !buffer[1].startsWith('CPU')) device = buffer[1];
-        if (/offloaded [1-9]/.test(line)) console.log(line);
+        // OpenVINO prints "offloaded … to GPU" even when the selected target is CPU.
+        if (!selected && /offloaded [1-9]/.test(line)) console.log(line);
         const listening = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(line);
         if (listening) {
-            if (device) service.hardware = device;
+            if (device) service.hardware = selected && /openvino/i.test(device) ? `OpenVINO ${selected}` : device;
+            child.once('exit', code => process.exit(code ?? 1));
             child.stderr.resume();
             return {port: port(listening[1]), name: model, key};
         }
         if (/error|failed/i.test(line)) console.error(line);
     }
+    process.off('exit', stop);
     throw new Error('llama-server exited before loading the model.');
+}
+
+async function launch(file) {
+    const model = modelId(file);
+    process.on('SIGINT', () => process.exit(0));
+    process.on('SIGTERM', () => process.exit(0));
+    for (const device of openVinoCandidates()) {
+        try { return await startServer(file, model, device); }
+        catch (error) { console.error(`OpenVINO ${device}: ${error.message} Trying the next device.`); }
+    }
+    return startServer(file, model);
 }
 
 async function connect(value) {
@@ -62,12 +89,13 @@ async function connect(value) {
     });
     if (!response.ok) throw new Error(`Model discovery failed: HTTP ${response.status}`);
     const {data} = await response.json();
-    if (data.length !== 1) throw new Error('Use a dedicated server with one local Hy-MT model.');
-    return {port: serverPort, name: data[0].id};
+    const selected = values.model ? data.find(item => item.id === values.model) : data.length === 1 && data[0];
+    if (!selected) throw new Error('Specify the exact Hy-MT model ID from /v1/models with --model.');
+    return {port: serverPort, name: selected.id};
 }
 
-if (positionals.length !== (values['server-port'] ? 0 : 1)) {
-    throw new Error('Usage: node scripts/local-companion/hy-mt.mjs <model.gguf> | --server-port <port>');
+if (positionals.length !== (values['server-port'] ? 0 : 1) || values.model && !values['server-port']) {
+    throw new Error('Usage: node scripts/local-companion/hy-mt.mjs <model.gguf> | --server-port <port> [--model <id>]');
 }
 const backend = values['server-port'] ? await connect(values['server-port']) : await launch(positionals[0]);
 const model = modelId(backend.name);
@@ -119,7 +147,7 @@ const server = createServer(async (req, res) => {
             headers: {'Content-Type': 'application/json', ...(backend.key ? {Authorization: `Bearer ${backend.key}`} : {})},
             body: JSON.stringify({...body, model: backend.name, stream: false}),
         });
-        if (!response.ok) return reply(response.status);
+        if (!response.ok) return reply(response.status === 429 ? 429 : 502);
         reply(200, await response.json());
     } catch (error) {
         if (!res.destroyed) reply(error instanceof SyntaxError ? 400 : 502);

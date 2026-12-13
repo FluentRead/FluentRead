@@ -17,7 +17,7 @@ it('pairs once, forwards only the selected model, and revokes access on unpair',
     const received: unknown[] = [];
     const backend = createServer(async (req, res) => {
         res.setHeader('Content-Type', 'application/json');
-        if (req.url === '/v1/models') return res.end(JSON.stringify({data: [{id}]}));
+        if (req.url === '/v1/models') return res.end(JSON.stringify({data: [{id: 'other'}, {id}]}));
         let input = '';
         for await (const chunk of req) input += chunk;
         received.push({url: req.url, auth: req.headers.authorization, body: JSON.parse(input)});
@@ -25,7 +25,7 @@ it('pairs once, forwards only the selected model, and revokes access on unpair',
     }).listen(0, '127.0.0.1');
     await once(backend, 'listening');
     const address = backend.address() as {port: number};
-    const child = spawn(process.execPath, ['scripts/local-companion/hy-mt.mjs', '--server-port', String(address.port), '--port', '0']);
+    const child = spawn(process.execPath, ['scripts/local-companion/hy-mt.mjs', '--server-port', String(address.port), '--model', id, '--port', '0']);
     const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
     try {
         const baseUrl = (await lines.next()).value.split(' ').at(-1);
@@ -49,6 +49,7 @@ it('pairs once, forwards only the selected model, and revokes access on unpair',
         await client.unpair(baseUrl);
         token = old;
         await expect(client.invokeCapability(baseUrl, endpoint, {model, messages})).rejects.toMatchObject({code: 'auth-failed'});
+        expect((await client.getPairingStatus()).paired).toBe(false);
         expect(received).toEqual([{url: '/v1/chat/completions', auth: undefined, body: {model: id, messages, stream: false}}]);
     } finally {
         child.kill();

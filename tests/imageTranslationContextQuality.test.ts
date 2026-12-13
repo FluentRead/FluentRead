@@ -285,8 +285,8 @@ describe('2. auto 源语下的整图语言固定', () => {
 describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原生并发池', () => {
     it('12 项对话框在单次 aiMultiSegment 调用中完成：开启 AI 上下文附带 <=240 字符 pageContext，关闭开关时不泄露标题且不强开 enableAIContext', async () => {
         const provider = vi.fn(async (request: TranslationProviderRequest) => {
-            const parsed = JSON.parse(String(request.origin)) as string[];
-            return JSON.stringify(parsed.map((text, index) => [index, `中:${text}`]));
+            const parsed = JSON.parse(String(request.origin)) as [number, string][];
+            return JSON.stringify(parsed.map(([index, text]) => [index, `中:${text}`]));
         });
         const {config, broker} = createBrokerFixture('openai', provider, {enableAIContext: true});
         const {textHandler} = setupHandlers({

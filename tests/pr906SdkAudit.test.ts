@@ -132,11 +132,11 @@ describe('PR #906 actual SDK settlement and effective pending policy', () => {
       const body = readRequestBody(init);
       requests.push(body);
       const prompt = body.messages.at(-1)!.content;
-      const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n\n') + 2)) as string[];
-      expect(input).toEqual([expect.stringContaining('<think>example</think>'), origin[1]]);
+      const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n\n') + 2)) as [number, string][];
+      expect(input).toEqual([[0, expect.stringContaining('<think>example</think>')], [1, origin[1]]]);
       expect(JSON.stringify(body)).not.toContain(address);
       expect(body.response_format).toBeUndefined();
-      const token = input[0]!.match(/__FRP_[a-z0-9_]+__/iu)?.[0];
+      const token = input[0]![1].match(/__FRP_[a-z0-9_]+__/iu)?.[0];
       expect(token).toBeDefined();
       return success('<think>scratch</think>\n```json\n' + JSON.stringify([
         [0, `详情请联系 "${token}"。\n保留字面标记 <think>示例</think>。`], [1, translations[1]],

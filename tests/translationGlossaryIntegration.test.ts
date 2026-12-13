@@ -739,7 +739,7 @@ describe('术语库与真实翻译编排协作', () => {
         const originalProvider = h.provider.getMockImplementation()!;
         h.provider.mockImplementation(async message => {
             await originalProvider(message);
-            if (compact) return JSON.stringify((JSON.parse(String(message.origin)) as string[]).map((text, index) => [index, text]));
+            if (compact) return String(message.origin);
             const snapshot = h.calls.at(-1)!.snapshot;
             let translated = String(message.origin);
             for (const term of getTranslationGlossaryTerms(snapshot, translated)) {
@@ -751,7 +751,7 @@ describe('术语库与真实翻译编排协作', () => {
         expect(h.calls).toHaveLength(1);
         if (compact) {
             expect(JSON.parse(String(h.calls[0].message.origin))).toEqual([
-                expect.stringMatching(/^__FRTERM_/u), expect.stringMatching(/^Use __FRTERM_/u),
+                [0, expect.stringMatching(/^__FRTERM_/u)], [1, expect.stringMatching(/^Use __FRTERM_/u)],
             ]);
             expect(h.calls[0].message.origin).not.toContain(packet.starts[0]);
         } else expect(h.calls[0].message.origin).toContain(packet.starts[0]);

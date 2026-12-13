@@ -125,7 +125,7 @@ export async function translateArrayWithValidation(
 /** 仅合并短英文半句；独立不定冠词的中文量词无法从受保护的代码推断。 */
 function localPhraseSample(snapshot: FullPageTranslationConfigSnapshot, origins: readonly string[]): string | undefined {
     if (snapshot.model !== LOCAL_TRANSLATION_MODEL_IDS.hunyuan3 || !/^zh(?:-Hans|-CN)?$/iu.test(snapshot.targetLanguage)
-        || !/^(?:auto|en(?:-.+)?)$/iu.test(snapshot.sourceLanguage) || origins.length < 2 || origins.length > 6) return;
+        || !/^(?:auto|en(?:-.+)?)$/iu.test(snapshot.sourceLanguage) || origins.length < 2 || origins.length > 9) return;
     const sample = origins.join('\n');
     if (sample.length < 32 || sample.length > 400 || /^(?:a|an)\n/iu.test(sample)
         || !origins.every(text => /[a-z]/iu.test(text) && !/[§\r\n]|[^\p{ASCII}\p{P}\p{Z}]/u.test(text))

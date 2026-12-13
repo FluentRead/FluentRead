@@ -128,6 +128,18 @@ describe('真实 broker 的全文单条槽协议', () => {
         await expect(translateTextSlots(['Calling', 'will return an integer value.'], hy)).resolves.toEqual(['调用', '会返回一个整数。']);
         expect(h.provider).toHaveBeenCalledTimes(4);
     });
+    it('保留内联参数间的替换方向，九个短片段共用一次推理', async () => {
+        const h = createHarness({service: hy.service});
+        h.config.model[hy.service] = hy.model;
+        connectFrontend(h);
+        const source = ['The', 'method of', 'values returns a new string with all matches of a', 'replaced by a',
+            '. The', 'can be a string or a', ', and the', 'can be a function. If', 'is a string, only the first occurrence will be replaced.'];
+        h.provider.mockResolvedValueOnce('§0§方法用于§1§值，返回一个新字符串，其中§2§被§3§替换。§4§可以是字符串或§5§，而§6§可以是函数。如果§7§是字符串，则仅替换第一次出现。');
+        const translated = await translateTextSlots(source, hy);
+        expect(h.provider).toHaveBeenCalledOnce();
+        expect(translated).toHaveLength(source.length);
+        expect(translated.slice(2, 5)).toEqual(['值，返回一个新字符串，其中', '被', '替换。']);
+    });
     it('显式英文同段合并，错误的模型返回类型按原片段重试', async () => {
         const h = createHarness({service: hy.service});
         h.config.model[hy.service] = hy.model;

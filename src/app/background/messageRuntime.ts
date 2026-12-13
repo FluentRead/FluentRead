@@ -43,6 +43,7 @@ import {createConfigBackgroundHandlers} from './configMessageHandlers';
 import {createConfigImageOcrLanguageStorage, installBrowserConfigStorageBroadcast, installBrowserTabBroadcastRuntime} from './configStorageRuntime';
 import {releaseVideoSubtitleOwnerForTab} from '@/src/features/video-subtitle/background/handlers';
 import {createVideoSubtitleBackgroundRuntime} from '@/src/features/video-subtitle/background/runtime';
+import {createVideoSemanticRuntime} from '@/src/features/video-subtitle/background/semanticRuntime';
 import {createLocalModelMessageHandlers} from './localModelMessageRuntime';
 import {installWritingBackgroundRuntime} from './writingRuntime';
 import {installHarnessBackgroundRuntime} from './harnessRuntime';
@@ -137,6 +138,10 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             }),
         ] as unknown as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
         ...createLazyBackgroundHandlers<BackgroundRuntimeContext>(VIDEO_TYPES, () => createVideoSubtitleBackgroundRuntime() as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
+        ...createLazyBackgroundHandlers<BackgroundRuntimeContext>(
+            ['fluentReadSegmentVideoSemantics', 'fluentReadCancelVideoSemantics'],
+            () => createVideoSemanticRuntime(),
+        ),
         createLazySingleBackgroundHandler<BackgroundRuntimeContext>(VIDEO_SUBTITLE_FRAME_INJECT_MESSAGE, () => createVideoSubtitleFrameHandler({
             runtimeId: browser.runtime.id, isTabId: isBrowserTabId,
             executeScript: createBrowserVideoSubtitleFrameExecutor(browser as unknown as Parameters<typeof createBrowserVideoSubtitleFrameExecutor>[0]),

@@ -719,7 +719,14 @@
       "tests/perfWave2ContentBoot.test.ts",
       "tests/perfWave2SwAndPopup.test.ts",
       "tests/perfWave3AiStreaming.test.ts",
-      "tests/perfWave3HeavyCompute.test.ts"
+      "tests/perfWave3HeavyCompute.test.ts",
+      "tests/videoSemanticBackground.test.ts",
+      "tests/videoSemanticClient.test.ts",
+      "tests/videoSemanticRuntime.test.ts",
+      "tests/videoSemanticSession.test.ts",
+      "tests/videoSemanticSettingsLifecycle.test.ts",
+      "tests/videoSemanticTransport.test.ts",
+      "tests/videoSemanticBoundaries.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

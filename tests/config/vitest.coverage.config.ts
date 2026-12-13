@@ -1510,6 +1510,13 @@ export default defineConfig({
                 'src/ui/interfaceSkinStyles.ts',
                 'src/features/full-page-translation/public.ts',
                 'src/features/full-page-translation/ui/wholePageBarPublic.ts',
+                'src/features/settings/ui/VideoSemanticSegmentationSettings.vue',
+                'src/features/video-subtitle/background/semanticRuntime.ts',
+                'src/features/video-subtitle/background/semanticSegmentation.ts',
+                'src/features/video-subtitle/content/semanticClient.ts',
+                'src/features/video-subtitle/content/semanticSession.ts',
+                'src/features/video-subtitle/semanticBoundaries.ts',
+                'src/features/video-subtitle/ui/useSemanticRefinement.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -283,7 +283,8 @@ export async function translateLocalText(
             throw error;
         }
     };
-    const queued = runInTranslationQueue(run, signal).finally(() => {
+    // 全文预取可以让位给手动悬停、划词、设置试译和字幕。只在模型拥有者处调度，保留热会话。
+    const queued = runInTranslationQueue(run, signal, request.priority ?? 'interactive').finally(() => {
         activeTranslations--;
         scheduleIdleDispose();
     });

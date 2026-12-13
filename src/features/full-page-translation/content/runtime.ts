@@ -921,9 +921,14 @@ function refreshFullPageModal(session: FullPageSession): void {
 function drainFullPage(session: FullPageSession): void {
     if (!session.active || session.draining) return;
     const scrolling = session.scrollController.isScrolling;
+    // 视口阅读随标签页暂停，切回来时从现有候选恢复。显式整页任务继续执行。
+    const localReading = session.translationMode === 'viewport' && session.translationConfig.service === 'localTranslation';
+    if (localReading && document.visibilityState === 'hidden') return;
     refreshFullPageModal(session);
     session.draining = true;
-    const maxConcurrent = getFullPageTranslationCandidateConcurrency(session.translationConfig, config.maxConcurrentTranslations);
+    // 滚动中只翻正在读的一段，不提前占用下一个推理槽。停止后恢复一执行、一预取。
+    const maxConcurrent = scrolling && localReading ? 1
+        : getFullPageTranslationCandidateConcurrency(session.translationConfig, config.maxConcurrentTranslations);
     const startedAt = performance.now();
     let scrollingDispatches = 0;
     let needsAnotherSlice = false;
@@ -1692,6 +1697,9 @@ function createFullPageSession(
     progressSessionId: number,
 ): FullPageSession {
     let session!: FullPageSession;
+    const local = settings.translationConfig.service === 'localTranslation';
+    // 本地生成按 token 付出算力；只提前约一两段，不为尚未读到的整屏内容排队。
+    const prefetchMargin = local ? 160 : FULL_PAGE_PREFETCH_MARGIN_PX;
     const observer = new IntersectionObserver((entries) => {
         if (!session.active || fullPageSession !== session) return;
         for (const entry of entries) {
@@ -1715,7 +1723,7 @@ function createFullPageSession(
         scheduleFullPageDrain(session);
     }, {
         root: null,
-        rootMargin: `${FULL_PAGE_PREFETCH_MARGIN_PX}px 0px`,
+        rootMargin: `${prefetchMargin}px 0px`,
         threshold: 0.01,
     });
     const mutationObserver = new MutationObserver(mutations => processFullPageMutations(session, mutations));
@@ -1736,7 +1744,7 @@ function createFullPageSession(
         translationMode: settings.translationMode,
         scope: settings.scope,
         automatic: settings.automatic,
-        translationConfig: settings.translationConfig,
+        translationConfig: local ? {...settings.translationConfig, priority: 'batch'} : settings.translationConfig,
         progressSessionId, observer, mutationObserver, scrollController,
         createAbortError, clearTimeout: timer => window.clearTimeout(timer),
         clearModalPresentation: () => syncModalTranslationHint(null, 'none', false),

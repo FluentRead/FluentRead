@@ -45,6 +45,18 @@ beforeEach(() => {
 afterEach(() => {vi.restoreAllMocks(); vi.unstubAllGlobals();});
 
 describe('网页翻译配置捕获与词库摘要复用', () => {
+    it('本地全文一次只提交一个槽；手动翻译可复用内容相同的缓存', async () => {
+        const manual = captureFullPageTranslationConfig({service: 'localTranslation'});
+        const page = {...manual, priority: 'batch' as const};
+        let resume!: (value: string) => void;
+        vi.mocked(translateText).mockImplementationOnce(() => new Promise(resolve => {resume = resolve;}));
+        const pending = translateTextSlots(['First block', 'Second block'], page);
+        await vi.waitFor(() => expect(translateText).toHaveBeenCalledOnce());
+        expect(vi.mocked(translateText).mock.calls[0][2]?.priority).toBe('batch');
+        resume('第一段');
+        await expect(pending).resolves.toEqual(['第一段', '译:Second block']);
+        expect(createCacheKey('First block', manual)).toBe(createCacheKey('First block', page));
+    });
     it('按当前网址冻结网站显示模式，其他网站继承全局且单次快捷方案覆盖仍有效', () => {
         vi.stubGlobal('location', {href: 'https://docs.example.com/article'});
         fixture.config.translationOnlyDomains = ['example.com'];

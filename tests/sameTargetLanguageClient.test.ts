@@ -97,6 +97,12 @@ afterEach(() => {
 });
 
 describe('共享翻译客户端', () => {
+    it('重复的短片段共享一次语言预检，译文仍按原索引返回', async () => {
+        const source = 'The current element being processed in the array.';
+        await expect(translateTextBatch([source, source])).resolves.toEqual([`T:${source}`, `T:${source}`]);
+        expect(mocks.preflight).toHaveBeenCalledOnce();
+    });
+
     it.each(['single', 'batch'] as const)('%s 本地同目标与显式排除命中都先于凭据检查，且不等待补充检测', async kind => {
         vi.stubGlobal('location', {protocol: 'chrome-extension:'});
         mocks.getMissingCredentialMessage.mockReturnValue('请填写 API 密钥');

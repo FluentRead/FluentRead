@@ -9713,6 +9713,38 @@ describe("全文翻译可见性锚点", () => {
         expect(singleTranslationText(tweetText)).toBe(`译:${source}`);
     });
 
+    it('本地视口在隐藏期间暂停，返回时只提交仍在视口中的段落，滚动时不积压第二条', async () => {
+        runtime.config.service = 'localTranslation';
+        document.body.innerHTML = '<p>Skipped while in another tab.</p><p>First visible sentence.</p><p>Second visible sentence.</p>';
+        const paragraphs = [...document.querySelectorAll('p')];
+        paragraphs.forEach((p, i) => {setLayoutBox(p, 600, 80); setViewportRect(p, i * 100);});
+        runtime.candidates = paragraphs.map(element => ({element, kind: 'content', reason: 'paragraph'}));
+        autoTranslateEnglishPage();
+        await finishScheduledWork();
+        const observer = TestIntersectionObserver.instances[0]!;
+        Object.defineProperty(document, 'visibilityState', {value: 'hidden'});
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        paragraphs.forEach(p => observer.emit(p, true));
+        await finishScheduledWork();
+        expect(runtime.requests).not.toHaveBeenCalled();
+        observer.emit(paragraphs[0]!, false);
+        await finishScheduledWork();
+        const first = deferred<string[]>();
+        runtime.requests.mockImplementationOnce(() => first.promise);
+        Object.defineProperty(document, 'visibilityState', {value: 'visible'});
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        document.dispatchEvent(new window.Event('scroll'));
+        await vi.advanceTimersByTimeAsync(150);
+        expect(runtime.requests).toHaveBeenCalledTimes(1);
+        expect(runtime.requestOptions[0]).toMatchObject({priority: 'batch'});
+        expect(runtime.requests).toHaveBeenCalledWith(['First visible sentence.']);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(runtime.requests).toHaveBeenCalledTimes(2);
+        first.resolve(['第一句。']);
+        await finishScheduledWork();
+        expect(runtime.requests).toHaveBeenLastCalledWith(['Second visible sentence.']);
+    });
+
     it('连续滚动不重置可见派发时刻，单槽预算逐段可读且不预取离屏内容', async () => {
         runtime.config.display = 1;
         runtime.config.fullPageTranslationMode = 'all';

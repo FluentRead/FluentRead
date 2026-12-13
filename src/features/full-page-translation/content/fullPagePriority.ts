@@ -1,7 +1,7 @@
 /**
  * @file src/features/full-page-translation/content/fullPagePriority.ts
  * 文件职责：计算全文翻译待处理候选相对于当前视口的调度优先级。
- * 主要内容：按可见区、滚动方向、距离、等待时间和稳定序号比较候选；不读取 DOM、不访问配置，也不负责启动或取消请求。
+ * 主要内容：按可见区、阅读内容、滚动方向、距离、等待时间和稳定序号比较候选；不读取 DOM、不访问配置，也不负责启动或取消请求。
  * 模块边界：这是全文 content 调度层的纯排序策略；全局翻译队列与后台 provider 速率调度仍保持各自的公平和并发约束。
  */
 
@@ -33,6 +33,8 @@ export interface FullPageCandidatePriorityInput {
 
 export interface FullPageCandidatePriority {
     band: FullPagePriorityBand;
+    /** 仅在可见带区分正文、普通文本和控件。 */
+    readingRank?: number;
     directional: boolean;
     distance: number;
     ageMs: number;
@@ -105,17 +107,17 @@ export function scoreFullPageCandidatePriority(
 export function compareFullPageCandidatePriority(
     left: FullPageCandidatePriority,
     right: FullPageCandidatePriority,
+    ageDelta = right.ageMs - left.ageMs,
 ): number {
     const rankDelta = bandRank(right.band) - bandRank(left.band);
     if (rankDelta !== 0) return rankDelta;
 
+    const readingDelta = (right.readingRank ?? 0) - (left.readingRank ?? 0);
+    if (readingDelta) return readingDelta;
     if (left.directional !== right.directional) return left.directional ? -1 : 1;
 
     // 后台任务优先按等待时间推进；前景任务先按空间位置保持阅读连续性。
-    if (left.band === 'background' && left.ageMs !== right.ageMs) {
-        return right.ageMs - left.ageMs;
-    }
+    if (left.band === 'background' && ageDelta) return ageDelta;
     if (left.distance !== right.distance) return left.distance - right.distance;
-    if (left.ageMs !== right.ageMs) return right.ageMs - left.ageMs;
-    return left.sequence - right.sequence;
+    return ageDelta || left.sequence - right.sequence;
 }

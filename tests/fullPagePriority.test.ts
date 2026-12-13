@@ -169,6 +169,24 @@ function withGlobalWindow<T>(value: unknown, callback: () => T): T {
 }
 
 describe('全文翻译候选队列', () => {
+    it.each([undefined, 1])('视口标题与正文先于导航和控件，屏外标题不抢占可见项 (epoch=%s)', layoutEpoch => {
+        const {document} = parseHTML(`<html><body>
+            <nav><h2 id="menu"></h2></nav><button id="action"></button><span id="source"></span>
+            <article><h2 id="lead"></h2><p id="body"></p></article>
+            <a href="/story" id="link"></a><h2 id="next"></h2></body></html>`);
+        const queue = state();
+        [...document.querySelectorAll<HTMLElement>('[id]')].forEach((el, i) => {
+            setRect(el, i * 100);
+            const entry = candidate(el);
+            queueFullPageCandidate(queue, el, el.id === 'action' ? {...entry, kind: 'control'} : entry,
+                el.id === 'link' ? 'A headline in a table of stories' : el.id, i);
+        });
+        const plan = createFullPageDispatchPlan(queue, {layoutEpoch, now: 100, viewportHeight: 600,
+            isEligible: () => true, resolveSource: () => ''});
+        expect(collectPlan(queue, plan).map(s => s.candidate.element.id))
+            .toEqual(['lead', 'body', 'link', 'source', 'menu', 'action', 'next']);
+    });
+
     it('大队列只启动少量候选时保持线性规划比较量和原有优先顺序', () => {
         const {document} = parseHTML('<html><body></body></html>');
         const queue = state();

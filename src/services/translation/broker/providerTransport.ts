@@ -22,6 +22,7 @@ import {
     attachTranslationRouteObserver,
     getTranslationImageInput,
     getTranslationProviderConfig,
+    getTranslationGlossarySourceSlots,
 } from '../requestSnapshot';
 import {createIncrementalJsonlSegmentParser, parseCompactBatch} from '../compactBatch';
 import {normalizeDeadlineTimeoutMs, TranslationProviderDeadlineError} from '../requestDeadline';
@@ -37,6 +38,8 @@ import {currentConfiguredModel} from '../templates';
 import type {createTranslationIdentityPolicy} from '../requestIdentity';
 import {isCustomOpenAIProviderId, LEGACY_CUSTOM_OPENAI_PROVIDER_ID} from '@/src/core/config/customOpenAI';
 import {services} from '@/src/core/config/catalog';
+import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
+import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {isDoubaoSeedTranslationModel} from '@/src/core/config/doubaoSeedTranslation';
 import {
     getRemainingDeadlineMs,
@@ -210,6 +213,21 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                             : preparePrivacyRequest(providerMessage, execution.config, observePrivacy);
                         try {
                             if (restoreLiteralEmoji) return restoreLiteralEmoji(privacy.restore(await provider({...privacy.message})));
+                            if (execution.service === services.localTranslation && model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan3
+                                && privacy.message.validateTranslationSlots && typeof privacy.message.origin === 'string') {
+                                const slots = getTranslationGlossarySourceSlots(privacy.message.origin);
+                                if (!slots) return '';
+                                const origin = slots.texts.map((text, i) => i ? ` §${i - 1}§ ${text}` : text).join('');
+                                const request = prepareGlossaryRequest({...privacy.message, origin}, privacy.config);
+                                const result = request.restore(await provider({...request.message}));
+                                // 空包沿用前端的逐槽回退。乱序或遗漏时不能把译文填到错误的链接或写入缓存。
+                                if (typeof result !== 'string') return '';
+                                const parts = result.split(/§(\d+)§/u);
+                                const values = parts.filter((_, i) => i % 2 === 0).map(part => part.trim());
+                                if (values.some((value, i) => !value || value.includes('§') || (i && parts[2 * i - 1] !== String(i - 1)))) return '';
+                                const restored = rebuildTranslationSlots(slots.packet, values);
+                                return restored ? privacy.restore(restored) : '';
+                            }
                             const protectedRequest = prepareGlossaryRequest(privacy.message, privacy.config);
                             const sources = protectedRequest.message.origin;
                             if (compactBatch && Array.isArray(sources)) {

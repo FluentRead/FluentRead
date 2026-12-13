@@ -13,6 +13,7 @@ import {supportsNativeTranslationBatch} from './capabilities';
 import {isLocalQwenTranslation} from './modelThinking';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {services} from '@/src/core/config/catalog';
+import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {shouldOmitCustomOpenAISystemRole} from '@/src/core/config/customOpenAI';
 import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
 import {getAliyunTranslationEndpoint} from '@/src/core/config/constants';
@@ -183,6 +184,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ...(execution.acceptUnchangedResult ? {unchangedResultPolicy: 1} : {}),
             ...(supportsNativeTranslationBatch(service) ? {enableNativeBatch: execution.nativeBatchEnabled} : {}),
             model,
+            ...(service === 'localTranslation' && (model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan3 || model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan)
+                ? {hunyuanPromptVersion: 2} : {}),
             ...(subtitleContext ? {subtitleContext: subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
             endpoint: getProviderEndpoint(current, service),
             azureOpenaiEndpoint: service === 'azureOpenai' ? current.azureOpenaiEndpoint : undefined,

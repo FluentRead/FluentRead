@@ -5,6 +5,7 @@
  * 模块边界：仅负责单候选文本数组的翻译执行，不负责跨候选合批队列、页面篇章上下文调度或 DOM 节点操作。
  */
 import {services, servicesType} from '@/src/core/config/catalog';
+import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/public';
 import {config} from '@/src/services/config/store';
@@ -121,6 +122,21 @@ export async function translateArrayWithValidation(
         : translations;
 }
 
+/** 仅合并短英文半句；句首独立冠词往往要省译，无法与固定 DOM 槽对齐。 */
+function localPhraseSample(snapshot: FullPageTranslationConfigSnapshot, origins: readonly string[]): string | undefined {
+    if (snapshot.model !== LOCAL_TRANSLATION_MODEL_IDS.hunyuan3 || !/^zh(?:-Hans|-CN)?$/iu.test(snapshot.targetLanguage)
+        || !/^(?:auto|en(?:-.+)?)$/iu.test(snapshot.sourceLanguage) || origins.length < 2 || origins.length > 6) return;
+    const sample = origins.join('\n');
+    if (sample.length < 32 || sample.length > 400 || /^(?:the|a|an)\n/iu.test(sample)
+        || !origins.every(text => /[a-z]/iu.test(text) && !/[§\r\n]|[^\p{ASCII}\p{P}\p{Z}]/u.test(text))
+        || !origins.some(text => text.length <= 48 && !/[.!?]$/u.test(text))) return;
+    if (snapshot.sourceLanguage === 'auto') {
+        const detected = identifyTextLanguage(sample);
+        if (detected.status === 'identified' && !detected.languages.includes('en')) return;
+    }
+    return sample;
+}
+
 export async function translateTextSlotsDirectly(
     origins: readonly string[],
     snapshot: FullPageTranslationConfigSnapshot,
@@ -132,8 +148,11 @@ export async function translateTextSlotsDirectly(
     discourseContext?: string,
 ): Promise<string[]> {
     throwIfAborted(signal);
-    // 小模型直接翻译各槽，不要求模型复述结构标记；短链接借用段落正文检测语言。
-    if (snapshot.service === services.localTranslation) {
+    // 代码、链接之间的半句需要同一句中的上下文。只有实测的 Hy-MT3 短英文段落使用分隔符；
+    // 仍使用普通槽协议做缓存和结果校验，模型本身只看到原文与简短序号，不包含代码。
+    const local = snapshot.service === services.localTranslation;
+    const sample = local ? localPhraseSample(snapshot, origins) : undefined;
+    if (local && !sample) {
         return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext);
     }
     const batchFriendly = isCompositeTranslationProviderId(snapshot.service)
@@ -199,13 +218,14 @@ export async function translateTextSlotsDirectly(
     }
 
     // 只有支持通用提示词的模型使用内部槽协议；单串机器接口不得承担标记分界。
-    if (servicesType.isMachine(snapshot.service)
-        || (servicesType.isAI(snapshot.service) && !servicesType.isUseAIContext(snapshot.service, snapshot.model))) {
+    if (!sample && (servicesType.isMachine(snapshot.service)
+        || (servicesType.isAI(snapshot.service) && !servicesType.isUseAIContext(snapshot.service, snapshot.model)))) {
         return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext);
     }
     const packet = serializeTranslationSlots(origins);
     const combined = await translateText(packet.payload, context, createSnapshotTranslateOptions(snapshot, {
         discourseContext,
+        ...(sample ? {sourceLanguageDetectionText: sample} : {}),
         skipLanguageDetection: true,
         validateTranslationSlots: true,
         signal,

@@ -58,6 +58,19 @@ describe('local translation model catalog', () => {
     expect(HUNYUAN_LANGUAGE_NAMES['mn-Cyrl']).toBe('Cyrillic Mongolian');
   });
 
+  it.each([LOCAL_TRANSLATION_MODEL_IDS.hunyuan3, LOCAL_TRANSLATION_MODEL_IDS.hunyuan])(
+    'lets %s translate ambiguous headings and mixed text without guessing a language pair', model => {
+      // MDN, the Rust getting-started guide and the Python tutorial.
+      for (const text of ['Syntax', 'Description', 'Now we can run:', '3.1.3. Lists', '请点击 Continue 继续。']) {
+        expect(resolveLocalTranslationLanguageCode(model, 'auto', text)).toBe('auto');
+      }
+      expect(resolveLocalTranslationLanguageCode(model, 'auto', '我们可以从车站步行过去。')).toBe('zh');
+      expect(resolveLocalTranslationLanguageCode(model, 'auto', '今天的天氣很好。')).toBe('zh-Hant');
+      expect(resolveLocalTranslationLanguageCode(model, 'en-US', 'Syntax')).toBe('en');
+      expect(() => resolveLocalTranslationLanguageCode(model, 'xx', 'Syntax')).toThrow('LANGUAGE_UNSUPPORTED');
+    },
+  );
+
   it('resolves Hy-MT3 102 languages vs Hy-MT2 38 languages and all OPUS packs', () => {
     for (const [language, expected] of [
       ['el', 'el'],

@@ -32,6 +32,18 @@ it('Whisper 只接回未完的短前缀，保留原时间与停顿，限制合�
   expect(pair(cue('There is no question about the', 0), cue('future', 1300)).size).toBe(0);
 });
 
+it('Whisper 接回紧邻的短句尾，保留两个起止位置且不吞下一句', () => {
+  const lead = cue('There are three themes running through the conference which are relevant to what I want', 12800, 10400);
+  const tail = cue('to talk about.', 23200);
+  const next = cue('One is the extraordinary evidence of human creativity.', 24200);
+  const {phrases} = buildAsrTranslationTrack([lead, tail, next], 'whisper');
+  expect(phrases).toEqual([{...lead, text: `${lead.text} ${tail.text}`}, {...tail, text: `${lead.text} ${tail.text}`}, next]);
+  for (const other of [cue('to talk about.', 23500), cue('a word. Another.', 23200), cue('New sentence.', 23200)]) {
+    expect(buildAsrTranslationTrack([lead, other], 'whisper').byCue.size).toBe(0);
+  }
+  expect(buildAsrTranslationTrack([cue('The end.', 0), cue('a new thought.', 1000)], 'whisper').byCue.size).toBe(0);
+});
+
 describe('原字幕完整句学习时间轴', () => {
   it('按原始时间聚合跨 cue 完整句，保留源索引与前后句语境', () => {
     const input = [cue('The end!', 4000), cue('  Hello\n', 0), cue('world.', 1000), cue('Next sentence?', 2500)];

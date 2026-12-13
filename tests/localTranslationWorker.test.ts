@@ -134,7 +134,7 @@ describe('actual local translation Worker message boundary', () => {
             wasm: 'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm',
         });
         expect(wasm).toMatchObject({numThreads: 1});
-        expect(mocks.env).toMatchObject({allowRemoteModels: false, useBrowserCache: false, useFSCache: false, useCustomCache: true});
+        expect(mocks.env).toMatchObject({allowRemoteModels: false, useBrowserCache: false, useWasmCache: false, useFSCache: false, useCustomCache: true});
         await expect(mocks.env.customCache.match(`${mocks.env.localModelPath}optional.json`)).resolves.toBeUndefined();
         expect(mocks.matchArtifact).not.toHaveBeenCalled();expect(open).not.toHaveBeenCalled();
         const artifact = new Response('verified');mocks.matchArtifact.mockResolvedValueOnce(artifact);
@@ -189,6 +189,10 @@ describe('actual local translation Worker message boundary', () => {
         const enZh = Object.assign(vi.fn(async () => [{translation_text: '中文'}]), {dispose: disposeEnZh});
         const zhEn = Object.assign(vi.fn(async () => [{translation_text: 'English'}]), {dispose: disposeZhEn});
         const jaEn = Object.assign(vi.fn(async () => [{translation_text: 'FromJa'}]), {dispose: disposeJaEn});
+        mocks.artifacts.mockReturnValue([
+            {repo: 'Xenova/opus-mt-en-zh', revision: 'english'},
+            {repo: 'Xenova/opus-mt-zh-en', revision: 'chinese'},
+        ]);
         mocks.pipeline
             .mockResolvedValueOnce(enZh)
             .mockResolvedValueOnce(zhEn)
@@ -197,7 +201,9 @@ describe('actual local translation Worker message boundary', () => {
         const reverse = {...command, text: '你好', sourceLanguage: 'zh', targetLanguage: 'en'};
         const ja = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.opusJaEn, text: '\n\nこんにちは', sourceLanguage: 'ja', targetLanguage: 'en'};
         expect(await reply(scope, {...command, requestId: 1})).toMatchObject({success: true, result: '中文'});
+        expect(mocks.env.remotePathTemplate).toBe('{model}/resolve/english/');
         expect(await reply(scope, {...reverse, requestId: 2})).toMatchObject({success: true, result: 'English'});
+        expect(mocks.env.remotePathTemplate).toBe('{model}/resolve/chinese/');
         // Refresh en->zh so zh->en becomes least-recently-used.
         expect(await reply(scope, {...command, requestId: 3})).toMatchObject({success: true, result: '中文'});
         expect(mocks.pipeline).toHaveBeenCalledTimes(2);

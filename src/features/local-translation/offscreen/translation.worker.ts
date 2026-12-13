@@ -126,7 +126,8 @@ function configureEnvironment(): void {
     env.allowLocalModels = true;
     env.allowRemoteModels = false;
     env.localModelPath = extensionUrl('local-models/');
-    env.useBrowserCache = false;
+    // The bundled Transformers v4 WASM cache imports a blob: MJS, blocked by MV3 CSP.
+    Object.assign(env, {useBrowserCache: false, useWasmCache: false});
     env.useFSCache = false;
     env.useCustomCache = true;
     env.customCache = {
@@ -140,7 +141,6 @@ function configureEnvironment(): void {
         put: async () => { throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED'); },
     };
     env.remoteHost = LOCAL_TRANSLATION_MODEL_REMOTE_HOST;
-    env.remotePathTemplate = '{model}/resolve/{revision}/';
     if (env.backends.onnx.wasm) {
         env.backends.onnx.wasm.numThreads = resolveTranslationWasmThreads();
         configureOnnxWasmBackend(env.backends.onnx.wasm, resolveOnnxWasmAssetPaths(extensionUrl));
@@ -206,6 +206,9 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
         await oldest.dispose?.();
     }
     const revision = getTranslationArtifacts(request.model).find((file) => file.repo === repository)?.revision || 'main';
+    // v4 probes config and tokenizer metadata before forwarding pipeline's revision.
+    // Pipeline creation is serialized; pin these probes to the same files as the weights.
+    env.remotePathTemplate = `{model}/resolve/${revision}/`;
     const create = () => pipeline('translation', repository, {
         device: 'wasm', dtype: LOCAL_TRANSLATION_DTYPE, revision, local_files_only: true,
         // OPUS q8 的合并权重不兼容此 ORT 版本的 QDQ 转置优化；只排除此优化器，保留其余完整图优化。

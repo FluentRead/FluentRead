@@ -89,9 +89,11 @@ const ENABLE_VIDEO_WHISPER_WEBGPU = true;
 function configureEnvironment(): void {
 env.allowLocalModels = false;
 env.allowRemoteModels = true;
-env.useBrowserCache = true;
+// Keep the bundled MJS URL: Transformers v4's WASM cache uses a blob: import blocked by MV3.
+Object.assign(env, {useBrowserCache: true, useWasmCache: false});
 env.remoteHost = VIDEO_AI_MODEL_REMOTE_HOST;
-env.remotePathTemplate = VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE;
+// Metadata probes omit pipeline's revision. Use the same cache key as the downloaded weights.
+env.remotePathTemplate = VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE.replace('{revision}', VIDEO_AI_MODEL_REVISION);
 
 if (env.backends.onnx.wasm) {
   env.backends.onnx.wasm.numThreads = localWasmThreads();

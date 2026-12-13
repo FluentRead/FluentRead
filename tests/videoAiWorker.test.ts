@@ -125,7 +125,10 @@ describe('视频 AI Worker timestamp parser', () => {
             scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'tiny'}});
             await waitForWorkerMessages(scope, 1);
             expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, model: 'tiny'}));
-            expect(workerMocks.env).toMatchObject({useCustomCache: true, customCache: cache, useBrowserCache: false, useFSCache: false});
+            expect(workerMocks.env).toMatchObject({
+                useCustomCache: true, customCache: cache, useBrowserCache: false, useFSCache: false,
+                useWasmCache: false, remotePathTemplate: 'models/{model}/resolve/master/',
+            });
         } finally {vi.unstubAllGlobals();}
     });
     it('rejects a malformed correlated command before loading a model and still accepts a later valid preparation', async () => {

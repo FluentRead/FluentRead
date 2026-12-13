@@ -90,6 +90,30 @@ beforeEach(() => {
     mockConfig.deepseekThinkingMode = 'disabled';
 });
 
+it('本机 Qwen4 默认直译；手选思考、代理、自定义模型和高级参数仍优先', () => {
+    const service = 'custom:news', model = 'qwen4-35b-a3b';
+    const current = {...currentConfigSnapshot(), service, model: {[service]: model},
+        customOpenAIProviders: [{id: service, name: 'News', endpoint: 'http://127.0.0.1:8090/v1', models: [model]}]};
+    const payload = (overrides: Partial<Parameters<typeof commonMsgTemplate>[0]> = {}) =>
+        JSON.parse(commonMsgTemplate({origin: 'Blindspot', current, ...overrides}));
+    expect(payload()).toMatchObject({reasoning_effort: 'none', temperature: 0});
+    expect(payload().messages[0].content).toContain('Never explain');
+    expect(payload({targetLanguage: 'zh-Hans'}).messages[1].content).toEqual('Translate this web content into Simplified Chinese (zh-Hans). Only output the translation:\n\nBlindspot');
+    expect(payload({current: {...current, user_role: {[service]: 'Please translate {{origin}}'}}}).messages[1].content).toBe('Please translate Blindspot');
+    expect(payload({prompt: 'Summarize the input'}).messages[0].content).not.toContain('Never explain');
+    expect(payload({thinkingOverride: 'off', systemPrompt: 'Translate names'}).messages[0].content).toBe('Translate names');
+    expect(payload({thinkingOverride: 'auto'})).not.toHaveProperty('reasoning_effort');
+    expect(payload({thinkingOverride: true})).not.toHaveProperty('temperature');
+    expect(payload({thinkingOverride: 'high'}).reasoning_effort).toBe('high');
+    expect(payload({modelOverride: 'other'})).not.toHaveProperty('reasoning_effort');
+    expect(payload({current: {...current, proxy: {[service]: 'https://localhost.example.org/v1'}}})).not.toHaveProperty('temperature');
+    const fields = {model: 'custom', temperature: .6, chat_template_kwargs: {enable_thinking: true}};
+    const advanced = payload({current: {...current, customBody: {[service]: JSON.stringify(fields)}}});
+    expect(advanced).toMatchObject(fields);
+    expect(advanced).not.toHaveProperty('reasoning_effort');
+    expect(payload({current: {...current, customOpenAIProviders: []}})).not.toHaveProperty('temperature');
+});
+
 it('模板默认目标语言沿用已冻结的请求配置，后改设置不能改写该请求', () => {
     const current = currentConfigSnapshot();
     mockConfig.to = 'en';

@@ -13,6 +13,7 @@ import {
 import {
     clampModelThinkingEffort,
     describeModelThinkingCapability,
+    isLocalQwenTranslation,
     resolveModelThinkingProtocol,
     type ModelThinkingCapability,
 } from '@/src/services/translation/modelThinking';
@@ -40,6 +41,7 @@ export function resolveModelThinkingControlView(input: {
     model: string;
     deepseekApiType?: string;
     preference?: ModelThinkingPreference;
+    connection?: Parameters<typeof isLocalQwenTranslation>[0];
 }): ModelThinkingControlView {
     const protocol = resolveModelThinkingProtocol(input.service, input.deepseekApiType);
     const capability = describeModelThinkingCapability({
@@ -82,7 +84,8 @@ export function resolveModelThinkingControlView(input: {
     }
 
     if (capability.kind === 'generic') {
-        const selectedValue: ModelThinkingMode = preference === 'off'
+        const selectedValue: ModelThinkingMode = preference === 'off' || (!preference && input.connection
+            && isLocalQwenTranslation(input.connection, input.service, input.model))
             ? 'off'
             : isModelThinkingEffort(preference)
                 ? clampModelThinkingEffort(preference, capability.efforts)

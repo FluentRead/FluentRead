@@ -3,12 +3,16 @@ import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {Config} from '@/src/core/config/model';
 import {createReaderContentFeatures} from '@/src/app/content/readerFeatures';
 
+import {createMouseSelectionGestureTracker, isKeyboardSelectionKeydown} from '@/src/features/selection-translation/core';
+
 const mocks = vi.hoisted(() => ({
+    createMouseSelectionGestureTracker: vi.fn(),
     isAreaTranslatorMounted: vi.fn(),
     isFloatingBallAllowedOnPage: vi.fn(),
     isFullPageTranslationActive: vi.fn(),
     isImageTranslatorMounted: vi.fn(),
     isImageTranslatorNeeded: vi.fn(),
+    isKeyboardSelectionKeydown: vi.fn(),
     isMangaReaderPage: vi.fn(),
     isTranslationProgressPanelMounted: vi.fn(),
     isWholePageTranslateBarMounted: vi.fn(),
@@ -47,6 +51,8 @@ describe('reading UI registry bindings', () => {
     }
 
     it('keeps activation order, browser capability gates and lazy mount ownership on extensions', () => {
+        mocks.createMouseSelectionGestureTracker.mockImplementation(() => createMouseSelectionGestureTracker());
+        mocks.isKeyboardSelectionKeydown.mockImplementation((event: Pick<KeyboardEvent, 'key' | 'shiftKey'>) => isKeyboardSelectionKeydown(event));
         const target = new EventTarget();
         const getElementById = vi.fn(() => ({}));
         vi.stubGlobal('window', {
@@ -122,7 +128,17 @@ describe('reading UI registry bindings', () => {
 
     it('lazy-mounts selection-translator and translation-progress-panel in userscript until first demand', async () => {
         vi.stubEnv('BROWSER', 'userscript');
-        const target = new EventTarget();
+        mocks.createMouseSelectionGestureTracker.mockImplementation(() => createMouseSelectionGestureTracker());
+        mocks.isKeyboardSelectionKeydown.mockImplementation((event: Pick<KeyboardEvent, 'key' | 'shiftKey'>) => isKeyboardSelectionKeydown(event));
+        const listeners = new Map<string, Set<(event: Record<string, unknown>) => void>>();
+        const addEventListener = (type: string, listener: (event: Record<string, unknown>) => void, options?: {signal?: AbortSignal}) => {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type)!.add(listener);
+            options?.signal?.addEventListener('abort', () => listeners.get(type)?.delete(listener), {once: true});
+        };
+        const dispatch = (type: string, event: Record<string, unknown>) => {
+            for (const listener of [...(listeners.get(type) ?? [])]) listener(event);
+        };
         let selectedText = '';
         let rangeCount = 1;
         const clonedRange = {cloned: true} as unknown as Range;
@@ -134,7 +150,7 @@ describe('reading UI registry bindings', () => {
                 getRangeAt: () => ({cloneRange: () => clonedRange}),
             }),
         });
-        vi.stubGlobal('document', Object.assign(target, {getElementById}));
+        vi.stubGlobal('document', {addEventListener, getElementById});
         mocks.isFullPageTranslationActive.mockReturnValue(false);
         const unsubscribeProgress = vi.fn();
         let progressListener: ((progress: {active: boolean}) => void) | undefined;
@@ -159,60 +175,116 @@ describe('reading UI registry bindings', () => {
         expect(selectionFeature.isMounted?.()).toBe(true);
         expect(progressFeature.isMounted?.()).toBe(true);
 
-        // Empty selection, zero-range selection, and inactive progress do not trigger mount
-        target.dispatchEvent(new Event('mouseup'));
+        // Untrusted events, double-click, Shift+click, cancelled drag, bare keyup, empty/zero-range selection do not mount
+        selectedText = 'accidental click';
+        dispatch('pointerdown', {isTrusted: false, button: 0, pointerType: 'mouse', clientX: 10, clientY: 10});
+        dispatch('mousedown', {isTrusted: false, button: 0, detail: 1, clientX: 10, clientY: 10});
+        dispatch('pointermove', {isTrusted: false, pointerType: 'mouse', clientX: 100, clientY: 10});
+        dispatch('pointerup', {isTrusted: false, button: 0, pointerType: 'mouse', clientX: 100, clientY: 10});
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 20, clientY: 20});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 20, clientY: 20});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 20, clientY: 20});
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', shiftKey: true, clientX: 40, clientY: 20});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 40, clientY: 20});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', shiftKey: true, clientX: 40, clientY: 20});
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 10, clientY: 10});
+        dispatch('pointermove', {isTrusted: true, pointerType: 'mouse', clientX: 120, clientY: 10});
+        dispatch('pointercancel', {isTrusted: true, pointerType: 'mouse'});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 120, clientY: 10});
+        dispatch('keyup', {isTrusted: true, key: 'Shift', shiftKey: false});
+        selectedText = '';
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 10, clientY: 10});
+        dispatch('pointermove', {isTrusted: true, pointerType: 'mouse', clientX: 100, clientY: 10});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 100, clientY: 10});
         selectedText = 'no range';
         rangeCount = 0;
-        target.dispatchEvent(new Event('keyup'));
+        dispatch('keyup', {isTrusted: true, key: 'ArrowRight', shiftKey: true});
         selectedText = '';
         rangeCount = 1;
         progressListener?.({active: false});
         expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
         expect(mocks.mountTranslationProgressPanel).not.toHaveBeenCalled();
 
-        // First non-empty drag-select mounts selection-translator and translates the captured Range immediately
+        // First genuine mouse drag-select mounts selection-translator and translates the captured Range immediately
         selectedText = 'hello world';
         mocks.mountSelectionTranslator.mockResolvedValue(undefined);
-        target.dispatchEvent(new Event('mouseup'));
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 10, clientY: 10});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 10, clientY: 10});
+        dispatch('pointermove', {isTrusted: true, pointerType: 'mouse', clientX: 110, clientY: 10});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 110, clientY: 10});
         await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledWith(ctx));
         await Promise.resolve();
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(1);
         expect(mocks.translateSelectionFromRange).toHaveBeenCalledOnce();
         expect(mocks.translateSelectionFromRange).toHaveBeenCalledWith(clonedRange);
 
-        // When selection clears before mount resolves, does not translate stale range
+        // Touch selection triggers lazy mount
         selectionFeature.unmount?.();
         selectedText = '';
+        selectionFeature.mount(runtime);
+        selectedText = 'touch word';
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'touch', clientX: 10, clientY: 10});
+        dispatch('pointermove', {isTrusted: true, pointerType: 'touch', clientX: 10, clientY: 10});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'touch', clientX: 10, clientY: 10});
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(2));
+
+        // Preset Shift shortcut allows Shift+drag
+        selectionFeature.unmount?.();
+        selectedText = '';
+        config.selectionTranslatorTrigger = 'Shift';
+        selectionFeature.mount(runtime);
+        selectedText = 'shift drag';
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', shiftKey: true, clientX: 10, clientY: 10});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', shiftKey: true, clientX: 50, clientY: 10});
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(3));
+
+        // Custom shortcut drag & empty custom fallback
+        selectionFeature.unmount?.();
+        selectedText = '';
+        config.selectionTranslatorTrigger = 'custom';
+        config.customSelectionTranslatorHotkey = 'Ctrl+Y';
+        selectionFeature.mount(runtime);
+        selectedText = 'ctrl drag';
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', ctrlKey: true, clientX: 10, clientY: 10});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', ctrlKey: true, clientX: 50, clientY: 10});
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(4));
+
+        selectionFeature.unmount?.();
+        selectedText = '';
+        config.selectionTranslatorTrigger = 'custom';
+        config.customSelectionTranslatorHotkey = '';
+        selectionFeature.mount(runtime);
+        selectedText = 'empty custom';
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', ctrlKey: true, clientX: 10, clientY: 10});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', ctrlKey: true, clientX: 50, clientY: 10});
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(4);
+
+        // When selection clears before mount resolves, keyboard Shift+ArrowRight does not translate stale range
+        selectionFeature.unmount?.();
+        selectedText = '';
+        config.selectionTranslatorTrigger = 'icon';
         selectionFeature.mount(runtime);
         let resolveLateMount!: () => void;
         mocks.mountSelectionTranslator.mockReturnValueOnce(new Promise<void>((r) => {resolveLateMount = r;}));
         selectedText = 'temp';
-        target.dispatchEvent(new Event('keyup'));
-        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(2);
+        dispatch('keyup', {isTrusted: true, key: 'ArrowRight', shiftKey: true});
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(5);
         selectedText = '';
         resolveLateMount();
         await Promise.resolve();
-        expect(mocks.translateSelectionFromRange).toHaveBeenCalledTimes(1);
+        expect(mocks.translateSelectionFromRange).toHaveBeenCalledTimes(4);
 
         // If text is already selected at mount time, mounts immediately
         selectedText = 'already selected';
         selectionFeature.mount(runtime);
-        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(3);
-
-        // pointerup also triggers lazy selection-translator mount
-        selectionFeature.unmount?.();
-        selectedText = '';
-        selectionFeature.mount(runtime);
-        selectedText = 'pointer selected';
-        target.dispatchEvent(new Event('pointerup'));
-        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(4);
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(6);
 
         // selectionClickSelectEnabled eagerly mounts even with empty selection
         selectionFeature.unmount?.();
         selectedText = '';
         config.selectionClickSelectEnabled = true;
         selectionFeature.mount(runtime);
-        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(5);
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(7);
         config.selectionClickSelectEnabled = false;
 
         // Active full-page translation triggers progress panel mount and unsubscribes trigger

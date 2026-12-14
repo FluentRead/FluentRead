@@ -879,6 +879,7 @@ export default defineConfig({
                 'src/features/selection-translation/domain/directionAndState.ts',
                 'src/features/selection-translation/domain/shadowSelection.ts',
                 'src/features/selection-translation/domain/selectionFilter.ts',
+                'src/features/selection-translation/domain/selectionGesture.ts',
                 'src/features/selection-translation/domain/popupPosition.ts',
                 'src/features/selection-translation/core/selectionSource.ts',
                 'src/features/selection-translation/protocol.ts',

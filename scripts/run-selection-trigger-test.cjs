@@ -457,12 +457,12 @@ async function selectTarget(page, dispatchPointerUpAfterFallback = false) {
   let selectedText = await page.evaluate(() => window.getSelection()?.toString().trim() || '');
   let method = 'mouse';
   // 屏幕外窗口在部分 macOS 图形会话中不会把鼠标拖拽交给网页；
-  // 使用同一个真实 DOM Range 事件继续验证扩展的选区处理，不跳过后续触发矩阵。
+  // 使用可信键盘扩选交互 + 同一真实 DOM Range 事件继续验证扩展的选区处理，不跳过后续触发矩阵。
   if (!selectedText) {
     method = 'dom-range-fallback';
-    // 先用 CDP 产生可信 pointer 交互，再通过 Selection API 构造精确 Range。
+    // 先用 CDP 产生可信键盘扩选交互，再通过 Selection API 构造精确 Range。
     // 浏览器会自行发送可信 selectionchange；不要补发可被网页伪造的事件。
-    await page.mouse.click(box.x + 8, y);
+    await page.keyboard.press('Shift+ArrowRight');
     await page.evaluate(() => {
       const target = document.querySelector('#target');
       const textNode = target?.firstChild;
@@ -483,6 +483,34 @@ async function selectTarget(page, dispatchPointerUpAfterFallback = false) {
   }
   assert(selectedText.length > 0, '划词测试没有产生选区');
   return { text: selectedText, method };
+}
+
+async function dragSelectTarget(page, selector = '#target') {
+  await activateInputPage(page);
+  const target = page.locator(selector);
+  const box = await target.boundingBox();
+  assert(box, `拖选目标没有可用几何位置：${selector}`);
+  const startX = box.x + 4;
+  const endX = Math.min(box.x + box.width - 4, Math.max(startX + 40, box.x + Math.min(520, box.width - 4)));
+  const startY = box.y + Math.min(12, box.height / 2);
+  const endY = box.y + Math.max(box.height - 10, box.height / 2);
+  await page.evaluate((targetSelector) => {
+    const el = document.querySelector(targetSelector);
+    if (!el) throw new Error(`找不到拖选目标：${targetSelector}`);
+    globalThis.__fluentReadDragMouseDown = null;
+    el.addEventListener('mousedown', (event) => {
+      globalThis.__fluentReadDragMouseDown = {isTrusted: event.isTrusted, detail: event.detail, button: event.button};
+    }, {capture: true, once: true});
+  }, selector);
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(endX, endY, {steps: 14});
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  return page.evaluate(() => ({
+    mouseDown: globalThis.__fluentReadDragMouseDown || null,
+    text: window.getSelection()?.toString().trim() || '',
+  }));
 }
 
 async function tripleClickTarget(page) {
@@ -2014,7 +2042,7 @@ async function runDocumentShellCases({page, popup, result, args, runtimeDiagnost
   const selectNative = async () => {
     await closeSelectionUi(page);
     await page.evaluate(() => window.getSelection()?.removeAllRanges());
-    const selection = await tripleClickTarget(page);
+    const selection = await dragSelectTarget(page);
     assert(selection.mouseDown?.isTrusted && selection.text.includes('readable answer'),
       `文档外壳测试没有建立可信原生选区：${JSON.stringify(selection)}`);
     return selection;
@@ -2379,8 +2407,8 @@ async function main() {
         if (page.viewportSize()?.width <= 480) await page.locator('#selection-test-fixture').evaluate(element => {
           element.style.padding = '20px'; element.style.fontSize = '20px';
         });
-        const selection = await tripleClickTarget(page);
-        assert(selection.mouseDown?.isTrusted, '生命周期选区没有来自可信鼠标手势');
+        const selection = await dragSelectTarget(page);
+        assert(selection.mouseDown?.isTrusted && selection.text.length > 0, '生命周期选区没有来自可信鼠标拖选手势');
         await waitForSelectionUi(page, {indicator: true, tooltip: false}, '新选区显示划词图标');
         return selection;
       };
@@ -2791,12 +2819,12 @@ async function main() {
       await setSelectionTrigger(selectionUi, '显示图标');
       await resetFixture(page);
       await page.locator('#target').evaluate(target => target.setAttribute('contenteditable', 'true'));
-      const editableIndicatorSelection = await tripleClickTarget(page);
-      assert(editableIndicatorSelection.mouseDown?.isTrusted && editableIndicatorSelection.text === TARGET_TEXT,
-        `编辑器内原生三击选区错误：${JSON.stringify(editableIndicatorSelection)}`);
+      const editableIndicatorSelection = await dragSelectTarget(page);
+      assert(editableIndicatorSelection.mouseDown?.isTrusted && editableIndicatorSelection.text.length > 0,
+        `编辑器内原生拖选选区错误：${JSON.stringify(editableIndicatorSelection)}`);
       await waitForSelectionUi(page, {indicator: true, tooltip: false}, '编辑器内显示划词入口');
       const editableIndicatorUi = await readSelectionUi(page);
-      assert(editableIndicatorUi.selectionText === TARGET_TEXT && translationRequestCount === 0,
+      assert(editableIndicatorUi.selectionText === editableIndicatorSelection.text && translationRequestCount === 0,
         `编辑器选区入口没有保留范围或提前请求翻译：${JSON.stringify({editableIndicatorUi, translationRequestCount})}`);
       result.cases.push({id: 'context-menu.editable-selection-indicator', status: 'passed',
         selection: editableIndicatorSelection, ui: editableIndicatorUi, requests: 0});
@@ -3349,8 +3377,8 @@ async function main() {
         });
         translationResponseDelayMs = 1100;
         const requestsBefore = translationRequestCount;
-        await page.locator('#target').click({clickCount: 2});
-        await waitForSelectionUi(page, {tooltip: true}, '双击单词显示自动卡片');
+        await dragSelectTarget(page);
+        await waitForSelectionUi(page, {tooltip: true}, '拖选单词显示自动卡片');
         const anchor = await page.evaluate(() => {
           const range = getSelection().getRangeAt(0), r = range.getBoundingClientRect();
           return {top: r.top, bottom: r.bottom};
@@ -3845,13 +3873,35 @@ async function main() {
     await page.waitForTimeout(700);
     await setSelectionDelay(selectionUi, 300);
 
-    // 原生三击：普通段落和 JetBrains 评论形状都应显示入口。
-    // JetBrains 形状的 Range 会夹带一个 display:none 的 button，但可见选区只有正文。
+    // 防误触回归：双击、三击和 Shift+点击不得自动触发划词入口或翻译请求；
+    // 但用户主动用快捷键/右键翻译同一选区时，JetBrains 隐藏按钮过滤与可见按钮拒绝仍严格生效。
     await closeSelectionUi(page);
     await setSelectionDelay(selectionUi, 0);
     const tripleClickPopupState = await setSelectionTrigger(selectionUi, '显示图标');
 
     await resetFixture(page);
+    const targetBox = await page.locator('#target').boundingBox();
+    assert(targetBox, '防误触测试缺少目标段落几何位置');
+    const requestsBeforeAccidental = translationRequestCount;
+    await page.mouse.click(targetBox.x + 80, targetBox.y + targetBox.height / 2, {clickCount: 2, delay: 40});
+    await page.waitForTimeout(400);
+    const doubleClickUi = await readSelectionUi(page);
+    assert(doubleClickUi.selectionText.length > 0 && !doubleClickUi.indicator && !doubleClickUi.tooltip
+      && translationRequestCount === requestsBeforeAccidental,
+    `双击单词仍误触发划词翻译：${JSON.stringify({doubleClickUi, requestsBeforeAccidental, translationRequestCount})}`);
+    result.cases.push({id: 'selection.accidental-double-click-suppressed', status: 'passed', ui: doubleClickUi});
+
+    await page.mouse.click(targetBox.x + 12, targetBox.y + targetBox.height / 2);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(targetBox.x + 220, targetBox.y + targetBox.height / 2);
+    await page.keyboard.up('Shift');
+    await page.waitForTimeout(400);
+    const shiftClickUi = await readSelectionUi(page);
+    assert(shiftClickUi.selectionText.length > 0 && !shiftClickUi.indicator && !shiftClickUi.tooltip
+      && translationRequestCount === requestsBeforeAccidental,
+    `Shift+点击仍误触发划词翻译：${JSON.stringify({shiftClickUi, requestsBeforeAccidental, translationRequestCount})}`);
+    result.cases.push({id: 'selection.accidental-shift-click-suppressed', status: 'passed', ui: shiftClickUi});
+
     const standardTripleClick = await tripleClickTarget(page);
     assert(standardTripleClick.mouseDown?.isTrusted === true
       && standardTripleClick.mouseDown.detail === 3
@@ -3859,20 +3909,21 @@ async function main() {
     `普通段落没有收到可信的左键三击：${JSON.stringify(standardTripleClick.mouseDown)}`);
     assert(standardTripleClick.text === TARGET_TEXT && !standardTripleClick.fragment.button,
       `普通段落三击 Range 形状异常：${JSON.stringify(standardTripleClick)}`);
-    await waitForSelectionUi(page, {
-      indicator: true,
-      tooltip: false,
-      indicatorClass: 'fr-selection-indicator fr-selection-indicator--icon',
-    }, '普通段落三击显示入口');
+    await page.waitForTimeout(400);
     const standardTripleClickUi = await readSelectionUi(page);
+    assert(!standardTripleClickUi.indicator && !standardTripleClickUi.tooltip
+      && translationRequestCount === requestsBeforeAccidental,
+    `普通段落三击仍误触发划词入口：${JSON.stringify(standardTripleClickUi)}`);
     result.cases.push({
-      id: 'selection.triple-click-standard-control',
+      id: 'selection.triple-click-accidental-suppressed',
       status: 'passed',
       selection: standardTripleClick,
       ui: standardTripleClickUi,
     });
 
+    // JetBrains 形状三击：不自动弹出入口；显式快捷键仍可接受隐藏按钮选区，同时继续拒绝可见按钮。
     await closeSelectionUi(page);
+    await setSelectionTrigger(selectionUi, 'Ctrl');
     await resetTripleClickFixture(page, false);
     const hiddenButtonTripleClick = await tripleClickTarget(page);
     assert(hiddenButtonTripleClick.mouseDown?.isTrusted === true
@@ -3895,11 +3946,11 @@ async function main() {
       && !hiddenButtonTripleClick.sourceButton.overlapsSelectionRects
       && !hiddenButtonTripleClick.selectedTextIncludesButtonText,
     `JetBrains 形状的夹带按钮不是无可见几何的结构噪声：${JSON.stringify(hiddenButtonTripleClick.sourceButton)}`);
+    await triggerShortcut(page, 'Ctrl');
     await waitForSelectionUi(page, {
-      indicator: true,
-      tooltip: false,
-      indicatorClass: 'fr-selection-indicator fr-selection-indicator--icon',
-    }, 'JetBrains 形状三击忽略隐藏按钮后显示入口');
+      tooltip: true,
+      translation: true,
+    }, 'JetBrains 形状三击经显式快捷键忽略隐藏按钮后显示译文');
     const hiddenButtonTripleClickUi = await readSelectionUi(page);
     const hiddenButtonTripleClickScreenshot = path.join(args.artifactsDir, 'selection-triple-click-hidden-button.png');
     await page.screenshot({ path: hiddenButtonTripleClickScreenshot });
@@ -3912,7 +3963,7 @@ async function main() {
       ui: hiddenButtonTripleClickUi,
     });
 
-    // 可见交互控件仍是安全边界：同样的 DOM 顺序改为可见 button 后必须拒绝。
+    // 可见交互控件仍是安全边界：同样的 DOM 顺序改为可见 button 后即使显式快捷键也必须拒绝。
     await closeSelectionUi(page);
     await resetTripleClickFixture(page, true);
     const visibleButtonTripleClick = await tripleClickTarget(page);
@@ -3925,6 +3976,7 @@ async function main() {
       && visibleButtonTripleClick.sourceButton?.rects.length > 0
       && visibleButtonTripleClick.sourceButton?.intersectsRange,
     `可见 button 对照没有产生预期 Range：${JSON.stringify(visibleButtonTripleClick)}`);
+    await triggerShortcut(page, 'Ctrl');
     await page.waitForTimeout(500);
     const visibleButtonTripleClickUi = await readSelectionUi(page);
     assert(!visibleButtonTripleClickUi.indicator && !visibleButtonTripleClickUi.tooltip,

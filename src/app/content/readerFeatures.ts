@@ -12,11 +12,13 @@ import type {FloatingBallHighlightPort} from '@/src/features/floating-ball/publi
 import type {ContentFeatureDefinition} from './featureRegistry';
 import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
+    createMouseSelectionGestureTracker,
     isAreaTranslatorMounted,
     isFloatingBallAllowedOnPage,
     isFullPageTranslationActive,
     isImageTranslatorMounted,
     isImageTranslatorNeeded,
+    isKeyboardSelectionKeydown,
     isMangaReaderPage,
     isTranslationProgressPanelMounted,
     isWholePageTranslateBarMounted,
@@ -88,7 +90,13 @@ export function createReaderContentFeatures(
         if (config.selectionClickSelectEnabled === true || captureSelectionRange()) return mountSelectionTranslator(ctx);
         if (selectionTriggerCleanup) return;
         const controller = new AbortController();
-        const onSelection = () => {
+        const tracker = createMouseSelectionGestureTracker();
+        const selectionShortcut = (): string => {
+            const trigger = config.selectionTranslatorTrigger;
+            if (trigger === 'custom') return config.customSelectionTranslatorHotkey || '';
+            return ['Control', 'Alt', 'Shift'].includes(trigger) ? trigger : '';
+        };
+        const activate = () => {
             const range = captureSelectionRange();
             if (!range) return;
             disarmSelectionTrigger();
@@ -96,10 +104,29 @@ export function createReaderContentFeatures(
                 if (captureSelectionRange()) translateSelectionFromRange(range);
             });
         };
-        document.addEventListener('mouseup', onSelection, {capture: true, signal: controller.signal});
-        document.addEventListener('keyup', onSelection, {capture: true, signal: controller.signal});
-        document.addEventListener('pointerup', onSelection, {capture: true, signal: controller.signal});
-        selectionTriggerCleanup = () => controller.abort();
+        document.addEventListener('pointerdown', (event) => {
+            if (!event.isTrusted || event.button !== 0 || event.pointerType === 'touch') return;
+            tracker.begin(event, Date.now());
+        }, {capture: true, signal: controller.signal});
+        document.addEventListener('mousedown', (event) => {
+            if (!event.isTrusted || event.button !== 0) return;
+            tracker.noteMouseDown(event, Date.now());
+        }, {capture: true, signal: controller.signal});
+        document.addEventListener('pointermove', (event) => {
+            if (!event.isTrusted || event.pointerType === 'touch') return;
+            tracker.track(event);
+        }, {capture: true, passive: true, signal: controller.signal});
+        document.addEventListener('pointerup', (event) => {
+            if (!event.isTrusted || event.button !== 0) return;
+            if (event.pointerType === 'touch') { activate(); return; }
+            if (tracker.finish(event, {selectionShortcut: selectionShortcut()}, Date.now())) activate();
+        }, {capture: true, signal: controller.signal});
+        document.addEventListener('pointercancel', () => tracker.cancelActive(), {capture: true, signal: controller.signal});
+        document.addEventListener('keyup', (event) => {
+            if (!event.isTrusted || !isKeyboardSelectionKeydown(event)) return;
+            activate();
+        }, {capture: true, signal: controller.signal});
+        selectionTriggerCleanup = () => { tracker.reset(); controller.abort(); };
     };
 
     const armLazyProgressPanel = (): unknown => {

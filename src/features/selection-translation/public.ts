@@ -11,6 +11,8 @@ export {
     unmountSelectionTranslator,
 } from './content';
 export {
+    createMouseSelectionGestureTracker,
+    isKeyboardSelectionKeydown,
     isSameLanguage,
     normalizeSelectionText,
     readSelectionText,

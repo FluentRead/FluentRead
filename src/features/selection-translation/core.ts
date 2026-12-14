@@ -47,6 +47,22 @@ export {
 } from './domain/selectionFilter';
 
 export {
+    MIN_MOUSE_SELECTION_DRAG_PX,
+    MIN_SHIFT_DRAG_PX,
+    MULTI_CLICK_MAX_INTERVAL_MS,
+    MULTI_CLICK_MAX_DISTANCE_PX,
+    MOUSE_DOWN_CORRELATION_WINDOW_MS,
+    createMouseSelectionGestureTracker,
+    shouldAutoTriggerMouseSelection,
+    isKeyboardSelectionKeydown,
+    type MousePointerPoint,
+    type MouseDownDetailInput,
+    type MouseSelectionGesture,
+    type MouseSelectionDecisionOptions,
+    type MouseSelectionGestureTracker,
+} from './domain/selectionGesture';
+
+export {
     filterSelectionClientRects,
     chooseSelectionRect,
     getSelectionPopupAnchor,

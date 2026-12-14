@@ -2967,7 +2967,7 @@ describe('native text control translation', () => {
         const pointer = {isTrusted: true, button: 0, pointerType: 'mouse', target: element, clientX: 200, clientY: 120};
         const select = async () => {
             element.selectionStart = element.selectionEnd = 7;
-            x.state.handlePointerDown(pointer);
+            x.state.handlePointerDown({...pointer, clientX: 100});
             element.selectionEnd = 36;
             x.state.handlePointerUp(pointer);
             await vi.advanceTimersByTimeAsync(32);
@@ -3459,9 +3459,9 @@ describe('context menu selection ownership', () => {
         });
 
         // 1. 划词悬浮入口正常出现（拖选开始时无旧选区，松开前形成新 Shadow DOM 选区）
-        fixture.state.handlePointerDown(composedEvent({button: 0, pointerType: 'mouse'}));
+        fixture.state.handlePointerDown(composedEvent({button: 0, pointerType: 'mouse', clientX: 100, clientY: 120}));
         shadowSelection = activeShadowSelection;
-        fixture.state.handlePointerUp(composedEvent({button: 0, pointerType: 'mouse'}));
+        fixture.state.handlePointerUp(composedEvent({button: 0, pointerType: 'mouse', clientX: 220, clientY: 120}));
         await vi.advanceTimersByTimeAsync(20);
         expect(fixture.state.showIndicator).toBe(true);
         expect(fixture.state.selectedText).toBe(text);
@@ -3639,9 +3639,9 @@ describe('context menu selection ownership', () => {
         fixture.translateTextBatch.mockResolvedValue(['切换', '脚本。']);
 
         // 1. 划词悬浮图标应正常出现（拖选开始时无旧选区，松开前形成新选区）
-        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', target: p});
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 80, clientY: 90, target: p});
         activeSelection = readySelection;
-        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', target: p});
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 180, clientY: 90, target: p});
         await vi.advanceTimersByTimeAsync(20);
         expect(fixture.state.showIndicator).toBe(true);
 
@@ -3797,12 +3797,12 @@ describe('selection card on an extension PDF page', () => {
         const fixture = preparePdf();
         const getSelection = (fixture.window as any).getSelection;
         (fixture.window as any).getSelection = () => null;
-        fixture.state.handlePointerDown({isTrusted: true, button: 0, target: null});
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 100, clientY: 100, target: null});
         (fixture.window as any).getSelection = getSelection;
         fixture.state.handleSelectionChange({isTrusted: true});
         await vi.advanceTimersByTimeAsync(100);
         expect(fixture.translateText).not.toHaveBeenCalled();
-        fixture.state.handlePointerUp({isTrusted: true, button: 0, target: null});
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 210, clientY: 100, target: null});
         await vi.advanceTimersByTimeAsync(32); await Vue.nextTick();
         expect(fixture.translateText).toHaveBeenCalledWith('Transformer models', 'Attention Is All You Need', expect.objectContaining({
             pageContext: 'The Transformer uses attention.', signal: expect.any(AbortSignal),
@@ -6322,7 +6322,7 @@ describe('Safari WebKit selection positioning, gesture recovery and CSS contract
 
         // 1. User drags selection (buttons: 1 while dragging) and misses pointerup (e.g. released outside Safari window);
         // pointermove with buttons === 0 recovers isSelecting and anchors indicator to realLineRect (not phantomZeroWidthRect at x=0)
-        dispatchDoc('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', target: article, composedPath: () => [article]});
+        dispatchDoc('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 120, clientY: 210, target: article, composedPath: () => [article]});
         activeSelection = {
             rangeCount: 1,
             isCollapsed: false,
@@ -6376,7 +6376,7 @@ describe('Safari WebKit selection positioning, gesture recovery and CSS contract
             cloneRange: () => shadowRange,
             toString: () => shadowPara.textContent!,
         });
-        dispatchDoc('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', target: shadowHost, composedPath: () => [shadowPara, shadowRoot, shadowHost]});
+        dispatchDoc('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 120, clientY: 210, target: shadowHost, composedPath: () => [shadowPara, shadowRoot, shadowHost]});
         activeSelection = {
             rangeCount: 1,
             isCollapsed: false,
@@ -6385,7 +6385,7 @@ describe('Safari WebKit selection positioning, gesture recovery and CSS contract
             getRangeAt: () => shadowRange,
             toString: () => shadowPara.textContent!,
         };
-        dispatchDoc('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, target: shadowHost, composedPath: () => [shadowPara, shadowRoot, shadowHost]});
+        dispatchDoc('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 260, clientY: 210, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, target: shadowHost, composedPath: () => [shadowPara, shadowRoot, shadowHost]});
         await vi.advanceTimersByTimeAsync(40);
         await Vue.nextTick();
         expect(fixture.state.showIndicator).toBe(true);
@@ -6516,6 +6516,228 @@ describe('Safari WebKit selection positioning, gesture recovery and CSS contract
         expect(readingFallback?.textContent).toContain('diagnostics.context-invalid.title');
         expect(readingFallback?.textContent).toContain('diagnostics.context-invalid.detail');
         expect(readingFallback?.querySelector('[role="alert"]')).not.toBeNull();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+});
+
+describe('SelectionTranslator accidental gesture filtering', () => {
+    function setupGestureFixture(trigger: string = 'icon') {
+        const fixture = mountSelection(false, {acceptsRange: () => true, normalizeText: (text: string) => text}, 'chrome', true);
+        vi.stubGlobal('Node', class {});
+        vi.stubGlobal('Element', class {});
+        fixture.config.selectionTranslatorTrigger = trigger;
+        fixture.config.selectionTranslatorDelay = 0;
+        fixture.state.selectionConfigVersion += 1;
+        fixture.notifyConfig();
+
+        const source = {isConnected: true, ownerDocument: fixture.document};
+        const rect = {left: 40, right: 260, top: 140, bottom: 164, width: 220, height: 24};
+        let selectedText = '';
+        const makeRange = () => {
+            const range: Record<string, unknown> = {
+                startContainer: source,
+                endContainer: source,
+                commonAncestorContainer: source,
+                startOffset: 0,
+                endOffset: selectedText.length,
+                collapsed: selectedText.length === 0,
+                getClientRects: () => selectedText ? [rect] : [],
+                getBoundingClientRect: () => rect,
+                cloneRange: () => range,
+                toString: () => selectedText,
+            };
+            return Vue.markRaw(range);
+        };
+        Object.assign(fixture.window, {
+            getSelection: () => selectedText ? {
+                rangeCount: 1,
+                isCollapsed: false,
+                anchorNode: source,
+                anchorOffset: 0,
+                getRangeAt: () => makeRange(),
+                toString: () => selectedText,
+            } : {rangeCount: 0, isCollapsed: true, toString: () => ''},
+        });
+        const send = (type: string, event: Record<string, unknown>) => {
+            for (const handler of [...(fixture.listeners.get(`document:${type}`) ?? [])]) handler(event);
+        };
+        const setText = (next: string) => { selectedText = next; };
+        return {fixture, send, setText};
+    }
+
+    it.each(['icon', 'direct'] as const)('blocks double-click and triple-click in %s mode while preserving explicit manual triggers', async (trigger) => {
+        const {fixture, send, setText} = setupGestureFixture(trigger);
+        await Vue.nextTick();
+
+        // Double-click word + async selectionchange -> no indicator, no tooltip, no translation
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 100, clientY: 150, target: null});
+        setText('paragraph');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 102, clientY: 150, target: null});
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(100);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // Explicit right-click context menu on that exact double-clicked selection STILL translates
+        expect(fixture.contextMenuHandler('paragraph')).toBe(true);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+
+        // Triple-click paragraph clears old card and does NOT auto-trigger
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 110, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 3, clientX: 110, clientY: 150, target: null});
+        setText('When switching between different filaments, the printer flushes residual material.');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 110, clientY: 150, target: null});
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(100);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it.each(['icon', 'direct', 'Shift'] as const)('blocks Shift+click (including keydown repeat & async selectionchange) in %s mode', async (trigger) => {
+        const {fixture, send, setText} = setupGestureFixture(trigger);
+        await Vue.nextTick();
+
+        // Bare Shift keydown (+ OS repeat) does not arm selectionchange grace
+        send('keydown', {isTrusted: true, key: 'Shift', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('keydown', {isTrusted: true, key: 'Shift', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: true, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: true, clientX: 180, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 180, clientY: 150, target: null});
+        setText('Shift clicked range from previous caret to clicked link.');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: true, clientX: 182, clientY: 150, target: null});
+        send('selectionchange', {isTrusted: true});
+        send('keyup', {isTrusted: true, key: 'Shift'});
+        await vi.advanceTimersByTimeAsync(120);
+        await Vue.nextTick();
+
+        expect(fixture.state.showIndicator).toBe(false);
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('allows Shift+drag in Shift mode, Alt+drag in icon mode, fast click-then-drag, and removes mousedown listener on unmount', async () => {
+        const {fixture, send, setText} = setupGestureFixture('Shift');
+        await Vue.nextTick();
+
+        // Deliberate Shift+drag (>= 8px) in Shift mode opens tooltip
+        send('keydown', {isTrusted: true, key: 'Shift', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: true, clientX: 80, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 80, clientY: 150, target: null});
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, shiftKey: true, clientX: 160, clientY: 150, target: null});
+        setText('Deliberate shift drag selection.');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: true, clientX: 160, clientY: 150, target: null});
+        send('keyup', {isTrusted: true, key: 'Shift'});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+
+        // Switch to icon mode: rejected click immediately followed (< 100ms) by genuine Alt+drag works
+        fixture.config.selectionTranslatorTrigger = 'icon';
+        fixture.state.selectionConfigVersion += 1;
+        fixture.notifyConfig();
+        await Vue.nextTick();
+
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 40, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 40, clientY: 150, target: null});
+        setText('Accidental click text.');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 41, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(false);
+
+        // Immediately drag with Alt held (selecting link text) within 30ms of rejected click
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, altKey: true, clientX: 200, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 200, clientY: 150, target: null});
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, altKey: true, clientX: 280, clientY: 150, target: null});
+        setText('Link anchor text.');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, altKey: true, clientX: 280, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+        expect(fixture.state.selectedText).toBe('Link anchor text.');
+
+        // Unmount cleans up mousedown listener
+        expect(fixture.listeners.get('document:mousedown')?.size ?? 0).toBe(1);
+        fixture.unmount();
+        expect(fixture.listeners.get('document:mousedown')?.size ?? 0).toBe(0);
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('rejects missed-pointerup recovery via pointermove(buttons=0) when no drag occurred', async () => {
+        const {fixture, send, setText} = setupGestureFixture('icon');
+        await Vue.nextTick();
+
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        setText('No drag occurred.');
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 0, clientX: 101, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('allows explicit keyboard shortcut on a double-clicked selection after auto-trigger suppression', async () => {
+        const {fixture, send, setText} = setupGestureFixture('Control');
+        await Vue.nextTick();
+
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 100, clientY: 150, target: null});
+        setText('Double clicked word');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // Explicit Control shortcut STILL opens tooltip for the double-clicked word
+        send('keydown', {isTrusted: true, key: 'Control', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('allows immediate Shift+ArrowRight keyboard selection right after a caret-placement click, while ignoring Shift+ArrowRight inside extension UI', async () => {
+        const {fixture, send, setText} = setupGestureFixture('icon');
+        await Vue.nextTick();
+
+        // 1. Single 0px click to place caret inside page/contenteditable (rejected click sets 350ms suppression)
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 100, clientY: 150, target: null});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(40);
+        expect(fixture.state.showIndicator).toBe(false);
+
+        // 2. Within 100ms (< 350ms suppression window), Shift+ArrowRight inside extension UI does NOT arm selection
+        const host = Object.assign(new Node(), {getRootNode: () => null, contains: () => false});
+        fixture.document.getElementById.mockReturnValue(host as never);
+        setText('Editable');
+        send('keydown', {isTrusted: true, key: 'ArrowRight', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, target: host, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(40);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+
+        // 3. Still within 350ms of the rejected click, Shift+ArrowRight on page clears suppression and shows indicator
+        send('keydown', {isTrusted: true, key: 'ArrowRight', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(40);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+        expect(fixture.state.selectedText).toBe('Editable');
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 });

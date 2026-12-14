@@ -74,6 +74,7 @@ vi.mock('wxt/utils/content-script-ui/shadow-root', () => ({createShadowRootUi: m
 vi.mock('@/src/app/content/features', async () => {
     const input = await import('@/src/features/input-translation/public');
     const hover = await import('@/src/features/hover-translation/public');
+    const selection = await import('@/src/features/selection-translation/core');
     return ({
     ...Object.fromEntries([
         'autoTranslateEnglishPage', 'cancelPendingHoverTranslation', 'handleTranslation', 'noteBilingualHostGesture',
@@ -89,6 +90,8 @@ vi.mock('@/src/app/content/features', async () => {
         'unmountAreaTranslator', 'unmountFloatingBall',
         'unmountImageTranslator', 'unmountSelectionTranslator', 'unmountTranslationProgressPanel', 'translateSelectionFromRange',
     ].map(name => [name, vi.fn()])),
+    createMouseSelectionGestureTracker: selection.createMouseSelectionGestureTracker,
+    isKeyboardSelectionKeydown: selection.isKeyboardSelectionKeydown,
     mountParagraphCopyContentFeature: mocks.mountParagraphCopyContentFeature,
     mountCommandPalette: vi.fn((..._args: unknown[]) => { mocks.commandPaletteMounted = true; }),
     unmountCommandPalette: () => { mocks.commandPaletteMounted = false; },
@@ -586,7 +589,13 @@ describe('content composition root 冷启动与暂停恢复', () => {
         const cloned = {cloned: true};
         const range = {cloneRange: () => cloned};
         Object.assign(page, {getSelection: () => ({toString: () => 'hello', rangeCount: 1, getRangeAt: () => range})});
-        document.dispatchEvent(new Event('mouseup'));
+        const makePointer = (type: string, clientX: number) => {
+            const event = new Event(type);
+            Object.defineProperty(event, 'isTrusted', {value: true});
+            return Object.assign(event, {button: 0, pointerType: 'mouse', clientX, clientY: 20});
+        };
+        document.dispatchEvent(makePointer('pointerdown', 10));
+        document.dispatchEvent(makePointer('pointerup', 90));
         await vi.waitFor(() => expect(features.mountSelectionTranslator).toHaveBeenCalledOnce());
         expect(features.translateSelectionFromRange).toHaveBeenCalledWith(cloned);
     });

@@ -75,6 +75,8 @@ export {
     unmountImageTranslator,
 } from './lazyImageTranslation';
 export {
+    createMouseSelectionGestureTracker,
+    isKeyboardSelectionKeydown,
     readSelectionText,
     shouldIgnoreSelection,
 } from '@/src/features/selection-translation/public';

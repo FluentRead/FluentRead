@@ -45,6 +45,25 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 | **ZH ↔ EN lightweight pack** | ~239 MB | Fast everyday Chinese–English reading |
 | **JA / FR / DE / ES / RU ↔ EN packs** | ~214–239 MB | Lightweight bidirectional reading with English |
 
+### Run Hy-MT with Local Companion
+
+Use an existing model file for trial and page translations. With Node.js 22 and a recent `llama-server` build for your hardware (e.g. NVIDIA CUDA, AMD ROCm or Apple Metal), run this from the source checkout:
+
+```sh
+node scripts/local-companion/hy-mt.mjs /path/to/Hy-MT3-1.8B-Q4_K_M.gguf
+```
+
+Put `llama-server` on PATH or set `LLAMA_SERVER` to its path. The launcher uses automatic layer offload. On Radeon, compare ROCm and Vulkan builds. For Intel OpenVINO builds it tries the listed NPU, then each GPU, then the server default if startup fails. Set `GGML_OPENVINO_DEVICE` to a listed name such as `NPU` or `GPU.1` to override this choice.
+
+Already serving Hy-MT locally? You can skip the GGUF download. Start a server that exposes `/v1/models` and `/v1/chat/completions` without a key, then connect the companion in another terminal. Use the exact listed ID for `--model` or omit it if only one model is listed. The server selects the device.
+
+| Runtime | Start server | Connect companion |
+| --- | --- | --- |
+| Apple Silicon · [MLX LM](https://huggingface.co/netprojects/Hy-MT3-1.8B-MLX-4bit) | `mlx_lm.server --model netprojects/Hy-MT3-1.8B-MLX-4bit --port 8000` | `node scripts/local-companion/hy-mt.mjs --server-port 8000 --model netprojects/Hy-MT3-1.8B-MLX-4bit` |
+| AMD Ryzen AI · [FastFlowLM 1.0.14+](https://fastflowlm.com/docs/models/hy-mt3/) | `flm serve hy-mt3-flash:1.8b` | `node scripts/local-companion/hy-mt.mjs --server-port 52625 --model hy-mt3-flash:1.8b` |
+
+Enable **Local Companion** under **Advanced & Privacy → Edge AI**, paste the one-time code from the terminal, then pick the matching model under **Translation services → Local model translation**. Pair again after restarting the companion. The browser download is optional and provides a fallback if the companion goes offline.
+
 ### Other offline engines
 
 - **Ollama (local):** Start Ollama locally, pull a model, and enter its name under **Aggregators & endpoints → Ollama (local)** (`http://127.0.0.1:11434`). On lower-spec machines, set concurrency to `1` under [Request limits](/en/config/#request-limits).

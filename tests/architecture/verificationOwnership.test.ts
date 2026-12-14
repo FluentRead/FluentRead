@@ -146,6 +146,7 @@ function verificationOwners(path: string, strictCoverage: Set<string>): Verifica
         || path === 'scripts/amo/prepare-review-output.mjs'
         || path.startsWith('scripts/quality/')
         || path.startsWith('scripts/agent-bridge/')
+        || path.startsWith('scripts/local-companion/')
         || path.startsWith('scripts/wasm/')
         || path.startsWith('scripts/i18n/')
         || PRODUCT_TOOL_SCRIPTS.includes(path)

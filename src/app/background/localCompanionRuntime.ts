@@ -7,24 +7,12 @@
 
 import browser from 'webextension-polyfill';
 import {
-    DEFAULT_LOCAL_COMPANION_PREFERENCES,
     LOCAL_COMPANION_MESSAGE_TYPE,
-    LOCAL_COMPANION_PAIRING_STORAGE_KEY,
-    LOCAL_COMPANION_PREFS_STORAGE_KEY,
-    normalizeLocalCompanionPreferences,
     type LocalCompanionPreferences,
 } from '@/src/core/config/localCompanion';
-import {
-    createLocalCompanionClient,
-    LocalCompanionError,
-    type LocalCompanionTokenStore,
-} from '@/src/platform/local-companion/client';
-import {
-    createLocalCompanionRouter,
-    type LocalCompanionPreferencesStore,
-    type LocalCompanionRouter,
-    type LocalCompanionStatusSnapshot,
-} from '@/src/services/local-companion/router';
+import {LocalCompanionError} from '@/src/platform/local-companion/client';
+import type {LocalCompanionRouter, LocalCompanionStatusSnapshot} from '@/src/services/local-companion/router';
+import {getLocalCompanion} from '@/src/services/local-companion/runtime';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import type {ConfigPersistenceContext} from './handlers/configPersistence';
@@ -40,35 +28,6 @@ export type LocalCompanionRuntimeResponse =
     | {readonly success: true; readonly snapshot: LocalCompanionStatusSnapshot}
     | {readonly success: false; readonly code: string; readonly error: string};
 
-function createBrowserTokenStore(): LocalCompanionTokenStore {
-    return {
-        async read() {
-            const stored = await browser.storage.local.get(LOCAL_COMPANION_PAIRING_STORAGE_KEY);
-            const raw = stored[LOCAL_COMPANION_PAIRING_STORAGE_KEY];
-            return typeof raw === 'string' && raw.length <= 256 ? raw : undefined;
-        },
-        async write(token: string) {
-            await browser.storage.local.set({[LOCAL_COMPANION_PAIRING_STORAGE_KEY]: token});
-        },
-        async clear() {
-            await browser.storage.local.remove(LOCAL_COMPANION_PAIRING_STORAGE_KEY);
-        },
-    };
-}
-
-function createBrowserPrefsStore(): LocalCompanionPreferencesStore {
-    return {
-        async read() {
-            const stored = await browser.storage.local.get(LOCAL_COMPANION_PREFS_STORAGE_KEY);
-            const raw = stored[LOCAL_COMPANION_PREFS_STORAGE_KEY];
-            return raw ? normalizeLocalCompanionPreferences(raw) : DEFAULT_LOCAL_COMPANION_PREFERENCES;
-        },
-        async write(next: LocalCompanionPreferences) {
-            await browser.storage.local.set({[LOCAL_COMPANION_PREFS_STORAGE_KEY]: next});
-        },
-    };
-}
-
 export interface LocalCompanionHandlerDeps {
     readonly router?: LocalCompanionRouter;
     readonly isTrustedSender?: (sender: ConfigPersistenceContext['sender']) => boolean;
@@ -78,22 +37,6 @@ export interface LocalCompanionHandlerDeps {
 export function createLocalCompanionHandler<TContext extends ConfigPersistenceContext = ConfigPersistenceContext>(
     deps: LocalCompanionHandlerDeps = {},
 ): BackgroundMessageHandler<TContext, LocalCompanionRuntimeMessage> {
-    let defaultRouter: LocalCompanionRouter | undefined;
-    const getRouter = (): LocalCompanionRouter => {
-        if (deps.router) return deps.router;
-        if (!defaultRouter) {
-            const client = createLocalCompanionClient({
-                tokenStore: createBrowserTokenStore(),
-                browserTarget: import.meta.env?.BROWSER,
-            });
-            defaultRouter = createLocalCompanionRouter({
-                client,
-                prefsStore: createBrowserPrefsStore(),
-            });
-        }
-        return defaultRouter;
-    };
-
     const isTrusted = deps.isTrustedSender ?? ((sender) =>
         isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('/options.html')));
 
@@ -104,7 +47,7 @@ export function createLocalCompanionHandler<TContext extends ConfigPersistenceCo
                 return {success: false, code: 'untrusted-sender', error: '仅允许扩展设置页面管理本地算力伴侣'};
             }
 
-            const router = getRouter();
+            const router = deps.router ?? getLocalCompanion().router;
             try {
                 if (message.action === 'status') {
                     return {success: true, snapshot: await router.getStatusSnapshot(false)};

@@ -182,6 +182,10 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
                 signal: timed.signal,
             });
             if (!response.ok) {
+                // A restarted companion can reject its old token. Don't erase a newer pairing.
+                if (response.status === 401 && token && await options.tokenStore.read() === token) {
+                    await options.tokenStore.clear();
+                }
                 throw classifyHttpStatus(response.status);
             }
             try {

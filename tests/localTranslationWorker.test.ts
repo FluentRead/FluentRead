@@ -229,6 +229,8 @@ describe('actual local translation Worker message boundary', () => {
     });
 
     it.each(['gpu', 'fallback', 'cpu'] as const)('initializes Hunyuan using %s, reuses its session, and releases it when switching to OPUS', async mode => {
+        mocks.env.backends.onnx.wasm = {};
+        mocks.threads.mockReturnValue(4);
         if (mode !== 'cpu') {vi.stubGlobal('navigator', hardwareGpu());vi.stubGlobal('WebAssembly', {Suspending: class {}});}
         const failed = hunyuanEngine();failed.loadModel.mockRejectedValue(new Error('GPU unavailable'));failed.exit.mockRejectedValue(new Error('already stopped'));
         const active = hunyuanEngine();mocks.engine.mockReturnValue(active);
@@ -256,6 +258,7 @@ describe('actual local translation Worker message boundary', () => {
         expect(await reply(scope, {...hunyuanCommand, requestId: 2})).toMatchObject({success: true});
         expect(active.loadModel).toHaveBeenCalledOnce();expect(mocks.artifactBlob).toHaveBeenCalledOnce();
         expect(await reply(scope, {...command, requestId: 3})).toMatchObject({success: true});
+        expect(mocks.env.backends.onnx.wasm).toMatchObject({numThreads: 4});
         expect(active.exit).toHaveBeenCalledOnce();
     });
 
@@ -394,7 +397,7 @@ describe('actual local translation Worker message boundary', () => {
     });
 
     it('computes dynamic max tokens with generous CJK/Latin headroom and bounded caps', async () => {
-        const {computeLocalTranslationMaxTokens} = await import('@/src/features/local-translation/offscreen/translation.worker');
+        const {computeLocalTranslationMaxTokens} = await import('@/src/core/translation/localInference');
         expect(computeLocalTranslationMaxTokens('Sign in', 'opus')).toBe(64);
         expect(computeLocalTranslationMaxTokens('Sign in', 'hunyuan')).toBe(96);
         expect(computeLocalTranslationMaxTokens('性价比', 'opus')).toBe(64);

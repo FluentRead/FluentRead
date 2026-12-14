@@ -232,13 +232,13 @@
         </section>
 
         <!-- 4. 按能力路由策略（桌面端 2 列清爽单行开关列表，窄屏 1 列） -->
-        <section class="companion-section companion-routing-section" data-testid="companion-routing-panel">
+        <section v-if="discoveredCapabilities.length" class="companion-section companion-routing-section" data-testid="companion-routing-panel">
           <div class="companion-section-head">
             <span class="companion-label">{{ t('localCompanion.routingTitle') }}</span>
           </div>
           <div class="companion-routing-grid">
             <label
-              v-for="cap in LOCAL_COMPANION_CAPABILITIES"
+              v-for="cap in discoveredCapabilities"
               :key="cap"
               class="companion-routing-item"
               :data-routing-item="cap"
@@ -285,7 +285,6 @@ import {computed, onMounted, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {
   DEFAULT_LOCAL_COMPANION_PREFERENCES,
-  LOCAL_COMPANION_CAPABILITIES,
   LOCAL_COMPANION_MESSAGE_TYPE,
   isValidCompanionPairingCode,
   isValidLocalCompanionBaseUrl,

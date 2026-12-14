@@ -45,6 +45,26 @@ export function splitLocalTranslationText(text: string, maxLength = 480): string
     return result;
 }
 
+/** 两种运行时使用相同的分块预算和采样参数。 */
+export function computeLocalTranslationMaxTokens(text: string, engine: 'hunyuan' | 'opus'): number {
+    let estimate = 0;
+    for (let index = 0; index < text.length; index++) {
+        estimate += text.charCodeAt(index) > 0x7f ? 4 : 1.25;
+    }
+    const margin = engine === 'hunyuan' ? 64 : 48;
+    const min = engine === 'hunyuan' ? 96 : 64;
+    const max = engine === 'hunyuan' ? 768 : 512;
+    return Math.min(max, Math.max(min, Math.ceil(estimate) + margin));
+}
+
+export function hunyuanChatOptions(text: string, source: string, target: string) {
+    return {
+        messages: [{role: 'user' as const, content: hunyuanTranslationPrompt(text, source, target)}],
+        max_tokens: computeLocalTranslationMaxTokens(text, 'hunyuan'),
+        temperature: 0.7, top_p: 0.6, top_k: 20, seed: 42,
+    };
+}
+
 export function hunyuanTranslationPrompt(text: string, source: string, target: string): string {
     const targetName = HUNYUAN_LANGUAGE_NAMES[target];
     if (!targetName) throw new Error('LOCAL_TRANSLATION_LANGUAGE_UNSUPPORTED');

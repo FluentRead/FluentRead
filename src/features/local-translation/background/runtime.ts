@@ -7,10 +7,11 @@
  */
 import {createLocalTranslationBackgroundHandlers} from './handlers';
 import {localTranslationOffscreenAdapter} from '@/src/platform/offscreen/localTranslation';
+import {translateLocal} from '@/src/services/local-companion/translation';
 
 export function createLocalTranslationBackgroundRuntime() {
     return createLocalTranslationBackgroundHandlers({
-        offscreen: localTranslationOffscreenAdapter,
+        offscreen: {...localTranslationOffscreenAdapter, translate: translateLocal},
         isTrustedProgress: (context) => {
             const sender = (context as {sender?: {id?: string; url?: string}})?.sender;
             return Boolean(sender && sender.id === browser.runtime.id && sender.url === browser.runtime.getURL('/offscreen.html'));

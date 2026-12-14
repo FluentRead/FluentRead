@@ -12,7 +12,7 @@ import {
     getLocalTranslationModel, resolveOpusTranslationRepository,
     LOCAL_TRANSLATION_DTYPE, LOCAL_TRANSLATION_MODEL_REMOTE_HOST,
 } from '@/src/core/config/localTranslation';
-import {assertLocalTranslationOutput, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
+import {assertLocalTranslationOutput, computeLocalTranslationMaxTokens, hunyuanChatOptions, splitLocalTranslationText} from '@/src/core/translation/localInference';
 import {getTranslationArtifacts, matchTranslationArtifact, translationArtifactBlob} from './artifactStore';
 import {supportsHunyuanTranslation, supportsOpusTranslation} from '@/src/platform/browser/localTranslationSupport';
 import {configureOnnxWasmBackend, resolveOnnxWasmAssetPaths, withCompressedWasmBinary} from '@/src/shared/onnx/wasmBinary';
@@ -37,7 +37,7 @@ const activeCancels = new Map<number, () => void>();
 
 function extensionUrl(path: string): string { return new URL(path, self.location.href).toString(); }
 
-/** COI+SAB 且 8GB+ 多核设备上为 CPU 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
+/** COI+SAB 且 8GB+ 多核设备上为 OPUS 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
 export function resolveTranslationWasmThreads(): number {
     const base = localWasmThreads();
     if (base <= 1 || globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined') {
@@ -81,18 +81,6 @@ export function groupOpusChunksByLength(
 function maxOpusTranslators(): number {
     const memory = (globalThis.navigator as {deviceMemory?: unknown} | undefined)?.deviceMemory;
     return typeof memory === 'number' && memory >= 8 ? 2 : 1;
-}
-
-/** 按源文本脚本密度计算带充裕余量的输出 token 上限，防止短文本陷入失控生成。 */
-export function computeLocalTranslationMaxTokens(text: string, engine: 'hunyuan' | 'opus'): number {
-    let estimate = 0;
-    for (let index = 0; index < text.length; index++) {
-        estimate += text.charCodeAt(index) > 0x7f ? 4 : 1.25;
-    }
-    const margin = engine === 'hunyuan' ? 64 : 48;
-    const min = engine === 'hunyuan' ? 96 : 64;
-    const max = engine === 'hunyuan' ? 768 : 512;
-    return Math.min(max, Math.max(min, Math.ceil(estimate) + margin));
 }
 
 function hasStreamRepetition(streamed: string, pieceLength: number, source: string): boolean {
@@ -243,7 +231,8 @@ async function getHunyuan(model: string): Promise<Wllama> {
     const supportsGpu = 'Suspending' in WebAssembly && await detectWebGpuAvailable();
     let engine = makeEngine();
     const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
-        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: gpu ? 1 : resolveTranslationWasmThreads(), n_parallel: 1,
+        // The static wllama extension worker has no pthread bootstrap, even on isolated pages.
+        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: 1, n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
     }), gpu ? {skipRest: true} : undefined);
@@ -309,10 +298,8 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                 let repetitionAborted = false;
                 try {
                     await paceLocalInference(() => (engine as Wllama).createChatCompletion({
-                        messages: [{role: 'user', content: hunyuanTranslationPrompt(trimmed, request.sourceLanguage, request.targetLanguage)}],
-                        max_tokens: computeLocalTranslationMaxTokens(trimmed, 'hunyuan'),
-                        temperature: 0.7, top_p: 0.6, top_k: 20,
-                        penalty_repeat: 1.05, seed: 42, cache_prompt: true,
+                        ...hunyuanChatOptions(trimmed, request.sourceLanguage, request.targetLanguage),
+                        penalty_repeat: 1.05, cache_prompt: true,
                         stream: true,
                         abortSignal: chunkAbort.signal,
                         onData: (deltaChunk) => {

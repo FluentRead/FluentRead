@@ -492,6 +492,10 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(localModelTypes).toContain(EDGE_AI_DOWNLOAD_ACTION_MESSAGE);
         expect(localModelTypes).toContain(EDGE_AI_CLEAR_ALL_MESSAGE);
         expect(localModelTypes).toContain('fluentReadLocalCompanion');
+        const snapshotHandler = localModelHandlers.find(handler => handler.type === EDGE_AI_HUB_SNAPSHOT_MESSAGE)!;
+        await expect(snapshotHandler.handle({type: EDGE_AI_HUB_SNAPSHOT_MESSAGE},
+            {sender: {id: 'ext-prod', url: 'chrome-extension://ext-prod/options.html'}}))
+            .resolves.toMatchObject({success: true});
         expect(localModelTypes.some(type => type.includes('INFORMATION_HIGHLIGHT'))).toBe(false);
         sendSpy.mockRestore();
     });

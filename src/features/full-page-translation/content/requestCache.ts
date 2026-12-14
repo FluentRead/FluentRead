@@ -163,6 +163,7 @@ export function createSnapshotTranslateOptions(
 ): TranslateOptions {
     return {
         ...options,
+        ...(snapshot.priority ? {priority: snapshot.priority} : {}),
         glossaryRevision: snapshot.glossaryRevision,
         glossaryIds: snapshot.glossaryIds,
         serviceOverride: snapshot.service,

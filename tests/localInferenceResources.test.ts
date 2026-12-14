@@ -37,6 +37,22 @@ describe('本地推理共享资源预算',()=>{
         const third=run(async()=>{started.push('c');return 3;});const fourth=run(async()=>{started.push('d');return 4;});
         expect(started).toEqual(['a','b']);a.resolve();await rejected;expect(await third).toBe(3);expect(await fourth).toBe(4);b.resolve();expect(await second).toBe(2);expect(started).toEqual(['a','b','c','d']);
     });
+    it('交互先于预取，保持同级顺序，连续交互仍为正文留出进度', async () => {
+        const run = createLocalInferenceBudget(1), busy = deferred(), order: string[] = [];
+        const active = run(() => busy.promise, undefined, 'batch');
+        const enqueue = (name: string, priority: 'interactive' | 'batch', signal?: AbortSignal) =>
+            run(async () => order.push(name), signal, priority);
+        const controller = new AbortController();
+        const jobs = [enqueue('p1', 'batch'), enqueue('hover', 'interactive'),
+            enqueue('cancelled', 'interactive', controller.signal).catch(error => expect(error.name).toBe('AbortError')),
+            enqueue('p2', 'batch'), enqueue('selection', 'interactive'), enqueue('subtitle', 'interactive'),
+            enqueue('trial', 'interactive'), enqueue('hover2', 'interactive')];
+        controller.abort();
+        expect(order).toEqual([]);
+        busy.resolve();
+        await Promise.all([active, ...jobs]);
+        expect(order).toEqual(['hover', 'selection', 'subtitle', 'p1', 'trial', 'hover2', 'p2']);
+    });
     it('取消排队请求不打断当前任务，启动前取消不执行用户代码',async()=>{
         const run=createLocalInferenceBudget(1),busy=deferred(),active=run(()=>busy.promise);
         const signal=new AbortController(),operation=vi.fn(async()=>1),queued=run(operation,signal.signal);const stopped=expect(queued).rejects.toMatchObject({name:'AbortError'});signal.abort();await stopped;expect(operation).not.toHaveBeenCalled();

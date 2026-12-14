@@ -280,7 +280,7 @@ export function startOffscreenApp(): void {
             ),
         },
         localTranslation: {
-            translate: async (request, signal) => (await loadLocalTranslation()).translateLocalText(request, signal),
+            translate: async (request, signal, onModelLoad) => (await loadLocalTranslation()).translateLocalText(request, signal, onModelLoad),
             prepare: async (request) => {
                 const mod = await loadLocalTranslation();
                 const options = request.preference || request.mirrorUrl ? {

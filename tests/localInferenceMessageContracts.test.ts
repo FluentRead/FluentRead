@@ -27,7 +27,7 @@ function executionPorts() {
             cancel: vi.fn(async () => undefined), removeModel: vi.fn(async () => undefined),
         },
         localTranslation: {
-            translate: vi.fn(async (_request: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], _signal: AbortSignal) => 'translated'),
+            translate: vi.fn(async (_request: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], _signal: AbortSignal, _onLoad: (ms: number) => void) => 'translated'),
             prepare: vi.fn(async () => translationSnapshot()), pause: vi.fn(async () => translationSnapshot('paused')),
             status: vi.fn(async () => ({models: [], ...translationSnapshot()})), removeModel: vi.fn(async () => undefined),
         },
@@ -82,7 +82,7 @@ describe('known local inference wire contracts', () => {
         if (request.type === 'VIDEO_AI_CANCEL') expect(f.ports.videoAi.cancel).toHaveBeenCalledWith('video-stream', 'complete');
         if (request.type === 'LOCAL_TRANSLATION_TRANSLATE') {
             expect(response).toMatchObject({result: 'translated', requestId: 'text-1'});
-            expect(f.ports.localTranslation.translate).toHaveBeenCalledWith({...request, target: 'offscreen'}, expect.any(AbortSignal));
+            expect(f.ports.localTranslation.translate).toHaveBeenCalledWith({...request, target: 'offscreen'}, expect.any(AbortSignal), expect.any(Function));
         }
         if (request.type === 'LOCAL_TTS_SYNTHESIZE') expect(response).toMatchObject({audioBase64: 'UklGRg==', voice: 'zf_001'});
     });
@@ -185,6 +185,18 @@ describe('known local inference wire contracts', () => {
             const f = connect(undefined, (message, value) => message.type === wireTypes[operation] ? {success: false, error} : value);
             const adapter = createLocalTtsOffscreenAdapter(f.client);
             await expect(adapter[operation]()).rejects.toThrow(error || fallback[operation]);
+        }
+    });
+    it('preserves cold and reused model timing through offscreen serialization and the trial reply', async () => {
+        const f = connect();
+        const router = createBackgroundMessageRouter(createLocalTranslationBackgroundHandlers({
+            offscreen: createLocalTranslationOffscreenAdapter(f.client), storage: {get: vi.fn(), set: vi.fn()}, isTrustedProgress: () => false,
+        }));
+        const listener = createBackgroundRuntimeMessageListener(router, sender => sender);
+        for (const loadMs of [1943.5, 0]) {
+            f.ports.localTranslation.translate.mockImplementationOnce(async (_, __, report) => {report(loadMs); return '你好';});
+            await expect(listener({type: 'fluentReadTryLocalTranslation', requestId: 'trial', text: 'hello', model, targetLanguage: 'zh'}, {}))
+                .resolves.toEqual({success: true, result: '你好', loadMs});
         }
     });
     it('routes local model pause, rejects malformed and duplicate trials, and acknowledges cancellation through the typed port', async () => {

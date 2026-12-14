@@ -8,6 +8,8 @@ import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments
 import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 
 export interface FullPageTranslationConfigSnapshot {
+    /** 仅用于调度，不改变译文或缓存身份。 */
+    priority?: 'interactive' | 'batch';
     glossaryRevision?: string;
     glossaryIds?: readonly string[] | null;
     service: string;

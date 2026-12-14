@@ -299,7 +299,8 @@ describe('shared offscreen composition through actual message routing', () => {
         vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser, manifestVersion: 2}}));
         const translation = {configureLocalTranslationDownloadNotifications: vi.fn(), disposeLocalTranslationWorker: vi.fn(),
             prepareLocalTranslationModel: vi.fn(async () => translationSnapshot()), pauseLocalTranslationModelDownload: vi.fn(async () => translationSnapshot('paused')),
-            getLocalTranslationModelStatus: vi.fn(async () => ({...translationSnapshot('ready'), models: []})), removeLocalTranslationModel: vi.fn(async () => {}), translateLocalText: vi.fn(async () => '本地译文')};
+            getLocalTranslationModelStatus: vi.fn(async () => ({...translationSnapshot('ready'), models: []})), removeLocalTranslationModel: vi.fn(async () => {}),
+            translateLocalText: vi.fn<NonNullable<OffscreenMessageDependencies['localTranslation']>['translate']>().mockResolvedValue('本地译文')};
         const speech = {disposeLocalTtsWorker: vi.fn(), getLocalTtsModelStatus: vi.fn(async () => ({models: []})),
             prepareLocalTtsModel: vi.fn(async (_warm: boolean, report: (value: any) => void) => {report({loaded: 5, total: 10}); return ttsPreparation();}),
             removeLocalTtsModel: vi.fn(async () => {}), synthesizeLocalTts: vi.fn(async () => ({audio: new Uint8Array([1, 2]).buffer, contentType: 'audio/wav', voice: 'fixture'})),
@@ -352,8 +353,16 @@ describe('shared offscreen composition through actual message routing', () => {
             expect(await send('CHROME_TRANSLATE_OFFSCREEN', {requestId: 'chrome', data: {text: 'Original'}})).toMatchObject({success: true, result: 'Chrome译文'});
             expect(translateChrome).toHaveBeenCalledWith({text: 'Original'}, windowPort, expect.any(AbortSignal));
             const model = LOCAL_TRANSLATION_MODEL_IDS.m2m100;
-            expect(await send('LOCAL_TRANSLATION_TRANSLATE', {requestId: 'translate', model, text: 'Original', sourceLanguage: 'en', targetLanguage: 'zh'})).toMatchObject({success: true, result: '本地译文'});
-            expect(translation.translateLocalText).toHaveBeenCalledWith(expect.objectContaining({model, text: 'Original'}), expect.any(AbortSignal));
+            const input = {text: 'Original', sourceLanguage: 'en', targetLanguage: 'zh'};
+            for (const loadMs of [1234.5, 0]) {
+                translation.translateLocalText.mockImplementationOnce(async (_, __, report) => {report(loadMs); return '本地译文';});
+                const requestId = `hy-${loadMs}`;
+                expect(await send('LOCAL_TRANSLATION_TRANSLATE', {...input, requestId, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan3}))
+                    .toEqual({success: true, requestId, result: '本地译文', loadMs});
+            }
+            expect(await send('LOCAL_TRANSLATION_TRANSLATE', {...input, requestId: 'translate', model}))
+                .toStrictEqual({success: true, requestId: 'translate', result: '本地译文'});
+            expect(translation.translateLocalText).toHaveBeenLastCalledWith(expect.objectContaining({model, ...input}), expect.any(AbortSignal), expect.any(Function));
             for (const type of ['LOCAL_TRANSLATION_PREPARE', 'LOCAL_TRANSLATION_STATUS', 'LOCAL_TRANSLATION_PAUSE', 'LOCAL_TRANSLATION_REMOVE_MODEL']) expect(await send(type, {model})).toMatchObject({success: true});
             expect(translation.prepareLocalTranslationModel).toHaveBeenCalledWith(model); expect(translation.pauseLocalTranslationModelDownload).toHaveBeenCalledWith(model); expect(translation.removeLocalTranslationModel).toHaveBeenCalledWith(model);
             await translation.configureLocalTranslationDownloadNotifications.mock.calls[0][0](translationSnapshot());

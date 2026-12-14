@@ -229,6 +229,8 @@ describe('actual local translation Worker message boundary', () => {
     });
 
     it.each(['gpu', 'fallback', 'cpu'] as const)('initializes Hunyuan using %s, reuses its session, and releases it when switching to OPUS', async mode => {
+        mocks.env.backends.onnx.wasm = {};
+        mocks.threads.mockReturnValue(4);
         if (mode !== 'cpu') {vi.stubGlobal('navigator', hardwareGpu());vi.stubGlobal('WebAssembly', {Suspending: class {}});}
         const failed = hunyuanEngine();failed.loadModel.mockRejectedValue(new Error('GPU unavailable'));failed.exit.mockRejectedValue(new Error('already stopped'));
         const active = hunyuanEngine();mocks.engine.mockReturnValue(active);
@@ -238,6 +240,7 @@ describe('actual local translation Worker message boundary', () => {
         const scope = await start(), hunyuanCommand = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan, text: '  Hello.\n\nWorld!  '};
         const result = await reply(scope, {...hunyuanCommand, requestId: 1});
         expect(result).toMatchObject({success: true, result: '  你好\n\n你好  '});
+        expect(result.loadMs).toBeGreaterThanOrEqual(0);
         if (mode === 'gpu') expect(result).not.toHaveProperty('backend');
         else expect(result.backend).toBe('wasm');
         expect(active.setCompat).toHaveBeenCalledWith(null);
@@ -253,9 +256,10 @@ describe('actual local translation Worker message boundary', () => {
             temperature: 0.7, top_p: 0.6, top_k: 20, penalty_repeat: 1.05, seed: 42,
         }));
         if (mode === 'fallback') expect(failed.exit).toHaveBeenCalledOnce();
-        expect(await reply(scope, {...hunyuanCommand, requestId: 2})).toMatchObject({success: true});
+        expect(await reply(scope, {...hunyuanCommand, requestId: 2})).toMatchObject({success: true, loadMs: 0});
         expect(active.loadModel).toHaveBeenCalledOnce();expect(mocks.artifactBlob).toHaveBeenCalledOnce();
         expect(await reply(scope, {...command, requestId: 3})).toMatchObject({success: true});
+        expect(mocks.env.backends.onnx.wasm).toMatchObject({numThreads: 4});
         expect(active.exit).toHaveBeenCalledOnce();
     });
 

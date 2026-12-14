@@ -336,16 +336,16 @@ describe('SelectionTranslator actual client template', () => {
         async function selectFromPage() {
             const selected = window.getSelection;
             const target = doc.querySelector('#source')!;
-            function dispatch(type: string) {
+            function dispatch(type: string, extra: Record<string, unknown> = {}) {
                 const event = new window.Event(type, {bubbles: true});
                 Object.defineProperty(event, 'isTrusted', {value: true});
-                Object.assign(event, {button: 0, pointerType: 'mouse', isPrimary: true});
+                Object.assign(event, {button: 0, pointerType: 'mouse', isPrimary: true, ...extra});
                 target.dispatchEvent(event);
             }
             window.getSelection = () => null;
-            dispatch('pointerdown');
+            dispatch('pointerdown', {clientX: 10, clientY: 20});
             window.getSelection = selected;
-            dispatch('selectionchange'); dispatch('pointerup');
+            dispatch('selectionchange'); dispatch('pointerup', {clientX: 90, clientY: 20});
             await vi.advanceTimersByTimeAsync(500); await settle();
         }
         await mount('hello', 'card', false);

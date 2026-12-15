@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "Reading appearance",
+  "popup.readingAppearance.font": "Page font",
+  "popup.readingAppearance.original": "Site font",
+  "popup.readingAppearance.system": "System font",
+  "popup.readingAppearance.previewHint": "Choose a font to preview on this page.",
+  "popup.readingAppearance.currentSite": "Current website",
+  "popup.readingAppearance.save": "Save for site",
+  "popup.readingAppearance.forget": "Forget font",
+  "popup.readingAppearance.retry": "Retry loading",
+  "popup.readingAppearance.loading": "Reading the current page…",
+  "popup.readingAppearance.error": "Could not apply reading appearance. Wait for the page to load, then try again.",
+  "popup.readingAppearance.translationHint": "Translations still use the browser’s default font.",
+  "popup.readingAppearance.nextVisit": "Next visit: {font}"
+}

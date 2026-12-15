@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "Оформление чтения",
+  "popup.readingAppearance.font": "Шрифт",
+  "popup.readingAppearance.original": "Шрифт сайта",
+  "popup.readingAppearance.system": "Системный",
+  "popup.readingAppearance.previewHint": "Примерьте шрифт на этой странице.",
+  "popup.readingAppearance.currentSite": "Текущий сайт",
+  "popup.readingAppearance.save": "Сохранить для сайта",
+  "popup.readingAppearance.forget": "Сбросить выбор",
+  "popup.readingAppearance.retry": "Повторить загрузку",
+  "popup.readingAppearance.loading": "Чтение текущей страницы…",
+  "popup.readingAppearance.error": "Не удалось применить оформление. Дождитесь загрузки страницы и повторите попытку.",
+  "popup.readingAppearance.translationHint": "Перевод по-прежнему использует шрифт браузера.",
+  "popup.readingAppearance.nextVisit": "В следующий раз: {font}"
+}

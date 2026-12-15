@@ -392,6 +392,86 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     else getTab.mockResolvedValue([{id:7,url:kind==='pdf'?'https://example.com/article.pdf':'chrome://settings'}]);
     await mount();expect(button('page-font-entry')).toBeNull();expect(send.mock.calls.some(call=>['getPageTranslationFontState','setPageTranslationFont'].includes(call[1].type))).toBe(false);
   });
+  it('阅读外观真实抽屉预览当前页，显式保存和清除网站偏好，并立即恢复原样',async()=>{
+    localized=true
+    let font='original',savedFont:string|null=null
+    const fallback=send.getMockImplementation()!
+    send.mockImplementation(async(id,message)=>{
+      if(message.type==='getReadingAppearanceState')return {status:'success',font,savedFont,documentToken:'reading-doc'}
+      if(message.type==='setReadingAppearance'){
+        font=message.font;if(message.remember!==undefined)savedFont=message.remember?font:null
+        return {status:'success',font,savedFont,documentToken:'reading-doc'}
+      }
+      return fallback(id,message)
+    })
+    await mount();eventOf(button('reading-appearance-entry'))()
+    for(let i=0;i<100&&!document.querySelector('.reading-appearance-content');i++){await drain();await new Promise(resolve=>setTimeout(resolve,2))}
+    await drain()
+    const choices=document.querySelectorAll('.reading-appearance-content .chips button')
+    const nextVisit=()=>document.querySelector('.reading-appearance-site [role="status"]')!.textContent
+    expect(choices).toHaveLength(2);expect(choices[0].getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('.reading-appearance-site button')).toBeNull()
+    await eventOf(choices[1])();await drain()
+    expect(send).toHaveBeenLastCalledWith(7,{type:'setReadingAppearance',font:'system',documentToken:'reading-doc'},{frameId:0})
+    expect(choices[1].getAttribute('aria-pressed')).toBe('true')
+    expect(nextVisit()).toContain(choices[0].textContent)
+    await eventOf(document.querySelector('.reading-appearance-save')!)();await drain()
+    expect(send).toHaveBeenLastCalledWith(7,{type:'setReadingAppearance',font:'system',documentToken:'reading-doc',remember:true},{frameId:0})
+    expect(nextVisit()).toContain(choices[1].textContent)
+    expect(document.querySelector('.reading-appearance-save')).toBeNull()
+    await eventOf(choices[0])();await drain();expect(font).toBe('original');expect(savedFont).toBe('system')
+    expect(nextVisit()).toContain(choices[1].textContent)
+    await eventOf(document.querySelector('.reading-appearance-forget')!)();await drain()
+    expect(savedFont).toBeNull()
+    expect(nextVisit()).toContain(choices[0].textContent)
+    expect(patches).not.toHaveBeenCalled()
+    eventOf(document.querySelector('.drawer-header > button')!)();await drain()
+    expect(document.querySelector('.reading-appearance-content')).toBeNull()
+  })
+  it('关闭阅读抽屉使在途预览和缓存事件失效；禁用网站时入口禁用',async()=>{
+    const fallback=send.getMockImplementation()!,pending=deferred()
+    send.mockImplementation(async(id,message)=>message.type==='getReadingAppearanceState'
+      ?{status:'success',font:'original',savedFont:null,documentToken:'reading-doc'}
+      :message.type==='setReadingAppearance'?pending.promise:fallback(id,message))
+    await mount();eventOf(button('reading-appearance-entry'))()
+    for(let i=0;i<100&&!document.querySelector('.reading-appearance-content');i++){await drain();await new Promise(resolve=>setTimeout(resolve,2))}
+    await drain()
+    const choose=eventOf(document.querySelectorAll('.reading-appearance-content .chips button')[1])
+    const changing=choose();await drain()
+    eventOf(document.querySelector('.drawer-header > button')!)();await drain()
+    pending.resolve({status:'success',font:'system',savedFont:'system',documentToken:'reading-doc'});await changing;await drain()
+    expect(state.readingAppearance.ready).toBe(false);expect(state.readingAppearance.font).toBe('original')
+    const count=send.mock.calls.length;choose();await drain();expect(send).toHaveBeenCalledTimes(count)
+    state.config.disabledExtensionDomains=['example.com'];await drain()
+    expect(button('reading-appearance-entry').hasAttribute('disabled')).toBe(true)
+  })
+
+  it('阅读外观失败反馈随语言即时变化，关闭重开重新读取且不复用旧按钮',async()=>{
+    localized=true;englishLoaded=true
+    const fallback=send.getMockImplementation()!
+    let fail=true
+    send.mockImplementation(async(id,message)=>{
+      if(message.type==='getReadingAppearanceState') {
+        if(fail) throw new Error('unavailable')
+        return {status:'success',font:'system',savedFont:null,documentToken:'fresh-reading-doc'}
+      }
+      return fallback(id,message)
+    })
+    await mount();eventOf(button('reading-appearance-entry'))()
+    for(let i=0;i<100&&!document.querySelector('.reading-appearance-content');i++){await drain();await new Promise(resolve=>setTimeout(resolve,2))}
+    await drain()
+    const error=()=>document.querySelector('.reading-appearance-content [role="alert"]')!.textContent
+    expect(error()).toBe(catalogs['zh-CN']['popup.readingAppearance.error'])
+    locale.value='en-US';bundleRevision.value++;await drain()
+    expect(error()).toBe(catalogs['en-US']['popup.readingAppearance.error'])
+    expect(button('reading-appearance-entry').textContent).toContain(catalogs['en-US']['popup.readingAppearance.title'])
+    const oldRetry=eventOf(document.querySelector('.reading-appearance-content > .secondary-action')!)
+    eventOf(document.querySelector('.drawer-header > button')!)();await drain()
+    fail=false;eventOf(button('reading-appearance-entry'))();await drain()
+    expect(state.readingAppearance.ready).toBe(true);expect(state.readingAppearance.font).toBe('system')
+    const count=send.mock.calls.length;oldRetry();await drain();expect(send).toHaveBeenCalledTimes(count)
+  })
+
   it('真实服务搜索在键盘 viewport 变化时保留输入，清除、返回与关闭仍属当前抽屉',async()=>{
     executeServicePicker=true;await mount();eventOf(document.querySelector('.provider-summary')!)()
     for(const deadline=Date.now()+2000;Date.now()<deadline&&!document.querySelector('[data-feature-service="default"]');){await drain();await new Promise(resolve=>setTimeout(resolve,2))}

@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "Apparence de lecture",
+  "popup.readingAppearance.font": "Police",
+  "popup.readingAppearance.original": "Du site",
+  "popup.readingAppearance.system": "Du système",
+  "popup.readingAppearance.previewHint": "Testez une police sur cette page uniquement.",
+  "popup.readingAppearance.currentSite": "Site actuel",
+  "popup.readingAppearance.save": "Enregistrer pour ce site",
+  "popup.readingAppearance.forget": "Effacer le choix",
+  "popup.readingAppearance.retry": "Réessayer le chargement",
+  "popup.readingAppearance.loading": "Lecture de la page…",
+  "popup.readingAppearance.error": "Impossible d’appliquer l’apparence. Attendez le chargement de la page, puis réessayez.",
+  "popup.readingAppearance.translationHint": "La traduction conserve la police du navigateur.",
+  "popup.readingAppearance.nextVisit": "Prochaine visite : {font}"
+}

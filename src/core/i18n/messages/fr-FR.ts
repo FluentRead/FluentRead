@@ -25,6 +25,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/fr-FR.json';
 import settingsCopyText from './settings-copy/fr-FR.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/fr-FR.json';
 import cloudBackupText from './cloud-backup/fr-FR.json';
@@ -93,6 +94,7 @@ export const frFRMessages: Record<keyof typeof enUSMessages, string> = {
     ...informationHighlightMessages['fr-FR'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['fr-FR'],
     "settings.headers.title": "Supprimer les en-têtes de provenance",
     "settings.headers.help": "S’applique uniquement aux requêtes d’arrière-plan sur l’hôte exact (hors sous-domaines)",
     "settings.headers.unsupported": "Non pris en charge dans ce navigateur ou le script utilisateur",

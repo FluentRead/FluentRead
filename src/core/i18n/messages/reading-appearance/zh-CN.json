@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "阅读外观",
+  "popup.readingAppearance.font": "正文字体",
+  "popup.readingAppearance.original": "网站原样",
+  "popup.readingAppearance.system": "系统字体",
+  "popup.readingAppearance.previewHint": "点选字体，仅在本页预览。",
+  "popup.readingAppearance.currentSite": "当前网站",
+  "popup.readingAppearance.save": "保存到此网站",
+  "popup.readingAppearance.forget": "取消保存",
+  "popup.readingAppearance.retry": "重试读取",
+  "popup.readingAppearance.loading": "正在读取当前网页…",
+  "popup.readingAppearance.error": "无法应用阅读外观，请确认当前网页已加载后重试。",
+  "popup.readingAppearance.translationHint": "译文仍使用浏览器默认字体。",
+  "popup.readingAppearance.nextVisit": "下次访问：{font}"
+}

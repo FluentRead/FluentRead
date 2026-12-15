@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "읽기 모양",
+  "popup.readingAppearance.font": "본문 글꼴",
+  "popup.readingAppearance.original": "사이트 기본",
+  "popup.readingAppearance.system": "시스템 기본",
+  "popup.readingAppearance.previewHint": "이 페이지에서만 글꼴을 미리 봅니다.",
+  "popup.readingAppearance.currentSite": "현재 웹사이트",
+  "popup.readingAppearance.save": "이 사이트에 저장",
+  "popup.readingAppearance.forget": "저장 해제",
+  "popup.readingAppearance.retry": "다시 불러오기",
+  "popup.readingAppearance.loading": "현재 페이지를 읽는 중…",
+  "popup.readingAppearance.error": "읽기 모양을 적용하지 못했습니다. 페이지가 로드된 후 다시 시도하세요.",
+  "popup.readingAppearance.translationHint": "번역문에는 브라우저 기본 글꼴이 유지됩니다.",
+  "popup.readingAppearance.nextVisit": "다음 방문: {font}"
+}

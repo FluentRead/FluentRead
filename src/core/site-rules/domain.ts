@@ -155,7 +155,7 @@ export function normalizeFloatingBallDisabledDomains(value: unknown): string[] {
     return normalizeSiteDomains(value);
 }
 
-function isSiteInDomainList(input: string | URL, domains: unknown): boolean {
+export function isSiteInDomainList(input: string | URL, domains: unknown): boolean {
     if (!Array.isArray(domains) || domains.length === 0) return false;
     const currentDomain = getSiteBaseDomain(input);
     if (!currentDomain) return false;

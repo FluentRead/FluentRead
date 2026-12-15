@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "Apariencia de lectura",
+  "popup.readingAppearance.font": "Fuente",
+  "popup.readingAppearance.original": "Del sitio",
+  "popup.readingAppearance.system": "Del sistema",
+  "popup.readingAppearance.previewHint": "Prueba una fuente solo en esta página.",
+  "popup.readingAppearance.currentSite": "Sitio actual",
+  "popup.readingAppearance.save": "Guardar en este sitio",
+  "popup.readingAppearance.forget": "Borrar preferencia",
+  "popup.readingAppearance.retry": "Reintentar carga",
+  "popup.readingAppearance.loading": "Leyendo la página actual…",
+  "popup.readingAppearance.error": "No se pudo aplicar la apariencia. Espera a que se cargue la página y vuelve a intentarlo.",
+  "popup.readingAppearance.translationHint": "La traducción conserva la fuente del navegador.",
+  "popup.readingAppearance.nextVisit": "Próxima visita: {font}"
+}

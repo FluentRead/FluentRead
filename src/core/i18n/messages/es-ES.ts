@@ -25,6 +25,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/es-ES.json';
 import settingsCopyText from './settings-copy/es-ES.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/es-ES.json';
 import cloudBackupText from './cloud-backup/es-ES.json';
@@ -93,6 +94,7 @@ export const esESMessages: Record<keyof typeof enUSMessages, string> = {
     ...informationHighlightMessages['es-ES'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['es-ES'],
     "settings.headers.title": "Eliminar cabeceras de origen",
     "settings.headers.help": "Solo aplica a solicitudes en segundo plano del host exacto (sin subdominios)",
     "settings.headers.unsupported": "No compatible con este navegador o userscript",

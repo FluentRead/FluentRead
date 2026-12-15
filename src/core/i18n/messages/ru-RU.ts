@@ -26,6 +26,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/ru-RU.json';
 import settingsCopyText from './settings-copy/ru-RU.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/ru-RU.json';
 import cloudBackupText from './cloud-backup/ru-RU.json';
@@ -93,6 +94,7 @@ export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     ...informationHighlightMessages['ru-RU'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['ru-RU'],
     "settings.headers.title": "Удаление заголовков источника",
     "settings.headers.help": "Действует только для фоновых запросов расширения к точному домену (без поддоменов)",
     "settings.headers.unsupported": "Не поддерживается в этом браузере или юзерскрипте",

@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "閱讀外觀",
+  "popup.readingAppearance.font": "內文字型",
+  "popup.readingAppearance.original": "網站原樣",
+  "popup.readingAppearance.system": "系統字型",
+  "popup.readingAppearance.previewHint": "選擇字型，僅在此頁預覽。",
+  "popup.readingAppearance.currentSite": "目前網站",
+  "popup.readingAppearance.save": "套用至此網站",
+  "popup.readingAppearance.forget": "取消儲存",
+  "popup.readingAppearance.retry": "重新讀取",
+  "popup.readingAppearance.loading": "正在讀取目前的網頁…",
+  "popup.readingAppearance.error": "無法套用閱讀外觀。請確認網頁已載入，再試一次。",
+  "popup.readingAppearance.translationHint": "譯文仍使用瀏覽器預設字型。",
+  "popup.readingAppearance.nextVisit": "下次造訪：{font}"
+}

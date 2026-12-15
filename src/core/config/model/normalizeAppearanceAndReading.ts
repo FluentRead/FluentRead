@@ -31,6 +31,7 @@ import {
     normalizeSentenceHighlightProfiles,
     normalizeSentenceHighlightStyle,
 } from '../sentenceHighlight';
+import {normalizeReadingAppearanceSites} from '../readingAppearance';
 import {normalizeShareCardPreferences} from '../shareCard';
 import {normalizeTranslationAppearance, normalizeTranslationStyleProfiles} from '../translationAppearance';
 import {normalizeTranslationLoadingStyle} from '../translationLoadingStyle';
@@ -95,6 +96,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.translationBeforeOriginal = source.translationBeforeOriginal === true;
     normalized.alwaysTranslateDomains = normalizeAlwaysTranslateDomains(source.alwaysTranslateDomains);
     normalized.disabledExtensionDomains = normalizeDisabledExtensionDomains(source.disabledExtensionDomains);
+    if (import.meta.env?.BROWSER !== 'userscript') normalized.readingAppearanceSites = normalizeReadingAppearanceSites(source.readingAppearanceSites);
     normalized.translationOnlyDomains = normalizeSiteDomains(source.translationOnlyDomains);
     normalized.informationHighlightEnabledDomains = normalizeSiteDomains(source.informationHighlightEnabledDomains);
     normalized.informationHighlightDisabledDomains = normalizeSiteDomains(source.informationHighlightDisabledDomains);

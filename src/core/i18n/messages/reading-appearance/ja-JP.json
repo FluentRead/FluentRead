@@ -1,0 +1,15 @@
+{
+  "popup.readingAppearance.title": "読みやすさの設定",
+  "popup.readingAppearance.font": "本文フォント",
+  "popup.readingAppearance.original": "サイト標準",
+  "popup.readingAppearance.system": "システム標準",
+  "popup.readingAppearance.previewHint": "このページだけでフォントを試せます。",
+  "popup.readingAppearance.currentSite": "現在のサイト",
+  "popup.readingAppearance.save": "このサイトに保存",
+  "popup.readingAppearance.forget": "保存を解除",
+  "popup.readingAppearance.retry": "再読み込み",
+  "popup.readingAppearance.loading": "現在のページを読み込み中…",
+  "popup.readingAppearance.error": "表示設定を適用できませんでした。ページの読み込み後に再試行してください。",
+  "popup.readingAppearance.translationHint": "訳文にはブラウザの標準フォントが使われます。",
+  "popup.readingAppearance.nextVisit": "次回の表示：{font}"
+}

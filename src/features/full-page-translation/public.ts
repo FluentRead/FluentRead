@@ -48,6 +48,7 @@ interface LoadedFullPageCore {
 let loadedCore: LoadedFullPageCore | null = null;
 let loadingCore: Promise<LoadedFullPageCore> | null = null;
 let fullPageGeneration = 0;
+let hoverGeneration = 0;
 
 let loadedSection: SectionModule | null = null;
 let loadingSection: Promise<SectionModule> | null = null;
@@ -125,6 +126,7 @@ export function autoTranslateEnglishPage(
 }
 
 export function cancelPendingHoverTranslation(): void {
+    hoverGeneration += 1;
     loadedCore?.runtime.cancelPendingHoverTranslation();
 }
 
@@ -135,9 +137,12 @@ export function handleTranslation(
         loadedCore.runtime.handleTranslation(...args);
         return;
     }
-    const generation = fullPageGeneration;
+    const pageGeneration = fullPageGeneration;
+    const pendingHoverGeneration = ++hoverGeneration;
     void loadFullPageCore().then(({runtime}) => {
-        if (generation === fullPageGeneration) runtime.handleTranslation(...args);
+        if (pageGeneration === fullPageGeneration && pendingHoverGeneration === hoverGeneration) {
+            runtime.handleTranslation(...args);
+        }
     });
 }
 

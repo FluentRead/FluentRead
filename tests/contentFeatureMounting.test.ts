@@ -115,13 +115,14 @@ describe('划词翻译挂载生命周期', () => {
         document.documentElement.appendChild(host);
         vi.stubGlobal('MutationObserver', window.MutationObserver);
         const revalidateSource = vi.fn();
-        const instance = {revalidateSource, translateExplicitRange: vi.fn(() => true)};
+        const instance = {revalidateSource, translateExplicitRange: vi.fn(() => true), syncCurrentSelection: vi.fn(() => true)};
         mocks.createVueShadowUi.mockResolvedValueOnce({...ui(instance), shadowHost: host});
         mocks.createModalDialogHostController.mockReturnValue({placeForRange: vi.fn(), dispose: vi.fn()});
         const runtime = await import('@/src/features/selection-translation/content/runtime');
         try {
             expect(await runtime.mountSelectionTranslator({} as never)).toBe(instance);
             expect(runtime.translateSelectionFromRange({} as Range)).toBe(true);
+            expect(runtime.syncMountedSelection({shortcutTriggered: false})).toBe(true);
             document.documentElement.appendChild(document.createElement('div'));
             await new Promise(resolve => setTimeout(resolve, 0));
             expect(revalidateSource).not.toHaveBeenCalled();

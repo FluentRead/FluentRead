@@ -328,7 +328,7 @@ import type { WordCardData, WordPronunciation } from '@/src/features/selection-t
 import {EMPTY_DICTIONARY_FIELDS} from '@/src/core/config/dictionaryWorkspace';
 import {normalizeDictionaryWord} from '../dictionary/model';
 import { isSingleEnglishWord, normalizeEnglishWord } from '@/src/features/selection-translation/services/wordNormalization';
-import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, createMouseSelectionGestureTracker, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, isKeyboardSelectionKeydown, normalizeSelectionText, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
+import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, createMouseSelectionGestureTracker, createPendingModifierShortcutTracker, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, isKeyboardSelectionKeydown, isPureModifierSelectionShortcut, isSingleStrayLetterSelection, normalizeSelectionText, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
 import {
   createSelectionTtsClientRequestId,
 } from '@/src/features/selection-translation/protocol';
@@ -670,7 +670,13 @@ const ttsContentController = createSelectionTtsContentController({
   }),
 });
 let isSelecting = false;
+let activePointerId: number | null = null;
+let selectionBeforeGesture: SelectionSnapshot | null = null;
+let selectionChangedDuringGesture = false;
+let clearTrustedGraceAfterRead = false;
 const mouseSelectionTracker = createMouseSelectionGestureTracker();
+const pendingModifierShortcut = createPendingModifierShortcutTracker();
+let modifierWheelArmed = false;
 let dismissedSelection: SelectionSnapshot | null = null;
 // Safari/Firefox 触摸入口明确消费的快照拥有卡片；不复用会影响反向目标语言的手动翻译标志。
 let touchOpenedSelection: SelectionSnapshot | null = null;
@@ -975,10 +981,26 @@ function translateExplicitRange(range: Range): boolean {
   const next = readSelectionSnapshot(range);
   if (!next) return false;
   isSelecting = false;
+  activePointerId = null;
   cancelTouchSelectionRead();
   suppressSelectionRead();
   applySelection(next, true, false, true);
   return showTooltip.value;
+}
+
+function syncCurrentSelection(options?: {shortcutTriggered?: boolean; pointerAnchor?: {x: number; y: number} | null}): boolean {
+  if (clickSelection.active || !config.on || config.disableSelectionTranslator || selectionSettings.value.mode === 'disabled') return false;
+  if (options?.pointerAnchor) selectionPointerAnchor = {...options.pointerAnchor};
+  const current = readSelectionSnapshot();
+  if (!current) return false;
+  suppressSelectionUntil = 0;
+  isSelecting = false;
+  activePointerId = null;
+  cancelTouchSelectionRead();
+  lastTrustedSelectionInteractionAt = Date.now();
+  clearTrustedGraceAfterRead = false;
+  applySelection(current, options?.shortcutTriggered === true);
+  return snapshot.value !== null;
 }
 
 function isSelectionRangeConnected(range: Range): boolean {
@@ -996,8 +1018,13 @@ function scheduleSelectionRead(shortcutTriggered = false): void {
     selectionFrame = null;
     clickSelectionFirstReadPending = false;
     const shouldTriggerShortcut = pendingSelectionShortcutUntil >= performance.now();
+    const shouldClearGrace = clearTrustedGraceAfterRead;
+    clearTrustedGraceAfterRead = false;
     pendingSelectionShortcutUntil = 0;
-    if (!isSelecting && !isSelectionReadSuppressed()) applySelection(readSelectionSnapshot(), shouldTriggerShortcut);
+    if (!isSelecting && !isSelectionReadSuppressed()) {
+      applySelection(readSelectionSnapshot(), shouldTriggerShortcut);
+      if (shouldClearGrace && !isTouchSelectionActive()) lastTrustedSelectionInteractionAt = 0;
+    }
   });
 }
 
@@ -1115,9 +1142,8 @@ function revealSelectionPresentation(
 
   const expectedSelection = snapshot.value;
   const currentSelection = readSelectionSnapshot();
-  if (!currentSelection) { hideAll(); return; }
-  if (!isSameSelection(expectedSelection, currentSelection)) {
-    applySelection(currentSelection);
+  if (!currentSelection || !isSameSelection(expectedSelection, currentSelection)) {
+    hideAll();
     return;
   }
 
@@ -1168,7 +1194,7 @@ function scheduleSelectionLoss(): void {
     selectionLossTimer = null;
     if (isSelecting || isSelectionReadSuppressed()) return;
     const recoveredSelection = readSelectionSnapshot();
-    if (recoveredSelection) {
+    if (recoveredSelection && isSameSelection(snapshot.value, recoveredSelection)) {
       applySelection(recoveredSelection);
       return;
     }
@@ -1185,6 +1211,7 @@ function applySelection(next: SelectionSnapshot | null, shortcutTriggered = fals
   dismissedSelection = null;
   cancelSelectionLoss();
   // 右键菜单是用户明确下达的指令：即使选区已是目标语言也照常出卡片，不静默丢弃。
+  if (!forced && !shortcutTriggered && isSingleStrayLetterSelection(next.text)) { hideAll(); return; }
   if (!forced && !selectionSettings.value.dictionaryRecipe && shouldSkipChineseSelection(next.text, config.to)
     && !(selectionSettings.value.bidirectional && selectionReverseTarget(next.text, config.to, config.from))) { hideAll(); return; }
   if (isSameSelection(snapshot.value, next)) {
@@ -2981,6 +3008,7 @@ function revalidateCapturedContextMenuSelection(captured: ContextMenuSelection |
 
 function handleContextMenu(event: MouseEvent): void {
   if (!event.isTrusted) return;
+  cancelPendingModifierShortcut();
   const preCaptured = pendingContextMenuSelection;
   clearContextMenuSelection();
   const target = getComposedEventTarget(event);
@@ -3069,6 +3097,11 @@ function closeTooltip(): void {
 }
 function hideAll(): void {
   clickSelectionFirstReadPending = false;
+  cancelPendingModifierShortcut();
+  activePointerId = null;
+  selectionBeforeGesture = null;
+  selectionChangedDuringGesture = false;
+  clearTrustedGraceAfterRead = false;
   mouseSelectionTracker.cancelActive();
   clearReadingKeyboardFocus();
   cancelIndicatorTouch();
@@ -3108,9 +3141,55 @@ function isInsideUi(target: EventTarget | null): boolean {
   const root = node.getRootNode();
   return Boolean(node === host || host?.contains(node) || (host?.shadowRoot && root === host.shadowRoot));
 }
+const NON_SELECTABLE_POINTER_SELECTOR = [
+  'button', 'select', 'option', 'label', 'summary',
+  '[role="button"]', '[role="slider"]', '[role="scrollbar"]',
+  '[draggable="true"]',
+].join(',');
+const SELECTABLE_TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel']);
+const EDITING_TARGET_SELECTOR = 'input:not([type="button"]):not([type="checkbox"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="image"]):not([type="radio"]):not([type="range"]):not([type="reset"]):not([type="submit"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"]';
+
+function isNonSelectablePointerTarget(target: EventTarget | null): boolean {
+  const element = target && typeof target === 'object'
+    ? ('closest' in target && typeof (target as Element).closest === 'function'
+      ? target as Element
+      : 'parentElement' in target ? (target as Node).parentElement : null)
+    : null;
+  if (!element || typeof element.closest !== 'function') return false;
+  if (element.closest(NON_SELECTABLE_POINTER_SELECTOR)) return true;
+  const input = element.closest('input');
+  if (input) {
+    const inputType = (input.getAttribute?.('type') ?? (input as HTMLInputElement).type ?? 'text').trim().toLowerCase() || 'text';
+    if (!SELECTABLE_TEXT_INPUT_TYPES.has(inputType)) return true;
+  }
+  try {
+    const style = window.getComputedStyle?.(element);
+    if (style && (style.userSelect === 'none' || (style as CSSStyleDeclaration & {webkitUserSelect?: string}).webkitUserSelect === 'none')) return true;
+  } catch { /* 孤立或已脱离文档的节点忽略样式读取 */ }
+  return false;
+}
+
+function cancelPendingModifierOnWheel(event: WheelEvent): void {
+  if (event.isTrusted) cancelPendingModifierShortcut();
+}
+function armPendingModifierWheel(): void {
+  if (modifierWheelArmed) return;
+  modifierWheelArmed = true;
+  window.addEventListener('wheel', cancelPendingModifierOnWheel, {capture: true, passive: true});
+}
+function disarmPendingModifierWheel(): void {
+  if (!modifierWheelArmed) return;
+  modifierWheelArmed = false;
+  window.removeEventListener('wheel', cancelPendingModifierOnWheel, true);
+}
+function cancelPendingModifierShortcut(): void {
+  pendingModifierShortcut.cancel();
+  disarmPendingModifierWheel();
+}
+
 function matchesSelectionModifierOnPointer(event: PointerEvent): boolean {
   const shortcut = selectionShortcut.value;
-  if (!['Control', 'Alt', 'Shift'].includes(shortcut)) return false;
+  if (!isPureModifierSelectionShortcut(shortcut)) return false;
   const modifierState = {
     ctrlKey: event.ctrlKey,
     altKey: event.altKey,
@@ -3123,19 +3202,48 @@ function matchesSelectionModifierOnPointer(event: PointerEvent): boolean {
 function isSelectionShortcutActive(event: PointerEvent): boolean {
   return matchesSelectionModifierOnPointer(event) || selectionShortcutHeld;
 }
+function rejectMouseSelectionGesture(): void {
+  activePointerId = null;
+  selectionBeforeGesture = null;
+  selectionChangedDuringGesture = false;
+  clearTrustedGraceAfterRead = false;
+  selectionPointerAnchor = null;
+  lastTrustedSelectionInteractionAt = 0;
+  pendingSelectionShortcutUntil = 0;
+  const rejected = readSelectionSnapshot();
+  if (rejected) dismissedSelection = rejected;
+  suppressSelectionRead(UI_SELECTION_SUPPRESSION_MS);
+}
 function finishMouseSelectionGesture(event: PointerEvent): void {
+  const priorSelection = selectionBeforeGesture;
+  const changedDuringGesture = selectionChangedDuringGesture;
+  activePointerId = null;
+  selectionBeforeGesture = null;
+  selectionChangedDuringGesture = false;
+  const shortcutActive = isSelectionShortcutActive(event);
+  cancelPendingModifierShortcut();
   if (!mouseSelectionTracker.finish(event, {selectionShortcut: selectionShortcut.value}, Date.now())) {
-    selectionPointerAnchor = null;
-    lastTrustedSelectionInteractionAt = 0;
-    pendingSelectionShortcutUntil = 0;
-    suppressSelectionRead(UI_SELECTION_SUPPRESSION_MS);
+    rejectMouseSelectionGesture();
+    return;
+  }
+  selectionPointerAnchor = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
+    ? {x: event.clientX, y: event.clientY} : null;
+  const liveSelection = readSelectionSnapshot(undefined, event);
+  if (!liveSelection || (!changedDuringGesture && priorSelection && isSameSelection(priorSelection, liveSelection))) {
+    rejectMouseSelectionGesture();
     return;
   }
   suppressSelectionUntil = 0;
-  selectionPointerAnchor = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
-    ? {x: event.clientX, y: event.clientY} : null;
   lastTrustedSelectionInteractionAt = Date.now();
-  scheduleSelectionRead(isSelectionShortcutActive(event));
+  clearTrustedGraceAfterRead = true;
+  scheduleSelectionRead(shortcutActive);
+}
+function handleDragStart(event: DragEvent): void {
+  if (!event.isTrusted) return;
+  cancelPendingModifierShortcut();
+  isSelecting = false;
+  mouseSelectionTracker.cancelActive();
+  rejectMouseSelectionGesture();
 }
 function handleMouseDown(event: MouseEvent): void {
   if (!event.isTrusted || event.button !== 0 || clickSelection.active) return;
@@ -3144,9 +3252,11 @@ function handleMouseDown(event: MouseEvent): void {
 }
 function handlePointerDown(event: PointerEvent): void {
   if (!event.isTrusted) return;
+  cancelPendingModifierShortcut();
   clickSelectionNotice.value = '';
   if (clickSelection.handlePointerDown(event)) {
     isSelecting = false;
+    activePointerId = null;
     mouseSelectionTracker.cancelActive();
     uiPointerInteraction = false;
     suppressSelectionRead();
@@ -3163,10 +3273,12 @@ function handlePointerDown(event: PointerEvent): void {
     cancelTouchSelectionRead();
     uiPointerInteraction = true;
     isSelecting = false;
+    activePointerId = null;
     mouseSelectionTracker.cancelActive();
     suppressSelectionRead();
     return;
   }
+  if (event.pointerType !== 'touch' && event.isPrimary === false) return;
   uiPointerInteraction = false;
   readingPanelRef.value?.closeTools();
   if (import.meta.env.BROWSER !== 'userscript') clearContextMenuSelection();
@@ -3181,15 +3293,33 @@ function handlePointerDown(event: PointerEvent): void {
       }
     }
     isSelecting = false;
+    activePointerId = null;
     mouseSelectionTracker.cancelActive();
     pendingSelectionShortcutUntil = 0;
     suppressSelectionRead();
     return;
   }
+  if (event.button === 0 && event.pointerType !== 'touch' && isNonSelectablePointerTarget(target)) {
+    isSelecting = false;
+    activePointerId = null;
+    selectionBeforeGesture = null;
+    selectionChangedDuringGesture = false;
+    mouseSelectionTracker.cancelActive();
+    pendingSelectionShortcutUntil = 0;
+    hideAll();
+    suppressSelectionRead(UI_SELECTION_SUPPRESSION_MS);
+    return;
+  }
+  const priorSelection = event.button === 0 && event.pointerType !== 'touch'
+    ? readSelectionSnapshot(undefined, event)
+    : null;
   suppressSelectionUntil = 0;
-  isSelecting = event.button === 0;
   pendingSelectionShortcutUntil = 0;
   hideAll();
+  isSelecting = event.button === 0;
+  activePointerId = isSelecting && Number.isFinite(event.pointerId) ? event.pointerId : null;
+  selectionBeforeGesture = isSelecting ? priorSelection : null;
+  selectionChangedDuringGesture = false;
   rememberEventShadowRoots(event);
   touchInteraction.value = event.pointerType === 'touch';
   if (touchInteraction.value) {
@@ -3208,19 +3338,29 @@ function handlePointerUp(event: PointerEvent): void {
     if (import.meta.env.BROWSER === 'safari') readingFocusGestureAt = Date.now();
     uiPointerInteraction = false;
     isSelecting = false;
+    activePointerId = null;
     mouseSelectionTracker.cancelActive();
     suppressSelectionRead();
+    return;
+  }
+  if (isSelecting && event.pointerType !== 'touch'
+    && (event.isPrimary === false || activePointerId !== null && Number.isFinite(event.pointerId) && event.pointerId !== activePointerId)) {
     return;
   }
   uiPointerInteraction = false;
   const completedSelectionGesture = isSelecting;
   isSelecting = false;
+  activePointerId = null;
   if (!completedSelectionGesture || event.button !== 0) {
+    selectionBeforeGesture = null;
+    selectionChangedDuringGesture = false;
     mouseSelectionTracker.cancelActive();
     return;
   }
   rememberEventShadowRoots(event);
   if (event.pointerType === 'touch') {
+    selectionBeforeGesture = null;
+    selectionChangedDuringGesture = false;
     selectionPointerAnchor = null;
     lastTrustedSelectionInteractionAt = Date.now();
     scheduleTouchSelectionRead();
@@ -3232,6 +3372,10 @@ function handlePointerCancel(event: PointerEvent): void {
   if (!event.isTrusted) return;
   if (import.meta.env.BROWSER === 'safari') finishReadingCardPan(event);
   cancelIndicatorTouch();
+  cancelPendingModifierShortcut();
+  activePointerId = null;
+  selectionBeforeGesture = null;
+  selectionChangedDuringGesture = false;
   mouseSelectionTracker.cancelActive();
   if (uiPointerInteraction || isInsideUi(event.target)) {
     uiPointerInteraction = false;
@@ -3254,10 +3398,15 @@ function cancelEntryDismiss(): void {
 function handlePointerMove(event: PointerEvent): void {
   if (clickSelection.active) return;
   if (event.isTrusted && event.pointerType !== 'touch' && isSelecting) {
+    if (event.isPrimary === false
+      || activePointerId !== null && Number.isFinite(event.pointerId) && event.pointerId !== activePointerId) {
+      return;
+    }
     mouseSelectionTracker.track(event);
     if (event.pointerType === 'mouse' && event.buttons === 0) {
       // 鼠标拖选在窗口外/滚动条/iframe 上松开时会错过 document pointerup，回到页面后恢复选区读取。
       isSelecting = false;
+      activePointerId = null;
       finishMouseSelectionGesture(event);
       return;
     }
@@ -3295,6 +3444,7 @@ function handleSelectionChange(event: Event): void {
   if (showTooltip.value && isInsideUi(document.activeElement)) return;
   if (!event.isTrusted) return;
   if (import.meta.env.BROWSER !== 'userscript' && (contextMenuSelection || contextMenuSourceRejected)) return;
+  if (isSelecting) selectionChangedDuringGesture = true;
   // 新的拖选/双击可以再次选中同一段；单纯点击保留旧选区的按钮不能解除关闭状态。
   if ((isSelecting || isTouchSelectionActive()) && dismissedSelection) {
     const current = readSelectionSnapshot();
@@ -3590,9 +3740,15 @@ function handleScroll(event: Event): void {
   if (selectionSettings.value.autoDismiss) { hideAll(); return; }
   schedulePositionUpdate();
 }
+function isEditableSelectionEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if ((target as HTMLElement).isContentEditable) return true;
+  return Boolean(typeof target.closest === 'function' && target.closest(EDITING_TARGET_SELECTOR));
+}
 function isClickSelectionEditingEvent(event: KeyboardEvent): boolean {
-  return (event.composedPath?.() ?? [event.target]).some(target => target instanceof Element
-    && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+  if (path.some(isEditableSelectionEventTarget)) return true;
+  return isEditableSelectionEventTarget(getSelectionActiveElement(document));
 }
 function handleKeydown(event: KeyboardEvent): void {
   if (!event.isTrusted || (event.target instanceof Element && event.target.id === 'fluent-read-share-card-container')) return;
@@ -3600,6 +3756,7 @@ function handleKeydown(event: KeyboardEvent): void {
   if (import.meta.env.BROWSER !== 'userscript') clearContextMenuSelection();
   if (['Escape', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(event.key)) clearReadingKeyboardFocus(event);
   if (isInsideUi(event.target)) {
+    cancelPendingModifierShortcut();
     if (import.meta.env.BROWSER === 'safari') readingFocusGestureAt = Date.now();
     suppressSelectionRead();
     if (event.key === 'Escape' && dismissTargetMenu()) { event.preventDefault(); event.stopPropagation(); return; }
@@ -3607,11 +3764,13 @@ function handleKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && snapshot.value) { event.preventDefault(); event.stopPropagation(); closeTooltip(); }
     return;
   }
-  if (!clickSelection.active && isKeyboardSelectionKeydown(event)) {
+  const editing = isClickSelectionEditingEvent(event);
+  if (!editing && !event.isComposing && !clickSelection.active && isKeyboardSelectionKeydown(event)) {
     suppressSelectionUntil = 0;
     lastTrustedSelectionInteractionAt = Date.now();
+    clearTrustedGraceAfterRead = false;
   }
-  if (clickSelectionFirstReadPending && (event.key === 'Escape' || isClickSelectionEditingEvent(event))) { hideAll(); return; }
+  if (clickSelectionFirstReadPending && (event.key === 'Escape' || editing)) { hideAll(); return; }
   if (event.key === 'Escape' && clickSelection.active) {
     event.preventDefault();
     event.stopPropagation();
@@ -3619,13 +3778,26 @@ function handleKeydown(event: KeyboardEvent): void {
     return;
   }
   if (event.key === 'Escape' && snapshot.value) { hideAll(); return; }
+  const configuredShortcut = selectionShortcut.value;
+  if (!clickSelection.active && isPureModifierSelectionShortcut(configuredShortcut)) {
+    const modifierState = pendingModifierShortcut.noteKeyDown(event, configuredShortcut);
+    if (modifierState === 'armed') {
+      rememberEventShadowRoots(event);
+      selectionShortcutHeld = true;
+      armPendingModifierWheel();
+      return;
+    }
+    if (modifierState === 'cancelled') {
+      selectionShortcutHeld = false;
+      disarmPendingModifierWheel();
+    }
+  }
   if (event.repeat || event.isComposing) return;
-  const editing = isClickSelectionEditingEvent(event);
   if (editing) clickSelection.cancel();
   if (editing && !matchesConfiguredHotkey(event, selectionShortcutConfig.value, selectionSettings.value.customHotkey)) return;
   if (!props.selectionAdapter && matchesClickSelectionShortcut(event, config)) {
     // 开放 Shadow DOM 的键盘事件会把 target 重定向到 host；仅为两点入口审核原始编辑路径。
-    if (isClickSelectionEditingEvent(event)) { clickSelection.cancel(); return; }
+    if (editing) { clickSelection.cancel(); return; }
     event.preventDefault();
     event.stopPropagation();
     if (!clickSelection.active) hideAll();
@@ -3637,6 +3809,7 @@ function handleKeydown(event: KeyboardEvent): void {
     if (!['Control', 'Alt', 'Shift', 'Meta', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) clickSelection.cancel();
     return;
   }
+  if (isPureModifierSelectionShortcut(configuredShortcut)) return;
   const matchesSelectionShortcut = matchesConfiguredHotkey(event, selectionShortcutConfig.value, selectionSettings.value.customHotkey);
   if (!matchesSelectionShortcut) return;
   rememberEventShadowRoots(event);
@@ -3661,8 +3834,25 @@ function handleKeydown(event: KeyboardEvent): void {
   scheduleSelectionPresentation('tooltip');
 }
 
-function handleKeyup(): void {
+function handleKeyup(event?: KeyboardEvent): void {
   selectionShortcutHeld = false;
+  disarmPendingModifierWheel();
+  if (!event || !event.isTrusted || clickSelection.active) {
+    pendingModifierShortcut.cancel();
+    return;
+  }
+  if (!pendingModifierShortcut.noteKeyUp(event, selectionShortcut.value)) return;
+  rememberEventShadowRoots(event);
+  const currentSelection = readSelectionSnapshot(undefined, event);
+  if (currentSelection) {
+    if (isSelectionInTargetLanguage(currentSelection.text)) { hideAll(); return; }
+    suppressSelectionUntil = 0;
+    lastTrustedSelectionInteractionAt = Date.now();
+    clearTrustedGraceAfterRead = false;
+    applySelection(currentSelection, true);
+    return;
+  }
+  if (snapshot.value) scheduleSelectionPresentation('tooltip');
 }
 
 function handleWindowBlur(): void {
@@ -3670,8 +3860,13 @@ function handleWindowBlur(): void {
   cancelIndicatorTouch();
   stopPopupGesture();
   cancelReadingHover();
+  cancelPendingModifierShortcut();
   mouseSelectionTracker.reset();
   isSelecting = false;
+  activePointerId = null;
+  selectionBeforeGesture = null;
+  selectionChangedDuringGesture = false;
+  clearTrustedGraceAfterRead = false;
   uiPointerInteraction = false;
   selectionShortcutHeld = false;
   pendingSelectionShortcutUntil = 0;
@@ -3686,9 +3881,14 @@ function handlePageVisibility(): void {
   cancelIndicatorTouch();
   stopPopupGesture();
   cancelTouchSelectionRead();
+  cancelPendingModifierShortcut();
   mouseSelectionTracker.reset();
   touchSelectionActiveUntil = 0;
   isSelecting = false;
+  activePointerId = null;
+  selectionBeforeGesture = null;
+  selectionChangedDuringGesture = false;
+  clearTrustedGraceAfterRead = false;
   uiPointerInteraction = false;
   selectionShortcutHeld = false;
   pendingSelectionShortcutUntil = 0;
@@ -3720,11 +3920,16 @@ function restoreSelectionSource(): void {
 }
 
 // 内容装配层恢复被网页移除的 host 时，先检查组件持有的原文快照。
-defineExpose({revalidateSource: restoreSelectionSource, translateExplicitRange});
+defineExpose({revalidateSource: restoreSelectionSource, translateExplicitRange, syncCurrentSelection});
 
 function handlePageHide(): void {
+  cancelPendingModifierShortcut();
   mouseSelectionTracker.reset();
   isSelecting = false;
+  activePointerId = null;
+  selectionBeforeGesture = null;
+  selectionChangedDuringGesture = false;
+  clearTrustedGraceAfterRead = false;
   uiPointerInteraction = false;
   recentShadowRoots = [];
   hideAll();
@@ -3772,6 +3977,7 @@ onMounted(() => {
   document.addEventListener('pointerup', handlePointerUp, true);
   document.addEventListener('pointercancel', handlePointerCancel, true);
   document.addEventListener('pointermove', handlePointerMove, {capture: true, passive: true});
+  document.addEventListener('dragstart', handleDragStart, true);
   document.addEventListener('copy', handlePageCopy, true);
   if (import.meta.env.BROWSER !== 'userscript') document.addEventListener('contextmenu', handleContextMenu, true);
   document.addEventListener('selectionchange', handleSelectionChange);
@@ -3915,12 +4121,14 @@ onBeforeUnmount(() => {
   unsubscribeSelectionSource = null;
   tooltipResizeObserver?.disconnect();
   tooltipResizeObserver = null;
+  cancelPendingModifierShortcut();
   mouseSelectionTracker.reset();
   document.removeEventListener('pointerdown', handlePointerDown, true);
   document.removeEventListener('mousedown', handleMouseDown, true);
   document.removeEventListener('pointerup', handlePointerUp, true);
   document.removeEventListener('pointercancel', handlePointerCancel, true);
   document.removeEventListener('pointermove', handlePointerMove, true);
+  document.removeEventListener('dragstart', handleDragStart, true);
   document.removeEventListener('copy', handlePageCopy, true);
   if (import.meta.env.BROWSER !== 'userscript') document.removeEventListener('contextmenu', handleContextMenu, true);
   document.removeEventListener('selectionchange', handleSelectionChange);

@@ -26,6 +26,11 @@ export function translateSelectionFromRange(range: Range): boolean {
   return selectionTranslatorInstance?.translateExplicitRange?.(range) === true;
 }
 
+/** 懒挂载完成后按当前触发方式与延迟同步页面已有选区，不绕过触发模式。 */
+export function syncMountedSelection(options?: {shortcutTriggered?: boolean; pointerAnchor?: {x: number; y: number} | null}): boolean {
+  return selectionTranslatorInstance?.syncCurrentSelection?.(options) === true;
+}
+
 /** 只观察 host 的祖先节点，不扫描正文子树；连续拒绝两次后等待下一次有效选区。 */
 function watchSelectionHost(host: HTMLElement, requestId: number, context: ContentScriptContext) {
   if (!host?.ownerDocument || typeof MutationObserver === 'undefined') return null;

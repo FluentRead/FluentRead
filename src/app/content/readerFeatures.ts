@@ -6,13 +6,16 @@
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import type {Config} from '@/src/core/config/model';
+import {matchesConfiguredHotkey} from '@/src/core/hotkey';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
+import {isEditingInPage} from '@/src/shared/dom/editingTarget';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import type {FloatingBallHighlightPort} from '@/src/features/floating-ball/public';
 import type {ContentFeatureDefinition} from './featureRegistry';
 import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
     createMouseSelectionGestureTracker,
+    createPendingModifierShortcutTracker,
     isAreaTranslatorMounted,
     isFloatingBallAllowedOnPage,
     isFullPageTranslationActive,
@@ -20,6 +23,7 @@ import {
     isImageTranslatorNeeded,
     isKeyboardSelectionKeydown,
     isMangaReaderPage,
+    isPureModifierSelectionShortcut,
     isTranslationProgressPanelMounted,
     isWholePageTranslateBarMounted,
     mountAreaTranslator,
@@ -32,7 +36,7 @@ import {
     setMangaPeekOriginal,
     startAreaTranslationFromContextMenu,
     subscribeFullPageTranslationProgress,
-    translateSelectionFromRange,
+    syncMountedSelection,
     unmountAreaTranslator,
     unmountFloatingBall,
     unmountImageTranslator,
@@ -42,10 +46,26 @@ import {
     unmountWholePageTranslateBar,
 } from './features';
 
-function captureSelectionRange(): Range | null {
+function readLazySelectionSignature(): string {
     const selection = window.getSelection();
-    if (!selection?.toString().trim()) return null;
-    return selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
+    if (selection && selection.rangeCount > 0) {
+        const text = selection.toString().trim();
+        if (text) return `dom:${text}`;
+    }
+    const active = document.activeElement as (HTMLInputElement | HTMLTextAreaElement | null) | undefined;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+        const start = active.selectionStart, end = active.selectionEnd;
+        if (typeof start === 'number' && typeof end === 'number' && start < end && active.value.slice(start, end).trim()) {
+            return `ctrl:${start}:${end}:${active.value.slice(start, end)}`;
+        }
+    }
+    return '';
+}
+
+function matchesLazyReleaseModifier(event: PointerEvent, shortcut: string): boolean {
+    return shortcut === 'Shift' && event.shiftKey
+        || shortcut === 'Control' && event.ctrlKey
+        || shortcut === 'Alt' && event.altKey;
 }
 
 export function createReaderContentFeatures(
@@ -87,46 +107,134 @@ export function createReaderContentFeatures(
     };
 
     const armLazySelectionTranslator = (): unknown => {
-        if (config.selectionClickSelectEnabled === true || captureSelectionRange()) return mountSelectionTranslator(ctx);
+        if (config.selectionClickSelectEnabled === true || readLazySelectionSignature()) return mountSelectionTranslator(ctx);
         if (selectionTriggerCleanup) return;
         const controller = new AbortController();
         const tracker = createMouseSelectionGestureTracker();
+        const modifierTracker = createPendingModifierShortcutTracker();
+        let trackingMouse = false;
+        let selectionBeforeGesture = '';
+        let selectionChangedDuringGesture = false;
+        let modifierWheelArmed = false;
         const selectionShortcut = (): string => {
             const trigger = config.selectionTranslatorTrigger;
-            if (trigger === 'custom') return config.customSelectionTranslatorHotkey || '';
-            return ['Control', 'Alt', 'Shift'].includes(trigger) ? trigger : '';
+            if (trigger === 'custom') return (config.customSelectionTranslatorHotkey || '').trim();
+            return isPureModifierSelectionShortcut(trigger) ? trigger : '';
         };
-        const activate = () => {
-            const range = captureSelectionRange();
-            if (!range) return;
+        const isContextMenuOnly = (): boolean => config.selectionTranslatorTrigger === 'contextMenu';
+        const cancelModifierOnWheel = (event: WheelEvent): void => {
+            if (event.isTrusted) cancelModifier();
+        };
+        const disarmModifierWheel = (): void => {
+            if (!modifierWheelArmed) return;
+            modifierWheelArmed = false;
+            window.removeEventListener?.('wheel', cancelModifierOnWheel, true);
+        };
+        const armModifierWheel = (): void => {
+            if (modifierWheelArmed) return;
+            modifierWheelArmed = true;
+            window.addEventListener?.('wheel', cancelModifierOnWheel, {capture: true, passive: true});
+        };
+        const cancelModifier = (): void => {
+            modifierTracker.cancel();
+            disarmModifierWheel();
+        };
+        const cancelMouse = (): void => {
+            trackingMouse = false;
+            selectionBeforeGesture = '';
+            selectionChangedDuringGesture = false;
+            tracker.cancelActive();
+        };
+        const activate = (shortcutTriggered: boolean, pointerAnchor?: {x: number; y: number} | null): void => {
+            if (document.getElementById('fluent-read-selection-translator-container')) {
+                disarmSelectionTrigger();
+                return;
+            }
+            if (!readLazySelectionSignature()) return;
             disarmSelectionTrigger();
             void Promise.resolve(mountSelectionTranslator(ctx)).then(() => {
-                if (captureSelectionRange()) translateSelectionFromRange(range);
+                if (readLazySelectionSignature()) syncMountedSelection({shortcutTriggered, pointerAnchor});
             });
         };
         document.addEventListener('pointerdown', (event) => {
-            if (!event.isTrusted || event.button !== 0 || event.pointerType === 'touch') return;
+            if (!event.isTrusted) return;
+            cancelModifier();
+            if (event.button !== 0 || event.pointerType === 'touch' || event.isPrimary === false) return;
+            selectionBeforeGesture = readLazySelectionSignature();
+            selectionChangedDuringGesture = false;
+            trackingMouse = true;
             tracker.begin(event, Date.now());
         }, {capture: true, signal: controller.signal});
         document.addEventListener('mousedown', (event) => {
             if (!event.isTrusted || event.button !== 0) return;
             tracker.noteMouseDown(event, Date.now());
         }, {capture: true, signal: controller.signal});
+        document.addEventListener('selectionchange', (event) => {
+            if (event.isTrusted && trackingMouse) selectionChangedDuringGesture = true;
+        }, {signal: controller.signal});
         document.addEventListener('pointermove', (event) => {
-            if (!event.isTrusted || event.pointerType === 'touch') return;
+            if (!event.isTrusted || event.pointerType === 'touch' || !trackingMouse) return;
             tracker.track(event);
         }, {capture: true, passive: true, signal: controller.signal});
         document.addEventListener('pointerup', (event) => {
             if (!event.isTrusted || event.button !== 0) return;
-            if (event.pointerType === 'touch') { activate(); return; }
-            if (tracker.finish(event, {selectionShortcut: selectionShortcut()}, Date.now())) activate();
+            if (event.pointerType === 'touch') {
+                if (!isContextMenuOnly() && !selectionShortcut()) activate(false);
+                return;
+            }
+            if (!trackingMouse) return;
+            const prior = selectionBeforeGesture;
+            const changed = selectionChangedDuringGesture;
+            trackingMouse = false;
+            selectionBeforeGesture = '';
+            selectionChangedDuringGesture = false;
+            const shortcut = selectionShortcut();
+            if (!tracker.finish(event, {selectionShortcut: shortcut}, Date.now()) || isContextMenuOnly()) return;
+            const current = readLazySelectionSignature();
+            if (!current || (!changed && prior === current)) return;
+            const pointerAnchor = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
+                ? {x: event.clientX, y: event.clientY}
+                : null;
+            if (shortcut) {
+                if (matchesLazyReleaseModifier(event, shortcut)) activate(true, pointerAnchor);
+                return;
+            }
+            activate(false, pointerAnchor);
         }, {capture: true, signal: controller.signal});
-        document.addEventListener('pointercancel', () => tracker.cancelActive(), {capture: true, signal: controller.signal});
+        document.addEventListener('pointercancel', () => { cancelModifier(); cancelMouse(); }, {capture: true, signal: controller.signal});
+        document.addEventListener('dragstart', () => { cancelModifier(); cancelMouse(); }, {capture: true, signal: controller.signal});
+        document.addEventListener('contextmenu', () => { cancelModifier(); }, {capture: true, signal: controller.signal});
+        document.addEventListener('keydown', (event) => {
+            if (!event.isTrusted) return;
+            const shortcut = selectionShortcut();
+            if (isPureModifierSelectionShortcut(shortcut)) {
+                const state = modifierTracker.noteKeyDown(event, shortcut);
+                if (state === 'armed') armModifierWheel();
+                else if (state === 'cancelled') disarmModifierWheel();
+                return;
+            }
+            if (shortcut && !event.repeat && !event.isComposing
+                && matchesConfiguredHotkey(event, config.selectionTranslatorTrigger, config.customSelectionTranslatorHotkey)
+                && readLazySelectionSignature()) {
+                event.preventDefault();
+                event.stopPropagation();
+                activate(true);
+            }
+        }, {capture: true, signal: controller.signal});
         document.addEventListener('keyup', (event) => {
-            if (!event.isTrusted || !isKeyboardSelectionKeydown(event)) return;
-            activate();
+            if (!event.isTrusted) return;
+            disarmModifierWheel();
+            const shortcut = selectionShortcut();
+            if (modifierTracker.noteKeyUp(event, shortcut)) {
+                activate(true);
+                return;
+            }
+            if (!isContextMenuOnly() && !shortcut && isKeyboardSelectionKeydown(event) && !isEditingInPage(event, document)) {
+                activate(false);
+            }
         }, {capture: true, signal: controller.signal});
-        selectionTriggerCleanup = () => { tracker.reset(); controller.abort(); };
+        window.addEventListener?.('blur', () => { cancelModifier(); cancelMouse(); tracker.reset(); }, {signal: controller.signal});
+        selectionTriggerCleanup = () => { tracker.reset(); cancelModifier(); controller.abort(); };
     };
 
     const armLazyProgressPanel = (): unknown => {

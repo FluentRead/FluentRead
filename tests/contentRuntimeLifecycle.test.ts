@@ -88,10 +88,12 @@ vi.mock('@/src/app/content/features', async () => {
         'mountCommandPalette', 'unmountCommandPalette', 'isCommandPaletteMounted',
         'readVisibleTranslationRoot',
         'unmountAreaTranslator', 'unmountFloatingBall',
-        'unmountImageTranslator', 'unmountSelectionTranslator', 'unmountTranslationProgressPanel', 'translateSelectionFromRange',
+        'unmountImageTranslator', 'unmountSelectionTranslator', 'unmountTranslationProgressPanel', 'syncMountedSelection', 'translateSelectionFromRange',
     ].map(name => [name, vi.fn()])),
     createMouseSelectionGestureTracker: selection.createMouseSelectionGestureTracker,
+    createPendingModifierShortcutTracker: selection.createPendingModifierShortcutTracker,
     isKeyboardSelectionKeydown: selection.isKeyboardSelectionKeydown,
+    isPureModifierSelectionShortcut: selection.isPureModifierSelectionShortcut,
     mountParagraphCopyContentFeature: mocks.mountParagraphCopyContentFeature,
     mountCommandPalette: vi.fn((..._args: unknown[]) => { mocks.commandPaletteMounted = true; }),
     unmountCommandPalette: () => { mocks.commandPaletteMounted = false; },
@@ -579,25 +581,26 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(features.mountSelectionTranslator).not.toHaveBeenCalled();
     });
 
-    it('userscript 划词翻译被动启动时只装配延迟触发，首次选中文本后再挂载并传递选区', async () => {
+    it('userscript 划词翻译被动启动时只装配延迟触发，首次选中文本后再挂载并按当前触发模式同步选区', async () => {
         vi.stubEnv('BROWSER', 'userscript');
         mocks.config.disableSelectionTranslator = false;
         const features = await import('@/src/app/content/features');
         const {startContentApp} = await import('@/src/app/content/runtime');
         const starting = startContentApp(context as never); ready(); await starting;
         expect(features.mountSelectionTranslator).not.toHaveBeenCalled();
-        const cloned = {cloned: true};
-        const range = {cloneRange: () => cloned};
-        Object.assign(page, {getSelection: () => ({toString: () => 'hello', rangeCount: 1, getRangeAt: () => range})});
+        let selectedText = '';
+        const range = {cloneRange: () => ({cloned: true})};
+        Object.assign(page, {getSelection: () => ({toString: () => selectedText, rangeCount: selectedText ? 1 : 0, getRangeAt: () => range})});
         const makePointer = (type: string, clientX: number) => {
             const event = new Event(type);
             Object.defineProperty(event, 'isTrusted', {value: true});
             return Object.assign(event, {button: 0, pointerType: 'mouse', clientX, clientY: 20});
         };
         document.dispatchEvent(makePointer('pointerdown', 10));
+        selectedText = 'hello';
         document.dispatchEvent(makePointer('pointerup', 90));
         await vi.waitFor(() => expect(features.mountSelectionTranslator).toHaveBeenCalledOnce());
-        expect(features.translateSelectionFromRange).toHaveBeenCalledWith(cloned);
+        expect(features.syncMountedSelection).toHaveBeenCalledWith({shortcutTriggered: false, pointerAnchor: {x: 90, y: 20}});
     });
 
     it('全局字体在水合后启用并跨锚点和文章路由保留，停用与 BFCache 暂停撤样式后按原偏好恢复', async () => {

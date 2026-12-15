@@ -2,7 +2,7 @@
  * @file src/features/selection-translation/domain/selectionFilter.ts
  *
  * 文件职责：提供划词选区的文本归一化、上下文摘要、公式与行内代码分段提取，以及跨 Shadow 边界的受保护控件/编辑区过滤判定（显式选区允许跨编辑宿主并忽略语言禁译标记，被动选区正文跨行内 code.notranslate / code[translate="no"] 时放行并由分段提取原样冻结）。
- * 主要内容：导出 normalizeSelectionText、summarizeSelectionContext、readSelectionParts、readSelectionText、translateSelectionParts、isSelectionExcludedTagName、getEditableSelectionRoot 与 shouldIgnoreSelection。
+ * 主要内容：导出 normalizeSelectionText、summarizeSelectionContext、readSelectionParts、readSelectionText、translateSelectionParts、isSelectionExcludedTagName、isSingleStrayLetterSelection、getEditableSelectionRoot 与 shouldIgnoreSelection。
  * 模块边界：复用了 core/translation/dom 的安全边界判定，不注册页面监听器或发消息，也不渲染任何浮层 UI。
  */
 
@@ -61,14 +61,14 @@ export interface SelectionTextPart {
 
 const selectionExcludedTagNames = new Set([
     'audio', 'button', 'canvas', 'embed', 'iframe', 'img', 'input',
-    'kbd', 'math', 'object', 'option', 'picture', 'samp', 'select',
-    'svg', 'template', 'textarea', 'var', 'video',
+    'kbd', 'label', 'math', 'object', 'option', 'picture', 'samp', 'select',
+    'summary', 'svg', 'template', 'textarea', 'var', 'video',
 ]);
 
 const selectionExcludedRoles = new Set([
     'button', 'checkbox', 'combobox', 'listbox', 'menuitem', 'menuitemcheckbox',
     'menuitemradio', 'option', 'radio', 'scrollbar', 'slider', 'spinbutton',
-    'switch', 'tab', 'textbox',
+    'switch', 'tab', 'textbox', 'treeitem',
 ]);
 
 const selectionEditableMarkerSelector = [
@@ -99,14 +99,22 @@ const selectionProtectedMarkerSelector = [
     '[role="spinbutton"]',
     '[role="switch"]',
     '[role="tab"]',
+    '[role="treeitem"]',
     ...Array.from(selectionExcludedTagNames),
 ].join(',');
 const selectionNonMarkerExcludedSelector = `${selectionProtectedMarkerSelector},${selectionEditableMarkerSelector}`;
 const selectionExcludedSelector = `${selectionNonMarkerExcludedSelector},.notranslate,[translate="no"],[data-notranslate="true"]`;
 const selectionExcludedDescendantSelector = `${selectionExcludedSelector},[role]`;
 
+const SINGLE_NON_IDEOGRAPHIC_LETTER_RE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u;
+
 export function isSelectionExcludedTagName(tagName: string): boolean {
     return selectionExcludedTagNames.has(tagName.trim().toLowerCase());
+}
+
+/** 自动触发过滤单个拉丁/西里尔/希腊零散字母误划，单字中日韩表意文字保持有效。 */
+export function isSingleStrayLetterSelection(text: string): boolean {
+    return SINGLE_NON_IDEOGRAPHIC_LETTER_RE.test(text.trim());
 }
 
 function elementFromSelectionNode(node: Node | null): Element | null {

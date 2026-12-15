@@ -298,14 +298,28 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         expect(runtimeLoads).toBe(1);
         expect(runtimeMock.autoTranslateEnglishPage).toHaveBeenCalledOnce();
 
-        // Separate fresh module to cover cold handleTranslation + stale cancelled autoTranslate
+        // Separate fresh module to cover cold handleTranslation (latest wins) + cancelPendingHoverTranslation race
         vi.resetModules();
+        runtimeMock.handleTranslation.mockClear();
         vi.doMock('@/src/features/full-page-translation/content/runtime', () => runtimeMock);
         vi.doMock('@/src/features/full-page-translation/content/displayMode', () => displayModeMock);
         vi.doMock('@/src/features/full-page-translation/content/state', () => stateMock);
         const pubColdHover = await import('@/src/features/full-page-translation/public');
+        pubColdHover.handleTranslation(1, 2);
         pubColdHover.handleTranslation(5, 6);
-        await vi.waitFor(() => expect(runtimeMock.handleTranslation).toHaveBeenCalledWith(5, 6));
+        await vi.waitFor(() => expect(runtimeMock.handleTranslation).toHaveBeenCalledExactlyOnceWith(5, 6));
+
+        vi.resetModules();
+        runtimeMock.handleTranslation.mockClear();
+        vi.doMock('@/src/features/full-page-translation/content/runtime', () => runtimeMock);
+        vi.doMock('@/src/features/full-page-translation/content/displayMode', () => displayModeMock);
+        vi.doMock('@/src/features/full-page-translation/content/state', () => stateMock);
+        const pubCancelledColdHover = await import('@/src/features/full-page-translation/public');
+        pubCancelledColdHover.handleTranslation(15, 25);
+        pubCancelledColdHover.cancelPendingHoverTranslation();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(runtimeMock.handleTranslation).not.toHaveBeenCalled();
 
         vi.resetModules();
         runtimeMock.autoTranslateEnglishPage.mockClear();

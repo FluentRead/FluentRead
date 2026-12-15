@@ -6,6 +6,7 @@
  */
 export {
     mountSelectionTranslator,
+    syncMountedSelection,
     translateSelectionFromRange,
     unmountSelectionTranslator,
 } from './runtime';

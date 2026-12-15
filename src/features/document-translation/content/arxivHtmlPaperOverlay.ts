@@ -643,6 +643,7 @@ export function mountArxivHtmlPaperOverlay(
     };
 
     const onClick = (event: MouseEvent): void => {
+        if (event.detail > 1 || document.defaultView!.getSelection?.()?.isCollapsed === false) return;
         const target = findBoundTarget(event.target);
         if (!target) return;
         event.preventDefault();

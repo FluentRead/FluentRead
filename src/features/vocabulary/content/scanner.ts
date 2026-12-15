@@ -173,11 +173,19 @@ export function installReencounterScanner(document: Document, callbacks: {
       return false;
     }));
   }
+  const REENCOUNTER_CLICK_EXCLUDED_SELECTOR = [
+    'a', 'button', 'summary', 'label', 'input', 'textarea', 'select', 'video', 'audio',
+    '[role="button"]', '[role="link"]', '[role="textbox"]', '[role="searchbox"]',
+    '[role="combobox"]', '[role="spinbutton"]', '[role="tab"]', '[role="checkbox"]',
+    '[role="menuitem"]', '[role="option"]', '[role="switch"]', '[role="treeitem"]',
+    '[contenteditable]:not([contenteditable="false"])',
+  ].join(',');
   function click(event: MouseEvent): void {
-    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+    if (event.defaultPrevented || event.button !== 0 || event.detail > 1
+      || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
       || document.getSelection()?.isCollapsed === false) return;
     const target = event.composedPath().find(node => node instanceof view.Element) as Element | undefined;
-    if (!target || owned(target) || target.closest('a,button,input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
+    if (!target || owned(target) || target.closest(REENCOUNTER_CLICK_EXCLUDED_SELECTOR)) return;
     const root = target.getRootNode();
     // 优先按命中元素 O(1) 定位局部高亮，避免每次点击对整页至多 300 个 Range 触发同步 getClientRects 回流。
     const hit = matchClickedOccurrence(occurrencesByElement.get(target), root, event.clientX, event.clientY)

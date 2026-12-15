@@ -11,6 +11,15 @@ import {extractParagraphTerms, scoreExtractedInformationKeywords, selectInformat
 import {INFORMATION_HIGHLIGHT_LEVELS, INFORMATION_HIGHLIGHT_PALETTES, informationHighlightOpacity, presentInformationHeatmap} from '../domain/presentation';
 import {collectInformationParagraphs, informationRangeFragments, isInformationParagraphCurrent, isInformationMutationExcluded, type InformationReadingScan, type InformationParagraph} from './readingText';
 export const INFORMATION_HIGHLIGHT_NAME = 'fluentread-information-highlight';
+const CLICK_EXCLUDED_SELECTOR = [
+    'a', 'button', 'summary', 'label', 'input', 'textarea', 'select', 'video', 'audio',
+    '[role="button"]', '[role="link"]', '[role="textbox"]', '[role="searchbox"]',
+    '[role="combobox"]', '[role="spinbutton"]', '[role="tab"]', '[role="checkbox"]',
+    '[role="menuitem"]', '[role="option"]', '[role="switch"]', '[role="treeitem"]',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[data-fluent-read-ui]', '[id^="fluent-read-"]',
+].join(', ');
+const CLICK_DRAG_CANCEL_PX = 6;
 type PaintWindow = Window & typeof globalThis & {Highlight?: new (...ranges: Range[]) => Set<Range>; CSS?: {highlights?: Map<string, Set<Range>>}};
 type CaretDocument = Document & {
     caretPositionFromPoint?(x: number, y: number): {offsetNode: Node} | null;
@@ -123,12 +132,21 @@ export function installInformationHighlight(document: Document, initial: Informa
         }
         entry.indexedElements = [];
     };
+    let lastClickPointerDown: {x: number; y: number} | undefined;
+    const rememberClickPointerDown = (event: PointerEvent) => {
+        lastClickPointerDown = event.isTrusted && event.button === 0
+            ? {x: event.clientX, y: event.clientY}
+            : undefined;
+    };
     const translateClickedHighlight = (event: MouseEvent) => {
+        const down = lastClickPointerDown;
+        lastClickPointerDown = undefined;
         if (!current() || !preferences.clickToTranslate || !event.isTrusted || event.defaultPrevented
             || event.button !== 0 || event.detail !== 1 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+            || (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_DRAG_CANCEL_PX)
             || document.getSelection?.()?.isCollapsed === false) return;
         const target = event.composedPath().find(node => node instanceof view.Element) as Element | undefined;
-        if (!target || target.closest('a, button, summary, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [contenteditable]:not([contenteditable="false"]), [data-fluent-read-ui], [id^="fluent-read-"]')) return;
+        if (!target || target.closest(CLICK_EXCLUDED_SELECTOR)) return;
         // 无高亮后代的元素 O(1) 短路，普通点击不再全页双遍扫描最多 4096 个高亮 Range。
         const scoped = elementOwners.get(target);
         if (!scoped) return;
@@ -396,7 +414,9 @@ export function installInformationHighlight(document: Document, initial: Informa
         // 留着没有任何可见效果，却能让关闭和再次开启都不卡顿。
         for (const [name, paint] of paints) if (registry!.get(name) === paint) registry!.delete(name);
         paints.clear();
+        lastClickPointerDown = undefined;
         document.removeEventListener('scroll', scroll, true); view.removeEventListener('resize', scroll);
+        document.removeEventListener('pointerdown', rememberClickPointerDown, true);
         document.removeEventListener('click', translateClickedHighlight);
         for (const event of ['fluentread-shadow-root-attached', 'fluentread-translation-started', 'fluentread-translation-ended']) document.removeEventListener(event, rescan);
     };
@@ -410,7 +430,10 @@ export function installInformationHighlight(document: Document, initial: Informa
             if (!supported) {notify({phase: 'unsupported', errorCode: 'INFORMATION_HIGHLIGHT_NATIVE_UNSUPPORTED'}); return snapshot();}
             observe(document);
             document.addEventListener('scroll', scroll, true); view.addEventListener('resize', scroll);
-            if (ports.translateRange) document.addEventListener('click', translateClickedHighlight);
+            if (ports.translateRange) {
+                document.addEventListener('pointerdown', rememberClickPointerDown, {capture: true, passive: true});
+                document.addEventListener('click', translateClickedHighlight);
+            }
             for (const event of ['fluentread-shadow-root-attached', 'fluentread-translation-started', 'fluentread-translation-ended']) document.addEventListener(event, rescan);
             // 用户刚按下开关：页面已稳定，不必再等稳定窗口。
             schedule(false, 0); return snapshot();

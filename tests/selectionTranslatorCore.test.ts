@@ -12,6 +12,7 @@ import {
     getEditableSelectionRoot,
     isSameLanguage,
     isSelectionExcludedTagName,
+    isSingleStrayLetterSelection,
     normalizeSelectionText,
     readSelectionText,
     readSelectionParts,
@@ -2160,5 +2161,33 @@ describe('开放 Shadow DOM 选区解析与跨边界过滤', () => {
         // 未连接 host 的非元素节点不会崩溃
         expect(getEditableSelectionRoot({nodeType: 11, host: null} as unknown as Node)).toBeNull();
         expect(paragraph.isConnected).toBe(true);
+    });
+
+    it('excludes label, summary, and role=treeitem controls and identifies single stray non-ideographic letters', () => {
+        expect(isSelectionExcludedTagName('label')).toBe(true);
+        expect(isSelectionExcludedTagName('summary')).toBe(true);
+        const {document: doc} = parseHTML('<html><body><label>Checkbox label</label><details><summary>Toggle</summary></details><div role="treeitem">Tree item</div></body></html>');
+        for (const selector of ['label', 'summary', '[role="treeitem"]']) {
+            const el = doc.querySelector(selector)!;
+            const text = el.firstChild!;
+            const range = {
+                startContainer: text,
+                endContainer: text,
+                commonAncestorContainer: el,
+                startOffset: 0,
+                endOffset: text.textContent!.length,
+                collapsed: false,
+                intersectsNode: () => true,
+            } as unknown as Range;
+            expect(shouldIgnoreSelection(range, true)).toBe(true);
+        }
+        expect(isSingleStrayLetterSelection('a')).toBe(true);
+        expect(isSingleStrayLetterSelection(' f ')).toBe(true);
+        expect(isSingleStrayLetterSelection('α')).toBe(true);
+        expect(isSingleStrayLetterSelection('я')).toBe(true);
+        expect(isSingleStrayLetterSelection('hi')).toBe(false);
+        expect(isSingleStrayLetterSelection('好')).toBe(false);
+        expect(isSingleStrayLetterSelection('あ')).toBe(false);
+        expect(isSingleStrayLetterSelection('한')).toBe(false);
     });
 });

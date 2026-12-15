@@ -173,6 +173,22 @@
     ]
   },
   {
+    "id": "github-file-tree",
+    "name": "GitHub 文件列表与目录树",
+    "allScopes": true,
+    "match": {"hosts": ["github.com"]},
+    "priority": 600,
+    "mode": "augment",
+    "watchIgnore": [
+      "table[aria-labelledby=\"folders-and-files\"]:not(.markdown-body):not(.markdown-body *)",
+      "[data-testid=\"repos-file-tree-container\"]:not(.markdown-body):not(.markdown-body *)"
+    ],
+    "omit": [
+      "table[aria-labelledby=\"folders-and-files\"]:not(.markdown-body):not(.markdown-body *)",
+      "[data-testid=\"repos-file-tree-container\"]:not(.markdown-body):not(.markdown-body *)"
+    ]
+  },
+  {
     "id": "github-code-lines",
     "name": "GitHub 代码行",
     "allScopes": true,
@@ -740,6 +756,10 @@
       "hosts": [
         "*.youtube.com",
         "youtu.be"
+      ],
+      "excludePaths": [
+        "/live_chat",
+        "/live_chat_replay"
       ]
     },
     "priority": 370,
@@ -805,6 +825,101 @@
       "ytd-video-renderer ytd-channel-name",
       "ytd-video-renderer #metadata-line",
       "yt-lockup-view-model yt-content-metadata-view-model a[href^=\"/@\"]"
+    ]
+  },
+  {
+    "id": "youtube-live-chat",
+    "name": "YouTube 直播聊天",
+    "allScopes": true,
+    "match": {
+      "hosts": [
+        "www.youtube.com"
+      ],
+      "paths": [
+        "/live_chat",
+        "/live_chat_replay"
+      ]
+    },
+    "priority": 430,
+    "mode": "focus",
+    "content": [
+      {
+        "css": [
+          "yt-live-chat-text-message-renderer #message",
+          "yt-live-chat-paid-message-renderer #message",
+          "yt-live-chat-membership-item-renderer #message"
+        ],
+        "key": "youtube-live-chat-message",
+        "resolve": "closest",
+        "atomic": true
+      }
+    ],
+    "protect": [
+      "pre",
+      "code",
+      "kbd",
+      "input",
+      "textarea",
+      "button",
+      "select",
+      "img.emoji",
+      "#author-name",
+      "#timestamp",
+      "#chat-badges",
+      "yt-live-chat-author-badge-renderer",
+      "#purchase-amount",
+      "#purchase-amount-chip"
+    ],
+    "exclude": [
+      "yt-live-chat-header-renderer",
+      "yt-live-chat-ticker-renderer",
+      "yt-live-chat-banner-header-renderer",
+      "yt-live-chat-message-input-renderer",
+      "yt-live-chat-action-panel-renderer",
+      "yt-live-chat-restricted-participation-renderer",
+      "yt-live-chat-viewer-engagement-message-renderer",
+      "yt-live-chat-paid-sticker-renderer",
+      "yt-live-chat-sponsorships-gift-purchase-announcement-renderer",
+      "yt-emoji-picker-renderer",
+      "yt-live-chat-author-chip",
+      "#author-name",
+      "#timestamp",
+      "#chat-badges",
+      "yt-live-chat-author-badge-renderer",
+      "#purchase-amount",
+      "#purchase-amount-chip",
+      "#menu"
+    ],
+    "omit": [
+      "yt-live-chat-author-chip",
+      "#author-name",
+      "#timestamp",
+      "#chat-badges",
+      "yt-live-chat-author-badge-renderer",
+      "#purchase-amount",
+      "#purchase-amount-chip",
+      "yt-live-chat-banner-header-renderer",
+      "yt-live-chat-message-input-renderer"
+    ],
+    "watchIgnore": [
+      "yt-live-chat-header-renderer",
+      "yt-live-chat-ticker-renderer",
+      "yt-live-chat-banner-header-renderer",
+      "yt-live-chat-message-input-renderer",
+      "yt-live-chat-action-panel-renderer",
+      "yt-live-chat-restricted-participation-renderer",
+      "yt-live-chat-viewer-engagement-message-renderer",
+      "yt-live-chat-paid-sticker-renderer",
+      "yt-live-chat-sponsorships-gift-purchase-announcement-renderer",
+      "yt-emoji-picker-renderer",
+      "yt-live-chat-author-chip",
+      "#author-name",
+      "#timestamp",
+      "#chat-badges",
+      "yt-live-chat-author-badge-renderer",
+      "#purchase-amount",
+      "#purchase-amount-chip",
+      "#menu"
     ]
   },
   {

@@ -202,3 +202,133 @@ describe('GitHub 当前 issue 作者组件的精确保护', () => {
         expect(core.shouldIgnoreMutation(author)).toBe(true);
     });
 });
+
+describe('GitHub 仓库文件列表与侧栏文件树排除 (#1627)', () => {
+    const repoUrl = 'https://github.com/FluentRead/FluentRead/tree/main';
+    const repoHtml = `
+        <main id="repo-main">
+            <aside data-testid="repos-file-tree-container" id="file-tree">
+                <ul role="tree">
+                    <li role="treeitem"><span id="tree-dir">entrypoints</span></li>
+                    <li role="treeitem"><a id="tree-file" href="/FluentRead/FluentRead/blob/main/package.json">package.json</a></li>
+                </ul>
+            </aside>
+            <section id="repo-content">
+                <h2 id="folders-and-files">Folders and files</h2>
+                <table aria-labelledby="folders-and-files" id="file-table">
+                    <thead><tr><th id="file-th">Name</th><th>Last commit message</th><th>Last commit date</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <td><a id="row-dir" href="/FluentRead/FluentRead/tree/main/src">src</a></td>
+                            <td><a id="row-commit" href="/FluentRead/FluentRead/commit/abc">Fix translation edge cases in repository view</a></td>
+                            <td><relative-time id="row-time">2 days ago</relative-time></td>
+                        </tr>
+                        <tr>
+                            <td><a id="row-file" href="/FluentRead/FluentRead/blob/main/README.md">README.md</a></td>
+                            <td><a id="row-commit-2" href="/FluentRead/FluentRead/commit/def">Update installation guide for browser extensions</a></td>
+                            <td><relative-time>5 days ago</relative-time></td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div data-testid="repository-description" id="repo-desc">An open-source bilingual browser translation extension for web reading.</div>
+                <h1 data-testid="issue-title" id="issue-title">Improve repository navigation rules for GitHub pages</h1>
+                <h1 data-testid="pull-request-title" id="pr-title">Exclude directory tables while keeping documentation readable</h1>
+                <article class="markdown-body" id="readme">
+                    <h2 id="readme-heading">Getting Started</h2>
+                    <p id="readme-body">FluentRead translates documentation smoothly while preserving code identifiers.</p>
+                    <table aria-labelledby="folders-and-files" id="markdown-table">
+                        <tbody><tr><td id="markdown-table-cell">A documentation table inside README must remain translatable.</td></tr></tbody>
+                    </table>
+                    <div data-testid="repos-file-tree-container" id="markdown-tree">
+                        <p id="markdown-tree-prose">An example container inside Markdown prose remains translatable.</p>
+                    </div>
+                </article>
+            </section>
+        </main>
+    `;
+
+    const createRepoCore = (url = repoUrl, scope: 'content' | 'all' = 'content', withoutRule = false) => {
+        const adapters = compileSiteRulePack(builtinSiteRulePack)
+            .filter(adapter => !withoutRule || adapter.id !== 'github-file-tree');
+        return new TranslationCandidateCore({url: new URL(url), scope, adapters});
+    };
+
+    it.each(['content', 'all'] as const)('在 %s 范围排除文件列表与侧栏目录树，同时保留 README、仓库简介与 Issue/PR 标题', scope => {
+        const document = documentFor(repoHtml);
+        const before = createRepoCore(repoUrl, scope, true);
+        const core = createRepoCore(repoUrl, scope);
+
+        expect(before.shouldOmitFromTranslation(node(document, 'row-commit'))).toBe(false);
+        expect(before.shouldOmitFromTranslation(node(document, 'tree-file'))).toBe(false);
+
+        for (const id of ['file-table', 'file-th', 'row-dir', 'row-commit', 'row-file', 'row-commit-2', 'file-tree', 'tree-dir', 'tree-file']) {
+            const target = node(document, id);
+            expect(core.shouldStayOriginal(target), id).toBe(true);
+            expect(core.shouldOmitFromTranslation(target), id).toBe(true);
+            expect(core.shouldIgnoreMutation(target), id).toBe(true);
+            expect(core.discover(target), id).toEqual([]);
+            if (target.firstChild) expect(core.resolve(target.firstChild), id).toBeNull();
+        }
+
+        const source = sources(core, document);
+        expect(source).not.toContain('Fix translation edge cases in repository view');
+        expect(source).not.toContain('Update installation guide for browser extensions');
+        expect(source).not.toContain('entrypoints');
+        expect(source).not.toContain('package.json');
+
+        for (const id of ['repo-desc', 'issue-title', 'pr-title', 'readme-heading', 'readme-body', 'markdown-table-cell', 'markdown-tree-prose']) {
+            const readable = node(document, id);
+            expect(core.shouldStayOriginal(readable), id).toBe(false);
+            expect(core.shouldOmitFromTranslation(readable), id).toBe(false);
+            expect(core.shouldIgnoreMutation(readable), id).toBe(false);
+            expect(source, id).toContain(readable.textContent);
+            expect(core.resolve(readable.firstChild)?.element.contains(readable), id).toBe(true);
+        }
+
+        // 快照不给文件列表和目录树分配槽位，整块 main 快照保留正文。
+        for (const id of ['file-table', 'file-tree']) {
+            const snapshot = createTranslationSourceSnapshot(node(document, id), core.shouldStayOriginal,
+                undefined, undefined, core.shouldOmitFromTranslation);
+            expect(snapshot.slots, id).toEqual([]);
+        }
+        const mainSnapshot = createTranslationSourceSnapshot(node(document, 'repo-main'), core.shouldStayOriginal,
+            undefined, undefined, core.shouldOmitFromTranslation);
+        const slotText = mainSnapshot.slots.map(slot => slot.source).join('\n');
+        expect(slotText).not.toContain('Fix translation edge cases in repository view');
+        expect(slotText).not.toContain('package.json');
+        expect(slotText).toContain('FluentRead translates documentation smoothly');
+        expect(slotText).toContain('A documentation table inside README must remain translatable.');
+        expect(slotText).toContain('An example container inside Markdown prose remains translatable.');
+
+        // 动态展开文件树或追加文件行同样受排除与 watchIgnore 约束。
+        node(document, 'file-table').querySelector('tbody')!.insertAdjacentHTML(
+            'beforeend',
+            '<tr><td><a id="dynamic-file" href="/FluentRead/FluentRead/blob/main/wxt.config.ts">wxt.config.ts</a></td><td><a id="dynamic-commit" href="/commit/1">Adjust build plugin configuration</a></td></tr>',
+        );
+        node(document, 'file-tree').querySelector('ul')!.insertAdjacentHTML(
+            'beforeend',
+            '<li role="treeitem"><a id="dynamic-tree-item" href="/FluentRead/FluentRead/blob/main/tsconfig.json">tsconfig.json</a></li>',
+        );
+        for (const id of ['dynamic-file', 'dynamic-commit', 'dynamic-tree-item']) {
+            const added = node(document, id);
+            expect(core.shouldStayOriginal(added), id).toBe(true);
+            expect(core.shouldOmitFromTranslation(added), id).toBe(true);
+            expect(core.shouldIgnoreMutation(added), id).toBe(true);
+            expect(core.discover(added), id).toEqual([]);
+        }
+    });
+
+    it.each([
+        'https://example.test/FluentRead/FluentRead',
+        'https://github.com.evil.test/FluentRead/FluentRead',
+    ])('非 GitHub 域名不启用文件树排除：%s', url => {
+        const document = documentFor(repoHtml);
+        const core = createRepoCore(url);
+        for (const id of ['row-commit', 'tree-file']) {
+            const target = node(document, id);
+            expect(core.shouldStayOriginal(target), id).toBe(false);
+            expect(core.shouldOmitFromTranslation(target), id).toBe(false);
+            expect(core.shouldIgnoreMutation(target), id).toBe(false);
+        }
+    });
+});

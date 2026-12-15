@@ -7,7 +7,7 @@
 import {parseHTML} from 'linkedom';
 import {afterEach, describe, expect, it} from 'vitest';
 
-import {extractTranslationTextFromNodes} from '@/src/core/translation/public';
+import {applyTranslationsToSnapshot, createTranslationSourceSnapshot, extractTranslationTextFromNodes} from '@/src/core/translation/public';
 import {createTranslationCore} from './helpers/translationCore';
 import {beginTranslation, markTranslationComplete, restoreAllTranslations,
     setBilingualContent, tryRepairBilingualTranslationArtifact} from
@@ -172,5 +172,155 @@ describe('issue #146 新闻站点翻译边界', () => {
             expect(core.resolve(target.firstChild), id).toBeNull();
         }
         expect(core.shouldStayOriginal(document.getElementById('inline-code')!)).toBe(true);
+    });
+
+    it.each([
+        ['https://www.youtube.com/live_chat?continuation=abc', 'content'],
+        ['https://www.youtube.com/live_chat?continuation=abc', 'all'],
+        ['https://www.youtube.com/live_chat_replay?continuation=def', 'content'],
+        ['https://www.youtube.com/live_chat_replay?continuation=def', 'all'],
+    ] as const)('YouTube 直播聊天 frame (%s, %s) 仅翻译聊天消息正文，保护作者/时间戳/徽章/金额/表情/置顶框架与输入框', (url, scope) => {
+        const document = documentFor(`
+            <yt-live-chat-app>
+                <yt-live-chat-renderer>
+                    <yt-live-chat-header-renderer><span id="chat-header">Top chat</span></yt-live-chat-header-renderer>
+                    <yt-live-chat-ticker-renderer><span id="ticker-item">$20.00 Donor</span></yt-live-chat-ticker-renderer>
+                    <yt-live-chat-banner-manager>
+                        <yt-live-chat-banner-renderer>
+                            <yt-live-chat-banner-header-renderer><span id="pinned-chrome">Pinned by Channel Host</span></yt-live-chat-banner-header-renderer>
+                            <div id="contents">
+                                <yt-live-chat-text-message-renderer>
+                                    <div id="content">
+                                        <yt-live-chat-author-chip><span id="pinned-author">Channel Host</span></yt-live-chat-author-chip>
+                                        <span id="pinned-msg"><span id="message">Welcome to the Q&amp;A live stream!</span></span>
+                                    </div>
+                                </yt-live-chat-text-message-renderer>
+                            </div>
+                        </yt-live-chat-banner-renderer>
+                    </yt-live-chat-banner-manager>
+                    <yt-live-chat-item-list-renderer>
+                        <div id="items">
+                            <yt-live-chat-text-message-renderer>
+                                <div id="content">
+                                    <span id="timestamp">12:34</span>
+                                    <yt-live-chat-author-chip>
+                                        <span id="author-name">AliceDev</span>
+                                        <span id="chat-badges"><yt-live-chat-author-badge-renderer id="badge">Moderator</yt-live-chat-author-badge-renderer></span>
+                                    </yt-live-chat-author-chip>
+                                    <span id="message" data-case="text">Hello everyone <img id="emoji" class="emoji" alt=":wave:" src="/emoji.png"> this demo looks awesome!</span>
+                                </div>
+                                <div id="menu"><button id="menu-btn">More actions</button></div>
+                            </yt-live-chat-text-message-renderer>
+                            <yt-live-chat-paid-message-renderer>
+                                <div id="card">
+                                    <div id="header">
+                                        <yt-live-chat-author-chip><span id="author-name">SuperFan</span></yt-live-chat-author-chip>
+                                        <div id="purchase-amount"><yt-formatted-string id="purchase-amount-chip">$10.00</yt-formatted-string></div>
+                                    </div>
+                                    <div id="content">
+                                        <div id="message" data-case="paid">Thanks for explaining the architecture clearly!</div>
+                                    </div>
+                                </div>
+                            </yt-live-chat-paid-message-renderer>
+                            <yt-live-chat-membership-item-renderer>
+                                <div id="card">
+                                    <div id="header">
+                                        <yt-live-chat-author-chip><span id="author-name">LongTimeMember</span></yt-live-chat-author-chip>
+                                        <div id="header-subtext">Member for 6 months</div>
+                                    </div>
+                                    <div id="content">
+                                        <div id="message" data-case="member">Happy to keep supporting the channel every month!</div>
+                                    </div>
+                                </div>
+                            </yt-live-chat-membership-item-renderer>
+                            <yt-live-chat-viewer-engagement-message-renderer>
+                                <div id="message" data-case="system">Welcome to live chat! Remember to guard your privacy.</div>
+                            </yt-live-chat-viewer-engagement-message-renderer>
+                        </div>
+                    </yt-live-chat-item-list-renderer>
+                    <yt-live-chat-message-input-renderer>
+                        <div id="input-label">Chat publicly as Guest</div>
+                    </yt-live-chat-message-input-renderer>
+                </yt-live-chat-renderer>
+            </yt-live-chat-app>
+        `);
+        const core = createTranslationCore({url: new URL(url), scope});
+        const candidates = core.discover(document);
+        const textMsg = document.querySelector<HTMLElement>('[data-case="text"]')!;
+        const paidMsg = document.querySelector<HTMLElement>('[data-case="paid"]')!;
+        const memberMsg = document.querySelector<HTMLElement>('[data-case="member"]')!;
+        const pinnedMsg = document.querySelector<HTMLElement>('#pinned-msg #message')!;
+        const systemMsg = document.querySelector<HTMLElement>('[data-case="system"]')!;
+
+        for (const msg of [textMsg, paidMsg, memberMsg, pinnedMsg]) {
+            expect(candidates.some(candidate => candidate.element === msg && candidate.adapterId === 'youtube-live-chat')).toBe(true);
+            expect(core.resolve(msg.firstChild)?.element).toBe(msg);
+            expect(core.shouldStayOriginal(msg)).toBe(false);
+            expect(core.shouldIgnoreMutation(msg)).toBe(false);
+        }
+
+        // 内嵌表情图片保持原文并在快照中无损保留。
+        const emoji = document.getElementById('emoji')!;
+        expect(core.shouldStayOriginal(emoji)).toBe(true);
+        const snapshot = createTranslationSourceSnapshot(textMsg, core.shouldStayOriginal, undefined, undefined, core.shouldOmitFromTranslation);
+        expect(snapshot.slots.map(slot => slot.source).join(' ')).toContain('Hello everyone');
+        expect(snapshot.slots.map(slot => slot.source).join(' ')).toContain('this demo looks awesome!');
+        const rendered = applyTranslationsToSnapshot(snapshot, snapshot.slots.map((_slot, index) => `译文${index}`));
+        expect(rendered).toContain('<img id="emoji" class="emoji" alt=":wave:" src="/emoji.png">');
+
+        // 保护与忽略所有非聊天消息的框架、元数据与输入区。
+        for (const protectedEl of [
+            document.getElementById('chat-header')!,
+            document.getElementById('ticker-item')!,
+            document.getElementById('pinned-chrome')!,
+            document.getElementById('timestamp')!,
+            document.getElementById('author-name')!,
+            document.getElementById('badge')!,
+            document.getElementById('purchase-amount')!,
+            document.getElementById('purchase-amount-chip')!,
+            document.getElementById('menu-btn')!,
+            document.getElementById('input-label')!,
+            systemMsg,
+        ]) {
+            expect(candidates.some(candidate => candidate.element === protectedEl), protectedEl.id || protectedEl.tagName).toBe(false);
+            expect(core.shouldStayOriginal(protectedEl), protectedEl.id || protectedEl.tagName).toBe(true);
+            expect(core.shouldIgnoreMutation(protectedEl), protectedEl.id || protectedEl.tagName).toBe(true);
+            expect(core.resolve(protectedEl.firstChild), protectedEl.id || protectedEl.tagName).toBeNull();
+        }
+        // 会员头部的非消息子文案在 focus 模式下不进入候选。
+        const subtext = document.getElementById('header-subtext')!;
+        expect(candidates.some(candidate => candidate.element === subtext)).toBe(false);
+        expect(core.resolve(subtext.firstChild)).toBeNull();
+
+        // 动态追加的新聊天消息可立即发现，且作者名与时间戳继续忽略。
+        document.getElementById('items')!.insertAdjacentHTML('beforeend', `
+            <yt-live-chat-text-message-renderer id="incoming">
+                <div id="content">
+                    <span id="timestamp">12:35</span>
+                    <yt-live-chat-author-chip><span id="author-name">BobLive</span></yt-live-chat-author-chip>
+                    <span id="message" data-case="dynamic">Just joined the live broadcast, sounds great!</span>
+                </div>
+            </yt-live-chat-text-message-renderer>
+        `);
+        const incoming = document.getElementById('incoming')!;
+        const dynamicMsg = incoming.querySelector<HTMLElement>('[data-case="dynamic"]')!;
+        expect(core.shouldIgnoreMutation(incoming)).toBe(false);
+        expect(core.discover(incoming).map(candidate => candidate.element)).toEqual([dynamicMsg]);
+        expect(core.shouldOmitFromTranslation(incoming.querySelector('#author-name')!)).toBe(true);
+        expect(core.shouldIgnoreMutation(incoming.querySelector('#timestamp')!)).toBe(true);
+    });
+
+    it('YouTube 顶层观看页仍排除 ytd-live-chat-frame 宿主容器，且其它站点不启用直播聊天规则', () => {
+        const document = documentFor(`
+            <ytd-watch-metadata><h1><yt-formatted-string id="video-title">Building a fast browser extension</yt-formatted-string></h1></ytd-watch-metadata>
+            <ytd-live-chat-frame id="chat-host"><yt-live-chat-app><yt-live-chat-text-message-renderer><span id="message">Inline host fallback text</span></yt-live-chat-text-message-renderer></yt-live-chat-app></ytd-live-chat-frame>
+        `);
+        const watchCore = createTranslationCore({url: new URL('https://www.youtube.com/watch?v=jfKfPfyJRdk')});
+        expect(watchCore.discover(document).some(candidate => candidate.element.id === 'video-title')).toBe(true);
+        expect(watchCore.shouldStayOriginal(document.getElementById('chat-host')!)).toBe(true);
+        expect(watchCore.discover(document.getElementById('chat-host')!)).toEqual([]);
+
+        const mobileChatCore = createTranslationCore({url: new URL('https://m.youtube.com/live_chat?v=jfKfPfyJRdk')});
+        expect(mobileChatCore.adapters.some(adapter => adapter.id === 'youtube-live-chat')).toBe(false);
     });
 });

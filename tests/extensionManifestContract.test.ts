@@ -166,7 +166,8 @@ describe('frame UI CSS artifact contract', () => {
     };
     const neteaseMatches = ['https://*.mail.126.com/*', 'https://*.mail.163.com/*', 'https://*.mail.yeah.net/*'];
     const sharedMatches = ['https://*.hf.space/*', 'https://courses.edx.org/*', 'https://disqus.com/embed/comments/*',
-        'https://mail.qq.com/cgi-bin/readmail*', 'https://www.kaggleusercontent.com/kf/*/__results__.html*'];
+        'https://mail.qq.com/cgi-bin/readmail*', 'https://www.kaggleusercontent.com/kf/*/__results__.html*',
+        'https://www.youtube.com/live_chat*', 'https://www.youtube.com/live_chat_replay*'];
     const jsFile = (name: string) => `content-scripts/${name}.js`;
     const cssFile = (name: string) => `content-scripts/${name}.css`;
 
@@ -1498,6 +1499,8 @@ describe('extension manifest capability contract', () => {
         expect(entry).toContain("'https://disqus.com/embed/comments/*'");
         expect(entry).toContain("'https://www.kaggleusercontent.com/kf/*/__results__.html*'");
         expect(entry).toContain("'https://*.hf.space/*'");
+        expect(entry).toContain("'https://www.youtube.com/live_chat*'");
+        expect(entry).toContain("'https://www.youtube.com/live_chat_replay*'");
         expect(entry).toContain("window.location.hostname === 'mail.qq.com'");
         expect(entry).toContain('startQqMailFrameApp(ctx) : startEmbeddedFrameApp(ctx)');
         expect(entry).toContain('allFrames: true');

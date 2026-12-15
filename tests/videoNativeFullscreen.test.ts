@@ -198,18 +198,38 @@ describe('native fullscreen subtitles', () => {
     expect(readNativeFullscreenCues(state)).toEqual([{startMs: 0, durationMs: 1500, text: '&lt;b&gt;A &amp; B&lt;/b&gt;'}]);
   });
 
-  it('prepares hidden, waits for system selection, and restores the observed source only when leaving with FluentRead selected', () => {
-    const f = setup(); f.bridge.sync(); const track = f.tracks[0];
+  it('prepares hidden inline, auto-activates on Safari native fullscreen, toggles native-cue-hidden, and restores observed source on leave', () => {
+    const f = setup();
+    f.videos[0].classList.add('fluent-read-video-native-cue-hidden');
+    f.bridge.sync(); const track = f.tracks[0];
     expect(track.mode).toBe('hidden'); expect(track.cues![0].text).toBe('Original\n译文');
-    f.enter(); expect(track.mode).toBe('hidden'); expect(f.original.mode).toBe('showing');
-    f.select(track); expect(track.mode).toBe('showing'); expect(f.original.mode).toBe('disabled');
+    expect(f.original.mode).toBe('showing');
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(true);
+    f.enter();
+    expect(track.mode).toBe('showing'); expect(f.original.mode).toBe('disabled');
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(false);
+    // 模拟浏览器异步派发 change 事件后仍保留进入前的源轨归属，不误判为用户退选。
+    f.change();
+    expect(track.mode).toBe('showing');
     f.leave(); expect(track.mode).toBe('hidden'); expect(f.original.mode).toBe('showing');
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(true);
+    // 再次进入系统全屏继续自动显示，不需手动在菜单重复勾选。
+    f.enter(); expect(track.mode).toBe('showing'); expect(f.original.mode).toBe('disabled');
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(false);
     f.bridge.destroy(); expect(f.document.querySelector('track')).toBeNull();
+    expect(f.original.mode).toBe('showing');
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(true);
     f.bridge.sync(); expect(f.document.querySelector('track')).toBeNull();
   });
 
-  it('does not reopen Off after late cache changes, duplicate begin, leave and reentry', () => {
-    const f = setup(); f.bridge.sync(); const track = f.tracks[0]; f.enter(); f.select(track); f.select(null);
+  it('does not reopen Off after late cache changes, duplicate begin, leave and reentry, until user reselects FluentRead', () => {
+    const f = setup();
+    f.videos[0].classList.add('fluent-read-video-native-cue-hidden');
+    f.bridge.sync(); const track = f.tracks[0]; f.enter();
+    expect(track.mode).toBe('showing');
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(false);
+    f.select(null);
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(true);
     const add = vi.spyOn(track, 'addCue'), remove = vi.spyOn(track, 'removeCue'), mode = vi.spyOn(track, 'mode', 'set');
     f.state.translation = () => 'new'; f.state.offsetMs = 500; f.state.mode = 'translation-only';
     f.bridge.sync(); f.enter();
@@ -219,14 +239,24 @@ describe('native fullscreen subtitles', () => {
     expect(add).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
     f.leave(); expect(f.original.mode).toBe('disabled');
     f.enter(); expect(track.mode).toBe('hidden'); expect(f.original.mode).toBe('disabled');
+    // 在 hidden 状态下收到无关轨道变更，不改变退选状态。
+    f.change(); expect(track.mode).toBe('hidden');
     f.select(track); expect(track.cues![0].text).toBe('new'); expect(track.cues![0].startTime).toBe(1.5);
+    expect(f.videos[0].classList.contains('fluent-read-video-native-cue-hidden')).toBe(false);
+    // 用户重新手动选择 FluentRead 后，后续退出再进入恢复自动显示。
+    f.leave(); expect(track.mode).toBe('hidden');
+    f.enter(); expect(track.mode).toBe('showing');
     f.bridge.destroy();
   });
 
-  it('does not restore the previous source over another source selected in the system menu', () => {
+  it('does not restore the previous source over another source selected in the system menu or hijack it on reentry', () => {
     const f = setup(); const other = {kind: 'subtitles', mode: 'hidden' as TextTrackMode}; f.sources.push(other);
-    f.bridge.sync(); f.enter(); f.select(f.tracks[0]); f.select(other); f.leave();
-    expect(other.mode).toBe('showing'); expect(f.original.mode).toBe('disabled'); f.bridge.destroy();
+    f.bridge.sync(); f.enter(); expect(f.tracks[0].mode).toBe('showing');
+    f.select(other); f.leave();
+    expect(other.mode).toBe('showing'); expect(f.original.mode).toBe('disabled');
+    f.enter();
+    expect(other.mode).toBe('showing'); expect(f.tracks[0].mode).toBe('hidden');
+    f.bridge.destroy();
   });
 
   it('freezes the source snapshot across duplicate begin and preserves a track already selected before entry', () => {
@@ -240,12 +270,16 @@ describe('native fullscreen subtitles', () => {
     const f = setup(); f.state.mode = 'translation-only'; f.state.translation = () => undefined;
     f.bridge.sync(); f.enter(); expect(f.document.querySelector('track')).toBeNull(); expect(f.original.mode).toBe('showing');
     f.state.translation = () => 'ready'; f.bridge.sync(); const node = f.document.querySelector('track')!, track = f.tracks[0];
-    expect(track.mode).toBe('hidden'); f.select(track);
+    expect(track.mode).toBe('showing'); expect(f.original.mode).toBe('disabled');
     f.state.translation = () => undefined; f.bridge.sync();
     expect(f.document.querySelector('track')).toBe(node); expect(track.mode).toBe('showing'); expect(track.cues).toHaveLength(0);
     expect(f.original.mode).toBe('disabled');
+    // 退出后在空译文状态下再次进入全屏，不提前遮蔽站点原轨；译文返回后自动激活显示。
+    f.leave(); expect(f.original.mode).toBe('showing');
+    f.enter(); expect(track.mode).toBe('hidden'); expect(f.original.mode).toBe('showing');
     f.state.translation = () => 'returned'; f.bridge.sync();
-    expect(f.document.querySelector('track')).toBe(node); expect(track.cues![0].text).toBe('returned');
+    expect(f.document.querySelector('track')).toBe(node); expect(track.mode).toBe('showing');
+    expect(f.original.mode).toBe('disabled'); expect(track.cues![0].text).toBe('returned');
     f.bridge.destroy(); expect(f.original.mode).toBe('showing');
   });
 
@@ -260,8 +294,8 @@ describe('native fullscreen subtitles', () => {
 
   it('does not invent an entry snapshot when attaching to an already fullscreen video', () => {
     const f = setup(); Object.defineProperty(f.videos[0], 'webkitDisplayingFullscreen', {value: true, configurable: true});
-    f.bridge.sync(); expect(f.tracks[0].mode).toBe('hidden');
-    f.select(f.tracks[0]); f.leave(); expect(f.original.mode).toBe('disabled'); f.bridge.destroy();
+    f.bridge.sync(); expect(f.tracks[0].mode).toBe('showing'); expect(f.original.mode).toBe('disabled');
+    f.leave(); expect(f.original.mode).toBe('disabled'); f.bridge.destroy();
   });
 
   it('does not restore sources observed hidden or disabled and ignores metadata', () => {
@@ -338,7 +372,7 @@ describe('native fullscreen subtitles', () => {
 
   it('tolerates unavailable track lists and destroyed source getters without skipping cleanup', () => {
     const f = setup(); Object.defineProperty(f.videos[0], 'textTracks', {get: () => undefined});
-    f.bridge.sync(); f.enter(); expect(f.tracks[0].mode).toBe('hidden'); f.bridge.destroy();
+    f.bridge.sync(); f.enter(); expect(f.tracks[0].mode).toBe('showing'); f.bridge.destroy();
     const g = setup(); g.bridge.sync(); g.enter(); g.select(g.tracks[0]);
     Object.defineProperty(g.original, 'mode', {get: () => { throw Error('destroyed source'); }});
     expect(() => g.leave()).not.toThrow(); g.bridge.destroy();

@@ -173,6 +173,22 @@
     ]
   },
   {
+    "id": "github-file-tree",
+    "name": "GitHub 文件列表与目录树",
+    "allScopes": true,
+    "match": {"hosts": ["github.com"]},
+    "priority": 600,
+    "mode": "augment",
+    "watchIgnore": [
+      "table[aria-labelledby=\"folders-and-files\"]:not(.markdown-body):not(.markdown-body *)",
+      "[data-testid=\"repos-file-tree-container\"]:not(.markdown-body):not(.markdown-body *)"
+    ],
+    "omit": [
+      "table[aria-labelledby=\"folders-and-files\"]:not(.markdown-body):not(.markdown-body *)",
+      "[data-testid=\"repos-file-tree-container\"]:not(.markdown-body):not(.markdown-body *)"
+    ]
+  },
+  {
     "id": "github-code-lines",
     "name": "GitHub 代码行",
     "allScopes": true,

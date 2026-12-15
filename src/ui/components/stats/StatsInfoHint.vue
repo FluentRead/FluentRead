@@ -15,10 +15,10 @@
     :enterable="true"
     :placement="placement"
     popper-class="fr-stats-tooltip-popper"
-    @hide="contentHovered = false"
+    @hide="onTooltipHide"
   >
     <template #content>
-      <div class="fr-stats-tooltip-lines" @mouseenter="contentHovered = true" @mouseleave="contentHovered = false">
+      <div class="fr-stats-tooltip-lines" @mouseenter="onContentEnter" @mouseleave="onContentLeave">
         <slot>{{ content }}</slot>
       </div>
     </template>
@@ -30,8 +30,8 @@
       :data-testid="triggerTestId || undefined"
       :aria-label="label || content"
       @focus="openFromFocus"
-      @blur="!contentHovered && tooltip?.onClose()"
-      @keydown.esc.stop="tooltip?.hide()"
+      @blur="onTriggerBlur"
+      @keydown.esc.stop="onTriggerEscape"
     >
       <UiIcon :name="icon" :size="size" />
     </button>
@@ -39,9 +39,10 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, ref} from 'vue'
+import {computed, ref} from 'vue'
 import {ElTooltip, type TooltipInstance} from 'element-plus'
 import UiIcon from '@/src/ui/components/UiIcon.vue'
+import {useShadowTooltip} from '@/src/ui/useShadowTooltip'
 
 const props = withDefaults(defineProps<{
   content?: string
@@ -65,15 +66,18 @@ const toneClass = computed(() => props.tone === 'default' ? '' : `fr-stats-hint-
 
 const trigger = ref<HTMLButtonElement | null>(null)
 const tooltip = ref<TooltipInstance>()
-const teleported = ref(true)
-const contentHovered = ref(false)
-
-onMounted(() => {
-  teleported.value = !(trigger.value?.getRootNode() instanceof ShadowRoot)
+const {
+  teleported,
+  openFromFocus,
+  onTriggerBlur,
+  onTriggerEscape,
+  onContentEnter,
+  onContentLeave,
+  onTooltipHide,
+} = useShadowTooltip({
+  trigger,
+  tooltip,
+  popperSelector: '.fr-stats-tooltip-popper',
+  defaultTeleported: true,
 })
-
-function openFromFocus(event: FocusEvent): void {
-  if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.fr-stats-tooltip-popper')) return
-  tooltip.value?.onOpen(event)
-}
 </script>

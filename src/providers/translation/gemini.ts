@@ -10,7 +10,7 @@
 import {method} from "@/src/core/config/constants";
 import {geminiMsgTemplate} from '@/src/services/translation/templates';
 import {resolveConfiguredModel} from "@/src/core/config/catalog";
-import {appendOptionalHeader} from './auth';
+import {appendOptionalHeader, resolveGeminiEndpoint} from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
@@ -27,14 +27,12 @@ async function gemini(message: TranslationProviderRequest<string>) {
         message.modelOverride || current.model[service],
         current.customModel[service],
     );
-    const rawProxyUrl = current.proxy[service]?.trim() || "";
-    const proxyUrl = rawProxyUrl
-        .replace("{model}", encodeURIComponent(model))
-        .replace("{key}", encodeURIComponent(current.token[service] || ""));
-
-    const usesOfficialEndpoint = !rawProxyUrl;
-    const url = proxyUrl
-        || `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const {url, usesOfficialEndpoint} = resolveGeminiEndpoint({
+        rawProxy: current.proxy[service],
+        officialUrl: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        model,
+        apiKey: current.token[service] || '',
+    });
 
     const headers = new Headers({'Content-Type': 'application/json'});
     // 官方 Gemini REST 请求使用 x-goog-api-key；代理不自动追加该头部，

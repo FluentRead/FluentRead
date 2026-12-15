@@ -11,7 +11,7 @@ import {mergeCustomBody} from '@/src/core/config/customBody';
 import {services} from '@/src/core/config/catalog';
 import {resolveDoubaoSeedTranslationLanguage} from '@/src/core/config/doubaoSeedTranslation';
 import {currentConfiguredModel} from '@/src/services/translation/templates';
-import {getTranslationProviderLanguages, requireTranslationProviderConfig, observeTranslationHttpResponse, reportTranslationModelUsage, reportTranslationModelUsageFailure} from '@/src/services/translation/requestSnapshot';
+import {getTranslationProviderLanguages, getTranslationRequestScheduler, requireTranslationProviderConfig, reportTranslationModelUsage, reportTranslationModelUsageFailure} from '@/src/services/translation/requestSnapshot';
 import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
 import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
@@ -59,6 +59,14 @@ export function resolveDoubaoSeedTranslationEndpoint(
     return buildOpenAIApiEndpoint(endpoint, 'responses');
 }
 
+function createDoubaoTimeoutError(): Error {
+    return Object.assign(new Error('当前翻译服务请求超时，请稍后重试。'), {
+        name: 'TimeoutError',
+        kind: 'timeout',
+        retryable: true,
+    });
+}
+
 async function translateSingle(
     message: TranslationProviderRequest<string | string[]>,
     current: TranslationProviderConfigSnapshot,
@@ -68,14 +76,16 @@ async function translateSingle(
     configuredModel: string,
     targetLanguage: string,
     sourceLanguage: string | undefined,
+    deadlineAt: number,
 ): Promise<string> {
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 0) throw createDoubaoTimeoutError();
+
     const headers = new Headers({'Content-Type': 'application/json'});
     appendOptionalBearer(headers, current.token[service]);
 
-    // broker 数值是扣除排队/摘要后的预算；直接 provider 调用才使用冻结配置默认值。
-    const timeoutMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
-        ? Math.max(1, Math.floor(message.requestTimeoutMs)) : normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs);
-    const abortContext = createRuntimeAbortContext(timeoutMs, message.abortSignal);
+    const abortContext = createRuntimeAbortContext(remainingMs, message.abortSignal);
+    const schedulerContext = getTranslationRequestScheduler(message);
     const startedAt = Date.now();
     let attemptReported = false;
     try {
@@ -91,12 +101,18 @@ async function translateSingle(
             )),
             signal: abortContext.signal,
         });
-        observeTranslationHttpResponse(message, response);
+        const cooldownError = schedulerContext?.scheduler.observeResponse(
+            schedulerContext.identity,
+            response,
+            schedulerContext.lease,
+            schedulerContext.deadlineAt,
+        );
 
         if (!response.ok) {
             reportTranslationModelUsageFailure(message, undefined, startedAt, configuredModel, response.status);
             attemptReported = true;
             cancelUnreadResponseBody(response);
+            if (cooldownError) throw cooldownError;
             throw createHttpStatusError(response, '火山方舟翻译请求失败');
         }
 
@@ -132,7 +148,7 @@ async function translateSingle(
         return text;
     } catch (error) {
         const failure = abortContext.didTimeout()
-            ? Object.assign(new Error('当前翻译服务请求超时，请稍后重试。'), {name: 'TimeoutError', kind: 'timeout', retryable: true})
+            ? createDoubaoTimeoutError()
             : error;
         if (!attemptReported) {
             reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel);
@@ -160,14 +176,23 @@ async function doubaoSeedTranslation(
     if (source && source === target) return message.origin;
 
     const url = resolveDoubaoSeedTranslationEndpoint(current, service);
+    // broker 数值是扣除排队/摘要后的预算；直接 provider 调用才使用冻结配置默认值。
+    // 批量串行共享同一截止时间，避免 N 段累计膨胀为 N × timeout。
+    const budgetMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
+        ? Math.max(1, Math.floor(message.requestTimeoutMs))
+        : normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs);
+    const deadlineAt = Date.now() + budgetMs;
     const translateOne = (origin: string) => translateSingle(
-        message, current, service, origin, url, configuredModel, target, source,
+        message, current, service, origin, url, configuredModel, target, source, deadlineAt,
     );
 
     // 翻译模型每次只接受一段原文；图片等批量入口的多段原文按顺序串行，保持等长数组契约。
     if (!Array.isArray(message.origin)) return translateOne(message.origin);
     const translations: string[] = [];
-    for (const origin of message.origin) translations.push(await translateOne(origin));
+    for (const origin of message.origin) {
+        if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
+        translations.push(await translateOne(origin));
+    }
     return translations;
 }
 

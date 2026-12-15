@@ -15,10 +15,10 @@
     :enterable="true"
     :placement="placement"
     popper-class="fluentread-glossary-tip-popper"
-    @hide="contentHovered = false"
+    @hide="onTooltipHide"
   >
     <template #content>
-      <div @mouseenter="contentHovered = true" @mouseleave="contentHovered = false">{{ content }}</div>
+      <div @mouseenter="onContentEnter" @mouseleave="onContentLeave">{{ content }}</div>
     </template>
     <button
       ref="trigger"
@@ -26,8 +26,8 @@
       class="glossary-help-tip"
       :aria-label="label || content"
       @focus="openFromFocus"
-      @blur="!contentHovered && tooltip?.onClose()"
-      @keydown.esc.stop="tooltip?.hide()"
+      @blur="onTriggerBlur"
+      @keydown.esc.stop="onTriggerEscape"
     >
       <UiIcon name="info" :size="15" />
     </button>
@@ -35,9 +35,10 @@
 </template>
 
 <script setup lang="ts">
-import {onMounted, ref} from 'vue';
+import {ref} from 'vue';
 import {ElTooltip, type TooltipInstance} from 'element-plus';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
+import {useShadowTooltip} from '@/src/ui/useShadowTooltip';
 
 withDefaults(defineProps<{
   content: string;
@@ -46,18 +47,16 @@ withDefaults(defineProps<{
 }>(), {placement: 'top'});
 
 const trigger = ref<HTMLButtonElement | null>(null);
-const teleported = ref(false);
-onMounted(() => {
-  teleported.value = !(trigger.value?.getRootNode() instanceof ShadowRoot);
-});
-
 const tooltip = ref<TooltipInstance>();
-const contentHovered = ref(false);
-
-function openFromFocus(event: FocusEvent): void {
-  if (typeof Element !== 'undefined' && event.relatedTarget instanceof Element && event.relatedTarget.closest('.fluentread-glossary-tip-popper')) return;
-  tooltip.value?.onOpen(event);
-}
+const {
+  teleported,
+  openFromFocus,
+  onTriggerBlur,
+  onTriggerEscape,
+  onContentEnter,
+  onContentLeave,
+  onTooltipHide,
+} = useShadowTooltip({trigger, tooltip, popperSelector: '.fluentread-glossary-tip-popper'});
 </script>
 
 <style scoped>

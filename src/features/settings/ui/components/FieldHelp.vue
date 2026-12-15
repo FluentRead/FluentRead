@@ -5,33 +5,35 @@
  * 模块边界：只负责展示调用方提供的已本地化说明，不保存配置、不执行表单动作或网络请求。
  -->
 <template>
-  <el-tooltip ref="tooltip" :content="content" :teleported="teleported" trigger="hover" :show-after="200" :hide-after="600" :enterable="true" :placement="placement" popper-class="fluentread-field-help-popper" @hide="contentHovered = false">
-    <template #content><div @mouseenter="contentHovered = true" @mouseleave="contentHovered = false"><slot name="content">{{ content }}</slot></div></template>
-    <button ref="trigger" type="button" class="field-help" :class="buttonClass" :aria-label="label || content" @focus="openFromFocus" @blur="!contentHovered && tooltip?.onClose()" @keydown.esc.stop="tooltip?.hide()">
+  <el-tooltip ref="tooltip" :content="content" :teleported="teleported" trigger="hover" :show-after="200" :hide-after="600" :enterable="true" :placement="placement" popper-class="fluentread-field-help-popper" @hide="onTooltipHide">
+    <template #content><div @mouseenter="onContentEnter" @mouseleave="onContentLeave"><slot name="content">{{ content }}</slot></div></template>
+    <button ref="trigger" type="button" class="field-help" :class="buttonClass" :aria-label="label || content" @focus="openFromFocus" @blur="onTriggerBlur" @keydown.esc.stop="onTriggerEscape">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7h.01" /></svg>
     </button>
   </el-tooltip>
 </template>
 <script setup lang="ts">
-import {onMounted, ref} from 'vue'
+import {ref} from 'vue'
 import {ElTooltip, type TooltipInstance} from 'element-plus'
+import {useShadowTooltip} from '@/src/ui/useShadowTooltip'
 withDefaults(defineProps<{
   content: string
   label?: string
   buttonClass?: string
   placement?: 'top' | 'top-start' | 'top-end' | 'bottom' | 'bottom-start' | 'bottom-end' | 'left' | 'right'
 }>(), {placement: 'top'})
-const trigger = ref<HTMLButtonElement | null>(null)
-const teleported = ref(false)
-onMounted(() => { teleported.value = !(trigger.value?.getRootNode() instanceof ShadowRoot) })
 // Element Plus 仅在单一 hover 触发下处理提示内容的移入；键盘焦点复用其延迟控制。
+const trigger = ref<HTMLButtonElement | null>(null)
 const tooltip = ref<TooltipInstance>()
-const contentHovered = ref(false)
-function openFromFocus(event: FocusEvent): void {
-  // 内容可能已卸载，直接检查焦点来源；关闭后返还按钮的焦点不应再次打开提示。
-  if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.fluentread-field-help-popper')) return
-  tooltip.value?.onOpen(event)
-}
+const {
+  teleported,
+  openFromFocus,
+  onTriggerBlur,
+  onTriggerEscape,
+  onContentEnter,
+  onContentLeave,
+  onTooltipHide,
+} = useShadowTooltip({trigger, tooltip, popperSelector: '.fluentread-field-help-popper'})
 </script>
 <style scoped>
 .field-help { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; color: var(--muted); background: transparent; cursor: help; vertical-align: middle; }

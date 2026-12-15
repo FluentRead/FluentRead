@@ -1,0 +1,22 @@
+{
+  "messages": {
+    "video.sharedModel.title": "跨浏览器共享模型",
+    "video.sharedModel.available": "共享目录可用",
+    "video.sharedModel.removeLocalCopy": "清除本机副本",
+    "video.sharedModel.moveToShared": "迁移到共享目录",
+    "video.sharedModel.moving": "正在迁移模型",
+    "video.sharedModel.downloadToShared": "下载到共享目录",
+    "video.sharedModel.helpLabel": "共享模型目录说明",
+    "video.sharedModel.helpContent": "在每个浏览器中选择同一文件夹；Whisper 文件写入 FluentRead/whisper 子目录。已有模型可迁移到共享目录。断开只移除本浏览器授权，不会删除共享文件。",
+    "video.sharedModel.unsupportedNotice": "当前浏览器不支持目录共享，仍可使用浏览器内模型。",
+    "video.sharedModel.statusUnsupported": "目录共享不可用",
+    "video.sharedModel.statusUnconfigured": "未连接；模型继续保存在此浏览器中。",
+    "video.sharedModel.statusAuthorized": "已授权；新模型会保存到共享目录。",
+    "video.sharedModel.statusNeedsReauth": "需要重新授权；请选择同一文件夹以继续使用。",
+    "video.sharedModel.reauthorizeOrChange": "重新授权或更换文件夹",
+    "video.sharedModel.chooseFolder": "选择共享文件夹",
+    "video.sharedModel.disconnect": "断开共享",
+    "video.sharedModel.cancelling": "取消中…"
+  },
+  "legacy": {}
+}

@@ -421,6 +421,11 @@ describe('CLI verifier, shell build scripts, and GitHub Actions workflow', () =>
         expect(workflow).toContain('build-minimal-wllama-wasm.sh');
         expect(workflow).toContain('verify-minimal-wasm.mjs');
         expect(workflow).toContain('upload-artifact@v4');
+        expect(workflow).not.toContain('resolve/master/');
+        expect(workflow).toContain('PINNED_WHISPER_TINY_COMMIT:');
+        expect(workflow).toContain('onnx==${PINNED_ONNX_PY_VERSION}');
+        expect(workflow).toContain('flatbuffers==${PINNED_FLATBUFFERS_PY_VERSION}');
+        expect((workflow.match(/sha256sum --check --strict/gu) ?? []).length).toBe(2);
     });
 });
 

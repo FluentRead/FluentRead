@@ -70,7 +70,7 @@ async function translateChunk(provider: FreeWebProvider, text: string, from: str
     try {
         if (signal?.aborted) throw abortErrorFromSignal(signal);
         if (!response.ok) throw createHttpStatusError(response, provider === 'yandexFree' ? 'Yandex 翻译请求失败' : '请求失败');
-        const result = await readJsonResponse<WebResponse | null>(response);
+        const result = await readJsonResponse<WebResponse | null>(response, undefined, signal);
         if (signal?.aborted) throw abortErrorFromSignal(signal);
         let value: unknown;
         if (provider === 'yandexFree') {

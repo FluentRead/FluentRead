@@ -96,9 +96,17 @@ function mountPanel(propsObj: InstanceType<typeof LocalMediaTranscriptionPanel>[
         nextSibling: node => node.nextSibling,
         patchProp: (node, key, previous, next) => {
             if (/^on[A-Z]/.test(key)) {
-                const event = key.slice(2).toLowerCase();
-                if (previous) node.removeEventListener(event, previous);
-                if (next) node.addEventListener(event, next);
+                const modifiers = key.match(/(?:Once|Capture|Passive)+$/u)?.[0] ?? '';
+                const event = key.slice(2, key.length - modifiers.length).toLowerCase();
+                const options = modifiers
+                    ? {
+                        once: modifiers.includes('Once'),
+                        capture: modifiers.includes('Capture'),
+                        passive: modifiers.includes('Passive'),
+                    }
+                    : undefined;
+                if (previous) node.removeEventListener(event, previous, options);
+                if (next) node.addEventListener(event, next, options);
             } else if (key === 'class') {
                 node.setAttribute('class', Array.isArray(next) ? next.filter(Boolean).join(' ') : String(next || ''));
             } else if (key === 'value') {
@@ -831,5 +839,128 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
         expect(document.querySelector('[data-local-media-studio]')).toBeNull();
 
         unmount();
+    });
+
+    it('长字幕列表启用虚拟窗口渲染、二分查找当前字幕、移除叠层 aria-live 并在卸载时取消待执行滚动帧', async () => {
+        const config = vue.reactive(new Config());
+        config.uiLanguage = 'zh-CN';
+        config.to = 'zh-Hans';
+        config.videoTranslationEnabled = true;
+        config.videoLocalModel = 'small';
+
+        const totalSentences = 60;
+        let windowCall = 0;
+        const speech = makeSpeechPcm(125);
+        const sendMessage = vi.fn<(msg: unknown) => Promise<unknown>>(async (msg: unknown) => {
+            const payload = msg as {type: string};
+            if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+            }
+            if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                const callIndex = windowCall++;
+                const count = callIndex === 0 ? 5 : 14;
+                const offset = callIndex === 0 ? 0 : 5 + (callIndex - 1) * 14;
+                const windowSegments = Array.from({length: count}, (_, i) => ({
+                    startMs: (callIndex === 0 ? 1000 : 1800) + i * 1600,
+                    endMs: (callIndex === 0 ? 2200 : 3000) + i * 1600,
+                    text: `Long transcript sentence number ${offset + i + 1}.`,
+                }));
+                return {
+                    success: true,
+                    text: windowSegments.map(s => s.text).join(' '),
+                    segments: windowSegments,
+                };
+            }
+            return {success: true};
+        });
+        const translateText = vi.fn(async (text: string) => `译:${text}`);
+
+        const rafQueue = new Map<number, FrameRequestCallback>();
+        let nextRafId = 1;
+        const cancelAnimationFrameMock = vi.fn((id: number) => { rafQueue.delete(id); });
+        const requestAnimationFrameMock = vi.fn((cb: FrameRequestCallback) => {
+            const id = nextRafId++;
+            rafQueue.set(id, cb);
+            return id;
+        });
+
+        const {document, window, unmount} = mountPanel({
+            config,
+            active: true,
+            sendMessage,
+            translateText,
+            decodePorts: {
+                decodeAudioData: async () => ({
+                    duration: 125,
+                    length: speech.length,
+                    numberOfChannels: 1,
+                    sampleRate: VIDEO_AI_SAMPLE_RATE,
+                    getChannelData: () => speech,
+                } as unknown as AudioBuffer),
+            },
+        });
+        vi.stubGlobal('requestAnimationFrame', requestAnimationFrameMock);
+        vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrameMock);
+        await flush();
+
+        const input = document.querySelector<HTMLInputElement>('[data-local-media-input]')!;
+        Object.defineProperty(input, 'files', {value: [makeFakeFile('long-talk.mp4', 'video/mp4', 16384)], configurable: true});
+        input.dispatchEvent(new window.Event('change', {bubbles: true}));
+        await flush();
+
+        document.querySelector<HTMLButtonElement>('[data-local-media-action="transcribe"]')!.click();
+        await vi.waitFor(() => expect(document.querySelector('[data-local-media-status]')?.textContent).toContain('已生成'));
+        await flush();
+
+        // 虚拟窗口限制实际 DOM 节点数远小于总句数，且带底部虚拟占位
+        const listEl = document.querySelector<HTMLElement>('[data-local-media-sentences]')!;
+        const initialItems = listEl.querySelectorAll('[data-sentence-index]');
+        expect(initialItems.length).toBeGreaterThan(0);
+        expect(initialItems.length).toBeLessThan(totalSentences);
+        expect(listEl.getAttribute('style')).toContain('padding-bottom:');
+
+        // 二分查找覆盖首句前无命中、句间空白无命中、以及后半段精确命中，且字幕叠层无 aria-live
+        const video = document.querySelector<HTMLVideoElement>('video[data-local-media-player]')!;
+        Object.defineProperty(video, 'currentTime', {value: 0.2, writable: true, configurable: true});
+        video.dispatchEvent(new window.Event('timeupdate'));
+        await flush();
+        expect(document.querySelector('[data-local-media-overlay]')).toBeNull();
+
+        video.currentTime = 2.35; // 第一句 (1000..2200) 与第二句 (2600..3800) 之间的空白
+        video.dispatchEvent(new window.Event('timeupdate'));
+        await flush();
+        expect(document.querySelector('[data-local-media-overlay]')).toBeNull();
+
+        video.currentTime = 90.5; // 命中后半段字幕，验证二分查找右侧区间
+        video.dispatchEvent(new window.Event('timeupdate'));
+        await flush();
+        const overlay = document.querySelector('[data-local-media-overlay]')!;
+        expect(overlay).not.toBeNull();
+        expect(overlay.hasAttribute('aria-live')).toBe(false);
+        expect(document.querySelector('[data-local-media-cue-source]')?.textContent).toMatch(/^Long transcript sentence number (?:4\d|5\d|6\d)\.$/);
+
+        // 连续触发两次 scroll 通过 rAF 合并为 1 次，并滑动窗口至中段
+        Object.defineProperty(listEl, 'scrollTop', {value: 1400, writable: true, configurable: true});
+        listEl.dispatchEvent(new window.Event('scroll'));
+        listEl.dispatchEvent(new window.Event('scroll'));
+        expect(requestAnimationFrameMock).toHaveBeenCalledTimes(1);
+        const firstCallback = [...rafQueue.values()][0];
+        rafQueue.clear();
+        firstCallback(16);
+        await flush();
+
+        const scrolledIndices = [...listEl.querySelectorAll('[data-sentence-index]')]
+            .map(el => Number(el.getAttribute('data-sentence-index')));
+        expect(scrolledIndices[0]).toBeGreaterThan(10);
+        expect(listEl.getAttribute('style')).toContain('padding-top:');
+
+        // 再次安排滚动帧并在执行前卸载，确认 cancelAnimationFrame 被调用清理
+        listEl.scrollTop = 1800;
+        listEl.dispatchEvent(new window.Event('scroll'));
+        expect(rafQueue.size).toBe(1);
+        unmount();
+        unmountActive = undefined;
+        expect(cancelAnimationFrameMock).toHaveBeenCalledTimes(1);
+        expect(rafQueue.size).toBe(0);
     });
 });

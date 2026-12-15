@@ -1,0 +1,41 @@
+{
+  "messages": {
+    "video.sharedModel.title": "跨瀏覽器共享模型",
+    "video.sharedModel.available": "共享目錄可用",
+    "video.sharedModel.removeLocalCopy": "清除本機副本",
+    "video.sharedModel.moveToShared": "遷移到共享目錄",
+    "video.sharedModel.moving": "正在遷移模型",
+    "video.sharedModel.downloadToShared": "下載到共享目錄",
+    "video.sharedModel.helpLabel": "共享模型目錄說明",
+    "video.sharedModel.helpContent": "在每個瀏覽器中選擇同一資料夾；Whisper 檔案寫入 FluentRead/whisper 子目錄。已有模型可遷移到共享目錄。斷開只移除本瀏覽器授權，不會刪除共享檔案。",
+    "video.sharedModel.unsupportedNotice": "當前瀏覽器不支援目錄共享，仍可使用瀏覽器內模型。",
+    "video.sharedModel.statusUnsupported": "目錄共享不可用",
+    "video.sharedModel.statusUnconfigured": "未連線；模型繼續儲存在此瀏覽器中。",
+    "video.sharedModel.statusAuthorized": "已授權；新模型會儲存到共享目錄。",
+    "video.sharedModel.statusNeedsReauth": "需要重新授權；請選擇同一資料夾以繼續使用。",
+    "video.sharedModel.reauthorizeOrChange": "重新授權或更換資料夾",
+    "video.sharedModel.chooseFolder": "選擇共享資料夾",
+    "video.sharedModel.disconnect": "斷開共享",
+    "video.sharedModel.cancelling": "取消中…"
+  },
+  "legacy": {
+    "无法打开共享模型目录，请重试": "無法開啟共享模型目錄，請重試",
+    "无法断开共享模型目录，请重试": "無法斷開共享模型目錄，請重試",
+    "无法读取共享模型目录状态，请重试": "無法讀取共享模型目錄狀態，請重試",
+    "模型迁移失败，请重试": "模型遷移失敗，請重試",
+    "共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹": "共享模型目錄需要重新授權，請在本機 AI 字幕設定中重新選擇同一資料夾",
+    "请先在本地 AI 字幕设置中选择共享模型文件夹": "請先在本機 AI 字幕設定中選擇共享模型資料夾",
+    "浏览器缓存中的模型文件不完整，请先重新下载": "瀏覽器快取中的模型檔案不完整，請先重新下載",
+    "共享模型文件校验失败，请重试迁移": "共享模型檔案驗證失敗，請重試遷移",
+    "共享模型文件长度不完整，请重试": "共享模型檔案長度不完整，請重試",
+    "共享模型文件响应无效，请重试下载": "共享模型檔案回應無效，請重試下載",
+    "模型正在使用或下载，请结束后再迁移": "模型正在使用或下載，請結束後再遷移",
+    "无法读取模型缓存（读取超时），请重试": "無法讀取模型快取（讀取逾時），請重試",
+    "不支持本地模型缓存": "不支援本機模型快取",
+    "模型存储空间不足，请清理缓存后重试": "模型儲存空間不足，請清理快取後重試",
+    "模型下载超时，请检查网络后重试": "模型下載逾時，請檢查網路後重試",
+    "模型下载已取消": "模型下載已取消",
+    "本地模型运行时启动失败，请重试": "本機模型執行階段啟動失敗，請重試",
+    "取消下载超时": "取消下載逾時"
+  }
+}

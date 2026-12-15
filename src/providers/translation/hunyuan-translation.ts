@@ -15,6 +15,7 @@ import {getTranslationProviderLanguages, requireTranslationProviderConfig, obser
 import {createHttpStatusError, createProviderCodeError, readJsonResponse} from '@/src/platform/http/errors';
 import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
+import {resolveHttpProxyUrl} from './auth';
 import {hmacSha256, sha256Hex, toHex} from './cloud/signature';
 import {normalizeHunyuanUsage} from './usage';
 
@@ -121,7 +122,7 @@ async function hunyuanTranslation(message: TranslationProviderRequest<string>) {
     const requestBodyStr = JSON.stringify(requestBody);
     const timestamp = Math.floor(Date.now() / 1000);
     const authorization = await createHunyuanSignature(requestBodyStr, timestamp, secretId, secretKey);
-    const url = current.proxy[service] || 'https://hunyuan.tencentcloudapi.com/';
+    const url = resolveHttpProxyUrl(current.proxy[service], 'https://hunyuan.tencentcloudapi.com/', '腾讯混元代理地址');
 
     const startedAt = Date.now();
     let attemptReported = false;
@@ -149,7 +150,7 @@ async function hunyuanTranslation(message: TranslationProviderRequest<string>) {
             throw createHttpStatusError(response, '腾讯混元翻译请求失败');
         }
 
-        const result = await readJsonResponse<any>(response, '腾讯混元翻译返回的不是有效 JSON');
+        const result = await readJsonResponse<any>(response, '腾讯混元翻译返回的不是有效 JSON', message.abortSignal);
         const reportedModel = result?.Response?.Model;
         const actualModel = typeof reportedModel === 'string' && reportedModel.trim()
             ? reportedModel

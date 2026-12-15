@@ -5,7 +5,14 @@ import {copyFile, mkdtemp, mkdir, readFile, rm, unlink, writeFile} from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {EXPECTED_TARGETS, finalizeRelease, validateReleaseVersion} from '../scripts/release/manifest.mjs';
+import {
+    EXPECTED_TARGETS,
+    buildZoteroUpdatesManifest,
+    finalizeRelease,
+    validateReleaseVersion,
+    validateZoteroUpdatesManifest,
+    verifyZoteroUpdatesAgainstRelease,
+} from '../scripts/release/manifest.mjs';
 import {validatePreparedRelease} from '../scripts/release/publish.mjs';
 
 async function amoFixture(t, manifestText) {
@@ -154,4 +161,112 @@ test('directory traversal and false component version metadata are rejected', as
     fragment.assets[0].fileName = '../outside.zip';
     await writeFile(filename, JSON.stringify(fragment));
     await assert.rejects(finalizeRelease(options), /Unsafe asset metadata/);
+});
+
+test('finalizeRelease generates and verifies Zotero updates.json preserving prior versions', async t => {
+    const options = await fixture(t);
+    const addonId = 'fluentread@fluentread.app';
+    await writeFile(path.join(options.root, 'integrations/zotero/manifest.json'), JSON.stringify({
+        manifest_version: 2,
+        version: '1.1.0',
+        applications: {zotero: {id: addonId, strict_min_version: '7.0', strict_max_version: '10.*'}},
+    }));
+    const priorEntry = {
+        version: '1.0.0',
+        update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v1.0.0/fluent-read-1.0.0-zotero.xpi',
+        update_hash: `sha256:${'1'.repeat(64)}`,
+        applications: {zotero: {strict_min_version: '7.0', strict_max_version: '9.*'}},
+    };
+    await writeFile(path.join(options.root, 'integrations/zotero/updates.json'), JSON.stringify({
+        addons: {[addonId]: {updates: [priorEntry]}},
+    }, null, 2));
+    await unlink(path.join(options.root, 'reports/release/assets/zotero.zip'));
+    await writeFile(path.join(options.root, 'reports/release/assets/fluent-read-1.2.3-zotero.xpi'), 'zotero-xpi-bytes');
+    await writeFile(path.join(options.root, 'reports/release/fragments/zotero.json'), JSON.stringify({
+        productVersion: '1.2.3',
+        userscriptVersion: '2.0.2',
+        assets: [{target: 'zotero', version: '1.1.0', fileName: 'fluent-read-1.2.3-zotero.xpi', signed: false, kind: 'zotero-plugin'}],
+    }));
+
+    const manifest = await finalizeRelease(options);
+    const zoteroAsset = manifest.assets.find(asset => asset.target === 'zotero');
+    const generatedPath = path.join(options.directory, 'zotero-updates.json');
+    const generated = JSON.parse(await readFile(generatedPath, 'utf8'));
+    assert.equal(generated.addons[addonId].updates.length, 2);
+    assert.deepEqual(generated.addons[addonId].updates[0], priorEntry);
+    assert.deepEqual(generated.addons[addonId].updates[1], {
+        version: '1.1.0',
+        update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v1.2.3/fluent-read-1.2.3-zotero.xpi',
+        update_hash: `sha256:${zoteroAsset.sha256}`,
+        applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+    });
+
+    const verified = await verifyZoteroUpdatesAgainstRelease({
+        root: options.root,
+        updatesPath: generatedPath,
+        releaseManifestPath: path.join(options.directory, 'assets/release-manifest.json'),
+    });
+    assert.deepEqual(verified, generated);
+
+    // Re-running buildZoteroUpdatesManifest for the same version upserts deterministically without duplicates.
+    const rebuilt = buildZoteroUpdatesManifest({
+        existing: generated,
+        addonId,
+        version: '1.1.0',
+        minVersion: '7.0',
+        maxVersion: '10.*',
+        repository: options.repository,
+        tag: options.tag,
+        fileName: zoteroAsset.name,
+        sha256: zoteroAsset.sha256,
+    });
+    assert.deepEqual(rebuilt, generated);
+
+    // Rejects tampered hash or mismatched link against release-manifest.json.
+    const tampered = structuredClone(generated);
+    tampered.addons[addonId].updates[1].update_hash = `sha256:${'0'.repeat(64)}`;
+    await writeFile(generatedPath, JSON.stringify(tampered));
+    await assert.rejects(verifyZoteroUpdatesAgainstRelease({
+        root: options.root,
+        updatesPath: generatedPath,
+        releaseManifestPath: path.join(options.directory, 'assets/release-manifest.json'),
+    }), /update_hash mismatch/);
+
+    assert.throws(() => validateZoteroUpdatesManifest({
+        addons: {[addonId]: {updates: [{...priorEntry, update_link: 'http://insecure.example/a.xpi'}]}},
+    }, {addonId, expectedVersion: '1.0.0'}), /invalid update_link/);
+
+    // Prerelease tag produces verifiable preview zotero-updates.json while stable validator rejects prerelease URLs.
+    const prereleaseManifest = await finalizeRelease({...options, tag: 'v1.2.3-preview.1'});
+    const prereleaseVerified = await verifyZoteroUpdatesAgainstRelease({
+        root: options.root,
+        updatesPath: generatedPath,
+        releaseManifestPath: path.join(options.directory, 'assets/release-manifest.json'),
+    });
+    assert.equal(prereleaseManifest.prerelease, true);
+    assert.match(prereleaseVerified.addons[addonId].updates[1].update_link, /\/v1\.2\.3-preview\.1\//);
+    assert.throws(() => validateZoteroUpdatesManifest(prereleaseVerified, {
+        addonId,
+        expectedVersion: '1.1.0',
+    }), /invalid update_link/);
+
+    // Verify sync preserves distinct entries already present in destination updates.json.
+    const extraPriorEntry = {
+        version: '0.9.0',
+        update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.9.0/fluent-read-0.9.0-zotero.xpi',
+        update_hash: `sha256:${'2'.repeat(64)}`,
+        applications: {zotero: {strict_min_version: '7.0', strict_max_version: '9.*'}},
+    };
+    const mergedExisting = buildZoteroUpdatesManifest({
+        existing: {addons: {[addonId]: {updates: [extraPriorEntry, priorEntry]}}},
+        addonId,
+        version: '1.1.0',
+        minVersion: '7.0',
+        maxVersion: '10.*',
+        repository: options.repository,
+        tag: options.tag,
+        fileName: zoteroAsset.name,
+        sha256: zoteroAsset.sha256,
+    });
+    assert.deepEqual(mergedExisting.addons[addonId].updates.map(item => item.version), ['0.9.0', '1.0.0', '1.1.0']);
 });

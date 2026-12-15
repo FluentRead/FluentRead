@@ -1,6 +1,5 @@
 import {siteRuleTextRows} from '@/src/core/i18n/messages/siteRules';
 import {createUiLanguageBundleFiles} from '@/src/core/i18n/bundles';
-import {translateSharedVideoModelText} from '@/src/features/settings/model/sharedVideoModelText';
 import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {describe, expect, it} from 'vitest';
@@ -1075,11 +1074,8 @@ describe('i18n 全量界面扫描', () => {
       if (source === '今日はいい天気ですね。' && files.length === 1 && files[0] === readingPreviewFile) continue;
       for (const locale of ['en-US', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
         for (const file of files) {
-          // 共享目录文案只由扩展设置加载，按该组件实际使用的本地词典与公共回退共同验收。
-          const local = file === 'src/features/settings/ui/VideoLocalModelSettings.vue'
-            ? translateSharedVideoModelText(source, locale) : undefined;
           const extension = extensionCopyOwners.has(file) ? extensionLegacyText.get(getUiLanguageBundlePath(locale))?.[source] : undefined;
-          const result = local ?? translateServiceLabel(source, locale) ?? extension ?? translateLegacyText(source, locale);
+          const result = translateServiceLabel(source, locale) ?? extension ?? translateLegacyText(source, locale);
           if (/[\u3400-\u9fff]/u.test(result)) missing.push(`${locale} ${file}: ${source}`);
         }
       }
@@ -1548,6 +1544,23 @@ describe('legacy compound whitespace boundaries', () => {
     expect(expanded.legacyText['ASCII']).toBe('ASCII');
     expect(expanded.legacyText['简测前']).toBe('前：簡測前');
     expect(expanded.legacyText['固定']).toBe('Fixed');
+  });
+
+  it('zh-TW 的 legacy-overrides 与 legacy-corrections 完整对齐 en-US 全部词条，且 settings.harness.promptContent 覆盖八语', () => {
+    for (const folder of ['legacy-overrides', 'legacy-corrections'] as const) {
+      const enKeys = Object.keys(JSON.parse(readFileSync(join(process.cwd(), 'src/core/i18n/messages', folder, 'en-US.json'), 'utf8')) as Record<string, string>);
+      const twDict = JSON.parse(readFileSync(join(process.cwd(), 'src/core/i18n/messages', folder, 'zh-TW.json'), 'utf8')) as Record<string, string>;
+      const missing = enKeys.filter((key) => !(key in twDict));
+      expect(missing, `${folder}/zh-TW.json missing keys`).toEqual([]);
+      for (const key of enKeys) {
+        expect(twDict[key]?.trim().length, `${folder}/zh-TW.json:${key}`).toBeGreaterThan(0);
+      }
+    }
+    for (const language of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
+      const label = translate('settings.harness.promptContent', language);
+      expect(label, language).not.toBe('settings.harness.promptContent');
+      expect(label.trim().length, language).toBeGreaterThan(0);
+    }
   });
 });
 

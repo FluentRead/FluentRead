@@ -1,15 +1,23 @@
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
+registerAllUiLanguageBundles();
 const fixture = vi.hoisted(() => {
     const lookup = vi.fn();
     return {
         lookup,
         lookupBatch: vi.fn((queries: readonly unknown[]) => Promise.all(queries.map(item => lookup(item)))),
         states: new Map<HTMLElement, any>(),
-        config: {on: true, personalCorrectionsEnabled: true}, artifact: true, source: true, refresh: vi.fn(), restore: vi.fn(), set: vi.fn(), indexedOwners: vi.fn(), stateListeners: new Set<(...args: any[]) => void>(),
+        config: {on: true, personalCorrectionsEnabled: true, uiLanguage: 'zh-CN'} as {on: boolean; personalCorrectionsEnabled: boolean; uiLanguage: string}, artifact: true, source: true, refresh: vi.fn(), restore: vi.fn(), set: vi.fn(), indexedOwners: vi.fn(), stateListeners: new Set<(...args: any[]) => void>(), configListeners: new Set<(...args: any[]) => void>(),
     };
 });
-vi.mock('@/src/services/config/store', () => ({config: fixture.config}));
+vi.mock('@/src/services/config/store', () => ({
+    config: fixture.config,
+    subscribeConfig: (listener: (...args: any[]) => void) => {
+        fixture.configListeners.add(listener);
+        return () => {fixture.configListeners.delete(listener);};
+    },
+}));
 vi.mock('@/src/services/personal-corrections/public', () => ({personalCorrections: {lookup: fixture.lookup, lookupBatch: fixture.lookupBatch}}));
 vi.mock('@/src/features/full-page-translation/content/state', () => ({
     getTranslationState: (node: HTMLElement) => fixture.states.get(node), setBilingualContent: fixture.set,
@@ -265,7 +273,7 @@ describe('个人校订的网页所有权端口', () => {
         expect(readPersonalCorrectionContext(document.querySelector('p')!)).toBe('');
         expect(readPersonalCorrectionContext(document.createElement('p'))).toBe('');
     });
-    it('标记与撤销在受控译文上更新，空草稿、断连及来源改写不得提交', () => {
+    it('标记与撤销在受控译文上更新，空草稿、断连及来源改写不得提交', async () => {
         expect(readPersonalCorrectionPair(document.body)).toBeNull();
         const {node, content, state} = pair();
         const current = readPersonalCorrectionPair(content)!;
@@ -273,6 +281,35 @@ describe('个人校订的网页所有权端口', () => {
         expect(current.apply(' ')).toBe(false); expect(current.apply('小组已就绪。', 'saved')).toBe(true);
         expect(state.bilingualReplay.translations).toEqual(['小组已就绪。']);
         expect(content.getAttribute('data-fr-personal-correction')).toBe('true');
+        registerPersonalCorrectionResult(node, state as any, {query, recordId: 'saved'});
+        expect(content.getAttribute('data-fr-personal-correction-label')).toBe('个人校订');
+        vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} });
+        const controller = new AbortController();
+        const stopWatch = watchPersonalCorrectionContext(controller.signal);
+        fixture.config.uiLanguage = 'en-US';
+        for (const listener of [...fixture.configListeners]) listener(fixture.config);
+        expect(content.getAttribute('data-fr-personal-correction-label')).toBe('Personal corrections');
+        fixture.config.uiLanguage = 'zh-TW';
+        for (const listener of [...fixture.configListeners]) listener(fixture.config);
+        expect(content.getAttribute('data-fr-personal-correction-label')).toBe('個人校訂');
+        // 未带个人校订标记的译文节点在语言切换时保持原样
+        content.removeAttribute('data-fr-personal-correction');
+        content.removeAttribute('data-fr-personal-correction-label');
+        for (const listener of [...fixture.configListeners]) listener(fixture.config);
+        expect(content.hasAttribute('data-fr-personal-correction-label')).toBe(false);
+        content.setAttribute('data-fr-personal-correction', 'true');
+        // 取消观察后不再响应配置变更
+        stopWatch();
+        expect(fixture.configListeners.size).toBe(0);
+        fixture.config.uiLanguage = 'zh-CN';
+        // lookup 解析后信号已中止时拒绝 AbortError
+        const lookupAbort = new AbortController();
+        fixture.lookup.mockImplementationOnce(async () => {
+            lookupAbort.abort();
+            return {exact: null};
+        });
+        await expect(lookupPersonalCorrection(node, query.source, query.sourceLanguage, query.targetLanguage, lookupAbort.signal))
+            .rejects.toMatchObject({name: 'AbortError'});
         fixture.source = false; expect(current.isCurrent()).toBe(false); expect(current.apply('迟到')).toBe(false);
         fixture.source = true; fixture.artifact = false; expect(readPersonalCorrectionPair(content)).toBeNull();
         fixture.artifact = true; document.querySelector('h2')!.textContent = 'Different context'; expect(current.isCurrent()).toBe(false);

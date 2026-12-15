@@ -6,6 +6,7 @@
  */
 import {createHtmlMediaHost, mountWhenHtmlMediaPresent} from './htmlMedia';
 import {createApp, h, shallowReactive} from 'vue';
+import {createUiI18nPlugin} from '@/src/ui/i18n';
 import {NATIVE_QWEN_ASR_MODEL} from '@/src/core/messaging/video';
 import {isElementInPictureInPicture, onFullscreenChange} from '@/src/platform/dom/fullscreen';
 import {createNativeFullscreenSubtitles} from './nativeFullscreen';
@@ -221,7 +222,7 @@ function mountVideoSubtitleRuntime(): () => void {
   });
   const learning = createVideoSentenceLearningSession({markUi: markVideoUi, place: learningPlacement.place,
     load: async () => (await import('../ui/VideoSentenceLearning.vue')).default,
-    mount: (view, host, props) => {const app = createApp({render: () => h(view, props)}); app.mount(host); return () => app.unmount();},
+    mount: (view, host, props) => {const app = createApp({render: () => h(view, props)}); app.use(createUiI18nPlugin({uiRoot: null})); try {app.mount(host);} catch (error) {app.unmount(); throw error;} return () => app.unmount();},
     readTarget: () => {const target = playerLocator.getTarget(); return target?.video === observedVideo ? target : null;},
     canOpen: () => !destroyed && !isXVideoPage() && canReadVideo() && (!isAiFullActive() || aiFullPhase === 'ready' || aiFullProgress.captureMode === 'playback'),
     readProps: ({video}, onClose) => shallowReactive<MutableVideoSentenceLearningProps>({...getVideoLearningSource(video, window.location, document), video, cues: reading.sourceContext.getCues(),

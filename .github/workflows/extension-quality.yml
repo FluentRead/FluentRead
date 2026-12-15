@@ -34,6 +34,7 @@ jobs:
     outputs:
       extension_changed: ${{ steps.plan.outputs.extension_changed }}
       zotero_changed: ${{ steps.zotero_scope.outputs.zotero_changed }}
+      obsidian_changed: ${{ steps.obsidian_scope.outputs.obsidian_changed }}
     steps:
       - name: Checkout tested commit and diff history
         uses: actions/checkout@v6
@@ -53,10 +54,12 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
-      - name: Audit test registration, declarations and ecosystem compatibility matrix
+      - name: Audit test registration, declarations, brand copy and ecosystem compatibility matrix
         run: |
           pnpm test:audit
+          pnpm sync:registries -- --check
           pnpm verify:declarations
+          pnpm verify:brand
           pnpm verify:ecosystem-matrix
           node scripts/testing/run-resource-safe.mjs -- ./node_modules/.bin/vitest run tests/architecture/agentRuleEnforcement.test.ts --reporter=dot
       - name: Check native bridge and verification fixture contracts
@@ -84,6 +87,26 @@ jobs:
           else
             echo "zotero_changed=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Detect Obsidian integration scope
+        id: obsidian_scope
+        run: |
+          base="${FLUENTREAD_CI_BASE:-HEAD^}"
+          if [[ "$base" == -* ]]; then
+            echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$base" =~ ^0+$ ]]; then
+            base="HEAD^"
+          fi
+          if ! resolved="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
+            echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only --no-renames "$resolved" -- | grep -Eq '^(integrations/obsidian/|src/features/document-translation/|src/providers/translation/microsoftTransport\.ts$|src/core/language/catalog\.ts$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$|tsconfig\.json$|\.github/workflows/extension-quality\.yml$)'; then
+            echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "obsidian_changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
   affected-tests:
     needs: plan-and-audit
@@ -110,21 +133,7 @@ jobs:
           pnpm rebuild esbuild
           pnpm exec wxt prepare
       - name: Install audit tools
-        run: |
-          if ! command -v rg >/dev/null 2>&1; then
-            # 固定上游版本并校验归档，避免 Ubuntu 软件源 DNS 故障阻断后续审计。
-            rg_version=14.1.1
-            rg_archive="ripgrep-${rg_version}-x86_64-unknown-linux-musl"
-            rg_directory="$(mktemp -d "${RUNNER_TEMP}/fluentread-ripgrep.XXXXXX")"
-            curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
-              --output "${rg_directory}/${rg_archive}.tar.gz" \
-              "https://github.com/BurntSushi/ripgrep/releases/download/${rg_version}/${rg_archive}.tar.gz"
-            printf '%s  %s\n' '4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e' \
-              "${rg_directory}/${rg_archive}.tar.gz" | sha256sum --check --strict
-            tar -xzf "${rg_directory}/${rg_archive}.tar.gz" -C "${rg_directory}"
-            sudo install --mode=0755 "${rg_directory}/${rg_archive}/rg" /usr/local/bin/rg
-          fi
-          rg --version
+        uses: ./.github/actions/install-ripgrep
       - name: Run architecture gates, affected behavior and changed strict coverage once
         run: node scripts/testing/run-resource-safe.mjs -- node scripts/testing/run-affected-tests.mjs --report coverage/affected-plan/plan.json --summary
       - name: Preserve affected test plan and coverage evidence
@@ -253,3 +262,32 @@ jobs:
           pnpm test:zotero
           pnpm build:zotero
           pnpm verify:zotero
+
+  obsidian:
+    needs: plan-and-audit
+    if: needs.plan-and-audit.outputs.obsidian_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+      - name: Set up Node.js and dependency cache
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare build tools and WXT types
+        run: |
+          pnpm rebuild esbuild
+          pnpm exec wxt prepare
+      - name: Typecheck and build the Obsidian integration
+        run: |
+          pnpm build:obsidian
+          test -s integrations/obsidian/dist/main.js
+          test -s integrations/obsidian/dist/manifest.json

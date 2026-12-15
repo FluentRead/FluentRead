@@ -278,6 +278,16 @@ describe('Zero-Knowledge Custom E2EE Passphrase & Downgrade Resistance', () => {
         expect(await memoryOnlyStore.configure({mode: 'custom', passphrase: CUSTOM_PASS, rememberScope: 'session'})).toEqual({
             mode: 'custom', hasStoredPassphrase: true, storageScope: 'session',
         });
+
+        // When sessionStorage succeeds, no redundant heap plaintext copy is kept:
+        // externally clearing sessionStorage immediately revokes the session passphrase.
+        const externalSession = memorySessionStorage();
+        const isolatedStore = createCloudPassphraseStore({provider: 'dropbox', deviceStorage: memoryDeviceStorage(), sessionStorage: externalSession});
+        await isolatedStore.configure({mode: 'custom', passphrase: CUSTOM_PASS, rememberScope: 'session'});
+        expect(externalSession.map.get(cloudPassphraseSessionKey('dropbox'))).toBe(CUSTOM_PASS);
+        externalSession.map.delete(cloudPassphraseSessionKey('dropbox'));
+        expect(await isolatedStore.status()).toEqual({mode: 'custom', hasStoredPassphrase: false, storageScope: 'none'});
+        await expect(isolatedStore.resolveForSync()).rejects.toMatchObject({code: 'passphrase-required'});
     });
 
     it('seamlessly upgrades a legacy v1 backup to v2 custom E2EE and blocks app-mode access without mutating local state', async () => {

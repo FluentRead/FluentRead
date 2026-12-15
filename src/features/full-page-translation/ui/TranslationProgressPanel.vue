@@ -106,27 +106,30 @@ import {
   type FullPageFailureReason,
   subscribeFullPageTranslationProgress,
 } from '@/src/features/full-page-translation/progress';
-import {config, subscribeConfig} from '@/src/services/config/store';
+import {config} from '@/src/services/config/store';
 import {isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
 import {useUiI18n} from '@/src/ui/i18n';
+import {useThemeMode} from '@/src/ui/useThemeMode';
 import {createProgressPanelVisibility, type ProgressPanelDisplayMode} from './progressPanelVisibility';
 import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 
 const progress = ref(getFullPageTranslationProgress());
 const dismissedSessionId = ref<number | null>(null);
 const animationsEnabled = ref(config.animations !== false);
-const configuredTheme = ref(config.theme || 'auto');
 function isFloatingBallEnabled(source: typeof config): boolean {
   return source.disableFloatingBall !== true
     && !isFloatingBallDisabledOnSite(window.location.href, source.floatingBallDisabledDomains);
 }
 const floatingBallEnabled = ref(isFloatingBallEnabled(config));
-const prefersDark = ref(false);
-const darkModeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+const {isDarkTheme: isDark} = useThemeMode({
+  onConfigChange: (nextConfig) => {
+    animationsEnabled.value = nextConfig.animations !== false;
+    floatingBallEnabled.value = isFloatingBallEnabled(nextConfig);
+  },
+});
 const {t} = useUiI18n();
 
 let unsubscribeProgress: (() => void) | null = null;
-let unsubscribeConfig: (() => void) | null = null;
 let unsubscribeViewport: (() => void) | null = null;
 const viewport = ref(getSafeVisualViewportRect());
 const viewportStyle = computed(() => {
@@ -139,10 +142,6 @@ const viewportStyle = computed(() => {
     maxHeight: `${Math.max(1, bounds.height - gap * 2)}px`,
   };
 });
-
-const isDark = computed(() => configuredTheme.value === 'dark' || (
-  configuredTheme.value === 'auto' && prefersDark.value
-));
 
 const displayMode = ref<ProgressPanelDisplayMode>('hidden');
 const visibility = createProgressPanelVisibility((mode) => { displayMode.value = mode; });
@@ -194,10 +193,6 @@ const statusLabel = computed(() => {
   return failureReasonText.value ? `${base} · ${summary} · ${failureReasonText.value}` : `${base} · ${summary}`;
 });
 
-function updatePreferredTheme(event?: MediaQueryListEvent): void {
-  prefersDark.value = event?.matches ?? darkModeMediaQuery.matches;
-}
-
 function runFailureAction(action: FullPageFailureAction): void {
   if (canRecover.value) runFullPageFailureAction(progress.value.sessionId, action);
 }
@@ -208,15 +203,8 @@ function dismiss(): void {
 
 onMounted(() => {
   unsubscribeViewport = observeVisualViewport(() => {viewport.value = getSafeVisualViewportRect();});
-  updatePreferredTheme();
-  darkModeMediaQuery.addEventListener('change', updatePreferredTheme);
   unsubscribeProgress = subscribeFullPageTranslationProgress((nextProgress) => {
     progress.value = nextProgress;
-  });
-  unsubscribeConfig = subscribeConfig((nextConfig) => {
-    animationsEnabled.value = nextConfig.animations !== false;
-    configuredTheme.value = nextConfig.theme || 'auto';
-    floatingBallEnabled.value = isFloatingBallEnabled(nextConfig);
   });
 });
 
@@ -224,11 +212,8 @@ onBeforeUnmount(() => {
   unsubscribeViewport?.();
   unsubscribeViewport = null;
   visibility.dispose();
-  darkModeMediaQuery.removeEventListener('change', updatePreferredTheme);
   unsubscribeProgress?.();
   unsubscribeProgress = null;
-  unsubscribeConfig?.();
-  unsubscribeConfig = null;
 });
 </script>
 

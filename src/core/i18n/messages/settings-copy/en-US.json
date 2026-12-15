@@ -156,7 +156,8 @@
     "settings.serviceManagedInGeneral": "Switch services under General Settings",
     "settings.harness.unsupportedService": "The active service does not support AI explanations. Switch to an AI service in General settings.",
     "settings.services.keys.showValue": "Show secret",
-    "settings.services.keys.hideValue": "Hide secret"
+    "settings.services.keys.hideValue": "Hide secret",
+    "settings.harness.promptContent": "Prompt content"
   },
   "legacy": {
     "同步连接已变化，请重新生成预览。": "The sync connection changed. Generate a new preview.",

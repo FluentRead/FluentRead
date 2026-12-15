@@ -753,7 +753,16 @@ describe('悬浮球 content runtime', () => {
     const runtime=await import('@/src/features/floating-ball/content/runtime');
     vi.doMock('@/src/app/content/features',()=>({mountFloatingBall:runtime.mountFloatingBall,unmountFloatingBall:runtime.unmountFloatingBall}));
     const {createContentRuntimeMessageHandler}=await import('@/src/app/content/messageRuntime');
-    const handler=createContentRuntimeMessageHandler({} as never,{isSiteDisabled:()=>false,updateSiteDisabled:async()=>undefined} as never);
+    const {config: liveConfig}=await import('@/src/services/config/store');
+    const ctx = {} as never;
+    const handler=createContentRuntimeMessageHandler(ctx,{
+      isSiteDisabled:()=>false,
+      updateSiteDisabled:async()=>undefined,
+      reconcileFeatures:()=>{
+        if (liveConfig.disableFloatingBall) runtime.unmountFloatingBall();
+        else return runtime.mountFloatingBall(ctx);
+      },
+    } as never);
     try {
       const respond=vi.fn();
       handler({type:'toggleFloatingBall',isEnabled:true},{},respond);

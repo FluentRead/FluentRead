@@ -239,7 +239,7 @@ describe('publisher PDF entries', () => {
         expect(fixture.document.querySelector('dd')?.textContent).toBe('[pdf] [supp]PDF 阅读（流畅阅读）');
     });
 
-    it('restores the Hugging Face entry after hydration replaces the action group and disconnects on cleanup', async () => {
+    it('restores the Hugging Face entry after hydration replaces the action group, handles SPA delayed section render, and disconnects on cleanup', async () => {
         const href = 'https://huggingface.co/papers/1706.03762';
         const nativeLink = '<a class="btn" href="https://arxiv.org/pdf/1706.03762">View PDF</a>';
         const fixture = mountFixture(`<main><section><div>${nativeLink}</div></section></main>`, href);
@@ -254,6 +254,16 @@ describe('publisher PDF entries', () => {
         section.innerHTML = `<div>${nativeLink}</div>`;
         await Promise.resolve();
         expect(section.querySelector(marker)).toBeNull();
+
+        // SPA 路由刚切换时 main/section 尚未渲染，随后异步插入操作区也能挂载并在切换离开时清理。
+        const spaFixture = mountFixture('<main><div class="loading">Loading...</div></main>', 'https://huggingface.co/papers/2401.00001');
+        spaFixture.mount();
+        expect(spaFixture.document.querySelector(marker)).toBeNull();
+        spaFixture.document.body.innerHTML = '<main><section><div><a class="btn" href="https://arxiv.org/pdf/2401.00001">View PDF</a></div></section></main>';
+        await vi.waitFor(() => expect(spaFixture.document.querySelectorAll(marker)).toHaveLength(1));
+        expect(spaFixture.document.querySelector(marker)?.getAttribute('href')).toBe('https://arxiv.org/pdf/2401.00001');
+        spaFixture.controller.abort();
+        expect(spaFixture.document.querySelector(marker)).toBeNull();
     });
 
     it('delegates PMC to the full-text control without inserting PDF links in its metadata', () => {

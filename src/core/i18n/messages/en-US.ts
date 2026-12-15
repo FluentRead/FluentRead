@@ -53,6 +53,7 @@ import {freePublicProvidersMessages} from './freePublicProviders'; import {whole
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {sharedVideoModelMessages, sharedVideoModelLegacyText} from './sharedVideoModel';
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
@@ -74,6 +75,7 @@ export const enUSMessages = {
     ...safariPermissionsMessages['en-US'],
     ...cloudSyncHubMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],
+    ...sharedVideoModelMessages['en-US'],
     ...userscriptMessages['en-US'],
     "settings.backup.includeContext": "Include vocabulary context",
     "feedback.serviceHint": "Check service connection or model settings",
@@ -2239,6 +2241,7 @@ const enUSLegacyTextBase: Readonly<Record<string, string>> = {
     ...mimoRetirementLegacyText['en-US'],
     ...task7LegacyText['en-US'],
     ...interfaceSkinRandomLegacyText['en-US'],
+    ...sharedVideoModelLegacyText['en-US'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'MiMo pay-as-you-go keys usually start with sk-; Please make sure the Key comes from the API Keys page.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'OCR service initialization failed. Please reopen the settings page and try again.',
     'Offscreen 文档': 'Offscreen document',

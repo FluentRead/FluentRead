@@ -32,6 +32,7 @@ import {Config, normalizeConfig} from '@/src/core/config/model';
 import * as appearanceModule from '@/src/core/config/videoSubtitleAppearance';
 import * as shortcutModule from '@/src/core/config/videoSubtitleShortcut';
 import * as shadowSelectModule from '@/src/ui/shadowSelectOutside';
+import * as shadowTooltipModule from '@/src/ui/useShadowTooltip';
 import {translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
@@ -72,6 +73,7 @@ function loadClient(relative: string, components = new Map<string, Vue.Component
         '@/src/core/config/videoSubtitleShortcut': shortcutModule,
         '@/src/platform/browser/capabilities': {browserCapabilities: capabilities},
         '@/src/ui/shadowSelectOutside': shadowSelectModule,
+        '@/src/ui/useShadowTooltip': shadowTooltipModule,
         '@/src/ui/i18n': i18nPort,
         'element-plus/es/components/select/style/css': {},
         'element-plus/es/components/color-picker/style/css': {},

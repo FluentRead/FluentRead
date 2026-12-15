@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/tabBroadcast.ts
  * 文件职责：为后台无值变更通知选择实际内容脚本接收者，避免 Safari 的全标签查询触发额外站点授权。
- * 主要内容：由可信配置读取发送方登记标签，Safari 仅在 storage.session 保存整数标签 ID，以串行队列合并后台唤醒、并发登记、关闭及存储重试；五种失效意图按可取消安装所有者在内存合并，其他浏览器保留原标签查询。
+ * 主要内容：由可信配置读取发送方登记标签，Safari 优先在 storage.session 保存整数标签 ID，回退 storage.local 时补充启动清理、有界上限与失效 tabId 惰性剔除，以串行队列合并后台唤醒、并发登记、关闭及存储重试；五种失效意图按可取消安装所有者在内存合并，其他浏览器保留原标签查询。
  * 模块边界：不存储 URL、正文或凭据，不按顶层网址或 TTL 丢弃接收者，不建立端口或定时器；真实浏览器事件和会话存储由 composition root 注入。
  */
 import {CONFIG_STORAGE_CHANGED_MESSAGE} from '@/src/platform/storage/configStorage';
@@ -11,6 +11,8 @@ import {VOCABULARY_BOOK_CHANGED_MESSAGE, type VocabularyBookChangedMessage} from
 import {PERSONAL_CORRECTIONS_CHANGED} from '@/src/services/personal-corrections/protocol';
 
 export const TAB_BROADCAST_SESSION_KEY = 'fluentReadBroadcastRecipientTabIds' as const;
+export const TAB_BROADCAST_MAX_RECIPIENTS = 256;
+const STALE_TAB_ERROR_PATTERN = /no tab with id|invalid tab|tab.*not found|receiving end does not exist|could not establish connection/iu;
 export interface TabBroadcastSender {id?: string; url?: string; tab?: {id?: number}}
 export interface TabBroadcastRuntime {
     queryTabs(): Promise<Array<{id?: number}>>;
@@ -18,6 +20,7 @@ export interface TabBroadcastRuntime {
     broadcastTabMessage(message: unknown, signal?: AbortSignal): Promise<void>;
     registerContentReceiver(sender: TabBroadcastSender | undefined): Promise<void>;
     removeTab(tabId: number): Promise<void>;
+    clearRecipients(): Promise<void>;
 }
 export interface TabBroadcastDependencies {
     browserName: string;
@@ -27,7 +30,14 @@ export interface TabBroadcastDependencies {
     sendTabMessage(tabId: number, message: unknown): Promise<unknown>;
     readSessionRecipients(): Promise<unknown>;
     writeSessionRecipients(tabIds: number[]): Promise<void>;
+    clearSessionRecipients?(): Promise<void>;
+    persistentFallback?: boolean;
+    maxRecipients?: number;
     warn(message: string): void;
+}
+function boundRecipientIds(ids: Iterable<number>, maxRecipients: number): number[] {
+    const sorted = [...new Set(ids)].sort((left, right) => left - right);
+    return sorted.length > maxRecipients ? sorted.slice(sorted.length - maxRecipients) : sorted;
 }
 type Invalidation = {type: string; key?: 'local:config'; reason?: VocabularyBookChangedMessage['reason']; entryId?: string};
 interface InvalidationOwner {message: Invalidation; sequence: number; signal?: AbortSignal; waiters: Array<() => void>}
@@ -65,13 +75,18 @@ export function createTabBroadcastRuntime(dependencies: TabBroadcastDependencies
             },
             registerContentReceiver: async () => undefined,
             removeTab: async () => undefined,
+            clearRecipients: async () => undefined,
         };
     }
 
+    const maxRecipients = dependencies.maxRecipients ?? TAB_BROADCAST_MAX_RECIPIENTS;
+    const persistentFallback = dependencies.persistentFallback === true;
     let loaded = false;
     let storedIds = new Set<number>();
     const pending = new Map<number, {present: boolean}>();
     const closedIds = new Set<number>();
+    const failureCounts = new Map<number, number>();
+    const registrationVersions = new Map<number, number>();
     // 严格限制为四处广播的五种无值通知；任何消息字段都不写入会话存储。
     const pendingIntents = new Map<string, Map<AbortSignal | undefined, InvalidationOwner>>();
     let intentSequence = 0;
@@ -79,20 +94,20 @@ export function createTabBroadcastRuntime(dependencies: TabBroadcastDependencies
     const currentIds = (): Set<number> => {
         const ids = new Set(storedIds);
         pending.forEach(({present}, id) => {if (present) ids.add(id); else ids.delete(id);});
-        return ids;
+        return new Set(boundRecipientIds(ids, maxRecipients));
     };
     const synchronize = async (): Promise<void> => {
         if (!loaded) {
             // 读取失败时保留未加载态，不能以空集合覆盖未知旧接收者。
             const value = await dependencies.readSessionRecipients();
             if (value !== undefined && !Array.isArray(value)) throw new TypeError('网页通知接收者会话记录无效');
-            storedIds = new Set((value ?? []).filter(isTabId));
+            storedIds = new Set(boundRecipientIds((value ?? []).filter(isTabId), maxRecipients));
             loaded = true;
         }
         if (!pending.size) return;
         const writing = new Map(pending);
         const nextIds = currentIds();
-        await dependencies.writeSessionRecipients([...nextIds].sort((left, right) => left - right));
+        await dependencies.writeSessionRecipients([...nextIds]);
         storedIds = nextIds;
         // 写入期间到达的同 ID 新操作仍保留，不能被旧完成回调删除。
         writing.forEach((change, id) => {if (pending.get(id) === change) pending.delete(id);});
@@ -120,13 +135,31 @@ export function createTabBroadcastRuntime(dependencies: TabBroadcastDependencies
         return result;
     };
     const deliver = async (plan: Awaited<ReturnType<typeof enqueue>>): Promise<void> => {
+        const staleCandidates = new Set<number>();
         await Promise.allSettled(plan.notifications.flatMap(owners => plan.tabIds.map(id => (
-            Promise.resolve().then(() => {
+            Promise.resolve().then(async () => {
                 const owner = owners.filter(candidate => !candidate.signal?.aborted)
                     .sort((left, right) => right.sequence - left.sequence)[0];
-                return owner ? dependencies.sendTabMessage(id, owner.message) : undefined;
+                if (!owner) return;
+                const version = registrationVersions.get(id) ?? 0;
+                try {
+                    await dependencies.sendTabMessage(id, owner.message);
+                    if (persistentFallback) failureCounts.delete(id);
+                } catch (error) {
+                    if (!persistentFallback || (registrationVersions.get(id) ?? 0) !== version) throw error;
+                    const failures = (failureCounts.get(id) ?? 0) + 1;
+                    const detail = error instanceof Error ? error.message : String(error);
+                    if (STALE_TAB_ERROR_PATTERN.test(detail) || failures >= 2) {
+                        failureCounts.delete(id);
+                        staleCandidates.add(id);
+                    } else {
+                        failureCounts.set(id, failures);
+                    }
+                    throw error;
+                }
             })
         ))));
+        for (const id of staleCandidates) void change(id, false);
         // 被同一轮合并的调用者都等待实际投递尝试，不能由空的后续队列提前确认成功。
         plan.notifications.forEach(owners => owners.forEach(owner => owner.waiters.forEach(finish => finish())));
     };
@@ -165,6 +198,8 @@ export function createTabBroadcastRuntime(dependencies: TabBroadcastDependencies
             const id = sender?.tab?.id;
             if (sender?.id !== dependencies.extensionId || !isTabId(id)
                 || dependencies.isExtensionUrl(sender.url ?? '') || closedIds.has(id)) return;
+            registrationVersions.set(id, (registrationVersions.get(id) ?? 0) + 1);
+            failureCounts.delete(id);
             // 不检查 URL scheme、frame 或顶层权限，覆盖临时授权页、iframe 与 about:blank。
             await change(id, true);
         },
@@ -172,7 +207,25 @@ export function createTabBroadcastRuntime(dependencies: TabBroadcastDependencies
             if (!isTabId(id)) return;
             // 本后台尚在等待 configReady 的旧 handler 不能复活已关闭标签；后台销毁即释放。
             closedIds.add(id);
+            failureCounts.delete(id);
             await change(id, false);
+        },
+        async clearRecipients() {
+            const run = queue.then(async () => {
+                loaded = true;
+                storedIds = new Set();
+                pending.clear();
+                closedIds.clear();
+                failureCounts.clear();
+                try {
+                    if (dependencies.clearSessionRecipients) await dependencies.clearSessionRecipients();
+                    else await dependencies.writeSessionRecipients([]);
+                } catch {
+                    dependencies.warn('[FluentRead] Safari 网页通知接收者清理失败，将在下次广播时继续同步');
+                }
+            });
+            queue = run.then(() => undefined, () => undefined);
+            await run;
         },
     };
 }

@@ -52,6 +52,7 @@ import {freePublicProvidersMessages} from './freePublicProviders'; import {whole
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {sharedVideoModelMessages, sharedVideoModelLegacyText} from './sharedVideoModel';
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
@@ -73,6 +74,7 @@ export const esESMessages: Record<keyof typeof enUSMessages, string> = {
     ...safariPermissionsMessages['es-ES'],
     ...cloudSyncHubMessages['es-ES'],
     ...interfaceSkinRandomMessages['es-ES'],
+    ...sharedVideoModelMessages['es-ES'],
     ...userscriptMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
     "feedback.serviceHint": "Revisa la conexión del servicio o la configuración del modelo",
@@ -2245,6 +2247,7 @@ const esESLegacyTextBase: Readonly<Record<string, string>> = {
     ...mimoRetirementLegacyText['es-ES'],
     ...task7LegacyText['es-ES'],
     ...interfaceSkinRandomLegacyText['es-ES'],
+    ...sharedVideoModelLegacyText['es-ES'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'Las teclas de pago por uso de MiMo suelen empezar con sk-; Por favor, asegúrate de que la clave proviene de la página de Claves API.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'Falló la inicialización del servicio OCR. Por favor, vuelve a abrir la página de configuración e inténtalo de nuevo.',
     'Offscreen 文档': 'Documento fuera de pantalla',

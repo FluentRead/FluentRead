@@ -9,7 +9,7 @@
 import {resolveCloudRegion, services} from '@/src/core/config/catalog';
 import {getAliyunTranslationEndpoint, method} from '@/src/core/config/constants';
 import {getTranslationProviderLanguages, requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
-import {createHttpStatusError, createProviderCodeError, readJsonResponse} from '@/src/platform/http/errors';
+import {createHttpStatusError, createProviderCodeError, readBoundedJsonError, readJsonResponse} from '@/src/platform/http/errors';
 import {runtimeFetch} from '@/src/platform/http/runtime';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
 import {resolveCloudLanguages} from './cloud/languages';
@@ -125,11 +125,11 @@ async function aliyunTranslation(message: TranslationProviderRequest<string>) {
     });
 
     if (!response.ok) {
-        const failure = await response.json().catch(() => undefined) as AliyunResponse | null | undefined;
+        const failure = await readBoundedJsonError<AliyunResponse | null>(response, {signal: message.abortSignal});
         throw createAliyunError(failure?.Code, response);
     }
 
-    const result = await readJsonResponse<AliyunResponse | null>(response, '阿里云机器翻译返回的不是有效 JSON');
+    const result = await readJsonResponse<AliyunResponse | null>(response, '阿里云机器翻译返回的不是有效 JSON', message.abortSignal);
     if (String(result?.Code ?? '') !== '200') {
         throw createAliyunError(result?.Code);
     }

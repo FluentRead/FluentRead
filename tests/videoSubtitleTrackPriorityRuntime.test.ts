@@ -11,6 +11,7 @@ const ports = vi.hoisted(() => ({
   config: {} as Record<string, unknown>,
   subscribers: new Set<(value: unknown) => void>(),
   translate: vi.fn(), annotate: vi.fn(), send: vi.fn(), fetch: vi.fn(), patch: vi.fn(), watchProgress: vi.fn(), stopProgress: vi.fn(),
+  i18nPluginOptions: [] as unknown[],
 }));
 vi.mock('@/src/services/config/store', () => ({
   config: ports.config,
@@ -33,7 +34,13 @@ vi.mock('@/src/platform/browser/capabilities', async original => ({
   ...await original<typeof import('@/src/platform/browser/capabilities')>(),
   browserCapabilities: {extensionDom: true},
 }));
-vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string) => key})}));
+vi.mock('@/src/ui/i18n', () => ({
+  useUiI18n: () => ({t: (key: string) => key}),
+  createUiI18nPlugin: (options?: unknown) => {
+    ports.i18nPluginOptions.push(options);
+    return {install() {}};
+  },
+}));
 vi.mock('@/src/features/reading-assistant/ui/answer/public', () => ({ReadingAnswer: {render: () => null}}));
 vi.mock('@/src/features/reading-assistant/public', () => ({streamReading: vi.fn()}));
 vi.mock('vue', async original => {
@@ -872,6 +879,7 @@ describe('public mounted player menu entry semantics', () => {
   });
 
   it('opens the actual sentence learning SFC with the current timeline, enables native captions, and closes through its control', async () => {
+    ports.i18nPluginOptions.length = 0;
     // Vue 开发构建的 devtools 等待属于框架；显式提供端口，便于严格检查 feature 计时器清理。
     vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', {emit: vi.fn()});
     const f = fixture(undefined, 'youtube');Object.assign(ports.config, {from: 'en'});
@@ -885,6 +893,7 @@ describe('public mounted player menu entry semantics', () => {
     await vi.dynamicImportSettled();await settle();await vi.advanceTimersByTimeAsync(20);
     const panel = f.document.getElementById('fluent-read-video-learning-panel');
     expect(panel).not.toBeNull();expect(menu.hidden).toBe(true);expect(nativeClick).toHaveBeenCalledOnce();
+    expect(ports.i18nPluginOptions).toEqual([{uiRoot: null}]);
     expect(panel!.querySelector('[data-learning-original]')?.textContent).toBe('A complete sentence to learn.');
     expect(ports.translate).toHaveBeenCalledWith('A complete sentence to learn.', expect.any(AbortSignal), 'en');
     panel!.querySelector('[data-learning-action="close"]')!.dispatchEvent(new f.window.Event('click', {bubbles: true}));await settle();

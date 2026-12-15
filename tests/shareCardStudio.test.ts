@@ -18,15 +18,29 @@ function fixture() {
     const copy = vi.fn().mockResolvedValue(undefined);
     const patch = vi.fn().mockResolvedValue(undefined);
     const render = vi.fn().mockResolvedValue({canvas: {setAttribute() {}}, blob: new Blob(['png'])});
+    const configListeners = new Set<(next: any) => void>();
+    const plainConfig: any = {theme: 'auto', shareCard: preferences.normalizeShareCardPreferences()};
+    const subscribeConfig = vi.fn((listener: (next: any) => void) => {
+        configListeners.add(listener);
+        return () => configListeners.delete(listener);
+    });
+    const emitConfig = (next: Record<string, unknown>) => {
+        Object.assign(plainConfig, next);
+        for (const listener of [...configListeners]) listener(plainConfig);
+    };
     const modules: Record<string, any> = {
         vue: Vue, 'webextension-polyfill': {default: {runtime: {sendMessage: vi.fn()}}},
-        '@/src/services/config/store': {config: {shareCard: preferences.normalizeShareCardPreferences()}, requestConfigPatch: patch},
+        '@/src/services/config/store': {config: plainConfig, configReady: Promise.resolve(), requestConfigPatch: patch, subscribeConfig},
         '@/src/core/config/shareCard': preferences,
         '@/src/ui/i18n': {useUiI18n: () => ({t: (key: string) => key, language: Vue.ref('zh-CN')})},
         '../core': core,
         '../render': {renderShareCard: render, ShareCardRenderError: class extends Error {}},
         '../export': {canCopyCardImage: () => true, copyCardImage: copy, shareCardFilename: () => 'card.png'},
     };
+    const themeExports: Record<string, any> = {};
+    const themeCode = ts.transpileModule(readFileSync(resolve('src/ui/useThemeMode.ts'), 'utf8'), {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}}).outputText;
+    new Function('require', 'exports', themeCode)((id: string) => modules[id], themeExports);
+    modules['@/src/ui/useThemeMode'] = themeExports;
     const filename = resolve('src/features/share-card/ui/ShareCardStudio.vue');
     const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename});
     const js = ts.transpileModule(compileScript(descriptor, {id: 'card-studio'}).content, {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext}}).outputText
@@ -39,7 +53,7 @@ function fixture() {
     state.dialog = {open: false, showModal() {this.open = true;}, close() {this.open = false;}, append};
     state.canvasSlot = {replaceChildren() {}};
     const open = async () => {await state.open({original: 'Hello', translation: '你好', source: ''}); await vi.advanceTimersByTimeAsync(100);};
-    return {state, copy, patch, render, click, remove, open};
+    return {state, copy, patch, render, click, remove, open, emitConfig, configListeners};
 }
 describe('制作卡片操作反馈与生命周期', () => {
     it('无法创建下载节点时提示失败并允许随后重试', async () => {
@@ -151,5 +165,40 @@ describe('制作卡片操作反馈与生命周期', () => {
         expect(source).toContain('.fr-card-status-slot > * { grid-area: 1 / 1;');
         expect(source).toContain('.fr-card-btn-spinner { position: absolute;');
         createSpy.mockRestore();
+    });
+
+    it('通过 subscribeConfig 与 matchMedia 响应普通对象 config 的主题与偏好变更，并在卸载时清理监听', async () => {
+        let matches = false;
+        const mediaListeners = new Set<(event: MediaQueryListEvent) => void>();
+        const removeMedia = vi.fn((_type: string, fn: (event: MediaQueryListEvent) => void) => { mediaListeners.delete(fn); });
+        vi.stubGlobal('window', {
+            matchMedia: vi.fn(() => ({
+                get matches() { return matches; },
+                addEventListener: (_type: string, fn: (event: MediaQueryListEvent) => void) => { mediaListeners.add(fn); },
+                removeEventListener: removeMedia,
+            })),
+        });
+        const f = fixture();
+        expect(f.state.isDarkTheme).toBe(false);
+        expect(f.configListeners.size).toBe(1);
+        // 关闭态收到主题切换仍响应，不触发偏好同步
+        f.emitConfig({theme: 'dark'});
+        expect(f.state.isDarkTheme).toBe(true);
+        f.emitConfig({theme: 'auto'});
+        expect(f.state.isDarkTheme).toBe(false);
+        matches = true;
+        for (const fn of mediaListeners) fn({matches: true} as MediaQueryListEvent);
+        expect(f.state.isDarkTheme).toBe(true);
+        f.emitConfig({theme: 'light'});
+        expect(f.state.isDarkTheme).toBe(false);
+        // 打开态收到跨标签 shareCard 偏好变更会立即同步
+        await f.open();
+        f.emitConfig({shareCard: preferences.normalizeShareCardPreferences({theme: 'linen', fontSize: 'large'})});
+        expect(f.state.preferences.theme).toBe('linen');
+        expect(f.state.preferences.fontSize).toBe('large');
+        app?.unmount();
+        app = undefined;
+        expect(f.configListeners.size).toBe(0);
+        expect(removeMedia).toHaveBeenCalledOnce();
     });
 });

@@ -240,5 +240,24 @@ describe('free-only web providers', () => {
         const response = reply(); response.json = async () => {jsonLate.abort(); return {};};
         fetchMock.mockResolvedValueOnce(response);
         await expect(translate(provider, 'Hello', 'auto', 'zh-Hans', jsonLate.signal)).rejects.toMatchObject({name: 'AbortError'});
+        const jsonAbort = new AbortController();
+        const abortResp = reply(); abortResp.json = async () => {jsonAbort.abort(); throw new DOMException('aborted', 'AbortError');};
+        fetchMock.mockResolvedValueOnce(abortResp);
+        await expect(translate(provider, 'Hello', 'auto', 'zh-Hans', jsonAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+    });
+
+    it('fetchFreeJson preserves AbortError when signal aborts during JSON parsing', async () => {
+        const {fetchFreeJson} = await import('@/src/providers/translation/freeWebCommon');
+        const controller = new AbortController();
+        fetchMock.mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            json: async () => {
+                controller.abort();
+                throw new DOMException('aborted', 'AbortError');
+            },
+        } as unknown as Response);
+        await expect(fetchFreeJson('https://free.example/api', {method: 'GET'}, controller.signal, 'http err', 'json err'))
+            .rejects.toMatchObject({name: 'AbortError'});
     });
 });

@@ -192,6 +192,7 @@ export interface LocalMediaTranscriptionPorts {
 }
 
 const TRANSLATION_CONCURRENCY = 3;
+const TRANSLATION_PROGRESS_THROTTLE_MS = 150;
 
 function normalizeTranslationKey(text: string): string {
     return text.trim().replace(/\s+/gu, ' ');
@@ -249,6 +250,9 @@ export class LocalMediaTranscriptionSession {
     private revision = 0;
     private disposed = false;
     private controller: AbortController | null = null;
+    private progressEmitTimer: ReturnType<typeof setTimeout> | null = null;
+    private progressEmitDirty = false;
+    private lastProgressEmitAt = 0;
     private readonly requests = new VideoAiRequestSession(`local-media:${crypto.randomUUID()}`);
 
     constructor(private readonly ports: LocalMediaTranscriptionPorts) {}
@@ -493,6 +497,7 @@ export class LocalMediaTranscriptionSession {
     }
 
     private abortActive(reason: 'cancel' | 'complete'): void {
+        this.clearProgressEmitTimer();
         const activeRevision = this.revision;
         this.revision += 1;
         this.controller?.abort();
@@ -552,15 +557,42 @@ export class LocalMediaTranscriptionSession {
                 }
                 completed += group.indices.length;
                 this.progress = 0.75 + (completed / pendingIndices.length) * 0.25;
-                this.emit();
+                this.emitProgress();
             }
         };
 
         const workers = Array.from({length: Math.min(TRANSLATION_CONCURRENCY, groups.length)}, () => worker());
         await Promise.all(workers);
+        if (this.isCurrent(revision, signal) && this.progressEmitDirty) {
+            this.emit();
+        }
+    }
+
+    private clearProgressEmitTimer(): void {
+        if (this.progressEmitTimer !== null) {
+            clearTimeout(this.progressEmitTimer);
+            this.progressEmitTimer = null;
+        }
+        this.progressEmitDirty = false;
     }
 
     private emit(): void {
+        this.clearProgressEmitTimer();
+        this.lastProgressEmitAt = Date.now();
         this.ports.onUpdate(this.getSnapshot());
+    }
+
+    private emitProgress(): void {
+        const elapsed = Date.now() - this.lastProgressEmitAt;
+        if (elapsed >= TRANSLATION_PROGRESS_THROTTLE_MS) {
+            this.emit();
+            return;
+        }
+        this.progressEmitDirty = true;
+        if (this.progressEmitTimer !== null) return;
+        this.progressEmitTimer = setTimeout(() => {
+            this.progressEmitTimer = null;
+            this.emit();
+        }, TRANSLATION_PROGRESS_THROTTLE_MS - elapsed);
     }
 }

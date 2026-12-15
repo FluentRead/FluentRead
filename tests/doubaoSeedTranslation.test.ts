@@ -21,6 +21,8 @@ import doubaoSeedTranslation, {
     resolveDoubaoSeedTranslationEndpoint,
 } from '@/src/providers/translation/doubao-seed-translation';
 import {translationProviderRegistry} from '@/src/providers/translation/registry';
+import {attachTranslationModelUsageObserver, attachTranslationRequestScheduler} from '@/src/services/translation/requestSnapshot';
+import {TranslationRequestCooldownError, type TranslationRequestScheduler} from '@/src/services/translation/requestScheduler';
 
 const ARK_RESPONSES_URL = 'https://ark.cn-beijing.volces.com/api/v3/responses';
 const fetchMock = vi.fn<typeof fetch>();
@@ -211,6 +213,61 @@ describe('Doubao-Seed-Translation provider', () => {
 
         await expect(doubaoSeedTranslation(withProviderSnapshot({origin: ['a', 'b']} as any, config))).resolves.toEqual(['译:a', '译:b']);
         expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('批量串行共享剩余超时预算、循环间响应取消信号并消费调度器冷却错误', async () => {
+        // 0. 入口已取消时直接抛 AbortError，不发起请求
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(doubaoSeedTranslation(withProviderSnapshot({origin: 'hello', abortSignal: preAborted.signal} as any, config)))
+            .rejects.toMatchObject({name: 'AbortError'});
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        // 1. 共享超时预算：第一段消耗完总预算后，第二段不再发起 HTTP 请求而立即报 TimeoutError
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+            fetchMock.mockImplementationOnce(async () => {
+                vi.setSystemTime(new Date('2026-01-01T00:00:00.060Z'));
+                return json(responsesBody('译:first'));
+            });
+            await expect(doubaoSeedTranslation(withProviderSnapshot({origin: ['first', 'second'], requestTimeoutMs: 50} as any, config)))
+                .rejects.toMatchObject({name: 'TimeoutError', kind: 'timeout', retryable: true});
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        // 2. 循环间检查 abortSignal：第一段完成提交后被外部取消，第二段不再发出请求
+        fetchMock.mockReset();
+        const abort = new AbortController();
+        fetchMock.mockResolvedValueOnce(json(responsesBody('译:first')));
+        const abortBetweenItems = attachTranslationModelUsageObserver(
+            withProviderSnapshot({origin: ['first', 'second'], abortSignal: abort.signal} as any, config),
+            () => { abort.abort(); },
+        );
+        await expect(doubaoSeedTranslation(abortBetweenItems)).rejects.toMatchObject({name: 'AbortError'});
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        // 3. 收到 429 且 scheduler 返回 cooldownError 时直接抛出冷却错误，不再继续发送后续分段
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValue(new Response('rate limited', {status: 429, headers: {'retry-after': '10'}}));
+        const cooldown = new TranslationRequestCooldownError(429, 10_000);
+        const scheduler: TranslationRequestScheduler = {
+            schedule: vi.fn(),
+            scheduleAttempt: vi.fn(),
+            observeResponse: vi.fn(() => cooldown),
+        };
+        const scheduledMessage = attachTranslationRequestScheduler(
+            withProviderSnapshot({origin: ['first', 'second']} as any, config),
+            scheduler,
+            {service: services.doubao, quotaScope: 'doubao'},
+            {holdUntil: vi.fn()},
+            Date.now() + 5_000,
+        );
+        await expect(doubaoSeedTranslation(scheduledMessage)).rejects.toBe(cooldown);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(scheduler.observeResponse).toHaveBeenCalledTimes(1);
     });
 
     it('拒绝不支持的目标语言与未配置的模型，不发出请求', async () => {

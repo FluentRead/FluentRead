@@ -74,7 +74,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         && consumeArxivPaperReading(window, document);
     let unsubscribeContentConfig: (() => void) | null = null;
     const runtimeMessages = browser.runtime.onMessage;
-    let featureController: AbortController | null = null;
+    let featureController: AbortController | null = null, paperReadingController: AbortController | null = null;
     let optionalContentFeatures: OptionalContentFeatureRuntime | null = null;
     let activePageFeatureRegistry: ContentFeatureRegistry | null = null;
     let removePageStyles: (() => void) | null = null;
@@ -118,8 +118,22 @@ export async function startContentApp(ctx: ContentScriptContext,
             void import('./embeddedFrameRuntime').then(m => { if (!cleanedUp && !pageEventController.signal.aborted) m.installEmbeddedTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true); }).catch(() => undefined);
         }
     }
+    const disposePaperReading = (): void => { paperReadingController?.abort(); paperReadingController = null; };
+    const syncPaperReading = (href: string): void => {
+        if (import.meta.env.BROWSER === 'userscript') return;
+        disposePaperReading();
+        const routeController = new AbortController(); paperReadingController = routeController;
+        const signal = routeController.signal, startBilingual = () => autoTranslateEnglishPage({displayMode: 'bilingual', fullPageMode: 'viewport', scope: 'content'});
+        mountPaperReading(document, href, signal, {
+            bilingualLabel: translate('document.paperReading.bilingual', config.uiLanguage), pdfLabel: translate('document.paperReading.pdf', config.uiLanguage),
+            uiLanguage: config.uiLanguage, startBilingual,
+            openPdf: async url => (await browser.runtime.sendMessage({type: 'openPaperPdf', url}))?.status === 'success',
+            onPdfOpenFailed: () => showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage), 'error', {key: 'paper-reading', signal}),
+        });
+        if (paperReadingRequested) { paperReadingRequested = false; startBilingual(); }
+    };
     const disposePageFeatures = (): void => {
-        if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); featureController?.abort(); featureController = null;
+        if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); disposePaperReading(); featureController?.abort(); featureController = null;
         optionalContentFeatures?.dispose(); optionalContentFeatures = null;
         restoreOriginalContent(); cancelAllTranslations();
         activePageFeatureRegistry?.unmountAll(); activePageFeatureRegistry = null;
@@ -140,16 +154,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         featureController = activationController;
         const isActivationCurrent = () => isPageRuntimeEnabled() && featureController === activationController
             && !activationController.signal.aborted;
-        if (import.meta.env.BROWSER !== 'userscript') {
-            const signal = activationController.signal, startBilingual = () => autoTranslateEnglishPage({displayMode: 'bilingual', fullPageMode: 'viewport', scope: 'content'});
-            mountPaperReading(document, window.location.href, signal, {
-                bilingualLabel: translate('document.paperReading.bilingual', config.uiLanguage), pdfLabel: translate('document.paperReading.pdf', config.uiLanguage),
-                uiLanguage: config.uiLanguage, startBilingual,
-                openPdf: async url => (await browser.runtime.sendMessage({type: 'openPaperPdf', url}))?.status === 'success',
-                onPdfOpenFailed: () => showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage), 'error', {key: 'paper-reading', signal}),
-            });
-            if (paperReadingRequested) { paperReadingRequested = false; startBilingual(); }
-        }
+        syncPaperReading(window.location.href);
         optionalContentFeatures = createOptionalContentFeatureRuntime({
             activationSignal: activationController.signal, config, isSiteDisabled: () => currentPageSiteDisabled,
             inputTranslationFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
@@ -213,17 +218,17 @@ export async function startContentApp(ctx: ContentScriptContext,
     };
     document.addEventListener('fluentread-route-change', routeChangeHandler = createContentRouteChangeHandler({
         getHref: () => window.location.href,
-        routeChanged: href => { informationHighlight?.routeChanged(href); siteAdaptation.routeChanged(new URL(href)); },
+        routeChanged: href => { disposePaperReading(); informationHighlight?.routeChanged(href); siteAdaptation.routeChanged(new URL(href)); },
         resetTranslationRoute: () => { resetPageTranslationContextCache(); resetFullPageTranslationRouteState(); if (import.meta.env.BROWSER !== 'userscript') resetWholePageBarState(config.to); },
         siteDisabled: href => siteRules.isExtensionDisabled(href),
         currentSiteDisabled: () => currentPageSiteDisabled,
         applySiteDisabledState, pageAvailability,
-        reconcileFeatures: () => { void activePageFeatureRegistry?.reconcileEnabled(); },
+        reconcileFeatures: () => { if (featureController) syncPaperReading(window.location.href); void activePageFeatureRegistry?.reconcileEnabled(); },
     }), {signal: pageEventController.signal});
     if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser === 'safari') installSafariRouteWatcher(window, document, pageEventController.signal);
     const runtimeMessageListener: ContentRuntimeMessageHandler = createContentRuntimeMessageHandler(ctx, {
         ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled, updateSiteDisabled: applySiteDisabledState,
-        isPageSuspended: pageLifecycle.isSuspended, ...(import.meta.env.BROWSER === 'userscript' ? {reconcileUserscriptPage: () => reconcileCurrentContentPage(
+        isPageSuspended: pageLifecycle.isSuspended, reconcileFeatures: () => activePageFeatureRegistry?.reconcileEnabled(), ...(import.meta.env.BROWSER === 'userscript' ? {reconcileUserscriptPage: () => reconcileCurrentContentPage(
             () => pageAvailability!.reconcile(), () => activePageFeatureRegistry, () => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled, () => config.on)} : {informationHighlight}),
     }, capabilities);
     cleanup = (): void => {

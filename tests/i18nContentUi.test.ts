@@ -1,5 +1,7 @@
+import {readFileSync} from 'node:fs';
 import {parseHTML} from 'linkedom';
 import {resolve} from 'node:path';
+import ts from 'typescript';
 import * as Vue from 'vue';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {compileVueInlineFixture} from './helpers/compiledVueFixture';
@@ -158,9 +160,20 @@ describe('content UI localization boundaries', () => {
         const state = Vue.shallowReactive({occurrences: [occurrence], current: occurrence, saved: {reference: original, savedSentence: original}, loading: false, error: original, paused: false}) as unknown as ReencounterState;
         let callbacks!: {result(value: ReadingResponse): void; error(error: Error): void};
         const config = Vue.reactive(normalizeConfig({...new Config(), on: true, harness: {...harness.DEFAULT_HARNESS_PREFERENCES, enabled: true, contextMode: 'paragraph'}}));
+        const store = {config, subscribeConfig: () => () => {}};
+        const themeExports: Record<string, unknown> = {};
+        const themeCode = ts.transpileModule(readFileSync(resolve(process.cwd(), 'src/ui/useThemeMode.ts'), 'utf8'), {
+            compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022},
+        }).outputText;
+        new Function('require', 'exports', themeCode)((id: string) => {
+            if (id === 'vue') return Vue;
+            if (id === '@/src/services/config/store') return store;
+            throw new Error(`Unconfigured useThemeMode dependency: ${id}`);
+        }, themeExports);
         const mounted = ui.mount('src/features/vocabulary/ui/ReencounterPanel.vue', {state, close: () => {}, open: () => {}, pause: () => {}, disable: () => {}, retry: () => {}}, {
             'webextension-polyfill': {default: {runtime: {sendMessage: vi.fn(async () => ({success: true}))}}},
-            '@/src/services/config/store': {config, subscribeConfig: () => () => {}},
+            '@/src/services/config/store': store,
+            '@/src/ui/useThemeMode': themeExports,
             '@/src/core/config/interfaceAppearance': appearance, '@/src/core/config/harness': harness,
             '@/src/ui/components/UiIcon.vue': {default: {render: () => null}},
             '@/src/features/reading-assistant/ui/answer/public': {ReadingAnswer: {props: ['text'], setup: (props: {text: string}) => () => Vue.h('pre', {'data-answer': ''}, props.text)}},

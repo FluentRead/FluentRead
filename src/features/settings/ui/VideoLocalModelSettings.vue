@@ -37,24 +37,24 @@
         <p class="video-model-size">{{ t('modelCache.downloadSize', {size: item.downloadSizeMb}) }}</p>
         <div class="video-model-card-footer">
           <div v-if="isDownloading(item.value)" class="video-model-progress">
-            <DownloadProgress :progress="progress[item.value]" :label="isMigrating(item.value) ? translateLegacy('正在迁移模型') : t('video.aiDownloadingModel')" :data-video-model-progress="item.value" />
+            <DownloadProgress :progress="progress[item.value]" :label="isMigrating(item.value) ? t('video.sharedModel.moving') : t('video.aiDownloadingModel')" :data-video-model-progress="item.value" />
           </div>
           <span v-else class="video-model-availability" :class="{'is-ready': downloaded.includes(item.value)}" role="status">
             <Check v-if="downloaded.includes(item.value)" aria-hidden="true" />
-            {{ !modelStateLoaded ? '读取中…' : sharedModels.includes(item.value) ? translateLegacy('共享目录可用') : downloaded.includes(item.value) ? '可离线使用' : '尚未下载' }}
+            {{ !modelStateLoaded ? '读取中…' : sharedModels.includes(item.value) ? t('video.sharedModel.available') : downloaded.includes(item.value) ? '可离线使用' : '尚未下载' }}
           </span>
-          <button v-if="downloaded.includes(item.value) && sharedModels.includes(item.value) && localModels.includes(item.value)" type="button" class="video-model-download-button video-model-remove" :disabled="!active || removing.includes(item.value)" :aria-label="translateLegacy('清除本机副本')" :title="translateLegacy('清除本机副本')" @click.stop="item.remove()"><component :is="removing.includes(item.value) ? Loading : Delete" :class="{'is-loading': removing.includes(item.value)}" aria-hidden="true" /></button>
-          <button v-else-if="downloaded.includes(item.value) && localModels.includes(item.value) && sharedDirectory.configured && sharedDirectory.write === 'granted'" type="button" class="video-model-download-button" :disabled="!active || isMigrating(item.value) || sharedDirectoryBusy" :aria-label="translateLegacy('迁移到共享目录')" :title="translateLegacy('迁移到共享目录')" @click.stop="item.move()">
+          <button v-if="downloaded.includes(item.value) && sharedModels.includes(item.value) && localModels.includes(item.value)" type="button" class="video-model-download-button video-model-remove" :disabled="!active || removing.includes(item.value)" :aria-label="t('video.sharedModel.removeLocalCopy')" :title="t('video.sharedModel.removeLocalCopy')" @click.stop="item.remove()"><component :is="removing.includes(item.value) ? Loading : Delete" :class="{'is-loading': removing.includes(item.value)}" aria-hidden="true" /></button>
+          <button v-else-if="downloaded.includes(item.value) && localModels.includes(item.value) && sharedDirectory.configured && sharedDirectory.write === 'granted'" type="button" class="video-model-download-button" :disabled="!active || isMigrating(item.value) || sharedDirectoryBusy" :aria-label="t('video.sharedModel.moveToShared')" :title="t('video.sharedModel.moveToShared')" @click.stop="item.move()">
             <component :is="isMigrating(item.value) ? Loading : Download" :class="{'is-loading': isMigrating(item.value)}" aria-hidden="true" />
-            {{ isMigrating(item.value) ? translateLegacy('正在迁移模型') : translateLegacy('迁移到共享目录') }}
+            {{ isMigrating(item.value) ? t('video.sharedModel.moving') : t('video.sharedModel.moveToShared') }}
           </button>
           <button v-else-if="downloaded.includes(item.value) && localModels.includes(item.value) && !sharedModels.includes(item.value)" type="button" class="video-model-download-button video-model-remove" :disabled="!active || removing.includes(item.value)" :aria-label="t('modelCache.removeNamed', {name: translateLegacy(item.label)})" :title="t('modelCache.removeNamed', {name: translateLegacy(item.label)})" @click.stop="item.remove()"><component :is="removing.includes(item.value) ? Loading : Delete" :class="{'is-loading': removing.includes(item.value)}" aria-hidden="true" /></button>
           <button v-else-if="!downloaded.includes(item.value)" type="button" class="video-model-download-button primary" :aria-label="t('video.modelDownloadAria', {model: translateLegacy(item.label)})" :disabled="!active || !modelStateLoaded || isDownloading(item.value) || !config.videoTranslationEnabled || !browserCapabilities.extensionDom || (sharedDirectory.configured && sharedDirectory.write !== 'granted')" @click.stop="item.download()">
             <component :is="isDownloading(item.value) ? Loading : Download" :class="{ 'is-loading': isDownloading(item.value) }" aria-hidden="true" />
-            {{ isDownloading(item.value) ? '下载中…' : failedDownloads.includes(item.value) ? t('video.downloadRetry') : sharedDirectory.configured ? translateLegacy('下载到共享目录') : '下载模型' }}
+            {{ isDownloading(item.value) ? '下载中…' : failedDownloads.includes(item.value) ? t('video.downloadRetry') : sharedDirectory.configured ? t('video.sharedModel.downloadToShared') : '下载模型' }}
           </button>
           <button v-if="isDownloading(item.value) && !isMigrating(item.value)" type="button" class="video-model-download-button" :data-video-model-cancel="item.value" :disabled="!active || cancelling.includes(item.value)" @click.stop="item.cancel()">
-            {{ cancelling.includes(item.value) ? translateLegacy('取消中…') : translateLegacy('取消') }}
+            {{ cancelling.includes(item.value) ? t('video.sharedModel.cancelling') : translateLegacy('取消') }}
           </button>
         </div>
       </article>
@@ -69,19 +69,19 @@
   <section class="video-ai-shared-model-panel" data-video-ai-shared-models aria-labelledby="video-ai-shared-model-title">
     <div class="video-ai-shared-model-copy">
       <div class="video-ai-cache-heading">
-        <h3 id="video-ai-shared-model-title">{{ translateLegacy('跨浏览器共享模型') }}</h3>
+        <h3 id="video-ai-shared-model-title">{{ t('video.sharedModel.title') }}</h3>
         <span v-if="sharedDirectory.supported" class="video-ai-cache-status" role="status">{{ sharedDirectoryLabel }}</span>
-        <FieldHelp :content="translateLegacy('在每个浏览器中选择同一文件夹；Whisper 文件写入 FluentRead/whisper 子目录。已有模型可迁移到共享目录。断开只移除本浏览器授权，不会删除共享文件。')" :label="translateLegacy('共享模型目录说明')" />
+        <FieldHelp :content="t('video.sharedModel.helpContent')" :label="t('video.sharedModel.helpLabel')" />
       </div>
-      <p v-if="!sharedDirectory.supported" class="video-ai-cache-status">{{ translateLegacy('当前浏览器不支持目录共享，仍可使用浏览器内模型。') }}</p>
+      <p v-if="!sharedDirectory.supported" class="video-ai-cache-status">{{ t('video.sharedModel.unsupportedNotice') }}</p>
       <p v-if="sharedDirectoryError" class="video-model-error" role="alert">{{ sharedDirectoryError }}</p>
     </div>
     <div v-if="sharedDirectory.supported" class="video-ai-shared-model-actions">
       <button type="button" class="video-model-download-button" :disabled="!active || sharedActionsBusy" :onClick="sharedDirectoryActions.choose">
-        {{ sharedDirectory.configured ? translateLegacy('重新授权或更换文件夹') : translateLegacy('选择共享文件夹') }}
+        {{ sharedDirectory.configured ? t('video.sharedModel.reauthorizeOrChange') : t('video.sharedModel.chooseFolder') }}
       </button>
       <button v-if="sharedDirectory.configured" type="button" class="video-model-download-button" :disabled="!active || sharedActionsBusy" :onClick="sharedDirectoryActions.disconnect">
-        {{ translateLegacy('断开共享') }}
+        {{ t('video.sharedModel.disconnect') }}
       </button>
     </div>
   </section>
@@ -102,7 +102,6 @@
 
 <script lang="ts" setup>
 import {useUiI18n} from '@/src/ui/i18n';
-import {translateSharedVideoModelText} from '../model/sharedVideoModelText';
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue';
 import {useSettingsActionContext} from '../model/useSettingsActionContext';
 import browser from 'webextension-polyfill';
@@ -136,11 +135,7 @@ import {
   type SharedVideoAiDirectoryStatus,
 } from '@/src/features/video-subtitle/model-sharing/public';
 
-const i18n = useUiI18n();
-const {t} = i18n;
-function translateLegacy(value: string): string {
-  return translateSharedVideoModelText(value, i18n.language?.value ?? 'zh-CN') ?? i18n.translateLegacy(value);
-}
+const {t, translateLegacy} = useUiI18n();
 const props = withDefaults(defineProps<{config: Config; active?: boolean; context?: unknown}>(), {active: true});
 // 设置页会整体替换草稿；始终读取最新 prop，避免卡片继续编辑旧配置。
 const config = computed(() => props.config);
@@ -241,10 +236,10 @@ function isMigrating(model: VideoLocalTranscriptionModel): boolean {
 }
 
 const sharedDirectoryLabel = computed(() => {
-  if (!sharedDirectory.value.supported) return translateLegacy('目录共享不可用');
-  if (!sharedDirectory.value.configured) return translateLegacy('未连接；模型继续保存在此浏览器中。');
-  if (sharedDirectory.value.write === 'granted') return translateLegacy('已授权；新模型会保存到共享目录。');
-  return translateLegacy('需要重新授权；请选择同一文件夹以继续使用。');
+  if (!sharedDirectory.value.supported) return t('video.sharedModel.statusUnsupported');
+  if (!sharedDirectory.value.configured) return t('video.sharedModel.statusUnconfigured');
+  if (sharedDirectory.value.write === 'granted') return t('video.sharedModel.statusAuthorized');
+  return t('video.sharedModel.statusNeedsReauth');
 });
 
 async function refreshSharedDirectory(): Promise<void> {

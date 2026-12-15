@@ -4,7 +4,7 @@
  * 主要内容：规范化端点、请求头、Chat Completions 自定义生成参数与输出上限、思考开关和智谱签名，计算模型输入指纹，并对供应商错误中的凭据与网址参数脱敏。
  * 模块边界：只处理配置与错误值，不初始化 AI SDK、不发送网络请求；具体传输和密钥轮换由各运行环境的生成适配器负责。
  */
-import {hmacSha256Base64Url} from '@/src/shared/crypto/lightCrypto';
+import {signZhipuJwt} from '@/src/providers/translation/auth';
 import type {Config} from '@/src/core/config/model';
 import {currentModelIds, services} from '@/src/core/config/catalog';
 import {tongyiTokenPlanUrl, urls} from '@/src/core/config/constants';
@@ -26,13 +26,7 @@ import {normalizeApiKeyRecoveryMs} from '@/src/core/config/scheduling';
 import {sha256Hex} from '@/src/shared/function/sha256';
 
 export function zhipuBearer(apiKey: string): string {
-  const [key, secret] = apiKey.split('.', 2);
-  if (!key || !secret) throw new Error('智谱 API Key 格式不正确，应为 id.secret');
-  const encode = (value: string) => btoa(value).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/gu, '');
-  const header = encode(JSON.stringify({alg: 'HS256', sign_type: 'SIGN', typ: 'JWT'}));
-  const payload = encode(JSON.stringify({api_key: key, exp: Math.floor(Date.now() / 1000) + 86_400, timestamp: Math.floor(Date.now() / 1000)}));
-  const signature = hmacSha256Base64Url(`${header}.${payload}`, secret);
-  return `${header}.${payload}.${signature}`;
+  return signZhipuJwt(apiKey, 'harness-zhipu');
 }
 
 export function endpointFor(config: Config, service: string, model: string): ResolvedOpenAICompatibleEndpoint {

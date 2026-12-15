@@ -74,7 +74,7 @@ async function baiduTranslation(message: TranslationProviderRequest<string>) {
         throw createHttpStatusError(response, '百度翻译请求失败');
     }
 
-    const result = await readJsonResponse<BaiduResponse>(response, '百度翻译返回的不是有效 JSON');
+    const result = await readJsonResponse<BaiduResponse>(response, '百度翻译返回的不是有效 JSON', message.abortSignal);
     // 52000 表示成功；其余错误码按官方文档为纯数字，可安全回显。
     if (result?.error_code !== undefined && String(result.error_code) !== '52000') {
         throw createProviderCodeError('百度翻译错误', result.error_code);

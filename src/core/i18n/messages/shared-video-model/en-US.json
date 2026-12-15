@@ -1,0 +1,41 @@
+{
+  "messages": {
+    "video.sharedModel.title": "Share models across browsers",
+    "video.sharedModel.available": "Available in shared folder",
+    "video.sharedModel.removeLocalCopy": "Remove this browser's copy",
+    "video.sharedModel.moveToShared": "Move to shared folder",
+    "video.sharedModel.moving": "Moving model…",
+    "video.sharedModel.downloadToShared": "Download to shared folder",
+    "video.sharedModel.helpLabel": "Shared model folder help",
+    "video.sharedModel.helpContent": "Select the same folder in each browser. Whisper files go in its FluentRead/whisper subfolder. You can move existing models there. Disconnecting removes this browser's access only; it does not delete shared files.",
+    "video.sharedModel.unsupportedNotice": "This browser does not support shared folders. Browser-local models remain available.",
+    "video.sharedModel.statusUnsupported": "Folder sharing unavailable",
+    "video.sharedModel.statusUnconfigured": "Not connected; models stay in this browser.",
+    "video.sharedModel.statusAuthorized": "Authorized; new models will be saved to the shared folder.",
+    "video.sharedModel.statusNeedsReauth": "Authorization needed; select the same folder to continue.",
+    "video.sharedModel.reauthorizeOrChange": "Reauthorize or change folder",
+    "video.sharedModel.chooseFolder": "Choose shared folder",
+    "video.sharedModel.disconnect": "Disconnect",
+    "video.sharedModel.cancelling": "Cancelling…"
+  },
+  "legacy": {
+    "无法打开共享模型目录，请重试": "Could not open the shared model folder. Try again.",
+    "无法断开共享模型目录，请重试": "Could not disconnect the shared model folder. Try again.",
+    "无法读取共享模型目录状态，请重试": "Could not read the shared model folder status. Try again.",
+    "模型迁移失败，请重试": "Could not move the model. Try again.",
+    "共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹": "The shared model folder needs permission again. Re-select the same folder in Local AI subtitles settings.",
+    "请先在本地 AI 字幕设置中选择共享模型文件夹": "Choose a shared model folder in Local AI subtitles settings first.",
+    "浏览器缓存中的模型文件不完整，请先重新下载": "The browser cache does not contain a complete model. Download it again first.",
+    "共享模型文件校验失败，请重试迁移": "Shared model file validation failed. Try moving it again.",
+    "共享模型文件长度不完整，请重试": "The shared model file is incomplete. Try again.",
+    "共享模型文件响应无效，请重试下载": "The shared model file response is invalid. Try downloading again.",
+    "模型正在使用或下载，请结束后再迁移": "The model is in use or downloading. Stop it before moving it.",
+    "无法读取模型缓存（读取超时），请重试": "Could not read model cache (timed out). Please retry.",
+    "不支持本地模型缓存": "Local model cache is not supported",
+    "模型存储空间不足，请清理缓存后重试": "Not enough storage space for the model. Clear cache and retry.",
+    "模型下载超时，请检查网络后重试": "Model download timed out. Check your network and retry.",
+    "模型下载已取消": "Model download cancelled",
+    "本地模型运行时启动失败，请重试": "Failed to start the local model runtime. Please retry.",
+    "取消下载超时": "Cancelling download timed out"
+  }
+}

@@ -225,14 +225,14 @@ describe('shared directory controls on the mounted settings page', () => {
     it('shows the unconfigured state, connects once, and disconnects without deleting shared files', async () => {
         const f = directoryPort(), h = await mount('video');
         const panel = () => h.host.querySelector('[data-video-ai-shared-models]')!;
-        expect(panel().textContent).toContain('未连接');
+        expect(panel().textContent).toContain('video.sharedModel.statusUnconfigured');
         const choose = panel().querySelector('.video-ai-shared-model-actions button') as HTMLButtonElement;
         choose.click(); choose.click(); await settle();
-        expect(f.picker).toHaveBeenCalledOnce(); expect(panel().textContent).toContain('已授权');
-        const disconnect = [...panel().querySelectorAll('button')].find(button => button.textContent === '断开共享') as HTMLButtonElement;
+        expect(f.picker).toHaveBeenCalledOnce(); expect(panel().textContent).toContain('video.sharedModel.statusAuthorized');
+        const disconnect = [...panel().querySelectorAll('button')].find(button => button.textContent?.trim() === 'video.sharedModel.disconnect') as HTMLButtonElement;
         await vi.waitFor(() => expect(disconnect.disabled).toBe(false));
         disconnect.click(); await settle();
-        await vi.waitFor(() => expect(panel().textContent).toContain('未连接')); expect(f.removed).toEqual([]);
+        await vi.waitFor(() => expect(panel().textContent).toContain('video.sharedModel.statusUnconfigured')); expect(f.removed).toEqual([]);
     });
     it('ignores an obsolete rendered action and lets a new view reread an outstanding picker grant', async () => {
         const f = directoryPort(), h = await mount('video');
@@ -243,7 +243,7 @@ describe('shared directory controls on the mounted settings page', () => {
         (h.host.querySelector('.video-ai-shared-model-actions button') as HTMLButtonElement).click(); await settle();
         await hide(h, 'hidden'); pending.resolve(f.handle); await settle();
         await reopen(h);
-        expect(h.host.querySelector('[data-video-ai-shared-models]')!.textContent).toContain('已授权');
+        expect(h.host.querySelector('[data-video-ai-shared-models]')!.textContent).toContain('video.sharedModel.statusAuthorized');
         expect(f.picker).toHaveBeenCalledOnce();
     });
 });

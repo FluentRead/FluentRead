@@ -208,7 +208,7 @@ async function fetchYoudaoWebKey(signal?: AbortSignal): Promise<YoudaoWebKey> {
             const statusError = createHttpStatusError(response, '有道多语密钥初始化失败');
             throw Object.assign(statusError, {freeFailure: classifyFreeHttpFailure(response.status)});
         }
-        const body = await readJsonResponse<{code?: unknown; data?: {secretKey?: unknown; aesKey?: unknown; aesIv?: unknown}} | null>(response, '有道密钥返回不是有效 JSON');
+        const body = await readJsonResponse<{code?: unknown; data?: {secretKey?: unknown; aesKey?: unknown; aesIv?: unknown}} | null>(response, '有道密钥返回不是有效 JSON', signal);
         if (signal?.aborted) throw abortErrorFromSignal(signal);
         const data = body?.data;
         if (body?.code !== 0 || typeof data?.secretKey !== 'string' || !data.secretKey
@@ -341,7 +341,7 @@ async function fetchJson(provider: FreeChineseWebProvider, query: string, from: 
             throw Object.assign(statusError, {freeFailure: classifyFreeHttpFailure(response.status)});
         }
         if (provider === 'youdaoFree') {
-            const result = await readJsonResponse<{fanyi?: {tran?: unknown; type?: unknown}} | null>(response, '有道返回的不是有效 JSON');
+            const result = await readJsonResponse<{fanyi?: {tran?: unknown; type?: unknown}} | null>(response, '有道返回的不是有效 JSON', signal);
             if (signal?.aborted) throw abortErrorFromSignal(signal);
             // jsonapi_s 在中英混合文本上可能忽略 from/to 并返回反向结果。
             // 只依据已观察到的两种明确协议值拒绝；缺失或未知 type 不猜方向，继续交给公共结果校验。
@@ -358,7 +358,7 @@ async function fetchJson(provider: FreeChineseWebProvider, query: string, from: 
                 throw Object.assign(error as Error, {freeFailure: 'request'});
             }
         }
-        const envelope = await readJsonResponse<{content?: unknown} | null>(response, '词霸返回的不是有效 JSON');
+        const envelope = await readJsonResponse<{content?: unknown} | null>(response, '词霸返回的不是有效 JSON', signal);
         if (signal?.aborted) throw abortErrorFromSignal(signal);
         const result = decryptIciba(envelope?.content);
         if (result.err_no !== 0) {

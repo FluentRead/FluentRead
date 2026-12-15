@@ -10,7 +10,7 @@
 import {currentModelIds, resolveConfiguredModel, services} from "@/src/core/config/catalog";
 import {method, tongyiTokenPlanUrl, urls} from "@/src/core/config/constants";
 import {tongyiMsgTemplate} from '@/src/services/translation/templates';
-import {appendOptionalBearer} from './auth';
+import {appendOptionalBearer, resolveHttpProxyUrl} from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
@@ -33,7 +33,7 @@ async function tongyi(message: TranslationProviderRequest<string>) {
     const officialUrl = configuredModel === currentModelIds.tongyiTokenPlan
         ? tongyiTokenPlanUrl
         : urls[services.tongyi];
-    const url: string = current.proxy[service]?.trim() || officialUrl;
+    const url = resolveHttpProxyUrl(current.proxy[service], officialUrl, '通义千问代理地址');
 
     const body = tongyiMsgTemplate({
         ...buildAiTemplateInput(message, message.origin, service, current),

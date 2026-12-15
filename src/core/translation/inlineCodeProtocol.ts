@@ -4,8 +4,21 @@
  * 主要内容：冻结原生与快照的文字、节点和保护状态，把代码替换为不含代码信息的标记，按原顺序校验译文并映射回既有文本槽；中文普通空白可在有限条件下沿用原槽边界。
  * 模块边界：只处理调用方提供的 DOM 与纯文本，不访问配置、请求服务或修改 DOM；调用方必须绑定翻译会话、缓存、术语、渲染及恢复生命周期，不满足条件时回退原有逐槽路径。
  */
-import {getComposedParent, isForeignTranslationBoundary, isHiddenTranslationElement, isIconFontElement,
-    maxComposedAncestorDepth} from '@/src/core/translation/dom';
+import {
+    createSynchronousDomReadCache,
+    getActiveDomReadCache,
+    getCachedComputedStyle,
+    getComposedParent,
+    hasContentEditableMarker,
+    hasNoTranslateMarker,
+    isDocumentSurfaceNoTranslateShell,
+    isForeignTranslationBoundary,
+    isHiddenTranslationElement,
+    isIconFontElement,
+    isTopLevelApplicationShell,
+    maxComposedAncestorDepth,
+    withSynchronousDomReadCache,
+} from '@/src/core/translation/dom';
 import {createTranslationTextProtectionCache, isTranslationTextNodeProtected} from '@/src/core/translation/text';
 import type {TranslationSourceSnapshot} from '@/src/core/translation/serialization';
 import type {TranslationTextProtectionOptions} from '@/src/core/translation/dom';
@@ -57,25 +70,43 @@ export function getInlineCodeClass(element: Element): string | null | undefined 
         ? 'notranslate' : undefined;
 }
 
+function isStyleVisible(style: CSSStyleDeclaration | null): style is CSSStyleDeclaration {
+    return Boolean(style) && style!.display !== 'none' && style!.visibility !== 'hidden'
+        && style!.visibility !== 'collapse' && style!.contentVisibility !== 'hidden' && style!.opacity !== '0';
+}
+
+function isAncestorNoTranslateBlocked(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    if (!hasNoTranslateMarker(element)) return false;
+    if (isDocumentSurfaceNoTranslateShell(element)) return false;
+    if (protectionOptions?.allowNoTranslate?.(element)) return false;
+    if (protectionOptions?.allowTopLevelApplicationShell === true
+        && element !== protectionOptions.protectedElement
+        && isTopLevelApplicationShell(element)) return false;
+    return true;
+}
+
 /** 实时节点的站点策略、可见性和交互祖先必须与调用方范围一致。 */
 export function inlineCodeNodesAreAllowed(owner: HTMLElement, textNodes: readonly Text[], codes: readonly Element[],
     shouldStayOriginal: (element: Element) => boolean, options: InlineCodePacketOptions): boolean {
     const view = owner.ownerDocument.defaultView;
     if (!owner.isConnected || !view || typeof view.getComputedStyle !== 'function') return false;
-    try {
+    const runCheck = (): boolean => {
         // 每次同步检查使用新的保护缓存，不能跨 DOM 变更复用。
         const protectionCache = createTranslationTextProtectionCache();
-        if (view.getComputedStyle(owner).whiteSpace !== 'normal') return false;
+        const ownerStyle = getCachedComputedStyle(owner);
+        if (!ownerStyle || ownerStyle.whiteSpace !== 'normal') return false;
         if (textNodes.some(node => isTranslationTextNodeProtected(node, shouldStayOriginal,
             undefined, options.protectionOptions, protectionCache))) return false;
         for (const code of codes) {
             // 代码按设计始终保留在本地，只复验可见性与外部译文边界。
             // 站点 protect 命中代码本身是预期行为，不阻止其周围正文翻译。
             if (isHiddenTranslationElement(code) || isIconFontElement(code) || isForeignTranslationBoundary(code)) return false;
-            const style = view.getComputedStyle(code);
-            if (!style || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
-                style.contentVisibility === 'hidden' || style.opacity === '0') return false;
+            if (!isStyleVisible(getCachedComputedStyle(code))) return false;
         }
+        const protectionOptions = options.protectionOptions;
         let element: Element | null = owner;
         let depth = 0;
         while (element) {
@@ -83,16 +114,19 @@ export function inlineCodeNodesAreAllowed(owner: HTMLElement, textNodes: readonl
             if (++depth > maxComposedAncestorDepth || shouldStayOriginal(element) !== false ||
                 forbiddenAncestorTags.has(element.localName) || element.hasAttribute('hidden') ||
                 element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true' ||
-                element.hasAttribute('contenteditable') || element.getAttribute('translate')?.toLowerCase() === 'no' ||
-                element.classList.contains('notranslate') || element.getAttribute('data-notranslate') === 'true' ||
+                hasContentEditableMarker(element) || isAncestorNoTranslateBlocked(element, protectionOptions) ||
+                protectionOptions?.isExcludedElement?.(element) === true ||
                 element.hasAttribute('tabindex') ||
                 (role !== null && !safeDocumentRoles.has(role.toLowerCase()))) return false;
-            const style = view.getComputedStyle(element);
-            if (!style || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
-                style.contentVisibility === 'hidden' || style.opacity === '0') return false;
+            if (!isStyleVisible(getCachedComputedStyle(element))) return false;
             element = getComposedParent(element);
         }
         return true;
+    };
+    try {
+        return getActiveDomReadCache()
+            ? runCheck()
+            : withSynchronousDomReadCache(createSynchronousDomReadCache(false), runCheck);
     } catch {
         return false;
     }

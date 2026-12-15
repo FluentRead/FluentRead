@@ -7,6 +7,7 @@
 
 import type {EdgeHardwareCapabilities} from '@/src/core/edge-ai/types';
 import {supportsOnnxJspi, supportsWasmSimd} from '@/src/shared/onnx/wasmBinary';
+import {probeWebGpuAdapter, type WebGpuProbeNavigator} from '@/src/shared/onnx/webgpu';
 import {hasBrowserTranslationApi} from './capabilities';
 
 // 最小合法 WebAssembly Memory64 模块字节（flags=0x04 声明 64 位线性内存）。
@@ -16,10 +17,7 @@ const WASM_MEMORY64_PROBE_BYTES = new Uint8Array([
 ]);
 
 export interface EdgeHardwareProbeHost {
-    readonly navigator?: {
-        readonly gpu?: {
-            requestAdapter?: () => Promise<{readonly features?: ReadonlySet<string>} | null>;
-        };
+    readonly navigator?: WebGpuProbeNavigator & {
         readonly hardwareConcurrency?: unknown;
         readonly deviceMemory?: unknown;
     };
@@ -79,18 +77,8 @@ function computeRecommendedThreads(
 }
 
 async function probeWebGpu(host: EdgeHardwareProbeHost): Promise<{webgpu: boolean; webgpuF16: boolean}> {
-    const requestAdapter = host.navigator?.gpu?.requestAdapter;
-    if (typeof requestAdapter !== 'function') {
-        return {webgpu: false, webgpuF16: false};
-    }
-    try {
-        const adapter = await requestAdapter.call(host.navigator!.gpu);
-        if (!adapter) return {webgpu: false, webgpuF16: false};
-        const webgpuF16 = typeof adapter.features?.has === 'function' && adapter.features.has('shader-f16');
-        return {webgpu: true, webgpuF16};
-    } catch {
-        return {webgpu: false, webgpuF16: false};
-    }
+    const {available, f16} = await probeWebGpuAdapter(host.navigator ?? {});
+    return {webgpu: available, webgpuF16: f16};
 }
 
 async function runHardwareProbe(
@@ -103,7 +91,7 @@ async function runHardwareProbe(
     const wasmSimd = detectWasmSimd();
     const wasmJspi = detectWasmJspi();
     const wasmMemory64 = supportsWasmMemory64(host);
-    const sharedArrayBuffer = typeof host.SharedArrayBuffer === 'function' && host.crossOriginIsolated !== false;
+    const sharedArrayBuffer = typeof host.SharedArrayBuffer === 'function' && host.crossOriginIsolated === true;
     const hardwareConcurrency = readHardwareConcurrency(host);
     const deviceMemoryGb = readDeviceMemoryGb(host);
     const recommendedThreads = computeRecommendedThreads(hardwareConcurrency, sharedArrayBuffer, deviceMemoryGb);

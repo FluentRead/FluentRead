@@ -24,7 +24,7 @@ import {
 } from '@/src/platform/http/runtime';
 import {createTranslationAbortError} from '@/src/services/translation/errors';
 import type {TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
-import {appendOptionalBearer, appendOptionalHeader} from './auth';
+import {appendOptionalBearer, appendOptionalHeader, resolveGeminiEndpoint, resolveHttpProxyUrl} from './auth';
 import {parseChatCompletionsEndpoint, resolveOpenAICompatibleEndpoint} from './ai-sdk/endpoints';
 
 export const MODEL_CATALOG_TIMEOUT_MS = 15_000;
@@ -59,28 +59,28 @@ function normalizeTimeoutMs(value: number | undefined): number {
 }
 
 function resolveGeminiCatalogPlan(snapshot: TranslationProviderConfigSnapshot, apiKey: string): CatalogRequestPlan | null {
-    const rawProxy = snapshot.proxy?.[services.gemini]?.trim() || '';
+    const officialUrl = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
     const headers = new Headers();
-    if (!rawProxy) {
-        appendOptionalHeader(headers, 'x-goog-api-key', apiKey);
-        return {
-            protocol: 'gemini',
-            url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',
-            headers,
-        };
-    }
-    const usesKeyPlaceholder = rawProxy.includes('{key}');
-    const expanded = rawProxy
-        .replace('{model}', 'model-placeholder')
-        .replace('{key}', encodeURIComponent(apiKey));
-    let parsed: URL;
+    let resolved: ReturnType<typeof resolveGeminiEndpoint>;
     try {
-        parsed = new URL(expanded);
+        resolved = resolveGeminiEndpoint({
+            rawProxy: snapshot.proxy?.[services.gemini],
+            officialUrl,
+            model: 'model-placeholder',
+            apiKey,
+        });
     } catch {
         return null;
     }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    parsed.hash = '';
+    if (resolved.usesOfficialEndpoint) {
+        appendOptionalHeader(headers, 'x-goog-api-key', apiKey);
+        return {
+            protocol: 'gemini',
+            url: resolved.url,
+            headers,
+        };
+    }
+    const parsed = new URL(resolved.url);
     const cleanPath = parsed.pathname.replace(/\/+$/u, '');
     const modelsSegment = cleanPath.match(/^(.*)\/models(?:\/.*)?$/u);
     if (modelsSegment) {
@@ -91,20 +91,18 @@ function resolveGeminiCatalogPlan(snapshot: TranslationProviderConfigSnapshot, a
         return null;
     }
     if (!parsed.searchParams.has('pageSize')) parsed.searchParams.set('pageSize', '1000');
-    if (!usesKeyPlaceholder) appendOptionalHeader(headers, 'x-goog-api-key', apiKey);
+    // 与 gemini.ts 及 credentialBinding 对齐：自定义代理不自动附带 x-goog-api-key，需由 {key} 显式配置。
     return {protocol: 'gemini', url: parsed.toString(), headers};
 }
 
 function resolveClaudeCatalogPlan(snapshot: TranslationProviderConfigSnapshot, apiKey: string): CatalogRequestPlan | null {
-    const rawEndpoint = snapshot.proxy?.[services.claude]?.trim() || String(urls[services.claude]);
-    let parsed: URL;
+    let endpoint: string;
     try {
-        parsed = new URL(rawEndpoint);
+        endpoint = resolveHttpProxyUrl(snapshot.proxy?.[services.claude], String(urls[services.claude]), 'Claude 代理地址');
     } catch {
         return null;
     }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    parsed.hash = '';
+    const parsed = new URL(endpoint);
     const cleanPath = parsed.pathname.replace(/\/+$/u, '');
     if (/\/messages$/u.test(cleanPath)) {
         parsed.pathname = cleanPath.replace(/\/messages$/u, '/models');
@@ -153,7 +151,7 @@ function resolveOpenAICatalogPlan(
     const customHeaders = isCustomOpenAIProviderId(service) ? parseCustomHeaders(snapshot.customHeaders?.[service]) : undefined;
     const mergedRecord = customHeaders ? mergeCustomHeaders(baseHeaders, customHeaders) : baseHeaders;
     const headers = new Headers(mergedRecord);
-    if (!headers.has('authorization')) appendOptionalBearer(headers, apiKey);
+    if (service !== services.azureOpenai && !headers.has('authorization')) appendOptionalBearer(headers, apiKey);
     return {protocol: 'openai', url: url.toString(), headers};
 }
 

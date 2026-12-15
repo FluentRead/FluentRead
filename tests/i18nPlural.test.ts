@@ -22,6 +22,12 @@ describe('按界面语言选择数量文案', () => {
         expect(translate('common.itemCount', 'en-US', {count: 2})).toBe('2 items');
         expect(translate('glossary.entryCount', 'fr-FR', {count: 1})).toBe('1 entrée');
         expect(translate('glossary.entryCount', 'es-ES', {count: 1})).toBe('1 entrada');
+        expect(translate('siteDiagnostic.attrsDropped', 'en-US', {count: 1})).toBe('1 attribute stripped');
+        expect(translate('siteDiagnostic.attrsDropped', 'en-US', {count: 4})).toBe('4 attributes stripped');
+        expect(translate('siteDiagnostic.nodesTruncated', 'en-US', {count: 1})).toBe('1 node trimmed');
+        expect(translate('siteDiagnostic.urlSanitized', 'en-US', {count: 1})).toBe('1 URL segment masked');
+        expect(translate('siteDiagnostic.attrsDropped', 'fr-FR', {count: 1})).toBe('1 attribut supprimé');
+        expect(translate('siteDiagnostic.attrsDropped', 'es-ES', {count: 1})).toBe('1 atributo eliminado');
         for (const [count, ending] of [[1, 'перевод'], [2, 'перевода'], [5, 'переводов'], [11, 'переводов'], [21, 'перевод'], [1.5, 'перевода']] as const) {
             expect(translate('popup.translationCount', 'ru-RU', {count})).toBe(`${count} ${ending}`);
         }

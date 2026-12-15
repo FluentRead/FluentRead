@@ -156,7 +156,8 @@
     "settings.serviceManagedInGeneral": "可在「通用設定」切換服務",
     "settings.harness.unsupportedService": "當前生效服務不支援 AI 講解，請在一般設定中切換 AI 服務。",
     "settings.services.keys.showValue": "顯示金鑰",
-    "settings.services.keys.hideValue": "隱藏金鑰"
+    "settings.services.keys.hideValue": "隱藏金鑰",
+    "settings.harness.promptContent": "提示詞內容"
   },
   "legacy": {}
 }

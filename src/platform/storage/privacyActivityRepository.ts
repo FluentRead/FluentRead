@@ -53,7 +53,7 @@ export function createPrivacyActivityRepository(
 
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
         const run = queue.then(task);
-        queue = run.then(() => undefined);
+        queue = run.then(() => undefined, () => undefined);
         return run;
     }
 

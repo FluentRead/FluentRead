@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {validateZoteroUpdatesManifest} from './manifest.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const REQUIRED_TARGETS = [
@@ -78,6 +79,7 @@ export function summarizeProtocols(protocols) {
 export async function checkEcosystemMatrix({
     root = ROOT,
     matrixPath = 'scripts/release/ecosystem-compatibility.json',
+    requireZoteroUpdates = false,
 } = {}) {
     const matrixBytes = await readFile(path.join(root, matrixPath));
     const matrix = JSON.parse(matrixBytes.toString('utf8'));
@@ -219,6 +221,17 @@ export async function checkEcosystemMatrix({
         && !zoteroViteConfigSource.includes('Bistutu/FluentRead')
         && !zoteroUpdatesSource.includes('Bistutu/FluentRead'),
     'Zotero manifest, packager, vite config or updates.json still references stale Bistutu/FluentRead URL');
+    assert(zoteroUpdatesSource.trim().length > 0, 'integrations/zotero/updates.json is missing or empty');
+    const zoteroUpdatesDoc = JSON.parse(zoteroUpdatesSource);
+    validateZoteroUpdatesManifest(zoteroUpdatesDoc, {
+        addonId: zoteroManifest.applications.zotero.id,
+        expectedVersion: zoteroManifest.version,
+        minVersion: zoteroManifest.applications.zotero.strict_min_version,
+        maxVersion: zoteroManifest.applications.zotero.strict_max_version,
+        repository: 'FluentRead/FluentRead',
+        requireCurrentVersion: requireZoteroUpdates,
+    });
+    const zoteroUpdatesCount = zoteroUpdatesDoc.addons[zoteroManifest.applications.zotero.id].updates.length;
 
     // Obsidian
     assert(matrix.targets.obsidian.identity === obsidianManifest.id,
@@ -330,15 +343,27 @@ export async function checkEcosystemMatrix({
         protocols: summarizeProtocols(matrix.protocols),
         targetCount: REQUIRED_TARGETS.length,
         versions: resolvedVersions,
+        zoteroUpdatesCount,
     };
 }
 
 async function main() {
     const args = process.argv.slice(2);
-    assert(args.length === 0 || (args.length === 2 && args[0] === '--root'),
-        'Usage: node scripts/release/check-ecosystem-matrix.mjs [--root DIR]');
-    const root = args[0] === '--root' ? path.resolve(args[1]) : ROOT;
-    const result = await checkEcosystemMatrix({root});
+    let root = ROOT;
+    let requireZoteroUpdates = false;
+    for (let index = 0; index < args.length; index++) {
+        const arg = args[index];
+        if (arg === '--root') {
+            const value = args[++index];
+            assert(value && !value.startsWith('--'), 'Usage: node scripts/release/check-ecosystem-matrix.mjs [--root DIR] [--require-zotero-updates]');
+            root = path.resolve(value);
+        } else if (arg === '--require-zotero-updates') {
+            requireZoteroUpdates = true;
+        } else {
+            throw new Error('Usage: node scripts/release/check-ecosystem-matrix.mjs [--root DIR] [--require-zotero-updates]');
+        }
+    }
+    const result = await checkEcosystemMatrix({root, requireZoteroUpdates});
     console.log(JSON.stringify(result, null, 2));
 }
 

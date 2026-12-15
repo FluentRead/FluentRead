@@ -80,12 +80,22 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
         assert.equal((source.match(/node scripts\/testing\/run-ci-typecheck\.mjs/gu)??[]).length,1);
         assert.doesNotMatch(source,/max-old-space-size=(?:6144|8192)/u);
         assert.doesNotMatch(source,/apt-get install[^\n]*\bripgrep\b/u);
-        assert.match(source,/sha256sum --check --strict/u);
+        assert.match(source,/uses: \.\/\.github\/actions\/install-ripgrep/u);
     }
     assert.match(extension,/\btypecheck:\n\s+needs: plan-and-audit\n\s+if: needs\.plan-and-audit\.outputs\.extension_changed == 'true'[\s\S]*?- name: Check extension and shared Vue types\n\s+run: node scripts\/testing\/run-ci-typecheck\.mjs/u);
     assert.match(extension,/\bplan-and-audit:\n[\s\S]*?run-affected-tests\.mjs --plan-only/u);
     assert.match(extension,/node --test --test-concurrency=1 tests\/\*\.test\.mjs/u);
     assert.match(release,/- name: Audit and check types\n\s+run: \|\n\s+pnpm test:audit\n\s+node --test tests\/ciTypeBudget\.test\.mjs\n\s+node scripts\/testing\/run-ci-typecheck\.mjs/u);
+    assert.match(extension,/pnpm verify:brand/u);
+    assert.match(extension,/pnpm sync:registries -- --check/u);
+    assert.match(extension,/\bobsidian:\n\s+needs: plan-and-audit\n\s+if: needs\.plan-and-audit\.outputs\.obsidian_changed == 'true'[\s\S]*?pnpm build:obsidian/u);
+    const ripgrepAction=readFileSync('.github/actions/install-ripgrep/action.yml','utf8');
+    assert.match(ripgrepAction,/4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e/u);
+    assert.match(ripgrepAction,/sha256sum --check --strict/u);
+    const deployDocs=readFileSync('.github/workflows/deploy-docs.yml','utf8');
+    assert.match(deployDocs,/uses: actions\/checkout@v6\n\s+with:\n\s+persist-credentials: false/u);
+    assert.match(release,/--verify-zotero-updates reports\/release\/zotero-updates\.json/u);
+    assert.match(release,/--sync-zotero-updates reports\/release\/zotero-updates\.json/u);
     const helper=readFileSync('scripts/testing/run-ci-typecheck.mjs','utf8');
     assert.match(helper,/\['-v', 'pnpm', 'compile'\]/u);
 });

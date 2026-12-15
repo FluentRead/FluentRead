@@ -81,7 +81,7 @@ async function fetchJson(url: string, timeoutMs = LOOKUP_TIMEOUT_MS, signal?: Ab
             if (response.status === 404) return null;
             throw new Error(`dictionary request failed: ${response.status}`);
         }
-        return await readJsonResponse(response, 'dictionary response is not valid JSON');
+        return await readJsonResponse(response, 'dictionary response is not valid JSON', abortContext.signal);
     } finally {
         abortContext.cleanup();
     }

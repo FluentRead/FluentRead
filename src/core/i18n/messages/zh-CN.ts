@@ -44,6 +44,7 @@ import {translationLoadingStylesChineseMessages} from './translationLoadingStyle
 import {documentLandingChineseMessages} from './documentLanding';
 import {pdfFigureTranslationChineseMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
+import {sharedVideoModelChineseMessages} from './sharedVideoModel';
 import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders'; import {wholePageTranslateChineseMessages} from './wholePageTranslate';
 import {userscriptChineseMessages} from './userscript';
@@ -65,6 +66,7 @@ export const zhCNMessages = {
     ...documentLandingChineseMessages,
     ...pdfFigureTranslationChineseMessages,
     ...interfaceSkinRandomChineseMessages,
+    ...sharedVideoModelChineseMessages,
     ...popupSponsorChineseMessages,
     ...freePublicProvidersChineseMessages, ...wholePageTranslateChineseMessages,
     ...userscriptChineseMessages,

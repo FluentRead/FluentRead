@@ -503,15 +503,21 @@ describe('课程字幕请求生命周期', () => {
     });
 });
 
-function bridgePage() {
-    const page = new EventTarget() as unknown as Window & {player?: {getManifest(): unknown}};
-    Object.assign(page, {location: bili, postMessage: vi.fn()});
+function bridgePage(withDocument = false) {
+    const dom = withDocument ? new EventTarget() : undefined;
+    const page = new EventTarget() as unknown as Window & {player?: {getManifest(): unknown}; document?: EventTarget};
+    Object.assign(page, {location: bili, postMessage: vi.fn(), ...(dom ? {document: dom} : {})});
     const message = (data: unknown, origin = bili.origin, source: unknown = page) => page.dispatchEvent(Object.assign(new Event('message'), {data, origin, source}));
-    return {page, message, post: page.postMessage as ReturnType<typeof vi.fn>};
+    const transition = (type: 'pagehide' | 'pageshow', persisted: boolean, trusted = true) => {
+        const event = Object.assign(new Event(type), {persisted});
+        Object.defineProperty(event, 'isTrusted', {value: trusted});
+        page.dispatchEvent(event);
+    };
+    return {page, dom, message, transition, post: page.postMessage as ReturnType<typeof vi.fn>};
 }
 describe('只读 B 站播放器桥', () => {
-    it('只接受同窗口同源请求，播放器与分 P 一致后才回答；重复安装和 BFCache 可恢复', () => {
-        const f = bridgePage(); vi.stubGlobal('window', f.page);
+    it('只接受同窗口同源请求，播放器与分 P 一致后才回答；忽略伪造生命周期事件，BFCache 可恢复且禁用清理宿主句柄', () => {
+        const f = bridgePage(true); vi.stubGlobal('window', f.page);
         const dispose = startBilibiliCaptionBridgeApp(); expect(installBilibiliCaptionBridge(f.page)).toBe(dispose);
         const request = {type: 'fluent-read:bilibili-caption-manifest:request', requestId: 'id', part: 'BV1xx411c7mD:2'};
         f.message(request); expect(f.post).not.toHaveBeenCalled();
@@ -529,10 +535,28 @@ describe('只读 B 站播放器桥', () => {
         f.message({...request, part: 'ss66'}); expect(f.post).toHaveBeenCalledTimes(6);
         f.page.player = {getManifest: () => ({bvid: 'BV1xx411c7mD', p: 2, cid: 0})}; f.message(request);
         f.page.player = {getManifest: () => ({bvid: 'BV1xx411c7mD', p: 2, cid: '456'})}; f.message(request); expect(f.post).toHaveBeenCalledTimes(6);
-        f.page.dispatchEvent(Object.assign(new Event('pagehide'), {persisted: true})); f.message(request); expect(f.post).toHaveBeenCalledTimes(6);
-        f.page.dispatchEvent(new Event('pageshow'));
-        f.page.player = {getManifest: () => ({bvid: 'BV1xx411c7mD', p: 2, cid: 456})}; f.message(request); expect(f.post).toHaveBeenCalledTimes(7);
-        f.page.dispatchEvent(Object.assign(new Event('pagehide'), {persisted: false})); f.message(request); expect(f.post).toHaveBeenCalledTimes(7); dispose();
+        // 伪造 pagehide/pageshow 与非 persisted pageshow 不能干扰桥状态。
+        f.page.player = {getManifest: () => ({bvid: 'BV1xx411c7mD', p: 2, cid: 456})};
+        f.transition('pagehide', false, false); f.transition('pagehide', true, false);
+        f.transition('pageshow', false, true); f.transition('pageshow', true, true);
+        f.message(request); expect(f.post).toHaveBeenCalledTimes(7);
+        // 可信 BFCache 挂起后暂停监听，伪造或非 persisted pageshow 不恢复，可信 persisted pageshow 才恢复。
+        f.transition('pagehide', true, true); f.message(request); expect(f.post).toHaveBeenCalledTimes(7);
+        f.transition('pageshow', true, false); f.transition('pageshow', false, true);
+        f.message(request); expect(f.post).toHaveBeenCalledTimes(7);
+        f.transition('pageshow', true, true); f.message(request); expect(f.post).toHaveBeenCalledTimes(8);
+        // 可信非 persisted pagehide 彻底释放并清理宿主全局句柄。
+        f.transition('pagehide', false, true); f.message(request); expect(f.post).toHaveBeenCalledTimes(8);
+        expect('__fluentReadCaptionManifestBridge' in (f.page as unknown as Record<string, unknown>)).toBe(false);
+        dispose();
+
+        // 禁用后再次直接 install 会先清理旧生命周期再重装，避免重复监听。
+        const dispose2 = installBilibiliCaptionBridge(f.page);
+        f.dom!.dispatchEvent(new CustomEvent('fluentread-bilibili-bridge-dispose'));
+        const dispose3 = installBilibiliCaptionBridge(f.page);
+        expect(dispose3).not.toBe(dispose2);
+        f.message(request); expect(f.post).toHaveBeenCalledTimes(9);
+        dispose3();
     });
     it('manifest.p 缺失或非法时默认按第 1P 匹配单 P 与播单播放器', () => {
         const f = bridgePage();

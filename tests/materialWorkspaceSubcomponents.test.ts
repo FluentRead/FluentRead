@@ -11,6 +11,7 @@ import MaterialListItem from '@/src/features/vocabulary/ui/MaterialListItem.vue'
 import MaterialReferenceCard from '@/src/features/vocabulary/ui/MaterialReferenceCard.vue';
 import MaterialDetailPane from '@/src/features/vocabulary/ui/MaterialDetailPane.vue';
 import MaterialBackupDialog, {type MaterialBackupSharedBridge} from '@/src/features/vocabulary/ui/MaterialBackupDialog.vue';
+import MaterialBackupAlerts from '@/src/features/vocabulary/ui/MaterialBackupAlerts.vue';
 import MaterialWorkspace from '@/src/features/vocabulary/ui/MaterialWorkspace.vue';
 import {materialPageFixture} from './helpers/materialPageFixture';
 
@@ -482,6 +483,114 @@ describe('MaterialBackupDialog SFC', () => {
     host.window.dispatchEvent(makeEscEvent());
     await host.flush();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MaterialBackupAlerts SFC', () => {
+  it('renders every backup alert branch and forwards all action events cleanly', async () => {
+    const host = createDomHost();
+    const events: string[] = [];
+    const state = runtime.reactive({
+      backupWarning: '磁盘空间不足',
+      largeRestoreRunning: true,
+      exportRunning: true,
+      exportKeepOpen: true,
+      exportBuffered: true,
+      exportCapacityPrompt: {recordTooLarge: true, tooManyFrames: true} as {recordTooLarge: boolean; tooManyFrames: boolean} | null,
+      fallbackDownloadPending: true,
+      fallbackDownloadUncertain: true,
+      fallbackReleasing: false,
+      lateBackupWarning: '迟到警告',
+      lateBackupStatus: '迟到完成',
+      hasPendingImport: true,
+      canForgetPending: true,
+      busy: false,
+    });
+
+    const app = host.renderer.createApp({
+      render: () => runtime.h(MaterialBackupAlerts, {
+        ...state,
+        onCancelLargeRestore: () => events.push('cancelLargeRestore'),
+        onAbortExport: () => events.push('abortExport'),
+        onAnswerExportCapacity: (proceed: boolean) => events.push(`answerExportCapacity:${proceed}`),
+        onRetryFallbackDownload: () => events.push('retryFallbackDownload'),
+        onReleaseFallbackDownload: () => events.push('releaseFallbackDownload'),
+        onClearLateBackupWarning: () => events.push('clearLateBackupWarning'),
+        onClearLateBackupStatus: () => events.push('clearLateBackupStatus'),
+        onCheckPendingImport: () => events.push('checkPendingImport'),
+        onEndPendingImport: () => events.push('endPendingImport'),
+        onForgetPendingImport: () => events.push('forgetPendingImport'),
+      }),
+    });
+    app.mount(host.document.querySelector('main')!);
+    disposers.push(() => app.unmount());
+    await host.flush();
+
+    const clickButton = async (label: string, ariaLabel?: string) => {
+      const btn = [...host.document.querySelectorAll('button')].find(node =>
+        ariaLabel ? node.getAttribute('aria-label') === ariaLabel : node.textContent?.trim() === label,
+      );
+      expect(btn, `button ${ariaLabel ?? label}`).toBeTruthy();
+      btn!.dispatchEvent(new host.window.Event('click', {bubbles: true}));
+      await host.flush();
+    };
+
+    expect(host.document.body.textContent).toContain('磁盘空间不足');
+    expect(host.document.body.textContent).toContain('下载完成前请保持此页面打开。');
+    expect(host.document.body.textContent).toContain('正在为下载准备备份。');
+    expect(host.document.body.textContent).toContain('超过 128 MiB');
+    expect(host.document.body.textContent).toContain('超过 20,000 个恢复分片');
+    expect(host.document.body.textContent).toContain('无法确认下载是否开始');
+    expect(host.document.body.textContent).not.toContain('检查恢复结果');
+
+    await clickButton('取消恢复');
+    await clickButton('取消导出');
+    await clickButton('仍然保存备份');
+    const capacityCancelBtn = host.document.querySelector('.fr-material-capacity-box .fr-material-dialog-btn')!;
+    capacityCancelBtn.dispatchEvent(new host.window.Event('click', {bubbles: true}));
+    await host.flush();
+    await clickButton('重新下载');
+    await clickButton('下载已完成，释放临时数据');
+    await clickButton('知道了');
+    await clickButton('知道了', '关闭保存结果提示');
+
+    // Toggle secondary branches: certain fallback download + pendingImport visible when restore is idle
+    state.largeRestoreRunning = false;
+    state.exportRunning = false;
+    state.exportCapacityPrompt = null;
+    state.fallbackDownloadUncertain = false;
+    await host.flush();
+
+    expect(host.document.body.textContent).toContain('下载已发起，关闭页面可能中断下载。');
+    await clickButton('检查恢复结果');
+    await clickButton('结束未完成恢复');
+    await clickButton('不再查询');
+
+    expect(events).toEqual([
+      'cancelLargeRestore',
+      'abortExport',
+      'answerExportCapacity:true',
+      'answerExportCapacity:false',
+      'retryFallbackDownload',
+      'releaseFallbackDownload',
+      'clearLateBackupWarning',
+      'clearLateBackupStatus',
+      'checkPendingImport',
+      'endPendingImport',
+      'forgetPendingImport',
+    ]);
+
+    // Clear all alerts -> renders empty
+    Object.assign(state, {
+      backupWarning: '',
+      fallbackDownloadPending: false,
+      lateBackupWarning: '',
+      lateBackupStatus: '',
+      hasPendingImport: false,
+      canForgetPending: false,
+    });
+    await host.flush();
+    expect(host.document.querySelectorAll('.fr-material-alert').length).toBe(0);
   });
 });
 

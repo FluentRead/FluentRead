@@ -666,7 +666,7 @@ describe('page-independent local model jobs', () => {
 function dispatchOffscreenStatus(addListener: ReturnType<typeof vi.fn>): Promise<unknown> {
   const listener = addListener.mock.calls[0]?.[0] as (message: unknown, sender: unknown, sendResponse: (response: unknown) => void) => boolean;
   return new Promise((resolve) => {
-    listener({target: 'offscreen', type: 'LOCAL_TRANSLATION_STATUS'}, {}, resolve);
+    listener({target: 'offscreen', type: 'LOCAL_TRANSLATION_STATUS'}, {id: 'fixture'}, resolve);
   });
 }
 

@@ -38,7 +38,14 @@ describe('Chrome Google 身份边界', () => {
         const session = await f.auth.open(true);
         expect(session.account).toEqual({id: 'drive:fixture-account', email: 'tester@fixture.invalid'});
         expect(f.ports.identity!.getAuthToken).toHaveBeenCalledWith({interactive: true, enableGranularPermissions: true, scopes: ['https://www.googleapis.com/auth/drive.appdata']});
-        expect(f.ports.fetch).toHaveBeenCalledWith('https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress)', expect.objectContaining({headers: {Authorization: 'Bearer fixture-access'}, signal: expect.any(AbortSignal)}));
+        expect(f.ports.fetch).toHaveBeenCalledWith('https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress)', expect.objectContaining({
+            headers: {Authorization: 'Bearer fixture-access'},
+            signal: expect.any(AbortSignal),
+            credentials: 'omit',
+            redirect: 'error',
+            cache: 'no-store',
+            referrerPolicy: 'no-referrer',
+        }));
         expect(await session.request(async token => token)).toBe('fixture-access');
         expect(JSON.stringify(session)).not.toContain('fixture-access');
         await f.auth.disconnect();
@@ -155,6 +162,21 @@ describe('Chrome Google 身份边界', () => {
         }
         vi.mocked(f.ports.fetch).mockResolvedValueOnce(new Response('broken'));
         await expect(f.auth.open()).rejects.toThrow('检查网络');
+        // 拒绝超大 Content-Length、超大流式正文（并主动取消流）与无正文 200 响应。
+        vi.mocked(f.ports.fetch).mockResolvedValueOnce(new Response('{}', {headers: {'content-length': '65536'}}));
+        await expect(f.auth.open()).rejects.toThrow('响应无效');
+        const cancelOversized = vi.fn(async () => undefined);
+        vi.mocked(f.ports.fetch).mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(new Uint8Array(16_384));
+                controller.enqueue(new Uint8Array(16_385));
+            },
+            cancel: cancelOversized,
+        })));
+        await expect(f.auth.open()).rejects.toThrow('响应无效');
+        expect(cancelOversized).toHaveBeenCalledOnce();
+        vi.mocked(f.ports.fetch).mockResolvedValueOnce(new Response(null, {status: 200}));
+        await expect(f.auth.open()).rejects.toThrow('响应无效');
     });
     it('账号请求超时会中止并返回固定错误', async () => {
         const f = fixture();
@@ -491,6 +513,8 @@ describe('Dia 及桌面 Chromium Web OAuth 授权通道', () => {
             {build: (state, uri) => `${uri}#state=${state}`, expectError: 'Google 授权未完成'},
             {build: (state, uri) => `${uri}#state=${state}&access_token=tok&token_type=MAC`, expectError: 'Google 授权未完成'},
             {build: (state, uri) => `${uri}#state=${state}&access_token=tok&scope=https://www.googleapis.com/auth/userinfo.email`, expectError: '配置数据权限'},
+            {build: (state, uri) => `${uri}#state=${state}&access_token=tok`, expectError: '配置数据权限'},
+            {build: (state, uri) => `${uri}#state=${state}&access_token=tok&scope=`, expectError: '配置数据权限'},
         ];
         for (const testCase of cases) {
             const f = webFixture();
@@ -508,14 +532,14 @@ describe('Dia 及桌面 Chromium Web OAuth 授权通道', () => {
         expect(err.message).toContain('Google 授权未完成');
         expect(err.message).not.toContain('raw chromium popup error');
 
-        // 缺少 scope 与非法/缺失 expires_in 仍兼容并采用默认有效期。
+        // 非法/缺失 expires_in 在 scope 齐全时仍兼容并采用默认有效期。
         const compat = webFixture({now: () => 50_000});
         compat.launchWebAuthFlow.mockImplementationOnce(async ({url}) => {
             const parsed = new URL(url);
-            return `${parsed.searchParams.get('redirect_uri')}#state=${parsed.searchParams.get('state')}&access_token=no-scope-tok&expires_in=invalid`;
+            return `${parsed.searchParams.get('redirect_uri')}#state=${parsed.searchParams.get('state')}&access_token=compat-tok&scope=${encodeURIComponent(GOOGLE_DRIVE_SCOPES[0])}&expires_in=invalid`;
         });
         expect((await compat.auth.open(true)).account.id).toBe('drive:dia-account');
-        expect(compat.session!.store.get(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toEqual({token: 'no-scope-tok', expiresAt: 50_000 + 3_540_000});
+        expect(compat.session!.store.get(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toEqual({token: 'compat-tok', expiresAt: 50_000 + 3_540_000});
     });
 
     it('Web 授权 401 时驱逐旧令牌并静默刷新一次；刷新后账号变化立即丢弃新令牌不留缓存', async () => {

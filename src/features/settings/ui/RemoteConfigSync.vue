@@ -1012,14 +1012,35 @@ async function refreshStatus() {
   else if (autoSyncResult.status === 'rejected') error.value = formatError(autoSyncResult.reason);
 }
 
+let storageListening = false;
+function attachStorageListener() {
+  if (storageListening) return;
+  window.addEventListener('storage', handleSensitivePreferenceChange);
+  storageListening = true;
+}
+function detachStorageListener() {
+  if (!storageListening) return;
+  window.removeEventListener('storage', handleSensitivePreferenceChange);
+  storageListening = false;
+}
+function clearSensitiveDrafts() {
+  setupPassphrase.value = '';
+  setupConfirm.value = '';
+  unlockDraft.value = '';
+  ephemeralReadyPassphrase.value = undefined;
+  activeEphemeralPassphrase.value = undefined;
+  pendingPassphrasePersist.value = null;
+}
+
 defineExpose({refreshStatus});
-onMounted(() => {window.addEventListener('storage', handleSensitivePreferenceChange); void refreshStatus();});
-onDeactivated(() => {deactivated = true;});
+onMounted(() => {attachStorageListener(); void refreshStatus();});
+onDeactivated(() => {deactivated = true; detachStorageListener(); clearSensitiveDrafts();});
 onActivated(() => {
+  attachStorageListener();
   if (!deactivated) return;
   deactivated = false;
   loadPreferences();
   void refreshStatus();
 });
-onUnmounted(() => {window.removeEventListener('storage', handleSensitivePreferenceChange); alive = false; setupPassphrase.value = ''; setupConfirm.value = ''; unlockDraft.value = ''; ephemeralReadyPassphrase.value = undefined; endSession(); clearPreview();});
+onUnmounted(() => {detachStorageListener(); alive = false; clearSensitiveDrafts(); endSession(); clearPreview();});
 </script>

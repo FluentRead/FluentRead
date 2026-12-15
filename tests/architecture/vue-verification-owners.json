@@ -375,12 +375,6 @@
       ],
       "scenario": "实际快捷键录制和配置归属"
     },
-    "src/features/settings/ui/PopupLayoutEditor.vue": {
-      "kind": "frozen-debt",
-      "sourceSha256": "5e26478ee00674a71d0590de3683a4c284d5a8a3a19e69ec7566e67194214887",
-      "reason": "提供可复用的 Popup 布局排序与显隐编辑器，供顶层模块和快捷功能两级布局共同使用。 当前尚未登记可确认的自动组件行为消费者；不把父组件mock或源码契约算作该组件行为证明。",
-      "exitCriteria": "修改此文件前，以真实SFC执行对应事件/异步/取消场景并登记消费者，或纳入正式逐文件严格覆盖；不得刷新冻结hash延续豁免。"
-    },
     "src/features/settings/ui/QuickTranslationProfiles.vue": {
       "kind": "behavior",
       "tests": [

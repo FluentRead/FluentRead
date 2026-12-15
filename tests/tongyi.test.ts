@@ -81,6 +81,24 @@ describe('通义实际模型与 endpoint 路由', () => {
         const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
         expect(body.translation_options).toEqual({source_lang: 'auto', target_lang: 'en', terms: [{source: 'Token', target: 'Token'}]});
     });
+
+    it('拒绝非法协议代理、预取消请求与空译文响应，并识别 compactBatch 长度截断', async () => {
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(tongyi(withProviderSnapshot({origin: 'hello', abortSignal: preAborted.signal}, mockConfig)))
+            .rejects.toMatchObject({name: 'AbortError'});
+
+        mockConfig.proxy[services.tongyi] = 'ftp://proxy.example/v1';
+        await expect(tongyi(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+            .rejects.toThrow('通义千问代理地址仅支持 HTTP 或 HTTPS 协议');
+
+        mockConfig.proxy = {};
+        fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+            choices: [{message: {content: '   '}}],
+        }), {status: 200, headers: {'content-type': 'application/json'}}));
+        await expect(tongyi(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+            .rejects.toThrow('通义千问返回数据格式异常：缺少文本内容');
+    });
 });
 
 it('Qwen-MT 的真实 provider 传递繁体源与简体目标，不受全局目标语言影响', async () => {

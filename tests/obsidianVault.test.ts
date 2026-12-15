@@ -127,4 +127,24 @@ describe('Obsidian vault write boundary', () => {
             .rejects.toThrow('No available filename');
         expect(create).not.toHaveBeenCalled();
     });
+
+    it('stops after bounded concurrent create collisions instead of looping forever', async () => {
+        const {entries, file, vault, create} = fixture();
+        const occupiedOnce = new Set<string>();
+        vault.getAbstractFileByPath = (path) => {
+            if (path === file.path) return file;
+            if (occupiedOnce.has(path)) {
+                occupiedOnce.delete(path);
+                return {path} as File;
+            }
+            return entries.has(path) ? ({path} as File) : null;
+        };
+        create.mockImplementation(async (path) => {
+            occupiedOnce.add(path);
+            throw new Error('File already exists');
+        });
+        await expect(createBilingualNote(vault, file, {mtime: 42, size: 16}, 'Output', new AbortController().signal))
+            .rejects.toThrow('No available filename');
+        expect(create).toHaveBeenCalledTimes(1_000);
+    });
 });

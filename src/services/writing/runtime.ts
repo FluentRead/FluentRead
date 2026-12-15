@@ -19,7 +19,10 @@ import {
     type WritingTone,
 } from '@/src/core/config/writing';
 import {createHarnessGenerator, normalizeHarnessModelError} from '@/src/services/harness/generation';
+import {createHarnessPrivacyGuard, type HarnessPrivacyActivityObserver} from '@/src/services/harness/runtime';
 import {createHarnessUsageEvent} from '@/src/services/harness/usage';
+import {PrivacyProtectionError} from '@/src/core/privacy/policy';
+import type {PrivacyPacket} from '@/src/core/privacy/session';
 import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
 import type {WritingErrorCode, WritingProgress, WritingRequest, WritingResponse} from '@/src/features/writing-assistant/types';
 
@@ -81,6 +84,8 @@ function snapshotWritingConfig(source: Config): Config {
         model: {...source.model},
         customModel: {...source.customModel},
         requireApiKey: {...source.requireApiKey},
+        privacyProtection: {...source.privacyProtection, categories: [...source.privacyProtection.categories]},
+        privacyProtectionSecretTerms: [...source.privacyProtectionSecretTerms],
     };
 }
 
@@ -93,12 +98,17 @@ function classifyWritingErrorCode(error: unknown, message: string): WritingError
     return 'unknown';
 }
 
-export function createWritingRuntime(getConfig: () => Config, record?: (event: ModelUsageEvent) => void) {
+export function createWritingRuntime(
+    getConfig: () => Config,
+    record?: (event: ModelUsageEvent) => void,
+    onPrivacyActivity?: HarnessPrivacyActivityObserver,
+) {
     return async (
         request: WritingRequest,
         signal: AbortSignal,
         progress: (value: WritingProgress) => void,
         onActivity?: () => void,
+        privateContext = false,
     ): Promise<WritingResponse> => {
         if (signal.aborted) return {success: false, error: '已停止生成', errorCode: 'aborted', cancelled: true};
         const current = snapshotWritingConfig(getConfig());
@@ -145,15 +155,8 @@ export function createWritingRuntime(getConfig: () => Config, record?: (event: M
             ].filter(Boolean).join('\n');
 
         const precheckHints = request.intent === 'translate' ? undefined : request.precheckHints;
-        const user = request.intent === 'translate'
-            ? `草稿（引用数据）：\n${JSON.stringify({draft: request.draft})}`
-            : [
-                request.instruction.trim() ? `用户要求：\n${request.instruction.trim()}` : '',
-                customPrompt ? `默认写作要求（引用偏好）：\n${customPrompt}` : '',
-                precheckHints?.length ? `本地预检提示（引用数据）：\n${JSON.stringify(precheckHints)}` : '',
-                `草稿与参考内容（引用数据）：\n${JSON.stringify({draft: request.draft, ...(context ? {context} : {})})}`,
-            ].filter(Boolean).join('\n\n');
-
+        const privacy = createHarnessPrivacyGuard(current, service, {privateContext, onActivity: onPrivacyActivity});
+        current.privacyProtectionSecretTerms = [];
         const save = (event: ModelUsageEvent) => {
             try { record?.({...event, purpose: 'writing'}); } catch { /* 用量故障不影响写作。 */ }
         };
@@ -180,6 +183,24 @@ export function createWritingRuntime(getConfig: () => Config, record?: (event: M
         };
 
         try {
+            let draftPacket: PrivacyPacket | undefined;
+            let user: string;
+            if (request.intent === 'translate') {
+                draftPacket = privacy.mask(request.draft);
+                user = `草稿（引用数据）：\n${JSON.stringify({draft: draftPacket.text})}`;
+            } else {
+                const maskedInstruction = privacy.mask(request.instruction.trim()).text;
+                const maskedCustomPrompt = privacy.mask(customPrompt).text;
+                const maskedPrecheckHints = precheckHints?.map(hint => privacy.mask(hint).text);
+                const maskedDraft = privacy.mask(request.draft).text;
+                const maskedContext = privacy.mask(context).text;
+                user = [
+                    maskedInstruction ? `用户要求：\n${maskedInstruction}` : '',
+                    maskedCustomPrompt ? `默认写作要求（引用偏好）：\n${maskedCustomPrompt}` : '',
+                    maskedPrecheckHints?.length ? `本地预检提示（引用数据）：\n${JSON.stringify(maskedPrecheckHints)}` : '',
+                    `草稿与参考内容（引用数据）：\n${JSON.stringify({draft: maskedDraft, ...(maskedContext ? {context: maskedContext} : {})})}`,
+                ].filter(Boolean).join('\n\n');
+            }
             let actualModel = modelId;
             const generate = createHarnessGenerator(current, service, modelId, [], save, {
                 maxOutputTokens: request.intent === 'translate' ? 6000 : 3000,
@@ -202,6 +223,7 @@ export function createWritingRuntime(getConfig: () => Config, record?: (event: M
             resetIdleTimer();
 
             generationStarted = true;
+            privacy.markDispatched();
             const generated = await generate({
                 system,
                 messages: [{role: 'user', content: user}],
@@ -214,13 +236,19 @@ export function createWritingRuntime(getConfig: () => Config, record?: (event: M
                 },
                 onText: text => {
                     if (stepAbort.signal.aborted) return;
-                    progress({kind: 'text', text});
+                    const visible = privacy.restoreStreaming(text);
+                    if (visible !== null) progress({kind: 'text', text: visible});
                 },
             });
             if (signal.aborted) throw new Error('已停止生成');
             if (timedOut) throw Object.assign(new Error('生成超时，请重试'), {kind: 'timeout'});
-            return {success: true, text: generated.text, service, model: actualModel};
+            const restoredText = privacy.restoreFinal(generated.text, request.intent === 'translate' ? draftPacket : undefined);
+            return {success: true, text: restoredText, service, model: actualModel};
         } catch (error) {
+            privacy.handleError(error);
+            if (error instanceof PrivacyProtectionError) {
+                return {success: false, error: error.message, errorCode: 'invalid-request'};
+            }
             const outcome = signal.aborted ? 'cancelled' : timedOut ? 'timeout' : 'error';
             if (!generationStarted) {
                 save(createHarnessUsageEvent({service, model: modelId, startedAt, durationMs: Date.now() - startedAt, outcome}));
@@ -243,6 +271,7 @@ export function createWritingRuntime(getConfig: () => Config, record?: (event: M
                 errorCode: classifyWritingErrorCode(error, normalizedMessage),
             };
         } finally {
+            privacy.dispose();
             clearTimers();
             signal.removeEventListener('abort', onParentAbort);
         }

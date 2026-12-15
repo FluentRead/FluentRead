@@ -7,7 +7,8 @@
 import {createMaterialId, PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT, type CorrectionQuery} from '@/src/core/personal-corrections/public';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
 import {commitConfirmedPageDiscourse} from '@/src/services/translation/context/pageDiscourse';
-import {config} from '@/src/services/config/store';
+import {config, subscribeConfig} from '@/src/services/config/store';
+import {normalizeUiLanguage, translateLegacyText} from '@/src/core/i18n';
 import {buildWholeBlockTranslationSource, createTranslationSourceSnapshot, getCurrentTranslationCore, normalizeParagraphTranslationSource} from '@/src/core/translation/public';
 import {getTranslationOwnersForIndexedNode, getTranslationOwnersWithin, getTranslationState, setBilingualContent, restoreTranslation, subscribeTranslationStateChanges, type TranslationState} from './state';
 import {statefulSourceAndTextSlotsAreCurrent, isTranslationArtifactCurrent} from './translationStability';
@@ -34,6 +35,17 @@ const metadataRefsByOwner = new WeakMap<HTMLElement, WeakRef<HTMLElement>>();
 let enableGeneration = 0;
 let refreshRevision = 0;
 export function isPersonalCorrectionEnabled(): boolean {return config.on === true && config.personalCorrectionsEnabled === true;}
+function personalCorrectionBadgeLabel(): string {
+    return translateLegacyText('个人校订', normalizeUiLanguage(config.uiLanguage));
+}
+function syncPersonalCorrectionLabels(): void {
+    const label = personalCorrectionBadgeLabel();
+    for (const {state} of correctionOwners()) {
+        if (state.bilingualContent?.getAttribute('data-fr-personal-correction') === 'true') {
+            state.bilingualContent.setAttribute('data-fr-personal-correction-label', label);
+        }
+    }
+}
 
 function headingSource(heading: HTMLElement): string {
     const state = getTranslationState(heading);
@@ -101,8 +113,13 @@ export function registerPersonalCorrectionResult(node: HTMLElement, state: Trans
     if (state.bilingualReplay) state.bilingualReplay.personalCorrectionId = snapshot.recordId;
     const content = state.bilingualContent;
     if (content) {
-        if (snapshot.recordId) content.setAttribute('data-fr-personal-correction', 'true');
-        else content.removeAttribute('data-fr-personal-correction');
+        if (snapshot.recordId) {
+            content.setAttribute('data-fr-personal-correction', 'true');
+            content.setAttribute('data-fr-personal-correction-label', personalCorrectionBadgeLabel());
+        } else {
+            content.removeAttribute('data-fr-personal-correction');
+            content.removeAttribute('data-fr-personal-correction-label');
+        }
         setBilingualContent(node, content, state.bilingualReplay);
     }
     if (snapshot.recordId && snapshot.translation && config.enableAIContext) {
@@ -223,10 +240,12 @@ export function watchPersonalCorrectionContext(signal: AbortSignal): () => void 
         const reference = metadataRefsByOwner.get(node);
         if (reference) metadataOwnerRefs.delete(reference);
     });
+    const unsubscribeConfig = subscribeConfig(syncPersonalCorrectionLabels);
     document.addEventListener('fluentread-route-change', invalidateStalePersonalCorrectionContexts);
     const dispose = () => {
         observer.disconnect();
         unsubscribeStates();
+        unsubscribeConfig();
         document.removeEventListener('fluentread-route-change', invalidateStalePersonalCorrectionContexts);
         signal.removeEventListener('abort', dispose);
     };

@@ -116,7 +116,7 @@ async function volcTranslation(message: TranslationProviderRequest<string>) {
         throw createHttpStatusError(response, '火山引擎翻译请求失败');
     }
 
-    const result = await readJsonResponse<VolcResponse>(response, '火山引擎翻译返回的不是有效 JSON');
+    const result = await readJsonResponse<VolcResponse>(response, '火山引擎翻译返回的不是有效 JSON', message.abortSignal);
     const error = result?.ResponseMetadata?.Error;
     if (error) {
         throw createProviderCodeError('火山引擎翻译错误', error.CodeN);

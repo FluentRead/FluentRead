@@ -11,7 +11,6 @@ import {method, urls} from "@/src/core/config/constants";
 import {resolveConfiguredModel, services} from "@/src/core/config/catalog";
 import {commonMsgTemplate} from '@/src/services/translation/templates';
 import {stripTranslationReasoning as contentPostHandler} from '@/src/core/translation/prompts';
-import {hmacSha256Base64Url} from '@/src/shared/crypto/lightCrypto';
 import {isApiKeyRequired} from "@/src/core/config/validation";
 import {createHttpStatusError, createImageInputHttpError, readJsonResponse} from '@/src/platform/http/errors';
 import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
@@ -24,12 +23,8 @@ import {
     getTranslationImageInput,
 } from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
+import {resolveHttpProxyUrl, signZhipuJwt} from './auth';
 import {normalizeOpenAICompatibleUsage} from './usage';
-
-
-const JWT_CACHE_DURATION_MS = 3600000 * 24;
-const JWT_CACHE_MAX_ENTRIES = 64;
-const jwtCache = new Map<string, {secret: string; expiration: number}>();
 
 // 文档参考：https://open.bigmodel.cn/dev/api#nosdk
 async function zhipu(message: TranslationProviderRequest<string>) {
@@ -40,32 +35,17 @@ async function zhipu(message: TranslationProviderRequest<string>) {
         message.modelOverride || current.model[service],
         current.customModel[service],
     );
-    // 智谱按 service + apiKey 缓存派生 JWT，避免多 Key 轮询时反复重签。
     const token = current.token[service];
-    const cacheKey = `${service}\u0000${token ?? ''}`;
-    const cached = jwtCache.get(cacheKey);
-    let secret = cached && cached.expiration > Date.now()
-        ? cached.secret
-        : undefined;
-    if (!token?.trim() && !isApiKeyRequired(service, current)) {
-        secret = undefined;
-    } else if (!secret) {
-        secret = generateToken(token);
-        if (!secret) throw new Error('无法生成令牌');
-        // JWT 是可复算的派生凭据，只在当前后台进程内缓存，不进入 Config/storage/history/export。
-        jwtCache.delete(cacheKey);
-        jwtCache.set(cacheKey, {secret, expiration: Date.now() + JWT_CACHE_DURATION_MS});
-        if (jwtCache.size > JWT_CACHE_MAX_ENTRIES) {
-            jwtCache.delete(jwtCache.keys().next().value!);
-        }
-    }
+    const secret = !token?.trim() && !isApiKeyRequired(service, current)
+        ? undefined
+        : signZhipuJwt(token, service);
 
     // 构建请求头
     const headers = new Headers();
     headers.append('Content-Type', 'application/json');
     if (secret) headers.append('Authorization', `Bearer ${secret}`);
 
-    const url = current.proxy?.[service]?.trim() || urls[services.zhipu];
+    const url = resolveHttpProxyUrl(current.proxy?.[service], urls[services.zhipu], '智谱代理地址');
     const body = commonMsgTemplate({
         origin: message.origin,
         context: message.pageContext,
@@ -148,35 +128,6 @@ async function zhipu(message: TranslationProviderRequest<string>) {
     } finally {
         abortContext.cleanup();
     }
-}
-
-function generateToken(APIKey: string) {
-    if (!APIKey || !APIKey.includes('.')) {
-        return;
-    }
-    const duration = JWT_CACHE_DURATION_MS; // 生成的 token 默认24小时后过期
-    const [key, secret] = APIKey.split('.');
-
-    return generateJWT(secret, {alg: "HS256", sign_type: "SIGN", typ: "JWT"}, {
-        api_key: key,
-        exp: Math.floor(Date.now() / 1000) + (duration / 1000),
-        timestamp: Math.floor(Date.now() / 1000)
-    });
-}
-
-// 生成JWT（JSON Web Token）
-function generateJWT(secret: string, header: any, payload: any) {
-    // 对header和payload部分进行UTF-8编码，然后转换为Base64URL格式
-    const encodedHeader = base64UrlSafe(btoa(JSON.stringify(header)));
-    const encodedPayload = base64UrlSafe(btoa(JSON.stringify(payload)));
-    // 生成 jwt 签名
-    const hmacsha256 = hmacSha256Base64Url(`${encodedHeader}.${encodedPayload}`, secret);
-    return `${encodedHeader}.${encodedPayload}.${hmacsha256}`;
-}
-
-// 将Base64字符串转换为Base64URL格式的函数
-function base64UrlSafe(base64String: string) {
-    return base64String.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export default zhipu;

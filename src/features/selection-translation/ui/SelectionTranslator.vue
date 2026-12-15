@@ -311,10 +311,17 @@ import {inferWordSpeechLanguage, loadBrowserSpeechVoices, selectBrowserSpeechVoi
 import SpeechFollowText from './SpeechFollowText.vue';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {hypothesisSelectionAnchor} from '@/src/features/hypothesis/public';
-import { computed, defineAsyncComponent, h, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, h, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
 import {getSafeVisualViewportRect, getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
+import {
+  computeSelectionIndicatorStyle,
+  computeSelectionManualPopupGeometry,
+  computeSelectionPopupResizeRect,
+  computeSelectionTargetMenuStyle,
+  useSelectionPopupGeometry,
+} from './useSelectionPopupGeometry';
 import {openShareCard, isShareCardMounted} from '@/src/features/share-card/public';
 import {createClickSelectionController} from '@/src/features/selection-translation/content/clickSelection';
 import {findClickSelectionHotkeyConflict, isClickSelectionAvailable, matchesClickSelectionShortcut} from '@/src/core/config/clickSelection';
@@ -482,74 +489,22 @@ const isDarkTheme = ref(false);
 const indicatorStyle = ref<Record<string, string>>({});
 const tooltipStyle = ref<Record<string, string>>({});
 const popupPlacement = ref<'top' | 'bottom'>('bottom');
-const pageZoom = ref(1);
-const viewportKey = (rect: {left: number; top: number; right: number; bottom: number}) => `${rect.left},${rect.top},${rect.right},${rect.bottom}`;
-const initialRawViewport = getVisualViewportRect();
-let safeViewportInsets = {left: 0, top: 0, right: 0, bottom: 0};
-let safeViewportInsetsMeasured = false;
-let lastRawViewportKey = viewportKey(initialRawViewport);
-function readSafeViewportAndCacheInsets() {
-  const raw = getVisualViewportRect();
-  lastRawViewportKey = viewportKey(raw);
-  const safe = getSafeVisualViewportRect();
-  safeViewportInsetsMeasured = true;
-  safeViewportInsets = {
-    left: Math.max(0, safe.left - raw.left),
-    top: Math.max(0, safe.top - raw.top),
-    right: Math.max(0, raw.right - safe.right),
-    bottom: Math.max(0, raw.bottom - safe.bottom),
-  };
-  return safe;
-}
-function refreshViewportSize(): void {
-  const raw = getVisualViewportRect();
-  const key = viewportKey(raw);
-  if (!safeViewportInsetsMeasured) {
-    const rawChanged = key !== lastRawViewportKey;
-    const unchangedFromInitial = toRaw(viewportSize.value) === initialRawViewport;
-    const safe = readSafeViewportAndCacheInsets();
-    if (unchangedFromInitial || rawChanged) viewportSize.value = safe;
-    return;
-  }
-  if (key === lastRawViewportKey) return;
-  lastRawViewportKey = key;
-  const left = raw.left + safeViewportInsets.left;
-  const top = raw.top + safeViewportInsets.top;
-  const right = Math.max(left + 1, raw.right - safeViewportInsets.right);
-  const bottom = Math.max(top + 1, raw.bottom - safeViewportInsets.bottom);
-  viewportSize.value = {left, top, right, bottom, width: right - left, height: bottom - top};
-}
-const viewportSize = ref(initialRawViewport);
 const touchInteraction = ref(false);
-const px = (value: number) => value + 'px';
-const noticeViewportStyle = computed(() => {
-  const viewport = viewportSize.value, gap = touchInteraction.value ? 12 : 18;
-  // 44px 动作加两侧9px内边距；先收外边距，极矮时再收内边距，不压小动作。
-  const gapY = Math.min(gap, Math.max(0, (viewport.height - 62) / 2));
-  const height = Math.max(1, viewport.height - gapY * 2), padding = Math.min(9, Math.max(0, (height - 44) / 2));
-  // 与主卡使用相同的布局坐标；不假设键盘出现后的 innerHeight 仍是布局视口高度。
-  return {
-    left: px(viewport.right - gap), top: px(viewport.bottom - gapY),
-    right: 'auto', bottom: 'auto', transform: 'translate(-100%, -100%)',
-    maxWidth: px(Math.max(1, viewport.width - gap * 2)),
-    maxHeight: px(height), paddingBlock: px(padding),
-    '--fr-notice-content-height': px(Math.max(1, height - padding * 2)),
-    alignItems: height < 44 ? 'flex-start' : 'center',
-  };
-});
-const popupScale = computed(() => 1 / pageZoom.value);
-const anchoredPopupMaxHeight = ref<number | null>(null);
-// 正常卡至少保留140px内容外框和上下12px间距；不足时让整卡成为滚动所有者。
-const isShortViewport = () => viewportSize.value.height < 140 * popupScale.value + 24
-  || anchoredPopupMaxHeight.value !== null && anchoredPopupMaxHeight.value < 52 * popupScale.value;
-const tooltipScaleStyle = computed(() => {
-  const {width, height} = viewportSize.value, scale = popupScale.value, compact = isShortViewport();
-  return {
-    transform: `scale(${scale})`, transformOrigin: 'top left',
-    maxWidth: px(Math.max(1, width - 24) / scale),
-    maxHeight: px(Math.min(520, Math.max(1, height - (compact ? 0 : 20)) / scale)),
-    ...(compact ? {'--fr-pad': px(Math.min(4, Math.max(0, (height / scale - 44) / 2)))} : {}),
-  };
+const {
+  pageZoom,
+  viewportSize,
+  popupScale,
+  anchoredPopupMaxHeight,
+  readSafeViewportAndCacheInsets,
+  resetSafeViewportInsetsCache,
+  refreshViewportSize,
+  isShortViewport,
+  noticeViewportStyle,
+  tooltipScaleStyle,
+} = useSelectionPopupGeometry({
+  touchInteraction,
+  readVisualViewportRect: getVisualViewportRect,
+  readSafeVisualViewportRect: getSafeVisualViewportRect,
 });
 const snapshot = ref<SelectionSnapshot | null>(null);
 const DOCUMENT_ANNOTATIONS = import.meta.env.BROWSER !== 'userscript';
@@ -1286,27 +1241,22 @@ function applyManualPopupGeometry(measured?: Pick<DOMRect, 'width'>): void {
   const element = tooltipRef.value;
   if (!element || !manualPopupPosition) return;
   refreshViewportSize();
-  const scale = popupScale.value;
-  const viewport = viewportSize.value;
-  const width = Math.min(manualPopupSize?.width ?? measured?.width ?? element.getBoundingClientRect().width, Math.max(1, viewport.width - 24));
-  const left = Math.max(viewport.left + 12, Math.min(manualPopupPosition.left, viewport.right - width - 12));
   const compact = isShortViewport();
-  // 临时退化只改变呈现，不写回用户几何；常规卡仍保留左上角和原高度限制。
-  const minimumHeight = popupPositionManuallyAdjusted || manualPopupSize ? 140 * scale : 1;
-  const top = compact ? viewport.top : Math.max(viewport.top + 12, Math.min(manualPopupPosition.top, viewport.bottom - Math.min(minimumHeight, Math.max(1, viewport.height - 24)) - 12));
-  const availableHeight = compact ? viewport.height : Math.max(1, viewport.bottom - top - 12);
-  const height = manualPopupSize ? Math.min(manualPopupSize.height, availableHeight) : undefined;
-  const maxHeight = compact ? availableHeight : Math.min(anchoredPopupMaxHeight.value ?? 520 * scale, availableHeight);
+  const geometry = computeSelectionManualPopupGeometry({
+    manualPosition: manualPopupPosition,
+    manualSize: manualPopupSize,
+    measuredWidth: manualPopupSize?.width ?? measured?.width ?? element.getBoundingClientRect().width,
+    viewport: viewportSize.value,
+    popupScale: popupScale.value,
+    anchoredPopupMaxHeight: anchoredPopupMaxHeight.value,
+    manuallyAdjusted: popupPositionManuallyAdjusted,
+    compact,
+  });
   if (!compact) {
-    manualPopupPosition = {left, top};
-    if (manualPopupSize) manualPopupSize = {width, height: height!};
+    manualPopupPosition = geometry.nextPosition;
+    if (geometry.nextSize) manualPopupSize = geometry.nextSize;
   }
-  tooltipStyle.value = {
-    left: px(left), top: px(top),
-    maxHeight: px((compact || manualPopupSize ? availableHeight : maxHeight) / scale),
-    ...(manualPopupSize ? {width: px(width / scale)} : {}),
-    ...(height !== undefined ? {height: px(height / scale)} : {}),
-  };
+  tooltipStyle.value = geometry.style;
   if (targetMenuOpen.value) void nextTick(updateTargetMenuPosition);
 }
 
@@ -1379,16 +1329,9 @@ function flushPopupGesture(gesture: NonNullable<typeof popupGesture>): void {
   if (!edge) {
     manualPopupPosition = {left: rect.left + dx, top: rect.top + dy};
   } else {
-    const viewport = viewportSize.value;
-    const minWidth = Math.min(280 * popupScale.value, viewport.width - 24);
-    const minHeight = Math.min(140 * popupScale.value, viewport.height - 24);
-    let {left, top, right, bottom} = rect;
-    if (edge.includes('w')) left = Math.max(viewport.left + 12, Math.min(rect.left + dx, right - minWidth));
-    if (edge.includes('e')) right = Math.min(viewport.right - 12, Math.max(rect.right + dx, left + minWidth));
-    if (edge.includes('n')) top = Math.max(viewport.top + 12, Math.min(rect.top + dy, bottom - minHeight));
-    if (edge.includes('s')) bottom = Math.min(viewport.bottom - 12, Math.max(rect.bottom + dy, top + minHeight));
-    manualPopupPosition = {left, top};
-    manualPopupSize = {width: right - left, height: bottom - top};
+    const resized = computeSelectionPopupResizeRect(rect, edge, dx, dy, viewportSize.value, popupScale.value);
+    manualPopupPosition = resized.position;
+    manualPopupSize = resized.size;
   }
   // 手势从按下时的矩形算绝对位移，移动帧不用再读取写入后的卡片布局。
   applyManualPopupGeometry(rect);
@@ -1411,37 +1354,14 @@ function updatePosition(refreshSelection = true, refreshAnchor = false): void {
   if (!anchor) return;
   current.anchor = anchor;
   if (rects.length) current.popupAnchor = getSelectionPopupAnchor(rects, current.isForward)!;
-  const viewport = viewportSize.value;
-  const firefoxTouch = import.meta.env.BROWSER === 'firefox' && touchInteraction.value;
-  const viewportInset = (touchInteraction.value ? 28 : 14) * popupScale.value;
-  // Gecko 的原生触摸手柄还覆盖文字端点；锚点距离独立于视口边距，不能一起放大。
-  const anchorOffset = (firefoxTouch ? 72 : touchInteraction.value ? 28 : 14) * popupScale.value;
-  const minEntryLeft = viewport.left + viewportInset, maxEntryLeft = viewport.right - viewportInset;
-  let entryLeft = current.isForward ? anchor.right + anchorOffset : anchor.left - anchorOffset;
-  if (touchInteraction.value) {
-    // 原生选区菜单在文字上方或下方；触摸入口放在端点所在行的侧面，不探测或猜测系统菜单尺寸。
-    // 端点靠边时优先换到该行另一侧；整行都占满时仍由可见视口保留入口的完整触摸面积。
-    const oppositeLeft = current.isForward ? anchor.left - anchorOffset : anchor.right + anchorOffset;
-    if (entryLeft < minEntryLeft || entryLeft > maxEntryLeft) {
-      if (oppositeLeft >= minEntryLeft && oppositeLeft <= maxEntryLeft) entryLeft = oppositeLeft;
-      else if (firefoxTouch) {
-        // 满行时选择远离两端的行内位置；普通夹边会把较大侧距重新压回原生手柄旁。
-        const safeLeft = Math.max(anchor.left + anchorOffset, minEntryLeft);
-        const safeRight = Math.min(anchor.right - anchorOffset, maxEntryLeft);
-        if (safeLeft <= safeRight) entryLeft = (safeLeft + safeRight) / 2;
-        // 极窄视口没有安全区时保留可见性退化，不声称此时仍能保证原生手柄侧距。
-      }
-    }
-  }
-  const rawEntryBottom = anchor.bottom + anchorOffset;
-  const rawEntryTop = anchor.top - anchorOffset;
-  const entryTop = touchInteraction.value
-    ? (anchor.top + anchor.bottom) / 2
-    : (rawEntryBottom > viewport.bottom - viewportInset && rawEntryTop >= viewport.top + viewportInset ? rawEntryTop : rawEntryBottom);
-  indicatorStyle.value = {
-    left: px(Math.max(minEntryLeft, Math.min(maxEntryLeft, entryLeft))),
-    top: px(Math.max(viewport.top + viewportInset, Math.min(viewport.bottom - viewportInset, entryTop))),
-  };
+  indicatorStyle.value = computeSelectionIndicatorStyle({
+    anchor,
+    isForward: current.isForward,
+    viewport: viewportSize.value,
+    popupScale: popupScale.value,
+    touchInteraction: touchInteraction.value,
+    firefoxTouch: import.meta.env.BROWSER === 'firefox' && touchInteraction.value,
+  });
   if (showTooltip.value) void nextTick(() => {
     const tooltip = tooltipRef.value;
     if (!tooltip || !showTooltip.value || snapshot.value !== current || revision !== positionRevision) return;
@@ -1566,8 +1486,7 @@ function handleViewportResize(): void {
   // 视口宽度会改变自动卡片的真实宽度，不能继续用按下时的旧矩形夹边。
   stopPopupGesture();
   if (!showTooltip.value && !showIndicator.value && !snapshot.value && !noticeMessage.value) {
-    safeViewportInsetsMeasured = false;
-    lastRawViewportKey = '';
+    resetSafeViewportInsetsCache();
     pageZoomSynced = false;
     return;
   }
@@ -2050,32 +1969,12 @@ function updateTargetMenuPosition(): void {
   if (!targetMenuOpen.value) return;
   const trigger = targetTriggerRef.value;
   if (!trigger || typeof trigger.getBoundingClientRect !== 'function') return;
-  const rect = trigger.getBoundingClientRect();
-  const viewport = viewportSize.value;
-  const scale = popupScale.value;
-  const margin = 12;
-  const gap = 6 * scale;
-  const width = Math.min(236, Math.max(184, (viewport.width - margin * 2) / scale));
-  const scaledWidth = width * scale;
-  const below = Math.max(0, viewport.bottom - rect.bottom - margin - gap);
-  const above = Math.max(0, rect.top - viewport.top - margin - gap);
-  const measuredHeight = targetMenuRef.value?.getBoundingClientRect().height || 0;
-  const estimatedHeight = Math.min(288 * scale, measuredHeight || 288 * scale);
-  const openUpward = below < estimatedHeight && above > below;
-  const maxHeightPx = Math.max(112, Math.min(288, Math.floor(((openUpward ? above : below) || 240) / scale)));
-  const finalScaledHeight = measuredHeight > 0 ? Math.min(measuredHeight, maxHeightPx * scale) : maxHeightPx * scale;
-  const rawLeft = Math.max(viewport.left + margin, Math.min(rect.left, viewport.right - margin - scaledWidth));
-  const rawTop = openUpward
-    ? Math.max(viewport.top + margin, rect.top - gap - finalScaledHeight)
-    : Math.min(viewport.bottom - margin - Math.min(finalScaledHeight, 120 * scale), rect.bottom + gap);
-  targetMenuStyle.value = {
-    left: px(rawLeft),
-    top: px(rawTop),
-    width: px(width),
-    transform: `scale(${scale})`,
-    transformOrigin: 'top left',
-    '--fr-target-menu-max-height': px(maxHeightPx),
-  };
+  targetMenuStyle.value = computeSelectionTargetMenuStyle(
+    trigger.getBoundingClientRect(),
+    viewportSize.value,
+    popupScale.value,
+    targetMenuRef.value?.getBoundingClientRect().height || 0,
+  );
 }
 
 function scrollTargetOptionIntoView(index: number): void {

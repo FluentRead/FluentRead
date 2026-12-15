@@ -85,7 +85,9 @@ export function createCloudPassphraseStore(ports: CloudPassphraseStorePorts) {
             try {
                 const record = await ports.sessionStorage.get(sessionKey);
                 const candidate = record?.[sessionKey];
-                if (typeof candidate === 'string' && candidate.trim().length >= DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH) return candidate;
+                return typeof candidate === 'string' && candidate.trim().length >= DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH
+                    ? candidate
+                    : null;
             } catch {
                 // 会话存储不可用时回退到当前后台进程内存。
             }
@@ -94,13 +96,18 @@ export function createCloudPassphraseStore(ports: CloudPassphraseStorePorts) {
     }
 
     async function writeSessionPassphrase(passphrase: string | null): Promise<void> {
-        memoryPassphrase = passphrase;
-        if (!ports.sessionStorage) return;
+        if (!ports.sessionStorage) {
+            memoryPassphrase = passphrase;
+            return;
+        }
         try {
             if (passphrase === null) await ports.sessionStorage.remove(sessionKey);
             else await ports.sessionStorage.set({[sessionKey]: passphrase});
+            // 会话存储写入/清除成功后不保留多余的堆内存明文副本。
+            memoryPassphrase = null;
         } catch {
             // 浏览器限制 session 存储时仅保留在内存，绝不降级到 sync 存储。
+            memoryPassphrase = passphrase;
         }
     }
 

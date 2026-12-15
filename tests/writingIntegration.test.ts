@@ -529,9 +529,17 @@ describe('Writing background composition', () => {
     // Real pathname change -> cancelled!
     onUpdated(10, {url: 'https://mail.google.com/mail/u/1/#inbox/2'});
     expect(m.handler.cancelTab).toHaveBeenCalledWith(10);
-    // Loading status (with and without url) -> cancelled!
-    onUpdated(10, {status: 'loading', url: 'not-a-valid-url'});
+    // Subframe loading without URL change or same-route loading -> NOT cancelled!
     onUpdated(10, {status: 'loading'});
+    onUpdated(10, {status: 'loading'}, {url: 'https://mail.google.com/mail/u/1/#inbox/3?compose=xyz'});
+    onUpdated(10, {status: 'loading', url: 'https://mail.google.com/mail/u/1/#inbox/4?compose=def'});
+    expect(m.handler.cancelTab).toHaveBeenCalledTimes(1);
+    // Loading with changed route (via change.url or tab.url) -> cancelled!
+    onUpdated(10, {status: 'loading', url: 'not-a-valid-url'});
+    onUpdated(10, {status: 'loading'}, {url: 'https://mail.google.com/mail/u/2/#inbox/1'});
+    expect(m.handler.cancelTab).toHaveBeenCalledTimes(3);
+    // Loading on untracked tab with tab.url -> NOT cancelled (no prior route)!
+    onUpdated(99, {status: 'loading'}, {url: 'https://example.com/fresh'});
     expect(m.handler.cancelTab).toHaveBeenCalledTimes(3);
     // Unknown tab url update -> cancelled!
     onUpdated(11, {url: 'https://github.com/o/r/issues/2'});

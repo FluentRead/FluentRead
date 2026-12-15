@@ -2,7 +2,7 @@
  * @file src/app/offscreen/routes/ttsRoutes.ts
  *
  * 文件职责：路由 Offscreen 划词朗读播放控制与本地神经网络 TTS 模型准备、状态查询、清理及可取消音频合成消息。
- * 主要内容：提供 createTtsRoutes，校验划词朗读控制发送方同扩展无 tab 身份、串联一次性播放许可握手，并将本地 TTS 音频二进制分块编码为 Base64 与词级句段时间。
+ * 主要内容：提供 createTtsRoutes，串联一次性播放许可握手与播放控制、流式听读和本地 TTS 音频合成（含句柄生命周期与卸载释放）；发送方身份由外层 messageRouter 统一校验。
  * 模块边界：仅负责 TTS 域消息校验与分派，不直接实例化 Audio 元素或加载推理 Worker。
  */
 
@@ -24,17 +24,16 @@ import {
     type SelectionTtsStreamPlaybackController,
 } from '../ttsPlayback';
 import {
+    bindRouteDisposer,
     cancelRequest,
     createCancellableRequestTracker,
     errorMessage,
-    isRecord,
     requiredRequestId,
     requiredString,
     respondWith,
     runCancellableRequest,
     validatedResult,
     type OffscreenMessageDependencies,
-    type OffscreenRouteHandler,
     type OffscreenRouteMap,
 } from './shared';
 
@@ -173,27 +172,17 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
         clearOffscreenTtsAudioHandles();
     };
 
-    const guardedSelectionControl = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
-        (message, sender, sendResponse) => {
-            if (dependencies.runtimeId !== undefined
-                && (!isRecord(sender) || sender.id !== dependencies.runtimeId || sender.tab !== undefined)) {
-                sendResponse({success: false, error: 'TTS 播放控制发送方无效'});
-                return true;
-            }
-            return handler(message, sender, sendResponse);
-        };
-
-    return {
-        READ_SELECTION_TTS_REVISION: guardedSelectionControl((_message, _sender, sendResponse) => {
+    return bindRouteDisposer({
+        READ_SELECTION_TTS_REVISION: (_message, _sender, sendResponse) => {
             respondWith(async () => ttsAdmission.read(), sendResponse, (snapshot) => ({success: true, ...(snapshot as object)}));
             return true;
-        }),
-        RESERVE_SELECTION_TTS: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        RESERVE_SELECTION_TTS: (message, _sender, sendResponse) => {
             respondWith(async () => ttsAdmission.reserve(message), sendResponse, (playbackToken) =>
                 playbackToken === undefined ? {success: false, conflict: true} : {success: true, playbackToken});
             return true;
-        }),
-        PLAY_SELECTION_TTS: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        PLAY_SELECTION_TTS: (message, _sender, sendResponse) => {
             respondWith(async () => {
                 // 消费许可与进入真实播放器连续执行；拒绝旧 PLAY 时尚未创建/停止 Audio。
                 if (!ttsAdmission.consume(message)) {
@@ -272,30 +261,30 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                 return {success: true};
             }, sendResponse, (response) => response);
             return true;
-        }),
-        STOP_SELECTION_TTS: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        STOP_SELECTION_TTS: (message, _sender, sendResponse) => {
             respondWith(async () => {
                 ttsAdmission.stop(message);
                 return dependencies.ttsPlayer.stop(message);
             }, sendResponse, () => ({success: true}));
             return true;
-        }),
-        SEEK_SELECTION_TTS: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        SEEK_SELECTION_TTS: (message, _sender, sendResponse) => {
             respondWith(async () => dependencies.ttsPlayer.seek(message), sendResponse, (seeked) => ({success: true, seeked}));
             return true;
-        }),
-        PAUSE_SELECTION_TTS: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        PAUSE_SELECTION_TTS: (message, _sender, sendResponse) => {
             respondWith(async () => Boolean(dependencies.ttsPlayer.pause?.(message)), sendResponse, (paused) => ({success: true, paused}));
             return true;
-        }),
-        RESUME_SELECTION_TTS: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        RESUME_SELECTION_TTS: (message, _sender, sendResponse) => {
             respondWith(async () => Boolean(await dependencies.ttsPlayer.resume?.(message)), sendResponse, (resumed) => ({success: true, resumed}));
             return true;
-        }),
-        SET_RATE_SELECTION_TTS: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        SET_RATE_SELECTION_TTS: (message, _sender, sendResponse) => {
             respondWith(async () => Boolean(dependencies.ttsPlayer.setRate?.(message)), sendResponse, (updated) => ({success: true, updated}));
             return true;
-        }),
+        },
         LOCAL_TTS_PREPARE: (message, _sender, sendResponse) => {
             if (!dependencies.localTts) { sendResponse({success: false, error: '本地 TTS 未启用'}); return true; }
             respondWith(
@@ -569,7 +558,7 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
             );
             return true;
         },
-        READ_ALONG_ENQUEUE: guardedSelectionControl((message, _sender, sendResponse) => {
+        READ_ALONG_ENQUEUE: (message, _sender, sendResponse) => {
             if (!dependencies.readAlongPlayer) { sendResponse({success: false, error: '流式听读播放器未启用'}); return true; }
             respondWith(
                 () => {
@@ -580,8 +569,8 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                 (result) => ({success: true, ...result}),
             );
             return true;
-        }),
-        READ_ALONG_CONTROL: guardedSelectionControl((message, _sender, sendResponse) => {
+        },
+        READ_ALONG_CONTROL: (message, _sender, sendResponse) => {
             if (!dependencies.readAlongPlayer) { sendResponse({success: false, error: '流式听读播放器未启用'}); return true; }
             respondWith(
                 async () => {
@@ -593,6 +582,9 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                 (result) => ({success: true, ...result}),
             );
             return true;
-        }),
-    };
+        },
+    }, () => {
+        localTtsRequests.dispose();
+        clearAllHandles();
+    });
 }

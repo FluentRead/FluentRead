@@ -5,7 +5,7 @@
  * 模块边界：组件只调用圈选客户端和共享展示组件，不执行 OCR 或网络请求；截图权限归后台，像素只在封闭 Shadow UI 展示，不读写本地存储。
  -->
 <template>
-  <div v-ui-i18n v-show="phase !== 'idle'" class="fr-area-translator-root" :class="{'fr-area-dark': isDarkTheme}" @pointerdown.stop>
+  <div v-ui-i18n v-show="phase !== 'idle'" class="fr-area-translator-root fr-shadow-tokens" :class="{'fr-area-dark': isDarkTheme, 'fr-dark-theme': isDarkTheme}" @pointerdown.stop>
     <div v-if="isSelecting" class="fr-area-selecting" aria-label="拖拽选择翻译区域">
       <div class="fr-area-hint" role="status" data-i18n-ignore>
         <UiIcon name="scan" :size="14" class="fr-area-hint-icon" />
@@ -182,9 +182,10 @@ import {claimPointerSelectionSession} from '@/src/shared/dom/pointerSelectionSes
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import browser from 'webextension-polyfill';
-import { config, subscribeConfig } from '@/src/services/config/store';
+import { config } from '@/src/services/config/store';
 import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI';
 import { useUiI18n } from '@/src/ui/i18n';
+import { useThemeMode } from '@/src/ui/useThemeMode';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import {serializeTranslationError} from '@/src/services/translation/errors';
@@ -309,7 +310,6 @@ const preparingLanguages = ref(false);
 const languagePercent = ref<number>();
 let requestedSourceLanguage = config.from;
 const feedback = ref('');
-const isDarkTheme = ref(false);
 const animationsEnabled = ref(config.animations !== false);
 const capturePending = ref(false);
 const progressStage = ref<ImageTranslationStage>('recognizing');
@@ -319,7 +319,6 @@ let activePointerId: number | null = null;
 let releasePointerSession: (() => void) | undefined;
 let translationRequestId = 0;
 let translationAbortController: AbortController | null = null;
-let systemThemeMedia: MediaQueryList | null = null;
 // 截图仅供本次选区重试使用，永不写入存储。成功后换成裁剪原图，释放整屏像素字符串。
 let capturedImage = '';
 let capturedSelection: AreaTranslationSelection | null = null;
@@ -374,9 +373,6 @@ function computePanelLayout(rect: AreaRect): {placement: AreaPlacement; style: R
   };
 }
 const panelLayout = computed(() => (activeRect.value ? computePanelLayout(activeRect.value) : null));
-function updateTheme(): void {
-  isDarkTheme.value = config.theme === 'dark' || (config.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-}
 function isInsideExtensionUi(target: EventTarget | null): boolean {
   const host = document.getElementById('fluent-read-area-translator-container');
   return Boolean(host && target instanceof Node && host.contains(target));
@@ -662,16 +658,14 @@ function handleVisibilityChange(): void {
   // captureVisibleTab 截取窗口的活动标签页，切走后不得将新标签页的内容作为本次选区处理。
   if (document.visibilityState === 'hidden') clearResult();
 }
-// config 是共享普通对象；使用配置仓库订阅接收跨页面变更，不能用 Vue watch 观察它。
-const stopConfigWatch = subscribeConfig(() => {
-  updateTheme();
-  animationsEnabled.value = config.animations !== false;
-  if (!isEnabled()) clearResult();
+// config 是共享普通对象；使用统一主题 composable 订阅配置与系统深浅色变更。
+const {isDarkTheme} = useThemeMode({
+  onConfigChange: (nextConfig) => {
+    animationsEnabled.value = nextConfig.animations !== false;
+    if (!isEnabled()) clearResult();
+  },
 });
 onMounted(() => {
-  updateTheme();
-  systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
-  systemThemeMedia.addEventListener('change', updateTheme);
   document.addEventListener('keydown', handleKeydown, true);
   document.addEventListener('pointerdown', handlePointerdown, true);
   document.addEventListener('pointermove', handlePointermove, true);
@@ -684,7 +678,6 @@ onMounted(() => {
   window.addEventListener('blur', handleWindowBlur);
 });
 onBeforeUnmount(() => {
-  systemThemeMedia?.removeEventListener('change', updateTheme);
   document.removeEventListener('keydown', handleKeydown, true);
   document.removeEventListener('pointerdown', handlePointerdown, true);
   document.removeEventListener('pointermove', handlePointermove, true);
@@ -695,7 +688,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleViewportChange, true);
   window.removeEventListener('resize', handleViewportChange);
   window.removeEventListener('blur', handleWindowBlur);
-  stopConfigWatch();
   clearResult();
 });
 </script>
@@ -707,52 +699,29 @@ onBeforeUnmount(() => {
 }
 
 .fr-area-translator-root {
-  --fr-color-brand: #ef4776;
-  --fr-color-brand-strong: #d4235a;
-  --fr-color-brand-soft: #fff0f5;
-  --fr-color-surface: #ffffff;
-  --fr-color-surface-soft: #f7f8fb;
-  --fr-color-surface-hover: #eff1f6;
-  --fr-color-ink: #172033;
-  --fr-color-muted: #5d6678;
-  --fr-color-line: #e7eaf1;
-  --fr-color-line-strong: #d2d7e2;
-  --fr-radius-xs: 6px;
-  --fr-radius-sm: 8px;
-  --fr-radius-md: 10px;
-  --fr-radius-lg: 12px;
-  --fr-radius-full: 9999px;
-  --fr-text-xs: 11px;
-  --fr-text-sm: 12px;
-  --fr-text-base: 13px;
-  --fr-text-md: 14px;
-  --fr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --fr-duration-instant: 120ms;
-  --fr-duration-fast: 160ms;
-  --fr-duration-normal: 220ms;
-  --fr-area-bg: var(--fr-color-surface);
-  --fr-area-toolbar: var(--fr-color-surface-soft);
-  --fr-area-hover: var(--fr-color-surface-hover);
-  --fr-area-line: var(--fr-color-line);
-  --fr-area-line-strong: var(--fr-color-line-strong);
-  --fr-area-ink: var(--fr-color-ink);
-  --fr-area-source-ink: color-mix(in srgb, var(--fr-color-ink) 78%, var(--fr-color-muted));
-  --fr-area-muted: var(--fr-color-muted);
-  --fr-area-brand: var(--fr-color-brand);
-  --fr-area-brand-strong: var(--fr-color-brand-strong);
-  --fr-area-brand-soft: var(--fr-color-brand-soft);
+  --fr-area-bg: var(--fr-color-surface, #ffffff);
+  --fr-area-toolbar: var(--fr-color-surface-soft, #f7f8fb);
+  --fr-area-hover: var(--fr-color-surface-hover, #eff1f6);
+  --fr-area-line: var(--fr-color-line, #e7eaf1);
+  --fr-area-line-strong: var(--fr-color-line-strong, #d2d7e2);
+  --fr-area-ink: var(--fr-color-ink, #172033);
+  --fr-area-source-ink: color-mix(in srgb, var(--fr-area-ink) 78%, var(--fr-area-muted));
+  --fr-area-muted: var(--fr-color-muted, #5d6678);
+  --fr-area-brand: var(--fr-color-brand, #ef4776);
+  --fr-area-brand-strong: var(--fr-color-brand-strong, #d4235a);
+  --fr-area-brand-soft: var(--fr-color-brand-soft, #fff0f5);
   --fr-area-brand-border: rgba(239, 71, 118, .24);
-  --fr-area-brand-gradient: linear-gradient(135deg, #f45686, #e53268);
-  --fr-area-brand-gradient-hover: linear-gradient(135deg, #eb4677, #d6265c);
+  --fr-area-brand-gradient: var(--fr-color-brand-action-gradient, linear-gradient(135deg, #f45686, #e53268));
+  --fr-area-brand-gradient-hover: var(--fr-color-brand-action-gradient-hover, linear-gradient(135deg, #eb4677, #d6265c));
   --fr-area-on-brand: #ffffff;
-  --fr-area-brand-shadow: 0 4px 12px rgba(233, 50, 103, .20);
-  --fr-area-danger: #b42348;
-  --fr-area-danger-soft: #fff0f3;
-  --fr-area-warning: #8f5f16;
-  --fr-area-shadow: 0 18px 44px rgba(22, 27, 38, .16), 0 2px 8px rgba(22, 27, 38, .06);
-  --fr-area-hint-shadow: 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05);
+  --fr-area-brand-shadow: var(--fr-shadow-brand-action, 0 4px 12px rgba(233, 50, 103, .20));
+  --fr-area-danger: var(--fr-danger, #b42348);
+  --fr-area-danger-soft: var(--fr-danger-soft, #fff0f3);
+  --fr-area-warning: var(--fr-warning, #8f5f16);
+  --fr-area-shadow: var(--fr-shadow-lg, 0 18px 44px rgba(22, 27, 38, .16), 0 2px 8px rgba(22, 27, 38, .06));
+  --fr-area-hint-shadow: var(--fr-shadow-md, 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05));
   --fr-area-backdrop: rgba(15, 23, 42, .12);
-  --fr-area-ease: var(--fr-ease-out);
+  --fr-area-ease: var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   position: fixed;
   inset: 0;
   z-index: 2147483647;
@@ -767,25 +736,10 @@ onBeforeUnmount(() => {
 }
 
 .fr-area-dark {
-  --fr-color-brand: #f46590;
-  --fr-color-brand-strong: #ff85ab;
-  --fr-color-brand-soft: rgba(244, 101, 144, .16);
-  --fr-color-surface: #1c2028;
-  --fr-color-surface-soft: #232833;
-  --fr-color-surface-hover: #2b313e;
-  --fr-color-ink: #f1f3f7;
-  --fr-color-muted: #a5aebf;
-  --fr-color-line: #2f3542;
-  --fr-color-line-strong: #434b5c;
   --fr-area-brand-border: rgba(244, 101, 144, .34);
-  --fr-area-brand-gradient: linear-gradient(135deg, #f35484, #df2e63);
-  --fr-area-brand-gradient-hover: linear-gradient(135deg, #f66591, #e83b6e);
-  --fr-area-brand-shadow: 0 4px 14px rgba(239, 71, 118, .24);
-  --fr-area-danger: #f5a3b8;
-  --fr-area-danger-soft: #3b2029;
-  --fr-area-warning: #ebca84;
-  --fr-area-shadow: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
-  --fr-area-hint-shadow: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);
+  --fr-area-danger: var(--fr-danger, #f5a3b8);
+  --fr-area-danger-soft: var(--fr-danger-soft, #3b2029);
+  --fr-area-warning: var(--fr-warning, #ebca84);
   --fr-area-backdrop: rgba(0, 0, 0, .24);
 }
 

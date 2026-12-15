@@ -21,6 +21,7 @@ import {normalizeAiSdkError} from '@/src/providers/translation/ai-sdk/errors';
 import {normalizeLlmTransportError, LlmTransportError} from '@/src/providers/translation/ai-sdk/transport-errors';
 import {resolveOfficialMimoModel} from '@/src/providers/translation/ai-sdk/endpoints';
 import {normalizeOpenAICompatibleUsage, normalizeClaudeUsage, normalizeGeminiUsage} from '@/src/providers/translation/usage';
+import {appendOptionalHeader, resolveGeminiEndpoint, resolveHttpProxyUrl} from '@/src/providers/translation/auth';
 import {endpointFor, zhipuBearer, serviceHeaders, transformBody, applyHarnessThinking, snapshotHarnessConfig, normalizeHarnessTransportError} from './modelConfig';
 import {createBilibiliVisibleStream} from './visibleStream';
 import {createHarnessUsageEvent} from './usage';
@@ -145,7 +146,7 @@ function prepare(config: Config, service: string, model: string, tools: readonly
     if (service === services.claude) {
         if (key) headers.set('x-api-key', key);
         headers.set('anthropic-version', '2023-06-01'); headers.set('anthropic-dangerous-direct-browser-access', 'true');
-        return {url: config.proxy[service]?.trim() || 'https://api.anthropic.com/v1/messages', headers,
+        return {url: resolveHttpProxyUrl(config.proxy[service], 'https://api.anthropic.com/v1/messages', 'Claude 代理地址'), headers,
             body: applyHarnessThinking(service, config, model, {
                 model, stream: true, max_tokens: maxOutputTokens,
                 ...(input.system.trim() ? {system: [{type: 'text', text: input.system}]} : {}),
@@ -154,12 +155,14 @@ function prepare(config: Config, service: string, model: string, tools: readonly
             })};
     }
     if (service === services.gemini) {
-        const rawProxy = config.proxy[service]?.trim() || '';
-        if (key && !rawProxy.includes('{key}')) headers.set('x-goog-api-key', key);
-        // 与共享 Gemini 代理契约一致：展开 {model}/{key} 占位符，不含占位符的代理原样保留。
-        const url = rawProxy
-            ? rawProxy.replace(/\{model\}/gu, () => encodeURIComponent(model)).replace(/\{key\}/gu, () => encodeURIComponent(key))
-            : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+        // 与 gemini.ts 及 credentialBinding 统一：仅官方直连发送 x-goog-api-key，代理需显式使用 {key} 占位符。
+        const {url, usesOfficialEndpoint} = resolveGeminiEndpoint({
+            rawProxy: config.proxy[service],
+            officialUrl: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
+            model,
+            apiKey: key,
+        });
+        if (usesOfficialEndpoint) appendOptionalHeader(headers, 'x-goog-api-key', key);
         return {url, headers,
             body: applyHarnessThinking(service, config, model, {
                 ...geminiMessages(input, model), generationConfig: {maxOutputTokens},

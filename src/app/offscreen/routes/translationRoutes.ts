@@ -17,6 +17,7 @@ import {
 } from '@/src/platform/offscreen/client';
 import {isChromePreparationRequiredError} from '../chromeTranslationErrors';
 import {
+    bindRouteDisposer,
     cancelRequest,
     createCancellableRequestTracker,
     errorMessage,
@@ -53,7 +54,7 @@ export function createTranslationRoutes(dependencies: OffscreenMessageDependenci
     const activeChromeTranslations = chromeRequests.active;
     const activeLocalTranslations = localRequests.active;
 
-    return {
+    return bindRouteDisposer({
         CHROME_TRANSLATE_OFFSCREEN: (message, _sender, sendResponse) => {
             let requestId: string;
             try {
@@ -175,5 +176,8 @@ export function createTranslationRoutes(dependencies: OffscreenMessageDependenci
             cancelRequest(activeLocalTranslations, message, sendResponse, localRequests.rememberCancellation);
             return true;
         },
-    };
+    }, () => {
+        chromeRequests.dispose();
+        localRequests.dispose();
+    });
 }

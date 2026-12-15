@@ -12,6 +12,7 @@ import {getTranslationProviderLanguages, requireTranslationProviderConfig} from 
 import {createHttpStatusError, createProviderCodeError, readJsonResponse} from '@/src/platform/http/errors';
 import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
+import {resolveHttpProxyUrl} from './auth';
 import {hmacSha256, sha256Hex, toHex} from './cloud/signature';
 
 // 腾讯云机器翻译语言代码映射
@@ -99,7 +100,7 @@ async function tencent(message: TranslationProviderRequest<string>) {
     const timestamp = Math.floor(Date.now() / 1000);
     const authorization = await createTencentSignature(requestBody, timestamp, secretId, secretKey);
     const service = message.serviceOverride || current.service;
-    const url = current.proxy[service] || 'https://tmt.tencentcloudapi.com/';
+    const url = resolveHttpProxyUrl(current.proxy[service], 'https://tmt.tencentcloudapi.com/', '腾讯云代理地址');
 
     const response = await runtimeFetch(url, {
         method: method.POST,
@@ -121,7 +122,7 @@ async function tencent(message: TranslationProviderRequest<string>) {
         throw createHttpStatusError(response, '腾讯云机器翻译请求失败');
     }
 
-    const result = await readJsonResponse<any>(response, '腾讯云机器翻译返回的不是有效 JSON');
+    const result = await readJsonResponse<any>(response, '腾讯云机器翻译返回的不是有效 JSON', message.abortSignal);
     if (result?.Response?.Error) {
         throw createProviderCodeError('腾讯云机器翻译错误', result.Response.Error.Code);
     }

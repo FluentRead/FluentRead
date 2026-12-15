@@ -81,7 +81,7 @@ describe('Firefox and Safari shared DOM runtime', () => {
     it('releases ordinary OCR and cached Chrome models when the shared runtime page exits', async () => {
         const disposeOcr = vi.fn(), disposeChrome = vi.fn();
         const removeOcr = vi.fn(async () => undefined);
-        const translateChrome = vi.fn(async () => 'ok');
+        const translateChrome = vi.fn(async (_data: unknown, _env: unknown, _signal?: AbortSignal) => 'ok');
         vi.doMock('@/src/app/offscreen/imageTranslation', async importOriginal => ({
             ...await importOriginal<typeof import('@/src/app/offscreen/imageTranslation')>(),
             removeImageOcrLanguages: removeOcr,
@@ -111,12 +111,21 @@ describe('Firefox and Safari shared DOM runtime', () => {
         expect(disposeOcr).not.toHaveBeenCalled();
         expect(disposeChrome).not.toHaveBeenCalled();
 
-        // 触发 OCR 与 Chrome 翻译懒加载后，pagehide 精确释放对应资源。
+        // 触发 OCR 与 Chrome 翻译懒加载后，pagehide 精确释放对应资源并中止在途路由请求。
         startOffscreenApp();
         const send = (message: Record<string, unknown>) => new Promise(resolve => listener({target: 'offscreen', ...message}, {id: 'exit-test'}, resolve));
         await send({type: 'FLUENT_READ_IMAGE_OCR_REMOVE_OFFSCREEN', languages: ['eng']});
         await send({type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'exit-chrome', data: {text: 'hi'}});
+        let inFlightSignal!: AbortSignal;
+        translateChrome.mockImplementationOnce((_data: unknown, _env: unknown, signal?: AbortSignal) => {
+            inFlightSignal = signal!;
+            return new Promise<string>(() => undefined);
+        });
+        const pendingChrome = send({type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'exit-chrome-inflight', data: {text: 'pending'}});
+        await Promise.resolve();
         addEventListener.mock.calls[1][1]();
+        expect(inFlightSignal.aborted).toBe(true);
+        await expect(pendingChrome).resolves.toMatchObject({success: false, cancelled: true});
         expect(disposeOcr).toHaveBeenCalledOnce();
         expect(disposeChrome).toHaveBeenCalledWith(environment);
     });
@@ -554,7 +563,7 @@ describe('offscreen 本地模型进度通知边界', () => {
         page.dispatchEvent(new Event('pagehide'));
         resolveLate();
         expect(await latePending).toMatchObject({success: false});
-        expect(disposeLate).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(disposeLate).toHaveBeenCalledOnce());
         // Subsequent load after pagehide rejects immediately without re-running loader
         expect(await send('FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN')).toMatchObject({success: false, error: 'Offscreen runtime disposed'});
     });

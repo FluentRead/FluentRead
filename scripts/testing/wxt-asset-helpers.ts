@@ -185,7 +185,18 @@ export function escapeExtensionNoncharacters() {
     };
 }
 
-/** 按目标浏览器与开发/生产模式计算与原 wxt.config.ts 完全一致的磁盘产物总预算（单位：字节）。 */
+/**
+ * 生产扩展磁盘产物预算（单位：字节）：
+ * - Chrome / Edge（ONNX JSPI 变体，基于最新主干实测 ~45.72 MB）：收紧至 48.0 MB（较原 50.84 MB 压缩 ~2.84 MB 冗余，保留 ~2.28 MB 正常迭代余量）；
+ * - Firefox / Safari（ONNX Asyncify 变体，基于最新主干实测 ~53.50 MB）：收紧至 56.0 MB（较原 59.90 MB 压缩 ~3.90 MB 冗余，保留 ~2.50 MB 正常迭代余量）。
+ * 如确因合理新能力接近预算，先运行 `pnpm analyze:bundle .output/<target>` 核验构成后再显式调整基线。
+ */
+export const EXTENSION_PRODUCTION_BUILD_BUDGETS: Readonly<Record<'jspi' | 'asyncify', number>> = Object.freeze({
+    jspi: 48_000_000,
+    asyncify: 56_000_000,
+});
+
+/** 按目标浏览器与开发/生产模式计算磁盘产物总预算（单位：字节）。 */
 export function resolveExtensionBuildBudget(
     browser: string,
     dev: boolean,
@@ -195,62 +206,7 @@ export function resolveExtensionBuildBudget(
         return devSourcemaps ? 170_000_000 : 70_000_000;
     }
 
-    const isChromium = browser === 'chrome' || browser === 'edge';
-    const baseBudget = (isChromium ? 66_327_000 : 66_125_000)
-        + (browser === 'safari' ? 9_000 : 3_000) // domRuntimeBudget
-        + 5_000 // webDavPathBudget
-        + (isChromium ? 1_000 : 0) // lightColorRecognitionBudget
-        + (isChromium ? 2_000 : 0) // connectedColorRecognitionBudget
-        + 105_500; // imageFontBudget
-
-    // MR 1（前两层瘦身）、MR 2（JSPI 原生栈切换变体）与 OCR 统一至 PaddleOCR 收紧门槛锁住瘦身成果；其余各项保持按功能独立记账。
-    const featureAdjustments = [
-        -9_000_000, // deepSlimLayer1Layer2Savings
-        resolveOnnxWasmVariant(browser) === 'jspi' ? -9_000_000 : 0, // deepSlimLayer3WasmSavings
-        -3_000_000, // ocrUnifyPaddleSavings
-        isChromium ? 171_000 : 26_000, // courseCaptionBudget
-        isChromium ? 1_988_000 : 1_956_000, // youtubeEmbedBudget
-        18_000, // aiPlatformDefaultRemovalBudget
-        42_000, // sharedWhisperBudget
-        16_000, // floatingLearningBudget
-        2_000, // githubPullListHeadingBudget
-        isChromium ? 1_000 : 0, // legacyTranslationTextBudget
-        browser === 'edge' ? 0 : 1_000, // boundaryEmojiBudget
-        12_000, // siteRuleEditorBudget
-        1_000, // epubCoveragePreviewBudget
-        30_000, // requestEvidenceBudget
-        55_000, // documentFormatsBudget
-        20_000, // pdfReadingToolsBudget
-        298_000, // hypothesisClientBudget
-        1_090_000, // dictionaryWorkspaceBudget
-        55_000, // htmlMediaSubtitleBudget
-        browser === 'chrome' ? 4_000 : 0, // translationPipelineBudget
-        12_000, // pageRuleDiagnosisBudget
-        26_000, // webArticleBudget
-        214_000, // courseSubtitleLearningBudget
-        4_000, // courseraCaptionBudget
-        16_000, // documentGlossaryCandidateBudget
-        isChromium ? 5_000 : 0, // rotatedLabelBudget
-        isChromium ? 11_000 : 8_000, // imageOcrLanguageBudget
-        1_500, // imageDirectionalRepairBudget
-        600, // imageTextLocaleBudget
-        1_200, // imageBoundarySamplingBudget
-        1_650, // imageClippedSpacingBudget
-        700, // imageSegmentationRetryBudget
-        8_100, // imageClippedGlyphBudget
-        60_000, // designSystemAndEfficiencyBudget
-        45_000, // settingsCenterRefactorAndI18nBudget
-        155_000, // multiSourceTtsOptimizationBudget
-        80_000, // documentTranslationOverhaulAndFormatsBudget
-        60_000, // mangaTranslationOptimizationBudget
-        100_000, // popupSkinStudioBudget
-        isChromium ? 650_000 : 1_100_000, // roadmapVideoDocWritingSyncOnboardingZhTwBudget
-        15_000, // localTranslationMirrorAndUiBudget
-        115_000, // inputWritingOptPostMergeBudget (PR #1484 ed7a28c1a)
-        15_000, // languageDetectionAndSkipOverhaulBudget (#1464)
-    ];
-
-    return featureAdjustments.reduce((total, delta) => total + delta, baseBudget);
+    return EXTENSION_PRODUCTION_BUILD_BUDGETS[resolveOnnxWasmVariant(browser)];
 }
 
 const READING_ANNOTATION_NOTICES: readonly [string, string][] = [

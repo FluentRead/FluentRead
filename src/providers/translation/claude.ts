@@ -10,7 +10,7 @@
 import {resolveConfiguredModel, services} from "@/src/core/config/catalog";
 import {method, urls} from "@/src/core/config/constants";
 import {claudeMsgTemplate} from '@/src/services/translation/templates';
-import {appendOptionalHeader} from './auth';
+import {appendOptionalHeader, resolveHttpProxyUrl} from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
@@ -32,7 +32,7 @@ async function claude(message: TranslationProviderRequest<string>) {
     headers.append('anthropic-version', '2023-06-01');
     headers.append('anthropic-dangerous-direct-browser-access', 'true');
 
-    const url = current.proxy[service]?.trim() || urls[services.claude];
+    const url = resolveHttpProxyUrl(current.proxy[service], urls[services.claude], 'Claude 代理地址');
     const body = claudeMsgTemplate(buildAiTemplateInput(message, message.origin, service, current));
 
     return executeAiJsonRequest({

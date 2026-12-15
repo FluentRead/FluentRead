@@ -4,7 +4,7 @@
  * 主要内容：在桌面 Google Chrome 使用原生 Identity getAuthToken，在 Dia、Brave、Vivaldi、Arc、Edge 等桌面 Chromium 浏览器使用标准 launchWebAuthFlow 网页授权与内存级会话缓存；执行单项 drive.appdata 范围校验、CSRF state 校验、Drive permissionId 账号识别、401 单次刷新与取消隔离。
  * 模块边界：令牌绝不写入持久化本地存储或同步配置；只在后台同步事务期间短期持有，并在完成、取消或失败时立即清除。
  */
-import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {cancelResponseReader, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 import {
     GOOGLE_DRIVE_DEFAULT_CLIENT_ID,
     GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID,
@@ -20,6 +20,7 @@ const AUTHORIZATION_INCOMPLETE = 'Google 授权未完成。请在弹出的 Googl
 const EXTENSION_ID_MISMATCH = '当前开发版扩展 ID 与 Google OAuth 客户端不匹配，请按维护者指南设置扩展公钥或单独创建开发客户端。';
 const MISSING_SCOPES = '扩展缺少 Google Drive 应用数据授权范围，请重新构建。';
 const SCOPE_DENIED = '未允许 Google Drive 配置数据权限，请重新同步并在 Google 授权页面允许访问配置数据。';
+const GOOGLE_ACCOUNT_MAX_BYTES = 32_768;
 
 // 邮箱仅用于预览展示；账号绑定始终使用 Drive permissionId，不依赖邮箱或额外身份授权。
 export interface DriveAccount {id: string; email: string}
@@ -111,11 +112,9 @@ function parseWebAuthRedirect(responseUrl: string, expectedRedirectUri: string, 
         throw new DriveError(AUTHORIZATION_INCOMPLETE);
     }
     const scopeParam = fragment.get('scope');
-    if (scopeParam !== null) {
-        const granted = new Set(scopeParam.trim().split(/\s+/u).filter(Boolean));
-        if (!GOOGLE_DRIVE_SCOPES.every(scope => granted.has(scope))) {
-            throw new DriveError(SCOPE_DENIED);
-        }
+    const granted = new Set((scopeParam ?? '').trim().split(/\s+/u).filter(Boolean));
+    if (!GOOGLE_DRIVE_SCOPES.every(scope => granted.has(scope))) {
+        throw new DriveError(SCOPE_DENIED);
     }
     const rawExpiresIn = Number(fragment.get('expires_in'));
     const expiresInSec = Number.isFinite(rawExpiresIn) && rawExpiresIn > 0 ? Math.min(rawExpiresIn, 86_400) : 3_600;
@@ -329,6 +328,33 @@ export function createDriveAuth(ports: DriveAuthPorts) {
         } finally {signal?.removeEventListener('abort', abort);}
     }
 
+    async function readBoundedAccountJson(response: Response): Promise<unknown> {
+        if (Number(response.headers.get('content-length')) > GOOGLE_ACCOUNT_MAX_BYTES) {
+            throw new DriveError('Google 账号响应无效，请重新同步。');
+        }
+        const reader = response.body?.getReader();
+        if (!reader) throw new DriveError('Google 账号响应无效，请重新同步。');
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        let finished = false;
+        try {
+            while (true) {
+                const chunk = await reader.read();
+                if (chunk.done) {finished = true; break;}
+                size += chunk.value.byteLength;
+                if (size > GOOGLE_ACCOUNT_MAX_BYTES) throw new DriveError('Google 账号响应无效，请重新同步。');
+                chunks.push(chunk.value);
+            }
+        } finally {
+            if (finished) reader.releaseLock();
+            else cancelResponseReader(reader);
+        }
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {bytes.set(chunk, offset); offset += chunk.byteLength;}
+        return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    }
+
     async function account(accessToken: string, signal?: AbortSignal): Promise<DriveAccount> {
         signal?.throwIfAborted();
         const controller = new AbortController();
@@ -338,9 +364,16 @@ export function createDriveAuth(ports: DriveAuthPorts) {
         const operation = (async () => {
             let response: Response | undefined;
             try {
-                response = await ports.fetch('https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress)', {headers: {Authorization: `Bearer ${accessToken}`}, signal: controller.signal});
+                response = await ports.fetch('https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress)', {
+                    headers: {Authorization: `Bearer ${accessToken}`},
+                    signal: controller.signal,
+                    credentials: 'omit',
+                    redirect: 'error',
+                    cache: 'no-store',
+                    referrerPolicy: 'no-referrer',
+                });
                 if (!response.ok) throw new DriveError(`读取 Google 账号失败（HTTP ${response.status}）。`, response.status);
-                const data: unknown = await response.json();
+                const data: unknown = await readBoundedAccountJson(response);
                 const user = data && typeof data === 'object' && 'user' in data ? data.user : null;
                 if (!user || typeof user !== 'object' || !('permissionId' in user) || typeof user.permissionId !== 'string' || !user.permissionId) throw new DriveError('Google 账号响应无效，请重新同步。');
                 // 与旧 OAuth 身份 ID 分开命名，旧基线回到明确选方向的首次同步，不能按邮箱冒认同一账号。

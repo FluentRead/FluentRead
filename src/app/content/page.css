@@ -51,9 +51,9 @@
     overflow-wrap: anywhere;
 }
 
-/* 来源提示不进入译文复制、校订内容或 provider 缓存。 */
+/* 来源提示不进入译文复制、校订内容或 provider 缓存；文案经属性按当前界面语言注入。 */
 .fluent-read-bilingual-content[data-fr-personal-correction="true"]::after {
-    content: '个人校订';
+    content: attr(data-fr-personal-correction-label);
     font: 400 11px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     color: inherit;
     opacity: 0.65;

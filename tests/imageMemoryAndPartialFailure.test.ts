@@ -128,7 +128,7 @@ describe('模块化 image-ocr i18n 与 imageRoutes ocrEngine 路由契约', () =
         expect(translateImageOcrMessage('unknown-locale', 'visionLlmBadge')).toBe(IMAGE_OCR_I18N_MESSAGES['zh-CN'].visionLlmBadge);
     });
 
-    it('imageRoutes 接受 auto 与 vision ocrEngine 并拒绝非法枚举', async () => {
+    it('imageRoutes 只接受 paddle 或省略 ocrEngine 并拒绝非法或非离屏枚举', async () => {
         const translateImage = vi.fn(async () => ({image: 'data:image/png;base64,ok', lines: []}));
         const routes = createImageRoutes({
             fetchImage: vi.fn(),
@@ -138,10 +138,10 @@ describe('模块化 image-ocr i18n 与 imageRoutes ocrEngine 路由契约', () =
         } as never);
 
         const responses: unknown[] = [];
-        for (const engine of ['auto', 'vision', 'invalid-engine']) {
+        for (const engine of ['paddle', undefined, 'auto', 'vision', 'tesseract', 'invalid-engine']) {
             await new Promise<void>(resolve => {
                 routes.FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN(
-                    {image: 'data:image/png;base64,a', sourceLanguage: 'en', ocrEngine: engine},
+                    {image: 'data:image/png;base64,a', sourceLanguage: 'en', ...(engine === undefined ? {} : {ocrEngine: engine})},
                     {} as never,
                     response => { responses.push(response); resolve(); },
                 );
@@ -149,6 +149,8 @@ describe('模块化 image-ocr i18n 与 imageRoutes ocrEngine 路由契约', () =
         }
         expect(responses[0]).toMatchObject({success: true});
         expect(responses[1]).toMatchObject({success: true});
-        expect(responses[2]).toMatchObject({success: false, error: '图片识别方式无效'});
+        for (const rejected of responses.slice(2)) {
+            expect(rejected).toMatchObject({success: false, error: '图片识别方式无效'});
+        }
     });
 });

@@ -178,6 +178,63 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
             },
             pattern: /Chrome identity drift/u,
         },
+        {
+            name: 'Zotero updates.json invalid hash format',
+            mutate: async root => {
+                const file = path.join(root, 'integrations/zotero/updates.json');
+                await writeFile(file, JSON.stringify({
+                    addons: {
+                        'fluentread@fluentread.app': {
+                            updates: [{
+                                version: '0.0.40',
+                                update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+                                update_hash: 'md5:deadbeef',
+                                applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+                            }],
+                        },
+                    },
+                }, null, 2));
+            },
+            pattern: /invalid update_hash/u,
+        },
+        {
+            name: 'Zotero updates.json missing current manifest version when populated',
+            mutate: async root => {
+                const file = path.join(root, 'integrations/zotero/updates.json');
+                await writeFile(file, JSON.stringify({
+                    addons: {
+                        'fluentread@fluentread.app': {
+                            updates: [{
+                                version: '0.0.39',
+                                update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.43/fluent-read-0.0.43-zotero.xpi',
+                                update_hash: `sha256:${'a'.repeat(64)}`,
+                                applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+                            }],
+                        },
+                    },
+                }, null, 2));
+            },
+            pattern: /missing entry for current manifest version/u,
+        },
+        {
+            name: 'Zotero updates.json strict_min_version drift',
+            mutate: async root => {
+                const file = path.join(root, 'integrations/zotero/updates.json');
+                await writeFile(file, JSON.stringify({
+                    addons: {
+                        'fluentread@fluentread.app': {
+                            updates: [{
+                                version: '0.0.40',
+                                update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+                                update_hash: `sha256:${'a'.repeat(64)}`,
+                                applications: {zotero: {strict_min_version: '6.0', strict_max_version: '10.*'}},
+                            }],
+                        },
+                    },
+                }, null, 2));
+            },
+            pattern: /strict_min_version drift/u,
+        },
     ];
 
     for (const scenario of cases) {
@@ -187,6 +244,32 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
             await assert.rejects(checkEcosystemMatrix({root}), scenario.pattern);
         });
     }
+});
+
+test('checkEcosystemMatrix supports --require-zotero-updates strict mode', async t => {
+    const root = await createMatrixFixture(t);
+    await assert.rejects(checkEcosystemMatrix({root, requireZoteroUpdates: true}), /missing entry for current manifest version/u);
+    const zoteroManifest = JSON.parse(await readFile(path.join(root, 'integrations/zotero/manifest.json'), 'utf8'));
+    await writeFile(path.join(root, 'integrations/zotero/updates.json'), JSON.stringify({
+        addons: {
+            [zoteroManifest.applications.zotero.id]: {
+                updates: [{
+                    version: zoteroManifest.version,
+                    update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+                    update_hash: `sha256:${'b'.repeat(64)}`,
+                    applications: {
+                        zotero: {
+                            strict_min_version: zoteroManifest.applications.zotero.strict_min_version,
+                            strict_max_version: zoteroManifest.applications.zotero.strict_max_version,
+                        },
+                    },
+                }],
+            },
+        },
+    }, null, 2));
+    const strictOk = await checkEcosystemMatrix({root, requireZoteroUpdates: true});
+    assert.equal(strictOk.ok, true);
+    assert.equal(strictOk.zoteroUpdatesCount, 1);
 });
 
 test('release manifest embeds compatibilityMatrixSha256 and protocols summary when matrix is present', async t => {

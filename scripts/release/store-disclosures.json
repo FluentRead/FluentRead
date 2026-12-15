@@ -82,63 +82,27 @@
   },
   "hostPermissions": {
     "<all_urls>": {
-      "justification": "Required to translate arbitrary user-visited web pages, capture visible tab regions for user-initiated area translation, and reach user-configured translation endpoints.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "http://*/*": {
-      "justification": "Enables translation on standard HTTP pages and self-hosted local/LAN translation endpoints configured by the user.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "https://*/*": {
-      "justification": "Enables translation on HTTPS pages and user-configured cloud AI or translation API endpoints.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "http://localhost/*": {
-      "justification": "Allows connecting to local translation runtimes such as Ollama, llama.cpp, vLLM, or local DeepLX.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "http://127.0.0.1/*": {
-      "justification": "Allows connecting to loopback IPv4 local translation servers configured by the user.",
+      "justification": "Required to translate arbitrary user-visited web pages, capture visible tab regions for user-initiated area translation, and reach user-configured translation endpoints (including loopback local servers and cloud APIs).",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "https://translate.google.com/*": {
-      "justification": "Built-in Google free translation endpoint.",
+      "justification": "Built-in Google free translation endpoint (Safari optional domain).",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "https://translate.google.co.uk/*": {
-      "justification": "Built-in Google free translation mirror endpoint.",
+      "justification": "Built-in Google free translation mirror endpoint (Safari optional domain).",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "https://translate.googleapis.com/*": {
-      "justification": "Built-in Google Translate API endpoint.",
+      "justification": "Built-in Google Translate API endpoint (Safari optional domain).",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "https://translate-pa.googleapis.com/*": {
       "justification": "Built-in Google Translate free provider endpoint (Safari optional domain).",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
-    "https://dev.microsofttranslator.com/*": {
-      "justification": "Built-in Microsoft Translator endpoint.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
     "https://edge.microsoft.com/*": {
       "justification": "Built-in Microsoft Edge free translation token endpoint (Safari optional domain).",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "https://*.tts.speech.microsoft.com/*": {
-      "justification": "Built-in Microsoft Edge TTS read-aloud synthesis endpoint.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "https://deeplx.1stg.me/*": {
-      "justification": "Optional built-in DeepLX free translation endpoint.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "https://freeapi.fanyimao.cn/*": {
-      "justification": "Optional built-in free translation endpoint.",
-      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
-    },
-    "https://api.deeplx.org/*": {
-      "justification": "Optional built-in DeepLX endpoint.",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "https://index-translate.bilibili.com/*": {

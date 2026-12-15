@@ -1,7 +1,7 @@
 /**
  * @file src/app/content/messageRuntime.ts
- * 文件职责：创建 content 侧 runtime 消息处理函数，把 popup/background 的设置变化和功能命令映射为当前页面上的精确 mount、unmount 或状态响应。
- * 主要内容：处理悬浮球、划词模式与延迟、区域/图片能力、进度面板、站点禁用及缓存清理完成通知，将当前页字体查询和切换交给文档身份门禁，并把右键菜单的划词、圈选、整页与恢复请求及 Popup 的局部翻译请求转给对应 feature；结合 BrowserCapabilities 对不支持功能确定性拒绝，并更新共享运行时状态。
+ * 文件职责：创建 content 侧 runtime 消息处理函数，把 popup/background 的设置变化和功能命令映射为当前页面上的统一功能协调或状态响应。
+ * 主要内容：豁免邮箱与嵌入式子文档协议消息，处理悬浮球、划词模式与延迟、区域/图片能力、进度面板、站点禁用及缓存清理完成通知，各开关消息更新配置后统一经页面功能注册表协调（遵循站点/页面门控并捕获异常），将当前页字体查询和切换交给文档身份门禁，并把右键菜单与 Popup 的局部翻译请求转给对应 feature；结合 BrowserCapabilities 对不支持功能确定性拒绝。
  * 模块边界：本文件只做消息到 feature 生命周期的适配，右键动作与反馈委托给 contextMenuCommands，全文状态与完成查询委托给 fullPageCompletionQuery，不注册全局监听器、不执行供应商翻译，也不实现组件 UI；监听安装及配置订阅由 content/runtime 负责。
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
@@ -10,16 +10,9 @@ import {config} from '@/src/services/config/store';
 import {
     invalidateFullPageTranslationSessionCache,
     isCommandPaletteMounted,
-    mountAreaTranslator, mountFloatingBall,
-    mountImageTranslator,
-    mountSelectionTranslator,
-    mountTranslationProgressPanel,
     openCommandPalette,
     unmountAreaTranslator,
-    unmountFloatingBall,
     unmountImageTranslator,
-    unmountSelectionTranslator,
-    unmountTranslationProgressPanel,
 } from './features';
 import {handleFullPageCompletionQuery} from './fullPageCompletionQuery';
 import {handleContextMenuNotice, handleContextMenuTranslation, handleFavoriteServiceShortcutNotice} from './contextMenuCommands';
@@ -30,12 +23,20 @@ import {handlePageTranslationFontMessage, type PageTranslationFontMessageState} 
 
 export interface ContentRuntimeMessageState extends InformationHighlightMessageState, PageTranslationFontMessageState {
     updateSiteDisabled(disabled: boolean): Promise<void>;
+    reconcileFeatures?(): Promise<unknown> | void;
     reconcileUserscriptPage?(): Promise<boolean>;
 }
 export type ContentRuntimeMessageHandler = (message: unknown, sender: unknown, sendResponse: (response?: unknown) => void) => boolean;
 /** 创建当前 document 私有的 runtime message handler，避免跨生命周期共享可变状态。 */
 export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, state: ContentRuntimeMessageState,
     capabilities: BrowserCapabilities = browserCapabilities): ContentRuntimeMessageHandler {
+    const reconcileFeatures = (): void => {
+        const reconcile = state.reconcileFeatures;
+        if (!reconcile) return;
+        void (async () => { await reconcile(); })().catch(error => {
+            console.error('[FluentRead] 内容功能协调失败:', error);
+        });
+    };
     return (message, _sender, sendResponse) => {
         if (!message || typeof message !== 'object') return false;
         const payload = message as Record<string, unknown>;
@@ -56,8 +57,9 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
                 .catch(() => sendResponse({status: 'failed'}));
             return true;
         }
-        if (payload.type === 'qqMailFrameCommand' || payload.type === 'qqMailFrameRefresh' ||
-            payload.type === 'embeddedFrameCommand' || payload.type === 'embeddedFrameRefresh') return false;
+        if (payload.type === 'qqMailFrameCommand' || payload.type === 'qqMailFrameRefresh'
+            || payload.type === 'neteaseMailFrameCommand' || payload.type === 'neteaseMailFrameRefresh'
+            || payload.type === 'embeddedFrameCommand' || payload.type === 'embeddedFrameRefresh') return false;
         if (payload.type === 'translationCacheCleared') {
             invalidateFullPageTranslationSessionCache();
             sendResponse({status: 'success'});
@@ -77,10 +79,8 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
         const shortcutNotice = handleFavoriteServiceShortcutNotice(payload, _sender, ctx, sendResponse);
         if (shortcutNotice !== undefined) return shortcutNotice;
         if (payload.type === 'toggleFloatingBall') {
-            const requestedEnabled = payload.isEnabled === true;
-            config.disableFloatingBall = !requestedEnabled;
-            if (requestedEnabled && config.on !== false) void mountFloatingBall(ctx);
-            else unmountFloatingBall();
+            config.disableFloatingBall = payload.isEnabled !== true;
+            reconcileFeatures();
             sendResponse();
             return true;
         }
@@ -89,10 +89,7 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
             if (mode !== 'disabled' && mode !== 'bilingual' && mode !== 'translation-only') return false;
             config.selectionTranslatorMode = mode;
             config.disableSelectionTranslator = mode === 'disabled';
-            if (mode === 'disabled' || config.on === false) unmountSelectionTranslator();
-            else if (!document.getElementById('fluent-read-selection-translator-container')) {
-                void mountSelectionTranslator(ctx);
-            }
+            reconcileFeatures();
             sendResponse();
             return true;
         }
@@ -118,28 +115,22 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
         if (payload.type === 'toggleSelectionAreaTranslator') {
             if (rejectUnsupportedContentFeature(capabilities.areaTranslation, unmountAreaTranslator,
                 sendResponse, '当前浏览器暂不支持圈选翻译')) return true;
-            const requestedEnabled = payload.isEnabled === true;
-            config.selectionAreaEnabled = requestedEnabled;
-            if (requestedEnabled && config.on !== false) void mountAreaTranslator(ctx);
-            else unmountAreaTranslator();
+            config.selectionAreaEnabled = payload.isEnabled === true;
+            reconcileFeatures();
             sendResponse();
             return true;
         }
         if (payload.type === 'toggleImageTranslator') {
             if (rejectUnsupportedContentFeature(capabilities.imageTranslation, unmountImageTranslator,
                 sendResponse, '当前浏览器暂不支持图片翻译与 OCR')) return true;
-            const requestedEnabled = payload.isEnabled === true;
-            config.disableImageTranslator = !requestedEnabled;
-            if (requestedEnabled && config.on !== false) mountImageTranslator();
-            else unmountImageTranslator();
+            config.disableImageTranslator = payload.isEnabled !== true;
+            reconcileFeatures();
             sendResponse();
             return true;
         }
         if (payload.type === 'toggleTranslationProgressPanel') {
-            const requestedEnabled = payload.isEnabled === true;
-            config.translationProgressPanelEnabled = requestedEnabled;
-            if (requestedEnabled && config.on !== false) void mountTranslationProgressPanel(ctx);
-            else unmountTranslationProgressPanel();
+            config.translationProgressPanelEnabled = payload.isEnabled === true;
+            reconcileFeatures();
             sendResponse();
             return true;
         }

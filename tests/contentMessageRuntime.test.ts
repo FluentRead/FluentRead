@@ -224,17 +224,19 @@ describe('内容脚本 runtime 消息协议', () => {
     it('往返缓存暂停时拒绝迟到的功能挂载，恢复后允许新的用户操作', async () => {
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
         const respond = vi.fn();
+        const reconcileFeatures = vi.fn();
         let suspended = true;
         mocks.config.disableFloatingBall = true;
         const handler = createContentRuntimeMessageHandler({} as never, {
             isSiteDisabled: () => false,
             isPageSuspended: () => suspended,
             updateSiteDisabled: vi.fn(async () => undefined),
+            reconcileFeatures,
         });
         handler({type: 'toggleFloatingBall', isEnabled: true}, {}, respond);
         handler({type: 'contextMenuTranslate', action: 'fullPage'}, {}, respond);
         expect(respond).toHaveBeenLastCalledWith({status: 'disabled'});
-        expect(mocks.mountFloatingBall).not.toHaveBeenCalled();
+        expect(reconcileFeatures).not.toHaveBeenCalled();
         expect(mocks.autoTranslateEnglishPage).not.toHaveBeenCalled();
         expect(mocks.config.disableFloatingBall).toBe(true);
         handler({type: 'getFullPageTranslationState'}, {}, respond);
@@ -243,7 +245,8 @@ describe('内容脚本 runtime 消息协议', () => {
         expect(mocks.invalidateFullPageTranslationSessionCache).toHaveBeenCalledOnce();
         suspended = false;
         handler({type: 'toggleFloatingBall', isEnabled: true}, {}, respond);
-        expect(mocks.mountFloatingBall).toHaveBeenCalledOnce();
+        expect(mocks.config.disableFloatingBall).toBe(false);
+        expect(reconcileFeatures).toHaveBeenCalledOnce();
     });
 
     it('拒绝非对象与未知消息且不触发站点状态更新', async () => {
@@ -317,21 +320,62 @@ describe('内容脚本 runtime 消息协议', () => {
         });
     });
 
-    it('更新 UI 配置并让菜单翻译与恢复根据真实全文状态回复', async () => {
+    it('豁免 QQ 邮箱、网易邮箱与嵌入式子文档协议消息，不抢答或阻断子文档监听', async () => {
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
         const respond = vi.fn();
+        const reconcileFeatures = vi.fn();
+        const handler = createContentRuntimeMessageHandler({} as never, {
+            isSiteDisabled: () => true,
+            updateSiteDisabled: vi.fn(async () => undefined),
+            reconcileFeatures,
+        });
+        for (const type of [
+            'qqMailFrameCommand',
+            'qqMailFrameRefresh',
+            'neteaseMailFrameCommand',
+            'neteaseMailFrameRefresh',
+            'embeddedFrameCommand',
+            'embeddedFrameRefresh',
+        ]) {
+            expect(handler({type}, {}, respond)).toBe(false);
+        }
+        expect(respond).not.toHaveBeenCalled();
+        expect(reconcileFeatures).not.toHaveBeenCalled();
+    });
+
+    it('更新 UI 配置后统一经 reconcileFeatures 协调，并捕获同步抛出与异步拒绝', async () => {
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+        const respond = vi.fn();
+        const reconcileFeatures = vi.fn();
         const handler = createContentRuntimeMessageHandler({} as never, {
             isSiteDisabled: () => false,
             updateSiteDisabled: vi.fn(async () => undefined),
+            reconcileFeatures,
         }, {areaTranslation: true, imageTranslation: true} as never);
 
         expect(handler({type: 'toggleFloatingBall', isEnabled: true}, {}, respond)).toBe(true);
-        expect(mocks.mountFloatingBall).toHaveBeenCalledOnce();
+        expect(mocks.config.disableFloatingBall).toBe(false);
         expect(handler({type: 'toggleFloatingBall', isEnabled: false}, {}, respond)).toBe(true);
-        expect(mocks.unmountFloatingBall).toHaveBeenCalledOnce();
+        expect(mocks.config.disableFloatingBall).toBe(true);
         expect(handler({type: 'updateSelectionTranslatorMode', mode: 'invalid'}, {}, respond)).toBe(false);
         expect(handler({type: 'updateSelectionTranslatorMode', mode: 'disabled'}, {}, respond)).toBe(true);
-        expect(mocks.unmountSelectionTranslator).toHaveBeenCalledOnce();
+        expect(mocks.config.selectionTranslatorMode).toBe('disabled');
+        expect(mocks.config.disableSelectionTranslator).toBe(true);
+        expect(reconcileFeatures).toHaveBeenCalledTimes(3);
+
+        // 协调器同步抛错或异步拒绝都必须被捕获上报，不造成未处理拒绝。
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const syncErr = new Error('sync reconcile failure');
+        const asyncErr = new Error('async reconcile failure');
+        reconcileFeatures.mockImplementationOnce(() => {throw syncErr;});
+        reconcileFeatures.mockRejectedValueOnce(asyncErr);
+        expect(handler({type: 'toggleFloatingBall', isEnabled: true}, {}, respond)).toBe(true);
+        expect(handler({type: 'toggleTranslationProgressPanel', isEnabled: true}, {}, respond)).toBe(true);
+        await vi.waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(2));
+        expect(errorSpy).toHaveBeenNthCalledWith(1, '[FluentRead] 内容功能协调失败:', syncErr);
+        expect(errorSpy).toHaveBeenNthCalledWith(2, '[FluentRead] 内容功能协调失败:', asyncErr);
+        errorSpy.mockRestore();
+
         expect(handler({
             type: 'updateSelectionTranslatorSettings',
             trigger: 'custom',
@@ -474,21 +518,26 @@ describe('内容脚本 runtime 消息协议', () => {
             translationProgressPanelEnabled: true,
         });
     });
-    it('关闭划词翻译即卸载共享界面，不被已启用的学习偏好覆盖', async () => {
+    it('关闭划词翻译即更新状态并走统一协调，不被已启用的学习偏好覆盖', async () => {
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
-        const handler = createContentRuntimeMessageHandler({} as never, {isSiteDisabled: () => false, updateSiteDisabled: vi.fn()});
+        const reconcileFeatures = vi.fn();
+        const handler = createContentRuntimeMessageHandler({} as never, {
+            isSiteDisabled: () => false,
+            updateSiteDisabled: vi.fn(),
+            reconcileFeatures,
+        });
         const respond = vi.fn();
         mocks.config.harness = {enabled: true};
         handler({type: 'updateSelectionTranslatorMode', mode: 'disabled'}, {}, respond);
-        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
-        expect(mocks.unmountSelectionTranslator).toHaveBeenCalledOnce();
+        expect(mocks.config.disableSelectionTranslator).toBe(true);
+        expect(reconcileFeatures).toHaveBeenCalledTimes(1);
         mocks.config.on = false;
         handler({type: 'updateSelectionTranslatorMode', mode: 'disabled'}, {}, respond);
-        expect(mocks.unmountSelectionTranslator).toHaveBeenCalledTimes(2);
+        expect(reconcileFeatures).toHaveBeenCalledTimes(2);
         mocks.config.on = true;
         mocks.config.harness.enabled = false;
         handler({type: 'updateSelectionTranslatorMode', mode: 'disabled'}, {}, respond);
-        expect(mocks.unmountSelectionTranslator).toHaveBeenCalledTimes(3);
+        expect(reconcileFeatures).toHaveBeenCalledTimes(3);
     });
 
 });
@@ -809,25 +858,48 @@ describe('read-only exact unchanged query on existing content state channel', ()
         }));
     });
 
-    it.each(['qqMailFrameCommand', 'qqMailFrameRefresh', 'embeddedFrameCommand', 'embeddedFrameRefresh'])('leaves %s to its frame protocol without responding or mounting features', async type => {
+    it.each(['qqMailFrameCommand', 'qqMailFrameRefresh', 'neteaseMailFrameCommand', 'neteaseMailFrameRefresh', 'embeddedFrameCommand', 'embeddedFrameRefresh'])('leaves %s to its frame protocol without responding or mounting features', async type => {
         const fixture = await createQueryFixture({siteDisabled: true});
         expect(fixture.handler({type}, trustedSender, fixture.respond)).toBe(false);
         expect(fixture.respond).not.toHaveBeenCalled();
         expectNoQueryAccess(fixture);
     });
 
-    it('mounts selection UI once and preserves an existing owner when mode changes', async () => {
+    it('reconciles selection UI once through feature registry and preserves an existing owner when mode changes', async () => {
+        const {createContentFeatureRegistry} = await import('@/src/app/content/featureRegistry');
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
         const fixture = await createQueryFixture();
-        expect(fixture.handler({type: 'updateSelectionTranslatorMode', mode: 'bilingual'}, {}, fixture.respond)).toBe(true);
-        expect(mocks.mountSelectionTranslator).toHaveBeenCalledOnce();
+        const registry = createContentFeatureRegistry([{
+            id: 'selection-translator',
+            isEnabled: () => mocks.config.on && !mocks.config.disableSelectionTranslator && mocks.config.selectionTranslatorMode !== 'disabled',
+            mount: () => mocks.mountSelectionTranslator(fixture.ctx),
+            unmount: mocks.unmountSelectionTranslator,
+            isMounted: () => Boolean(fixture.document.getElementById('fluent-read-selection-translator-container')),
+        }]);
+        mocks.mountSelectionTranslator.mockImplementation(() => {
+            const existing = fixture.document.createElement('div');
+            existing.id = 'fluent-read-selection-translator-container';
+            fixture.document.body.append(existing);
+        });
+        mocks.config.disableSelectionTranslator = true;
+        mocks.config.selectionTranslatorMode = 'disabled';
+        await registry.mountEnabled({ctx: fixture.ctx, signal: fixture.ctx.signal, isCurrent: () => !fixture.ctx.isInvalid});
+        const handler = createContentRuntimeMessageHandler(fixture.ctx, {
+            isSiteDisabled: () => false,
+            updateSiteDisabled: fixture.updateSiteDisabled,
+            reconcileFeatures: () => registry.reconcileEnabled(),
+        });
+
+        expect(handler({type: 'updateSelectionTranslatorMode', mode: 'bilingual'}, {}, fixture.respond)).toBe(true);
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledOnce());
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledWith(fixture.ctx);
-        const existing = fixture.document.createElement('div');
-        existing.id = 'fluent-read-selection-translator-container';
-        fixture.document.body.append(existing);
-        expect(fixture.handler({type: 'updateSelectionTranslatorMode', mode: 'translation-only'}, {}, fixture.respond)).toBe(true);
+        const existing = fixture.document.getElementById('fluent-read-selection-translator-container');
+        expect(existing).not.toBeNull();
+        expect(handler({type: 'updateSelectionTranslatorMode', mode: 'translation-only'}, {}, fixture.respond)).toBe(true);
+        await Promise.resolve();
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledOnce();
         expect(mocks.unmountSelectionTranslator).not.toHaveBeenCalled();
-        expect(fixture.document.getElementById(existing.id)).toBe(existing);
+        expect(fixture.document.getElementById('fluent-read-selection-translator-container')).toBe(existing);
         expect(mocks.config).toMatchObject({selectionTranslatorMode: 'translation-only', disableSelectionTranslator: false});
         expect(fixture.respond).toHaveBeenCalledTimes(2);
     });
@@ -876,13 +948,69 @@ describe('read-only exact unchanged query on existing content state channel', ()
         expect(fixture.respond).toHaveBeenCalledWith();
     });
 
-    it('mounts and disables supported area, image and progress features through their own lifecycle ports', async () => {
+    it('mounts and disables supported area, image and progress features via unified registry reconciliation respecting page gates', async () => {
         const {resolveBrowserCapabilities} = await import('@/src/platform/browser/capabilities');
-        const fixture = await createQueryFixture({capabilities: resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3})});
-        for (const type of ['toggleSelectionAreaTranslator', 'toggleImageTranslator', 'toggleTranslationProgressPanel']) {
-            expect(fixture.handler({type, isEnabled: true}, {}, fixture.respond)).toBe(true);
-            expect(fixture.handler({type, isEnabled: false}, {}, fixture.respond)).toBe(true);
+        const {createContentFeatureRegistry} = await import('@/src/app/content/featureRegistry');
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+        const capabilities = resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3});
+        const fixture = await createQueryFixture({capabilities});
+        let floatingBallAllowed = false;
+        let imageTranslatorNeeded = false;
+        const registry = createContentFeatureRegistry([
+            {
+                id: 'floating-ball',
+                isEnabled: () => mocks.config.on && !mocks.config.disableFloatingBall && floatingBallAllowed,
+                mount: () => mocks.mountFloatingBall(fixture.ctx),
+                unmount: mocks.unmountFloatingBall,
+            },
+            {
+                id: 'selection-area-translator',
+                requiredCapability: 'areaTranslation',
+                isEnabled: () => mocks.config.on && mocks.config.selectionAreaEnabled,
+                mount: () => mocks.mountAreaTranslator(fixture.ctx),
+                unmount: mocks.unmountAreaTranslator,
+            },
+            {
+                id: 'image-translator',
+                requiredCapability: 'imageTranslation',
+                isEnabled: () => mocks.config.on && !mocks.config.disableImageTranslator && imageTranslatorNeeded,
+                mount: () => mocks.mountImageTranslator(),
+                unmount: mocks.unmountImageTranslator,
+            },
+            {
+                id: 'translation-progress-panel',
+                isEnabled: () => mocks.config.on && mocks.config.translationProgressPanelEnabled,
+                mount: () => mocks.mountTranslationProgressPanel(fixture.ctx),
+                unmount: mocks.unmountTranslationProgressPanel,
+            },
+        ], {capabilities});
+        mocks.config.disableFloatingBall = true;
+        mocks.config.disableImageTranslator = true;
+        await registry.mountEnabled({ctx: fixture.ctx, signal: fixture.ctx.signal, isCurrent: () => !fixture.ctx.isInvalid});
+        const handler = createContentRuntimeMessageHandler(fixture.ctx, {
+            isSiteDisabled: () => false,
+            updateSiteDisabled: fixture.updateSiteDisabled,
+            reconcileFeatures: () => registry.reconcileEnabled(),
+        }, capabilities);
+
+        // 页面门控拒绝悬浮球与图片翻译时，开关消息更新配置但不绕过门控直接挂载。
+        expect(handler({type: 'toggleFloatingBall', isEnabled: true}, {}, fixture.respond)).toBe(true);
+        expect(handler({type: 'toggleImageTranslator', isEnabled: true}, {}, fixture.respond)).toBe(true);
+        await Promise.resolve();
+        expect(mocks.mountFloatingBall).not.toHaveBeenCalled();
+        expect(mocks.mountImageTranslator).not.toHaveBeenCalled();
+
+        // 门控放行后统一走 registry 协调挂载和卸载。
+        floatingBallAllowed = true;
+        imageTranslatorNeeded = true;
+        for (const type of ['toggleFloatingBall', 'toggleSelectionAreaTranslator', 'toggleImageTranslator', 'toggleTranslationProgressPanel']) {
+            expect(handler({type, isEnabled: true}, {}, fixture.respond)).toBe(true);
+            await Promise.resolve();
+            expect(handler({type, isEnabled: false}, {}, fixture.respond)).toBe(true);
+            await Promise.resolve();
         }
+        expect(mocks.mountFloatingBall).toHaveBeenCalledOnce();
+        expect(mocks.unmountFloatingBall).toHaveBeenCalledOnce();
         expect(mocks.mountAreaTranslator).toHaveBeenCalledOnce();
         expect(mocks.mountAreaTranslator).toHaveBeenCalledWith(fixture.ctx);
         expect(mocks.unmountAreaTranslator).toHaveBeenCalledOnce();
@@ -891,8 +1019,7 @@ describe('read-only exact unchanged query on existing content state channel', ()
         expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledOnce();
         expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledWith(fixture.ctx);
         expect(mocks.unmountTranslationProgressPanel).toHaveBeenCalledOnce();
-        expect(mocks.config).toMatchObject({selectionAreaEnabled: false, disableImageTranslator: true, translationProgressPanelEnabled: false});
-        expect(fixture.respond).toHaveBeenCalledTimes(6);
+        expect(mocks.config).toMatchObject({disableFloatingBall: true, selectionAreaEnabled: false, disableImageTranslator: true, translationProgressPanelEnabled: false});
         expect(mocks.sendMessage).not.toHaveBeenCalled();
     });
 

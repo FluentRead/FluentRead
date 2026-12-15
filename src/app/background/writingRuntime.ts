@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/writingRuntime.ts
  * 文件职责：将写作后台接入已有配置、模型用量与浏览器生命周期。
- * 主要内容：装配流式端口与生成运行时；顶层页面在 tab.url 缺失时安全回退 sender.url，有 tab.url 时校验同源路由；仅在页面开始加载或 origin+pathname 实际变化时取消标签任务，忽略 Gmail/GitHub 查询参数或哈希变更；等待 configReady 完成水合后再建立配置基线并订阅变更，避免 MV3 冷启动首次水合误取消首个在途写作请求，同时暴露非破坏性的 cancelAll 供外部取消在途任务，并在卸载时安全防泄漏地注销全部四类监听器。
+ * 主要内容：装配流式端口与生成运行时；顶层页面在 tab.url 缺失时安全回退 sender.url，有 tab.url 时校验同源路由；仅在顶层路由 origin+pathname 实际变化时取消标签任务，忽略子 frame 加载与 Gmail/GitHub 查询参数或哈希变更（同址重载由端口断开自动中止）；等待 configReady 完成水合后再建立配置基线并订阅变更，避免 MV3 冷启动首次水合误取消首个在途写作请求，同时暴露非破坏性的 cancelAll 供外部取消在途任务，并在卸载时安全防泄漏地注销全部四类监听器。
  * 模块边界：只负责组合，不读取网页，不实现提示词和编辑器写回。
  */
 import type {Config} from '@/src/core/config/model';
@@ -168,17 +168,21 @@ export function installWritingBackgroundRuntime(): WritingBackgroundRuntime {
         tabRoutes.delete(tabId);
         handler.cancelTab(tabId);
     };
-    const onTabUpdated = (tabId: number, change: browser.Tabs.OnUpdatedChangeInfoType) => {
-        if (change.status === 'loading') {
-            if (change.url) tabRoutes.set(tabId, routeKey(change.url));
-            handler.cancelTab(tabId);
-            return;
-        }
+    const onTabUpdated = (tabId: number, change: browser.Tabs.OnUpdatedChangeInfoType, tab?: browser.Tabs.Tab) => {
         if (change.url) {
             const nextRoute = routeKey(change.url);
             const prevRoute = tabRoutes.get(tabId);
             tabRoutes.set(tabId, nextRoute);
             if (prevRoute === undefined || prevRoute !== nextRoute) {
+                handler.cancelTab(tabId);
+            }
+            return;
+        }
+        if (change.status === 'loading' && tab?.url) {
+            const nextRoute = routeKey(tab.url);
+            const prevRoute = tabRoutes.get(tabId);
+            if (prevRoute !== undefined && prevRoute !== nextRoute) {
+                tabRoutes.set(tabId, nextRoute);
                 handler.cancelTab(tabId);
             }
         }

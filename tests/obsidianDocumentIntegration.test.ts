@@ -100,6 +100,11 @@ describe('Obsidian Markdown document flow', () => {
         const result = renderBilingualPdfNote('paper.pdf', [{id: 0, source: '[source] *bold*\n> another line'}], ['[translation]\n# heading']);
         expect(result).toContain('> \\[source\\] \\*bold\\*\n> \\> another line');
         expect(result).toContain('> \\[translation\\]\n> \\# heading');
+
+        // 缺少译文时回退原文，且路径末尾含斜杠时仍保留非空标题。
+        const fallback = renderBilingualPdfNote('papers/', [{id: 0, source: 'Fallback source'}], []);
+        expect(fallback).toContain('# papers/ · 双语翻译');
+        expect(fallback).toContain('> [!note]+ 译文\n> Fallback source');
     });
 
     it('extracts text from a real two-page PDF without changing the fixture', async () => {

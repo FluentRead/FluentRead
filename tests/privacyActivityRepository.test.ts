@@ -124,6 +124,33 @@ describe('privacy activity repository', () => {
         expect(defaultWarnSpy).toHaveBeenCalled();
         defaultWarnSpy.mockRestore();
     });
+
+    it('recovers the serial queue after an unexpected task rejection without permanently deadlocking subsequent calls', async () => {
+        let persisted: unknown = null;
+        const port = {
+            load: vi.fn(async () => persisted),
+            save: vi.fn(async (value: unknown) => {persisted = value;}),
+            remove: vi.fn(async () => {persisted = null;}),
+        };
+        let shouldThrow = true;
+        const repo = createPrivacyActivityRepository({
+            storage: port,
+            now: () => {
+                if (shouldThrow) {
+                    shouldThrow = false;
+                    throw new Error('clock failure');
+                }
+                return 1_700_000_000_000;
+            },
+        });
+
+        await expect(repo.record({action: 'masked', serviceId: 'openai', hitCount: 1})).rejects.toThrow('clock failure');
+        await repo.record({action: 'blocked', serviceId: 'openai', hitCount: 2});
+        const snapshot = await repo.getSnapshot();
+        expect(snapshot.stats.totalEvents).toBe(1);
+        expect(snapshot.stats.blockedEvents).toBe(1);
+        expect(snapshot.stats.totalHits).toBe(2);
+    });
 });
 
 describe('privacy activity background handler', () => {

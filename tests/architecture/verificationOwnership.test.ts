@@ -11,6 +11,7 @@ const AUDITED_EXTENSIONS = /\.(?:cjs|css|html|js|mjs|ts|vue)$/u;
 const PRODUCT_ROOTS = [
     'docs/.vitepress',
     'entrypoints',
+    'integrations',
     'scripts',
     'src',
     'tests/config',
@@ -39,17 +40,20 @@ const QUALITY_TOOL_SCRIPTS = [
 
 type VerificationOwner =
     | 'brand-copy-functional'
+    | 'chatgpt-plan-bridge-contract'
     | 'chrome-firefox-build'
     | 'config-storage-functional'
     | 'document-browser-functional'
     | 'docs-build'
     | 'full-page-state-functional'
     | 'isolated-browser-regression'
+    | 'obsidian-build'
     | 'strict-v8-coverage'
     | 'test-infrastructure-contract'
     | 'thunderbird-build'
     | 'safari-build'
-    | 'userscript-build';
+    | 'userscript-build'
+    | 'zotero-build';
 
 interface OwnedFile {
     path: string;
@@ -70,6 +74,7 @@ function listFiles(directory: string): string[] {
 
     const visit = (current: string) => {
         for (const entry of readdirSync(current)) {
+            if (entry === '.DS_Store' || entry === 'dist') continue;
             const absolute = resolve(current, entry);
             if (statSync(absolute).isDirectory()) {
                 visit(absolute);
@@ -125,6 +130,9 @@ function verificationOwners(path: string, strictCoverage: Set<string>): Verifica
 
     // 步骤 3：各自独立的发布出口和测试基础设施由对应流水线负责。
     if (path.startsWith('userscript/')) owners.add('userscript-build');
+    if (path.startsWith('integrations/obsidian/')) owners.add('obsidian-build');
+    if (path.startsWith('integrations/zotero/')) owners.add('zotero-build');
+    if (path.startsWith('integrations/chatgpt-plan/')) owners.add('chatgpt-plan-bridge-contract');
     if (path.startsWith('scripts/thunderbird/')) owners.add('thunderbird-build');
     if (path.startsWith('scripts/safari/')) owners.add('safari-build');
     if (path === 'src/services/config/store.ts') owners.add('config-storage-functional');
@@ -299,16 +307,7 @@ const BUILD_ONLY_SRC_ALLOWLIST = new Set([
     // Provider 注册表是依赖注入组装；OpenAI 的共享边界、SDK 与 standalone 执行器已按真实离线合同进入严格覆盖。
     'src/providers/translation/registry.ts',
     'src/providers/translation/local-translation.ts',
-    // 以下文件逐一绑定真实网络协议或浏览器 offscreen API；纯端点、错误和鉴权逻辑已拆出并纳入 strict coverage。
-    // DeepLX 自身包含模式选择、有序故障转移、共享时限及响应校验，现通过外部传输端口测试进入严格覆盖，不再按仅组装模块豁免。
-    'src/providers/translation/azure-openai.ts',
-    'src/providers/translation/claude.ts',
-    // 豆包按生效模型分流并直连方舟 Responses API；模型识别、语言映射与协议工具已拆出并纳入 strict coverage。
-    'src/providers/translation/doubao.ts',
-    'src/providers/translation/gemini.ts',
-    'src/providers/translation/google.ts',
-    'src/providers/translation/tongyi.ts',
-    'src/providers/translation/zhipu.ts',
+    // 云端与匿名翻译适配器（DeepLX、Azure OpenAI、Claude、豆包、Gemini、Google、通义、智谱）均已通过离线传输端口与完整边界单测纳入 strict coverage，不再按仅组装模块豁免。
     // 本地翻译目录与真实 Cache Storage/Worker 生命周期保留专项归属；后台命令和 Offscreen 请求适配已进入严格覆盖。
     'src/features/local-translation/background/runtime.ts',
     'src/features/local-translation/offscreen/modelCache.ts',

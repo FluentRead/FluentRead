@@ -169,13 +169,13 @@ export function mountPaperReading(document: Document, href: string, signal: Abor
     };
     let entry = placeEntry();
     let observer: MutationObserver | undefined;
-    const hydratedSection = site === 'huggingface' ? document.querySelector('main section') : null;
-    if (hydratedSection) {
-        // Svelte 接管 SSR 节点时会重建原站操作组。只在此论文区内恢复消失的入口。
+    const observeTarget = site === 'huggingface' ? document.body : null;
+    if (observeTarget) {
+        // Svelte 接管 SSR 节点或 SPA 路由切换时会重建原站操作组；只在该论文路由周期内恢复入口。
         observer = new document.defaultView!.MutationObserver(() => {
             if (!entry?.isConnected) entry = placeEntry();
         });
-        observer.observe(hydratedSection, {childList: true, subtree: true});
+        observer.observe(observeTarget, {childList: true, subtree: true});
     }
     signal.addEventListener('abort', () => { observer?.disconnect(); entry?.remove(); }, {once: true});
 }

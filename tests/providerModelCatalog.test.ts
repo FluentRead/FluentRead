@@ -100,6 +100,8 @@ describe('fetchProviderModelCatalog', () => {
         runtimeFetchMock.mockResolvedValueOnce(jsonResponse({models: [{name: 'models/gemini-4-hydrogen'}]}));
         const baseProxied = await fetchProviderModelCatalog(services.gemini, {config: createTranslationProviderConfigSnapshot(config)});
         expect(baseProxied.models).toEqual(['gemini-4-hydrogen']);
+        // 与 gemini.ts 及 credentialBinding 对齐：不含 {key} 的代理绝不自动发送 x-goog-api-key
+        expect((runtimeFetchMock.mock.calls[1][1].headers as Headers).get('x-goog-api-key')).toBeNull();
 
         config.proxy.gemini = 'https://gemini-proxy.example/custom-translate-endpoint';
         const unsupportedProxy = await fetchProviderModelCatalog(services.gemini, {config: createTranslationProviderConfigSnapshot(config)});
@@ -195,6 +197,7 @@ describe('fetchProviderModelCatalog', () => {
         expect((await fetchProviderModelCatalog(services.azureOpenai, {config: createTranslationProviderConfigSnapshot(config)})).models).toEqual(['gpt-6-luna']);
         expect(runtimeFetchMock.mock.calls[4][0]).toContain('/openai/v1/models?api-version=2025-01-01');
         expect((runtimeFetchMock.mock.calls[4][1].headers as Headers).get('api-key')).toBe('az-key');
+        expect((runtimeFetchMock.mock.calls[4][1].headers as Headers).has('authorization')).toBe(false);
 
         config.customOpenAIProviders = [{
             id: 'custom:gw',

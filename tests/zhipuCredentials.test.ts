@@ -128,4 +128,45 @@ describe('智谱派生 JWT 凭据', () => {
         await expect(timeoutOutcome).resolves.toMatchObject({name: 'TimeoutError', kind: 'timeout', retryable: true});
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('拒绝预取消、非法代理协议、空译文及 HTTP 错误并正确处理取消后正文', async () => {
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(zhipu(withProviderSnapshot({origin: 'hello', abortSignal: preAborted.signal}, mockConfig)))
+            .rejects.toMatchObject({name: 'AbortError'});
+
+        mockConfig.proxy.zhipu = 'ftp://zhipu-proxy.example/v4';
+        await expect(zhipu(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+            .rejects.toThrow('智谱代理地址仅支持 HTTP 或 HTTPS 协议');
+
+        mockConfig.proxy = {};
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('bad gateway', {status: 502})));
+        await expect(zhipu(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+            .rejects.toMatchObject({statusCode: 502});
+
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+            model: 'glm-4.5-air',
+            choices: [{message: {content: ''}}],
+        }), {status: 200, headers: {'content-type': 'application/json'}})));
+        await expect(zhipu(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+            .rejects.toThrow('智谱返回数据格式异常：缺少文本内容');
+
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+            choices: [{message: {content: 123}}],
+        }), {status: 200, headers: {'content-type': 'application/json'}})));
+        await expect(zhipu(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+            .rejects.toThrow('智谱返回数据格式异常：缺少文本内容');
+
+        const lateAbort = new AbortController();
+        vi.stubGlobal('fetch', vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            json: async () => {
+                lateAbort.abort();
+                return {choices: [{message: {content: 'late'}}]};
+            },
+        })));
+        await expect(zhipu(withProviderSnapshot({origin: 'hello', abortSignal: lateAbort.signal}, mockConfig)))
+            .rejects.toMatchObject({name: 'AbortError'});
+    });
 });

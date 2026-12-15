@@ -14,6 +14,7 @@ import {
 import type {EdgeMirrorProbeResult} from '@/src/core/edge-ai/types';
 import {
     isRecord,
+    isTrustedOffscreenSender,
     respondWith,
     type EdgeAiMirrorSyncPayload,
     type OffscreenMessageDependencies,
@@ -62,8 +63,7 @@ function parseMirrorSyncPayload(value: Record<string, unknown>): EdgeAiMirrorSyn
 export function createEdgeAiRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     const guarded = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
         (message, sender, sendResponse) => {
-            if (dependencies.runtimeId !== undefined
-                && (!isRecord(sender) || sender.id !== dependencies.runtimeId || sender.tab !== undefined)) {
+            if (!isTrustedOffscreenSender(sender, dependencies.runtimeId)) {
                 sendResponse({success: false, error: '端侧 AI 控制发送方无效'});
                 return true;
             }

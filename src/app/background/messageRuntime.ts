@@ -76,7 +76,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
     const tabBroadcast = safeSubRuntime('tabBroadcast', () => {
         const tabBroadcast = installBrowserTabBroadcastRuntime(capabilities.browser);
         return tabBroadcast;
-    }, {registerContentReceiver: async () => undefined, queryTabs: async () => [], sendTabMessage: async () => undefined, broadcastTabMessage: async () => undefined, removeTab: async () => undefined});
+    }, {registerContentReceiver: async () => undefined, queryTabs: async () => [], sendTabMessage: async () => undefined, broadcastTabMessage: async () => undefined, removeTab: async () => undefined, clearRecipients: async () => undefined});
     const translationRequestRegistry = createTranslationRequestRegistry();
     const pageContextRegistry = createTranslationPageContextRegistry();
     let imageOcrRepo: ReturnType<typeof createImageOcrLanguageRepository> | undefined;

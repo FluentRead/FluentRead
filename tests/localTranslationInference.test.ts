@@ -4,7 +4,7 @@ import {supportsHunyuanTranslation, supportsOpusTranslation} from '@/src/platfor
 import {readFileSync} from 'node:fs';
 import {prepareWllamaExtensionModule} from '../scripts/testing/wllama-extension-build';
 import * as messages from '@/src/core/i18n/messages/localTranslation';
-import {assertLocalTranslationOutput, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
+import {assertLocalTranslationOutput, decodeHunyuanPhrase, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
 import {LOCAL_TRANSLATION_MODEL_IDS as ids, localTranslationErrorKey, resolveOpusTranslationRepository} from '@/src/core/config/localTranslation';
 
 describe('local model language routes and bounded generation', () => {
@@ -65,6 +65,8 @@ describe('local model language routes and bounded generation', () => {
     expect(splitLocalTranslationText('x'.repeat(11) + ' ' + 'y'.repeat(11), 20).join('')).toBe('x'.repeat(11) + ' ' + 'y'.repeat(11));
     expect(splitLocalTranslationText('x'.repeat(19) + '😀end', 20)).toEqual(['x'.repeat(19), '😀end']);
     expect(splitLocalTranslationText('')).toEqual([]);
+    expect(() => splitLocalTranslationText('😀', 1)).toThrow('LOCAL_TRANSLATION_INVALID_CHUNK_LENGTH');
+    expect(() => splitLocalTranslationText('text', NaN)).toThrow(RangeError);
   });
 
   it('greedily packs consecutive sentences up to maxLength without crossing line or paragraph breaks', () => {
@@ -80,8 +82,21 @@ describe('local model language routes and bounded generation', () => {
 
   it('uses the translation-specific Hunyuan prompt and preserves the original source literally', () => {
     expect(hunyuanTranslationPrompt('材料 <x>', 'zh', 'en')).toContain('材料 <x>');
+    expect(hunyuanTranslationPrompt('测试', 'zh', 'en')).toContain('翻译为英语');
+    expect(hunyuanTranslationPrompt('Division', 'auto', 'zh')).toMatch(/^将以下文本翻译为简体中文/u);
+    expect(hunyuanTranslationPrompt('OpenAI and ASRock', 'en', 'zh-Hant')).toContain('ASRock 翻译成 ASRock\n将以下文本翻译为繁体中文');
+    expect(hunyuanTranslationPrompt('the §0§ operator', 'en', 'zh')).toContain('分隔符');
+    expect(hunyuanTranslationPrompt('测试', 'zh', 'ja')).toContain('into Japanese');
     expect(hunyuanTranslationPrompt('print', 'en', 'ja')).toContain('Japanese');
     expect(() => hunyuanTranslationPrompt('print', 'en', 'invalid')).toThrow('LANGUAGE_UNSUPPORTED');
+  });
+
+  it('keeps method and receiver roles in DOM order without treating unrelated text as an API description', () => {
+    const source = 'The §0§ method of §1§ instances returns the value corresponding to the key.';
+    expect(hunyuanTranslationPrompt(source, 'en', 'zh')).toContain('The §0§ method, used with §1§ instances, returns');
+    const prose = 'The §0§ method of §1§ proof is described below.';
+    expect(hunyuanTranslationPrompt(prose, 'en', 'zh')).toContain(prose);
+    expect(decodeHunyuanPhrase('§0§ Methode', ['The', 'method'], 'de')).toBeUndefined();
   });
 
   it('rejects the repeated output reported by the user while allowing source-owned repetitions', () => {

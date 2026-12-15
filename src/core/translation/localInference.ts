@@ -48,10 +48,43 @@ export function splitLocalTranslationText(text: string, maxLength = 480): string
 export function hunyuanTranslationPrompt(text: string, source: string, target: string): string {
     const targetName = HUNYUAN_LANGUAGE_NAMES[target];
     if (!targetName) throw new Error('LOCAL_TRANSLATION_LANGUAGE_UNSUPPORTED');
-    if (source.startsWith('zh') || target.startsWith('zh')) {
-        return `将以下文本翻译成${targetName}，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`;
+    if (target.startsWith('zh')) {
+        const name = target === 'zh-Hant' ? '繁体中文' : '简体中文';
+        if (text.includes(' §0§ ')) {
+            // API 文档中的 “X method of Y instances” 直译需要对调两个代码节点。
+            // 改用同序的插入语，避免小模型保留编号却把方法名译成了实例名。
+            const sentence = text
+                .replace(/^(The §0§ (?:method|(?:accessor )?property)) of (§1§ (?:instances|values)) /u, '$1, used with $2, ')
+                // 单词链接紧贴结束标记，避免译文跑到链接外（如 chain 只链接到“将”）。
+                .replace(/(§\d+§ [a-z]+) (?=§\d+§)/giu, '$1');
+            return `请将以下文本准确翻译为${name}。\n你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。\n\n${sentence}`;
+        }
+        // 混元的术语模板比泛泛要求“保留专名”更可靠。仅提示原文中大小写混写的标识，如 ASRock。
+        const terms = [...new Set(text.match(/\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b|\b[A-Z]{2,}[a-z]+[A-Za-z]*\b/gu))].slice(0, 4);
+        const reference = terms.length ? `参考下面的翻译：\n${terms.map(term => `${term} 翻译成 ${term}`).join('\n')}\n` : '';
+        return `${reference}将以下文本翻译为${name}，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`;
     }
-    return `Translate the following segment into ${targetName}, without additional explanation.\n\n${text}`;
+    if (source.startsWith('zh') && target === 'en') {
+        return `将以下文本翻译为英语，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`;
+    }
+    return `Translate the following text into ${targetName}. Note that you should only output the translated result without any additional explanation:\n\n${text}`;
+}
+
+/** 按原顺序回填混元的短编号。缺项、乱序或损坏时交回原有的逐槽翻译。 */
+export function decodeHunyuanPhrase(result: unknown, sources: readonly string[], target: string): string[] | undefined {
+    if (typeof result !== 'string') return;
+    const parts = result.split(/§(\d+)§/u);
+    if (parts.length !== sources.length * 2 - 1) return;
+    const values: string[] = [];
+    for (let i = 0; i < sources.length; i++) {
+        if (i && parts[2 * i - 1] !== String(i - 1)) return;
+        let value = parts[2 * i]!.trim();
+        // 中文常省译独立的定冠词，首槽补回“该”，不移动后面的代码或链接。
+        if (!value && i === 0 && /^the$/iu.test(sources[0]!) && /^zh(?:-Hans|-CN)?$/iu.test(target)) value = '该';
+        if (!value || value.includes('§')) return;
+        values.push(value);
+    }
+    return values;
 }
 
 export function assertLocalTranslationOutput(text: string, source: string): void {

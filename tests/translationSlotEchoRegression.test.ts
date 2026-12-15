@@ -103,6 +103,79 @@ afterEach(() => {
 });
 
 describe('真实 broker 的全文单条槽协议', () => {
+    const hy = {...snapshot, service: 'localTranslation', model: 'tencent/Hy-MT3-1.8B-GGUF'};
+    const pieces = ['Division (', ') always returns a float. To do', 'floor division'];
+    it.each([
+        ['An', 'object can be used as the first argument.'],
+        ['See §0§', 'for another description of this operation.'],
+        [first, second],
+        ['The parser', 'reads this character from ' + 'x'.repeat(380)],
+        ['Cela permet de traduire', 'les documents et les textes de cette page.'],
+    ])('混元不打包无法按原位回填、存在标记冲突或无关的文本：%s', async (...parts) => {
+        ports.single.mockImplementation(async (origin: string) => `译文：${origin}`);
+        await translateTextSlots(parts, hy);
+        expect(ports.single.mock.calls.map(([text]) => text)).toEqual(parts);
+    });
+    it('混元翻译含代码的英文句子时允许中文省去句首 The，其他空槽仍按原片段重试', async () => {
+        const h = createHarness({service: hy.service});
+        h.config.model[hy.service] = hy.model;
+        connectFrontend(h);
+        h.provider.mockResolvedValueOnce('§0§ 方法适用于 §1§ 实例，会创建一个新数组。');
+        await expect(translateTextSlots(['The', 'method of', 'instances creates a new array.'], hy))
+            .resolves.toEqual(['该', '方法适用于', '实例，会创建一个新数组。']);
+        expect(h.provider).toHaveBeenCalledOnce();
+        h.provider.mockResolvedValueOnce('§0§ 这个方法返回一个整数。').mockResolvedValueOnce('调用').mockResolvedValueOnce('会返回一个整数。');
+        await expect(translateTextSlots(['Calling', 'will return an integer value.'], hy)).resolves.toEqual(['调用', '会返回一个整数。']);
+        expect(h.provider).toHaveBeenCalledTimes(4);
+    });
+    it('保留内联参数间的替换方向，九个短片段共用一次推理', async () => {
+        const h = createHarness({service: hy.service});
+        h.config.model[hy.service] = hy.model;
+        connectFrontend(h);
+        const source = ['The', 'method of', 'values returns a new string with all matches of a', 'replaced by a',
+            '. The', 'can be a string or a', ', and the', 'can be a function. If', 'is a string, only the first occurrence will be replaced.'];
+        h.provider.mockResolvedValueOnce('§0§方法用于§1§值，返回一个新字符串，其中§2§被§3§替换。§4§可以是字符串或§5§，而§6§可以是函数。如果§7§是字符串，则仅替换第一次出现。');
+        const translated = await translateTextSlots(source, hy);
+        expect(h.provider).toHaveBeenCalledOnce();
+        expect(translated).toHaveLength(source.length);
+        expect(translated.slice(2, 5)).toEqual(['值，返回一个新字符串，其中', '被', '替换。']);
+    });
+    it('显式英文同段合并，错误的模型返回类型按原片段重试', async () => {
+        const h = createHarness({service: hy.service});
+        h.config.model[hy.service] = hy.model;
+        connectFrontend(h);
+        h.provider.mockResolvedValueOnce(['破损']).mockResolvedValueOnce('除法 (').mockResolvedValueOnce(') 总是返回浮点数。要做').mockResolvedValueOnce('向下取整');
+        await expect(translateTextSlots(pieces, {...hy, sourceLanguage: 'en'})).resolves.toEqual(['除法 (', ') 总是返回浮点数。要做', '向下取整']);
+        expect(h.provider).toHaveBeenCalledTimes(4);
+    });
+    it('混元遇到非协议输入时不把损坏的长标记交给模型', async () => {
+        const h = createHarness({service: hy.service});
+        h.config.model[hy.service] = hy.model;
+        await expect(h.broker.translateWithCache({origin: 'broken', validateTranslationSlots: true})).rejects.toMatchObject({code: 'TRANSLATION_SLOT_RESPONSE_INVALID'});
+        expect(h.provider).not.toHaveBeenCalled();
+    });
+    it('混元借同段文字翻译短片段，模型不复述长标记，缓存复用已验证的槽包', async () => {
+        const h = createHarness({service: hy.service});
+        h.config.model[hy.service] = hy.model;
+        connectFrontend(h);
+        h.provider.mockResolvedValueOnce('除法 ( §0§ ) 始终返回浮点数。要执行 §1§ 向下取整');
+        for (let i = 0; i < 2; i++) {
+            await expect(translateTextSlots(pieces, hy)).resolves.toEqual(['除法 (', ') 始终返回浮点数。要执行', '向下取整']);
+        }
+        expect(h.provider).toHaveBeenCalledOnce();
+        expect(h.provider.mock.calls[0]![0]).toMatchObject({origin: 'Division ( §0§ ) always returns a float. To do §1§ floor division',
+            sourceLanguageDetectionText: pieces.join('\n')});
+        expect(JSON.parse([...h.store.keys()][0]!)).toMatchObject({requestMode: 'slot-protocol', hunyuanPromptVersion: 2});
+    });
+    it.each(['除法 §1§ 浮点数 §0§ 取整', '除法 §0§ 浮点数', '除法 §0§ §1§ 取整', '除法 §0§ 变形§ §1§ 取整'])(
+        '混元损坏的分隔符不进入缓存，只回退原片段：%s', async result => {
+            const h = createHarness({service: hy.service});
+            h.config.model[hy.service] = hy.model;
+            connectFrontend(h);
+            h.provider.mockResolvedValueOnce(result).mockResolvedValueOnce('除法 (').mockResolvedValueOnce(') 总是返回浮点数。要做').mockResolvedValueOnce('向下取整');
+            await expect(translateTextSlots(pieces, hy)).resolves.toEqual(['除法 (', ') 总是返回浮点数。要做', '向下取整']);
+            expect([...h.store.keys()].map(key => JSON.parse(key).requestMode)).toEqual(['single', 'single', 'single']);
+        });
     it.each(['literal-code', 'quoted-example'] as const)('合法中文说明保留完整字面代码标记，不把标记统计为外语正文：%s', async variant => {
         const h = createHarness({service: 'deepL'});
         const packet = serializeTranslationSlots([first, second, third, first], 'literal');

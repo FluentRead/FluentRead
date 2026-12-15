@@ -4,6 +4,15 @@ import {services} from '@/src/core/config/catalog';
 import {resolveModelThinkingControlView} from '@/src/features/settings/ui/services/modelThinkingOptions';
 
 describe('设置页深度思考视图模型', () => {
+    it('本机直译默认值随地址切换，保留用户选择的自动模式', () => {
+        const connection = {custom: 'http://localhost:8090/v1', customBody: {}, proxy: {}};
+        const input = {service: services.custom, model: 'Qwen/Qwen4-35B-A3B', connection};
+        expect(resolveModelThinkingControlView(input).selectedValue).toBe('off');
+        expect(resolveModelThinkingControlView({...input, preference: 'auto'}).selectedValue).toBe('auto');
+        connection.custom = 'https://example.com/v1';
+        expect(resolveModelThinkingControlView(input).selectedValue).toBe('auto');
+    });
+
     it('为支持关闭的档位模型生成自动、关闭与精确档位，并平滑映射历史布尔与越界档位', () => {
         const defaultView = resolveModelThinkingControlView({
             service: services.openai,

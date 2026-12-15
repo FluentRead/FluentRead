@@ -191,6 +191,27 @@ describe('local translation actual mounted page ownership', () => {
         expect(h.host.textContent).not.toContain('OLD_TRIAL_SUCCESS');expect(h.host.querySelector('.local-model-trial-result')).toBeNull();
         expect(h.host.querySelector('.local-model-trial [role="alert"]')).toBeNull();
     });
+    it.each(['ctrlKey', 'metaKey'])('submits on %s+Enter, ignores IME and cancels stale text on edit', async modifier => {
+        const h = await mount(); await h.backend.ready();
+        const input = h.host.querySelector('textarea')!;
+        const press = (composing: boolean) => input.dispatchEvent(Object.assign(new dom.window.Event('keydown', {cancelable: true}),
+            {key: 'Enter', [modifier]: true, isComposing: composing}));
+        press(true); await settle();
+        expect(h.backend.trials.size).toBe(0);
+        press(false); await settle();
+        const first = [...h.backend.trials.values()][0]!;
+        input.value = 'Updated input';
+        input.dispatchEvent(new dom.window.Event('input')); await settle();
+        expect(first.signal.aborted).toBe(true);
+        first.done.resolve('Late translation');
+        press(false); await settle();
+        const second = [...h.backend.trials.values()][1]!;
+        second.done.resolve('New translation'); await settle();
+        expect(h.host.querySelector('.local-model-trial-result')?.textContent).toContain('New translation');
+        input.value = 'Another sentence';
+        input.dispatchEvent(new dom.window.Event('input')); await settle();
+        expect(h.host.querySelector('.local-model-trial-result')).toBeNull();
+    });
     it('keeps a newer trial running when a cancelled prior trial rejects late', async () => {
         const h = await mount();await h.backend.ready();trialButton(h.host).click();await settle();
         const prior = [...h.backend.trials.values()][0];await leave(h, 'hidden');await reopen(h);

@@ -536,7 +536,6 @@ describe('P0-3: Background SW fault isolation & early message registration', () 
             .resolves.toEqual({success: true});
         await expect(send({type: 'fluentReadTryLocalTranslation', model: 'unknown'}, settings))
             .resolves.toMatchObject({error: 'LOCAL_TRANSLATION_INVALID_MODEL'});
-
         const sender = {id: browserMock.runtime.id, tab: {id: 1}};
         await expect(send({type: 'fluentReadGetVideoAiSubtitleCache', source: {}}, sender))
             .resolves.toMatchObject({success: true, hit: false});

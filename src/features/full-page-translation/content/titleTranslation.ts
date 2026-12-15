@@ -45,6 +45,10 @@ interface TitleTranslationState {
 let state: TitleTranslationState | null = null;
 
 async function translateCurrentTitle(active: TitleTranslationState): Promise<void> {
+    if (active.snapshot.service === 'localTranslation' && document.visibilityState === 'hidden') {
+        document.addEventListener('visibilitychange', () => scheduleTranslate(active), {once: true, signal: active.controller.signal});
+        return;
+    }
     const source = active.originalTitle;
     const generation = active.generation;
     const {prefix, body} = splitLeadingUnreadBadge(source);
@@ -137,8 +141,9 @@ export function startFullPageTitleTranslation(snapshot: FullPageTranslationConfi
     state = active;
     observeTitleRoots(active);
 
-    // 首次不进入合并窗口：会话启动时标题已经稳定，等待只会让标签页延迟变化。
-    void translateCurrentTitle(active);
+    // 本地模型只有一个生成槽。让正文先进入队列，复用 SPA 标题的合并窗口。
+    if (snapshot.service === 'localTranslation') scheduleTranslate(active);
+    else void translateCurrentTitle(active);
 }
 
 /** 随全文翻译恢复调用；页面若已自行改写标题，保留页面的新值不覆盖。 */

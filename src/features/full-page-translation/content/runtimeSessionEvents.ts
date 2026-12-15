@@ -41,6 +41,11 @@ export function attachFullPageSessionEvents(
         session.scrollController.note();
         callbacks.scheduleDrain(session);
     }, event.target), {capture: true, passive: true, signal});
+    if (session.translationMode === 'viewport' && session.translationConfig.service === 'localTranslation') {
+        document.addEventListener('visibilitychange', () => {
+            if (isActive() && document.visibilityState === 'visible') callbacks.scheduleDrain(session);
+        }, {signal});
+    }
 
     let modalRefreshFrame: number | undefined;
     const cancelModalRefreshFrame = () => {

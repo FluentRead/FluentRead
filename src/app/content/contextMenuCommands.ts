@@ -10,7 +10,7 @@ import {isContextMenuFailureReason} from '@/src/core/context-menu/feedback';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {dismissPageNotice, showFavoriteServiceNotice, showPageNotice} from '@/src/features/page-notice/public';
 import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
-import {autoTranslateEnglishPage, isFullPageTranslationActive, restoreOriginalContent,
+import {autoTranslateEnglishPage, isFullPageTranslationActive, mountSelectionTranslator, restoreOriginalContent,
     getTranslationToolbarStatus, getFullPageTranslationDiagnostic, getFullPageTranslationDocumentToken,
     startAreaTranslationFromContextMenu, startSectionTranslationPicker, translateSelectionFromContextMenu, toggleContextMenuImage} from './features';
 import {respondToAreaContextMenu} from './areaContextMenuResponse';
@@ -53,7 +53,7 @@ export function handleFavoriteServiceShortcutNotice(payload: Record<string, unkn
 
 /** undefined 表示不是本模块可识别的命令，组合根继续分发。 */
 export function handleContextMenuTranslation(payload: Record<string, unknown>, state: PageState,
-    capabilities: BrowserCapabilities, sendResponse: Respond): boolean | undefined {
+    capabilities: BrowserCapabilities, sendResponse: Respond, ctx?: ContentScriptContext): boolean | undefined {
     const respond = import.meta.env.BROWSER === 'userscript' ? sendResponse
         : (response: {status: string; action?: string; isTranslated?: boolean;
             documentToken?: string; toolbarStatus?: ReturnType<typeof getTranslationToolbarStatus>; diagnostic?: ReturnType<typeof getFullPageTranslationDiagnostic>}): void => {
@@ -82,9 +82,28 @@ export function handleContextMenuTranslation(payload: Record<string, unknown>, s
             return true;
         }
         if (payload.action === 'selection' || payload.action === 'section') {
-            const started = payload.action === 'section' ? startSectionTranslationPicker()
-                : translateSelectionFromContextMenu(typeof payload.selectionText === 'string' ? payload.selectionText : undefined);
-            respond({status: started ? 'success' : 'failed'});
+            if (payload.action === 'section') {
+                respond({status: startSectionTranslationPicker() ? 'success' : 'failed'});
+                return true;
+            }
+            const selectionText = typeof payload.selectionText === 'string' ? payload.selectionText : undefined;
+            if (translateSelectionFromContextMenu(selectionText)) {
+                respond({status: 'success'});
+                return true;
+            }
+            if (config.disableSelectionTranslator === true || config.selectionTranslatorMode === 'disabled') {
+                respond({status: 'failed'});
+                return true;
+            }
+            const mounted = mountSelectionTranslator(ctx);
+            if (mounted && typeof (mounted as PromiseLike<unknown>).then === 'function') {
+                void Promise.resolve(mounted).then(
+                    () => respond({status: translateSelectionFromContextMenu(selectionText) ? 'success' : 'failed'}),
+                    () => respond({status: 'failed'}),
+                );
+                return true;
+            }
+            respond({status: translateSelectionFromContextMenu(selectionText) ? 'success' : 'failed'});
             return true;
         }
         if (payload.action === 'area') {

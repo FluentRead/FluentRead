@@ -29,7 +29,7 @@ function bindLifecycleAndPointerResetListeners(
     rootWindow: Window,
     signal: AbortSignal,
 ): void {
-    rootDocument.addEventListener('selectionchange', controller.cancelHoverForActiveSelection, {signal});
+    rootDocument.addEventListener('selectionchange', controller.handleSelectionChange, {signal});
     rootDocument.addEventListener('focusin', controller.cancelAndResetHoverHotkeyState, {signal, capture: true});
     rootDocument.addEventListener('compositionstart', controller.cancelAndResetHoverHotkeyState, {signal, capture: true});
 
@@ -66,6 +66,12 @@ function bindLifecycleAndPointerResetListeners(
     rootDocument.addEventListener('scroll', event => {
         if (!event.isTrusted) return;
         controller.handleScroll();
+    }, {signal, capture: true, passive: true});
+    rootWindow.addEventListener('wheel', event => {
+        if (event.isTrusted) controller.cancelPointerInteraction();
+    }, {signal, capture: true, passive: true});
+    rootDocument.addEventListener('dragstart', event => {
+        if (event.isTrusted) controller.cancelPointerInteraction();
     }, {signal, capture: true, passive: true});
 }
 

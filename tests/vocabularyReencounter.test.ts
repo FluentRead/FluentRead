@@ -271,17 +271,17 @@ describe('paint-only reading text and lifecycle', () => {
     scanner.dispose();
   });
   it('opens only plain-text hits with collapsed selection and never prevents host clicks', async () => {
-    vi.useFakeTimers(); const {document, window} = dom('<p id="text">art matters.</p><a id="link">art</a><div id="fluent-read-overlay">art</div>');
+    vi.useFakeTimers(); const {document, window} = dom('<p id="text">art matters.</p><a id="link">art</a><label id="lbl">art</label><summary id="sum">art</summary><div id="tab" role="tab">art</div><div id="fluent-read-overlay">art</div>');
     let collapsed = true; document.getSelection = (() => ({isCollapsed: collapsed})) as unknown as typeof document.getSelection;
     const open = vi.fn(); const scanner = installReencounterScanner(document, {changed: vi.fn(), open}); scanner.setEntries([saved('art')]); await vi.advanceTimersByTimeAsync(180);
     const click = (target: EventTarget = document.getElementById('text')!, extra = {}) => {
       const event = new window.Event('click', {bubbles: true, composed: true, cancelable: true});
-      Object.assign(event, {button: 0, clientX: 10, clientY: 110, ...extra}); target.dispatchEvent(event); return event;
+      Object.assign(event, {button: 0, detail: 1, clientX: 10, clientY: 110, ...extra}); target.dispatchEvent(event); return event;
     };
     expect(click().defaultPrevented).toBe(false); expect(open).toHaveBeenCalledTimes(1);
-    for (const extra of [{button: 1}, {ctrlKey: true}, {altKey: true}, {shiftKey: true}, {metaKey: true}, {clientX: 500}, {clientY: 10}]) click(undefined, extra);
+    for (const extra of [{button: 1}, {detail: 2}, {ctrlKey: true}, {altKey: true}, {shiftKey: true}, {metaKey: true}, {clientX: 500}, {clientY: 10}]) click(undefined, extra);
     collapsed = false; click(); collapsed = true;
-    click(document.getElementById('link')!); click(document.getElementById('fluent-read-overlay')!);
+    for (const id of ['link', 'lbl', 'sum', 'tab', 'fluent-read-overlay']) click(document.getElementById(id)!);
     click(document);
     const cancelled = new window.Event('click', {bubbles: true, cancelable: true}); cancelled.preventDefault(); document.querySelector('p')!.dispatchEvent(cancelled);
     const stale = document.getElementById('text')!.firstChild!;

@@ -294,6 +294,30 @@ describe('ArXiv HTML LaTeXML paper overlay', () => {
         expect(root.querySelector('[data-fr-paper-popover]')).toBeNull();
         expect(handle.inspectElement(document.body)).toBe(false);
 
+        // 双击或存在非折叠选区时点击实体不误钉住悬浮卡且不拦截默认事件
+        const dblEvent = new win.Event('click', {bubbles: true, cancelable: true});
+        Object.assign(dblEvent, {detail: 2});
+        citeLink.dispatchEvent(dblEvent);
+        expect(dblEvent.defaultPrevented).toBe(false);
+        expect(root.querySelector('[data-fr-paper-popover]')).toBeNull();
+
+        let selectionCollapsed = false;
+        Object.assign(win, {getSelection: () => ({isCollapsed: selectionCollapsed})});
+        const selectedClick = new win.Event('click', {bubbles: true, cancelable: true});
+        Object.assign(selectedClick, {detail: 1});
+        citeLink.dispatchEvent(selectedClick);
+        expect(selectedClick.defaultPrevented).toBe(false);
+        expect(root.querySelector('[data-fr-paper-popover]')).toBeNull();
+
+        selectionCollapsed = true;
+        const cleanClick = new win.Event('click', {bubbles: true, cancelable: true});
+        Object.assign(cleanClick, {detail: 1});
+        citeLink.dispatchEvent(cleanClick);
+        expect(cleanClick.defaultPrevented).toBe(true);
+        expect(root.querySelector('[data-fr-paper-popover]')).not.toBeNull();
+        root.querySelector<HTMLButtonElement>('[data-testid="arxiv-popover-close"]')?.click();
+        delete (win as {getSelection?: unknown}).getSelection;
+
         // Abort 彻底清理宿主节点、属性与高亮（幂等）
         controller.abort();
         handle.dispose();

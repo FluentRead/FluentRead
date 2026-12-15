@@ -992,13 +992,50 @@ describe('右键菜单操作反馈', () => {
     });
     it('重试真正启动后撤销过期右键提示，拒绝或未启动时保留原因', async () => {
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
-        const handler = createContentRuntimeMessageHandler({} as never, {isSiteDisabled: () => false, updateSiteDisabled: vi.fn()});
+        const ctx = {isInvalid: false} as never;
+        const handler = createContentRuntimeMessageHandler(ctx, {isSiteDisabled: () => false, updateSiteDisabled: vi.fn()});
         mocks.translateSelectionFromContextMenu.mockReturnValue(false);
         handler({type: 'contextMenuTranslate', action: 'selection'}, {}, vi.fn());
         expect(mocks.dismissPageNotice).not.toHaveBeenCalled();
         mocks.translateSelectionFromContextMenu.mockReturnValue(true);
         handler({type: 'contextMenuTranslate', action: 'selection'}, {}, vi.fn());
         expect(mocks.dismissPageNotice).toHaveBeenCalledWith('context-menu');
+
+        // 懒挂载未就绪时：右键“翻译选中文本”按需挂载 SelectionTranslator 并重试（覆盖成功、失败、异常及禁用分支）
+        mocks.translateSelectionFromContextMenu.mockReset();
+        mocks.mountSelectionTranslator.mockReset();
+        mocks.config.disableSelectionTranslator = true;
+        const disabledRespond = vi.fn();
+        mocks.translateSelectionFromContextMenu.mockReturnValueOnce(false);
+        handler({type: 'contextMenuTranslate', action: 'selection', selectionText: 'word'}, {}, disabledRespond);
+        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
+        expect(disabledRespond).toHaveBeenCalledWith({status: 'failed'});
+        mocks.config.disableSelectionTranslator = false;
+
+        const asyncOkRespond = vi.fn();
+        mocks.translateSelectionFromContextMenu.mockReturnValueOnce(false).mockReturnValueOnce(true);
+        mocks.mountSelectionTranslator.mockResolvedValueOnce(undefined);
+        handler({type: 'contextMenuTranslate', action: 'selection', selectionText: 'hello'}, {}, asyncOkRespond);
+        await vi.waitFor(() => expect(asyncOkRespond).toHaveBeenCalledWith({status: 'success'}));
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledWith(ctx);
+
+        const asyncFailRespond = vi.fn();
+        mocks.translateSelectionFromContextMenu.mockReturnValueOnce(false).mockReturnValueOnce(false);
+        mocks.mountSelectionTranslator.mockResolvedValueOnce(undefined);
+        handler({type: 'contextMenuTranslate', action: 'selection', selectionText: 'hello'}, {}, asyncFailRespond);
+        await vi.waitFor(() => expect(asyncFailRespond).toHaveBeenCalledWith({status: 'failed'}));
+
+        const syncOkRespond = vi.fn();
+        mocks.translateSelectionFromContextMenu.mockReturnValueOnce(false).mockReturnValueOnce(true);
+        mocks.mountSelectionTranslator.mockReturnValueOnce(undefined);
+        handler({type: 'contextMenuTranslate', action: 'selection', selectionText: 'sync'}, {}, syncOkRespond);
+        expect(syncOkRespond).toHaveBeenCalledWith({status: 'success'});
+
+        const asyncErrRespond = vi.fn();
+        mocks.translateSelectionFromContextMenu.mockReturnValueOnce(false);
+        mocks.mountSelectionTranslator.mockRejectedValueOnce(new Error('mount failed'));
+        handler({type: 'contextMenuTranslate', action: 'selection', selectionText: 'hello'}, {}, asyncErrRespond);
+        await vi.waitFor(() => expect(asyncErrRespond).toHaveBeenCalledWith({status: 'failed'}));
     });
 
 });

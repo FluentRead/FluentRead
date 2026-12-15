@@ -156,7 +156,7 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
         if (payload.type === 'getFullPageTranslationState') {
             return handleFullPageCompletionQuery(payload, _sender, ctx, state, sendResponse);
         }
-        const contextMenu = handleContextMenuTranslation(payload, state, capabilities, sendResponse);
+        const contextMenu = handleContextMenuTranslation(payload, state, capabilities, sendResponse, ctx);
         if (contextMenu !== undefined) return contextMenu;
         return false;
     };

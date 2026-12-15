@@ -680,15 +680,19 @@ describe('hover translation content feature', () => {
         expect(ctrlUp.stopPropagation).not.toHaveBeenCalled();
         expect(deps.handleTranslation).toHaveBeenCalledExactlyOnceWith(77, 88, {inputSource: 'mouse-shortcut'});
 
-        // macOS Control+Click（即使划词已关闭）和 contextmenu 复位悬浮状态，不误触也不卡死；普通未按 Ctrl 的点击不误取消
+        // 任意可信 pointerdown（即使划词已关闭或未按 Ctrl）与 contextmenu 立即复位悬浮状态，不误触也不卡死
         windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
         documentTarget.emit('pointerdown', trustedEvent({pointerType: 'mouse', ctrlKey: false, button: 0, clientX: 77, clientY: 88}));
-        expect(deps.cancelPendingHoverTranslation).not.toHaveBeenCalled();
-        documentTarget.emit('pointerdown', trustedEvent({pointerType: 'mouse', ctrlKey: true, button: 0, clientX: 77, clientY: 88}));
         expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+        windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+        expect(deps.handleTranslation).toHaveBeenCalledOnce();
+
+        windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        documentTarget.emit('pointerdown', trustedEvent({pointerType: 'mouse', ctrlKey: true, button: 0, clientX: 77, clientY: 88}));
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledTimes(2);
         documentTarget.emit('contextmenu', trustedEvent({isTrusted: false}));
         documentTarget.emit('contextmenu', trustedEvent());
-        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledTimes(2);
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledTimes(3);
         windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
         expect(deps.handleTranslation).toHaveBeenCalledOnce();
 
@@ -1888,8 +1892,8 @@ describe('selection shortcut parsing in hover arbitration', () => {
             expect(vi.mocked(deps.handleTranslation).mock.calls).toEqual([[1, 20, {delayMs: 120, continuous: true}]]);
             expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
             expect(hasSelection).toHaveBeenCalledTimes(consumer === 'pointerdown' ? 1 : 2);
-            expect(getConfigured).toHaveBeenCalledTimes(2);
-            expect(getCustom).toHaveBeenCalledTimes(2);
+            expect(getConfigured).toHaveBeenCalledTimes(consumer === 'pointerdown' ? 1 : 2);
+            expect(getCustom).toHaveBeenCalledTimes(consumer === 'pointerdown' ? 1 : 2);
             const selectionSplits = split.mock.contexts.filter(
                 (context, index) => String(context) === ' Ctrl ' && (split.mock.calls[index][0] as unknown) === '+',
             ).length;
@@ -2035,5 +2039,144 @@ describe('失焦窗格纯修饰键 MouseEvent 回退（Thunderbird 三栏阅读�
         windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
         windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
         expect(deps.handleTranslation).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('悬浮防误触护栏（pointerdown / wheel / dragstart / buttons / 指针模式交互元素）', () => {
+    it.each([
+        {label: 'Windows Ctrl+Click', platform: 'Win32', hotkey: 'Control', down: {key: 'Control', code: 'ControlLeft', ctrlKey: true}, up: {key: 'Control', code: 'ControlLeft'}, pointer: {ctrlKey: true}},
+        {label: 'Shift+Click', platform: 'MacIntel', hotkey: 'Shift', down: {key: 'Shift', code: 'ShiftLeft', shiftKey: true}, up: {key: 'Shift', code: 'ShiftLeft'}, pointer: {shiftKey: true}},
+        {label: 'Alt+Click', platform: 'Win32', hotkey: 'Alt', down: {key: 'Alt', code: 'AltLeft', altKey: true}, up: {key: 'Alt', code: 'AltLeft'}, pointer: {altKey: true}},
+    ])('$label 即使划词触发为 icon/none 也由 pointerdown 立即取消悬浮手势，后续移动与松键均不误触', ({platform, hotkey, down, up, pointer}) => {
+        const {deps, documentTarget, windowTarget} = mountHarness({
+            navigator: {platform} as Navigator,
+            getConfiguredSelectionHotkey: () => 'none',
+        });
+        deps.config.hotkey = hotkey;
+        windowTarget.emit('keydown', trustedEvent(down));
+        documentTarget.emit('pointerdown', trustedEvent({pointerType: 'mouse', button: 0, clientX: 40, clientY: 50, ...pointer}));
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+        documentTarget.emit('mousemove', trustedEvent({clientX: 48, clientY: 56, ...pointer}));
+        windowTarget.emit('keyup', trustedEvent(up));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+    });
+
+    it.each(['wheel', 'dragstart'] as const)('可信 %s 取消已按住的快捷键与长按计时器，不可信事件忽略', eventName => {
+        vi.useFakeTimers();
+        const {deps, documentTarget, windowTarget} = mountHarness({
+            navigator: {platform: 'Win32'} as Navigator,
+            getConfiguredSelectionHotkey: () => 'none',
+        });
+        const emitTarget = eventName === 'wheel' ? windowTarget : documentTarget;
+        windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        emitTarget.emit(eventName, trustedEvent({isTrusted: false}));
+        expect(deps.cancelPendingHoverTranslation).not.toHaveBeenCalled();
+        emitTarget.emit(eventName, trustedEvent({ctrlKey: true}));
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+        windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+
+        deps.config.hotkey = deps.constants.LongPress;
+        documentTarget.emit('mousedown', trustedEvent({button: 0, clientX: 20, clientY: 30}));
+        emitTarget.emit(eventName, trustedEvent());
+        vi.advanceTimersByTime(600);
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+    });
+
+    it('selectionchange 立即取消待执行的长按翻译计时器', () => {
+        vi.useFakeTimers();
+        const {deps, documentTarget} = mountHarness();
+        deps.config.hotkey = deps.constants.LongPress;
+        documentTarget.emit('mousedown', trustedEvent({button: 0, clientX: 25, clientY: 35}));
+        documentTarget.emit('selectionchange', trustedEvent());
+        vi.advanceTimersByTime(600);
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+    });
+
+    it('按住鼠标按键拖拽（buttons !== 0）时取消连续滑译、阻止失焦修饰键回退，但仍按位移取消长按', () => {
+        vi.useFakeTimers();
+        const {deps, documentTarget, windowTarget} = mountHarness({}, false);
+        documentTarget.emit('mousemove', trustedEvent({clientX: 10, clientY: 10}));
+
+        // 1) 已按住 Control 后带着 buttons=1 拖动：立即取消且松键不补发
+        windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        documentTarget.emit('mousemove', trustedEvent({clientX: 25, clientY: 25, ctrlKey: true, buttons: 1}));
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+        windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+
+        // 2) 未聚焦窗口按住修饰键同时按着鼠标拖拽：不启动 pointerModifierFallback
+        documentTarget.emit('mousemove', trustedEvent({clientX: 35, clientY: 35, ctrlKey: true, buttons: 1}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+
+        // 3) 长按期间带着 buttons=1 移动超过 10px 仍取消长按计时器
+        deps.config.hotkey = deps.constants.LongPress;
+        documentTarget.emit('mousedown', trustedEvent({button: 0, clientX: 100, clientY: 100}));
+        documentTarget.emit('mousemove', trustedEvent({clientX: 120, clientY: 100, buttons: 1}));
+        vi.advanceTimersByTime(600);
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+    });
+
+    it('DoubleClick / LongPress / MiddleClick 拦截修饰键、非主键及交互/编辑/扩展 UI 目标，仅放行普通正文', () => {
+        vi.useFakeTimers();
+        const {document} = parseHTML(`<html><body>
+            <p id="plain">Plain paragraph</p>
+            <a id="link" href="https://example.test">Link</a>
+            <button id="btn">Button</button>
+            <input id="input" />
+            <div id="editable" contenteditable="true">Edit</div>
+            <div id="tab" role="tab">Tab</div>
+            <div id="fluent-read-popover">UI</div>
+        </body></html>`);
+        const plain = document.getElementById('plain')!;
+        const editable = document.getElementById('editable')!;
+        Object.defineProperty(editable, 'isContentEditable', {value: true});
+        const blockedNodes = [
+            document.getElementById('link')!,
+            document.getElementById('btn')!,
+            document.getElementById('input')!,
+            editable,
+            document.getElementById('tab')!,
+            document.getElementById('fluent-read-popover')!,
+        ];
+
+        const {deps, documentTarget} = mountHarness();
+
+        // DoubleClick: 过滤非左键、修饰键、交互/编辑目标（含 composedPath 与无 composedPath 的 target 回退、非元素节点）
+        deps.config.hotkey = deps.constants.DoubleClick;
+        documentTarget.emit('dblclick', trustedEvent({button: 2, clientX: 10, clientY: 10, composedPath: () => [plain]}));
+        documentTarget.emit('dblclick', trustedEvent({button: 0, shiftKey: true, clientX: 10, clientY: 10, composedPath: () => [plain]}));
+        for (const node of blockedNodes) {
+            documentTarget.emit('dblclick', trustedEvent({button: 0, clientX: 10, clientY: 10, composedPath: () => [null, {}, node]}));
+        }
+        documentTarget.emit('dblclick', trustedEvent({button: 0, clientX: 10, clientY: 10, target: document.getElementById('btn')}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+        documentTarget.emit('dblclick', trustedEvent({button: 0, clientX: 12, clientY: 14, composedPath: () => [plain]}));
+        expect(deps.handleTranslation).toHaveBeenCalledExactlyOnceWith(12, 14);
+
+        // MiddleClick: 过滤链接/交互目标与修饰键，放行普通正文
+        deps.config.hotkey = deps.constants.MiddleClick;
+        documentTarget.emit('mousedown', trustedEvent({button: 1, ctrlKey: true, clientX: 20, clientY: 20, composedPath: () => [plain]}));
+        documentTarget.emit('mousedown', trustedEvent({button: 1, clientX: 20, clientY: 20, composedPath: () => [document.getElementById('link')!]}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(1);
+        documentTarget.emit('mousedown', trustedEvent({button: 1, clientX: 22, clientY: 24, composedPath: () => [plain]}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(2);
+        expect(deps.handleTranslation).toHaveBeenLastCalledWith(22, 24);
+
+        // LongPress: 过滤交互目标与修饰键（且修饰键按下会取消既有长按），放行普通正文
+        deps.config.hotkey = deps.constants.LongPress;
+        documentTarget.emit('mousedown', trustedEvent({button: 0, clientX: 30, clientY: 30, composedPath: () => [document.getElementById('btn')!]}));
+        vi.advanceTimersByTime(600);
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(2);
+
+        documentTarget.emit('mousedown', trustedEvent({button: 0, clientX: 32, clientY: 34, composedPath: () => [plain]}));
+        documentTarget.emit('mousedown', trustedEvent({button: 0, altKey: true, clientX: 32, clientY: 34, composedPath: () => [plain]}));
+        vi.advanceTimersByTime(600);
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(2);
+
+        documentTarget.emit('mousedown', trustedEvent({button: 0, clientX: 36, clientY: 38, composedPath: () => [plain]}));
+        vi.advanceTimersByTime(500);
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(3);
+        expect(deps.handleTranslation).toHaveBeenLastCalledWith(36, 38);
     });
 });

@@ -2988,16 +2988,29 @@ describe('native text control translation', () => {
         expect(x.state.selectionContextText()).toContain('Good ideas deserve attention.');
     });
 
-    it('honors a configured shortcut in an editor instead of returning at the input guard', async () => {
+    it('honors a configured shortcut in an editor on clean modifier tap without blocking Ctrl+C', async () => {
         const x = prepare();
         x.config.selectionTranslatorTrigger = 'Control';x.notifyConfig();await Vue.nextTick();
         expect(x.state.readSelectionSnapshot()?.text).toBe('Good ideas deserve attention.');
         expect(x.state.selectionShortcutConfig).toBe('Control');
+        // Ctrl+C must NOT trigger translation or preventDefault on Control keydown
+        const downForCopy = {isTrusted: true, target: x.element, key: 'Control', code: 'ControlLeft', ctrlKey: true,
+            preventDefault: vi.fn(), stopPropagation: vi.fn()};
+        x.state.handleKeydown(downForCopy);
+        x.state.handleKeydown({isTrusted: true, target: x.element, key: 'c', code: 'KeyC', ctrlKey: true,
+            preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        x.state.handleKeyup({isTrusted: true, target: x.element, key: 'Control', code: 'ControlLeft', ctrlKey: false});
+        await vi.advanceTimersByTimeAsync(32);
+        expect(x.state.showTooltip).toBe(false);expect(x.translateText).not.toHaveBeenCalled();
+        expect(downForCopy.preventDefault).not.toHaveBeenCalled();
+        // Clean Control tap (keydown + keyup with no intervening key) translates the selected substring
         const key = {isTrusted: true, target: x.element, key: 'Control', code: 'ControlLeft', ctrlKey: true,
             preventDefault: vi.fn(), stopPropagation: vi.fn()};
-        x.state.handleKeydown(key);await vi.advanceTimersByTimeAsync(32);
+        x.state.handleKeydown(key);
+        x.state.handleKeyup({isTrusted: true, target: x.element, key: 'Control', code: 'ControlLeft', ctrlKey: false});
+        await vi.advanceTimersByTimeAsync(32);
         expect(x.state.showTooltip).toBe(true);expect(x.translateText).toHaveBeenCalledOnce();
-        expect(key.preventDefault).toHaveBeenCalled();expect(x.element.value).toContain('Before');
+        expect(x.element.value).toContain('Before');
     });
 
     it.each([false, true])('keeps a captured menu selection after native highlight loss, including a retargeted shadow event (%s)', async shadow => {
@@ -6219,11 +6232,13 @@ it('requires a fresh shortcut after native keyup before translating a changed se
     const range=Vue.markRaw({startContainer:source,endContainer:source,startOffset:0,endOffset:text.length,collapsed:false,getClientRects:()=>[rect],getBoundingClientRect:()=>rect,cloneRange:()=>range,toString:()=>text});
     Object.assign(fixture.window,{getSelection:()=>({rangeCount:1,isCollapsed:false,anchorNode:source,anchorOffset:0,getRangeAt:()=>range,toString:()=>text})});
     const send=(type:string,event:Record<string,unknown>)=>{for(const handler of fixture.listeners.get(`document:${type}`)??[])handler(event)};
-    const key=()=>({isTrusted:true,key:'Control',ctrlKey:true,altKey:false,metaKey:false,shiftKey:false,target:null,preventDefault:vi.fn(),stopPropagation:vi.fn()});
-    const first=key();send('keydown',first);await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();expect(first.preventDefault).toHaveBeenCalledOnce();expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).not.toBeNull();expect(fixture.translateText).toHaveBeenCalledOnce();
-    send('keyup',{isTrusted:true,key:'Control'});text='Read a different complete sentence.';range.endOffset=text.length;send('selectionchange',{isTrusted:true});await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();
+    const key=()=>({isTrusted:true,key:'Control',code:'ControlLeft',ctrlKey:true,altKey:false,metaKey:false,shiftKey:false,target:null,preventDefault:vi.fn(),stopPropagation:vi.fn()});
+    const keyUp=()=>({isTrusted:true,key:'Control',code:'ControlLeft',ctrlKey:false,altKey:false,metaKey:false,shiftKey:false,target:null});
+    const first=key();send('keydown',first);expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).toBeNull();
+    send('keyup',keyUp());await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).not.toBeNull();expect(fixture.translateText).toHaveBeenCalledOnce();
+    text='Read a different complete sentence.';range.endOffset=text.length;send('selectionchange',{isTrusted:true});await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();
     expect(fixture.state.selectedText).toBe(text);expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).toBeNull();expect(fixture.translateText).toHaveBeenCalledOnce();
-    send('keydown',key());await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).not.toBeNull();expect(fixture.translateText).toHaveBeenCalledTimes(2);expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    send('keydown',key());send('keyup',keyUp());await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).not.toBeNull();expect(fixture.translateText).toHaveBeenCalledTimes(2);expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
 });
 
 it('marks from the rendered PDF selection toolbar and rejects stale ranges', async () => {
@@ -6625,18 +6640,32 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 
-    it('allows Shift+drag in Shift mode, Alt+drag in icon mode, fast click-then-drag, and removes mousedown listener on unmount', async () => {
+    it('rejects Shift+mousedown drag in Shift mode, allows drag-then-Shift and Alt+drag, and cleans up mousedown/dragstart listeners on unmount', async () => {
         const {fixture, send, setText} = setupGestureFixture('Shift');
         await Vue.nextTick();
 
-        // Deliberate Shift+drag (>= 8px) in Shift mode opens tooltip
-        send('keydown', {isTrusted: true, key: 'Shift', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        // Sloppy Shift+mousedown + 10px slip in Shift mode is rejected (prevents browser caret-extension misfire)
+        send('keydown', {isTrusted: true, key: 'Shift', code: 'ShiftLeft', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: true, clientX: 80, clientY: 150, target: null});
         send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 80, clientY: 150, target: null});
         send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, shiftKey: true, clientX: 160, clientY: 150, target: null});
-        setText('Deliberate shift drag selection.');
+        setText('Accidental shift caret extension.');
+        send('selectionchange', {isTrusted: true});
         send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: true, clientX: 160, clientY: 150, target: null});
-        send('keyup', {isTrusted: true, key: 'Shift'});
+        send('keyup', {isTrusted: true, key: 'Shift', code: 'ShiftLeft'});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // Deliberate drag-first-then-hold-Shift (>= 10px) in Shift mode opens tooltip
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: false, clientX: 80, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 80, clientY: 150, target: null});
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, shiftKey: false, clientX: 160, clientY: 150, target: null});
+        setText('Deliberate drag then shift selection.');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, shiftKey: true, clientX: 160, clientY: 150, target: null});
+        send('keyup', {isTrusted: true, key: 'Shift', code: 'ShiftLeft'});
         await vi.advanceTimersByTimeAsync(50);
         await Vue.nextTick();
         expect(fixture.state.showTooltip).toBe(true);
@@ -6660,16 +6689,19 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 200, clientY: 150, target: null});
         send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, altKey: true, clientX: 280, clientY: 150, target: null});
         setText('Link anchor text.');
+        send('selectionchange', {isTrusted: true});
         send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, altKey: true, clientX: 280, clientY: 150, target: null});
         await vi.advanceTimersByTimeAsync(50);
         await Vue.nextTick();
         expect(fixture.state.showIndicator).toBe(true);
         expect(fixture.state.selectedText).toBe('Link anchor text.');
 
-        // Unmount cleans up mousedown listener
+        // Unmount cleans up mousedown and dragstart listeners
         expect(fixture.listeners.get('document:mousedown')?.size ?? 0).toBe(1);
+        expect(fixture.listeners.get('document:dragstart')?.size ?? 0).toBe(1);
         fixture.unmount();
         expect(fixture.listeners.get('document:mousedown')?.size ?? 0).toBe(0);
+        expect(fixture.listeners.get('document:dragstart')?.size ?? 0).toBe(0);
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 
@@ -6701,12 +6733,108 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         expect(fixture.state.showTooltip).toBe(false);
         expect(fixture.translateText).not.toHaveBeenCalled();
 
-        // Explicit Control shortcut STILL opens tooltip for the double-clicked word
-        send('keydown', {isTrusted: true, key: 'Control', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        // Ctrl+C / Ctrl+A / Ctrl+Wheel on the double-clicked word MUST NOT fire translation
+        send('keydown', {isTrusted: true, key: 'Control', code: 'ControlLeft', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('keydown', {isTrusted: true, key: 'c', code: 'KeyC', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('keyup', {isTrusted: true, key: 'c', code: 'KeyC', ctrlKey: true});
+        send('keyup', {isTrusted: true, key: 'Control', code: 'ControlLeft', ctrlKey: false});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // Explicit clean Control tap (keydown + keyup) STILL opens tooltip for the double-clicked word
+        send('keydown', {isTrusted: true, key: 'Control', code: 'ControlLeft', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, repeat: false, isComposing: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        expect(fixture.state.showTooltip).toBe(false);
+        send('keyup', {isTrusted: true, key: 'Control', code: 'ControlLeft', ctrlKey: false});
         await vi.advanceTimersByTimeAsync(60);
         await Vue.nextTick();
         expect(fixture.state.showTooltip).toBe(true);
         expect(fixture.translateText).toHaveBeenCalledOnce();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('blocks Shift+Arrow inside contenteditable, blocks stale-selection unrelated drags / dragstart / single stray Latin letters, and clears mouse grace after read', async () => {
+        const {fixture, send, setText} = setupGestureFixture('direct');
+        await Vue.nextTick();
+
+        // 1. Shift+ArrowRight inside contenteditable does NOT trigger selection UI
+        const editor = Object.assign(new Element(), {
+            isContentEditable: true,
+            closest: (sel: string) => sel.includes('contenteditable') ? {} : null,
+        });
+        setText('Editable sentence');
+        send('keydown', {isTrusted: true, key: 'ArrowRight', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, target: editor, composedPath: () => [editor], preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // 2. Stale double-click selection followed by unrelated drag (no selectionchange) stays quiet
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 50, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 50, clientY: 150, target: null});
+        setText('Stale double clicked word');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 50, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(400);
+        // Drag 80px WITHOUT selectionchange while same stale selection remains
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 200, clientY: 150, target: null});
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 280, clientY: 150, target: null});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 280, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // 3. Drag cancelled by native dragstart (dragging selected text / link / image) stays quiet
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 20, clientY: 150, target: null});
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 90, clientY: 150, target: null});
+        send('dragstart', {isTrusted: true, target: null});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 90, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // 4. Single stray Latin letter ("a") skipped on automatic drag, while single CJK char ("好") triggers
+        setText('');
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 10, clientY: 150, target: null});
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 40, clientY: 150, target: null});
+        setText('a');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 40, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+
+        // Explicit context menu on single letter "a" STILL works
+        expect(fixture.contextMenuHandler('a')).toBe(true);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+
+        // 5. Genuine drag completes and clears trusted grace so a programmatic select() 200ms later cannot piggyback
+        fixture.state.hideAll();
+        setText('');
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 10, clientY: 150, target: null});
+        send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 90, clientY: 150, target: null});
+        setText('Valid dragged phrase.');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 90, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledTimes(2);
+
+        fixture.state.hideAll();
+        await vi.advanceTimersByTimeAsync(200);
+        setText('Programmatic copy-box selection');
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(60);
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).toHaveBeenCalledTimes(2);
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 

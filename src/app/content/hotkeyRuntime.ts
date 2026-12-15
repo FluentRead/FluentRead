@@ -191,6 +191,8 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
         document.addEventListener('fluentread-route-change', resetKeyboardGesture, {signal});
         document.addEventListener('visibilitychange', () => { if (document.hidden) resetKeyboardGesture(); }, {signal});
         document.addEventListener('contextmenu', resetKeyboardGesture, {signal, capture: true});
+        document.addEventListener('pointerdown', resetKeyboardGesture, {signal, capture: true});
+        document.addEventListener('dragstart', resetKeyboardGesture, {signal, capture: true});
         window.addEventListener('blur', resetKeyboardGesture, {signal});
         window.addEventListener('pagehide', resetKeyboardGesture, {signal});
         signal.addEventListener('abort', resetKeyboardGesture, {once: true});

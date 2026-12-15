@@ -6,13 +6,16 @@
  */
 export {
     mountSelectionTranslator,
+    syncMountedSelection,
     translateSelectionFromContextMenu,
     translateSelectionFromRange,
     unmountSelectionTranslator,
 } from './content';
 export {
     createMouseSelectionGestureTracker,
+    createPendingModifierShortcutTracker,
     isKeyboardSelectionKeydown,
+    isPureModifierSelectionShortcut,
     isSameLanguage,
     normalizeSelectionText,
     readSelectionText,

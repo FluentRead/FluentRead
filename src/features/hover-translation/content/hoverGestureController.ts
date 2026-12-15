@@ -17,6 +17,55 @@ import {
     type HoverTranslationScreenState,
 } from './hoverHotkeyMatch';
 
+const HOVER_POINTER_INTERACTIVE_SELECTOR = [
+    '[data-fluent-read-ui]',
+    'a[href]',
+    'button',
+    'input',
+    'textarea',
+    'select',
+    'video',
+    'audio',
+    'summary',
+    'label',
+    '[role="button"]',
+    '[role="link"]',
+    '[role="menuitem"]',
+    '[role="tab"]',
+    '[role="textbox"]',
+    '[role="searchbox"]',
+    '[role="combobox"]',
+    '[role="spinbutton"]',
+    '[role="slider"]',
+    '[role="scrollbar"]',
+    '[role="checkbox"]',
+    '[role="option"]',
+    '[role="switch"]',
+    '[role="treeitem"]',
+    '[contenteditable=""]',
+    '[contenteditable="true"]',
+    '[contenteditable="plaintext-only"]',
+].join(',');
+
+function hasPointerModifier(event: MouseEvent): boolean {
+    return Boolean(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey);
+}
+
+/** 指针型悬浮手势仅审查当前点击路径，拦截输入框、链接、控件与扩展自身 UI，防止双击/中键/长按误触。 */
+function isBlockedPointerTarget(event: MouseEvent): boolean {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+    for (const node of path) {
+        const element = node as Partial<HTMLElement> | null;
+        if (!element || typeof element.matches !== 'function') continue;
+        if (element.isContentEditable
+            || element.id?.startsWith('fluent-read-')
+            || element.matches(HOVER_POINTER_INTERACTIVE_SELECTOR)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 export class HoverGestureController {
     readonly deps: HoverTranslationContentDependencies;
     readonly signal: AbortSignal;
@@ -187,14 +236,29 @@ export class HoverGestureController {
         return unavailable;
     }
 
-    cancelHoverForActiveSelection = (): boolean => {
-        if (!this.screen.hotkeyPressed || !this.matchesPressed(this.getConfiguredSelectionHotkeyParts())) return false;
-        if (!this.deps.hasActiveSelectionTranslationCandidate()) return false;
+    private cancelHotkeyGesture(): void {
+        if (!this.screen.hotkeyPressed) return;
         this.screen.hotkeyPressed = false;
         this.screen.otherKeyPressed = true;
         this.screen.hasSlideTranslation = false;
         this.cancelHoverWork();
+    }
+
+    cancelPointerInteraction = (): void => {
+        this.cancelLongPress();
+        this.cancelHotkeyGesture();
+    };
+
+    cancelHoverForActiveSelection = (): boolean => {
+        if (!this.screen.hotkeyPressed || !this.matchesPressed(this.getConfiguredSelectionHotkeyParts())) return false;
+        if (!this.deps.hasActiveSelectionTranslationCandidate()) return false;
+        this.cancelHotkeyGesture();
         return true;
+    };
+
+    handleSelectionChange = (): void => {
+        this.cancelLongPress();
+        this.cancelHoverForActiveSelection();
     };
 
     handleMouseOver(event: MouseEvent): void {
@@ -261,14 +325,8 @@ export class HoverGestureController {
         if (this.discardUnavailableHoverGesture()) return;
         // 内容脚本可能在鼠标静止时挂载。可信鼠标点击也提供位置；触摸/笔输入不能借用鼠标快捷键。
         if (event.pointerType === 'mouse') this.rememberMousePosition(event);
-        if (!this.screen.hotkeyPressed) return;
-        const cancelForMacContextClick = this.isMac && event.ctrlKey && event.button === 0;
-        if (!cancelForMacContextClick && !this.matchesPressed(this.getConfiguredSelectionHotkeyParts())) return;
-        // 步骤 1：pointerdown 发生在新选区或 macOS Control+Click 右键菜单形成之前；先取消悬浮手势避免误触或卡死。
-        this.screen.hotkeyPressed = false;
-        this.screen.otherKeyPressed = true;
-        this.screen.hasSlideTranslation = false;
-        this.cancelHoverWork();
+        // 任意可信指针按下（如 Ctrl+Click、Shift+Click、Alt+Click 或开始划词）立即取消当前悬浮手势，避免误触或卡死。
+        this.cancelHotkeyGesture();
     }
 
     handleKeyUp(event: KeyboardEvent): void {
@@ -329,6 +387,15 @@ export class HoverGestureController {
         if (this.signal.aborted) return;
         this.deps.noteBilingualHostGesture();
         this.rememberMousePosition(event);
+        if (this.longPressTimer !== undefined
+            && (Math.abs(event.clientX - this.longPressStart.x) > 10 || Math.abs(event.clientY - this.longPressStart.y) > 10)) {
+            this.cancelLongPress();
+        }
+        // 按住鼠标按键拖拽（如拖选文本、拖滚动条/滑块）时禁止触发连续滑译与失焦修饰键回退。
+        if (event.buttons) {
+            this.cancelHotkeyGesture();
+            return;
+        }
         const hasModifierKey = Boolean(event.ctrlKey || event.altKey || event.shiftKey || event.metaKey);
         const canCheckPointerFallback = hasModifierKey && !this.screen.hotkeyPressed
             && !this.screen.otherKeyPressed && this.mouseHotkeysPressed.size === 0;
@@ -338,10 +405,6 @@ export class HoverGestureController {
         const shouldStartPointerFallback = canCheckPointerFallback && matchesMouseEventModifiers(event, shortcut.pureModifierMask, this.isMac);
         if (!this.hasHoverGestureOrWork() && !shouldStartPointerFallback) return;
         if (this.discardUnavailableHoverGesture()) return;
-        if (this.longPressTimer !== undefined
-            && (Math.abs(event.clientX - this.longPressStart.x) > 10 || Math.abs(event.clientY - this.longPressStart.y) > 10)) {
-            this.cancelLongPress();
-        }
         if (this.pointerModifierFallback) {
             if (!matchesMouseEventModifiers(event, shortcut.pureModifierMask, this.isMac)) {
                 if (hasModifierKey) this.cancelHoverWork();
@@ -411,15 +474,20 @@ export class HoverGestureController {
 
     handleDblClick(event: MouseEvent): void {
         if (this.discardUnavailableHoverGesture()) return;
-        if (this.deps.config.hotkey === this.deps.constants.DoubleClick && this.deps.config.on) {
-            this.invokeTranslation(event.clientX, event.clientY);
-        }
+        if (this.deps.config.hotkey !== this.deps.constants.DoubleClick) return;
+        if (event.button !== 0 || hasPointerModifier(event) || isBlockedPointerTarget(event)) return;
+        this.invokeTranslation(event.clientX, event.clientY);
     }
 
     handleMouseDown(event: MouseEvent): void {
         if (this.discardUnavailableHoverGesture()) return;
+        if (hasPointerModifier(event)) {
+            this.cancelLongPress();
+            return;
+        }
         if (this.deps.config.hotkey === this.deps.constants.LongPress && event.button === 0) {
             this.cancelLongPress();
+            if (isBlockedPointerTarget(event)) return;
             this.longPressStart.x = event.clientX;
             this.longPressStart.y = event.clientY;
             this.longPressTimer = setTimeout(() => {
@@ -428,7 +496,8 @@ export class HoverGestureController {
                     this.invokeTranslation(event.clientX, event.clientY);
                 }
             }, 500);
-        } else if (this.deps.config.hotkey === this.deps.constants.MiddleClick && this.deps.config.on && event.button === 1) {
+        } else if (this.deps.config.hotkey === this.deps.constants.MiddleClick && event.button === 1) {
+            if (isBlockedPointerTarget(event)) return;
             this.invokeTranslation(event.clientX, event.clientY);
         }
     }

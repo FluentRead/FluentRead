@@ -58,6 +58,7 @@ export {
 } from '@/src/features/section-translation/public';
 export {
     mountSelectionTranslator,
+    syncMountedSelection,
     translateSelectionFromContextMenu,
     unmountSelectionTranslator,
 } from '@/src/features/selection-translation/public';
@@ -76,7 +77,9 @@ export {
 } from './lazyImageTranslation';
 export {
     createMouseSelectionGestureTracker,
+    createPendingModifierShortcutTracker,
     isKeyboardSelectionKeydown,
+    isPureModifierSelectionShortcut,
     readSelectionText,
     shouldIgnoreSelection,
 } from '@/src/features/selection-translation/public';

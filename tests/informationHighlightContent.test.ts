@@ -248,13 +248,17 @@ describe('read-only body collection and native mapping', () => {
 
 describe('page-owned pure-local TF-IDF scoring, paint and interaction', () => {
     it('only opens an opted-in translation for a trusted click on a current painted word, supporting caret fast-path and 1.5px edge padding', async () => {
-        const f = fixture('<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs and <a href="/next">unusual vocabulary</a>.</p></article>');
+        const f = fixture('<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs and <a href="/next">unusual vocabulary</a> <label for="x">extraordinary</label> <span role="tab">extraordinary</span>.</p></article>');
         const register = vi.spyOn(f.document, 'addEventListener');
         const translateRange = vi.fn();
         const controller = installInformationHighlight(f.document, defaults, {translateRange});
         controller.setEnabled(true);
         await f.settle();
         const target = f.document.querySelector('#paragraph')!;
+        const pointerDown = (overrides: Record<string, unknown> = {}) => {
+            const listener = register.mock.calls.find(([name]) => name === 'pointerdown')?.[1] as EventListener | undefined;
+            listener?.({isTrusted: true, button: 0, clientX: 50, clientY: 25, ...overrides} as unknown as Event);
+        };
         const click = (overrides: Record<string, unknown> = {}) => {
             const listener = register.mock.calls.find(([name]) => name === 'click')?.[1] as EventListener | undefined;
             const event = {isTrusted: true, button: 0, detail: 1, clientX: 50, clientY: 25, composedPath: () => [target],
@@ -271,13 +275,22 @@ describe('page-owned pure-local TF-IDF scoring, paint and interaction', () => {
             {clientX: 0}, {clientX: 999}, {clientY: 10}, {clientY: 60},
             {composedPath: () => [f.document]},
             {composedPath: () => [target.querySelector('a')!, target]},
+            {composedPath: () => [target.querySelector('label')!, target]},
+            {composedPath: () => [target.querySelector('[role="tab"]')!, target]},
         ]) click(ignored);
+        // 拖拽超阈值（>6px）后的 click 不触发划词；非主键/不可信 pointerdown 清除记录，轻点抖动（<=6px）照常触发
+        pointerDown({clientX: 40, clientY: 25});
+        click({clientX: 50, clientY: 25});
+        expect(translateRange).not.toHaveBeenCalled();
+        pointerDown({isTrusted: false, clientX: 0, clientY: 0});
+        pointerDown({button: 2, clientX: 0, clientY: 0});
         let selectionCollapsed = false;
         Object.defineProperty(f.document, 'getSelection', {configurable: true, value: () => ({isCollapsed: selectionCollapsed})});
         click();
         expect(translateRange).not.toHaveBeenCalled();
         selectionCollapsed = true;
-        // 1) 回退扫描命中 + 1.5px 边界容差命中（extraordinary 在 [40, 170) x [20, 40)）
+        // 1) 回退扫描命中 + 1.5px 边界容差命中（extraordinary 在 [40, 170) x [20, 40)），轻点小位移允许通过
+        pointerDown({clientX: 41, clientY: 25});
         click({clientX: 39, clientY: 25});
         expect(translateRange).toHaveBeenCalledTimes(1);
         expect(translateRange.mock.calls[0][0].toString()).toBe('extraordinary');

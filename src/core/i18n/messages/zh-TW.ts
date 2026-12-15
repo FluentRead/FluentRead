@@ -47,6 +47,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {sharedVideoModelMessages, sharedVideoModelLegacyText} from './sharedVideoModel';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders'; import {wholePageTranslateMessages} from './wholePageTranslate';
 import {userscriptMessages} from './userscript';
@@ -78,6 +79,7 @@ export const zhTWMessages: MessageCatalog = {
     ...documentLandingMessages['zh-TW'],
     ...pdfFigureTranslationMessages['zh-TW'],
     ...interfaceSkinRandomMessages['zh-TW'],
+    ...sharedVideoModelMessages['zh-TW'],
     ...popupSponsorMessages['zh-TW'],
     ...freePublicProvidersMessages['zh-TW'], ...wholePageTranslateMessages['zh-TW'],
     ...userscriptMessages['zh-TW'],
@@ -1787,6 +1789,7 @@ export const zhTWLegacyText: Readonly<Record<string, string>> = {
     ...mimoRetirementLegacyText['zh-TW'],
     ...task7LegacyText['zh-TW'],
     ...interfaceSkinRandomLegacyText['zh-TW'],
+    ...sharedVideoModelLegacyText['zh-TW'],
     ...settingsCopyText.legacy,
     ...googleDriveText.legacy,
     ...cloudBackupText.legacy,

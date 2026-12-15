@@ -328,10 +328,20 @@ export class SelectionTtsPlayer {
         if (!active || !sameSelectionTtsRoute(active.request, route)) return false;
         active.pausedByUser = false;
         const version = ++active.stateVersion;
-        if (active.chunks && active.waitingForChunk && active.currentChunkIndex + 1 < active.chunks.length) {
-            active.waitingForChunk = false;
-            await this.activateStreamChunk(active, active.currentChunkIndex + 1);
-            return this.active === active && active.stateVersion === version;
+        if (active.chunks && active.waitingForChunk) {
+            if (active.currentChunkIndex + 1 < active.chunks.length) {
+                active.waitingForChunk = false;
+                await this.activateStreamChunk(active, active.currentChunkIndex + 1);
+                return this.active === active && active.stateVersion === version;
+            }
+            if (active.streamFinished) {
+                this.active = null;
+                this.release(active);
+                this.dependencies.notify(active.request, 'ended');
+                return false;
+            }
+            // 流式合成仍在等待下一块，仅解除暂停态并等待后续 appendChunk/finish 自动续播或结束，避免重播已播完的末块。
+            return true;
         }
         await active.audio.play();
         if (this.active !== active || active.stateVersion !== version || active.audio.paused === true) return false;

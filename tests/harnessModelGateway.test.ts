@@ -146,6 +146,12 @@ describe('harness model gateway', () => {
     await createHarnessGenerator(config, service, 'alias', [])(promptInput());
     config.customBody[service] = '{"temperature":0.4}';
     expect(getHarnessModelInputKey(config, service, 'alias')).not.toBe(key);
+    if (service === 'custom:protocol') {
+      config.customHeaders[service] = '{"X-B":"2","X-A":"1"}';
+      const sortedA = getHarnessModelInputKey(config, service, 'alias');
+      config.customHeaders[service] = '{"X-A":"1","X-B":"2"}';
+      expect(getHarnessModelInputKey(config, service, 'alias')).toBe(sortedA);
+    }
   });
 
   it('rejects invalid OpenAI custom JSON before sending a request', async () => {
@@ -593,14 +599,16 @@ describe('harness model gateway multi-key rotation', () => {
     const config = reactive(new Config());
     config.apiKeys[services.gemini] = ['native-A', 'native-B'];
     config.token[services.gemini] = 'native-A';
-    config.proxy[services.gemini] = 'https://native.fixture/generate';
+    config.proxy[services.gemini] = 'https://native.fixture/generate?key={key}';
     const generate = createHarnessGenerator(config, services.gemini, 'gemini-fixture', []);
-    config.proxy[services.gemini] = 'https://changed.fixture/generate';
+    config.proxy[services.gemini] = 'https://changed.fixture/generate?key={key}';
     config.apiKeys[services.gemini] = ['changed-key'];
     const seen: string[] = [];
     setRuntimeFetch(async (input, init) => {
-      expect(String(input)).toBe('https://native.fixture/generate');
-      const key = new Headers(init?.headers).get('x-goog-api-key')!;
+      const url = new URL(String(input));
+      expect(`${url.origin}${url.pathname}`).toBe('https://native.fixture/generate');
+      expect(new Headers(init?.headers).has('x-goog-api-key')).toBe(false);
+      const key = url.searchParams.get('key')!;
       seen.push(key);
       if (key === 'native-A') return new Response(JSON.stringify({error: {message: 'API key not valid'}}), {status: 401});
       return geminiSse('native answer');

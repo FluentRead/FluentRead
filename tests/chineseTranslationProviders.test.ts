@@ -9,6 +9,7 @@ import youdao from '@/src/providers/translation/youdao';
 import xiaoniu from '@/src/providers/translation/xiaoniu';
 import {Config} from '@/src/core/config/model';
 import {services} from '@/src/core/config/catalog';
+import {urls} from '@/src/core/config/constants';
 
 const fetchMock = vi.fn<typeof fetch>();
 beforeEach(() => {
@@ -113,5 +114,52 @@ describe('扩展语言到微软与小牛实际协议', () => {
         config.service = services.xiaoniu;
         fetchMock.mockResolvedValue(new Response(JSON.stringify(response)));
         await expect(xiaoniu(withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'no'}, config))).rejects.toThrow('小牛翻译未返回译文');
+    });
+
+    it('腾讯、混元与小牛对纯空白代理回退官方地址并拒绝非 HTTP/HTTPS 代理', async () => {
+        for (const [service, run, officialUrl, response] of [
+            [services.tencent, tencent, 'https://tmt.tencentcloudapi.com/', {Response: {TargetText: '译文'}}],
+            [services.huanYuanTranslation, hunyuan, 'https://hunyuan.tencentcloudapi.com/', {Response: {Choices: [{Message: {Content: '译文'}}]}}],
+            [services.xiaoniu, xiaoniu, urls[services.xiaoniu], {tgt_text: '译文'}],
+        ] as const) {
+            fetchMock.mockReset();
+            config.service = service;
+            config.proxy = {[service]: '   \t '};
+            fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(response)));
+            await expect(run(withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, config))).resolves.toBe('译文');
+            expect(fetchMock.mock.calls[0]?.[0]).toBe(officialUrl);
+
+            config.proxy = {[service]: 'ftp://proxy.example/translate'};
+            await expect(run(withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, config)))
+                .rejects.toThrow('仅支持 HTTP 或 HTTPS 协议');
+        }
+    });
+
+    it('腾讯、混元、小牛与有道在 JSON 读取期间取消保留 AbortError', async () => {
+        for (const [service, run] of [
+            [services.tencent, tencent],
+            [services.huanYuanTranslation, hunyuan],
+            [services.xiaoniu, xiaoniu],
+            [services.youdao, youdao],
+        ] as const) {
+            fetchMock.mockReset();
+            config.service = service;
+            config.proxy = {};
+            const abort = new AbortController();
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => {
+                    abort.abort();
+                    throw new DOMException('aborted', 'AbortError');
+                },
+            } as unknown as Response);
+            await expect(run(withProviderSnapshot({
+                origin: 'Hello',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                abortSignal: abort.signal,
+            }, config))).rejects.toMatchObject({name: 'AbortError'});
+        }
     });
 });

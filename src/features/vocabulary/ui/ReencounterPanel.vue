@@ -48,9 +48,10 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
-import {config, subscribeConfig} from '@/src/services/config/store';
+import {config} from '@/src/services/config/store';
 import {getHarnessRequestConfigKey} from '@/src/core/config/harness';
 import {useUiI18n} from '@/src/ui/i18n';
+import {useThemeMode} from '@/src/ui/useThemeMode';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import {ReadingAnswer} from '@/src/features/reading-assistant/ui/answer/public';
 import {streamReading} from '@/src/features/reading-assistant/public';
@@ -69,9 +70,14 @@ const isSameSavedSentence = computed(() => {
   return Boolean(current && saved && current === saved);
 });
 const prefs = ref({...config});
-const media = window.matchMedia('(prefers-color-scheme: dark)');
-const systemDark = ref(media.matches);
-const dark = computed(() => prefs.value.theme === 'dark' || (prefs.value.theme === 'auto' && systemDark.value));
+let revision = getHarnessRequestConfigKey(config);
+const {isDarkTheme: dark} = useThemeMode({
+  onConfigChange: next => {
+    prefs.value = {...next};
+    const nextRevision = getHarnessRequestConfigKey(next);
+    if (revision !== nextRevision) { stop(); revision = nextRevision; }
+  },
+});
 const canExplain = computed(() => prefs.value.on && prefs.value.harness.enabled && prefs.value.harness.actions.includes('usage') && contextAllowed.value);
 const contextAllowed = computed(() => prefs.value.harness.contextMode === 'paragraph' && prefs.value.harness.maxContextChars > 0);
 const currentIndex = computed(() => Math.max(0, props.state.occurrences.findIndex(item => item.entry.id === props.state.current?.entry.id
@@ -184,15 +190,7 @@ watch(() => props.state.current, async (current, previous) => {
   }
 }, {immediate: true});
 watch(() => [answer.value, props.state.saved, props.state.loading, props.state.actionNotice, props.state.actionError, props.state.error], () => { void nextTick(place); });
-let revision = getHarnessRequestConfigKey(config);
-const unsubscribe = subscribeConfig(next => {
-  prefs.value = {...next};
-  const nextRevision = getHarnessRequestConfigKey(next);
-  if (revision !== nextRevision) { stop(); revision = nextRevision; }
-});
-const mediaChanged = () => { systemDark.value = media.matches; };
 onMounted(() => {
-  media.addEventListener('change', mediaChanged);
   document.addEventListener('keydown', handleDocumentKeydown, {capture: true, signal: abort.signal});
   document.addEventListener('scroll', place, {passive: true, capture: true, signal: abort.signal});
   window.addEventListener('resize', place, {passive: true, signal: abort.signal});
@@ -202,7 +200,7 @@ onMounted(() => {
     if (props.state.current && !event.composedPath().some(node => node instanceof HTMLElement && node.id === 'fluent-read-vocabulary-reencounter')) props.close();
   }, {capture: true, signal: abort.signal});
 });
-onBeforeUnmount(() => { active = false; previousFocus = null; openedFromEntry = false; stop(); unsubscribe(); media.removeEventListener('change', mediaChanged); abort.abort(); });
+onBeforeUnmount(() => { active = false; previousFocus = null; openedFromEntry = false; stop(); abort.abort(); });
 </script>
 <style scoped>
 .reencounter-ui{--brand:var(--fr-color-brand,#ef4776);--brand-strong:var(--fr-color-brand-strong,#d4235a);--brand-action:var(--fr-color-brand-action,#eb3a70);--brand-action-hover:var(--fr-color-brand-action-hover,#dc2d63);--brand-soft:var(--fr-color-brand-soft,#fff0f5);--on-brand:#ffffff;--ink:var(--fr-color-ink,#172033);--muted:var(--fr-color-muted,#5d6678);--surface:var(--fr-color-surface,#ffffff);--soft:var(--fr-color-surface-soft,#f7f8fb);--line:var(--fr-color-line,#e7eaf1);--danger:var(--fr-danger,#b42348);--danger-soft:var(--fr-danger-soft,#fff0f3);--success:var(--fr-success,#147e5c);--success-soft:var(--fr-success-soft,#eaf7f3);--info:var(--fr-info,#2563a6);--info-soft:var(--fr-info-soft,#edf4ff);--shadow-panel:var(--fr-shadow-lg,0 18px 44px rgba(22,27,38,.16),0 2px 8px rgba(22,27,38,.06));--shadow-entry:var(--fr-shadow-md,0 8px 24px rgba(22,27,38,.10),0 1px 3px rgba(22,27,38,.05));color:var(--ink);font:14px/1.65 system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color-scheme:light;}

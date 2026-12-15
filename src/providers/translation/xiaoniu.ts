@@ -13,6 +13,7 @@ import {getTranslationProviderLanguages, requireTranslationProviderConfig} from 
 import {createHttpStatusError, createProviderCodeError, readJsonResponse} from '@/src/platform/http/errors';
 import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
+import {resolveHttpProxyUrl} from './auth';
 
 async function xiaoniu(message: TranslationProviderRequest<string>) {
     const current = requireTranslationProviderConfig(message);
@@ -27,7 +28,7 @@ async function xiaoniu(message: TranslationProviderRequest<string>) {
     const targetLang = niutransLanguage(targetLanguage);
 
     // 判断是否使用代理
-    let url: string = current.proxy[service] ? current.proxy[service] : urls[services.xiaoniu]
+    const url = resolveHttpProxyUrl(current.proxy[service], urls[services.xiaoniu], '小牛翻译代理地址');
 
     const resp = await runtimeFetch(url, {
         method: method.POST,
@@ -39,7 +40,7 @@ async function xiaoniu(message: TranslationProviderRequest<string>) {
     });
 
     if (resp.ok) {
-        const result = await readJsonResponse<any>(resp, '小牛翻译返回的不是有效 JSON');
+        const result = await readJsonResponse<any>(resp, '小牛翻译返回的不是有效 JSON', message.abortSignal);
         if (typeof result?.tgt_text !== 'string' || !result.tgt_text.trim()) {
             throw createProviderCodeError('小牛翻译未返回译文，请检查语言对、额度或 API Key', result?.error_code);
         }

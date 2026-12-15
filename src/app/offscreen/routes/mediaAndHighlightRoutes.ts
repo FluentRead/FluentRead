@@ -2,7 +2,7 @@
  * @file src/app/offscreen/routes/mediaAndHighlightRoutes.ts
  *
  * 文件职责：路由 Offscreen 视频语音转写模型与视频读音标注消息。
- * 主要内容：导出 createMediaAndHighlightRoutes，严格校验后台发送方身份，处理读音标注的先取消后启动队列与结果校验，以及视频 AI 准备/转写/取消/模型管理消息。
+ * 主要内容：导出 createMediaAndHighlightRoutes，处理读音标注的先取消后启动队列、结果校验与卸载取消，以及视频 AI 准备/转写/取消/模型管理消息；发送方身份由外层 messageRouter 统一校验。
  * 模块边界：仅协调消息准入与取消表状态，不实现 ASR 转写或分词注音算法。
  */
 
@@ -13,10 +13,10 @@ import {
 } from '@/src/core/messaging/offscreen';
 import {isReadingAnnotationResult} from '@/src/core/messaging/readingAnnotation';
 import {
+    bindRouteDisposer,
     cancelRequest,
     createCancellableRequestTracker,
     errorMessage,
-    isRecord,
     respondWith,
     runCancellableRequest,
     validatedResult,
@@ -31,14 +31,14 @@ export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDepe
 
     const readingAnnotationGuard = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
         (message, sender, sendResponse) => {
-            if (!dependencies.readingAnnotation || !isRecord(sender) || sender.id !== dependencies.runtimeId || sender.tab !== undefined) {
-                sendResponse({success: false, error: '读音标注发送方无效'});
+            if (!dependencies.readingAnnotation) {
+                sendResponse({success: false, error: '读音标注未启用'});
                 return true;
             }
             return handler(message, sender, sendResponse);
         };
 
-    return {
+    return bindRouteDisposer({
         READING_ANNOTATION_CANCEL: readingAnnotationGuard((message, _sender, sendResponse) => {
             cancelRequest(activeReadingAnnotations, message, sendResponse, readingRequests.rememberCancellation);
             return true;
@@ -112,5 +112,7 @@ export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDepe
             );
             return true;
         },
-    };
+    }, () => {
+        readingRequests.dispose();
+    });
 }

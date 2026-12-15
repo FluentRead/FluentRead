@@ -155,7 +155,7 @@ describe('右键菜单原生写入的异步归属', () => {
     it.each(['loading', 'removed'])('冷启动等待期间目标页 %s 后丢弃旧点击', async event => {
         const ready = deferred<void>();state.ready = ready.promise;await install();
         api.contextMenus.onClicked.addListener.mock.calls[0][0]({menuItemId:pageId},{id:9});
-        if (event === 'loading') api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading'});
+        if (event === 'loading') api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading',url:'https://example.com/next'});
         else api.tabs.onRemoved.addListener.mock.calls[0][0](9);
         ready.resolve(undefined);await settle();expect(state.action).not.toHaveBeenCalled();
     });
@@ -268,7 +268,7 @@ describe('右键菜单原生写入的异步归属', () => {
         // 使用真实导航事件；新页查询失败不应让旧点击快照重新获得展示权。
         if (event === 'loading') {
             api.tabs.query.mockRejectedValueOnce(new Error('new document is not available yet'));
-            api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading'});
+            api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading',url:'https://example.com/next'});
         } else api.tabs.onRemoved.addListener.mock.calls[0][0](9);
         await settle();query.resolve([{id:9}]);await settle();
         expect(api.contextMenus.update).not.toHaveBeenCalled();
@@ -356,7 +356,7 @@ describe('右键菜单原生写入的异步归属', () => {
     });
     it.each([['loading','query'],['removed','query'],['loading','action'],['removed','action']])('%s 在 %s 等待期间发生时旧点击和动作结果不借用新文档', async (event, phase) => {
         await start();const pending = deferred();if(phase==='query') api.tabs.sendMessage.mockReturnValueOnce(pending.promise);else state.action.mockReturnValueOnce(pending.promise);
-        api.contextMenus.onClicked.addListener.mock.calls[0][0]({menuItemId:pageId},{id:9});await settle();if(event==='loading') api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading'});else api.tabs.onRemoved.addListener.mock.calls[0][0](9);await settle();api.contextMenus.update.mockClear();
+        api.contextMenus.onClicked.addListener.mock.calls[0][0]({menuItemId:pageId},{id:9});await settle();if(event==='loading') api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading',url:'https://example.com/next'});else api.tabs.onRemoved.addListener.mock.calls[0][0](9);await settle();api.contextMenus.update.mockClear();
         pending.resolve(phase==='query' ? neutral : {handled:true,isTranslated:true});await settle();expect(state.action).toHaveBeenCalledTimes(phase==='query' ? 0 : 1);expect(api.contextMenus.update).not.toHaveBeenCalled();
     });
 
@@ -409,7 +409,7 @@ describe('右键菜单原生写入的异步归属', () => {
     it('排队全文点击在导航后失效，首次动作失败后的下一次点击仍可重试', async () => {
         await start();const pending = deferred();state.action.mockReturnValueOnce(pending.promise);
         const click = api.contextMenus.onClicked.addListener.mock.calls[0][0];click({menuItemId:pageId},{id:9});click({menuItemId:pageId},{id:9});await settle();
-        api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading'});pending.reject(new Error('old document closed'));await settle();
+        api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading',url:'https://example.com/next'});pending.reject(new Error('old document closed'));await settle();
         expect(state.action).toHaveBeenCalledTimes(1);expect(state.feedback).not.toHaveBeenCalled();
         state.action.mockRejectedValueOnce(new Error('retryable transport error'));click({menuItemId:pageId},{id:9});click({menuItemId:pageId},{id:9});await settle();
         expect(state.action).toHaveBeenCalledTimes(3);expect(state.feedback).toHaveBeenCalledTimes(2);
@@ -425,7 +425,7 @@ describe('右键菜单原生写入的异步归属', () => {
     it.each(['loading','removed'])('%s 清除旧文档队列，旧动作挂起也不阻塞新文档点击', async event => {
         await start();const pending=deferred();state.action.mockReturnValueOnce(pending.promise);
         const click=api.contextMenus.onClicked.addListener.mock.calls[0][0];click({menuItemId:pageId},{id:9});click({menuItemId:pageId},{id:9});await settle();
-        if(event==='loading') api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading'});else api.tabs.onRemoved.addListener.mock.calls[0][0](9);
+        if(event==='loading') api.tabs.onUpdated.addListener.mock.calls[0][0](9,{status:'loading',url:'https://example.com/next'});else api.tabs.onRemoved.addListener.mock.calls[0][0](9);
         click({menuItemId:pageId},{id:9});await settle();expect(state.action).toHaveBeenCalledTimes(2);
         pending.resolve({handled:true,isTranslated:true});await settle();expect(state.action).toHaveBeenCalledTimes(2);expect(api.contextMenus.update).not.toHaveBeenCalled();
     });
@@ -494,5 +494,50 @@ describe('右键菜单原生写入的异步归属', () => {
         expect(created.filter((item: any) => item.parentId === pageGroup).map((item: any) => item.id)).toEqual([
             pageId, 'fluent-read:page:translateArea', 'fluent-read:page:toggleSite',
         ]);
+    });
+
+    it('子 frame loading 与同文档锚点更新保留译文状态与在途点击，同址 F5 探活失败或切换文档时重置菜单与点击', async () => {
+        await start();
+        const onUpdated = api.tabs.onUpdated.addListener.mock.calls[0][0];
+        const click = api.contextMenus.onClicked.addListener.mock.calls[0][0];
+        api.tabs.sendMessage.mockResolvedValue({...neutral, documentToken: 'doc-1', isTranslated: true, toolbarStatus: 'translated'});
+        onUpdated(9, {status: 'complete'}, {url: 'https://example.com/article'});
+        await settle();
+        expect(pageTitles()).toEqual(['显示页面原文']);
+        api.contextMenus.update.mockClear();
+
+        // 发起在途点击期间发生子 frame loading 和同文档锚点 loading：不得重置状态或作废点击。
+        const pendingAction = deferred();
+        state.action.mockReturnValueOnce(pendingAction.promise);
+        click({menuItemId: pageId}, {id: 9, url: 'https://example.com/article'});
+        await settle();
+        onUpdated(9, {status: 'loading'}, {url: 'https://example.com/article'});
+        onUpdated(9, {status: 'loading', url: 'https://example.com/article#section-2'});
+        await settle();
+        expect(translationStates.get(9).isTranslated).toBe(true);
+        expect(api.contextMenus.update).not.toHaveBeenCalled();
+        pendingAction.resolve({handled: true, isTranslated: false});
+        await settle();
+        expect(pageTitles()).toEqual(['翻译全文']);
+
+        // 恢复已译态后，同址 F5 重载导致顶层探活失联：触发重置，作废在途点击并恢复菜单为翻译全文。
+        api.tabs.sendMessage.mockResolvedValue({...neutral, documentToken: 'doc-1', isTranslated: true, toolbarStatus: 'translated'});
+        onUpdated(9, {status: 'complete'}, {url: 'https://example.com/article'});
+        await settle();
+        api.contextMenus.update.mockClear();
+        const reloadPendingAction = deferred();
+        state.action.mockReturnValueOnce(reloadPendingAction.promise);
+        click({menuItemId: pageId}, {id: 9, url: 'https://example.com/article'});
+        await settle();
+        api.tabs.sendMessage.mockRejectedValueOnce(new Error('document unloaded'));
+        onUpdated(9, {status: 'loading'}, {url: 'https://example.com/article'});
+        await settle();
+        expect(translationStates.get(9).isTranslated).toBe(false);
+        expect(pageTitles()).toEqual(['翻译全文']);
+        // 已被重载作废的旧点击回复不能再改写菜单。
+        api.contextMenus.update.mockClear();
+        reloadPendingAction.resolve({handled: true, isTranslated: true});
+        await settle();
+        expect(api.contextMenus.update).not.toHaveBeenCalled();
     });
 });

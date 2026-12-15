@@ -36,9 +36,7 @@ beforeEach(() => {
             pageStates.set(id, message.action === 'fullPage');return {status: 'success', isTranslated: pageStates.get(id)};
         }),
     }};
-    // 共享仓库的导航失效由先安装的 contextMenuRuntime 拥有。
-    api.tabs.onUpdated.addListener((id: number, change: any) => {if (change.status === 'loading') states.reset(id);});
-    api.tabs.onRemoved.addListener((id: number) => states.delete(id));
+    // 共享仓库的导航失效由 registerTabNavigationObserver 统一拥有。
     vi.stubGlobal('browser', api);
 });
 afterEach(() => {vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks();});
@@ -291,7 +289,7 @@ describe('工具栏一键翻译', () => {
     it.each(['navigate', 'close', 'mode'])('%s 期间迟到的查询或拒绝不向其他文档发命令或打开面板', async mode => {
         installToolbarActionRuntime(states);const read = deferred<any>();api.tabs.sendMessage.mockReturnValueOnce(read.promise);
         click();click();await settle();
-        if (mode === 'navigate') api.tabs.onUpdated.emit(9, {status: 'loading'});
+        if (mode === 'navigate') api.tabs.onUpdated.emit(9, {status: 'loading', url: 'https://example.com/next'});
         if (mode === 'close') api.tabs.onRemoved.emit(9);
         if (mode === 'mode') change({toolbarClickAction: 'popup'});
         read.resolve({status: 'success', isTranslated: false});await settle();
@@ -300,14 +298,37 @@ describe('工具栏一键翻译', () => {
     it('导航后的新页不等旧页查询，非加载更新保留原队列', async () => {
         installToolbarActionRuntime(states);const read = deferred<any>();api.tabs.sendMessage.mockReturnValueOnce(read.promise);
         click();await settle();api.tabs.onUpdated.emit(9, {status: 'complete'});click();await settle();expect(commands()).toHaveLength(0);
-        api.tabs.onUpdated.emit(9, {status: 'loading'});click();await settle();expect(commands()).toHaveLength(1);
+        api.tabs.onUpdated.emit(9, {status: 'loading', url: 'https://example.com/next'});click();await settle();expect(commands()).toHaveLength(1);
         read.resolve({status: 'success'});await settle();expect(commands()).toHaveLength(1);
     });
     it('动作开始后的导航抑制迟到失败反馈', async () => {
         installToolbarActionRuntime(states);const actionReply = deferred<any>();
         api.tabs.sendMessage.mockResolvedValueOnce({status: 'success'}).mockReturnValueOnce(actionReply.promise);
-        click();await settle();api.tabs.onUpdated.emit(9, {status: 'loading'});actionReply.resolve({status: 'failed'});await settle();
+        click();await settle();api.tabs.onUpdated.emit(9, {status: 'loading', url: 'https://example.com/next'});actionReply.resolve({status: 'failed'});await settle();
         expect(env.feedback).not.toHaveBeenCalled();
+    });
+    it('子 frame loading 与同文档锚点更新保留工具栏点击与排队，真实同址探活重载才作废', async () => {
+        const {createTabTranslationStateReader} = await import('@/src/app/background/tabTranslationQuery');
+        installToolbarActionRuntime(states);
+        api.tabs.onUpdated.emit(9, {status: 'complete'}, {url: 'https://example.com/article'});
+        const firstRead = deferred<any>();
+        api.tabs.sendMessage.mockReturnValueOnce(firstRead.promise);
+        click();await settle();
+        // 子 frame loading 和同文档锚点 loading 都不中断在途点击。
+        api.tabs.onUpdated.emit(9, {status: 'loading'}, {url: 'https://example.com/article'});
+        api.tabs.onUpdated.emit(9, {status: 'loading', url: 'https://example.com/article#part-2'});
+        firstRead.resolve({status: 'success', isTranslated: false});
+        await settle();
+        expect(commands()).toHaveLength(1);
+        // 若共享探活确认顶层文档重载失联，则作废后续在途点击。
+        const secondRead = deferred<any>();
+        api.tabs.sendMessage.mockReturnValueOnce(secondRead.promise);
+        click();await settle();
+        api.tabs.sendMessage.mockRejectedValueOnce(new Error('document unloaded'));
+        await createTabTranslationStateReader(states)(9, {force: true, joinKey: 'loading', probeLoading: true});
+        secondRead.resolve({status: 'success', isTranslated: false});
+        await settle();
+        expect(commands()).toHaveLength(1);
     });
     it('导航时的消息拒绝不打开新面板', async () => {
         installToolbarActionRuntime(states);let reject!: (error: Error) => void;

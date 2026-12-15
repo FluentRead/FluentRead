@@ -52,6 +52,7 @@ import {freePublicProvidersMessages} from './freePublicProviders'; import {whole
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {sharedVideoModelMessages, sharedVideoModelLegacyText} from './sharedVideoModel';
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
@@ -73,6 +74,7 @@ export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     ...safariPermissionsMessages['ru-RU'],
     ...cloudSyncHubMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],
+    ...sharedVideoModelMessages['ru-RU'],
     ...userscriptMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение к сервису или настройки модели",
@@ -2248,6 +2250,7 @@ const ruRULegacyTextBase: Readonly<Record<string, string>> = {
     ...mimoRetirementLegacyText['ru-RU'],
     ...task7LegacyText['ru-RU'],
     ...interfaceSkinRandomLegacyText['ru-RU'],
+    ...sharedVideoModelLegacyText['ru-RU'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'Клавиши MiMo pay-as-you-go обычно начинаются с sk-; Пожалуйста, убедитесь, что ключ взят со страницы ключей API.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'Инициализация сервиса OCR не удалась. Пожалуйста, откройте страницу настроек и попробуйте снова.',
     'Offscreen 文档': 'Документ за кадром',

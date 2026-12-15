@@ -42,7 +42,7 @@ export async function fetchFreeJson<T>(
     try {
         assertFreeWebNotAborted(signal);
         if (!response.ok) throw createHttpStatusError(response, httpErrorMessage);
-        const result = await readJsonResponse<T>(response, invalidJsonMessage);
+        const result = await readJsonResponse<T>(response, invalidJsonMessage, signal);
         assertFreeWebNotAborted(signal);
         return result;
     } finally {

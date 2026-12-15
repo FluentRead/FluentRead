@@ -151,7 +151,6 @@
           v-if="displayMode !== 'off' && activeCue && (displayMode !== 'translation-only' || Boolean(activeCueTranslation))"
           class="fr-local-media-overlay"
           data-local-media-overlay
-          aria-live="polite"
         >
           <template v-for="line in overlayOrder" :key="line">
             <p v-if="line === 'original' && displayMode !== 'translation-only'" class="fr-local-media-overlay-source" data-local-media-cue-source>
@@ -186,19 +185,24 @@
           </div>
         </div>
 
-        <ol class="fr-local-media-sentence-list" data-local-media-sentences>
+        <ol
+          class="fr-local-media-sentence-list"
+          data-local-media-sentences
+          :style="sentenceListStyle"
+          @scroll.passive="onSentenceListScroll"
+        >
           <li
-            v-for="(item, idx) in sentenceRows"
+            v-for="item in visibleSentenceRows"
             :key="item.sentence.id"
             class="fr-local-media-sentence-item"
-            :class="{'is-current': idx === activeSentenceIndex}"
+            :class="{'is-current': item.index === activeSentenceIndex}"
           >
             <button
               type="button"
               class="fr-local-media-sentence-btn"
-              :data-sentence-index="idx"
-              :aria-current="idx === activeSentenceIndex ? 'true' : undefined"
-              @click="selectSentence(idx)"
+              :data-sentence-index="item.index"
+              :aria-current="item.index === activeSentenceIndex ? 'true' : undefined"
+              @click="selectSentence(item.index)"
             >
               <time class="fr-local-media-time">{{ formatMediaTimestamp(item.sentence.startMs) }}</time>
               <span v-if="displayMode === 'off'" class="fr-local-media-sentence-hidden" data-local-media-sentence-hidden>
@@ -247,7 +251,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch} from 'vue';
+import {computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch} from 'vue';
 import type {Config, VideoSubtitleDisplayMode} from '@/src/core/config/model';
 import type {VideoSubtitleShortcutMenuMode} from '@/src/core/config/videoSubtitleShortcut';
 import {useUiI18n} from '@/src/ui/i18n';
@@ -270,6 +274,7 @@ import type {LocalMediaDecodePorts} from './audioDecoder';
 import {
     LocalMediaTranscriptionSession,
     buildLocalMediaExport,
+    type LocalMediaCue,
     type LocalMediaExportMode,
     type LocalMediaSessionSnapshot,
 } from './transcriptionService';
@@ -386,10 +391,34 @@ const statusText = computed(() => {
     return t('video.localMedia.phaseReady', {count: state.totalCues});
 });
 
-const activeCue = computed(() => {
-    const time = currentTimeMs.value;
-    return snapshot.value.cues.find(cue => time >= cue.startMs && time < cue.startMs + cue.durationMs) ?? null;
-});
+const VIRTUAL_ITEM_HEIGHT_PX = 56;
+const VIRTUAL_VIEWPORT_HEIGHT_PX = 240;
+const VIRTUAL_OVERSCAN = 6;
+const VIRTUALIZE_THRESHOLD = 40;
+
+function findCueAtTime(cues: readonly LocalMediaCue[], timeMs: number): LocalMediaCue | null {
+    let low = 0;
+    let high = cues.length - 1;
+    let candidate = -1;
+    while (low <= high) {
+        const mid = (low + high) >> 1;
+        if (cues[mid].startMs <= timeMs) {
+            candidate = mid;
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if (candidate < 0) return null;
+    const cue = cues[candidate];
+    return timeMs < cue.startMs + cue.durationMs ? cue : null;
+}
+
+function cueTimelineKey(cues: readonly LocalMediaCue[]): string {
+    return cues.map(cue => `${cue.startMs}\u001e${cue.durationMs}\u001e${cue.text}`).join('\u001f');
+}
+
+const activeCue = computed(() => findCueAtTime(snapshot.value.cues, currentTimeMs.value));
 
 const activeCueTranslation = computed(() => {
     const cue = activeCue.value;
@@ -397,18 +426,81 @@ const activeCueTranslation = computed(() => {
     return displayMode.value === 'bilingual' && cue.translation === cue.text ? '' : cue.translation;
 });
 
-const sentences = computed(() => buildVideoSentenceTimeline(snapshot.value.cues));
-const sentenceIndex = computed(() => createVideoSentenceTimeIndex(sentences.value));
+let lastTimelineKey = '';
+const sentences = shallowRef<ReturnType<typeof buildVideoSentenceTimeline>>([]);
+const sentenceIndex = shallowRef(createVideoSentenceTimeIndex([]));
 
-const sentenceRows = computed(() => sentences.value.map(sentence => {
-    const translatedParts = sentence.cueIndices
-        .map(cueIndex => snapshot.value.cues[cueIndex]?.translation?.trim() || '')
-        .filter(Boolean);
+watch(() => snapshot.value.cues, nextCues => {
+    const nextKey = cueTimelineKey(nextCues);
+    if (nextKey === lastTimelineKey) return;
+    lastTimelineKey = nextKey;
+    const nextSentences = buildVideoSentenceTimeline(nextCues);
+    sentences.value = nextSentences;
+    sentenceIndex.value = createVideoSentenceTimeIndex(nextSentences);
+    if (activeSentenceIndex.value >= nextSentences.length) activeSentenceIndex.value = 0;
+}, {flush: 'sync'});
+
+const scrollTop = ref(0);
+let scrollFrameId: number | null = null;
+
+function cancelScrollFrame(): void {
+    if (scrollFrameId !== null) {
+        cancelAnimationFrame(scrollFrameId);
+        scrollFrameId = null;
+    }
+}
+
+function onSentenceListScroll(event: Event): void {
+    const target = event.currentTarget as HTMLElement;
+    if (scrollFrameId !== null) return;
+    scrollFrameId = requestAnimationFrame(() => {
+        scrollFrameId = null;
+        scrollTop.value = target.scrollTop;
+    });
+}
+
+const virtualWindow = computed(() => {
+    const total = sentences.value.length;
+    if (total <= VIRTUALIZE_THRESHOLD) {
+        return {start: 0, end: total, topPaddingPx: 0, bottomPaddingPx: 0};
+    }
+    const visibleCount = Math.ceil(VIRTUAL_VIEWPORT_HEIGHT_PX / VIRTUAL_ITEM_HEIGHT_PX) + VIRTUAL_OVERSCAN * 2;
+    const start = Math.max(0, Math.min(total - visibleCount, Math.floor(scrollTop.value / VIRTUAL_ITEM_HEIGHT_PX) - VIRTUAL_OVERSCAN));
+    const end = Math.min(total, start + visibleCount);
     return {
-        sentence,
-        translation: translatedParts.join(' '),
+        start,
+        end,
+        topPaddingPx: start * VIRTUAL_ITEM_HEIGHT_PX,
+        bottomPaddingPx: (total - end) * VIRTUAL_ITEM_HEIGHT_PX,
     };
-}));
+});
+
+const sentenceListStyle = computed(() => (
+    virtualWindow.value.topPaddingPx > 0 || virtualWindow.value.bottomPaddingPx > 0
+        ? `padding-top:${virtualWindow.value.topPaddingPx}px;padding-bottom:${virtualWindow.value.bottomPaddingPx}px`
+        : undefined
+));
+
+const visibleSentenceRows = computed(() => {
+    const list = sentences.value;
+    const cues = snapshot.value.cues;
+    const {start, end} = virtualWindow.value;
+    const rows: Array<{index: number; sentence: typeof list[number]; translation: string}> = [];
+    for (let index = start; index < end; index += 1) {
+        const sentence = list[index];
+        const translatedParts: string[] = [];
+        for (const cueIndex of sentence.cueIndices) {
+            const translated = cues[cueIndex].translation?.trim();
+            if (translated) translatedParts.push(translated);
+        }
+        rows.push({
+            index,
+            sentence,
+            translation: translatedParts.join(' '),
+        });
+    }
+    return rows;
+});
 
 const canExport = computed(() => {
     if (busy.value || snapshot.value.cues.length === 0) return false;
@@ -446,6 +538,8 @@ function loadFile(file: File): void {
     objectUrl.value = URL.createObjectURL(file);
     currentTimeMs.value = 0;
     activeSentenceIndex.value = 0;
+    scrollTop.value = 0;
+    cancelScrollFrame();
     playbackAssist.value = 'off';
     pausedAtEnd.value = false;
 }
@@ -471,6 +565,8 @@ function clearFile(): void {
     validationError.value = '';
     currentTimeMs.value = 0;
     activeSentenceIndex.value = 0;
+    scrollTop.value = 0;
+    cancelScrollFrame();
     playbackAssist.value = 'off';
     pausedAtEnd.value = false;
 }
@@ -651,10 +747,6 @@ function exportSubtitles(): void {
     (props.downloadFile ?? downloadTextFile)(output.filename, output.text, output.mime);
 }
 
-watch(sentences, next => {
-    if (activeSentenceIndex.value >= next.length) activeSentenceIndex.value = 0;
-});
-
 watch(canOperate, allowed => {
     if (!allowed) suspendActiveWork();
 });
@@ -673,6 +765,7 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
+    cancelScrollFrame();
     syncShortcutListener(false);
     session.destroy();
     revokeCurrentUrl();

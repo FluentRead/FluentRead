@@ -142,4 +142,30 @@ describe('official site rule updates', () => {
         await expect(updater.refresh()).resolves.toBeNull();
         expect(ports.writeCachedEnvelope).not.toHaveBeenCalled();
     });
+
+    it('uses runtime abort context for download timeout without relying on AbortSignal.timeout and cleans up timers', async () => {
+        vi.useFakeTimers();
+        const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+        Object.defineProperty(AbortSignal, 'timeout', {configurable: true, value: undefined});
+        try {
+            const ports = makePorts(101);
+            let notifyFetch!: () => void;
+            const fetchStarted = new Promise<void>(resolve => { notifyFetch = resolve; });
+            ports.fetch.mockImplementation((_url, init) => {
+                notifyFetch();
+                return new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), {once: true});
+                });
+            });
+            const updater = createOfficialSiteRuleUpdates(ports);
+            const refreshing = updater.refresh();
+            await fetchStarted;
+            await vi.advanceTimersByTimeAsync(12_000);
+            await expect(refreshing).resolves.toMatchObject({revision: 101});
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            if (descriptor) Object.defineProperty(AbortSignal, 'timeout', descriptor);
+            vi.useRealTimers();
+        }
+    });
 });

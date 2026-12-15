@@ -5,7 +5,10 @@ import {
 } from '@/src/features/video-subtitle/sharedModelDirectory';
 import {getVideoAiModelFileSets} from '@/src/features/video-subtitle/modelFiles';
 import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
-import {translateSharedVideoModelText} from '@/src/features/settings/model/sharedVideoModelText';
+import {registerUiLanguageBundle, translate, translateLegacyText} from '@/src/core/i18n';
+import {sharedVideoModelChineseMessages, sharedVideoModelLegacyText, sharedVideoModelMessages} from '@/src/core/i18n/messages/sharedVideoModel';
+import {UI_LANGUAGE_BUNDLES} from '@/src/core/i18n/bundles';
+import {currentUserscriptLanguageBundle, zhCNMessages as userscriptZhCNMessages} from '../userscript/languageBundles';
 
 afterEach(() => {vi.unstubAllGlobals();});
 
@@ -13,11 +16,24 @@ const url = sharedModelFileUrl('tiny', 'config.json');
 const data = () => new Response('valid model bytes', {headers: {'Content-Length': '17'}});
 
 describe('user-authorized shared Whisper directory', () => {
-    it.each(['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const)('keeps shared-directory copy local to the extension settings in %s', language => {
-        expect(translateSharedVideoModelText('跨浏览器共享模型', language)).toBeTruthy();
-        expect(translateSharedVideoModelText('existing unrelated label', language)).toBeUndefined();
-        if (language === 'en-US') expect(translateSharedVideoModelText('跨浏览器共享模型', language)).toBe('Share models across browsers');
-        if (language === 'zh-TW') expect(translateSharedVideoModelText('跨浏览器共享模型', language)).toBe('跨瀏覽器共享模型');
+    it.each(['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const)('converges shared-directory copy into authoritative i18n catalog for %s while excluding userscript bundle', language => {
+        const expectedTitle = sharedVideoModelMessages[language]['video.sharedModel.title'];
+        expect(expectedTitle).toBeTruthy();
+        if (language === 'zh-CN') {
+            expect(translate('video.sharedModel.title', language)).toBe(sharedVideoModelChineseMessages['video.sharedModel.title']);
+            expect(userscriptZhCNMessages).not.toHaveProperty('video.sharedModel.title');
+            return;
+        }
+        registerUiLanguageBundle(language, UI_LANGUAGE_BUNDLES[language]);
+        expect(UI_LANGUAGE_BUNDLES[language].messages['video.sharedModel.title']).toBe(expectedTitle);
+        expect(translate('video.sharedModel.title', language)).toBe(expectedTitle);
+        expect(UI_LANGUAGE_BUNDLES[language].legacyText['无法打开共享模型目录，请重试']).toBe(sharedVideoModelLegacyText[language]['无法打开共享模型目录，请重试']);
+        expect(translateLegacyText('无法打开共享模型目录，请重试', language)).toBe(sharedVideoModelLegacyText[language]['无法打开共享模型目录，请重试']);
+        const projected = currentUserscriptLanguageBundle(language);
+        expect(projected.messages).not.toHaveProperty('video.sharedModel.title');
+        expect(projected.legacyText).not.toHaveProperty('无法打开共享模型目录，请重试');
+        if (language === 'en-US') expect(expectedTitle).toBe('Share models across browsers');
+        if (language === 'zh-TW') expect(expectedTitle).toBe('跨瀏覽器共享模型');
     });
     it.each(['open', 'request', 'transaction', 'abort'].flatMap(phase => [false, true].map(withError => [phase, withError] as const)))('surfaces IndexedDB %s failures (%s) and closes opened connections', async (phase, withError) => {
         const f = sharedDirectoryFixture();

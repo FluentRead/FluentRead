@@ -187,13 +187,16 @@ describe('wxt.config extracted helpers', () => {
         expect(bundle['style.css']!.code).toBe('\uFFFF');
     });
 
-    it('resolveExtensionBuildBudget 与拆分前生产/开发各平台字节上限严格一致', () => {
+    it('resolveExtensionBuildBudget 按 JSPI / Asyncify 变体执行收紧后的生产预算与开发预算', () => {
         expect(assetHelpers.resolveExtensionBuildBudget('chrome', true, false)).toBe(70_000_000);
         expect(assetHelpers.resolveExtensionBuildBudget('chrome', true, true)).toBe(170_000_000);
-        expect(assetHelpers.resolveExtensionBuildBudget('chrome', false)).toBe(50_844_250);
-        expect(assetHelpers.resolveExtensionBuildBudget('edge', false)).toBe(50_839_250);
-        expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(59_899_250);
-        expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(59_905_250);
+        expect(assetHelpers.resolveExtensionBuildBudget('chrome', false)).toBe(48_000_000);
+        expect(assetHelpers.resolveExtensionBuildBudget('edge', false)).toBe(48_000_000);
+        expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(56_000_000);
+        expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(56_000_000);
+        expect(assetHelpers.resolveExtensionBuildBudget('chrome', false)).toBeLessThan(
+            assetHelpers.resolveExtensionBuildBudget('firefox', false),
+        );
     });
 
     it('pruneSafariDisallowedPublicAssets 仅在 Safari 构建中剔除赞赏二维码 misc/approve.jpg，保留其他平台', () => {

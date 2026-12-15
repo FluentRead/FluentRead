@@ -1,5 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
+import {createSynchronousDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import {createTranslationSourceSnapshot} from '@/src/core/translation/serialization';
 import {createInlineCodePacket, getInlineCodeClass, inlineCodeNodesAreAllowed} from '@/src/core/translation/inlineCodeProtocol';
 
@@ -301,5 +302,66 @@ describe('inline code packet defensive boundaries', () => {
         expect(packet.isCurrent()).toBe(false);
         const f = fixture();
         expect(f.packet!.decode(`${f.packet!.source}__FRCODE_rogue__`)).toBeNull();
+    });
+
+    it('reuses synchronous DOM style cache, honors contenteditable=false, document-surface notranslate shells, and protectionOptions', () => {
+        // 1. Style caching: standalone & inside outer synchronous cache, getComputedStyle is called at most once per unique element.
+        const cached = fixture('<section><p>Use <code>fetch()</code> before <code>parse()</code> now.</p></section>');
+        const getComputedStyleSpy = vi.fn((_el: Element) => cached.style);
+        Object.defineProperty(cached.document.defaultView, 'getComputedStyle', {configurable: true, value: getComputedStyleSpy});
+        const outerCache = createSynchronousDomReadCache(false);
+        const packetInOuter = withSynchronousDomReadCache(outerCache, () => createInlineCodePacket(cached.owner, cached.snapshot, () => false));
+        expect(packetInOuter).not.toBeNull();
+        const uniqueChecked = new Set(getComputedStyleSpy.mock.calls.map(([el]) => el));
+        expect(getComputedStyleSpy).toHaveBeenCalledTimes(uniqueChecked.size);
+        // Second call within the same outer cache makes ZERO extra getComputedStyle calls!
+        expect(withSynchronousDomReadCache(outerCache, () => packetInOuter!.isCurrent())).toBe(true);
+        expect(getComputedStyleSpy).toHaveBeenCalledTimes(uniqueChecked.size);
+
+        // 2. contenteditable="false" on an ancestor is allowed, while contenteditable="true" is rejected.
+        const readOnlyHost = fixture('<div contenteditable="false"><p>Read <code>alpha</code> now.</p></div>');
+        Object.defineProperty(readOnlyHost.document.querySelector('[contenteditable="false"]')!, 'isContentEditable', {value: false});
+        const readOnlySnapshot = createTranslationSourceSnapshot(readOnlyHost.owner);
+        expect(createInlineCodePacket(readOnlyHost.owner, readOnlySnapshot, () => false)).not.toBeNull();
+
+        // 3. Document-surface root notranslate/translate="no" shell is allowed, while nested notranslate is blocked unless overridden.
+        const rootShell = fixture('<p>Call <code>run()</code> now.</p>');
+        rootShell.document.documentElement.setAttribute('translate', 'no');
+        rootShell.document.body.classList.add('notranslate');
+        const rootShellSnapshot = createTranslationSourceSnapshot(rootShell.owner);
+        expect(createInlineCodePacket(rootShell.owner, rootShellSnapshot, () => false)).not.toBeNull();
+
+        const nestedNoTranslate = fixture('<div class="notranslate"><p>Call <code>run()</code> now.</p></div>');
+        const appShell = nestedNoTranslate.document.querySelector('div')!;
+        const allowRule = {allowNoTranslate: (el: Element) => el === appShell};
+        const allowAppShell = {allowTopLevelApplicationShell: true};
+        const blockedAppShell = {allowTopLevelApplicationShell: true, protectedElement: appShell};
+        const nestedSnapshot = createTranslationSourceSnapshot(nestedNoTranslate.owner, undefined, undefined, allowRule);
+        expect(createInlineCodePacket(nestedNoTranslate.owner, nestedSnapshot, () => false)).toBeNull();
+        expect(createInlineCodePacket(nestedNoTranslate.owner, nestedSnapshot, () => false, {
+            protectionOptions: allowRule,
+        })).not.toBeNull();
+        expect(createInlineCodePacket(nestedNoTranslate.owner, createTranslationSourceSnapshot(nestedNoTranslate.owner, undefined, undefined, allowAppShell), () => false, {
+            protectionOptions: allowAppShell,
+        })).not.toBeNull();
+        expect(createInlineCodePacket(nestedNoTranslate.owner, nestedSnapshot, () => false, {
+            protectionOptions: blockedAppShell,
+        })).toBeNull();
+
+        // 4. protectionOptions.isExcludedElement blocks excluded ancestors even when textNodes is empty.
+        const excluded = fixture('<div class="skip"><p>Call <code>run()</code> now.</p></div>');
+        expect(inlineCodeNodesAreAllowed(excluded.owner, [], [], () => false, {
+            protectionOptions: {isExcludedElement: el => el.classList.contains('skip')},
+        })).toBe(false);
+
+        // 5. Throwing shouldStayOriginal fails closed; null/hidden ancestor styles fail closed.
+        const throwing = fixture();
+        expect(inlineCodeNodesAreAllowed(throwing.owner, [], [], () => { throw new Error('rule error'); }, {})).toBe(false);
+        const nullBodyStyle = fixture();
+        Object.defineProperty(nullBodyStyle.document.defaultView, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => (el === nullBodyStyle.document.body ? null : nullBodyStyle.style),
+        });
+        expect(inlineCodeNodesAreAllowed(nullBodyStyle.owner, [], [], () => false, {})).toBe(false);
     });
 });

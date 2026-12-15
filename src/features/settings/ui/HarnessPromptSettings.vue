@@ -13,7 +13,7 @@
         <button type="button" @click="restore">恢复默认</button>
       </div>
       <textarea ref="editor" v-model="prompt" data-i18n-ignore :maxlength="HARNESS_PROMPT_MAX_LENGTH"
-        :placeholder="defaultPrompt" :aria-label="translateLegacy('提示词内容')" spellcheck="false" />
+        :placeholder="defaultPrompt" :aria-label="t('settings.harness.promptContent')" spellcheck="false" />
       <div class="harness-prompt-variables">
         <span>点击插入占位符</span>
         <button v-for="variable in HARNESS_PROMPT_VARIABLES" :key="variable.token" type="button"
@@ -35,7 +35,7 @@ import SegmentedControl from './components/SegmentedControl.vue';
 import {useSettingsActionContext} from '../model/useSettingsActionContext';
 
 const props = defineProps<{preferences: HarnessPreferences}>();
-const {translateLegacy, language} = useUiI18n();
+const {t, translateLegacy, language} = useUiI18n();
 const selected = ref<string | number>('system');
 const editor = ref<HTMLTextAreaElement | null>(null);
 const actionContext = useSettingsActionContext(() => true, () => [props.preferences, selected.value]);

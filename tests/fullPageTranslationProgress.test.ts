@@ -548,14 +548,26 @@ describe('进度面板组件实时订阅与显隐', () => {
     const mounted: (() => void)[] = [];
     unmount = [];
     vi.stubGlobal('window', {location: {href: 'https://news.example.com/article'}, matchMedia: () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()})});
+    const storeModule = {config, subscribeConfig: (fn: typeof publishConfig) => {publishConfig = fn; return vi.fn();}};
+    const vueModule = {...vue, onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => unmount.push(fn)};
+    const themeExports: Record<string, any> = {};
+    const themeCode = ts.transpileModule(readFileSync('src/ui/useThemeMode.ts', 'utf8'), {
+      compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022},
+    }).outputText;
+    new Function('require', 'exports', themeCode)((id: string) => {
+      if (id === 'vue') return vueModule;
+      if (id === '@/src/services/config/store') return storeModule;
+      throw new Error(`Unexpected import in useThemeMode: ${id}`);
+    }, themeExports);
     const exports: Record<string, any> = {};
     new Function('require', 'exports', compiled)((id: string) => {
-      if (id === 'vue') return {...vue, onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => unmount.push(fn)};
+      if (id === 'vue') return vueModule;
       if (id.endsWith('/progress')) return progressApi;
       if (id === './progressPanelVisibility') return {createProgressPanelVisibility};
       if (id === '@/src/platform/dom/visualViewport') return {getSafeVisualViewportRect: () => ({left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800}), observeVisualViewport: () => () => {}};
       if (id.endsWith('/site-rules/domain')) return siteDomainApi;
-      if (id.endsWith('/store')) return {config, subscribeConfig: (fn: typeof publishConfig) => {publishConfig = fn; return vi.fn();}};
+      if (id.endsWith('/store')) return storeModule;
+      if (id.endsWith('/useThemeMode')) return themeExports;
       if (id.endsWith('/i18n')) return {useUiI18n: () => ({t: (key: string) => key})};
       throw new Error(`Unexpected import: ${id}`);
     }, exports);
@@ -818,6 +830,15 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
       expect(compiled.parseErrors).toEqual([]);
       // 仅以同步 slot 端口代替 CSS 过渡；完整业务模板、Vue响应式、DOM事件均实际运行。
       const TransitionPort = vue.defineComponent({inheritAttrs: false, props: {name: String}, setup: (_props, {slots}) => () => slots.default?.()});
+      const themeExports: Record<string, any> = {};
+      const themeCode = ts.transpileModule(readFileSync('src/ui/useThemeMode.ts', 'utf8'), {
+        compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022},
+      }).outputText;
+      new Function('require', 'exports', themeCode)((id: string) => {
+        if (id === 'vue') return vue;
+        if (id === '@/src/services/config/store') return store;
+        throw new Error(`Unexpected full progress theme dependency ${id}`);
+      }, themeExports);
       const module = {exports: {} as {default: vue.Component}};
       new Function('require', 'exports', 'module', compiled.code)((id: string) => {
         if (id === 'vue') return {...vue, Transition: TransitionPort};
@@ -826,6 +847,7 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
         if (id === '@/src/platform/dom/visualViewport') return {getSafeVisualViewportRect: () => ({left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800}), observeVisualViewport: () => () => {}};
         if (id === '@/src/services/config/store') return store;
         if (id === '@/src/core/site-rules/domain') return siteDomainApi;
+        if (id === '@/src/ui/useThemeMode') return themeExports;
         if (id === '@/src/ui/i18n') return i18n;
         throw new Error(`Unexpected full progress template dependency ${id}`);
       }, module.exports, module);

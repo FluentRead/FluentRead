@@ -962,6 +962,7 @@ describe('userscript browser shim injection', () => {
         }
         const extensionOnlyRuntimeKeys = Object.keys(extension).filter(key =>
             (key.startsWith('video.course.') && key !== 'video.course.auto')
+            || key.startsWith('video.sharedModel.')
             || key.startsWith('area.error.')
             || key.startsWith('selection.dictionary.')
             || key.startsWith('settings.personalCorrections.')
@@ -2860,4 +2861,21 @@ describe('userscript 2-tier CSS split and compression', () => {
         expect(restoredOptions).not.toContain('--dead:1');
         expect(bundle).not.toHaveProperty('fixture.css');
     }, 30_000);
+
+    it('imports Vite APIs exclusively from vite-userscript and disables Vue Options API in Zotero Vite config', () => {
+        const root = process.cwd();
+        const userscriptBuildFiles = [
+            'userscript/vite.config.ts',
+            'userscript/vite-plugins/browserShimPlugin.ts',
+            'userscript/vite-plugins/catalogPlugin.ts',
+            'userscript/vite-plugins/cssBundlePlugin.ts',
+            'userscript/vite-plugins/notices.ts',
+        ];
+        for (const relPath of userscriptBuildFiles) {
+            const source = readFileSync(resolve(root, relPath), 'utf8');
+            expect(source, `${relPath} must not import root vite`).not.toMatch(/from\s+['"]vite['"]/u);
+        }
+        const zoteroViteConfig = readFileSync(resolve(root, 'integrations/zotero/vite.config.ts'), 'utf8');
+        expect(zoteroViteConfig).toContain('__VUE_OPTIONS_API__: false');
+    });
 });

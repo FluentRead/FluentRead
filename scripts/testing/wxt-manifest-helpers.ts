@@ -17,21 +17,13 @@ import {
     GOOGLE_DRIVE_SCOPES,
 } from '../../src/platform/google-drive/constants';
 
-export const EXTENSION_HOST_PERMISSIONS: readonly string[] = [
-    '<all_urls>',
-    'https://translate.google.com/*',
-    'https://translate.google.co.uk/*',
-    'https://translate.googleapis.com/*',
-    'https://dev.microsofttranslator.com/*',
-    'https://*.tts.speech.microsoft.com/*',
-    'https://deeplx.1stg.me/*',
-    'https://freeapi.fanyimao.cn/*',
-    'https://api.deeplx.org/*',
-    'http://localhost/*',
-    'http://127.0.0.1/*',
-    'http://*/*',
-    'https://*/*',
-];
+/**
+ * Chrome / Edge MV3 与 Firefox MV2 的统一主机权限：
+ * `<all_urls>` 已完整覆盖任意网页翻译、可见标签页截图、DNR 请求头适配（`declarativeNetRequestWithHostAccess`）
+ * 以及用户自配本地/云端翻译端点，不再叠加冗余的 HTTP/HTTPS 通配、loopback 或具体免费服务域名，
+ * 与 Safari 收敛口径保持一致并精简商店权限披露面。
+ */
+export const EXTENSION_HOST_PERMISSIONS: readonly string[] = ['<all_urls>'];
 
 /**
  * Safari MV2 将 host_permissions 合并入 permissions；仅保留 <all_urls>，

@@ -31,6 +31,9 @@ env:
   PINNED_BINARYEN_TAG: "version_123"
   PINNED_ORT_COMMIT: "b7804b056c"
   PINNED_WLLAMA_TAG: "3.6.1"
+  PINNED_WHISPER_TINY_COMMIT: "ff4177021cc41f7db950912b73ea4fdf7d01d8e7"
+  PINNED_ONNX_PY_VERSION: "1.17.0"
+  PINNED_FLATBUFFERS_PY_VERSION: "25.2.10"
 
 jobs:
   build-onnx:
@@ -96,9 +99,21 @@ jobs:
       - name: Install pinned Binaryen (${{ env.PINNED_BINARYEN_TAG }})
         if: steps.guard.outputs.run == 'true'
         run: |
+          set -euo pipefail
           archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 --output "${RUNNER_TEMP}/${archive}" \
-            "https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}/${archive}"
+          base_url="https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
+            --output "${RUNNER_TEMP}/${archive}" \
+            "${base_url}/${archive}"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 60 \
+            --output "${RUNNER_TEMP}/${archive}.sha256" \
+            "${base_url}/${archive}.sha256"
+          expected_sha256="$(awk '{print $1; exit}' "${RUNNER_TEMP}/${archive}.sha256")"
+          if [[ ! "${expected_sha256}" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Invalid Binaryen SHA-256 digest: ${expected_sha256}" >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "${expected_sha256}" "${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
           tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-${PINNED_BINARYEN_TAG}/bin" >> "$GITHUB_PATH"
           wasm-opt --version
@@ -106,28 +121,31 @@ jobs:
       - name: Optionally download pinned ONNX models for exact operator extraction
         if: steps.guard.outputs.run == 'true' && inputs.extract_ops_from_models == true
         run: |
+          set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/onnx-models"
-          pip3 install --break-system-packages onnx flatbuffers
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_det.onnx" \
+          pip3 install --break-system-packages --no-cache-dir \
+            "onnx==${PINNED_ONNX_PY_VERSION}" \
+            "flatbuffers==${PINNED_FLATBUFFERS_PY_VERSION}"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_det.onnx" \
             "https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/detection/PP-OCRv6_small_det.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_rec.onnx" \
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_rec.onnx" \
             "https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/recognition/PP-OCRv6_small_rec.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/lama-manga-dynamic.onnx" \
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/lama-manga-dynamic.onnx" \
             "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/ee4ed4a8447b6730fc41d34f90876b6c48af925a/lama-manga-dynamic.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-encoder.onnx" \
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-encoder.onnx" \
             "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/encoder_model_quantized.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-decoder.onnx" \
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-decoder.onnx" \
             "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/decoder_model_merged_quantized.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/kokoro-v1.1.onnx" \
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/kokoro-v1.1.onnx" \
             "https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX/resolve/6cc0f0d2ebe369a68b0df87c2b65c1af8c0ac3e3/onnx/model.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q4.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/encoder_model_q4.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q4.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/decoder_model_merged_q4.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q8.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/encoder_model_quantized.onnx"
-          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q8.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/decoder_model_merged_quantized.onnx"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q4.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/encoder_model_q4.onnx"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q4.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/decoder_model_merged_q4.onnx"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q8.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/encoder_model_quantized.onnx"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q8.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/decoder_model_merged_quantized.onnx"
 
       - name: Build minimal ONNX Runtime WASM (${{ matrix.variant }})
         if: steps.guard.outputs.run == 'true'
@@ -222,9 +240,21 @@ jobs:
 
       - name: Install pinned Binaryen (${{ env.PINNED_BINARYEN_TAG }})
         run: |
+          set -euo pipefail
           archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 --output "${RUNNER_TEMP}/${archive}" \
-            "https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}/${archive}"
+          base_url="https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
+            --output "${RUNNER_TEMP}/${archive}" \
+            "${base_url}/${archive}"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 60 \
+            --output "${RUNNER_TEMP}/${archive}.sha256" \
+            "${base_url}/${archive}.sha256"
+          expected_sha256="$(awk '{print $1; exit}' "${RUNNER_TEMP}/${archive}.sha256")"
+          if [[ ! "${expected_sha256}" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Invalid Binaryen SHA-256 digest: ${expected_sha256}" >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "${expected_sha256}" "${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
           tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-${PINNED_BINARYEN_TAG}/bin" >> "$GITHUB_PATH"
           wasm-opt --version

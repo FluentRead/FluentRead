@@ -3156,12 +3156,6 @@ watch([parsedDocument, readerTab], ([document], [previousDocument]) => {
   const revision = readerZoomRevision;
   void nextTick().then(() => {if (revision === readerZoomRevision) bindReaderZoomGestures();});
 }, {flush: 'sync'});
-onUnmounted(() => {
-  clearReaderZoomGestures();
-  stopRichFrameListeners?.();
-  stopRichFrameListeners = undefined;
-  revokeEpubAssets();
-});
 
 let richPreviewTimer: ReturnType<typeof setTimeout> | undefined;
 const pendingRichSegmentIds = new Set<number>();
@@ -3404,7 +3398,6 @@ async function activateOutlineRow(row: DocumentOutlineRow): Promise<void> {
 
 const hasOutline = computed(() => isPdfDocument.value || outlineRows.value.length > 0);
 const activeSidebarTab = computed(() => hasOutline.value ? sidebarTab.value : 'files');
-onUnmounted(() => clearTimeout(richPreviewTimer));
 
 const docxParts = computed(() => parsedDocument.value?.binary?.kind === 'docx' || parsedDocument.value?.binary?.kind === 'doc'
   ? parsedDocument.value.binary.parts
@@ -5444,6 +5437,11 @@ async function openStashedReaderArticle(id: string): Promise<void> {
 }
 
 onUnmounted(() => {
+  clearReaderZoomGestures();
+  stopRichFrameListeners?.();
+  stopRichFrameListeners = undefined;
+  revokeEpubAssets();
+  clearTimeout(richPreviewTimer);
   window.removeEventListener('resize', positionDownloadPanel);
   disposed = true;
   readingMemoryRefreshEpoch += 1;

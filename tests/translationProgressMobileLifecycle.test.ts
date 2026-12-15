@@ -4,6 +4,8 @@
  * 主要内容：用真实 progress/visibility/visualViewport 模块验证键盘和平移后的 inline 几何、横竖屏、后台与 bfcache 返回、会话限定重试/定位、隐藏/恢复以及卸载取消队列。
  * 模块边界：仅配置和语言为受控业务端口，使用 Vue 官方编译器与 Linkedom renderer；不把模拟视口数据或 DOM 事件当作移动设备、CSS 实际排版或真实软键盘验收。
  */
+import {readFileSync} from 'node:fs';
+import ts from 'typescript';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import * as Vue from 'vue';
 import {parseHTML} from 'linkedom';
@@ -42,6 +44,16 @@ function mountPanel() {
   let publishConfig: (value: typeof config) => void = () => {};
   const stopConfig = vi.fn(), stopProgress = vi.fn();
   const TransitionPort = Vue.defineComponent({inheritAttrs: false, props: {name: String}, setup: (_props, {slots}) => () => slots.default?.()});
+  const storeModule = {config, subscribeConfig: (listener: typeof publishConfig) => {publishConfig = listener; return stopConfig;}};
+  const themeExports: Record<string, unknown> = {};
+  const themeCode = ts.transpileModule(readFileSync('src/ui/useThemeMode.ts', 'utf8'), {
+    compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022},
+  }).outputText;
+  new Function('require', 'exports', themeCode)((id: string) => {
+    if (id === 'vue') return Vue;
+    if (id === '@/src/services/config/store') return storeModule;
+    throw new Error(`Unexpected progress theme import: ${id}`);
+  }, themeExports);
   const exports: {default?: Vue.Component} = {};
   new Function('require', 'exports', compiled.code)((id: string) => {
     if (id === 'vue') return {...Vue, Transition: TransitionPort};
@@ -53,7 +65,8 @@ function mountPanel() {
     if (id === './progressPanelVisibility') return {createProgressPanelVisibility};
     if (id === '@/src/platform/dom/visualViewport') return visualViewport;
     if (id === '@/src/core/site-rules/domain') return domain;
-    if (id === '@/src/services/config/store') return {config, subscribeConfig: (listener: typeof publishConfig) => {publishConfig = listener; return stopConfig;}};
+    if (id === '@/src/services/config/store') return storeModule;
+    if (id === '@/src/ui/useThemeMode') return themeExports;
     if (id === '@/src/ui/i18n') return {useUiI18n: () => ({t: (key: string) => key})};
     throw new Error(`Unexpected progress component import: ${id}`);
   }, exports);

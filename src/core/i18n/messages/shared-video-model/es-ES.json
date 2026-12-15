@@ -1,0 +1,41 @@
+{
+  "messages": {
+    "video.sharedModel.title": "Compartir modelos entre navegadores",
+    "video.sharedModel.available": "Disponible en la carpeta compartida",
+    "video.sharedModel.removeLocalCopy": "Eliminar la copia de este navegador",
+    "video.sharedModel.moveToShared": "Mover a la carpeta compartida",
+    "video.sharedModel.moving": "Migrando modelo…",
+    "video.sharedModel.downloadToShared": "Descargar en la carpeta compartida",
+    "video.sharedModel.helpLabel": "Ayuda sobre la carpeta compartida de modelos",
+    "video.sharedModel.helpContent": "Selecciona la misma carpeta en cada navegador. Los archivos de Whisper se guardarán en su subcarpeta FluentRead/whisper. Puedes mover allí los modelos existentes. Al desconectar solo se elimina el permiso de este navegador; los archivos compartidos no se borran.",
+    "video.sharedModel.unsupportedNotice": "Este navegador no admite carpetas compartidas. Los modelos guardados en el navegador siguen disponibles.",
+    "video.sharedModel.statusUnsupported": "Compartir carpetas no está disponible",
+    "video.sharedModel.statusUnconfigured": "Sin conexión; los modelos permanecen en este navegador.",
+    "video.sharedModel.statusAuthorized": "Autorizado; los modelos nuevos se guardarán en la carpeta compartida.",
+    "video.sharedModel.statusNeedsReauth": "Se necesita autorización de nuevo; selecciona la misma carpeta para continuar.",
+    "video.sharedModel.reauthorizeOrChange": "Volver a autorizar o cambiar la carpeta",
+    "video.sharedModel.chooseFolder": "Elegir carpeta compartida",
+    "video.sharedModel.disconnect": "Desconectar",
+    "video.sharedModel.cancelling": "Cancelando…"
+  },
+  "legacy": {
+    "无法打开共享模型目录，请重试": "No se pudo abrir la carpeta compartida de modelos. Inténtalo de nuevo.",
+    "无法断开共享模型目录，请重试": "No se pudo desconectar la carpeta compartida de modelos. Inténtalo de nuevo.",
+    "无法读取共享模型目录状态，请重试": "No se pudo leer el estado de la carpeta compartida de modelos. Inténtalo de nuevo.",
+    "模型迁移失败，请重试": "No se pudo mover el modelo. Inténtalo de nuevo.",
+    "共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹": "La carpeta compartida de modelos necesita autorización de nuevo. Vuelve a seleccionar la misma carpeta en los ajustes de subtítulos de IA locales.",
+    "请先在本地 AI 字幕设置中选择共享模型文件夹": "Primero elige una carpeta compartida de modelos en los ajustes de subtítulos de IA locales.",
+    "浏览器缓存中的模型文件不完整，请先重新下载": "El modelo de la caché del navegador está incompleto. Descárgalo de nuevo antes de continuar.",
+    "共享模型文件校验失败，请重试迁移": "Falló la comprobación del archivo compartido. Vuelve a intentar moverlo.",
+    "共享模型文件长度不完整，请重试": "El archivo compartido del modelo está incompleto. Inténtalo de nuevo.",
+    "共享模型文件响应无效，请重试下载": "La respuesta del archivo compartido del modelo no es válida. Intenta descargarlo de nuevo.",
+    "模型正在使用或下载，请结束后再迁移": "El modelo se está usando o descargando. Deténlo antes de moverlo.",
+    "无法读取模型缓存（读取超时），请重试": "No se pudo leer la caché de modelos (tiempo agotado). Inténtalo de nuevo.",
+    "不支持本地模型缓存": "La caché local de modelos no es compatible",
+    "模型存储空间不足，请清理缓存后重试": "No hay suficiente espacio para el modelo. Borra la caché y vuelve a intentarlo.",
+    "模型下载超时，请检查网络后重试": "Se agotó el tiempo de descarga del modelo. Comprueba tu red y vuelve a intentarlo.",
+    "模型下载已取消": "Descarga del modelo cancelada",
+    "本地模型运行时启动失败，请重试": "No se pudo iniciar el entorno del modelo local. Inténtalo de nuevo.",
+    "取消下载超时": "Se agotó el tiempo al cancelar la descarga"
+  }
+}

@@ -460,4 +460,107 @@ describe('Writing model runtime', () => {
     expect(translateRes).toMatchObject({success: true});
     expect(capturedUsers[1]).not.toContain('本地预检提示');
   });
+
+  it('enforces local privacy protection across writing intents (block, mask, streaming restore, strict translate, and audit)', async () => {
+    // 1. block 模式拦截草稿/要求/上下文并上报 blocked，不创建模型、不记录用量。
+    const blockedConfig = config();
+    blockedConfig.privacyProtection = {enabled: true, mode: 'block', categories: ['email']};
+    const events: Array<{action: string; serviceId: string; hitCount: number}> = [];
+    const recordUsage = vi.fn();
+    const blocked = await createWritingRuntime(() => blockedConfig, recordUsage, event => events.push(event))(
+      {...request, intent: 'reply', draft: 'Send to alice@secret.test'},
+      controller().signal,
+      vi.fn(),
+    );
+    expect(blocked).toMatchObject({success: false, errorCode: 'invalid-request', error: expect.stringContaining('已阻止发送')});
+    expect(mocks.model).not.toHaveBeenCalled();
+    expect(mocks.stream).not.toHaveBeenCalled();
+    expect(recordUsage).not.toHaveBeenCalled();
+    expect(events).toEqual([expect.objectContaining({action: 'blocked', serviceId: 'openai', hitCount: 1})]);
+
+    // 2. 非翻译动作 mask 模式脱敏 instruction/customPrompt/precheckHints/draft/context，流式安全还原且允许省略上下文中的敏感词。
+    events.length = 0;
+    const maskConfig = config();
+    maskConfig.privacyProtection = {enabled: true, mode: 'mask', categories: ['email']};
+    maskConfig.privacyProtectionSecretTerms = ['TOP_SECRET_CODE'];
+    mocks.stream.mockImplementationOnce(async (input: {messages: Array<{content: string}>}) => {
+      const user = input.messages[0]!.content;
+      expect(user).not.toContain('alice@example.test');
+      expect(user).not.toContain('bob@example.test');
+      expect(user).not.toContain('TOP_SECRET_CODE');
+      const token = user.match(/__FRP_[A-P]{24}_0__/u)![0]!;
+      return stream([
+        {type: 'text-delta', text: 'Reply to '},
+        {type: 'text-delta', text: token.slice(0, 4)},
+        {type: 'text-delta', text: token.slice(4)},
+        {type: 'text-delta', text: ' confirmed.'},
+      ]);
+    });
+    const progress = vi.fn();
+    const replyRes = await createWritingRuntime(() => maskConfig, undefined, event => events.push(event))(
+      {
+        ...request,
+        intent: 'reply',
+        instruction: 'Reply to alice@example.test',
+        customPrompt: 'Mention TOP_SECRET_CODE only if needed',
+        precheckHints: ['[email] check bob@example.test'],
+        draft: 'Draft for alice@example.test',
+        context: 'CC bob@example.test',
+      },
+      controller().signal,
+      progress,
+    );
+    expect(replyRes).toMatchObject({success: true, text: 'Reply to alice@example.test confirmed.'});
+    expect(mocks.model.mock.calls[0]![0].privacyProtectionSecretTerms).toEqual([]);
+    const streamed = progress.mock.calls.flatMap(([item]) => item.kind === 'text' ? [item.text] : []);
+    expect(streamed.every(text => !text.includes('__FRP_'))).toBe(true);
+    expect(streamed.at(-1)).toBe('Reply to alice@example.test confirmed.');
+    expect(events).toEqual([expect.objectContaining({action: 'masked', serviceId: 'openai'})]);
+
+    // 3. translate 动作严格要求译文保留草稿中的全部隐私占位符，缺失时拒绝并记录 restore-failed。
+    events.length = 0;
+    mocks.stream.mockImplementationOnce(async (input: {messages: Array<{content: string}>}) => {
+      const user = input.messages[0]!.content;
+      expect(user).not.toContain('alice@example.test');
+      const token = user.match(/__FRP_[A-P]{24}_0__/u)![0]!;
+      return stream([{type: 'text-delta', text: `请发给 ${token}`}]);
+    });
+    const translated = await createWritingRuntime(() => maskConfig, undefined, event => events.push(event))(
+      {...request, intent: 'translate', draft: 'Send to alice@example.test'},
+      controller().signal,
+      vi.fn(),
+    );
+    expect(translated).toMatchObject({success: true, text: '请发给 alice@example.test'});
+    expect(events).toEqual([expect.objectContaining({action: 'masked', serviceId: 'openai'})]);
+
+    events.length = 0;
+    mocks.stream.mockImplementationOnce(async (input: {messages: Array<{content: string}>}) => {
+      const user = input.messages[0]!.content;
+      const token = user.match(/__FRP_[A-P]{24}_0__/u)![0]!;
+      // 流式输出损坏占位符被抑制，终态严格校验失败。
+      return stream([{type: 'text-delta', text: `请发给 ${token.replace('_0__', '_88__')}`}]);
+    });
+    const translateProgress = vi.fn();
+    const brokenTranslate = await createWritingRuntime(() => maskConfig, undefined, event => events.push(event))(
+      {...request, intent: 'translate', draft: 'Send to alice@example.test'},
+      controller().signal,
+      translateProgress,
+    );
+    expect(brokenTranslate).toMatchObject({success: false, errorCode: 'invalid-request', error: expect.stringContaining('未完整保留隐私标记')});
+    expect(translateProgress.mock.calls.filter(([item]) => item.kind === 'text')).toEqual([]);
+    expect(events).toEqual([expect.objectContaining({action: 'restore-failed', serviceId: 'openai'})]);
+
+    // 4. 无痕上下文（privateContext = true）仍执行脱敏，但跳过隐私活动审计。
+    events.length = 0;
+    mocks.stream.mockImplementationOnce(async () => stream([{type: 'text-delta', text: 'Clean reply'}]));
+    const privateRes = await createWritingRuntime(() => maskConfig, undefined, event => events.push(event))(
+      {...request, intent: 'reply', draft: 'Contact alice@example.test'},
+      controller().signal,
+      vi.fn(),
+      undefined,
+      true,
+    );
+    expect(privateRes).toMatchObject({success: true, text: 'Clean reply'});
+    expect(events).toEqual([]);
+  });
 });

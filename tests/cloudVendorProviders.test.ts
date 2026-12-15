@@ -385,6 +385,38 @@ describe('阿里云机器翻译', () => {
         await expect(aliyunTranslation(withProviderSnapshot({origin: 'x'}, config))).rejects.toThrow('阿里云机器翻译返回的不是有效 JSON');
         respond(null);
         await expect(aliyunTranslation(withProviderSnapshot({origin: 'x'}, config))).rejects.toThrow('阿里云机器翻译错误');
+
+        // 超大错误正文（> 32 KiB）有界截断并主动取消底层流，保留安全 HTTP 状态
+        let streamCancelled = false;
+        const hugeErrorStream = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(new Uint8Array(64 * 1024));
+            },
+            cancel() {
+                streamCancelled = true;
+            },
+        });
+        fetchMock.mockResolvedValueOnce(new Response(hugeErrorStream, {status: 502}));
+        await expect(aliyunTranslation(withProviderSnapshot({origin: 'x'}, config))).rejects.toMatchObject({
+            statusCode: 502,
+            message: '阿里云机器翻译请求失败: 502',
+        });
+        expect(streamCancelled).toBe(true);
+
+        // JSON 解析期间取消保留 AbortError 而非误判为无效 JSON
+        for (const run of [aliyunTranslation, baiduTranslation, volcTranslation]) {
+            const abort = new AbortController();
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => {
+                    abort.abort();
+                    throw new DOMException('aborted', 'AbortError');
+                },
+            } as unknown as Response);
+            await expect(run(withProviderSnapshot({origin: 'x', abortSignal: abort.signal}, config)))
+                .rejects.toMatchObject({name: 'AbortError'});
+        }
     });
 
     it('错误路径', async () => {

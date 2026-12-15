@@ -1,8 +1,8 @@
 /**
  * @file src/shared/onnx/webgpu.ts
- * 文件职责：为本地音频及漫画模型探测可用的硬件 WebGPU，避免软件适配器、低能力显存限制与卡住的探测阻塞 CPU 回退。
- * 主要内容：有界请求高性能适配器、过滤软件渲染器与低于安全显存/工作组上限的适配器，并返回诊断名称。
- * 模块边界：不创建 GPU device 或模型，不读取配置；失败后的设备选择和会话释放由各运行时管理。
+ * 文件职责：为本地音频、漫画与端侧 AI 能力探测统一检测可用的硬件 WebGPU，避免软件适配器、低能力显存限制与卡住的探测阻塞 CPU 回退或误报支持。
+ * 主要内容：提供有界请求高性能适配器、过滤软件渲染器与低于安全显存/工作组上限适配器的 probeWebGpuAdapter（含 shader-f16 探测），以及向调用方返回诊断摘要的 probeWebGpu。
+ * 模块边界：不创建 GPU device 或模型，不读取配置；失败后的设备选择、缓存和会话释放由各运行时管理。
  */
 
 export interface WebGpuProbeResult {
@@ -10,33 +10,43 @@ export interface WebGpuProbeResult {
     info: string;
 }
 
-interface AdapterInfo {
-    isFallbackAdapter?: boolean;
-    vendor?: string;
-    architecture?: string;
-    device?: string;
-    description?: string;
+export interface WebGpuDetailedProbeResult extends WebGpuProbeResult {
+    f16: boolean;
 }
 
-interface AdapterLimits {
-    maxStorageBufferBindingSize?: number;
-    maxBufferSize?: number;
-    maxComputeWorkgroupStorageSize?: number;
+export interface WebGpuAdapterInfo {
+    readonly isFallbackAdapter?: boolean;
+    readonly vendor?: string;
+    readonly architecture?: string;
+    readonly device?: string;
+    readonly description?: string;
 }
 
-interface ProbeNavigator {
-    gpu?: {requestAdapter(options: {powerPreference: 'high-performance'}): Promise<{
-        isFallbackAdapter?: boolean;
-        info?: AdapterInfo;
-        limits?: AdapterLimits;
-    } | null>};
+export interface WebGpuAdapterLimits {
+    readonly maxStorageBufferBindingSize?: number;
+    readonly maxBufferSize?: number;
+    readonly maxComputeWorkgroupStorageSize?: number;
+}
+
+export interface WebGpuProbeAdapter {
+    readonly isFallbackAdapter?: boolean;
+    readonly info?: WebGpuAdapterInfo;
+    readonly limits?: WebGpuAdapterLimits;
+    readonly features?: {readonly has?: (feature: string) => boolean};
+}
+
+export interface WebGpuProbeNavigator {
+    readonly gpu?: {
+        readonly requestAdapter?: (options?: {powerPreference: 'high-performance'}) => Promise<WebGpuProbeAdapter | null>;
+    };
 }
 
 const MIN_STORAGE_BUFFER_BINDING_SIZE = 128 * 1024 * 1024;
 const MIN_BUFFER_SIZE = 256 * 1024 * 1024;
 const MIN_COMPUTE_WORKGROUP_STORAGE_SIZE = 16_384;
+const DEFAULT_WEBGPU_PROBE_TIMEOUT_MS = 2_000;
 
-function hasInsufficientAdapterLimits(limits: AdapterLimits | undefined): boolean {
+function hasInsufficientAdapterLimits(limits: WebGpuAdapterLimits | undefined): boolean {
     if (!limits) return false;
     return (typeof limits.maxStorageBufferBindingSize === 'number'
         && limits.maxStorageBufferBindingSize < MIN_STORAGE_BUFFER_BINDING_SIZE)
@@ -46,17 +56,23 @@ function hasInsufficientAdapterLimits(limits: AdapterLimits | undefined): boolea
             && limits.maxComputeWorkgroupStorageSize < MIN_COMPUTE_WORKGROUP_STORAGE_SIZE);
 }
 
-/** 探测不分配显存；驱动无响应超过两秒或硬件上限不足时，本次处理直接使用 CPU。 */
-export async function probeWebGpu(): Promise<WebGpuProbeResult> {
-    const unavailable = {available: false, info: ''};
+/**
+ * 统一硬件 WebGPU 探测：有界 2 秒超时、过滤软件/回退适配器与显存/工作组上限不足的适配器，并检测 shader-f16。
+ */
+export async function probeWebGpuAdapter(
+    navigatorOverride?: WebGpuProbeNavigator,
+    timeoutMs = DEFAULT_WEBGPU_PROBE_TIMEOUT_MS,
+): Promise<WebGpuDetailedProbeResult> {
+    const unavailable: WebGpuDetailedProbeResult = {available: false, f16: false, info: ''};
     let result = unavailable;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-        const runtimeNavigator = globalThis.navigator as ProbeNavigator | undefined;
-        if (typeof runtimeNavigator?.gpu?.requestAdapter !== 'function') return unavailable;
+        const runtimeNavigator = navigatorOverride ?? (globalThis.navigator as WebGpuProbeNavigator | undefined);
+        const requestAdapter = runtimeNavigator?.gpu?.requestAdapter;
+        if (typeof requestAdapter !== 'function') return unavailable;
         const adapter = await Promise.race([
-            runtimeNavigator.gpu.requestAdapter({powerPreference: 'high-performance'}),
-            new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 2_000); }),
+            requestAdapter.call(runtimeNavigator!.gpu, {powerPreference: 'high-performance'}),
+            new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
         ]);
         if (adapter) {
             const adapterInfo = adapter.info;
@@ -65,7 +81,8 @@ export async function probeWebGpu(): Promise<WebGpuProbeResult> {
             const software = adapter.isFallbackAdapter === true || adapterInfo?.isFallbackAdapter === true
                 || /swiftshader|software|llvmpipe|fallback/i.test(info);
             const unusable = software || hasInsufficientAdapterLimits(adapter.limits);
-            result = {available: !unusable, info: unusable ? '' : info};
+            const f16 = !unusable && typeof adapter.features?.has === 'function' && adapter.features.has('shader-f16');
+            result = {available: !unusable, f16, info: unusable ? '' : info};
         }
     } catch {
         // 能力或驱动异常均视为不可用，由调用方继续 CPU 路径。
@@ -73,4 +90,10 @@ export async function probeWebGpu(): Promise<WebGpuProbeResult> {
         if (timer !== undefined) clearTimeout(timer);
     }
     return result;
+}
+
+/** 探测不分配显存；驱动无响应超过两秒或硬件上限不足时，本次处理直接使用 CPU。 */
+export async function probeWebGpu(): Promise<WebGpuProbeResult> {
+    const {available, info} = await probeWebGpuAdapter();
+    return {available, info};
 }

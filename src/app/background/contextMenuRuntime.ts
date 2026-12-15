@@ -10,7 +10,7 @@ import {handleNativePdfSelectionMenuClick, type ContextMenuClickInfo, type Conte
 import {readContextMenuSettings, type ContextMenuSettingsSnapshot} from './contextMenuPreferences';
 import {renderContextMenuTitle} from '@/src/core/context-menu/presentation';
 import {isBrowserTabId, type TabTranslationState, TabTranslationStateStore} from './tabTranslationState';
-import {createTabTranslationStateReader} from './tabTranslationQuery';
+import {createTabTranslationStateReader, registerTabNavigationObserver, type TabTranslationReadOptions} from './tabTranslationQuery';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {createContextMenuStateCapture, createContextMenuUpdater, type ContextMenuNativePresentation} from './contextMenuUpdates';
@@ -44,6 +44,7 @@ export function installBackgroundContextMenus(
     let syncQueue: Promise<void> = Promise.resolve(), initialized: Promise<void> = Promise.resolve();
     let mutationQueue: Promise<void> = Promise.resolve();
     const appliedPresentations = new Map<string, ContextMenuNativePresentation>();
+    const readOptionsByTab = new Map<number, TabTranslationReadOptions>();
     const readTabTranslationState = createTabTranslationStateReader(tabTranslationStates);
 
     // 已发出的原生写入无法取消；让后续更新和结构重建排在它之后，保证最新结果最后落地。
@@ -53,14 +54,19 @@ export function installBackgroundContextMenus(
     };
     const isSafari = browserCapabilities.browser === 'safari';
     const update = createContextMenuUpdater({
-        isSupported, supportsVisible: !isSafari, getSettings: () => settings, getPlan: () => plan, mutate, readTabTranslationState, appliedPresentations,
+        isSupported, supportsVisible: !isSafari, getSettings: () => settings, getPlan: () => plan, mutate, appliedPresentations,
+        readTabTranslationState: (tabId, force) => readTabTranslationState(tabId, readOptionsByTab.get(tabId) ?? force),
         captureState: createContextMenuStateCapture(tabTranslationStates),
     });
+    const updateWithOptions = (tabId: number, options?: TabTranslationReadOptions): Promise<void> => {
+        if (options) readOptionsByTab.set(tabId, options); else readOptionsByTab.delete(tabId);
+        return update(tabId).finally(() => { if (options && readOptionsByTab.get(tabId) === options) readOptionsByTab.delete(tabId); });
+    };
     const refreshActiveTab = (requested?: ContextMenuSettingsSnapshot): void => {
         void browser.tabs.query({active: true, lastFocusedWindow: true}).then(async (tabs: ContextMenuClickTab[]) => {
             if (requested && requested !== settings) return;
             const active = tabs.find(tab => isBrowserTabId(tab.id));
-            if (active?.id !== undefined) await update(active.id);
+            if (active?.id !== undefined) await updateWithOptions(active.id);
         }).catch((error: unknown) => console.error('Error querying context menu active tab:', error));
     };
     const createItems = async (snapshot: ContextMenuSettingsSnapshot): Promise<ContextMenuPlanItem[]> => {
@@ -124,13 +130,13 @@ export function installBackgroundContextMenus(
         });
     }
 
-    browser.tabs.onActivated.addListener((activeInfo: any) => { if (isSupported) void update(activeInfo.tabId); });
-    browser.tabs.onUpdated.addListener((tabId: any, changeInfo: any) => {
-        if (changeInfo.status === 'loading') { clicks.reset(tabId); tabTranslationStates.reset(tabId); if (isSupported) void update(tabId); return; }
-        if (isSupported && (changeInfo.status === 'complete' || typeof changeInfo.url === 'string')) void update(tabId);
+    browser.tabs.onActivated.addListener((activeInfo: any) => { if (isSupported) void updateWithOptions(activeInfo.tabId, {force: true, joinKey: 'activated'}); });
+    registerTabNavigationObserver(tabTranslationStates, {
+        onReset: (tabId, fromProbe) => { clicks.reset(tabId); if (fromProbe) void update(tabId, tabTranslationStates.get(tabId)); },
+        onUpdate: ({tabId, readOptions}) => { if (isSupported) void updateWithOptions(tabId, readOptions); },
+        onRemoved: (tabId) => { clicks.reset(tabId); readOptionsByTab.delete(tabId); },
     });
-    browser.tabs.onRemoved.addListener((tabId: any) => {clicks.reset(tabId); tabTranslationStates.delete(tabId);});
     browser.windows?.onFocusChanged?.addListener((windowId: number) => { if (isSupported && windowId >= 0) refreshActiveTab(); });
 
-    return {isSupported, update};
+    return {isSupported, update: (tabId: number) => updateWithOptions(tabId)};
 }

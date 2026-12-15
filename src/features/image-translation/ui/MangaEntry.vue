@@ -23,8 +23,8 @@
     <button v-if="status.active && !status.areaFallback && readManga" ref="readingLauncher" class="fr-manga-reading-launcher is-expanded" :class="{'is-touch': touchCapable}" type="button" :aria-label="t(readingOpen || readingState?.open ? '关闭漫画文字' : '查看漫画文字')" :aria-expanded="!!(readingOpen || readingState?.open)" :title="t(readingOpen || readingState?.open ? '关闭漫画文字' : '查看漫画文字')" @mouseenter="reveal" @pointerdown="noteTouch" @mouseleave="retract" @focusin="reveal" @focusout="retract" @keydown.esc.stop="collapseLauncher" @click.stop="readManga($event)"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 5h12M6 9.5h12M6 14h12M6 18.5h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
   </div>
   <MangaReadingPanel v-if="reading" ref="reader" :list="reading.list" :read="reading.read" :observe="reading.observe" :copy="reading.copy" :theme="reading.theme" :translate="t" @opened="readingChanged?.(true)" @closed="readingChanged?.(false)" />
-  <div v-if="visible" class="fr-manga-backdrop" :data-theme="resolvedTheme" aria-hidden="true" @click="close" />
-  <aside v-if="visible" ref="dialog" class="fr-manga-entry" :data-theme="resolvedTheme" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t('漫画翻译')" @keydown.esc.stop="close">
+  <div v-if="visible" ref="backdrop" class="fr-manga-backdrop" :data-theme="resolvedTheme" aria-hidden="true" @click="close" />
+  <aside v-if="visible" ref="dialog" class="fr-manga-entry" :data-theme="resolvedTheme" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t('漫画翻译')" @keydown="onDialogKeydown">
     <header><strong>{{ t('漫画翻译') }}</strong><button type="button" class="fr-manga-close" :aria-label="t('关闭')" @click="close"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></header>
     <template v-if="consent">
       <h3>{{ t('首次使用，先准备阅读资源') }}</h3>
@@ -42,8 +42,9 @@
   </aside>
 </template>
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
+import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useUiI18n} from '@/src/ui/i18n';
+import {useModalFocusTrap} from '@/src/ui/useModalFocusTrap';
 import type {MangaTranslationStatus} from '../content/mangaSession';
 import MangaReadingPanel from './MangaReadingPanel.vue';
 import type {MangaReadingList, MangaReadingResult} from '../content/mangaReadingCoordinator';
@@ -114,7 +115,7 @@ const buttonTitle = computed(() => {
 });
 let disposed = false, request = 0;
 const DRAG_THRESHOLD = 6;
-const dock = ref<HTMLElement | null>(null), dialog = ref<HTMLElement | null>(null), launcher = ref<HTMLButtonElement | null>(null), retryLauncher = ref<HTMLButtonElement | null>(null), peekLauncher = ref<HTMLButtonElement | null>(null), readingLauncher = ref<HTMLButtonElement | null>(null), expanded = ref(false);
+const dock = ref<HTMLElement | null>(null), backdrop = ref<HTMLElement | null>(null), dialog = ref<HTMLElement | null>(null), launcher = ref<HTMLButtonElement | null>(null), retryLauncher = ref<HTMLButtonElement | null>(null), peekLauncher = ref<HTMLButtonElement | null>(null), readingLauncher = ref<HTMLButtonElement | null>(null), expanded = ref(false);
 const dockSide = ref<'left' | 'right'>(props.dockPosition?.side === 'left' ? 'left' : 'right');
 const dockVertical = ref<number | null>(typeof props.dockPosition?.verticalPosition === 'number' ? props.dockPosition.verticalPosition : null);
 const isDragging = ref(false), dragX = ref(0), dragY = ref(0);
@@ -292,7 +293,14 @@ watch(() => [props.status.completed ?? 0, props.status.pending] as const, ([comp
 watch(() => props.dockPosition?.side, side => {if (side === 'left' || side === 'right') {releaseDrag(); dockSide.value = side;}});
 watch(() => props.dockPosition?.verticalPosition, vertical => {if (vertical === null || typeof vertical === 'number') {releaseDrag(); dockVertical.value = vertical;}});
 watch(standalone, () => {releaseDrag();stopPeek();clearIdle();expanded.value = false;});
-watch(visible, async shown => {if (!shown) return;await nextTick();if (!disposed && visible.value) dialog.value?.focus({preventScroll: true});});
+const {onKeydown: onDialogKeydown} = useModalFocusTrap({
+  isOpen: visible,
+  dialogRef: dialog,
+  excludeInert: () => [backdrop.value],
+  initialFocus: () => dialog.value,
+  preventScroll: true,
+  onEscape: close,
+});
 onBeforeUnmount(() => {disposed = true;releaseDrag();stopPeek();clearIdle();close();});
 defineExpose({open: start, openReading:(event:Event,from?:HTMLElement|null) => props.status.active && props.status.available && !props.status.areaFallback ? reader.value?.open(event,from) ?? Promise.resolve(false) : Promise.resolve(false), closeReading});
 </script>

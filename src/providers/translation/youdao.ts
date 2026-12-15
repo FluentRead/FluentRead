@@ -141,7 +141,7 @@ async function youdao(message: TranslationProviderRequest<string>): Promise<stri
     throw createHttpStatusError(response, '有道翻译请求失败');
   }
 
-  const result = await readJsonResponse<YoudaoResponse>(response, '有道翻译返回的不是有效 JSON');
+  const result = await readJsonResponse<YoudaoResponse>(response, '有道翻译返回的不是有效 JSON', message.abortSignal);
 
   // 处理错误码
   if (result?.errorCode !== '0') {

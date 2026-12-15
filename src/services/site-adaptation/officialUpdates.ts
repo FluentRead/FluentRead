@@ -9,6 +9,7 @@ import {
     verifyOfficialSiteRuleRelease,
     type OfficialSiteRuleRelease,
 } from '@/src/core/site-adaptation/officialRelease';
+import {createRuntimeAbortContext} from '@/src/platform/http/runtime';
 
 const OFFICIAL_SITE_RULES_URL = 'https://read.thinkstu.com/site-rules/v1/official.json';
 const DOWNLOAD_TIMEOUT_MS = 12_000;
@@ -65,11 +66,12 @@ export function createOfficialSiteRuleUpdates(ports: OfficialSiteRuleUpdatePorts
     const update = async (): Promise<OfficialSiteRuleRelease | null> => {
         const previous = await readCurrent();
         if (!ports.trustedPublicKey) return previous;
+        const abortContext = createRuntimeAbortContext(DOWNLOAD_TIMEOUT_MS);
         try {
             const response = await ports.fetch(OFFICIAL_SITE_RULES_URL, {
                 method: 'GET', credentials: 'omit', redirect: 'error', cache: 'no-store',
                 referrerPolicy: 'no-referrer', headers: {Accept: 'application/json'},
-                signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+                signal: abortContext.signal,
             });
             if (!response.ok || response.redirected) {
                 await response.body?.cancel();
@@ -84,6 +86,8 @@ export function createOfficialSiteRuleUpdates(ports: OfficialSiteRuleUpdatePorts
         } catch {
             // 临时网络、解析或存储故障不替换最后一次通过验证的发布。
             return previous;
+        } finally {
+            abortContext.cleanup();
         }
     };
 

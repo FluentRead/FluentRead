@@ -4,6 +4,7 @@ import {
     createHttpStatusError,
     createProviderCodeError,
     getSafeProviderErrorCode,
+    readBoundedJsonError,
     readJsonResponse,
 } from '@/src/platform/http/errors';
 
@@ -174,4 +175,70 @@ it('第三方读取失败与同步取消异常不会覆盖状态，始终尝试�
     })}})} as unknown as Response;
     const error = await createImageInputHttpError(response);
     expect(error.message).toBe('请求失败: 400'); expect(cancel).toHaveBeenCalledOnce(); expect(releaseLock).toHaveBeenCalledOnce();
+});
+
+describe('readBoundedJsonError 有界错误响应读取', () => {
+    it('解析 <= 32 KiB 合法错误 JSON，超限/非 JSON/空正文均返回 undefined 并释放流', async () => {
+        await expect(readBoundedJsonError<{Code: string}>(
+            new Response(JSON.stringify({Code: 'Throttling'}), {status: 429}),
+        )).resolves.toEqual({Code: 'Throttling'});
+
+        await expect(readBoundedJsonError(new Response(null, {status: 500}))).resolves.toBeUndefined();
+        await expect(readBoundedJsonError(new Response('not-json', {status: 502}))).resolves.toBeUndefined();
+
+        let cancelled = false;
+        const oversizedStream = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(new Uint8Array(40_000));
+            },
+            cancel() {
+                cancelled = true;
+            },
+        });
+        await expect(readBoundedJsonError(new Response(oversizedStream, {status: 502}))).resolves.toBeUndefined();
+        expect(cancelled).toBe(true);
+    });
+
+    it('超时与调用方取消均能立即中止读取并清理计时器，取消分支保留 AbortError', async () => {
+        vi.useFakeTimers();
+        try {
+            const stalled = new Response(new ReadableStream<Uint8Array>({start() {}}), {status: 502});
+            const timedOut = readBoundedJsonError(stalled, {timeoutMs: 100});
+            await vi.advanceTimersByTimeAsync(100);
+            await expect(timedOut).resolves.toBeUndefined();
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        // 入口已取消：立即取消未读流并抛出调用方原因
+        const preAborted = new AbortController();
+        const reason = new Error('caller cancelled');
+        preAborted.abort(reason);
+        let preCancelled = false;
+        const preResponse = new Response(new ReadableStream<Uint8Array>({
+            start() {},
+            cancel() { preCancelled = true; },
+        }), {status: 502});
+        await expect(readBoundedJsonError(preResponse, {signal: preAborted.signal})).rejects.toBe(reason);
+        expect(preCancelled).toBe(true);
+
+        // 读取途中取消：立即返回并抛出 AbortError
+        const midAborted = new AbortController();
+        const midResponse = new Response(new ReadableStream<Uint8Array>({start() {}}), {status: 502});
+        const pending = readBoundedJsonError(midResponse, {signal: midAborted.signal});
+        midAborted.abort();
+        await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+
+        // 流读取异常且已取消时优先抛出 AbortError
+        const errAborted = new AbortController();
+        const errStream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                errAborted.abort();
+                controller.error(new Error('stream aborted'));
+            },
+        });
+        await expect(readBoundedJsonError(new Response(errStream, {status: 502}), {signal: errAborted.signal}))
+            .rejects.toMatchObject({name: 'AbortError'});
+    });
 });

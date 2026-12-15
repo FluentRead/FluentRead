@@ -8,6 +8,7 @@
 import {UI_LANGUAGE_BUNDLES as extensionBundles} from '../src/core/i18n/bundles';
 import {zhCNMessages as extensionChinese} from '../src/core/i18n/messages/zh-CN';
 import {learningMaterialLegacyText, learningMaterialPatterns} from '../src/core/i18n/messages/learningMaterials';
+import {sharedVideoModelLegacyText} from '../src/core/i18n/messages/sharedVideoModel';
 import type {MessageCatalog, RegisteredUiLanguage, UiLanguageBundle} from '../src/core/i18n/types';
 import japanese from './languages/ja-JP.b81984c57e32c317.json';
 import korean from './languages/ko-KR.f9dd4e317a3ccbac.json';
@@ -25,7 +26,7 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && (!key.startsWith('learning.collection.speech') || key === 'learning.collection.speechFailed')
         && !key.startsWith('contextMenu.notice.') && !key.startsWith('video.learning.') && !key.startsWith('video.learningAppearance.')
         && !key.startsWith('video.readingAnnotation.')
-        && !key.startsWith('video.appearance.') && !key.startsWith('video.export') && !key.startsWith('video.ai') && !key.startsWith('video.model') && !key.startsWith('video.localMedia.')
+        && !key.startsWith('video.appearance.') && !key.startsWith('video.export') && !key.startsWith('video.ai') && !key.startsWith('video.model') && !key.startsWith('video.sharedModel.') && !key.startsWith('video.localMedia.')
         && (!key.startsWith('video.course.') || key === 'video.course.auto')
         && !key.startsWith('area.error.')
         && !key.startsWith('selection.dictionary.')
@@ -78,6 +79,7 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
 export const zhCNMessages = userscriptMessages(extensionChinese);
 
 const materialSources = new Set(Object.keys(learningMaterialLegacyText['en-US']));
+const sharedVideoModelLegacySources = new Set(Object.keys(sharedVideoModelLegacyText['en-US']));
 const materialPatternSources = new Set(learningMaterialPatterns.map(({pattern}) => pattern));
 const nativeOnlyLegacySources = new Set([
     '移动端 / X 自动贴底', '未绘制译文', '查看全文', '复制全文',
@@ -163,7 +165,7 @@ export function currentUserscriptLanguageBundle(language: RegisteredUiLanguage):
     return {
         messages: userscriptPageMessages(userscriptMessages(bundle.messages)),
         legacyText: Object.fromEntries(Object.entries(bundle.legacyText).filter(([source]) =>
-            !materialSources.has(source) && !extensionOnlyNativeAsrText.has(source) && !nativeOnlyLegacySources.has(source))),
+            !materialSources.has(source) && !sharedVideoModelLegacySources.has(source) && !extensionOnlyNativeAsrText.has(source) && !nativeOnlyLegacySources.has(source))),
         legacyPatterns: {
             early: bundle.legacyPatterns.early.filter(([source]) => !materialPatternSources.has(source) && source !== extensionOnlyNativeAsrPattern),
             late: bundle.legacyPatterns.late.filter(([source]) => !materialPatternSources.has(source) && source !== extensionOnlyNativeAsrPattern),

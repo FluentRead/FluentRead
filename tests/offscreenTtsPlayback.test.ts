@@ -630,4 +630,56 @@ describe('Offscreen TTS media progress', () => {
         pActStop.reject(new Error('late chunk error'));
         await Promise.resolve();
     });
+
+    it('流式进入 waitingForChunk 后暂停再恢复不重播末块：未结束时等后续块续播，已结束时直接触发 ended', async () => {
+        const bytes = (n: number) => new Uint8Array([n, n + 1]);
+
+        // 场景 A：chunk 0 播完进入 waitingForChunk -> pause -> resume（streamFinished === false）
+        // 不得重播 chunk 0；随后 chunk 1 到达自动播放。
+        const statePending = fixture();
+        const rPending = route('stream-wait-resume-pending');
+        const ctrlPending = await statePending.player.playStream(rPending, {audioBytes: bytes(1), durationSeconds: 2});
+        expect(statePending.audios[0].play).toHaveBeenCalledTimes(1);
+        statePending.audios[0].onended?.(new Event('ended'));
+        expect(statePending.player.pause(rPending)).toBe(true);
+        await expect(statePending.player.resume(rPending)).resolves.toBe(true);
+        expect(statePending.audios[0].play).toHaveBeenCalledTimes(1);
+        expect(statePending.notifications).toEqual([]);
+        ctrlPending.appendChunk({audioBytes: bytes(2), durationSeconds: 2});
+        await Promise.resolve();
+        expect(statePending.audios[1].play).toHaveBeenCalledTimes(1);
+
+        // 场景 B：chunk 0 播完进入 waitingForChunk -> pause -> 流在暂停期间 finish() -> resume（streamFinished === true）
+        // 不得重播 chunk 0；立即释放资源并通知 ended，返回 false。
+        const stateFinished = fixture();
+        const rFinished = route('stream-wait-resume-finished');
+        const onCancel = vi.fn();
+        const ctrlFinished = await stateFinished.player.playStream(rFinished, {audioBytes: bytes(1), durationSeconds: 2}, {onCancel});
+        expect(stateFinished.audios[0].play).toHaveBeenCalledTimes(1);
+        stateFinished.audios[0].onended?.(new Event('ended'));
+        expect(stateFinished.player.pause(rFinished)).toBe(true);
+        ctrlFinished.finish();
+        expect(stateFinished.notifications).toEqual([]);
+        await expect(stateFinished.player.resume(rFinished)).resolves.toBe(false);
+        expect(stateFinished.audios[0].play).toHaveBeenCalledTimes(1);
+        expect(onCancel).toHaveBeenCalledOnce();
+        expect(stateFinished.revokeObjectUrl).toHaveBeenCalledOnce();
+        expect(stateFinished.notifications).toEqual([expect.objectContaining({state: 'ended'})]);
+
+        // 场景 C：普通 play() 启动挂起期间被 pause() 中断后 resolve，不启动进度计时器。
+        const statePausedStart = fixture();
+        const startGate = deferred<void>();
+        statePausedStart.setCreateAudio(() => {
+            const audio = new FakeAudio();
+            audio.play.mockReturnValueOnce(startGate.promise);
+            statePausedStart.audios.push(audio);
+            return audio;
+        });
+        const rPausedStart = route('play-paused-during-start');
+        const pendingPlay = statePausedStart.player.play({sourceUrl: 'https://audio.test/p.mp3', text: 'Hello', ...rPausedStart});
+        expect(statePausedStart.player.pause(rPausedStart)).toBe(true);
+        startGate.resolve();
+        await pendingPlay;
+        expect(statePausedStart.notifyProgress).not.toHaveBeenCalled();
+    });
 });

@@ -18,6 +18,7 @@ import {
 } from "@/src/core/translation/dom";
 import {getElementDisplay} from "@/src/core/translation/layout";
 import { options } from "@/src/core/config/catalog";
+import { normalizeUiLanguage, translateLegacyText } from "@/src/core/i18n";
 import { config } from "@/src/services/config/store";
 import {
     createTranslationTruncationLayoutBatch,
@@ -343,7 +344,10 @@ function createBilingualTranslationContent(
     const style = options.styles.find((item) => item.value === styleValue && !item.disabled);
     if (style?.class) content.classList.add(style.class);
 
-    if (import.meta.env.BROWSER !== 'userscript' && renderOptions.personalCorrectionId) content.setAttribute('data-fr-personal-correction', 'true');
+    if (import.meta.env.BROWSER !== 'userscript' && renderOptions.personalCorrectionId) {
+        content.setAttribute('data-fr-personal-correction', 'true');
+        content.setAttribute('data-fr-personal-correction-label', translateLegacyText('个人校订', normalizeUiLanguage(config.uiLanguage)));
+    }
     // 纯只读构建阶段共用单次计算样式缓存，避免字体对齐、流动布局与 inside 列表重复触发 getComputedStyle。
     withSynchronousDomReadCache(
         getActiveDomReadCache() ?? createSynchronousDomReadCache(),

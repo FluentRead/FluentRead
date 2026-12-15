@@ -64,8 +64,14 @@ export function createCourseSubtitleTools(ports: CourseSubtitleToolsPorts) {
     const learning = createVideoSentenceLearningSession({
         markUi: markVideoUi,
         place: placement.place,
-        load: async () => (await import('../ui/VideoSentenceLearning.vue')).default,
-        mount(view, host, props) {
+        load: async () => {
+            const [{default: view}, {createUiI18nPlugin}] = await Promise.all([
+                import('../ui/VideoSentenceLearning.vue'),
+                import('@/src/ui/i18n'),
+            ]);
+            return {view, createUiI18nPlugin};
+        },
+        mount({view, createUiI18nPlugin}, host, props) {
             if (!style) {
                 style = document.createElement('style');
                 style.textContent = sentenceLearningStyles;
@@ -78,7 +84,8 @@ export function createCourseSubtitleTools(ports: CourseSubtitleToolsPorts) {
                 }
             }
             const app = createApp({render: () => h(view, props)});
-            app.mount(host);
+            app.use(createUiI18nPlugin({uiRoot: null}));
+            try { app.mount(host); } catch (error) { app.unmount(); throw error; }
             return () => app.unmount();
         },
         readTarget: ports.readTarget,

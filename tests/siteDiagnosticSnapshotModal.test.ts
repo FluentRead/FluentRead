@@ -456,4 +456,49 @@ describe('SiteDiagnosticSnapshotModal & 8-locale site-diagnostic i18n', () => {
         await settle();
         expect(onSnapshot).toHaveBeenCalledOnce();
     });
+
+    it('按语言真实复数规则渲染单数/复数指标，并支持 radiogroup 与 tablist 方向键导航', async () => {
+        const singleBundle = createBundle();
+        singleBundle.sanitizedDom.redactionSummary = {
+            piiHits: 1,
+            piiByCategory: {email: 1},
+            droppedAttributes: 1,
+            truncatedNodes: 1,
+            urlSegmentsRedacted: 1,
+        };
+        const m = await mountModal({bundle: singleBundle, language: 'en-US'});
+        expect(contents(m.findByAttr('data-snapshot-attrs-count')!)).toBe('1 attribute stripped');
+        expect(contents(m.findByAttr('data-snapshot-nodes-count')!)).toBe('1 node trimmed');
+        expect(contents(m.findByAttr('data-snapshot-url-count')!)).toBe('1 URL segment masked');
+
+        // radiogroup 方向键切换并跳过无关按键
+        const loremRadio = m.findByAttr('data-snapshot-mode', 'structural-lorem')!;
+        const piiRadio = m.findByAttr('data-snapshot-mode', 'pii-masked-only')!;
+        expect(loremRadio.props.tabindex).toBe(0);
+        expect(piiRadio.props.tabindex).toBe(-1);
+        const noopMode = {key: 'a', preventDefault: vi.fn()};
+        loremRadio.props.onKeydown(noopMode);
+        expect(noopMode.preventDefault).not.toHaveBeenCalled();
+        const rightMode = {key: 'ArrowRight', preventDefault: vi.fn()};
+        loremRadio.props.onKeydown(rightMode);
+        await settle();
+        expect(rightMode.preventDefault).toHaveBeenCalledOnce();
+        expect(m.onMode).toHaveBeenCalledWith('pii-masked-only');
+        expect(piiRadio.props.tabindex).toBe(0);
+
+        // tablist 方向键切换并跳过无关按键
+        const domTab = m.findByAttr('data-snapshot-tab', 'dom')!;
+        const jsonTab = m.findByAttr('data-snapshot-tab', 'json')!;
+        expect(domTab.props.tabindex).toBe(0);
+        expect(jsonTab.props.tabindex).toBe(-1);
+        const noopTab = {key: 'a', preventDefault: vi.fn()};
+        domTab.props.onKeydown(noopTab);
+        expect(noopTab.preventDefault).not.toHaveBeenCalled();
+        const rightTab = {key: 'ArrowRight', preventDefault: vi.fn()};
+        domTab.props.onKeydown(rightTab);
+        await settle();
+        expect(rightTab.preventDefault).toHaveBeenCalledOnce();
+        expect(m.findByAttr('data-snapshot-json-preview')).toBeDefined();
+        expect(jsonTab.props.tabindex).toBe(0);
+    });
 });

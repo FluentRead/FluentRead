@@ -57,8 +57,10 @@ import {services} from '@/src/core/config/catalog';
 import {getDefaultHarnessPrompt, renderHarnessPrompt} from '@/src/core/harness/prompts';
 import {Config} from '@/src/core/config/model';
 import {createApiKeyRequirementKey} from '@/src/core/config/validation';
-import {createHarnessRuntime} from '@/src/services/harness/runtime';
+import {createHarnessPrivacyGuard, createHarnessRuntime} from '@/src/services/harness/runtime';
 import {buildReadingEvidence, EVIDENCE_INSTRUCTION, formatReadingEvidence, parseReadingEvidence} from '@/src/core/harness/evidence';
+import {getPrivacyActivityRepository} from '@/src/platform/storage/privacyActivityRepository';
+import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
 import type {LearningMemory} from '@/src/services/harness/learningMemory';
 import type {ReadingRequest} from '@/src/features/reading-assistant/types';
 
@@ -759,6 +761,241 @@ describe('vocabulary study prompts in the Harness runtime', () => {
             expect(input.instructions).not.toContain(question);
             expect(input.messages.at(-1).content).toContain(question);
             expect(input.instructions).toContain(studyMode === 'use' ? '不得编造用户成绩或更新复习状态' : '自拟例句');
+        }
+    });
+});
+
+describe('Harness runtime local privacy protection', () => {
+    beforeEach(() => {
+        generateText.mockReset();
+        createModel.mockClear();
+        normalizeError.mockClear();
+    });
+
+    it('blocks sensitive selection, history, or recalled memory in block mode before generation and audits blocked activity', async () => {
+        const current = config();
+        current.privacyProtection = {enabled: true, mode: 'block', categories: ['email', 'secret']};
+        current.privacyProtectionSecretTerms = ['PROJECT_OMEGA'];
+        const events: PrivacyActivityInput[] = [];
+        const progress = vi.fn();
+        const recall = vi.fn(async () => [{id: 'm1', kind: 'lesson' as const, content: 'Remember alice@secret.test', createdAt: 1, updatedAt: 1}]);
+
+        const blockedSelection = await createHarnessRuntime(() => current, undefined, {recall}, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-block-sel',
+            intent: 'meaning',
+            question: '',
+            selection: {text: 'Contact alice@secret.test immediately.', context: '', sentence: ''},
+        }, new AbortController().signal, progress);
+        expect(blockedSelection).toMatchObject({success: false, error: expect.stringContaining('已阻止发送')});
+        expect(recall).not.toHaveBeenCalled();
+        expect(generateText).not.toHaveBeenCalled();
+        expect(progress).not.toHaveBeenCalled();
+        expect(events).toEqual([expect.objectContaining({action: 'blocked', serviceId: 'openai', hitCount: 1})]);
+
+        // 召回记忆命中敏感词时同样阻断发送（不被记忆读取异常兜底吞掉）。
+        events.length = 0;
+        current.harness.memoryEnabled = true;
+        const blockedMemory = await createHarnessRuntime(() => current, undefined, {recall}, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-block-mem',
+            intent: 'meaning',
+            question: '',
+            selection: {text: 'Safe sentence.', context: '', sentence: ''},
+        }, new AbortController().signal, progress);
+        expect(blockedMemory).toMatchObject({success: false, error: expect.stringContaining('已阻止发送')});
+        expect(recall).toHaveBeenCalledOnce();
+        expect(generateText).not.toHaveBeenCalled();
+        expect(events).toEqual([expect.objectContaining({action: 'blocked', serviceId: 'openai', hitCount: 1})]);
+    });
+
+    it('masks selection, context, question, history, memories and custom prompt, restores streaming and citations cleanly, and strips secret terms', async () => {
+        const current = config();
+        current.harness.memoryEnabled = true;
+        current.harness.systemPrompt = 'Explain carefully for CODENAME_ALPHA.';
+        current.privacyProtection = {enabled: true, mode: 'mask', categories: ['email']};
+        current.privacyProtectionSecretTerms = ['CODENAME_ALPHA'];
+        const events: PrivacyActivityInput[] = [];
+        const selected = 'Email alice@example.test now.';
+        const paragraph = 'Backup contact is bob@example.test.';
+        const sources = buildReadingEvidence(selected, paragraph);
+        const recall = vi.fn(async () => [{id: 'm1', kind: 'lesson' as const, content: 'Note for bob@example.test', createdAt: 1, updatedAt: 1}]);
+
+        let capturedToken = '';
+        generateText.mockImplementationOnce(async (input: {instructions: string; messages: Array<{role: string; content: unknown}>}) => {
+            const payload = `${input.instructions}\n${JSON.stringify(input.messages)}`;
+            expect(payload).not.toContain('alice@example.test');
+            expect(payload).not.toContain('bob@example.test');
+            expect(payload).not.toContain('CODENAME_ALPHA');
+            const match = payload.match(/__FRP_[A-P]{24}_0__/u);
+            const emailMatch = input.messages.at(-1)!.content as string;
+            const selToken = emailMatch.match(/Email (__FRP_[A-P]{24}_[A-Z0-9]+__) now\./u)![1]!;
+            capturedToken = selToken;
+            expect(match).not.toBeNull();
+            return {
+                textChunks: [
+                    '联系 ',
+                    selToken.slice(0, 3), // partial "__F"
+                    selToken.slice(3, 12), // partial "__FRP_..."
+                    selToken.slice(12), // completes token right at "__"
+                    ` [[cite:${sources[0].id}|Email `,
+                    selToken,
+                    ' now.]]',
+                ],
+            };
+        });
+
+        const progress = vi.fn();
+        const result = await createHarnessRuntime(() => current, undefined, {recall}, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-mask-stream',
+            intent: 'meaning',
+            question: 'Should I email alice@example.test?',
+            history: [{question: 'Who is bob@example.test?', answer: 'Contact bob@example.test'}],
+            selection: {text: selected, context: paragraph, sentence: ''},
+        }, new AbortController().signal, progress);
+
+        expect(result.success).toBe(true);
+        if (!result.success) throw new Error(result.error);
+        expect(result.text).toBe(`联系 alice@example.test [[cite:${sources[0].id}|Email alice@example.test now.]]`);
+        expect(parseReadingEvidence(result.text, sources).some(block => block.kind === 'citation')).toBe(true);
+        // 确认敏感词清单未传递到模型工厂，且流式推送未泄露原始 __FRP_ 占位符。
+        expect(createModel.mock.calls[0]![0].privacyProtectionSecretTerms).toEqual([]);
+        const streamed = progress.mock.calls.flatMap(([event]) => event.kind === 'text' ? [event.text] : []);
+        expect(streamed.every(text => !text.includes('__FRP_'))).toBe(true);
+        expect(streamed.at(-1)).toBe(result.text);
+        expect(capturedToken).toMatch(/^__FRP_/u);
+        expect(events).toEqual([expect.objectContaining({action: 'masked', serviceId: 'openai'})]);
+
+        // 无痕模式下照常脱敏但绝不上报审计事件；自定义词跨越句点合并句子时也绝不泄露原文。
+        events.length = 0;
+        current.privacyProtectionSecretTerms = ['Dr. Secret.'];
+        generateText.mockResolvedValueOnce({text: '已分析安全内容。'});
+        const privateRes = await createHarnessRuntime(() => current, undefined, undefined, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-private-ctx',
+            intent: 'meaning',
+            question: '',
+            selection: {text: 'Ask Dr. Secret. Done.', context: '', sentence: ''},
+        }, new AbortController().signal, undefined, true);
+        expect(privateRes).toMatchObject({success: true, text: '已分析安全内容。'});
+        expect(JSON.stringify(generateText.mock.calls.at(-1)![0].messages)).not.toContain('Dr. Secret.');
+        expect(events).toEqual([]);
+
+        // 发送模型前（如记忆检索阶段）取消请求不误报 masked；发送后若模型失败则如实上报已脱敏外发。
+        events.length = 0;
+        const cancelBeforeDispatch = new AbortController();
+        const cancelledBeforeSend = await createHarnessRuntime(() => current, undefined, {
+            recall: async () => { cancelBeforeDispatch.abort(); return []; },
+        }, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-cancel-before-send',
+            intent: 'meaning',
+            question: '',
+            selection: {text: 'Contact alice@example.test.', context: '', sentence: ''},
+        }, cancelBeforeDispatch.signal);
+        expect(cancelledBeforeSend).toMatchObject({success: false, cancelled: true});
+        expect(events).toEqual([]);
+
+        generateText.mockRejectedValueOnce(new Error('upstream failed'));
+        const failedAfterSend = await createHarnessRuntime(() => current, undefined, undefined, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-fail-after-send',
+            intent: 'meaning',
+            question: '',
+            selection: {text: 'Contact alice@example.test.', context: '', sentence: ''},
+        }, new AbortController().signal);
+        expect(failedAfterSend).toMatchObject({success: false});
+        expect(events).toEqual([expect.objectContaining({action: 'masked', serviceId: 'openai'})]);
+    });
+
+    it('rejects corrupted placeholders with restore-failed audit, tolerates observer errors, and covers extension default repository & capacity limits', async () => {
+        const current = config();
+        current.privacyProtection = {enabled: true, mode: 'mask', categories: ['email']};
+        const events: PrivacyActivityInput[] = [];
+        generateText.mockImplementationOnce(async (input: {messages: Array<{content: string}>}) => {
+            const token = (input.messages.at(-1)!.content as string).match(/__FRP_[A-P]{24}_0__/u)![0]!;
+            // 破坏占位符序号，触发流式抑制与终态 PRIVACY_RESTORE_FAILED。
+            return {textChunks: ['Result ', token.replace('_0__', '_99__')]};
+        });
+        const progress = vi.fn();
+        const broken = await createHarnessRuntime(() => current, undefined, undefined, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-corrupt',
+            intent: 'meaning',
+            question: '',
+            selection: {text: 'Contact alice@example.test.', context: '', sentence: ''},
+        }, new AbortController().signal, progress);
+        expect(broken).toMatchObject({success: false, error: expect.stringContaining('未完整保留隐私标记')});
+        expect(progress.mock.calls.filter(([event]) => event.kind === 'text')).toEqual([[{kind: 'text', text: 'Result '}]]);
+        expect(events).toEqual([expect.objectContaining({action: 'restore-failed', serviceId: 'openai'})]);
+
+        // 无敏感命中时直接透传且不上报审计；旁路 observer 抛错不阻断主流程。
+        events.length = 0;
+        generateText.mockResolvedValueOnce({textChunks: ['Plain answer']});
+        const noHit = await createHarnessRuntime(() => current, undefined, undefined, event => events.push(event)).run({
+            type: 'fluentReadHarness',
+            action: 'run',
+            requestId: 'privacy-no-hit',
+            intent: 'meaning',
+            question: '',
+            selection: {text: 'Plain sentence without secrets.', context: '', sentence: ''},
+        }, new AbortController().signal, progress);
+        expect(noHit).toMatchObject({success: true, text: 'Plain answer'});
+        expect(events).toEqual([]);
+
+        // capacity-exceeded 路径、observer 异常隔离与默认扩展协议仓库上报。
+        const capEvents: PrivacyActivityInput[] = [];
+        const throwingGuard = createHarnessPrivacyGuard(current, 'openai', {
+            onActivity: () => {throw new Error('observer boom');},
+        });
+        const masked = throwingGuard.mask('Contact alice@example.test');
+        expect(throwingGuard.restoreFinal(masked.text)).toBe('Contact alice@example.test');
+        throwingGuard.dispose();
+
+        const capGuard = createHarnessPrivacyGuard(current, 'openai', {onActivity: e => capEvents.push(e)});
+        try {
+            capGuard.mask('x'.repeat(1_000_001));
+        } catch (error) {
+            capGuard.handleError(error);
+        }
+        capGuard.handleError(new Error('non-privacy'));
+        capGuard.dispose();
+        expect(() => capGuard.restoreFinal('after dispose')).toThrow('无法建立安全会话');
+        expect(capEvents).toEqual([expect.objectContaining({action: 'capacity-exceeded', serviceId: 'openai'})]);
+
+        // 非扩展协议下默认不挂载隐私活动仓库，脱敏仍正常执行。
+        const nonExtGuard = createHarnessPrivacyGuard(current, 'openai');
+        const nonExtPkt = nonExtGuard.mask('Contact alice@example.test');
+        expect(nonExtGuard.restoreFinal(nonExtPkt.text)).toBe('Contact alice@example.test');
+        nonExtGuard.dispose();
+
+        const repo = getPrivacyActivityRepository();
+        const captureSpy = vi.spyOn(repo, 'captureGeneration').mockReturnValue(7);
+        const recordSpy = vi.spyOn(repo, 'record').mockRejectedValue(new Error('storage offline'));
+        const originalLocation = globalThis.location;
+        try {
+            for (const protocol of ['chrome-extension:', 'moz-extension:', 'safari-web-extension:'] as const) {
+                Object.defineProperty(globalThis, 'location', {configurable: true, value: {protocol}});
+                const extGuard = createHarnessPrivacyGuard(current, 'openai');
+                const pkt = extGuard.mask('Contact alice@example.test');
+                expect(extGuard.restoreFinal(pkt.text)).toBe('Contact alice@example.test');
+                extGuard.dispose();
+            }
+            expect(captureSpy).toHaveBeenCalledTimes(3);
+            expect(recordSpy).toHaveBeenCalledTimes(3);
+            await Promise.resolve();
+        } finally {
+            Object.defineProperty(globalThis, 'location', {configurable: true, writable: true, value: originalLocation});
+            captureSpy.mockRestore();
+            recordSpy.mockRestore();
         }
     });
 });

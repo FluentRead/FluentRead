@@ -97,7 +97,7 @@ export async function translateMyMemoryText(text: string, request: MyMemoryReque
             try {
                 if (request.abortSignal?.aborted) throw abortErrorFromSignal(request.abortSignal);
                 if (!response.ok) throw createHttpStatusError(response, 'MyMemory 翻译失败');
-                const result = await readJsonResponse<MyMemoryResponse | null>(response, 'MyMemory 返回的不是有效 JSON');
+                const result = await readJsonResponse<MyMemoryResponse | null>(response, 'MyMemory 返回的不是有效 JSON', request.abortSignal);
                 if (request.abortSignal?.aborted) throw abortErrorFromSignal(request.abortSignal);
                 if (result?.quotaFinished === true) {
                     throw Object.assign(createProviderCodeError('MyMemory 免费额度已用尽', 429), {statusCode: 429, freeFailure: 'quota'});

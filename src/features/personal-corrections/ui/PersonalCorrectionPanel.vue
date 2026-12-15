@@ -46,11 +46,11 @@
 </template>
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
-import {config, subscribeConfig} from '@/src/services/config/store';
 import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {getMultilingualTargetLanguageLabel} from '@/src/core/config/catalog';
 import {useUiI18n} from '@/src/ui/i18n';
+import {useThemeMode} from '@/src/ui/useThemeMode';
 import type {PersonalCorrectionController} from '../controller';
 
 const props = defineProps<{controller: PersonalCorrectionController}>();
@@ -120,12 +120,7 @@ function deferScopeHelpClose(): void {
   if (root?.activeElement === scopeHelpButton.value) return;
   helpCloseTimer = setTimeout(closeScopeHelp, 100);
 }
-const prefs = ref({theme: config.theme});
-const media = window.matchMedia('(prefers-color-scheme: dark)'); const systemDark = ref(media.matches);
-const mediaChanged = (event: MediaQueryListEvent) => {systemDark.value = event.matches;};
-media.addEventListener('change', mediaChanged);
-const stopConfig = subscribeConfig(value => {prefs.value = {theme: value.theme};});
-const dark = computed(() => prefs.value.theme === 'dark' || (prefs.value.theme === 'auto' && systemDark.value));
+const {isDarkTheme: dark} = useThemeMode();
 let previousFocus: HTMLElement | null = null;
 function restoreFocus(): void {if (previousFocus?.isConnected) previousFocus.focus({preventScroll: true}); previousFocus = null;}
 watch(() => state.open, async open => {
@@ -147,7 +142,7 @@ function keydown(event: KeyboardEvent): void {
   if (event.shiftKey && focus === first) {event.preventDefault(); last.focus();}
   else if (!event.shiftKey && focus === last) {event.preventDefault(); first.focus();}
 }
-onBeforeUnmount(() => {disposed = true; closeScopeHelp(); stopConfig(); media.removeEventListener('change', mediaChanged); restoreFocus();});
+onBeforeUnmount(() => {disposed = true; closeScopeHelp(); restoreFocus();});
 </script>
 <style scoped>
 /* 沿用 shadow-tokens.css 语义色板、圆角阶梯与 WCAG 2.2 AA 对比度；阅读面板的轻操作页签只强调当前视图。 */

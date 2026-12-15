@@ -7,51 +7,37 @@
 <template>
   <div class="fr-material-backup-root">
     <div v-if="!open && hasActiveBanner" class="fr-material-active-alerts">
-      <p v-if="backupWarning" class="fr-material-alert is-danger" role="alert">{{ backupWarning }}</p>
-      <p v-if="largeRestoreRunning" class="fr-material-alert" role="status">
-        <span>正在读取并恢复材料备份…</span>
-        <span>请保持此页面打开，以便中断后查询结果。</span>
-        <button type="button" class="fr-material-alert-btn" @click="cancelLargeRestore">取消恢复</button>
-      </p>
-      <p v-if="exportRunning" class="fr-material-alert" role="status">
-        <span>正在导出材料备份…</span>
-        <span v-if="exportKeepOpen">下载完成前请保持此页面打开。</span>
-        <span v-if="exportBuffered">正在为下载准备备份。较大备份需要临时存储，请确保有足够空间。</span>
-        <button type="button" class="fr-material-alert-btn" @click="exportController?.abort()">取消导出</button>
-      </p>
-      <section v-if="exportCapacityPrompt" class="fr-material-capacity-box" aria-label="确认保存超出恢复上限的备份">
-        <strong>备份超过当前恢复上限</strong>
-        <p v-if="exportCapacityPrompt.recordTooLarge">备份中有材料超过 128 MiB，当前版本无法恢复该材料。</p>
-        <p v-if="exportCapacityPrompt.tooManyFrames">备份超过 20,000 个恢复分片，当前版本无法完整恢复。</p>
-        <p>仍可保存以备后续处理；恢复还受设备可用空间限制。</p>
-        <div class="fr-material-dialog-actions">
-          <button type="button" class="fr-material-dialog-primary" @click="answerExportCapacity(true)">仍然保存备份</button>
-          <button type="button" class="fr-material-dialog-btn" @click="answerExportCapacity(false)">取消导出</button>
-        </div>
-      </section>
-      <p v-if="fallbackDownloadPending" class="fr-material-alert" role="status">
-        <span>{{ fallbackDownloadUncertain ? '无法确认下载是否开始，请检查浏览器下载。' : '下载已发起，关闭页面可能中断下载。' }} 请先确认浏览器下载完成，再释放临时数据。</span>
-        <button v-if="fallbackDownloadUncertain" type="button" class="fr-material-alert-btn" :disabled="fallbackReleasing" @click="retryFallbackDownload">重新下载</button>
-        <button type="button" class="fr-material-alert-btn" :disabled="fallbackReleasing" @click="releaseFallbackDownload">下载已完成，释放临时数据</button>
-      </p>
-      <p v-if="lateBackupWarning" class="fr-material-alert is-danger" role="alert">
-        <span>{{ lateBackupWarning }}</span>
-        <button type="button" class="fr-material-alert-btn" @click="clearLateBackupWarning">知道了</button>
-      </p>
-      <p v-if="lateBackupStatus" class="fr-material-alert" role="status">
-        <span>{{ lateBackupStatus }}</span>
-        <button type="button" class="fr-material-alert-btn" aria-label="关闭保存结果提示" @click="clearLateBackupStatus">知道了</button>
-      </p>
-      <p v-if="pendingImport && !largeRestoreRunning" class="fr-material-alert" role="status">
-        <span>上次恢复结果或暂存状态尚待确认。关闭此页面后将无法继续查询本次结果。</span>
-        <button type="button" class="fr-material-alert-btn" :disabled="busy" @click="checkPendingImport">检查恢复结果</button>
-        <button type="button" class="fr-material-alert-btn" :disabled="busy" @click="endPendingImport">结束未完成恢复</button>
-        <button v-if="canForgetPending" type="button" class="fr-material-alert-btn" :disabled="busy" @click="forgetPendingImport">不再查询</button>
-      </p>
+      <MaterialBackupAlerts
+        :backup-warning="backupWarning"
+        :large-restore-running="largeRestoreRunning"
+        :export-running="exportRunning"
+        :export-keep-open="exportKeepOpen"
+        :export-buffered="exportBuffered"
+        :export-capacity-prompt="exportCapacityPrompt"
+        :fallback-download-pending="fallbackDownloadPending"
+        :fallback-download-uncertain="fallbackDownloadUncertain"
+        :fallback-releasing="fallbackReleasing"
+        :late-backup-warning="lateBackupWarning"
+        :late-backup-status="lateBackupStatus"
+        :has-pending-import="Boolean(pendingImport)"
+        :can-forget-pending="canForgetPending"
+        :busy="busy"
+        @cancel-large-restore="cancelLargeRestore"
+        @abort-export="exportController?.abort()"
+        @answer-export-capacity="answerExportCapacity"
+        @retry-fallback-download="retryFallbackDownload"
+        @release-fallback-download="releaseFallbackDownload"
+        @clear-late-backup-warning="clearLateBackupWarning"
+        @clear-late-backup-status="clearLateBackupStatus"
+        @check-pending-import="checkPendingImport"
+        @end-pending-import="endPendingImport"
+        @forget-pending-import="forgetPendingImport"
+      />
     </div>
 
     <div
       v-if="open"
+      ref="backdropElement"
       class="fr-material-dialog-backdrop"
       @click="onBackdropClick"
     >
@@ -62,7 +48,7 @@
         aria-modal="true"
         :aria-label="messages['materials.backupDialogTitle']"
         tabindex="-1"
-        @keydown.esc.stop.prevent="requestClose"
+        @keydown="onDialogKeydown"
       >
         <header class="fr-material-dialog-head">
           <h3>{{ messages['materials.backupDialogTitle'] }}</h3>
@@ -126,52 +112,32 @@
             </div>
           </div>
 
-          <p v-if="backupWarning" class="fr-material-alert is-danger" role="alert">{{ backupWarning }}</p>
-          <p v-if="largeRestoreRunning" class="fr-material-alert" role="status">
-            <span>正在读取并恢复材料备份…</span>
-            <span>请保持此页面打开，以便中断后查询结果。</span>
-            <button type="button" class="fr-material-alert-btn" @click="cancelLargeRestore">取消恢复</button>
-          </p>
-          <p v-if="exportRunning" class="fr-material-alert" role="status">
-            <span>正在导出材料备份…</span>
-            <span v-if="exportKeepOpen">下载完成前请保持此页面打开。</span>
-            <span v-if="exportBuffered">正在为下载准备备份。较大备份需要临时存储，请确保有足够空间。</span>
-            <button type="button" class="fr-material-alert-btn" @click="exportController?.abort()">取消导出</button>
-          </p>
-
-          <section v-if="exportCapacityPrompt" class="fr-material-capacity-box" aria-label="确认保存超出恢复上限的备份">
-            <strong>备份超过当前恢复上限</strong>
-            <p v-if="exportCapacityPrompt.recordTooLarge">备份中有材料超过 128 MiB，当前版本无法恢复该材料。</p>
-            <p v-if="exportCapacityPrompt.tooManyFrames">备份超过 20,000 个恢复分片，当前版本无法完整恢复。</p>
-            <p>仍可保存以备后续处理；恢复还受设备可用空间限制。</p>
-            <div class="fr-material-dialog-actions">
-              <button type="button" class="fr-material-dialog-primary" @click="answerExportCapacity(true)">仍然保存备份</button>
-              <button type="button" class="fr-material-dialog-btn" @click="answerExportCapacity(false)">取消导出</button>
-            </div>
-          </section>
-
-          <p v-if="fallbackDownloadPending" class="fr-material-alert" role="status">
-            <span>{{ fallbackDownloadUncertain ? '无法确认下载是否开始，请检查浏览器下载。' : '下载已发起，关闭页面可能中断下载。' }} 请先确认浏览器下载完成，再释放临时数据。</span>
-            <button v-if="fallbackDownloadUncertain" type="button" class="fr-material-alert-btn" :disabled="fallbackReleasing" @click="retryFallbackDownload">重新下载</button>
-            <button type="button" class="fr-material-alert-btn" :disabled="fallbackReleasing" @click="releaseFallbackDownload">下载已完成，释放临时数据</button>
-          </p>
-
-          <p v-if="lateBackupWarning" class="fr-material-alert is-danger" role="alert">
-            <span>{{ lateBackupWarning }}</span>
-            <button type="button" class="fr-material-alert-btn" @click="clearLateBackupWarning">知道了</button>
-          </p>
-
-          <p v-if="lateBackupStatus" class="fr-material-alert" role="status">
-            <span>{{ lateBackupStatus }}</span>
-            <button type="button" class="fr-material-alert-btn" aria-label="关闭保存结果提示" @click="clearLateBackupStatus">知道了</button>
-          </p>
-
-          <p v-if="pendingImport && !largeRestoreRunning" class="fr-material-alert" role="status">
-            <span>上次恢复结果或暂存状态尚待确认。关闭此页面后将无法继续查询本次结果。</span>
-            <button type="button" class="fr-material-alert-btn" :disabled="busy" @click="checkPendingImport">检查恢复结果</button>
-            <button type="button" class="fr-material-alert-btn" :disabled="busy" @click="endPendingImport">结束未完成恢复</button>
-            <button v-if="canForgetPending" type="button" class="fr-material-alert-btn" :disabled="busy" @click="forgetPendingImport">不再查询</button>
-          </p>
+          <MaterialBackupAlerts
+            :backup-warning="backupWarning"
+            :large-restore-running="largeRestoreRunning"
+            :export-running="exportRunning"
+            :export-keep-open="exportKeepOpen"
+            :export-buffered="exportBuffered"
+            :export-capacity-prompt="exportCapacityPrompt"
+            :fallback-download-pending="fallbackDownloadPending"
+            :fallback-download-uncertain="fallbackDownloadUncertain"
+            :fallback-releasing="fallbackReleasing"
+            :late-backup-warning="lateBackupWarning"
+            :late-backup-status="lateBackupStatus"
+            :has-pending-import="Boolean(pendingImport)"
+            :can-forget-pending="canForgetPending"
+            :busy="busy"
+            @cancel-large-restore="cancelLargeRestore"
+            @abort-export="exportController?.abort()"
+            @answer-export-capacity="answerExportCapacity"
+            @retry-fallback-download="retryFallbackDownload"
+            @release-fallback-download="releaseFallbackDownload"
+            @clear-late-backup-warning="clearLateBackupWarning"
+            @clear-late-backup-status="clearLateBackupStatus"
+            @check-pending-import="checkPendingImport"
+            @end-pending-import="endPendingImport"
+            @forget-pending-import="forgetPendingImport"
+          />
 
           <section v-if="showTemporaryBackups" class="fr-material-temp-panel" aria-label="材料备份临时文件">
             <strong>材料备份临时文件</strong>
@@ -241,6 +207,8 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, 
 import browser from 'webextension-polyfill';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import IconActionButton from '@/src/ui/components/IconActionButton.vue';
+import {useModalFocusTrap} from '@/src/ui/useModalFocusTrap';
+import MaterialBackupAlerts from './MaterialBackupAlerts.vue';
 import type {LearningCenterCatalog} from '@/src/core/i18n/messages/learningCenter';
 import type {MaterialImportResult} from '../materialProtocol';
 import {
@@ -309,6 +277,7 @@ const emit = defineEmits<{
   activityChange: [active: boolean];
 }>();
 
+const backdropElement = ref<HTMLElement | null>(null);
 const dialogElement = ref<HTMLElement | null>(null);
 const importInput = ref<HTMLInputElement | null>(null);
 const confirmClear = ref(props.initialSection === 'clear');
@@ -405,6 +374,14 @@ function requestClose(): void {
   temporaryDelete.value = '';
   emit('close');
 }
+
+const {onKeydown: onDialogKeydown} = useModalFocusTrap({
+  isOpen: () => Boolean(props.open && props.viewVisible),
+  dialogRef: dialogElement,
+  boundaryRef: backdropElement,
+  initialFocus: () => dialogElement.value,
+  onEscape: requestClose,
+});
 
 function onBackdropClick(event: MouseEvent): void {
   if (event.target === event.currentTarget) requestClose();
@@ -1091,27 +1068,6 @@ defineExpose({
   margin-bottom: var(--fr-space-3, 12px);
 }
 
-.fr-material-alert {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--fr-border-subtle, var(--line));
-  border-radius: var(--fr-radius-sm, 8px);
-  background: var(--surface-soft);
-  color: var(--ink);
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.55;
-}
-
-.fr-material-alert.is-danger {
-  border-color: color-mix(in srgb, var(--fr-danger) 30%, var(--line));
-  background: var(--fr-danger-soft);
-  color: var(--fr-danger);
-}
-
 .fr-material-alert-btn {
   display: inline-flex;
   align-items: center;
@@ -1205,7 +1161,6 @@ defineExpose({
 
 .fr-material-dialog-card-info strong,
 .fr-material-danger-zone strong,
-.fr-material-capacity-box strong,
 .fr-material-temp-panel strong {
   color: var(--ink);
   font-size: var(--fr-text-base, 13px);
@@ -1214,7 +1169,6 @@ defineExpose({
 
 .fr-material-dialog-card-info p,
 .fr-material-danger-zone p,
-.fr-material-capacity-box p,
 .fr-material-temp-hint,
 .fr-material-temp-confirm p {
   margin: 0;
@@ -1284,7 +1238,6 @@ defineExpose({
   outline-offset: 2px;
 }
 
-.fr-material-capacity-box,
 .fr-material-temp-panel {
   display: grid;
   gap: 8px;

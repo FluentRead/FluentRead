@@ -69,4 +69,28 @@ describe('local audio hardware WebGPU probe', () => {
         await expect(probe).resolves.toEqual({available: false, info: ''});
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('rejects adapters whose storage/buffer/workgroup limits fall below safe minimums', async () => {
+        for (const limits of [
+            {maxStorageBufferBindingSize: 64 * 1024 * 1024},
+            {maxBufferSize: 128 * 1024 * 1024},
+            {maxComputeWorkgroupStorageSize: 8_192},
+        ]) {
+            vi.stubGlobal('navigator', {gpu: {requestAdapter: async () => ({info: {vendor: 'gpu'}, limits})}});
+            await expect(probeWebGpu()).resolves.toEqual({available: false, info: ''});
+        }
+        vi.stubGlobal('navigator', {
+            gpu: {
+                requestAdapter: async () => ({
+                    info: {vendor: 'gpu'},
+                    limits: {
+                        maxStorageBufferBindingSize: 128 * 1024 * 1024,
+                        maxBufferSize: 256 * 1024 * 1024,
+                        maxComputeWorkgroupStorageSize: 16_384,
+                    },
+                }),
+            },
+        });
+        await expect(probeWebGpu()).resolves.toEqual({available: true, info: 'gpu'});
+    });
 });

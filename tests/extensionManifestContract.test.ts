@@ -639,12 +639,7 @@ describe('Safari unsigned delivery contract', () => {
             const manifest = createExtensionManifest(env);
             expect(manifest.optional_permissions).toEqual(env.browser === 'firefox' ? ['downloads'] : undefined);
             expect(manifest.permissions).not.toContain('downloads'); expect(manifest.optional_host_permissions).toBeUndefined();
-            if (env.browser === 'safari') {
-                expect(manifest.host_permissions).toEqual(['<all_urls>']);
-            } else {
-                expect(manifest.host_permissions).toContain('<all_urls>');
-                expect(manifest.host_permissions!.length).toBeGreaterThan(1);
-            }
+            expect(manifest.host_permissions).toEqual(['<all_urls>']);
         }
         expect(source.host_permissions).toEqual(['<all_urls>']);
         expect(source.host_permissions!.some(host => expected.includes(host))).toBe(false);

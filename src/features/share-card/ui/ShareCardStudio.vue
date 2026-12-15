@@ -110,6 +110,7 @@ import {computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch} f
 import {config, configReady, requestConfigPatch} from '@/src/services/config/store';
 import {normalizeShareCardPreferences, SHARE_CARD_THEMES, type ShareCardPreferences} from '@/src/core/config/shareCard';
 import {useUiI18n} from '@/src/ui/i18n';
+import {useThemeMode} from '@/src/ui/useThemeMode';
 import {type ShareCardExcerpt} from '../core';
 import {renderShareCard, ShareCardRenderError, type RenderedShareCard} from '../render';
 import {canCopyCardImage, copyCardImage, shareCardFilename} from '../export';
@@ -132,8 +133,11 @@ const statusError = ref(false);
 const feedbackSequence = ref(0);
 const activeAction = ref<'copy' | ''>('');
 const copyAvailable = canCopyCardImage();
-const isDarkTheme = computed(() => config.theme === 'dark'
-    || (config.theme === 'auto' && typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches)));
+const {isDarkTheme, syncTheme} = useThemeMode({
+    onConfigChange: () => {
+        if (opened.value) syncPreferences();
+    },
+});
 const ready = computed(() => Boolean(result.value && !renderError.value && !rendering.value));
 const hasFeedback = computed(() => Boolean(status.value || renderError.value || rendering.value));
 let generation = 0;
@@ -168,6 +172,7 @@ async function open(value: ShareCardExcerpt): Promise<void> {
     if (disposed || current !== openGeneration) return;
     moreOpen.value = false;
     busy.value = false; activeAction.value = ''; status.value = ''; statusError.value = false;
+    syncTheme();
     syncPreferences();
     Object.assign(excerpt, value);
     opened.value = true;
@@ -255,9 +260,14 @@ async function copyImage(): Promise<void> {
         showFeedback('shareCard.copyFailed', true);
     } finally { if (!disposed && current === openGeneration) { busy.value = false; activeAction.value = ''; } }
 }
-watch(() => config.shareCard, () => { if (opened.value) syncPreferences(); }, {deep: true});
 watch([preferences, excerpt, language], scheduleRender, {deep: true, flush: 'sync'});
-onBeforeUnmount(() => { disposed = true; dialog.value?.close(); cleanup(); clearTimeout(renderTimer); releaseImage(); });
+onBeforeUnmount(() => {
+    disposed = true;
+    dialog.value?.close();
+    cleanup();
+    clearTimeout(renderTimer);
+    releaseImage();
+});
 defineExpose({open, close});
 </script>
 

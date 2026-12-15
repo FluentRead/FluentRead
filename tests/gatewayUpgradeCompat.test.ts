@@ -251,7 +251,7 @@ describe('C-P0-2: application/json 及无 SSE 帧非流式 JSON 降级', () => {
 });
 
 describe('C-P0-3: Gemini 占位符代理与 DeepSeek /v1 /responses 代理兼容', () => {
-    it('展开 Gemini {model}/{key} 占位符并在无 {key} 时保留 x-goog-api-key', async () => {
+    it('展开 Gemini {model}/{key} 占位符、代理不自动附带 x-goog-api-key、官方端点保留头部并校验代理协议', async () => {
         const config = new Config();
         config.token[services.gemini] = 'g-key&1';
         config.proxy[services.gemini] = 'https://proxy.test/models/{model}:streamGenerateContent?key={key}&alt=sse';
@@ -265,10 +265,22 @@ describe('C-P0-3: Gemini 占位符代理与 DeepSeek /v1 /responses 代理兼容
         config.proxy[services.gemini] = 'https://proxy.test/models/{model}:streamGenerateContent?alt=sse';
         setRuntimeFetch(async (url, init) => {
             expect(String(url)).toBe('https://proxy.test/models/gemini-2.5-flash:streamGenerateContent?alt=sse');
+            expect(new Headers(init?.headers).has('x-goog-api-key')).toBe(false);
+            return sse([{candidates: [{content: {parts: [{text: 'ok'}]}, finishReason: 'STOP'}]}]);
+        });
+        await createHarnessStreamExecutor(config, services.gemini, 'gemini-2.5-flash', [])(input());
+
+        config.proxy[services.gemini] = '';
+        setRuntimeFetch(async (url, init) => {
+            expect(String(url)).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse');
             expect(new Headers(init?.headers).get('x-goog-api-key')).toBe('g-key&1');
             return sse([{candidates: [{content: {parts: [{text: 'ok'}]}, finishReason: 'STOP'}]}]);
         });
         await createHarnessStreamExecutor(config, services.gemini, 'gemini-2.5-flash', [])(input());
+
+        config.proxy[services.gemini] = 'javascript:alert(1)';
+        await expect(createHarnessStreamExecutor(config, services.gemini, 'gemini-2.5-flash', [])(input()))
+            .rejects.toThrow('HTTP 或 HTTPS');
     });
 
     it('DeepSeek 代理填写 /v1 或 /responses 时自动规范为 /chat/completions', async () => {

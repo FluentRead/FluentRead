@@ -81,7 +81,7 @@ async function translateChunk(
                 && !readRetryAfterMs(response.headers)) return '';
             throw createHttpStatusError(response, 'B站翻译请求失败');
         }
-        const data = await readJsonResponse<{choices?: Array<{finish_reason?: unknown; message?: {content?: unknown}}> } | null>(response, 'B站翻译返回的不是有效 JSON');
+        const data = await readJsonResponse<{choices?: Array<{finish_reason?: unknown; message?: {content?: unknown}}> } | null>(response, 'B站翻译返回的不是有效 JSON', signal);
         checkAbort(signal);
         const choice = data?.choices?.[0];
         const content = choice?.message?.content;

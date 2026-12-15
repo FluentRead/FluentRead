@@ -301,7 +301,7 @@ async function translateDuckDuckGoChunk(text: string, from: string, to: string, 
                 }
                 throw createHttpStatusError(response, 'DuckDuckGo 翻译请求失败');
             }
-            const result = await readJsonResponse<{translated?: unknown} | null>(response, 'DuckDuckGo 返回的不是有效 JSON');
+            const result = await readJsonResponse<{translated?: unknown} | null>(response, 'DuckDuckGo 返回的不是有效 JSON', signal);
             checkAbort(signal);
             const translated = result?.translated;
             if (typeof translated !== 'string' || !translated.trim()) throw failure('DuckDuckGo 返回空译文');

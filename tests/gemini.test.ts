@@ -346,4 +346,26 @@ describe('Gemini 响应读取期间的取消', () => {
         expect(observed).toHaveBeenCalledOnce();
         expect(observed.mock.calls[0]?.[0]).toMatchObject({outcome: 'cancelled', usageAvailability: 'unreported'});
     });
+
+    it('拒绝预取消请求、非法代理协议并在缺少 modelVersion 时回退配置模型', async () => {
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(gemini(withProviderSnapshot({origin: 'hello', abortSignal: preAborted.signal}, mockConfig)))
+            .rejects.toMatchObject({name: 'AbortError'});
+
+        mockConfig.proxy.gemini = 'ftp://proxy.example/models/{model}';
+        await expect(gemini(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+            .rejects.toThrow('Gemini 代理地址仅支持 HTTP 或 HTTPS 协议');
+
+        mockConfig.proxy.gemini = '';
+        mockConfig.token.gemini = '';
+        const observed = vi.fn();
+        fetchMock.mockResolvedValueOnce(mockResponse({
+            modelVersion: 'gemini-2.5-flash-001',
+            candidates: [{content: {parts: [{text: 'ok'}]}}],
+        }));
+        await expect(gemini(withProviderSnapshot(attachTranslationModelUsageObserver({origin: 'hello'}, observed), mockConfig)))
+            .resolves.toBe('ok');
+        expect(observed.mock.calls[0]?.[0]).toMatchObject({actualModel: 'gemini-2.5-flash-001'});
+    });
 });

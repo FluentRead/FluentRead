@@ -859,4 +859,126 @@ describe('本地音视频离线转写与导出会话', () => {
         expect(await f2.session.transcribe(f2.file, true)).toBe(false);
         expect(await f2.session.translatePending()).toBe(false);
     });
+
+    it('翻译进度推送按 150ms 节流合并并在计时器触发、超窗直推、完成和取消时正确收敛与清理', async () => {
+        vi.useFakeTimers();
+        try {
+            const speech = makeSpeechPcm(10);
+            const file = {arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer};
+            const translatingSnaps: LocalMediaSessionSnapshot[] = [];
+            const resolvers: Array<(value: string) => void> = [];
+
+            const session = new LocalMediaTranscriptionSession({
+                send: async (msg: unknown) => {
+                    const payload = msg as {type: string};
+                    if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                        return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                    }
+                    if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                        return {
+                            success: true,
+                            text: 'One. Two. Three. Four. Five.',
+                            segments: [
+                                {startMs: 0, endMs: 1500, text: 'Throttle sentence one here.'},
+                                {startMs: 1800, endMs: 3300, text: 'Throttle sentence two here.'},
+                                {startMs: 3600, endMs: 5100, text: 'Throttle sentence three here.'},
+                                {startMs: 5400, endMs: 6900, text: 'Throttle sentence four here.'},
+                                {startMs: 7200, endMs: 8700, text: 'Throttle sentence five here.'},
+                            ],
+                        };
+                    }
+                    return {success: true};
+                },
+                translate: () => new Promise<string>(resolve => { resolvers.push(resolve); }),
+                getModel: () => 'small',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+                decode: {decodeAudioData: async () => makeAudioBuffer(speech)},
+                onUpdate: snap => {
+                    if (snap.phase === 'translating') translatingSnaps.push(snap);
+                },
+            });
+
+            const flushMicrotasks = async () => {
+                for (let i = 0; i < 12; i += 1) await Promise.resolve();
+            };
+            const task = session.transcribe(file, true);
+            await flushMicrotasks();
+            expect(resolvers.length).toBe(3);
+            // 进入 translating 阶段立刻推送 1 次初始快照
+            expect(translatingSnaps).toHaveLength(1);
+
+            // 同一 150ms 窗口内连续完成 2 条：仅排队 1 次节流计时器，不立刻克隆推送
+            resolvers.shift()!('译1');
+            resolvers.shift()!('译2');
+            await flushMicrotasks();
+            expect(resolvers.length).toBe(3);
+            expect(translatingSnaps).toHaveLength(1);
+
+            // 推进 150ms 后节流计时器触发，合并推送 1 次
+            vi.advanceTimersByTime(150);
+            expect(translatingSnaps).toHaveLength(2);
+            expect(translatingSnaps[1].translatedCount).toBe(2);
+
+            // 再次在窗口内完成 2 条并先推进 150ms 触发节流汇总，再等待 150ms 超过节流间隔，最后 1 条直接推送且结束时不重复推送
+            resolvers.shift()!('译3');
+            resolvers.shift()!('译4');
+            await flushMicrotasks();
+            vi.advanceTimersByTime(150);
+            expect(translatingSnaps).toHaveLength(3);
+            expect(translatingSnaps[2].translatedCount).toBe(4);
+            vi.advanceTimersByTime(150);
+            const countBeforeLast = translatingSnaps.length;
+            resolvers.shift()!('译5');
+            expect(await task).toBe(true);
+            expect(translatingSnaps).toHaveLength(countBeforeLast + 1);
+            expect(translatingSnaps.at(-1)?.translatedCount).toBe(5);
+
+            // 取消在途翻译时同步清除待触发的节流计时器，不再泄漏迟到推送
+            const cancelResolvers: Array<(value: string) => void> = [];
+            const cancelSnaps: LocalMediaSessionSnapshot[] = [];
+            const cancelSession = new LocalMediaTranscriptionSession({
+                send: async (msg: unknown) => {
+                    const payload = msg as {type: string};
+                    if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                        return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                    }
+                    if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                        return {
+                            success: true,
+                            text: 'Cancel one. Cancel two.',
+                            segments: [
+                                {startMs: 0, endMs: 1500, text: 'Cancel timer sentence one.'},
+                                {startMs: 1800, endMs: 3300, text: 'Cancel timer sentence two.'},
+                            ],
+                        };
+                    }
+                    return {success: true};
+                },
+                translate: () => new Promise<string>(resolve => { cancelResolvers.push(resolve); }),
+                getModel: () => 'small',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+                decode: {decodeAudioData: async () => makeAudioBuffer(speech)},
+                onUpdate: snap => cancelSnaps.push(snap),
+            });
+            const cancelTask = cancelSession.transcribe(file, true);
+            await flushMicrotasks();
+            expect(cancelResolvers.length).toBe(2);
+            cancelResolvers.shift()!('译A');
+            await flushMicrotasks();
+            cancelSession.cancel();
+            const countAfterCancel = cancelSnaps.length;
+            vi.advanceTimersByTime(500);
+            expect(cancelSnaps).toHaveLength(countAfterCancel);
+            cancelResolvers.shift()!('译B');
+            expect(await cancelTask).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

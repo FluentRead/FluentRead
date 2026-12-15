@@ -9,6 +9,11 @@ import {
     YOUTUBE_BRIDGE_ENABLE_EVENT,
     YOUTUBE_BRIDGE_REPLAY_EVENT,
 } from '@/src/features/video-subtitle/content/youtubeTimedTextBridgeCore';
+import {
+    BILIBILI_BRIDGE_DISPOSE_EVENT,
+    BILIBILI_BRIDGE_ENABLE_EVENT,
+    installBilibiliCaptionBridge,
+} from '@/src/features/video-subtitle/content/bilibiliCaptionBridge';
 import {installYoutubeTimedTextBridge} from '@/src/features/video-subtitle/content/youtubeTimedTextBridge';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -47,7 +52,7 @@ describe('MAIN world bridge lifecycle publisher', () => {
         expect(page.fetch).toBe(fetch);
     });
 
-    it('publishes both enable and disable protocols in stable order', () => {
+    it('publishes all enable and disable bridge protocols in stable order', () => {
         const events: string[] = [];
         const target = {dispatchEvent: (event: Event) => events.push(event.type)};
 
@@ -57,9 +62,52 @@ describe('MAIN world bridge lifecycle publisher', () => {
         expect(events).toEqual([
             SHADOW_BRIDGE_DISPOSE_EVENT,
             YOUTUBE_BRIDGE_DISPOSE_EVENT,
+            BILIBILI_BRIDGE_DISPOSE_EVENT,
             SHADOW_BRIDGE_ENABLE_EVENT,
             YOUTUBE_BRIDGE_ENABLE_EVENT,
+            BILIBILI_BRIDGE_ENABLE_EVENT,
         ]);
+    });
+
+    it('toggles Bilibili caption bridge cleanly through setMainWorldBridgesEnabled without leaking host handle', () => {
+        const dom = new EventTarget();
+        const postMessage = vi.fn();
+        const page = Object.assign(new EventTarget(), {
+            document: dom,
+            location: new URL('https://www.bilibili.com/video/BV1xx411c7mD/?p=1'),
+            postMessage,
+            player: {getManifest: () => ({bvid: 'BV1xx411c7mD', p: 1, cid: 456})},
+        }) as unknown as Window & Record<string, unknown>;
+        const send = () => page.dispatchEvent(Object.assign(new Event('message'), {
+            data: {type: 'fluent-read:bilibili-caption-manifest:request', requestId: 'r1', part: 'BV1xx411c7mD:1'},
+            origin: 'https://www.bilibili.com',
+            source: page,
+        }));
+        const dispose = installBilibiliCaptionBridge(page);
+        try {
+            expect(typeof page.__fluentReadCaptionManifestBridge).toBe('function');
+            send();
+            expect(postMessage).toHaveBeenCalledTimes(1);
+
+            setMainWorldBridgesEnabled(dom, false);
+            setMainWorldBridgesEnabled(dom, false);
+            expect('__fluentReadCaptionManifestBridge' in page).toBe(false);
+            send();
+            expect(postMessage).toHaveBeenCalledTimes(1);
+
+            setMainWorldBridgesEnabled(dom, true);
+            setMainWorldBridgesEnabled(dom, true);
+            expect(typeof page.__fluentReadCaptionManifestBridge).toBe('function');
+            send();
+            expect(postMessage).toHaveBeenCalledTimes(2);
+        } finally {
+            dispose();
+        }
+        expect('__fluentReadCaptionManifestBridge' in page).toBe(false);
+        setMainWorldBridgesEnabled(dom, true);
+        expect('__fluentReadCaptionManifestBridge' in page).toBe(false);
+        send();
+        expect(postMessage).toHaveBeenCalledTimes(2);
     });
     it('binds the real page adapter to Fetch, XHR and enable/disable lifecycle without consuming host responses', async () => {
         const response = new Response('<timedtext>host caption</timedtext>');

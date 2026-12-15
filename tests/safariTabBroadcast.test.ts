@@ -536,6 +536,7 @@ describe('其他浏览器保持原有标签查询', () => {
 
         await page.runtime.registerContentReceiver(contentSender(63));
         await page.runtime.removeTab(21);
+        await page.runtime.clearRecipients();
         await page.runtime.broadcastTabMessage(message);
         expect(await page.runtime.queryTabs()).toEqual([{id: 801}, {id: 802}]);
         await page.runtime.sendTabMessage(803, message);
@@ -547,5 +548,88 @@ describe('其他浏览器保持原有标签查询', () => {
         expect(page.readSessionRecipients).not.toHaveBeenCalled();
         expect(page.writeSessionRecipients).not.toHaveBeenCalled();
         expect(page.warn).not.toHaveBeenCalled();
+    });
+});
+
+describe('Safari persistent storage.local 回退防膨胀保护', () => {
+    it('对接收者集合强制执行有界上限，按最新标签 ID 截断并保持升序', async () => {
+        const page = harness([1, 2, 3, 4, 5]);
+        const bounded = createTabBroadcastRuntime({...page.dependencies, maxRecipients: 3, persistentFallback: true});
+        expect(await bounded.queryTabs()).toEqual([{id: 3}, {id: 4}, {id: 5}]);
+
+        await bounded.registerContentReceiver(contentSender(6));
+        expect(page.session.value).toEqual([4, 5, 6]);
+        expect(await bounded.queryTabs()).toEqual([{id: 4}, {id: 5}, {id: 6}]);
+    });
+
+    it('persistentFallback 模式下惰性剔除失效 tabId，但不将其写入 closedIds 且不误删重登标签', async () => {
+        const page = harness([10, 20, 30, 40]);
+        const fallback = createTabBroadcastRuntime({...page.dependencies, persistentFallback: true});
+        const inFlight = deferred<void>();
+        page.sendTabMessage.mockImplementation(async id => {
+            if (id === 10) throw new Error('No tab with id: 10.');
+            if (id === 20) throw 'Receiving end does not exist';
+            if (id === 30) throw new Error('temporary suspend');
+            if (id === 40) return inFlight.promise;
+            return undefined;
+        });
+
+        const firstBroadcast = fallback.broadcastTabMessage(cacheCleared);
+        await vi.waitFor(() => expect(page.sendTabMessage).toHaveBeenCalledWith(40, cacheCleared));
+        // 40 投递期间重新登记：随后的失败不应把新登记的 40 误剔除。
+        await fallback.registerContentReceiver(contentSender(40));
+        inFlight.reject(new Error('No tab with id: 40.'));
+        await firstBroadcast;
+
+        // 10 和 20 命中明确失效错误被立即惰性剔除；30 仅首次瞬时失败保留；40 因版本递增保留。
+        await vi.waitFor(async () => expect(await fallback.queryTabs()).toEqual([{id: 30}, {id: 40}]));
+        expect(page.session.value).toEqual([30, 40]);
+
+        // 惰性剔除的 10 允许在后续重新登记（不进入 closedIds）。
+        await fallback.registerContentReceiver(contentSender(10));
+        expect(page.session.value).toEqual([10, 30, 40]);
+
+        // 30 成功一次会重置连续失败计数；随后连续两次瞬时失败才会被惰性剔除。
+        page.sendTabMessage.mockResolvedValue(undefined);
+        await fallback.broadcastTabMessage(configChanged);
+        expect(await fallback.queryTabs()).toEqual([10, 30, 40].map(id => ({id})));
+
+        page.sendTabMessage.mockImplementation(async id => {
+            if (id === 30) throw new Error('still unreachable');
+            return undefined;
+        });
+        await fallback.broadcastTabMessage(cacheCleared);
+        expect(await fallback.queryTabs()).toEqual([{id: 10}, {id: 30}, {id: 40}]);
+        await fallback.broadcastTabMessage(configChanged);
+        await vi.waitFor(async () => expect(await fallback.queryTabs()).toEqual([{id: 10}, {id: 40}]));
+        expect(page.session.value).toEqual([10, 40]);
+    });
+
+    it('clearRecipients 清空内存与存储（支持自定义 clearSessionRecipients、回退空数组与失败告警）', async () => {
+        const clearSessionRecipients = vi.fn(async () => {page.session.value = undefined;});
+        const page = harness([21, 42]);
+        const withCustomClear = createTabBroadcastRuntime({...page.dependencies, clearSessionRecipients});
+        await withCustomClear.removeTab(21);
+        await withCustomClear.clearRecipients();
+        expect(clearSessionRecipients).toHaveBeenCalledOnce();
+        expect(await withCustomClear.queryTabs()).toEqual([]);
+        // 清空后旧 closedIds 也重置，新会话可重新登记 21。
+        await withCustomClear.registerContentReceiver(contentSender(21));
+        expect(await withCustomClear.queryTabs()).toEqual([{id: 21}]);
+
+        // 未提供 clearSessionRecipients 时回退写空数组；清理失败只告警不抛错。
+        const page2 = harness([7]);
+        const withFallbackClear = createTabBroadcastRuntime(page2.dependencies);
+        await withFallbackClear.clearRecipients();
+        expect(page2.session.value).toEqual([]);
+        page2.writeSessionRecipients.mockRejectedValueOnce(new Error('disk busy'));
+        await expect(withFallbackClear.clearRecipients()).resolves.toBeUndefined();
+        expect(page2.warn).toHaveBeenCalledWith(expect.stringContaining('清理失败'));
+
+        // 清理失败且告警端口本身抛错时，不能毒化串行队列。
+        page2.writeSessionRecipients.mockRejectedValueOnce(new Error('disk offline'));
+        page2.warn.mockImplementationOnce(() => {throw new Error('warn sink down');});
+        await expect(withFallbackClear.clearRecipients()).rejects.toThrow('warn sink down');
+        await expect(withFallbackClear.queryTabs()).resolves.toEqual([]);
     });
 });

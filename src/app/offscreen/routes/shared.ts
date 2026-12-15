@@ -2,7 +2,7 @@
  * @file src/app/offscreen/routes/shared.ts
  *
  * 文件职责：定义 Offscreen 消息路由共享依赖契约、字段校验守卫、统一响应包装与可取消请求生命周期管理工具。
- * 主要内容：导出 OffscreenMessageDependencies、OffscreenRouteMap、基础字段与 OCR/选区解析器、respondWith、createCancellableRequestTracker、runCancellableRequest 和 cancelRequest。
+ * 主要内容：导出 OffscreenMessageDependencies、OffscreenRouteMap、发送方信任校验 isTrustedOffscreenSender、路由释放器绑定 bindRouteDisposer/disposeOffscreenRoutes、基础字段与 OCR/选区解析器、respondWith、createCancellableRequestTracker、runCancellableRequest 和 cancelRequest。
  * 模块边界：仅服务于 src/app/offscreen/messageRouter.ts 及同目录 routes/* 子路由器，不直接创建 Audio/Worker 或调用 browser.offscreen API。
  */
 
@@ -33,6 +33,25 @@ export type OffscreenRouteHandler = (
 
 export type OffscreenRouteMap = Record<string, OffscreenRouteHandler>;
 
+const routeDisposers = new WeakMap<OffscreenRouteMap, () => void>();
+
+/** 为路由表登记卸载清理回调，由外层消息路由器在 pagehide 时统一释放。 */
+export function bindRouteDisposer<T extends OffscreenRouteMap>(routes: T, dispose: () => void): T {
+    routeDisposers.set(routes, dispose);
+    return routes;
+}
+
+/** 释放指定路由表持有的在途 AbortController、音频句柄与计时器。 */
+export function disposeOffscreenRoutes(routes: OffscreenRouteMap): void {
+    routeDisposers.get(routes)?.();
+}
+
+/** 校验 Offscreen 消息发送方：注入 runtimeId 时仅接受同扩展且无 tab 的可信后台/扩展页发送方。 */
+export function isTrustedOffscreenSender(sender: unknown, runtimeId: string | undefined): boolean {
+    if (runtimeId === undefined) return true;
+    return isRecord(sender) && sender.id === runtimeId && sender.tab === undefined;
+}
+
 export interface EdgeAiOffscreenOverview {
     readonly hardware: import('@/src/core/edge-ai/types').EdgeHardwareCapabilities | null;
     readonly estimate: {quota?: number; usage?: number} | null;
@@ -49,7 +68,7 @@ export interface EdgeAiMirrorSyncPayload {
 
 export interface OffscreenMessageDependencies {
     readonly readingAnnotation?: {annotate(input: ReadingAnnotationInput, signal?: AbortSignal): Promise<VideoReadingAnnotation | null>};
-    /** 生产组合根注入自身扩展 ID，TTS 播放控制仅接受同扩展且无 tab 的发送方。 */
+    /** 生产组合根注入自身扩展 ID，Offscreen 路由器全局校验同扩展且无 tab 的发送方。 */
     readonly runtimeId?: string;
     readonly translate: (data: unknown, signal: AbortSignal) => Promise<string>;
     readonly ttsPlayer: Pick<SelectionTtsPlayer, 'play' | 'stop' | 'seek'>
@@ -243,6 +262,7 @@ export interface CancellableRequestTracker {
     readonly active: Map<string, AbortController>;
     rememberCancellation(requestId: string): void;
     consumeCancellation(requestId: string): boolean;
+    dispose(): void;
 }
 
 interface ActiveTrackerHooks {
@@ -280,6 +300,12 @@ export function createCancellableRequestTracker(maxRememberedCancellations = 512
         },
         consumeCancellation(requestId: string) {
             return cancelledBeforeStart.delete(requestId);
+        },
+        dispose() {
+            for (const controller of [...active.values()]) controller.abort();
+            active.clear();
+            cancelledBeforeStart.clear();
+            recentlySettled.clear();
         },
     };
 }

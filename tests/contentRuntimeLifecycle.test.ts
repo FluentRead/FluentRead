@@ -1216,6 +1216,51 @@ describe('content composition root 冷启动与暂停恢复', () => {
         document.dispatchEvent(new Event('fluentread-route-change'));
         expect(mocks.resetRouteState).toHaveBeenCalledOnce();
     });
+
+    it('SPA 路由切换按路由周期重协调论文阅读入口，并在切换离开或停用时中止旧路由子信号', async () => {
+        const paperMod = await import('@/src/app/content/paperReading');
+        const mountSpy = vi.spyOn(paperMod, 'mountPaperReading').mockImplementation(() => undefined);
+        try {
+            window.location.href = 'https://huggingface.co/papers';
+            const {startContentApp} = await import('@/src/app/content/runtime');
+            const starting = startContentApp(context as never);
+            ready();
+            await starting;
+            expect(mountSpy).toHaveBeenCalledTimes(1);
+            expect(mountSpy.mock.calls[0]![1]).toBe('https://huggingface.co/papers');
+            const firstRouteSignal = mountSpy.mock.calls[0]![2] as AbortSignal;
+            expect(firstRouteSignal.aborted).toBe(false);
+
+            // SPA 导航到第一篇论文：旧路由子信号中止，新路由获得独立 AbortSignal。
+            window.location.href = 'https://huggingface.co/papers/1706.03762';
+            document.dispatchEvent(new Event('fluentread-route-change'));
+            expect(firstRouteSignal.aborted).toBe(true);
+            expect(mountSpy).toHaveBeenCalledTimes(2);
+            expect(mountSpy.mock.calls[1]![1]).toBe('https://huggingface.co/papers/1706.03762');
+            const secondRouteSignal = mountSpy.mock.calls[1]![2] as AbortSignal;
+            expect(secondRouteSignal.aborted).toBe(false);
+            expect(secondRouteSignal).not.toBe(firstRouteSignal);
+
+            // 切换到另一篇论文再离开到非论文页，路由信号逐轮清理；停用站点时不重挂。
+            window.location.href = 'https://huggingface.co/papers/2401.00001';
+            document.dispatchEvent(new Event('fluentread-route-change'));
+            expect(secondRouteSignal.aborted).toBe(true);
+            expect(mountSpy).toHaveBeenCalledTimes(3);
+            const thirdRouteSignal = mountSpy.mock.calls[2]![2] as AbortSignal;
+            expect(thirdRouteSignal.aborted).toBe(false);
+
+            mocks.config.disabledExtensionDomains = ['huggingface.co'];
+            mocks.subscribeConfig.mock.calls[0][0](mocks.config);
+            expect(thirdRouteSignal.aborted).toBe(true);
+
+            // 停用状态下发生路由切换不会重挂 paperReading。
+            window.location.href = 'https://huggingface.co/papers/9999.00001';
+            document.dispatchEvent(new Event('fluentread-route-change'));
+            expect(mountSpy).toHaveBeenCalledTimes(3);
+        } finally {
+            mountSpy.mockRestore();
+        }
+    });
 });
 
 /** 浏览器缺失端口只提供 DOM/CSS Highlight/Shadow UI 语义；入口、消息、输入、悬浮和高亮控制器均运行生产实现。 */

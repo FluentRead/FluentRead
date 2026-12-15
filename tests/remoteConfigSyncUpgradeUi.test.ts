@@ -633,4 +633,114 @@ describe('RemoteConfigSync upgraded E2EE, learning sync, and auto-sync UI & clie
         expect(storage.get('fluentread-cloud-backup-include-sensitive:google-drive')).toBe('false');
         expect(storage.get('fluentread-cloud-backup-include-sensitive')).toBe('true');
     });
+
+    it('clears sensitive passphrase drafts and detaches storage listener on KeepAlive deactivation, and suppresses late error statusUpdated after unmount', async () => {
+        const addedStorage: unknown[] = [];
+        const removedStorage: unknown[] = [];
+        vi.stubGlobal('window', {
+            addEventListener: (type: string, listener: unknown) => {
+                if (type === 'storage') addedStorage.push(listener);
+            },
+            removeEventListener: (type: string, listener: unknown) => {
+                if (type === 'storage') removedStorage.push(listener);
+            },
+        });
+        {
+            const client = fullClient();
+            const active = Vue.ref(true);
+            const emittedStatuses: DriveSyncStatus[] = [];
+            const {ElSwitch} = await import('element-plus');
+            const registerUi = (app: App) => {
+                app.component('el-button', {props: ['disabled'], setup: (props: any, {attrs, slots}: any) => () => Vue.h('button', {...attrs, type: 'button', disabled: props.disabled}, slots.default?.())});
+                app.component('el-dialog', {
+                    props: ['modelValue'],
+                    emits: ['closed', 'update:modelValue'],
+                    setup: (props: any, {attrs, slots}: any) => () => props.modelValue ? Vue.h('section', {...attrs, role: 'dialog'}, [slots.default?.(), slots.footer?.()]) : null,
+                });
+                app.component('el-switch', ElSwitch);
+                app.config.warnHandler = () => {};
+                app.config.errorHandler = error => mocks.errors.push(error);
+            };
+
+            const host = dom.document.createElement('div');
+            dom.document.body.appendChild(host);
+            const app = Vue.createApp({
+                setup: () => () => Vue.h(Vue.KeepAlive, null, {
+                    default: () => (active.value
+                        ? Vue.h(RemoteConfigSync, {
+                            key: 'webdav',
+                            client,
+                            provider: 'WebDAV',
+                            kind: 'webdav',
+                            onStatusUpdated: (next: DriveSyncStatus) => emittedStatuses.push(next),
+                        })
+                        : null),
+                }),
+            });
+            registerUi(app);
+            app.mount(host);
+            apps.add(app);
+            await settle();
+
+            expect(addedStorage).toHaveLength(1);
+            expect(removedStorage).toHaveLength(0);
+            expect(emittedStatuses).toHaveLength(1);
+
+            // Configure one-time (ephemeral) E2EE passphrase so ephemeralReadyPassphrase is held in memory
+            await click(host, '[data-testid="cloud-e2ee-toggle"]');
+            await click(host, '[data-testid="cloud-e2ee-setup-remember-none"]');
+            await typeInput(host, '[data-testid="cloud-e2ee-setup-passphrase"]', 'TransientSecret!2026');
+            await typeInput(host, '[data-testid="cloud-e2ee-setup-confirm"]', 'TransientSecret!2026');
+            const ack = host.querySelector<HTMLInputElement>('[data-testid="cloud-e2ee-setup-ack"]')!;
+            ack.checked = true;
+            ack.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+            await settle();
+            await click(host, '[data-testid="cloud-e2ee-setup-confirm-btn"]');
+            expect(host.querySelector('[data-testid="cloud-e2ee-ephemeral-ready"]')).not.toBeNull();
+
+            // Deactivate via KeepAlive -> storage listener detached and ephemeral passphrase cleared
+            active.value = false;
+            await settle();
+            expect(removedStorage).toHaveLength(1);
+
+            // Reactivate -> storage listener reattached, ephemeral ready bar is gone and unlock prompt is empty
+            active.value = true;
+            await settle();
+            expect(addedStorage).toHaveLength(2);
+            expect(host.querySelector('[data-testid="cloud-e2ee-ephemeral-ready"]')).toBeNull();
+            expect(host.querySelector('[data-testid="cloud-e2ee-unlock-bar"]')).not.toBeNull();
+            expect(host.querySelector<HTMLInputElement>('[data-testid="cloud-e2ee-unlock-input"]')?.value ?? '').toBe('');
+
+            apps.delete(app);
+            app.unmount();
+            host.remove();
+            expect(removedStorage).toHaveLength(2);
+
+            // Unmounting while refreshStatus is in flight must not emit fallback statusUpdated on rejection
+            let rejectStatus!: (error: Error) => void;
+            const lateClient = fullClient();
+            lateClient.status.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+                rejectStatus = reject;
+            }));
+            const lateStatuses: DriveSyncStatus[] = [];
+            const lateHost = dom.document.createElement('div');
+            dom.document.body.appendChild(lateHost);
+            const lateApp = Vue.createApp({
+                setup: () => () => Vue.h(RemoteConfigSync, {
+                    client: lateClient,
+                    provider: 'WebDAV',
+                    kind: 'webdav',
+                    onStatusUpdated: (next: DriveSyncStatus) => lateStatuses.push(next),
+                }),
+            });
+            registerUi(lateApp);
+            lateApp.mount(lateHost);
+            await settle();
+            lateApp.unmount();
+            lateHost.remove();
+            rejectStatus(new Error('network lost after unmount'));
+            await settle();
+            expect(lateStatuses).toEqual([]);
+        }
+    });
 });

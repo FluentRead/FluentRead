@@ -157,13 +157,13 @@ describe('学习材料旧模板本地化', () => {
     });
 
     it.each([false, true])('实际下载状态模板翻译拼接后的完整提示 uncertain=%s', async (fallbackDownloadUncertain) => {
-        const filename = 'src/features/vocabulary/ui/MaterialBackupDialog.vue';
+        const filename = 'src/features/vocabulary/ui/MaterialBackupAlerts.vue';
         const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename});
         const feedback = descriptor.template!.content.match(/<p v-if="fallbackDownloadPending"[\s\S]*?<\/p>/u)![0];
         const compiled = compileTemplate({source: `<div>${feedback}</div>`, filename, id: 'material-download-status-i18n', compilerOptions: {mode: 'function'}});
         expect(compiled.errors).toEqual([]);
         const render = new Function('Vue', compiled.code)(Vue);
-        const html = await renderToString(Vue.h({setup: () => ({fallbackDownloadPending: true, fallbackDownloadUncertain, fallbackReleasing: false, retryFallbackDownload: () => {}, releaseFallbackDownload: () => {}}), render}));
+        const html = await renderToString(Vue.h({setup: () => ({fallbackDownloadPending: true, fallbackDownloadUncertain, fallbackReleasing: false, emit: () => {}}), render}));
         const {document, window} = parseHTML(`<html><body>${html}</body></html>`);
         const root = document.body.firstElementChild as unknown as HTMLElement;
         for (const [name, value] of Object.entries({document, Node: window.Node, MutationObserver: window.MutationObserver, NodeFilter: {SHOW_TEXT: 4}})) vi.stubGlobal(name, value);

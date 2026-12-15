@@ -1,10 +1,20 @@
 import 'fake-indexeddb/auto';
-import {afterEach, describe, expect, it} from 'vitest';
-import {encryptConfigValue} from '@/src/platform/storage/configEncryption';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+    CONFIG_ENCRYPTION_LEGACY_VERSION,
+    CONFIG_ENCRYPTION_VERSION,
+    FLUENTREAD_CONFIG_ENCRYPTION_KEY,
+    decryptConfigValue,
+    encryptConfigValue,
+} from '@/src/platform/storage/configEncryption';
+import {
+    CONFIG_PERSISTENT_KEY_MATERIAL_STORAGE_KEY,
     EncryptedConfigRepository,
     FluentReadConfigDatabase,
+    createBrowserPersistentKeyMaterialProvider,
+    isSensitiveConfigKey,
     type ConfigValueEncryptor,
+    type PersistentKeyStorageArea,
 } from '@/src/platform/storage/configRepository';
 
 const databases: FluentReadConfigDatabase[] = [];
@@ -30,6 +40,8 @@ function createRepository(options: {
 }
 
 afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     await Promise.all(databases.splice(0).map(async database => {
         database.close();
         await database.delete();
@@ -336,5 +348,301 @@ describe('加密配置 IndexedDB repository', () => {
         });
         await expect(reader.get('session:credentials')).resolves.toBeNull();
         expect((await sessionDb.records.get('session:credentials'))?.updatedAt).toBe(4001);
+    });
+
+    it('通过 browser.storage.local 维护每安装随机 256 位持久密钥并写入 v2 密文，旧固定密钥无法离线解密', async () => {
+        const localStore = new Map<string, unknown>();
+        const localArea: PersistentKeyStorageArea = {
+            get: vi.fn(async (key: string) => (localStore.has(key) ? {[key]: localStore.get(key)} : {})),
+            set: vi.fn(async (items: Record<string, unknown>) => {
+                for (const [k, v] of Object.entries(items)) localStore.set(k, v);
+            }),
+        };
+        vi.stubGlobal('browser', {storage: {local: localArea}});
+
+        const db = createDatabase();
+        const repo = new EncryptedConfigRepository({database: db, now: () => 5000});
+        await repo.set('local:credentials', {token: {openai: 'sk-v2-install-secret'}});
+        await repo.set('local:webdavBackupConnection', {username: 'u', password: 'pw'});
+        await repo.set('local:cloudSyncCustomPassphrase:webdav', {version: 1, passphrase: 'Master-E2EE-Password!'});
+
+        const storedKey = localStore.get(CONFIG_PERSISTENT_KEY_MATERIAL_STORAGE_KEY);
+        expect(typeof storedKey).toBe('string');
+        expect(atob(storedKey as string).length).toBe(32);
+        // 首次生成后命中单飞缓存，多次写入不重复读 storage.local
+        expect(localArea.get).toHaveBeenCalledTimes(2);
+        expect(localArea.set).toHaveBeenCalledTimes(1);
+
+        const rawCred = await db.records.get('local:credentials');
+        expect(rawCred?.payload.version).toBe(CONFIG_ENCRYPTION_VERSION);
+        expect('salt' in rawCred!.payload).toBe(true);
+        // 仅凭公开固定密钥无法解出 v2 凭据密文
+        await expect(decryptConfigValue(
+            rawCred!.payload,
+            undefined,
+            FLUENTREAD_CONFIG_ENCRYPTION_KEY,
+            `${db.name}\0local:credentials`,
+        )).rejects.toThrow('配置密文校验失败');
+
+        // 模拟 Service Worker 重启后的新实例，同一 storage.local 密钥正常解密
+        const restartedRepo = new EncryptedConfigRepository({database: db});
+        await expect(restartedRepo.get('local:credentials')).resolves.toEqual({token: {openai: 'sk-v2-install-secret'}});
+        await expect(restartedRepo.get('local:webdavBackupConnection')).resolves.toEqual({username: 'u', password: 'pw'});
+        await expect(restartedRepo.get('local:cloudSyncCustomPassphrase:webdav')).resolves.toEqual({
+            version: 1,
+            passphrase: 'Master-E2EE-Password!',
+        });
+
+        // 更换为另一安装的随机密钥时必须 fail closed，不删除原密文
+        const otherInstallRepo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => 'different-install-key-material',
+        });
+        await expect(otherInstallRepo.get('local:credentials')).rejects.toThrow('配置密文校验失败');
+        expect(await db.records.get('local:credentials')).toBeDefined();
+
+        // 无外部密钥时读取 v2 密文同样 fail closed
+        const noKeyRepo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => null,
+        });
+        await expect(noKeyRepo.get('local:credentials')).rejects.toThrow('配置密文校验失败');
+    });
+
+    it('兼容读取历史 v1 密文并透明 CAS 升级到 v2，并发写与瞬时故障均不丢数据', async () => {
+        const db = createDatabase();
+        // 先用旧版 v1 写入持久凭据与公开配置
+        const legacyRepo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => null,
+            now: () => 6000,
+        });
+        await legacyRepo.set('local:credentials', {token: {openai: 'sk-legacy-v1-key'}});
+        await legacyRepo.set('local:config', {to: 'zh-Hans'});
+        await legacyRepo.set('local:casLegacy', {v: 1});
+        expect((await db.records.get('local:credentials'))?.payload.version).toBe(CONFIG_ENCRYPTION_LEGACY_VERSION);
+        expect((await db.records.get('local:config'))?.payload.version).toBe(CONFIG_ENCRYPTION_LEGACY_VERSION);
+
+        // 升级到支持每安装随机密钥的实例：首次读取 v1 自动透明升级为 v2 并保留原 updatedAt
+        const warn = vi.fn();
+        const upgradedRepo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => 'upgraded-install-key-material',
+            now: () => 7000,
+            warn,
+        });
+        await expect(upgradedRepo.get('local:credentials')).resolves.toEqual({token: {openai: 'sk-legacy-v1-key'}});
+        const migratedCred = await db.records.get('local:credentials');
+        expect(migratedCred?.payload.version).toBe(CONFIG_ENCRYPTION_VERSION);
+        expect(migratedCred?.updatedAt).toBe(6000);
+        await expect(upgradedRepo.get('local:credentials')).resolves.toEqual({token: {openai: 'sk-legacy-v1-key'}});
+
+        // setIfUnchanged 在旧 v1 记录上可读取并原子升级为 v2
+        await expect(upgradedRepo.setIfUnchanged('local:casLegacy', {v: 1}, {v: 2})).resolves.toBe(true);
+        expect((await db.records.get('local:casLegacy'))?.payload.version).toBe(CONFIG_ENCRYPTION_VERSION);
+        await expect(upgradedRepo.get('local:casLegacy')).resolves.toEqual({v: 2});
+
+        // 透明升级期间若发生并发写入，CAS 必须放弃覆盖并保留新值
+        const raceRepo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => 'upgraded-install-key-material',
+            now: () => 8000,
+            encrypt: async (value, keyMaterial, additionalData, options) => {
+                if ((value as {to?: string}).to === 'zh-Hans') {
+                    await db.records.put({
+                        key: 'local:config',
+                        payload: await encryptConfigValue(
+                            {to: 'ja'},
+                            undefined,
+                            `${FLUENTREAD_CONFIG_ENCRYPTION_KEY}\0upgraded-install-key-material`,
+                            additionalData,
+                        ),
+                        updatedAt: 8001,
+                    });
+                }
+                return encryptConfigValue(value, undefined, keyMaterial, additionalData, options);
+            },
+        });
+        await expect(raceRepo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
+        await expect(upgradedRepo.get('local:config')).resolves.toEqual({to: 'ja'});
+
+        // 透明升级遇到瞬时写入/密钥异常时记录告警，但保留旧 v1 密文且不阻断本次读取
+        await legacyRepo.set('local:retryUpgrade', {marker: 'still-readable'});
+        const failingUpgradeRepo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => {
+                throw new Error('transient storage.local failure');
+            },
+            warn,
+        });
+        await expect(failingUpgradeRepo.get('local:retryUpgrade')).resolves.toEqual({marker: 'still-readable'});
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining('local:retryUpgrade'),
+            expect.any(Error),
+        );
+        expect((await db.records.get('local:retryUpgrade'))?.payload.version).toBe(CONFIG_ENCRYPTION_LEGACY_VERSION);
+
+        // 未传自定义 warn 时回退 console.warn
+        const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const defaultWarnRepo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => {
+                throw new Error('default warn failure');
+            },
+        });
+        await expect(defaultWarnRepo.get('local:retryUpgrade')).resolves.toEqual({marker: 'still-readable'});
+        expect(consoleWarnSpy).toHaveBeenCalled();
+
+        // 历史 session v1 记录也可在同会话内读取并升级为 v2
+        const sessionPayloadV1 = await encryptConfigValue(
+            {token: 'legacy-session'},
+            undefined,
+            `${FLUENTREAD_CONFIG_ENCRYPTION_KEY}\0session-same`,
+            `${db.name}\0session:credentials`,
+            {version: CONFIG_ENCRYPTION_LEGACY_VERSION},
+        );
+        await db.records.put({key: 'session:credentials', payload: sessionPayloadV1, updatedAt: 6500});
+        const sessionRepo = new EncryptedConfigRepository({
+            database: db,
+            getSessionKeyMaterial: async () => 'session-same',
+            getPersistentKeyMaterial: async () => 'upgraded-install-key-material',
+        });
+        await expect(sessionRepo.get('session:credentials')).resolves.toEqual({token: 'legacy-session'});
+        expect((await db.records.get('session:credentials'))?.payload.version).toBe(CONFIG_ENCRYPTION_VERSION);
+    });
+
+    it('敏感键禁用明文缓存，写入与删除后立即驱逐公开键明文缓存', async () => {
+        expect(isSensitiveConfigKey('local:credentials')).toBe(true);
+        expect(isSensitiveConfigKey('local:webdavBackupConnection')).toBe(true);
+        expect(isSensitiveConfigKey('local:githubGistConnection')).toBe(true);
+        expect(isSensitiveConfigKey('session:credentials')).toBe(true);
+        expect(isSensitiveConfigKey('local:cloudSyncCustomPassphrase:google-drive')).toBe(true);
+        expect(isSensitiveConfigKey('local:customSecretEntry')).toBe(true);
+        expect(isSensitiveConfigKey('local:config')).toBe(false);
+        expect(isSensitiveConfigKey('local:configHistory')).toBe(false);
+
+        const decryptSpy = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
+        const db = createDatabase();
+        const repo = new EncryptedConfigRepository({
+            database: db,
+            getPersistentKeyMaterial: async () => 'cache-test-install-key',
+        });
+
+        await repo.set('local:credentials', {token: {openai: 'sk-never-cached'}});
+        await repo.set('local:config', {to: 'zh-Hans'});
+        decryptSpy.mockClear();
+
+        // 敏感键连续两次读取均走真实解密，绝不命中明文缓存
+        await expect(repo.get('local:credentials')).resolves.toEqual({token: {openai: 'sk-never-cached'}});
+        await expect(repo.get('local:credentials')).resolves.toEqual({token: {openai: 'sk-never-cached'}});
+        expect(decryptSpy).toHaveBeenCalledTimes(2);
+
+        // 公开键首次解密后命中明文缓存
+        const originalConfigRecord = (await db.records.get('local:config'))!;
+        await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
+        await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
+        expect(decryptSpy).toHaveBeenCalledTimes(3);
+
+        // 更新后驱逐旧明文缓存：即使把旧密文放回也必须重新解密
+        await repo.set('local:config', {to: 'en'});
+        await db.records.put(originalConfigRecord);
+        await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
+        expect(decryptSpy).toHaveBeenCalledTimes(4);
+
+        // 删除后同样驱逐明文缓存
+        await repo.remove('local:config');
+        await db.records.put(originalConfigRecord);
+        await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
+        expect(decryptSpy).toHaveBeenCalledTimes(5);
+    });
+
+    it('createBrowserPersistentKeyMaterialProvider 覆盖 Chrome MV3 chrome.storage.local 回退、损坏槽位 fail closed、校验失败、单飞缓存与竞态恢复', async () => {
+        // 无 browser/chrome 时降级为 null
+        vi.stubGlobal('browser', undefined);
+        vi.stubGlobal('chrome', undefined);
+        const defaultProvider = createBrowserPersistentKeyMaterialProvider();
+        await expect(defaultProvider()).resolves.toBeNull();
+
+        // Chrome/Edge MV3 仅有 globalThis.chrome.storage.local（无 globalThis.browser）时正常写入并读取 v2
+        const chromeStore = new Map<string, unknown>();
+        const chromeLocal: PersistentKeyStorageArea = {
+            get: vi.fn(async key => (chromeStore.has(key) ? {[key]: chromeStore.get(key)} : {})),
+            set: vi.fn(async items => { for (const [k, v] of Object.entries(items)) chromeStore.set(k, v); }),
+        };
+        vi.stubGlobal('chrome', {storage: {local: chromeLocal}});
+        const chromeDb = createDatabase();
+        const chromeRepo = new EncryptedConfigRepository({database: chromeDb});
+        await chromeRepo.set('local:credentials', {token: {openai: 'sk-chrome-mv3-v2'}});
+        const chromeRaw = await chromeDb.records.get('local:credentials');
+        expect(chromeRaw?.payload.version).toBe(CONFIG_ENCRYPTION_VERSION);
+        expect(chromeStore.has(CONFIG_PERSISTENT_KEY_MATERIAL_STORAGE_KEY)).toBe(true);
+        await expect(new EncryptedConfigRepository({database: chromeDb}).get('local:credentials')).resolves.toEqual({
+            token: {openai: 'sk-chrome-mv3-v2'},
+        });
+        vi.stubGlobal('chrome', undefined);
+
+        // browser.storage.local getter 抛同步异常或缺少 get/set 时降级为 null
+        vi.stubGlobal('browser', {storage: {get local() { throw new Error('local getter failed'); }}});
+        await expect(defaultProvider()).resolves.toBeNull();
+        vi.stubGlobal('browser', {storage: {local: {}}});
+        await expect(defaultProvider()).resolves.toBeNull();
+
+        // 已有损坏密钥槽位（非字符串、非法 base64、错误长度）必须 fail closed，绝不静默覆盖原槽位
+        for (const corrupted of [123, '!!!not-base64!!!', btoa('too-short')]) {
+            const store = new Map<string, unknown>([[CONFIG_PERSISTENT_KEY_MATERIAL_STORAGE_KEY, corrupted]]);
+            const area: PersistentKeyStorageArea = {
+                get: vi.fn(async key => (store.has(key) ? {[key]: store.get(key)} : {})),
+                set: vi.fn(async items => { for (const [k, v] of Object.entries(items)) store.set(k, v); }),
+            };
+            const provider = createBrowserPersistentKeyMaterialProvider(() => area);
+            await expect(provider()).rejects.toThrow('配置持久密钥材料格式损坏');
+            expect(area.set).not.toHaveBeenCalled();
+            expect(store.get(CONFIG_PERSISTENT_KEY_MATERIAL_STORAGE_KEY)).toBe(corrupted);
+        }
+
+        // 写入回读校验失败时 fail closed，且重置 pending 允许下次恢复
+        let allowPersist = false;
+        const flakyStore = new Map<string, unknown>();
+        const flakyArea: PersistentKeyStorageArea = {
+            get: vi.fn(async key => (flakyStore.has(key) ? {[key]: flakyStore.get(key)} : {})),
+            set: vi.fn(async items => {
+                if (allowPersist) {
+                    for (const [k, v] of Object.entries(items)) flakyStore.set(k, v);
+                }
+            }),
+        };
+        const flakyProvider = createBrowserPersistentKeyMaterialProvider(() => flakyArea);
+        await expect(flakyProvider()).rejects.toThrow('配置持久密钥材料写入校验失败');
+        allowPersist = true;
+        const recovered = await flakyProvider();
+        expect(typeof recovered).toBe('string');
+        expect(await flakyProvider()).toBe(recovered);
+
+        // 切换 area 或回落 null 时清理旧缓存；陈旧失败不覆盖新 area 的 pending
+        let rejectOld!: (err: Error) => void;
+        let currentArea: PersistentKeyStorageArea | null = {
+            get: () => new Promise((_, reject) => { rejectOld = reject; }),
+            set: async () => undefined,
+        };
+        const switchingProvider = createBrowserPersistentKeyMaterialProvider(() => currentArea);
+        const stalePromise = switchingProvider();
+        const freshStore = new Map<string, unknown>();
+        currentArea = {
+            get: async key => (freshStore.has(key) ? {[key]: freshStore.get(key)} : {}),
+            set: async items => { for (const [k, v] of Object.entries(items)) freshStore.set(k, v); },
+        };
+        const freshKey = await switchingProvider();
+        expect(typeof freshKey).toBe('string');
+        rejectOld(new Error('stale area failed'));
+        await expect(stalePromise).rejects.toThrow('stale area failed');
+        // 新 area 缓存未被旧拒绝清除
+        expect(await switchingProvider()).toBe(freshKey);
+        currentArea = null;
+        await expect(switchingProvider()).resolves.toBeNull();
+
+        // 默认无参构造自动创建默认配置数据库
+        const defaultRepo = new EncryptedConfigRepository();
+        databases.push(defaultRepo.database);
+        expect(defaultRepo.database.name).toBe('FluentReadConfiguration');
     });
 });

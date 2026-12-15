@@ -152,6 +152,14 @@ describe('edge hardware capability probe', () => {
         });
         expect(noGpu.webgpu).toBe(false);
         expect(noGpu.probedAt).toBeGreaterThan(0);
+
+        const bareHost = await probeEdgeHardwareCapabilities({
+            host: {},
+            detectWasmSimd: () => false,
+            detectWasmJspi: () => false,
+        });
+        expect(bareHost.webgpu).toBe(false);
+        expect(bareHost.sharedArrayBuffer).toBe(false);
     });
 
     it('caches default host probe, deduplicates concurrent calls, and supports forceRefresh', async () => {
@@ -191,5 +199,53 @@ describe('edge hardware capability probe', () => {
         resetEdgeHardwareCapabilitiesCache();
         resolveResettable(null);
         await stalePending;
+    });
+
+    it('filters software/low-limit WebGPU adapters, bounds stalled probes with timeout, and requires crossOriginIsolated === true', async () => {
+        vi.useFakeTimers();
+        try {
+            // crossOriginIsolated === undefined must NOT report sharedArrayBuffer as true
+            const undefinedIsolation = await probeEdgeHardwareCapabilities({
+                host: {
+                    navigator: {hardwareConcurrency: 8, deviceMemory: 16},
+                    SharedArrayBuffer: function FakeSab() {},
+                },
+                detectWasmSimd: () => true,
+                detectWasmJspi: () => false,
+            });
+            expect(undefinedIsolation.sharedArrayBuffer).toBe(false);
+            expect(undefinedIsolation.recommendedThreads).toBe(1);
+
+            // Software / fallback / insufficient-limit adapters must report webgpu=false & webgpuF16=false
+            for (const badAdapter of [
+                {isFallbackAdapter: true, features: new Set(['shader-f16'])},
+                {info: {description: 'Google SwiftShader'}, features: new Set(['shader-f16'])},
+                {limits: {maxStorageBufferBindingSize: 64 * 1024 * 1024}, features: new Set(['shader-f16'])},
+                {limits: {maxBufferSize: 128 * 1024 * 1024}, features: new Set(['shader-f16'])},
+                {limits: {maxComputeWorkgroupStorageSize: 8_192}, features: new Set(['shader-f16'])},
+            ]) {
+                const res = await probeEdgeHardwareCapabilities({
+                    host: {navigator: {gpu: {requestAdapter: async () => badAdapter}}},
+                    detectWasmSimd: () => false,
+                    detectWasmJspi: () => false,
+                });
+                expect(res.webgpu).toBe(false);
+                expect(res.webgpuF16).toBe(false);
+            }
+
+            // Stalled GPU driver must time out cleanly in 2s without hanging inflightProbe
+            const stalled = probeEdgeHardwareCapabilities({
+                host: {navigator: {gpu: {requestAdapter: () => new Promise(() => undefined)}}},
+                detectWasmSimd: () => false,
+                detectWasmJspi: () => false,
+            });
+            await vi.advanceTimersByTimeAsync(2_000);
+            const stalledResult = await stalled;
+            expect(stalledResult.webgpu).toBe(false);
+            expect(stalledResult.webgpuF16).toBe(false);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

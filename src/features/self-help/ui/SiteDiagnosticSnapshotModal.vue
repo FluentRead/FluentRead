@@ -7,17 +7,20 @@
 <template>
   <div
     v-if="open && activeBundle"
+    ref="backdropElement"
     class="fr-snapshot-backdrop"
     data-site-diagnostic-backdrop
     data-i18n-ignore
     @click.self="requestClose"
-    @keydown.esc="onEscape"
+    @keydown="onModalKeydown"
   >
     <section
+      ref="dialogElement"
       class="fr-snapshot-dialog"
       data-site-diagnostic-modal
       role="dialog"
       aria-modal="true"
+      tabindex="-1"
       :aria-labelledby="titleId"
       :aria-describedby="descId"
     >
@@ -124,14 +127,16 @@
         <div class="fr-snapshot-controls">
           <span class="fr-snapshot-control-label fr-snapshot-control-label--mode">{{ text('siteDiagnostic.modeLabel') }}</span>
           <div class="fr-snapshot-mode-group">
-            <div class="fr-snapshot-segmented" role="radiogroup" :aria-label="text('siteDiagnostic.modeLabel')">
+            <div ref="modeGroup" class="fr-snapshot-segmented" role="radiogroup" :aria-label="text('siteDiagnostic.modeLabel')">
               <button
                 type="button"
                 role="radio"
                 data-snapshot-mode="structural-lorem"
+                :tabindex="currentMode === 'structural-lorem' ? 0 : -1"
                 :aria-checked="currentMode === 'structural-lorem'"
                 :class="['fr-snapshot-segment', {'is-active': currentMode === 'structural-lorem'}]"
                 @click="selectMode('structural-lorem')"
+                @keydown="onModeKeydown"
               >
                 {{ text('siteDiagnostic.modeLorem') }}
               </button>
@@ -139,9 +144,11 @@
                 type="button"
                 role="radio"
                 data-snapshot-mode="pii-masked-only"
+                :tabindex="currentMode === 'pii-masked-only' ? 0 : -1"
                 :aria-checked="currentMode === 'pii-masked-only'"
                 :class="['fr-snapshot-segment', {'is-active': currentMode === 'pii-masked-only'}]"
                 @click="selectMode('pii-masked-only')"
+                @keydown="onModeKeydown"
               >
                 {{ text('siteDiagnostic.modePiiOnly') }}
               </button>
@@ -168,14 +175,16 @@
         </div>
 
         <div class="fr-snapshot-preview-shell">
-          <div class="fr-snapshot-tabs" role="tablist">
+          <div ref="tabList" class="fr-snapshot-tabs" role="tablist">
             <button
               type="button"
               role="tab"
               data-snapshot-tab="dom"
+              :tabindex="activeTab === 'dom' ? 0 : -1"
               :aria-selected="activeTab === 'dom'"
               :class="['fr-snapshot-tab', {'is-active': activeTab === 'dom'}]"
               @click="activeTab = 'dom'"
+              @keydown="onTabKeydown"
             >
               {{ text('siteDiagnostic.tabDom') }}
             </button>
@@ -183,9 +192,11 @@
               type="button"
               role="tab"
               data-snapshot-tab="json"
+              :tabindex="activeTab === 'json' ? 0 : -1"
               :aria-selected="activeTab === 'json'"
               :class="['fr-snapshot-tab', {'is-active': activeTab === 'json'}]"
               @click="activeTab = 'json'"
+              @keydown="onTabKeydown"
             >
               {{ text('siteDiagnostic.tabJson') }}
             </button>
@@ -245,17 +256,19 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, ref, useId, watch} from 'vue';
+import {computed, onBeforeUnmount, ref, useId, watch} from 'vue';
 import type {SnapshotTextMode} from '@/src/core/site-adaptation/domSnapshot';
 import {resolveUiLanguageFromLocale, translate, type TranslationParams} from '@/src/core/i18n';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
+import {resolveRovingIndex, useModalFocusTrap} from '@/src/ui/useModalFocusTrap';
 import {
     formatSiteSnapshotIssueMarkdown,
     type SiteAdaptationDiagnosticBundle,
     type SiteDiagnosticSymptom,
 } from '@/src/services/diagnostics/siteSnapshotReport';
 
-const COUNT_SENTINEL = '\u0000';
+const MODE_OPTIONS: readonly SnapshotTextMode[] = ['structural-lorem', 'pii-masked-only'];
+const TAB_OPTIONS = ['dom', 'json'] as const;
 
 const props = withDefaults(defineProps<{
     open: boolean;
@@ -283,7 +296,11 @@ const symptomOptions: ReadonlyArray<{value: SiteDiagnosticSymptom; labelKey: str
 const idBase = useId();
 const titleId = `fr-site-snapshot-title-${idBase}`;
 const descId = `fr-site-snapshot-desc-${idBase}`;
+const backdropElement = ref<HTMLElement>();
+const dialogElement = ref<HTMLElement>();
 const closeButton = ref<HTMLButtonElement>();
+const modeGroup = ref<HTMLElement>();
+const tabList = ref<HTMLElement>();
 
 const displayLanguage = computed(() => resolveUiLanguageFromLocale(props.language));
 const messageRevision = ref(0);
@@ -303,8 +320,14 @@ function text(key: string, params?: TranslationParams): string {
 }
 
 function formatMetricParts(key: string, count: number): {prefix: string; count: number; suffix: string} {
-    const [prefix, suffix] = text(key, {count: COUNT_SENTINEL}).split(COUNT_SENTINEL);
-    return {prefix, count, suffix};
+    const formatted = text(key, {count});
+    const token = String(count);
+    const index = formatted.indexOf(token);
+    return {
+        prefix: formatted.slice(0, index),
+        count,
+        suffix: formatted.slice(index + token.length),
+    };
 }
 
 const activeTab = ref<'dom' | 'json'>('dom');
@@ -342,11 +365,7 @@ watch(() => props.bundle, (next) => {
 
 watch(() => props.open, (isOpen) => {
     clearFeedback();
-    if (!isOpen) return;
-    activeTab.value = 'dom';
-    void nextTick(() => {
-        closeButton.value?.focus?.();
-    });
+    if (isOpen) activeTab.value = 'dom';
 });
 
 const activeBundle = computed<SiteAdaptationDiagnosticBundle | null>(() => {
@@ -455,16 +474,36 @@ function downloadJson(): void {
     }
 }
 
+function onModeKeydown(event: KeyboardEvent): void {
+    const nextIndex = resolveRovingIndex(event.key, MODE_OPTIONS.indexOf(currentMode.value), MODE_OPTIONS.length);
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextMode = MODE_OPTIONS[nextIndex]!;
+    selectMode(nextMode);
+    modeGroup.value?.querySelector?.<HTMLButtonElement>(`[data-snapshot-mode="${nextMode}"]`)?.focus?.();
+}
+
+function onTabKeydown(event: KeyboardEvent): void {
+    const nextIndex = resolveRovingIndex(event.key, TAB_OPTIONS.indexOf(activeTab.value), TAB_OPTIONS.length);
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = TAB_OPTIONS[nextIndex]!;
+    activeTab.value = nextTab;
+    tabList.value?.querySelector?.<HTMLButtonElement>(`[data-snapshot-tab="${nextTab}"]`)?.focus?.();
+}
+
 function requestClose(): void {
     clearFeedback();
     emit('close');
 }
 
-function onEscape(event: Event): void {
-    event.preventDefault();
-    event.stopPropagation();
-    requestClose();
-}
+const {onKeydown: onModalKeydown} = useModalFocusTrap({
+    isOpen: () => Boolean(props.open && activeBundle.value),
+    dialogRef: dialogElement,
+    boundaryRef: backdropElement,
+    initialFocus: () => closeButton.value,
+    onEscape: requestClose,
+});
 
 onBeforeUnmount(() => {
     clearFeedback();

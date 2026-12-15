@@ -357,12 +357,12 @@ describe('Offscreen 消息静态路由', () => {
         expect(mocks.translateImage).toHaveBeenCalledTimes(calls);
     });
 
-    it('单图识别方式只能使用明确枚举，不接受任意引擎或隐式漫画模式', async () => {
+    it('单图识别方式只接受 paddle 或省略，拒绝过时或任意引擎枚举', async () => {
         const message={type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',image:'data:image/png,x',sourceLanguage:'en',ocrEngine:'paddle'};
         await dispatch(message);
         expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'paddle');
-        for(const ocrEngine of ['unknown',null,{},true])expect((await dispatch({...message,ocrEngine})).response).toMatchObject({success:false,error:'图片识别方式无效'});
-        await dispatch({...message,ocrEngine:'tesseract'});
+        for(const ocrEngine of ['tesseract','auto','vision','unknown',null,{},true])expect((await dispatch({...message,ocrEngine})).response).toMatchObject({success:false,error:'图片识别方式无效'});
+        await dispatch({type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',image:'data:image/png,x',sourceLanguage:'en'});
         expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'paddle');
     });
 
@@ -982,5 +982,148 @@ describe('Offscreen 本地模型可取消请求', () => {
             handled: true,
             response: {success: false, error: 'Chrome 翻译 sourceLanguage 必须是语言代码'},
         });
+    });
+
+    it('注入 runtimeId 时全局强制校验同扩展且无 tab 的发送方，拦截所有域路由的越权消息', async () => {
+        const guardedListener = createOffscreenMessageListener({
+            ...mocks,
+            runtimeId: 'ext-trusted',
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            localTranslation: {
+                translate: vi.fn(async () => 'ok'),
+                prepare: vi.fn(async () => translationSnapshot()),
+                status: vi.fn(async () => ({version: 2 as const, tasks: [], models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+            localTts: {
+                synthesize: vi.fn(async () => ({audio: new ArrayBuffer(4), contentType: 'audio/wav' as const, voice: 'v'})),
+                prepare: vi.fn(async () => ({warm: false})),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+            videoAi: {
+                transcribe: vi.fn(async () => ({text: 'ok'})),
+                prepare: vi.fn(async () => ({model: 'tiny' as const, ready: true})),
+                cancel: vi.fn(async () => undefined),
+            },
+            readingAnnotation: {annotate: vi.fn(async () => null)},
+        });
+        const sendWithSender = (message: Record<string, unknown>, sender: unknown) => new Promise<unknown>((resolve) => {
+            expect(guardedListener({target: 'offscreen', ...message}, sender, resolve)).toBe(true);
+        });
+        const routesToProtect: Record<string, unknown>[] = [
+            {type: OFFSCREEN_READY_MESSAGE_TYPE},
+            {type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'c1', data: {text: 'hi'}},
+            {type: 'LOCAL_TRANSLATION_STATUS'},
+            {type: 'FLUENT_READ_IMAGE_FETCH_OFFSCREEN', url: 'https://example.com/a.png'},
+            {type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', image: 'data:image/png,x', sourceLanguage: 'en'},
+            {type: 'LOCAL_TTS_STATUS'},
+            {type: 'VIDEO_AI_PREPARE'},
+            {type: 'READ_SELECTION_TTS_REVISION'},
+            {type: 'READING_ANNOTATION', requestId: 'r1', text: '猫', language: 'ja'},
+        ];
+        for (const msg of routesToProtect) {
+            for (const badSender of [undefined, null, {}, {id: 'evil'}, {id: 'ext-trusted', tab: {id: 1}}]) {
+                await expect(sendWithSender(msg, badSender)).resolves.toEqual({
+                    success: false,
+                    error: 'Offscreen 消息发送方无效',
+                });
+            }
+        }
+        await expect(sendWithSender({type: OFFSCREEN_READY_MESSAGE_TYPE}, {id: 'ext-trusted'}))
+            .resolves.toEqual({success: true, ready: true});
+    });
+
+    it('dispose 统一中止图片、翻译、读音标注与本地 TTS 在途请求，并释放音频句柄与流式认领计时器', async () => {
+        vi.useFakeTimers();
+        try {
+            const signals: AbortSignal[] = [];
+            const streamAborts: boolean[] = [];
+            const neverResolve = (signal: AbortSignal) => {
+                signals.push(signal);
+                return new Promise<never>(() => undefined);
+            };
+            const disposableListener = createOffscreenMessageListener({
+                ...mocks,
+                runtimeId: 'ext-dispose',
+                translate: (_data, signal) => neverResolve(signal),
+                fetchImage: (_url, signal) => neverResolve(signal),
+                ttsPlayer: {
+                    play: mocks.play,
+                    stop: mocks.stop,
+                    seek: mocks.seek,
+                    playStream: vi.fn(async () => ({appendChunk: vi.fn(), finish: vi.fn(), fail: vi.fn()})),
+                },
+                localTranslation: {
+                    translate: (_req, signal) => neverResolve(signal),
+                    prepare: vi.fn(async () => translationSnapshot()),
+                    status: vi.fn(async () => ({version: 2 as const, tasks: [], models: []})),
+                    removeModel: vi.fn(async () => undefined),
+                },
+                readingAnnotation: {
+                    annotate: (_input, signal) => neverResolve(signal!),
+                },
+                localTts: {
+                    synthesize: (_req, signal) => neverResolve(signal),
+                    synthesizeWavStream: (_req, onChunk, signal) => {
+                        signal?.addEventListener('abort', () => streamAborts.push(true), {once: true});
+                        onChunk({
+                            audio: new ArrayBuffer(44),
+                            samplingRate: 24_000,
+                            voice: 'zf_001',
+                            durationSeconds: 1,
+                            chunkIndex: 0,
+                        });
+                        return new Promise<never>(() => undefined);
+                    },
+                    prepare: vi.fn(async () => ({warm: false})),
+                    status: vi.fn(async () => ({models: []})),
+                    removeModel: vi.fn(async () => undefined),
+                },
+            });
+            const send = (message: Record<string, unknown>) => new Promise<unknown>((resolve) => {
+                expect(disposableListener({target: 'offscreen', ...message}, {id: 'ext-dispose'}, resolve)).toBe(true);
+            });
+
+            const pendingChrome = send({type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'd-chrome', data: {text: 'a'}});
+            const pendingLocal = send({
+                type: 'LOCAL_TRANSLATION_TRANSLATE',
+                requestId: 'd-local',
+                model: LOCAL_TRANSLATION_MODEL_IDS.m2m100,
+                text: 'hello',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+            });
+            const pendingImage = send({type: 'FLUENT_READ_IMAGE_FETCH_OFFSCREEN', requestId: 'd-img', url: 'https://example.com/a.png'});
+            const pendingReading = send({type: 'READING_ANNOTATION', requestId: 'd-read', text: '猫', language: 'ja'});
+            const pendingTts = send({type: 'LOCAL_TTS_SYNTHESIZE', requestId: 'd-tts', text: 'hi', language: 'en', voice: 'af_heart'});
+            const streamHandleRes = await send({
+                type: 'LOCAL_TTS_SYNTHESIZE',
+                requestId: 'd-stream',
+                text: 'hi',
+                language: 'en',
+                voice: 'zf_001',
+                preferHandle: true,
+            }) as {offscreenAudioId: string};
+
+            await Promise.resolve();
+            expect(signals).toHaveLength(5);
+            expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+            disposableListener.dispose();
+
+            expect(signals.every(signal => signal.aborted)).toBe(true);
+            expect(streamAborts).toEqual([true]);
+            expect(vi.getTimerCount()).toBe(0);
+            for (const pending of [pendingChrome, pendingLocal, pendingImage, pendingReading, pendingTts]) {
+                await expect(pending).resolves.toMatchObject({success: false, cancelled: true});
+            }
+            await expect(send({
+                type: 'LOCAL_TTS_READ_AUDIO_HANDLE',
+                offscreenAudioId: streamHandleRes.offscreenAudioId,
+            })).resolves.toMatchObject({success: false, errorCode: 'offscreen-audio-missing'});
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

@@ -5,7 +5,7 @@
  * 模块边界：只读取状态并调用 action/browserAction，不改页面 DOM、用户配置或翻译任务；角标尺寸由浏览器管理，不需要额外权限或后台 Canvas。
  */
 import {TabTranslationStateStore} from './tabTranslationState';
-import {createTabTranslationStateReader} from './tabTranslationQuery';
+import {createTabTranslationStateReader, registerTabNavigationObserver, type TabTranslationReadOptions} from './tabTranslationQuery';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
 import {setActionIcon} from '@/src/platform/browser/actionIcon';
 import {browserCapabilities, readRuntimeUserAgent} from '@/src/platform/browser/capabilities';
@@ -139,23 +139,24 @@ export function installBackgroundBadge(tabTranslationStates: TabTranslationState
         cancelPendingStatus(tabId);
         await render(tabId, status);
     };
-    const refresh = async (tabId: number): Promise<void> => {
+    const refresh = async (tabId: number, options: TabTranslationReadOptions): Promise<void> => {
         const token = {}; versions.set(tabId, token);
-        await read(tabId, true);
+        await read(tabId, options);
         if (versions.get(tabId) === token) await update(tabId);
     };
-    browser.tabs.onActivated.addListener((info: {tabId: number}) => { void refresh(info.tabId); });
-    browser.tabs.onUpdated.addListener((tabId: number, change: {status?: string}) => {
-        if (change.status === 'loading' || change.status === 'complete') {
-            // 子 frame 加载和同文档 History 更新也会触发 loading，不能据此清空译文状态。
-            // 回源顶层文档；complete 再校准一次，覆盖导航期间无接收端及浏览器原生重置。
+    browser.tabs.onActivated.addListener((info: {tabId: number}) => { void refresh(info.tabId, {force: true, joinKey: 'activated'}); });
+    registerTabNavigationObserver(tabTranslationStates, {
+        onUpdate: ({kind, tabId, readOptions}) => {
+            if (kind === 'url') return;
+            // 子 frame 加载和同文档 History 更新也会触发 loading，不先清空译文状态；
+            // 通过共享事件键与右键菜单合并同一次顶层回源，complete 再校准一次覆盖浏览器原生重置。
             cancelPendingStatus(tabId); rendered.delete(tabId);
-            void refresh(tabId);
-        }
-    });
-    browser.tabs.onRemoved.addListener((tabId: number) => {
-        cancelPendingStatus(tabId); versions.delete(tabId); rendered.delete(tabId);
-        initializedIcons.delete(tabId); requested.delete(tabId);
+            void refresh(tabId, readOptions);
+        },
+        onRemoved: (tabId) => {
+            cancelPendingStatus(tabId); versions.delete(tabId); rendered.delete(tabId);
+            initializedIcons.delete(tabId); requested.delete(tabId);
+        },
     });
     return {isSupported: true, update};
 }

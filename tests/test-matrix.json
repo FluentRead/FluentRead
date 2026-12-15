@@ -720,7 +720,12 @@
       "tests/perfWave2SwAndPopup.test.ts",
       "tests/perfWave3AiStreaming.test.ts",
       "tests/perfWave3HeavyCompute.test.ts",
-      "tests/selectionGesture.test.ts"
+      "tests/selectionGesture.test.ts",
+      "tests/modalFocusTrap.test.ts",
+      "tests/useThemeMode.test.ts",
+      "tests/useShadowTooltip.test.ts",
+      "tests/popupLayoutEditorLifecycle.test.ts",
+      "tests/selectionPopupGeometry.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

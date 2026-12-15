@@ -10,6 +10,7 @@ import type {ImageViewport} from '@/src/shared/image/types';
 import {imageTranslationFailureResponse} from '@/src/features/image-translation/failure';
 import {OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
 import {
+    bindRouteDisposer,
     cancelRequest,
     createCancellableRequestTracker,
     errorMessage,
@@ -70,7 +71,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
         );
     };
 
-    return {
+    return bindRouteDisposer({
         FLUENT_READ_IMAGE_FETCH_OFFSCREEN: (message, _sender, sendResponse) => {
             startImageOperation(
                 message,
@@ -90,13 +91,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
                 message,
                 sendResponse,
                 (signal, requestId) => {
-                    if (
-                        message.ocrEngine !== undefined
-                        && message.ocrEngine !== 'tesseract'
-                        && message.ocrEngine !== 'paddle'
-                        && message.ocrEngine !== 'auto'
-                        && message.ocrEngine !== 'vision'
-                    ) {
+                    if (message.ocrEngine !== undefined && message.ocrEngine !== 'paddle') {
                         throw new Error('图片识别方式无效');
                     }
                     if (message.inferenceBackend !== undefined && message.inferenceBackend !== 'auto' && message.inferenceBackend !== 'cpu') {
@@ -203,5 +198,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
             );
             return true;
         },
-    };
+    }, () => {
+        imageRequests.dispose();
+    });
 }

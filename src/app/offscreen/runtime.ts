@@ -423,6 +423,7 @@ export function startOffscreenApp(): void {
     window.addEventListener('pagehide', () => {
         chrome.runtime.onMessage.removeListener?.(listener);
         removePageListener?.();
+        listener.dispose();
         downloadNotifications.dispose();
         readingAnnotation.dispose();
         ttsPlayer.dispose();

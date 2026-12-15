@@ -2,11 +2,15 @@ import {describe, expect, it} from 'vitest';
 import {
     CONFIG_ENCRYPTION_ALGORITHM,
     CONFIG_ENCRYPTION_FORMAT,
+    CONFIG_ENCRYPTION_LEGACY_VERSION,
     CONFIG_ENCRYPTION_VERSION,
     FLUENTREAD_CONFIG_ENCRYPTION_KEY,
+    clearConfigEncryptionCaches,
     decryptConfigValue,
     encryptConfigValue,
+    invalidateDecryptedConfigCache,
     isEncryptedConfigPayload,
+    type V2EncryptedConfigPayload,
 } from '@/src/platform/storage/configEncryption';
 
 function flipLastByte(encoded: string): string {
@@ -16,7 +20,7 @@ function flipLastByte(encoded: string): string {
 }
 
 describe('配置 AES-GCM 加密', () => {
-    it('使用指定对称密钥往返完整 Unicode 配置，同时只暴露密文 envelope', async () => {
+    it('默认使用 v2（随机盐 + HKDF + 版本绑定 AAD）往返完整 Unicode 配置，并兼容 v1 解密', async () => {
         const value = {
             service: 'openai',
             token: {openai: 'sk-sensitive-sentinel'},
@@ -28,32 +32,53 @@ describe('配置 AES-GCM 加密', () => {
         const encrypted = await encryptConfigValue(value);
 
         expect(FLUENTREAD_CONFIG_ENCRYPTION_KEY).toBe('FluentReadEncryption');
+        expect(CONFIG_ENCRYPTION_LEGACY_VERSION).toBe(1);
+        expect(CONFIG_ENCRYPTION_VERSION).toBe(2);
         expect(encrypted).toMatchObject({
             format: CONFIG_ENCRYPTION_FORMAT,
             version: CONFIG_ENCRYPTION_VERSION,
             algorithm: CONFIG_ENCRYPTION_ALGORITHM,
         });
+        expect((encrypted as V2EncryptedConfigPayload).salt.length).toBeGreaterThan(0);
         expect(JSON.stringify(encrypted)).not.toContain('sk-sensitive-sentinel');
         await expect(decryptConfigValue(encrypted)).resolves.toEqual(value);
+
+        const legacy = await encryptConfigValue(value, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, 'db\0local:config', {
+            version: CONFIG_ENCRYPTION_LEGACY_VERSION,
+        });
+        expect(legacy.version).toBe(1);
+        expect('salt' in legacy).toBe(false);
+        await expect(decryptConfigValue(legacy, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, 'db\0local:config')).resolves.toEqual(value);
+
+        const legacyNoAad = await encryptConfigValue(value, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, '', {
+            version: CONFIG_ENCRYPTION_LEGACY_VERSION,
+        });
+        await expect(decryptConfigValue(legacyNoAad, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, '')).resolves.toEqual(value);
+
+        await expect(encryptConfigValue(value, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, '', {
+            version: 99 as 2,
+        })).rejects.toThrow('不支持的配置加密版本');
     });
 
-    it('相同明文每次生成不同 IV 和密文', async () => {
-        const first = await encryptConfigValue({to: 'zh-Hans'});
-        const second = await encryptConfigValue({to: 'zh-Hans'});
+    it('相同明文每次生成不同盐、IV 和密文', async () => {
+        const first = await encryptConfigValue({to: 'zh-Hans'}) as V2EncryptedConfigPayload;
+        const second = await encryptConfigValue({to: 'zh-Hans'}) as V2EncryptedConfigPayload;
 
+        expect(first.salt).not.toBe(second.salt);
         expect(first.iv).not.toBe(second.iv);
         expect(first.ciphertext).not.toBe(second.ciphertext);
         await expect(decryptConfigValue(first)).resolves.toEqual({to: 'zh-Hans'});
         await expect(decryptConfigValue(second)).resolves.toEqual({to: 'zh-Hans'});
     });
 
-    it('密钥、AAD、IV 或密文被替换时拒绝解密', async () => {
+    it('密钥、AAD、盐、IV、版本或密文被篡改与降级伪造时拒绝解密', async () => {
+        const aad = 'FluentReadConfiguration\0local:config';
         const encrypted = await encryptConfigValue(
             {secret: 'value'},
             undefined,
-            FLUENTREAD_CONFIG_ENCRYPTION_KEY,
-            'FluentReadConfiguration\0local:config',
-        );
+            'install-random-key',
+            aad,
+        ) as V2EncryptedConfigPayload;
         const tamperedCiphertext = {
             ...encrypted,
             ciphertext: flipLastByte(encrypted.ciphertext),
@@ -62,31 +87,38 @@ describe('配置 AES-GCM 加密', () => {
             ...encrypted,
             iv: flipLastByte(encrypted.iv),
         };
+        const tamperedSalt = {
+            ...encrypted,
+            salt: flipLastByte(encrypted.salt),
+        };
+        const shortSalt = {
+            ...encrypted,
+            salt: btoa('1234'),
+        };
+        const downgradedToV1 = {
+            format: encrypted.format,
+            version: CONFIG_ENCRYPTION_LEGACY_VERSION,
+            algorithm: encrypted.algorithm,
+            iv: encrypted.iv,
+            ciphertext: encrypted.ciphertext,
+        };
 
-        await expect(decryptConfigValue(
-            encrypted,
-            undefined,
-            'wrong-key',
-            'FluentReadConfiguration\0local:config',
-        )).rejects.toThrow('配置密文校验失败');
-        await expect(decryptConfigValue(
-            encrypted,
-            undefined,
-            FLUENTREAD_CONFIG_ENCRYPTION_KEY,
-            'FluentReadConfiguration\0local:credentials',
-        )).rejects.toThrow('配置密文校验失败');
-        await expect(decryptConfigValue(
-            tamperedCiphertext,
-            undefined,
-            FLUENTREAD_CONFIG_ENCRYPTION_KEY,
-            'FluentReadConfiguration\0local:config',
-        )).rejects.toThrow('配置密文校验失败');
-        await expect(decryptConfigValue(
-            tamperedIv,
-            undefined,
-            FLUENTREAD_CONFIG_ENCRYPTION_KEY,
-            'FluentReadConfiguration\0local:config',
-        )).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(encrypted, undefined, 'wrong-key', aad)).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(encrypted, undefined, 'install-random-key', 'FluentReadConfiguration\0local:credentials')).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(tamperedCiphertext, undefined, 'install-random-key', aad)).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(tamperedIv, undefined, 'install-random-key', aad)).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(tamperedSalt, undefined, 'install-random-key', aad)).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(shortSalt, undefined, 'install-random-key', aad)).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(downgradedToV1, undefined, 'install-random-key', aad)).rejects.toThrow('配置密文校验失败');
+
+        // v1 密文篡改密钥/AAD/伪造升级到 v2 也必须拒绝
+        const legacy = await encryptConfigValue({secret: 'v1'}, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, aad, {
+            version: CONFIG_ENCRYPTION_LEGACY_VERSION,
+        });
+        await expect(decryptConfigValue(legacy, undefined, 'wrong-key', aad)).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue(legacy, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, 'other-aad')).rejects.toThrow('配置密文校验失败');
+        await expect(decryptConfigValue({...legacy, version: 2}, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, aad)).rejects.toThrow('配置密文格式无效');
+        await expect(decryptConfigValue({...legacy, version: 2, salt: encrypted.salt}, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, aad)).rejects.toThrow('配置密文校验失败');
     });
 
     it('IV 编码以 AA 结尾时，相同编码仍能解密，单比特修改必须拒绝', async () => {
@@ -110,23 +142,30 @@ describe('配置 AES-GCM 加密', () => {
         await expect(decryptConfigValue(tampered, runtime)).rejects.toThrow('配置密文校验失败');
     });
 
-    it('拒绝未知格式、空字段、旧版本和解密后非 JSON 内容', async () => {
-        const valid = await encryptConfigValue({on: true});
+    it('拒绝未知格式、空字段、缺盐 v2、未知版本和解密后非 JSON 内容', async () => {
+        const validV2 = await encryptConfigValue({on: true}) as V2EncryptedConfigPayload;
+        const validV1 = await encryptConfigValue({on: true}, undefined, FLUENTREAD_CONFIG_ENCRYPTION_KEY, '', {
+            version: CONFIG_ENCRYPTION_LEGACY_VERSION,
+        });
+        expect(isEncryptedConfigPayload(validV2)).toBe(true);
+        expect(isEncryptedConfigPayload(validV1)).toBe(true);
         expect(isEncryptedConfigPayload(null)).toBe(false);
         expect(isEncryptedConfigPayload([])).toBe(false);
-        expect(isEncryptedConfigPayload({...valid, format: 'unknown'})).toBe(false);
-        expect(isEncryptedConfigPayload({...valid, version: 2})).toBe(false);
-        expect(isEncryptedConfigPayload({...valid, algorithm: 'AES-CBC'})).toBe(false);
-        expect(isEncryptedConfigPayload({...valid, iv: ''})).toBe(false);
-        expect(isEncryptedConfigPayload({...valid, ciphertext: ''})).toBe(false);
+        expect(isEncryptedConfigPayload({...validV2, format: 'unknown'})).toBe(false);
+        expect(isEncryptedConfigPayload({...validV2, version: 3})).toBe(false);
+        expect(isEncryptedConfigPayload({...validV2, salt: ''})).toBe(false);
+        expect(isEncryptedConfigPayload({...validV1, version: 2})).toBe(false);
+        expect(isEncryptedConfigPayload({...validV2, algorithm: 'AES-CBC'})).toBe(false);
+        expect(isEncryptedConfigPayload({...validV2, iv: ''})).toBe(false);
+        expect(isEncryptedConfigPayload({...validV2, ciphertext: ''})).toBe(false);
         await expect(decryptConfigValue({plaintext: {on: true}})).rejects.toThrow('配置密文格式无效');
 
         const nonJson = await encryptConfigValue('not-json');
         const invalidJsonRuntime = {
             crypto: {
                 subtle: {
-                    digest: globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle),
                     importKey: globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle),
+                    deriveKey: globalThis.crypto.subtle.deriveKey.bind(globalThis.crypto.subtle),
                     decrypt: async () => new TextEncoder().encode('not-json').buffer,
                 },
             },
@@ -136,14 +175,83 @@ describe('配置 AES-GCM 加密', () => {
         await expect(decryptConfigValue(nonJson, invalidJsonRuntime)).rejects.toThrow('配置明文不是有效 JSON');
     });
 
-    it('浏览器缺少 Web Crypto 时明确拒绝写入', async () => {
+    it('浏览器缺少 Web Crypto 时明确拒绝写入且缓存清理安全无副作用', async () => {
         const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
         Object.defineProperty(globalThis, 'crypto', {configurable: true, value: undefined});
         try {
             await expect(encryptConfigValue({on: true})).rejects.toThrow('不支持配置加密');
+            expect(() => invalidateDecryptedConfigCache('db\0local:config')).not.toThrow();
+            expect(() => clearConfigEncryptionCaches()).not.toThrow();
         } finally {
             if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor);
         }
+    });
+
+    it('支持按需禁用敏感键明文缓存，并支持按 AAD 驱逐与全量清空缓存', async () => {
+        let decryptCalls = 0;
+        let importKeyCalls = 0;
+        const runtime = {
+            crypto: {
+                getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+                subtle: {
+                    digest: globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle),
+                    importKey: async (...args: Parameters<SubtleCrypto['importKey']>) => {
+                        importKeyCalls += 1;
+                        return globalThis.crypto.subtle.importKey(...args);
+                    },
+                    deriveKey: globalThis.crypto.subtle.deriveKey.bind(globalThis.crypto.subtle),
+                    encrypt: globalThis.crypto.subtle.encrypt.bind(globalThis.crypto.subtle),
+                    decrypt: async (algo: AlgorithmIdentifier, key: CryptoKey, data: BufferSource) => {
+                        decryptCalls += 1;
+                        return globalThis.crypto.subtle.decrypt(algo, key, data);
+                    },
+                },
+            },
+            encoder: new TextEncoder(),
+            decoder: new TextDecoder(),
+        } as unknown as Parameters<typeof encryptConfigValue>[1];
+
+        // 空缓存时清理直接返回
+        invalidateDecryptedConfigCache('db\0local:config', runtime);
+        clearConfigEncryptionCaches(runtime);
+
+        const publicPayload = await encryptConfigValue({theme: 'light'}, runtime, 'k1', 'db\0local:config');
+        const otherPublicPayload = await encryptConfigValue({items: [1]}, runtime, 'k1', 'db\0local:configHistory');
+        const secretPayload = await encryptConfigValue({token: 'sk-secret'}, runtime, 'k1', 'db\0local:customSensitive');
+        expect(importKeyCalls).toBe(1);
+
+        // 非敏感键命中缓存；敏感键（cacheable: false）绝不写入或读取明文缓存
+        await expect(decryptConfigValue(publicPayload, runtime, 'k1', 'db\0local:config')).resolves.toEqual({theme: 'light'});
+        await expect(decryptConfigValue(publicPayload, runtime, 'k1', 'db\0local:config')).resolves.toEqual({theme: 'light'});
+        await expect(decryptConfigValue(otherPublicPayload, runtime, 'k1', 'db\0local:configHistory')).resolves.toEqual({items: [1]});
+        expect(decryptCalls).toBe(2);
+
+        await expect(decryptConfigValue(secretPayload, runtime, 'k1', 'db\0local:customSensitive', {cacheable: false})).resolves.toEqual({token: 'sk-secret'});
+        await expect(decryptConfigValue(secretPayload, runtime, 'k1', 'db\0local:customSensitive', {cacheable: false})).resolves.toEqual({token: 'sk-secret'});
+        expect(decryptCalls).toBe(4);
+
+        // 仅驱逐 local:config，local:configHistory 仍命中缓存
+        invalidateDecryptedConfigCache('db\0local:config', runtime);
+        await expect(decryptConfigValue(otherPublicPayload, runtime, 'k1', 'db\0local:configHistory')).resolves.toEqual({items: [1]});
+        expect(decryptCalls).toBe(4);
+        await expect(decryptConfigValue(publicPayload, runtime, 'k1', 'db\0local:config')).resolves.toEqual({theme: 'light'});
+        expect(decryptCalls).toBe(5);
+
+        // 无参数驱逐清空全部明文缓存，不清空基础密钥缓存
+        invalidateDecryptedConfigCache(undefined, runtime);
+        await expect(decryptConfigValue(otherPublicPayload, runtime, 'k1', 'db\0local:configHistory')).resolves.toEqual({items: [1]});
+        expect(decryptCalls).toBe(6);
+        expect(importKeyCalls).toBe(1);
+
+        // clearConfigEncryptionCaches 清空明文与派生密钥两级缓存
+        clearConfigEncryptionCaches(runtime);
+        await expect(decryptConfigValue(otherPublicPayload, runtime, 'k1', 'db\0local:configHistory')).resolves.toEqual({items: [1]});
+        expect(decryptCalls).toBe(7);
+        expect(importKeyCalls).toBe(2);
+
+        // 默认全局 crypto 上的清理调用同样安全
+        invalidateDecryptedConfigCache('db\0local:config');
+        clearConfigEncryptionCaches();
     });
 
     it('按密钥材料与密文内容缓存派生密钥与解密结果，并支持上限淘汰与失败清理', async () => {
@@ -161,6 +269,7 @@ describe('配置 AES-GCM 加密', () => {
                         return globalThis.crypto.subtle.digest(algo, data);
                     },
                     importKey: globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle),
+                    deriveKey: globalThis.crypto.subtle.deriveKey.bind(globalThis.crypto.subtle),
                     encrypt: globalThis.crypto.subtle.encrypt.bind(globalThis.crypto.subtle),
                     decrypt: async (algo: AlgorithmIdentifier, key: CryptoKey, data: BufferSource) => {
                         decryptCalls += 1;
@@ -174,8 +283,8 @@ describe('配置 AES-GCM 加密', () => {
 
         // 首次派生失败应自动驱逐缓存，后续使用同一密钥材料能够恢复成功。
         await expect(encryptConfigValue(undefined)).rejects.toThrow('可序列化 JSON');
-        await expect(encryptConfigValue({ok: true}, runtime, 'recover-key')).rejects.toThrow('transient digest failure');
-        const encrypted = await encryptConfigValue({nested: {flag: true}}, runtime, 'recover-key');
+        await expect(encryptConfigValue({ok: true}, runtime, 'recover-key', '', {version: 1})).rejects.toThrow('transient digest failure');
+        const encrypted = await encryptConfigValue({nested: {flag: true}}, runtime, 'recover-key', '', {version: 1});
         const first = await decryptConfigValue(encrypted, runtime, 'recover-key') as {nested: {flag: boolean}};
         first.nested.flag = false;
         const second = await decryptConfigValue(encrypted, runtime, 'recover-key') as {nested: {flag: boolean}};
@@ -192,25 +301,32 @@ describe('配置 AES-GCM 加密', () => {
     it('陈旧失败的密钥派生 Promise 不会误删后来同键的新有效缓存条目', async () => {
         let rejectSlow!: (error: Error) => void;
         let slowStarted = false;
-        let raceKeyDigestCalls = 0;
+        let raceKeyImportCalls = 0;
         const raceRuntime = {
             crypto: {
                 getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
                 subtle: {
-                    digest: async (algo: AlgorithmIdentifier, data: BufferSource) => {
-                        const text = new TextDecoder().decode(data as ArrayBufferView);
-                        if (text === 'race-key') {
-                            raceKeyDigestCalls += 1;
+                    digest: globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle),
+                    importKey: async (
+                        format: KeyFormat,
+                        keyData: BufferSource,
+                        algorithm: AlgorithmIdentifier,
+                        extractable: boolean,
+                        keyUsages: KeyUsage[],
+                    ) => {
+                        const text = new TextDecoder().decode(keyData as ArrayBufferView);
+                        if (text.endsWith('\0race-key')) {
+                            raceKeyImportCalls += 1;
                             if (!slowStarted) {
                                 slowStarted = true;
-                                return new Promise<ArrayBuffer>((_resolve, reject) => {
+                                return new Promise<CryptoKey>((_resolve, reject) => {
                                     rejectSlow = reject;
                                 });
                             }
                         }
-                        return globalThis.crypto.subtle.digest(algo, data);
+                        return globalThis.crypto.subtle.importKey(format as 'raw', keyData, algorithm, extractable, keyUsages);
                     },
-                    importKey: globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle),
+                    deriveKey: globalThis.crypto.subtle.deriveKey.bind(globalThis.crypto.subtle),
                     encrypt: globalThis.crypto.subtle.encrypt.bind(globalThis.crypto.subtle),
                     decrypt: globalThis.crypto.subtle.decrypt.bind(globalThis.crypto.subtle),
                 },
@@ -225,14 +341,14 @@ describe('配置 AES-GCM 加密', () => {
             await encryptConfigValue({pad: i}, raceRuntime, `pad-key-${i}`);
         }
         const freshPayload = await encryptConfigValue({step: 'fresh'}, raceRuntime, 'race-key');
-        expect(raceKeyDigestCalls).toBe(2);
+        expect(raceKeyImportCalls).toBe(2);
 
-        rejectSlow(new Error('stale digest rejected'));
-        await expect(slowFailure).rejects.toThrow('stale digest rejected');
+        rejectSlow(new Error('stale importKey rejected'));
+        await expect(slowFailure).rejects.toThrow('stale importKey rejected');
 
-        // 旧 Promise 拒绝后不得删除 fresh 缓存；再次使用同键应直接命中缓存（digest 次数保持为 2）。
+        // 旧 Promise 拒绝后不得删除 fresh 缓存；再次使用同键应直接命中缓存（importKey 次数保持为 2）。
         await expect(encryptConfigValue({step: 'reuse'}, raceRuntime, 'race-key')).resolves.toBeTruthy();
-        expect(raceKeyDigestCalls).toBe(2);
+        expect(raceKeyImportCalls).toBe(2);
         await expect(decryptConfigValue(freshPayload, raceRuntime, 'race-key')).resolves.toEqual({step: 'fresh'});
     });
 
@@ -244,6 +360,7 @@ describe('配置 AES-GCM 加密', () => {
                 subtle: {
                     digest: globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle),
                     importKey: globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle),
+                    deriveKey: globalThis.crypto.subtle.deriveKey.bind(globalThis.crypto.subtle),
                     encrypt: globalThis.crypto.subtle.encrypt.bind(globalThis.crypto.subtle),
                     decrypt: async (algo: AlgorithmIdentifier, key: CryptoKey, data: BufferSource) => {
                         decryptCalls += 1;

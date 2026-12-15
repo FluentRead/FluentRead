@@ -10,5 +10,21 @@
   "glossary.entryCount.plural.one": "{count} 条术语",
   "glossary.entryCount.plural.few": "{count} 条术语",
   "glossary.entryCount.plural.many": "{count} 条术语",
-  "glossary.entryCount.plural.other": "{count} 条术语"
+  "glossary.entryCount.plural.other": "{count} 条术语",
+  "siteDiagnostic.piiBlocked.plural.one": "敏感信息 {count} 处",
+  "siteDiagnostic.piiBlocked.plural.few": "敏感信息 {count} 处",
+  "siteDiagnostic.piiBlocked.plural.many": "敏感信息 {count} 处",
+  "siteDiagnostic.piiBlocked.plural.other": "敏感信息 {count} 处",
+  "siteDiagnostic.attrsDropped.plural.one": "已移除属性 {count} 项",
+  "siteDiagnostic.attrsDropped.plural.few": "已移除属性 {count} 项",
+  "siteDiagnostic.attrsDropped.plural.many": "已移除属性 {count} 项",
+  "siteDiagnostic.attrsDropped.plural.other": "已移除属性 {count} 项",
+  "siteDiagnostic.nodesTruncated.plural.one": "已裁剪节点 {count} 个",
+  "siteDiagnostic.nodesTruncated.plural.few": "已裁剪节点 {count} 个",
+  "siteDiagnostic.nodesTruncated.plural.many": "已裁剪节点 {count} 个",
+  "siteDiagnostic.nodesTruncated.plural.other": "已裁剪节点 {count} 个",
+  "siteDiagnostic.urlSanitized.plural.one": "已清洗路径 {count} 段",
+  "siteDiagnostic.urlSanitized.plural.few": "已清洗路径 {count} 段",
+  "siteDiagnostic.urlSanitized.plural.many": "已清洗路径 {count} 段",
+  "siteDiagnostic.urlSanitized.plural.other": "已清洗路径 {count} 段"
 }

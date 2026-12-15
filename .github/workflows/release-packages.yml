@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release-packages.yml'
+      - '.github/actions/install-ripgrep/**'
       - '.nvmrc'
       - 'pnpm-workspace.yaml'
       - 'scripts/release/**'
@@ -14,6 +15,7 @@ on:
       - 'scripts/thunderbird/**'
       - 'integrations/zotero/package.mjs'
       - 'integrations/zotero/manifest.json'
+      - 'integrations/zotero/updates.json'
       - 'scripts/testing/merge-coverage-shards.mjs'
       - 'tests/release*.test.mjs'
   # Rehearse packaging and full 100% coverage on main overnight or on demand; never publishes a Release.
@@ -125,21 +127,7 @@ jobs:
           pnpm rebuild esbuild
           pnpm exec wxt prepare
       - name: Install audit tools
-        run: |
-          if ! command -v rg >/dev/null 2>&1; then
-            # 固定上游版本并校验归档，避免 Ubuntu 软件源 DNS 故障阻断后续审计。
-            rg_version=14.1.1
-            rg_archive="ripgrep-${rg_version}-x86_64-unknown-linux-musl"
-            rg_directory="$(mktemp -d "${RUNNER_TEMP}/fluentread-ripgrep.XXXXXX")"
-            curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
-              --output "${rg_directory}/${rg_archive}.tar.gz" \
-              "https://github.com/BurntSushi/ripgrep/releases/download/${rg_version}/${rg_archive}.tar.gz"
-            printf '%s  %s\n' '4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e' \
-              "${rg_directory}/${rg_archive}.tar.gz" | sha256sum --check --strict
-            tar -xzf "${rg_directory}/${rg_archive}.tar.gz" -C "${rg_directory}"
-            sudo install --mode=0755 "${rg_directory}/${rg_archive}/rg" /usr/local/bin/rg
-          fi
-          rg --version
+        uses: ./.github/actions/install-ripgrep
       - name: Run sharded deterministic tests with V8 coverage
         run: >
           pnpm exec vitest run
@@ -272,11 +260,20 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.plan.outputs.source_commit }}
-        run: node scripts/release/manifest.mjs --finalize --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT"
+        run: |
+          node scripts/release/manifest.mjs --finalize --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT"
+          node scripts/release/manifest.mjs --verify-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
       - uses: actions/upload-artifact@v4
         with:
           name: release-packages
           path: reports/release/assets/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zotero-updates-manifest
+          path: reports/release/zotero-updates.json
           if-no-files-found: error
           retention-days: 3
           overwrite: true
@@ -302,6 +299,12 @@ jobs:
         with:
           name: release-packages
           path: reports/release/assets/
+      - uses: actions/download-artifact@v4
+        with:
+          name: zotero-updates-manifest
+          path: reports/release/
+      - name: Verify generated Zotero updates manifest matches prepared release assets
+        run: node scripts/release/manifest.mjs --verify-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
       - name: Confirm remote tag still identifies the tested mainline commit
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
@@ -315,3 +318,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
         run: node scripts/release/publish.mjs --tag "$RELEASE_TAG" --assets-dir reports/release/assets
+      - name: Sync verified Zotero updates.json back to mainline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            echo "Skipping integrations/zotero/updates.json mainline sync for prerelease ${RELEASE_TAG}."
+            exit 0
+          fi
+          git checkout -B main refs/remotes/origin/main
+          node scripts/release/manifest.mjs --sync-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
+          node scripts/release/check-ecosystem-matrix.mjs --require-zotero-updates
+          if git diff --quiet -- integrations/zotero/updates.json; then
+            echo "integrations/zotero/updates.json is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add integrations/zotero/updates.json
+          git commit -m "chore(zotero): update updates.json for ${RELEASE_TAG}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          if git push origin HEAD:refs/heads/main; then
+            echo "Synced integrations/zotero/updates.json to main for ${RELEASE_TAG}."
+          else
+            fallback_branch="chore/zotero-updates-${RELEASE_TAG}"
+            git push --force origin "HEAD:refs/heads/${fallback_branch}"
+            printf '### Zotero updates.json Sync Notice\n\nDirect push to `main` was blocked (likely branch protection). Synced manifest pushed to `%s`; open a PR to merge `integrations/zotero/updates.json`.\n' "${fallback_branch}" >> "$GITHUB_STEP_SUMMARY"
+          fi

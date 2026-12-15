@@ -5,15 +5,20 @@ import {createCourseSubtitleTools} from '@/src/features/video-subtitle/content/c
 import {createVideoPlayerMenu} from '@/src/features/video-subtitle/content/playerMenu';
 import type {MutableVideoSentenceLearningProps} from '@/src/features/video-subtitle/content/sentenceLearningHost';
 
-const viewPort = vi.hoisted(() => ({mount: vi.fn(), unmount: vi.fn(), place: vi.fn(), dispose: vi.fn(), move: vi.fn()}));
+const viewPort = vi.hoisted(() => ({mount: vi.fn(), unmount: vi.fn(), use: vi.fn(), place: vi.fn(), dispose: vi.fn(), move: vi.fn(), i18nPlugin: vi.fn((options?: unknown) => ({install: vi.fn(), options}))}));
 vi.mock('vue', () => ({
-    createApp: (instance: {render(): unknown}) => ({
-        mount: (host: HTMLElement) => viewPort.mount(host, instance.render()),
-        unmount: () => viewPort.unmount(),
-    }),
+    createApp: (instance: {render(): unknown}) => {
+        const app = {
+            use: (plugin: unknown) => { viewPort.use(plugin); return app; },
+            mount: (host: HTMLElement) => viewPort.mount(host, instance.render()),
+            unmount: () => viewPort.unmount(),
+        };
+        return app;
+    },
     h: (_view: unknown, props: MutableVideoSentenceLearningProps) => props,
     shallowReactive: <T>(value: T) => value,
 }));
+vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: (options?: unknown) => viewPort.i18nPlugin(options)}));
 vi.mock('@/src/features/video-subtitle/ui/VideoSentenceLearning.vue', () => ({default: {name: 'LessonView'}}));
 vi.mock('@/src/services/config/store', () => ({config: {uiLanguage: 'zh-CN'}}));
 vi.mock('@/src/features/video-subtitle/content/sentenceLearningPlacement', () => ({
@@ -209,5 +214,20 @@ describe('Course subtitle study and export', () => {
         tools.sync();
         expect(viewPort.unmount).toHaveBeenCalledOnce();
         tools.destroy();
+    });
+
+    it('安装 createUiI18nPlugin({uiRoot: null}) 并在 mount 失败时释放已创建的 Vue 应用', async () => {
+        const f = fixture('bilibili');
+        await f.tools.openLearning();
+        expect(viewPort.i18nPlugin).toHaveBeenCalledWith({uiRoot: null});
+        expect(viewPort.use).toHaveBeenCalledWith(expect.objectContaining({options: {uiRoot: null}}));
+        f.tools.destroy();
+        expect(viewPort.unmount).toHaveBeenCalledOnce();
+
+        const f2 = fixture('bilibili');
+        viewPort.mount.mockImplementationOnce(() => { throw new Error('mount boom'); });
+        await expect(f2.tools.openLearning()).rejects.toThrow('mount boom');
+        expect(viewPort.unmount).toHaveBeenCalledTimes(2);
+        f2.tools.destroy();
     });
 });

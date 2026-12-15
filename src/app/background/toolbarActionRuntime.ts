@@ -14,7 +14,7 @@ import {runContextMenuAction, type ContextMenuClickTab} from './contextMenuActio
 import {reportContextMenuFailure} from './contextMenuFeedback';
 import {withContextMenuDeadline} from './contextMenuDelivery';
 import {isBrowserTabId, type TabTranslationStateStore} from './tabTranslationState';
-import type {FullPageStateResponse} from './tabTranslationQuery';
+import {registerTabNavigationObserver, type FullPageStateResponse} from './tabTranslationQuery';
 
 const TOOLBAR_QUICK_PANEL_MENU_ID = 'fluentread-toolbar-quick-panel';
 
@@ -121,9 +121,11 @@ export function installToolbarActionRuntime(states: TabTranslationStateStore): v
         });
     }
     if (canBindToolbarAction || hasTogglePageCommand) {
-        // 文档身份由共享状态仓库的导航监听失效；新页面不等待旧页面的未完成消息。
-        browser.tabs.onUpdated.addListener((tabId: number, change: {status?: string}) => {if (change.status === 'loading') queues.delete(tabId);});
-        browser.tabs.onRemoved.addListener((tabId: number) => {queues.delete(tabId);});
+        // 复用共享顶层导航判定：仅顶层文档变更或探活确认重载时清空队列，子 frame loading 保留未完成点击。
+        registerTabNavigationObserver(states, {
+            onReset: tabId => {queues.delete(tabId);},
+            onRemoved: tabId => {queues.delete(tabId);},
+        });
     }
     if (!canBindToolbarAction) return;
     const rawDefaultTitle = manifest.action?.default_title || manifest.browser_action?.default_title;

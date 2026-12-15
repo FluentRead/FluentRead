@@ -323,4 +323,80 @@ describe('工具栏原生三态角标', () => {
         expect(error).toHaveBeenCalled();
         expect(action.setBadgeText).toHaveBeenLastCalledWith({tabId:1,text:'✓'});
     });
+    it('与右键菜单共享导航分发与事件级查询合并：loading/complete/activated 仅发一次回源，子 frame 不闪烁、F5 重载同步清空', async () => {
+        const {installBackgroundContextMenus} = await import('@/src/app/background/contextMenuRuntime');
+        const reply = {status: 'success', documentToken: 'doc-1', isTranslated: true, isSiteDisabled: false, toolbarStatus: 'translated'};
+        const sendMessage = vi.fn(async () => reply);
+        const onActivated = event();
+        const onUpdated = event();
+        const onRemoved = event();
+        const action = {
+            setBadgeBackgroundColor: vi.fn(async () => {}),
+            setBadgeTextColor: vi.fn(async () => {}),
+            setBadgeText: vi.fn(async () => {}),
+            setIcon: vi.fn(async () => {}),
+        };
+        const contextMenus = {
+            create: vi.fn(async () => {}),
+            removeAll: vi.fn(async () => {}),
+            update: vi.fn(async () => {}),
+            onClicked: event(),
+        };
+        (globalThis as any).browser = {
+            action,
+            contextMenus,
+            runtime: {getManifest: () => ({manifest_version: 3}), getURL: (path: string) => `chrome-extension://fixture${path}`},
+            windows: {WINDOW_ID_NONE: -1, onFocusChanged: event()},
+            tabs: {
+                create: vi.fn(async () => ({id: 100})),
+                query: vi.fn(async () => [{id: 1, url: 'https://example.com/article'}]),
+                sendMessage,
+                onActivated,
+                onUpdated,
+                onRemoved,
+            },
+        };
+        const store = new TabTranslationStateStore();
+        installBackgroundContextMenus(store);
+        installBackgroundBadge(store);
+        await settle();
+        sendMessage.mockClear();
+        action.setBadgeText.mockClear();
+
+        // complete、子 frame loading、activated 在菜单与角标并发监听下各自只发一次顶层回源 IPC。
+        onUpdated.emit(1, {status: 'complete'}, {url: 'https://example.com/article'});
+        await settle();
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+        expect(action.setBadgeText).toHaveBeenLastCalledWith({tabId: 1, text: '✓'});
+
+        sendMessage.mockClear();
+        action.setBadgeText.mockClear();
+        onUpdated.emit(1, {status: 'loading'}, {url: 'https://example.com/article'});
+        await settle();
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+        expect(store.get(1).isTranslated).toBe(true);
+        expect(action.setBadgeText).not.toHaveBeenCalledWith({tabId: 1, text: ''});
+        expect(action.setBadgeText).toHaveBeenLastCalledWith({tabId: 1, text: '✓'});
+
+        sendMessage.mockClear();
+        onActivated.emit({tabId: 1});
+        await settle();
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+
+        // 仅 URL 锚点事件由菜单刷新，角标不重复触发无意义的 refresh。
+        sendMessage.mockClear();
+        action.setBadgeText.mockClear();
+        onUpdated.emit(1, {url: 'https://example.com/article#hash'});
+        await settle();
+        expect(action.setBadgeText).not.toHaveBeenCalled();
+
+        // F5 顶层重载（探活失联）只发一次 IPC 并同步清空角标与共享译文状态。
+        sendMessage.mockClear();
+        sendMessage.mockRejectedValueOnce(new Error('document unloaded'));
+        onUpdated.emit(1, {status: 'loading'}, {url: 'https://example.com/article'});
+        await settle();
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+        expect(store.get(1).isTranslated).toBe(false);
+        expect(action.setBadgeText).toHaveBeenLastCalledWith({tabId: 1, text: ''});
+    });
 });

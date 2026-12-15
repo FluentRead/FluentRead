@@ -194,6 +194,40 @@ describe('真实后台广播工厂共享接收者适配器', () => {
         expect(localStorageArea.get).toHaveBeenCalledWith(TAB_BROADCAST_SESSION_KEY);
         expect(ports.browser.tabs.sendMessage).toHaveBeenCalledWith(42, {type: 'configStorageChanged', key: 'local:config'});
         expect(ports.browser.tabs.query).not.toHaveBeenCalled();
+
+        // 若无 storage.local.remove，clearRecipients 回退写空数组；有 onStartup + remove 时启动即删除持久键。
+        await wokenRuntime.clearRecipients();
+        expect(localStore[TAB_BROADCAST_SESSION_KEY]).toEqual([]);
+
+        const startupListeners: Array<() => void> = [];
+        const localWithRemove = {
+            ...localStorageArea,
+            remove: vi.fn(async (key: string) => {delete localStore[key];}),
+        };
+        localStore[TAB_BROADCAST_SESSION_KEY] = [101, 202];
+        vi.stubGlobal('browser', {
+            ...ports.browser,
+            runtime: {
+                ...ports.browser.runtime,
+                onStartup: {addListener: vi.fn((listener: () => void) => {startupListeners.push(listener);})},
+            },
+            storage: {local: localWithRemove},
+        });
+        const startupRuntime = installBrowserTabBroadcastRuntime('safari');
+        expect(startupListeners).toHaveLength(1);
+        startupListeners[0]!();
+        await vi.waitFor(() => expect(localWithRemove.remove).toHaveBeenCalledWith(TAB_BROADCAST_SESSION_KEY));
+        expect(await startupRuntime.queryTabs()).toEqual([]);
+
+        // 跨会话残留失效 tabId 在持久化回退广播失败时自动惰性剔除。
+        localStore[TAB_BROADCAST_SESSION_KEY] = [301, 302];
+        const staleRuntime = installBrowserTabBroadcastRuntime('safari');
+        ports.browser.tabs.sendMessage.mockImplementation(async (id: number) => {
+            if (id === 301) throw new Error('No tab with id: 301.');
+            return undefined;
+        });
+        await staleRuntime.broadcastTabMessage({type: 'translationCacheCleared'});
+        await vi.waitFor(() => expect(localStore[TAB_BROADCAST_SESSION_KEY]).toEqual([302]));
     });
 
     it('共享端口失败沿原广播错误边界处理，不重新枚举任何标签', async () => {

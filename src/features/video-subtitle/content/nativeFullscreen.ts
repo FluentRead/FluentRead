@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/nativeFullscreen.ts
  * 文件职责：将已有字幕时间轴映射到 Safari 系统视频全屏、Picture-in-Picture 及原生 <video> 元素全屏可选择的 TextTrack。
- * 主要内容：区分 Safari AVKit（预备原生轨道供系统菜单选择）与非 Safari 浏览器（仅在进入画中画或 <video> 元素全屏时按需懒挂载轨道，避免正常内联播放注入额外轨道）；按显示方式和双语顺序组合已缓存译文、原文与读音，采用增量脏 cue 差量更新与读音原地补丁；在画中画/元素全屏展示自有轨道期间临时移除并退出后恢复 fluent-read-video-native-cue-hidden，同时保守恢复让位的站点原轨道。
+ * 主要内容：区分 Safari AVKit（预备原生轨道）与非 Safari 浏览器（仅在进入画中画或 <video> 元素全屏时按需懒挂载轨道，避免正常内联播放注入额外轨道）；进入 Safari 系统全屏、画中画或 <video> 元素全屏时自动激活自有轨道并避让站点原轨，同时尊重用户显式关闭或另选其他轨道且不跨次重开；按显示方式和双语顺序组合已缓存译文、原文与读音，采用增量脏 cue 差量更新与读音原地补丁；在原生展示自有轨道期间临时移除并退出后恢复 fluent-read-video-native-cue-hidden，同时保守恢复让位的站点原轨道。
  * 模块边界：只持有自己创建的 track 节点与 cue，仅支持 <video> 元素（拒绝 <audio>），运行时注入媒体、配置和缓存读取；系统字幕样式和后台脚本调度由浏览器负责。
  */
 import {getFullscreenElement, isElementInPictureInPicture, onFullscreenChange} from '@/src/platform/dom/fullscreen';
@@ -76,6 +76,7 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
   let trackList: TextTrackList | null = null;
   let stopFullscreen: (() => void) | null = null;
   let active = false;
+  let autoShowDismissed = false;
   let disposed = false;
   let syncing = false;
   let trackDirty = false;
@@ -91,12 +92,12 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
   const dirtyReadings = new Set<string>();
   let readingCharacters = 0;
   const previousShowing = new Set<TextTrack>();
-  const isAutoShowPresentation = (target: NativeVideo): boolean => {
+  const isNativePresentationActive = (target: NativeVideo): boolean => {
     const doc = target.ownerDocument;
-    return isElementInPictureInPicture(doc, target) || getFullscreenElement(doc) === target;
+    return target.webkitDisplayingFullscreen === true
+      || isElementInPictureInPicture(doc, target)
+      || getFullscreenElement(doc) === target;
   };
-  const isNativePresentationActive = (target: NativeVideo | null): boolean =>
-    Boolean(target && (target.webkitDisplayingFullscreen === true || isAutoShowPresentation(target)));
   const syncNativeCueHiddenClass = (target: NativeVideo, showingOwned: boolean) => {
     if (showingOwned) {
       if (target.classList.contains(NATIVE_CUE_HIDDEN_CLASS)) {
@@ -112,8 +113,11 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
   const onTrackChange = () => {
     // 只由当前列表的选择变化更新归属；内部 cue/模式写入不重新认领用户源轨。
     if (active && !syncing) {
+      const mode = ownedMode();
       const sources = showingSources();
-      if (ownedMode() !== 'showing' || sources.length) {
+      if (mode === 'disabled') autoShowDismissed = true;
+      else if (mode === 'showing') autoShowDismissed = false;
+      if (mode !== 'showing' || sources.length) {
         previousShowing.clear();
         for (const source of sources) previousShowing.add(source);
       }
@@ -164,7 +168,7 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
     previousShowing.clear();
   };
   const handleLeave = () => {
-    if (!isNativePresentationActive(video)) leave();
+    if (!isNativePresentationActive(video!)) leave();
   };
   const enter = () => {
     if (!active) {
@@ -190,6 +194,7 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
     trackList = null;
     removeTrackNode();
     video = null;
+    autoShowDismissed = false;
     trackDirty = false;
     prepared = [];
     preparedCues = undefined;
@@ -278,16 +283,11 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
         trackDirty = true;
       }
       const track = node.track;
-      // 画中画和原生 <video> 元素全屏没有系统字幕选择器，从 hidden 自动激活显示并避让站点原轨；不覆盖用户显式关闭（disabled）。
-      if (active && isAutoShowPresentation(video) && track.mode === 'hidden') {
-        for (const source of showingSources()) {
-          try { source.mode = 'disabled'; } catch { /* 宿主原轨不可写时继续展示自有轨道。 */ }
-        }
-        track.mode = 'showing';
-      }
-      syncNativeCueHiddenClass(video, active && isAutoShowPresentation(video) && track.mode === 'showing');
       // disabled.cues 为 null 是系统 Off；只准备缓存，不借补 cue 之名改写用户选择。
-      if (track.mode === 'disabled') return;
+      if (track.mode === 'disabled') {
+        syncNativeCueHiddenClass(video, false);
+        return;
+      }
       if (node.srclang !== state.language) node.srclang = state.language;
       // 资源任务可能清空动态 cue；只有模式允许时恢复，不切换轨道、不重置选中状态。
       const cuesIntact = track.cues !== null && track.cues.length === ownedCues.length;
@@ -320,6 +320,14 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
       }
       trackDirty = false;
       dirtyReadings.clear();
+      // Safari 系统全屏、画中画及原生 <video> 元素全屏从 hidden 自动激活显示并避让站点原轨；不覆盖用户显式关闭或另选其他轨道。
+      if (active && isNativePresentationActive(video) && !autoShowDismissed && prepared.length > 0 && track.mode === 'hidden') {
+        for (const source of showingSources()) {
+          try { source.mode = 'disabled'; } catch { /* 宿主原轨不可写时继续展示自有轨道。 */ }
+        }
+        track.mode = 'showing';
+      }
+      syncNativeCueHiddenClass(video, active && isNativePresentationActive(video) && track.mode === 'showing');
     } catch {
       // 动态 cue 失败只等待下一次补齐，不能暗改用户模式或替其重新选择站点轨。
       trackDirty = true;

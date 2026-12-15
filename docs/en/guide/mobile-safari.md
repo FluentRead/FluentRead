@@ -24,7 +24,7 @@ Choose the right setup for bilingual reading on iPhone, iPad, Android, or macOS 
 Video captions require the extension edition. Turn on native captions in YouTube's web player first. If you turned caption translation off earlier, re-enable it under **Settings → Translation & Interaction → Video Subtitles**.
 
 ::: info iOS native fullscreen limitation
-iOS native fullscreen players cover webpage overlays. The Safari native preview prepares a system subtitle track named **FluentRead** that you can select in the iOS caption menu, or exit fullscreen to view styled bilingual overlays on the page.
+iOS native fullscreen players cover webpage overlays. The Safari native preview prepares a system subtitle track named **FluentRead** and switches to it automatically when entering system fullscreen (restoring the site's original track on exit). If you manually turn captions Off or switch to another track in the iOS caption menu, FluentRead respects your choice across re-entry. You can reselect **FluentRead** in the iOS caption menu at any time, or exit fullscreen to view styled bilingual overlays on the page.
 :::
 
 ## Safari native preview

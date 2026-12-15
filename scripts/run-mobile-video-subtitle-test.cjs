@@ -964,19 +964,18 @@ async function main() {
   });
   await selectNativeTracks('initial-site-A',{site:'showing'});
   await isolated(`document.querySelector('video').webkitEnterFullscreen()`);
-  await page.waitForFunction(()=>document.querySelector('track[data-fluent-read-native-subtitles]')?.track.mode==='hidden');
-  assert.equal(await page.evaluate(()=>window.__siteTrack.mode),'showing','Entering the native interface must preserve the site selection');
+  await page.waitForFunction(()=>document.querySelector('track[data-fluent-read-native-subtitles]')?.track.mode==='showing');
+  assert.equal(await page.evaluate(()=>window.__siteTrack.mode),'disabled','Entering Safari native fullscreen must auto-activate FluentRead and yield the site track');
   await capture('native-interface-enter');
-  report.nativeSystemSelectionShim.beginPreservedSiteSelection=true;
-  // A -> FluentRead -> leave restores A, without an intervening Off choice.
-  await selectNativeTracks('A-to-FluentRead-direct',{site:'disabled',owned:'showing'});
+  report.nativeSystemSelectionShim.beginAutoActivatedFluentRead=true;
+  // Auto-activated FluentRead -> leave restores A, without an intervening Off choice.
   await isolated(`document.querySelector('video').webkitExitFullscreen()`);
   await page.waitForFunction(()=>document.querySelector('track[data-fluent-read-native-subtitles]')?.track.mode==='hidden');
-  assert.equal(await page.evaluate(()=>window.__siteTrack.mode),'showing','Direct A to FluentRead must restore A on leave');
+  assert.equal(await page.evaluate(()=>window.__siteTrack.mode),'showing','Leaving auto-activated FluentRead must restore A on leave');
   report.nativeSystemSelectionShim.directSourceRestored=true;
-  // A -> FluentRead -> Off -> FluentRead must not revive obsolete A.
+  // Auto-activated FluentRead -> Off -> FluentRead must not revive obsolete A.
   await isolated(`document.querySelector('video').webkitEnterFullscreen()`);
-  await selectNativeTracks('A-to-FluentRead-before-Off',{site:'disabled',owned:'showing'});
+  await page.waitForFunction(()=>document.querySelector('track[data-fluent-read-native-subtitles]')?.track.mode==='showing');
   const countBeforeOff=await page.evaluate(()=>window.__nativeBridgeNode.track.cues.length);
   await selectNativeTracks('system-Off',{owned:'disabled'});
   await page.waitForTimeout(1200);
@@ -991,7 +990,7 @@ async function main() {
   report.nativeSystemSelectionShim.offThenFluentReadKeptSourceDisabled=true;
   // Off -> leave/re-enter must neither restore A nor auto-select FluentRead.
   await isolated(`document.querySelector('video').webkitEnterFullscreen()`);
-  await selectNativeTracks('FluentRead-before-Off-reentry',{site:'disabled',owned:'showing'});
+  await page.waitForFunction(()=>document.querySelector('track[data-fluent-read-native-subtitles]')?.track.mode==='showing');
   await selectNativeTracks('Off-before-leave',{owned:'disabled'});
   await isolated(`document.querySelector('video').webkitExitFullscreen()`);
   assert.equal(await page.evaluate(()=>window.__siteTrack.mode),'disabled','Leaving after Off must not restore an earlier site selection');

@@ -186,7 +186,7 @@ async function main() {
           overflowY:style.overflowY,paddingY:parseFloat(style.paddingTop)+parseFloat(style.paddingBottom),marginY:parseFloat(style.marginTop)+parseFloat(style.marginBottom)};
       };
       const cat=document.querySelector('.service-catalog'),detail=cat.querySelector('.service-detail');
-      const key=detail.querySelector('.api-key-entry input, [data-api-key-list] input[type="password"]');
+      const key=detail.querySelector('.api-key-entry input, [data-api-key-list] input[data-secret-input]');
       const detailBox=box(detail),keyBox=box(key);
       const textRects = node => {
         if(!node)return [];

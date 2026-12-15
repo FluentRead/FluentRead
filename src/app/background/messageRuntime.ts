@@ -53,15 +53,12 @@ import {createDocumentNavigationHandlers} from './documentNavigation';
 import {buildGlossaryRevision} from '@/src/core/glossary/model';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {CONNECTION_TEST_MESSAGE, FETCH_PROVIDER_MODELS_MESSAGE} from '@/src/core/config/constants';
-import {LOCAL_COMPANION_MESSAGE_TYPE} from '@/src/core/config/localCompanion';
-import {EDGE_AI_CLEAR_ALL_MESSAGE, EDGE_AI_DOWNLOAD_ACTION_MESSAGE, EDGE_AI_HUB_SNAPSHOT_MESSAGE, EDGE_AI_PROBE_MIRRORS_MESSAGE} from '@/src/core/edge-ai/types';
 import {PRIVACY_ACTIVITY_MESSAGE_TYPE} from '@/src/core/privacy/activity';
 import {PERSONAL_CORRECTIONS_MESSAGE} from '@/src/services/personal-corrections/protocol';
 import {MODEL_USAGE_MESSAGE_TYPE, TRANSLATION_STATS_MESSAGE_TYPE} from '@/src/services/stats/protocol';
 import {TRANSLATION_STREAM_PORT_NAME, VISION_PROBE_CANCEL_MESSAGE, VISION_PROBE_MESSAGE} from '@/src/services/translation/types';
 import {IMAGE_PROGRESS_MESSAGE_TYPE} from '@/src/features/image-translation/progress';
 import {VIDEO_SUBTITLE_FRAME_INJECT_MESSAGE} from '@/src/features/video-subtitle/frameProtocol';
-import {VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE} from '@/src/features/video-subtitle/transcription';
 import {MATERIAL_MESSAGE} from '@/src/features/vocabulary/materialProtocol';
 import {VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE} from '@/src/features/vocabulary/protocol';
 import {createLazyBackgroundHandlers, createLazySingleBackgroundHandler} from './lazyMessageHandlers';
@@ -69,7 +66,6 @@ import type {BackgroundRuntimeContext, BackgroundMessageRuntimeOptions} from './
 export type {BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
 const AREA_TYPES = ['fluentReadAreaCapture', 'fluentReadAreaTranslateCapture', 'fluentReadAreaCancel'] as const;
 const IMAGE_TYPES = ['fluentReadMangaModelStatus', 'fluentReadMangaModelRemove', 'fluentReadImageOcrStatus', IMAGE_PROGRESS_MESSAGE_TYPE, 'fluentReadImageTranslate', 'fluentReadImageFetch', 'fluentReadImageCancel', 'fluentReadImageTranslateTexts', 'fluentReadImageOcrRemove', 'fluentReadImageOcrDownload'] as const;
-const VIDEO_TYPES = ['fluentReadTranscribeLocalVideoAudio', 'fluentReadPrepareLocalVideoModel', 'fluentReadCancelLocalVideoTranscription', VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE, 'fluentReadGetActiveLocalVideoModelDownloads', 'fluentReadCancelLocalVideoModelPrepare'] as const;
 function safeSubRuntime<T>(name: string, fn: () => T, fallback: T): T {
     try { return fn(); } catch (error) { console.error(`[FluentRead] 后台消息子运行时 ${name} 初始化失败:`, error); return fallback; }
 }
@@ -136,12 +132,12 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
                 logOperationFailure: (error) => console.error('[FluentRead] vocabulary book operation failed:', error),
             }),
         ] as unknown as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
-        ...createLazyBackgroundHandlers<BackgroundRuntimeContext>(VIDEO_TYPES, () => createVideoSubtitleBackgroundRuntime() as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
+        ...createVideoSubtitleBackgroundRuntime(),
         createLazySingleBackgroundHandler<BackgroundRuntimeContext>(VIDEO_SUBTITLE_FRAME_INJECT_MESSAGE, () => createVideoSubtitleFrameHandler({
             runtimeId: browser.runtime.id, isTabId: isBrowserTabId,
             executeScript: createBrowserVideoSubtitleFrameExecutor(browser as unknown as Parameters<typeof createBrowserVideoSubtitleFrameExecutor>[0]),
         })),
-        ...createLazyBackgroundHandlers<BackgroundRuntimeContext>([EDGE_AI_HUB_SNAPSHOT_MESSAGE, EDGE_AI_PROBE_MIRRORS_MESSAGE, EDGE_AI_DOWNLOAD_ACTION_MESSAGE, EDGE_AI_CLEAR_ALL_MESSAGE, LOCAL_COMPANION_MESSAGE_TYPE], () => createLocalModelMessageHandlers<BackgroundRuntimeContext>()),
+        ...createLocalModelMessageHandlers<BackgroundRuntimeContext>(),
         createDownloadProgressHandler({runtimeId: browser.runtime.id, offscreenUrl: browser.runtime.getURL('/offscreen.html'), storage: browser.storage.local}), createDownloadProgressQueryHandler({runtimeId: browser.runtime.id, storage: browser.storage.local}), createUiLanguageBaseHandler({runtimeId: browser.runtime.id}), createContentUiCssHandler({runtimeId: browser.runtime.id}),
     ];
     const router = createBackgroundMessageRouter(handlers, createTranslationRequestFallback({translate: translateWithCache, serializeError: serializeTranslationError, requestRegistry: translationRequestRegistry, pageContextRegistry}));

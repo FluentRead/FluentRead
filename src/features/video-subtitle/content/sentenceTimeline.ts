@@ -142,6 +142,57 @@ export function buildVideoSentenceTimeline(
   return result;
 }
 
+function isWhisperContinuation(left: VideoSubtitleCue, right: VideoSubtitleCue, length: number): boolean {
+  const gap = right.startMs - left.startMs - left.durationMs;
+  if (gap < 0) return false;
+  const duration = right.startMs + right.durationMs - left.startMs;
+  // 识别器也会在长句尾部切出很短的一段（“what I want” / “to talk about.”）。
+  // 仅接回紧邻且收句的尾段，不跨越明显停顿或后续另一句。
+  if (gap <= 200 && duration <= 12500 && length <= 128 && right.durationMs <= 3000 && right.text.length <= 32
+    && /\p{Ll}$/u.test(left.text) && /^(?:\p{Ll}|I\b)[^.!?]*[.!?]$/u.test(right.text)) return true;
+  // “Ask not” 后可能特意留有较长的停顿。
+  return gap <= 1100 && duration <= 7500 && length <= 90 && left.durationMs <= 2500 && left.text.length <= 24
+    && /(?:\b(?:not|cannot|never|the|to|of)|n['’]t|不要|不能|不应该|不應該)$/iu.test(left.text)
+    && /^(?:\p{Ll}|\p{Script=Han}|What\b|How\b|Where\b|When\b|Why\b|Who\b)/u.test(right.text);
+}
+
+// 两个语音区间共用译文，不填满中间的静音，也不改下载、学习或仅原文使用的识别结果。
+function joinWhisperFragments(cues: readonly VideoSubtitleCue[]) {
+  const byCue = new Map<VideoSubtitleCue, VideoSubtitleCue>();
+  // 播放保留两个时间段，但给翻译器的相邻句参考只记一次，否则模型会把重复行当成两句话。
+  const context: VideoSubtitleCue[] = [];
+  for (let i = 0; i < cues.length; i++) {
+    const left = cues[i], right = cues[i + 1];
+    if (right) {
+      const text = joinVideoSentenceCueText(left.text, right.text);
+      if (isWhisperContinuation(left, right, text.length)) {
+        byCue.set(left, {...left, text});
+        byCue.set(right, {...right, text});
+        context.push({text, startMs: left.startMs, durationMs: right.startMs + right.durationMs - left.startMs});
+        i++;
+        continue;
+      }
+    }
+    context.push(left);
+  }
+  return {phrases: cues.map(cue => byCue.get(cue) ?? cue), byCue, context};
+}
+
+/** 自动字幕按时间换行，常把一个短语切成两半。翻译按短句合并，播放器仍按原 cue 匹配。 */
+export function buildAsrTranslationTrack(cues: readonly VideoSubtitleCue[], source: 'youtube' | 'whisper' = 'youtube') {
+  if (source === 'whisper') return joinWhisperFragments(cues);
+  const byCue = new Map<VideoSubtitleCue, VideoSubtitleCue>();
+  const phrases = buildVideoSentenceTimeline(cues, {
+    maxGapMs: 600, maxDurationMs: 6000, maxCharacters: 90, maxCues: 4,
+  }).map(({text, startMs, endMs, cueIndices}) => {
+    if (cueIndices.length === 1) return cues[cueIndices[0]];
+    const phrase = {text, startMs, durationMs: endMs - startMs};
+    for (const index of cueIndices) byCue.set(cues[index], phrase);
+    return phrase;
+  });
+  return {phrases, byCue, context: phrases};
+}
+
 /**
  * 按调用时的数组顺序和时间范围创建快照；原数组可继续编辑，编辑后应重建索引。
  * 起点二分后按最大终点树寻找最近仍覆盖当前时刻的范围，避免长重叠 cue 导致退化为全表回扫。

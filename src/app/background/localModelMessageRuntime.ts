@@ -6,15 +6,20 @@
  */
 import {createLocalTranslationBackgroundRuntime} from '@/src/features/local-translation/background/runtime';
 import {createLocalTtsBackgroundRuntime} from '@/src/features/local-tts/background/runtime';
+import {EDGE_AI_CLEAR_ALL_MESSAGE, EDGE_AI_DOWNLOAD_ACTION_MESSAGE, EDGE_AI_HUB_SNAPSHOT_MESSAGE, EDGE_AI_PROBE_MIRRORS_MESSAGE} from '@/src/core/edge-ai/types';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {createBrowserEdgeAiHubHandlers, type EdgeAiHubMessageContext} from './handlers/edgeAiHub';
+import {createLazyBackgroundHandlers} from './lazyMessageHandlers';
 import {createLocalCompanionHandler} from './localCompanionRuntime';
 
 export function createLocalModelMessageHandlers<TContext extends EdgeAiHubMessageContext>(): Array<BackgroundMessageHandler<TContext>> {
     return [
         ...createLocalTranslationBackgroundRuntime(),
         ...createLocalTtsBackgroundRuntime(),
-        ...createBrowserEdgeAiHubHandlers<TContext>(),
+        ...createLazyBackgroundHandlers<TContext>(
+            [EDGE_AI_HUB_SNAPSHOT_MESSAGE, EDGE_AI_PROBE_MIRRORS_MESSAGE, EDGE_AI_DOWNLOAD_ACTION_MESSAGE, EDGE_AI_CLEAR_ALL_MESSAGE],
+            () => createBrowserEdgeAiHubHandlers<TContext>(),
+        ),
         createLocalCompanionHandler<TContext>(),
     ];
 }

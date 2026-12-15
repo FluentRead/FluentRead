@@ -154,7 +154,9 @@
     "settings.image.resourcesTitle": "Ресурсы распознавания и движок",
     "settings.image.sitesTitle": "Поддерживаемые сайты манги",
     "settings.serviceManagedInGeneral": "Сервис можно сменить в «Общих настройках»",
-    "settings.harness.unsupportedService": "Текущий сервис не поддерживает объяснения ИИ. Выберите ИИ-сервис в «Общих настройках»."
+    "settings.harness.unsupportedService": "Текущий сервис не поддерживает объяснения ИИ. Выберите ИИ-сервис в «Общих настройках».",
+    "settings.services.keys.showValue": "Показать ключ",
+    "settings.services.keys.hideValue": "Скрыть ключ"
   },
   "legacy": {
     "同步连接已变化，请重新生成预览。": "Подключение изменилось. Создайте новый предварительный просмотр.",

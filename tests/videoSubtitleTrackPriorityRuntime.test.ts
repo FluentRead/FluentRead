@@ -1248,6 +1248,24 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     dispose();
   });
 
+  it('translates a Whisper prefix once across a pause without displaying text during silence', async () => {
+    const rest = 'What your country can do for you as what you can do for your country';
+    const full = `Ask not ${rest}`;
+    ports.send.mockImplementation(async ({type}) => type === 'fluentReadGetVideoAiSubtitleCache'
+      ? {success: true, hit: true, cues: [
+        {startMs: 3120, durationMs: 1240, text: 'Ask not'}, {startMs: 5360, durationMs: 5000, text: rest},
+      ]} : {success: true});
+    const f = fixture(); f.video.currentTime = 3.6; f.start(); await settle();
+    expect(f.displayed()).toMatchObject({source: full, translated: translation(full), kind: 'ai'});
+    f.video.currentTime = 4.8; f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed().active).toBeFalsy();
+    f.video.currentTime = 6; f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source: full, translated: translation(full)});
+    f.changeConfig({videoSubtitleDisplayMode: 'original-only'}); await settle();
+    expect(f.displayed().source).toBe(rest);
+    expect(ports.translate).toHaveBeenCalledOnce();
+  });
+
   it('opens the model selector with the configured cached model and cancels without replacing ready captions', async () => {
     const saved = 'Ready captions should remain until confirmation.';
     ports.send.mockImplementation(async (message: {type: string}) => {
@@ -1840,6 +1858,21 @@ describe('public mounted YouTube timed cue selection and lifecycle', () => {
     f.video.currentTime = 5;pending.resolve('迟到的旧字幕译文');await settle();
     expect(f.displayed().translated || '').not.toContain('迟到的旧字幕译文');
     f.emitVideo('timeupdate');await settle();expect(f.displayed().translated || '').toBe('');
+  });
+
+  it('自动字幕跨行的短语只翻译一次，跨行播放不换译文，原文模式仍跟随原轨', async () => {
+    const first = 'we had to call', second = 'off the meeting because of the storm';
+    const phrase = `${first} ${second}`;
+    const f = fixture(undefined, 'youtube'); f.video.currentTime = .5; f.start();
+    f.emitTimedText([{startMs: 0, durationMs: 1600, text: first}, {startMs: 1600, durationMs: 2500, text: second}],
+      'https://www.youtube.com/api/timedtext?v=cue-proof&lang=en&kind=asr');
+    f.setCaption(first); await settle(); f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source: phrase, translated: translation(phrase)});
+    f.video.currentTime = 2.2; f.setCaption(second); f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source: phrase, translated: translation(phrase)});
+    f.changeConfig({videoSubtitleDisplayMode: 'original-only'}); await settle();
+    expect(f.displayed().source).toBe(second);
+    expect(ports.translate.mock.calls.map(([text]) => text)).toEqual([phrase]);
   });
 
   it('普通当前句100次媒体更新只整理一次cue，保留译文与provider次数', async () => {

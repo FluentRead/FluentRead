@@ -20,7 +20,7 @@
         <strong>{{ text('pairingTitle') }}</strong>
         <p class="chatgpt-plan-help">{{ text('pairingHelp') }}</p>
         <div class="chatgpt-plan-pairing-controls">
-          <el-input v-model="pairingCode" type="password" show-password autocomplete="off" :aria-label="text('pairingCode')" :placeholder="text('pairingCode')" :disabled="!active || Boolean(busy)" data-chatgpt-plan-pair-code />
+          <SecretInput v-model="pairingCode" :reset-key="active" :aria-label="text('pairingCode')" :placeholder="text('pairingCode')" :disabled="!active || Boolean(busy)" data-chatgpt-plan-pair-code />
           <el-button native-type="submit" :disabled="!active || Boolean(busy)" data-chatgpt-plan-pair>{{ text(busy === 'pair' ? 'pairing' : 'pair') }}</el-button>
         </div>
       </form>
@@ -73,6 +73,7 @@ import {
     disconnectChatGPTPlan, listChatGPTPlanModels, openChatGPTPlanUsage,
 } from '@/src/services/chatgpt-plan/client';
 import {useUiI18n} from '@/src/ui/i18n';
+import SecretInput from '../components/SecretInput.vue';
 import {chatGPTPlanErrorText, chatGPTPlanText} from '../../model/chatgptPlanMessages';
 import {useSettingsActionContext} from '../../model/useSettingsActionContext';
 import {waitForSettingsTask} from '../../model/taskWait';

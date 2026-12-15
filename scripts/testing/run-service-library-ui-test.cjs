@@ -103,7 +103,15 @@ const save = () => fs.writeFileSync(path.join(artifacts, 'report.json'), JSON.st
     await selected('claude').click();
     assert.equal(await page.locator('.service-catalog').getAttribute('data-default-service'), initialDefault);
     await selected('deepseek').click(); await shot('service-library-deepseek');
-    const singleKey = page.locator('[data-api-key-list] input[type="password"]').first();
+    assert.equal(await page.locator('.service-catalog input[type="password"]').count(), 0);
+    const singleKey = page.locator('[data-api-key-list] input[data-secret-input]').first();
+    const getMaskStyle = () => singleKey.evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-text-security').trim());
+    const secretToggle = page.locator('[data-api-key-list] [data-secret-input-toggle]').first();
+    assert.equal(await getMaskStyle(), 'disc');
+    await secretToggle.click();
+    assert.equal(await getMaskStyle(), 'none');
+    await secretToggle.click();
+    assert.equal(await getMaskStyle(), 'disc');
     await singleKey.fill('fixture-deepseek-key');
     await page.locator('[data-api-key-add]').click();
     await page.locator('[data-api-key-index="1"] input').fill('fixture-second-key');
@@ -132,7 +140,7 @@ const save = () => fs.writeFileSync(path.join(artifacts, 'report.json'), JSON.st
     await page.locator('[data-service-value^="custom:"]').first().waitFor({state: 'visible'}); report.cases.push('custom-service-zero-to-one');
     assert.equal(await page.locator('[data-service-settings-tabs] [role="tabpanel"]:visible').count(), 1);
     assert.equal(await page.locator('.no-model-panel').count(), 0); report.cases.push('one-active-settings-pane-and-no-empty-model-placeholder');
-    report.hooks.apiKeySelectors = (await page.locator('input[type="password"], [data-api-key], [data-testid*="api-key"]').count()) > 0;
+    report.hooks.apiKeySelectors = (await page.locator('input[data-secret-input], [data-api-key], [data-testid*="api-key"]').count()) > 0;
     await selected('freeTranslation').click();
     await page.locator('[data-free-provider-panel]').waitFor({state: 'visible'});
     const freeRequests = page.locator('[data-configuration-group="requests"]');

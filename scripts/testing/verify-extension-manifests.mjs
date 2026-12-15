@@ -361,6 +361,8 @@ function verifySharedFrameEntrypoint(manifest, files, browser) {
         'https://disqus.com/embed/comments/*',
         'https://mail.qq.com/cgi-bin/readmail*',
         'https://www.kaggleusercontent.com/kf/*/__results__.html*',
+        'https://www.youtube.com/live_chat*',
+        'https://www.youtube.com/live_chat_replay*',
     ];
     assert(shared.length === 1, `${browser} 必须只注册一次共用子 frame 入口`);
     assert(JSON.stringify([...shared[0].matches].sort()) === JSON.stringify(expectedMatches),

@@ -1408,6 +1408,7 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
         const totalSupported = supportedWebsites.length + supportedEstablished.length;
         expect(totalSupported).toBeGreaterThan(0);
         expect(totalSupported).toBeLessThan(10);
+        expect(supportedEstablished.some((rule: {id?: string}) => rule.id === 'youtube-live-chat')).toBe(true);
 
         const cfg: {plugins?: unknown[]} = {plugins: []};
         extendSubframeSiteCatalogBuildConfig([{type: 'content-script', name: 'supportedFrame'}], cfg);

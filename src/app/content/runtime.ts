@@ -29,7 +29,7 @@ import {mountConfiguredQuickTranslation} from './quickTranslationRuntime';
 import {installPageStyles} from './pageStyles';
 import {isQqMailLegacyTopUrl} from '@/src/features/full-page-translation/qqMailFrames';
 import {isNeteaseMailTopUrl} from '@/src/features/full-page-translation/neteaseMailFrames';
-import {isSupportedEmbeddedTopUrl} from '@/src/features/full-page-translation/embeddedFrames';
+import {shouldInstallEmbeddedTopFrameBridge} from '@/src/features/full-page-translation/embeddedFrames';
 import type {PageTranslationInvocation} from '@/src/features/full-page-translation/public';
 import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {setMainWorldBridgesEnabled} from './mainWorldBridgeLifecycle';
@@ -114,7 +114,7 @@ export async function startContentApp(ctx: ContentScriptContext,
             const ready = import('./qqMailFrameRuntime').then(m => { if (!cleanedUp && !pageEventController.signal.aborted) loadedToggle = (isQq ? m.installQqMailTopFrameBridge : m.installNeteaseMailTopFrameBridge)(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true); }).catch(() => undefined);
             mailFullPageToggle = inv => { if (loadedToggle) loadedToggle(inv); else void ready.then(() => loadedToggle?.(inv)); };
         }
-        if (window.top === window && (isSupportedEmbeddedTopUrl(href) || new URL(href).origin === 'https://huggingface.co')) {
+        if (window.top === window && shouldInstallEmbeddedTopFrameBridge(href)) {
             void import('./embeddedFrameRuntime').then(m => { if (!cleanedUp && !pageEventController.signal.aborted) m.installEmbeddedTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true); }).catch(() => undefined);
         }
     }

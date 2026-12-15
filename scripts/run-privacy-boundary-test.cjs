@@ -622,8 +622,8 @@ async function waitForOptionsRuntimeCredential(optionsPage, marker, timeout) {
   // 设置页只渲染当前分类；凭据输入框位于翻译服务分类的默认服务配置中。
   await optionsPage.locator('button[data-section="settings-services"]').click();
   await optionsPage.waitForFunction((credentialMarker) => {
-    // API Key 以多 Key 列表呈现；任一密码输入框回显该凭据即表示运行时已水合。
-    return [...document.querySelectorAll('[data-service-configuration-service="openai"] input[type="password"]')]
+    // API Key 以多 Key 列表呈现；任一掩码密钥输入框回显该凭据即表示运行时已水合。
+    return [...document.querySelectorAll('[data-service-configuration-service="openai"] input[data-secret-input]')]
       .some(input => input instanceof HTMLInputElement && input.value === credentialMarker);
   }, marker, { timeout });
   return true;

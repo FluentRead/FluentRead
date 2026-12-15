@@ -385,8 +385,8 @@ describe('translation efficiency and cost optimizations', () => {
                     .map((sym) => configSnapshot[sym])
                     .find((value): value is TranslationProviderConfigSnapshot => Boolean(value && typeof value === 'object' && 'service' in value));
                 receivedCompactFlags.push(Boolean(snapshot?.[TRANSLATION_COMPACT_BATCH]));
-                const parsed = JSON.parse(String(request.origin)) as string[];
-                return JSON.stringify(parsed.map((text, index) => [index, `译文(${text})`]));
+                const parsed = JSON.parse(String(request.origin)) as [number, string][];
+                return JSON.stringify(parsed.map(([index, text]) => [index, `译文(${text})`]));
             });
 
             const currentConfig = makeConfig({
@@ -439,7 +439,7 @@ describe('translation efficiency and cost optimizations', () => {
             });
             expect(result).toEqual(segments.map((text) => `译文(${text})`));
             expect(receivedCompactFlags).toEqual([true]);
-            expect(String(receivedOrigins[0])).toBe(JSON.stringify(segments));
+            expect(String(receivedOrigins[0])).toBe(JSON.stringify([...segments.entries()]));
             expect(String(receivedOrigins[0])).not.toContain('___FLUENTREAD_');
         },
     );
@@ -844,6 +844,12 @@ describe('translation efficiency and cost optimizations', () => {
         const keyOmitted = identityPolicy.buildCacheKey(executionFor(omittedSnapshot), 'Hello', '', '', 'single');
         const keyNormal = identityPolicy.buildCacheKey(executionFor(normalSnapshot), 'Hello', '', '', 'single');
         expect(keyOmitted).not.toBe(keyNormal);
+
+        const qwen = {...normalSnapshot, model: {[customId]: 'qwen4-35b-a3b'},
+            customOpenAIProviders: [{id: customId, name: 'Qwen', endpoint: 'http://127.0.0.1:8090/v1', models: ['qwen4-35b-a3b']}]};
+        const video = {...qwen, glossaryMatchContext: {context: 'video' as const, sourceLanguage: 'en', targetLanguage: 'zh-Hans', glossaryIds: null}};
+        const captionKey = identityPolicy.buildCacheKey(executionFor(video), 'Hello', '', '', 'single');
+        expect(captionKey).not.toBe(identityPolicy.buildCacheKey(executionFor(qwen), 'Hello', '', '', 'single'));
 
         const editedIgnoredSystemSnapshot = createTranslationProviderConfigSnapshot(makeConfig({
             ...baseCustomConfig,

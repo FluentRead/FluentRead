@@ -112,15 +112,19 @@
         </div>
       </header>
       <div class="local-model-trial-composer">
-        <textarea :value="trialText" :onInput="actions.text" :aria-label="t('settings.localTranslation.trialSource')" rows="3" maxlength="2000" :disabled="!active || trialBusy" />
+        <textarea :value="trialText" :onInput="actions.text" :onKeydown="actions.shortcut" aria-keyshortcuts="Control+Enter Meta+Enter" :aria-label="t('settings.localTranslation.trialSource')" rows="3" maxlength="2000" :disabled="!active" />
         <div class="local-model-trial-actions">
           <p v-if="trialBusy" class="local-model-trial-status" role="status">{{ t('settings.localTranslation.trialBusy') }}</p>
+          <kbd v-else-if="selectedReady" aria-hidden="true">{{ trialShortcut }}</kbd>
           <button v-if="trialBusy" type="button" class="local-models-button" :disabled="!active" :onClick="actions.cancel"><Close aria-hidden="true" />{{ t('settings.localTranslation.cancel') }}</button>
           <button v-else type="button" class="local-models-button primary" :disabled="!active || !selectedReady || !trialText.trim()" :onClick="actions.trial"><Promotion aria-hidden="true" />{{ t('settings.localTranslation.trialAction') }}</button>
         </div>
       </div>
       <p v-if="trialError" class="local-models-error" role="alert">{{ trialError }}</p>
-      <div v-if="trialResult" class="local-model-trial-result" role="status"><p>{{ trialResult }}</p><small>{{ t('settings.localTranslation.trialTime', {seconds: trialSeconds}) }}</small></div>
+      <div v-if="trialResult" class="local-model-trial-result" role="status">
+        <p>{{ trialResult }}</p>
+        <small>{{ t('settings.localTranslation.trialTime', {seconds: trialSeconds}) }}<template v-if="trialLoadMs !== undefined"> · {{ trialLoadMs === 0 ? t('settings.localTranslation.trialWarm') : t('settings.localTranslation.trialLoad', {seconds: (trialLoadMs / 1000).toFixed(2)}) }}</template></small>
+      </div>
     </section>
   </section>
 </template>
@@ -308,6 +312,8 @@ const trialBusy = ref(false)
 const trialResult = ref('')
 const trialError = ref('')
 const trialSeconds = ref('')
+const trialLoadMs = ref<number>()
+const trialShortcut = /Mac|iPhone|iPad/u.test(navigator.platform) ? '⌘ Enter' : 'Ctrl + Enter'
 let trialId: string | undefined
 function cancelTrial(): void {
   if (trialId) void browser.runtime.sendMessage({type: 'fluentReadCancelLocalTranslationTrial', requestId: trialId}).catch(() => undefined)
@@ -323,13 +329,17 @@ async function tryTranslation(current = capture()): Promise<void> {
   trialError.value = ''
   const started = performance.now()
   try {
-    const response = await browser.runtime.sendMessage({type: 'fluentReadTryLocalTranslation', requestId: id, model: selectedModel.value, text: trialText.value, targetLanguage: trialTarget.value}) as {success?: boolean; result?: string; error?: string} | undefined
+    const response = await browser.runtime.sendMessage({type: 'fluentReadTryLocalTranslation', requestId: id, model: selectedModel.value, text: trialText.value, targetLanguage: trialTarget.value}) as {success?: boolean; result?: string; error?: string; loadMs?: number} | undefined
     if (!response?.success || !response.result) throw new Error(response?.error || 'translation')
-    if (current() && trialId === id) { trialResult.value = response.result; trialSeconds.value = ((performance.now() - started) / 1000).toFixed(1) }
+    if (current() && trialId === id) {
+      trialResult.value = response.result
+      trialSeconds.value = ((performance.now() - started) / 1000).toFixed(2)
+      trialLoadMs.value = response.loadMs
+    }
   } catch (error) { if (current() && trialId === id) trialError.value = t(localTranslationErrorKey(error)) }
   finally { if (trialId === id) { trialBusy.value = false; trialId = undefined } }
 }
-watch(selectedModel, () => {
+watch([selectedModel, trialText, trialTarget], () => {
   cancelTrial()
   trialResult.value = ''
   trialError.value = ''
@@ -373,7 +383,12 @@ const actions = computed(() => {
       persistDownloadSettings(sourcePreference.value, '')
     },
     target: (language: string | number) => {if (current() && !trialBusy.value && trialLanguages.value.includes(String(language))) trialTarget.value = String(language)},
-    text: (event: Event) => {if (current() && !trialBusy.value) trialText.value = (event.target as HTMLTextAreaElement).value},
+    text: (event: Event) => {if (current()) trialText.value = (event.target as HTMLTextAreaElement).value},
+    shortcut: (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.isComposing || !(event.ctrlKey || event.metaKey)) return
+      event.preventDefault()
+      if (!event.repeat) void tryTranslation(current)
+    },
     refresh: () => refresh(current),
     download: (model: LocalTranslationModelId) => {
       if (!current() || !supported) return
@@ -497,10 +512,10 @@ onUnmounted(() => {mounted.value = false;stopObserving?.()})
 .local-model-trial-composer:focus-within { border-color: var(--brand); }
 .local-model-trial textarea { width: 100%; box-sizing: border-box; field-sizing: content; min-height: 68px; max-height: 200px; resize: none; padding: 10px 12px 4px; border: 0; border-radius: 10px 10px 0 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; line-height: 1.65; }
 .local-model-trial-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 10px 8px; }
-.local-model-trial-actions .local-model-trial-status { margin: 0 auto 0 4px; }
+.local-model-trial-actions :is(.local-model-trial-status, kbd) { margin: 0 auto 0 4px; font-family: inherit; }
 .local-model-trial-result { border-left: 2px solid var(--brand); padding: 4px 12px; }
 .local-model-trial-result p { margin: 0 0 6px; font-size: 12px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
-.local-model-trial-result small, .local-model-trial-status { color: var(--muted); font-size: 11px; }
+.local-model-trial-result small, .local-model-trial-status, .local-model-trial-actions kbd { color: var(--muted); font-size: 11px; }
 @container (max-width: 340px) {
   .local-model-foot { flex-wrap: wrap; }
 }

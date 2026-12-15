@@ -215,6 +215,14 @@ function getCandidateRect(
     }
 }
 
+/** 只对真实可见的候选读语义，不为离屏长文额外遍历祖先或测量布局。 */
+function visibleReadingRank({element, kind}: TranslationCandidate, source: string): number {
+    if (kind === 'control' || element.closest('nav,aside,footer,[role="navigation"],[role="complementary"],[role="toolbar"]')) return -1;
+    if (element.matches('h1,h2,h3,h4,h5,h6,[role="heading"],p,blockquote')) return 1;
+    // 表格和卡片列表常直接用链接作标题，短导航标签不提升。
+    return source.length >= 20 && element.closest('a[href]') ? 1 : 0;
+}
+
 function getCandidatePriority(
     state: FullPageQueueState,
     key: Node,
@@ -231,7 +239,7 @@ function getCandidatePriority(
         };
         state.pendingMetadata.set(key, metadata);
     }
-    return scoreFullPageCandidatePriority({
+    const priority = scoreFullPageCandidatePriority({
         rect: getCandidateRect(state, key, candidate, rects),
         viewportTop: 0,
         viewportBottom: Math.max(0, Number.isFinite(options.viewportHeight) ? options.viewportHeight : 0),
@@ -241,6 +249,8 @@ function getCandidatePriority(
         now: options.now,
         sequence: metadata.sequence,
     });
+    if (priority.band === 'visible') priority.readingRank = visibleReadingRank(candidate, metadata.source);
+    return priority;
 }
 
 function collectPrioritizedCandidates(
@@ -318,20 +328,9 @@ function markPersistentQueueDirty(state: FullPageQueueState, key: Node): void {
 }
 
 function comparePersistentEntries(left: PersistentHeapEntry, right: PersistentHeapEntry): number {
-    if (left.priority.directional !== right.priority.directional) {
-        return left.priority.directional ? -1 : 1;
-    }
     // 同代次内所有 queuedAt <= now 时，queuedAt 差值与 ageMs 差值等价且与 now 无关。
-    if (left.priority.band === 'background' && left.queuedAt !== right.queuedAt) {
-        return left.queuedAt - right.queuedAt;
-    }
-    if (left.priority.distance !== right.priority.distance) {
-        return left.priority.distance - right.priority.distance;
-    }
-    if (left.queuedAt !== right.queuedAt) {
-        return left.queuedAt - right.queuedAt;
-    }
-    return (left.priority.sequence - right.priority.sequence) || (left.order - right.order);
+    return compareFullPageCandidatePriority(left.priority, right.priority, left.queuedAt - right.queuedAt)
+        || left.order - right.order;
 }
 
 function heapPush(heap: PersistentHeapEntry[], entry: PersistentHeapEntry): void {

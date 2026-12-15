@@ -60,8 +60,10 @@ export function createLocalTranslationBackgroundHandlers(
                 const controller = new AbortController();
                 trials.set(input.requestId, controller);
                 try {
-                    const result = await dependencies.offscreen.translate({model, text: input.text, sourceLanguage: 'auto', targetLanguage: input.targetLanguage}, {signal: controller.signal, timeoutMs: 120_000});
-                    return {success: true, result};
+                    let loadMs: number | undefined;
+                    const result = await dependencies.offscreen.translate({model, text: input.text, sourceLanguage: 'auto', targetLanguage: input.targetLanguage},
+                        {signal: controller.signal, timeoutMs: 120_000, onModelLoad: ms => {loadMs = ms;}});
+                    return {success: true, result, ...(loadMs !== undefined ? {loadMs} : {})};
                 } finally { trials.delete(input.requestId); }
             },
         },

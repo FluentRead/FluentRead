@@ -134,7 +134,7 @@ describe('actual local translation Worker message boundary', () => {
             wasm: 'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm',
         });
         expect(wasm).toMatchObject({numThreads: 1});
-        expect(mocks.env).toMatchObject({allowRemoteModels: false, useBrowserCache: false, useFSCache: false, useCustomCache: true});
+        expect(mocks.env).toMatchObject({allowRemoteModels: false, useBrowserCache: false, useWasmCache: false, useFSCache: false, useCustomCache: true});
         await expect(mocks.env.customCache.match(`${mocks.env.localModelPath}optional.json`)).resolves.toBeUndefined();
         expect(mocks.matchArtifact).not.toHaveBeenCalled();expect(open).not.toHaveBeenCalled();
         const artifact = new Response('verified');mocks.matchArtifact.mockResolvedValueOnce(artifact);
@@ -189,6 +189,10 @@ describe('actual local translation Worker message boundary', () => {
         const enZh = Object.assign(vi.fn(async () => [{translation_text: '中文'}]), {dispose: disposeEnZh});
         const zhEn = Object.assign(vi.fn(async () => [{translation_text: 'English'}]), {dispose: disposeZhEn});
         const jaEn = Object.assign(vi.fn(async () => [{translation_text: 'FromJa'}]), {dispose: disposeJaEn});
+        mocks.artifacts.mockReturnValue([
+            {repo: 'Xenova/opus-mt-en-zh', revision: 'english'},
+            {repo: 'Xenova/opus-mt-zh-en', revision: 'chinese'},
+        ]);
         mocks.pipeline
             .mockResolvedValueOnce(enZh)
             .mockResolvedValueOnce(zhEn)
@@ -197,7 +201,9 @@ describe('actual local translation Worker message boundary', () => {
         const reverse = {...command, text: '你好', sourceLanguage: 'zh', targetLanguage: 'en'};
         const ja = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.opusJaEn, text: '\n\nこんにちは', sourceLanguage: 'ja', targetLanguage: 'en'};
         expect(await reply(scope, {...command, requestId: 1})).toMatchObject({success: true, result: '中文'});
+        expect(mocks.env.remotePathTemplate).toBe('{model}/resolve/english/');
         expect(await reply(scope, {...reverse, requestId: 2})).toMatchObject({success: true, result: 'English'});
+        expect(mocks.env.remotePathTemplate).toBe('{model}/resolve/chinese/');
         // Refresh en->zh so zh->en becomes least-recently-used.
         expect(await reply(scope, {...command, requestId: 3})).toMatchObject({success: true, result: '中文'});
         expect(mocks.pipeline).toHaveBeenCalledTimes(2);
@@ -229,6 +235,8 @@ describe('actual local translation Worker message boundary', () => {
     });
 
     it.each(['gpu', 'fallback', 'cpu'] as const)('initializes Hunyuan using %s, reuses its session, and releases it when switching to OPUS', async mode => {
+        mocks.env.backends.onnx.wasm = {};
+        mocks.threads.mockReturnValue(4);
         if (mode !== 'cpu') {vi.stubGlobal('navigator', hardwareGpu());vi.stubGlobal('WebAssembly', {Suspending: class {}});}
         const failed = hunyuanEngine();failed.loadModel.mockRejectedValue(new Error('GPU unavailable'));failed.exit.mockRejectedValue(new Error('already stopped'));
         const active = hunyuanEngine();mocks.engine.mockReturnValue(active);
@@ -238,6 +246,7 @@ describe('actual local translation Worker message boundary', () => {
         const scope = await start(), hunyuanCommand = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan, text: '  Hello.\n\nWorld!  '};
         const result = await reply(scope, {...hunyuanCommand, requestId: 1});
         expect(result).toMatchObject({success: true, result: '  你好\n\n你好  '});
+        expect(result.loadMs).toBeGreaterThanOrEqual(0);
         if (mode === 'gpu') expect(result).not.toHaveProperty('backend');
         else expect(result.backend).toBe('wasm');
         expect(active.setCompat).toHaveBeenCalledWith(null);
@@ -253,9 +262,10 @@ describe('actual local translation Worker message boundary', () => {
             temperature: 0.7, top_p: 0.6, top_k: 20, penalty_repeat: 1.05, seed: 42,
         }));
         if (mode === 'fallback') expect(failed.exit).toHaveBeenCalledOnce();
-        expect(await reply(scope, {...hunyuanCommand, requestId: 2})).toMatchObject({success: true});
+        expect(await reply(scope, {...hunyuanCommand, requestId: 2})).toMatchObject({success: true, loadMs: 0});
         expect(active.loadModel).toHaveBeenCalledOnce();expect(mocks.artifactBlob).toHaveBeenCalledOnce();
         expect(await reply(scope, {...command, requestId: 3})).toMatchObject({success: true});
+        expect(mocks.env.backends.onnx.wasm).toMatchObject({numThreads: 4});
         expect(active.exit).toHaveBeenCalledOnce();
     });
 

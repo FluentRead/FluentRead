@@ -190,6 +190,16 @@ describe('translation API request lifecycle performance', () => {
     expect(mocks.sendMessage.mock.calls[0][0]).toMatchObject({requestTimeoutMs: expected - 1_000});
   });
 
+  it('本地单条默认交互优先，全文预取的优先级在等待前冻结', async () => {
+    mocks.config.service = 'localTranslation';
+    mocks.sendMessage.mockResolvedValue('本地译文');
+    const options: {priority: 'batch' | 'interactive'} = {priority: 'batch'};
+    const page = translateText('Reading paragraph', 'Page', options);
+    options.priority = 'interactive';
+    await page;
+    await translateText('Hover selection', 'Page');
+    expect(mocks.sendMessage.mock.calls.map(([request]) => request.priority)).toEqual(['batch', 'interactive']);
+  });
   it.each([false, true])('本地模型批量标记 %s 使用 120 秒默认预算，显式覆盖优先', async batch => {
     expect(getTranslationTimeout('localTranslation', undefined, batch)).toBe(120_000);
     expect(getTranslationTimeout('localTranslation', 2_000, batch)).toBe(2_000);

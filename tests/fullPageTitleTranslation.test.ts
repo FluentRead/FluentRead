@@ -83,6 +83,28 @@ afterEach(() => {
 });
 
 describe('全文翻译的页面标题', () => {
+    it('本地标题让正文先入场，隐藏时只保留最后一次标题变化，停止会话取消等待', async () => {
+        const events = new EventTarget();
+        const page = Object.assign(document, {visibilityState: 'hidden', addEventListener: events.addEventListener.bind(events)});
+        hooks.translateText.mockResolvedValue('今日要闻');
+        startFullPageTitleTranslation({...snapshot as object, service: 'localTranslation', targetLanguage: 'zh-Hans'} as never);
+        await vi.advanceTimersByTimeAsync(200);
+        pageSetsTitle('Second Story');
+        await vi.advanceTimersByTimeAsync(200);
+        expect(hooks.translateText).not.toHaveBeenCalled();
+        Object.assign(page, {visibilityState: 'visible'});
+        events.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(hooks.translateText).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(hooks.translateText.mock.calls.map(([text]) => text)).toEqual(['Second Story']);
+        Object.assign(page, {visibilityState: 'hidden'});
+        pageSetsTitle('Third Story');
+        await vi.advanceTimersByTimeAsync(200);
+        stopFullPageTitleTranslation();
+        events.dispatchEvent(new Event('visibilitychange'));
+        expect(vi.getTimerCount()).toBe(0);
+    });
     it('过期的标题读取器注销时不影响后来登记的读取器', () => {
         const unregisterOld = registerPageTitleTranslationView(() => ({originalTitle: 'Old', appliedTitle: ORIGINAL}));
         const unregisterNew = registerPageTitleTranslationView(() => ({originalTitle: 'Source', appliedTitle: ORIGINAL}));

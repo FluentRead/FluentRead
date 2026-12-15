@@ -1,7 +1,7 @@
 /**
  * @file src/features/full-page-translation/embeddedFrames.ts
- * 文件职责：限定 OMG! Ubuntu 评论、Kaggle 笔记本与 Hugging Face Spaces 跨域正文 frame 的来源配对和消息形状。
- * 主要内容：验证精确 HTTPS 来源、文章或 Space 关联与有限会话请求，拒绝其他 iframe 借用顶层翻译。
+ * 文件职责：限定 OMG! Ubuntu 评论、Kaggle 笔记本、Hugging Face Spaces 正文与 YouTube 直播聊天受限子 frame 的来源配对和消息形状。
+ * 主要内容：验证精确 HTTPS 来源、文章/Space/同源观看页关联与有限会话请求，拒绝其他 iframe 借用顶层翻译。
  * 模块边界：只处理纯 URL 和消息值；后台负责校验浏览器 sender，content 负责生命周期与翻译。
  */
 import {parseQQMailFrameRequest} from './qqMailFrames';
@@ -11,6 +11,11 @@ export const EMBEDDED_FRAME_REQUEST = 'embeddedFrameRequest' as const;
 export const EMBEDDED_FRAME_COMMAND = 'embeddedFrameCommand' as const;
 export const EMBEDDED_FRAME_CHANGED = 'embeddedFrameChanged' as const;
 export const EMBEDDED_FRAME_REFRESH = 'embeddedFrameRefresh' as const;
+
+const SPA_EMBEDDED_TOP_ORIGINS: ReadonlySet<string> = new Set([
+    'https://huggingface.co',
+    'https://www.youtube.com',
+]);
 
 export type EmbeddedFrameAction = 'state' | 'toggle';
 export interface EmbeddedFrameRequest {
@@ -43,9 +48,26 @@ function huggingFaceSpaceHost(url: URL): string | null {
     return match ? `${match[1]}-${match[2]}.hf.space`.toLowerCase() : null;
 }
 
+/** 仅接受桌面主站 www.youtube.com 的 /watch 与 /live/<id> 观看页作为直播聊天顶层来源。 */
+function isYouTubeLiveChatTop(url: URL): boolean {
+    return url.hostname === 'www.youtube.com' &&
+        (url.pathname === '/watch' || /^\/live\/[\w-]+\/?$/u.test(url.pathname));
+}
+
+function isYouTubeLiveChatFrame(url: URL): boolean {
+    return url.hostname === 'www.youtube.com' &&
+        (url.pathname === '/live_chat' || url.pathname === '/live_chat_replay');
+}
+
 export function isSupportedEmbeddedTopUrl(value: unknown): value is string {
     const url = httpsURL(value);
-    return Boolean(url && (isOmgArticle(url) || isKaggleNotebook(url) || huggingFaceSpaceHost(url)));
+    return Boolean(url && (isOmgArticle(url) || isKaggleNotebook(url) || huggingFaceSpaceHost(url) || isYouTubeLiveChatTop(url)));
+}
+
+/** 判定顶层页面是否需要挂载受限子 frame 桥接（含 Hugging Face / YouTube SPA 软导航源）。 */
+export function shouldInstallEmbeddedTopFrameBridge(value: unknown): boolean {
+    const url = httpsURL(value);
+    return Boolean(url && (isSupportedEmbeddedTopUrl(url.href) || SPA_EMBEDDED_TOP_ORIGINS.has(url.origin)));
 }
 
 export function isSupportedEmbeddedFrameUrl(value: unknown): value is string {
@@ -53,7 +75,8 @@ export function isSupportedEmbeddedFrameUrl(value: unknown): value is string {
     return Boolean(url && (
         url.hostname === 'disqus.com' && url.pathname === '/embed/comments/' && url.searchParams.get('f') === 'omgubuntu' ||
         url.hostname === 'www.kaggleusercontent.com' && /^\/kf\/[^/]+\/[^/]+\/__results__\.html$/u.test(url.pathname) ||
-        /^[a-z\d]+(?:-[a-z\d]+)*\.hf\.space$/u.test(url.hostname)
+        /^[a-z\d]+(?:-[a-z\d]+)*\.hf\.space$/u.test(url.hostname) ||
+        isYouTubeLiveChatFrame(url)
     ));
 }
 
@@ -71,6 +94,7 @@ export function isSupportedEmbeddedFramePair(topValue: unknown, frameValue: unkn
     }
     const spaceHost = huggingFaceSpaceHost(top);
     if (spaceHost) return frame.hostname === spaceHost;
+    if (isYouTubeLiveChatTop(top)) return isYouTubeLiveChatFrame(frame);
     return isKaggleNotebook(top) && frame.hostname === 'www.kaggleusercontent.com';
 }
 

@@ -29,7 +29,7 @@ import {
   type VideoAiMenuState,
 } from '@/src/features/video-subtitle/content/playerMenu';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
-import {refreshVideoUiAccessibility, refreshVideoUiText, clearRenderedVideoTranslation, deactivateNormalizedVideoCaption, readVideoPlaybackTimeMs} from '@/src/features/video-subtitle/content/ui';
+import {refreshVideoUiAccessibility, refreshVideoUiText, translateVideoUi, clearRenderedVideoTranslation, deactivateNormalizedVideoCaption, readVideoPlaybackTimeMs} from '@/src/features/video-subtitle/content/ui';
 import {buildVideoSubtitleStyleText} from '@/src/features/video-subtitle/content/videoSubtitleStyles';
 import {VIDEO_LOCAL_TRANSCRIPTION_MODELS} from '@/src/features/video-subtitle/transcription';
 import {confirmVideoSubtitleExport} from '@/src/features/video-subtitle/content/exportPrompt';
@@ -785,7 +785,7 @@ describe('video player menu composition', () => {
     renderVideoAiModelSelection(menu, {model: 'base', available: true, disabled: false}, 'zh-CN');
     renderVideoSourceStatus(menu, source, 'zh-CN');
     const model = menu.querySelector<HTMLButtonElement>('[data-action="select-ai-model"]')!;
-    expect(model.textContent).toBe('识别模型：Base · 标准');
+    expect(model.textContent).toBe('识别模型：标准');
     expect(model.hidden || model.disabled).toBe(false);
     expect(model.dataset.model).toBe('base');
     expect(model.getAttribute('aria-controls')).toBe('fluent-read-video-model-prompt');
@@ -798,8 +798,8 @@ describe('video player menu composition', () => {
     renderVideoAiModelSelection(menu, {model: 'small', available: true, disabled: true}, 'en-US');
     expect(menu.querySelector('[data-action="select-ai-model"]')).toBe(model);
     expect(model.disabled).toBe(true);
-    expect(model.textContent).toContain('Recognition model: Small');
-    expect(model.getAttribute('aria-label')).toContain('currently Small');
+    expect(model.textContent).toContain('Recognition model: Quality');
+    expect(model.getAttribute('aria-label')).toContain('currently Quality');
     renderVideoAiModelSelection(menu, {model: 'small', available: false, disabled: false}, 'en-US');
     expect(model.hidden && model.disabled).toBe(true);
     renderVideoSubtitleTiming(menu, 0, false, 'en-US');
@@ -834,7 +834,7 @@ describe('video player menu composition', () => {
     renderVideoAiModelSelection(menu, {model: 'base', available: true, disabled: false}, 'zh-CN');
     renderVideoModelPrompt(menu, choice, 'zh-CN');
     expect(menu.querySelector('.fluent-read-video-model-prompt-title')?.textContent).toBe('选择 AI 字幕模型');
-    expect(menu.querySelector('.fluent-read-video-model-prompt-description')?.textContent).toBe('选择模型后重新识别当前视频。');
+    expect(menu.querySelector('.fluent-read-video-model-prompt-description')).toBeNull();
     expect(menu.querySelector('[data-action="model-prompt-confirm"]')?.textContent).toBe('开始生成');
     expect(model.getAttribute('aria-expanded')).toBe('true');
     renderVideoAiModelSelection(menu, {model: 'base', available: true, disabled: false}, 'en-US');
@@ -935,10 +935,11 @@ describe('video player menu composition', () => {
     renderVideoModelPrompt(menu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: ['tiny'], recommended: 'small', selected: 'tiny', purpose: 'selection'}, language);
     const model = menu.querySelector<HTMLButtonElement>('[data-action="select-ai-model"]')!;
     const title = menu.querySelector<HTMLElement>('.fluent-read-video-model-prompt-title')!;
-    const description = menu.querySelector<HTMLElement>('.fluent-read-video-model-prompt-description')!;
-    expect(model.textContent).toContain('Tiny');
-    expect(model.getAttribute('aria-label')).toContain('Tiny');
-    expect([model.textContent, model.getAttribute('aria-label'), title.textContent, description.textContent].every(text => text && !/video\.(?:modelSelection|modelPrompt)/.test(text) && !text.includes('{model}'))).toBe(true);
+    const tinyName = translateVideoUi('video.modelTinyName', language);
+    expect(model.textContent).toContain(tinyName);
+    expect(model.getAttribute('aria-label')).toContain(tinyName);
+    expect(model.textContent).not.toContain('Tiny');
+    expect([model.textContent, model.getAttribute('aria-label'), title.textContent].every(text => text && !/video\.(?:modelSelection|modelPrompt)/.test(text) && !text.includes('{model}'))).toBe(true);
     if (language !== 'zh-CN') expect(title.textContent).not.toBe('选择 AI 字幕模型');
   });
 
@@ -1055,7 +1056,8 @@ describe('video player menu composition', () => {
     expect(prompt.querySelector('[data-action="model-prompt-confirm"]')?.textContent).toBe('开始生成');
     refreshVideoUiText(menu, 'en-US');
     expect(prompt.querySelector('[data-model-choice="base"]')?.textContent).toContain('~150 MB');
-    expect(prompt.querySelector('[data-model-choice="small"]')?.textContent).toContain('Small · Quality');
+    expect(prompt.querySelector('[data-model-choice="small"]')?.textContent).toContain('Quality');
+    expect(prompt.querySelector('[data-model-choice="small"]')?.textContent).not.toContain('Small');
     expect(prompt.querySelector('[data-action="model-prompt-confirm"]')?.textContent).toBe('Generate');
 
     renderVideoModelPrompt(menu, null, 'zh-CN');
@@ -1796,11 +1798,55 @@ describe('video player menu composition', () => {
     });
     expect(css).toContain('#ab[data-platform="x"]:not([data-presentation="viewport"])');
     expect(css).toContain('width: min(224px, calc(100% - 12px))');
+    expect(css).toContain('#ab[data-platform="x"]:is([data-view="model-prompt"], [data-view="export-prompt"]):not([data-presentation="viewport"])');
+    expect(css).toContain('width: min(276px, calc(100% - 12px))');
+    expect(css).toContain('#ab[data-platform="x"][data-layout="wide"]:not([data-presentation="viewport"])');
+    expect(css).toContain('width: min(352px, calc(100% - 12px))');
+    expect(css).toContain('grid-template-columns: repeat(3, minmax(0, 1fr)) !important;');
+    expect(css).not.toContain('grid-area: 2 / 2 / 4 / 3');
+    expect(css).toContain('margin: -5px -5px 4px !important;');
     expect(css).toContain('.fluent-read-video-menu-tools-toggle');
     expect(css).toContain('.z[fb="true"] .y');
     expect(css).not.toContain('.z[aa="true"] .y');
     expect(css).not.toContain('.z:fullscreen .y');
     expect(css).not.toContain('.fluent-read-html-media-host > .fluent-read-video-controls');
     expect(css).not.toContain('top: 4px !important; bottom: auto !important; right: 4px !important;');
+  });
+
+  it('keeps X model prompt single-column on narrow players, widens on wide landscape players, and resets scroll only on view transitions', () => {
+    const {document, HTMLElement} = parseHTML('<!doctype html><body><div id="player"></div></body>');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('HTMLElement', HTMLElement);
+    const player = document.getElementById('player')!;
+    const menu = createVideoPlayerMenu('zh-CN', true, {allowSentenceLearning: false, platform: 'x'});
+    player.appendChild(menu);
+    menu.hidden = false;
+    const size = (width: number, height: number, contentHeight: number) => {
+      Object.defineProperty(player, 'clientWidth', {configurable: true, value: width});
+      Object.defineProperty(player, 'clientHeight', {configurable: true, value: height});
+      Object.defineProperty(menu, 'scrollHeight', {configurable: true, value: contentHeight});
+    };
+
+    // 窄播放器（340px < 380px）即使高度不足，模型确认页也保持单列，避免两列被挤坏。
+    size(340, 240, 320);
+    menu.scrollTop = 48;
+    renderVideoModelPrompt(menu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: [], recommended: 'small', selected: 'small'}, 'zh-CN');
+    expect(menu.dataset.layout).toBe('stack');
+    expect(menu.scrollTop).toBe(0);
+
+    // 视图内切换模型选项或周期刷新不重置用户手动滚动位置。
+    menu.scrollTop = 36;
+    renderVideoModelPrompt(menu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: [], recommended: 'small', selected: 'base'}, 'zh-CN');
+    expect(menu.scrollTop).toBe(36);
+
+    // 常规 X 横屏信息流视频（516x290）空间足够，切换到 wide 后与 CSS 规则匹配。
+    size(516, 290, 320);
+    syncVideoPlayerMenuLayout(menu);
+    expect(menu.dataset.layout).toBe('wide');
+
+    // 返回主菜单时重置滚动位置，且 X 观看首页保持单列。
+    renderVideoModelPrompt(menu, null, 'zh-CN');
+    expect(menu.scrollTop).toBe(0);
+    expect(menu.dataset.layout).toBe('stack');
   });
 });

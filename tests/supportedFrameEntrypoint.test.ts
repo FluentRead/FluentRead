@@ -13,7 +13,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('共用入口只覆盖受支持的五类 frame，并按主机委托到对应运行时', async () => {
+it('共用入口只覆盖受支持的六类 frame，并按主机委托到对应运行时', async () => {
     const entry = (await import('../entrypoints/supportedFrame.content')).default;
     expect(entry.matches).toEqual([
         'https://*.hf.space/*',
@@ -21,6 +21,8 @@ it('共用入口只覆盖受支持的五类 frame，并按主机委托到对应�
         'https://www.kaggleusercontent.com/kf/*/__results__.html*',
         'https://mail.qq.com/cgi-bin/readmail*',
         'https://courses.edx.org/*',
+        'https://www.youtube.com/live_chat*',
+        'https://www.youtube.com/live_chat_replay*',
     ]);
     expect(entry.allFrames).toBe(true);
     expect(entry.matchAboutBlank).toBeUndefined();
@@ -42,11 +44,11 @@ it('共用入口只覆盖受支持的五类 frame，并按主机委托到对应�
     expect(routes.embedded).not.toHaveBeenCalled();
 
     routes.mail.mockClear();
-    for (const hostname of ['disqus.com', 'www.kaggleusercontent.com', 'fineenvs-rl-explorer.hf.space']) {
+    for (const hostname of ['disqus.com', 'www.kaggleusercontent.com', 'fineenvs-rl-explorer.hf.space', 'www.youtube.com']) {
         vi.stubGlobal('window', {location: {hostname}});
         await entry.main(context);
     }
-    expect(routes.embedded).toHaveBeenCalledTimes(3);
+    expect(routes.embedded).toHaveBeenCalledTimes(4);
     expect(routes.mail).not.toHaveBeenCalled();
     expect(routes.netease).not.toHaveBeenCalled();
     expect(routes.mountSelection).not.toHaveBeenCalled();

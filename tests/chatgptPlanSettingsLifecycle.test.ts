@@ -26,9 +26,21 @@ vi.mock('@/src/services/chatgpt-plan/client', () => ({
     cancelChatGPTPlanSignIn: ports.cancel, disconnectChatGPTPlan: ports.disconnect,
     listChatGPTPlanModels: ports.models, openChatGPTPlanUsage: ports.usage,
 }));
+vi.mock('element-plus', async () => {
+    const vue = await import('vue');
+    return {
+        ElInput: {
+            props: ['modelValue', 'disabled'],
+            emits: ['update:modelValue'],
+            setup(p: {modelValue?: string; disabled?: boolean}, {emit, attrs}: SetupContext) {
+                return () => vue.h('input', {...attrs, value: p.modelValue ?? '', disabled: p.disabled, onInput: (e: Event) => emit('update:modelValue', (e.target as HTMLInputElement).value)});
+            },
+        },
+    };
+});
 vi.mock('@/src/ui/i18n', async () => {
     const {ref} = await import('vue');
-    return {useUiI18n: () => ({language: ref(ports.locale)})};
+    return {useUiI18n: () => ({language: ref(ports.locale), t: (key: string) => key})};
 });
 import {createApp, h, KeepAlive, nextTick, reactive, ref, type App, type SetupContext} from 'vue';
 import {Config} from '@/src/core/config/model';

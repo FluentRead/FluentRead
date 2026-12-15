@@ -55,6 +55,7 @@ import {
     TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE,
     TRANSLATION_STREAM_PORT_NAME,
     type TranslationRequestMessage,
+    type TranslationRequestPriority,
     type TranslationRuntimeRequestMessage,
     type TranslationGlossaryContext,
     type TranslationStreamPortEvent,
@@ -561,6 +562,7 @@ export async function translateText(origin: string, context: string = document.t
 
   const result = await sendMessageWithPageContextRecovery({
     ...fields,
+    ...(selectedService === services.localTranslation ? {priority: options.priority ?? 'interactive'} : {}),
     context,
     ...pageContextWire,
     origin,
@@ -816,6 +818,7 @@ export function cancelAllTranslations() {
  * 翻译参数接口
  */
 export interface TranslateOptions {
+  priority?: TranslationRequestPriority;
   glossaryIds?: readonly string[] | null;
   glossaryRevision?: string;
   glossaryContext?: TranslationGlossaryContext;

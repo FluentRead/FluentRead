@@ -88,7 +88,7 @@ function harness(service = 'openai', model = 'model-fixture', now?: () => number
     const get = vi.fn(async (key: string) => cache.get(key) ?? null);
     const broker = createTranslationBroker({
         ready: Promise.resolve(), getConfig: () => config, now,
-        providers: {openai: provider, microsoft: provider, google: provider, tongyi: provider, custom: provider, siliconCloud: provider, bilibili: provider},
+        providers: {openai: provider, microsoft: provider, google: provider, tongyi: provider, custom: provider, siliconCloud: provider, bilibili: provider, localTranslation: provider},
         cache: {get, set: async (key, value) => {cache.set(key, value); return true;}, clear: async () => {cache.clear();}, cleanup: async () => {}},
         serviceTypes: servicesType,
         endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://fixture.invalid/v1'}),
@@ -259,6 +259,33 @@ describe('术语库与真实翻译编排协作', () => {
         expect(h.provider).toHaveBeenCalledTimes(2);
         expect(h.identities[0]).not.toHaveProperty('glossaryTerms');
         expect(h.identities[1]).toMatchObject({glossaryTerms: [{source: 'API', target: 'API'}]});
+    });
+
+    it('本地模型直接读取 Python 教程正文，保留专名且成功结果可以复用', async () => {
+        const h = harness('localTranslation', 'fluentread/opus-zh-en');
+        const origin = 'Let’s try some simple Python commands.';
+        h.provider.mockResolvedValueOnce('让我们尝试一些简单的 Python 命令。');
+        for (let i = 0; i < 2; i++) {
+            await expect(h.request({origin})).resolves.toBe('让我们尝试一些简单的 Python 命令。');
+        }
+        expect(h.provider).toHaveBeenCalledTimes(1);
+        expect(h.provider.mock.calls[0]![0].origin).toBe(origin);
+    });
+
+    it.each(['请尝试命令。', '请尝试 python 命令。', '请尝试 Python Python 命令。'])('本地模型改写默认术语时拒绝缓存 %s', async result => {
+        const h = harness('localTranslation');
+        h.provider.mockResolvedValue(result);
+        await expect(h.request({origin: 'Try some Python commands.'})).rejects.toMatchObject({code: 'GLOSSARY_PLACEHOLDER_INVALID'});
+        expect(h.cache.size).toBe(0);
+    });
+
+    it('本地模型遇到用户术语仍按占位符回填指定译法', async () => {
+        const h = harness('localTranslation');
+        h.provider.mockImplementationOnce(async ({origin}) => String(origin).replace('Install the', '安装'));
+        await expect(h.request({origin: 'Install the Python agent.'})).resolves.toBe('安装 Python 智能体.');
+        const input = String(h.provider.mock.calls[0]![0].origin);
+        expect(input).not.toContain('agent');
+        expect(input.match(/__FRTERM_/g)).toHaveLength(2);
     });
 
     it('B站 GitHub 赞助提示的段首表情本地保留，接受原真实译文并只请求一次', async () => {
@@ -712,7 +739,7 @@ describe('术语库与真实翻译编排协作', () => {
         const originalProvider = h.provider.getMockImplementation()!;
         h.provider.mockImplementation(async message => {
             await originalProvider(message);
-            if (compact) return JSON.stringify((JSON.parse(String(message.origin)) as string[]).map((text, index) => [index, text]));
+            if (compact) return String(message.origin);
             const snapshot = h.calls.at(-1)!.snapshot;
             let translated = String(message.origin);
             for (const term of getTranslationGlossaryTerms(snapshot, translated)) {
@@ -724,7 +751,7 @@ describe('术语库与真实翻译编排协作', () => {
         expect(h.calls).toHaveLength(1);
         if (compact) {
             expect(JSON.parse(String(h.calls[0].message.origin))).toEqual([
-                expect.stringMatching(/^__FRTERM_/u), expect.stringMatching(/^Use __FRTERM_/u),
+                [0, expect.stringMatching(/^__FRTERM_/u)], [1, expect.stringMatching(/^Use __FRTERM_/u)],
             ]);
             expect(h.calls[0].message.origin).not.toContain(packet.starts[0]);
         } else expect(h.calls[0].message.origin).toContain(packet.starts[0]);

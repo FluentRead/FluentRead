@@ -935,12 +935,13 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
     } catch (error) { colorAdapter.endPage();whitespace.endPage();activeSignal=undefined;await Promise.resolve().then(()=>service.destroy()).catch(()=>undefined);throw error; }
 }
 
-type OcrCanvas = (HTMLCanvasElement | OffscreenCanvas) & {
+// 先匹配 2D 重载，避免增量编译先解析 OffscreenCanvas 时选中宽泛的 RenderingContext。
+type OcrCanvas = {
     getContext(contextId: '2d', options?: CanvasRenderingContext2DSettings): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-};
+} & (HTMLCanvasElement | OffscreenCanvas);
 
 function createOcrCanvas(): OcrCanvas {
-    return (typeof document === 'undefined' ? new OffscreenCanvas(0, 0) : document.createElement('canvas')) as OcrCanvas;
+    return typeof document === 'undefined' ? new OffscreenCanvas(0, 0) : document.createElement('canvas');
 }
 
 async function createWorkerMangaOcr(signal?: AbortSignal, progress?: Progress): Promise<MangaOcrPort> {

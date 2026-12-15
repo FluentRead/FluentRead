@@ -10,6 +10,7 @@ import {
     EMBEDDED_FRAME_CHANGED, EMBEDDED_FRAME_REQUEST,
     isSupportedEmbeddedFramePair, isSupportedEmbeddedFrameUrl,
     isSupportedEmbeddedTopUrl, parseEmbeddedFrameRequest,
+    shouldInstallEmbeddedTopFrameBridge,
 } from '@/src/features/full-page-translation/embeddedFrames';
 import {createEmbeddedFrameBackgroundHandlers} from
     '@/src/features/full-page-translation/background/embeddedFrameHandlers';
@@ -146,6 +147,92 @@ describe('issue #1031 Hugging Face Spaces 正文 iframe', () => {
             sender: {...context.sender, url: 'https://other-app.hf.space/'},
         })).resolves.toEqual({success: false});
         await expect(changed.handle({type: EMBEDDED_FRAME_CHANGED}, context)).resolves.toEqual({success: false});
+        expect(sendTabMessage).not.toHaveBeenCalled();
+    });
+});
+
+describe('issue #1647 YouTube 直播聊天受限子 frame', () => {
+    const watchTop = 'https://www.youtube.com/watch?v=jfKfPfyJRdk';
+    const liveTop = 'https://www.youtube.com/live/jfKfPfyJRdk?si=fixture';
+    const liveChatFrame = 'https://www.youtube.com/live_chat?continuation=abc&dark_theme=1';
+    const liveChatReplayFrame = 'https://www.youtube.com/live_chat_replay?continuation=def';
+
+    it('仅接受同源桌面 YouTube 观看页与 live_chat / live_chat_replay 子 frame 配对', () => {
+        for (const [top, frame] of [
+            [watchTop, liveChatFrame],
+            [watchTop, liveChatReplayFrame],
+            [liveTop, liveChatFrame],
+            ['https://www.youtube.com/live/jfKfPfyJRdk/', liveChatReplayFrame],
+        ]) {
+            expect(isSupportedEmbeddedTopUrl(top), `${top} top`).toBe(true);
+            expect(isSupportedEmbeddedFrameUrl(frame), `${frame} frame`).toBe(true);
+            expect(isSupportedEmbeddedFramePair(top, frame), `${top} | ${frame}`).toBe(true);
+        }
+
+        // 顶层 SPA 源允许从首页软导航进入观看页，移动站与非 HTTPS 源不挂载桥接。
+        expect(shouldInstallEmbeddedTopFrameBridge('https://www.youtube.com/')).toBe(true);
+        expect(shouldInstallEmbeddedTopFrameBridge('https://www.youtube.com/results?search_query=live')).toBe(true);
+        expect(shouldInstallEmbeddedTopFrameBridge(watchTop)).toBe(true);
+        expect(shouldInstallEmbeddedTopFrameBridge('https://huggingface.co/')).toBe(true);
+        expect(shouldInstallEmbeddedTopFrameBridge(omgTop)).toBe(true);
+        expect(shouldInstallEmbeddedTopFrameBridge('https://m.youtube.com/watch?v=jfKfPfyJRdk')).toBe(false);
+        expect(shouldInstallEmbeddedTopFrameBridge('https://example.com/')).toBe(false);
+        expect(shouldInstallEmbeddedTopFrameBridge('http://www.youtube.com/watch?v=jfKfPfyJRdk')).toBe(false);
+        expect(shouldInstallEmbeddedTopFrameBridge(null)).toBe(false);
+    });
+
+    it('拒绝 m.youtube.com、跨站、非聊天路径、伪造主机及不匹配组合', () => {
+        for (const [top, frame] of [
+            ['https://m.youtube.com/watch?v=jfKfPfyJRdk', liveChatFrame],
+            ['https://m.youtube.com/watch?v=jfKfPfyJRdk', 'https://m.youtube.com/live_chat?v=jfKfPfyJRdk'],
+            ['https://www.youtube.com/', liveChatFrame],
+            ['https://www.youtube.com/live', liveChatFrame],
+            ['https://www.youtube.com/live/jfKfPfyJRdk/extra', liveChatFrame],
+            ['https://www.youtube.com/shorts/jfKfPfyJRdk', liveChatFrame],
+            [watchTop, 'https://www.youtube.com/live_chat_other?v=jfKfPfyJRdk'],
+            [watchTop, 'https://www.youtube.com/live_chat/extra'],
+            [watchTop, 'https://www.youtube.com/watch?v=jfKfPfyJRdk'],
+            [watchTop, 'https://m.youtube.com/live_chat?v=jfKfPfyJRdk'],
+            [watchTop, 'http://www.youtube.com/live_chat?v=jfKfPfyJRdk'],
+            [watchTop, 'https://www.youtube.com:8443/live_chat?v=jfKfPfyJRdk'],
+            [watchTop, 'https://user:pass@www.youtube.com/live_chat?v=jfKfPfyJRdk'],
+            [watchTop, 'https://www.youtube.com.evil.example/live_chat?v=jfKfPfyJRdk'],
+            [watchTop, omgFrame],
+            [watchTop, kaggleFrame],
+            [watchTop, spaceFrame],
+            [omgTop, liveChatFrame],
+            [kaggleTop, liveChatFrame],
+            [spaceTop, liveChatFrame],
+        ]) {
+            expect(isSupportedEmbeddedFramePair(top, frame), `${top} | ${frame}`).toBe(false);
+        }
+    });
+
+    it('后台只为配对的 YouTube 观看页与直播聊天子 frame 转发状态与切换命令', async () => {
+        const sendTabMessage = vi.fn(async () => ({enabled: true, revision: 1, sessionId: 4}));
+        const [request, changed] = createEmbeddedFrameBackgroundHandlers({sendTabMessage});
+        const chatContext = {sender: {frameId: 5, url: liveChatFrame, tab: {id: 19, url: watchTop}}};
+
+        await expect(request.handle({type: EMBEDDED_FRAME_REQUEST, action: 'state'}, chatContext))
+            .resolves.toEqual({enabled: true, revision: 1, sessionId: 4});
+        expect(sendTabMessage).toHaveBeenLastCalledWith(19, {type: 'embeddedFrameCommand', action: 'state'}, {frameId: 0});
+
+        await expect(request.handle({type: EMBEDDED_FRAME_REQUEST, action: 'toggle'}, chatContext))
+            .resolves.toEqual({enabled: true, revision: 1, sessionId: 4});
+        expect(sendTabMessage).toHaveBeenLastCalledWith(19, {type: 'embeddedFrameCommand', action: 'toggle'}, {frameId: 0});
+
+        const topContext = {sender: {frameId: 0, url: watchTop, tab: {id: 19, url: watchTop}}};
+        await expect(changed.handle({type: EMBEDDED_FRAME_CHANGED}, topContext)).resolves.toEqual({success: true});
+        expect(sendTabMessage).toHaveBeenLastCalledWith(19, {type: 'embeddedFrameRefresh'});
+
+        sendTabMessage.mockClear();
+        await expect(request.handle({type: EMBEDDED_FRAME_REQUEST, action: 'state'}, {
+            sender: {frameId: 5, url: liveChatFrame, tab: {id: 19, url: 'https://m.youtube.com/watch?v=jfKfPfyJRdk'}},
+        })).resolves.toEqual({success: false});
+        await expect(request.handle({type: EMBEDDED_FRAME_REQUEST, action: 'state'}, {
+            sender: {frameId: 5, url: liveChatFrame, tab: {id: 19, url: 'https://www.youtube.com/'}},
+        })).resolves.toEqual({success: false});
+        await expect(changed.handle({type: EMBEDDED_FRAME_CHANGED}, chatContext)).resolves.toEqual({success: false});
         expect(sendTabMessage).not.toHaveBeenCalled();
     });
 });

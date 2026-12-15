@@ -154,7 +154,9 @@
     "settings.image.resourcesTitle": "認識リソースと処理バックエンド",
     "settings.image.sitesTitle": "対応マンガサイト",
     "settings.serviceManagedInGeneral": "サービスの変更は「一般設定」で行えます",
-    "settings.harness.unsupportedService": "現在のサービスは AI 解説に対応していません。一般設定で AI サービスに切り替えてください。"
+    "settings.harness.unsupportedService": "現在のサービスは AI 解説に対応していません。一般設定で AI サービスに切り替えてください。",
+    "settings.services.keys.showValue": "シークレットを表示",
+    "settings.services.keys.hideValue": "シークレットを隠す"
   },
   "legacy": {
     "同步连接已变化，请重新生成预览。": "同期接続が変更されました。プレビューを再作成してください。",

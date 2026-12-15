@@ -1039,6 +1039,98 @@ describe('Hugging Face Space top frame bridge', () => {
         expect(mocks.removeRuntimeListener).toHaveBeenCalledWith(listener);
         expect([...listeners.values()].every(set => set.size === 0)).toBe(true);
     });
+
+    it('YouTube 顶层从首页 SPA 软导航进入观看页/直播页时同步直播聊天，离开后拒绝命令并支持恢复重译与卸载清理', async () => {
+        const {window, listeners} = installGlobals('https://www.youtube.com/');
+        const {installEmbeddedTopFrameBridge, startEmbeddedFrameApp} = await import('@/src/app/content/embeddedFrameRuntime');
+        const lifetime = new AbortController();
+        installEmbeddedTopFrameBridge(() => true, lifetime.signal);
+        expect(mocks.addRuntimeListener).toHaveBeenCalledOnce();
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+        const listener = mocks.addRuntimeListener.mock.calls[0][0];
+        const respond = vi.fn();
+        const command = {type: 'embeddedFrameCommand', action: 'state'};
+        const sender = {id: 'extension-id'};
+        expect(listener(command, sender, respond)).toBe(false);
+
+        // 软导航进入 /watch?v=... 后立即通知并响应状态/切换命令。
+        window.location.href = 'https://www.youtube.com/watch?v=jfKfPfyJRdk';
+        for (const notify of listeners.get('fluentread-route-change') ?? []) notify();
+        expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'embeddedFrameChanged'});
+        expect(listener(command, sender, respond)).toBe(true);
+        expect(respond).toHaveBeenCalledWith({...mocks.getState(), enabled: true});
+
+        // 软导航进入 /live/<id> 同样有效。
+        mocks.sendMessage.mockClear();
+        window.location.href = 'https://www.youtube.com/live/jfKfPfyJRdk';
+        for (const notify of listeners.get('fluentread-route-change') ?? []) notify();
+        expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'embeddedFrameChanged'});
+        expect(listener({...command, action: 'toggle'}, sender, respond)).toBe(true);
+        expect(mocks.autoTranslateEnglishPage).toHaveBeenCalledOnce();
+
+        // 离开观看页进入订阅流后拒绝命令且不广播。
+        mocks.sendMessage.mockClear();
+        window.location.href = 'https://www.youtube.com/feed/subscriptions';
+        for (const notify of listeners.get('fluentread-route-change') ?? []) notify();
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+        expect(listener(command, sender, respond)).toBe(false);
+        lifetime.abort();
+        expect(mocks.removeRuntimeListener).toHaveBeenCalledWith(listener);
+        expect([...listeners.values()].every(set => set.size === 0)).toBe(true);
+
+        // 移动站 m.youtube.com 与未受支持子路径均拒绝挂载。
+        vi.clearAllMocks();
+        installGlobals('https://m.youtube.com/watch?v=jfKfPfyJRdk');
+        installEmbeddedTopFrameBridge(() => true, new AbortController().signal);
+        expect(mocks.addRuntimeListener).not.toHaveBeenCalled();
+
+        const badFrame = installGlobals('https://www.youtube.com/live_chat_other?v=jfKfPfyJRdk');
+        badFrame.window.top = {};
+        await startEmbeddedFrameApp({isInvalid: false, onInvalidated: vi.fn()} as never);
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+
+        // 顶层打开的弹出式 live_chat 页不重复启动子 frame 运行时。
+        installGlobals('https://www.youtube.com/live_chat?is_popout=1&v=jfKfPfyJRdk');
+        await startEmbeddedFrameApp({isInvalid: false, onInvalidated: vi.fn()} as never);
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+
+        // 子 frame 完整生命周期：首次同步翻译 -> 恢复原文 -> 再次触发 -> 上下文失效清理。
+        vi.clearAllMocks();
+        const chatEnv = installGlobals('https://www.youtube.com/live_chat?continuation=abc');
+        chatEnv.window.top = {};
+        let remoteState: Record<string, unknown> = {
+            enabled: true, revision: 1, sessionId: 1, fullPageMode: 'viewport', scope: 'content',
+            translationConfig: {
+                service: 'google', model: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans',
+                thinking: false, useCache: true, enableAIContext: false, enableAIMultiSegment: false,
+                displayMode: 'bilingual', style: 0,
+            },
+        };
+        mocks.sendMessage.mockImplementation(async () => remoteState);
+        let invalidate!: () => void;
+        await startEmbeddedFrameApp({isInvalid: false, onInvalidated: (cb: () => void) => { invalidate = cb; }} as never);
+        expect(mocks.autoTranslateEnglishPage).toHaveBeenCalledTimes(1);
+        const frameListener = mocks.addRuntimeListener.mock.calls[0][0];
+
+        remoteState = {enabled: true, revision: 2, sessionId: null};
+        frameListener({type: 'embeddedFrameRefresh'}, {id: 'extension-id'});
+        await vi.waitFor(() => expect(mocks.restoreOriginalContent).toHaveBeenCalledTimes(2));
+
+        remoteState = {...remoteState, revision: 3, sessionId: 2, fullPageMode: 'viewport', scope: 'content',
+            translationConfig: {
+                service: 'google', model: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans',
+                thinking: false, useCache: true, enableAIContext: false, enableAIMultiSegment: false,
+                displayMode: 'bilingual', style: 0,
+            },
+        };
+        frameListener({type: 'embeddedFrameRefresh'}, {id: 'extension-id'});
+        await vi.waitFor(() => expect(mocks.autoTranslateEnglishPage).toHaveBeenCalledTimes(2));
+
+        invalidate();
+        expect(mocks.removeRuntimeListener).toHaveBeenCalledWith(frameListener);
+        expect(mocks.removeStyles).toHaveBeenCalled();
+        expect([...chatEnv.listeners.values()].every(set => set.size === 0)).toBe(true);
+    });
 });
 
 describe('QQ legacy top frame bridge', () => {

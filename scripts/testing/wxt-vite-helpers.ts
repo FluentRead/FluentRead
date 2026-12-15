@@ -35,7 +35,7 @@ const WXT_CONTENT_SCRIPT_CONTEXT_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]conte
 const WXT_LOCATION_WATCHER_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]internal[\\/]location-watcher\.mjs$/u;
 const SUBFRAME_CATALOG_HOSTS: Readonly<Record<string, readonly string[]>> = {
     neteaseMailFrame: ['mail.163.com', 'mail.126.com', 'mail.yeah.net'],
-    supportedFrame: ['hf.space', 'disqus.com', 'www.kaggleusercontent.com', 'mail.qq.com', 'courses.edx.org'],
+    supportedFrame: ['hf.space', 'disqus.com', 'www.kaggleusercontent.com', 'mail.qq.com', 'courses.edx.org', 'www.youtube.com'],
 };
 const BRIDGE_OR_WORKLET_NAMES = new Set([
     'bilibiliCaptionBridge',

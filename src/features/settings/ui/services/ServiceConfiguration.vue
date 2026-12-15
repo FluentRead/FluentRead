@@ -220,11 +220,10 @@
         <small v-if="!compute.showCloudVendor && effectiveModelLabel">{{ effectiveModelLabel }}</small>
       </div>
       <div class="connection-field-control credential-control">
-        <el-input
+        <SecretInput
           :model-value="apiKeys[0] || ''"
           :onUpdate:modelValue="fieldActions.firstApiKey"
-          type="password"
-          show-password
+          :reset-key="`${active}:${service}`"
           :aria-label="compute.showCloudVendor ? compute.cloudCredentialLabels.token : 'API Key'"
           :placeholder="compute.showCloudVendor ? `输入 ${compute.cloudCredentialLabels.token}；留空表示尚未配置` : '输入 API Key；留空表示尚未配置'"
         />
@@ -239,10 +238,9 @@
         <strong>{{ compute.cloudCredentialLabels.secret }}</strong>
       </div>
       <div class="connection-field-control credential-control">
-        <el-input
+        <SecretInput
           :model-value="config.secret[service]" :onUpdate:modelValue="fieldActions.secret"
-          type="password"
-          show-password
+          :reset-key="`${active}:${service}`"
           :aria-label="compute.cloudCredentialLabels.secret"
           :placeholder="`输入 ${compute.cloudCredentialLabels.secret}；留空表示尚未配置`"
         />
@@ -344,10 +342,10 @@
 
 
     <div v-if="compute.showYoudao" class="connection-field"><div class="connection-field-label"><strong>App Key</strong></div><div class="connection-field-control"><el-input :model-value="config.youdaoAppKey" :onUpdate:modelValue="fieldActions.youdaoAppKey" aria-label="App Key" placeholder="有道 AppKey" /></div></div>
-    <div v-if="compute.showYoudao" class="connection-field"><div class="connection-field-label"><strong>App Secret</strong></div><div class="connection-field-control"><el-input :model-value="config.youdaoAppSecret" :onUpdate:modelValue="fieldActions.youdaoAppSecret" aria-label="App Secret" type="password" show-password placeholder="有道 AppSecret" /></div></div>
+    <div v-if="compute.showYoudao" class="connection-field"><div class="connection-field-label"><strong>App Secret</strong></div><div class="connection-field-control"><SecretInput :model-value="config.youdaoAppSecret" :onUpdate:modelValue="fieldActions.youdaoAppSecret" :reset-key="`${active}:${service}`" aria-label="App Secret" placeholder="有道 AppSecret" /></div></div>
 
     <div v-if="compute.showTencent" class="connection-field"><div class="connection-field-label"><strong>Secret ID</strong></div><div class="connection-field-control"><el-input :model-value="config.tencentSecretId" :onUpdate:modelValue="fieldActions.tencentSecretId" aria-label="Secret ID" placeholder="腾讯云 SecretId" /></div></div>
-    <div v-if="compute.showTencent" class="connection-field"><div class="connection-field-label"><strong>Secret Key</strong></div><div class="connection-field-control"><el-input :model-value="config.tencentSecretKey" :onUpdate:modelValue="fieldActions.tencentSecretKey" aria-label="Secret Key" type="password" show-password placeholder="腾讯云 SecretKey" /></div></div>
+    <div v-if="compute.showTencent" class="connection-field"><div class="connection-field-label"><strong>Secret Key</strong></div><div class="connection-field-control"><SecretInput :model-value="config.tencentSecretKey" :onUpdate:modelValue="fieldActions.tencentSecretKey" :reset-key="`${active}:${service}`" aria-label="Secret Key" placeholder="腾讯云 SecretKey" /></div></div>
 
     <div v-if="compute.showNewAPI" class="connection-field"><div class="connection-field-label"><strong>NewAPI接口</strong></div><div class="connection-field-control"><el-input :model-value="config.newApiUrl" :onUpdate:modelValue="fieldActions.newApiUrl" aria-label="接口地址" placeholder="请输入 New API 接口地址" /></div></div>
 
@@ -605,6 +603,7 @@ import { getTranslationServiceUnavailableMessage } from '@/src/services/translat
 import { ElMessage, ElTabs, ElTabPane } from 'element-plus'
 import 'element-plus/es/components/tabs/style/css'
 import FieldHelp from '../components/FieldHelp.vue'
+import SecretInput from '../components/SecretInput.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import SettingsDisclosure from '../components/SettingsDisclosure.vue'
 import {
@@ -774,6 +773,7 @@ const modelThinkingView = computed(() => resolveModelThinkingControlView({
   model: effectiveModelLabel.value,
   deepseekApiType: config.value.deepseekApiType,
   preference: props.selectedModelThinking,
+  connection: config.value,
 }))
 // 请求体可覆盖实际模型；当前模型限额的标签、读取和保存都必须指向该真实身份。
 const requestLimitModel = computed(() => resolveTranslationRequestModel(config.value, service.value))

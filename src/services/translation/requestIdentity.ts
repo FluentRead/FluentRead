@@ -10,8 +10,10 @@ import type {TranslationBrokerDependencies, TranslationProviderConfigSnapshot} f
 import {getTranslationGlossaryTerms, getTranslationSnapshotBase} from './requestSnapshot';
 import {getGlossaryProtectionEntries} from './glossaryProtection';
 import {supportsNativeTranslationBatch} from './capabilities';
+import {isLocalQwenTranslation} from './modelThinking';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {services} from '@/src/core/config/catalog';
+import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {shouldOmitCustomOpenAISystemRole} from '@/src/core/config/customOpenAI';
 import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
 import {getAliyunTranslationEndpoint} from '@/src/core/config/constants';
@@ -166,6 +168,7 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             : getTranslationGlossaryTerms(current, origin);
 
         const usesPageContext = isAIContextEnabled(execution, modelOverride) || Boolean(subtitleContext);
+        const model = getSelectedModel(current, service, modelOverride);
         const omitSystemRole = shouldOmitCustomOpenAISystemRole(current.customOpenAIProviders, service);
 
         return deps.buildTranslationCacheKey({
@@ -180,7 +183,7 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             service,
             ...(execution.acceptUnchangedResult ? {unchangedResultPolicy: 1} : {}),
             ...(supportsNativeTranslationBatch(service) ? {enableNativeBatch: execution.nativeBatchEnabled} : {}),
-            model: getSelectedModel(current, service, modelOverride),
+            model,
             ...(subtitleContext ? {subtitleContext: subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
             endpoint: getProviderEndpoint(current, service),
             azureOpenaiEndpoint: service === 'azureOpenai' ? current.azureOpenaiEndpoint : undefined,
@@ -193,12 +196,16 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             systemRole: omitSystemRole ? '' : (current.system_role[service] || ''),
             ...(omitSystemRole ? {omitSystemRole: true} : {}),
             userRole: current.user_role[service] || '',
+            ...(service === 'localTranslation' && (model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan3 || model === LOCAL_TRANSLATION_MODEL_IDS.hunyuan)
+                ? {hunyuanPromptVersion: 2} : {}),
             // v1 修复 Gemini 请求体补发 systemInstruction；隔离修复前未携带系统提示词的旧缓存。
             ...(service === services.gemini ? {geminiSystemInstructionPolicy: {version: 1}} : {}),
             ...(glossaryTerms.length ? {glossaryTerms, glossaryProtection: {version: 1,
                 entries: glossaryEntries ?? getGlossaryProtectionEntries(current, origin)}} : {}),
             deepseekApiType: current.deepseekApiType,
             modelThinking: execution.thinking,
+            ...(isLocalQwenTranslation(current, service, model)
+                ? {localQwenPrompt: current.glossaryMatchContext?.context === 'video' ? 'subtitle-v1' : 'web-v1'} : {}),
             transportProfile: deps.serviceTypes.isAiSdk(service)
                 ? deps.endpointResolver.aiSdkTransportProfile
                 : undefined,

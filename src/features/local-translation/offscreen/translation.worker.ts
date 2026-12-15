@@ -37,7 +37,7 @@ const activeCancels = new Map<number, () => void>();
 
 function extensionUrl(path: string): string { return new URL(path, self.location.href).toString(); }
 
-/** COI+SAB 且 8GB+ 多核设备上为 CPU 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
+/** COI+SAB 且 8GB+ 多核设备上为 OPUS 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
 export function resolveTranslationWasmThreads(): number {
     const base = localWasmThreads();
     if (base <= 1 || globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined') {
@@ -126,7 +126,8 @@ function configureEnvironment(): void {
     env.allowLocalModels = true;
     env.allowRemoteModels = false;
     env.localModelPath = extensionUrl('local-models/');
-    env.useBrowserCache = false;
+    // The bundled Transformers v4 WASM cache imports a blob: MJS, blocked by MV3 CSP.
+    Object.assign(env, {useBrowserCache: false, useWasmCache: false});
     env.useFSCache = false;
     env.useCustomCache = true;
     env.customCache = {
@@ -140,7 +141,6 @@ function configureEnvironment(): void {
         put: async () => { throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED'); },
     };
     env.remoteHost = LOCAL_TRANSLATION_MODEL_REMOTE_HOST;
-    env.remotePathTemplate = '{model}/resolve/{revision}/';
     if (env.backends.onnx.wasm) {
         env.backends.onnx.wasm.numThreads = resolveTranslationWasmThreads();
         configureOnnxWasmBackend(env.backends.onnx.wasm, resolveOnnxWasmAssetPaths(extensionUrl));
@@ -206,6 +206,9 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
         await oldest.dispose?.();
     }
     const revision = getTranslationArtifacts(request.model).find((file) => file.repo === repository)?.revision || 'main';
+    // v4 probes config and tokenizer metadata before forwarding pipeline's revision.
+    // Pipeline creation is serialized; pin these probes to the same files as the weights.
+    env.remotePathTemplate = `{model}/resolve/${revision}/`;
     const create = () => pipeline('translation', repository, {
         device: 'wasm', dtype: LOCAL_TRANSLATION_DTYPE, revision, local_files_only: true,
         // OPUS q8 的合并权重不兼容此 ORT 版本的 QDQ 转置优化；只排除此优化器，保留其余完整图优化。
@@ -243,7 +246,8 @@ async function getHunyuan(model: string): Promise<Wllama> {
     const supportsGpu = 'Suspending' in WebAssembly && await detectWebGpuAvailable();
     let engine = makeEngine();
     const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
-        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: gpu ? 1 : resolveTranslationWasmThreads(), n_parallel: 1,
+        // The static wllama extension worker has no pthread bootstrap, even on isolated pages.
+        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: 1, n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
     }), gpu ? {skipRest: true} : undefined);
@@ -265,7 +269,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
     return engine;
 }
 
-async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): Promise<string> {
+async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): Promise<{result: string; loadMs?: number}> {
     if (!request.text?.trim() || !request.sourceLanguage || !request.targetLanguage) throw new Error('LOCAL_TRANSLATION_INVALID_REQUEST');
     const isHunyuan = getLocalTranslationModel(request.model).engine === 'hunyuan';
     const abort = new AbortController();
@@ -283,7 +287,10 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
         stop.interrupt();
     }, MAX_INFERENCE_MS);
     try {
+        const previous = hunyuan;
+        const started = performance.now();
         const engine = isHunyuan ? await getHunyuan(request.model) : await getTranslator(request);
+        const loadMs = previous === engine ? 0 : performance.now() - started;
         if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
         if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
         const chunks = splitLocalTranslationText(request.text);
@@ -422,7 +429,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                 }
             }
         }
-        return results.join('');
+        return {result: results.join(''), ...(isHunyuan ? {loadMs} : {})};
     } finally {
         self.clearTimeout(timer);
         activeCancels.delete(request.requestId);
@@ -475,7 +482,7 @@ export function startLocalTranslationWorker(): void {
                 if (request.type === 'dispose') { await dispose(); post({requestId: request.requestId, success: true}); return; }
                 const started = performance.now();
                 const result = await translate(request);
-                post({requestId: request.requestId, success: true, result, ...(backend === undefined ? {} : {backend}), elapsedMs: performance.now() - started});
+                post({requestId: request.requestId, success: true, ...result, ...(backend === undefined ? {} : {backend}), elapsedMs: performance.now() - started});
             } catch (error) {
                 const message = error instanceof Error ? error.message : 'LOCAL_TRANSLATION_FAILED';
                 post({

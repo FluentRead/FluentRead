@@ -63,12 +63,10 @@ import {XSubtitleLoader} from './xSubtitleLoader';
 import {VideoTranslationCache} from './translationCache';
 import {createVideoReadingPlayer} from './readingAnnotationPlayer';
 import {VideoPretranslationController} from './pretranslationController';
+import {buildAsrTranslationTrack} from './sentenceTimeline';
 import {getVideoTranslationConfigFingerprint, normalizeVideoCaptionText, revealVideoSubtitleTranslation, selectYoutubeCaptionCue, selectVideoSubtitleCueAtOffset, findProgressiveVideoCaptionCue, findActiveVideoCaptionCue, selectProgressiveVideoCaptionCue, type YoutubeCueSelection} from './subtitleLogic';
 import { config, requestConfigPatch, subscribeConfig } from '@/src/services/config/store';
-import {
-  type Config,
-  normalizeVideoSubtitleOffsetMs,
-} from '@/src/core/config/model';
+import {type Config, normalizeVideoSubtitleOffsetMs} from '@/src/core/config/model';
 import { translateVideoText } from '@/src/services/translation/client';
 import {subscribeVideoReadingMemoryChanges, translateVideoSubtitleWithMemory} from './readingMemory';
 import {
@@ -82,13 +80,8 @@ import {validateYoutubeTimedTextMessage} from './youtubeTimedTextMessage';
 import {YOUTUBE_BRIDGE_REPLAY_EVENT} from './youtubeTimedTextBridgeCore';
 import {getVideoPretranslationWindowMs} from './serviceProfile';
 import {isSameXVideoPage, parseXVideoBridgeMessage, X_VIDEO_MEDIA_RESOURCES_MESSAGE} from './xVideoSubtitleData';
-import {
-  normalizeVideoLocalTranscriptionModel,
-  normalizeVideoAiRecognitionMetadata,
-} from '@/src/features/video-subtitle/transcription';
-import {
-  finalizeVideoAiCuesForPlayback,
-} from './video-ai/cueTimeline';
+import {normalizeVideoLocalTranscriptionModel, normalizeVideoAiRecognitionMetadata} from '@/src/features/video-subtitle/transcription';
+import {finalizeVideoAiCuesForPlayback} from './video-ai/cueTimeline';
 import {
   VideoAiFullCaptureController,
   type VideoAiAudioChunk,
@@ -99,9 +92,7 @@ import {
 import { encodeVideoAiPcm16Base64, VIDEO_AI_SAMPLE_RATE } from './video-ai/audioWindow';
 import type { VideoAiStabilizedCue } from './video-ai/streamingTranscript';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
-import {
-  setVideoMenuDownloadStatus, syncVideoPlayerMenuLayout,
-} from './playerMenu';
+import {setVideoMenuDownloadStatus, syncVideoPlayerMenuLayout} from './playerMenu';
 import {createVideoRuntimeMenuControls, type VideoRuntimeMenuControls} from './runtimeMenuControls';
 import {createVideoAiModelSetup} from './video-ai/modelSetup';
 import {VideoAiSubtitleSession} from './video-ai/subtitleSession';
@@ -211,7 +202,7 @@ function mountVideoSubtitleRuntime(): () => void {
     if (destroyed) return;
     resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync();
   });
-  const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, {getHref: () => window.location.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => pretranslationCues, translate: translateVideoText, config});
+  const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, {getHref: () => window.location.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => asrTrack?.context ?? pretranslationCues, translate: translateVideoText, config});
   const videoTranslator = new VideoTranslationCache((text, signal) => translateSubtitleWithMemory(text, signal, isMediaSubtitlePage() ? config.videoSourceLanguage : undefined));
   const unsubscribePersonalCorrections = subscribeVideoReadingMemoryChanges(() => { if (!destroyed) { videoTranslator.clear(); resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync(); } });
   let observedVideo: HTMLMediaElement | null = null;
@@ -259,6 +250,9 @@ function mountVideoSubtitleRuntime(): () => void {
   const coarsePointerQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
   let pretranslationTrackKey = '';
   let pretranslationCues: VideoSubtitleCue[] = [];
+  let asrTrack: ReturnType<typeof buildAsrTranslationTrack> | undefined;
+  const translationCues = () => asrTrack?.phrases ?? pretranslationCues;
+  const translationCue = (cue: VideoSubtitleCue | null) => cue && (asrTrack?.byCue.get(cue) ?? cue);
   let pretranslationCacheVersion = 0;
   let pretranslationConfigKey = getVideoTranslationConfigFingerprint(config);
   let progressiveCueKey = '';
@@ -393,6 +387,7 @@ function mountVideoSubtitleRuntime(): () => void {
       pretranslationTrackBackoff.reset();
       pretranslationTrackKey = '';
       pretranslationCues = [];
+      asrTrack = undefined;
       learning.updateCues(reading.sourceContext.getCues(), reading.sourceContext.getLanguage());
     }
   };
@@ -412,7 +407,7 @@ function mountVideoSubtitleRuntime(): () => void {
     const mode = normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode);
     return {
       video: observedVideo as HTMLVideoElement | null, enabled: canReadVideo() && isSupportedVideoPage(),
-      cues: pretranslationCues, mode, offsetMs: subtitleOffsetMs,
+      cues: mode === 'original-only' ? pretranslationCues : translationCues(), mode, offsetMs: subtitleOffsetMs,
       language: mode === 'original-only' ? (reading.sourceContext.getLanguage() || config.from) : config.to,
       bilingualOrder: config.videoSubtitleAppearance.bilingualOrder,
       revision: `${videoTranslator.revision}:${humanCaptions.revision}:${config.to}:${config.videoPreferHumanSubtitles}`,
@@ -475,7 +470,7 @@ function mountVideoSubtitleRuntime(): () => void {
   };
 
   const updateProgressiveCaption = (source: string, overlay: HTMLElement, container: HTMLElement, selection?: YoutubeCueSelection): boolean => {
-    const cue = selectProgressiveCue(source, selection);
+    const cue = translationCue(selectProgressiveCue(source, selection));
     if (!cue) return false;
 
     cancelStableCaption();
@@ -520,7 +515,7 @@ function mountVideoSubtitleRuntime(): () => void {
 
       const currentContainer = findCaptionContainer();
       const currentSource = readCurrentCaptionText(currentContainer);
-      const currentCue = currentSource ? selectProgressiveCue(currentSource) : findActiveProgressiveCue();
+      const currentCue = translationCue(currentSource ? selectProgressiveCue(currentSource) : findActiveProgressiveCue());
       const currentCueKey = currentCue ? getProgressiveCueKey(currentCue) : '';
       if (!currentContainer || !currentSource || currentCueKey !== requestCueKey) return;
       lastSource = currentSource;
@@ -541,7 +536,7 @@ function mountVideoSubtitleRuntime(): () => void {
     if (isXVideoPage() && !isAiFullActive() && !xCaptionSource.isNativeCaptionActive()) return;
     const currentMs = observedVideo.currentTime * 1000 - subtitleOffsetMs;
     if (canTranslateVideo()) {
-      videoTranslator.primeUpcoming(pretranslationCues, currentMs,
+      videoTranslator.primeUpcoming(translationCues(), currentMs,
         getVideoPretranslationWindowMs(config.videoService || config.service), observedVideo.playbackRate, getCachedVideoTranslation);
     }
     if (reading.enabled()) reading.prefetchUpcoming(pretranslationCues, currentMs);
@@ -551,7 +546,7 @@ function mountVideoSubtitleRuntime(): () => void {
     if (destroyed || !observedVideo || pretranslationCues.length === 0) return;
     const currentMs = observedVideo.currentTime * 1000 - subtitleOffsetMs;
     const windowMs = getVideoPretranslationWindowMs(config.videoService || config.service);
-    videoTranslator.abortPrefetchesNotIn(computeSeekKeepSources(pretranslationCues, currentMs, windowMs, observedVideo.playbackRate));
+    videoTranslator.abortPrefetchesNotIn(computeSeekKeepSources(translationCues(), currentMs, windowMs, observedVideo.playbackRate));
   };
 
   const pretranslationController = new VideoPretranslationController(primeUpcomingVideoCaptions, () => {
@@ -564,27 +559,29 @@ function mountVideoSubtitleRuntime(): () => void {
   };
 
   const setPretranslationTrack = (key: string, entry: { url: string; cues: VideoSubtitleCue[] }) => {
+    const changed = key !== pretranslationTrackKey;
+    if (changed || entry.cues !== pretranslationCues) {
+      const params = isYouTubeVideoPage() && new URL(entry.url, window.location.href).searchParams;
+      asrTrack = key === 'ai:capture' && activeAiProvider === 'browser' ? buildAsrTranslationTrack(entry.cues, 'whisper')
+        : params && params.get('kind') === 'asr' && !params.get('tlang') ? buildAsrTranslationTrack(entry.cues) : undefined;
+    }
     // 字幕时间行只在有时间轴时出现；打开的菜单需在轨道到达或清空时立即更新。
     const activeMenu = menuControls?.getMenuElement();
     if ((pretranslationCues.length > 0) !== (entry.cues.length > 0) && activeMenu && !activeMenu.hidden) {
       queueMicrotask(() => { if (!destroyed) updatePlayerUiState(); });
     }
-    if (key === pretranslationTrackKey) {
-      pretranslationCues = entry.cues;
-      learning.updateCues(reading.sourceContext.getCues(), reading.sourceContext.getLanguage());
-      schedulePretranslation();
-      return;
-    }
-    const replacingLoadedTrack = learning.hasCues();
-    pretranslationTrackAbort?.abort();
+    const replacingLoadedTrack = changed && learning.hasCues();
+    if (changed) pretranslationTrackAbort?.abort();
     pretranslationTrackKey = key;
     pretranslationCues = entry.cues;
     if (replacingLoadedTrack) closeSentenceLearning();
     else learning.updateCues(reading.sourceContext.getCues(), reading.sourceContext.getLanguage());
-    pretranslationCacheVersion += 1;
-    videoTranslator.clear();
-    resetTranslationState();
-    schedulePretranslation(true);
+    if (changed) {
+      pretranslationCacheVersion += 1;
+      videoTranslator.clear();
+      resetTranslationState();
+    }
+    schedulePretranslation(changed);
   };
 
   const getPreferredCapturedTrack = () => {

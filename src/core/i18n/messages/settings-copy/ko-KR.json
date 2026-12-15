@@ -154,7 +154,9 @@
     "settings.image.resourcesTitle": "인식 리소스 및 처리 백엔드",
     "settings.image.sitesTitle": "지원 만화 사이트",
     "settings.serviceManagedInGeneral": "서비스 변경은 ‘일반 설정’에서 할 수 있습니다",
-    "settings.harness.unsupportedService": "현재 서비스는 AI 설명을 지원하지 않습니다. 일반 설정에서 AI 서비스로 전환하세요."
+    "settings.harness.unsupportedService": "현재 서비스는 AI 설명을 지원하지 않습니다. 일반 설정에서 AI 서비스로 전환하세요.",
+    "settings.services.keys.showValue": "키 표시",
+    "settings.services.keys.hideValue": "키 숨기기"
   },
   "legacy": {
     "同步连接已变化，请重新生成预览。": "동기화 연결이 변경되었습니다. 미리보기를 다시 생성하세요.",

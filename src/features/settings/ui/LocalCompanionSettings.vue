@@ -118,11 +118,19 @@
               <input
                 id="companion-pair-input"
                 :value="pairCodeDraft"
-                :type="showPairCode ? 'text' : 'password'"
+                type="text"
                 class="companion-input is-mono is-secret"
+                :class="{'is-masked': !showPairCode}"
                 data-testid="companion-pair-input"
+                data-secret-input
+                :data-secret-masked="showPairCode ? 'false' : 'true'"
                 autocomplete="off"
                 spellcheck="false"
+                autocapitalize="off"
+                autocorrect="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
                 :placeholder="t('localCompanion.pairCodePlaceholder')"
                 :disabled="busy"
                 :aria-invalid="pairCodeDraft.trim().length > 0 && !pairCodeValid ? 'true' : undefined"
@@ -132,9 +140,11 @@
                 type="button"
                 class="companion-mask-btn"
                 data-testid="companion-mask-toggle"
+                :disabled="busy"
                 :aria-label="t('localCompanion.action.toggleMask')"
                 :title="t('localCompanion.action.toggleMask')"
                 :aria-pressed="showPairCode"
+                @mousedown.prevent
                 @click="showPairCode = !showPairCode"
               >
                 <svg
@@ -448,6 +458,7 @@ async function handleUnpair(): Promise<void> {
   feedbackText.value = '';
   try {
     await sendCompanionAction({action: 'unpair'});
+    showPairCode.value = false;
     feedbackKind.value = 'success';
     feedbackText.value = t('localCompanion.feedback.unpaired');
   } catch {
@@ -475,7 +486,12 @@ onMounted(() => {
 });
 
 watch(() => props.active, isActive => {
+  if (!isActive) showPairCode.value = false;
   if (isActive && !loaded.value) void loadStatus();
+});
+
+watch(busy, isBusy => {
+  if (isBusy) showPairCode.value = false;
 });
 </script>
 
@@ -688,6 +704,14 @@ watch(() => props.active, isActive => {
   padding-right: 40px;
 }
 
+.companion-input.is-masked {
+  -webkit-text-security: disc;
+}
+
+.companion-input.is-masked::placeholder {
+  -webkit-text-security: none;
+}
+
 .companion-input:hover:not(:disabled) {
   border-color: var(--fr-color-brand-border);
 }
@@ -722,9 +746,14 @@ watch(() => props.active, isActive => {
     color var(--fr-duration-instant) var(--fr-ease-out);
 }
 
-.companion-mask-btn:hover {
+.companion-mask-btn:hover:not(:disabled) {
   background: var(--fr-color-surface-hover);
   color: var(--fr-color-ink);
+}
+
+.companion-mask-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .companion-mask-btn:focus-visible {
@@ -915,6 +944,24 @@ watch(() => props.active, isActive => {
 
   .companion-input-row :deep(.el-button.companion-action-btn:active:not(:disabled)) {
     transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .companion-mask-btn {
+    color: ButtonText;
+  }
+
+  .companion-mask-btn:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .companion-mask-btn::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
   }
 }
 </style>

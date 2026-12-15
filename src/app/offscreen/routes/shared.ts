@@ -95,7 +95,7 @@ export interface OffscreenMessageDependencies {
         cancel(streamId: string, reason?: 'cancel' | 'complete'): Promise<void>;
     };
     readonly localTranslation?: {
-        translate(request: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], signal: AbortSignal): Promise<string>;
+        translate(request: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], signal: AbortSignal, onModelLoad: (ms: number) => void): Promise<string>;
         prepare(request: OffscreenRequestMap['LOCAL_TRANSLATION_PREPARE']): Promise<LocalTranslationDownloadSnapshot>;
         status(): Promise<LocalTranslationStatus>;
         pause?(request: OffscreenRequestMap['LOCAL_TRANSLATION_PAUSE']): Promise<LocalTranslationDownloadSnapshot>;

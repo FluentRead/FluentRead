@@ -1065,7 +1065,7 @@ export function renderVideoModelPrompt(menu: HTMLElement, state: VideoModelPromp
         prompt.hidden = true;
         main.hidden = false;
         menu.dataset.view = 'main';
-        if (wasOpen) menu.scrollTop = 0;
+        menu.scrollTop = 0;
         syncVideoPlayerMenuLayout(menu);
         return;
     }

@@ -1737,9 +1737,6 @@ onBeforeUnmount(() => {
   .edge-model-tile {
     transition: none;
   }
-  .edge-model-tile:hover {
-    transform: none;
-  }
   .edge-skeleton-line {
     animation: none;
   }

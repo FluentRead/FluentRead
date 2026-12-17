@@ -133,7 +133,10 @@ export function createEdgeAiRoutes(dependencies: OffscreenMessageDependencies): 
         EDGE_AI_SYNC_MIRROR_STATE: guarded((message, _sender, sendResponse) => {
             respondWith(
                 async () => {
-                    dependencies.edgeAi!.syncMirrorState?.(parseMirrorSyncPayload(message));
+                    const applyMirror = message.seedOnly === true
+                        ? (dependencies.edgeAi!.seedMirrorState ?? dependencies.edgeAi!.syncMirrorState)
+                        : dependencies.edgeAi!.syncMirrorState;
+                    applyMirror?.(parseMirrorSyncPayload(message));
                 },
                 sendResponse,
                 () => ({success: true}),

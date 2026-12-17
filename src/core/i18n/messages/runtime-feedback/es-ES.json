@@ -338,7 +338,6 @@
   "远程地址不是图片": "La URL remota no es una imagen",
   "跨域图片读取只支持 HTTPS": "La lectura de imágenes externas requiere HTTPS",
   "不支持本地或内网图片地址": "No se admiten imágenes locales o de intranet",
-  "跨域图片不允许重定向": "No se permiten redirecciones de imágenes externas",
   "图片来源未授权": "Selecciona una imagen antes de leerla",
   "图片来源已失效，请重试": "La imagen seleccionada ha cambiado. Vuelve a intentarlo.",
   "图片数据读取失败": "No se pudieron leer los datos de la imagen",

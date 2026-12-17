@@ -19,7 +19,60 @@ type ImageTranslationPublic = typeof import('@/src/features/image-translation/pu
 let loadedModule: ImageTranslationPublic | null = null;
 let loadingPromise: Promise<ImageTranslationPublic> | null = null;
 let imageLoadGeneration = 0;
+let unmountGeneration = 0;
 let mangaLoadGeneration = 0;
+let pendingContextImage: WeakRef<HTMLImageElement> | null = null;
+let pendingContextSource: string | null = null;
+let removePendingContextListener: (() => void) | null = null;
+
+function pendingImageSourceKey(image: HTMLImageElement): string {
+    return `${image.currentSrc || image.src}:${image.naturalWidth}x${image.naturalHeight}`;
+}
+
+function findPendingContextImage(event: MouseEvent): HTMLImageElement | null {
+    const target = event.target as Element | null;
+    if (target && typeof target.closest === 'function' && target.closest('[data-fluent-read-ui], [role="dialog"]')) return null;
+    if (target instanceof HTMLImageElement) return target;
+    if (typeof document.elementsFromPoint === 'function' && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+        for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
+            if (element.matches?.('[data-fluent-read-ui], [role="dialog"]')) break;
+            if (element instanceof HTMLImageElement) return element;
+        }
+    }
+    return null;
+}
+
+function handlePendingContextMenu(event: MouseEvent): void {
+    if (!event.isTrusted) return;
+    const image = findPendingContextImage(event);
+    if (image) {
+        pendingContextImage = new WeakRef(image);
+        pendingContextSource = pendingImageSourceKey(image);
+    } else {
+        pendingContextImage = null;
+        pendingContextSource = null;
+    }
+}
+
+function clearPendingContextListener(): void {
+    removePendingContextListener?.();
+    removePendingContextListener = null;
+}
+
+function ensurePendingContextListener(): void {
+    if (removePendingContextListener || typeof document === 'undefined') return;
+    document.addEventListener('contextmenu', handlePendingContextMenu, true);
+    removePendingContextListener = () => document.removeEventListener('contextmenu', handlePendingContextMenu, true);
+}
+
+function takePendingContextImage(): HTMLImageElement | null {
+    const candidate = pendingContextImage?.deref() ?? null;
+    const expectedSource = pendingContextSource;
+    pendingContextImage = null;
+    pendingContextSource = null;
+    if (!candidate || !candidate.isConnected || pendingImageSourceKey(candidate) !== expectedSource) return null;
+    return candidate;
+}
 
 async function loadImageTranslationModule(): Promise<ImageTranslationPublic> {
     if (loadedModule) return loadedModule;
@@ -42,13 +95,25 @@ export function isImageTranslatorMounted(): boolean {
 export async function mountImageTranslator(): Promise<void> {
     if (import.meta.env.BROWSER === 'userscript') return;
     const generation = ++imageLoadGeneration;
-    const mod = await loadImageTranslationModule();
+    if (!loadedModule) ensurePendingContextListener();
+    let mod: ImageTranslationPublic;
+    try {
+        mod = await loadImageTranslationModule();
+    } catch (error) {
+        if (generation === imageLoadGeneration) clearPendingContextListener();
+        throw error;
+    }
     if (generation !== imageLoadGeneration) return;
+    clearPendingContextListener();
     mod.mountImageTranslator();
 }
 
 export function unmountImageTranslator(): void {
     imageLoadGeneration += 1;
+    unmountGeneration += 1;
+    clearPendingContextListener();
+    pendingContextImage = null;
+    pendingContextSource = null;
     loadedModule?.unmountImageTranslator();
 }
 
@@ -71,6 +136,21 @@ export function setMangaPeekOriginal(peeking: boolean): void {
 
 export function toggleContextMenuImage(srcUrl?: unknown): boolean | Promise<boolean> {
     if (import.meta.env.BROWSER === 'userscript') return false;
-    if (loadedModule) return loadedModule.toggleContextMenuImage(srcUrl);
-    return loadImageTranslationModule().then((mod) => mod.toggleContextMenuImage(srcUrl));
+    const fallbackTarget = takePendingContextImage();
+    if (loadedModule && loadedModule.isImageTranslatorMounted()) {
+        return fallbackTarget
+            ? loadedModule.toggleContextMenuImage(srcUrl, fallbackTarget)
+            : loadedModule.toggleContextMenuImage(srcUrl);
+    }
+    const epoch = unmountGeneration;
+    return loadImageTranslationModule().then((mod) => {
+        if (epoch !== unmountGeneration) return false;
+        if (!mod.isImageTranslatorMounted() && isImageTranslatorNeeded()) {
+            clearPendingContextListener();
+            mod.mountImageTranslator();
+        }
+        return fallbackTarget
+            ? mod.toggleContextMenuImage(srcUrl, fallbackTarget)
+            : mod.toggleContextMenuImage(srcUrl);
+    });
 }

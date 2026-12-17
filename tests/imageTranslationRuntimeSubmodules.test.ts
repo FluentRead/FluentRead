@@ -51,10 +51,14 @@ vi.mock('@/src/features/image-translation/services/client', () => ({
     translateImageInExtension: mocks.translate,
     fetchImageInExtension: mocks.fetchInExt,
 }));
-vi.mock('@/src/features/image-translation/services/remoteImage', () => ({
-    fetchPageImageForOcr: mocks.fetchCors,
-    MAX_REMOTE_IMAGE_BYTES: 1024 * 1024,
-}));
+vi.mock('@/src/features/image-translation/services/remoteImage', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/src/features/image-translation/services/remoteImage')>();
+    return {
+        normalizeRemoteImageUrl: actual.normalizeRemoteImageUrl,
+        fetchPageImageForOcr: mocks.fetchCors,
+        MAX_REMOTE_IMAGE_BYTES: 1024 * 1024,
+    };
+});
 vi.mock('@/src/features/image-translation/services/imageEncoding', () => ({
     encodeImageCanvas: mocks.encodeCanvas,
 }));
@@ -95,6 +99,7 @@ import {
     clearPendingPreview,
     handleImagePreviewClick,
     handlePointerMove,
+    handlePointerOut,
     handlePointerOver,
     syncLayoutObservation,
     updateImagePreview,
@@ -110,6 +115,7 @@ import {
 } from '@/src/features/image-translation/content/runtimeTranslation';
 import {
     mountImageTranslator,
+    toggleContextMenuImage,
     unmountImageTranslator,
 } from '@/src/features/image-translation/content/runtime';
 
@@ -420,14 +426,28 @@ describe('runtimeImageData edge branches', () => {
         Object.defineProperty(emptyImg, 'currentSrc', {value: '', configurable: true});
         await expect(readAuthorizedImage(emptyImg, {})).rejects.toThrow('图片地址不可用');
 
-        const img = makeImg(document, 'https://example.test/x.png');
+        const img = makeImg(document, 'http://example.test/x.png');
         mocks.fetchCors.mockRejectedValueOnce(new Error('HTTP 500'));
         await expect(readAuthorizedImage(img, {timeoutMs: 500})).rejects.toThrow('HTTP 500');
 
-        vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(2000);
+        vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1000).mockReturnValueOnce(2000);
         mocks.fetchCors.mockRejectedValueOnce(new TypeError('cors'));
         await expect(readAuthorizedImage(img, {timeoutMs: 100})).rejects.toThrow('图片读取超时');
         vi.restoreAllMocks();
+
+        // 公网 HTTPS 图片在扩展环境下直接通过授权后台读取，不触发宿主页 CORS fetch（含缺省 timeoutMs 分支）
+        const httpsImg = makeImg(document, 'https://images.fixture.com/x.png');
+        document.body.appendChild(httpsImg);
+        vi.stubGlobal('browser', {runtime: {id: 'test-id', onMessage: {addListener: vi.fn(), removeListener: vi.fn()}}});
+        mocks.fetchCors.mockClear();
+        mocks.fetchInExt.mockResolvedValueOnce('data:image/png;base64,ext-direct');
+        await expect(readAuthorizedImage(httpsImg, {})).resolves.toBe('data:image/png;base64,ext-direct');
+        expect(mocks.fetchCors).not.toHaveBeenCalled();
+        expect(mocks.fetchInExt).toHaveBeenCalledWith('https://images.fixture.com/x.png', expect.objectContaining({timeoutMs: expect.any(Number)}));
+        vi.unstubAllGlobals();
+        // 恢复 JSDOM/linkedom 全局对象供后续用例使用
+        vi.stubGlobal('document', document);
+        vi.stubGlobal('window', window);
 
         const blobImg = makeImg(document, 'blob:https://example.test/1', 100, 100);
         const origFetch = globalThis.fetch;
@@ -1232,6 +1252,122 @@ describe('runtimeTranslation edge branches', () => {
         qState.phase = 'idle';
         qState.sourceIdentity = 'mismatch';
         expect(reuseMangaImage(imgQ)).toBe(false);
+        vi.restoreAllMocks();
+    });
+
+    it('overlaid badge/child inside image corner does not reset 600ms hover reveal and elementsFromPoint fallback resolves underlying image safely', () => {
+        vi.useFakeTimers();
+        const card = document.createElement('div');
+        const img = makeImg(document, 'https://example.test/card-badge.png', 400, 260);
+        img.getBoundingClientRect = () => makeRect(0, 0, 400, 260);
+        const badge = document.createElement('span');
+        badge.className = 'alt-badge';
+        badge.textContent = 'ALT';
+        card.appendChild(img);
+        card.appendChild(badge);
+        document.body.appendChild(card);
+
+        const showSpy = vi.spyOn(runtimeStore.hooks, 'showImageButton');
+        const hideSpy = vi.spyOn(runtimeStore.hooks, 'hideImageButton');
+
+        // Start hovering bottom-left corner of image
+        handlePointerOver({target: img, clientX: 24, clientY: 230, isTrusted: true, pointerType: 'mouse'});
+        expect(runtimeStore.pointerImage).toBe(img);
+        expect(runtimeStore.pointerRevealTimer).not.toBeNull();
+
+        // Crossing onto overlaid badge inside corner every 250ms MUST NOT reset timer or hide button
+        vi.advanceTimersByTime(250);
+        handlePointerOut({target: img, relatedTarget: badge, clientX: 24, clientY: 230, isTrusted: true} as unknown as PointerEvent);
+        handlePointerOver({target: badge, clientX: 24, clientY: 230, isTrusted: true, pointerType: 'mouse'});
+        expect(runtimeStore.pointerImage).toBe(img);
+        expect(runtimeStore.pointerRevealTimer).not.toBeNull();
+        expect(hideSpy).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(250);
+        handlePointerOut({target: badge, relatedTarget: img, clientX: 24, clientY: 230, isTrusted: true} as unknown as PointerEvent);
+        handlePointerOver({target: img, clientX: 24, clientY: 230, isTrusted: true, pointerType: 'mouse'});
+        expect(runtimeStore.pointerRevealTimer).not.toBeNull();
+
+        // Remaining 100ms reaches 600ms total dwell -> reveals button!
+        vi.advanceTimersByTime(100);
+        expect(showSpy).toHaveBeenCalledWith(img);
+
+        // Moving onto overlay host or state overlay/reader keeps hover active
+        const state = makeFakeState(img);
+        runtimeStore.pointerImage = img;
+        handlePointerOut({target: img, relatedTarget: runtimeStore.imageOverlayHost, clientX: 24, clientY: 230, isTrusted: true} as unknown as PointerEvent);
+        expect(runtimeStore.pointerImage).toBe(img);
+        handlePointerOut({target: img, relatedTarget: state.overlay, clientX: 24, clientY: 230, isTrusted: true} as unknown as PointerEvent);
+        expect(runtimeStore.pointerImage).toBe(img);
+        handlePointerOut({target: img, relatedTarget: state.controls.reader, clientX: 24, clientY: 230, isTrusted: true} as unknown as PointerEvent);
+        expect(runtimeStore.pointerImage).toBe(img);
+
+        // When state.hovered dropped to false while pointerImage stayed on image (e.g. post-translate),
+        // moving in corner re-reveals the restore/translate button instead of returning early
+        showSpy.mockClear();
+        state.hovered = false;
+        handlePointerOver({target: img, clientX: 24, clientY: 230, isTrusted: true, pointerType: 'mouse'});
+        expect(showSpy).toHaveBeenCalledWith(img);
+
+        // Real controls pointerleave does not clear hover when button hid during loading or pointer stays in corner
+        const realState = runtimeStore.hooks.createState(img, true);
+        runtimeStore.pointerImage = img;
+        realState.hovered = true;
+        realState.controls.element.hidden = true;
+        realState.controls.element.dispatchEvent(Object.assign(new window.Event('pointerleave'), {relatedTarget: null}));
+        expect(realState.hovered).toBe(true);
+        realState.controls.element.hidden = false;
+        realState.controls.element.dispatchEvent(Object.assign(new window.Event('pointerleave'), {
+            relatedTarget: badge, clientX: 24, clientY: 230,
+        }));
+        expect(realState.hovered).toBe(true);
+        realState.controls.element.dispatchEvent(Object.assign(new window.Event('pointerleave'), {
+            relatedTarget: null, clientX: 24, clientY: 230,
+        }));
+        expect(realState.hovered).toBe(false);
+
+        // Moving outside corner hot-zone (e.g. center of image or outside card) clears hover
+        handlePointerOut({target: badge, relatedTarget: img, clientX: 200, clientY: 130, isTrusted: true} as unknown as PointerEvent);
+        expect(runtimeStore.pointerImage).toBeNull();
+        expect(hideSpy).toHaveBeenCalledWith(img);
+
+        // elementsFromPoint fallback resolves underlying image when badge is outside ancestor tree,
+        // while skipping small/hidden images and stopping at [role="dialog"]
+        const detachedBadge = document.createElement('div');
+        document.body.appendChild(detachedBadge);
+        const smallImg = makeImg(document, 'https://example.test/small.png', 20, 20);
+        smallImg.getBoundingClientRect = () => makeRect(0, 0, 20, 20);
+        const hiddenImg = makeImg(document, 'https://example.test/hidden.png', 300, 200);
+        hiddenImg.style.display = 'none';
+        hiddenImg.getBoundingClientRect = () => makeRect(0, 0, 300, 200);
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        document.body.appendChild(smallImg);
+        document.body.appendChild(hiddenImg);
+        document.body.appendChild(dialog);
+
+        const origElementsFromPoint = document.elementsFromPoint;
+        try {
+            // Dialog above image blocks punch-through
+            document.elementsFromPoint = vi.fn(() => [detachedBadge, dialog, img]);
+            handlePointerOver({target: detachedBadge, clientX: 24, clientY: 230, isTrusted: true, pointerType: 'mouse'});
+            expect(runtimeStore.pointerImage).toBeNull();
+
+            // Skips non-img, small img, hidden img, and finds eligible underlying img
+            document.elementsFromPoint = vi.fn(() => [detachedBadge, smallImg, hiddenImg, img]);
+            handlePointerOver({target: detachedBadge, clientX: 24, clientY: 230, isTrusted: true, pointerType: 'mouse'});
+            expect(runtimeStore.pointerImage).toBe(img);
+        } finally {
+            document.elementsFromPoint = origElementsFromPoint;
+        }
+
+        // toggleContextMenuImage accepts connected fallbackTarget when contextImage is null, and rejects disconnected one
+        runtimeStore.contextImage = null;
+        const disconnected = makeImg(document, 'https://example.test/gone.png', 200, 200);
+        expect(toggleContextMenuImage('https://example.test/gone.png', disconnected)).toBe(false);
+        expect(toggleContextMenuImage('https://example.test/card-badge.png', img)).toBe(true);
+
+        vi.useRealTimers();
         vi.restoreAllMocks();
     });
 });

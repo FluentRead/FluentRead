@@ -6,6 +6,12 @@
  * 模块边界：可选漫画可见范围原样透传，不在中间层授予额外绘制范围；适配器不创建 Offscreen document、不执行 OCR/绘制，也不读取配置；文档生命周期属于 platform/offscreen，实际运算在 services/offscreenRuntime 与 ocrRuntime 中完成。
  */
 import {createImageTranslationFailure} from '../failure';
+import {
+    getCachedMirrorProbeResults,
+    normalizeCustomMirrorUrl,
+    normalizeEdgeMirrorPreference,
+} from '@/src/core/edge-ai/mirrorPolicy';
+import {EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY, type EdgeMirrorSourcePreference} from '@/src/core/edge-ai/types';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {withPixivImageReferrer} from './pixivImageReferrer';
@@ -86,8 +92,50 @@ function parseImageDataResult(response: OffscreenResponse | undefined, fallback:
     return response.image;
 }
 
+export interface ImageOffscreenAdapterOptions {
+    readonly syncMirrorState?: (signal?: AbortSignal) => Promise<void>;
+}
+
+function parseMirrorPreferenceRecord(value: unknown): {preference: EdgeMirrorSourcePreference; customMirrorUrl: string} {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return {preference: 'auto', customMirrorUrl: ''};
+    }
+    const record = value as Record<string, unknown>;
+    return {
+        preference: normalizeEdgeMirrorPreference(record.preference),
+        customMirrorUrl: normalizeCustomMirrorUrl(record.customMirrorUrl) ?? '',
+    };
+}
+
+/** 在冷启动 Offscreen 图像模型操作前从存储同步镜像偏好与自定义镜像，避免未打开资源中心时忽略用户设置。 */
+export function createImageMirrorStateSync(
+    client: OffscreenClient = extensionDomClient,
+    readStoredPreference: () => Promise<unknown> = async () => {
+        const stored = await browser.storage?.local?.get(EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY);
+        return stored?.[EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY];
+    },
+): (signal?: AbortSignal) => Promise<void> {
+    return async (signal?: AbortSignal) => {
+        if (signal?.aborted) return;
+        const raw = await readStoredPreference().catch(() => undefined);
+        if (signal?.aborted) return;
+        const {preference, customMirrorUrl} = parseMirrorPreferenceRecord(raw);
+        await client.send<{success?: boolean}>({
+            type: 'EDGE_AI_SYNC_MIRROR_STATE',
+            seedOnly: true,
+            preference,
+            customMirrorUrl,
+            probes: getCachedMirrorProbeResults(),
+        }, {timeoutMs: 10_000, ...(signal ? {signal} : {})}).catch(() => undefined);
+    };
+}
+
 /** 图片 feature 对平台 Offscreen client 的唯一适配器。 */
-export function createImageTranslationOffscreenAdapter(client: OffscreenClient = extensionDomClient) {
+export function createImageTranslationOffscreenAdapter(
+    client: OffscreenClient = extensionDomClient,
+    adapterOptions?: ImageOffscreenAdapterOptions,
+) {
+    const syncMirrorState = adapterOptions?.syncMirrorState;
     return {
         async getMangaModelStatus() {
             const response = await client.send<{success?:boolean;ready?:boolean;bytes?:number;inpaintingReady?:boolean;segmentationReady?:boolean;error?:string;source?:MangaModelSource;download?:MangaDownloadState;inference?:MangaInferenceDiagnostics}>({type:'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'});
@@ -109,6 +157,7 @@ export function createImageTranslationOffscreenAdapter(client: OffscreenClient =
             title: string,
             options?: ImageOffscreenOperationOptions,
         ): Promise<OffscreenImageTranslationResult> {
+            if (syncMirrorState) await syncMirrorState(options?.signal);
             const message = {
                 type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',
                 image,
@@ -148,6 +197,7 @@ export function createImageTranslationOffscreenAdapter(client: OffscreenClient =
             if (!response?.success) throw new Error(errorMessage(response, '图片 OCR 语言包清除失败'));
         },
         async downloadLanguages(languages: ImageOcrLanguageCode[]): Promise<void> {
+            if (syncMirrorState) await syncMirrorState();
             const response = await client.send<OffscreenResponse>({
                 type: 'FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN',
                 languages,
@@ -157,7 +207,10 @@ export function createImageTranslationOffscreenAdapter(client: OffscreenClient =
     };
 }
 
-export const imageTranslationOffscreenAdapter = createImageTranslationOffscreenAdapter();
+export const imageTranslationOffscreenAdapter = createImageTranslationOffscreenAdapter(
+    extensionDomClient,
+    {syncMirrorState: createImageMirrorStateSync(extensionDomClient)},
+);
 
 /** 只把可信 Offscreen 阶段发送给发起任务的 frame，导航后的无接收端是正常清理。 */
 export const imageTranslationProgressTransport = {

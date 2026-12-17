@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/services/remoteImage.ts
  * 文件职责：为网页 CORS 与 Offscreen 读取图片提供统一的有界响应处理，把图片字节转换为 OCR 可消费的 data URL。
- * 主要内容：扩展读取仅允许公网 HTTPS 域名、拒绝凭据、端口和重定向；共享 MIME、16 MiB、取消与总时限校验，每次流读取后释放取消监听，区分网络失败和不可重试的响应错误。
+ * 主要内容：扩展读取仅允许公网 HTTPS 域名、拒绝凭据与自定义端口，允许公网 HTTPS 重定向并在读取响应体前复核最终 URL（拒绝降级到 HTTP 或内网目标）；共享 MIME、16 MiB、取消与总时限校验，每次流读取后释放取消监听，区分网络失败和不可重试的响应错误。
  * 模块边界：本文件不监听 runtime 消息、不读取页面 DOM；消息路由和 Offscreen 生命周期由 app 层负责，内容脚本只能拿到最终 data URL。
  */
 
@@ -24,7 +24,7 @@ export interface RemoteImageResponse {
 
 export type RemoteImageRequest = (
     url: string,
-    init: {credentials: 'omit'; redirect: 'error'; signal: AbortSignal},
+    init: {credentials: 'omit'; redirect: 'follow'; signal: AbortSignal},
 ) => Promise<RemoteImageResponse>;
 
 function isPublicImageHost(hostname: string): boolean {
@@ -57,12 +57,10 @@ export function normalizeRemoteImageUrl(source: string): string {
     return url.href;
 }
 
-/** 在读取响应体前复核最终地址；拒绝由适配器或服务器引入的未授权第二跳。 */
+/** 在读取响应体前复核最终地址；允许公网 HTTPS 重定向，拒绝降级到 HTTP、凭据、自定义端口或内网目标。 */
 export function validateRemoteImageResponseUrl(initialUrl: string, responseUrl?: string): string {
     const normalizedInitial = normalizeRemoteImageUrl(initialUrl);
-    const normalizedFinal = normalizeRemoteImageUrl(responseUrl || normalizedInitial);
-    if (normalizedInitial !== normalizedFinal) throw new ImageReadError('跨域图片不允许重定向');
-    return normalizedFinal;
+    return normalizeRemoteImageUrl(responseUrl || normalizedInitial);
 }
 
 export function normalizeRemoteImageMimeType(contentType: string): string {
@@ -172,8 +170,7 @@ async function fetchImageForOcr(
     try {
         const responseWork = request(source, {
             credentials: 'omit',
-            // Fetch 的 manual 模式无法安全检查 Location；error 模式会在第二跳前失败。
-            redirect: 'error',
+            redirect: 'follow',
             signal: controller.signal,
         });
         void responseWork.then((lateResponse) => {
@@ -226,7 +223,7 @@ export function fetchPageImageForOcr(source: string, signal?: AbortSignal, timeo
     return fetchImageForOcr(source, (url, init) => fetch(url, {...init, mode: 'cors', redirect: 'follow'}), signal, timeoutMs);
 }
 
-/** Offscreen 只读取已授权的公网 HTTPS 图片；error 模式在第二跳前中断。 */
+/** Offscreen 只读取已授权的公网 HTTPS 图片，跟随重定向后在读取响应体前复核最终公网 HTTPS 地址。 */
 export async function fetchRemoteImageForOcr(source: string, request: RemoteImageRequest, callerSignal?: AbortSignal): Promise<string> {
     const url = normalizeRemoteImageUrl(source);
     return fetchImageForOcr(url, request, callerSignal, REMOTE_IMAGE_TIMEOUT_MS,

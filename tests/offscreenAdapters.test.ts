@@ -6,7 +6,8 @@ import {createSelectionTtsBackgroundHandlers, type SelectionTtsContext} from '@/
 import {createSelectionTtsSynthesizer} from '@/src/features/selection-translation/background/selectionTtsSynthesis';
 import {createSelectionTtsContentController} from '@/src/features/selection-translation/content/selectionTtsContentController';
 import {createAreaTranslationOffscreenAdapter} from '@/src/features/area-translation/background/offscreenAdapter';
-import {createImageTranslationOffscreenAdapter} from '@/src/features/image-translation/background/offscreenAdapter';
+import {createImageMirrorStateSync, createImageTranslationOffscreenAdapter} from '@/src/features/image-translation/background/offscreenAdapter';
+import {EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY} from '@/src/core/edge-ai/types';
 import {createLocalTtsOffscreenAdapter} from '@/src/features/local-tts/background/offscreenAdapter';
 import {createSelectionTtsOffscreenAdapter} from '@/src/features/selection-translation/background/offscreenAdapter';
 import {setRuntimeFetch} from '@/src/platform/http/runtime';
@@ -184,6 +185,92 @@ describe('image translation Offscreen adapter', () => {
         ]) {send.mockResolvedValueOnce(response);await expect(adapter.translateImage('source','en','Page')).rejects.toThrow();}
         send.mockResolvedValueOnce({success:true,image:'',imageUnchanged:true,lines:[]});
         await expect(adapter.translateImage('source','en','Page',{manga:true,requestId:'m',signal:new AbortController().signal,timeoutMs:1000})).rejects.toThrow();
+    });
+    it('冷启动图片翻译与语言包下载前可同步持久化镜像偏好与自定义镜像，并在中止或存储/离屏异常时安全降级', async () => {
+        const storageGet = vi.fn(async () => ({
+            [EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY]: {
+                preference: 'mirror',
+                customMirrorUrl: 'https://mirror.example.com/hf/',
+            },
+        }));
+        vi.stubGlobal('browser', {storage: {local: {get: storageGet}}});
+        const sync = createImageMirrorStateSync(client);
+        const syncedAdapter = createImageTranslationOffscreenAdapter(client, {syncMirrorState: sync});
+        send
+            .mockResolvedValueOnce({success: true})
+            .mockResolvedValueOnce({success: true, image: 'translated', lines: []})
+            .mockResolvedValueOnce({success: true})
+            .mockResolvedValueOnce({success: true});
+        const signal = new AbortController().signal;
+        await syncedAdapter.translateImage('data:image/png,x', 'en', '', {requestId: 'sync-1', signal, timeoutMs: 5000});
+        expect(send).toHaveBeenNthCalledWith(1, {
+            type: 'EDGE_AI_SYNC_MIRROR_STATE',
+            seedOnly: true,
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com/hf',
+            probes: [],
+        }, {timeoutMs: 10_000, signal});
+        expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', requestId: 'sync-1'}), expect.any(Object));
+        await syncedAdapter.downloadLanguages(['eng']);
+        expect(send).toHaveBeenNthCalledWith(3, expect.objectContaining({type: 'EDGE_AI_SYNC_MIRROR_STATE', seedOnly: true, preference: 'mirror'}), {timeoutMs: 10_000});
+        expect(send).toHaveBeenNthCalledWith(4, {type: 'FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', languages: ['eng']});
+
+        // 圈选翻译适配器同样在冷启动识别前同步镜像状态
+        send.mockClear();
+        send.mockResolvedValueOnce({success: true}).mockResolvedValueOnce({success: true, image: 'area-img', lines: []});
+        const syncedAreaAdapter = createAreaTranslationOffscreenAdapter(client, {syncMirrorState: sync});
+        await expect(syncedAreaAdapter.translateArea(
+            'data:image/png,area',
+            'en',
+            'Page',
+            {left: 1, top: 2, width: 3, height: 4, viewportWidth: 100, viewportHeight: 80},
+            {requestId: 'area-sync', signal, timeoutMs: 5000},
+        )).resolves.toEqual({image: 'area-img', lines: []});
+        expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({type: 'EDGE_AI_SYNC_MIRROR_STATE', seedOnly: true, preference: 'mirror'}), {timeoutMs: 10_000, signal});
+        expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({type: 'FLUENT_READ_AREA_TRANSLATE_OFFSCREEN', requestId: 'area-sync'}), expect.any(Object));
+
+        // 非法或数组配置回退 auto/空镜像；合法对象但非法自定义镜像清空地址；发送失败与存储读取失败不阻断；预中止或读取期间中止跳过发送
+        send.mockClear();
+        const invalidCustomSync = createImageMirrorStateSync(client, async () => ({preference: 'official', customMirrorUrl: 'http://127.0.0.1:8080'}));
+        send.mockResolvedValueOnce({success: true});
+        await invalidCustomSync();
+        expect(send).toHaveBeenCalledWith({
+            type: 'EDGE_AI_SYNC_MIRROR_STATE',
+            seedOnly: true,
+            preference: 'official',
+            customMirrorUrl: '',
+            probes: [],
+        }, {timeoutMs: 10_000});
+
+        send.mockClear();
+        const fallbackSync = createImageMirrorStateSync(client, async () => ['invalid']);
+        send.mockRejectedValueOnce(new Error('offscreen cold'));
+        await fallbackSync();
+        expect(send).toHaveBeenCalledWith({
+            type: 'EDGE_AI_SYNC_MIRROR_STATE',
+            seedOnly: true,
+            preference: 'auto',
+            customMirrorUrl: '',
+            probes: [],
+        }, {timeoutMs: 10_000});
+
+        send.mockClear();
+        const failingReadSync = createImageMirrorStateSync(client, async () => { throw new Error('storage down'); });
+        send.mockResolvedValueOnce({success: true});
+        await failingReadSync();
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({preference: 'auto', customMirrorUrl: ''}), {timeoutMs: 10_000});
+
+        send.mockClear();
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await sync(preAborted.signal);
+        expect(send).not.toHaveBeenCalled();
+
+        const midAbort = new AbortController();
+        const midAbortSync = createImageMirrorStateSync(client, async () => { midAbort.abort(); return {preference: 'official'}; });
+        await midAbortSync(midAbort.signal);
+        expect(send).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
     });
     it('单图识别选择透传到 Offscreen，不把普通图片变成漫画模式', async () => {
         send.mockResolvedValueOnce({success:true,image:'translated',lines:[]});

@@ -8,7 +8,11 @@ export {
     createImageOperationRegistry,
     type ImageOperationOptions,
 } from './background/handlers';
-export type {ImageOffscreenOperationOptions} from './background/offscreenAdapter';
+export {
+    createImageMirrorStateSync,
+    type ImageOffscreenAdapterOptions,
+    type ImageOffscreenOperationOptions,
+} from './background/offscreenAdapter';
 export {
     sendCancellableImageOperation,
     type ImageExtensionOperationOptions,

@@ -562,6 +562,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             ],
         });
         expect(await callRoute('EDGE_AI_SYNC_MIRROR_STATE', {probes: 'not-array'})).toMatchObject({success: true});
+        expect(await callRoute('EDGE_AI_SYNC_MIRROR_STATE', {seedOnly: true, preference: 'mirror', probes: []})).toMatchObject({success: true});
 
         // Offscreen prepare schemas accept public HTTPS customMirrorUrl and reject SSRF hosts
         expect(parseOffscreenRequest('LOCAL_TTS_PREPARE', {preference: 'mirror', customMirrorUrl: 'https://mirror.example.com'})).toMatchObject({
@@ -633,6 +634,16 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                 {id: 'custom', origin: 'https://custom.mirror.test', reachable: true, latencyMs: 15, probedAt: 1000},
             ],
         });
+        seedMirrorState.mockClear();
+        const seededSyncRes = await new Promise<Record<string, unknown>>((resolve) => {
+            overviewRoutes.EDGE_AI_SYNC_MIRROR_STATE(
+                {type: 'EDGE_AI_SYNC_MIRROR_STATE', seedOnly: true, preference: 'official', customMirrorUrl: '', probes: []},
+                {id: 'ext-1'},
+                (res) => resolve(res as Record<string, unknown>),
+            );
+        });
+        expect(seededSyncRes).toEqual({success: true});
+        expect(seedMirrorState).toHaveBeenCalledWith({preference: 'official', customMirrorUrl: '', probes: []});
 
         // EDGE_AI_COLLECT_OVERVIEW fallback path when collectOverview & optional deps are absent or failing
         const fallbackOverviewRoutes = createEdgeAiRoutes({

@@ -576,4 +576,231 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         await Promise.resolve();
         expect(notice2).toBeDefined();
     });
+
+    it('lazyImageTranslation captures cold-start contextmenu target and mounts before toggleContextMenuImage', async () => {
+        vi.resetModules();
+        const {document, window} = parseHTML('<html><body><img id="pic" src="https://cdn.example.com/a.png" /><div id="cover"></div></body></html>');
+        vi.stubGlobal('document', document);
+        vi.stubGlobal('window', window);
+        vi.stubGlobal('HTMLImageElement', window.HTMLImageElement);
+        const img = document.getElementById('pic')! as HTMLImageElement;
+        Object.defineProperty(img, 'currentSrc', {value: 'https://cdn.example.com/a.png', configurable: true});
+        Object.defineProperty(img, 'naturalWidth', {value: 320, configurable: true});
+        Object.defineProperty(img, 'naturalHeight', {value: 200, configurable: true});
+        const cover = document.getElementById('cover')! as HTMLElement;
+
+        let mounted = false;
+        let needed = true;
+        const connectSource = vi.fn();
+        const modMock = {
+            subscribeMangaTranslation: vi.fn(),
+            isImageTranslatorMounted: vi.fn(() => mounted),
+            mountImageTranslator: vi.fn(() => { mounted = true; }),
+            unmountImageTranslator: vi.fn(() => { mounted = false; }),
+            mountMangaEntry: vi.fn(async () => undefined),
+            unmountMangaEntry: vi.fn(),
+            setMangaPeekOriginal: vi.fn(),
+            toggleContextMenuImage: vi.fn((_srcUrl?: unknown, fallback?: HTMLImageElement | null) => mounted && Boolean(fallback || !fallback)),
+        };
+        let resolveImport!: (mod: typeof modMock) => void;
+        const importPromise = new Promise<typeof modMock>((resolve) => { resolveImport = resolve; });
+        vi.doMock('@/src/features/image-translation/bridge/public', () => ({
+            connectMangaTranslationSource: connectSource,
+            isImageTranslatorNeeded: () => needed,
+            isMangaReaderPage: () => false,
+        }));
+        vi.doMock('@/src/features/image-translation/public', () => importPromise);
+
+        const lazy = await import('@/src/app/content/lazyImageTranslation');
+        expect(lazy.isImageTranslatorMounted()).toBe(false);
+
+        // Cold start: start mounting twice concurrently (dedups listener & import)
+        const mountTask = lazy.mountImageTranslator();
+        const mountTaskDup = lazy.mountImageTranslator();
+
+        // Untrusted contextmenu is ignored; non-image target clears pending; elementsFromPoint finds covered img
+        const fireContextMenu = (props: Record<string, unknown>) => {
+            const target = (props.target as EventTarget | undefined) ?? img;
+            const ev = Object.assign(new window.Event('contextmenu', {bubbles: true}), {
+                isTrusted: true, clientX: 20, clientY: 20, ...props,
+            });
+            target.dispatchEvent(ev);
+        };
+        fireContextMenu({isTrusted: false});
+        document.elementsFromPoint = vi.fn(() => [cover]);
+        fireContextMenu({target: cover, clientX: 20, clientY: 20});
+        document.elementsFromPoint = vi.fn(() => [cover, img]);
+        fireContextMenu({target: cover, clientX: 20, clientY: 20});
+
+        // Cold toggleContextMenuImage arrives BEFORE chunk resolves
+        const toggleTask = lazy.toggleContextMenuImage('https://cdn.example.com/a.png');
+        resolveImport(modMock);
+        await expect(toggleTask).resolves.toBe(true);
+        await Promise.all([mountTask, mountTaskDup]);
+        expect(modMock.mountImageTranslator).toHaveBeenCalled();
+        expect(modMock.toggleContextMenuImage).toHaveBeenCalledWith('https://cdn.example.com/a.png', img);
+        expect(connectSource).toHaveBeenCalledWith(modMock.subscribeMangaTranslation);
+
+        // Once loaded & mounted, calls delegate synchronously with 1 arg when no pending candidate
+        modMock.toggleContextMenuImage.mockClear();
+        expect(lazy.toggleContextMenuImage('https://cdn.example.com/a.png')).toBe(true);
+        expect(modMock.toggleContextMenuImage).toHaveBeenCalledWith('https://cdn.example.com/a.png');
+
+        // Manga entry & peek & unmount & userscript branches
+        await lazy.mountMangaEntry({isInvalid: false} as never);
+        expect(modMock.mountMangaEntry).toHaveBeenCalledOnce();
+        await lazy.mountMangaEntry({isInvalid: true} as never);
+        lazy.setMangaPeekOriginal(true);
+        expect(modMock.setMangaPeekOriginal).toHaveBeenCalledWith(true);
+        lazy.unmountMangaEntry();
+        expect(modMock.unmountMangaEntry).toHaveBeenCalledOnce();
+        lazy.unmountImageTranslator();
+        expect(modMock.unmountImageTranslator).toHaveBeenCalledOnce();
+
+        // Cold toggleContextMenuImage called BEFORE mountImageTranslator resolves (auto-mounts when needed)
+        vi.resetModules();
+        mounted = false;
+        needed = true;
+        modMock.mountImageTranslator.mockClear();
+        modMock.toggleContextMenuImage.mockClear();
+        let resolveImportAutoMount!: (mod: typeof modMock) => void;
+        const importPromiseAutoMount = new Promise<typeof modMock>(r => { resolveImportAutoMount = r; });
+        vi.doMock('@/src/features/image-translation/bridge/public', () => ({
+            connectMangaTranslationSource: connectSource,
+            isImageTranslatorNeeded: () => needed,
+            isMangaReaderPage: () => false,
+        }));
+        vi.doMock('@/src/features/image-translation/public', () => importPromiseAutoMount);
+        const lazyAuto = await import('@/src/app/content/lazyImageTranslation');
+        const autoToggle = lazyAuto.toggleContextMenuImage('https://cdn.example.com/a.png');
+        resolveImportAutoMount(modMock);
+        await expect(autoToggle).resolves.toBe(true);
+        expect(modMock.mountImageTranslator).toHaveBeenCalledOnce();
+        expect(modMock.toggleContextMenuImage).toHaveBeenCalledWith('https://cdn.example.com/a.png');
+
+        // Cold race where right-click happens before mount finishes, and menu click arrives right after mount finishes
+        vi.resetModules();
+        mounted = false;
+        needed = true;
+        modMock.mountImageTranslator.mockClear();
+        modMock.toggleContextMenuImage.mockClear();
+        let resolveImport2!: (mod: typeof modMock) => void;
+        const importPromise2 = new Promise<typeof modMock>(r => { resolveImport2 = r; });
+        vi.doMock('@/src/features/image-translation/bridge/public', () => ({
+            connectMangaTranslationSource: connectSource,
+            isImageTranslatorNeeded: () => needed,
+            isMangaReaderPage: () => false,
+        }));
+        vi.doMock('@/src/features/image-translation/public', () => importPromise2);
+        const lazy2 = await import('@/src/app/content/lazyImageTranslation');
+        const mount2 = lazy2.mountImageTranslator();
+        // Direct img target right-click before chunk resolves (also covers empty currentSrc fallback)
+        Object.defineProperty(img, 'currentSrc', {value: '', configurable: true});
+        fireContextMenu({target: img});
+        resolveImport2(modMock);
+        await mount2;
+        // Now loaded & mounted, but runtime didn't capture the pre-mount click -> fallback target handed off!
+        expect(lazy2.toggleContextMenuImage('https://cdn.example.com/a.png')).toBe(true);
+        expect(modMock.toggleContextMenuImage).toHaveBeenCalledWith('https://cdn.example.com/a.png', img);
+        Object.defineProperty(img, 'currentSrc', {value: 'https://cdn.example.com/a.png', configurable: true});
+
+        // Stale toggleContextMenuImage cancelled by unmount before resolution returns false;
+        // plus mutated src candidate is rejected and elementsFromPoint-less fallback returns null
+        vi.resetModules();
+        mounted = false;
+        needed = false;
+        modMock.toggleContextMenuImage.mockClear();
+        let resolveImport3!: (mod: typeof modMock) => void;
+        const importPromise3 = new Promise<typeof modMock>(r => { resolveImport3 = r; });
+        vi.doMock('@/src/features/image-translation/bridge/public', () => ({
+            connectMangaTranslationSource: connectSource,
+            isImageTranslatorNeeded: () => needed,
+            isMangaReaderPage: () => false,
+        }));
+        vi.doMock('@/src/features/image-translation/public', () => importPromise3);
+        const lazy3 = await import('@/src/app/content/lazyImageTranslation');
+        const staleMount = lazy3.mountImageTranslator();
+        (document as unknown as {elementsFromPoint?: unknown}).elementsFromPoint = undefined;
+        fireContextMenu({target: cover});
+        fireContextMenu({target: img});
+        // Mutate naturalWidth before takePendingContextImage -> invalidates captured target
+        Object.defineProperty(img, 'naturalWidth', {value: 999, configurable: true});
+        const staleToggle = lazy3.toggleContextMenuImage('https://cdn.example.com/a.png');
+        lazy3.unmountImageTranslator();
+        resolveImport3(modMock);
+        await staleMount;
+        await expect(staleToggle).resolves.toBe(false);
+        // When needed is false and not mounted, toggleContextMenuImage still calls mod.toggleContextMenuImage(srcUrl) without fallback
+        await lazy3.toggleContextMenuImage('https://cdn.example.com/a.png');
+        expect(modMock.toggleContextMenuImage).toHaveBeenCalledWith('https://cdn.example.com/a.png');
+
+        // Userscript short-circuits mount/toggle
+        vi.stubEnv('BROWSER', 'userscript');
+        await lazy3.mountImageTranslator();
+        await lazy3.mountMangaEntry({isInvalid: false} as never);
+        expect(lazy3.toggleContextMenuImage('https://cdn.example.com/a.png')).toBe(false);
+        vi.unstubAllEnvs();
+
+        // Import failure cleans up capture-phase contextmenu listener & dialog/UI overlays never punch through to underlying images
+        vi.resetModules();
+        const removeSpy = vi.spyOn(document, 'removeEventListener');
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        const dialogChild = document.createElement('span');
+        dialog.appendChild(dialogChild);
+        document.body.appendChild(dialog);
+        vi.doMock('@/src/features/image-translation/bridge/public', () => ({
+            connectMangaTranslationSource: connectSource,
+            isImageTranslatorNeeded: () => true,
+            isMangaReaderPage: () => false,
+        }));
+        let rejectChunk!: (error: Error) => void;
+        const failingImport = new Promise<typeof modMock>((_r, reject) => { rejectChunk = reject; });
+        vi.doMock('@/src/features/image-translation/public', () => failingImport);
+        const lazyFail = await import('@/src/app/content/lazyImageTranslation');
+        const failTask = lazyFail.mountImageTranslator();
+        rejectChunk(new Error('chunk load failed'));
+        await expect(failTask).rejects.toThrow();
+        expect(removeSpy).toHaveBeenCalledWith('contextmenu', expect.any(Function), true);
+
+        // Import failure after unmount skips redundant clear (generation !== imageLoadGeneration)
+        vi.resetModules();
+        let rejectStale!: (error: Error) => void;
+        const staleFailingImport = new Promise<typeof modMock>((_r, reject) => { rejectStale = reject; });
+        vi.doMock('@/src/features/image-translation/bridge/public', () => ({
+            connectMangaTranslationSource: connectSource,
+            isImageTranslatorNeeded: () => true,
+            isMangaReaderPage: () => false,
+        }));
+        vi.doMock('@/src/features/image-translation/public', () => staleFailingImport);
+        const lazyFailStale = await import('@/src/app/content/lazyImageTranslation');
+        const staleFailTask = lazyFailStale.mountImageTranslator();
+        lazyFailStale.unmountImageTranslator();
+        rejectStale(new Error('stale chunk failed'));
+        await expect(staleFailTask).rejects.toThrow();
+
+        // Dialog/UI guard in findPendingContextImage (both direct target and elementsFromPoint)
+        vi.resetModules();
+        mounted = false;
+        needed = true;
+        modMock.toggleContextMenuImage.mockClear();
+        let resolveDialog!: (mod: typeof modMock) => void;
+        const dialogImport = new Promise<typeof modMock>(r => { resolveDialog = r; });
+        vi.doMock('@/src/features/image-translation/bridge/public', () => ({
+            connectMangaTranslationSource: connectSource,
+            isImageTranslatorNeeded: () => true,
+            isMangaReaderPage: () => false,
+        }));
+        vi.doMock('@/src/features/image-translation/public', () => dialogImport);
+        const lazyDialog = await import('@/src/app/content/lazyImageTranslation');
+        const mountDialog = lazyDialog.mountImageTranslator();
+        fireContextMenu({target: dialogChild});
+        document.elementsFromPoint = vi.fn(() => [cover, dialog, img]);
+        fireContextMenu({target: cover, clientX: 20, clientY: 20});
+        const dialogToggle = lazyDialog.toggleContextMenuImage('https://cdn.example.com/a.png');
+        resolveDialog(modMock);
+        await dialogToggle;
+        await mountDialog;
+        expect(modMock.toggleContextMenuImage).toHaveBeenCalledWith('https://cdn.example.com/a.png');
+    });
 });

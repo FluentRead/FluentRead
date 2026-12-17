@@ -88,6 +88,18 @@ function imageAtPointer(event: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'
         }
         if (candidate) return candidate;
     }
+    if (typeof document.elementsFromPoint === 'function'
+        && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
+        && !target.closest('button, [role="button"], [role="dialog"]')) {
+        for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
+            if (element.matches?.('[role="dialog"]')) break;
+            if (!(element instanceof HTMLImageElement)) continue;
+            const rect = element.getBoundingClientRect();
+            if (rect.width < MIN_IMAGE_WIDTH || rect.height < MIN_IMAGE_HEIGHT) continue;
+            const style = getComputedStyle(element);
+            if (style.visibility !== 'hidden' && style.display !== 'none') return element;
+        }
+    }
     return null;
 }
 
@@ -153,6 +165,7 @@ export function handlePointerOver(event: PointerHitEvent): void {
     }
     if (runtimeStore.pointerImage === image && image && (runtimeStore.pointerRevealTimer !== null || runtimeStore.states.has(image))) {
         if (runtimeStore.pointerRevealTimer !== null) runtimeStore.pointerRevealPoint = {x: event.clientX, y: event.clientY};
+        else if (existing && !existing.hovered) runtimeStore.hooks.showImageButton(image);
         return;
     }
     clearPointerRevealTimer();
@@ -177,8 +190,20 @@ export function handlePointerOver(event: PointerHitEvent): void {
     }, 600);
 }
 
+export function pointerRemainsOnImage(image: HTMLImageElement, event: PointerEvent): boolean {
+    const related = event.relatedTarget;
+    if (!(related instanceof Node)) return false;
+    if (related === runtimeStore.imageOverlayHost || Boolean(runtimeStore.imageOverlayHost?.contains(related))) return true;
+    const state = runtimeStore.states.get(image);
+    if (state && (state.overlay === related || state.overlay.contains(related) || state.controls.reader.contains(related))) return true;
+    const sameImage = related === image || image.contains(related)
+        || imageAtPointer({target: related, clientX: event.clientX, clientY: event.clientY}) === image;
+    return sameImage && pointerInImageCornerZone(image, event.clientX, event.clientY, related);
+}
+
 export function handlePointerOut(event: PointerEvent): void {
     if (!event.isTrusted) return;
+    if (runtimeStore.pointerImage && pointerRemainsOnImage(runtimeStore.pointerImage, event)) return;
     cancelPointerMoveFrame();
     clearPointerRevealTimer();
     if (runtimeStore.pointerImage) runtimeStore.hooks.hideImageButton(runtimeStore.pointerImage);

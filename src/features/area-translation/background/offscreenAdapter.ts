@@ -6,8 +6,10 @@
  */
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import type {AreaTranslationSelection} from '@/src/features/area-translation/core';
-import type {
-    ImageOffscreenOperationOptions,
+import {
+    createImageMirrorStateSync,
+    type ImageOffscreenAdapterOptions,
+    type ImageOffscreenOperationOptions,
 } from '@/src/features/image-translation/protocol';
 import type {AreaRecognitionResult} from '../protocol';
 import {
@@ -23,7 +25,11 @@ interface AreaOffscreenResponse {
 }
 
 /** 圈选 feature 只声明自身消息，文档创建和 runtime callback 由平台 client 负责。 */
-export function createAreaTranslationOffscreenAdapter(client: OffscreenClient = extensionDomClient) {
+export function createAreaTranslationOffscreenAdapter(
+    client: OffscreenClient = extensionDomClient,
+    adapterOptions?: ImageOffscreenAdapterOptions,
+) {
+    const syncMirrorState = adapterOptions?.syncMirrorState;
     return {
         async cropArea(
             image: string,
@@ -48,6 +54,7 @@ export function createAreaTranslationOffscreenAdapter(client: OffscreenClient = 
             selection: AreaTranslationSelection,
             options?: ImageOffscreenOperationOptions,
         ): Promise<AreaRecognitionResult> {
+            if (syncMirrorState) await syncMirrorState(options?.signal);
             const message = {
                 type: 'FLUENT_READ_AREA_TRANSLATE_OFFSCREEN',
                 image,
@@ -75,4 +82,7 @@ export function createAreaTranslationOffscreenAdapter(client: OffscreenClient = 
     };
 }
 
-export const areaTranslationOffscreenAdapter = createAreaTranslationOffscreenAdapter();
+export const areaTranslationOffscreenAdapter = createAreaTranslationOffscreenAdapter(
+    extensionDomClient,
+    {syncMirrorState: createImageMirrorStateSync(extensionDomClient)},
+);

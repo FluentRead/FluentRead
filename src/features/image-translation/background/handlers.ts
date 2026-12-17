@@ -232,8 +232,11 @@ export function createImageTranslationBackgroundHandlers(
                                             timeoutMs: options.timeoutMs,
                                             requestId: options.requestId,
                                         });
+                                        const unchangedResult = message.manga
+                                            ? {image: '', mangaPatches: {width: 1, height: 1, patches: []}, ocrProvider: recognized.providerId}
+                                            : {image: '', imageUnchanged: true as const, ocrProvider: recognized.providerId};
                                         if (!recognized.lines.length) {
-                                            return {image: '', imageUnchanged: true, ocrProvider: recognized.providerId, lines: []};
+                                            return {...unchangedResult, lines: []};
                                         }
                                         const translated = await translateImageTexts(
                                             recognized.lines.map(line => line.text),
@@ -243,9 +246,7 @@ export function createImageTranslationBackgroundHandlers(
                                             {type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, sourceLanguage, manga: message.manga === true, allowPartialFailure: true},
                                         );
                                         return {
-                                            image: '',
-                                            imageUnchanged: true,
-                                            ocrProvider: recognized.providerId,
+                                            ...unchangedResult,
                                             lines: recognized.lines.map((line, index) => ({
                                                 ...line,
                                                 sourceText: line.text,

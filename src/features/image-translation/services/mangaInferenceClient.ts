@@ -5,6 +5,9 @@
  * 后端选择：CPU 偏好从首次消息采用单线程 WASM 与 CPU 超时预算；偏好变化在串行边界重建 Worker，保留逻辑端口；仅记录当前阶段、Worker 内模型下载快照和最近成功会话的执行提供程序，不记录图片或文字；模型下载错误与准备阶段超时不触发误判回退 CPU，LaMa GPU 冷初始化允许 45 秒。
  * 模块边界：不处理图片像素、不下载模型、不操作宿主页；静态 Worker 只读取同源缓存和包内代码。
  */
+import {getCachedMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
+import type {EdgeMirrorProbeResult, EdgeMirrorSourcePreference} from '@/src/core/edge-ai/types';
+import {getSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
 import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {sharedLocalModelResidency, type LocalModelResidencyCoordinator} from '@/src/shared/onnx/modelResidency';
 import {isOnnxJspiUnsupportedError} from '@/src/shared/onnx/wasmBinary';
@@ -33,8 +36,14 @@ export interface MangaApplyPatchPayload {
     output: Float32Array;
 }
 
+export interface MangaMirrorSyncState {
+    readonly preference: EdgeMirrorSourcePreference;
+    readonly customMirrorUrl: string;
+    readonly probes: readonly EdgeMirrorProbeResult[];
+}
+
 export type MangaInferenceProgress = (stage: 'preparing' | 'initializing' | 'recognizing', percent?: number) => void;
-export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'apply-patch' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel'; image?: string; bitmap?: ImageBitmap; patch?: MangaPatch; applyPatch?: MangaApplyPatchPayload; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource};
+export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'apply-patch' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel' | 'sync-mirror'; image?: string; bitmap?: ImageBitmap; patch?: MangaPatch; applyPatch?: MangaApplyPatchPayload; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource; mirrorState?: MangaMirrorSyncState};
 export type MangaInferenceMessage = MangaInferenceRequest & {requestId: number; cpu: boolean};
 export interface MangaInferenceResponse {requestId: number; stage?: Parameters<MangaInferenceProgress>[0]; percent?: number; executionProviders?: Array<'webgpu' | 'wasm'>; download?: MangaDownloadState | null; success?: boolean; aborted?: boolean; result?: MangaOcrPage | Float32Array | Uint8Array | Uint8ClampedArray | boolean; error?: string; errorKind?:'protocol'|'execution'|'asset'}
 export interface MangaInferenceDiagnostics {
@@ -49,6 +58,15 @@ export class MangaSegmentationProtocolError extends Error { override name='Manga
 
 const CANCEL_DRAIN_MS = 1_500;
 const WARM_IDLE_MS = 180_000;
+
+function snapshotMirrorState(): MangaMirrorSyncState {
+    const {preference, customMirrorUrl} = getSharedModelMirrorPreferences();
+    return {
+        preference,
+        customMirrorUrl,
+        probes: getCachedMirrorProbeResults(),
+    };
+}
 
 export function mangaExtensionUrl(path: string): string {
     return typeof chrome === 'undefined' ? new URL(path, self.location.href).href : chrome.runtime.getURL(path);
@@ -214,9 +232,17 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                     }
                 }
             }
+            const needsMirror = message.type === 'prepare-ocr' || message.type === 'recognize'
+                || message.type === 'prepare-inpaint' || message.type === 'inpaint';
+            const payload: MangaInferenceMessage = {
+                ...message,
+                ...(needsMirror && !message.mirrorState ? {mirrorState: snapshotMirrorState()} : {}),
+                requestId,
+                cpu,
+            };
             try {
-                if (transferList.length > 0) current.postMessage({...message,requestId,cpu}, transferList);
-                else current.postMessage({...message,requestId,cpu});
+                if (transferList.length > 0) current.postMessage(payload, transferList);
+                else current.postMessage(payload);
             }
             catch (error) { finish(error instanceof Error ? error : new Error(String(error)), true); }
         });
@@ -268,6 +294,12 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
     }
     return {
         setBackend(value: 'auto' | 'cpu') { preference = value; },
+        syncMirrorState(state: MangaMirrorSyncState = snapshotMirrorState()) {
+            if (!worker) return;
+            try {
+                worker.postMessage({type: 'sync-mirror', requestId: ++sequence, cpu, mirrorState: state});
+            } catch { /* Worker 已关闭时，后续新建会携带最新镜像状态。 */ }
+        },
         getDiagnostics(): MangaInferenceDiagnostics {
             return {preference, cpuFallback: preference === 'auto' && cpu, stage, executionProviders: [...executionProviders]};
         },

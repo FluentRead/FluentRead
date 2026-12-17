@@ -6,11 +6,14 @@
  * 模块边界：不读取网页、不翻译文本、不播放音频；协作取消优先提前结束当前推理，单次同步算子超时仍由外部 owner 硬终止。
  */
 import * as ort from 'onnxruntime-web/webgpu';
+import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
+import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
+import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
 import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWasmAssetPaths} from '@/src/shared/onnx/wasmBinary';
 import {createBrowserMangaOcr} from './mangaOcr';
 import {applyMangaPatch, createBrowserMangaInpainter} from './mangaInpainting';
-import type {MangaInferenceMessage, MangaInferenceResponse} from './mangaInferenceClient';
+import type {MangaInferenceMessage, MangaInferenceResponse, MangaMirrorSyncState} from './mangaInferenceClient';
 import {loadMangaTextSegmentationAsset, MangaModelAssetError, subscribeMangaDownloadState} from './mangaOcrAssets';
 import {createImageTextSegmentationInputAsync,isImageTextSegmentationSource,type ImageTextSegmentationSource} from './imageTextSegmentation';
 
@@ -22,6 +25,20 @@ function validMetadata(actual:readonly ort.InferenceSession.ValueMetadata[],expe
     return Array.isArray(actual)&&actual.length===expected.length&&expected.every(([name,shape],index)=>{
         const value=actual[index];return value.name===name&&value.isTensor&&value.type==='float32'&&shapeIs(value.shape,shape);
     });
+}
+
+function applyWorkerMirrorState(state: MangaMirrorSyncState | undefined): void {
+    if (!state) return;
+    setSharedModelMirrorPreferences({preference: state.preference, customMirrorUrl: state.customMirrorUrl});
+    if (state.probes.length === 0) return;
+    recordMirrorProbeResults(state.probes);
+    const reachableSlowestFirst = state.probes
+        .filter(item => item.reachable && item.latencyMs !== null)
+        .sort((left, right) => right.latencyMs! - left.latencyMs!);
+    for (const item of reachableSlowestFirst) rememberPreferredMirrorOrigin(item.origin);
+    for (const item of state.probes) {
+        if (!item.reachable && item.error !== 'aborted') demoteMirrorOrigin(item.origin);
+    }
 }
 
 export function startMangaInferenceWorker(): void {
@@ -117,6 +134,7 @@ export function startMangaInferenceWorker(): void {
         currentRequestId = requestId;
         let response: MangaInferenceResponse;
         try {
+            applyWorkerMirrorState(message.mirrorState);
             if (message.cpu) {forceSingleThreadInference(); Object.defineProperty(navigator, 'gpu', {value: undefined, configurable: true});}
             const progress = (stage: 'preparing' | 'initializing' | 'recognizing', percent?: number) => post({requestId, stage, percent});
             let result: MangaInferenceResponse['result'];
@@ -173,6 +191,7 @@ export function startMangaInferenceWorker(): void {
         const message = event.data;
         if (!message || !Number.isSafeInteger(message.requestId)) return;
         if (message.type === 'cancel') { controllers.get(message.requestId)?.abort(); return; }
+        if (message.type === 'sync-mirror') { applyWorkerMirrorState(message.mirrorState); return; }
         if (!['prepare-ocr', 'recognize', 'prepare-inpaint', 'inpaint', 'apply-patch', 'dispose-ocr', 'dispose-inpaint','prepare-seg','segment','dispose-seg'].includes(message.type)) return;
         const controller = new AbortController();
         controllers.set(message.requestId, controller);

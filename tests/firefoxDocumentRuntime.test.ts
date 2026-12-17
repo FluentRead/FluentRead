@@ -655,6 +655,7 @@ describe('offscreen 本地模型进度通知边界', () => {
             configureImageOffscreenBackgroundRuntime: vi.fn(),
             disposeImageOcrWorker: vi.fn(),
             disposeMangaModels: vi.fn(),
+            mangaInferenceClient: {syncMirrorState: vi.fn()},
             removeMangaModelAsset,
         }));
 
@@ -891,6 +892,7 @@ describe('offscreen 本地模型进度通知边界', () => {
             mangaInferenceClient: {
                 getDownloadState: vi.fn(() => ({phase: 'downloading', file: 'lama-manga-dynamic.onnx', loaded: 5, total: 10})),
                 getDiagnostics: vi.fn(() => ({stage: 'preparing'})),
+                syncMirrorState: vi.fn(),
             },
             disposeImageOcrWorker: vi.fn(),
             disposeMangaModels: vi.fn(),
@@ -1007,8 +1009,44 @@ describe('offscreen 本地模型进度通知边界', () => {
         // Once imageTranslation & localTts are loaded, overview reads live download/diagnostics & module status
         expect(await send('MANGA_REMOVE_MODEL_ASSET', {kind: 'inpainting'})).toEqual({success: true});
         expect(imageMocks.removeMangaModelAsset).toHaveBeenCalledWith('inpainting');
+        expect(await send('EDGE_AI_SYNC_MIRROR_STATE', {
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com',
+            probes: [{origin: 'https://hf-mirror.com', reachable: true, latencyMs: 12, probedAt: Date.now()}],
+        })).toEqual({success: true});
+        expect(imageMocks.mangaInferenceClient.syncMirrorState).toHaveBeenCalledWith(expect.objectContaining({
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com',
+        }));
         await send('LOCAL_TTS_STATUS');
-        const warm = await send('EDGE_AI_COLLECT_OVERVIEW', {forceRefresh: false});
+        const warm = await send('EDGE_AI_COLLECT_OVERVIEW', {
+            forceRefresh: false,
+            mirrorState: {
+                preference: 'official',
+                customMirrorUrl: '',
+                probes: [{origin: 'https://huggingface.co', reachable: true, latencyMs: 5, probedAt: Date.now()}],
+            },
+        });
+        // Non-empty cache -> seedMirrorState updates preference without forwarding stale probes to wipe Worker demotions
+        expect(imageMocks.mangaInferenceClient.syncMirrorState).toHaveBeenLastCalledWith({
+            preference: 'official',
+            customMirrorUrl: '',
+            probes: [],
+        });
+        // When Offscreen probe cache is empty, seedOnly sync seeds both Offscreen and Worker
+        resetMirrorProbeResults();
+        const freshProbe = {origin: 'https://hf-mirror.com', reachable: true, latencyMs: 15, probedAt: Date.now()};
+        expect(await send('EDGE_AI_SYNC_MIRROR_STATE', {
+            seedOnly: true,
+            preference: 'mirror',
+            customMirrorUrl: '',
+            probes: [freshProbe],
+        })).toEqual({success: true});
+        expect(imageMocks.mangaInferenceClient.syncMirrorState).toHaveBeenLastCalledWith({
+            preference: 'mirror',
+            customMirrorUrl: '',
+            probes: [expect.objectContaining({origin: 'https://hf-mirror.com', reachable: true})],
+        });
         expect(warm).toMatchObject({
             success: true,
             overview: {

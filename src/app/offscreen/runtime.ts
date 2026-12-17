@@ -407,11 +407,18 @@ export function startOffscreenApp(): void {
             syncMirrorState: ({preference, customMirrorUrl, probes}) => {
                 setSharedModelMirrorPreferences({preference, customMirrorUrl});
                 applyMirrorProbes(probes);
+                imageTranslation.getLoaded()?.mangaInferenceClient.syncMirrorState({preference, customMirrorUrl, probes});
             },
-            // 文档重建后内存测速表为空时才采用后台快照携带的测速结果，不覆盖本文档下载失败后更新的会话降权。
+            // 文档重建后内存测速表为空时才采用后台快照携带的测速结果，不覆盖本文档或 Worker 下载失败后更新的会话降权。
             seedMirrorState: ({preference, customMirrorUrl, probes}) => {
                 setSharedModelMirrorPreferences({preference, customMirrorUrl});
-                if (getCachedMirrorProbeResults().length === 0) applyMirrorProbes(probes);
+                const seeded = getCachedMirrorProbeResults().length === 0 && probes.length > 0;
+                if (seeded) applyMirrorProbes(probes);
+                imageTranslation.getLoaded()?.mangaInferenceClient.syncMirrorState({
+                    preference,
+                    customMirrorUrl,
+                    probes: seeded ? getCachedMirrorProbeResults() : [],
+                });
             },
         },
     });

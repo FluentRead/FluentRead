@@ -1,7 +1,12 @@
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createVisionLlmOcrBridge} from '@/src/features/image-translation/background/visionOcrBridge';
 import {createImageTranslationBackgroundHandlers} from '@/src/features/image-translation/background/handlers';
+import {translateImageInExtension} from '@/src/features/image-translation/services/client';
 import {getTranslationImageInput} from '@/src/services/translation/requestSnapshot';
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+});
 
 describe('visionOcrBridge 后台 AI 视觉识图桥接', () => {
     it('按服务与模型视觉能力及显式覆写判断可用性，并通过共享图片传输通道识别文本', async () => {
@@ -126,18 +131,33 @@ describe('handlers 实时 Vision LLM 路由与回退', () => {
             profile: 'manga',
         }));
         expect(translateImage).not.toHaveBeenCalled();
-        expect(koRes).toMatchObject({
+        expect(koRes).toEqual({
             success: true,
             image: '',
-            imageUnchanged: true,
+            mangaPatches: {width: 1, height: 1, patches: []},
             ocrProvider: 'vision-llm',
+            lines: [
+                {text: '译:안녕하세요', sourceText: '안녕하세요', bbox: {x0: 10, y0: 10, x1: 200, y1: 40}, backgroundColor: 'transparent', renderSkipped: true},
+                {text: '123', sourceText: '123', bbox: {x0: 10, y0: 50, x1: 80, y1: 80}, backgroundColor: 'transparent', renderSkipped: true},
+            ],
+        });
+
+        // 漫画模式经由 client.ts 往返校验，不抛「图片翻译服务不可用」
+        vi.stubGlobal('browser', {
+            runtime: {
+                sendMessage: vi.fn((message: Parameters<typeof translateHandler.handle>[0]) => translateHandler.handle(message)),
+            },
+        });
+        await expect(translateImageInExtension('data:image/png;base64,a', 'ko', '', {manga: true})).resolves.toMatchObject({
+            image: '',
+            mangaPatches: {width: 1, height: 1, patches: []},
             lines: [
                 {text: '译:안녕하세요', sourceText: '안녕하세요', renderSkipped: true},
                 {text: '123', sourceText: '123', renderSkipped: true},
             ],
         });
 
-        // 视觉识别返回空列表时直接返回空结果，不调用文本翻译
+        // 视觉识别返回空列表时直接返回空结果，不调用文本翻译（普通图保持 imageUnchanged，漫画返回空 mangaPatches）
         const empty = buildHandlers(true, []);
         const emptyRes = await empty.translateHandler.handle({
             type: 'fluentReadImageTranslate',
@@ -146,7 +166,22 @@ describe('handlers 实时 Vision LLM 路由与回退', () => {
             ocrEngine: 'vision',
         }) as Record<string, unknown>;
         expect(emptyRes).toEqual({success: true, image: '', imageUnchanged: true, ocrProvider: 'vision-llm', lines: []});
+        const emptyMangaRes = await empty.translateHandler.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,empty',
+            sourceLanguage: 'ko',
+            manga: true,
+        }) as Record<string, unknown>;
+        expect(emptyMangaRes).toEqual({success: true, image: '', mangaPatches: {width: 1, height: 1, patches: []}, ocrProvider: 'vision-llm', lines: []});
         expect(empty.translateTexts).not.toHaveBeenCalled();
+
+        // 普通模式（非漫画）仍返回 imageUnchanged: true 并通过 client.ts 校验
+        const normalRes = await translateHandler.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'ko',
+        }) as Record<string, unknown>;
+        expect(normalRes).toMatchObject({success: true, image: '', imageUnchanged: true, ocrProvider: 'vision-llm'});
     });
 
     it('视觉模型未就绪时：显式 vision 报错引导，非显式韩语回退本地路径报告明确提示', async () => {

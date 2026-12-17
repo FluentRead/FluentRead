@@ -338,7 +338,6 @@
   "远程地址不是图片": "The remote URL is not an image",
   "跨域图片读取只支持 HTTPS": "Cross-origin image reading requires HTTPS",
   "不支持本地或内网图片地址": "Local or intranet image URLs are not supported",
-  "跨域图片不允许重定向": "Cross-origin images cannot redirect",
   "图片来源未授权": "Select an image before reading it",
   "图片来源已失效，请重试": "The selected image has changed. Try again.",
   "图片数据读取失败": "Could not read the image data",

@@ -79,6 +79,7 @@ import {
     handlePointerMove,
     handlePointerOut,
     handlePointerOver,
+    pointerRemainsOnImage,
     scheduleOverlayPositionUpdate,
     scheduleViewportLayout,
     syncLayoutObservation,
@@ -370,7 +371,11 @@ function createState(image: HTMLImageElement, hoverEntry = false): ImageTranslat
     runtimeStore.activeStates.add(state);
     syncLayoutObservation();
     controls.element.addEventListener('pointerenter', () => setStateHovered(state, true));
-    controls.element.addEventListener('pointerleave', () => setStateHovered(state, false));
+    controls.element.addEventListener('pointerleave', (event) => {
+        if (runtimeStore.pointerImage === image
+            && (controls.element.hidden || pointerRemainsOnImage(image, event as PointerEvent))) return;
+        setStateHovered(state, false);
+    });
     controls.element.addEventListener('focusin', () => setStateHovered(state, true));
     controls.element.addEventListener('focusout', (event) => {
         if (!(event.relatedTarget instanceof Node) || !controls.element.contains(event.relatedTarget)) {
@@ -419,9 +424,11 @@ runtimeStore.hooks = {
 };
 
 /** 后台只传递原生菜单动作；目标必须匹配本 document 最近一次可信右键的图片快照。 */
-export function toggleContextMenuImage(srcUrl?: unknown): boolean {
-    const target = runtimeStore.contextImage;
+export function toggleContextMenuImage(srcUrl?: unknown, fallbackTarget?: HTMLImageElement | null): boolean {
+    const captured = runtimeStore.contextImage;
     runtimeStore.contextImage = null;
+    const target = captured
+        ?? (fallbackTarget && fallbackTarget.isConnected ? {image: fallbackTarget, source: sourceIdentity(fallbackTarget)} : null);
     if (!runtimeStore.mounted || !contextMenuImageAllowed()
         || !target?.image.isConnected || sourceIdentity(target.image) !== target.source) return false;
     const image = target.image;

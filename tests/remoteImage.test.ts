@@ -147,7 +147,7 @@ describe('Offscreen 远程图片读取', () => {
             .toThrow('图片文件过大');
     });
 
-    it('省略凭据、拒绝重定向并把无 body 响应转成 data URL', async () => {
+    it('省略凭据、允许公网 HTTPS 重定向并把无 body 响应转成 data URL', async () => {
         const request = vi.fn(async () => response({contentLength: null, bytes: [0, 255]}));
         await expect(fetchRemoteImageForOcr('https://pbs.twimg.com/media/demo.png', request))
             .resolves.toBe('data:image/png;base64,AP8=');
@@ -155,15 +155,19 @@ describe('Offscreen 远程图片读取', () => {
             'https://pbs.twimg.com/media/demo.png',
             {
                 credentials: 'omit',
-                redirect: 'error',
+                redirect: 'follow',
                 signal: expect.any(AbortSignal),
             },
         );
 
         await expect(fetchRemoteImageForOcr(
-            'https://pbs.twimg.com/media/redirect.png',
-            async () => { throw new TypeError('redirect mode is error'); },
-        )).rejects.toThrow('redirect mode is error');
+            'https://github.com/org/repo/raw/main/demo.png',
+            async () => response({
+                url: 'https://raw.githubusercontent.com/org/repo/main/demo.png',
+                contentLength: null,
+                bytes: [0, 255],
+            }),
+        )).resolves.toBe('data:image/png;base64,AP8=');
     });
 
     it('拒绝 HTTP、非 2xx、过大响应、非图片响应和不安全最终 URL，并释放响应体', async () => {
@@ -199,19 +203,21 @@ describe('Offscreen 远程图片读取', () => {
         )).rejects.toThrow('远程地址不是图片');
         expect(missingMimeBodyCancel).toHaveBeenCalledOnce();
 
-        const redirectBodyCancel = vi.fn(async () => undefined);
-        await expect(fetchRemoteImageForOcr(
-            'https://pbs.twimg.com/media/redirect.png',
-            async () => response({url: 'https://cdn.twimg.com/media/redirect.png', body: {cancel: redirectBodyCancel} as never}),
-        )).rejects.toThrow('不允许重定向');
-        expect(redirectBodyCancel).toHaveBeenCalledOnce();
-
-        const unsafeBodyCancel = vi.fn(async () => undefined);
-        await expect(fetchRemoteImageForOcr(
-            'https://pbs.twimg.com/media/unsafe.png',
-            async () => response({url: 'https://127.0.0.1/unsafe.png', body: {cancel: unsafeBodyCancel} as never}),
-        )).rejects.toThrow('内网图片地址');
-        expect(unsafeBodyCancel).toHaveBeenCalledOnce();
+        for (const [unsafeUrl, expectedError] of [
+            ['http://cdn.twimg.com/media/downgrade.png', '只支持 HTTPS'],
+            ['https://user:pass@cdn.twimg.com/media/cred.png', '凭据或自定义端口'],
+            ['https://cdn.twimg.com:8443/media/port.png', '凭据或自定义端口'],
+            ['https://localhost/unsafe.png', '内网图片地址'],
+            ['https://127.0.0.1/unsafe.png', '内网图片地址'],
+            ['https://169.254.169.254/latest/meta-data', '内网图片地址'],
+        ] as const) {
+            const unsafeBodyCancel = vi.fn(async () => undefined);
+            await expect(fetchRemoteImageForOcr(
+                'https://pbs.twimg.com/media/unsafe.png',
+                async () => response({url: unsafeUrl, body: {cancel: unsafeBodyCancel} as never}),
+            )).rejects.toThrow(expectedError);
+            expect(unsafeBodyCancel).toHaveBeenCalledOnce();
+        }
     });
 
     it('流式 body 忽略空块并按顺序合并字节，超限时取消 reader', async () => {
@@ -378,7 +384,7 @@ describe('Offscreen 远程图片读取', () => {
             .resolves.toBe('data:image/png;base64,AQ==');
         expect(fetchMock).toHaveBeenCalledWith(
             'https://pbs.twimg.com/media/wrapper.png',
-            expect.objectContaining({credentials: 'omit', redirect: 'error', signal: expect.any(AbortSignal)}),
+            expect.objectContaining({credentials: 'omit', redirect: 'follow', signal: expect.any(AbortSignal)}),
         );
     });
 });

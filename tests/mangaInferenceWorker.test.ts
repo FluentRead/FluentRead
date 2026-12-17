@@ -867,4 +867,66 @@ describe('Worker 协作取消消息协议', () => {
         await cpuSecond;
         expect(secondDone).toBe(true);
     });
+
+    it('在 Worker 内应用 mirrorState 与 sync-mirror，使自定义镜像、偏好和测速降权真实影响模型下载源顺序', async () => {
+        const {modelDownloadSources, resetSharedModelMirrorPreferences} = await import('@/src/platform/http/modelDownloads');
+        const {resetMirrorProbeResults} = await import('@/src/core/edge-ai/mirrorPolicy');
+        const {resetPreferredMirrorOrigins} = await import('@/src/core/assets/mirrors');
+        try {
+            const url = 'https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/main/detection/PP-OCRv6_small_det.onnx';
+            const now = Date.now();
+            // 1. 请求附带 mirrorState（含自定义镜像 + 可达/不可达/aborted 测速）
+            await send({
+                requestId: 801,
+                type: 'prepare-ocr',
+                mirrorState: {
+                    preference: 'mirror',
+                    customMirrorUrl: 'https://mirror.example.com/hf',
+                    probes: [
+                        {id: 'hf-mirror', origin: 'https://hf-mirror.com', reachable: true, latencyMs: 25, probedAt: now},
+                        {id: 'custom', origin: 'https://mirror.example.com/hf', reachable: true, latencyMs: 10, probedAt: now},
+                        {id: 'huggingface', origin: 'https://huggingface.co', reachable: false, latencyMs: null, probedAt: now, error: 'timeout'},
+                        {id: 'modelscope', origin: 'https://modelscope.cn', reachable: false, latencyMs: null, probedAt: now, error: 'aborted'},
+                    ],
+                },
+            });
+            const ordered = modelDownloadSources(url);
+            expect(ordered[0]).toBe('https://mirror.example.com/hf/snowfluke/ppu-paddle-ocr-models/resolve/main/detection/PP-OCRv6_small_det.onnx');
+            expect(ordered[1]).toBe('https://hf-mirror.com/snowfluke/ppu-paddle-ocr-models/resolve/main/detection/PP-OCRv6_small_det.onnx');
+            expect(ordered.at(-1)).toBe(url);
+
+            // 2. 实时 sync-mirror 立即更新偏好（空 probes 不覆盖已有测速）
+            scope.onmessage!({
+                data: {
+                    requestId: 802,
+                    type: 'sync-mirror',
+                    cpu: false,
+                    mirrorState: {preference: 'official', customMirrorUrl: '', probes: []},
+                },
+            } as unknown as MessageEvent<MangaInferenceMessage>);
+            expect(modelDownloadSources(url)[0]).toBe('https://hf-mirror.com/snowfluke/ppu-paddle-ocr-models/resolve/main/detection/PP-OCRv6_small_det.onnx');
+
+            // 3. 新测速恢复 huggingface 可达且更快后，official 模式回到官方优先
+            scope.onmessage!({
+                data: {
+                    requestId: 803,
+                    type: 'sync-mirror',
+                    cpu: false,
+                    mirrorState: {
+                        preference: 'official',
+                        customMirrorUrl: '',
+                        probes: [
+                            {id: 'huggingface', origin: 'https://huggingface.co', reachable: true, latencyMs: 12, probedAt: now + 1000},
+                            {id: 'hf-mirror', origin: 'https://hf-mirror.com', reachable: true, latencyMs: 40, probedAt: now + 1000},
+                        ],
+                    },
+                },
+            } as unknown as MessageEvent<MangaInferenceMessage>);
+            expect(modelDownloadSources(url)[0]).toBe(url);
+        } finally {
+            resetSharedModelMirrorPreferences();
+            resetMirrorProbeResults();
+            resetPreferredMirrorOrigins();
+        }
+    });
 });

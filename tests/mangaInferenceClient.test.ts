@@ -199,7 +199,8 @@ describe('漫画独立 Worker 客户端', () => {
         const painter = client.prepare('inpaint');
         await flush();
         const worker = workers[0];
-        expect(worker.latest).toEqual({type: 'prepare-ocr', requestId: 1, cpu: false});
+        const defaultMirror = {preference: 'auto', customMirrorUrl: '', probes: []};
+        expect(worker.latest).toEqual({type: 'prepare-ocr', requestId: 1, cpu: false, mirrorState: defaultMirror});
         expect(worker.postMessage).toHaveBeenCalledOnce();
         worker.emit({stage: 'preparing', percent: 0});
         worker.emit({stage: 'initializing'});
@@ -207,7 +208,7 @@ describe('漫画独立 Worker 客户端', () => {
         worker.emit();
         await ocr;
         await flush();
-        expect(worker.latest).toEqual({type: 'prepare-inpaint', requestId: 2, cpu: false});
+        expect(worker.latest).toEqual({type: 'prepare-inpaint', requestId: 2, cpu: false, mirrorState: defaultMirror});
         worker.emit({stage: 'preparing', percent: 75});
         worker.emit();
         await painter;
@@ -238,7 +239,7 @@ describe('漫画独立 Worker 客户端', () => {
         workers[0].emit({success: false, error: 'GPU device lost'});
         await flush();
         expect(workers[0].terminate).toHaveBeenCalledOnce();
-        expect(workers[1].latest).toEqual({type: 'recognize', image: 'same-page', requestId: 2, cpu: true});
+        expect(workers[1].latest).toEqual({type: 'recognize', image: 'same-page', requestId: 2, cpu: true, mirrorState: {preference: 'auto', customMirrorUrl: '', probes: []}});
         workers[1].emit({success: true, result: {results: []}});
         await expect(result).resolves.toEqual({results: []});
         const next = client.prepare('ocr');
@@ -1280,5 +1281,50 @@ describe('漫画推理协作取消与端口清理', () => {
         await expect(client.request({type: 'recognize'}, undefined, undefined, undefined, async () => ({type: 'recognize', bitmap: failedBitmap})))
             .rejects.toThrow('post failed');
         expect(failedBitmap.close).toHaveBeenCalledOnce();
+    });
+
+    it('将共享镜像偏好与测速状态附加到模型下载请求，并支持向活跃 Worker 实时推送 syncMirrorState', async () => {
+        const {setSharedModelMirrorPreferences, resetSharedModelMirrorPreferences} = await import('@/src/platform/http/modelDownloads');
+        const {recordMirrorProbeResults, resetMirrorProbeResults} = await import('@/src/core/edge-ai/mirrorPolicy');
+        try {
+            const probe = {id: 'hf-mirror' as const, origin: 'https://hf-mirror.com', reachable: true, latencyMs: 18, probedAt: Date.now()};
+            setSharedModelMirrorPreferences({preference: 'mirror', customMirrorUrl: 'https://mirror.example.com/hf'});
+            recordMirrorProbeResults([probe]);
+
+            const {client, workers} = harness();
+            // 无活跃 Worker 时 syncMirrorState 为空操作
+            client.syncMirrorState();
+            expect(workers).toHaveLength(0);
+
+            const prep = client.prepare('ocr');
+            await flush();
+            expect(workers[0].latest.mirrorState).toEqual({
+                preference: 'mirror',
+                customMirrorUrl: 'https://mirror.example.com/hf',
+                probes: [probe],
+            });
+            workers[0].emit();
+            await prep;
+
+            // 显式携带 mirrorState 时保留调用方快照
+            const explicitMirror = {preference: 'official' as const, customMirrorUrl: '', probes: []};
+            const rec = client.request({type: 'recognize', image: 'page', mirrorState: explicitMirror});
+            await flush();
+            expect(workers[0].latest.mirrorState).toEqual(explicitMirror);
+            workers[0].emit({success: true, result: {results: []}});
+            await rec;
+
+            // 活跃 Worker 收到实时 syncMirrorState 推送，发送失败安全吞下
+            client.syncMirrorState({preference: 'official', customMirrorUrl: 'https://custom2.example.com', probes: []});
+            expect(workers[0].latest).toMatchObject({
+                type: 'sync-mirror',
+                mirrorState: {preference: 'official', customMirrorUrl: 'https://custom2.example.com', probes: []},
+            });
+            workers[0].postMessage.mockImplementationOnce(() => { throw new Error('worker closed'); });
+            expect(() => client.syncMirrorState()).not.toThrow();
+        } finally {
+            resetSharedModelMirrorPreferences();
+            resetMirrorProbeResults();
+        }
     });
 });

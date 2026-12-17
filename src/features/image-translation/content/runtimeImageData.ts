@@ -5,7 +5,7 @@
  * 模块边界：仅操作传入的 HTMLImageElement 与取消/超时信号；不读写运行时状态或覆盖层 DOM。
  */
 import {fetchImageInExtension} from '@/src/features/image-translation/services/client';
-import {fetchPageImageForOcr, MAX_REMOTE_IMAGE_BYTES} from '@/src/features/image-translation/services/remoteImage';
+import {fetchPageImageForOcr, MAX_REMOTE_IMAGE_BYTES, normalizeRemoteImageUrl} from '@/src/features/image-translation/services/remoteImage';
 import {encodeImageCanvas} from '@/src/features/image-translation/services/imageEncoding';
 import {withImageSourceAuthorization} from './sourceAuthorization';
 import {
@@ -137,9 +137,44 @@ function isSameOriginHttpSource(source: string): boolean {
     }
 }
 
+function shouldPreferExtensionFetch(source: string): boolean {
+    if (import.meta.env.BROWSER === 'userscript') return false;
+    try {
+        normalizeRemoteImageUrl(source);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** 先使用网页自己的 CORS 权限读取，整个网络与响应体阶段都可取消且有时限。 */
 export function readPageImageInCors(source: string, signal?: AbortSignal, timeoutMs = IMAGE_READ_TIMEOUT_MS): Promise<string> {
     return fetchPageImageForOcr(source, signal, timeoutMs);
+}
+
+async function readCrossOriginImageSource(
+    image: HTMLImageElement,
+    source: string,
+    deadline: number,
+    options: {readonly signal?: AbortSignal; readonly timeoutMs?: number},
+): Promise<string> {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error('图片读取超时');
+    if (shouldPreferExtensionFetch(source)) {
+        return withImageSourceAuthorization(image, source, options.signal, (requestId) =>
+            fetchImageInExtension(source, {...options, requestId, timeoutMs: remaining}));
+    }
+    try {
+        return await readPageImageInCors(source, options.signal, remaining);
+    } catch (readError) {
+        if (options.signal?.aborted) throw createImageAbortError();
+        // 只有未取得响应的网络/CORS 失败可以改走扩展权限，保留状态、超限、解码和流错误。
+        if (!(readError instanceof TypeError)) throw readError;
+        const extRemaining = deadline - performance.now();
+        if (extRemaining <= 0) throw new Error('图片读取超时');
+        return withImageSourceAuthorization(image, source, options.signal, (requestId) =>
+            fetchImageInExtension(source, {...options, requestId, timeoutMs: extRemaining}));
+    }
 }
 
 export async function readAuthorizedImage(
@@ -151,17 +186,7 @@ export async function readAuthorizedImage(
     const budget = typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
         ? Math.max(1, Math.min(options.timeoutMs, IMAGE_READ_TIMEOUT_MS)) : IMAGE_READ_TIMEOUT_MS;
     const deadline = performance.now() + budget;
-    try {
-        return await readPageImageInCors(source, options.signal, budget);
-    } catch (readError) {
-        if (options.signal?.aborted) throw createImageAbortError();
-        // 只有未取得响应的网络/CORS 失败可以改走扩展权限，保留状态、超限、解码和流错误。
-        if (!(readError instanceof TypeError)) throw readError;
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) throw new Error('图片读取超时');
-        return withImageSourceAuthorization(image, source, options.signal, (requestId) =>
-            fetchImageInExtension(source, {...options, requestId, timeoutMs: remaining}));
-    }
+    return readCrossOriginImageSource(image, source, deadline, options);
 }
 
 function readBlobAsDataUrl(blob: Blob, deadline: number, signal?: AbortSignal): Promise<string> {
@@ -285,19 +310,7 @@ export async function getImageData(
         canvas.height = 0;
         const source = image.currentSrc || image.src;
         if (!source) throw new Error('图片地址不可用');
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) throw new Error('图片读取超时');
-        try {
-            return await fetchPageImageForOcr(source, options.signal, remaining);
-        } catch (readError) {
-            if (options.signal?.aborted) throw createImageAbortError();
-            // 只有未取得响应的网络/CORS 失败可以改走扩展权限，保留状态、超限、解码和流错误。
-            if (!(readError instanceof TypeError)) throw readError;
-            const extRemaining = deadline - performance.now();
-            if (extRemaining <= 0) throw new Error('图片读取超时');
-            return withImageSourceAuthorization(image, source, options.signal, (requestId) =>
-                fetchImageInExtension(source, {...options, requestId, timeoutMs: extRemaining}));
-        }
+        return readCrossOriginImageSource(image, source, deadline, options);
     } finally {
         canvas.width = 0;
         canvas.height = 0;

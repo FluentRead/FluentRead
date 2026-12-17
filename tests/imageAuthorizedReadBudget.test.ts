@@ -21,7 +21,8 @@ import {config} from '@/src/services/config/store';
 import {mountImageTranslator, unmountImageTranslator, toggleMangaTranslation, subscribeMangaTranslation} from '@/src/features/image-translation/content/runtime';
 
 const PAGE_URL = 'https://reader.fixture.com/chapter/1';
-const SOURCE_URL = 'https://images.fixture.com/long.png';
+const SOURCE_URL = 'http://images.fixture.com/long.png';
+const HTTPS_SOURCE_URL = 'https://images.fixture.com/long.png';
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=';
 const WALL_START = 1_700_000_000_000;
 const directions = ['backward', 'forward'] as const;
@@ -41,11 +42,11 @@ type Listener = (message: unknown, sender: {id?: string}, respond: (value: unkno
 let monotonic = 0;
 let cleanup: (() => Promise<void>) | undefined;
 
-function mountLongImage() {
+function mountLongImage(sourceUrl = SOURCE_URL) {
     const {document, window: dom} = parseHTML('<html><head><title>Clock fixture</title></head><body><main><img class="chapter-page" /></main></body></html>');
     Object.defineProperties(document, {URL: {value: PAGE_URL}, hidden: {value: false}, visibilityState: {value: 'visible'}});
     const image = document.querySelector('img') as HTMLImageElement;
-    image.src = SOURCE_URL;
+    image.src = sourceUrl;
     Object.defineProperties(image, {
         complete: {value: true}, naturalWidth: {value: 400}, naturalHeight: {value: 6000},
         currentSrc: {get: () => image.src}, offsetWidth: {value: 400}, offsetHeight: {value: 6000},
@@ -278,5 +279,16 @@ describe('长漫画图片授权读取的总时间预算', () => {
         expect(env.messages.filter(value => value.type === 'fluentReadImageTranslate')).toHaveLength(0);
         expect(env.image.src).toBe(SOURCE_URL);
         expect(env.canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
+    });
+    it('扩展环境下跨域 HTTPS 长漫画图片跳过页面 CORS fetch 直接走授权后台读取', async () => {
+        const env = mountLongImage(HTTPS_SOURCE_URL);
+        await observePublic(() => env.messages.some(message => message.type === 'fluentReadImageFetch'), 'https segment enters extension fetch directly');
+        expect(env.pageFetch).not.toHaveBeenCalled();
+        expect(env.authorizations).toEqual([{valid: true}]);
+        const message = env.messages.find(item => item.type === 'fluentReadImageFetch')!;
+        expect(message).toMatchObject({url: HTTPS_SOURCE_URL, timeoutMs: 15_000});
+        env.extension.resolve({success: true, image: PNG});
+        await observePublic(() => env.statuses.at(-1)?.pending === false && env.statuses.at(-1)?.completed === 1, 'https session completes');
+        expect(env.messages.filter(item => item.type === 'fluentReadImageTranslate')).toHaveLength(1);
     });
 });

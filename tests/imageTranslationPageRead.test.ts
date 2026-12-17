@@ -25,7 +25,7 @@ class Reader {
 }
 beforeEach(() => {readers.length = 0;});
 
-function canvasFixture(width = 400, height = 200, readable = true) {
+function canvasFixture(width = 400, height = 200, readable = true, url = 'https://images.example.test/photo.png') {
     const context = {drawImage: vi.fn(), getImageData: vi.fn(() => {
         if (!readable) throw new DOMException('Tainted canvas', 'SecurityError');
         return {};
@@ -35,14 +35,14 @@ function canvasFixture(width = 400, height = 200, readable = true) {
             if (!readable) throw new DOMException('Tainted canvas', 'SecurityError');
             callback(new Blob(['fixture'], {type: 'image/png'}));
         })};
-    const image = {isConnected: true, getAttribute: () => null, naturalWidth: width, naturalHeight: height, currentSrc: 'https://images.example.test/photo.png', src: 'https://images.example.test/photo.png'} as unknown as HTMLImageElement;
+    const image = {isConnected: true, getAttribute: () => null, naturalWidth: width, naturalHeight: height, currentSrc: url, src: url} as unknown as HTMLImageElement;
     vi.stubGlobal('document', {URL: 'https://page.example.com/', createElement: vi.fn(() => canvas)});
     vi.stubGlobal('browser', {runtime: {id: 'test-id', onMessage: {addListener: vi.fn(), removeListener: vi.fn()}}});
     vi.stubGlobal('FileReader', Reader);
     return {canvas, context, image};
 }
 
-afterEach(() => {remote.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();});
+afterEach(() => {remote.mockReset(); vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();});
 
 describe('图片像素读取与网页 CORS 权限', () => {
     it('宿主页等待异步 PNG，取消即释放画布、保留原图且迟到 Blob 不再读取或联网', async () => {
@@ -85,7 +85,7 @@ describe('图片像素读取与网页 CORS 权限', () => {
     });
 
     it('绘制、CORS 与扩展回退共享读取预算，不为每次回退重新计时', async () => {
-        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance']}); const env = canvasFixture(400, 200, false);
+        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance']}); const env = canvasFixture(400, 200, false, 'http://images.example.test/photo.png');
         env.context.drawImage.mockImplementationOnce(() => {vi.advanceTimersByTime(40);});
         vi.stubGlobal('fetch', vi.fn(() => new Promise((_resolve, reject) => {setTimeout(() => reject(new TypeError('CORS denied')), 40);})));
         remote.mockResolvedValue('data:image/png;base64,remote');
@@ -97,7 +97,7 @@ describe('图片像素读取与网页 CORS 权限', () => {
     });
 
     it('系统时钟后调也不延长扩展回退的剩余读取预算', async () => {
-        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance']}); const env = canvasFixture(400, 200, false);
+        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance']}); const env = canvasFixture(400, 200, false, 'http://images.example.test/photo.png');
         vi.stubGlobal('fetch', vi.fn(() => {
             vi.setSystemTime(Date.now() - 3_600_000);
             return new Promise((_resolve, reject) => {setTimeout(() => reject(new TypeError('CORS denied')), 40);});
@@ -126,7 +126,7 @@ describe('图片像素读取与网页 CORS 权限', () => {
 
     it.each(['before-cors', 'before-extension'])('在 %s 耗尽预算时不启动下一次读取', async stage => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance']});
-        const env = canvasFixture(400, 200, false); const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+        const env = canvasFixture(400, 200, false, 'http://images.example.test/photo.png'); const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
         let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
         if (stage === 'before-cors') {
             // 原生编码同步抛污染异常期间，时钟可以前进，但任务队列中的超时回调尚不能执行。
@@ -177,19 +177,38 @@ describe('图片像素读取与网页 CORS 权限', () => {
         expect(document.createElement).toHaveBeenCalledOnce();
     });
 
-    it('无 crossOrigin 导致的污染先用网页 CORS 重读，成功后无需调用扩展权限', async () => {
+    it('扩展环境下公网跨域 HTTPS 污染画布直接走授权后台读取，不触发宿主页 CORS 控制台报错', async () => {
+        const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+        remote.mockResolvedValue('data:image/png;base64,remote-https');
+        const env = canvasFixture(400, 200, false, 'https://images.fixture.com/photo.png');
+        await expect(getImageData(env.image, {timeoutMs: 100})).resolves.toBe('data:image/png;base64,remote-https');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(remote).toHaveBeenCalledWith(env.image.src, {requestId: expect.stringMatching(/^image-source-/), timeoutMs: expect.any(Number)});
+        expect(browser.runtime.onMessage.removeListener).toHaveBeenCalledOnce();
+    });
+
+    it('油猴环境、HTTP 或非公网/自定义端口 HTTPS 跨域污染画布先用网页 CORS 重读，成功后无需调用扩展权限', async () => {
         const fetch = vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2]), {headers: {'content-type': 'image/png'}}));
         vi.stubGlobal('fetch', fetch);
-        const env = canvasFixture(400, 200, false); const controller = new AbortController();
-        await expect(getImageData(env.image, {signal: controller.signal})).resolves.toBe('data:image/png;base64,AQI=');
-        expect(fetch).toHaveBeenCalledWith(env.image.src, {mode: 'cors', credentials: 'omit', redirect: 'follow', signal: expect.any(AbortSignal)});
+        for (const url of ['http://images.example.test/photo.png', 'https://localhost:8443/photo.png', 'https://192.168.1.10/photo.png']) {
+            fetch.mockResolvedValueOnce(new Response(new Uint8Array([1, 2]), {headers: {'content-type': 'image/png'}}));
+            const env = canvasFixture(400, 200, false, url); const controller = new AbortController();
+            await expect(getImageData(env.image, {signal: controller.signal})).resolves.toBe('data:image/png;base64,AQI=');
+            expect(fetch).toHaveBeenLastCalledWith(url, {mode: 'cors', credentials: 'omit', redirect: 'follow', signal: expect.any(AbortSignal)});
+            expect(remote).not.toHaveBeenCalled();
+        }
+
+        vi.stubEnv('BROWSER', 'userscript');
+        const userscriptEnv = canvasFixture(400, 200, false, 'https://images.fixture.com/photo.png');
+        fetch.mockResolvedValueOnce(new Response(new Uint8Array([3, 4]), {headers: {'content-type': 'image/png'}}));
+        await expect(getImageData(userscriptEnv.image)).resolves.toBe('data:image/png;base64,AwQ=');
         expect(remote).not.toHaveBeenCalled();
     });
 
-    it('页面 CORS 被拒绝才授权当前图片交给后台，取消后不能触发该回退', async () => {
+    it('HTTP 页面 CORS 被拒绝才授权当前图片交给后台，取消后不能触发该回退', async () => {
         const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch')); vi.stubGlobal('fetch', fetch);
         remote.mockResolvedValue('data:image/png;base64,remote');
-        const env = canvasFixture(400, 200, false);
+        const env = canvasFixture(400, 200, false, 'http://images.example.test/photo.png');
         await expect(getImageData(env.image)).resolves.toBe('data:image/png;base64,remote');
         expect(remote).toHaveBeenCalledWith(env.image.src, {requestId: expect.stringMatching(/^image-source-/), timeoutMs: expect.any(Number)});
         expect(browser.runtime.onMessage.removeListener).toHaveBeenCalledOnce();
@@ -205,7 +224,7 @@ describe('图片像素读取与网页 CORS 权限', () => {
             [200, {'content-type': 'text/html'}, '不是图片'],
             [200, {'content-type': 'image/png', 'content-length': String(MAX_REMOTE_IMAGE_BYTES + 1)}, '过大'],
         ] as const) {
-            const env = canvasFixture(400, 200, false);
+            const env = canvasFixture(400, 200, false, 'http://images.example.test/photo.png');
             vi.stubGlobal('fetch', vi.fn(async () => new Response('', {status, headers})));
             await expect(getImageData(env.image)).rejects.toThrow(message);
             expect(remote).not.toHaveBeenCalled();
@@ -214,7 +233,7 @@ describe('图片像素读取与网页 CORS 权限', () => {
         env.canvas.toBlob.mockImplementationOnce(() => {throw new Error('encode failed');});
         await expect(getImageData(env.image)).rejects.toThrow('encode failed');
         expect(remote).not.toHaveBeenCalled();
-        const tainted = canvasFixture(400, 200, false);
+        const tainted = canvasFixture(400, 200, false, 'http://images.example.test/photo.png');
         vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, headers: new Headers({'content-type': 'image/png'}), body: null,
             arrayBuffer: async () => {throw new TypeError('body disconnected');}})));
         await expect(getImageData(tainted.image)).rejects.toThrow('body disconnected');
@@ -222,7 +241,7 @@ describe('图片像素读取与网页 CORS 权限', () => {
     });
 
     it('CORS 请求悬挂时主动终止请求并保留超时，不再启动后台抓图', async () => {
-        vi.useFakeTimers(); const env = canvasFixture(400, 200, false); let signal!: AbortSignal;
+        vi.useFakeTimers(); const env = canvasFixture(400, 200, false, 'http://images.example.test/photo.png'); let signal!: AbortSignal;
         vi.stubGlobal('fetch', vi.fn((_url, init) => {signal = init.signal; return new Promise(() => {});}));
         const pending = getImageData(env.image, {timeoutMs: 100});
         const failed = expect(pending).rejects.toMatchObject({name: 'TimeoutError', message: '图片读取超时'});

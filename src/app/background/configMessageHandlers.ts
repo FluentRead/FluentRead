@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/configMessageHandlers.ts
  * 文件职责：集中组装后台配置消息处理器，使保存、翻译计数、历史恢复和自动备份恢复共享同一条修改队列。
- * 主要内容：连接配置 store 与配置消息 handler，让保存与补丁批次复用持久化实例；云同步处理器采用零动态 import 的首次消息或自动同步闹钟按需实例化，同时登记官方规则的读取及更新入口，并在非 Chrome 构建中通过编译期裁剪跳过 Google Drive 同步运行时以降低后台冷启动开销。
+ * 主要内容：连接配置 store 与配置消息 handler，让保存与补丁批次复用持久化实例；云同步处理器采用零动态 import 的首次消息或自动同步闹钟按需实例化，当 FluentRead 云处于关闭状态时改由静态禁用 handler 拦截并清理遗留自动同步闹钟，同时登记官方规则的读取及更新入口，并在非 Chrome 构建中通过编译期裁剪跳过 Google Drive 同步运行时以降低后台冷启动开销。
  * 模块边界：本文件属于后台 composition root，只负责依赖接线；消息参数校验位于 handlers，配置归一化、持久化和恢复规则位于 services/config。
  */
 import {
@@ -25,7 +25,11 @@ import {ONEDRIVE_MESSAGE_TYPE} from '@/src/platform/onedrive/constants';
 import {DROPBOX_SYNC_MESSAGE_TYPE} from '@/src/platform/dropbox/constants';
 import {BROWSER_SYNC_MESSAGE_TYPE} from '@/src/platform/browser-sync/constants';
 import {GITHUB_GIST_MESSAGE_TYPE} from '@/src/platform/github-gist/constants';
-import {FLUENTREAD_CLOUD_AUTO_SYNC_ALARM, FLUENTREAD_CLOUD_MESSAGE_TYPE} from '@/src/platform/fluentread-cloud/types';
+import {
+    FLUENTREAD_CLOUD_AUTO_SYNC_ALARM,
+    FLUENTREAD_CLOUD_MESSAGE_TYPE,
+    resolveFluentReadCloudEnabled,
+} from '@/src/platform/fluentread-cloud/types';
 import {createGoogleDriveSyncRuntime} from './googleDriveSyncRuntime';
 import {createWebDavBackupRuntime} from './webDavBackupRuntime';
 import {createOneDriveSyncRuntime} from './oneDriveSyncRuntime';
@@ -61,6 +65,27 @@ const WEBDAV_AUTO_SYNC_ALARM = 'fluentread-cloud-auto-sync' as const;
 const BROWSER_SYNC_AUTO_SYNC_ALARM = 'fluentread-cloud-auto-sync:browser-sync' as const;
 const GITHUB_GIST_AUTO_SYNC_ALARM = 'fluentread-cloud-auto-sync:github-gist' as const;
 const GOOGLE_DRIVE_CHROME_ONLY_REASON = 'Google Drive 同步仅支持桌面版 Google Chrome；请改用 WebDAV 或本地备份。';
+const FLUENTREAD_CLOUD_DISABLED_REASON = 'FluentRead 云同步暂未开放。';
+
+function createDisabledFluentReadCloudHandler<TContext extends ConfigPersistenceContext>(): BackgroundMessageHandler<TContext> {
+    return {
+        type: FLUENTREAD_CLOUD_MESSAGE_TYPE,
+        async handle(_message, context) {
+            if (!isTrustedSettingsSender(context.sender, browser.runtime.id, browser.runtime.getURL('options.html'))) {
+                return {
+                    success: false,
+                    code: 'UNAUTHORIZED',
+                    error: 'FluentRead 云同步仅允许从扩展设置页面操作。',
+                };
+            }
+            return {
+                success: false,
+                code: 'UNAVAILABLE',
+                error: FLUENTREAD_CLOUD_DISABLED_REASON,
+            };
+        },
+    };
+}
 
 function createUnsupportedGoogleDriveSyncHandler<TContext extends ConfigPersistenceContext>(): BackgroundMessageHandler<TContext> {
     return {
@@ -118,19 +143,37 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         GITHUB_GIST_MESSAGE_TYPE,
         () => createGitHubGistSyncRuntime(mutations) as BackgroundMessageHandler<TContext>,
     );
-    const fluentReadCloudHandle = createLazySingleBackgroundHandlerHandle<TContext>(
-        FLUENTREAD_CLOUD_MESSAGE_TYPE,
-        () => createFluentReadCloudRuntime(mutations) as BackgroundMessageHandler<TContext>,
-    );
+    const fluentReadCloudEnabled = resolveFluentReadCloudEnabled(import.meta.env);
+    const fluentReadCloudHandle = fluentReadCloudEnabled
+        ? createLazySingleBackgroundHandlerHandle<TContext>(
+            FLUENTREAD_CLOUD_MESSAGE_TYPE,
+            () => createFluentReadCloudRuntime(mutations) as BackgroundMessageHandler<TContext>,
+        )
+        : undefined;
+    const fluentReadCloudHandler: BackgroundMessageHandler<TContext> = fluentReadCloudHandle?.handler
+        ?? createDisabledFluentReadCloudHandler<TContext>();
     const autoSyncAlarmHandlers: Record<string, LazySingleBackgroundHandlerHandle<TContext>> = {
         [WEBDAV_AUTO_SYNC_ALARM]: webDavHandle,
         [BROWSER_SYNC_AUTO_SYNC_ALARM]: browserSyncHandle,
         [GITHUB_GIST_AUTO_SYNC_ALARM]: githubGistHandle,
-        [FLUENTREAD_CLOUD_AUTO_SYNC_ALARM]: fluentReadCloudHandle,
+        ...(fluentReadCloudHandle ? {[FLUENTREAD_CLOUD_AUTO_SYNC_ALARM]: fluentReadCloudHandle} : {}),
     };
-    const alarms = (browser as unknown as {alarms?: {onAlarm?: {addListener?: (listener: (alarm: {name?: string}) => void) => void}}}).alarms;
+    const alarms = (browser as unknown as {
+        alarms?: {
+            clear?: (name: string) => Promise<boolean> | boolean;
+            onAlarm?: {addListener?: (listener: (alarm: {name?: string}) => void) => void};
+        };
+    }).alarms;
+    const clearDisabledFluentReadCloudAlarm = () => {
+        void Promise.resolve(alarms?.clear?.(FLUENTREAD_CLOUD_AUTO_SYNC_ALARM)).catch(() => undefined);
+    };
+    if (!fluentReadCloudEnabled) clearDisabledFluentReadCloudAlarm();
     alarms?.onAlarm?.addListener?.((alarm) => {
         const alarmName = typeof alarm?.name === 'string' ? alarm.name : '';
+        if (!fluentReadCloudEnabled && alarmName === FLUENTREAD_CLOUD_AUTO_SYNC_ALARM) {
+            clearDisabledFluentReadCloudAlarm();
+            return;
+        }
         const target = alarmName ? autoSyncAlarmHandlers[alarmName] : undefined;
         if (!target || target.isLoaded()) return;
         markPendingCloudAutoSyncAlarm(alarmName);
@@ -159,7 +202,7 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         dropboxHandler,
         browserSyncHandle.handler,
         githubGistHandle.handler,
-        fluentReadCloudHandle.handler,
+        fluentReadCloudHandler,
         createPopupStartupHandler({
             ready: configReady,
             getSetupCompleted: () => config.uiLanguageSetupCompleted,

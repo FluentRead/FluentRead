@@ -48,7 +48,12 @@ function harness(register?: (sender: ConfigPersistenceContext['sender']) => Prom
     return {handlers, send: (message: unknown, sender: unknown = extension) => listener(message, sender)};
 }
 beforeEach(() => {
-    vi.stubGlobal('browser', {runtime: {getURL: (path: string) => `chrome-extension://extension-id${path}`}});
+    vi.stubGlobal('browser', {
+        runtime: {
+            id: 'extension-id',
+            getURL: (path: string) => `chrome-extension://extension-id/${path.replace(/^\/+/u, '')}`,
+        },
+    });
     ports.ready = Promise.resolve();ports.historyReady = Promise.resolve();ports.backupReady = Promise.resolve();ports.revision = 7;
     ports.config.uiLanguageSetupCompleted = true;ports.config.marker = 'old';ports.coordinators.length = 0;
     for (const fn of [ports.prepareSave, ports.preparePatch, ports.save, ports.count, ports.history, ports.backup, ports.getItem, ports.drive, ports.webdav, ports.onedrive, ports.dropbox, ports.browserSync, ports.githubGist, ports.cloud]) fn.mockReset();
@@ -61,7 +66,7 @@ beforeEach(() => {
     ports.cloud.mockResolvedValue({success: true});
     ports.getItem.mockImplementation(async (key: string) => ({key, marker: 'safe', token: {secret: 'local-secret'}, nested: {apiKey: 'hidden', keep: true}}));
 });
-afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals();});
+afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals();vi.unstubAllEnvs();});
 
 describe('background config message composition', () => {
     it('routes public configuration with sanitized credentials, registers receivers, and restricts private records and popup', async () => {
@@ -115,7 +120,8 @@ describe('background config message composition', () => {
         expect(await h.send({type: 'persistConfigBatch', clientId: 'invalid-tail', patches: [patches[0], {...patches[1], expected: {wrong: 'field'}}]}, extension)).toMatchObject({success: false});
         expect(ports.save).toHaveBeenCalledTimes(4); // Invalid later entries must reject before the first write.
     });
-    it('shares mutation order across persistence, count, history, backup and remote commits, and recovers after failure', async () => {
+    it('shares mutation order across persistence, count, history, backup and remote commits when FluentRead Cloud is enabled, and recovers after failure', async () => {
+        vi.stubEnv('VITE_FLUENTREAD_CLOUD_ENABLED', 'true');
         const gate = deferred<void>(), events: string[] = [];const h = harness();
         ports.save.mockImplementation(async () => {events.push('save:start');await gate.promise;events.push('save:end');});
         ports.count.mockImplementationOnce(async () => {events.push('count:failed');throw new Error('count failed');});
@@ -184,6 +190,69 @@ describe('background config message composition', () => {
         } finally {
             vi.unstubAllEnvs();
         }
+    });
+
+    it('shields FluentRead Cloud by default with static UNAVAILABLE/UNAUTHORIZED responses and clears lingering auto-sync alarms without instantiating runtime', async () => {
+        const alarmListeners: Array<(alarm: {name?: string}) => void> = [];
+        const clear = vi.fn()
+            .mockRejectedValueOnce(new Error('alarms clear failed'))
+            .mockResolvedValue(true);
+        vi.stubGlobal('browser', {
+            runtime: {
+                id: 'extension-id',
+                getURL: (path: string) => `chrome-extension://extension-id/${path.replace(/^\/+/u, '')}`,
+            },
+            alarms: {
+                clear,
+                onAlarm: {addListener: (fn: (alarm: {name?: string}) => void) => alarmListeners.push(fn)},
+            },
+        });
+        const h = harness();
+        expect(clear).toHaveBeenCalledTimes(1);
+        expect(clear).toHaveBeenCalledWith('fluentread-cloud-sync-auto');
+        expect(ports.coordinators).toHaveLength(0);
+
+        expect(await h.send({type: 'fluentReadCloudSync', action: 'getStatus'}, web)).toEqual({
+            success: false,
+            code: 'UNAUTHORIZED',
+            error: 'FluentRead 云同步仅允许从扩展设置页面操作。',
+        });
+        expect(await h.send({type: 'fluentReadCloudSync', action: 'getStatus'}, extension)).toEqual({
+            success: false,
+            code: 'UNAVAILABLE',
+            error: 'FluentRead 云同步暂未开放。',
+        });
+        expect(ports.coordinators).toHaveLength(0);
+
+        // Lingering auto-sync alarm clears again and never instantiates FluentRead Cloud runtime
+        expect(alarmListeners).toHaveLength(1);
+        alarmListeners[0]!({name: 'fluentread-cloud-sync-auto'});
+        expect(clear).toHaveBeenCalledTimes(2);
+        expect(ports.coordinators).toHaveLength(0);
+    });
+
+    it('wires FluentRead Cloud auto-sync alarm when VITE_FLUENTREAD_CLOUD_ENABLED=true without clearing it on startup', async () => {
+        vi.stubEnv('VITE_FLUENTREAD_CLOUD_ENABLED', 'true');
+        const alarmListeners: Array<(alarm: {name?: string}) => void> = [];
+        const clear = vi.fn(async () => true);
+        vi.stubGlobal('browser', {
+            runtime: {
+                id: 'extension-id',
+                getURL: (path: string) => `chrome-extension://extension-id/${path.replace(/^\/+/u, '')}`,
+            },
+            alarms: {
+                clear,
+                onAlarm: {addListener: (fn: (alarm: {name?: string}) => void) => alarmListeners.push(fn)},
+            },
+        });
+        const h = harness();
+        expect(clear).not.toHaveBeenCalled();
+        expect(ports.coordinators).toHaveLength(0);
+
+        alarmListeners[0]!({name: 'fluentread-cloud-sync-auto'});
+        await vi.waitFor(() => expect(ports.coordinators).toHaveLength(1));
+        expect(await h.send({type: 'fluentReadCloudSync', action: 'getStatus'}, extension)).toEqual({success: true});
+        expect(ports.cloud).toHaveBeenCalledOnce();
     });
 
     it('installs the favorite-service shortcut when tabTranslationStates is passed', () => {

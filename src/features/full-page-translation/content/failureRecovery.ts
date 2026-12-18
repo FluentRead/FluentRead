@@ -55,7 +55,12 @@ export function classifyFullPageFailureReason(
     return 'unknown';
 }
 
+function hasConfiguredCredentialFlag(service: string, source: Config): boolean {
+    return source.configuredCredentialServices?.[service] === true;
+}
+
 function hasExplicitCredential(service: string, source: Config): boolean {
+    if (hasConfiguredCredentialFlag(service, source)) return true;
     if (source.token?.[service]?.trim()) return true;
     if (service === services.youdao && source.youdaoAppKey?.trim() && source.youdaoAppSecret?.trim()) return true;
     if (servicesType.isTencent(service) && source.tencentSecretId?.trim() && source.tencentSecretKey?.trim()) return true;
@@ -71,7 +76,7 @@ function isHealthyFallbackCandidate(
     if (isTranslationServiceDisabled(source.disabledTranslationServices, service)) return false;
     if (!isTranslationServiceAvailable(service)) return false;
     if (isCustomOpenAIProviderId(service) && !getCustomOpenAIProvider(source.customOpenAIProviders, service)) return false;
-    if (getMissingCredentialMessage(service, source)) return false;
+    if (!hasConfiguredCredentialFlag(service, source) && getMissingCredentialMessage(service, source)) return false;
     return true;
 }
 

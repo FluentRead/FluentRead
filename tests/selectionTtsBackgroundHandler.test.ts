@@ -988,6 +988,16 @@ describe('selection TTS metadata and progress routing', () => {
         const fbRes = await fb.router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-2'}, {sender: {tab: {id: 1}}});
         expect(fbRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav'}});
         expect(fallbackHandle.readBase64).toHaveBeenCalledOnce();
+        expect(fallbackHandle.release).toHaveBeenCalledOnce();
+
+        const failedFallbackHandle = makeHandleAudio('offscreen-h-2b', vi.fn(async () => { throw new Error('read failed'); }));
+        const failedFb = createSubject({
+            synthesize: vi.fn(async () => failedFallbackHandle),
+            playWithOffscreen: vi.fn(async () => { throw new Error('autoplay blocked'); }),
+        });
+        await expect(failedFb.router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-2b'}, {sender: {tab: {id: 1}}}))
+            .rejects.toThrow('read failed');
+        expect(failedFallbackHandle.release).toHaveBeenCalledOnce();
 
         const cancelHandle = makeHandleAudio('offscreen-h-3');
         const synthGate = deferred<typeof cancelHandle>();
@@ -1020,5 +1030,50 @@ describe('selection TTS metadata and progress routing', () => {
         );
         expect(pageRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav'}});
         expect(pageHandle.readBase64).toHaveBeenCalledOnce();
+        expect(pageHandle.release).toHaveBeenCalledOnce();
+    });
+
+    it('awaits cold-start ready before Edge/Google TTS and authorizes open_in_tab options page modeOverride only for trusted extension origin', async () => {
+        const readyGate = deferred<void>();
+        let mode = 'online-first';
+        const {dependencies, router} = createSubject({
+            ready: readyGate.promise,
+            getMode: () => mode,
+            playbackStateSender: {runtimeId: 'ext-tts', url: 'chrome-extension://ext-tts/offscreen.html'},
+        });
+        const edgePending = router.dispatch(
+            {type: SELECTION_TTS_MESSAGE_TYPE, text: 'hello', clientRequestId: 'ready-edge', modeOverride: 'local-only'},
+            {sender: {id: 'ext-tts', url: 'chrome-extension://ext-tts/options.html', tab: {id: 5}}},
+        );
+        const googlePending = router.dispatch(
+            {type: SELECTION_TTS_GOOGLE_MESSAGE_TYPE, text: 'hello', clientRequestId: 'ready-google'},
+            {sender: {id: 'ext-tts', url: 'https://example.com', tab: {id: 6}}},
+        );
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+        expect(dependencies.synthesize).not.toHaveBeenCalled();
+        expect(dependencies.playWithOffscreen).not.toHaveBeenCalled();
+
+        mode = 'local-only';
+        readyGate.resolve();
+        await expect(edgePending).resolves.toMatchObject({handled: true, response: {success: true, transport: 'offscreen'}});
+        expect(dependencies.synthesize).toHaveBeenCalledWith('hello', 'en-US', ['voice-a'], expect.any(AbortSignal), undefined, 'local-only');
+        await expect(googlePending).resolves.toEqual({handled: true, response: {success: false, error: '当前处于仅本地朗读模式'}});
+
+        // Untrusted senders (missing sender, foreign id, webpage origin, malformed URL) must NOT pass modeOverride.
+        for (const [index, sender] of [
+            undefined,
+            {id: 'other-ext', url: 'chrome-extension://ext-tts/options.html', tab: {id: 5}},
+            {id: 'ext-tts', url: 'https://example.com/options.html', tab: {id: 5}},
+            {id: 'ext-tts', url: 'not-a-valid-url', tab: {id: 5}},
+        ].entries()) {
+            vi.mocked(dependencies.synthesize).mockClear();
+            await router.dispatch(
+                {type: SELECTION_TTS_MESSAGE_TYPE, text: 'test', clientRequestId: `untrusted-${index}`, modeOverride: 'online-only'},
+                {sender},
+            );
+            expect(dependencies.synthesize).toHaveBeenCalledOnce();
+            expect(vi.mocked(dependencies.synthesize).mock.calls[0]).toHaveLength(4);
+            expect(vi.mocked(dependencies.synthesize).mock.calls[0]?.slice(0, 3)).toEqual(['test', 'en-US', ['voice-a']]);
+        }
     });
 });

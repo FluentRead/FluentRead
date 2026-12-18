@@ -371,5 +371,18 @@ describe('createModelCatalogHandler', () => {
         fetchModels.mockRejectedValueOnce(new Error('opaque upstream error 2'));
         const safeFallback = await handler.handle({type: FETCH_PROVIDER_MODELS_MESSAGE_TYPE, service: 'gemini'}, {});
         expect(safeFallback.success).toBe(false);
+
+        const guardedFetch = vi.fn();
+        const readyThen = vi.fn();
+        const guarded = createModelCatalogHandler({
+            ready: {then: readyThen} as unknown as Promise<void>,
+            fetchModels: guardedFetch,
+            formatError,
+            isSettingsSender: sender => sender?.id === 'ext',
+        });
+        const unauthorized = await guarded.handle({type: FETCH_PROVIDER_MODELS_MESSAGE_TYPE, service: 'gemini'}, {sender: {id: 'foreign'}});
+        expect(unauthorized).toMatchObject({success: false, diagnostic: {code: 'configuration'}});
+        expect(readyThen).not.toHaveBeenCalled();
+        expect(guardedFetch).not.toHaveBeenCalled();
     });
 });

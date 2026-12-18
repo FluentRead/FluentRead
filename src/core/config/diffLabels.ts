@@ -37,6 +37,7 @@ export const EXCLUDED_DIFF_FIELDS = new Set([
     // 关闭前偏好随快照保存，但不作为独立用户操作重复展示。
     'hoverShortcutBeforeDisable',
     'selectionTranslatorModeBeforeDisable',
+    'configuredCredentialServices',
     '__fluentConfigRevision',
 ]);
 

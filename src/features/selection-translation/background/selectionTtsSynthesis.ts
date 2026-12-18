@@ -36,6 +36,7 @@ export type SelectionTtsOnlineSourceSynthesizer = (
 ) => Promise<SelectionTtsAudio>;
 
 export interface SelectionTtsSynthesisDependencies {
+    readonly ready?: Promise<void>;
     readonly getMode: () => unknown;
     readonly getLocalVoice: () => unknown;
     readonly getOnlineVoices: () => unknown;
@@ -199,6 +200,8 @@ export function createSelectionTtsSynthesizer(
                         ? {...onlineAudio, fallbackFrom: 'local'}
                         : onlineAudio;
                 } catch (onlineError) {
+                    signal?.throwIfAborted();
+                    if (classifyTtsError(onlineError).kind === 'abort') throw onlineError;
                     throw new Error(`本地 TTS 和在线 TTS 均失败：${errorText(localError)}；${errorText(onlineError)}`);
                 }
             }
@@ -212,6 +215,8 @@ export function createSelectionTtsSynthesizer(
             try {
                 return await local(dependencies.onlineSynthesizers ? primaryOnlineSource : undefined);
             } catch (localError) {
+                signal?.throwIfAborted();
+                if (classifyTtsError(localError).kind === 'abort') throw localError;
                 if (localTtsErrorCode(localError) === LOCAL_TTS_MODEL_NOT_DOWNLOADED_CODE) {
                     const error = new LocalTtsModelNotDownloadedError();
                     error.message = `在线 TTS 失败；${error.message}`;
@@ -232,6 +237,10 @@ export function createSelectionTtsSynthesizer(
         modeOverride?: LocalTtsMode,
     ): Promise<SelectionTtsAudio> {
         signal?.throwIfAborted();
+        if (dependencies.ready) {
+            await dependencies.ready;
+            signal?.throwIfAborted();
+        }
         const mode = modeOverride !== undefined
             ? normalizeLocalTtsMode(modeOverride)
             : normalizeLocalTtsMode(dependencies.getMode());

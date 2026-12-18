@@ -1,4 +1,6 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {createRequire} from 'node:module';
+import {dirname} from 'node:path';
+import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import JSZip from 'jszip';
 import {PDFDocument} from 'pdf-lib';
 
@@ -24,6 +26,7 @@ vi.mock('@/src/services/translation/client', async original => ({
 
 import {getDocumentFormat, parseDocument, renderDocument} from '@/src/features/document-translation/core/document';
 import {createDocumentDownload, parseBinaryDocument, type PdfPageRasterizer} from '@/src/features/document-translation/services/binary';
+import {configurePdfResources, getPdfResources} from '@/src/features/document-translation/services/pdfResources';
 import {translateDocumentSegments} from '@/src/app/document-translation/runtime';
 import {
     DOCUMENT_BINARY_EXAMPLES,
@@ -31,6 +34,16 @@ import {
     loadBinaryExample,
     loadExample,
 } from './documentTranslationExamples';
+
+const pdfjsAssetRoot = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+
+beforeAll(() => {
+    configurePdfResources({assetRoot: pdfjsAssetRoot, workerUrl: getPdfResources().workerUrl});
+});
+
+afterAll(() => {
+    configurePdfResources();
+});
 
 const onePixelPng = Uint8Array.from(Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlY4AAAAASUVORK5CYII=',

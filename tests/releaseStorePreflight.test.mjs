@@ -109,7 +109,6 @@ async function createStoreFixture(t) {
                 strict_min_version: '140.0',
                 data_collection_permissions: {
                     required: ['websiteContent', 'authenticationInfo', 'personalCommunications'],
-                    optional: ['personallyIdentifyingInfo'],
                 },
             },
         },
@@ -264,14 +263,39 @@ test('store review preflight catches undocumented permissions, Edge Chrome-field
         assert.equal(ffRes.passed, false);
         assert.ok(ffRes.results[0].errors.some(err => err.includes('must be declared in optional_permissions')));
 
-        // Missing optional data_collection_permissions entry must fail Firefox preflight
+        // Unexpected optional data_collection_permissions entry must fail Firefox preflight
         ffManifest.permissions = ffManifest.permissions.filter(p => p !== 'downloads');
         ffManifest.optional_permissions = ['downloads'];
-        ffManifest.browser_specific_settings.gecko.data_collection_permissions.optional = [];
+        ffManifest.browser_specific_settings.gecko.data_collection_permissions.optional = ['personallyIdentifyingInfo'];
         await writeFile(ffManifestPath, JSON.stringify(ffManifest));
         const ffOptRes = await runStoreReviewPreflight({root, targets: ['firefox-amo']});
         assert.equal(ffOptRes.passed, false);
         assert.ok(ffOptRes.results[0].errors.some(err => err.includes('data_collection_permissions.optional mismatch')));
+
+        // Broken privacySection anchor and missing privacySection document must fail preflight
+        const disclosuresPath = path.join(root, 'scripts/release/store-disclosures.json');
+        const originalDisclosures = await readFile(disclosuresPath, 'utf8');
+        const brokenAnchorDisclosures = JSON.parse(originalDisclosures);
+        brokenAnchorDisclosures.permissions.downloads.privacySection = 'docs/en/guide/privacy.md#nonexistent-anchor';
+        await writeFile(disclosuresPath, JSON.stringify(brokenAnchorDisclosures, null, 2));
+        const brokenAnchorRes = await runStoreReviewPreflight({root, targets: ['chrome']});
+        assert.equal(brokenAnchorRes.passed, false);
+        assert.ok(brokenAnchorRes.results[0].errors.some(err => err.includes('Broken privacySection anchor "#nonexistent-anchor"')));
+
+        const missingDocDisclosures = JSON.parse(originalDisclosures);
+        missingDocDisclosures.permissions.storage.privacySection = 'docs/en/guide/missing-privacy.md#what-stays-local';
+        await writeFile(disclosuresPath, JSON.stringify(missingDocDisclosures, null, 2));
+        const missingDocRes = await runStoreReviewPreflight({root, targets: ['chrome']});
+        assert.equal(missingDocRes.passed, false);
+        assert.ok(missingDocRes.results[0].errors.some(err => err.includes('Missing privacySection document "docs/en/guide/missing-privacy.md"')));
+
+        const traversalDisclosures = JSON.parse(originalDisclosures);
+        traversalDisclosures.permissions.storage.privacySection = '../outside.md#heading';
+        await writeFile(disclosuresPath, JSON.stringify(traversalDisclosures, null, 2));
+        const traversalRes = await runStoreReviewPreflight({root, targets: ['chrome']});
+        assert.equal(traversalRes.passed, false);
+        assert.ok(traversalRes.results[0].errors.some(err => err.includes('escapes repository root')));
+        await writeFile(disclosuresPath, originalDisclosures);
 
         // Stale manifest.version across Chrome/Edge/Firefox/Safari
         for (const [target, rel] of [

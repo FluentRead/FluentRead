@@ -8,7 +8,7 @@ export function dictionaryDocument(html: string, css: string, dark: boolean, doc
     const template = doc.createElement('template');
     template.innerHTML = html.slice(0, 524288);
     const safeData = (value: string) => /^data:(?:image\/(?:png|jpeg|gif|webp|svg\+xml)|audio\/(?:mpeg|ogg|wav)|font\/(?:woff2?));base64,[a-zA-Z0-9+/=]+$/.test(value);
-    const cleanCss = (value: string) => value.replace(/@import\b[^;]*(?:;|$)/gi, '').replace(/url\(\s*(["']?)(.*?)\1\s*\)/gi, (_match, _quote: string, url: string) => safeData(url) ? `url("${url}")` : 'none').replace(/<\/style/gi, '');
+    const cleanCss = (value: string) => value.replace(/@import\b[^;]*(?:;|$)/gi, '').replace(/url\(\s*(["']?)(.*?)\1\s*\)/gi, (_match, _quote: string, url: string) => safeData(url) ? `url("${url}")` : 'none').replace(/</g, '\\3c ');
     for (const node of template.content.querySelectorAll('*')) {
         if (['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'META', 'LINK', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'SVG', 'MATH'].includes(node.tagName)) {node.remove(); continue;}
         if (node.tagName === 'STYLE') node.textContent = cleanCss(node.textContent || '');

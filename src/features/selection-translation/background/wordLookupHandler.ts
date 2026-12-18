@@ -32,6 +32,7 @@ export interface WordCardTranslationRequest {
 }
 
 export interface SelectionWordLookupDependencies {
+    readonly ready?: Promise<void>;
     readonly lookupWord: (word: string) => Promise<WordCardData | null>;
     readonly getDefaultTargetLanguage: () => string;
     readonly translate: (request: WordCardTranslationRequest) => Promise<string | string[]>;
@@ -154,13 +155,14 @@ export function createSelectionWordLookupHandler(
         type: SELECTION_WORD_LOOKUP_MESSAGE_TYPE,
         async handle(message) {
             const word = parseWord(message.word);
+            if (message.translateFields !== undefined && typeof message.translateFields !== 'boolean') {
+                throw new TypeError('单词查询 translateFields 必须是布尔值');
+            }
+            if (dependencies.ready) await dependencies.ready;
             const targetLanguage = parseTargetLanguage(
                 message.targetLanguage,
                 dependencies.getDefaultTargetLanguage(),
             );
-            if (message.translateFields !== undefined && typeof message.translateFields !== 'boolean') {
-                throw new TypeError('单词查询 translateFields 必须是布尔值');
-            }
             const card = await dependencies.lookupWord(word);
             return {
                 success: true,

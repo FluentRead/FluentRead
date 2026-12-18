@@ -267,13 +267,38 @@ describe('局部翻译切换', () => {
             action: 'translated', translated: 1, failed: 2, unchanged: 2, restored: 0,
         });
 
-        // 目标语言段落不再算作待翻译；失败、异常与被占用的段落仍可再次点选重试。
+        // 仅 unchanged（目标语言段落）记为已确认无需翻译；empty 响应、失败、异常与被占用的段落仍可再次点选重试。
         own(owned.element, 'loading');
-        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({active: 2, pending: 2, total: 6, action: 'translate'});
+        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({active: 2, pending: 3, total: 6, action: 'translate'});
 
         // 原文变化后，之前“无需翻译”的记忆失效。
         same.element.textContent = 'changed text';
-        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({pending: 3});
+        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({pending: 4});
+    });
+
+    it('unchanged 记忆随全页恢复与 SPA 路由切换自动重置，而 empty 响应不写入 settledCandidates', async () => {
+        const same = candidate(element('settled-same', 0, root));
+        const empty = candidate(element('settled-empty', 30, root));
+        harness.discoveries.content = steps([same, empty]);
+        harness.translateTarget.mockImplementation(async (item: FakeCandidate) => (
+            item === same ? {status: 'unchanged', source: 'settled-same'} : {status: 'empty'}
+        ));
+        await expect(toggleTranslationSection(root as unknown as Element)).resolves.toMatchObject({
+            action: 'translated', unchanged: 2,
+        });
+        // empty 不应进入 settledCandidates，仅 same 处于已确认态。
+        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({total: 2, pending: 1, action: 'translate'});
+
+        // SPA 路由切换递增 renderCommitGeneration 后，same 的 settled 记忆自动失效。
+        harness.requestSession.renderCommitGeneration += 1;
+        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({total: 2, pending: 2, action: 'translate'});
+
+        // 重新标记 same 为 unchanged 后，全页恢复更换 requestSession 实例也必须重置 settledCandidates。
+        harness.discoveries.content = steps([same]);
+        await toggleTranslationSection(root as unknown as Element);
+        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({total: 1, pending: 0, action: 'settled'});
+        harness.requestSession = {requestSignal: new AbortController().signal, renderCommitGeneration: 0};
+        expect(inspectTranslationSection(root as unknown as Element)).toMatchObject({total: 1, pending: 1, action: 'translate'});
     });
 
     it('区域全部为目标语言时切换结果为 settled，不再重复请求', async () => {
@@ -604,24 +629,41 @@ describe('区域批次响应、取消和精确所有权', () => {
         expect(harness.restoreTranslationOwner).not.toHaveBeenCalled();
     });
 
-    it('子区域后续翻译又恢复后，父区域的旧未派发计划不重译它', async () => {
+    it('重叠父子区域并发 toggleTranslationSection 会互相中止旧操作并清理其在途请求', async () => {
         vi.useFakeTimers();
         harness.config.maxConcurrentTranslations = 1;
         const items = pendingTargets();
-        let finish!: (value: unknown) => void;
-        harness.translateTarget.mockReturnValueOnce(new Promise(resolve => {finish = resolve;})).mockResolvedValue({status: 'committed'});
+        let finishParent!: (value: unknown) => void;
+        let finishChild!: (value: unknown) => void;
+        harness.translateTarget
+            .mockImplementationOnce((item: FakeCandidate) => { ownRequest(item); return new Promise(resolve => {finishParent = resolve;}); })
+            .mockImplementationOnce((item: FakeCandidate) => { ownRequest(item); return new Promise(resolve => {finishChild = resolve;}); })
+            .mockResolvedValue({status: 'committed'});
         restoreRequests();
+
+        // 1. 父区域进行中时，点击子区域应中止父操作并执行子区域操作。
         const parent = toggleTranslationSection(root as unknown as Element);
         own(items[1].element, 'translated');
         harness.discoveries.content = steps([items[1]]);
         await expect(toggleTranslationSection(items[1].element as unknown as Element)).resolves.toMatchObject({action: 'restored', restored: 1});
-        finish({status: 'committed'});
+        finishParent({status: 'committed'});
         await vi.runAllTimersAsync();
-        await expect(parent).resolves.toMatchObject({translated: 2});
-        expect(harness.translateTarget.mock.calls.map(([item]) => item)).toEqual([items[0], items[2]]);
+        await expect(parent).resolves.toMatchObject({action: 'cancelled', restored: 1});
+
+        // 2. 子区域进行中时，点击父区域同样中止旧子操作并由父区域接管。
+        harness.states.clear();
+        harness.owners = [];
+        harness.discoveries.content = steps([items[1]]);
+        const child = toggleTranslationSection(items[1].element as unknown as Element);
+        harness.discoveries.content = steps(items);
+        const takeover = toggleTranslationSection(root as unknown as Element);
+        finishChild({status: 'committed'});
+        await vi.runAllTimersAsync();
+        await expect(child).resolves.toMatchObject({action: 'cancelled', restored: 1});
+        await expect(takeover).resolves.toMatchObject({action: 'translated', translated: 3});
     });
 
-    it.each(['element-first', 'text-first'] as const)('合成行内段的共享状态变化按原始首节点取消旧父计划：%s', async mode => {
+    it.each(['element-first', 'text-first'] as const)('合成行内段在父区域进行中由子区域恢复时中止旧父计划：%s', async mode => {
         vi.useFakeTimers();
         harness.config.maxConcurrentTranslations = 1;
         const items = pendingTargets(2);
@@ -640,7 +682,7 @@ describe('区域批次响应、取消和精确所有权', () => {
         await expect(toggleTranslationSection(host as unknown as Element)).resolves.toMatchObject({action: 'restored', restored: 1});
         finish({status: 'committed'});
         await vi.runAllTimersAsync();
-        await expect(parent).resolves.toMatchObject({translated: 1});
+        await expect(parent).resolves.toMatchObject({action: 'cancelled'});
         expect(harness.translateTarget).toHaveBeenCalledOnce();
     });
 

@@ -6,6 +6,7 @@
  */
 import type {TranslationDiscoveryStep} from '@/src/core/translation/public';
 import {createBilingualRemountCapitulationRegistry} from './bilingualRemount';
+import {bumpFullPageQueueLayoutEpoch, clearFullPageQueueState, type FullPageQueueState} from './fullPageQueue';
 import {invalidateFullPageRequestSessionForRoute, type FullPageRequestSessionState} from './requestSession';
 import type {FullPageTranslationCacheEntry} from './translationRequest';
 import type {FullPageLifecycleRetry} from './translationStability';
@@ -20,11 +21,24 @@ export interface FullPageRouteLifecycleSession extends FullPageRequestSessionSta
     dirtyRoots: Set<Node>;
     dirtyRootsBroadMode: boolean;
     broadRescanCooldowns: WeakMap<Node, number>;
+    scheduled: Map<Node, unknown>;
+    pending: Map<Node, unknown>;
+    pendingMetadata: Map<Node, unknown>;
+    candidateAnchors?: Map<Node, HTMLElement>;
+    surfaceScrollPositions?: WeakMap<EventTarget, number>;
+    observedCandidates?: Map<HTMLElement, Map<Node, unknown>>;
+    visibleCandidateAnchors?: WeakSet<HTMLElement>;
+    candidateOwnerKeys?: Map<HTMLElement, Set<Node>>;
+    observer?: Pick<IntersectionObserver, 'unobserve'>;
+    statefulTargetsByAncestor?: Map<Element, Set<HTMLElement>>;
+    modalDirty: boolean;
 }
 
 interface FullPageRouteRootHooks<TSession extends FullPageRouteLifecycleSession> {
     observe(session: TSession, root: Node): void;
     rescan(session: TSession, root: Node): void;
+    unregisterDisconnectedTarget?(session: TSession, target: HTMLElement): void;
+    publishProgress?(session: TSession): void;
 }
 
 /** 新路由只登记一个脏根；既有 discoverSteps 将分片发现开放 ShadowRoot 并挂载观察器。 */
@@ -42,6 +56,28 @@ export function resetFullPageRouteSession<TSession extends FullPageRouteLifecycl
     session.dirtyRoots.clear();
     session.dirtyRootsBroadMode = false;
     session.broadRescanCooldowns = new WeakMap();
+    session.scheduled.clear();
+    if (session.candidateAnchors) clearFullPageQueueState(session as unknown as FullPageQueueState);
+    else {
+        session.pending.clear();
+        session.pendingMetadata.clear();
+    }
+    bumpFullPageQueueLayoutEpoch(session);
+    session.observedCandidates?.forEach((_, anchor) => session.observer?.unobserve(anchor));
+    session.observedCandidates?.clear();
+    if (session.visibleCandidateAnchors) session.visibleCandidateAnchors = new WeakSet();
+    session.candidateOwnerKeys?.clear();
+    if (session.statefulTargetsByAncestor && hooks.unregisterDisconnectedTarget) {
+        const disconnectedTargets = new Set<HTMLElement>();
+        for (const targets of session.statefulTargetsByAncestor.values()) {
+            for (const target of targets) {
+                if (!target.isConnected) disconnectedTargets.add(target);
+            }
+        }
+        disconnectedTargets.forEach((target) => hooks.unregisterDisconnectedTarget!(session, target));
+    }
+    session.modalDirty = true;
+    hooks.publishProgress?.(session);
     // URL 可以改变站点适配规则；宿主复用原节点而未产生 mutation 时也需要重扫。
     if (!root) return;
     hooks.observe(session, root);

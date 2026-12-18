@@ -25,12 +25,17 @@ describe('dictionary composition and build adapters',()=>{
         const assets=dictionaryScriptAssets(process.cwd());expect(assets).toHaveLength(4);expect(assets[0].relativeDest).toBe('dictionary/quickjs.wasm');
     });
     it('runs the actual import Worker protocol and persists only a successfully parsed dictionary',async()=>{
-        const replies:unknown[]=[];const scope={importScripts() {},onmessage:null as ((event:MessageEvent)=>void)|null,postMessage:(value:unknown)=>replies.push(value)};vi.stubGlobal('self',scope);const {startDictionaryImportWorker}=await import('@/src/features/selection-translation/dictionary/importWorker');startDictionaryImportWorker();
+        const replies:unknown[]=[];const scope={importScripts() {},onmessage:null as ((event:MessageEvent)=>void)|null,onmessageerror:null as ((event:MessageEvent)=>void)|null,postMessage:(value:unknown)=>replies.push(value)};vi.stubGlobal('self',scope);const {startDictionaryImportWorker}=await import('@/src/features/selection-translation/dictionary/importWorker');startDictionaryImportWorker();
         const id=`worker-${crypto.randomUUID()}`,bytes=new TextEncoder().encode('word\n\tmeaning');scope.onmessage!({data:{id,files:[{name:'test.dsl',size:bytes.length,arrayBuffer:async()=>bytes.buffer}]}} as MessageEvent);
         await vi.waitFor(()=>expect(replies).toHaveLength(1));expect(replies[0]).toMatchObject({success:true,data:{id,count:1}});
-        scope.onmessage!({data:{id,files:[{size:129*1024*1024}]}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(2));expect(replies[1]).toMatchObject({success:false,error:expect.stringContaining('128')});
+        scope.onmessage!({data:{id,files:[{name:'huge.dsl',size:129*1024*1024,arrayBuffer:async()=>new ArrayBuffer(0)}]}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(2));expect(replies[1]).toMatchObject({success:false,error:expect.stringContaining('128')});
         scope.onmessage!({data:{id,files:null}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(3));expect(replies[2]).toMatchObject({success:false});
         scope.onmessage!({data:{id,files:[{name:'bad.dsl',size:1,arrayBuffer:async()=>Promise.reject('fixture read failed')}]}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(4));expect(replies[3]).toEqual({success:false,error:'fixture read failed'});
+        scope.onmessage!({data:{id:'   ',files:[{name:'test.dsl',size:1,arrayBuffer:async()=>bytes.buffer}]}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(5));expect(replies[4]).toMatchObject({success:false,error:expect.stringContaining('128')});
+        scope.onmessage!({data:{id,files:[{name:'bad-entry.dsl',size:Number.NaN,arrayBuffer:async()=>bytes.buffer}]}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(6));expect(replies[5]).toMatchObject({success:false,error:expect.stringContaining('128')});
+        const spoofedBuffer=new ArrayBuffer(128*1024*1024+1);
+        scope.onmessage!({data:{id,files:[{name:'spoofed.dsl',size:1,arrayBuffer:async()=>spoofedBuffer}]}} as MessageEvent);await vi.waitFor(()=>expect(replies).toHaveLength(7));expect(replies[6]).toMatchObject({success:false,error:expect.stringContaining('128')});
+        scope.onmessageerror!({} as MessageEvent);expect(replies[7]).toEqual({success:false,error:'Failed to read dictionary import payload'});
         const db=new DictionaryRepository();await db.remove(id);db.close();
     });
 });

@@ -33,5 +33,6 @@
   "document.landing.enterReader": "Abrir lector",
   "document.landing.enterReaderOnly": "Leer sin traducir",
   "document.landing.reselectFile": "Elegir otro archivo",
-  "document.landing.moreSettings": "Más ajustes"
+  "document.landing.moreSettings": "Más ajustes",
+  "document.landing.removeHistoryAria": "Quitar del historial: {name}"
 }

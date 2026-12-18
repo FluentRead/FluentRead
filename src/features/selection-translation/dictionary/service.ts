@@ -41,7 +41,36 @@ function toCard(entry: DictionaryEntry, recipe: DictionaryRecipe): WordCardData 
         origin: entry.etymology || undefined, sources: [{id: `recipe:${recipe.id}`, label: recipe.name, url: entry.sourceUrl}], dictionaryEntry: entry};
 }
 const mediaTypes: Record<string, string> = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', woff: 'font/woff', woff2: 'font/woff2'};
+const HTML_RESOURCE_ATTR_RE = /((?:src|href)\s*=\s*)(["'])([^"']+)\2/gi;
+const CSS_RESOURCE_URL_RE = /(url\(\s*)(["']?)([^\s"')]+)\2(\s*\))/gi;
+const MAX_LINKED_CSS_BYTES = 262144;
 const LOCAL_CACHE_MAX_ENTRIES = 64;
+
+function sanitizeLocalResourcePath(path: string): string | null {
+    const clean = path.replace(/^(?:sound|file):\/\//i, '').replaceAll('\\', '/').replace(/^\/+/, '');
+    return !clean || clean.split('/').includes('..') ? null : clean;
+}
+
+function localResourceExtension(cleanPath: string): string {
+    const dot = cleanPath.lastIndexOf('.');
+    return dot > cleanPath.lastIndexOf('/') ? cleanPath.slice(dot + 1).toLowerCase() : '';
+}
+
+function collectValidResourcePaths(html: string, css: string): Array<{path: string; clean: string}> {
+    const rawPaths = [
+        ...Array.from(html.matchAll(HTML_RESOURCE_ATTR_RE), match => match[3]!),
+        ...Array.from(css.matchAll(CSS_RESOURCE_URL_RE), match => match[3]!),
+    ];
+    const validPaths: Array<{path: string; clean: string}> = [];
+    const seen = new Set<string>();
+    for (const path of rawPaths) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        const clean = sanitizeLocalResourcePath(path);
+        if (clean) validPaths.push({path, clean});
+    }
+    return validPaths;
+}
 const localEntryCache = new Map<string, DictionaryEntry | null>();
 const UTF8_DECODER = new TextDecoder();
 let sharedLocalRepository: DictionaryRepository | null = null;
@@ -99,25 +128,45 @@ async function localEntry(recipe: DictionaryRecipe, word: string): Promise<Dicti
         return null;
     }
     let html = entries.map(item => item.html).join('<hr>'), css = metadata.css;
-    const paths = [...new Set([...html.matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi), ...css.matchAll(/url\(\s*["']?([^\s"')]+)["']?\s*\)/gi)].map(match => match[1]))].slice(0, 32);
-    const validPaths: Array<{path: string; clean: string}> = [];
-    for (const path of paths) {
-        const clean = path.replace(/^(?:sound|file):\/\//i, '').replaceAll('\\', '/').replace(/^\/+/, '');
-        if (!clean.split('/').includes('..')) validPaths.push({path, clean});
+    const cssCandidates = collectValidResourcePaths(html, css)
+        .filter(({clean}) => localResourceExtension(clean) === 'css')
+        .slice(0, 32);
+    if (cssCandidates.length > 0) {
+        const cssResources = await database.resources.bulkGet(
+            cssCandidates.map(({clean}) => [recipe.localId, clean] as [string, string]),
+        );
+        let cssTotal = 0;
+        for (const resource of cssResources) {
+            if (!resource || cssTotal + resource.bytes.length > MAX_LINKED_CSS_BYTES) continue;
+            cssTotal += resource.bytes.length;
+            css += `\n${UTF8_DECODER.decode(resource.bytes)}`;
+        }
     }
-    const resources = validPaths.length
-        ? await database.resources.bulkGet(validPaths.map(({clean}) => [recipe.localId, clean] as [string, string]))
+    const mediaCandidates = collectValidResourcePaths(html, css)
+        .filter(({clean}) => localResourceExtension(clean) !== 'css')
+        .slice(0, 32);
+    const resources = mediaCandidates.length
+        ? await database.resources.bulkGet(mediaCandidates.map(({clean}) => [recipe.localId, clean] as [string, string]))
         : [];
     let total = 0;
-    for (let index = 0; index < validPaths.length; index++) {
-        const {path, clean} = validPaths[index]!;
+    const inlinedUrls = new Map<string, string>();
+    for (let index = 0; index < mediaCandidates.length; index++) {
+        const {path, clean} = mediaCandidates[index]!;
         const resource = resources[index];
-        if (resource && /\.css$/i.test(clean) && resource.bytes.length <= 262144) {css += `\n${UTF8_DECODER.decode(resource.bytes)}`; continue;}
-        const mime = mediaTypes[clean.slice(clean.lastIndexOf('.') + 1).toLowerCase()];
+        const mime = mediaTypes[localResourceExtension(clean)];
         if (!resource || !mime || resource.bytes.length > 1024 * 1024 || total + resource.bytes.length > 2 * 1024 * 1024) continue;
         total += resource.bytes.length;
-        const url = `data:${mime};base64,${encodeBytesToBase64(resource.bytes)}`;
-        html = html.replaceAll(path, url); css = css.replaceAll(path, url);
+        inlinedUrls.set(path, `data:${mime};base64,${encodeBytesToBase64(resource.bytes)}`);
+    }
+    if (inlinedUrls.size > 0) {
+        html = html.replace(HTML_RESOURCE_ATTR_RE, (full, prefix: string, quote: string, path: string) => {
+            const url = inlinedUrls.get(path);
+            return url ? `${prefix}${quote}${url}${quote}` : full;
+        });
+        css = css.replace(CSS_RESOURCE_URL_RE, (full, prefix: string, quote: string, path: string, suffix: string) => {
+            const url = inlinedUrls.get(path);
+            return url ? `${prefix}${quote}${url}${quote}${suffix}` : full;
+        });
     }
     const result: DictionaryEntry = {...EMPTY_DICTIONARY_FIELDS, word: entries[0].word, phonetic: entries[0].phonetic,
         definition: entries.map(item => item.definition).join('\n'), html, css, source: recipe.name, sourceUrl: ''};
@@ -155,13 +204,17 @@ export async function lookupDictionaryRecipe(text: string, input: DictionaryReci
     const recipe = validateDictionaryRecipe(input);
     const key = JSON.stringify([recipe, word]);
     const cached = cache.get(key);
-    if (cached && cached.until > Date.now() && recipe.kind !== 'local') return structuredClone(cached.card);
+    if (cached && recipe.kind !== 'local') {
+        if (cached.until > Date.now()) return structuredClone(cached.card);
+        cache.delete(key);
+    }
     const existing = pending.get(key); if (existing) return structuredClone(await existing);
     const request = query(recipe, word);
     pending.set(key, request);
     try {
         const card = await request;
         if (recipe.kind !== 'local') {
+            cache.delete(key);
             if (cache.size >= 32) cache.delete(cache.keys().next().value!);
             cache.set(key, {until: Date.now() + 5 * 60_000, card});
         }

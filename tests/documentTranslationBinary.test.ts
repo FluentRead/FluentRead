@@ -1,9 +1,11 @@
 import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {dirname} from 'node:path';
 
 import JSZip from 'jszip';
 import {SaxesParser} from 'saxes';
 import {PDFDocument, PDFImage} from 'pdf-lib';
-import {describe, expect, it, vi} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 
 import {
     getDocumentAcceptAttribute,
@@ -18,6 +20,17 @@ import {
     type PdfPageRasterizer,
 } from '@/src/features/document-translation/services/binary';
 import {pdfPagesNeedingOcr} from '@/src/features/document-translation/services/pdfOcr';
+import {configurePdfResources, getPdfResources} from '@/src/features/document-translation/services/pdfResources';
+
+const pdfjsAssetRoot = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+
+beforeAll(() => {
+    configurePdfResources({assetRoot: pdfjsAssetRoot, workerUrl: getPdfResources().workerUrl});
+});
+
+afterAll(() => {
+    configurePdfResources();
+});
 
 const exampleRoot = new URL('./fixtures/document-translation/', import.meta.url);
 const onePixelPng = Uint8Array.from(Buffer.from(

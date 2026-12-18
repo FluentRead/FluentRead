@@ -343,7 +343,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
 // 端点、路由模型与凭据一起选择，防止自动合并把某端的密钥绑定到另一端的新地址。
 const CONNECTION_FIELDS = new Set<string>([
     'videoTranscriptionProvider', 'videoNativeAsrBaseUrl',
-    ...CONFIG_CREDENTIAL_FIELDS, ...SERVICE_FIELDS, 'translationCenterServices', 'favoriteServices',
+    ...CONFIG_CREDENTIAL_FIELDS, 'configuredCredentialServices', ...SERVICE_FIELDS, 'translationCenterServices', 'favoriteServices',
     'quickTranslationProfiles', 'smartRouting', 'writing', 'harness', 'serviceRegion', 'customModels', 'modelThinking',
     'requireApiKey', 'apiKeyRotationEnabled', 'inputBoxTranslationModel', 'deepseekApiType', 'deepseekThinkingMode', 'proxy', 'custom', 'deeplx', 'customBody', 'customOpenAIProviders',
     'newApiUrl', 'azureOpenaiEndpoint', 'deeplApiPlan', 'minimaxBillingPlan', 'minimaxRegion',

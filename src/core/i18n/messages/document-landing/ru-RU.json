@@ -33,5 +33,6 @@
   "document.landing.enterReader": "Открыть чтение",
   "document.landing.enterReaderOnly": "Читать без перевода",
   "document.landing.reselectFile": "Выбрать другой файл",
-  "document.landing.moreSettings": "Ещё настройки"
+  "document.landing.moreSettings": "Ещё настройки",
+  "document.landing.removeHistoryAria": "Удалить из истории: {name}"
 }

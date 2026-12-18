@@ -11,9 +11,9 @@ export const LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES = [
 
 /** 幂等清理旧版智能高亮模型缓存；仅当 Cache API 可用且删除流程未抛错时返回 true。 */
 export async function cleanupLegacyInformationHighlightModels(): Promise<boolean> {
-    const cacheStorage = globalThis.caches;
-    if (typeof cacheStorage?.delete !== 'function') return false;
     try {
+        const cacheStorage = globalThis.caches;
+        if (typeof cacheStorage?.delete !== 'function') return false;
         for (const name of LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES) {
             await cacheStorage.delete(name);
         }

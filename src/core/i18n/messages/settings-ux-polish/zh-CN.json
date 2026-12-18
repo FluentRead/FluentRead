@@ -65,6 +65,8 @@
   "settingsUx.searchTarget.requestLimits": "并发、限流、重试与超时",
   "settingsUx.searchTarget.translationCache": "翻译缓存与容量上限",
   "settingsUx.searchTarget.edgeAiHub": "端侧 AI 与本地模型资源中心",
-  "settingsUx.searchTarget.cloudSync": "云同步 WebDAV 与 Google Drive",
-  "settingsUx.searchTarget.backupHistory": "本地导出备份与设置历史"
+  "settingsUx.searchTarget.cloudSync": "云同步（Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器同步与 WebDAV）",
+  "settingsUx.searchTarget.backupHistory": "本地导出备份与设置历史",
+  "settingsUx.modelPicker.triggerAria": "选择模型，当前模型：{model}",
+  "settingsUx.modelPicker.triggerAriaEmpty": "选择模型，当前模型：未选择"
 }

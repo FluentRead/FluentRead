@@ -65,6 +65,8 @@
   "settingsUx.searchTarget.requestLimits": "Concurrency, Rate Limit, Retry & Timeout",
   "settingsUx.searchTarget.translationCache": "Translation Cache & Capacity Limits",
   "settingsUx.searchTarget.edgeAiHub": "Edge AI & Local Model Hub",
-  "settingsUx.searchTarget.cloudSync": "Cloud Sync (WebDAV & Google Drive)",
-  "settingsUx.searchTarget.backupHistory": "Local Backup Export & Settings History"
+  "settingsUx.searchTarget.cloudSync": "Cloud Sync (Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Sync & WebDAV)",
+  "settingsUx.searchTarget.backupHistory": "Local Backup Export & Settings History",
+  "settingsUx.modelPicker.triggerAria": "Choose model; current: {model}",
+  "settingsUx.modelPicker.triggerAriaEmpty": "Choose model; current: none selected"
 }

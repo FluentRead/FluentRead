@@ -65,6 +65,8 @@
   "settingsUx.searchTarget.requestLimits": "동시 요청, 속도 제한, 재시도 및 시간 초과",
   "settingsUx.searchTarget.translationCache": "번역 캐시 및 용량 제한",
   "settingsUx.searchTarget.edgeAiHub": "온디바이스 AI 및 로컬 모델 허브",
-  "settingsUx.searchTarget.cloudSync": "클라우드 동기화(WebDAV 및 Google Drive)",
-  "settingsUx.searchTarget.backupHistory": "로컬 백업 내보내기 및 설정 기록"
+  "settingsUx.searchTarget.cloudSync": "클라우드 동기화(Google Drive, OneDrive, Dropbox, GitHub Gist, 브라우저 동기화, WebDAV)",
+  "settingsUx.searchTarget.backupHistory": "로컬 백업 내보내기 및 설정 기록",
+  "settingsUx.modelPicker.triggerAria": "모델 선택, 현재: {model}",
+  "settingsUx.modelPicker.triggerAriaEmpty": "모델 선택, 현재: 선택 안 됨"
 }

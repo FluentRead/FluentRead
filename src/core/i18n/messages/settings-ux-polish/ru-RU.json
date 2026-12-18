@@ -65,6 +65,8 @@
   "settingsUx.searchTarget.requestLimits": "Параллелизм, лимиты, повторы и таймаут",
   "settingsUx.searchTarget.translationCache": "Кэш переводов и лимит объёма",
   "settingsUx.searchTarget.edgeAiHub": "Локальный ИИ и центр моделей",
-  "settingsUx.searchTarget.cloudSync": "Облачная синхронизация WebDAV и Google Drive",
-  "settingsUx.searchTarget.backupHistory": "Локальный бэкап и история настроек"
+  "settingsUx.searchTarget.cloudSync": "Облачная синхронизация (Google Drive, OneDrive, Dropbox, GitHub Gist, браузер и WebDAV)",
+  "settingsUx.searchTarget.backupHistory": "Локальный бэкап и история настроек",
+  "settingsUx.modelPicker.triggerAria": "Выберите модель, текущая: {model}",
+  "settingsUx.modelPicker.triggerAriaEmpty": "Выберите модель, текущая: не выбрана"
 }

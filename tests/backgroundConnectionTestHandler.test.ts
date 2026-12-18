@@ -149,4 +149,28 @@ describe('background connection test handler', () => {
         });
         expect(runConnectionTest).not.toHaveBeenCalled();
     });
+
+    it('拒绝未通过设置页发送者校验的连接测试请求且不触发配置等待或 provider', async () => {
+        const runConnectionTest = vi.fn();
+        const readyThen = vi.fn();
+        const isSettingsSender = vi.fn((sender?: {id?: string; url?: string}) => sender?.id === 'ext');
+        const handler = createConnectionTestHandler({
+            ready: {then: readyThen} as unknown as Promise<void>,
+            runConnectionTest,
+            formatError: (_service, error) => String(error),
+            isSettingsSender,
+        });
+
+        await expect(handler.handle({
+            type: CONNECTION_TEST_MESSAGE_TYPE,
+            service: 'demo',
+        }, {sender: {id: 'foreign', url: 'https://evil.example'}})).resolves.toEqual({
+            success: false,
+            error: getDiagnosticText({code: 'configuration'}).title,
+            diagnostic: diagnoseFailure(null, {reason: 'configuration'}),
+        });
+        expect(isSettingsSender).toHaveBeenCalledWith({id: 'foreign', url: 'https://evil.example'});
+        expect(readyThen).not.toHaveBeenCalled();
+        expect(runConnectionTest).not.toHaveBeenCalled();
+    });
 });

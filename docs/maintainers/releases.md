@@ -25,7 +25,7 @@ Zotero、Obsidian、油猴版本目前独立维护。根版本标签表示整组
 
 ## 本地打包
 
-- Chrome 使用 `pnpm build` 构建，`pnpm zip` 生成安装包。扩展 ID、Google OAuth 和商店更新说明见[扩展身份和安装包](extension-identity-and-packages.md#一个-chrome-zip-如何用于两种场景)。
+- Chrome 使用 `pnpm build` 构建，`pnpm zip` 生成安装包；固定扩展 ID、Google OAuth 配置与打包契约维护在 [`scripts/release/ecosystem-compatibility.json`](../../scripts/release/ecosystem-compatibility.json) 与 [`scripts/testing/wxt-manifest-helpers.ts`](../../scripts/testing/wxt-manifest-helpers.ts)（参见[生态兼容矩阵与商店预检](#生态兼容矩阵、商店审核预检与移动/safari-交付边界)及[维护者文档索引](./README.md)）。
 - Edge 使用 `pnpm zip:edge` 生成独立的商店包。
 - Firefox 使用 `pnpm build:firefox` 构建，`pnpm zip:firefox` 同时生成安装包和审核源码包。提交 AMO 时使用同一次打包的两个文件。
 - Thunderbird 使用 `pnpm build:thunderbird` 生成独立 XPI，`pnpm verify:thunderbird` 校验清单、邮件内容脚本与压缩包一致性。

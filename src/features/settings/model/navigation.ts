@@ -324,7 +324,7 @@ export const settingsSearchTargets: readonly SettingsSearchTarget[] = [
   {
     id: 'cloud-sync', sectionId: 'settings-data', targetId: 'cloud-backup-title', panelId: 'backup',
     label: '', labelKey: 'settingsUx.searchTarget.cloudSync', description: '备份与恢复',
-    searchTerms: '云同步、云备份、WebDAV、Google Drive、OneDrive、Dropbox、GitHub Gist、yuntongbu、cloud sync、webdav、gdrive',
+    searchTerms: '云同步、云备份、WebDAV、Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步、yuntongbu、cloud sync、webdav、gdrive、browser sync',
   },
   {
     id: 'backup-history', sectionId: 'settings-data', targetId: 'recent-config-title', panelId: 'history',

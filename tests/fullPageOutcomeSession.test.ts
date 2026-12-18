@@ -3,7 +3,7 @@ import {createFullPageOutcomeRegistry} from '@/src/features/full-page-translatio
 const ports = vi.hoisted(() => ({
   listener: null as ((node: HTMLElement, state: {phase: 'loading' | 'translated' | 'error'; translationInvocationIdentity?: string} | undefined) => void) | null,
   action: null as ((action: 'retry' | 'retry-fallback' | 'locate') => number) | null,
-  states: new WeakMap<HTMLElement, {phase: 'loading' | 'translated' | 'error'; translationInvocationIdentity?: string}>(),
+  states: new WeakMap<HTMLElement, {phase: 'loading' | 'translated' | 'error'; translationInvocationIdentity?: string; syntheticSegment?: boolean; syntheticHost?: HTMLElement}>(),
   within: vi.fn(() => true), stop: vi.fn(),
 }));
 vi.mock('@/src/features/full-page-translation/content/state', () => ({
@@ -120,5 +120,60 @@ describe('全文会话恢复端口', () => {
     session.modal = null;
     expect([...getFullPageModalOutcomePhases(session, nodes, 'owned')]).toEqual([]);
     ports.within.mockReset(); ports.within.mockReturnValue(true);
+  });
+
+  it('重试动作区分已排队/在途失败与真实冷却阻塞，不误触发限流等待提示', () => {
+    const plain = {isConnected: true} as HTMLElement;
+    const syntheticHost = {isConnected: true} as HTMLElement;
+    const syntheticTarget = {isConnected: true} as HTMLElement;
+    const syntheticKey = {nodeType: 3} as Node;
+    const otherKey = {nodeType: 3} as Node;
+    const outcomes = createFullPageOutcomeRegistry<HTMLElement>();
+    const pending = new Map<Node, unknown>();
+    const inFlightCandidates = new Map<Node, unknown>();
+    const candidateOwnerKeys = new Map<HTMLElement, Set<Node>>();
+    const session = {
+      active: true, progressSessionId: 2, outcomes,
+      statefulAncestorsByTarget: new WeakMap<HTMLElement, readonly Element[]>(), modal: null as any,
+      pending, inFlightCandidates, candidateOwnerKeys,
+    };
+    const onRetryBlocked = vi.fn();
+    const stop = bindFullPageOutcomeRecovery(session, () => true, vi.fn(), onRetryBlocked);
+
+    // 1. 失败节点已在 pending 中：retry 返回 0 但不触发 onRetryBlocked。
+    outcomes.update(plain, 'error');
+    outcomes.setRetry(plain, () => false);
+    ports.states.set(plain, {phase: 'error'});
+    pending.set(plain, {element: plain});
+    expect(ports.action!('retry')).toBe(0);
+    expect(onRetryBlocked).not.toHaveBeenCalled();
+
+    // 2. 失败节点已在 inFlightCandidates 中：同样不触发 onRetryBlocked。
+    pending.clear();
+    inFlightCandidates.set(plain, {element: plain});
+    expect(ports.action!('retry')).toBe(0);
+    expect(onRetryBlocked).not.toHaveBeenCalled();
+
+    // 3. 合成行内段经 syntheticHost 的 candidateOwnerKeys 命中 pending 时不误报阻塞。
+    inFlightCandidates.clear();
+    outcomes.update(plain, 'translated');
+    outcomes.update(syntheticTarget, 'error');
+    outcomes.setRetry(syntheticTarget, () => false);
+    ports.states.set(syntheticTarget, {phase: 'error', syntheticSegment: true, syntheticHost});
+    candidateOwnerKeys.set(syntheticHost, new Set([otherKey, syntheticKey]));
+    pending.set(syntheticKey, {element: syntheticHost});
+    expect(ports.action!('retry')).toBe(0);
+    expect(onRetryBlocked).not.toHaveBeenCalled();
+
+    // 4. 既不在 pending 也不在 inFlight（真实冷却阻塞）时触发 onRetryBlocked。
+    pending.clear();
+    expect(ports.action!('retry')).toBe(0);
+    expect(onRetryBlocked).toHaveBeenCalledOnce();
+
+    // 5. 无任何可恢复失败时也不触发 onRetryBlocked。
+    outcomes.update(syntheticTarget, 'translated');
+    expect(ports.action!('retry')).toBe(0);
+    expect(onRetryBlocked).toHaveBeenCalledOnce();
+    stop();
   });
 });

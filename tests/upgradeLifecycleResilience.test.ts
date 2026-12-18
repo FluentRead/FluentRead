@@ -543,6 +543,12 @@ describe('P0-3: Background SW fault isolation & early message registration', () 
             .resolves.toEqual({success: true, cancelled: false});
         await expect(send({type: 'fluentReadAnnotateVideoReading', requestId: 'reading-1', text: '中文', language: 'zh'}, sender))
             .resolves.toMatchObject({success: false, error: '读音标注已取消'});
+        await expect(send({type: 'getTranslationCacheStats'}, {id: browserMock.runtime.id, url: 'https://example.com', tab: {id: 1}}))
+            .resolves.toMatchObject({success: false, error: expect.stringContaining('无权读取')});
+        await expect(send({type: 'clearTranslationCache'}, {id: 'foreign-ext', url: 'https://example.com', tab: {id: 1}}))
+            .resolves.toMatchObject({success: false, error: expect.stringContaining('无权清理')});
+        await expect(send({type: 'clearTranslationCache'}, {id: browserMock.runtime.id, url: 'https://example.com/article', tab: {id: 1}}))
+            .resolves.toEqual({success: true});
     });
 
     it('installBackgroundMessageRuntime 向 harness 传入 writingRuntime.cancelAll 而非破坏性 dispose', async () => {

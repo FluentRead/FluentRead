@@ -158,11 +158,97 @@ function checkCsp(manifest, errors) {
     return csp ?? null;
 }
 
-function verifyPrivacyDocsExist(root, disclosures, errors) {
+function extractMarkdownHeadingAnchors(markdown) {
+    const anchors = new Set();
+    let inFence = false;
+    for (const rawLine of markdown.split(/\r?\n/u)) {
+        const line = rawLine.trim();
+        if (/^(?:```|~~~)/u.test(line)) {
+            inFence = !inFence;
+            continue;
+        }
+        if (inFence) continue;
+        const headingMatch = /^#{1,6}\s+(.+?)\s*#*$/u.exec(line);
+        if (!headingMatch) continue;
+        const headingText = headingMatch[1].trim();
+        const explicitIdMatch = /\s*\{#([A-Za-z0-9_-]+)\}\s*$/u.exec(headingText);
+        if (explicitIdMatch) {
+            anchors.add(explicitIdMatch[1].toLowerCase());
+            continue;
+        }
+        const slug = headingText
+            .replace(/`([^`]+)`/gu, '$1')
+            .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s-]/gu, '')
+            .trim()
+            .replace(/\s+/gu, '-');
+        if (slug) anchors.add(slug);
+    }
+    return anchors;
+}
+
+async function verifyPrivacyDocsAndAnchors(root, disclosures, errors) {
     for (const key of ['rootDocument', 'englishDocument', 'chineseDocument']) {
         const rel = disclosures.privacyPolicy[key];
         if (!existsSync(path.join(root, rel))) {
             errors.push(`Missing privacy policy document: ${rel}`);
+        }
+    }
+
+    const sectionRefs = new Set();
+    for (const group of [
+        disclosures.permissions,
+        disclosures.hostPermissions,
+        disclosures.firefoxAmoDataCollection,
+        disclosures.firefoxAmoDataCollectionOptional,
+    ]) {
+        if (!group || typeof group !== 'object') continue;
+        for (const entry of Object.values(group)) {
+            if (entry && typeof entry === 'object' && typeof entry.privacySection === 'string') {
+                sectionRefs.add(entry.privacySection);
+            }
+        }
+    }
+
+    const anchorCache = new Map();
+    const resolvedRoot = path.resolve(root);
+    for (const ref of [...sectionRefs].sort()) {
+        const trimmed = ref.trim();
+        if (!trimmed) {
+            errors.push('Empty privacySection reference in store-disclosures.json');
+            continue;
+        }
+        const hashIndex = trimmed.indexOf('#');
+        const relDoc = hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed;
+        const anchor = hashIndex >= 0 ? trimmed.slice(hashIndex + 1).trim().toLowerCase() : '';
+        if (!relDoc || relDoc.startsWith('/') || relDoc.includes('\\')) {
+            errors.push(`Invalid privacySection path "${ref}" in store-disclosures.json`);
+            continue;
+        }
+        const docPath = path.resolve(resolvedRoot, relDoc);
+        const relFromRoot = path.relative(resolvedRoot, docPath);
+        if (relFromRoot === '..' || relFromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relFromRoot)) {
+            errors.push(`Unsafe privacySection path "${ref}" escapes repository root`);
+            continue;
+        }
+        if (!existsSync(docPath)) {
+            errors.push(`Missing privacySection document "${relDoc}" referenced by "${ref}"`);
+            continue;
+        }
+        if (hashIndex >= 0) {
+            if (!anchor) {
+                errors.push(`Empty privacySection anchor in "${ref}"`);
+                continue;
+            }
+            let anchors = anchorCache.get(docPath);
+            if (!anchors) {
+                anchors = extractMarkdownHeadingAnchors(await readFile(docPath, 'utf8'));
+                anchorCache.set(docPath, anchors);
+            }
+            if (!anchors.has(anchor)) {
+                errors.push(`Broken privacySection anchor "#${anchor}" in "${ref}" (heading not found in ${relDoc})`);
+            }
         }
     }
 }
@@ -228,7 +314,7 @@ function buildReviewNotesMarkdown(target, result, disclosures) {
 
 async function preflightChrome(root, buildDir, matrix, disclosures, productVersion) {
     const errors = [];
-    verifyPrivacyDocsExist(root, disclosures, errors);
+    await verifyPrivacyDocsAndAnchors(root, disclosures, errors);
     const manifest = await readJson(path.join(buildDir, 'manifest.json'));
     if (manifest.version !== productVersion) {
         errors.push(`Chrome manifest.version mismatch: expected=${productVersion}, actual=${manifest.version}`);
@@ -272,7 +358,7 @@ async function preflightChrome(root, buildDir, matrix, disclosures, productVersi
 
 async function preflightEdge(root, buildDir, matrix, disclosures, productVersion) {
     const errors = [];
-    verifyPrivacyDocsExist(root, disclosures, errors);
+    await verifyPrivacyDocsAndAnchors(root, disclosures, errors);
     const manifest = await readJson(path.join(buildDir, 'manifest.json'));
     if (manifest.version !== productVersion) {
         errors.push(`Edge manifest.version mismatch: expected=${productVersion}, actual=${manifest.version}`);
@@ -306,7 +392,7 @@ async function preflightEdge(root, buildDir, matrix, disclosures, productVersion
 
 async function preflightFirefoxAmo(root, buildDir, matrix, disclosures, amoLintReportPath, productVersion) {
     const errors = [];
-    verifyPrivacyDocsExist(root, disclosures, errors);
+    await verifyPrivacyDocsAndAnchors(root, disclosures, errors);
     const manifest = await readJson(path.join(buildDir, 'manifest.json'));
     if (manifest.version !== productVersion) {
         errors.push(`Firefox AMO manifest.version mismatch: expected=${productVersion}, actual=${manifest.version}`);
@@ -402,7 +488,7 @@ async function preflightFirefoxAmo(root, buildDir, matrix, disclosures, amoLintR
 
 async function preflightSafari(root, buildDir, matrix, disclosures, safariProjectDir, productVersion) {
     const errors = [];
-    verifyPrivacyDocsExist(root, disclosures, errors);
+    await verifyPrivacyDocsAndAnchors(root, disclosures, errors);
     let buildSummary = null;
     try {
         buildSummary = await verifySafariBuild(buildDir);

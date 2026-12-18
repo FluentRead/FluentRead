@@ -363,7 +363,7 @@ describe('统一配置存储', () => {
     it('IndexedDB 已有相同持久凭据时直接水合，不在启动时重复写回', async () => {
         const secret = 'existing-persistent-secret';
         const canonicalConfig = {
-            ...sanitizeConfigCredentials(normalizeConfig(storedConfig)),
+            ...sanitizeConfigCredentials(normalizeConfig({...storedConfig, token: {openai: secret}})),
             __fluentConfigRevision: 5,
         };
         const configStore = await loadConfigModule(canonicalConfig, {
@@ -2667,7 +2667,7 @@ describe('统一配置存储', () => {
         const oldSecret = 'atomic-old-secret';
         const newSecret = 'atomic-new-secret';
         const canonicalConfig = {
-            ...sanitizeConfigCredentials(normalizeConfig(storedConfig)),
+            ...sanitizeConfigCredentials(normalizeConfig({...storedConfig, token: {openai: oldSecret}})),
             __fluentConfigRevision: 5,
         };
         const configStore = await loadConfigModule(canonicalConfig, {
@@ -2693,7 +2693,7 @@ describe('统一配置存储', () => {
     it('原子提交失败时不改变 IndexedDB 快照或推进持久 revision', async () => {
         const oldSecret = 'atomic-preserved-secret';
         const canonicalConfig = {
-            ...sanitizeConfigCredentials(normalizeConfig(storedConfig)),
+            ...sanitizeConfigCredentials(normalizeConfig({...storedConfig, token: {openai: oldSecret}})),
             __fluentConfigRevision: 5,
         };
         const configStore = await loadConfigModule(canonicalConfig, {

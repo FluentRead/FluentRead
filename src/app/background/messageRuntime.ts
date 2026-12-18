@@ -16,7 +16,7 @@ import {clearTranslationCache, getTranslationCacheStats, translateWithCache} fro
 import {serializeTranslationError} from '@/src/services/translation/errors';
 import {createBackgroundMessageRouter, createBackgroundRuntimeMessageListener, type BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {createAreaTranslationRuntime} from './areaRuntime';
-import {createTranslationCacheHandlers, createTranslationCacheInvalidationBroadcaster} from './handlers/translationCache';
+import {createTranslationCacheHandlers, createTranslationCacheInvalidationBroadcaster, createTranslationCacheSenderGuards} from './handlers/translationCache';
 import {createFullPageTranslationStateHandlers, createQqMailFrameBackgroundHandlers} from './handlers/fullPageTranslationState';
 import {createNeteaseMailFrameBackgroundHandlers} from '@/src/features/full-page-translation/background/neteaseMailFrameHandlers';
 import {createImageOcrLanguageRepository} from './handlers/imageTranslation';
@@ -100,7 +100,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         createTranslationPageContextRegisterHandler(pageContextRegistry),
         ...(harnessHandler ? [harnessHandler] : []),
         ...createQqMailFrameBackgroundHandlers({sendTabMessage}), ...createEmbeddedFrameBackgroundHandlers({sendTabMessage}), ...createNeteaseMailFrameBackgroundHandlers({sendTabMessage}),
-        ...createTranslationCacheHandlers(clearTranslationCache, getTranslationCacheStats, createTranslationCacheInvalidationBroadcaster({...tabBroadcast, warn: (message, error) => console.warn(message, error)})),
+        ...createTranslationCacheHandlers(clearTranslationCache, getTranslationCacheStats, createTranslationCacheInvalidationBroadcaster({...tabBroadcast, warn: (message, error) => console.warn(message, error)}), createTranslationCacheSenderGuards(browser.runtime.id, browser.runtime.getURL('/'))),
         ...createLazyBackgroundHandlers<BackgroundRuntimeContext>([MODEL_USAGE_MESSAGE_TYPE, TRANSLATION_STATS_MESSAGE_TYPE], () => createLocalInsightsHandlers<BackgroundRuntimeContext>(isOptionsUrl)),
         createLazySingleBackgroundHandler<BackgroundRuntimeContext>(PRIVACY_ACTIVITY_MESSAGE_TYPE, () => createPrivacyActivityHandler(getPrivacyActivityRepository(), isOptionsUrl)),
         createFreeTranslationWeightsHandler({ready: configReady, getSnapshot: getFreeTranslationWeightSnapshot, isOptionsUrl}),
@@ -111,6 +111,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         ...((import.meta.env.BROWSER === 'safari' || import.meta.env.BROWSER === 'chrome' || import.meta.env.BROWSER === 'edge') ? [] : (capabilities.browser === 'thunderbird' && typeof thunderbirdMessageRuntime.createThunderbirdBackgroundHandlers === 'function' ? thunderbirdMessageRuntime.createThunderbirdBackgroundHandlers<BackgroundRuntimeContext>(capabilities, browser as unknown as thunderbirdMessageRuntime.ThunderbirdMessageApi, {runtimeId: browser.runtime.id, extensionOrigin: browser.runtime.getURL('/'), tabTranslationStates: options.tabTranslationStates, onStateChanged: options.onFullPageStateChanged}) : [])),
         ...createFullPageTranslationStateHandlers({stateStore: options.tabTranslationStates, isTabId: isBrowserTabId, onStateChanged: options.onFullPageStateChanged}),
         createSelectionWordLookupHandler({
+            ready: configReady,
             lookupWord: lookupSelectionDictionary, getDefaultTargetLanguage: () => config.to,
             translate: (request) => translateWithCache({...request, serviceOverride: config.selectionTranslationService || config.service,
                 ...(getFeatureModelOverrideById(config, 'selection') ? {modelOverride: getFeatureModelOverrideById(config, 'selection')} : {})}),

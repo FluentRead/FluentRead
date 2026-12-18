@@ -1,4 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock('@/src/platform/storage/configStorageRuntime', () => ({
+    configStorage: {
+        writeOwner: false,
+        getItem: async () => null,
+        setItem: async () => undefined,
+        removeItem: async () => undefined,
+        watch: () => () => undefined,
+    },
+}));
 import {parseHTML} from "linkedom";
 import {collectLiveTranslationTextSlots, getCurrentTranslationCore, setCurrentTranslationAdapters} from '@/src/core/translation/public';
 import {getCurrentTranslationStateTextNodes} from '@/src/features/full-page-translation/content/translationStability';
@@ -2869,6 +2878,198 @@ describe('runtime hot-path layout batching & observer burst deduplication', () =
             expect(clipBox.style.getPropertyValue('height')).toBe('auto');
         } finally {
             for (const owner of [ownerA, ownerB, ownerC]) restoreTranslation(owner);
+        }
+    });
+
+    it('深层 Shadow DOM（>=16 层）沿 ShadowRoot.host 补齐外层观测根，宿主移除后自动释放所有观察器与 resize 监听', async () => {
+        const {document, window} = parseHTML('<html><body><div id="outer-host"></div></body></html>');
+        const observedTargets: Node[] = [];
+        const disconnectedTargets: Node[] = [];
+        class TrackingMutationObserver {
+            target?: Node;
+            private callback: MutationCallback;
+            static instances: TrackingMutationObserver[] = [];
+            constructor(callback: MutationCallback) {
+                this.callback = callback;
+                TrackingMutationObserver.instances.push(this);
+            }
+            observe(target: Node) {
+                this.target = target;
+                observedTargets.push(target);
+            }
+            disconnect() {
+                if (this.target) disconnectedTargets.push(this.target);
+            }
+            takeRecords() { return []; }
+            emit(records: MutationRecord[]) { this.callback(records, this as unknown as MutationObserver); }
+        }
+        const addListener = window.addEventListener.bind(window);
+        const removeListener = window.removeEventListener.bind(window);
+        Object.defineProperty(document, 'defaultView', {
+            configurable: true,
+            value: {
+                MutationObserver: TrackingMutationObserver,
+                HTMLElement: window.HTMLElement,
+                getComputedStyle: window.getComputedStyle.bind(window),
+                addEventListener: addListener,
+                removeEventListener: removeListener,
+            },
+        });
+        const outerHost = document.querySelector<HTMLElement>('#outer-host')!;
+        const shadowRoot = outerHost.attachShadow({mode: 'open'});
+        // 在 ShadowRoot 内嵌套 18 层 div（超过 16 层祖先深度预算），验证外层 document 仍被纳入观测根。
+        let cursor: HTMLElement | ShadowRoot = shadowRoot;
+        for (let depth = 0; depth < 18; depth += 1) {
+            const wrapper = document.createElement('div');
+            cursor.append(wrapper);
+            cursor = wrapper;
+        }
+        const owner = document.createElement('p');
+        owner.textContent = 'Deep shadow text';
+        cursor.append(owner);
+        // 额外挂接一层同 shadowRoot 内兄弟以确保重复根去重路径与非连接根节点边界也被覆盖。
+        const sibling = document.createElement('p');
+        sibling.textContent = 'Sibling shadow text';
+        cursor.append(sibling);
+
+        const attempt = beginTranslation(owner, 'bilingual', 'content', false, 'Deep shadow text', [owner.firstChild as Text])!;
+        const bilingual = document.createElement('span');
+        bilingual.className = 'fluent-read-bilingual-content';
+        bilingual.setAttribute('data-fr-translation-owned', 'true');
+        bilingual.textContent = '深层译文';
+        owner.append(bilingual);
+        setBilingualContent(owner, bilingual);
+        markTranslationComplete(owner, attempt.state, attempt.generation, false);
+
+        expect(ensureTranslationTruncationLayout(owner)).toBe(true);
+        // 同时观测内层 ShadowRoot 与外层 document.documentElement。
+        expect(observedTargets).toContain(shadowRoot);
+        expect(observedTargets).toContain(document.documentElement);
+
+        // 移除外层 Shadow host 后，通过外层 document 观察器捕获并清理状态与全部观测器。
+        outerHost.remove();
+        const docObserver = TrackingMutationObserver.instances.find((inst) => inst.target === document.documentElement)!;
+        docObserver.emit([{
+            type: 'childList',
+            target: document.body,
+            addedNodes: [] as unknown as NodeList,
+            removedNodes: [outerHost] as unknown as NodeList,
+            attributeName: null,
+            oldValue: null,
+        } as unknown as MutationRecord]);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(getTranslationState(owner)).toBeUndefined();
+        expect(disconnectedTargets).toContain(shadowRoot);
+        expect(disconnectedTargets).toContain(document.documentElement);
+
+        // watchElements 含随后断连的节点时，translationLayoutObserverRoots 遇到非 Document/ShadowRoot 根节点安全跳过。
+        const liveHost = document.createElement('p');
+        liveHost.textContent = 'Live host';
+        const detachedWatch = document.createElement('div');
+        document.body.append(detachedWatch, liveHost);
+        const liveAttempt = beginTranslation(liveHost, 'bilingual')!;
+        acquireTranslationLayoutOverride(liveHost, detachedWatch, [{property: 'height', value: 'auto', priority: 'important'}]);
+        detachedWatch.remove();
+        expect(ensureTranslationTruncationLayout(liveHost)).toBe(true);
+        expect(liveAttempt.state.layoutObserverRoots).toEqual(new Set([document]));
+        discardTranslation(liveHost, liveAttempt.state);
+    });
+
+    it('handleResize 在支持 rAF 的窗口中合并帧内多次 resize、释放时取消未决帧并在全部弱引用失活后自解绑', () => {
+        const {document, window} = parseHTML('<html><body><p id="raf-owner">Resize target</p></body></html>');
+        const owner = document.querySelector<HTMLElement>('#raf-owner')!;
+        let nextFrameId = 1;
+        const frames = new Map<number, FrameRequestCallback>();
+        const cancelledFrames: number[] = [];
+        let resizeRemoveCount = 0;
+        const addListener = window.addEventListener.bind(window);
+        const removeListener = window.removeEventListener.bind(window);
+        Object.defineProperty(document, 'defaultView', {
+            configurable: true,
+            value: {
+                MutationObserver: window.MutationObserver,
+                HTMLElement: window.HTMLElement,
+                getComputedStyle: window.getComputedStyle.bind(window),
+                addEventListener: addListener,
+                removeEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+                    if (type === 'resize') resizeRemoveCount += 1;
+                    removeListener(type, listener);
+                },
+                requestAnimationFrame: (callback: FrameRequestCallback) => {
+                    const id = nextFrameId++;
+                    frames.set(id, callback);
+                    return id;
+                },
+                cancelAnimationFrame: (id: number) => {
+                    cancelledFrames.push(id);
+                    frames.delete(id);
+                },
+            },
+        });
+
+        const attempt = beginTranslation(owner, 'bilingual', 'content', false, 'Resize target', [owner.firstChild as Text])!;
+        const wrapper = document.createElement('span');
+        wrapper.className = 'fluent-read-bilingual-content';
+        wrapper.setAttribute('data-fr-translation-owned', 'true');
+        wrapper.textContent = '译文';
+        owner.append(wrapper);
+        setBilingualContent(owner, wrapper);
+        markTranslationComplete(owner, attempt.state, attempt.generation, false);
+        expect(ensureTranslationTruncationLayout(owner)).toBe(true);
+
+        // 1. 同一帧内连续 3 次 resize 只登记 1 个 rAF 回调。
+        window.dispatchEvent(new window.Event('resize'));
+        window.dispatchEvent(new window.Event('resize'));
+        window.dispatchEvent(new window.Event('resize'));
+        expect(frames.size).toBe(1);
+        const [firstId, firstCallback] = [...frames.entries()][0]!;
+        frames.delete(firstId);
+        firstCallback(16);
+        expect(getTranslationState(owner)).toBeDefined();
+
+        // 2. rAF 挂起期间恢复译文必须 cancelAnimationFrame 并移除 resize 监听。
+        window.dispatchEvent(new window.Event('resize'));
+        expect(frames.size).toBe(1);
+        const pendingId = [...frames.keys()][0]!;
+        restoreTranslation(owner);
+        expect(cancelledFrames).toContain(pendingId);
+        expect(resizeRemoveCount).toBe(1);
+
+        // 3. 当 WeakRef 失效（GC 回收）后触发 resize，handleResize 自动清理死引用并自解绑 observer 与 resize 监听。
+        const gcOwner = document.createElement('p');
+        gcOwner.textContent = 'GC owner';
+        document.body.append(gcOwner);
+        const origWeakRef = globalThis.WeakRef;
+        let derefAlive = true;
+        vi.stubGlobal('WeakRef', class FakeWeakRef<T extends object> {
+            private value: T;
+            constructor(value: T) { this.value = value; }
+            deref() { return derefAlive ? this.value : undefined; }
+        });
+        try {
+            const gcAttempt = beginTranslation(gcOwner, 'bilingual', 'content', false, 'GC owner', [gcOwner.firstChild as Text])!;
+            const gcWrap = document.createElement('span');
+            gcWrap.className = 'fluent-read-bilingual-content';
+            gcWrap.setAttribute('data-fr-translation-owned', 'true');
+            gcWrap.textContent = '译文';
+            gcOwner.append(gcWrap);
+            setBilingualContent(gcOwner, gcWrap);
+            markTranslationComplete(gcOwner, gcAttempt.state, gcAttempt.generation, false);
+            expect(ensureTranslationTruncationLayout(gcOwner)).toBe(true);
+
+            const removeCallsBefore = resizeRemoveCount;
+            derefAlive = false;
+            window.dispatchEvent(new window.Event('resize'));
+            expect(frames.size).toBe(1);
+            const [gcFrameId, gcCallback] = [...frames.entries()][0]!;
+            frames.delete(gcFrameId);
+            gcCallback(32);
+            expect(resizeRemoveCount).toBe(removeCallsBefore + 1);
+            derefAlive = true;
+            restoreTranslation(gcOwner);
+        } finally {
+            vi.stubGlobal('WeakRef', origWeakRef);
         }
     });
 });

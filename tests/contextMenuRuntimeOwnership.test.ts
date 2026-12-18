@@ -42,7 +42,7 @@ describe('右键菜单原生写入的异步归属', () => {
             api.tabs.onActivated.addListener.mock.calls[0][0]({tabId: 9});
             api.tabs.onUpdated.addListener.mock.calls[0][0](9, {status: 'loading'});
             api.tabs.onRemoved.addListener.mock.calls[0][0](9);await settle();
-            expect(api.contextMenus.update).not.toHaveBeenCalled();expect(log).toHaveBeenCalledWith('不支持右键菜单');
+            expect(api.contextMenus.update).not.toHaveBeenCalled();expect(log).not.toHaveBeenCalled();
         } finally {state.capabilities.browser = 'chrome';}
     });
     it('Safari 创建和更新右键菜单时均省略 visible 字段并隔离单项创建失败以保留其余菜单', async () => {

@@ -29,7 +29,7 @@ interface CachedParagraph {
     extracted: ExtractedInformationParagraph;
     epoch: number;
     result?: InformationHighlightResult;
-    selections: Map<string, Array<InformationHighlightSpan & {level?: number}>>;
+    selection?: {key: string; spans: Array<InformationHighlightSpan & {level?: number}>};
 }
 interface PaintedRange {paint: Set<Range>; range: Range; span: InformationHighlightSpan; startContainer: Node; startOffset: number; endContainer: Node; endOffset: number}
 interface PaintedParagraph {paragraph: InformationParagraph; signature: string; spans: number; ranges: PaintedRange[]; indexedElements: Element[]}
@@ -244,6 +244,11 @@ export function installInformationHighlight(document: Document, initial: Informa
     }
     function styleRoot(root: Document | ShadowRoot, nextCss = css()): void {
         const owner = styles.get(root);
+        if (root !== document && !(root as ShadowRoot).host.isConnected) {
+            owner?.remove();
+            styles.delete(root);
+            return;
+        }
         if (owner?.isConnected) {if (owner.textContent !== nextCss) owner.textContent = nextCss; return;}
         owner?.remove();
         const style = document.createElement('style'); style.setAttribute('data-fr-information-highlight-style', 'true'); style.textContent = nextCss;
@@ -260,32 +265,46 @@ export function installInformationHighlight(document: Document, initial: Informa
     function getCachedParagraph(text: string): CachedParagraph {
         const existing = cache.get(text);
         if (existing) return existing;
-        // 缓存只保存纯文本提取结果与选区；最多 128 段 / 160k 字符，永不持有网页节点和 Range。
-        const entry: CachedParagraph = {extracted: extractParagraphTerms(text), epoch: -1, selections: new Map()};
+        // 缓存只保存纯文本提取结果与最新一份选区；最多 128 段 / 160k 字符，永不持有网页节点和 Range。
+        const entry: CachedParagraph = {extracted: extractParagraphTerms(text), epoch: -1};
         cache.set(text, entry); cachedCharacters += text.length;
         while (cache.size > 128 || cachedCharacters > 160_000) {
             const oldest = cache.keys().next().value!; cachedCharacters -= oldest.length; cache.delete(oldest);
         }
         return entry;
     }
-    function ensureSeeded(): void {
-        if (seeded || !ports.seedTexts) return;
-        seeded = true;
+    async function ensureSeeded(version: number, budgetStarted: number): Promise<number> {
         let count = 0;
-        for (const text of ports.seedTexts()) {
+        let startedAt = budgetStarted;
+        for (const text of ports.seedTexts!()) {
             const trimmed = text.trim();
             if (!trimmed) continue;
-            const extracted = getCachedParagraph(trimmed).extracted;
+            // 种子语料不写入 128 条视口缓存，避免长文/PDF 预热驱逐当前阅读段落。
+            const extracted = cache.get(trimmed)?.extracted ?? extractParagraphTerms(trimmed);
             corpus.ingest(trimmed, extracted.uniqueTerms);
             if (++count >= INFORMATION_CORPUS_MAX_PARAGRAPHS) break;
+            if (view.performance.now() - startedAt >= 4) {
+                if (!current() || version !== generation) return startedAt;
+                await new Promise<void>(resolve => {
+                    wake = resolve;
+                    frame = view.requestAnimationFrame(() => {frame = undefined; wake = undefined; resolve();});
+                });
+                if (!current() || version !== generation) return startedAt;
+                startedAt = view.performance.now();
+            }
         }
+        seeded = true;
+        return startedAt;
     }
     async function analyze(paragraphs: InformationParagraph[], version: number, started: number, completed: InformationReadingScan): Promise<void> {
         let budgetStarted = started;
         const nextCss = css();
         for (const paragraph of paragraphs) {observe(paragraph.root); styleRoot(paragraph.root, nextCss);}
         notify({phase: paragraphs.length ? 'analyzing' : 'active', queuedParagraphs: paragraphs.length, errorCode: undefined});
-        ensureSeeded();
+        if (!seeded && ports.seedTexts) {
+            budgetStarted = await ensureSeeded(version, budgetStarted);
+            if (!current() || version !== generation) return;
+        }
         // 先将本轮收集的所有段落并入文档语料并预计算段落峰值，确保首屏即具备跨段 TF-IDF 与热力上限校准。
         for (const paragraph of paragraphs) {
             corpus.ingest(paragraph.text, getCachedParagraph(paragraph.text).extracted.uniqueTerms);
@@ -296,14 +315,15 @@ export function installInformationHighlight(document: Document, initial: Informa
             if (cached.epoch !== initialStats.epoch || !cached.result) {
                 cached.result = scoreExtractedInformationKeywords(paragraph.text, cached.extracted, initialStats);
                 cached.epoch = initialStats.epoch;
-                cached.selections.clear();
+                cached.selection = undefined;
             }
             let peak = 0;
             for (const span of cached.result.spans) if (span.score > peak) peak = span.score;
             corpus.recordParagraphPeak(paragraph.text, peak);
         }
         const stats = corpus.snapshot();
-        const calibration = stats.referenceCeiling !== undefined ? {referenceCeiling: stats.referenceCeiling} : undefined;
+        const quantizedCeiling = stats.referenceCeiling !== undefined ? Math.round(stats.referenceCeiling * 100) / 100 : undefined;
+        const calibration = quantizedCeiling !== undefined ? {referenceCeiling: quantizedCeiling} : undefined;
         let processed = 0, queued = paragraphs.length, totalSpans = 0;
         // 整轮段落按离视口的距离排序：可见正文最先绘制，同距离保持文档顺序。
         for (const paragraph of paragraphs.sort((a, b) => a.distance - b.distance)) {
@@ -323,12 +343,12 @@ export function installInformationHighlight(document: Document, initial: Informa
                 if (!isInformationParagraphCurrent(paragraph)) {schedule(); return;}
                 const cached = getCachedParagraph(paragraph.text);
                 const result = cached.result ?? (cached.epoch = stats.epoch, cached.result = scoreExtractedInformationKeywords(paragraph.text, cached.extracted, stats));
-                const selectionKey = `${signature}:${stats.referenceCeiling ?? ''}`;
-                let spans = cached.selections.get(selectionKey);
+                const selectionKey = heat ? `${signature}:${quantizedCeiling ?? ''}` : signature;
+                let spans = cached.selection?.key === selectionKey ? cached.selection.spans : undefined;
                 if (!spans) {
                     spans = heat ? presentInformationHeatmap(paragraph.text, result.spans, preferences.density, calibration, true)
                         : selectInformationSpans(paragraph.text, result.spans, preferences.density, true);
-                    cached.selections.set(selectionKey, spans);
+                    cached.selection = {key: selectionKey, spans};
                 }
                 const ranges = informationRangeFragments(document, paragraph, spans);
                 // 清除起点落在本段正文内的旧绘制：既替换同一位置的旧段，也避免分段变化后新旧范围叠色。
@@ -405,13 +425,17 @@ export function installInformationHighlight(document: Document, initial: Informa
     function rescan(): void {if (active === generation) wanted = true; else schedule(false, 180 << quiet);}
     // 读者自己在滚动：恢复最快的响应。
     const scroll = () => {quiet = 0; rescan();};
-    const refresh = () => {seeded = false; corpus.clear(); schedule(true);};
+    const refresh = () => {if (disposed) return; seeded = false; corpus.clear(); schedule(true);};
     const teardown = () => {
         cancel(); clearPaint();
         corpus.clear(); seeded = false;
         for (const observer of observers.values()) observer.disconnect(); observers.clear();
-        // 样式表留到释放时才移除：加入或移除 ::highlight 规则都会让浏览器重算整页样式（大页面约 70ms），
-        // 留着没有任何可见效果，却能让关闭和再次开启都不卡顿。
+        // 仅保留主文档样式表以避免反复开关触发整页样式重算；ShadowRoot 样式即时移除并释放强引用。
+        for (const [root, style] of styles) {
+            if (root === document) continue;
+            style.remove();
+            styles.delete(root);
+        }
         for (const [name, paint] of paints) if (registry!.get(name) === paint) registry!.delete(name);
         paints.clear();
         lastClickPointerDown = undefined;
@@ -440,6 +464,7 @@ export function installInformationHighlight(document: Document, initial: Informa
         },
         retry() {schedule(true, 0); return snapshot();},
         updatePreferences(next) {
+            if (disposed) return;
             const rescore = preferences.density !== next.density || (preferences.style === 'heatmap') !== (next.style === 'heatmap');
             preferences = {...next}; notify({});
             const nextCss = css();

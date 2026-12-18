@@ -991,6 +991,107 @@ describe('content composition, runtime messages and legacy cache cleanup', () =>
 
         vi.stubGlobal('caches', undefined);
         expect(await cleanupLegacyInformationHighlightModels()).toBe(false);
+
+        // Firefox 受限环境访问 globalThis.caches 同步抛出 SecurityError 时安全返回 false，不阻断维护初始化。
+        const originalCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+        Object.defineProperty(globalThis, 'caches', {
+            configurable: true,
+            get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+        });
+        try {
+            expect(await cleanupLegacyInformationHighlightModels()).toBe(false);
+        } finally {
+            if (originalCaches) Object.defineProperty(globalThis, 'caches', originalCaches);
+            else delete (globalThis as Record<string, unknown>).caches;
+        }
+    });
+
+    it('teardown 释放 ShadowRoot 强引用并保留主文档样式，dispose 后 updatePreferences/refresh 严格短路，styleRoot 清理断连宿主', async () => {
+        const f = fixture('<article><p>Main document scientific vocabulary paragraph.</p><div id="shadow-host"></div></article>');
+        const host = f.document.querySelector('#shadow-host')!;
+        const shadowRoot = host.attachShadow({mode: 'open'});
+        shadowRoot.innerHTML = '<p>Shadow subtree scientific vocabulary paragraph.</p>';
+        const controller = installInformationHighlight(f.document, {...defaults}, {});
+
+        controller.setEnabled(true);
+        await f.settle();
+        expect(f.document.head.querySelector('[data-fr-information-highlight-style="true"]')).not.toBeNull();
+        expect(shadowRoot.querySelector('[data-fr-information-highlight-style="true"]')).not.toBeNull();
+
+        // 宿主断连后调用 updatePreferences，styleRoot 必须移除旧样式并释放该 ShadowRoot。
+        host.remove();
+        controller.updatePreferences({...defaults, color: 'mint'});
+        expect(shadowRoot.querySelector('[data-fr-information-highlight-style="true"]')).toBeNull();
+
+        // 重新挂接后关闭开关（teardown），必须保留主文档样式避免重算同时移除 ShadowRoot 样式释放强引用。
+        f.document.body.append(host);
+        controller.setEnabled(false);
+        controller.setEnabled(true);
+        await f.settle();
+        expect(shadowRoot.querySelector('[data-fr-information-highlight-style="true"]')).not.toBeNull();
+        controller.setEnabled(false);
+        expect(f.document.head.querySelector('[data-fr-information-highlight-style="true"]')).not.toBeNull();
+        expect(shadowRoot.querySelector('[data-fr-information-highlight-style="true"]')).toBeNull();
+
+        // dispose 后 updatePreferences 与 refresh 均不得再执行任何状态变更或样式写入。
+        controller.dispose();
+        const beforeState = controller.getState();
+        controller.updatePreferences({...defaults, style: 'heatmap', density: 'high'});
+        controller.refresh();
+        expect(controller.getState()).toEqual(beforeState);
+        expect(f.document.head.querySelector('[data-fr-information-highlight-style="true"]')).toBeNull();
+    });
+
+    it('ensureSeeded 不写爆视口缓存、按 4ms 时间片让出并响应中途取消，同时选区缓存量化 ceiling 且仅保留最新一份', async () => {
+        const f = fixture('<article><p>Viewport alpha scientific vocabulary paragraph.</p><p>Viewport beta engineering architecture paragraph.</p><p>Viewport gamma distributed consensus paragraph.</p></article>');
+        f.slow();
+        let seedYielded = 0;
+        const seeds = Array.from({length: 140}, (_, i) => `Seed${i} distributed telemetry consensus vocabulary paragraph.`);
+        const controller = installInformationHighlight(f.document, {...defaults, style: 'heatmap'}, {
+            seedTexts: function* () {
+                for (const text of seeds) {
+                    seedYielded += 1;
+                    yield text;
+                }
+            },
+        });
+        controller.setEnabled(true);
+        vi.advanceTimersByTime(180);
+        // 推进直到 ensureSeeded 实际开始并在 4ms 预算处通过 rAF 让出，再于让出期间取消以覆盖唤醒后的失活守卫。
+        for (let i = 0; i < 40 && seedYielded === 0; i += 1) await f.flush();
+        expect(seedYielded).toBeGreaterThan(0);
+        expect(seedYielded).toBeLessThan(seeds.length);
+        expect(f.frames.size).toBe(1);
+        controller.setEnabled(false);
+        await f.flush();
+        expect(controller.getState().enabled).toBe(false);
+
+        // 重新开启并跑完整个分帧预热与绘制，确认热力模式在切换密度/颜色时仅保留最新选区并稳定完成。
+        controller.setEnabled(true);
+        await f.settle();
+        expect(controller.getState().phase).toBe('active');
+        expect(controller.getState().processedParagraphs).toBe(3);
+
+        // 再验证 ensureSeeded 在进入 rAF 之前已失活的早退路径。
+        let abortedMidSeed = false;
+        const f2 = fixture('<article><p>Mid-seed abort scientific vocabulary paragraph.</p></article>');
+        f2.slow();
+        let ctrl2!: ReturnType<typeof installInformationHighlight>;
+        ctrl2 = installInformationHighlight(f2.document, {...defaults}, {
+            seedTexts: function* () {
+                yield 'First seed scientific vocabulary paragraph.';
+                if (!abortedMidSeed) {
+                    abortedMidSeed = true;
+                    ctrl2.setEnabled(false);
+                }
+                yield 'Second seed triggers budget check after disable.';
+            },
+        });
+        ctrl2.setEnabled(true);
+        await f2.settle();
+        expect(ctrl2.getState().enabled).toBe(false);
+        ctrl2.dispose();
+        controller.dispose();
     });
     it('applies per-site shouldAutoEnable on mount, config changes, and SPA routeChanged while preserving manual toggles and notifying subscribers', async () => {
         const f = fixture();

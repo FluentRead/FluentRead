@@ -165,6 +165,11 @@ describe('useSelectionPopupGeometry', () => {
 
         const shrunk = computeSelectionPopupResizeRect(base, 'nw', 500, 500, desktopViewport, 1);
         expect(shrunk).toEqual({position: {left: 320, top: 360}, size: {width: 280, height: 140}});
+
+        const tinyViewport = {left: 0, top: 0, right: 20, bottom: 20, width: 20, height: 20};
+        const tinyResized = computeSelectionPopupResizeRect({left: 2, top: 2, right: 18, bottom: 18}, 'nwse', 50, 50, tinyViewport, 1);
+        expect(tinyResized.size.width).toBeGreaterThanOrEqual(1);
+        expect(tinyResized.size.height).toBeGreaterThanOrEqual(1);
     });
 
     it('computes indicator placement for mouse forward/backward, touch flip, Firefox full-line safe zone, and narrow fallback', () => {
@@ -286,7 +291,23 @@ describe('useSelectionPopupGeometry', () => {
             1,
             150,
         );
-        expect(zeroSpace['--fr-target-menu-max-height']).toBe('240px');
+        expect(zeroSpace).toMatchObject({
+            top: '12px',
+            '--fr-target-menu-max-height': '86px',
+        });
+
+        const narrowShort = computeSelectionTargetMenuStyle(
+            {left: 20, top: 20, right: 100, bottom: 44},
+            {left: 0, top: 0, right: 160, bottom: 120, width: 160, height: 120},
+            1,
+            200,
+        );
+        expect(narrowShort).toMatchObject({
+            left: '12px',
+            width: '136px',
+            top: '50px',
+            '--fr-target-menu-max-height': '58px',
+        });
     });
 
     it('lazily measures safe viewport insets on first refresh and caches them across subsequent refreshes', () => {

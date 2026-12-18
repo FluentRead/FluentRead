@@ -817,12 +817,15 @@ function finalizeFullPageCandidate(
     session: FullPageSession,
     candidate: TranslationCandidate,
     outcome: TranslationTargetOutcome,
+    expectedCommitGeneration: number,
 ): void {
     const originalKey = getTranslationCandidateKey(candidate);
 
-    // mutation 重启或更新的发现 generation 可能已替换 scheduled 条目；
+    // mutation 重启、SPA 路由切换或更新的发现 generation 可能已替换 scheduled 条目；
     // 旧 provider 结果不能删除新 owner，也不能替它重新排队。
-    if (!session.active || fullPageSession !== session || session.scheduled.get(originalKey) !== candidate) return;
+    if (!session.active || fullPageSession !== session
+        || session.renderCommitGeneration !== expectedCommitGeneration
+        || session.scheduled.get(originalKey) !== candidate) return;
 
     if (outcome.status !== "stale" && outcome.status !== "not-current" && outcome.status !== "empty") {
         session.lifecycleRetries.delete(originalKey);
@@ -961,9 +964,10 @@ function drainFullPage(session: FullPageSession): void {
         session.inFlightCandidates.set(key, candidate);
         if (priority.band === 'background') session.foregroundDispatchesSinceBackground = 0;
         else session.foregroundDispatchesSinceBackground += 1;
+        const dispatchCommitGeneration = session.renderCommitGeneration;
         void translateTarget(candidate, session.translationConfig.displayMode, !forceFailedRequest, session, pendingMeta?.translationConfigOverride, forceFailedRequest)
             .then(
-                (outcome) => finalizeFullPageCandidate(session, candidate, outcome),
+                (outcome) => finalizeFullPageCandidate(session, candidate, outcome, dispatchCommitGeneration),
                 (error) => {
                     // 意外 runtime 异常保留原有终止行为；provider 失败会由
                     // translateTarget 显式表示，并在到达此处前渲染重试 UI。
@@ -1376,12 +1380,10 @@ function restartStatefulTarget(session: FullPageSession, target: HTMLElement): b
         session.statefulAttributeTimers.delete(target);
     }
     session.statefulAttributeRescanTargets.delete(target);
-    unregisterSessionStatefulTarget(session, target);
     const state = getTranslationState(target);
-    if (!state) return false;
-    if (session.scrollController.defer(target)) {
-        return false;
-    }
+    if (!state) { unregisterSessionStatefulTarget(session, target); return false; }
+    if (session.scrollController.defer(target)) return false;
+    unregisterSessionStatefulTarget(session, target);
     const disposition = state.phase === 'translated' && state.mode === 'bilingual' && state.kind === 'content'
         ? stabilizeBilingualArtifact(target, state, session.bilingualRemountCapitulations, ensureTranslationTruncationLayout) : 'retry';
     if (disposition === 'current') {
@@ -1779,6 +1781,8 @@ export function resetFullPageTranslationRouteState(): void {
     hoverBilingualRemountCapitulations = createBilingualRemountCapitulationRegistry();
     invalidateHoverTranslationRequestSession();
     resetFullPageRouteSession(fullPageSession, document.documentElement, {
+        unregisterDisconnectedTarget: (session, target) => unregisterSessionStatefulTarget(session, target),
+        publishProgress: (session) => scheduleFullPageProgressPublish(session),
         observe: (session, root) => {
             refreshFullPageObservationRoots(session, true);
             observeFullPageRoot(session, root);

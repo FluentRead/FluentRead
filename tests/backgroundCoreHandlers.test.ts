@@ -10,6 +10,7 @@ import {
     createTranslationCacheHandler,
     createTranslationCacheInvalidationBroadcaster,
     createTranslationCacheHandlers,
+    createTranslationCacheSenderGuards,
     GET_TRANSLATION_CACHE_STATS_MESSAGE,
 } from '@/src/app/background/handlers/translationCache';
 import {createBackgroundMessageRouter} from '@/src/services/messaging/backgroundRouter';
@@ -23,6 +24,40 @@ describe('background core message handlers', () => {
             handled: true, response: {success: true, stats},
         });
         await expect(router.dispatch({type: GET_TRANSLATION_CACHE_STATS_MESSAGE}, undefined)).rejects.toThrow('stats unavailable');
+    });
+    it('按发送者边界拒绝未授权的缓存统计和缓存清理请求', async () => {
+        const clear = vi.fn(async () => undefined);
+        const read = vi.fn(async () => ({bytes: 0, entries: 0, maxBytes: 100, maxEntries: 10}));
+        const broadcast = vi.fn(async () => undefined);
+        const router = createBackgroundMessageRouter<{sender?: {id?: string; url?: string; tab?: {id?: number}}}>(createTranslationCacheHandlers(
+            clear,
+            read,
+            broadcast,
+            createTranslationCacheSenderGuards('ext', 'chrome-extension://ext/'),
+        ));
+        await expect(router.dispatch({type: GET_TRANSLATION_CACHE_STATS_MESSAGE}, {sender: {id: 'ext', url: 'https://example.com', tab: {id: 1}}}))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权读取翻译缓存统计'}});
+        await expect(router.dispatch({type: CLEAR_TRANSLATION_CACHE_MESSAGE}, {sender: {id: 'foreign', url: 'https://example.com', tab: {id: 1}}}))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权清理翻译缓存'}});
+        await expect(router.dispatch({type: CLEAR_TRANSLATION_CACHE_MESSAGE}, {sender: {id: 'ext', url: 'javascript:alert(1)', tab: {id: 1}}}))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权清理翻译缓存'}});
+        await expect(router.dispatch({type: CLEAR_TRANSLATION_CACHE_MESSAGE}, {sender: {id: 'ext', url: 'https://example.com', tab: {id: -1}}}))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权清理翻译缓存'}});
+        await expect(router.dispatch({type: CLEAR_TRANSLATION_CACHE_MESSAGE}, {}))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权清理翻译缓存'}});
+        expect(read).not.toHaveBeenCalled();
+        expect(clear).not.toHaveBeenCalled();
+        expect(broadcast).not.toHaveBeenCalled();
+
+        await expect(router.dispatch({type: GET_TRANSLATION_CACHE_STATS_MESSAGE}, {sender: {id: 'ext', url: 'chrome-extension://ext/options.html'}}))
+            .resolves.toEqual({handled: true, response: {success: true, stats: {bytes: 0, entries: 0, maxBytes: 100, maxEntries: 10}}});
+        await expect(router.dispatch({type: CLEAR_TRANSLATION_CACHE_MESSAGE}, {sender: {id: 'ext', url: 'chrome-extension://ext/popup.html'}}))
+            .resolves.toEqual({handled: true, response: {success: true}});
+        await expect(router.dispatch({type: CLEAR_TRANSLATION_CACHE_MESSAGE}, {sender: {id: 'ext', url: 'https://example.com/article', tab: {id: 1}}}))
+            .resolves.toEqual({handled: true, response: {success: true}});
+        expect(read).toHaveBeenCalledOnce();
+        expect(clear).toHaveBeenCalledTimes(2);
+        expect(broadcast).toHaveBeenCalledTimes(2);
     });
     it('清理 broker 缓存成功后返回明确响应', async () => {
         const clear = vi.fn(async () => undefined);

@@ -92,5 +92,7 @@ describe('dictionary settings and card surfaces',()=>{
         expect(result).not.toContain('<script');expect(result).not.toContain('onclick');expect(result).not.toContain('https://evil.test');expect(result).toContain("default-src 'none'");expect(result).toContain('data:image/png;base64,AQI=');expect(result).toContain('color-scheme:dark');
         const light=dictionaryDocument('<style></style><p class="dictionary" style="background:url(\'data:image/png;base64,AQI=\')">text</p>','',false);
         expect(light).toContain('color-scheme:light');expect(light).toContain('url("data:image/png;base64,AQI=")'.replaceAll('"','&quot;'));
+        const nestedCssBreakout=dictionaryDocument('<p>ok</p>','b{content:"</st</styleyle><script>alert(1)</script>"}',false);
+        expect(nestedCssBreakout).not.toContain('<script');expect(nestedCssBreakout.match(/<\/style>/gi)).toHaveLength(1);
     });
 });

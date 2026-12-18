@@ -548,7 +548,8 @@ export async function parsePdf(
     const {getDocument: getPdfDocument, GlobalWorkerOptions} = pdfJs;
     signal?.throwIfAborted();
     if (typeof window !== 'undefined') GlobalWorkerOptions.workerSrc = workerUrl;
-    const binaryDataFactoryOptions: {BinaryDataFactory?: PdfBinaryDataFactoryConstructor} = pdfAssetRoot
+    const useManagedBinaryDataFactory = Boolean(pdfAssetRoot && /^[a-z][a-z0-9+.-]+:/iu.test(pdfAssetRoot));
+    const binaryDataFactoryOptions: {BinaryDataFactory?: PdfBinaryDataFactoryConstructor} = useManagedBinaryDataFactory
         ? {BinaryDataFactory: createPdfBinaryDataFactory({preferLocalDataAssets: hasCustomPdfAssetRoot()})}
         : {};
     const loadingTask = getPdfDocument({

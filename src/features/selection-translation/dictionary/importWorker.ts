@@ -9,6 +9,7 @@ import {DictionaryRepository} from '@/src/platform/storage/dictionaryRepository'
 
 export interface DictionaryImportWorkerScope {
     onmessage: ((event: MessageEvent<{id: string; files: File[]}>) => void) | null;
+    onmessageerror?: ((event: MessageEvent) => void) | null;
     postMessage(value: unknown): void;
 }
 
@@ -16,11 +17,34 @@ export interface DictionaryImportWorkerScope {
 export function startDictionaryImportWorker(
     scope: DictionaryImportWorkerScope = self as unknown as DictionaryImportWorkerScope,
 ): void {
+    scope.onmessageerror = () => scope.postMessage({success: false, error: 'Failed to read dictionary import payload'});
     scope.onmessage = event => {
         void (async () => {
-            const {id, files} = event.data;
-            if (!Array.isArray(files) || files.reduce((sum, file) => sum + file.size, 0) > DICTIONARY_IMPORT_BYTES) throw new Error('Select dictionary files up to 128 MiB');
-            const dictionary = await parseDictionaryFiles(await Promise.all(files.map(async file => ({name: file.name, bytes: new Uint8Array(await file.arrayBuffer())}))));
+            const payload = event?.data as {id?: unknown; files?: unknown} | null | undefined;
+            const id = typeof payload?.id === 'string' && payload.id.trim() ? payload.id : '';
+            const files = payload?.files;
+            if (!id || !Array.isArray(files) || files.length === 0) {
+                throw new Error('Select dictionary files up to 128 MiB');
+            }
+            let declaredTotal = 0;
+            for (const file of files) {
+                if (!file || typeof file !== 'object' || typeof file.name !== 'string'
+                    || typeof file.size !== 'number' || !Number.isFinite(file.size) || file.size < 0
+                    || typeof file.arrayBuffer !== 'function') {
+                    throw new Error('Select dictionary files up to 128 MiB');
+                }
+                declaredTotal += file.size;
+                if (declaredTotal > DICTIONARY_IMPORT_BYTES) throw new Error('Select dictionary files up to 128 MiB');
+            }
+            const loaded: Array<{name: string; bytes: Uint8Array}> = [];
+            let actualTotal = 0;
+            for (const file of files) {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                actualTotal += bytes.byteLength;
+                if (actualTotal > DICTIONARY_IMPORT_BYTES) throw new Error('Select dictionary files up to 128 MiB');
+                loaded.push({name: file.name, bytes});
+            }
+            const dictionary = await parseDictionaryFiles(loaded);
             const database = new DictionaryRepository();
             try {scope.postMessage({success: true, data: await database.install(id, dictionary)});}
             finally {database.close();}

@@ -11,7 +11,18 @@ vi.mock('webextension-polyfill', () => ({
         storage: {local: {get: vi.fn(async () => ({})), set: vi.fn()}, onChanged: {addListener: vi.fn(), removeListener: vi.fn()}},
     },
 }));
-import {Config} from '@/src/core/config/model';
+vi.mock('@/src/platform/storage/configStorageRuntime', () => ({
+    configStorage: {
+        writeOwner: false,
+        getItem: async () => null,
+        setItem: async () => undefined,
+        removeItem: async () => undefined,
+        watch: () => () => undefined,
+    },
+}));
+import {Config, normalizeConfig} from '@/src/core/config/model';
+import {stripOwnedNormalizedConfigCredentials} from '@/src/core/config/credentials';
+import {computeConfiguredCredentialServices} from '@/src/core/config/validation';
 import {services} from '@/src/core/config/catalog';
 import {
     BROWSER_TRANSLATION_PREPARATION_REQUIRED,
@@ -160,6 +171,106 @@ describe('全文失败原因归一化与备用服务选择', () => {
         // 自定义 provider 凭据不完整或全部候选均不可用时返回 undefined。
         vi.spyOn(capabilities, 'isTranslationServiceAvailable').mockReturnValue(false);
         expect(resolveFullPageFallbackService(withCustom, new Set([services.freeTranslation]))).toBeUndefined();
+    });
+
+    it('内容脚本收到脱敏 PublicConfig 后依据非敏感 configuredCredentialServices 标记识别已配凭据的第二梯队备用服务', () => {
+        vi.spyOn(capabilities, 'isTranslationServiceAvailable').mockReturnValue(true);
+
+        const customId = 'custom:content-backup';
+        const fullConfig = normalizeConfig({
+            service: services.freeTranslation,
+            token: {
+                [services.deepseek]: 'sk-deepseek-secret',
+                [services.aliyunTranslation]: 'ak-only-missing-secret',
+                [services.baiduTranslation]: 'baidu-app-id',
+                [services.deeplx]: 'deeplx-optional-token',
+                [customId]: 'sk-custom-secret',
+            },
+            secret: {
+                [services.baiduTranslation]: 'baidu-secret',
+            },
+            youdaoAppKey: 'yd-key',
+            youdaoAppSecret: 'yd-secret',
+            tencentSecretId: 'tc-id',
+            tencentSecretKey: 'tc-key',
+            customOpenAIProviders: [{
+                id: customId,
+                name: '内容脚本中转',
+                endpoint: 'https://backup.example/v1/chat/completions',
+                models: ['gpt-4o-mini'],
+            }],
+        });
+        expect(fullConfig.configuredCredentialServices).toEqual({
+            [services.deepseek]: true,
+            [services.baiduTranslation]: true,
+            [customId]: true,
+            [services.youdao]: true,
+            [services.tencent]: true,
+            [services.huanYuanTranslation]: true,
+        });
+
+        // 模拟后台下发到内容脚本的 PublicConfig（所有敏感凭据字段已剥离），再经内容脚本 normalizeConfig 水合。
+        const publicPayload = stripOwnedNormalizedConfigCredentials(fullConfig);
+        expect(publicPayload).not.toHaveProperty('token');
+        expect(publicPayload).not.toHaveProperty('secret');
+        expect(publicPayload).not.toHaveProperty('youdaoAppSecret');
+        expect(publicPayload).not.toHaveProperty('tencentSecretKey');
+        const contentConfig = normalizeConfig({
+            ...publicPayload,
+            configuredCredentialServices: {
+                ...(publicPayload.configuredCredentialServices as Record<string, boolean>),
+                'custom:ghost-provider': true,
+                [services.openai]: false,
+            },
+        });
+        expect(contentConfig.token).toEqual({});
+        expect(contentConfig.configuredCredentialServices).toEqual({
+            [services.deepseek]: true,
+            [services.baiduTranslation]: true,
+            [customId]: true,
+            [services.youdao]: true,
+            [services.tencent]: true,
+            [services.huanYuanTranslation]: true,
+        });
+
+        // 跳过已失败的免费翻译池后，内容脚本应优先命中已配置凭据的第二梯队服务而非直接跌落免密钥服务。
+        expect(resolveFullPageFallbackService(contentConfig, new Set([services.freeTranslation]))).toEqual({
+            id: services.youdao,
+            label: '有道翻译',
+        });
+        expect(resolveFullPageFallbackService(
+            contentConfig,
+            new Set([services.freeTranslation, services.youdao, services.tencent, services.baiduTranslation, services.huanYuanTranslation]),
+        )).toEqual({
+            id: services.deepseek,
+            label: 'DeepSeek',
+        });
+        expect(resolveFullPageFallbackService(
+            contentConfig,
+            new Set([services.freeTranslation, services.youdao, services.tencent, services.baiduTranslation, services.huanYuanTranslation, services.deepseek]),
+        )).toEqual({
+            id: customId,
+            label: '内容脚本中转',
+        });
+
+        // 删除凭据重新保存后，configuredCredentialServices 必须即时清空，不残留过期标记。
+        const cleared = normalizeConfig({
+            ...fullConfig,
+            token: {},
+            apiKeys: {},
+            secret: {},
+            youdaoAppKey: '',
+            youdaoAppSecret: '',
+            tencentSecretId: '',
+            tencentSecretKey: '',
+        });
+        expect(cleared.configuredCredentialServices).toEqual({});
+        expect(computeConfiguredCredentialServices({token: {deepseek: '   '}})).toEqual({});
+        expect(computeConfiguredCredentialServices({})).toEqual({});
+
+        // 非法 configuredCredentialServices 结构在无凭据 PublicConfig 归一化时安全归零。
+        const malformedPublic = normalizeConfig({service: services.microsoft, configuredCredentialServices: ['invalid'] as never});
+        expect(malformedPublic.configuredCredentialServices).toEqual({});
     });
 
     it('离线场景仅考虑本地或浏览器内置翻译服务，不推荐远端备用引擎', () => {
@@ -338,6 +449,14 @@ describe('runtimeDiagnostics 失败原因与备用服务发布及队列快照携
         expect(queueFullPageFailedCandidate(queueState, candidate, 'Hello', queued, () => true, fallbackSnapshot)).toBe(true);
         expect(queueState.pendingMetadata.get(element)?.translationConfigOverride).toBe(fallbackSnapshot);
         expect(queued).toHaveBeenCalledOnce();
+
+        // 已排队（!inFlight && pending.has(key)）失败节点再次通过备用服务入队时，应就地覆盖 translationConfigOverride 并重新调度 drain。
+        const upgradedSnapshot = makeSnapshot({service: services.deepseek});
+        const retryCurrent2 = () => true;
+        expect(queueFullPageFailedCandidate(queueState, candidate, 'Hello', queued, retryCurrent2, upgradedSnapshot)).toBe(true);
+        expect(queueState.pendingMetadata.get(element)?.translationConfigOverride).toBe(upgradedSnapshot);
+        expect(queueState.pendingMetadata.get(element)?.retryIsCurrent).toBe(retryCurrent2);
+        expect(queued).toHaveBeenCalledTimes(2);
 
         const session = createFullPageSessionState({
             root: element,

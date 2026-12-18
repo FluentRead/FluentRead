@@ -21,7 +21,7 @@ const mocked = vi.hoisted(() => {
 });
 vi.mock('webextension-polyfill', () => ({default: mocked.browser}));
 vi.mock('@/src/platform/storage/configStorageRuntime', () => ({configStorage: mocked.storage}));
-vi.mock('@/src/services/config/store', () => ({config: mocked.config}));
+vi.mock('@/src/services/config/store', () => ({config: mocked.config, configReady: Promise.resolve()}));
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {buildConfigDiff, configDiffFieldLabel} from '@/src/core/config/diff';
 import {prepareConfigForExport, prepareConfigForImport} from '@/src/core/config/transfer';
@@ -566,6 +566,89 @@ describe('personal correction client and scoped runtime', () => {
         expect(await call('undo', {token: removed.data.undoToken})).toMatchObject({success: true});
         expect(await call('list')).toMatchObject({success: true, data: {entries: [expect.objectContaining({id: saved.record.id, translation: saved.record.translation})]}});
         expect(await call('lookup', {query: query()})).toEqual(miss);
+    });
+    it('enforces cold-start readiness, per-page list/remove/undo isolation, bounded undo tracking and createProject gating', async () => {
+        let resolveReady!: () => void;
+        const ready = new Promise<void>(resolve => {resolveReady = resolve;});
+        const {service, store} = setup();
+        const dependencies = {
+            service,
+            ready,
+            extensionId: 'ext',
+            isExtensionUrl: (target: string) => target.startsWith('chrome-extension://ext/'),
+            privateContext: vi.fn(() => false),
+            enabled: vi.fn(() => true),
+            changed: vi.fn(async () => undefined),
+        };
+        const handler = createPersonalCorrectionHandler<PersonalCorrectionContext>(dependencies);
+        const pageA = {id: 'ext', url, tab: {id: 1}};
+        const pageB = {id: 'ext', url: 'https://article.test/book?chapter=2', tab: {id: 2}};
+        const extension = {id: 'ext', url: 'chrome-extension://ext/options.html'};
+        const call = (action: string, fields: object = {}, current: PersonalCorrectionContext['sender'] = pageA) =>
+            handler.handle({type: PERSONAL_CORRECTIONS_MESSAGE, action, ...fields}, {sender: current});
+
+        // Cold-start request waits for configReady before reading storage or checking enabled().
+        const pendingList = call('list');
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+        expect(store.read).not.toHaveBeenCalled();
+        resolveReady();
+        await expect(pendingList).resolves.toMatchObject({success: true, data: {entries: [], memberships: []}});
+
+        // Seed entries across page A, page B, joined project, and unjoined project.
+        const projectJoined = await call('createProject', {label: 'Joined'}, extension) as {data: {id: string}};
+        const projectForeign = await call('createProject', {label: 'Foreign'}, extension) as {data: {id: string}};
+        await call('selectProject', {materialId, projectId: projectJoined.data.id}, pageA);
+        await call('selectProject', {materialId: otherMaterial, projectId: projectForeign.data.id}, pageB);
+
+        const savedA = await call('save', {input: input('Page A sentence')}, pageA) as {data: {record: PersonalCorrectionRecord; undoToken: string}};
+        // Saving exact duplicate produces empty undoToken (covered by rememberUndoToken guard).
+        const dupA = await call('save', {input: input('Page A sentence')}, pageA) as {data: {record: PersonalCorrectionRecord; undoToken: string}};
+        expect(dupA.data.undoToken).toBe('');
+        const savedB = await call('save', {input: {...input('Page B sentence'), scope: {kind: 'material', id: otherMaterial, label: 'B'}}}, pageB) as {data: {record: PersonalCorrectionRecord; undoToken: string}};
+        const savedJoined = await call('save', {input: {...input('Joined project sentence'), scope: {kind: 'project', id: projectJoined.data.id, label: 'Joined'}}}, pageA) as {data: {record: PersonalCorrectionRecord; undoToken: string}};
+        const savedForeign = await call('save', {input: {...input('Foreign project sentence'), scope: {kind: 'project', id: projectForeign.data.id, label: 'Foreign'}}}, pageB) as {data: {record: PersonalCorrectionRecord; undoToken: string}};
+        const savedByExt = await call('save', {input: {...input('Extension sentence'), scope: {kind: 'material', id: materialId, label: 'A'}}}, extension) as {data: {record: PersonalCorrectionRecord; undoToken: string}};
+
+        // Content script list() only exposes current material + joined project entries and current material memberships.
+        const listA = await call('list', {}, pageA) as {success: true; data: PersonalCorrectionState};
+        expect(listA.data.entries.map(item => item.id).sort()).toEqual([savedA.data.record.id, savedJoined.data.record.id, savedByExt.data.record.id].sort());
+        expect(listA.data.memberships).toEqual([{materialId, projectId: projectJoined.data.id}]);
+        expect(listA.data.projects).toHaveLength(2);
+        // Extension page list() still sees all entries and memberships.
+        const listExt = await call('list', {}, extension) as {success: true; data: PersonalCorrectionState};
+        expect(listExt.data.entries).toHaveLength(5);
+        expect(listExt.data.memberships).toHaveLength(2);
+
+        // Content script remove() blocks cross-material and unjoined-project records, allows own/joined, and passes through missing IDs.
+        expect(await call('remove', {id: savedB.data.record.id, expectedRevision: savedB.data.record.revision}, pageA))
+            .toMatchObject({success: false, error: expect.stringContaining('不一致')});
+        expect(await call('remove', {id: savedForeign.data.record.id, expectedRevision: savedForeign.data.record.revision}, pageA))
+            .toMatchObject({success: false, error: expect.stringContaining('先明确选择')});
+        expect(await call('remove', {id: uuid(999), expectedRevision: 1}, pageA)).toMatchObject({success: false});
+        expect(await call('remove', {id: savedJoined.data.record.id, expectedRevision: savedJoined.data.record.revision}, pageA)).toMatchObject({success: true});
+        // Extension page remove() bypasses content-script ownership check.
+        expect(await call('remove', {id: savedForeign.data.record.id, expectedRevision: savedForeign.data.record.revision}, extension)).toMatchObject({success: true});
+
+        // Content script undo() rejects unknown, non-string, extension-owned, and cross-page tokens; allows own token; extension can undo any.
+        expect(await call('undo', {token: 'missing-token'}, pageA)).toMatchObject({success: false, error: expect.stringContaining('其他页面')});
+        expect(await call('undo', {token: 123}, pageA)).toMatchObject({success: false, error: expect.stringContaining('其他页面')});
+        expect(await call('undo', {token: savedByExt.data.undoToken}, pageA)).toMatchObject({success: false, error: expect.stringContaining('其他页面')});
+        expect(await call('undo', {token: savedB.data.undoToken}, pageA)).toMatchObject({success: false, error: expect.stringContaining('其他页面')});
+        expect(await call('undo', {token: savedA.data.undoToken}, pageA)).toMatchObject({success: true});
+        expect(await call('undo', {token: savedByExt.data.undoToken}, extension)).toMatchObject({success: true});
+
+        // Evicts oldest undoTokenOwners entry beyond 64 tokens.
+        const firstBatch = await call('save', {input: input('evict-seed')}, pageA) as {data: {record: PersonalCorrectionRecord; undoToken: string}};
+        for (let i = 0; i < 64; i += 1) {
+            await call('save', {input: input(`evict-fill-${i}`)}, pageA);
+        }
+        expect(await call('undo', {token: firstBatch.data.undoToken}, pageA))
+            .toMatchObject({success: false, error: expect.stringContaining('其他页面')});
+
+        // createProject requires enabled() for webpage callers, while extension management page stays allowed.
+        dependencies.enabled.mockReturnValue(false);
+        expect(await call('createProject', {label: 'Blocked'}, pageA)).toMatchObject({success: false, error: expect.stringContaining('已关闭')});
+        expect(await call('createProject', {label: 'AllowedExt'}, extension)).toMatchObject({success: true});
     });
     it('discards a lookup finishing after closure and refuses a project save whose scope check finishes after closure', async () => {
         const {call, dependencies, service, store} = background();
